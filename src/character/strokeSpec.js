@@ -34,7 +34,7 @@ export const BODY = Object.freeze({
   shoulderHeight: 1.52,
   hipHeight: 0.98,
   armLength: 0.66, // shoulder to grip
-  racketReach: 0.53, // grip to the centre of the strings
+  racketReach: 0.41, // palm (0.10 m up the handle) to the centre of the strings
   // Comfortable contact point of the racket's sweet spot, relative to the feet
   contact: Object.freeze({
     forehand: Object.freeze({ side: 0.72, forward: 0.38, minY: 0.35, idealY: 0.95, maxY: 1.75 }),

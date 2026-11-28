@@ -13,7 +13,7 @@
 // toward the travel while the chest stays on the ball, backpedal / drop step,
 // relaxed walk) and blends the base upper-body poses from poses.js.
 import * as THREE from 'three';
-import { DIM, PoseParams, FootState } from './skeleton.js';
+import { PoseParams, FootState } from './skeleton.js';
 import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, SERVE_STANCE } from './poses.js';
 import { approach, clamp, lerp, ramp, smooth01, DEG } from './ik.js';
 
@@ -651,4 +651,3 @@ export class BaseLayer {
   }
 }
 
-export { DIM };

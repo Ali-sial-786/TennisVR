@@ -9,6 +9,7 @@
 //   &cam=tq|side|left|front|back|top   &hand=right|left   &spin=0.5 &power=0.75
 //   &size=320 (tile px)  &cols=4  &trail=0 (hide racket-head path)
 //   &t0=-0.3     start the stroke late (rushed) at this time
+//   &racket=real use createRacketMesh() from src/racket/racketModel.js
 //
 // Frozen frames are simulated from scratch at a fixed 1/120 s step, so a
 // capture is deterministic. window.__ready is set once the frame is drawn.
@@ -36,6 +37,17 @@ const tile = Number(q.get('size') || 320);
 const cols = Number(q.get('cols') || 4);
 const DT = 1 / 120;
 const STROKE_TYPES = Object.keys(STROKES);
+// &racket=real uses the racket worker's mesh (src/racket/racketModel.js) when present
+let makeRacket = null;
+if (q.get('racket') === 'real') {
+  try {
+    const mod = await import('../src/racket/racketModel.js');
+    makeRacket = () => mod.createRacketMesh();
+  } catch (e) {
+    console.warn('racketModel.js not available, using the built-in racket', e);
+  }
+}
+const newBody = () => new PlayerBody({ handed: hand, racketMesh: makeRacket ? makeRacket() : null });
 
 // --- scene -----------------------------------------------------------------------
 const app = document.getElementById('app');
@@ -138,7 +150,7 @@ function serveBall(body, stroke, release, out) {
 // Simulates `clip` to time t from scratch. Returns {body, focus, ball?, trail?}
 function simulate(clipName, t) {
   if (clipName === 'rally') return simulateRally(t);
-  const body = new PlayerBody({ handed: hand });
+  const body = newBody();
   const pose = makePose();
   run(body, pose, 0.6);
   const res = { body, pose, ball: null, toss: null };
@@ -206,7 +218,7 @@ function simulate(clipName, t) {
 
 // Racket-head path over a whole stroke (for the trail line)
 function trailFor(type) {
-  const body = new PlayerBody({ handed: hand });
+  const body = newBody();
   const pose = makePose();
   run(body, pose, 0.6);
   const C = contactFor(type, pose, yQ);
@@ -366,7 +378,7 @@ function scriptPose(time, pose, state) {
 }
 
 function simulateRally(t) {
-  const body = new PlayerBody({ handed: hand });
+  const body = newBody();
   const pose = makePose();
   const state = {};
   const n = Math.round(t / DT);
@@ -385,7 +397,7 @@ function loopMode() {
   };
   addEventListener('resize', resize);
   resize();
-  const body = new PlayerBody({ handed: hand });
+  const body = newBody();
   scene.add(body.group);
   const pose = makePose();
   const state = {};

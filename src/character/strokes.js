@@ -595,7 +595,6 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _e = new THREE.Vector3();
-const _n = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _q3 = new THREE.Quaternion();
@@ -617,7 +616,6 @@ export class StrokeLayer {
     this.tA = -0.2;
     this.firedUpTo = -Infinity;
     this.look = new THREE.Vector3();
-    this.lookLocked = false;
     this.lookWeightContact = 0;
     // contact solution (body space)
     this.C = new THREE.Vector3();
@@ -651,13 +649,8 @@ export class StrokeLayer {
     this.polePost = new THREE.Vector3();
     this.poleC = new THREE.Vector3();
     this.reachErr = 0; // > 0 when the contact is beyond reach
-    this.tossBody = new THREE.Vector3();
     this.ankles = [new THREE.Vector3(), new THREE.Vector3()];
     this._footTmp = [new FootState(1), new FootState(-1)];
-  }
-
-  get done() {
-    return !this.active;
   }
 
   // Starts a new stroke instance from the PlayerPose stroke.

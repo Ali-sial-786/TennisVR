@@ -5,7 +5,7 @@
 // PoseParams in body space (see skeleton.js) and is blended by the base layer.
 import * as THREE from 'three';
 import { DIM, chestFrame, shoulderOf } from './skeleton.js';
-import { quatFromYZ, DEG, clamp, lerp, smooth01 } from './ik.js';
+import { quatFromYZ, DEG, lerp, smooth01 } from './ik.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const _a = new THREE.Vector3();
@@ -241,4 +241,3 @@ export function dejectedPose(p, ctx) {
   p.offGripQuat.copy(GRIP.throat);
 }
 
-export { clamp };

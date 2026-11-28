@@ -117,7 +117,7 @@ export class TennisGame {
 
     this.ball = new BallSim({ surface: SURFACE_OF(this.surfaceId) });
     this.racket = new RacketRig({ hand: this.hand, trims: this._trims(opts) });
-    this.toss = new ServeToss({ hand: other(this.hand) === NEAR ? 'left' : this.hand === 'right' ? 'left' : 'right' });
+    this.toss = new ServeToss({ hand: this.hand === 'right' ? 'left' : 'right' });
     this.far = createOpponent({ side: FAR, skill: this.difficulty, surface: SURFACE_OF(this.surfaceId), handed: 'right', rng: this.rng, cooperative: this.mode === 'rally' });
     this.nearAI = this.nearIsHuman ? null : createOpponent({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
     this.names = opts.names || (this.nearIsHuman ? { near: 'YOU', far: `${(SKILL_LABEL[this.difficulty] || 'Club').toUpperCase()} CPU` } : { ...EXHIBITION_NAMES });
@@ -407,20 +407,7 @@ export class TennisGame {
     spinComponents(velocity, spin, _spinOut);
     let serve = false;
     let decision = null;
-    if (this.state === 'toss' && by === this.server) {
-      serve = true;
-      if (this.mode !== 'rally') {
-        this.referee = new Referee({ server: this.server, serveSide: this.serveSide, serveNumber: this.serveNumber });
-        this.referee.onHit(by);
-      }
-      this._setState('live');
-      this.stats.serves++;
-      const k = kmh(speed);
-      this._lastServeKmh = k;
-      this.stats.lastServeKmh = k;
-      if (k > this.stats.bestServeKmh) this.stats.bestServeKmh = k;
-      this._emit({ type: 'serveSpeed', by, kmh: k, serveNumber: this.serveNumber });
-    } else if (this.state === 'ready' && this.mode === 'rally' && by === FAR) {
+    if (this.mode === 'rally' && (this.state === 'ready' || this.state === 'toss') && by === FAR) {
       // practice feed: a rally ball that must land in the near court
       this.referee = new Referee({ server: FAR, serveSide: 'deuce', serveNumber: 1 });
       this.referee.onHit(FAR);
@@ -430,6 +417,17 @@ export class TennisGame {
       this.ballInPlay = true;
       this._setState('live');
       this._emit({ type: 'feed', by });
+    } else if (this.state === 'toss' && by === this.server) {
+      serve = true;
+      this.referee = new Referee({ server: this.server, serveSide: this.serveSide, serveNumber: this.serveNumber });
+      this.referee.onHit(by);
+      this._setState('live');
+      this.stats.serves++;
+      const k = kmh(speed);
+      this._lastServeKmh = k;
+      this.stats.lastServeKmh = k;
+      if (k > this.stats.bestServeKmh) this.stats.bestServeKmh = k;
+      this._emit({ type: 'serveSpeed', by, kmh: k, serveNumber: this.serveNumber });
     } else if (this.state === 'live' && this.referee) {
       decision = this.referee.onHit(by);
     } else if (this.state !== 'live') {
@@ -456,8 +454,14 @@ export class TennisGame {
       human: !!info.human,
       rally: this.referee ? this.referee.rallyLength : 0,
     });
-    if (info.human && !serve) this._board({ info: `${Math.round(kmh(speed))} km/h · ${spinText(_spinOut.topspin)}` });
-    if (serve) this._board({ info: `${by === NEAR && this.nearIsHuman ? 'Your serve' : `${this.names[by]} serve`} ${Math.round(kmh(speed))} km/h`, sub: this.serveNumber === 2 ? '2ND SERVE' : '' });
+    if (serve) {
+      const who = by === NEAR && this.nearIsHuman ? 'Your serve' : `${capitalise(this.names[by])} serve`;
+      this._board({ info: `${who} ${Math.round(kmh(speed))} km/h`, sub: this.serveNumber === 2 ? '2ND SERVE' : '' });
+    } else if (this.mode !== 'serve' && this.referee) {
+      const rally = this.mode === 'rally' ? `RALLY ${this.rally.count + 1}` : `RALLY ${this.referee.rallyLength}`;
+      if (info.human) this._board({ info: `${Math.round(kmh(speed))} km/h · ${spinText(_spinOut.topspin)}`, sub: rally });
+      else this._board({ sub: rally });
+    }
     // the AIs see every new trajectory
     const hs = this._hitState;
     hs.position.copy(this.ball.state.position);
@@ -564,7 +568,7 @@ export class TennisGame {
   _aiAction(ai, a) {
     const side = ai.side;
     if (a.type === 'toss') {
-      if (!(this.state === 'ready' && this.server === side && this.mode !== 'rally')) return;
+      if (!(this.state === 'ready' && this.server === side)) return;
       this.ball.launch(a.position, a.velocity, a.spin || ZERO);
       this.ballHeld = null;
       this.ballInPlay = true;
@@ -575,7 +579,7 @@ export class TennisGame {
     }
     if (a.type !== 'hit') return;
     const servingNow = (this.state === 'toss' || this.state === 'ready') && this.server === side && this.mode !== 'rally';
-    const feeding = this.mode === 'rally' && this.state === 'ready' && side === FAR;
+    const feeding = this.mode === 'rally' && (this.state === 'ready' || this.state === 'toss') && side === FAR;
     if (!(this.state === 'live' || servingNow || feeding)) return;
     if (this.state === 'ready' && servingNow) this._setState('toss'); // served without a toss action
     if (this.ball.active && this.ballHeld === null && this.ball.state.position.distanceTo(a.position) > 0.6) this.stats.aiJumps++;
@@ -717,6 +721,7 @@ export class TennisGame {
     const r = this.referee;
     const rallyLength = r ? r.rallyLength : 0;
     this._emit({ type: 'decision', decision: d, server: this.server, serveSide: this.serveSide, serveNumber: this.serveNumber, rallyLength, margin });
+    if (this.mode === 'match' && d.type === 'point') this._board({ sub: rallyLength >= 3 ? `RALLY ${rallyLength}` : '' });
     this._setState('pointOver');
     this._overTime = GAME.pointOver;
     this._next = 'point';
@@ -746,7 +751,7 @@ export class TennisGame {
       this.stats.lets++;
       this._overTime = GAME.letPause;
       this._next = 'let';
-      this._emit({ type: 'call', text: 'LET', sub: 'First serve'.slice(0, this.serveNumber === 1 ? 11 : 0) || 'Second serve', tone: 'let', seconds: 1.3 });
+      this._emit({ type: 'call', text: 'LET', sub: this.serveNumber === 1 ? 'First serve' : 'Second serve', tone: 'let', seconds: 1.3 });
       this._emit({ type: 'say', text: 'Let' });
       return;
     }
@@ -835,8 +840,11 @@ export class TennisGame {
     }
     switch (this.state) {
       case 'toss':
-        if (this.mode === 'rally') break;
         if (this._tossDeadAt >= 0 ? this.stateTime - this._tossDeadAt >= GAME.tossBounceHold : this.stateTime >= GAME.tossTimeout) {
+          if (this.mode === 'rally') {
+            this._enterRallyReady(false);
+            break;
+          }
           // nobody hit the toss: the ball returns to the server's hand, no penalty
           this.stats.tossRetries++;
           this._emit({ type: 'tossRetry', by: this.server });
@@ -910,11 +918,16 @@ export class TennisGame {
     if (changed) b.version++;
   }
 
+  // Score / practice numbers onto the board. The info strip (last serve or
+  // shot speed) and the accent tag (rally length, 2ND SERVE, FINAL) are set
+  // where those things happen.
   _refreshBoard() {
     if (this.mode === 'match') {
       const s = this.score;
-      const sub = this.state === 'matchOver' ? 'FINAL' : this.serveNumber === 2 && this.state === 'ready' ? '2ND SERVE' : this.board.sub === '2ND SERVE' ? '' : this.board.sub;
-      this._board({ snapshot: s.snapshot(), names: this.names, mode: 'match', sub });
+      const fields = { snapshot: s.snapshot(), names: this.names, mode: 'match' };
+      if (this.state === 'matchOver') fields.sub = 'FINAL';
+      else if (this.state === 'ready') fields.sub = this.serveNumber === 2 ? '2ND SERVE' : '';
+      this._board(fields);
     } else if (this.mode === 'rally') {
       this._board({ snapshot: null, names: this.names, mode: 'rally', info: `Rally ${this.rally.count}`, sub: `BEST ${this.rally.best}` });
     } else {
@@ -935,6 +948,8 @@ export class TennisGame {
     this.events.push(e);
   }
 }
+
+const capitalise = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1).toLowerCase();
 
 function spinText(topspin) {
   const r = Math.round(Math.abs(rpm(topspin)) / 10) * 10;

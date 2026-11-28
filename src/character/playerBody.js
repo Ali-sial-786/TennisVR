@@ -75,7 +75,6 @@ const _cp = new THREE.Vector3();
 const _cq = new THREE.Quaternion();
 const _cqi = new THREE.Quaternion();
 const _z = new THREE.Vector3();
-const _m = new THREE.Matrix4();
 const _x = new THREE.Vector3();
 const _y = new THREE.Vector3();
 const _ank = [new THREE.Vector3(), new THREE.Vector3()];

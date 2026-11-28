@@ -13,15 +13,17 @@
 //   solveToss             velocity for a ball released at `from` to pass
 //                         through `to` after `time` (serve tosses, feeds).
 //
-// How: the flight is the same RK4 stepper as the game (flight.js), run at a
-// coarse 10 ms step for the search (RK4 at 10 ms lands within ~1e-6 m of the
-// 2 ms result), with Hermite interpolation for the exact landing and net
-// crossing. Roots are bracketed and found with Illinois regula falsi; the
-// azimuth is corrected alongside (lateral miss / distance). The answer is
-// then re-flown at the game's 2 ms step and polished if needed, so what the
-// caller gets is what BallSim will do (net contact aside: clearance is
-// reported for the ideal flight, negative when it would hit the net).
-// Typical cost 0.1-0.6 ms per solve in Node.
+// How: the flight is the same RK4 stepper as the game (flight.js). The search
+// runs it at a coarse 25 ms step with Hermite interpolation for the landing
+// and net crossing; over the whole range of tennis shots that agrees with
+// the game's 2 ms step to a few micrometres. Roots are found with safeguarded
+// secant / Illinois steps, started from the vacuum parabola, with the
+// azimuth corrected alongside (lateral miss / distance). The answer is then
+// flown once more at the game's 2 ms step (and polished if it ever needed
+// it), so what the caller gets is what BallSim will do. Net contact is not
+// simulated here: netClearance is for the ideal flight, negative when the
+// ball would hit the net. A flight budget caps the work for impossible
+// requests, which return null.
 import * as THREE from 'three';
 import { AIR, BALL, GRAVITY, netHeightAt } from '../core/constants.js';
 import { stepFlight, spinVector } from './flight.js';
@@ -31,7 +33,7 @@ const R = BALL.radius;
 const DEG = Math.PI / 180;
 
 export const SOLVER_TUNING = {
-  coarseDt: 0.01, // s, search step
+  coarseDt: 0.025, // s, search step
   fineDt: 0.002, // s, verification step (BallSim's sub-step)
   maxSpeed: 75, // m/s, fastest launch solveShotByClearance will consider
   minSpeed: 1,
@@ -40,7 +42,11 @@ export const SOLVER_TUNING = {
   clearTol: 0.002, // m, internal clearance tolerance
   acceptLand: 0.03, // m, final acceptance (else null)
   acceptClear: 0.02, // m
+  budget: 250, // flights per solve before giving up (null): bounds the worst case
 };
+
+// Work counters (flights flown, RK4 steps taken), for profiling.
+export const SOLVER_STATS = { flights: 0, steps: 0 };
 
 // ---------------------------------------------------------------------------
 // One flight to the first bounce (ground contact of the ball centre at y = R).
@@ -49,6 +55,7 @@ const _st = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin
 const F = { landed: false, t: 0, x: 0, z: 0, vx: 0, vy: 0, vz: 0, apex: 0, netCrossed: false, netX: 0, netY: 0, netT: 0 };
 
 function fly(px, py, pz, vx, vy, vz, wx, wy, wz, dt, env) {
+  SOLVER_STATS.flights++;
   const p = _st.position.set(px, py, pz);
   const v = _st.velocity.set(vx, vy, vz);
   _st.spin.set(wx, wy, wz);
@@ -60,10 +67,10 @@ function fly(px, py, pz, vx, vy, vz, wx, wy, wz, dt, env) {
   const maxT = SOLVER_TUNING.maxFlight;
   while (t < maxT) {
     stepFlight(_st, dt, env);
+    SOLVER_STATS.steps++;
     const x1 = p.x, y1 = p.y, z1 = p.z, u1 = v.x, w1 = v.y, s1 = v.z;
     if (w0 > 0 && w1 <= 0) {
-      const tau = w0 / (w0 - w1);
-      const ya = herm(y0, w0 * dt, y1, w1 * dt, tau);
+      const ya = herm(y0, w0 * dt, y1, w1 * dt, w0 / (w0 - w1));
       if (ya > F.apex) F.apex = ya;
     } else if (y1 > F.apex) F.apex = y1;
     if (!F.netCrossed && ((z0 > 0 && z1 <= 0) || (z0 < 0 && z1 >= 0))) {
@@ -92,8 +99,8 @@ function fly(px, py, pz, vx, vy, vz, wx, wy, wz, dt, env) {
 
 // ---------------------------------------------------------------------------
 // Aim geometry: unit u toward the target, w = u rotated +90 deg about y.
-// A launch direction is u rotated by `psi` about +y; positive psi moves the
-// landing by about +d*psi along w.
+// A launch direction is u rotated by `psi` about +y; a small positive psi
+// moves the landing by about +d*psi along w.
 
 function makeAim(from, target, topspin, sidespin, gyro, env) {
   const dx = target.x - from.x;
@@ -101,18 +108,22 @@ function makeAim(from, target, topspin, sidespin, gyro, env) {
   const d = Math.hypot(dx, dz);
   return {
     from, target, d, ux: dx / d, uz: dz / d, wx: dz / d, wz: -dx / d,
+    chord: Math.atan2(R - from.y, d), // elevation of the straight line to the target
     topspin, sidespin, gyro, env,
-    fwd: 0, lat: 0, // last errors (m)
-    hx: 0, hz: 0, // last launch direction
+    fwd: 0, lat: 0, // landing error along u and w (m), last shot
+    hx: 0, hz: 0, // launch direction, last shot
+    budget: 0,
   };
 }
 
+const OUT_OF_BUDGET = { reason: 'solver budget exhausted' };
 const _h = new THREE.Vector3();
 const _w = new THREE.Vector3();
 
 // Fly the shot (speed, elevation theta, azimuth offset psi); sets aim.fwd and
-// aim.lat (landing error along u and w). Returns F.
+// aim.lat. Leaves the flight in F.
 function shoot(aim, speed, theta, psi, dt) {
+  if (--aim.budget < 0) throw OUT_OF_BUDGET;
   const c = Math.cos(psi);
   const s = Math.sin(psi);
   const hx = aim.ux * c + aim.uz * s;
@@ -136,7 +147,7 @@ function shoot(aim, speed, theta, psi, dt) {
   return F;
 }
 
-// Illinois regula falsi on [a, b] with fa, fb of opposite sign.
+// Illinois regula falsi on [a, b] with fa, fb of opposite sign (finite).
 function illinois(fn, a, fa, b, fb, tol, maxIter = 40) {
   let side = 0;
   for (let i = 0; i < maxIter; i++) {
@@ -160,6 +171,54 @@ function illinois(fn, a, fa, b, fb, tol, maxIter = 40) {
   return NaN;
 }
 
+// Root of an increasing function fn on [lo, hi] from a first point (x0, f0)
+// and a slope estimate. fn may return -Infinity / +Infinity where it is not
+// defined below / above the useful range. Secant steps toward the root, kept
+// in the right direction and growth-limited until a bracket is found, then
+// bisection (while an end is infinite) and Illinois. Returns NaN if no root.
+function increasingRoot(fn, x0, f0, slope, lo, hi, tol, minStep, maxStep, edgeTol = 2e-5, firstStep = minStep * 4) {
+  let a = x0;
+  let fa = f0;
+  if (Math.abs(fa) < tol) return a;
+  let step = Number.isFinite(fa) && slope > 0 ? -fa / slope : firstStep;
+  for (let i = 0; i < 30; i++) {
+    const sgn = fa < 0 ? 1 : -1; // increasing: go up if below the root
+    let mag = Math.abs(step);
+    if (!(mag >= minStep)) mag = minStep;
+    if (mag > maxStep) mag = maxStep;
+    let b = a + sgn * mag;
+    if (b > hi) b = hi;
+    if (b < lo) b = lo;
+    if (b === a) return NaN; // pinned at the edge on the wrong side
+    const fb = fn(b);
+    if (Math.abs(fb) < tol) return b;
+    if ((fb < 0) !== (fa < 0)) {
+      // bracketed
+      // While an end is infinite, bisect. If that closes in on the edge of
+      // the solvable range (finite on one side, no solution on the other)
+      // there is no root: stop at edgeTol rather than grind.
+      let p = a, fp = fa, q = b, fq = fb;
+      for (let k = 0; k < 60 && (!Number.isFinite(fp) || !Number.isFinite(fq)); k++) {
+        const m = 0.5 * (p + q);
+        const fm = fn(m);
+        if (Math.abs(fm) < tol) return m;
+        if ((fm < 0) === (fp < 0)) { p = m; fp = fm; } else { q = m; fq = fm; }
+        if (Math.abs(q - p) < edgeTol) return NaN;
+      }
+      return illinois(fn, p, fp, q, fq, tol);
+    }
+    // same side: secant estimate for the next step (else grow it)
+    if (Number.isFinite(fa) && Number.isFinite(fb) && fb !== fa) {
+      const sec = (fb * (b - a)) / (fb - fa);
+      step = Math.min(Math.abs(sec), 4 * Math.abs(b - a));
+      if (!(step > 0)) step = 2 * Math.abs(b - a);
+    } else step = 2 * Math.abs(b - a);
+    a = b;
+    fa = fb;
+  }
+  return NaN;
+}
+
 function result(aim, speed, theta, psi, extra) {
   const ch = Math.cos(theta) * speed;
   const velocity = new THREE.Vector3(ch * aim.hx, Math.sin(theta) * speed, ch * aim.hz);
@@ -171,7 +230,7 @@ function result(aim, speed, theta, psi, extra) {
     spin,
     speed,
     elevation: theta,
-    azimuth: Math.atan2(aim.hx, aim.hz), // direction of travel: (sin az, 0, cos az)
+    azimuth: Math.atan2(aim.hx, aim.hz), // direction of travel is (sin az, 0, cos az)
     flightTime: F.t,
     apex: F.apex,
     netClearance,
@@ -193,7 +252,8 @@ function finite(...xs) {
 const LOW_SCAN = [-60, -40, -25, -15, -9, -5, -2, 1, 4, 7, 10, 14, 18, 23, 28, 34, 40, 47, 55].map((d) => d * DEG);
 const HIGH_SCAN = [86, 80, 74, 68, 62, 56, 50, 45, 40, 35, 30, 25, 20, 15].map((d) => d * DEG);
 
-// Solve elevation (and azimuth) for one branch at fixed speed.
+// Solve elevation (and azimuth) for one branch at fixed speed. On success
+// returns {theta, psi} with F holding the verified 2 ms flight.
 function solveBranch(aim, speed, branch) {
   const T = SOLVER_TUNING;
   const dt = T.coarseDt;
@@ -231,47 +291,39 @@ function solveBranch(aim, speed, branch) {
   }
   if (Number.isNaN(a)) {
     // never reached the target on the scan: check the true maximum range
-    const lo = Math.max(bestT - 7 * DEG, -60 * DEG);
-    const hi = Math.min(bestT + 7 * DEG, 86 * DEG);
-    let x1 = lo + 0.382 * (hi - lo), x2 = lo + 0.618 * (hi - lo);
+    let l = Math.max(bestT - 7 * DEG, -60 * DEG);
+    let h = Math.min(bestT + 7 * DEG, 86 * DEG);
+    let x1 = l + 0.382 * (h - l), x2 = l + 0.618 * (h - l);
     let f1 = fwdAt(x1), f2 = fwdAt(x2);
-    let l = lo, h = hi;
-    for (let i = 0; i < 18 && Math.max(f1, f2) < 0; i++) {
+    for (let i = 0; i < 16 && Math.max(f1, f2) < 0; i++) {
       if (f1 > f2) { h = x2; x2 = x1; f2 = f1; x1 = l + 0.382 * (h - l); f1 = fwdAt(x1); }
       else { l = x1; x1 = x2; f1 = f2; x2 = l + 0.618 * (h - l); f2 = fwdAt(x2); }
     }
     if (Math.max(f1, f2) < 0) return null; // out of range at this speed
-    const tm = f1 > f2 ? x1 : x2;
-    const fm = Math.max(f1, f2);
-    if (branch === 'low') { a = l; fa = fwdAt(l); b = tm; fb = fm; }
-    else { a = h; fa = fwdAt(h); b = tm; fb = fm; }
+    b = f1 > f2 ? x1 : x2;
+    fb = Math.max(f1, f2);
+    a = branch === 'low' ? l : h;
+    fa = fwdAt(a);
     if (fa >= 0) return null;
   }
   let theta = illinois(fwdAt, a, fa, b, fb, T.landTol);
   if (Number.isNaN(theta)) return null;
-  // joint polish of elevation and azimuth; slope from the bracket
-  let slope = (fb - fa) / (b - a);
+  const slope = (fb - fa) / (b - a);
+  // joint polish of elevation and azimuth (sidespin curve); F ends consistent
   const polish = (stepDt, iters) => {
-    for (let i = 0; i < iters; i++) {
+    for (let i = 0; i <= iters; i++) {
       shoot(aim, speed, theta, psi, stepDt);
       if (Math.abs(aim.fwd) < T.landTol && Math.abs(aim.lat) < T.landTol) return true;
-      const f0 = aim.fwd;
-      const dLand = Math.max(1, aim.d + aim.fwd);
-      psi -= aim.lat / dLand;
-      const dth = -f0 / slope;
+      if (i === iters) break;
+      psi -= aim.lat / Math.max(1, aim.d + aim.fwd);
+      const dth = -aim.fwd / slope;
       theta += Math.max(-5 * DEG, Math.min(5 * DEG, dth));
     }
-    shoot(aim, speed, theta, psi, stepDt);
-    return Math.abs(aim.fwd) < T.landTol * 3 && Math.abs(aim.lat) < T.landTol * 3;
+    return Math.abs(aim.fwd) < 3 * T.landTol && Math.abs(aim.lat) < 3 * T.landTol;
   };
   polish(dt, 8);
-  // refresh the slope locally (cheap, improves the fine polish)
-  shoot(aim, speed, theta + 1e-3, psi, dt);
-  const fp = aim.fwd;
-  shoot(aim, speed, theta, psi, dt);
-  if (Math.abs(fp - aim.fwd) > 1e-9) slope = (fp - aim.fwd) / 1e-3;
-  // verify (and if needed polish) with the game's step
-  if (!polish(T.fineDt, 4)) return null;
+  // verify with the game's step (polishes only if it ever disagrees)
+  polish(T.fineDt, 3);
   if (Math.hypot(aim.fwd, aim.lat) > T.acceptLand) return null;
   return { theta, psi };
 }
@@ -282,7 +334,7 @@ function solveBranch(aim, speed, branch) {
 // else high). Returns null if unreachable, or if the chosen solution hits
 // the net and allowNet is false.
 export function solveShot({ from, target, speed, topspin = 0, sidespin = 0, gyro = 0, surface = null, loft = 'low', allowNet = false, env = AIR }) {
-  void surface; // first-bounce landing does not depend on the court
+  void surface; // the first-bounce landing does not depend on the court
   if (!from || !target || !finite(from.x, from.y, from.z, target.x, target.z, speed, topspin, sidespin, gyro)) return null;
   if (!(speed > 0) || from.y < R * 0.5) return null;
   if (Math.hypot(target.x - from.x, target.z - from.z) < 0.2) return null;
@@ -290,9 +342,15 @@ export function solveShot({ from, target, speed, topspin = 0, sidespin = 0, gyro
   const branches = loft === 'any' ? ['low', 'high'] : [loft === 'high' ? 'high' : 'low'];
   let fallback = null;
   for (const br of branches) {
-    const sol = solveBranch(aim, speed, br);
+    aim.budget = SOLVER_TUNING.budget;
+    let sol;
+    try {
+      sol = solveBranch(aim, speed, br);
+    } catch (e) {
+      if (e !== OUT_OF_BUDGET) throw e;
+      sol = null;
+    }
     if (!sol) continue;
-    shoot(aim, speed, sol.theta, sol.psi, SOLVER_TUNING.fineDt);
     const res = result(aim, speed, sol.theta, sol.psi, { loft: br });
     if (res.netClearance >= 0) return res;
     if (allowNet && !fallback) fallback = res;
@@ -303,136 +361,157 @@ export function solveShot({ from, target, speed, topspin = 0, sidespin = 0, gyro
 // ---------------------------------------------------------------------------
 // Speed + elevation from a net clearance.
 
-// For a fixed elevation: find speed (and azimuth) that lands on target.
-// Returns the speed, or -1 if the speed needed is above maxSpeed / the aim is
-// at or below the straight line to the target.
+// For a fixed elevation: the speed (and azimuth, in state.psi) that lands on
+// target; F is left holding that flight. Returns -1 if it needs more than
+// maxSpeed or the aim is at or below the straight line to the target.
 function speedFor(aim, theta, state, dt, maxSpeed) {
   const T = SOLVER_TUNING;
+  // Aimed at or below the target: only backspin lift can bring it there.
+  if (theta <= aim.chord && aim.topspin >= 0) return -1;
   const h = aim.from.y - R;
-  const c = Math.cos(theta);
-  const denom = 2 * c * c * (h + aim.d * Math.tan(theta));
+  const tv = Math.max(theta, aim.chord + DEG); // vacuum speed estimate (start value only)
+  const c = Math.cos(tv);
+  const denom = 2 * c * c * (h + aim.d * Math.tan(tv));
   if (!(denom > 0)) return -1;
   const vVac = aim.d * Math.sqrt(GRAVITY / denom);
+  let lastV = NaN;
+  let lastPsi = NaN;
+  let stale = false;
+  // Fly at speed v, then correct the azimuth for the lateral miss. A big
+  // correction (heavy sidespin) changes the range too (second order in the
+  // angle), so the ball is re-flown with the new aim and older bracket
+  // points are marked stale.
   const fwdAt = (v) => {
-    shoot(aim, v, theta, state.psi, dt);
-    const dLand = Math.max(1, aim.d + aim.fwd);
-    state.psi -= aim.lat / dLand;
-    return aim.fwd;
-  };
-  let v1 = Math.min(maxSpeed, Math.max(T.minSpeed, vVac * state.ratio));
-  let f1 = fwdAt(v1);
-  if (Math.abs(f1) < T.landTol && Math.abs(aim.lat) < T.landTol) return v1;
-  // expand to a bracket
-  let lo = NaN, flo = 0, hi = NaN, fhi = 0;
-  if (f1 < 0) { lo = v1; flo = f1; } else { hi = v1; fhi = f1; }
-  let v = v1;
-  for (let i = 0; i < 30 && (Number.isNaN(lo) || Number.isNaN(hi)); i++) {
-    if (Number.isNaN(hi)) {
-      if (v >= maxSpeed) return -1;
-      v = Math.min(maxSpeed, v * 1.12);
-      const f = fwdAt(v);
-      if (f >= 0) { hi = v; fhi = f; } else { lo = v; flo = f; }
-    } else {
-      if (v <= T.minSpeed) return -1;
-      v = Math.max(T.minSpeed, v / 1.12);
-      const f = fwdAt(v);
-      if (f < 0) { lo = v; flo = f; } else { hi = v; fhi = f; }
+    for (let k = 0; ; k++) {
+      shoot(aim, v, theta, state.psi, dt);
+      lastV = v;
+      lastPsi = state.psi;
+      if (Math.abs(aim.lat) < T.landTol) return aim.fwd;
+      state.psi -= aim.lat / Math.max(1, aim.d + aim.fwd);
+      // range change from the new aim, about lat^2 / 2d: re-fly only when
+      // that matters next to the current miss
+      const shift = (aim.lat * aim.lat) / (2 * Math.max(1, aim.d));
+      if (shift < Math.max(0.5 * T.landTol, 0.1 * Math.abs(aim.fwd)) || k === 3) return aim.fwd;
+      stale = true;
     }
+  };
+  const done = () => Math.abs(aim.fwd) < T.landTol && Math.abs(aim.lat) < T.landTol;
+  let v = Math.min(maxSpeed, Math.max(T.minSpeed, vVac * state.ratio));
+  let f = fwdAt(v);
+  let lo = NaN, flo = 0, hi = NaN, fhi = 0;
+  let pv = NaN, pf = 0;
+  for (let i = 0; i < 30; i++) {
+    if (done()) break;
+    if (stale) {
+      lo = hi = pv = NaN;
+      stale = false;
+    }
+    if (f < 0) { lo = v; flo = f; } else { hi = v; fhi = f; }
+    let next;
+    if (!Number.isNaN(lo) && !Number.isNaN(hi)) {
+      next = (lo * fhi - hi * flo) / (fhi - flo); // false position
+      const span = hi - lo;
+      if (!(next > lo + 0.02 * span && next < hi - 0.02 * span)) next = 0.5 * (lo + hi);
+      if (span < 1e-9) next = v; // converged in speed; only the azimuth is moving
+    } else {
+      // secant slope once there are two points; before that, range ~ v^2.
+      // (Steep downward smashes barely respond to speed: the secant sees it.)
+      let dfdv = (2 * Math.max(aim.d + f, 0.5)) / v;
+      if (!Number.isNaN(pv) && pv !== v) {
+        const sec = (f - pf) / (v - pv);
+        if (sec > 0) dfdv = sec;
+        // short, and more speed carries it less far (heavy backspin on a
+        // steep launch lifts it back): no landing on target at this elevation
+        else if (f < 0 && v > pv) return -1;
+      }
+      pv = v;
+      pf = f;
+      next = v - f / dfdv;
+      next = Math.min(v * 1.6, Math.max(v / 1.6, next));
+      if (next > maxSpeed) {
+        if (v >= maxSpeed) return -1;
+        next = maxSpeed;
+      }
+      if (next < T.minSpeed) {
+        if (v <= T.minSpeed) return -1;
+        next = T.minSpeed;
+      }
+    }
+    v = next;
+    f = fwdAt(v);
   }
-  if (Number.isNaN(lo) || Number.isNaN(hi)) return -1;
-  let vs = illinois(fwdAt, lo, flo, hi, fhi, T.landTol);
-  if (Number.isNaN(vs)) return -1;
-  // the azimuth kept moving during the search: settle it
-  for (let i = 0; i < 4 && Math.abs(aim.lat) >= T.landTol; i++) {
-    const f = fwdAt(vs);
-    const dfdv = (fhi - flo) / (hi - lo);
-    if (dfdv > 0) vs -= f / dfdv;
-  }
-  shoot(aim, vs, theta, state.psi, dt);
-  state.ratio = vs / vVac;
-  return vs;
+  if (!done()) return -1;
+  if (lastV !== v || lastPsi !== state.psi) shoot(aim, v, theta, state.psi, dt);
+  state.ratio = v / vVac;
+  return v;
 }
 
 // Launch velocity that passes the net with the ball's bottom `clearance`
 // above the net top and lands (first bounce) on `target`. `from` and
 // `target` must be on opposite sides of the net. Returns null if no launch up
-// to SOLVER_TUNING.maxSpeed (or opts.maxSpeed) does it.
+// to maxSpeed does it (e.g. a smash with a tiny clearance landing deep:
+// the path would have to curve upward).
 export function solveShotByClearance({ from, target, clearance, topspin = 0, sidespin = 0, gyro = 0, surface = null, env = AIR, maxSpeed = SOLVER_TUNING.maxSpeed }) {
   void surface;
   const T = SOLVER_TUNING;
   if (!from || !target || !finite(from.x, from.y, from.z, target.x, target.z, clearance, topspin, sidespin, gyro)) return null;
   if (!(from.z * target.z < 0) || from.y < R * 0.5 || clearance < -0.5) return null;
   const aim = makeAim(from, target, topspin, sidespin, gyro, env);
+  aim.budget = T.budget;
   const state = { psi: 0, ratio: 1.12 };
 
-  // vacuum parabola through the requested net point and the target: first guess
+  // Vacuum parabola through the requested net point and the target: the
+  // first guess, and the slope d(clearance)/d(elevation) for Newton steps.
   const frac = from.z / (from.z - target.z);
   const sn = frac * aim.d;
   const xn = from.x + frac * (target.x - from.x);
   const y0 = from.y;
   const yn = netHeightAt(xn) + R + clearance;
-  const chord = Math.atan2(R - y0, aim.d);
+  const chord = aim.chord;
   const B = (aim.d * (yn - y0) / sn - (R - y0)) / (aim.d * (aim.d - sn));
-  let theta0 = B > 0 ? Math.atan((yn - y0) / sn + sn * B) : chord + 2 * DEG;
-  const thMin = chord + 0.2 * DEG;
+  // gravity bends every path below the straight line to the target, unless
+  // heavy backspin lifts it (a hard slice can out-lift gravity)
+  const thMin = chord + (topspin < 0 ? -8 : 0.2) * DEG;
   const thMax = 85 * DEG;
-  theta0 = Math.min(thMax - DEG, Math.max(thMin + DEG, theta0 + (topspin > 0 ? 1.5 : 0.5) * DEG));
+  let theta0 = B > 0 ? Math.atan((yn - y0) / sn + sn * B) : chord + 2 * DEG;
+  theta0 = Math.min(thMax - DEG, Math.max(thMin + 0.5 * DEG, theta0 + (topspin > 0 ? 1.5 : 0.5) * DEG));
+  const slopeAt = (th) => (sn * (1 - sn / aim.d)) / (Math.cos(th) * Math.cos(th));
 
-  // G(theta) = clearance(theta) - wanted; +-Infinity when the speed is out of range
+  // G(theta) = clearance(theta) - wanted; -Inf / +Inf where no speed works
   let lastSpeed = 0;
+  let lastTheta = NaN;
+  let lastDt = 0;
   const G = (theta, dt) => {
     const v = speedFor(aim, theta, state, dt, maxSpeed);
+    lastTheta = NaN;
     if (v < 0) return theta < 40 * DEG ? -Infinity : Infinity;
     lastSpeed = v;
+    lastTheta = theta;
+    lastDt = dt;
     if (!F.netCrossed) return Infinity;
     return F.netY - R - netHeightAt(F.netX) - clearance;
   };
 
-  const solveOuter = (dt, th0, step) => {
-    let a = th0;
-    let fa = G(a, dt);
-    if (Math.abs(fa) < T.clearTol) return a;
-    let dir = fa < 0 ? 1 : -1;
-    let b = a;
-    let fb = fa;
-    let s = step;
-    for (let i = 0; i < 24; i++) {
-      b = Math.min(thMax, Math.max(thMin, a + dir * s));
-      fb = G(b, dt);
-      if (Math.abs(fb) < T.clearTol) return b;
-      if (Math.sign(fb) !== Math.sign(fa)) break;
-      if (b === thMax || b === thMin) return NaN;
-      a = b;
-      fa = fb;
-      s *= 1.7;
-    }
-    if (Math.sign(fb) === Math.sign(fa)) return NaN;
-    // bisection while an end is infinite, then Illinois
-    for (let i = 0; i < 60 && (!Number.isFinite(fa) || !Number.isFinite(fb)); i++) {
-      const m = 0.5 * (a + b);
-      const fm = G(m, dt);
-      if (Math.abs(fm) < T.clearTol) return m;
-      if (Math.sign(fm) === Math.sign(fa)) { a = m; fa = fm; } else { b = m; fb = fm; }
-      if (Math.abs(b - a) < 1e-9) return NaN;
-    }
-    return illinois((th) => G(th, dt), a, fa, b, fb, T.clearTol);
-  };
-
-  let theta = solveOuter(T.coarseDt, theta0, 2 * DEG);
-  if (Number.isNaN(theta)) return null;
-  // verify / polish with the game's step
-  let g = G(theta, T.fineDt);
-  if (Math.abs(g) >= T.clearTol) {
-    theta = solveOuter(T.fineDt, theta, 0.05 * DEG);
+  try {
+    const g0 = G(theta0, T.coarseDt);
+    let theta = increasingRoot((th) => G(th, T.coarseDt), theta0, g0, slopeAt(theta0), thMin, thMax, T.clearTol, 0.02 * DEG, 12 * DEG, 2e-5, DEG);
     if (Number.isNaN(theta)) return null;
-    g = G(theta, T.fineDt);
+    // verify with the game's step; polish only if it disagrees
+    let g = G(theta, T.fineDt);
+    if (!(Math.abs(g) < T.clearTol)) {
+      theta = increasingRoot((th) => G(th, T.fineDt), theta, g, slopeAt(theta), thMin, thMax, T.clearTol, 1e-4 * DEG, 2 * DEG);
+      if (Number.isNaN(theta)) return null;
+      g = G(theta, T.fineDt);
+    }
+    if (lastTheta !== theta || lastDt !== T.fineDt) return null;
+    if (!F.landed || Math.hypot(aim.fwd, aim.lat) > T.acceptLand) return null;
+    const res = result(aim, lastSpeed, theta, state.psi, {});
+    if (!(Math.abs(res.netClearance - clearance) <= T.acceptClear)) return null;
+    return res;
+  } catch (e) {
+    if (e === OUT_OF_BUDGET) return null;
+    throw e;
   }
-  const speed = lastSpeed;
-  shoot(aim, speed, theta, state.psi, T.fineDt);
-  if (!F.landed || Math.hypot(aim.fwd, aim.lat) > T.acceptLand) return null;
-  const res = result(aim, speed, theta, state.psi, {});
-  if (!(Math.abs(res.netClearance - clearance) <= T.acceptClear)) return null;
-  return res;
 }
 
 // ---------------------------------------------------------------------------
@@ -449,7 +528,7 @@ export function solveToss({ from, to, time, spin = null, env = AIR }) {
   out.y += 0.5 * GRAVITY * time;
   const n = Math.max(1, Math.ceil(time / SOLVER_TUNING.fineDt));
   const dt = time / n;
-  for (let it = 0; it < 4; it++) {
+  for (let it = 0; it < 5; it++) {
     _ts.position.copy(from);
     _ts.velocity.copy(out);
     if (spin) _ts.spin.copy(spin);
@@ -458,7 +537,7 @@ export function solveToss({ from, to, time, spin = null, env = AIR }) {
     const ex = to.x - _ts.position.x;
     const ey = to.y - _ts.position.y;
     const ez = to.z - _ts.position.z;
-    if (Math.abs(ex) + Math.abs(ey) + Math.abs(ez) < 1e-6) break;
+    if (Math.abs(ex) + Math.abs(ey) + Math.abs(ez) < 1e-7) break;
     out.x += ex / time;
     out.y += ey / time;
     out.z += ez / time;

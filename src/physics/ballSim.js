@@ -300,7 +300,7 @@ export class BallSim {
       if (kind === EV_STOP) break;
       const g = this._gap(kind);
       const rate = this._gapRate;
-      if (it === 4 || Math.abs(g) < 1e-11 || !(rate < 0)) break;
+      if (it === 6 || Math.abs(g) < 1e-14 || !(rate < 0)) break;
       let tn = t - g / (rate * remaining);
       if (tn < 0) tn = 0;
       else if (tn > 1) tn = 1;

@@ -73,8 +73,8 @@ const forehand = {
   handFrac: 0.3,
   rise: (ts) => (ts >= 0 ? lerp(10, 34, ts) : 10 + 18 * ts),
   face: (ts) => (ts >= 0 ? -lerp(2, 8, ts) : -4 * ts),
-  droop: (y) => clamp(lerp(34, 4, (y - 0.4) / 1.2), -6, 36),
-  reach: [0.3, 0.53],
+  droop: (y) => clamp(lerp(26, -6, (y - 0.4) / 1.2), -10, 30),
+  reach: [0.43, 0.54],
   // elbow at contact: down and back, a little out
   contactPole: [0.35, -1, -0.35],
   adapt: { lowDrop: 0.42, lowPitch: 22, highRise: 0.05, highBend: -10 },
@@ -94,10 +94,10 @@ const forehand = {
   ],
   pre: [
     R(-0.77, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
-    R(-0.55, 'chest', [0.12, -0.2, 0.33], [-0.15, 0.85, 0.5], [0.95, 0.1, 0.1], [0.5, -1, -0.3]),
-    R(-0.4, 'body', [0.36, 1.32, -0.12], [0.18, 0.88, -0.44], [0.7, -0.3, 0.5], [0.4, -0.7, -0.7]),
-    R(-0.3, 'body', [0.44, 1.22, -0.2], [0.25, 0.3, -0.92], [0.4, -0.9, 0.2], [0.35, -0.8, -0.6], [0.2, 0.4, 0]),
-    R(-0.22, 'body', [0.4, 0.98, -0.16], [0.22, -0.42, -0.88], [0.1, -0.9, 0.42], [0.35, -0.9, -0.45], [0.3, 0.8, 0.2]),
+    R(-0.58, 'chest', [0.14, -0.18, 0.3], [-0.1, 0.85, 0.5], [0.95, 0.1, 0.1], [0.5, -1, -0.3]),
+    R(-0.44, 'body', [0.34, 1.36, -0.14], [0.15, 0.9, -0.4], [0.9, -0.25, 0.3], [0.4, -0.7, -0.7]),
+    R(-0.32, 'body', [0.42, 1.14, -0.2], [0.2, -0.2, -0.96], [0.5, -0.85, 0.1], [0.35, -0.8, -0.6], [0.2, 0.4, 0]),
+    R(-0.22, 'body', [0.38, 0.97, -0.13], [0.15, -0.62, -0.77], [0.1, -0.78, 0.62], [0.35, -0.9, -0.45], [0.3, 0.8, 0.2]),
   ],
   post: [
     R(0.14, 'body', [0.02, 1.36, 0.5], [-0.75, 0.55, -0.35], [-0.1, -0.6, 0.6], [0.6, -0.3, 0.1], [0.2, 0.4, 0.2]),
@@ -108,10 +108,10 @@ const forehand = {
   off: [
     O(-0.77, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
     O(-0.5, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
-    O(-0.36, 0, 'body', [0.42, 1.36, 0.36], [1, 0.15, 0.1], [0, -0.3, -1], [-0.2, -1, 0.2]),
-    O(-0.2, 0, 'body', [0.36, 1.32, 0.42], [1, 0.1, 0.2], [0, -0.3, -1], [-0.2, -1, 0.2]),
-    O(-0.06, 0, 'body', [0.0, 1.22, 0.36], [0.6, 0.2, 0.6], [-0.4, -0.5, -0.7], [-0.6, -1, 0]),
-    O(0.08, 0, 'body', [-0.28, 1.12, 0.16], [0.2, 0.2, 1], [-0.9, -0.3, 0], [-0.6, -1, -0.4]),
+    O(-0.38, 0, 'body', [0.74, 1.36, 0.34], [1, 0.05, 0.1], [0, -0.3, -1], [-0.1, -1, 0.5]),
+    O(-0.2, 0, 'body', [0.7, 1.3, 0.46], [1, 0.0, 0.25], [0, -0.3, -1], [-0.1, -1, 0.5]),
+    O(-0.06, 0, 'body', [0.06, 1.24, 0.38], [0.6, 0.2, 0.6], [-0.4, -0.5, -0.7], [-0.6, -1, 0]),
+    O(0.08, 0, 'body', [-0.26, 1.14, 0.18], [0.2, 0.2, 1], [-0.9, -0.3, 0], [-0.6, -1, -0.4]),
     O(0.22, 0.6, 'body', [-0.22, 1.38, 0.26], [0.3, 0.7, 0.6], [0.9, 0.0, -0.3], [-0.6, -1, -0.2]),
     O(0.32, 1, 'chest', [-0.2, 0.0, 0.25], [0.2, 0.6, 0.7], [0.9, 0, -0.3], [-0.6, -1, -0.2]),
     O(0.5, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
@@ -139,8 +139,8 @@ const backhand = {
   handFrac: 0.32,
   rise: (ts) => (ts >= 0 ? lerp(8, 30, ts) : 8 + 16 * ts),
   face: (ts) => (ts >= 0 ? -lerp(1, 7, ts) : -4 * ts),
-  droop: (y) => clamp(lerp(30, 0, (y - 0.4) / 1.0), -8, 34),
-  reach: [0.28, 0.53],
+  droop: (y) => clamp(lerp(26, -4, (y - 0.4) / 1.0), -8, 30),
+  reach: [0.38, 0.54],
   contactPole: [-0.1, -1, -0.2],
   adapt: { lowDrop: 0.42, lowPitch: 20, highRise: 0.05, highBend: 8 },
   trunk: [
@@ -159,8 +159,8 @@ const backhand = {
   ],
   pre: [
     R(-0.77, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
-    R(-0.52, 'body', [-0.3, 1.12, 0.0], [-0.22, 0.75, -0.62], [0.6, 0.5, 0.6], [0.3, -1, 0.2]),
-    R(-0.36, 'body', [-0.36, 1.12, -0.16], [-0.25, 0.62, -0.74], [0.5, 0.6, 0.6], [0.4, -1, 0.2]),
+    R(-0.52, 'body', [-0.28, 1.04, 0.02], [-0.2, 0.7, -0.68], [0.6, 0.55, 0.6], [0.3, -1, 0.2]),
+    R(-0.36, 'body', [-0.34, 1.02, -0.14], [-0.22, 0.55, -0.8], [0.5, 0.65, 0.55], [0.4, -1, 0.2]),
     R(-0.22, 'body', [-0.3, 0.92, -0.18], [-0.25, -0.35, -0.9], [0.3, -0.85, 0.35], [0.3, -1, 0], [0.3, 0.8, 0.2]),
   ],
   post: [
@@ -353,6 +353,8 @@ const overhead = {
   offGrip: 'throat',
   tA: -0.13,
   tB: 0.16,
+  jump: 0.42,
+  airScale: (y) => clamp((y - 2.05) / 0.7, 0.15, 1.15),
   speed: [30, 46],
   handFrac: 0.28,
   rise: () => -3,
@@ -398,12 +400,16 @@ const overhead = {
     steps: [
       { t: -0.8, foot: 0, to: [0.3, -0.34, 80], rel: 0.2, dur: 0.24, h: 0.07 },
       { t: -0.6, foot: 1, to: [-0.12, 0.16, 45], rel: 0.2, dur: 0.22, h: 0.05 },
+      // scissor kick: push off the back leg, the legs switch in the air,
+      // land on the off foot, then the hitting leg comes through
+      { t: -0.2, foot: 0, to: [0.22, 0.28, 30], rel: 0.1, dur: 0.64, h: 0.44, toe: 0.5, air: true },
+      { t: -0.16, foot: 1, to: [-0.16, -0.12, 40], rel: 0.1, dur: 0.4, h: 0.36, toe: 0.4, air: true },
     ],
-    lock: [-0.4, 0.25],
-    heel: { hit: [[-0.2, 0], [-0.02, 30], [0.12, 50]], off: [[0, 0]] },
-    pivot: { hit: [-0.12, 0.3], off: [-1, -1] },
-    pivotYaw: { hit: [[-0.1, 0], [0.2, 40]], off: [[0, 0]] },
-    recover: [{ t: 0.12, foot: 0, to: [0.18, 0.24, 20], rel: 0.1, dur: 0.3, h: 0.16 }],
+    lock: [-0.4, 0.45],
+    heel: { hit: [[-0.3, 0], [-0.18, 30]], off: [[-0.3, 0], [-0.14, 25]] },
+    pivot: { hit: [-1, -1], off: [-1, -1] },
+    pivotYaw: { hit: [[0, 0]], off: [[0, 0]] },
+    recover: [],
   },
   look: [-0.5, 0.12],
 };
@@ -419,6 +425,7 @@ const serve = {
   offGrip: 'throat',
   tA: -0.12,
   tB: 0.17,
+  jump: 0.3,
   speed: [30, 50],
   handFrac: 0.26,
   rise: (ts) => lerp(4, 28, clamp(ts, 0, 1)),
@@ -480,8 +487,8 @@ const serve = {
       // platform: the back foot slides up beside the front foot while loading
       { t: -1.15, foot: 0, to: [0.06, -0.08, 80], rel: 0, dur: 0.32, h: 0.025 },
       // leg drive: both feet leave the ground, land on the front foot in the court
-      { t: -0.09, foot: 1, to: [0.0, 0.64, 30], rel: 0, dur: 0.3, h: 0.24, toe: 0.5 },
-      { t: -0.1, foot: 0, to: [0.3, 0.42, 40], rel: 0, dur: 0.52, h: 0.34, toe: 0.6 },
+      { t: -0.14, foot: 1, to: [0.0, 0.62, 30], rel: 0, dur: 0.38, h: 0.28, toe: 0.5, air: true },
+      { t: -0.15, foot: 0, to: [0.3, 0.42, 40], rel: 0, dur: 0.6, h: 0.4, toe: 0.6, air: true },
     ],
     lock: [-1.4, 0.5],
     heel: { hit: [[-0.9, 0], [-0.6, 25], [-0.3, 35]], off: [[-0.7, 0], [-0.35, 18], [-0.2, 30]] },
@@ -593,6 +600,7 @@ const _q2 = new THREE.Quaternion();
 const _q3 = new THREE.Quaternion();
 const _qi = new THREE.Quaternion();
 const _sh = new THREE.Vector3();
+const _w = new THREE.Vector3();
 const _palm = new THREE.Vector3();
 
 export class StrokeLayer {
@@ -704,6 +712,16 @@ export class StrokeLayer {
     applyTrunk(p, _tr);
   }
 
+  // serve/overhead: the shoulder girdle rises with the arm above the head
+  girdleAt(tau, out) {
+    out.set(0, 0, 0);
+    if (this.type === 'serve' || this.type === 'overhead') {
+      const up = ramp(tau, this.def.start + 0.6, -0.4) * (1 - ramp(tau, 0.1, 0.4));
+      out.set(0, 0.05 * up, 0.012 * up);
+    }
+    return out;
+  }
+
   adaptEnvelope(tau) {
     const def = this.def;
     return ramp(tau, def.start, def.start + 0.35) * (1 - ramp(tau, def.end - 0.25, def.end));
@@ -751,72 +769,36 @@ export class StrokeLayer {
     this.n.copy(_e).multiplyScalar(Math.cos(gamma));
     this.n.y = Math.sin(gamma);
 
-    // lunge: shift the pelvis toward a ball beyond comfortable reach
-    this.lunge.set(0, 0, 0);
-    this.lungeDrop = 0;
-    const comfy = def.reach[1] + REACH_G * 0.92;
-    for (let it = 0; it < 3; it++) {
-      this.trunkAt(0, _P);
-      _P.girdleHit.set(0, 0, 0);
-      shoulderOf(_P, 1, _sh);
-      _a.subVectors(this.C, _sh);
-      const dist = _a.length();
-      const excess = dist - comfy;
-      if (excess <= 0.005) break;
-      _a.multiplyScalar(excess / dist);
-      this.lunge.x = clamp(this.lunge.x + _a.x, -0.45, 0.45);
-      this.lunge.z = clamp(this.lunge.z + _a.z, -0.3, 0.45);
-      const maxRise = this.type === 'serve' || this.type === 'overhead' ? 0.25 : 0.08;
-      this.lungeDrop = clamp(this.lungeDrop - _a.y, -maxRise, 0.3);
-    }
-    this.trunkAt(0, _P);
-    shoulderOf(_P, 1, _sh);
-
-    // shaft direction in the string plane, as close to the stroke's natural
-    // droop as the reach allows
+    // string plane basis: e_side (toward the stroke's side), e_up
     const sideSign = def.side;
     _a.crossVectors(UP, this.n);
     if (_a.lengthSq() < 1e-6) _a.set(1, 0, 0);
-    _a.normalize().multiplyScalar(sideSign); // e_side
-    _b.crossVectors(this.n, _a).multiplyScalar(sideSign); // e_up (keeps pointing up)
+    _a.normalize().multiplyScalar(sideSign);
+    _b.crossVectors(this.n, _a).multiplyScalar(sideSign);
     if (_b.y < 0) _b.negate();
     const phi0 = -def.droop(this.C.y) * DEG;
-    const [dmin, dmax] = def.reach;
-    const viol = (phi) => {
-      const d = this.wristDist(phi, _a, _b);
-      return d < dmin ? dmin - d : d > dmax ? d - dmax : 0;
-    };
+
+    // lunge: when no shaft angle keeps the wrist within reach, shift the
+    // pelvis (and the whole upper body) toward the ball and try again
+    this.lunge.set(0, 0, 0);
+    this.lungeDrop = 0;
+    const maxRise = def.jump ?? 0.05;
     let best = phi0;
-    let v0 = viol(phi0);
-    if (v0 > 0) {
-      let found = null;
-      let bestV = v0;
-      const step = 3 * DEG;
-      for (let k = 1; k <= 55 && found === null; k++) {
-        for (const s of [1, -1]) {
-          const ph = phi0 + s * k * step;
-          const vv = viol(ph);
-          if (vv < bestV) {
-            bestV = vv;
-            best = ph;
-          }
-          if (vv === 0) {
-            // refine toward phi0
-            let lo = ph - s * step;
-            let hi = ph;
-            for (let r = 0; r < 8; r++) {
-              const mid = (lo + hi) / 2;
-              if (viol(mid) === 0) hi = mid;
-              else lo = mid;
-            }
-            found = hi;
-            break;
-          }
-        }
-      }
-      if (found !== null) best = found;
-      this.reachErr = found !== null ? 0 : bestV;
-    } else this.reachErr = 0;
+    this.girdleAt(0, _P.girdleHit);
+    for (let it = 0; it < 4; it++) {
+      this.trunkAt(0, _P);
+      shoulderOf(_P, 1, _sh);
+      best = this.searchShaft(phi0, _a, _b);
+      if (this.reachErr <= 0.002) break;
+      this.wristAt(best, _a, _b, _w);
+      _w.sub(_sh);
+      const d = _w.length();
+      const push = d > this.def.reach[1] ? this.reachErr + 0.012 : -(this.reachErr + 0.012); // too far / too cramped
+      _w.multiplyScalar(push / Math.max(d, 1e-6));
+      this.lunge.x = clamp(this.lunge.x + _w.x, -0.45, 0.45);
+      this.lunge.z = clamp(this.lunge.z + _w.z, -0.3, 0.5);
+      this.lungeDrop = clamp(this.lungeDrop - _w.y, -maxRise, 0.32);
+    }
     this.contactShaft(best, _a, _b, this.aC);
     quatFromYZ(this.aC, this.n, this.Qc);
     this.Hc.copy(this.C).addScaledVector(this.aC, -REACH_G);
@@ -837,6 +819,53 @@ export class StrokeLayer {
 
   contactShaft(phi, eSide, eUp, out) {
     return out.copy(eSide).multiplyScalar(Math.cos(phi)).addScaledVector(eUp, Math.sin(phi)).normalize();
+  }
+
+  // Shaft angle in the string plane nearest phi0 that keeps the wrist inside
+  // the stroke's reach window from the shoulder (_sh). Sets this.reachErr.
+  searchShaft(phi0, eSide, eUp) {
+    let best = phi0;
+    const v0 = this.violation(phi0, eSide, eUp);
+    this.reachErr = 0;
+    if (v0 <= 0) return best;
+    let bestV = v0;
+    const step = 3 * DEG;
+    for (let k = 1; k <= 55; k++) {
+      for (let si = 0; si < 2; si++) {
+        const s = si === 0 ? 1 : -1;
+        const ph = phi0 + s * k * step;
+        const vv = this.violation(ph, eSide, eUp);
+        if (vv < bestV) {
+          bestV = vv;
+          best = ph;
+        }
+        if (vv === 0) {
+          // refine back toward phi0
+          let lo = ph - s * step;
+          let hi = ph;
+          for (let r = 0; r < 8; r++) {
+            const mid = (lo + hi) / 2;
+            if (this.violation(mid, eSide, eUp) === 0) hi = mid;
+            else lo = mid;
+          }
+          return hi;
+        }
+      }
+    }
+    this.reachErr = bestV;
+    return best;
+  }
+
+  wristAt(phi, eSide, eUp, out) {
+    this.wristDist(phi, eSide, eUp);
+    return out.copy(_e);
+  }
+
+  // How far the wrist would be outside the stroke's reach window at contact
+  violation(phi, eSide, eUp) {
+    const d = this.wristDist(phi, eSide, eUp);
+    const r = this.def.reach;
+    return d < r[0] ? r[0] - d : d > r[1] ? d - r[1] : 0;
   }
 
   wristDist(phi, eSide, eUp) {
@@ -931,13 +960,8 @@ export class StrokeLayer {
     this.trunkAt(tau, p);
     p.headPitch = 0;
     p.lookWeight = 1;
-    p.girdleHit.set(0, 0, 0);
+    this.girdleAt(tau, p.girdleHit);
     p.girdleOff.set(0, 0, 0);
-    // serve/overhead: the shoulder girdle rises with the arm above the head
-    if (def.side > 0 && (this.type === 'serve' || this.type === 'overhead')) {
-      const up = ramp(tau, def.start + 0.6, -0.4) * (1 - ramp(tau, 0.1, 0.4));
-      p.girdleHit.set(0, 0.035 * up, 0.01 * up);
-    }
 
     // racket
     if (stroke.t < this.tA) {
@@ -1017,13 +1041,15 @@ export class StrokeLayer {
     r.yawTol = 40 * DEG;
     r.stepHeight = 0.07;
     // scripted steps whose time has come
-    for (const ev of def.events) {
+    for (let k = 0; k < def.events.length; k++) {
+      const ev = def.events[k];
       if (ev.t > this.firedUpTo && ev.t <= tau) {
         if (tau - ev.t > ev.dur * 0.8) continue; // too late to play it
         _a.set(ev.to[0] + _d.x * ev.rel, 0, ev.to[1] + _d.z * ev.rel);
         const yaw = ev.to[2] * DEG;
         _b.set(Math.sin(yaw), 0, Math.cos(yaw));
-        stepper.stepTo(ev.foot, root, _a, _b, ev.dur - (tau - ev.t), ev.h, ev.toe ?? 0);
+        const h = ev.air && def.airScale ? ev.h * def.airScale(this.C.y) : ev.h;
+        stepper.stepTo(ev.foot, root, _a, _b, ev.dur - (tau - ev.t), h, ev.toe ?? 0);
       }
     }
     this.firedUpTo = Math.max(this.firedUpTo, tau);

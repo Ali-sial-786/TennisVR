@@ -9,7 +9,12 @@
 //           direction (topspin dips, backspin floats, sidespin curves). Only
 //           the spin component perpendicular to the velocity makes lift, so
 //           the spin parameter is S = R |w x v^| / |v| and
-//           C_L = min(clMax, S / (2S + 1)) (Cross & Lindsey).
+//           C_L = min(clMax, S / (2S + 1)) (Cross & Lindsey). The min is a
+//           smooth one (width LIFT_KNEE): measured lift saturates smoothly,
+//           and a kink would drop RK4 to 2nd order whenever a ball's spin
+//           parameter crosses the cap (it does, right after most bounces).
+//           It differs from the hard min by <= LIFT_KNEE/2 at the knee and
+//           by < 0.1% at rally spin rates.
 //   decay   dw/dt = -k |v| w (James & Haake found the spin-down rate scales
 //           with w * v), k = AIR.spinDecay.
 //
@@ -51,11 +56,19 @@ function useEnv(env) {
   grav = env.gravity ?? GRAVITY;
 }
 
-// Lift coefficient for spin parameter S = R w_perp / v (Cross & Lindsey).
+// Width of the smooth cap on C_L (see the header).
+export const LIFT_KNEE = 0.01;
+const KNEE2 = LIFT_KNEE * LIFT_KNEE;
+function smoothCap(cl, cap) {
+  const d = cl - cap;
+  return 0.5 * (cl + cap - Math.sqrt(d * d + KNEE2)) + 0.5 * (Math.sqrt(cap * cap + KNEE2) - cap);
+}
+
+// Lift coefficient for spin parameter S = R w_perp / v (Cross & Lindsey),
+// smoothly capped at `cap`.
 export function liftCoefficient(S, cap = AIR.clMax) {
   if (!(S > 0)) return 0;
-  const cl = S / (2 * S + 1);
-  return cl < cap ? cl : cap;
+  return smoothCap(S / (2 * S + 1), cap);
 }
 
 // Derivative of (velocity, spin) for the given velocity and spin.
@@ -74,8 +87,7 @@ function deriv(vx, vy, vz, wx, wy, wz) {
     const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
     if (c > 1e-12) {
       const S = (R * c) / s2;
-      let cl = S / (2 * S + 1);
-      if (cl > clMax) cl = clMax;
+      const cl = smoothCap(S / (2 * S + 1), clMax);
       const f = (kLift * cl * s2) / c; // |a_L| / |w x v|
       ax += f * cx;
       ay += f * cy;

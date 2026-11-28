@@ -25,7 +25,7 @@ export const DIM = Object.freeze({
   spineToChest: 0.2 * H,
   chestToNeck: Object.freeze([0, 0.232 * H, -0.03 * H]),
   neckToHead: Object.freeze([0, 0.1 * H, 0.025 * H]),
-  shoulder: Object.freeze([0.19 * H, 0.208 * H, -0.02 * H]), // shoulder joint from the chest origin
+  shoulder: Object.freeze([0.184 * H, 0.208 * H, -0.02 * H]), // shoulder joint from the chest origin
   upperArm: 0.305 * H,
   forearm: 0.27 * H,
   // point on the racket axis inside the closed fist, in the hand frame
@@ -232,6 +232,25 @@ export class SkeletonSolver {
     return out.copy(foot.ball).addScaledVector(foot.dir, z).setY(foot.ball.y + y);
   }
 
+  // How far the pelvis must come down so both legs reach their ankles.
+  static legDrop(p, ankles, pelvisQuat) {
+    const legMax = (DIM.thigh + DIM.shin) * 0.985;
+    let drop = 0;
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? 1 : -1;
+      _hip.set(side * DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2]).applyQuaternion(pelvisQuat).add(p.pelvis);
+      const a = ankles[i];
+      const dx = _hip.x - a.x;
+      const dz = _hip.z - a.z;
+      const horiz2 = dx * dx + dz * dz;
+      if (horiz2 < legMax * legMax) {
+        const maxY = a.y + Math.sqrt(legMax * legMax - horiz2);
+        if (_hip.y > maxY) drop = Math.max(drop, _hip.y - maxY);
+      }
+    }
+    return drop;
+  }
+
   static footQuat(foot, out) {
     _v.set(foot.dir.x, 0, foot.dir.z);
     if (_v.lengthSq() < 1e-8) _v.set(0, 0, 1);
@@ -251,21 +270,7 @@ export class SkeletonSolver {
     SkeletonSolver.ankleOf(footOff, this.ankles[1]);
     quatYPR(p.pelvisYaw, p.pelvisPitch, p.pelvisBend, quat[BONE.pelvis]);
     pos[BONE.pelvis].copy(p.pelvis);
-    const legMax = (DIM.thigh + DIM.shin) * 0.985;
-    let drop = 0;
-    for (let i = 0; i < 2; i++) {
-      const side = i === 0 ? 1 : -1;
-      _hip.set(side * DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2]).applyQuaternion(quat[BONE.pelvis]).add(pos[BONE.pelvis]);
-      const a = this.ankles[i];
-      const dx = _hip.x - a.x;
-      const dz = _hip.z - a.z;
-      const horiz2 = dx * dx + dz * dz;
-      if (horiz2 < legMax * legMax) {
-        const maxY = a.y + Math.sqrt(legMax * legMax - horiz2);
-        if (_hip.y > maxY) drop = Math.max(drop, _hip.y - maxY);
-      }
-    }
-    pos[BONE.pelvis].y -= drop;
+    pos[BONE.pelvis].y -= SkeletonSolver.legDrop(p, this.ankles, quat[BONE.pelvis]);
 
     // --- trunk FK
     const P = pos[BONE.pelvis];

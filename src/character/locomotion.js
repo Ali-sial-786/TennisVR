@@ -35,7 +35,11 @@ export function gaitTiming(speed, shuffle, walk, out) {
   out.duty = duty;
   out.stance = duty * cycle;
   out.swing = clamp((1 - duty) * cycle, 0.15, 0.4);
-  out.behind = (duty * L) / 2; // how far behind its rest a planted foot gets before it lifts
+  // a running foot lands a little ahead of the hip and leaves well behind it
+  const lead = lerp(0.5, 0.4, ramp(speed, 2, 4.5) * (1 - walk));
+  const len = duty * L; // ground covered while the foot is planted
+  out.lead = len * lead; // landing spot ahead of the rest position
+  out.behind = len * (1 - lead); // how far behind its rest a planted foot gets before it lifts
   return out;
 }
 
@@ -61,6 +65,7 @@ class StepFoot {
     this.lift = 0; // extra height while a hop carries the planted foot
     this.toePoint = 0; // toes pointed down in the air (jumps)
     this.pivotAcc = 0; // stroke pivot already applied to this plant
+    this.kick = 0; // 0 walk/shuffle step .. 1 running heel kick
   }
 }
 
@@ -76,7 +81,7 @@ export class FootRequest {
     this.walk = 0;
     this.auto = 1; // 0 = feet stay planted unless a scripted step moves them
     this.stepHeight = 0.08;
-    this.gait = { stride: 1, duty: 0.6, stance: 0.4, swing: 0.25, behind: 0.2 };
+    this.gait = { stride: 1, duty: 0.6, stance: 0.4, swing: 0.25, behind: 0.2, lead: 0.2 };
     this.yawTol = 32 * DEG;
     this.tol = 0.09;
   }
@@ -92,7 +97,14 @@ export class FootRequest {
     this.walk = r.walk;
     this.auto = r.auto;
     this.stepHeight = r.stepHeight;
-    Object.assign(this.gait, r.gait);
+    const g = this.gait;
+    const o = r.gait;
+    g.stride = o.stride;
+    g.duty = o.duty;
+    g.stance = o.stance;
+    g.swing = o.swing;
+    g.behind = o.behind;
+    g.lead = o.lead;
     this.yawTol = r.yawTol;
     this.tol = r.tol;
     return this;
@@ -121,6 +133,9 @@ export class Stepper {
     this.ready = false;
     this.bobPhase = 0; // swing progress of the stepping foot (for the pelvis bob)
     this.stepping = false;
+    this.phase = 0;
+    this.phaseOn = false;
+    this.leadFoot = 0;
   }
 
   reset(root, req) {
@@ -172,23 +187,46 @@ export class Stepper {
     const g = req.gait;
     let bob = 0;
     let stepping = false;
+    // --- walking / running: a distance-driven gait phase keeps the two feet
+    // exactly half a cycle apart; slow adjustments use the step triggers.
+    const forced = this.feet[0].forced || this.feet[1].forced;
+    const usePhase = speed > (this.phaseOn ? 0.55 : 0.75) && req.auto >= 0.5 && !forced;
+    if (usePhase && !this.phaseOn) this.syncPhase(root, req, speed);
+    this.phaseOn = usePhase;
+    if (usePhase) {
+      const cycle = clamp(g.stride / speed, 0.3, 1.3);
+      this.phase = (this.phase + dt / cycle) % 1;
+      this.updateLead(root, req, speed);
+      for (let i = 0; i < 2; i++) {
+        const f = this.feet[i];
+        const ph = (this.phase + this.offsetOf(i, req)) % 1;
+        if (ph >= g.duty) {
+          const s = (ph - g.duty) / (1 - g.duty);
+          if (!f.swinging) this.lift(f, req, speed, (1 - g.duty) * cycle);
+          f.t = s;
+          f.dur = (1 - g.duty) * cycle;
+        } else if (f.swinging && f.t > 0.5) f.t = 1; // land on the beat
+      }
+    }
     // --- swinging feet
     for (let i = 0; i < 2; i++) {
       const f = this.feet[i];
       if (!f.swinging) continue;
       stepping = true;
-      f.t += dt / f.dur;
+      if (!usePhase || f.forced) f.t += dt / f.dur;
       if (!f.forced) {
         const remain = Math.max(0, 1 - f.t) * f.dur;
         root.bodyToWorld(req.rest[i], f.to);
-        f.to.addScaledVector(vel, remain + g.stance * 0.5).setY(0);
+        f.to.addScaledVector(vel, remain + (speed > 0.05 ? g.lead / speed : 0)).setY(0);
         root.dirBodyToWorld(req.restDir[i], f.toDir).setY(0).normalize();
         this.antiCross(i, root, req);
       }
       const s = clamp(f.t, 0, 1);
       const e = 0.5 - 0.5 * Math.cos(Math.PI * s);
       f.cur.lerpVectors(f.from, f.to, e);
-      f.cur.y = lerp(f.from.y, f.to.y, e) + f.height * Math.pow(Math.sin(Math.PI * s), 0.85);
+      // running: the heel kicks up early in the swing, then the knee drives through
+      const sk = f.forced ? s : Math.pow(s, lerp(1, 0.62, f.kick));
+      f.cur.y = lerp(f.from.y, f.to.y, e) + f.height * Math.pow(Math.sin(Math.PI * sk), 0.85);
       f.curDir.lerpVectors(f.fromDir, f.toDir, e);
       if (f.curDir.lengthSq() < 1e-6) f.curDir.copy(f.toDir);
       f.curDir.normalize();
@@ -217,11 +255,12 @@ export class Stepper {
       let along = 0;
       if (speed > 0.05) along = (_d.x * vel.x + _d.z * vel.z) / speed;
       // push-off: heel peels up as the foot falls behind a moving body
-      const push = speed > 0.4 ? smooth01((-along - 0.05) / 0.3) * 0.45 * ramp(speed, 0.4, 1.5) : 0;
+      const push = speed > 0.4 ? smooth01((-along - 0.05) / Math.max(0.15, g.behind)) * lerp(0.4, 0.75, ramp(speed, 1.5, 4)) * ramp(speed, 0.4, 1.5) : 0;
       f.pitch = lerp(f.pitch, Math.max(req.restPitch[i], push), approach(14, dt));
       f.cur.copy(f.plant);
       f.cur.y += f.lift;
       f.curDir.copy(f.dir);
+      if (usePhase) continue;
       if (req.auto < 0.5) {
         // locked: only an emergency step when the body has left the foot far behind
         if (_d.length() < 0.6) continue;
@@ -244,20 +283,10 @@ export class Stepper {
     if (want >= 0) {
       const f = this.feet[want];
       const o = this.feet[1 - want];
-      const fly = speed > 2.8 && o.swinging && o.t > 0.55; // running flight phase
-      if ((!o.swinging && o.ground > 0.05) || fly) {
-        f.swinging = true;
-        f.forced = false;
-        f.t = 0;
-        f.dur = speed > 0.25 ? g.swing : 0.22;
-        f.height = speed > 0.25 ? req.stepHeight : 0.045;
-        f.toePoint = 0;
-        f.from.copy(f.cur);
-        f.fromDir.copy(f.dir);
-        f.fromPitch = f.pitch;
-        f.to.copy(f.plant);
-        f.toDir.copy(f.dir);
-      }
+      // walking needs a moment of double support; running has a flight phase
+      const runK = ramp(speed, 1.6, 3.2);
+      const fly = speed > 2 && o.swinging && o.t > lerp(0.8, 0.5, runK);
+      if ((!o.swinging && o.ground > lerp(0.05, 0, runK)) || fly) this.lift(f, req, speed, speed > 0.25 ? g.swing : 0.22);
     }
     this.bobPhase = bob;
     this.stepping = stepping;
@@ -270,6 +299,67 @@ export class Stepper {
       o.dir.y = 0;
       o.dir.normalize();
       o.pitch = f.pitch;
+    }
+  }
+
+  lift(f, req, speed, dur) {
+    f.swinging = true;
+    f.forced = false;
+    f.t = 0;
+    f.dur = dur;
+    f.height = speed > 0.25 ? req.stepHeight : 0.045;
+    f.kick = ramp(speed, 2, 4) * (1 - req.shuffle);
+    f.toePoint = 0;
+    f.from.copy(f.cur);
+    f.fromDir.copy(f.dir);
+    f.fromPitch = f.pitch;
+    f.to.copy(f.plant);
+    f.toDir.copy(f.dir);
+  }
+
+  // Entering the phase-driven gait: continue from whatever the feet are doing.
+  syncPhase(root, req, speed) {
+    const g = req.gait;
+    let k = -1;
+    for (let i = 0; i < 2; i++) if (this.feet[i].swinging && !this.feet[i].forced) k = i;
+    this.updateLead(root, req, speed);
+    if (k >= 0) {
+      const ph = g.duty + clamp(this.feet[k].t, 0, 1) * (1 - g.duty);
+      this.phase = (ph - this.offsetOf(k, req) + 2) % 1;
+      return;
+    }
+    // the foot furthest behind the motion lifts first
+    let worst = Infinity;
+    k = 0;
+    const vel = root.velocity;
+    for (let i = 0; i < 2; i++) {
+      root.bodyToWorld(req.rest[i], _w);
+      const along = ((this.feet[i].plant.x - _w.x) * vel.x + (this.feet[i].plant.z - _w.z) * vel.z) / Math.max(speed, 1e-6);
+      if (along < worst) {
+        worst = along;
+        k = i;
+      }
+    }
+    this.phase = (g.duty - this.offsetOf(k, req) + 2) % 1;
+  }
+
+  // Side shuffle is a gallop: the foot on the side of travel leads and the
+  // other closes ~0.3 cycle later; walking and running alternate at 0.5.
+  offsetOf(i, req) {
+    const delta = lerp(0.5, 0.3, clamp(req.shuffle * 1.4, 0, 1));
+    return i === this.leadFoot ? 0 : delta;
+  }
+
+  updateLead(root, req, speed) {
+    root.dirWorldToBody(root.velocity, _v2);
+    const side = _v2.x * req.lat.x + _v2.z * req.lat.z;
+    const lead = side >= 0 ? 0 : 1;
+    if (lead !== this.leadFoot && Math.abs(side) > 0.3 * speed) {
+      // keep the feet where they are in their cycles when the lead changes
+      const old = this.offsetOf(0, req) - this.offsetOf(1, req);
+      this.leadFoot = lead;
+      const now = this.offsetOf(0, req) - this.offsetOf(1, req);
+      if (Math.abs(old - now) > 1e-6) this.phase = (this.phase + (this.leadFoot === 0 ? 0 : -this.offsetOf(0, req)) + 2) % 1;
     }
   }
 
@@ -359,7 +449,10 @@ export class BaseLayer {
     } else this.actionTime += dt;
     const mode = ACTION_MODE[action];
     const kw = approach(5, dt);
-    for (const m of MODES) this.weights[m] += ((m === mode ? 1 : 0) - this.weights[m]) * kw;
+    for (let mi = 0; mi < MODES.length; mi++) {
+      const m = MODES[mi];
+      this.weights[m] += ((m === mode ? 1 : 0) - this.weights[m]) * kw;
+    }
 
     // --- velocity in body space
     root.dirWorldToBody(root.velocity, _vb);
@@ -450,7 +543,8 @@ export class BaseLayer {
     const bobAmp = lerp(0.012, -0.03, this.run) * ramp(speed, 0.3, 1.2);
     c.bob = bobAmp * stepper.bobPhase + splitLift;
     let total = 0;
-    for (const m of MODES) {
+    for (let mi = 0; mi < MODES.length; mi++) {
+      const m = MODES[mi];
       const w = this.weights[m];
       if (w < 0.002) continue;
       const target = total === 0 ? this.params : this.modeParams;
@@ -482,7 +576,8 @@ export class BaseLayer {
   blendRequests(speed, root, stepper) {
     const r = this.req;
     let total = 0;
-    for (const m of MODES) {
+    for (let mi = 0; mi < MODES.length; mi++) {
+      const m = MODES[mi];
       const w = this.weights[m];
       if (w < 0.002) continue;
       const target = total === 0 ? r : _tmpReq;
@@ -491,8 +586,10 @@ export class BaseLayer {
       total += w;
     }
     r.speed = speed;
+    r.shuffle = this.shuffle;
+    r.walk = this.walkGait;
     gaitTiming(speed, this.shuffle, this.walkGait, r.gait);
-    r.stepHeight = lerp(lerp(0.07, 0.05, this.shuffle), 0.13, this.run * ramp(speed, 2, 4.5));
+    r.stepHeight = lerp(lerp(0.07, 0.05, this.shuffle), 0.26, this.run * ramp(speed, 2, 4.5));
     r.stepHeight = lerp(r.stepHeight, 0.06, this.walkGait);
   }
 

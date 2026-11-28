@@ -1,0 +1,304 @@
+// Character tests: the animated racket must meet the ball. For every stroke,
+// both hands and contact points across the comfortable range, the string-bed
+// centre is on pose.stroke.contactPoint at t = 0, moving the right way at a
+// realistic speed with the face toward the target; the serve releases the
+// ball at serveReleasePoint; nothing explodes for silly inputs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { PlayerBody } from '../src/character/playerBody.js';
+import { STROKES, BODY, strokeStart, contactPointFor, forwardOf, hittingSideOf, serveReleasePoint } from '../src/character/strokeSpec.js';
+
+const DT = 1 / 120;
+const DEG = 180 / Math.PI;
+
+function makePose(handed, position = new THREE.Vector3(1.2, 0, -11.2), yaw = 0.15) {
+  return {
+    side: 'far',
+    handed,
+    position: position.clone(),
+    velocity: new THREE.Vector3(),
+    yaw,
+    lookAt: new THREE.Vector3(0, 1, 0),
+    action: 'ready',
+    stroke: null,
+    splitStep: null,
+    ballInHand: false,
+  };
+}
+
+// Plays a stroke from its start; returns head position at t = 0, velocity
+// (central difference over +-2 ms) and the face normal at contact.
+function playStroke(handed, type, { y, side = 0, forward = 0, topspin = 0.5, power = 0.7, swingDir, move } = {}) {
+  const body = new PlayerBody({ handed });
+  const p = makePose(handed);
+  for (let i = 0; i < 40; i++) body.update(DT, p);
+  const c = BODY.contact[type];
+  const C = contactPointFor(type, p.position, p.yaw, handed, y ?? c.idealY);
+  C.addScaledVector(hittingSideOf(p.yaw, handed), side).addScaledVector(forwardOf(p.yaw), forward);
+  const dir = swingDir ? swingDir.clone() : forwardOf(p.yaw).add(new THREE.Vector3(0.1, type === 'serve' ? -0.12 : 0.1, 0)).normalize();
+  if (type === 'serve') {
+    p.action = 'serve';
+    p.ballInHand = true;
+    for (let i = 0; i < 60; i++) body.update(DT, p);
+  } else p.action = 'stroke';
+  const stroke = { type, contactPoint: C, t: strokeStart(type), swingDir: dir, topspin, power };
+  p.stroke = stroke;
+  const t0 = strokeStart(type);
+  const n = Math.round(-t0 / DT);
+  let bad = false;
+  const h = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    stroke.t = t0 + i * DT;
+    if (move) {
+      p.velocity.copy(move);
+      p.position.addScaledVector(move, DT);
+      C.addScaledVector(move, 0); // contact fixed in the world
+    }
+    body.update(DT, p);
+    body.racketHead(h);
+    if (!Number.isFinite(h.x + h.y + h.z)) bad = true;
+  }
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  stroke.t = -0.002;
+  body.update(DT - 0.002, p);
+  body.racketHead(a);
+  stroke.t = 0;
+  body.update(0.002, p);
+  const head = body.racketHead(new THREE.Vector3());
+  const face = body.racketFace(new THREE.Vector3());
+  stroke.t = 0.002;
+  body.update(0.002, p);
+  body.racketHead(b);
+  const vel = b.sub(a).divideScalar(0.004);
+  // finish the stroke too: must stay finite
+  for (let tt = 0.002 + DT; tt < STROKES[type].follow + 0.3; tt += DT) {
+    stroke.t = tt;
+    if (tt > STROKES[type].follow) p.stroke = null;
+    body.update(DT, p);
+    body.racketHead(h);
+    if (!Number.isFinite(h.x + h.y + h.z)) bad = true;
+  }
+  return { C, head, vel, face, dir, bad, body };
+}
+
+const elevDeg = (v) => Math.asin(v.y / v.length()) * DEG;
+const azimuthDiffDeg = (a, b) => {
+  const x = Math.atan2(a.x, a.z) - Math.atan2(b.x, b.z);
+  return Math.abs(Math.atan2(Math.sin(x), Math.cos(x))) * DEG;
+};
+
+// vertical path of each stroke relative to the outgoing direction (deg)
+const PATH = {
+  forehand: [5, 40],
+  backhand: [5, 40],
+  slice: [-40, -10],
+  forehandVolley: [-22, 2],
+  backhandVolley: [-22, 2],
+  overhead: [-12, 12],
+  serve: [-8, 35],
+};
+const SPEED = {
+  forehand: [18, 33],
+  backhand: [18, 33],
+  slice: [12, 22],
+  forehandVolley: [5, 12],
+  backhandVolley: [5, 12],
+  overhead: [30, 50],
+  serve: [30, 50],
+};
+const SPIN = { slice: -0.7, forehandVolley: -0.2, backhandVolley: -0.2, serve: 0.3, overhead: 0 };
+
+function contactCases(type) {
+  const c = BODY.contact[type];
+  const ys = [c.minY, c.idealY, c.maxY, (c.minY + c.idealY) / 2, (c.idealY + c.maxY) / 2];
+  const cases = [];
+  for (const y of ys) cases.push({ y });
+  for (const [side, forward] of [[0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25], [0.25, 0.25], [-0.25, -0.25]]) cases.push({ y: c.idealY, side, forward });
+  cases.push({ y: c.minY, side: 0.25, forward: 0.25 });
+  cases.push({ y: c.maxY, side: -0.25, forward: -0.25 });
+  cases.push({ y: c.maxY, side: 0.25, forward: 0.25 });
+  return cases;
+}
+
+for (const type of Object.keys(STROKES)) {
+  for (const handed of ['right', 'left']) {
+    test(`${type} (${handed}-handed) meets the contact point with the right racket velocity`, () => {
+      for (const cs of contactCases(type)) {
+        const ts = SPIN[type] ?? 0.5;
+        const r = playStroke(handed, type, { ...cs, topspin: ts });
+        const label = `${type} ${handed} y=${cs.y} side=${cs.side ?? 0} fwd=${cs.forward ?? 0}`;
+        assert.ok(!r.bad, `${label}: NaN in the racket path`);
+        const err = r.head.distanceTo(r.C);
+        assert.ok(err < 0.03, `${label}: string centre ${(err * 100).toFixed(1)} cm from the contact point`);
+        // speed: realistic for the stroke at this power
+        const [lo, hi] = SPEED[type];
+        const speed = r.vel.length();
+        assert.ok(speed > lo * 0.95 && speed < hi * 1.05, `${label}: head speed ${speed.toFixed(1)} m/s`);
+        // heading follows swingDir, vertical path rises/descends as the stroke does
+        assert.ok(azimuthDiffDeg(r.vel, r.dir) < 15, `${label}: heading off by ${azimuthDiffDeg(r.vel, r.dir).toFixed(1)} deg`);
+        const dv = elevDeg(r.vel) - elevDeg(r.dir);
+        const [pl, ph] = PATH[type];
+        assert.ok(dv > pl && dv < ph, `${label}: path ${dv.toFixed(1)} deg vs outgoing`);
+        // within 25 deg of the implied direction (outgoing heading + mid path)
+        const implied = new THREE.Vector3(r.dir.x, 0, r.dir.z).normalize();
+        const e = (elevDeg(r.dir) + (pl + ph) / 2) / DEG;
+        implied.multiplyScalar(Math.cos(e)).setY(Math.sin(e));
+        const ang = r.vel.angleTo(implied) * DEG;
+        assert.ok(ang < 25, `${label}: velocity ${ang.toFixed(1)} deg from the implied direction`);
+        // string bed faces the target: closed for topspin, open for slice/volleys
+        const faceAng = r.face.angleTo(r.dir) * DEG;
+        assert.ok(faceAng < 30, `${label}: face ${faceAng.toFixed(1)} deg from the outgoing direction`);
+        const fe = elevDeg(r.face) - elevDeg(r.dir);
+        if (type === 'forehand' || type === 'backhand') assert.ok(fe < 0, `${label}: face should be closed (${fe.toFixed(1)})`);
+        if (type === 'slice' || type.endsWith('Volley')) assert.ok(fe > 0, `${label}: face should be open (${fe.toFixed(1)})`);
+        r.body.dispose();
+      }
+    });
+  }
+}
+
+test('racket-head speed scales with power', () => {
+  for (const type of ['forehand', 'backhand', 'slice', 'forehandVolley', 'serve']) {
+    const [lo, hi] = SPEED[type];
+    const slow = playStroke('right', type, { power: 0, topspin: SPIN[type] ?? 0.5 }).vel.length();
+    const fast = playStroke('right', type, { power: 1, topspin: SPIN[type] ?? 0.5 }).vel.length();
+    assert.ok(Math.abs(slow - lo) < lo * 0.08 + 0.5, `${type} power 0: ${slow.toFixed(1)}`);
+    assert.ok(Math.abs(fast - hi) < hi * 0.08 + 0.5, `${type} power 1: ${fast.toFixed(1)}`);
+  }
+});
+
+test('contact stays exact while the body is still moving into the ball', () => {
+  for (const type of ['forehand', 'backhand', 'forehandVolley']) {
+    const r = playStroke('right', type, { move: new THREE.Vector3(0.8, 0, 0.3) });
+    assert.ok(r.head.distanceTo(r.C) < 0.03, `${type}: ${(r.head.distanceTo(r.C) * 100).toFixed(1)} cm`);
+  }
+});
+
+test('serve: tossHand() is at serveReleasePoint when the ball is released', () => {
+  for (const handed of ['right', 'left']) {
+    for (const yaw of [0, Math.PI, 0.4]) {
+      const body = new PlayerBody({ handed });
+      const p = makePose(handed, new THREE.Vector3(-2.1, 0, 12.2), yaw);
+      p.action = 'serve';
+      p.ballInHand = true;
+      for (let i = 0; i < 90; i++) body.update(DT, p);
+      const C = contactPointFor('serve', p.position, yaw, handed, BODY.contact.serve.idealY);
+      const stroke = { type: 'serve', contactPoint: C, t: strokeStart('serve'), swingDir: forwardOf(yaw), topspin: 0.3, power: 0.8 };
+      p.stroke = stroke;
+      const rel = -STROKES.serve.release;
+      const n = Math.round((rel - stroke.t) / DT);
+      const t0 = stroke.t;
+      for (let i = 1; i <= n; i++) {
+        stroke.t = i === n ? rel : t0 + i * DT;
+        body.update(DT, p);
+      }
+      const hand = body.tossHand(new THREE.Vector3());
+      const R = serveReleasePoint(p.position, yaw, handed, new THREE.Vector3());
+      assert.ok(hand.distanceTo(R) < 0.03, `${handed} yaw=${yaw}: toss hand ${(hand.distanceTo(R) * 100).toFixed(1)} cm from serveReleasePoint`);
+      // the hand is rising at release (a real toss)
+      const before = hand.clone();
+      stroke.t += DT;
+      body.update(DT, p);
+      assert.ok(body.tossHand(new THREE.Vector3()).y > before.y, 'toss hand should still be rising at release');
+      body.dispose();
+    }
+  }
+});
+
+test('out-of-reach contact: arm reaches toward it, nothing explodes', () => {
+  for (const type of Object.keys(STROKES)) {
+    for (const offset of [new THREE.Vector3(3, 0, 0), new THREE.Vector3(0, 3, 0), new THREE.Vector3(0, -2, 0), new THREE.Vector3(-1.5, 0, 2.5)]) {
+      const body = new PlayerBody({ handed: 'right' });
+      const p = makePose('right');
+      for (let i = 0; i < 20; i++) body.update(DT, p);
+      const C = contactPointFor(type, p.position, p.yaw, 'right', BODY.contact[type].idealY).add(offset);
+      p.action = 'stroke';
+      p.stroke = { type, contactPoint: C, t: strokeStart(type), swingDir: new THREE.Vector3(0, 0.1, 1).normalize(), topspin: 0.5, power: 1 };
+      const h = new THREE.Vector3();
+      for (let t = strokeStart(type); t < STROKES[type].follow; t += DT) {
+        p.stroke.t = Math.abs(t) < DT / 2 ? 0 : t;
+        body.update(DT, p);
+        body.racketHead(h);
+        assert.ok(Number.isFinite(h.x + h.y + h.z), `${type}: NaN`);
+        if (p.stroke.t === 0) {
+          // head ends up nearer the far ball than where the arm starts
+          const shoulder = body.frame.bodyToWorld(body.solver.shoulderHit, new THREE.Vector3());
+          assert.ok(h.distanceTo(C) < shoulder.distanceTo(C), `${type}: racket should reach toward ${offset.toArray()}`);
+        }
+      }
+      for (const v of body.solver.pos) assert.ok(Number.isFinite(v.x + v.y + v.z));
+      body.dispose();
+    }
+  }
+});
+
+test('update() works with stroke = null for every action and odd inputs', () => {
+  const actions = ['idle', 'ready', 'move', 'stroke', 'serve', 'walk', 'celebrate', 'dejected', 'bogus'];
+  for (const handed of ['right', 'left']) {
+    const body = new PlayerBody({ handed });
+    const p = makePose(handed);
+    let t = 0;
+    for (const action of actions) {
+      p.action = action;
+      for (let i = 0; i < 90; i++) {
+        t += DT;
+        p.velocity.set(Math.sin(t * 1.3) * 4, 0, Math.cos(t * 0.7) * 3);
+        p.position.addScaledVector(p.velocity, DT);
+        p.yaw = Math.sin(t) * 2;
+        p.splitStep = i < 40 ? i * DT : null;
+        p.lookAt = i % 30 === 0 ? null : p.lookAt || new THREE.Vector3(0, 1, 0);
+        body.update(i === 5 ? 0 : i === 6 ? 0.5 : DT, p);
+        for (const v of body.solver.pos) assert.ok(Number.isFinite(v.x + v.y + v.z), `${handed} ${action}: NaN bone`);
+        const h = body.racketHead(new THREE.Vector3());
+        assert.ok(Number.isFinite(h.x + h.y + h.z));
+        assert.ok(Number.isFinite(body.tossHand(new THREE.Vector3()).y));
+      }
+    }
+    // teleport between points and an unknown stroke type
+    p.position.set(30, 0, 30);
+    p.stroke = { type: 'tweener', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(0, 0, 1), topspin: 0, power: 0 };
+    body.update(DT, p);
+    assert.ok(Number.isFinite(body.racketHead(new THREE.Vector3()).x));
+    body.dispose();
+  }
+});
+
+test('feet stay planted: no skating while standing or shuffling', () => {
+  const body = new PlayerBody({ handed: 'right' });
+  const p = makePose('right', new THREE.Vector3(0, 0, -11), 0);
+  p.action = 'move';
+  body.update(DT, p); // first update places the feet
+  // shuffle to the right for 1.5 s, then stop
+  for (let i = 0; i < 360; i++) {
+    p.velocity.set(i < 180 ? -1.6 : 0, 0, 0);
+    p.position.addScaledVector(p.velocity, DT);
+    const before = body.stepper.feet.map((f) => (f.swinging ? null : f.plant.clone()));
+    body.update(DT, p);
+    body.stepper.feet.forEach((f, k) => {
+      if (before[k] && !f.swinging && f.ground > DT * 1.5) assert.ok(f.plant.distanceTo(before[k]) < 1e-9, 'planted foot moved');
+    });
+  }
+  // after stopping, the body settles with both feet down near their rest spots
+  for (let k = 0; k < 2; k++) assert.ok(!body.stepper.feet[k].swinging);
+  assert.ok(body.stepper.restError(body.frame, body.req, 0) < 0.15);
+  assert.ok(body.stepper.restError(body.frame, body.req, 1) < 0.15);
+  body.dispose();
+});
+
+test('mesh budget: <= 25 draw calls and <= 12k triangles per body', () => {
+  const body = new PlayerBody({ handed: 'right', colors: { shirt: 0xcc2222 } });
+  let calls = 0;
+  let tris = 0;
+  body.group.traverse((o) => {
+    if (o.isMesh) {
+      calls++;
+      const g = o.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+    }
+  });
+  assert.ok(calls <= 25, `${calls} draw calls`);
+  assert.ok(tris <= 12000, `${tris} triangles`);
+  body.dispose();
+});

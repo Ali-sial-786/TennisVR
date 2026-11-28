@@ -246,7 +246,8 @@ test('predict performance: 3 s of flight in well under 1 ms', () => {
 // The reference generated them with a constant e_y = 0.80; the shipped model
 // uses the reference's speed-dependent e_y_eff, so we check both: the exact
 // reference model to 3%, and the shipped one to 3% except the rebound angle
-// and the baseline height, which move with e_y_eff (see the report).
+// and the baseline height (5% or 4 cm), which move with e_y_eff: slow, flat landings
+// (M4 slice, M9 drop shot) get e_y = 0.83 instead of 0.80.
 
 //  name  x0  h0   v0  ang   rpm   landX  t     apex  netH  vIn   aIn   vOut  aOut  rpmOut mode    baseH baseT baseV  surface
 const MVEC = [
@@ -319,10 +320,10 @@ function checkM(row, loose) {
   pct(m.vIn, vIn, 0.1, 'v in');
   pct(m.aIn, aIn, 0.2, 'angle in');
   pct(m.vOut, vOut, 0.1, 'v out');
-  pct(m.aOut, aOut, loose ? 1.0 : 0.2, 'angle out');
+  pct(m.aOut, aOut, 0.2, 'angle out', loose ? 0.05 : 0.03);
   pct(m.rpmOut, rpmOut, 150, 'rpm out');
   if (mode) assert.equal(m.mode, mode, `${name} mode`);
-  if (baseH !== null) pct(m.baseH, baseH, loose ? 0.04 : 0.02, 'base h');
+  if (baseH !== null) pct(m.baseH, baseH, loose ? 0.04 : 0.02, 'base h', loose ? 0.05 : 0.03);
   if (baseT !== null) pct(m.baseT, baseT, 0.01, 'base t');
   if (baseV !== null) pct(m.baseV, baseV, 0.1, 'base v');
 }

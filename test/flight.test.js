@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { aero, acceleration, stepFlight, spinVector, spinComponents, liftCoefficient, VACUUM } from '../src/physics/flight.js';
+import { aero, acceleration, stepFlight, spinVector, spinComponents, liftCoefficient, LIFT_KNEE, VACUUM } from '../src/physics/flight.js';
 import { predict, firstBounce, netCrossing } from '../src/physics/ballSim.js';
 import { AIR, BALL, GRAVITY, SURFACES, radPerSec, rpm } from '../src/core/constants.js';
 
@@ -47,7 +47,10 @@ test('spinComponents inverts spinVector for any direction', () => {
 test('lift coefficient: Cross-Lindsey form and cap', () => {
   const checks = [[0.1, 0.083], [0.2, 0.143], [0.3, 0.188], [0.5, 0.25], [1.0, 0.333]];
   for (const [S, cl] of checks) near(liftCoefficient(S, 1), cl, 0.0006, `S=${S}`);
-  near(liftCoefficient(3, AIR.clMax), AIR.clMax, 1e-12);
+  // smooth cap: within half the knee width of the hard cap, monotone
+  near(liftCoefficient(3, AIR.clMax), AIR.clMax, LIFT_KNEE / 2);
+  near(liftCoefficient(1.167, AIR.clMax), AIR.clMax, LIFT_KNEE / 2 + 1e-9);
+  for (let S = 0; S < 5; S += 0.01) assert.ok(liftCoefficient(S + 0.01) > liftCoefficient(S));
   assert.equal(liftCoefficient(0), 0);
   const a = aero(30, radPerSec(1200));
   near(a.S, (R * radPerSec(1200)) / 30, 1e-12);

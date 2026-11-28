@@ -52,27 +52,27 @@ export function racketQuat(shaft, face, out) {
 }
 
 // Writes the hitting-hand racket target from chest-space numbers.
-export function racketInChest(p, hand, shaft, face) {
+export function racketInChest(p, hx, hy, hz, ax, ay, az, fx, fy, fz) {
   chestFrame(p, _cp, _cq);
-  p.racketPos.set(hand[0], hand[1], hand[2]).applyQuaternion(_cq).add(_cp);
-  _a.set(shaft[0], shaft[1], shaft[2]).applyQuaternion(_cq);
-  _b.set(face[0], face[1], face[2]).applyQuaternion(_cq);
+  p.racketPos.set(hx, hy, hz).applyQuaternion(_cq).add(_cp);
+  _a.set(ax, ay, az).applyQuaternion(_cq);
+  _b.set(fx, fy, fz).applyQuaternion(_cq);
   quatFromYZ(_a, _b, p.racketQuat);
 }
 
 // Off hand (ball point) from chest-space numbers; orientation from the hand's
 // finger direction and palm normal (chest space).
-export function offHandInChest(p, pos, fingers, palm) {
+export function offHandInChest(p, hx, hy, hz, ax, ay, az, fx, fy, fz) {
   chestFrame(p, _cp, _cq);
-  p.offHandPos.set(pos[0], pos[1], pos[2]).applyQuaternion(_cq).add(_cp);
-  _a.set(fingers[0], fingers[1], fingers[2]).applyQuaternion(_cq);
-  _b.set(palm[0], palm[1], palm[2]).applyQuaternion(_cq);
+  p.offHandPos.set(hx, hy, hz).applyQuaternion(_cq).add(_cp);
+  _a.set(ax, ay, az).applyQuaternion(_cq);
+  _b.set(fx, fy, fz).applyQuaternion(_cq);
   quatFromYZ(_a, _b, p.offHandQuat);
 }
 
-export function poleInChest(p, out, d) {
+export function poleInChest(p, out, x, y, z) {
   chestFrame(p, _cp, _cq);
-  return out.set(d[0], d[1], d[2]).applyQuaternion(_cq);
+  return out.set(x, y, z).applyQuaternion(_cq);
 }
 
 function trunk(p, height, pitch, yaw = 0, chestYaw = 0) {
@@ -106,24 +106,19 @@ export function athleticPose(p, ctx) {
   p.spineBend = ctx.leanBend * 0.5;
   // racket: in front with both hands, blending into a carried racket when running
   const sw = ctx.armSwing * run;
-  const hx = lerp(0.1, 0.24, run);
-  const hy = lerp(-0.25, -0.36, run) + 0.05 * Math.abs(sw);
-  const hz = lerp(0.36, 0.14, run) + 0.22 * sw;
-  racketInChest(
-    p,
-    [hx, hy, hz],
-    [lerp(-0.32, 0.12, run), lerp(0.62, 0.55, run) + 0.25 * sw, lerp(0.72, 0.75, run)],
-    [lerp(0.95, 0.9, run), 0.1, lerp(0.3, -0.2, run)],
-  );
+  const hx = lerp(0.1, 0.27, run);
+  const hy = lerp(-0.25, -0.4, run) + 0.08 * Math.max(0, sw);
+  const hz = lerp(0.36, 0.08, run) + 0.26 * sw;
+  racketInChest(p, hx, hy, hz, lerp(-0.32, 0.15, run), lerp(0.62, 0.45, run) + 0.35 * sw, lerp(0.72, 0.8, run), lerp(0.95, 0.9, run), 0.1, lerp(0.3, -0.2, run));
   p.gripQuat.copy(GRIP.eastern);
-  poleInChest(p, p.hitPole, [lerp(0.5, 0.35, run), -1, lerp(-0.25, -0.6, run)]);
+  poleInChest(p, p.hitPole, lerp(0.5, 0.35, run), -1, lerp(-0.25, -0.6, run));
   // off hand: on the throat, letting go to pump when running
   p.offOnRacket = 1 - smooth01((run - 0.25) / 0.5);
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
   const os = -ctx.armSwing;
-  offHandInChest(p, [-0.24, -0.3 + 0.06 * Math.abs(os), 0.12 + 0.22 * os], [0.15, 0.5 + 0.3 * os, 0.8], [0.9, 0, -0.3]);
-  poleInChest(p, p.offPole, [-0.4, -1, -0.6]);
+  offHandInChest(p, -0.24, -0.3 + 0.06 * Math.abs(os), 0.12 + 0.22 * os, 0.15, 0.5 + 0.3 * os, 0.8, 0.9, 0, -0.3);
+  poleInChest(p, p.offPole, -0.4, -1, -0.6);
 }
 
 // Relaxed standing / walking: racket hanging from the hand at the side.

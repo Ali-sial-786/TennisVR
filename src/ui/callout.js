@@ -87,6 +87,13 @@ export class Callout {
     this.object3D.visible = false;
   }
 
+  // Fade the current toast out now (if it shows `text`, when given).
+  dismiss(text = null) {
+    const cur = this.current;
+    if (!cur || (text !== null && cur.text !== text)) return;
+    this.age = Math.max(this.age, cur.seconds - OUT_T);
+  }
+
   get active() {
     return !!this.current;
   }

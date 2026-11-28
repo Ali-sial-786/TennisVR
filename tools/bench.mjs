@@ -11,7 +11,8 @@
 //
 // Method.
 //   Time: performance.now() around every call, after a warm-up run of the same
-//   pairing so the JIT has settled. Max values include the odd GC pause.
+//   pairing (instrumented the same way) so the JIT has settled. Max values
+//   include the odd GC pause and whatever else the machine is doing.
 //   Allocation: the process re-runs itself with --expose-gc and a fixed 64 MB
 //   young generation (--min/--max-semi-space-size), so a scavenge is rare and
 //   V8's used-heap counter rises by exactly the bytes allocated (bump
@@ -22,10 +23,13 @@
 //   between two counter reads after a forced gc(); (b) reads the counter
 //   around every single call and subtracts the cost of an empty pair of reads
 //   (its minimum: 0); the rare sample that spans a scavenge comes out negative
-//   and is dropped. "Steady state" = frames in
-//   which the AI did no planning (no prediction or solver work, no event) -
-//   identified by AIPlayer.counters.planWork when the AI exposes it, else by
-//   the bytes distribution (p50/p90).
+//   and is dropped. Per-call readings can carry a constant ~16 B in some JIT
+//   states of the wrapped call site (seen on BallSim.step: 16 B per call
+//   wrapped, 0.00 B in a batch of unwrapped calls, nothing in the sampling heap
+//   profiler), so read small numbers as "<= 16 B". "Steady state" = frames in
+//   which the AI did no planning (no prediction or solver work, no event),
+//   identified by AIPlayer.counters.planWork when the AI exposes it (else:
+//   frames without onBallHit/onBounce), and ball steps without a ball event.
 // A run takes ~1-2 minutes; numbers on the Quest 3 are ~4-6x higher.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -211,11 +215,15 @@ function instrument(m, mode, out, cal) {
   }
   const step = m.ball.step.bind(m.ball);
   m.ball.step = (dt, ev) => {
+    const n0 = ev ? ev.length : 0;
     const t0 = measure();
     const r = step(dt, ev);
     const d = measure() - t0 - cal;
-    if (mode === 'time' || d >= 0) out.step.push(d);
-    else out.dropped++;
+    if (mode === 'time' || d >= 0) {
+      out.step.push(d);
+      // frames with a bounce/net/wall event allocate the event objects
+      if (!ev || ev.length === n0) out.stepSteady.push(d);
+    } else out.dropped++;
     return r;
   };
 }
@@ -230,15 +238,22 @@ function benchMatch() {
   const cal = c.sort()[0]; // the reader's own cost (0 with the binding reader)
   for (const key of PAIRS) {
     if (!PAIRINGS[key]) continue;
-    makeMatch(key).play(Math.max(10, POINTS >> 2)); // warm up the JIT
-    const T = { update: [], onBallHit: [], onBounce: [], frame: [], steady: [], step: [], flushers: [], dropped: 0 };
+    // warm up the JIT, instrumentation included (fresh wrappers would
+    // otherwise run unoptimised, and allocate, at the start of the window)
+    const warm = Math.max(10, POINTS >> 2);
+    for (const mode of ['time', 'bytes']) {
+      const w = makeMatch(key);
+      instrument(w, mode, { update: [], onBallHit: [], onBounce: [], frame: [], steady: [], step: [], stepSteady: [], flushers: [], dropped: 0 }, 0);
+      w.play(warm);
+    }
+    const T = { update: [], onBallHit: [], onBounce: [], frame: [], steady: [], step: [], stepSteady: [], flushers: [], dropped: 0 };
     const mt = makeMatch(key);
     instrument(mt, 'time', T, 0);
     const w0 = performance.now();
     mt.play(POINTS);
     const wall = performance.now() - w0;
     for (const f of T.flushers) f();
-    const B = { update: [], onBallHit: [], onBounce: [], frame: [], steady: [], step: [], flushers: [], dropped: 0 };
+    const B = { update: [], onBallHit: [], onBounce: [], frame: [], steady: [], step: [], stepSteady: [], flushers: [], dropped: 0 };
     const mb = makeMatch(key);
     globalThis.gc();
     instrument(mb, 'bytes', B, cal);
@@ -258,9 +273,10 @@ function benchMatch() {
     console.log(bytesRow('one AI, all calls in a frame', B.frame));
     console.log(bytesRow('  steady-state frames', B.steady));
     console.log(bytesRow('BallSim.step (in the match)', B.step));
-    const comb = meanOf(B.step) + meanOf(B.steady);
+    console.log(bytesRow('  frames without ball events', B.stepSteady));
+    const comb = meanOf(B.stepSteady) + meanOf(B.steady);
     console.log(`(${B.dropped} samples spanning a GC dropped)`);
-    console.log(`steady state, BallSim.step + one AI's update: ${comb.toFixed(1)} B/frame (mean)${Number.isNaN(planWork(mb.players.near)) ? ' [no planWork counter: steady = frames without onBallHit/onBounce]' : ''}`);
+    console.log(`steady state, BallSim.step (no ball event) + one AI's calls (no planning): ${comb.toFixed(1)} B/frame (mean)${Number.isNaN(planWork(mb.players.near)) ? ' [no planWork counter: steady = frames without onBallHit/onBounce]' : ''}`);
   }
 }
 

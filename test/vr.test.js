@@ -414,6 +414,15 @@ test('serve hints: shown while you hold the ball, the first three serves of a se
     assert.equal(!!shown(), k <= SERVE_HINTS_PER_SESSION, `serve ${k}`);
   }
   assert.equal(presenter.counters.hints, SERVE_HINTS_PER_SESSION);
+  // the hint fades as soon as the ball leaves your hand
+  presenter.callout.clear();
+  presenter.resetSession();
+  game.events.push({ type: 'serveReady', server: NEAR, serveSide: 'deuce', serveNumber: 1 });
+  presenter.update(1 / 72, camera, null);
+  assert.ok(shown());
+  game.events.push({ type: 'toss', by: NEAR });
+  for (let i = 0; i < 40; i++) presenter.update(1 / 72, camera, null);
+  assert.ok(!shown(), 'gone within ~0.5 s of the toss');
   presenter.resetSession();
   presenter.callout.clear();
   game.events.push({ type: 'serveReady', server: NEAR, serveSide: 'deuce', serveNumber: 1 });

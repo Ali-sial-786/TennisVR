@@ -244,3 +244,37 @@ test('solution spin follows the convention for the launch direction', () => {
   near(rpm(c.sidespin), -700, 1e-6);
   assert.ok(r.position.equals(from) && r.position !== from);
 });
+
+// --- resumable solves (perf worker) -------------------------------------------------
+
+test('SolveJob: a solve sliced into small work budgets (interleaved with other solves) gives the identical answer', async () => {
+  const { SolveJob, solveShotSteps, solveShotByClearanceSteps, SOLVER_STATS } = await import('../src/physics/shotSolver.js');
+  const problems = [
+    { from: V(1, 0.9, 12), target: V(-2.5, 0, -9), speed: 32, topspin: radPerSec(2500), sidespin: radPerSec(200) },
+    { from: V(-3, 1.4, -11.8), target: V(3.2, 0, 8.5), speed: 24, topspin: radPerSec(-800), loft: 'any' },
+    { from: V(0.5, 2.8, 11.9), target: V(-2.2, 0, -5.4), speed: 52, topspin: radPerSec(1200), sidespin: radPerSec(1800), gyro: radPerSec(300) },
+    { from: V(2, 1, 10), target: V(0, 0, -3), clearance: 0.3, topspin: radPerSec(-1500) },
+    { from: V(-1, 0.6, -12.5), target: V(1, 0, 10), clearance: 3.5, topspin: radPerSec(2800) },
+    { from: V(0, 1, 12), target: V(0, 0, -30), speed: 15 }, // out of range: null
+  ];
+  const make = (p, c) => (p.clearance !== undefined ? solveShotByClearanceSteps(p, c) : solveShotSteps(p, c));
+  const sync = (p) => (p.clearance !== undefined ? solveShotByClearance(p) : solveShot(p));
+  const refs = problems.map(sync);
+  for (const budget of [7, 120, 1000]) {
+    const jobs = problems.map((p) => new SolveJob());
+    problems.forEach((p, i) => jobs[i].start(make(p, jobs[i].ctx)));
+    let rounds = 0;
+    while (jobs.some((j) => !j.done)) {
+      for (const j of jobs) {
+        const s0 = SOLVER_STATS.steps;
+        j.run(budget);
+        assert.ok(SOLVER_STATS.steps - s0 <= budget, 'a slice never flies more than its budget');
+      }
+      solveShot(problems[0]); // a synchronous solve between slices must not disturb them
+      rounds++;
+    }
+    assert.ok(budget > 10 || rounds > 50, 'really sliced');
+    jobs.forEach((j, i) => assert.deepEqual(j.result, refs[i], `problem ${i}, budget ${budget}`));
+  }
+  assert.equal(refs[5], null);
+});

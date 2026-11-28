@@ -20,9 +20,9 @@
 import * as THREE from 'three';
 import { BOUNDS, COURT, zSign } from '../core/constants.js';
 import { STROKES, BODY, forwardOf, hittingSideOf } from '../character/strokeSpec.js';
-import { sampleAt } from '../physics/ballSim.js';
+import { sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
 import { isIn, serviceBox } from '../game/referee.js';
-import { timeToReach } from './movement.js';
+import { timeToReachInto } from './movement.js';
 import { netYaw, wrapAngle, yawToward } from './tactics.js';
 import { hypot2 } from '../physics/hypot.js';
 
@@ -102,6 +102,7 @@ const _lim = { maxSpeed: 1, accel: 1, decel: 1 };
 const _V = new THREE.Vector3();
 const _f = new THREE.Vector3();
 const _s = new THREE.Vector3();
+const _ttr = new Float64Array(1); // timeToReachInto out (no boxed returns in the loop)
 const _best = makePlan();
 const _chase = makePlan();
 const _cand = makePlan();
@@ -166,7 +167,8 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
     // align to the grid so re-plans pick the same samples
     t0 = Math.ceil(t0 / PLAN_STEP) * PLAN_STEP;
     for (let t = t0; t <= t1; t += PLAN_STEP) {
-      sampleAt(pred, t, _B, _V);
+      SAMPLE_T[0] = t;
+      sampleAtBuffered(pred, _B, _V);
       const bz = zs * _B.z;
       if (bz < 0.8) continue; // not over to this side yet (or right at the net)
       if (bz > BOUNDS.z - 0.3 || Math.abs(_B.x) > BOUNDS.x - 0.3) break; // into the fence
@@ -191,12 +193,14 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         const dx = fx - P.x;
         const dz = fz - P.z;
         const dist = hypot2(dx, dz);
-        const tBal = timeToReach(P, Vp, _T.set(fx, 0, fz), _lim, true);
+        timeToReachInto(P, Vp, _T.set(fx, 0, fz), _lim, true, _ttr);
+        const tBal = _ttr[0];
         // run without stopping, to within a full lunge of the spot
         let tReach = 0;
         if (dist > maxStretch) {
           const r = (dist - maxStretch) / dist;
-          tReach = timeToReach(P, Vp, _T.set(P.x + dx * r, 0, P.z + dz * r), _lim, false);
+          timeToReachInto(P, Vp, _T.set(P.x + dx * r, 0, P.z + dz * r), _lim, false, _ttr);
+          tReach = _ttr[0];
         }
         const feasible = tReach <= avail;
         _cand.type = type;

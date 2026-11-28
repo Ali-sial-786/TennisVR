@@ -44,6 +44,21 @@ export const BOUNCE_TUNING = {
 };
 
 export function effectiveCor(surface, normalSpeed, sinIncidence) {
+  CI[0] = normalSpeed;
+  CI[1] = sinIncidence;
+  effectiveCorBuffered(surface);
+  return CI[2];
+}
+
+// Scratch for the buffered (allocation-free) forms: V8 boxes doubles passed
+// to, or returned from, a call it does not inline. effectiveCorBuffered reads
+// normalSpeed, sinIncidence from CI[0], CI[1] and writes e to CI[2];
+// contactImpulseBuffered reads nx, ny, nz, e, mu, ex, twistKeep from CI[3..9].
+export const CI = new Float64Array(10);
+
+export function effectiveCorBuffered(surface) {
+  const normalSpeed = CI[0];
+  const sinIncidence = CI[1];
   const T = BOUNCE_TUNING;
   const ey = surface.cor;
   let e = ey - T.speedSlope * (normalSpeed - T.refSpeed);
@@ -51,7 +66,7 @@ export function effectiveCor(surface, normalSpeed, sinIncidence) {
   if (e > ey + T.maxGain) e = ey + T.maxGain;
   const s2 = sinIncidence * sinIncidence;
   e -= T.normalLoss * s2 * s2;
-  return e < 0 ? 0 : e > 1 ? 1 : e;
+  CI[2] = e < 0 ? 0 : e > 1 ? 1 : e;
 }
 
 // Grip-slip impulse for a ball touching a static surface with unit normal n
@@ -61,6 +76,19 @@ export function effectiveCor(surface, normalSpeed, sinIncidence) {
 // Returns 0 if the ball is separating (nothing done), 1 if it gripped,
 // 2 if it slid through the contact.
 export function contactImpulse(velocity, spin, nx, ny, nz, e, mu, ex = 0, twistKeep = 1) {
+  CI[3] = nx;
+  CI[4] = ny;
+  CI[5] = nz;
+  CI[6] = e;
+  CI[7] = mu;
+  CI[8] = ex;
+  CI[9] = twistKeep;
+  return contactImpulseBuffered(velocity, spin);
+}
+
+// contactImpulse with its numbers in CI[3..9] (see CI).
+export function contactImpulseBuffered(velocity, spin) {
+  const nx = CI[3], ny = CI[4], nz = CI[5], e = CI[6], mu = CI[7], ex = CI[8], twistKeep = CI[9];
   const v = velocity;
   const w = spin;
   const vn = v.x * nx + v.y * ny + v.z * nz;
@@ -129,8 +157,18 @@ export function bounce(state, surface, out = _info) {
     out.cor = 0;
     return out;
   }
-  const e = effectiveCor(surface, vn, vn / speedIn);
-  const mode = contactImpulse(v, state.spin, 0, 1, 0, e, surface.mu, surface.corX, BOUNCE_TUNING.twistKeep);
+  CI[0] = vn;
+  CI[1] = vn / speedIn;
+  effectiveCorBuffered(surface);
+  const e = CI[2];
+  CI[3] = 0;
+  CI[4] = 1;
+  CI[5] = 0;
+  CI[6] = e;
+  CI[7] = surface.mu;
+  CI[8] = surface.corX;
+  CI[9] = BOUNCE_TUNING.twistKeep;
+  const mode = contactImpulseBuffered(v, state.spin);
   out.cor = e;
   out.slid = mode === 2;
   out.speedOut = v.length();

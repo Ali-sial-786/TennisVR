@@ -148,3 +148,124 @@ test('movement: players run realistic distances and never exceed their top speed
   inBand(S('pro').distance, 5, 25, 'pro m run per point');
   assert.ok(S('legend').maxSpeed.near > 4.5, 'legends really sprint sometimes');
 });
+
+// --- planning spread over frames (perf worker) -------------------------------------
+// The AI flies its prediction and its shot solves in slices of
+// AI_TUNING.predictSlice / solveSlice per call. Every random draw stays where
+// it was and the deferred results are bit-identical however they are sliced,
+// so a seeded match must play exactly the same with any budget.
+
+import { AI_TUNING } from '../src/ai/aiPlayer.js';
+import { SOLVER_STATS } from '../src/physics/shotSolver.js';
+
+function tracedMatch({ dt, predictSlice, solveSlice, points = 14, skill = 'pro', seed = 13, cooperative = false }) {
+  const keep = { p: AI_TUNING.predictSlice, s: AI_TUNING.solveSlice };
+  AI_TUNING.predictSlice = predictSlice;
+  AI_TUNING.solveSlice = solveSlice;
+  try {
+    const m = new HeadlessMatch({ near: { skill, cooperative }, far: { skill, cooperative }, surface: 'hard', seed, dt });
+    const trace = [];
+    for (const side of ['near', 'far']) {
+      const ai = m.players[side];
+      const up = ai.update.bind(ai);
+      ai.update = (d, ctx) => {
+        const a = up(d, ctx);
+        if (a) trace.push([side, ctx.time, a.type, ...a.position.toArray(), ...a.velocity.toArray(), ...(a.spin ? a.spin.toArray() : [])]);
+        return a;
+      };
+    }
+    m.play(points);
+    return { trace, sum: summarize(m.stats) };
+  } finally {
+    AI_TUNING.predictSlice = keep.p;
+    AI_TUNING.solveSlice = keep.s;
+  }
+}
+
+test('planning budgets: a seeded match plays identically however the planning work is sliced', () => {
+  for (const dt of [1 / 72, 1 / 90]) {
+    const ref = tracedMatch({ dt, predictSlice: Infinity, solveSlice: Infinity }); // all at once, as before
+    assert.ok(ref.trace.length > 40, 'enough shots');
+    for (const [p, s] of [[AI_TUNING.predictSlice, AI_TUNING.solveSlice], [1, 40]]) {
+      const run = tracedMatch({ dt, predictSlice: p, solveSlice: s });
+      assert.deepEqual(run.trace, ref.trace, `dt ${dt}, slices ${p}/${s}: every action identical`);
+      assert.deepEqual(run.sum, ref.sum, `dt ${dt}, slices ${p}/${s}: statistics identical`);
+    }
+  }
+  // the cooperative partner (its solve predicts inside the solver) too
+  const c0 = tracedMatch({ dt: 1 / 72, predictSlice: Infinity, solveSlice: Infinity, skill: 'club', seed: 21, cooperative: true, points: 3 });
+  const c1 = tracedMatch({ dt: 1 / 72, predictSlice: 2, solveSlice: 60, skill: 'club', seed: 21, cooperative: true, points: 3 });
+  assert.ok(c0.trace.length > 40, 'a long cooperative rally');
+  assert.deepEqual(c1.trace, c0.trace, 'cooperative rally identical');
+});
+
+test('planning budgets: no AI call flies more than its slice; finishing early at contact stays rare', () => {
+  const m = new HeadlessMatch({ near: { skill: 'legend' }, far: { skill: 'pro' }, surface: 'clay', seed: 8, dt: 1 / 72 });
+  let calls = 0;
+  let overSolve = 0;
+  let overPredict = 0;
+  for (const side of ['near', 'far']) {
+    const ai = m.players[side];
+    for (const name of ['update', 'onBounce']) {
+      const orig = ai[name].bind(ai);
+      ai[name] = (a, b) => {
+        const s0 = SOLVER_STATS.steps;
+        const p0 = ai._predictor.steps;
+        const r = orig(a, b);
+        calls++;
+        if (SOLVER_STATS.steps - s0 > AI_TUNING.solveSlice) overSolve++;
+        // (a call that needs the whole prediction at once finishes it: rare)
+        if (ai._predictor.steps - p0 > AI_TUNING.predictSlice) overPredict++;
+        return r;
+      };
+    }
+  }
+  m.play(30);
+  const hits = m.players.near.counters.hits + m.players.far.counters.hits;
+  assert.ok(hits > 100, 'enough shots');
+  assert.equal(overSolve, 0, 'solver work per call within AI_TUNING.solveSlice');
+  assert.ok(overPredict <= Math.max(2, hits * 0.02), `${overPredict} calls flew more than a prediction slice (${hits} hits)`);
+});
+
+test('steady state: BallSim.step + AIPlayer.update allocate next to nothing per frame', async () => {
+  // a child process with a fixed young generation (no scavenge in the
+  // window); the heap counter is read through Node's allocation-free v8
+  // statistics buffer around every call; frames in which the AI planned
+  // (counters.planWork moved) or the ball reported an event are excluded
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    import { HeadlessMatch } from './test/helpers/headlessMatch.js';
+    const b = process.binding('v8'); const buf = b.heapStatisticsBuffer, I = b.kUsedHeapSizeIndex, upd = b.updateHeapStatisticsBuffer;
+    // the reading goes into M (a returned double would itself be boxed)
+    const M = new Float64Array(2);
+    const mark = (k) => { upd(); M[k] = buf[I]; };
+    // wrappers made once (fresh closures would start unoptimised), pointed at
+    // the match under test; V8 needs a few dozen points before every path
+    // (bounces, serves, rare branches) runs optimised code, so warm up first
+    const cur = { step: null, up: null, ai: null, acc: null };
+    // (an empty window in the same place measures what the reading costs there)
+    function wStep(dt, ev) { const n0 = ev ? ev.length : 0; mark(0); const r = cur.step(dt, ev); mark(1); const d = M[1] - M[0]; mark(0); mark(1); const e = M[1] - M[0]; const a = cur.acc; if (d >= 0 && e >= 0 && (!ev || ev.length === n0)) { a.step += d - e; a.stepN++; } return r; }
+    function wUp(dt, ctx) { const ai = cur.ai; const w0 = ai.counters.planWork; mark(0); const r = cur.up(dt, ctx); mark(1); const d = M[1] - M[0]; mark(0); mark(1); const e = M[1] - M[0]; const a = cur.acc; if (d >= 0 && e >= 0 && w0 === ai.counters.planWork && !r) { a.ai += d - e; a.aiN++; } return r; }
+    const run = (points) => {
+      const m = new HeadlessMatch({ near: { skill: 'pro' }, far: { skill: 'pro' }, seed: 5, dt: 1 / 72 });
+      cur.acc = { step: 0, stepN: 0, ai: 0, aiN: 0 };
+      cur.step = m.ball.step.bind(m.ball);
+      m.ball.step = wStep;
+      cur.ai = m.players.near;
+      cur.up = cur.ai.update.bind(cur.ai);
+      cur.ai.update = wUp;
+      m.play(points);
+      return cur.acc;
+    };
+    for (let i = 0; i < 5; i++) run(8);
+    const acc = run(25);
+    console.log(JSON.stringify({ step: acc.step / acc.stepN, ai: acc.ai / acc.aiN, n: acc.aiN }));`;
+  const out = spawnSync(process.execPath, ['--expose-gc', '--no-deprecation', '--single-threaded-gc', '--min-semi-space-size=64', '--max-semi-space-size=64', '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
+  assert.equal(out.status, 0, out.stderr);
+  const r = JSON.parse(out.stdout.trim().split('\n').pop());
+  console.log(`steady state: BallSim.step(1/72) ${r.step.toFixed(1)} B + AIPlayer.update ${r.ai.toFixed(1)} B per frame (${r.n} frames)`);
+  // before: ~2.5 KB (step) + ~150-650 B (update) per frame; target <= ~50 B
+  // combined
+  assert.ok(r.n > 15000, 'enough steady frames');
+  assert.ok(r.step + r.ai < 48, `steady frame allocates ${(r.step + r.ai).toFixed(1)} B`);
+});

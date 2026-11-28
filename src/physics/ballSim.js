@@ -31,7 +31,7 @@
 import * as THREE from 'three';
 import { AIR, BALL, BALL_AREA, BOUNDS, COURT, GRAVITY, SURFACES, netHeightAt } from '../core/constants.js';
 import { stepFlightBuffered, FLIGHT_DT, acceleration as flightAcceleration } from './flight.js';
-import { bounce, contactImpulse } from './bounce.js';
+import { bounce, contactImpulseBuffered, CI } from './bounce.js';
 import { netContact, netGap, resolveNetContact } from './net.js';
 import { hypot2, hypotXZInto } from './hypot.js';
 
@@ -462,7 +462,14 @@ export class BallSim {
         v.set(0, 0, 0);
         st.spin.set(0, 0, 0);
       } else {
-        contactImpulse(v, st.spin, axis === 0 ? -s : 0, 0, axis === 1 ? -s : 0, SIM_TUNING.wallCor, SIM_TUNING.wallMu, 0, 1);
+        CI[3] = axis === 0 ? -s : 0;
+        CI[4] = 0;
+        CI[5] = axis === 1 ? -s : 0;
+        CI[6] = SIM_TUNING.wallCor;
+        CI[7] = SIM_TUNING.wallMu;
+        CI[8] = 0;
+        CI[9] = 1;
+        contactImpulseBuffered(v, st.spin);
         this._afterSideContact();
       }
       if (events) {

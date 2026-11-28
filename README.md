@@ -76,7 +76,7 @@ you can host anywhere over HTTPS.
 ## Modes
 
 - **Match vs CPU.** Standard scoring: one set or best of three, a tiebreak at
-  6–6, and correct serve rotation and sides. The opponent is Rookie, Club, Pro
+  6–6, and correct serve rotation and sides. The opponent is Beginner, Club, Pro
   or Legend. A chair umpire calls the score before each serve, and there are
   line calls, lets, aces with the serve speed, and a crowd that hushes for the
   serve and reacts to the point.

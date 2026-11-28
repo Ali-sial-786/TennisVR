@@ -190,3 +190,38 @@ test('T8 usable launch window: 4.1 deg flat, 6.4 deg with topspin', () => {
     near(deep - clear, want, 0.45, `window ${rp} rpm`);
   }
 });
+
+// --- allocation-free helpers (perf worker) -----------------------------------------
+
+test('hypot2 / hypot3 are bit-identical to Math.hypot (random magnitudes, zeros, infinities, NaN)', async () => {
+  const { hypot2, hypot3 } = await import('../src/physics/hypot.js');
+  const { mulberry32 } = await import('../src/ai/random.js');
+  const rng = mulberry32(7);
+  const special = [0, -0, Infinity, -Infinity, NaN, 5e-324, -5e-324, 1.7976931348623157e308, -1.7976931348623157e308, 1, -1, 1e-300, 1e300];
+  const pick = () => {
+    const k = rng();
+    if (k < 0.1) return special[Math.floor(rng() * special.length)];
+    const e = k < 0.3 ? (rng() - 0.5) * 600 : (rng() - 0.5) * 8;
+    return (rng() - 0.5) * 10 ** e;
+  };
+  let bad = 0;
+  for (let i = 0; i < 300000; i++) {
+    const a = pick(), b = pick(), c = pick();
+    if (!Object.is(hypot2(a, b), Math.hypot(a, b))) bad++;
+    if (!Object.is(hypot3(a, b, c), Math.hypot(a, b, c))) bad++;
+  }
+  assert.equal(bad, 0, 'mismatches against Math.hypot');
+});
+
+test('stepFlight and stepFlightBuffered agree bit for bit; dt can come from FLIGHT_DT', async () => {
+  const { stepFlightBuffered, FLIGHT_DT } = await import('../src/physics/flight.js');
+  const a = state(V(0.3, 1.1, -11.5), V(-1.2, 4.5, 31), V(240, -15, 30));
+  const b = state(V(0.3, 1.1, -11.5), V(-1.2, 4.5, 31), V(240, -15, 30));
+  for (let i = 0; i < 400; i++) {
+    const dt = 0.0005 + (i % 7) * 0.0007;
+    stepFlight(a, dt);
+    FLIGHT_DT[0] = dt;
+    stepFlightBuffered(b);
+  }
+  for (const k of ['position', 'velocity', 'spin']) assert.deepEqual(a[k].toArray(), b[k].toArray(), k);
+});

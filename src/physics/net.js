@@ -32,7 +32,7 @@
 // touched.
 import * as THREE from 'three';
 import { BALL, NET, netHeightAt } from '../core/constants.js';
-import { contactImpulse } from './bounce.js';
+import { contactImpulseBuffered, CI } from './bounce.js';
 
 export const NET_TUNING = {
   cordRadius: 0.01, // rounded top of band + cable (NET.cordRadius is the bare cable)
@@ -279,7 +279,14 @@ export function resolveNetContact(state, hit, radius) {
     // band the whole net gives and it is as dead as the mesh.
     let e = T.meshCor + (T.cordCor - T.meshCor) * (ny > 0 ? ny : 0);
     if (vnIn < 0 && -e * vnIn > T.cordMaxRebound) e = T.cordMaxRebound / -vnIn;
-    if (contactImpulse(v, w, nx, ny, nz, e, T.cordMu, T.cordEx, 1) !== 0) {
+    CI[3] = nx;
+    CI[4] = ny;
+    CI[5] = nz;
+    CI[6] = e;
+    CI[7] = T.cordMu;
+    CI[8] = T.cordEx;
+    CI[9] = 1;
+    if (contactImpulseBuffered(v, w) !== 0) {
       // the band wraps around a square hit: extra tangential loss
       const keep = Math.max(0, 1 - (T.cordWrap * -vnIn) / Math.max(speed, 1e-9));
       const vn = v.x * nx + v.y * ny + v.z * nz;
@@ -288,7 +295,14 @@ export function resolveNetContact(state, hit, radius) {
       v.z = vn * nz + (v.z - vn * nz) * keep;
     }
   } else {
-    contactImpulse(v, w, nx, ny, nz, T.postCor, T.postMu, 0, 1);
+    CI[3] = nx;
+    CI[4] = ny;
+    CI[5] = nz;
+    CI[6] = T.postCor;
+    CI[7] = T.postMu;
+    CI[8] = 0;
+    CI[9] = 1;
+    contactImpulseBuffered(v, w);
   }
   // push out to touching distance
   if (hit.gap < SEP) {

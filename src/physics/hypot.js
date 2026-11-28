@@ -11,12 +11,18 @@
 // random and edge-case inputs.
 //
 // They are small enough for V8 to inline, so call sites pass raw doubles.
+// (No `Infinity` / `NaN` globals: a global load on a never-taken path stays a
+// generic IC call in optimised code, and merging its tagged result with the
+// computed double made V8 box every return value.)
+const MAX = 1.7976931348623157e308; // largest finite double: |x| > MAX means Infinity
+const INF = 1 / 0;
+const NAN = 0 / 0;
 
 export function hypot2(x, y) {
   const a = Math.abs(x);
   const b = Math.abs(y);
-  if (a === Infinity || b === Infinity) return Infinity;
-  if (a !== a || b !== b) return NaN;
+  if (a > MAX || b > MAX) return INF;
+  if (a !== a || b !== b) return NAN;
   const max = a > b ? a : b;
   if (max === 0) return 0;
   const n0 = a / max;
@@ -29,8 +35,8 @@ export function hypot3(x, y, z) {
   const a = Math.abs(x);
   const b = Math.abs(y);
   const c = Math.abs(z);
-  if (a === Infinity || b === Infinity || c === Infinity) return Infinity;
-  if (a !== a || b !== b || c !== c) return NaN;
+  if (a > MAX || b > MAX || c > MAX) return INF;
+  if (a !== a || b !== b || c !== c) return NAN;
   let max = a > b ? a : b;
   if (c > max) max = c;
   if (max === 0) return 0;

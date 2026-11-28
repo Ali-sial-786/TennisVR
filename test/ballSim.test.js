@@ -362,3 +362,77 @@ test('M10 ITF drop: impact ~7 m/s, rebound inside 1.35-1.47 m and within 3% of 1
   near(impact.speedIn, 7.06, 0.25, 'impact speed (drag takes ~0.2 m/s)');
   near(top, 1.42, 1.42 * 0.03, 'rebound');
 });
+
+// --- incremental prediction and allocation (perf worker) ---------------------------
+
+test('Predictor: any slicing of the work gives exactly predict()', async () => {
+  const { Predictor, makePrediction } = await import('../src/physics/ballSim.js');
+  const shots = [drive(), drive(22, 14, 3000, -500, -2), cordClipper(), drive(40, 3, 1200, 0, 3), { position: V(0, 2.8, 11.9), velocity: V(-3, -2, -48), spin: V(80, 120, 40) }];
+  for (const s of shots) {
+    for (const opts of [{ maxTime: 4.5, maxBounces: 2 }, { maxTime: 3, maxBounces: 1, sample: 1 / 240 }]) {
+      const ref = predict(s, SURFACES.clay, opts);
+      const refRows = Array.from(ref.samples.subarray(0, ref.count * 7));
+      for (const slice of [1, 3, 17, Infinity]) {
+        const P = new Predictor();
+        const pred = P.begin(s, SURFACES.clay, { ...opts, into: makePrediction() });
+        let calls = 0;
+        while (!P.advance(slice)) {
+          calls++;
+          assert.ok(pred.count > 0 && pred.duration <= ref.duration, 'partial prediction is a prefix');
+        }
+        assert.ok(slice !== 1 || calls > 10, 'really sliced');
+        assert.equal(pred.count, ref.count, `rows (slice ${slice})`);
+        assert.deepEqual(Array.from(pred.samples.subarray(0, pred.count * 7)), refRows, `rows (slice ${slice})`);
+        assert.equal(pred.duration, ref.duration);
+        assert.deepEqual(pred.final, ref.final);
+        assert.deepEqual(pred.events.map((e) => [e.type, e.t, e.position.toArray()]), ref.events.map((e) => [e.type, e.t, e.position.toArray()]));
+      }
+    }
+  }
+});
+
+test('sampleAtBuffered (time in SAMPLE_T) equals sampleAt', async () => {
+  const { sampleAtBuffered, SAMPLE_T } = await import('../src/physics/ballSim.js');
+  const pred = predict(drive(), SURFACES.hard, { maxTime: 3 });
+  const a = V(), b = V(), va = V(), vb = V();
+  for (let t = -0.1; t < pred.duration + 0.2; t += 0.0071) {
+    sampleAt(pred, t, a, va);
+    SAMPLE_T[0] = t;
+    sampleAtBuffered(pred, b, vb);
+    assert.deepEqual(a.toArray().concat(va.toArray()), b.toArray().concat(vb.toArray()));
+  }
+});
+
+test('BallSim.step and predict allocate (next to) nothing: no boxed doubles per sub-step', async () => {
+  // measured in a child process with a fixed young generation (no scavenge in
+  // the window) through Node's allocation-free v8 heap-statistics buffer
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    import * as THREE from 'three';
+    import { BallSim, predict } from './src/physics/ballSim.js';
+    import { spinVector } from './src/physics/flight.js';
+    const b = process.binding('v8'); const buf = b.heapStatisticsBuffer, I = b.kUsedHeapSizeIndex, upd = b.updateHeapStatisticsBuffer;
+    const heap = () => { upd(); return buf[I]; };
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const shots = [];
+    for (let i = 0; i < 60; i++) { const v = V(-1 + (i % 5) * 0.5, 2 + (i % 7), -(18 + (i % 11) * 2)); shots.push({ p: V((i % 9) - 4, 1, 12), v, w: spinVector(v, 100 + 40 * (i % 9), (i % 3) * 20, V()) }); }
+    const sim = new BallSim();
+    let flight = 0, flightSteps = 0, all = 0, allSteps = 0;
+    const run = (measure) => { for (const s of shots) { sim.launch(s.p, s.v, s.w); for (let f = 0; f < 300 && sim.active; f++) {
+      const b0 = sim.bounces, r0 = sim.rolling; const h0 = heap(); sim.step(1 / 72, null); const d = heap() - h0;
+      if (!measure || d < 0) continue; all += d; allSteps++; if (sim.bounces === b0 && sim.rolling === r0 && Math.abs(sim.state.position.z) > 1) { flight += d; flightSteps++; } } } };
+    for (let k = 0; k < 8; k++) run(false);
+    gc(); run(true);
+    const st = { position: V(0, 1, 12), velocity: V(-1, 4, -28), spin: V(-250, 0, 0) };
+    for (let k = 0; k < 50; k++) predict(st, undefined, { maxTime: 4.5 });
+    gc(); const h0 = heap(); for (let k = 0; k < 200; k++) predict(st, undefined, { maxTime: 4.5 }); const perPredict = (heap() - h0) / 200;
+    console.log(JSON.stringify({ flight: flight / flightSteps, all: all / allSteps, perPredict }));`;
+  const out = spawnSync(process.execPath, ['--expose-gc', '--no-deprecation', '--single-threaded-gc', '--min-semi-space-size=64', '--max-semi-space-size=64', '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
+  assert.equal(out.status, 0, out.stderr);
+  const r = JSON.parse(out.stdout.trim().split('\n').pop());
+  console.log(`alloc: BallSim.step(1/72) ${r.flight.toFixed(2)} B in flight, ${r.all.toFixed(2)} B on average (bounces, net, rolling); predict ${(r.perPredict / 1024).toFixed(1)} KB (event objects)`);
+  // before: ~300 B per 2 ms sub-step (~2 KB per frame), ~470 KB per predict
+  assert.ok(r.flight < 1, `flight step allocates ${r.flight} B`);
+  assert.ok(r.all < 24, `step allocates ${r.all} B on average`);
+  assert.ok(r.perPredict < 16 * 1024, `predict allocates ${r.perPredict} B`);
+});

@@ -364,7 +364,10 @@ export class Presenter {
           break;
         case 'toss':
           // the ball leaves your off hand: a faint tick in it
-          if (e.by === NEAR && game.nearIsHuman) this._pulse(this._handName === 'left' ? 'right' : 'left', 0.16, 14);
+          if (e.by === NEAR && game.nearIsHuman) {
+            this._pulse(this._handName === 'left' ? 'right' : 'left', 0.16, 14);
+            this.callout.dismiss(SERVE_HINT); // the hint leaves with the ball
+          }
           this._hintArmed = false;
           break;
         case 'serveReady':

@@ -61,7 +61,7 @@ const FB_SCALE = numParam('fbscale', 1.2, 0.5, 1.5);
 const TARGET_HZ = numParam('hz', 90, 60, 120);
 const FOVEATION = numParam('foveation', 1, 0, 1);
 const DESKTOP_NEAR = 0.05;
-const XR_NEAR = 0.02; // a racket brought up to the face, or the ball held near it, must not clip
+const XR_NEAR = 0.03; // a racket or ball brought up to the face must not clip (the headset shell keeps a controller > 3 cm from the eyes); 24-bit depth still resolves ~2 mm at 30 m
 const statusEl = document.getElementById('status');
 
 const settings = loadSettings();
@@ -289,6 +289,7 @@ const _aim = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion()
 let stepMs = 0;
 
 const STICK_CLICK_CENTRED = 0.35; // a thumbstick click only counts with the stick near centre
+const stickClick = (h) => !!h && h.pressed.stick && h.stick.x * h.stick.x + h.stick.y * h.stick.y < STICK_CLICK_CENTRED * STICK_CLICK_CENTRED;
 
 // One headset frame. frame / refSpace are a real XRFrame and reference
 // space, or the fake ones from ?fakexr=1.
@@ -300,12 +301,13 @@ function xrFrame(dt, frame, refSpace) {
   const offHand = settings.hand === 'left' ? R : L;
 
   // Pause menu: B / Y (xr-standard buttons[5]) on either controller; a
-  // thumbstick click with the stick centred works too. (Quest keeps the
-  // left menu button and the right Meta button for the system.) In the
+  // thumbstick click with the stick centred works too, but not while a ball
+  // is in play (a hard squeeze mid-swing can click the stick). Quest keeps
+  // the left menu button and the right Meta button for the system. In the
   // menu, B / Y goes back a page, and closes it from the first page.
-  const stickClick = (h) => h && h.pressed.stick && h.stick.x * h.stick.x + h.stick.y * h.stick.y < STICK_CLICK_CENTRED * STICK_CLICK_CENTRED;
+  const clickOk = menu.isOpen || !(game.state === 'live' || game.state === 'toss');
   const bPressed = (L && L.pressed.b) || (R && R.pressed.b);
-  if (bPressed || stickClick(L) || stickClick(R)) {
+  if (bPressed || (clickOk && (stickClick(L) || stickClick(R)))) {
     if (menu.isOpen) {
       if (bPressed) pause.back();
       else closeMenu();

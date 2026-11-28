@@ -1,0 +1,320 @@
+// Player settings: defaults, validation, storage and the 2D settings panel.
+//
+// One table (SETTING_OPTIONS) describes every setting: its choices or range,
+// labels and how to show its value. Everything else is driven from it, so the
+// HTML panel, the in-VR menu and the URL overrides can never disagree about
+// what a valid value is. Nothing here touches `localStorage`, `location` or
+// `document` at import time, so the validation runs (and is tested) in Node.
+
+export const STORAGE_KEY = 'tennisvr.settings';
+
+export const DEFAULT_SETTINGS = Object.freeze({
+  hand: 'right',
+  mode: 'match',
+  difficulty: 'club',
+  surface: 'hard',
+  sets: 1,
+  turnMode: 'snap',
+  snapDeg: 45,
+  vignette: true,
+  moveSpeed: 1.0,
+  gripRollDeg: 0,
+  gripPitchDeg: 0,
+  gripOffsetMm: 0,
+  swingScale: 1.0,
+  tossAssist: true,
+  volume: 0.8,
+  voice: true,
+});
+
+const signed = (v, unit) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}${unit}`;
+
+// type 'choice': value is one of choices[].value (numbers stay numbers)
+// type 'range' : number clamped to [min, max] and snapped to `step`
+// type 'bool'  : true / false
+export const SETTING_OPTIONS = Object.freeze({
+  mode: {
+    type: 'choice',
+    label: 'Mode',
+    choices: [
+      { value: 'match', label: 'Match vs CPU' },
+      { value: 'rally', label: 'Rally practice' },
+      { value: 'serve', label: 'Serve practice' },
+    ],
+  },
+  difficulty: {
+    type: 'choice',
+    label: 'Opponent',
+    choices: [
+      { value: 'rookie', label: 'Rookie' },
+      { value: 'club', label: 'Club' },
+      { value: 'pro', label: 'Pro' },
+      { value: 'legend', label: 'Legend' },
+    ],
+  },
+  surface: {
+    type: 'choice',
+    label: 'Surface',
+    choices: [
+      { value: 'hard', label: 'Hard' },
+      { value: 'clay', label: 'Clay' },
+      { value: 'grass', label: 'Grass' },
+    ],
+  },
+  sets: {
+    type: 'choice',
+    label: 'Match length',
+    choices: [
+      { value: 1, label: 'One set' },
+      { value: 3, label: 'Best of 3' },
+    ],
+  },
+  hand: {
+    type: 'choice',
+    label: 'Racket hand',
+    choices: [
+      { value: 'right', label: 'Right' },
+      { value: 'left', label: 'Left' },
+    ],
+  },
+  turnMode: {
+    type: 'choice',
+    label: 'Turning',
+    choices: [
+      { value: 'snap', label: 'Snap' },
+      { value: 'smooth', label: 'Smooth' },
+    ],
+  },
+  snapDeg: {
+    type: 'choice',
+    label: 'Snap angle',
+    choices: [
+      { value: 30, label: '30°' },
+      { value: 45, label: '45°' },
+    ],
+  },
+  vignette: { type: 'bool', label: 'Comfort vignette' },
+  moveSpeed: { type: 'range', label: 'Move speed', min: 0.6, max: 1.3, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
+  gripRollDeg: { type: 'range', label: 'Grip roll', min: -45, max: 45, step: 1, format: (v) => signed(v, '°') },
+  gripPitchDeg: { type: 'range', label: 'Grip pitch', min: -30, max: 30, step: 1, format: (v) => signed(v, '°') },
+  gripOffsetMm: { type: 'range', label: 'Slide along handle', min: -60, max: 60, step: 2, format: (v) => signed(v, ' mm') },
+  swingScale: { type: 'range', label: 'Swing power', min: 0.6, max: 1.2, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
+  tossAssist: { type: 'bool', label: 'Toss assist' },
+  volume: { type: 'range', label: 'Volume', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
+  voice: { type: 'bool', label: 'Umpire voice' },
+});
+
+const BOOL_WORDS = { true: true, false: false, 1: true, 0: false, on: true, off: false, yes: true, no: false };
+
+// Coerce one raw value (from JSON, a form control or a URL) to a valid value
+// for `key`, or return undefined if it can't be made valid.
+export function validateSetting(key, raw) {
+  const spec = SETTING_OPTIONS[key];
+  if (!spec || raw === undefined || raw === null) return undefined;
+  if (spec.type === 'bool') {
+    if (typeof raw === 'boolean') return raw;
+    if (typeof raw === 'number') return raw !== 0;
+    const b = BOOL_WORDS[String(raw).trim().toLowerCase()];
+    return b === undefined ? undefined : b;
+  }
+  if (spec.type === 'range') {
+    const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+    if (!Number.isFinite(n) || (typeof raw === 'string' && raw.trim() === '')) return undefined;
+    const clamped = Math.min(spec.max, Math.max(spec.min, n));
+    const snapped = spec.min + Math.round((clamped - spec.min) / spec.step) * spec.step;
+    // trim float noise (0.6 + 8 * 0.05 = 1.0000000000000002)
+    return Math.min(spec.max, Math.max(spec.min, Number(snapped.toFixed(6))));
+  }
+  // choice: match by value; strings also match case-insensitively and by number
+  for (const c of spec.choices) if (c.value === raw) return c.value;
+  const s = String(raw).trim().toLowerCase();
+  for (const c of spec.choices) if (String(c.value).toLowerCase() === s) return c.value;
+  return undefined;
+}
+
+// A complete, valid settings object from any partial / dirty input.
+// Unknown keys are dropped; invalid values fall back to the defaults.
+export function validateSettings(input) {
+  const out = { ...DEFAULT_SETTINGS };
+  if (!input || typeof input !== 'object') return out;
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    const v = validateSetting(key, input[key]);
+    if (v !== undefined) out[key] = v;
+  }
+  return out;
+}
+
+// URL overrides: ?surface=clay&difficulty=pro&mode=rally&hand=left ...
+// Accepts a search string ('?a=b'), a URLSearchParams or a plain object.
+export function queryOverrides(search) {
+  const out = {};
+  if (!search) return out;
+  let params;
+  if (typeof search === 'string') params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  else if (typeof search.get === 'function') params = search;
+  else params = new URLSearchParams(Object.entries(search));
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    if (!params.has(key)) continue;
+    const raw = params.get(key);
+    // a bare flag (?voice) means "on" for booleans
+    const v = validateSetting(key, SETTING_OPTIONS[key].type === 'bool' && raw === '' ? true : raw);
+    if (v !== undefined) out[key] = v;
+  }
+  return out;
+}
+
+function defaultStorage() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null; // e.g. sandboxed iframe / blocked site data throws on access
+  }
+}
+
+function defaultSearch() {
+  try {
+    return typeof location !== 'undefined' ? location.search : '';
+  } catch {
+    return '';
+  }
+}
+
+// Stored settings, validated, with URL overrides applied on top.
+// `opts` lets tests inject `{storage, search}`; the browser uses the globals.
+export function loadSettings(opts = {}) {
+  const storage = 'storage' in opts ? opts.storage : defaultStorage();
+  const search = 'search' in opts ? opts.search : defaultSearch();
+  let stored = null;
+  try {
+    const text = storage ? storage.getItem(STORAGE_KEY) : null;
+    if (text) stored = JSON.parse(text);
+  } catch {
+    stored = null; // bad JSON or storage blocked: defaults
+  }
+  const settings = validateSettings(stored);
+  Object.assign(settings, queryOverrides(search));
+  return settings;
+}
+
+export function saveSettings(settings, opts = {}) {
+  const storage = 'storage' in opts ? opts.storage : defaultStorage();
+  if (!storage) return false;
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(validateSettings(settings)));
+    return true;
+  } catch {
+    return false; // quota / private mode
+  }
+}
+
+// Text for a setting's current value ('Clay', '−12°', '85 %', 'On').
+export function formatSetting(key, value) {
+  const spec = SETTING_OPTIONS[key];
+  if (!spec) return String(value);
+  if (spec.type === 'bool') return value ? 'On' : 'Off';
+  if (spec.type === 'range') return spec.format ? spec.format(value) : String(value);
+  const c = spec.choices.find((x) => x.value === value);
+  return c ? c.label : String(value);
+}
+
+// Next value when a VR menu button is pressed: choices and booleans cycle,
+// ranges step (and wrap). Returns the new value; does not mutate.
+export function cycleSetting(key, value, dir = 1) {
+  const spec = SETTING_OPTIONS[key];
+  if (!spec) return value;
+  if (spec.type === 'bool') return !value;
+  if (spec.type === 'range') {
+    const next = Number((value + dir * spec.step).toFixed(6));
+    if (next > spec.max + 1e-9) return spec.min;
+    if (next < spec.min - 1e-9) return spec.max;
+    return validateSetting(key, next);
+  }
+  const n = spec.choices.length;
+  let i = spec.choices.findIndex((c) => c.value === value);
+  if (i < 0) i = 0;
+  return spec.choices[(i + (dir >= 0 ? 1 : n - 1)) % n].value;
+}
+
+// Wire every control under `root` whose id is a setting key. Selects with no
+// options get them from SETTING_OPTIONS; ranges get min/max/step from it;
+// `<output id="<key>-out">` shows the formatted value. A button with
+// `data-reset="keyA,keyB"` restores those keys to their defaults.
+// Changes are validated, written into `settings`, saved, then reported with
+// onChange(key, value). Returns { refresh() } to re-sync the controls after
+// the game changes `settings` itself (e.g. from the VR menu).
+export function bindSettingsPanel(root, settings, onChange = () => {}) {
+  const doc = root.ownerDocument || root;
+  const find = (id) => (root.querySelector ? root.querySelector(`#${id}`) : doc.getElementById(id));
+  const controls = [];
+
+  const show = (key) => {
+    const out = find(`${key}-out`);
+    if (out) out.textContent = formatSetting(key, settings[key]);
+  };
+  const sync = (key, el) => {
+    const v = settings[key];
+    if (el.type === 'checkbox') el.checked = !!v;
+    else el.value = String(v);
+    if (el.type === 'range') paintRange(el);
+    show(key);
+  };
+  const commit = (key, raw) => {
+    const v = validateSetting(key, raw);
+    if (v === undefined || v === settings[key]) return;
+    settings[key] = v;
+    saveSettings(settings);
+    onChange(key, v);
+  };
+
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    const el = find(key);
+    if (!el) continue;
+    const spec = SETTING_OPTIONS[key];
+    if (el.tagName === 'SELECT' && el.options.length === 0 && spec.choices) {
+      for (const c of spec.choices) {
+        const o = doc.createElement('option');
+        o.value = String(c.value);
+        o.textContent = c.label;
+        el.appendChild(o);
+      }
+    }
+    if (el.type === 'range' && spec.type === 'range') {
+      el.min = String(spec.min);
+      el.max = String(spec.max);
+      el.step = String(spec.step);
+    }
+    sync(key, el);
+    const handler = () => {
+      commit(key, el.type === 'checkbox' ? el.checked : el.value);
+      sync(key, el); // snap the control back to the validated value
+    };
+    el.addEventListener(el.type === 'range' ? 'input' : 'change', handler);
+    controls.push([key, el]);
+  }
+
+  const resets = root.querySelectorAll ? root.querySelectorAll('[data-reset]') : [];
+  for (const btn of resets) {
+    btn.addEventListener('click', () => {
+      for (const key of btn.dataset.reset.split(',').map((s) => s.trim())) {
+        if (!(key in DEFAULT_SETTINGS)) continue;
+        commit(key, DEFAULT_SETTINGS[key]);
+        const el = find(key);
+        if (el) sync(key, el);
+      }
+    });
+  }
+
+  return {
+    refresh() {
+      for (const [key, el] of controls) sync(key, el);
+    },
+  };
+}
+
+// Fill the left part of a range track with the accent colour (CSS reads --fill).
+function paintRange(el) {
+  const min = Number(el.min) || 0;
+  const max = Number(el.max) || 100;
+  const pct = max > min ? ((Number(el.value) - min) / (max - min)) * 100 : 0;
+  if (el.style && el.style.setProperty) el.style.setProperty('--fill', `${pct.toFixed(1)}%`);
+}

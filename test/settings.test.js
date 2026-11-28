@@ -1,0 +1,152 @@
+// Settings validation: defaults, clamping, bad storage, URL overrides.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_SETTINGS,
+  SETTING_OPTIONS,
+  STORAGE_KEY,
+  loadSettings,
+  saveSettings,
+  validateSettings,
+  validateSetting,
+  queryOverrides,
+  formatSetting,
+  cycleSetting,
+} from '../src/ui/settings.js';
+
+const memoryStorage = (initial = {}) => {
+  const data = { ...initial };
+  return {
+    data,
+    getItem: (k) => (k in data ? data[k] : null),
+    setItem: (k, v) => {
+      data[k] = String(v);
+    },
+  };
+};
+
+test('defaults match the contract', () => {
+  assert.deepEqual({ ...DEFAULT_SETTINGS }, {
+    hand: 'right',
+    mode: 'match',
+    difficulty: 'club',
+    surface: 'hard',
+    sets: 1,
+    turnMode: 'snap',
+    snapDeg: 45,
+    vignette: true,
+    moveSpeed: 1.0,
+    gripRollDeg: 0,
+    gripPitchDeg: 0,
+    gripOffsetMm: 0,
+    swingScale: 1.0,
+    tossAssist: true,
+    volume: 0.8,
+    voice: true,
+  });
+  // every key is described for the VR menu / panel, and nothing extra
+  assert.deepEqual(Object.keys(SETTING_OPTIONS).sort(), Object.keys(DEFAULT_SETTINGS).sort());
+  // defaults are themselves valid
+  for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) assert.equal(validateSetting(k, v), v, k);
+});
+
+test('no storage and no query gives the defaults', () => {
+  assert.deepEqual(loadSettings({ storage: null, search: '' }), { ...DEFAULT_SETTINGS });
+  // Node has no localStorage / location globals: must not throw
+  assert.deepEqual(loadSettings(), { ...DEFAULT_SETTINGS });
+});
+
+test('ranges clamp and snap to their step', () => {
+  const s = validateSettings({ moveSpeed: 5, gripRollDeg: -90, gripPitchDeg: 12.4, gripOffsetMm: 61, swingScale: 0.3, volume: 1.7 });
+  assert.equal(s.moveSpeed, 1.3);
+  assert.equal(s.gripRollDeg, -45);
+  assert.equal(s.gripPitchDeg, 12);
+  assert.equal(s.gripOffsetMm, 60);
+  assert.equal(s.swingScale, 0.6);
+  assert.equal(s.volume, 1);
+  assert.equal(validateSetting('moveSpeed', '1.03'), 1.05);
+  assert.equal(validateSetting('moveSpeed', 0.6 + 8 * 0.05), 1); // float noise trimmed
+  assert.equal(validateSetting('volume', 'loud'), undefined);
+  assert.equal(validateSetting('volume', ''), undefined);
+  assert.equal(validateSetting('volume', NaN), undefined);
+});
+
+test('choices and booleans are validated', () => {
+  const s = validateSettings({ hand: 'LEFT', mode: 'tournament', sets: '3', snapDeg: 30, turnMode: 'Smooth', vignette: 'off', voice: 0, tossAssist: 'maybe' });
+  assert.equal(s.hand, 'left');
+  assert.equal(s.mode, 'match'); // unknown choice -> default
+  assert.equal(s.sets, 3); // numeric choice comes back as a number
+  assert.equal(s.snapDeg, 30);
+  assert.equal(s.turnMode, 'smooth');
+  assert.equal(s.vignette, false);
+  assert.equal(s.voice, false);
+  assert.equal(s.tossAssist, true); // garbage -> default
+  assert.equal(validateSettings({ sets: 2 }).sets, 1);
+  assert.equal(validateSettings({ snapDeg: 90 }).snapDeg, 45);
+});
+
+test('bad JSON, wrong types and storage that throws fall back to defaults', () => {
+  assert.deepEqual(loadSettings({ storage: memoryStorage({ [STORAGE_KEY]: '{not json' }), search: '' }), { ...DEFAULT_SETTINGS });
+  assert.deepEqual(loadSettings({ storage: memoryStorage({ [STORAGE_KEY]: '"a string"' }), search: '' }), { ...DEFAULT_SETTINGS });
+  assert.deepEqual(loadSettings({ storage: memoryStorage({ [STORAGE_KEY]: 'null' }), search: '' }), { ...DEFAULT_SETTINGS });
+  const throwing = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceeded');
+    },
+  };
+  assert.deepEqual(loadSettings({ storage: throwing, search: '' }), { ...DEFAULT_SETTINGS });
+  assert.equal(saveSettings(DEFAULT_SETTINGS, { storage: throwing }), false);
+  assert.equal(saveSettings(DEFAULT_SETTINGS, { storage: null }), false);
+});
+
+test('unknown keys are dropped, known ones kept', () => {
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ surface: 'grass', cheat: true, __proto__x: 1, volume: 0.35 }) });
+  const s = loadSettings({ storage, search: '' });
+  assert.equal(s.surface, 'grass');
+  assert.equal(s.volume, 0.35);
+  assert.ok(!('cheat' in s));
+  assert.deepEqual(Object.keys(s).sort(), Object.keys(DEFAULT_SETTINGS).sort());
+});
+
+test('save then load round-trips (and saves only valid keys)', () => {
+  const storage = memoryStorage();
+  const s = { ...DEFAULT_SETTINGS, hand: 'left', sets: 3, gripRollDeg: -12, extra: 'x' };
+  assert.equal(saveSettings(s, { storage }), true);
+  const stored = JSON.parse(storage.data[STORAGE_KEY]);
+  assert.ok(!('extra' in stored));
+  assert.deepEqual(loadSettings({ storage, search: '' }), { ...DEFAULT_SETTINGS, hand: 'left', sets: 3, gripRollDeg: -12 });
+});
+
+test('URL query overrides win over storage', () => {
+  const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ surface: 'grass', difficulty: 'rookie' }) });
+  const s = loadSettings({ storage, search: '?surface=clay&difficulty=pro&mode=rally&volume=2&hand=nope&voice=0&bogus=1' });
+  assert.equal(s.surface, 'clay');
+  assert.equal(s.difficulty, 'pro');
+  assert.equal(s.mode, 'rally');
+  assert.equal(s.volume, 1); // clamped
+  assert.equal(s.hand, 'right'); // invalid override ignored
+  assert.equal(s.voice, false);
+  assert.deepEqual(queryOverrides('vignette&sets=3'), { vignette: true, sets: 3 });
+  assert.deepEqual(queryOverrides(new URLSearchParams('snapDeg=30')), { snapDeg: 30 });
+  assert.deepEqual(queryOverrides(''), {});
+});
+
+test('format and cycle for the VR menu', () => {
+  assert.equal(formatSetting('surface', 'clay'), 'Clay');
+  assert.equal(formatSetting('sets', 3), 'Best of 3');
+  assert.equal(formatSetting('gripRollDeg', -12), '−12°');
+  assert.equal(formatSetting('gripOffsetMm', 8), '+8 mm');
+  assert.equal(formatSetting('swingScale', 0.85), '85 %');
+  assert.equal(formatSetting('voice', false), 'Off');
+  assert.equal(cycleSetting('surface', 'hard'), 'clay');
+  assert.equal(cycleSetting('surface', 'grass'), 'hard');
+  assert.equal(cycleSetting('surface', 'hard', -1), 'grass');
+  assert.equal(cycleSetting('difficulty', 'legend'), 'rookie');
+  assert.equal(cycleSetting('sets', 1), 3);
+  assert.equal(cycleSetting('voice', true), false);
+  assert.equal(cycleSetting('volume', 1), 0); // ranges wrap
+  assert.equal(cycleSetting('volume', 0.8), 0.85);
+});

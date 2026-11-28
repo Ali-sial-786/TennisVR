@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a111c" />
+    <meta name="description" content="TennisVR: real tennis in WebXR for Meta Quest. Move with the thumbstick, swing for real." />
+    <title>TennisVR</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23d9f23e'/%3E%3Cpath d='M9 15c13 8 13 26 0 34M55 15c-13 8-13 26 0 34' fill='none' stroke='%23fff' stroke-width='4'/%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        --bg: #0a111c;
+        --panel: rgba(11, 17, 27, 0.8);
+        --card: rgba(255, 255, 255, 0.035);
+        --ink: #eef2f6;
+        --muted: #93a1b3;
+        --faint: #5f6d80;
+        --line: rgba(255, 255, 255, 0.09);
+        --accent: #d9f23e; /* optic yellow */
+        --accent-ink: #141a05;
+        --accent-soft: rgba(217, 242, 62, 0.14);
+        --court: #2f5f9e;
+        --pw: min(420px, calc(100vw - 32px));
+        --radius: 18px;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; }
+      body {
+        background:
+          radial-gradient(1200px 700px at 75% 30%, rgba(47, 95, 158, 0.35), transparent 60%),
+          radial-gradient(900px 600px at 10% 100%, rgba(45, 122, 85, 0.25), transparent 60%),
+          var(--bg);
+        color: var(--ink);
+        font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        overflow: hidden;
+      }
+
+      /* ---- 3D view (the renderer's canvas goes in here) ---- */
+      #app { position: fixed; inset: 0; }
+      #app canvas { display: block; width: 100%; height: 100%; }
+      /* a quiet court drawing that shows until the canvas covers it */
+      #app::before {
+        content: '';
+        position: absolute; inset: 0;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 600' preserveAspectRatio='xMidYMax slice'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='.10' stroke-width='3'%3E%3Cpath d='M250 590 L420 250 L580 250 L750 590 Z'/%3E%3Cpath d='M300 590 L436 250 M700 590 L564 250 M352 430 L648 430 M500 430 L500 590 M386 340 L614 340'/%3E%3C/g%3E%3Cpath d='M395 300 L605 300' stroke='%23ffffff' stroke-opacity='.16' stroke-width='5'/%3E%3C/svg%3E") center bottom / cover no-repeat;
+        pointer-events: none;
+      }
+      #app:has(canvas)::before { display: none; }
+
+      /* ---- side panel ---- */
+      #panel {
+        position: fixed; z-index: 2;
+        left: 16px; top: 16px; bottom: 16px;
+        width: var(--pw);
+        display: flex; flex-direction: column;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        backdrop-filter: blur(16px) saturate(1.2);
+        -webkit-backdrop-filter: blur(16px) saturate(1.2);
+        transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s;
+      }
+      .panel-hidden #panel { transform: translateX(calc(-100% - 24px)); opacity: 0; pointer-events: none; }
+      .scroll { overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 18px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; }
+
+      header.brand { display: flex; align-items: center; gap: 12px; padding-right: 44px; }
+      .logo { width: 44px; height: 44px; flex: none; filter: drop-shadow(0 4px 12px rgba(217, 242, 62, 0.35)); }
+      h1 { margin: 0; font-size: 26px; line-height: 1.1; letter-spacing: -0.01em; font-weight: 800; }
+      h1 span { color: var(--accent); }
+      .tag { margin: 3px 0 0; font-size: 12px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+      .pitch { margin: 14px 0 0; color: #c5cfdb; }
+
+      /* ---- enter VR ---- */
+      .cta { margin: 16px 0 4px; }
+      #vr-slot { position: relative; min-height: 52px; }
+      #vr-slot:empty::before {
+        content: 'Preparing VR…';
+        display: flex; align-items: center; justify-content: center;
+        height: 52px; border-radius: 14px;
+        border: 1px dashed var(--line); color: var(--faint); font-size: 14px;
+      }
+      /* three.js VRButton sets inline styles; take them over */
+      #vr-slot > button, #vr-slot > a {
+        position: static !important; left: auto !important; bottom: auto !important; right: auto !important;
+        display: flex !important; align-items: center; justify-content: center; gap: 10px;
+        width: 100% !important; height: 52px !important; padding: 0 18px !important; margin: 0 !important;
+        border: 0 !important; border-radius: 14px !important;
+        font: 800 16px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+        letter-spacing: 0.08em !important; text-decoration: none !important;
+        opacity: 1 !important; outline: none;
+        transition: transform 0.12s, box-shadow 0.2s, background 0.2s;
+      }
+      #vr-slot > button {
+        background: var(--accent) !important; color: var(--accent-ink) !important;
+        box-shadow: 0 10px 30px rgba(217, 242, 62, 0.25), inset 0 -2px 0 rgba(0, 0, 0, 0.15) !important;
+        cursor: pointer;
+      }
+      #vr-slot > button::before {
+        content: ''; width: 22px; height: 14px; border-radius: 5px; background: currentColor;
+        -webkit-mask: radial-gradient(circle at 30% 55%, #000 3px, transparent 3.5px) no-repeat, radial-gradient(circle at 70% 55%, #000 3px, transparent 3.5px) no-repeat, linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor; mask-composite: exclude;
+      }
+      #vr-slot > button:hover { box-shadow: 0 14px 36px rgba(217, 242, 62, 0.4), inset 0 -2px 0 rgba(0,0,0,.15) !important; }
+      #vr-slot > button:active { transform: translateY(1px) scale(0.995); }
+      #vr-slot > button:focus-visible { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent) !important; }
+      #vr-slot > a, #vr-slot > button:disabled {
+        background: rgba(255, 255, 255, 0.06) !important; color: var(--muted) !important; box-shadow: none !important;
+        font-size: 13px !important; cursor: default;
+      }
+      #status { margin: 8px 2px 0; min-height: 1.4em; font-size: 13px; color: var(--muted); }
+      #status:empty { display: none; }
+
+      /* ---- sections ---- */
+      h2 {
+        margin: 22px 0 10px; font-size: 11.5px; font-weight: 700; color: var(--muted);
+        letter-spacing: 0.14em; text-transform: uppercase;
+        display: flex; align-items: center; gap: 10px;
+      }
+      h2::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+
+      table.controls { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+      .controls th, .controls td { padding: 9px 12px; text-align: left; vertical-align: top; }
+      .controls tr + tr th, .controls tr + tr td { border-top: 1px solid var(--line); }
+      .controls th { width: 44%; font-weight: 600; color: var(--ink); }
+      .controls td { color: #b9c4d1; }
+      kbd {
+        display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 6px; text-align: center;
+        font: 700 11.5px/18px system-ui, sans-serif; color: var(--accent);
+        background: var(--accent-soft); border: 1px solid rgba(217, 242, 62, 0.25);
+      }
+
+      fieldset {
+        margin: 12px 0 0; padding: 12px 14px 14px; min-width: 0;
+        background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+      }
+      legend {
+        float: left; width: 100%; padding: 0; margin: 0 0 8px;
+        font-size: 13px; font-weight: 700; color: var(--ink);
+        display: flex; align-items: center; gap: 8px;
+      }
+      legend::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px rgba(217, 242, 62, 0.6); }
+      legend + * { clear: both; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+      .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+      .field + .field, .grid + .field, .field + .grid, .grid + .grid { margin-top: 12px; }
+      .grid > .field + .field { margin-top: 0; }
+      .field > label, .field > .label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; color: #c5cfdb; }
+      output {
+        font: 700 12.5px/1 system-ui, sans-serif; color: var(--accent); font-variant-numeric: tabular-nums;
+        padding: 4px 7px; border-radius: 7px; background: var(--accent-soft); min-width: 50px; text-align: center;
+      }
+      .hint { margin: -2px 0 0; font-size: 11.5px; color: var(--faint); }
+
+      select {
+        appearance: none; -webkit-appearance: none; width: 100%; height: 40px; padding: 0 34px 0 12px;
+        color: var(--ink); font: 600 14px system-ui, sans-serif;
+        background: rgba(0, 0, 0, 0.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2393a1b3' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") right 12px center no-repeat;
+        border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+        transition: border-color 0.15s, background-color 0.15s;
+      }
+      select:hover { border-color: rgba(255, 255, 255, 0.2); }
+      select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+      option { background: #141c28; color: var(--ink); }
+
+      input[type='range'] {
+        --fill: 50%;
+        appearance: none; -webkit-appearance: none; width: 100%; height: 28px; margin: 0; background: transparent; cursor: pointer;
+      }
+      input[type='range']::-webkit-slider-runnable-track {
+        height: 6px; border-radius: 3px;
+        background: linear-gradient(90deg, var(--accent) 0 var(--fill), rgba(255, 255, 255, 0.12) var(--fill) 100%);
+      }
+      input[type='range']::-moz-range-track { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); }
+      input[type='range']::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+      input[type='range']::-webkit-slider-thumb {
+        -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%;
+        background: #fff; border: 4px solid var(--accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+      }
+      input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); }
+      input[type='range']:focus-visible { outline: none; }
+      input[type='range']:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--accent-soft); }
+
+      /* checkbox as a switch */
+      .switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; font-size: 13px; color: #c5cfdb; cursor: pointer; }
+      .switch small { display: block; color: var(--faint); font-size: 11.5px; }
+      input[type='checkbox'] {
+        appearance: none; -webkit-appearance: none; flex: none; position: relative; margin: 0;
+        width: 44px; height: 26px; border-radius: 13px; cursor: pointer;
+        background: rgba(255, 255, 255, 0.14); transition: background 0.18s;
+      }
+      input[type='checkbox']::after {
+        content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%;
+        background: #dfe5ec; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); transition: transform 0.18s, background 0.18s;
+      }
+      input[type='checkbox']:checked { background: var(--accent); }
+      input[type='checkbox']:checked::after { transform: translateX(18px); background: #fff; }
+      input[type='checkbox']:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+
+      .row-end { display: flex; justify-content: flex-end; margin-top: 12px; }
+      .ghost {
+        height: 34px; padding: 0 14px; border-radius: 10px; cursor: pointer;
+        font: 600 12.5px system-ui, sans-serif; color: var(--muted);
+        background: transparent; border: 1px solid var(--line);
+      }
+      .ghost:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.22); }
+
+      footer { margin-top: 20px; font-size: 12px; color: var(--faint); }
+      footer p { margin: 4px 0; }
+
+      /* ---- panel toggle ---- */
+      #toggle {
+        position: fixed; z-index: 3; top: 28px; left: calc(16px + var(--pw) - 54px);
+        display: flex; align-items: center; gap: 8px;
+        height: 38px; min-width: 38px; padding: 0 10px; border-radius: 12px;
+        color: var(--ink); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line);
+        font: 700 13px system-ui, sans-serif; cursor: pointer;
+        backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+        transition: left 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.15s;
+      }
+      #toggle:hover { background: rgba(255, 255, 255, 0.12); }
+      #toggle .open-label { display: none; }
+      #toggle svg { width: 16px; height: 16px; }
+      .panel-hidden #toggle { left: 16px; top: 16px; height: 44px; padding: 0 14px 0 8px; background: var(--panel); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+      .panel-hidden #toggle .open-label { display: inline; }
+      .panel-hidden #toggle .close-icon { display: none; }
+      #toggle .ball { display: none; width: 26px; height: 26px; }
+      .panel-hidden #toggle .ball { display: block; }
+
+      @media (max-width: 520px) {
+        :root { --pw: calc(100vw - 20px); }
+        #panel { left: 10px; top: 10px; bottom: 10px; }
+        .scroll { padding: 18px 16px 16px; }
+        #toggle { top: 22px; left: calc(10px + var(--pw) - 50px); }
+        .panel-hidden #toggle { left: 10px; top: 10px; }
+        h1 { font-size: 24px; }
+        .controls th { width: 42%; }
+      }
+      @media (max-width: 360px) { .grid { grid-template-columns: 1fr; } }
+      @media (max-height: 560px) and (min-width: 700px) { .pitch { display: none; } }
+      @media (prefers-reduced-motion: reduce) { #panel, #toggle { transition: none; } }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <button id="toggle" type="button" aria-controls="panel" aria-expanded="true" title="Hide panel">
+      <svg class="ball" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#d9f23e" /><path d="M9 15c13 8 13 26 0 34M55 15c-13 8-13 26 0 34" fill="none" stroke="#fff" stroke-width="4" /></svg>
+      <svg class="close-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      <span class="open-label">Menu</span>
+    </button>
+
+    <section id="panel" aria-label="TennisVR">
+      <div class="scroll">
+        <header class="brand">
+          <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+            <defs>
+              <radialGradient id="felt" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#f1ff7a" /><stop offset="1" stop-color="#b7d61c" /></radialGradient>
+            </defs>
+            <circle cx="32" cy="32" r="30" fill="url(#felt)" />
+            <path d="M9 15c13 8 13 26 0 34M55 15c-13 8-13 26 0 34" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" />
+          </svg>
+          <div>
+            <h1>Tennis<span>VR</span></h1>
+            <p class="tag">Real tennis · Meta Quest 3</p>
+          </div>
+        </header>
+
+        <p class="pitch">
+          Step onto a show court and play real tennis. Your controller is the racket, so every
+          forehand, slice and serve is your own swing, and the ball flies with true drag, spin and
+          bounce. Move with the thumbstick, take on a CPU opponent that plays like a real player,
+          and hear it all from the umpire's chair.
+        </p>
+
+        <div class="cta">
+          <div id="vr-slot"></div>
+          <p id="status" role="status" aria-live="polite"></p>
+        </div>
+
+        <h2>How to play</h2>
+        <table class="controls">
+          <tr><th>Off-hand thumbstick</th><td>Move around the court</td></tr>
+          <tr><th>Racket-hand thumbstick</th><td>Snap or smooth turn</td></tr>
+          <tr><th>Swing the racket-hand controller</th><td>Every stroke is your real swing</td></tr>
+          <tr><th>Serve</th><td>Lift and release the ball with your off hand (trigger / grip optional), then hit it</td></tr>
+          <tr><th>Menu button or <kbd>B</kbd> / <kbd>Y</kbd></th><td>Pause menu</td></tr>
+          <tr><th><kbd>A</kbd> / <kbd>X</kbd></th><td>Re-centre / skip</td></tr>
+        </table>
+
+        <h2>Settings</h2>
+
+        <fieldset>
+          <legend>Game</legend>
+          <div class="grid">
+            <div class="field">
+              <label for="mode">Mode</label>
+              <select id="mode">
+                <option value="match">Match vs CPU</option>
+                <option value="rally">Rally practice</option>
+                <option value="serve">Serve practice</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="difficulty">Opponent</label>
+              <select id="difficulty">
+                <option value="rookie">Rookie</option>
+                <option value="club" selected>Club</option>
+                <option value="pro">Pro</option>
+                <option value="legend">Legend</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="surface">Surface</label>
+              <select id="surface">
+                <option value="hard">Hard</option>
+                <option value="clay">Clay</option>
+                <option value="grass">Grass</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sets">Match length</label>
+              <select id="sets">
+                <option value="1">One set</option>
+                <option value="3">Best of 3</option>
+              </select>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Player</legend>
+          <div class="grid">
+            <div class="field">
+              <label for="hand">Racket hand</label>
+              <select id="hand">
+                <option value="right">Right</option>
+                <option value="left">Left</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="turnMode">Turning</label>
+              <select id="turnMode">
+                <option value="snap">Snap</option>
+                <option value="smooth">Smooth</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="snapDeg">Snap angle</label>
+              <select id="snapDeg">
+                <option value="30">30°</option>
+                <option value="45" selected>45°</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="moveSpeed">Move speed <output id="moveSpeed-out" for="moveSpeed">100 %</output></label>
+              <input id="moveSpeed" type="range" min="0.6" max="1.3" step="0.05" value="1" style="--fill: 57.1%" />
+            </div>
+          </div>
+          <label class="switch"><span>Comfort vignette<small>Narrows the view while you move</small></span><input id="vignette" type="checkbox" checked /></label>
+          <label class="switch"><span>Toss assist<small>Evens out a crooked serve toss</small></span><input id="tossAssist" type="checkbox" checked /></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Racket alignment</legend>
+          <div class="field">
+            <label for="gripRollDeg">Grip roll <output id="gripRollDeg-out" for="gripRollDeg">0°</output></label>
+            <input id="gripRollDeg" type="range" min="-45" max="45" step="1" value="0" style="--fill: 50%" />
+            <p class="hint">Turns the string face around the handle</p>
+          </div>
+          <div class="field">
+            <label for="gripPitchDeg">Grip pitch <output id="gripPitchDeg-out" for="gripPitchDeg">0°</output></label>
+            <input id="gripPitchDeg" type="range" min="-30" max="30" step="1" value="0" style="--fill: 50%" />
+            <p class="hint">Tilts the head forward or back from your wrist</p>
+          </div>
+          <div class="field">
+            <label for="gripOffsetMm">Slide along handle <output id="gripOffsetMm-out" for="gripOffsetMm">0 mm</output></label>
+            <input id="gripOffsetMm" type="range" min="-60" max="60" step="2" value="0" style="--fill: 50%" />
+            <p class="hint">Choke up (−) or hold it longer (+)</p>
+          </div>
+          <div class="field">
+            <label for="swingScale">Swing power <output id="swingScale-out" for="swingScale">100 %</output></label>
+            <input id="swingScale" type="range" min="0.6" max="1.2" step="0.05" value="1" style="--fill: 66.7%" />
+            <p class="hint">Below 100 % if your shots fly long in a small room</p>
+          </div>
+          <div class="row-end">
+            <button class="ghost" type="button" data-reset="gripRollDeg,gripPitchDeg,gripOffsetMm,swingScale">Reset alignment</button>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Sound</legend>
+          <div class="field">
+            <label for="volume">Volume <output id="volume-out" for="volume">80 %</output></label>
+            <input id="volume" type="range" min="0" max="1" step="0.05" value="0.8" style="--fill: 80%" />
+          </div>
+          <label class="switch"><span>Umpire voice<small>Calls the score and the lines</small></span><input id="voice" type="checkbox" checked /></label>
+        </fieldset>
+
+        <footer>
+          <p>Best in the Meta Quest Browser. Clear a space of about 2 × 2 m before you play.</p>
+          <p>Settings are saved on this device. Links can preset them, e.g. <code>?surface=clay&amp;difficulty=pro</code>.</p>
+        </footer>
+      </div>
+    </section>
+
+    <script>
+      // Panel show/hide lives here so it works before (and without) the game script.
+      (function () {
+        var body = document.body;
+        var btn = document.getElementById('toggle');
+        function set(hidden) {
+          body.classList.toggle('panel-hidden', hidden);
+          btn.setAttribute('aria-expanded', String(!hidden));
+          btn.title = hidden ? 'Show panel' : 'Hide panel';
+        }
+        btn.addEventListener('click', function () {
+          set(!body.classList.contains('panel-hidden'));
+        });
+        if (/[?&]nopanel\b/.test(location.search)) set(true);
+        window.tennisPanel = { show: function () { set(false); }, hide: function () { set(true); } };
+      })();
+    </script>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

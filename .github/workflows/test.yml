@@ -1,4 +1,6 @@
-# Runs the unit and headless full-game tests on every push and pull request.
+# Runs the unit and headless full-game tests on pull requests and on pushes to
+# branches other than the default one (pushes to the default branch are tested
+# by the Pages workflow before it publishes).
 name: Tests
 
 on:
@@ -10,6 +12,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name == 'pull_request' || github.ref_name != github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

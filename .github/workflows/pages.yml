@@ -1,6 +1,8 @@
-# Builds the game with Vite and publishes dist/ to GitHub Pages on every push
-# to the default branch. Pages serves over HTTPS, which WebXR requires, so the
-# published address can be opened directly in the Quest Browser.
+# Runs the tests, builds the game with Vite and publishes dist/ to GitHub Pages
+# on every push to the default branch. A push whose tests fail is not
+# published, so the live site always comes from a passing commit. Pages serves
+# over HTTPS, which WebXR requires, so the published address can be opened
+# directly in the Quest Browser.
 #
 # One-time setup: Settings -> Pages -> Build and deployment -> Source:
 # "GitHub Actions".
@@ -30,6 +32,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

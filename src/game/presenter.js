@@ -1,20 +1,42 @@
 // Presenter: turns TennisGame's state and events into what you see, hear
-// and feel. It owns the ball view, the player bodies, the racket and off-hand
-// meshes, the scoreboard, the callout toast, the close-call marker, and it
-// routes sounds, haptics and crowd reactions. It never changes the game.
+// and feel. It owns the ball view, the player bodies, the racket and the two
+// gloves (the off hand, and the racket hand wrapped round the handle), the
+// scoreboard, the callout toast, the close-call marker, and it routes
+// sounds, haptics and crowd reactions. It never changes the game.
 //
 // Per frame (update): consume game.events (hits, bounces, calls, crowd, voice,
 // haptics), pose the meshes from the game's read-only state, redraw the
-// scoreboard only when the game's board changed (and not on the frame of a
-// hit), move the callout with the head, keep the audio listener on the
-// camera. Allocation-free in the steady state; events allocate when they
-// happen.
+// scoreboard only when the game's board changed and only when no racket
+// contact can be near, move the callout with the head, keep the audio
+// listener on the camera. Allocation-free in the steady state; events
+// allocate when they happen.
+//
+// Headset-only touches (vr = true):
+//   - ball legibility: a 6.7 cm ball 24 m away is ~0.16° (about 4 px on a
+//     Quest 3) where a real eye resolves it easily, so the ball's MESH (not
+//     the simulation, not its shadow) grows with distance from the head,
+//     s = clamp(1 + (d - 6) x 0.045, 1, 1.75): life-size within 6 m (all you
+//     can hit), never for a ball held in a hand; it eases up and follows a
+//     shrinking target at once, so it never pops and is exactly life-size by
+//     the time it reaches you. (Desktop views use minBallPixels instead.)
+//   - haptics: every racket contact (game 'haptic' events, from
+//     impactHaptics), a faint tick on the off hand as the toss leaves it, and
+//     a double tick on the racket hand when you win a point
+//   - serve hints: the first three times you hold the ball to serve in a
+//     session, a quiet "Lift and let go — then swing up at the ball"
+//
+// Match summary: per-player stats (points won, winners, aces, double
+// faults, fastest serve, longest rally) are counted from the events; at
+// match point a card shows them for 8 s and the scoreboard's info strip
+// keeps a one-line version until the restart. Rally / serve practice keep
+// session bests instead, shown as a card when that practice is restarted or
+// left, and as a line on the pause menu (sessionLine()).
 import * as THREE from 'three';
 import { NEAR, FAR, BALL, BOUNDS, COURT } from '../core/constants.js';
 import { BallView } from '../world/ballView.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
-import { createHandMesh } from '../player/hands.js';
+import { createHandMesh, gripHandMount } from '../player/hands.js';
 import { Scoreboard } from '../ui/scoreboard.js';
 import { Callout } from '../ui/callout.js';
 
@@ -31,11 +53,22 @@ export const TONES = Object.freeze({
 export const FAR_KIT = Object.freeze({ shirt: 0xe4553f, shorts: 0x23262e, skin: 0xc68a62, hair: 0x2b1d14, shoes: 0xf2f2f2, cap: 0xf4f1ea, racket: 0x202227 });
 export const NEAR_KIT = Object.freeze({ shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin: 0xe0b08a, hair: 0x6b4a2b, shoes: 0xf6f6f6, racket: 0x1a1c20 });
 
+export const SERVE_HINT = 'Lift and let go — then swing up at the ball';
+export const SERVE_HINTS_PER_SESSION = 3;
+
+// VR ball legibility (see the header)
+export const BALL_SCALE = Object.freeze({ near: 6, perMetre: 0.045, max: 1.75, easeUp: 0.25 });
+export function vrBallScale(distance) {
+  return Math.min(BALL_SCALE.max, Math.max(1, 1 + (distance - BALL_SCALE.near) * BALL_SCALE.perMetre));
+}
+
 const ZERO = new THREE.Vector3();
 const _bp = new THREE.Vector3();
 const _lp = new THREE.Vector3();
 const _lf = new THREE.Vector3();
 const _lu = new THREE.Vector3();
+
+const freshSide = () => ({ points: 0, aces: 0, doubleFaults: 0, winners: 0, fastest: 0 });
 
 export class Presenter {
   // opts: {scene, world, audio, pulse(hand, intensity, ms), settings, quality}
@@ -47,8 +80,10 @@ export class Presenter {
     this.settings = settings;
     this.time = 0;
     this.game = null;
+    this.vr = false; // headset view: ball legibility, serve hints (main.js sets it)
 
     this.ballView = new BallView(scene);
+    this.ballScale = 1;
 
     // the human's racket: a child of the scene posed from RacketRig's matrix
     this.racket = createRacketMesh();
@@ -56,8 +91,13 @@ export class Presenter {
     this.racket.matrixAutoUpdate = false;
     this.racket.visible = false;
     scene.add(this.racket);
-    this._offHandName = null;
+    this._handName = null;
     this.offHand = null;
+    this.gripHand = null;
+    this._mountKey = '';
+    this._mountRoll = NaN;
+    this._mountOffset = NaN;
+    this._gripMount = new THREE.Matrix4();
     this.setHand(settings.hand || 'right');
 
     this.farBody = new PlayerBody({ handed: 'right', colors: FAR_KIT });
@@ -85,11 +125,14 @@ export class Presenter {
     scene.add(this.sideBoard);
     this._boardVersion = -1;
     this._lastHitAt = -10;
+    this.boardRepaints = 0;
 
     this.callout = new Callout();
     this.callout.object3D.name = 'callout';
     scene.add(this.callout.object3D);
     this.calloutsEnabled = true;
+    this.menuOpen = false; // set by main.js: callouts wait (a card is kept for later)
+    this._pendingCard = null;
 
     // close-call marker: a ring round the mark for a moment
     const ring = new THREE.Mesh(
@@ -106,13 +149,23 @@ export class Presenter {
     this.lastClose = null; // {position, margin, time}: the broadcast camera reads it
     // Desktop views only: keep the ball at least this many pixels in radius
     // (a 67 mm ball is under a pixel from a TV camera 40 m away). The headset
-    // always shows it at its true size.
+    // uses the distance law above instead.
     this.minBallPixels = 0;
     this.viewportHeight = 720;
     this._listenerAt = new THREE.Vector3(1e9, 0, 0);
     this._listenerFwd = new THREE.Vector3();
-    this.counters = { hits: 0, bounces: 0, calls: 0, says: 0, haptics: 0, marks: 0 };
+    this.counters = { hits: 0, bounces: 0, calls: 0, says: 0, haptics: 0, marks: 0, hints: 0, ticks: 0 };
     this.onEvent = null; // optional hook (debug / robot observer)
+
+    this._tickAt = -1; // second half of the point-won double tick
+    this.hintsLeft = SERVE_HINTS_PER_SESSION;
+    this._hintArmed = false;
+    // stats
+    this.match = { near: freshSide(), far: freshSide(), longestRally: 0, mode: 'match' };
+    this.summaryLine = ''; // the scoreboard's info strip after match point
+    this.lastCard = null; // the last summary card shown (for tests / debug)
+    this.session = { rallies: 0, bestRally: 0, serves: 0, servesIn: 0, bestServeKmh: 0, aces: 0 };
+    this._prac = { mode: '', rallies: 0, bestRally: 0, serves: 0, servesIn: 0, bestKmh: 0, aces: 0 };
   }
 
   setGame(game) {
@@ -120,26 +173,50 @@ export class Presenter {
     this.nearBody.group.visible = !game.nearIsHuman;
     this.racket.visible = false;
     if (this.offHand) this.offHand.visible = false;
+    if (this.gripHand) this.gripHand.visible = false;
     this._boardVersion = -1;
+    this.summaryLine = '';
     this.callout.clear();
+    this._pendingCard = null;
+    // a new game object (session start / end): what came before isn't "left"
+    const p = this._prac;
+    p.mode = '';
+    p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
   }
 
-  // Racket hand changed: the glove moves to the other hand.
+  // A new headset session: the serve hints and the practice bests start over.
+  resetSession() {
+    this.hintsLeft = SERVE_HINTS_PER_SESSION;
+    this._hintArmed = false;
+    const s = this.session;
+    s.rallies = s.bestRally = s.serves = s.servesIn = s.bestServeKmh = s.aces = 0;
+  }
+
+  // Racket hand changed: the gloves swap hands.
   setHand(hand) {
-    const off = hand === 'left' ? 'right' : 'left';
-    if (off === this._offHandName) return;
-    if (this.offHand) {
-      this.offHand.removeFromParent();
-      this.offHand.traverse((o) => {
+    const racketHand = hand === 'left' ? 'left' : 'right';
+    if (racketHand === this._handName) return;
+    const off = racketHand === 'left' ? 'right' : 'left';
+    for (const g of [this.offHand, this.gripHand]) {
+      if (!g) continue;
+      g.removeFromParent();
+      g.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
         if (o.material) o.material.dispose();
       });
     }
-    this._offHandName = off;
-    this.offHand = createHandMesh(off);
+    this._handName = racketHand;
+    this.offHand = createHandMesh(off, { pose: 'hold' });
     this.offHand.name = 'off-hand';
     this.offHand.visible = false;
     this.scene.add(this.offHand);
+    // the racket hand, wrapped round the handle, posed from the racket
+    this.gripHand = createHandMesh(racketHand, { pose: 'grip' });
+    this.gripHand.name = 'racket-hand';
+    this.gripHand.matrixAutoUpdate = false;
+    this.gripHand.visible = false;
+    this.scene.add(this.gripHand);
+    this._mountKey = '';
   }
 
   // dt: frame time (s, 0 while paused). camera: the viewing camera (XR camera
@@ -150,18 +227,28 @@ export class Presenter {
     if (!game) return;
     this.time += dt;
     this._events(game);
+    this._practiceSnapshot(game);
+    this._haptics();
+    this._hints(game);
+    if (!this.menuOpen && this._pendingCard && !this.callout.active) {
+      const c = this._pendingCard;
+      this._pendingCard = null;
+      this.callout.show(c.title, { card: c, seconds: c.seconds || 8, color: c.color || TONES.good });
+    }
 
     // bodies first: the held ball sits in their hands
     this.farBody.update(dt, game.far.pose);
     if (!game.nearIsHuman) this.nearBody.update(dt, game.nearAI.pose);
 
-    // human racket and glove
+    // human racket and gloves
     if (game.nearIsHuman) {
       const rr = game.racket;
       this.racket.visible = rr.valid;
+      this.gripHand.visible = rr.valid;
       if (rr.valid) {
         this.racket.matrix.copy(rr.pose.matrix);
         this.racket.matrixWorldNeedsUpdate = true;
+        this._poseGripHand(rr);
       }
       const og = humanInput && humanInput.offGrip;
       this.offHand.visible = !!og;
@@ -172,6 +259,7 @@ export class Presenter {
     } else {
       this.racket.visible = false;
       this.offHand.visible = false;
+      this.gripHand.visible = false;
     }
 
     // the ball: in a hand, in flight, or not in play
@@ -187,18 +275,16 @@ export class Presenter {
       else if (game.nearAI.pose.ballInHand) pos = this.nearBody.tossHand(_bp);
     } else if (game.ballHeld === FAR && game.far.pose.ballInHand) pos = this.farBody.tossHand(_bp);
     this.ballView.update(pos, spin, dt, !!pos);
-    if (this.minBallPixels > 0 && pos) {
-      const d = Math.max(0.1, camera.position.distanceTo(pos));
-      const px = (BALL.radius / d) * (this.viewportHeight / 2) / Math.tan(((camera.fov || 50) * Math.PI) / 360);
-      const k = this.minBallPixels / px;
-      this.ballView.mesh.scale.setScalar(k > 1 ? Math.min(3.5, k) : 1);
-    } else this.ballView.mesh.scale.setScalar(1);
+    this._scaleBall(dt, camera, pos, game.ballHeld !== null);
 
-    // scoreboard: repaint when the board changed, but not on a hit frame
-    if (game.board.version !== this._boardVersion && this.time - this._lastHitAt > 0.2) {
+    // scoreboard: repaint when the board changed, but never where a racket
+    // contact could be near (a 1024 x 512 upload is a visible hitch on Quest)
+    if (game.board.version !== this._boardVersion && this._boardSafe(game)) {
       const b = game.board;
       this._boardVersion = b.version;
-      this.scoreboard.set(b.snapshot, { names: b.names, info: b.info, sub: b.sub, mode: b.mode });
+      const info = game.state === 'matchOver' && this.summaryLine ? this.summaryLine : b.info;
+      this.scoreboard.set(b.snapshot, { names: b.names, info, sub: b.sub, mode: b.mode });
+      this.boardRepaints++;
     }
     this.scoreboard.draw();
 
@@ -206,6 +292,59 @@ export class Presenter {
     this.callout.update(dt, calloutEye);
     this.world.update(dt, this.time);
     this._listener(camera);
+  }
+
+  // The racket-hand glove on the handle: racket pose x the trims' grip mount.
+  _poseGripHand(rr) {
+    const t = rr.trims;
+    if (this._mountRoll !== t.rollDeg || this._mountOffset !== t.offsetMm || this._mountKey !== this._handName) {
+      this._mountRoll = t.rollDeg;
+      this._mountOffset = t.offsetMm;
+      this._mountKey = this._handName;
+      gripHandMount(this._handName, t, this._gripMount);
+    }
+    this.gripHand.matrix.multiplyMatrices(rr.pose.matrix, this._gripMount);
+    this.gripHand.matrixWorldNeedsUpdate = true;
+  }
+
+  // Ball mesh scale: the VR distance law, or the desktop minimum pixel size.
+  _scaleBall(dt, camera, pos, held) {
+    let target = 1;
+    if (pos && (this.vr ? !held : this.minBallPixels > 0)) {
+      const e = camera.matrixWorld.elements;
+      const dx = pos.x - e[12];
+      const dy = pos.y - e[13];
+      const dz = pos.z - e[14];
+      const d = Math.max(0.1, Math.sqrt(dx * dx + dy * dy + dz * dz));
+      if (this.vr) target = vrBallScale(d);
+      else {
+        const px = ((BALL.radius / d) * (this.viewportHeight / 2)) / Math.tan(((camera.fov || 50) * Math.PI) / 360);
+        const k = this.minBallPixels / px;
+        target = k > 1 ? Math.min(3.5, k) : 1;
+      }
+    }
+    let s = target;
+    if (this.vr && pos && target > this.ballScale) {
+      // grow smoothly; shrinking follows the (continuous) target at once, so
+      // the ball is exactly life-size by the time it is within reach
+      const k = dt > 0 ? 1 - Math.exp(-dt / BALL_SCALE.easeUp) : 0;
+      s = this.ballScale + (target - this.ballScale) * k;
+    }
+    if (!pos) s = 1;
+    this.ballScale = s;
+    this.ballView.mesh.scale.setScalar(s);
+    this.ballView.streakUniforms.uRadius.value = BALL.radius * s;
+  }
+
+  // May the scoreboard texture be re-uploaded this frame?
+  _boardSafe(game) {
+    if (this.time - this._lastHitAt <= 0.2) return false;
+    if (!game.nearIsHuman) return true;
+    if (game.state === 'toss' && game.server === NEAR) return false; // you're about to serve
+    if (game.state !== 'live') return true;
+    // in a rally: only while the ball is on the far half going away from you
+    const st = game.ball.state;
+    return st.position.z < -1 && st.velocity.z < 0;
   }
 
   _events(game) {
@@ -221,7 +360,27 @@ export class Presenter {
           break;
         case 'haptic':
           this.counters.haptics++;
-          if (this.pulse) this.pulse(this.settings.hand === 'left' ? 'left' : 'right', e.intensity, e.duration);
+          this._pulse(this._handName, e.intensity, e.duration);
+          break;
+        case 'toss':
+          // the ball leaves your off hand: a faint tick in it
+          if (e.by === NEAR && game.nearIsHuman) this._pulse(this._handName === 'left' ? 'right' : 'left', 0.16, 14);
+          this._hintArmed = false;
+          break;
+        case 'serveReady':
+          if (e.server === NEAR && game.nearIsHuman && game.mode !== 'rally') this._hintArmed = true;
+          break;
+        case 'serveSpeed':
+          if (e.by === NEAR || e.by === FAR) this.match[e.by].fastest = Math.max(this.match[e.by].fastest, e.kmh);
+          break;
+        case 'decision':
+          this._onDecision(game, e);
+          break;
+        case 'matchOver':
+          this._matchCard(game, e);
+          break;
+        case 'restart':
+          this._onRestart(e);
           break;
         case 'bounce':
           this.counters.bounces++;
@@ -238,7 +397,7 @@ export class Presenter {
           break;
         case 'call':
           this.counters.calls++;
-          if (this.calloutsEnabled) this.callout.show(e.text, { sub: e.sub || '', color: TONES[e.tone] || '#ffffff', seconds: e.seconds || 1.6 });
+          if (this.calloutsEnabled && !this.menuOpen) this.callout.show(e.text, { sub: e.sub || '', color: TONES[e.tone] || '#ffffff', seconds: e.seconds || 1.6 });
           break;
         case 'say':
           this.counters.says++;
@@ -256,6 +415,157 @@ export class Presenter {
       }
     }
     ev.length = 0;
+  }
+
+  _pulse(hand, intensity, ms) {
+    if (!this.pulse) return;
+    this.counters.ticks++;
+    this.pulse(hand, intensity, ms);
+  }
+
+  _haptics() {
+    if (this._tickAt >= 0 && this.time >= this._tickAt) {
+      this._tickAt = -1;
+      this._pulse(this._handName, 0.5, 22);
+    }
+  }
+
+  // The first serves of a session: a quiet hint while you hold the ball.
+  _hints(game) {
+    if (!this._hintArmed || !this.vr || this.hintsLeft <= 0 || this.menuOpen) return;
+    if (!(game.state === 'ready' && game.server === NEAR && game.toss.armed && game.toss.holding)) return;
+    if (this.callout.active) return; // wait for the umpire's call to clear
+    this._hintArmed = false;
+    this.hintsLeft--;
+    this.counters.hints++;
+    this.callout.show(SERVE_HINT, { small: true, color: '#e8f5a8', seconds: 4.2 });
+  }
+
+  _onDecision(game, e) {
+    const d = e.decision;
+    const m = this.match;
+    if (e.rallyLength > m.longestRally) m.longestRally = e.rallyLength;
+    if (game.mode === 'rally') {
+      this._prac.rallies++;
+      return;
+    }
+    if (d.type !== 'point') return;
+    const w = d.winner === FAR ? FAR : NEAR;
+    m[w].points++;
+    if (d.reason === 'ace') m[w].aces++;
+    else if (d.reason === 'winner') m[w].winners++;
+    else if (d.reason === 'double-fault') m[e.server === FAR ? FAR : NEAR].doubleFaults++;
+    if (w === NEAR && game.nearIsHuman) {
+      // you won the point: a double tick in the racket hand
+      this._pulse(this._handName, 0.5, 22);
+      this._tickAt = this.time + 0.12;
+    }
+  }
+
+  // Numbers from the practice in progress, read every frame (no allocation)
+  // so a restart (which clears the game's stats first) still has them.
+  _practiceSnapshot(game) {
+    const p = this._prac;
+    if (p.mode !== game.mode) {
+      p.mode = game.mode;
+      p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+    }
+    if (game.mode === 'rally') p.bestRally = Math.max(p.bestRally, game.rally.count, game.stats.longestRally);
+    else if (game.mode === 'serve') {
+      p.serves = game.stats.serves;
+      p.servesIn = game.stats.servesIn;
+      p.bestKmh = game.stats.bestServeKmh;
+      p.aces = game.stats.aces;
+    }
+    const s = this.session;
+    if (game.mode === 'rally') s.bestRally = Math.max(s.bestRally, p.bestRally);
+    if (game.mode === 'serve') s.bestServeKmh = Math.max(s.bestServeKmh, p.bestKmh);
+  }
+
+  _onRestart(e) {
+    const p = this._prac;
+    const s = this.session;
+    // fold the practice that just ended into the session, and show its card
+    if (p.mode === 'rally' && p.rallies > 0) {
+      s.rallies += p.rallies;
+      this._showCard({
+        title: 'RALLY PRACTICE',
+        sub: 'SESSION BESTS',
+        rows: [['Best rally', p.bestRally], ['Rallies played', p.rallies], ['Session best', s.bestRally]],
+      });
+    } else if (p.mode === 'serve' && p.serves > 0) {
+      s.serves += p.serves;
+      s.servesIn += p.servesIn;
+      s.aces += p.aces;
+      this._showCard({
+        title: 'SERVE PRACTICE',
+        sub: 'SESSION BESTS',
+        rows: [['Serves in', `${p.servesIn}/${p.serves}`], ['Fastest serve', `${Math.round(p.bestKmh)} km/h`], ['Aces', p.aces]],
+      });
+    }
+    p.mode = e.mode;
+    p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+    this.match = { near: freshSide(), far: freshSide(), longestRally: 0, mode: e.mode };
+    this.summaryLine = '';
+  }
+
+  _matchCard(game, e) {
+    const m = this.match;
+    const n = m.near;
+    const f = m.far;
+    const names = game.names || { near: 'NEAR', far: 'FAR' };
+    const w = e.winner === FAR ? FAR : NEAR;
+    const sets = (e.sets || []).map((s) => (w === NEAR ? `${s[0]}–${s[1]}` : `${s[1]}–${s[0]}`)).join('  ');
+    const human = game.nearIsHuman;
+    const title = human ? (w === NEAR ? `YOU WIN ${sets}` : `${names.far} WINS ${sets}`) : `${names[w]} WINS ${sets}`;
+    const short = (s) => String(s).split(' ')[0];
+    const kmh = (v) => (v > 0 ? Math.round(v) : '–');
+    this._showCard({
+      title,
+      sub: 'MATCH SUMMARY',
+      cols: [short(names.near), short(names.far)],
+      rows: [
+        ['Points won', n.points, f.points],
+        ['Winners', n.winners, f.winners],
+        ['Aces', n.aces, f.aces],
+        ['Double faults', n.doubleFaults, f.doubleFaults, 'low'],
+        ['Fastest serve km/h', kmh(n.fastest), kmh(f.fastest)],
+        ['Longest rally', m.longestRally],
+      ],
+      seconds: 8,
+      color: human && w !== NEAR ? TONES.bad : TONES.good,
+    });
+    this.summaryLine = `Aces ${n.aces}–${f.aces} · Winners ${n.winners}–${f.winners} · DF ${n.doubleFaults}–${f.doubleFaults} · Fastest ${kmh(Math.max(n.fastest, f.fastest))} km/h · Rally ${m.longestRally}`;
+  }
+
+  _showCard(card) {
+    this.lastCard = card;
+    if (!this.calloutsEnabled) return;
+    if (this.menuOpen) {
+      this._pendingCard = card; // after the menu closes
+      return;
+    }
+    this.callout.show(card.title, { card, seconds: card.seconds || 7, color: card.color || TONES.good });
+  }
+
+  // One line for the pause menu: the session so far.
+  sessionLine() {
+    const g = this.game;
+    if (!g) return '';
+    const p = this._prac;
+    const s = this.session;
+    if (g.mode === 'rally') {
+      const best = Math.max(s.bestRally, p.bestRally);
+      return best > 0 ? `Session best rally ${best} · ${s.rallies + p.rallies} rallies` : '';
+    }
+    if (g.mode === 'serve') {
+      const serves = s.serves + p.serves;
+      if (!serves) return '';
+      return `Session: ${s.servesIn + p.servesIn}/${serves} serves in · fastest ${Math.round(Math.max(s.bestServeKmh, p.bestKmh))} km/h`;
+    }
+    const m = this.match;
+    if (m.near.points + m.far.points === 0) return '';
+    return `This match: aces ${m.near.aces}–${m.far.aces} · winners ${m.near.winners}–${m.far.winners} · fastest serve ${Math.round(m.near.fastest)} km/h`;
   }
 
   _closeCall(e) {
@@ -292,3 +602,4 @@ export class Presenter {
     this.audio.setListener(_lp, _lf.normalize(), _lu.normalize());
   }
 }
+

@@ -4,6 +4,15 @@
 // is uncomfortable, while one that drifts after you settles in your view the
 // way a broadcast caption would. Drawn on a canvas once per toast; the
 // per-frame update only moves, scales and fades it (no allocations).
+//
+// Legibility at Quest 3's ~25 px/deg: 2.2 m away the 1.5 m plane spans 37°
+// for its 1024 px, about one canvas pixel per display pixel; a sub line
+// (58 px) is ~2.2° tall, a card row (36 px) ~1.4°. Never closer than 2.2 m,
+// never head-locked in rotation.
+//
+// Two extra looks on the same canvas:
+//   small: true  a quiet one-line hint (max 60 px type), a little lower
+//   card: {...}  a stats card (match summary, practice bests), see paintCard
 import * as THREE from 'three';
 import { roundRect } from './scoreboard.js';
 
@@ -13,6 +22,7 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Ar
 
 const DIST = 2.2; // m in front of the head
 const DROP = 0.32; // m below eye level
+const DROP_SMALL = 0.5; // a hint sits lower, out of the way of the ball
 const PLANE_W = 1.5; // m: the canvas is 37 degrees wide at 2.2 m; a short word's pill is about half that
 const IN_T = 0.18;
 const OUT_T = 0.32;
@@ -53,9 +63,10 @@ export class Callout {
   }
 
   // Show a toast. If one is already up it gives way after MIN_HOLD seconds.
-  // opts: {sub, color (CSS colour for the main text), seconds = 1.6}
-  show(text, { sub = '', color = '#ffffff', seconds = 1.6 } = {}) {
-    const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds) };
+  // opts: {sub, color (CSS colour for the main text), seconds = 1.6,
+  //   small (a quiet hint), card ({title, sub, cols:[a, b], rows:[[label, a, b?]]})}
+  show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, card = null } = {}) {
+    const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds), small: !!small, card };
     if (!this.current) {
       this._start(item);
       return;
@@ -83,7 +94,8 @@ export class Callout {
   _start(item) {
     this.current = item;
     this.age = 0;
-    paint(this.ctx, item);
+    if (item.card) paintCard(this.ctx, item.card, item.color);
+    else paint(this.ctx, item);
     this.texture.needsUpdate = true;
     this.object3D.visible = true;
   }
@@ -148,7 +160,7 @@ export class Callout {
     }
 
     const o = this.object3D;
-    o.position.set(_head.x + Math.sin(this.yaw) * DIST, _head.y - DROP + lift, _head.z + Math.cos(this.yaw) * DIST);
+    o.position.set(_head.x + Math.sin(this.yaw) * DIST, _head.y - (cur.small ? DROP_SMALL : DROP) + lift, _head.z + Math.cos(this.yaw) * DIST);
     o.lookAt(_head); // Object3D.lookAt uses three's internal scratch, no allocation
     o.scale.setScalar(scale);
     this.material.opacity = opacity;
@@ -167,13 +179,13 @@ function easeOutBack(k) {
   return 1 + (c + 1) * x * x * x + c * x * x;
 }
 
-function paint(g, { text, sub, color }) {
+function paint(g, { text, sub, color, small }) {
   g.clearRect(0, 0, W, H);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
 
   // size the main line to fit, then size the pill around the text
-  let size = sub ? 132 : 156;
+  let size = small ? 60 : sub ? 132 : 156;
   g.font = `900 ${size}px ${FONT}`;
   let tw = g.measureText(text).width;
   const maxW = W - 120;
@@ -220,6 +232,90 @@ function paint(g, { text, sub, color }) {
   }
   g.shadowBlur = 0;
   g.shadowColor = 'transparent';
+}
+
+// A stats card on the toast canvas: a title line, then up to six rows in two
+// groups of three, each row a label and one value per player (or a single
+// value across both columns). The better number of a pair is in the accent.
+// card: {title, sub, cols: [nameA, nameB], rows: [[label, a, b?, better?]]}
+// where better is 'high' (default) | 'low' | 'none'.
+function paintCard(g, card, color = '#d9f23e') {
+  g.clearRect(0, 0, W, H);
+  g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(6, 10, 18, 0.86)';
+  roundRect(g, 8, 8, W - 16, H - 16, 36);
+  g.fill();
+  g.lineWidth = 5;
+  g.strokeStyle = colorWithAlpha(color, 0.85);
+  roundRect(g, 10.5, 10.5, W - 21, H - 21, 34);
+  g.stroke();
+
+  g.textAlign = 'left';
+  g.fillStyle = color;
+  fitFont(g, String(card.title || ''), 46, 900, W - 80 - (card.sub ? 300 : 0));
+  g.fillText(String(card.title || ''), 40, 56);
+  if (card.sub) {
+    g.textAlign = 'right';
+    g.fillStyle = '#aab6c6';
+    fitFont(g, String(card.sub), 30, 700, 290);
+    g.fillText(String(card.sub), W - 40, 58);
+  }
+  g.fillStyle = 'rgba(255,255,255,0.1)';
+  g.fillRect(36, 92, W - 72, 3);
+
+  const rows = card.rows || [];
+  const cols = card.cols || [];
+  const groups = [rows.slice(0, 3), rows.slice(3, 6)];
+  const gw = 448;
+  const gx = [40, W - 40 - gw];
+  for (let k = 0; k < 2; k++) {
+    const grp = groups[k];
+    if (!grp.length) continue;
+    const xa = gx[k] + gw - 158;
+    const xb = gx[k] + gw - 50;
+    const paired = grp.some((r) => r.length > 2 && r[2] !== undefined && r[2] !== null);
+    if (paired && cols.length === 2) {
+      g.textAlign = 'center';
+      g.fillStyle = '#8f9cae';
+      for (const [x, name] of [[xa, cols[0]], [xb, cols[1]]]) {
+        fitFont(g, String(name), 26, 800, 104);
+        g.fillText(String(name), x, 120);
+      }
+    }
+    for (let i = 0; i < grp.length; i++) {
+      const [label, a, b, better = 'high'] = grp[i];
+      const y = 166 + i * 52;
+      g.textAlign = 'left';
+      g.fillStyle = '#d5dde8';
+      fitFont(g, String(label), 34, 600, gw - (b === undefined || b === null ? 160 : 230));
+      g.fillText(String(label), gx[k], y);
+      g.font = `800 38px ${FONT}`;
+      g.textAlign = 'center';
+      if (b === undefined || b === null) {
+        g.fillStyle = '#ffffff';
+        g.fillText(String(a), (xa + xb) / 2, y);
+        continue;
+      }
+      const na = Number(a);
+      const nb = Number(b);
+      const cmp = better === 'none' || !Number.isFinite(na) || !Number.isFinite(nb) || na === nb ? 0 : (better === 'low' ? nb - na : na - nb);
+      g.fillStyle = cmp > 0 ? color : '#ffffff';
+      g.fillText(String(a), xa, y);
+      g.fillStyle = cmp < 0 ? color : '#ffffff';
+      g.fillText(String(b), xb, y);
+    }
+  }
+}
+
+function fitFont(g, text, size, weight, maxW) {
+  let s = size;
+  g.font = `${weight} ${s}px ${FONT}`;
+  const w = g.measureText(text).width;
+  if (w > maxW && maxW > 0) {
+    s = Math.max(18, Math.floor(s * (maxW / w)));
+    g.font = `${weight} ${s}px ${FONT}`;
+  }
+  return s;
 }
 
 // '#rrggbb' -> rgba with alpha; other CSS colours are returned unchanged

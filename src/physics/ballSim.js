@@ -20,14 +20,42 @@
 //   - Walls stand at BOUNDS, COURT.fenceHeight tall: a ball below the top
 //     rebounds softly off the windscreen; above it the ball has left the
 //     court ('wall' with over: true) and the simulation stops there.
-// Stepping does not allocate. Event objects do (they are rare).
+// Stepping does not allocate. Event objects do (they are rare). The hot
+// methods pass doubles to each other through the per-sim Float64Array `_s`
+// (slots below), never as arguments or return values: V8 boxes a double that
+// crosses a call it does not inline (16 B each, ~300 B per sub-step before).
+//
+// Prediction can also run incrementally (Predictor: begin, then advance by a
+// work budget per frame), so a caller can spread it over several frames; the
+// result is bit-identical to predict().
 import * as THREE from 'three';
-import { AIR, BALL, BOUNDS, COURT, GRAVITY, SURFACES, netHeightAt } from '../core/constants.js';
-import { stepFlight, acceleration as flightAcceleration, dragConstant } from './flight.js';
+import { AIR, BALL, BALL_AREA, BOUNDS, COURT, GRAVITY, SURFACES, netHeightAt } from '../core/constants.js';
+import { stepFlightBuffered, FLIGHT_DT, acceleration as flightAcceleration } from './flight.js';
 import { bounce, contactImpulse } from './bounce.js';
 import { netContact, netGap, resolveNetContact } from './net.js';
+import { hypot2, hypotXZInto } from './hypot.js';
 
 const R = BALL.radius;
+const M = BALL.mass;
+
+// Scratch slots in BallSim._s
+const S_STEP = 0; // dt of the step in progress
+const S_H = 1; // sub-step length
+const S_DT = 2; // length of the next _advance
+const S_REM = 3; // time left in the sub-step (_detect / _locate)
+const S_TAU = 4; // fraction of S_REM at the earliest contact (_detect)
+const S_OUT = 5; // time flown to the contact (_locate)
+const S_GAP = 6; // contact gap (_gap)
+const S_RATE = 7; // its rate of change
+const S_SPD = 8; // rolling speed in (_stopTime)
+const S_TS = 9; // time to stop out
+const S_N = 10;
+
+// 1/2 rho A C_D / m for an env: flight.dragConstant() written out (same arithmetic),
+// so the per-sub-step rolling code makes no call that could box.
+function dragB(env) {
+  return (0.5 * (env.density ?? AIR.density) * BALL_AREA * (env.cd ?? AIR.cd)) / M;
+}
 
 // Rolling resistance deceleration on each court (m/s^2).
 export const ROLLING_DECEL = Object.freeze({ hard: 0.6, clay: 0.9, grass: 1.2 });
@@ -73,10 +101,9 @@ export class BallSim {
     this._vin = new THREE.Vector3();
     this._hit = { kind: null, tau: 0, side: 1, post: 0, cap: false, nx: 0, ny: 0, nz: 0, gap: 0, rate: 0, speed: 0 };
     this._info = {};
-    this._tau = 0;
+    this._s = new Float64Array(S_N);
     this._wallAxis = 0; // 0 = x, 1 = z
     this._wallSign = 1;
-    this._gapRate = 0;
     this.setSurface(surface);
   }
 
@@ -119,9 +146,9 @@ export class BallSim {
     if (!this.active) return out.set(0, 0, 0);
     const v = this.state.velocity;
     if (this.rolling) {
-      const s = Math.hypot(v.x, v.z);
+      const s = hypot2(v.x, v.z);
       if (s < 1e-9) return out.set(0, 0, 0);
-      const a = this._rollA + dragConstant(this.env) * s * s;
+      const a = this._rollA + dragB(this.env) * s * s;
       return out.set((-a * v.x) / s, 0, (-a * v.z) / s);
     }
     return flightAcceleration(v, this.state.spin, out, this.env);
@@ -130,67 +157,100 @@ export class BallSim {
   // Advance exactly dt seconds, pushing event objects into `events` (if given).
   step(dt, events = null) {
     if (!this.active || !(dt > 0)) return this;
-    const t0 = this.time;
-    const n = Math.max(1, Math.ceil(dt / SIM_TUNING.maxSubStep - 1e-9));
-    const h = dt / n;
-    for (let i = 0; i < n && this.active; i++) this._sub(h, events);
-    if (this.active) {
-      this.time = t0 + dt;
-      if (this.time >= SIM_TUNING.maxTime) this._resolve(EV_STOP, events);
-    }
+    this._s[S_STEP] = dt;
+    this._stepBuffered(events);
     return this;
   }
 
   // --- internals -----------------------------------------------------------
 
-  _sub(h, events) {
+  // step() with dt in _s[S_STEP] (the caller has checked active and dt > 0).
+  _stepBuffered(events) {
+    const S = this._s;
+    const dt = S[S_STEP];
+    const t0 = this.time;
+    const n = Math.max(1, Math.ceil(dt / SIM_TUNING.maxSubStep - 1e-9));
+    S[S_H] = dt / n;
+    for (let i = 0; i < n && this.active; i++) this._sub(events);
+    if (this.active) {
+      this.time = t0 + dt;
+      if (this.time >= SIM_TUNING.maxTime) this._resolve(EV_STOP, events);
+    }
+  }
+
+  // One sub-step of length _s[S_H].
+  _sub(events) {
+    const S = this._s;
+    const h = S[S_H];
     const tStart = this.time;
     let remaining = h;
     for (let guard = 0; remaining > 0 && guard < 16; guard++) {
       copyInto(this._pre, this.state);
-      this._advance(remaining);
-      const kind = this._detect(remaining);
+      S[S_DT] = remaining;
+      this._advance();
+      S[S_REM] = remaining;
+      const kind = this._detect();
       if (kind === EV_NONE) {
         remaining = 0;
         break;
       }
-      remaining -= this._locate(kind, this._tau, remaining);
+      this._locate(kind);
+      remaining -= S[S_OUT];
       if (remaining < 1e-15) remaining = 0;
       this.time = tStart + (h - remaining);
       this._resolve(kind, events);
       if (!this.active) return;
     }
-    if (remaining > 0) this._advance(remaining); // contact storm: just fly on
+    if (remaining > 0) {
+      // contact storm: just fly on
+      S[S_DT] = remaining;
+      this._advance();
+    }
     this.time = tStart + h;
   }
 
-  _advance(dt) {
+  // Fly (or roll) for _s[S_DT].
+  _advance() {
+    const dt = this._s[S_DT];
     if (dt <= 0) return;
-    if (this.rolling) this._roll(dt);
-    else stepFlight(this.state, dt, this.env);
+    if (this.rolling) this._roll();
+    else {
+      FLIGHT_DT[0] = dt;
+      stepFlightBuffered(this.state, this.env);
+    }
   }
 
-  // Time for a rolling ball at speed s to stop: dv/dt = -(a + b v^2).
-  _stopTime(s) {
-    if (s <= 0) return 0;
+  // Time for a rolling ball at speed _s[S_SPD] to stop, into _s[S_TS]:
+  // dv/dt = -(a + b v^2).
+  _stopTime() {
+    const S = this._s;
+    const s = S[S_SPD];
+    if (s <= 0) {
+      S[S_TS] = 0;
+      return;
+    }
     const a = this._rollA;
-    const b = dragConstant(this.env);
-    if (b <= 0) return s / a;
-    return Math.atan(s * Math.sqrt(b / a)) / Math.sqrt(a * b);
+    const b = dragB(this.env);
+    if (b <= 0) S[S_TS] = s / a;
+    else S[S_TS] = Math.atan(s * Math.sqrt(b / a)) / Math.sqrt(a * b);
   }
 
-  _roll(dt) {
+  // Roll for _s[S_DT].
+  _roll() {
+    const S = this._s;
+    const dt = S[S_DT];
     const p = this.state.position;
     const v = this.state.velocity;
     const w = this.state.spin;
-    const s = Math.hypot(v.x, v.z);
+    hypotXZInto(v, S, S_SPD);
+    const s = S[S_SPD];
     p.y = R;
     if (s <= 0) {
       v.set(0, 0, 0);
       return;
     }
     const a = this._rollA;
-    const b = dragConstant(this.env);
+    const b = dragB(this.env);
     let s1;
     let dist;
     if (b > 0) {
@@ -217,8 +277,11 @@ export class BallSim {
     w.y *= Math.exp(-SIM_TUNING.sideSpinRollDecay * dt);
   }
 
-  // Earliest contact on the path just flown (pre -> state). Sets this._tau.
-  _detect(remaining) {
+  // Earliest contact on the path just flown (pre -> state) over the time
+  // _s[S_REM]. Sets _s[S_TAU].
+  _detect() {
+    const S = this._s;
+    const remaining = S[S_REM];
     const p0 = this._pre.position;
     const p1 = this.state.position;
     const v1 = this.state.velocity;
@@ -261,7 +324,9 @@ export class BallSim {
     }
     if (this.rolling) {
       const pv = this._pre.velocity;
-      const ts = this._stopTime(Math.hypot(pv.x, pv.z));
+      hypotXZInto(pv, S, S_SPD);
+      this._stopTime();
+      const ts = S[S_TS];
       if (ts <= remaining) {
         const t = ts / remaining;
         if (t < tau) {
@@ -270,38 +335,47 @@ export class BallSim {
         }
       }
     }
-    this._tau = tau;
+    S[S_TAU] = tau;
     return kind;
   }
 
+  // Contact gap and its rate into _s[S_GAP], _s[S_RATE].
   _gap(kind) {
+    const S = this._s;
     const p = this.state.position;
     const v = this.state.velocity;
     if (kind === EV_GROUND) {
-      this._gapRate = v.y;
-      return p.y - R;
+      S[S_RATE] = v.y;
+      S[S_GAP] = p.y - R;
+      return;
     }
     if (kind === EV_WALL) {
       const s = this._wallSign;
       const b = (this._wallAxis === 0 ? BOUNDS.x : BOUNDS.z) - R;
-      this._gapRate = -s * (this._wallAxis === 0 ? v.x : v.z);
-      return b - s * (this._wallAxis === 0 ? p.x : p.z);
+      S[S_RATE] = -s * (this._wallAxis === 0 ? v.x : v.z);
+      S[S_GAP] = b - s * (this._wallAxis === 0 ? p.x : p.z);
+      return;
     }
-    const g = netGap(p, v, this._hit, R);
-    this._gapRate = this._hit.rate;
-    return g;
+    netGap(p, v, this._hit, R);
+    S[S_GAP] = this._hit.gap;
+    S[S_RATE] = this._hit.rate;
   }
 
-  // Re-integrate from the start of the sub-step to the contact; returns the
-  // time flown. Newton on the gap from the straight-segment estimate.
-  _locate(kind, tau, remaining) {
-    let t = tau;
+  // Re-integrate from the start of the sub-step to the contact at _s[S_TAU]
+  // of _s[S_REM]; the time flown goes to _s[S_OUT]. Newton on the gap from
+  // the straight-segment estimate.
+  _locate(kind) {
+    const S = this._s;
+    const remaining = S[S_REM];
+    let t = S[S_TAU];
     for (let it = 0; ; it++) {
       copyInto(this.state, this._pre);
-      this._advance(t * remaining);
+      S[S_DT] = t * remaining;
+      this._advance();
       if (kind === EV_STOP) break;
-      const g = this._gap(kind);
-      const rate = this._gapRate;
+      this._gap(kind);
+      const g = S[S_GAP];
+      const rate = S[S_RATE];
       if (it === 6 || Math.abs(g) < 1e-14 || !(rate < 0)) break;
       let tn = t - g / (rate * remaining);
       if (tn < 0) tn = 0;
@@ -309,7 +383,7 @@ export class BallSim {
       if (tn === t) break;
       t = tn;
     }
-    return t * remaining;
+    S[S_OUT] = t * remaining;
   }
 
   _startRolling() {
@@ -415,8 +489,6 @@ export class BallSim {
 // --- prediction -------------------------------------------------------------
 
 const STRIDE = 7; // t, x, y, z, vx, vy, vz
-const _psim = new BallSim();
-const _pevents = [];
 
 function pushRow(pred, t, p, v) {
   let S = pred.samples;
@@ -436,6 +508,106 @@ function pushRow(pred, t, p, v) {
   pred.count++;
 }
 
+// An empty Prediction to pass as `into`.
+export function makePrediction() {
+  return { samples: new Float64Array(0), count: 0, stride: STRIDE, events: [], duration: 0, final: {} };
+}
+
+// Resumable prediction on its own scratch BallSim: begin() sets it up,
+// advance(n) flies up to n sample intervals and returns true once finished.
+// begin + advance(Infinity) is exactly predict(); slicing the work over
+// several calls gives the same Prediction bit for bit. While unfinished, the
+// Prediction holds the rows and events so far and `duration` is the time
+// reached; `final` is only valid once done.
+export class Predictor {
+  constructor() {
+    this.sim = new BallSim();
+    this.pred = null;
+    this.done = true;
+    this.steps = 0; // sample intervals flown since begin()
+    this._events = [];
+    this._bounces = 0;
+    this._maxBounces = 2;
+    this._k = new Float64Array(2); // maxTime, sample
+  }
+
+  // Same arguments as predict(); returns the Prediction being filled.
+  begin(state, surface = SURFACES.hard, opts = {}) {
+    const maxTime = opts.maxTime ?? 6;
+    const sample = opts.sample ?? 1 / 60;
+    this._k[0] = maxTime;
+    this._k[1] = sample;
+    this._maxBounces = opts.maxBounces ?? 2;
+    const sim = this.sim;
+    sim.setSurface(surface);
+    sim.env = opts.env ?? AIR;
+    sim.netEnabled = opts.net ?? true;
+    sim.wallsEnabled = opts.walls ?? true;
+    sim.launch(state.position, state.velocity, state.spin);
+
+    const rows = Math.ceil(maxTime / sample) + 16;
+    const pred = opts.into ?? { samples: new Float64Array(rows * STRIDE), count: 0, stride: STRIDE, events: [], duration: 0, final: {} };
+    if (pred.samples.length < rows * STRIDE) pred.samples = new Float64Array(rows * STRIDE);
+    pred.count = 0;
+    pred.events.length = 0;
+    pred.duration = 0;
+    pushRow(pred, 0, sim.state.position, sim.state.velocity);
+    this.pred = pred;
+    this._bounces = 0;
+    this.steps = 0;
+    this.done = false;
+    return pred;
+  }
+
+  // Fly up to maxSteps more sample intervals. Returns true when finished.
+  advance(maxSteps) {
+    if (this.done) return true;
+    const sim = this.sim;
+    const pred = this.pred;
+    const ev = this._events;
+    const maxTime = this._k[0];
+    const sample = this._k[1];
+    for (let k = 0; k < maxSteps; k++) {
+      if (!(sim.active && sim.time < maxTime - 1e-12)) return this._finish();
+      // == sim.step(dt, ev): active, and dt > 0 by the loop condition
+      sim._s[S_STEP] = Math.min(sample, maxTime - sim.time);
+      ev.length = 0;
+      sim._stepBuffered(ev);
+      this.steps++;
+      for (let i = 0; i < ev.length; i++) {
+        const e = ev[i];
+        e.t = e.time;
+        if (e.velocityIn) pushRow(pred, e.time, e.position, e.velocityIn);
+        pushRow(pred, e.time, e.position, e.velocity);
+        pred.events.push(e);
+        if (e.type === 'bounce') this._bounces++;
+      }
+      pushRow(pred, sim.time, sim.state.position, sim.state.velocity);
+      pred.duration = sim.time;
+      if (this._bounces >= this._maxBounces) return this._finish();
+    }
+    return false;
+  }
+
+  // Stop early (the prediction is no longer wanted).
+  cancel() {
+    this.done = true;
+  }
+
+  _finish() {
+    const sim = this.sim;
+    const pred = this.pred;
+    pred.duration = sim.time;
+    pred.final.resting = sim.resting;
+    pred.final.out = sim.out;
+    pred.final.active = sim.active;
+    this.done = true;
+    return true;
+  }
+}
+
+const _predictor = new Predictor();
+
 // Runs state = {position, velocity, spin} forward on a scratch BallSim.
 // opts: {maxTime = 6, maxBounces = 2, sample = 1/60, net = true, walls = true,
 //        env = AIR, into (a Prediction to reuse)}
@@ -447,47 +619,14 @@ function pushRow(pred, t, p, v) {
 // smears a bounce. Stops at the end of the step in which the maxBounces-th
 // bounce happens (bounces are counted from this call).
 export function predict(state, surface = SURFACES.hard, opts = {}) {
-  const maxTime = opts.maxTime ?? 6;
-  const maxBounces = opts.maxBounces ?? 2;
-  const sample = opts.sample ?? 1 / 60;
-  const sim = _psim;
-  sim.setSurface(surface);
-  sim.env = opts.env ?? AIR;
-  sim.netEnabled = opts.net ?? true;
-  sim.wallsEnabled = opts.walls ?? true;
-  sim.launch(state.position, state.velocity, state.spin);
-
-  const rows = Math.ceil(maxTime / sample) + 16;
-  const pred = opts.into ?? { samples: new Float64Array(rows * STRIDE), count: 0, stride: STRIDE, events: [], duration: 0, final: {} };
-  if (pred.samples.length < rows * STRIDE) pred.samples = new Float64Array(rows * STRIDE);
-  pred.count = 0;
-  pred.events.length = 0;
-  pushRow(pred, 0, sim.state.position, sim.state.velocity);
-  let bounces = 0;
-  while (sim.active && sim.time < maxTime - 1e-12) {
-    const dt = Math.min(sample, maxTime - sim.time);
-    _pevents.length = 0;
-    sim.step(dt, _pevents);
-    for (let i = 0; i < _pevents.length; i++) {
-      const e = _pevents[i];
-      e.t = e.time;
-      if (e.velocityIn) pushRow(pred, e.time, e.position, e.velocityIn);
-      pushRow(pred, e.time, e.position, e.velocity);
-      pred.events.push(e);
-      if (e.type === 'bounce') bounces++;
-    }
-    pushRow(pred, sim.time, sim.state.position, sim.state.velocity);
-    if (bounces >= maxBounces) break;
-  }
-  pred.duration = sim.time;
-  pred.final.resting = sim.resting;
-  pred.final.out = sim.out;
-  pred.final.active = sim.active;
+  const pred = _predictor.begin(state, surface, opts);
+  _predictor.advance(Infinity);
   return pred;
 }
 
-// Index of the last row with t_row <= t (clamped to [0, count - 2]).
-function rowAt(pred, t) {
+// Index of the last row with t_row <= t = SAMPLE_T[0] (clamped to [0, count - 2]).
+function rowAt(pred) {
+  const t = SAMPLE_T[0];
   const S = pred.samples;
   let lo = 0;
   let hi = pred.count - 1;
@@ -502,8 +641,18 @@ function rowAt(pred, t) {
   return lo;
 }
 
+// Time for sampleAtBuffered.
+export const SAMPLE_T = new Float64Array(1);
+
 // Cubic Hermite position (and velocity) between rows i and i+1 at time t.
 export function sampleAt(pred, t, outPos, outVel) {
+  SAMPLE_T[0] = t;
+  return sampleAtBuffered(pred, outPos, outVel);
+}
+
+// sampleAt with t read from SAMPLE_T[0] (per-frame callers: no boxed argument).
+export function sampleAtBuffered(pred, outPos, outVel) {
+  const t = SAMPLE_T[0];
   const S = pred.samples;
   if (pred.count === 0) return false;
   if (pred.count === 1 || t <= S[0]) {
@@ -517,7 +666,7 @@ export function sampleAt(pred, t, outPos, outVel) {
     if (outVel) outVel.set(S[last + 4], S[last + 5], S[last + 6]);
     return true;
   }
-  const a = rowAt(pred, t) * STRIDE;
+  const a = rowAt(pred) * STRIDE;
   const b = a + STRIDE;
   const h = S[b] - S[a];
   if (!(h > 0)) {

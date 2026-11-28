@@ -14,17 +14,21 @@
 //     therefore real balls that fly long, wide or into the net.
 // Serves (chooseServe / solveServe) and the cooperative practice ball
 // (coopIntent) live here too. Everything runs on events (a few solver calls),
-// never per frame.
+// never per frame. The solves also exist as resumable generators
+// (solveIntentSteps, solveServeSteps on a shotSolver solve context) so the
+// player can spread one over several frames with a SolveJob; the plain
+// functions run the same generators to the end, with identical results.
 import * as THREE from 'three';
 import { COURT, NEAR, FAR, other, zSign, mps, radPerSec } from '../core/constants.js';
 import { hittingSideOf } from '../character/strokeSpec.js';
-import { solveShot, solveShotByClearance } from '../physics/shotSolver.js';
-import { predict, crossTime, sampleAt, firstBounce } from '../physics/ballSim.js';
+import { solveShotSteps, solveShotByClearanceSteps, makeSolveContext, runSolve } from '../physics/shotSolver.js';
+import { Predictor, makePrediction, crossTime, sampleAt, firstBounce } from '../physics/ballSim.js';
 import { spinVector, spinComponents } from '../physics/flight.js';
 import { serviceBox } from '../game/referee.js';
 import { gauss, drawPair, uniformPair, pickIndex } from './random.js';
 import { COOPERATIVE } from './profiles.js';
 import { netYaw } from './tactics.js';
+import { hypot2, hypot3 } from '../physics/hypot.js';
 
 const DEG = Math.PI / 180;
 const HALF = COURT.singlesHalf;
@@ -293,15 +297,22 @@ function clampIn(t, side, margin) {
 
 // --- solving ------------------------------------------------------------------
 
-const _tgt = new THREE.Vector3();
+// Context of the synchronous entry points (they run to the end: no pausing).
+const SYNC = makeSolveContext();
 
 // Launch for an intent from `from` (the contact point). Returns a solver
 // result {velocity, spin, speed, netClearance, landing, ...} plus
 // `fallback` (0 = as intended, 1 = adjusted, 2 = safe shot, 3 = emergency).
 export function solveIntent(intent, from, surface) {
-  if (intent.kind === 'coop') return solveCoop(intent, from, surface);
+  return runSolve(solveIntentSteps(intent, from, surface, SYNC));
+}
+
+// solveIntent as a resumable generator on solve context c. It reads `from`
+// and `intent` as it goes: keep them unchanged until it finishes.
+export function* solveIntentSteps(intent, from, surface, c) {
+  if (intent.kind === 'coop') return yield* solveCoopSteps(intent, from, surface, c);
   if (intent.clearance !== null) {
-    const r = solveShotByClearance({ from, target: intent.target, clearance: intent.clearance, topspin: intent.topspin, sidespin: intent.sidespin, surface });
+    const r = yield* solveShotByClearanceSteps({ from, target: intent.target, clearance: intent.clearance, topspin: intent.topspin, sidespin: intent.sidespin, surface }, c);
     if (r) {
       r.fallback = 0;
       return r;
@@ -310,7 +321,7 @@ export function solveIntent(intent, from, surface) {
     let speed = intent.speed;
     let last = null;
     for (let k = 0; k < 6; k++) {
-      const r = solveShot({ from, target: intent.target, speed, topspin: intent.topspin, sidespin: intent.sidespin, gyro: intent.gyro, surface, loft: 'low' });
+      const r = yield* solveShotSteps({ from, target: intent.target, speed, topspin: intent.topspin, sidespin: intent.sidespin, gyro: intent.gyro, surface, loft: 'low' }, c);
       if (!r) {
         speed *= 1.09; // can't carry that far (or only through the net) at this pace
         continue;
@@ -333,17 +344,21 @@ export function solveIntent(intent, from, surface) {
       return last;
     }
   }
-  return safeShot(intent, from, surface);
+  return yield* safeShotSteps(intent, from, surface, c);
 }
 
 // A deep, high, central ball that any player can make.
 export function safeShot(intent, from, surface) {
+  return runSolve(safeShotSteps(intent, from, surface, SYNC));
+}
+
+function* safeShotSteps(intent, from, surface, c) {
   const zo = from.z > 0 ? -1 : 1;
-  _tgt.set(0, 0, zo * (COURT.halfLength - 4));
+  const tgt = c.target.set(0, 0, zo * (COURT.halfLength - 4));
   const top = intent.topspin > 0 ? intent.topspin * 0.7 : radPerSec(400);
-  let r = solveShotByClearance({ from, target: _tgt, clearance: 1.2, topspin: top, surface });
-  if (!r) r = solveShot({ from, target: _tgt, speed: 16, topspin: top, surface, loft: 'any' });
-  if (!r) r = solveShot({ from, target: _tgt, speed: 22, topspin: 0, surface, loft: 'high' });
+  let r = yield* solveShotByClearanceSteps({ from, target: tgt, clearance: 1.2, topspin: top, surface }, c);
+  if (!r) r = yield* solveShotSteps({ from, target: tgt, speed: 16, topspin: top, surface, loft: 'any' }, c);
+  if (!r) r = yield* solveShotSteps({ from, target: tgt, speed: 22, topspin: 0, surface, loft: 'high' }, c);
   if (r) {
     r.fallback = 2;
     return r;
@@ -356,7 +371,7 @@ export function safeShot(intent, from, surface) {
     spin: new THREE.Vector3(),
     speed: v.length(),
     netClearance: 1,
-    landing: _tgt.clone(),
+    landing: tgt.clone(),
     fallback: 3,
   };
 }
@@ -364,44 +379,73 @@ export function safeShot(intent, from, surface) {
 // Cooperative ball: find the bounce point that brings the ball through the
 // partner's strike zone at the zone height (two secant steps on the bounce
 // distance in front of the zone).
-const _cp = new THREE.Vector3();
-const _cpred = { samples: new Float64Array(0), count: 0, stride: 7, events: [], duration: 0, final: {} };
-const _ctmp = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
+const PREDICT_CHUNK = 4; // sample intervals per work check
+const PREDICT_WORK = 12; // work units (~RK4 steps) per 1/60 s interval of prediction
 
-function zoneHeight(r, from, zone, surface) {
-  _ctmp.position.copy(from);
-  _ctmp.velocity.copy(r.velocity);
-  _ctmp.spin.copy(r.spin);
-  predict(_ctmp, surface, { maxTime: 3.5, maxBounces: 2, into: _cpred });
-  const b = firstBounce(_cpred);
+function* zoneHeightSteps(r, from, zone, surface, c) {
+  if (!c.predictor) {
+    c.predictor = new Predictor();
+    c.pred = makePrediction();
+    c.tmp = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
+  }
+  const st = c.tmp;
+  st.position.copy(from);
+  st.velocity.copy(r.velocity);
+  st.spin.copy(r.spin);
+  const P = c.predictor;
+  const pred = P.begin(st, surface, { maxTime: 3.5, maxBounces: 2, into: c.pred });
+  // Only the first crossing of the zone plane after the first bounce is
+  // wanted: stop once a row past the bounce is beyond the plane. The rows are
+  // a prefix of the full prediction and that crossing lies inside them, so
+  // crossTime / sampleAt below give exactly what the full one would.
+  const S = pred.samples;
+  let side0 = 0; // which side of the plane the bounce is on
+  for (;;) {
+    const done = P.advance(PREDICT_CHUNK);
+    c.work += PREDICT_CHUNK * PREDICT_WORK;
+    if (done) break;
+    if (side0 === 0 && pred.events.length) {
+      const b0 = firstBounce(pred);
+      if (b0) side0 = b0.position.z > zone.z ? 1 : -1;
+    }
+    if (side0 !== 0) {
+      const zl = S[(pred.count - 1) * 7 + 3];
+      if ((zl > zone.z ? 1 : -1) !== side0) {
+        P.cancel();
+        break;
+      }
+    }
+    if (c.work >= c.limit) yield;
+  }
+  const b = firstBounce(pred);
   if (!b) return null;
-  const t = crossTime(_cpred, zone.z, b.t);
+  const t = crossTime(pred, zone.z, b.t);
   if (t === null) return null;
-  sampleAt(_cpred, t, _cp, null);
-  return _cp.y;
+  sampleAt(pred, t, c.point, null);
+  return c.point.y;
 }
 
-function solveCoop(intent, from, surface) {
+function* solveCoopSteps(intent, from, surface, c) {
   const zone = intent.zone;
   const zo = zone.z > 0 ? 1 : -1;
   // bounce L metres before the zone on the line from the hitter through it,
   // so the ball keeps its line through the zone after the bounce
   const dx = zone.x - from.x;
   const dz = zone.z - from.z;
-  const D = Math.hypot(dx, dz);
-  const solve = (L) => {
+  const D = hypot2(dx, dz);
+  const solve = function* (L) {
     intent.target.set(zone.x - (dx / D) * L, 0, zone.z - (dz / D) * L);
     clampIn(intent.target, zo > 0 ? NEAR : FAR, COOPERATIVE.margin);
-    let r = solveShot({ from, target: intent.target, speed: intent.speed, topspin: intent.topspin, surface, loft: 'low' });
-    if (!r || r.netClearance < intent.minClear) r = solveShotByClearance({ from, target: intent.target, clearance: 0.9, topspin: intent.topspin, surface });
+    let r = yield* solveShotSteps({ from, target: intent.target, speed: intent.speed, topspin: intent.topspin, surface, loft: 'low' }, c);
+    if (!r || r.netClearance < intent.minClear) r = yield* solveShotByClearanceSteps({ from, target: intent.target, clearance: 0.9, topspin: intent.topspin, surface }, c);
     return r;
   };
   let best = null;
   let bestErr = Infinity;
   let La = 3.5;
-  let ra = solve(La);
-  if (!ra) return safeShot(intent, from, surface);
-  let ha = zoneHeight(ra, from, zone, surface);
+  let ra = yield* solve(La);
+  if (!ra) return yield* safeShotSteps(intent, from, surface, c);
+  let ha = yield* zoneHeightSteps(ra, from, zone, surface, c);
   if (ha === null) {
     ra.fallback = 1;
     return ra;
@@ -411,8 +455,8 @@ function solveCoop(intent, from, surface) {
   // a later bounce (smaller L) meets the zone lower, on the rise: secant on L
   let Lb = La + (ha > zone.y ? 0.8 : -0.8);
   for (let it = 0; it < 3 && bestErr > 0.03; it++) {
-    const rb = solve(Lb);
-    const hb = rb ? zoneHeight(rb, from, zone, surface) : null;
+    const rb = yield* solve(Lb);
+    const hb = rb ? yield* zoneHeightSteps(rb, from, zone, surface, c) : null;
     if (!rb || hb === null) break;
     const e = Math.abs(hb - zone.y);
     if (e < bestErr) {
@@ -455,7 +499,7 @@ export function executeShot(nominal, sd, biasToHittingSide, hitSide, rng, outVel
   const v = nominal.velocity;
   const clip = (x) => Math.max(-3, Math.min(3, x));
   const speed = v.length();
-  const hv = Math.hypot(v.x, v.z);
+  const hv = hypot2(v.x, v.z);
   let az = Math.atan2(v.x, v.z);
   let el = Math.atan2(v.y, hv);
   // + rotation about y moves the direction toward (up x d); flip to point the
@@ -478,7 +522,7 @@ export function executeShot(nominal, sd, biasToHittingSide, hitSide, rng, outVel
 // players put the ball into the net or leave it short.
 export function mishit(vel, spin, rng) {
   const s = vel.length();
-  const hv = Math.hypot(vel.x, vel.z);
+  const hv = hypot2(vel.x, vel.z);
   let az = Math.atan2(vel.x, vel.z) + 4 * DEG * gauss(rng);
   const el = Math.atan2(vel.y, hv) - (2 + 5 * rng()) * DEG;
   const k = 0.5 + 0.3 * rng();
@@ -527,7 +571,7 @@ export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver
   intent.meanSpeed = mps(sp.speed[type][0]);
   const total = radPerSec(sp.spin[type] * (1 + 0.1 * gauss(rng)));
   const sh = SERVE_SPIN[type];
-  const norm = Math.hypot(sh[0], sh[1], sh[2]);
+  const norm = hypot3(sh[0], sh[1], sh[2]);
   const mirror = handed === 'left' ? -1 : 1;
   intent.topspin = (total * sh[0]) / norm;
   intent.sidespin = (mirror * total * sh[1]) / norm;
@@ -540,9 +584,14 @@ export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver
 }
 
 export function solveServe(intent, from, surface) {
+  return runSolve(solveServeSteps(intent, from, surface, SYNC));
+}
+
+// solveServe as a resumable generator on solve context c.
+export function* solveServeSteps(intent, from, surface, c) {
   let speed = intent.speed;
   for (let k = 0; k < 7; k++) {
-    const r = solveShot({ from, target: intent.target, speed, topspin: intent.topspin, sidespin: intent.sidespin, gyro: intent.gyro, surface, loft: 'low' });
+    const r = yield* solveShotSteps({ from, target: intent.target, speed, topspin: intent.topspin, sidespin: intent.sidespin, gyro: intent.gyro, surface, loft: 'low' }, c);
     if (r && r.netClearance >= intent.minClear) {
       r.fallback = k === 0 ? 0 : 1;
       return r;
@@ -550,11 +599,10 @@ export function solveServe(intent, from, surface) {
     speed *= 0.95;
   }
   // can't serve that hard with that margin: a safe spin serve by clearance
-  const r = solveShotByClearance({ from, target: intent.target, clearance: Math.max(0.3, intent.minClear), topspin: intent.topspin, sidespin: intent.sidespin, surface });
+  const r = yield* solveShotByClearanceSteps({ from, target: intent.target, clearance: Math.max(0.3, intent.minClear), topspin: intent.topspin, sidespin: intent.sidespin, surface }, c);
   if (r) {
     r.fallback = 2;
     return r;
   }
-  return safeShot(intent, from, surface);
+  return yield* safeShotSteps(intent, from, surface, c);
 }
-

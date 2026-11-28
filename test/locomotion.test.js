@@ -213,3 +213,46 @@ test('poseToWorld applies the rig transform', () => {
   const qRef = rig.quaternion.clone().multiply(local.quaternion);
   assert.ok(Math.abs(Math.abs(out.quaternion.dot(qRef)) - 1) < 1e-12);
 });
+
+test('a physical step past a bound is never pushed back; the stick just cannot go further', () => {
+  // serving: head bound z >= 12.035; you lean / step 0.4 m into the court
+  const bounds = { ...defaultBounds(), minZ: 12.035 };
+  const { loco, input, rig } = setup({ at: new THREE.Vector3(1, 0, 12.4), headLocal: new THREE.Vector3(0, 1.7, 0) });
+  input.headLocal.set(0, 1.7, -0.6); // the head is now at z = 11.8, inside the court
+  loco.update(DT, input, { bounds });
+  const p0 = rig.position.clone();
+  close(loco.headWorld().z, 11.8, 1e-9, 'the world did not move with you');
+  run(loco, input, 0.5, { bounds });
+  assert.equal(rig.position.distanceTo(p0), 0, 'still nothing pushes you');
+  // the stick can't carry you further in...
+  input.move.y = -1;
+  run(loco, input, 0.5, { bounds });
+  close(loco.headWorld().z, 11.8, 1e-9, 'blocked');
+  assert.equal(loco.velocity.z, 0);
+  // ...but can bring you back out
+  input.move.y = 1;
+  run(loco, input, 0.4, { bounds });
+  assert.ok(loco.headWorld().z > 11.9, `moving back works (${loco.headWorld().z})`);
+  // a physical lean sideways over the side wall is left alone too
+  const s = setup({ at: new THREE.Vector3(8.2, 0, 15), headLocal: new THREE.Vector3(0.4, 1.7, 0) });
+  s.loco.update(DT, s.input);
+  close(s.loco.headWorld().x, 8.6, 1e-9);
+});
+
+test('locomotion never rolls, pitches or lifts the rig', () => {
+  const { loco, input, rig } = setup({ at: new THREE.Vector3(0, 0, 14), turnMode: 'smooth' });
+  const y0 = rig.position.y;
+  for (let i = 0; i < 400; i++) {
+    input.move.x = Math.sin(i * 0.05);
+    input.move.y = -Math.cos(i * 0.03);
+    input.turn.x = Math.sin(i * 0.02);
+    input.headYaw = Math.sin(i * 0.1);
+    loco.update(DT, input);
+    if (i % 97 === 0) loco.teleport(new THREE.Vector3(1, 1.7, 12), 0.3);
+    if (i % 53 === 0) loco.rotateAboutHead(0.7);
+    assert.equal(rig.rotation.x, 0);
+    assert.equal(rig.rotation.z, 0);
+    assert.equal(rig.position.y, y0);
+    assert.equal(loco.velocity.y, 0);
+  }
+});

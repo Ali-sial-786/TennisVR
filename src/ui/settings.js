@@ -7,11 +7,30 @@
 // `document` at import time, so the validation runs (and is tested) in Node.
 
 export const STORAGE_KEY = 'tennisvr.settings';
+// Stored settings carry this version. Version 1 (no `v`) saved the old
+// defaults explicitly, so values equal to an old default are dropped on load
+// and pick up the new default instead (see MIGRATE_V1).
+export const SETTINGS_VERSION = 2;
 
+// First-time defaults.
+//   difficulty 'rookie' (shown as "Beginner"): a first VR session against
+//     140 km/h club serves is no fun.
+//   The racket alignment, for a Touch / Touch Plus held naturally (the
+//     reasoning is in docs/dev/reports/vr.md and racketRig.js): the WebXR
+//     grip pose runs -Z up the controller's handle (the finger tube), which
+//     in a relaxed hold stands at roughly 65-80 degrees to the forearm, like
+//     a hammer. A real racket in a handshake (eastern) grip lies diagonally
+//     across the palm and leaves the fist only 30-45 degrees off the line of
+//     the forearm. So the racket is tilted 25 degrees forward in the palm
+//     plane (pitch -25: the head leans away from the wrist), the face stays
+//     in the palm plane (roll 0: eastern), and it slides 30 mm through the
+//     hand so the butt cap sits at the bottom of the controller's handle
+//     (+73 mm from the grip origin) the way most players hold a racket at
+//     its end, instead of 3 cm below it.
 export const DEFAULT_SETTINGS = Object.freeze({
   hand: 'right',
   mode: 'match',
-  difficulty: 'club',
+  difficulty: 'rookie',
   surface: 'hard',
   sets: 1,
   turnMode: 'snap',
@@ -19,8 +38,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   vignette: true,
   moveSpeed: 1.0,
   gripRollDeg: 0,
-  gripPitchDeg: 0,
-  gripOffsetMm: 0,
+  gripPitchDeg: -25,
+  gripOffsetMm: 30,
   swingScale: 1.0,
   tossAssist: true,
   volume: 0.8,
@@ -46,7 +65,7 @@ export const SETTING_OPTIONS = Object.freeze({
     type: 'choice',
     label: 'Opponent',
     choices: [
-      { value: 'rookie', label: 'Rookie' },
+      { value: 'rookie', label: 'Beginner' },
       { value: 'club', label: 'Club' },
       { value: 'pro', label: 'Pro' },
       { value: 'legend', label: 'Legend' },
@@ -96,7 +115,7 @@ export const SETTING_OPTIONS = Object.freeze({
   vignette: { type: 'bool', label: 'Comfort vignette' },
   moveSpeed: { type: 'range', label: 'Move speed', min: 0.6, max: 1.3, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   gripRollDeg: { type: 'range', label: 'Grip roll', min: -45, max: 45, step: 1, format: (v) => signed(v, '°') },
-  gripPitchDeg: { type: 'range', label: 'Grip pitch', min: -30, max: 30, step: 1, format: (v) => signed(v, '°') },
+  gripPitchDeg: { type: 'range', label: 'Racket tilt', min: -30, max: 30, step: 1, format: (v) => signed(v, '°') },
   gripOffsetMm: { type: 'range', label: 'Slide along handle', min: -60, max: 60, step: 2, format: (v) => signed(v, ' mm') },
   swingScale: { type: 'range', label: 'Swing power', min: 0.6, max: 1.2, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   tossAssist: { type: 'bool', label: 'Toss assist' },
@@ -191,16 +210,26 @@ export function loadSettings(opts = {}) {
   } catch {
     stored = null; // bad JSON or storage blocked: defaults
   }
+  if (stored && typeof stored === 'object' && stored.v !== SETTINGS_VERSION) stored = migrate(stored);
   const settings = validateSettings(stored);
   Object.assign(settings, queryOverrides(search));
   return settings;
+}
+
+// Version 1 wrote every key, defaults included: a value equal to the old
+// default was almost certainly never chosen, so it gives way to the new one.
+const MIGRATE_V1 = Object.freeze({ difficulty: 'club', gripPitchDeg: 0, gripOffsetMm: 0 });
+function migrate(stored) {
+  const out = { ...stored };
+  for (const [k, old] of Object.entries(MIGRATE_V1)) if (out[k] === old) delete out[k];
+  return out;
 }
 
 export function saveSettings(settings, opts = {}) {
   const storage = 'storage' in opts ? opts.storage : defaultStorage();
   if (!storage) return false;
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(validateSettings(settings)));
+    storage.setItem(STORAGE_KEY, JSON.stringify({ ...validateSettings(settings), v: SETTINGS_VERSION }));
     return true;
   } catch {
     return false; // quota / private mode
@@ -233,6 +262,20 @@ export function cycleSetting(key, value, dir = 1) {
   let i = spec.choices.findIndex((c) => c.value === value);
   if (i < 0) i = 0;
   return spec.choices[(i + (dir >= 0 ? 1 : n - 1)) % n].value;
+}
+
+// One press of a VR menu stepper: move a range setting by `step` (default:
+// its own step) in direction dir, landing on a multiple of `step` and
+// stopping at the ends (no wrap: a stepper that jumps from +45° to -45° is
+// a nasty surprise). Choices and booleans behave like cycleSetting.
+export function stepSetting(key, value, dir = 1, step = null) {
+  const spec = SETTING_OPTIONS[key];
+  if (!spec) return value;
+  if (spec.type !== 'range') return cycleSetting(key, value, dir);
+  const st = step || spec.step;
+  const k = dir >= 0 ? Math.floor(value / st + 1e-6) + 1 : Math.ceil(value / st - 1e-6) - 1;
+  const next = Math.min(spec.max, Math.max(spec.min, Number((k * st).toFixed(6))));
+  return validateSetting(key, next);
 }
 
 // Wire every control under `root` whose id is a setting key. Selects with no

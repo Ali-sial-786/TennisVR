@@ -11,6 +11,17 @@
 // Debug: ?debug (window.__tvr), ?capture (preserveDrawingBuffer), ?seed=N,
 // ?speed=K (K sim steps per frame), ?server=near|far (first server),
 // ?nopanel (handled by index.html).
+// Headset tuning: ?fbscale=1.2 (framebuffer scale, 0.5-1.5), ?hz=90 (target
+// refresh rate if the headset offers it: 72 / 80 / 90 / 120), ?foveation=1.
+//
+// The XR camera: the camera is a child of the locomotion rig. three r187's
+// WebXRManager composes each eye as rig.matrixWorld x view.transform at
+// render time (after the frame logic moved the rig, so the eyes, the racket
+// and the gloves all use the same rig pose), then writes the user camera
+// back as rig^-1 x (left eye). During the frame logic, camera.matrixWorld
+// would therefore be last frame's left eye: xrFrame() sets the camera to this
+// frame's centre-eye pose before the presenter runs, so callouts, the audio
+// listener and the menu all use the real head pose.
 //
 // The animation loop never throws: a frame that fails is logged once,
 // shown on #status and in window.__tvr.lastError, and the loop carries on
@@ -21,8 +32,10 @@ import { NEAR, FAR } from './core/constants.js';
 import { createWorld } from './world/world.js';
 import { XRInput } from './player/xrInput.js';
 import { Vignette, FadeScreen } from './player/comfort.js';
-import { loadSettings, saveSettings, bindSettingsPanel, cycleSetting, formatSetting } from './ui/settings.js';
+import { alignTrims } from './player/racketSetup.js';
+import { DEFAULT_SETTINGS, loadSettings, saveSettings, bindSettingsPanel, formatSetting } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
+import { PauseMenu } from './ui/pauseMenu.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { HumanShell } from './game/humanShell.js';
@@ -40,6 +53,15 @@ const FAKE_XR = params.has('fakexr');
 const SEED = params.has('seed') ? Number(params.get('seed')) || 1 : (Math.random() * 2 ** 31) | 0;
 const SPEED = Math.max(1, Math.min(16, Number(params.get('speed')) || 1));
 const QUALITY = params.get('quality') === 'low' ? 'low' : 'high';
+const numParam = (k, def, lo, hi) => {
+  const v = Number(params.get(k));
+  return params.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def;
+};
+const FB_SCALE = numParam('fbscale', 1.2, 0.5, 1.5);
+const TARGET_HZ = numParam('hz', 90, 60, 120);
+const FOVEATION = numParam('foveation', 1, 0, 1);
+const DESKTOP_NEAR = 0.05;
+const XR_NEAR = 0.02; // a racket brought up to the face, or the ball held near it, must not clip
 const statusEl = document.getElementById('status');
 
 const settings = loadSettings();
@@ -52,13 +74,15 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping;
 renderer.shadowMap.enabled = false;
 renderer.xr.enabled = true;
-renderer.xr.setReferenceSpaceType('local-floor');
-renderer.xr.setFoveation(1);
-renderer.xr.setFramebufferScaleFactor(1.2);
+// all three are read by WebXRManager.setSession, so they must be set before
+// a session starts (setFramebufferScaleFactor is ignored while presenting)
+renderer.xr.setReferenceSpaceType('local-floor'); // real standing height, floor at y = 0
+renderer.xr.setFoveation(FOVEATION);
+renderer.xr.setFramebufferScaleFactor(FB_SCALE);
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.05, 250);
+const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, DESKTOP_NEAR, 250);
 const rig = new THREE.Group(); // the player's XR rig: locomotion moves it, the camera rides in it
 rig.name = 'xr-rig';
 rig.add(camera);
@@ -133,7 +157,8 @@ function startGame(kind) {
   mode = kind;
   game = makeGame(kind);
   presenter.setGame(game);
-  // a monitor view keeps the ball visible from far away; the headset never scales it
+  presenter.vr = kind === 'xr';
+  // a monitor view keeps the ball visible from far away; the headset uses its own distance law
   presenter.minBallPixels = kind === 'xr' ? 0 : FIRST_PERSON ? 1.6 : 2.6;
   scoreBug.show(kind !== 'xr');
   if (kind === 'robot') {
@@ -148,41 +173,78 @@ function startGame(kind) {
 }
 
 // ---------------------------------------------------------------- menu --
-const MENU_KEYS = ['mode', 'difficulty', 'surface', 'hand'];
-const MENU_LABELS = { mode: 'Mode', difficulty: 'Opponent', surface: 'Surface', hand: 'Racket hand' };
-function menuItems() {
-  const items = [{ id: 'resume', label: 'Resume', tone: 'primary' }, { id: 'restart', label: game && game.mode === 'match' ? 'Restart match' : 'Restart' }];
-  for (const k of MENU_KEYS) items.push({ id: k, label: MENU_LABELS[k], value: formatSetting(k, settings[k]) });
-  items.push({ id: 'exit', label: FAKE_XR ? 'Exit (fake)' : 'Exit VR', tone: 'danger' });
-  return items;
-}
+const pause = new PauseMenu(menu, {
+  settings,
+  exitLabel: FAKE_XR ? 'Exit (fake)' : 'Exit VR',
+  restartLabel: () => (game && game.mode !== 'match' ? 'Restart practice' : 'Restart match'),
+  sessionLine: () => presenter.sessionLine(),
+});
 
 function openMenu() {
   if (menu.isOpen) return;
   presenter.callout.clear(); // the toast would draw over the panel
-  menu.setItems(menuItems());
-  menu.open(xrShell.input.head);
+  pause.open(xrShell.input.head);
 }
 function closeMenu() {
-  menu.close();
+  pause.close();
 }
 
-function onMenuAction(id) {
-  if (id === 'resume') closeMenu();
-  else if (id === 'restart') {
-    game.restart();
-    closeMenu();
-  } else if (id === 'exit') {
-    closeMenu();
-    const s = renderer.xr.getSession();
-    if (s) s.end().catch(() => {});
-  } else if (MENU_KEYS.includes(id)) {
-    applySetting(id, cycleSetting(id, settings[id]));
-    saveSettings(settings);
-    panel?.refresh();
-    menu.setItems(menuItems());
+// A click on a menu item (dir: -1 / +1 for choices and steppers).
+function onMenuAction(id, dir = 1) {
+  const r = pause.handle(id, dir);
+  if (r.type === 'setting') {
+    changeSetting(r.key, r.value);
+    pause.refresh();
+  } else if (r.type === 'turn') {
+    changeSetting('turnMode', r.turnMode);
+    if (r.snapDeg) changeSetting('snapDeg', r.snapDeg);
+    pause.refresh();
+  } else if (r.type === 'action') {
+    if (r.id === 'resume') closeMenu();
+    else if (r.id === 'restart') {
+      game.restart();
+      closeMenu();
+    } else if (r.id === 'exit') {
+      closeMenu();
+      const s = renderer.xr.getSession();
+      if (s) s.end().catch(() => {});
+    } else if (r.id === 'resetRacket') {
+      for (const k of ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale']) changeSetting(k, DEFAULT_SETTINGS[k]);
+      pause.setNote('Racket alignment back to the defaults', 'info');
+    }
   }
 }
+
+// From the menu: apply, save, re-sync the landing-page panel.
+function changeSetting(key, value) {
+  if (value === undefined || value === settings[key]) return;
+  applySetting(key, value);
+  saveSettings(settings);
+  panel?.refresh();
+}
+
+// "Align to my hand": the racket-hand trigger on the align page.
+function captureAlignment(racketHand) {
+  if (!racketHand || !racketHand.tracked) {
+    pause.go('racket');
+    pause.setNote('Couldn’t see your racket hand. Try again.', 'danger');
+    return;
+  }
+  const g = xrShell.loco.poseToWorld(racketHand.grip, _alignPose);
+  const r = alignTrims(g.quaternion, settings.hand);
+  if (DEBUG) window.__tvr.lastAlign = r;
+  pause.go('racket');
+  if (!r.ok) {
+    pause.setNote(r.reason, 'danger');
+    return;
+  }
+  changeSetting('gripRollDeg', r.rollDeg);
+  changeSetting('gripPitchDeg', r.pitchDeg);
+  pause.refresh();
+  pause.setNote(`Aligned: roll ${formatSetting('gripRollDeg', r.rollDeg)}, tilt ${formatSetting('gripPitchDeg', r.pitchDeg)}${r.clamped ? ' (at the limit of the range)' : ''}`, 'good');
+  input.pulse(settings.hand, 0.6, 40);
+}
+const _alignPose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
 
 // ------------------------------------------------------------ settings --
 function applySetting(key, value) {
@@ -226,32 +288,49 @@ try {
 const _aim = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
 let stepMs = 0;
 
+const STICK_CLICK_CENTRED = 0.35; // a thumbstick click only counts with the stick near centre
+
 // One headset frame. frame / refSpace are a real XRFrame and reference
 // space, or the fake ones from ?fakexr=1.
 function xrFrame(dt, frame, refSpace) {
   input.update(frame, refSpace);
-  const racketHand = input.hands[settings.hand === 'left' ? 'left' : 'right'];
-  const offHand = input.hands[settings.hand === 'left' ? 'right' : 'left'];
+  const L = input.hands.left;
+  const R = input.hands.right;
+  const racketHand = settings.hand === 'left' ? L : R;
+  const offHand = settings.hand === 'left' ? R : L;
 
-  // pause menu: B / Y on either controller toggles it
-  const bPressed = (input.hands.left && input.hands.left.pressed.b) || (input.hands.right && input.hands.right.pressed.b);
-  if (bPressed) {
-    if (menu.isOpen) closeMenu();
-    else openMenu();
+  // Pause menu: B / Y (xr-standard buttons[5]) on either controller; a
+  // thumbstick click with the stick centred works too. (Quest keeps the
+  // left menu button and the right Meta button for the system.) In the
+  // menu, B / Y goes back a page, and closes it from the first page.
+  const stickClick = (h) => h && h.pressed.stick && h.stick.x * h.stick.x + h.stick.y * h.stick.y < STICK_CLICK_CENTRED * STICK_CLICK_CENTRED;
+  const bPressed = (L && L.pressed.b) || (R && R.pressed.b);
+  if (bPressed || stickClick(L) || stickClick(R)) {
+    if (menu.isOpen) {
+      if (bPressed) pause.back();
+      else closeMenu();
+    } else openMenu();
   }
   if (menu.isOpen) {
-    // the laser is on the racket hand; the other hand stands in if it's missing
-    const pointer = racketHand && racketHand.tracked && racketHand.aim.valid ? racketHand : offHand && offHand.tracked && offHand.aim.valid ? offHand : null;
+    // The laser is on the racket hand; on the racket pages it moves to the
+    // off hand so the racket stays free to look at (the other hand stands in
+    // if one is missing).
+    const racketPage = pause.page === 'racket' || pause.page === 'align';
+    const first = racketPage ? offHand : racketHand;
+    const second = racketPage ? racketHand : offHand;
+    const pointer = first && first.tracked && first.aim.valid ? first : second && second.tracked && second.aim.valid ? second : null;
     const aim = pointer ? xrShell.loco.poseToWorld(pointer.aim, _aim) : null;
     const id = menu.update(aim, !!(pointer && pointer.pressed.trigger));
     if (menu.hoverChanged && menu.hoveredId && pointer) input.pulse(pointer.handedness, 0.12, 10);
-    if (id) onMenuAction(id);
+    if (id) onMenuAction(id, menu.clickDir);
+    else if (pause.page === 'align' && racketHand && racketHand.pressed.trigger && (pointer !== racketHand || !menu.hoveredId)) captureAlignment(racketHand);
   } else {
     // A / X: re-centre to the current spot, skip the wait after a point
-    const aPressed = (input.hands.left && input.hands.left.pressed.a) || (input.hands.right && input.hands.right.pressed.a);
+    const aPressed = (L && L.pressed.a) || (R && R.pressed.a);
     if (aPressed) game.skip();
   }
   xrShell.menuOpen = menu.isOpen;
+  presenter.menuOpen = menu.isOpen;
   const inp = xrShell.update(dt, input, game);
   game.paused = menu.isOpen || xrHidden;
   const t0 = performance.now();
@@ -259,6 +338,12 @@ function xrFrame(dt, frame, refSpace) {
   stepMs = performance.now() - t0;
   if (fake && robot) robot.observe(game.events);
 
+  // this frame's head pose on the camera (see the header)
+  if (input.head.tracked) {
+    camera.position.copy(input.head.position);
+    camera.quaternion.copy(input.head.quaternion);
+    rig.updateMatrixWorld(true);
+  }
   vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning);
   fade.update(dt);
   presenter.update(game.paused ? 0 : dt, camera, inp);
@@ -306,11 +391,8 @@ function onFrame(timeMs, frame) {
   try {
     if (frame) xrFrame(dt, frame, renderer.xr.getReferenceSpace());
     else if (FAKE_XR) {
-      const fx = fake.next(Math.min(dt, 1 / 30), { game, shell: xrShell, menu });
+      const fx = fake.next(Math.min(dt, 1 / 30), { game, shell: xrShell, menu, pause });
       xrFrame(Math.min(dt, 1 / 30), fx, fake.refSpace);
-      // not presenting: pose the camera inside the rig as three's XR camera would
-      camera.position.copy(input.head.position);
-      camera.quaternion.copy(input.head.quaternion);
     } else desktopFrame(dt);
     renderer.render(scene, camera);
   } catch (err) {
@@ -344,42 +426,62 @@ function reportError(err) {
 }
 
 // ------------------------------------------------------------ sessions --
-function onSessionStart() {
-  const session = renderer.xr.getSession();
-  audio.resume();
-  audio.crowd('ambient');
-  try {
-    if (session && session.supportedFrameRates && Array.from(session.supportedFrameRates).includes(90) && session.updateTargetFrameRate) {
-      session.updateTargetFrameRate(90).catch(() => {});
-    }
-  } catch {
-    /* not supported */
-  }
+// Shared by session start and end: nothing from the previous mode leaks in.
+function resetXRState() {
+  closeMenu();
   xrHidden = false;
-  if (session) {
-    session.addEventListener('visibilitychange', () => {
-      xrHidden = session.visibilityState !== 'visible';
-      if (xrHidden) openMenu();
-    });
-  }
+  lastMs = null; // the XR frame clock and the window's are not the same timeline
+  fade.set(0);
+  vignette.reset();
+  xrShell.reset();
   camera.position.set(0, 0, 0);
   camera.quaternion.identity();
   rig.position.set(0, 0, 0);
   rig.rotation.set(0, 0, 0);
-  xrShell.loco.velocity.set(0, 0, 0);
-  closeMenu();
+}
+
+// Audio needs a user gesture: the Enter VR click normally gives it, but a
+// session started from the browser's own prompt (navigator.xr.offerSession)
+// may not, so the first trigger / grip press in VR resumes it too.
+const resumeAudioOnInput = () => {
+  if (audio.resume() === 'running') audio.crowd('ambient');
+};
+
+function onSessionStart() {
+  const session = renderer.xr.getSession();
+  resetXRState();
+  camera.near = XR_NEAR;
+  camera.updateProjectionMatrix();
+  audio.resume();
+  audio.crowd('ambient');
+  try {
+    const rates = session && session.supportedFrameRates ? Array.from(session.supportedFrameRates) : [];
+    if (session && typeof session.updateTargetFrameRate === 'function' && rates.includes(TARGET_HZ)) {
+      session.updateTargetFrameRate(TARGET_HZ).catch(() => {});
+    }
+  } catch {
+    /* not supported */
+  }
+  if (session) {
+    // the system menu / a dialog over the session: pause and open the menu
+    session.addEventListener('visibilitychange', () => {
+      xrHidden = session.visibilityState !== 'visible';
+      if (xrHidden) openMenu();
+      else audio.resume();
+    });
+    session.addEventListener('selectstart', resumeAudioOnInput);
+    session.addEventListener('squeezestart', resumeAudioOnInput);
+  }
+  presenter.resetSession();
   startGame('xr');
   showHowTo();
 }
 
 function onSessionEnd() {
-  closeMenu();
-  xrHidden = false;
-  fade.set(0);
+  resetXRState();
+  camera.near = DESKTOP_NEAR;
   camera.fov = 34;
   layoutView();
-  rig.position.set(0, 0, 0);
-  rig.rotation.set(0, 0, 0);
   startGame(ROBOT ? 'robot' : 'exhibition');
 }
 
@@ -450,17 +552,19 @@ if (DEBUG) {
     resume() {
       game.paused = false;
       window.__tvr.pausedOn = null;
-    }, game: null, world, settings, stats, presenter, renderer, scene, camera, input, menu, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, xrFrame, applySetting, onMenuAction };
+    }, game: null, world, settings, stats, presenter, renderer, scene, camera, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment };
 }
 
 if (FAKE_XR) {
   mode = 'xr';
   game = makeGame('xr');
   presenter.setGame(game);
+  presenter.vr = true;
   robot = new RobotHuman({ seed: SEED + 100, hand: settings.hand });
   fake = new FakeXR({ robot, hand: settings.hand });
   scoreBug.show(false);
   camera.fov = 90;
+  camera.near = XR_NEAR;
   camera.updateProjectionMatrix();
   if (DEBUG) {
     window.__tvr.game = game;
@@ -470,11 +574,15 @@ if (FAKE_XR) {
   showHowTo();
 } else startGame(ROBOT ? 'robot' : 'exhibition');
 
-// Enter VR button (three's VRButton, restyled by index.html)
+// Enter VR button (three's VRButton, restyled by index.html). VRButton asks
+// for 'local-floor', 'bounded-floor' and 'layers' as optional features
+// itself; three then requests the 'local-floor' space, which Quest Browser
+// always grants for immersive-vr. No hand tracking is requested: hands are
+// ignored by XRInput anyway.
 const slot = document.getElementById('vr-slot');
 let vrButton = null;
 if (slot) {
-  const button = VRButton.createButton(renderer, { optionalFeatures: ['local-floor', 'bounded-floor'] });
+  const button = VRButton.createButton(renderer);
   vrButton = button;
   slot.appendChild(button);
   // the click is a user gesture: start the audio while we have it
@@ -520,7 +628,8 @@ window.addEventListener('resize', layoutView);
 new MutationObserver(layoutView).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 layoutView();
 
-// desktop: pause the exhibition while the tab is hidden
+// desktop: pause the exhibition while the tab is hidden (in a headset
+// session the XR session's own visibilitychange does this)
 document.addEventListener('visibilitychange', () => {
   if (!renderer.xr.isPresenting && game) game.paused = document.hidden;
   lastMs = null;

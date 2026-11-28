@@ -24,6 +24,7 @@ import { sampleAt } from '../physics/ballSim.js';
 import { isIn, serviceBox } from '../game/referee.js';
 import { timeToReach } from './movement.js';
 import { netYaw, wrapAngle, yawToward } from './tactics.js';
+import { hypot2 } from '../physics/hypot.js';
 
 export const PLAN_STEP = 1 / 60; // s between candidate contact times
 const MIN_WINDUP = 0.12; // s of preparation the shortest stroke still needs
@@ -189,7 +190,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         if (zs * fz < 0.45 || zs * fz > BOUNDS.z - 0.5 || Math.abs(fx) > BOUNDS.x - 0.5) continue;
         const dx = fx - P.x;
         const dz = fz - P.z;
-        const dist = Math.hypot(dx, dz);
+        const dist = hypot2(dx, dz);
         const tBal = timeToReach(P, Vp, _T.set(fx, 0, fz), _lim, true);
         // run without stopping, to within a full lunge of the spot
         let tReach = 0;

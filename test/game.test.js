@@ -15,6 +15,7 @@ import { predict } from '../src/physics/ballSim.js';
 import { solveShotByClearance, solveToss } from '../src/physics/shotSolver.js';
 
 const DT = 1 / 72;
+const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} expected ${b}, got ${a}`);
 
 // A valid finished set score [a, b] (best of 1).
 function validSet([a, b]) {
@@ -355,4 +356,84 @@ test('game.step stays well under a millisecond', () => {
   const p99 = times[Math.floor(times.length * 0.99)];
   assert.ok(median < 0.25, `median step ${median.toFixed(3)} ms`);
   assert.ok(p99 < 3, `p99 step ${p99.toFixed(3)} ms`);
+});
+
+// A still human: head at `head`, both hands held in front, nothing pressed.
+function stillHuman(head, offPos = null) {
+  const q = new THREE.Quaternion();
+  return {
+    head: { position: head.clone(), quaternion: q.clone() },
+    racketGrip: { position: head.clone().add(new THREE.Vector3(0.3, -0.6, -0.3)), quaternion: q.clone() },
+    offGrip: { position: offPos ? offPos.clone() : head.clone().add(new THREE.Vector3(-0.25, -0.6, -0.3)), quaternion: q.clone() },
+    off: { trigger: 0, squeeze: 0 },
+    canAct: true,
+  };
+}
+
+test('paused (the VR menu): the racket keeps following the hand, nothing else moves', () => {
+  const game = new TennisGame({ seed: 5, firstServer: NEAR });
+  const inp = stillHuman(new THREE.Vector3(1, 1.7, 12.3));
+  game.step(DT, inp);
+  game.spawnDone();
+  game.step(DT, inp);
+  const t = game.time;
+  const state = game.state;
+  game.paused = true;
+  const p0 = game.racket.pose.position.clone();
+  for (let i = 0; i < 30; i++) {
+    inp.racketGrip.position.x += 0.01;
+    game.step(DT, inp);
+  }
+  assert.ok(game.racket.valid, 'racket shown');
+  close(game.racket.pose.position.x - p0.x, 0.3, 0.02, 'the racket followed the hand');
+  assert.equal(game.time, t);
+  assert.equal(game.state, state);
+  assert.equal(game.ballHeld, NEAR, 'the ball stays in your hand');
+});
+
+test('a toss nobody hits is back in your hand within a second of landing, no fault', () => {
+  const game = new TennisGame({ seed: 6, firstServer: NEAR, tossAssist: false });
+  const head = new THREE.Vector3(1, 1.7, 12.335);
+  const inp = stillHuman(head);
+  game.step(DT, inp);
+  game.spawnDone();
+  assert.ok(game.toss.armed);
+  // hold the trigger, then let go without lifting: a drop
+  let tossAt = -1;
+  let bounceAt = -1;
+  let backAt = -1;
+  for (let i = 0; i < 72 * 6 && backAt < 0; i++) {
+    inp.off.trigger = i < 20 ? 1 : 0;
+    game.step(DT, inp);
+    for (const e of game.events) {
+      if (e.type === 'toss' && e.by === NEAR) tossAt = game.time;
+      if (e.type === 'bounce' && tossAt >= 0 && bounceAt < 0) bounceAt = game.time;
+      if (e.type === 'tossRetry') backAt = game.time;
+      assert.notEqual(e.type, 'decision', 'no fault for a dropped toss');
+    }
+    game.events.length = 0;
+  }
+  assert.ok(tossAt >= 0 && bounceAt > tossAt && backAt > bounceAt, `toss ${tossAt} bounce ${bounceAt} back ${backAt}`);
+  assert.ok(backAt - bounceAt <= 1.0, `back ${(backAt - bounceAt).toFixed(2)} s after it landed`);
+  assert.equal(game.serveNumber, 1);
+  assert.ok(game.toss.armed && game.ballHeld === NEAR, 'in your hand again');
+});
+
+test('a server standing inside the court is moved back behind the fade, never pushed', () => {
+  // 0.44 m in front of the serve spot: close enough to skip a spawn before,
+  // but inside the baseline (Locomotion no longer pushes the head back)
+  const inside = new TennisGame({ seed: 7, firstServer: NEAR });
+  inside.step(DT, stillHuman(new THREE.Vector3(1, 1.7, 11.9)));
+  inside.spawnDone();
+  inside.restart();
+  assert.ok(inside.spawnRequest, 'a spawn is requested');
+  const behind = new TennisGame({ seed: 7, firstServer: NEAR });
+  behind.step(DT, stillHuman(new THREE.Vector3(1.2, 1.7, 12.6)));
+  behind.spawnDone();
+  behind.restart();
+  assert.equal(behind.spawnRequest, null, 'close and legal: stay put');
+  assert.ok(behind.spawned);
+  // A / X re-centre asks the shell to face the net
+  behind.skip();
+  assert.ok(behind.spawnRequest && behind.spawnRequest.recentre);
 });

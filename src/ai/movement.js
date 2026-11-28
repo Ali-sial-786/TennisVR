@@ -9,14 +9,16 @@
 // brakes so it reaches the spot nearly stopped (balanced). Everything is
 // plain numbers: no allocation.
 import { BOUNDS, zSign } from '../core/constants.js';
+import { hypot2 } from '../physics/hypot.js';
 
 // Minimum time to travel from `pos` with velocity `vel` (Vector3s, y
 // ignored) to `target`, under lim = {maxSpeed, accel, decel}. stop = true:
 // arrive at rest (balanced); false: arrive at any speed (on the run).
 // One-dimensional along the line, plus the time to kill the sideways
 // velocity and any velocity pointing away. Everything is read from objects so
-// a per-frame call never boxes numeric arguments.
-export function timeToReach(pos, vel, target, lim, stop) {
+// a per-frame call never boxes numeric arguments; timeToReachInto writes the
+// result to out[0] so the return value is not boxed either.
+export function timeToReachInto(pos, vel, target, lim, stop, out) {
   const dx = target.x - pos.x;
   const dz = target.z - pos.z;
   const vx = vel.x;
@@ -24,9 +26,12 @@ export function timeToReach(pos, vel, target, lim, stop) {
   const V = lim.maxSpeed;
   const a = lim.accel;
   const b = lim.decel;
-  let d = Math.hypot(dx, dz);
-  const sp = Math.hypot(vx, vz);
-  if (d < 1e-4) return stop ? sp / b : 0;
+  let d = hypot2(dx, dz);
+  const sp = hypot2(vx, vz);
+  if (d < 1e-4) {
+    out[0] = stop ? sp / b : 0;
+    return;
+  }
   const ux = dx / d;
   const uz = dz / d;
   let v0 = vx * ux + vz * uz;
@@ -40,16 +45,33 @@ export function timeToReach(pos, vel, target, lim, stop) {
   if (v0 > V) v0 = V;
   if (stop) {
     const dStop = (v0 * v0) / (2 * b);
-    if (dStop >= d) return t + (2 * d) / Math.max(v0, 1e-6); // already braking
+    if (dStop >= d) {
+      // already braking
+      out[0] = t + (2 * d) / Math.max(v0, 1e-6);
+      return;
+    }
     const vpk = Math.sqrt((d + (v0 * v0) / (2 * a)) / (1 / (2 * a) + 1 / (2 * b)));
-    if (vpk <= V) return t + (vpk - v0) / a + vpk / b;
+    if (vpk <= V) {
+      out[0] = t + (vpk - v0) / a + vpk / b;
+      return;
+    }
     const da = (V * V - v0 * v0) / (2 * a);
     const db = (V * V) / (2 * b);
-    return t + (V - v0) / a + V / b + (d - da - db) / V;
+    out[0] = t + (V - v0) / a + V / b + (d - da - db) / V;
+    return;
   }
   const da = (V * V - v0 * v0) / (2 * a);
-  if (da >= d) return t + (Math.sqrt(v0 * v0 + 2 * a * d) - v0) / a;
-  return t + (V - v0) / a + (d - da) / V;
+  if (da >= d) {
+    out[0] = t + (Math.sqrt(v0 * v0 + 2 * a * d) - v0) / a;
+    return;
+  }
+  out[0] = t + (V - v0) / a + (d - da) / V;
+}
+
+const _t = new Float64Array(1);
+export function timeToReach(pos, vel, target, lim, stop) {
+  timeToReachInto(pos, vel, target, lim, stop, _t);
+  return _t[0];
 }
 
 // Steering request for one frame (reused object, see steer).
@@ -70,7 +92,7 @@ export function steer(state, s) {
   const vCap = s.vCap;
   const dx = s.tx - p.x;
   const dz = s.tz - p.z;
-  const d = Math.hypot(dx, dz);
+  const d = hypot2(dx, dz);
   let wx = 0;
   let wz = 0;
   if (d > 0.004) {
@@ -89,12 +111,12 @@ export function steer(state, s) {
   }
   let ex = wx - v.x;
   let ez = wz - v.z;
-  const e = Math.hypot(ex, ez);
+  const e = hypot2(ex, ez);
   if (e > 1e-9) {
     // speeding up (wanted speed higher and roughly the same way) uses accel;
     // braking and turning use the larger decel
-    const s0 = Math.hypot(v.x, v.z);
-    const sw = Math.hypot(wx, wz);
+    const s0 = hypot2(v.x, v.z);
+    const sw = hypot2(wx, wz);
     const aLim = sw > s0 && wx * v.x + wz * v.z >= 0 ? s.accel : s.decel;
     const lim = aLim * dt;
     if (e > lim) {

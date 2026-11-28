@@ -165,27 +165,93 @@ const SCENARIOS = {
   },
 
   // scripted fake XRFrame through main.js's XR handler: walk, snap turn,
-  // pause menu + laser click, then the robot serves via XRInput
+  // pause menu pages (Game: change the surface; Racket setup: Grip roll +),
+  // then the robot plays via XRInput. Screenshots: the Game page, the Racket
+  // setup page before and after the change, the racket in your hand, a far
+  // ball (VR legibility scaling), a hit, and the match summary card.
   async fakexr(browser) {
     const { page, problems } = await open(browser, '/?nopanel&debug&fakexr=1&seed=4');
-    const start = await page.evaluate(() => ({ z: window.__tvr.xrShell.headWorld().z, yaw: window.__tvr.xrShell.rig.rotation.y, surface: window.__tvr.settings.surface }));
-    await waitFor(page, `(t) => t.menu.isOpen && t.menu.hoveredId === 'surface'`, 30000);
+    const start = await page.evaluate(() => ({ z: window.__tvr.xrShell.headWorld().z, yaw: window.__tvr.xrShell.rig.rotation.y, surface: window.__tvr.settings.surface, roll: window.__tvr.settings.gripRollDeg }));
+    await waitFor(page, `(t) => t.menu.isOpen && t.pause.page === 'game' && t.menu.hoveredId === 'surface'`, 30000);
     await page.waitForTimeout(150);
     await shot(page, 'fakexr-menu');
+    await waitFor(page, `(t) => t.pause.page === 'racket' && t.menu.hoveredId === 'gripRollDeg' && t.menu.hoverPart === 1`, 30000);
+    await page.waitForTimeout(150);
+    await shot(page, 'fakexr-racket-setup');
+    await waitFor(page, `(t) => t.settings.gripRollDeg !== ${JSON.stringify(start.roll)}`, 30000);
+    await page.waitForTimeout(150);
+    await shot(page, 'fakexr-racket-setup-changed');
+    const setup = await page.evaluate(() => ({ roll: window.__tvr.settings.gripRollDeg, rigRoll: window.__tvr.game.racket.trims.rollDeg, saved: JSON.parse(localStorage.getItem('tennisvr.settings') || '{}').gripRollDeg }));
     await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen`, 30000);
     const mid = await page.evaluate(() => ({ log: window.__tvr.fake.log, surface: window.__tvr.settings.surface, yaw: window.__tvr.xrShell.rig.rotation.y }));
+    // look down at the racket in your hand
+    await page.evaluate(() => {
+      window.__tvr.fake.headPitch = -0.85;
+      window.__tvr.game.paused = true;
+    });
+    await page.waitForTimeout(400);
+    await shot(page, 'fakexr-hand');
+    const hand = await page.evaluate(() => ({ racket: window.__tvr.presenter.racket.visible, grip: window.__tvr.presenter.gripHand.visible, off: window.__tvr.presenter.offHand.visible }));
+    await page.evaluate(() => {
+      window.__tvr.fake.headPitch = -0.35;
+    });
+    await resume(page);
     await freezeOn(page, `(e) => e.type === 'hit' && e.human`, 90000);
     await shot(page, 'fakexr-hit');
     await resume(page);
-    await page.waitForTimeout(4000);
-    const end = await page.evaluate(() => ({ haptics: window.__tvr.fake.haptics.length, humanHits: window.__tvr.game.stats.humanHits, tossRetries: window.__tvr.game.stats.tossRetries }));
+    await page.evaluate(() => (window.__tvr.fake.headPitch = 0));
+    await freezeOn(page, `(e) => e.type === 'hit' && e.by === 'far'`, 90000);
+    const far = await page.evaluate(() => ({ scale: window.__tvr.presenter.ballScale, z: window.__tvr.game.ball.state.position.z }));
+    await shot(page, 'fakexr-far-ball');
+    await resume(page);
+    await page.waitForTimeout(3000);
+    const end = await page.evaluate(() => ({ haptics: window.__tvr.fake.haptics.length, humanHits: window.__tvr.game.stats.humanHits, tossRetries: window.__tvr.game.stats.tossRetries, hints: window.__tvr.presenter.counters.hints, ticks: window.__tvr.presenter.counters.ticks }));
+    // the match summary card, from this run's real stats (a whole set is too long to wait for here)
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.game.paused = true;
+      t.fake.headPitch = 0;
+      t.presenter.callout.clear();
+      t.presenter._matchCard(t.game, { winner: 'near', sets: [[6, 4]] });
+    });
+    await page.waitForTimeout(500);
+    await shot(page, 'fakexr-summary-card');
     const did = mid.log.map((x) => x.what);
-    for (const w of ['walk', 'snapRight', 'snapLeft', 'menuOpen', 'aim', 'click', 'menuClose']) if (!did.includes(w)) failures.push(`fakexr: prologue step ${w} did not run`);
+    const want = ['walk', 'snapRight', 'snapLeft', 'menuOpen', 'aim:page:game', 'click:page:game', 'aim:surface', 'click:surface', 'aim:back', 'click:back', 'aim:page:racket', 'click:page:racket', 'aim:gripRollDeg+', 'click:gripRollDeg', 'menuClose'];
+    for (const w of want) if (!did.includes(w)) failures.push(`fakexr: prologue step ${w} did not run`);
     if (mid.surface === start.surface) failures.push(`fakexr: menu click did not change the surface (${start.surface})`);
+    if (setup.roll !== start.roll + 5) failures.push(`fakexr: Grip roll + went ${start.roll} -> ${setup.roll} (wanted +5)`);
+    if (setup.rigRoll !== setup.roll) failures.push(`fakexr: the racket rig has roll ${setup.rigRoll}, settings ${setup.roll}`);
+    if (setup.saved !== setup.roll) failures.push(`fakexr: the roll was not saved (${setup.saved})`);
+    if (!hand.racket || !hand.grip) failures.push(`fakexr: racket / racket hand not visible (${JSON.stringify(hand)})`);
+    if (!(far.scale > 1.3)) failures.push(`fakexr: a far ball is not enlarged in VR (scale ${far.scale} at z ${far.z})`);
     if (end.haptics < 1) failures.push('fakexr: no haptic pulse reached the fake actuator');
     if (end.humanHits < 1) failures.push('fakexr: the racket never hit the ball through XRInput');
-    notes.push(`fakexr: surface ${start.surface} -> ${mid.surface}; prologue ${did.join(', ')}; haptic pulses ${end.haptics}; human hits ${end.humanHits}`);
+    notes.push(`fakexr: surface ${start.surface} -> ${mid.surface}; roll ${start.roll} -> ${setup.roll}; prologue ${did.join(', ')}; haptic pulses ${end.haptics}; human hits ${end.humanHits}; serve hints ${end.hints}; ball scale at a far hit ${far.scale.toFixed(2)} (z ${far.z.toFixed(1)}); gloves ${JSON.stringify(hand)}`);
     await check('fakexr', page, problems);
+    await page.close();
+  },
+
+  // a whole match through the robot, fast-forwarded: the summary card and
+  // the scoreboard's summary line appear at match point
+  async summary(browser) {
+    const { page, problems } = await open(browser, '/?nopanel&debug&robot=1&seed=9&speed=16&mode=match');
+    await freezeOn(page, `(e) => e.type === 'matchOver'`, 240000);
+    await page.waitForTimeout(400);
+    const r = await page.evaluate(() => {
+      const t = window.__tvr;
+      const c = t.presenter.lastCard;
+      return { title: c && c.title, rows: c && c.rows, line: t.presenter.summaryLine, board: t.presenter.scoreboard.extras.info, score: t.game.score.snapshot().sets };
+    });
+    await shot(page, 'summary-board');
+    if (!r.title || !r.rows) failures.push('summary: no match summary card at match point');
+    else {
+      const pts = r.rows.find((x) => x[0] === 'Points won');
+      if (!pts || pts[1] + pts[2] < 24) failures.push(`summary: implausible points won ${JSON.stringify(pts)}`);
+    }
+    if (!r.line || r.board !== r.line) failures.push(`summary: scoreboard info "${r.board}" is not the summary "${r.line}"`);
+    notes.push(`summary: ${r.title}; ${JSON.stringify(r.rows)}; board "${r.board}"; sets ${JSON.stringify(r.score)}`);
+    await check('summary', page, problems);
     await page.close();
   },
 

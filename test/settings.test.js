@@ -12,6 +12,8 @@ import {
   queryOverrides,
   formatSetting,
   cycleSetting,
+  stepSetting,
+  SETTINGS_VERSION,
 } from '../src/ui/settings.js';
 
 const memoryStorage = (initial = {}) => {
@@ -26,10 +28,12 @@ const memoryStorage = (initial = {}) => {
 };
 
 test('defaults match the contract', () => {
+  // first-time defaults: the Beginner opponent, and a racket alignment for a
+  // Touch controller held naturally (see settings.js)
   assert.deepEqual({ ...DEFAULT_SETTINGS }, {
     hand: 'right',
     mode: 'match',
-    difficulty: 'club',
+    difficulty: 'rookie',
     surface: 'hard',
     sets: 1,
     turnMode: 'snap',
@@ -37,8 +41,8 @@ test('defaults match the contract', () => {
     vignette: true,
     moveSpeed: 1.0,
     gripRollDeg: 0,
-    gripPitchDeg: 0,
-    gripOffsetMm: 0,
+    gripPitchDeg: -25,
+    gripOffsetMm: 30,
     swingScale: 1.0,
     tossAssist: true,
     volume: 0.8,
@@ -149,4 +153,49 @@ test('format and cycle for the VR menu', () => {
   assert.equal(cycleSetting('voice', true), false);
   assert.equal(cycleSetting('volume', 1), 0); // ranges wrap
   assert.equal(cycleSetting('volume', 0.8), 0.85);
+});
+
+test('the rookie level is called Beginner; the others keep their names', () => {
+  assert.equal(formatSetting('difficulty', 'rookie'), 'Beginner');
+  assert.equal(formatSetting('difficulty', 'club'), 'Club');
+  assert.equal(formatSetting('difficulty', 'pro'), 'Pro');
+  assert.equal(formatSetting('difficulty', 'legend'), 'Legend');
+  assert.equal(validateSetting('difficulty', 'rookie'), 'rookie', 'the stored value stays rookie');
+});
+
+test('settings saved by version 1 give up the old defaults, keep real choices', () => {
+  // v1 wrote every key: club / 0 / 0 were defaults, not choices
+  const v1 = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ ...DEFAULT_SETTINGS, difficulty: 'club', gripPitchDeg: 0, gripOffsetMm: 0, surface: 'clay', gripRollDeg: 12 }) });
+  const a = loadSettings({ storage: v1, search: '' });
+  assert.equal(a.difficulty, 'rookie');
+  assert.equal(a.gripPitchDeg, DEFAULT_SETTINGS.gripPitchDeg);
+  assert.equal(a.gripOffsetMm, DEFAULT_SETTINGS.gripOffsetMm);
+  assert.equal(a.surface, 'clay');
+  assert.equal(a.gripRollDeg, 12);
+  const chosen = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ difficulty: 'pro', gripPitchDeg: 5, gripOffsetMm: -10 }) });
+  assert.deepEqual(loadSettings({ storage: chosen, search: '' }), { ...DEFAULT_SETTINGS, difficulty: 'pro', gripPitchDeg: 5, gripOffsetMm: -10 });
+  // version 2 saves its version, and then club / 0 / 0 are real choices
+  const v2 = memoryStorage();
+  saveSettings({ ...DEFAULT_SETTINGS, difficulty: 'club', gripPitchDeg: 0, gripOffsetMm: 0 }, { storage: v2 });
+  assert.equal(JSON.parse(v2.data[STORAGE_KEY]).v, SETTINGS_VERSION);
+  const b = loadSettings({ storage: v2, search: '' });
+  assert.equal(b.difficulty, 'club');
+  assert.equal(b.gripPitchDeg, 0);
+  assert.equal(b.gripOffsetMm, 0);
+});
+
+test('VR steppers land on their step and stop at the ends', () => {
+  assert.equal(stepSetting('gripRollDeg', 0, 1, 5), 5);
+  assert.equal(stepSetting('gripRollDeg', 3, 1, 5), 5, 'an aligned 3° steps to the next multiple');
+  assert.equal(stepSetting('gripRollDeg', 3, -1, 5), 0);
+  assert.equal(stepSetting('gripRollDeg', 45, 1, 5), 45, 'no wrap');
+  assert.equal(stepSetting('gripRollDeg', -45, -1, 5), -45);
+  assert.equal(stepSetting('gripPitchDeg', -25, -1, 5), -30);
+  assert.equal(stepSetting('gripPitchDeg', -30, -1, 5), -30);
+  assert.equal(stepSetting('gripOffsetMm', 30, 1, 10), 40);
+  assert.equal(stepSetting('gripOffsetMm', 60, 1, 10), 60);
+  assert.equal(stepSetting('swingScale', 1, 1), 1.05);
+  assert.equal(stepSetting('swingScale', 1.2, 1), 1.2);
+  assert.equal(stepSetting('swingScale', 0.6, -1), 0.6);
+  assert.equal(stepSetting('surface', 'hard', 1), 'clay', 'choices still cycle');
 });

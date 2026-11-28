@@ -57,7 +57,7 @@ export const GAME = Object.freeze({
   closeCall: 0.12, // m: a bounce this close to a line is a close call
 });
 
-const SKILL_LABEL = { rookie: 'Rookie', club: 'Club', pro: 'Pro', legend: 'Legend' };
+const SKILL_LABEL = { rookie: 'Beginner', club: 'Club', pro: 'Pro', legend: 'Legend' }; // 'rookie' is shown as Beginner
 const EXHIBITION_NAMES = Object.freeze({ near: 'LINDQVIST', far: 'OKAFOR' });
 
 // Small, fast, seedable PRNG (mulberry32) so tests and ?seed= runs repeat.
@@ -139,7 +139,7 @@ export class TennisGame {
     this.headWorld = new THREE.Vector3(0, 1.7, GAME.rallyHeadZ); // human head (world)
     this.headTracked = false;
     this.spawnRequest = null;
-    this._spawnReq = { position: new THREE.Vector3(), yaw: 0 };
+    this._spawnReq = { position: new THREE.Vector3(), yaw: 0, recentre: false }; // recentre: an explicit A/X re-centre
     this._boundsNormal = defaultBounds();
     this._boundsServe = { ...this._boundsNormal };
     this._ballEvents = [];
@@ -318,7 +318,14 @@ export class TennisGame {
   // humanInput (WORLD space): {head:{position, quaternion}, racketGrip|null,
   //   offGrip|null, off:{trigger, squeeze}, canAct}. Ignored in the exhibition.
   step(dt, humanInput = null) {
-    if (this.paused || !(dt > 0)) return;
+    if (this.paused || !(dt > 0)) {
+      // Paused (the VR menu): the clock and the ball stand still, but the
+      // racket keeps following the hand so the racket setup page shows each
+      // change live, and so play resumes from where the hand really is (no
+      // sweep runs while paused, so nothing can be hit).
+      if (this.paused && dt > 0 && this.nearIsHuman && humanInput) this.racket.update(humanInput.racketGrip || null, Math.min(dt, GAME.maxDt));
+      return;
+    }
     if (dt > GAME.maxDt) dt = GAME.maxDt;
     this.time += dt;
     this.stateTime += dt;
@@ -637,13 +644,19 @@ export class TennisGame {
     if (!this.nearIsHuman) return;
     const dx = this.headWorld.x - pos.x;
     const dz = this.headWorld.z - pos.z;
-    if (!force && this.headTracked && dx * dx + dz * dz < 0.75 * 0.75) {
+    // close enough to stay put, unless that would leave the server inside the
+    // court (Locomotion no longer pushes a physical step back: see there)
+    const b = this.server === NEAR && this.mode !== 'rally' && this.state !== 'live' ? this._boundsServe : this._boundsNormal;
+    const h = this.headWorld;
+    const inBounds = h.x >= b.minX && h.x <= b.maxX && h.z >= b.minZ && h.z <= b.maxZ;
+    if (!force && this.headTracked && inBounds && dx * dx + dz * dz < 0.75 * 0.75) {
       this.spawnRequest = null;
       this.spawned = true;
       return;
     }
     this._spawnReq.position.copy(pos);
     this._spawnReq.yaw = 0;
+    this._spawnReq.recentre = !!force;
     this.spawnRequest = this._spawnReq;
     if (!force) this.spawned = false;
   }

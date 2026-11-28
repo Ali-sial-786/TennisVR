@@ -9,11 +9,20 @@
 //   - game.spawnRequest is carried out behind a fade (fade out -> teleport ->
 //     game.spawnDone() -> fade in), or at once when no fade is given (tests)
 //
+// Facing after a spawn: "forward" in your room should point at the net after
+// every spawn, so a spawn turns the rig to face you at the net, but only when
+// you are more than SPAWN_YAW_TOLERANCE off. A smaller error is left alone:
+// re-aligning to wherever the head happens to look at that instant would
+// just add a needless rotation and drift your room's forward. An explicit
+// re-centre (A / X, game.spawnRequest.recentre) always faces the net.
+//
 // The same class runs in the headset (fed by XRInput), in the fake-XR debug
 // mode and under RobotHuman in Node, so all three exercise the same path.
 // update() allocates nothing.
 import * as THREE from 'three';
-import { Locomotion } from '../player/locomotion.js';
+import { Locomotion, wrapAngle } from '../player/locomotion.js';
+
+export const SPAWN_YAW_TOLERANCE = THREE.MathUtils.degToRad(25);
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
@@ -35,6 +44,7 @@ export class HumanShell {
     this.menuOpen = false;
     this.spawnPhase = 'idle'; // 'idle' | 'out' | 'in'
     this.spawns = 0;
+    this.lastSpawnTurn = 0; // radians the last spawn turned the rig (0 = kept your facing)
     this.input = {
       head: makePose(),
       racketGrip: null,
@@ -44,6 +54,10 @@ export class HumanShell {
     };
     this._racketW = makePose();
     this._offW = makePose();
+    // Locomotion's per-frame arguments, reused (an object literal per frame
+    // is garbage the Quest's GC has to collect mid-rally)
+    this._locoIn = { move: null, turn: null, headYaw: 0, headLocal: null };
+    this._locoOpts = { locked: false, bounds: null };
   }
 
   get offHand() {
@@ -58,25 +72,37 @@ export class HumanShell {
     if (s.snapDeg !== undefined) L.snapDeg = s.snapDeg;
   }
 
+  // Forget any spawn in progress and stop moving (XR session start / end: a
+  // session that ended half-way through a fade must not leave the next one
+  // waiting for a fade that will never come).
+  reset() {
+    this.spawnPhase = 'idle';
+    this.menuOpen = false;
+    this.loco.velocity.set(0, 0, 0);
+    this.loco.speed = 0;
+  }
+
   // xr: {head:{position, quaternion, yaw, tracked}, hands:{left, right}} in
   // rig space (XRInput's shape). Returns the game's humanInput (reused).
   update(dt, xr, game) {
     const racket = xr.hands[this.hand];
     const off = xr.hands[this.offHand];
+    // keep Locomotion's head current before a spawn uses it
+    this.loco.headLocal.copy(xr.head.position);
+    if (Number.isFinite(xr.head.yaw)) this.loco.headYaw = xr.head.yaw;
     this._spawn(game);
 
     const moving = this.spawnPhase === 'idle';
     const locked = this.menuOpen || !moving;
-    this.loco.update(
-      dt,
-      {
-        move: locked || !off ? null : off.stick,
-        turn: this.menuOpen || !moving || !racket ? null : racket.stick,
-        headYaw: xr.head.yaw,
-        headLocal: xr.head.position,
-      },
-      { locked, bounds: game.playerBounds },
-    );
+    const li = this._locoIn;
+    li.move = locked || !off ? null : off.stick;
+    li.turn = this.menuOpen || !moving || !racket ? null : racket.stick;
+    li.headYaw = xr.head.yaw;
+    li.headLocal = xr.head.position;
+    const lo = this._locoOpts;
+    lo.locked = locked;
+    lo.bounds = game.playerBounds;
+    this.loco.update(dt, li, lo);
     if (this.loco.jumped) game.rigJumped();
 
     const inp = this.input;
@@ -103,7 +129,11 @@ export class HumanShell {
       this.spawnPhase = 'out';
       this.fade.fadeOut(0.18);
     } else if (this.spawnPhase === 'out') {
-      if (!this.fade.isBlack) return;
+      if (!this.fade.isBlack) {
+        // the fade was cut short (fade.set() elsewhere): start it again
+        if (!this.fade.busy) this.fade.fadeOut(0.18);
+        return;
+      }
       if (req) this._teleport(game, req);
       this.spawnPhase = 'in';
       this.fade.fadeIn(0.22);
@@ -113,9 +143,18 @@ export class HumanShell {
   }
 
   _teleport(game, req) {
-    this.loco.teleport(req.position, req.yaw);
+    const yaw = this.spawnYaw(req.yaw, !!req.recentre);
+    this.lastSpawnTurn = wrapAngle(yaw - this.loco.headYawWorld());
+    this.loco.teleport(req.position, yaw);
     this.spawns++;
     game.spawnDone();
+  }
+
+  // The world yaw to face after a spawn toward `target` (see the header).
+  spawnYaw(target, recentre = false) {
+    const now = this.loco.headYawWorld();
+    if (!recentre && Math.abs(wrapAngle(target - now)) < SPAWN_YAW_TOLERANCE) return now;
+    return target;
   }
 
   // Head position in the world right now.

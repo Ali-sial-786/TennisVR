@@ -2,6 +2,20 @@
 // pointer. Big targets matter more than looks here: a tracked controller
 // shakes a little, so every button is a ~6 cm tall slab at arm's length.
 //
+// Legibility at Quest 3's ~25 px/deg: the 0.9 m panel 1.2 m away spans 41°
+// for its 1024 px, i.e. one canvas pixel per display pixel. Pages are kept to
+// at most ~8 rows so labels stay >= ~40 px (about 1.7° tall); a long page
+// would shrink the text below what reads comfortably.
+//
+// Item kinds ({id, label, kind?, value?, tone?: 'primary' | 'danger'}):
+//   'action'  (default) a button; a click returns its id
+//   'choice'  label + value with chevrons; a click anywhere steps forward,
+//             a click on the left chevron steps back (clickDir -1 / +1)
+//   'stepper' label + [ − ] value [ + ]: only the − and + buttons click
+//             (clickDir -1 / +1); for ranges, where wrapping round is wrong
+//   'text'    wrapped text (instructions, results), not clickable
+// An action with `nav: true` is a page link (drawn with a right chevron).
+//
 // Spaces: `object3D` is a Group that holds the panel, the laser and the
 // cursor dot. Add it to the scene ROOT (or any parent with an identity
 // transform): open()'s anchor pose and update()'s aim pose are world poses
@@ -9,13 +23,15 @@
 // `object3D` (also exposed as `menu.laser`); nothing else needs adding.
 //
 // Picking is analytic (ray vs the panel plane), no Raycaster, no per-frame
-// allocations. The canvas only repaints when the hovered button or the items
-// change.
+// allocations. The canvas only repaints when the hovered button (or stepper
+// part) or the items change.
 import * as THREE from 'three';
 import { roundRect } from './scoreboard.js';
 
-const PX = 1024;
-const SIZE = 0.9; // m, square panel
+export const MENU_PX = 1024;
+export const MENU_SIZE = 0.9; // m, square panel
+const PX = MENU_PX;
+const SIZE = MENU_SIZE;
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const ACCENT = '#d9f23e';
 const ACCENT_INK = '#10160a';
@@ -24,6 +40,10 @@ const TOP = 196; // px reserved for the title block
 const BOTTOM = 92; // px reserved for the footer hint
 const SIDE = 64;
 const GAP = 16;
+const TEXT_FONT = 34; // px, 'text' rows
+const TEXT_LINE = 44;
+const STEP_BTN = 84; // px, width of a stepper's − / + button
+const STEP_VALUE = 200; // px, the value between them
 
 const _fwd = new THREE.Vector3();
 const _o = new THREE.Vector3();
@@ -33,8 +53,8 @@ const _hit = new THREE.Vector3();
 const _look = new THREE.Vector3();
 
 export class VRMenu {
-  // items: [{id, label, value?, tone?: 'primary' | 'danger'}]
-  constructor({ items = [], title = 'Paused', footer = 'Point and pull the trigger  ·  Menu button to resume', canvas = null } = {}) {
+  // items: see the header
+  constructor({ items = [], title = 'Paused', footer = 'Point and pull the trigger  ·  B / Y to resume', canvas = null } = {}) {
     this.canvas = canvas || document.createElement('canvas');
     this.canvas.width = PX;
     this.canvas.height = PX;
@@ -86,9 +106,12 @@ export class VRMenu {
     this.footer = footer;
     this.items = [];
     this.rects = []; // px rects per item: {x, y, w, h}
+    this.lines = []; // wrapped lines per 'text' item
     this.hover = -1;
+    this.hoverPart = 0; // stepper: -1 on the − button, +1 on the +, 0 elsewhere
     this.hoveredId = null;
-    this.hoverChanged = false; // true on the frame the hovered item changed (for a haptic tick)
+    this.hoverChanged = false; // true on the frame the hovered item (or part) changed (for a haptic tick)
+    this.clickDir = 0; // direction of the last click: -1 / +1 (choices and steppers)
     this.isOpen = false;
     this.dirty = true;
     this.setItems(items);
@@ -97,7 +120,7 @@ export class VRMenu {
   setItems(items) {
     this.items = items.map((it) => ({ ...it }));
     this._layout();
-    if (this.hover >= this.items.length) this.hover = -1;
+    if (this.hover >= this.items.length || (this.hover >= 0 && this.items[this.hover].kind === 'text')) this.hover = -1;
     this.hoveredId = this.hover >= 0 ? this.items[this.hover].id : null;
     this.dirty = true;
     if (this.isOpen) this._paint();
@@ -132,6 +155,7 @@ export class VRMenu {
     this.laser.visible = false;
     this.cursor.visible = false;
     this.hover = -1;
+    this.hoverPart = 0;
     this.hoveredId = null;
     this._paint();
   }
@@ -140,18 +164,20 @@ export class VRMenu {
     this.isOpen = false;
     this.object3D.visible = false;
     this.hover = -1;
+    this.hoverPart = 0;
     this.hoveredId = null;
   }
 
   // aimPoseWorld: {position, quaternion} of the pointing controller's aim
-  // space (world) or null. Returns the id of the item clicked this frame.
+  // space (world) or null. Returns the id of the item clicked this frame
+  // (and sets clickDir for choices and steppers).
   update(aimPoseWorld, triggerPressed = false) {
     this.hoverChanged = false;
     if (!this.isOpen) return null;
     if (!aimPoseWorld) {
       this.laser.visible = false;
       this.cursor.visible = false;
-      this._setHover(-1);
+      this._setHover(-1, 0);
       return null;
     }
 
@@ -160,6 +186,7 @@ export class VRMenu {
 
     let length = 2.5;
     let idx = -1;
+    let part = 0;
     let onPanel = false;
     const denom = _d.dot(this.normal);
     if (denom < -1e-4) {
@@ -177,6 +204,7 @@ export class VRMenu {
           const px = (lx / SIZE + 0.5) * PX;
           const py = (0.5 - ly / SIZE) * PX;
           idx = this._pick(px, py);
+          if (idx >= 0) part = this._part(idx, px);
           this.cursor.position.copy(_hit).addScaledVector(this.normal, 0.002);
         }
       }
@@ -189,8 +217,30 @@ export class VRMenu {
     this.laser.material.opacity = onPanel ? 0.8 : 0.3;
     this.cursor.visible = onPanel;
 
-    this._setHover(idx);
-    return triggerPressed && idx >= 0 ? this.items[idx].id : null;
+    this._setHover(idx, part);
+    if (!triggerPressed || idx < 0) return null;
+    const it = this.items[idx];
+    if (it.kind === 'stepper') {
+      if (part === 0) return null;
+      this.clickDir = part;
+    } else this.clickDir = it.kind === 'choice' ? (part < 0 ? -1 : 1) : 0;
+    return it.id;
+  }
+
+  // Canvas px of an item's centre, or of its − (part -1) / + (part +1)
+  // button: where to aim to press it (the fake-XR driver uses this).
+  itemPoint(id, part = 0) {
+    const i = this.items.findIndex((it) => it.id === id);
+    if (i < 0) return null;
+    const r = this.rects[i];
+    const it = this.items[i];
+    const cy = r.y + r.h / 2;
+    if (part !== 0 && it.kind === 'stepper') {
+      const g = stepperGeometry(r);
+      return { x: part < 0 ? g.minusX + STEP_BTN / 2 : g.plusX + STEP_BTN / 2, y: cy };
+    }
+    if (part < 0 && it.kind === 'choice') return { x: this._chevronLeftX(i), y: cy };
+    return { x: r.x + r.w / 2, y: cy };
   }
 
   dispose() {
@@ -203,9 +253,10 @@ export class VRMenu {
 
   // ------------------------------------------------------------ internals --
 
-  _setHover(idx) {
-    if (idx === this.hover) return;
+  _setHover(idx, part) {
+    if (idx === this.hover && part === this.hoverPart) return;
     this.hover = idx;
+    this.hoverPart = part;
     this.hoveredId = idx >= 0 ? this.items[idx].id : null;
     this.hoverChanged = true;
     this._paint();
@@ -213,21 +264,66 @@ export class VRMenu {
 
   _pick(px, py) {
     for (let i = 0; i < this.rects.length; i++) {
+      if (this.items[i].kind === 'text') continue;
       const r = this.rects[i];
       if (px >= r.x && px <= r.x + r.w && py >= r.y - GAP / 2 && py <= r.y + r.h + GAP / 2) return i;
     }
     return -1;
   }
 
+  // which part of item i is under canvas x = px
+  _part(i, px) {
+    const it = this.items[i];
+    if (it.kind === 'stepper') {
+      const g = stepperGeometry(this.rects[i]);
+      if (px >= g.minusX - 10 && px <= g.minusX + STEP_BTN + 10) return -1;
+      if (px >= g.plusX - 10 && px <= g.plusX + STEP_BTN + 10) return 1;
+      return 0;
+    }
+    if (it.kind === 'choice') {
+      const cx = this._chevronLeftX(i);
+      return px >= cx - 60 && px <= cx + 34 ? -1 : 1;
+    }
+    return 0;
+  }
+
+  _chevronLeftX(i) {
+    const it = this.items[i];
+    const r = this.rects[i];
+    const fs = this._fontSize(r);
+    this.ctx.font = `800 ${fs}px ${FONT}`;
+    const vw = this.ctx.measureText(String(it.value ?? '')).width;
+    return r.x + r.w - 40 - 44 - vw - 30;
+  }
+
+  _fontSize(r) {
+    return Math.min(52, Math.round(r.h * 0.46));
+  }
+
   _layout() {
-    const n = Math.max(1, this.items.length);
+    const g = this.ctx;
     const avail = PX - TOP - BOTTOM;
-    const h = Math.min(112, Math.floor((avail - GAP * (n - 1)) / n));
-    const total = n * h + (n - 1) * GAP;
+    const wrapW = PX - SIDE * 2 - 24;
+    let textH = 0;
+    let buttons = 0;
+    this.lines = this.items.map((it) => {
+      if (it.kind !== 'text') {
+        buttons++;
+        return null;
+      }
+      g.font = `600 ${TEXT_FONT}px ${FONT}`;
+      const lines = wrap(g, String(it.label || ''), wrapW);
+      textH += lines.length * TEXT_LINE + 8;
+      return lines;
+    });
+    const n = Math.max(1, this.items.length);
+    const h = buttons ? Math.max(48, Math.min(112, Math.floor((avail - textH - GAP * (n - 1)) / buttons))) : 0;
+    const total = textH + buttons * h + (n - 1) * GAP;
     let y = TOP + Math.max(0, (avail - total) / 2);
-    this.rects = this.items.map(() => {
-      const r = { x: SIDE, y, w: PX - SIDE * 2, h };
-      y += h + GAP;
+    this.rects = this.items.map((it, i) => {
+      const rh = it.kind === 'text' ? this.lines[i].length * TEXT_LINE + 8 : h;
+      const r = { x: SIDE, y, w: PX - SIDE * 2, h: rh };
+      y += rh + GAP;
       return r;
     });
   }
@@ -259,63 +355,146 @@ export class VRMenu {
     const tw = g.measureText('Tennis').width;
     g.fillStyle = ACCENT;
     g.fillText('VR', SIDE + 88 + tw, 80);
-    g.font = `600 36px ${FONT}`;
-    g.fillStyle = '#93a1b3';
-    g.fillText(this.title, SIDE + 90, 138);
+    g.font = `600 40px ${FONT}`;
+    g.fillStyle = '#b4c0cf';
+    g.fillText(this.title, SIDE + 90, 140);
     g.fillStyle = 'rgba(255,255,255,0.08)';
     g.fillRect(SIDE, TOP - 26, PX - SIDE * 2, 3);
 
-    // buttons
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i];
       const r = this.rects[i];
-      const hot = i === this.hover;
-      const danger = it.tone === 'danger';
-      const primary = it.tone === 'primary';
-      if (hot) {
-        g.shadowColor = danger ? 'rgba(255, 92, 80, 0.55)' : 'rgba(217, 242, 62, 0.5)';
-        g.shadowBlur = 28;
-      }
-      g.fillStyle = hot ? (danger ? '#ff5c50' : ACCENT) : primary ? 'rgba(217, 242, 62, 0.14)' : 'rgba(255,255,255,0.065)';
-      roundRect(g, r.x, r.y, r.w, r.h, 24);
-      g.fill();
-      g.shadowBlur = 0;
-      g.shadowColor = 'transparent';
-      if (!hot) {
-        g.lineWidth = 3;
-        g.strokeStyle = danger ? 'rgba(255, 92, 80, 0.55)' : primary ? 'rgba(217, 242, 62, 0.5)' : 'rgba(255,255,255,0.1)';
-        roundRect(g, r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3, 23);
-        g.stroke();
-      }
-      const ink = hot ? (danger ? '#ffffff' : ACCENT_INK) : danger ? '#ff8a80' : '#ffffff';
-      const cy = r.y + r.h / 2 + 2;
-      const fs = Math.min(52, Math.round(r.h * 0.46));
-      g.textAlign = 'left';
-      g.font = `700 ${fs}px ${FONT}`;
-      g.fillStyle = ink;
-      g.fillText(it.label, r.x + 40, cy);
-
-      if (it.value !== undefined && it.value !== null && it.value !== '') {
-        const v = String(it.value);
-        g.font = `800 ${fs}px ${FONT}`;
-        const vw = g.measureText(v).width;
-        const rx = r.x + r.w - 40;
-        g.textAlign = 'right';
-        g.fillStyle = hot ? ACCENT_INK : ACCENT;
-        g.fillText(v, rx - 44, cy);
-        drawChevron(g, rx - 14, cy, fs * 0.32, hot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)');
-        drawChevron(g, rx - 44 - vw - 30, cy, fs * 0.32, hot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)', true);
-      }
+      if (it.kind === 'text') this._paintText(g, it, r, this.lines[i]);
+      else this._paintButton(g, it, r, i === this.hover);
     }
 
     // footer
     g.textAlign = 'center';
     g.font = `500 32px ${FONT}`;
-    g.fillStyle = '#7d8a9c';
-    g.fillText(this.footer, PX / 2, PX - BOTTOM / 2 - 6);
+    g.fillStyle = '#8492a6';
+    g.fillText(this.footer, PX / 2, PX - BOTTOM / 2 - 6, PX - 2 * SIDE);
 
     this.texture.needsUpdate = true;
   }
+
+  _paintText(g, it, r, lines) {
+    g.textAlign = 'left';
+    g.font = `600 ${TEXT_FONT}px ${FONT}`;
+    g.fillStyle = it.tone === 'good' ? ACCENT : it.tone === 'danger' ? '#ff8a80' : '#c9d3e0';
+    for (let k = 0; k < lines.length; k++) g.fillText(lines[k], r.x + 12, r.y + 4 + TEXT_LINE / 2 + k * TEXT_LINE);
+  }
+
+  _paintButton(g, it, r, hot) {
+    const danger = it.tone === 'danger';
+    const primary = it.tone === 'primary';
+    const stepper = it.kind === 'stepper';
+    // a stepper highlights only the − / + under the cursor; its row gets a soft glow
+    const rowHot = hot && !stepper;
+    if (rowHot) {
+      g.shadowColor = danger ? 'rgba(255, 92, 80, 0.55)' : 'rgba(217, 242, 62, 0.5)';
+      g.shadowBlur = 28;
+    }
+    g.fillStyle = rowHot ? (danger ? '#ff5c50' : ACCENT) : hot ? 'rgba(255,255,255,0.11)' : primary ? 'rgba(217, 242, 62, 0.14)' : 'rgba(255,255,255,0.065)';
+    roundRect(g, r.x, r.y, r.w, r.h, 24);
+    g.fill();
+    g.shadowBlur = 0;
+    g.shadowColor = 'transparent';
+    if (!rowHot) {
+      g.lineWidth = 3;
+      g.strokeStyle = danger ? 'rgba(255, 92, 80, 0.55)' : primary || hot ? 'rgba(217, 242, 62, 0.5)' : 'rgba(255,255,255,0.1)';
+      roundRect(g, r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3, 23);
+      g.stroke();
+    }
+    const ink = rowHot ? (danger ? '#ffffff' : ACCENT_INK) : danger ? '#ff8a80' : '#ffffff';
+    const cy = r.y + r.h / 2 + 2;
+    const fs = this._fontSize(r);
+    g.textAlign = 'left';
+    g.font = `700 ${fs}px ${FONT}`;
+    g.fillStyle = ink;
+    const labelMax = stepper ? r.w - 80 - (STEP_BTN * 2 + STEP_VALUE + 16) : r.w - 80;
+    g.fillText(it.label, r.x + 40, cy, labelMax);
+
+    if (it.nav) {
+      // a page link: one chevron on the right
+      drawChevron(g, r.x + r.w - 46, cy, fs * 0.34, rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.85)');
+      return;
+    }
+    if (it.value === undefined || it.value === null || it.value === '') return;
+    const v = String(it.value);
+    if (stepper) {
+      const sg = stepperGeometry(r);
+      const bh = Math.min(r.h - 14, 84);
+      const by = r.y + (r.h - bh) / 2;
+      for (const [x, sign] of [[sg.minusX, -1], [sg.plusX, 1]]) {
+        const on = hot && this.hoverPart === sign;
+        if (on) {
+          g.shadowColor = 'rgba(217, 242, 62, 0.5)';
+          g.shadowBlur = 22;
+        }
+        g.fillStyle = on ? ACCENT : 'rgba(217, 242, 62, 0.16)';
+        roundRect(g, x, by, STEP_BTN, bh, 18);
+        g.fill();
+        g.shadowBlur = 0;
+        g.shadowColor = 'transparent';
+        drawSign(g, x + STEP_BTN / 2, by + bh / 2, Math.min(18, bh * 0.24), on ? ACCENT_INK : ACCENT, sign > 0);
+      }
+      g.textAlign = 'center';
+      g.font = `800 ${fs}px ${FONT}`;
+      g.fillStyle = ACCENT;
+      g.fillText(v, sg.minusX + STEP_BTN + STEP_VALUE / 2, cy, STEP_VALUE - 12);
+      return;
+    }
+    g.font = `800 ${fs}px ${FONT}`;
+    const vw = g.measureText(v).width;
+    const rx = r.x + r.w - 40;
+    g.textAlign = 'right';
+    g.fillStyle = rowHot ? ACCENT_INK : ACCENT;
+    if (it.kind !== 'choice') {
+      g.fillText(v, rx, cy); // an action with a value: just the value
+      return;
+    }
+    g.fillText(v, rx - 44, cy);
+    const back = hot && this.hoverPart < 0;
+    drawChevron(g, rx - 14, cy, fs * 0.32, rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)');
+    drawChevron(g, rx - 44 - vw - 30, cy, fs * (back ? 0.42 : 0.32), rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)', true);
+  }
+}
+
+// x of a stepper row's − and + buttons
+function stepperGeometry(r) {
+  const plusX = r.x + r.w - 16 - STEP_BTN;
+  const minusX = plusX - STEP_VALUE - STEP_BTN;
+  return { minusX, plusX };
+}
+
+// Greedy word wrap to maxW px with the current font.
+function wrap(g, text, maxW) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const t = line ? `${line} ${w}` : w;
+    if (line && g.measureText(t).width > maxW) {
+      lines.push(line);
+      line = w;
+    } else line = t;
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+function drawSign(g, x, y, s, color, plus) {
+  g.strokeStyle = color;
+  g.lineWidth = Math.max(5, s * 0.42);
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(x - s, y);
+  g.lineTo(x + s, y);
+  if (plus) {
+    g.moveTo(x, y - s);
+    g.lineTo(x, y + s);
+  }
+  g.stroke();
 }
 
 function drawChevron(g, x, y, s, color, left = false) {

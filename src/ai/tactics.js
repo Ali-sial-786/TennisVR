@@ -11,6 +11,7 @@
 import { COURT, other, zSign } from '../core/constants.js';
 import { serviceBox } from '../game/referee.js';
 import { sampleAt, crossTime, firstBounce } from '../physics/ballSim.js';
+import { hypot2 } from '../physics/hypot.js';
 
 // x sign of the server's stance for a serve side (deuce = server's right)
 export const stanceSign = (side, serveSide) => (serveSide === 'ad' ? -1 : 1) * zSign(side);
@@ -36,12 +37,12 @@ export function servePosition(side, serveSide, prof, out) {
 function bisectorX(ox, oz, ax, az, bx, bz, zLine) {
   let ux = ax - ox;
   let uz = az - oz;
-  let l = Math.hypot(ux, uz);
+  let l = hypot2(ux, uz);
   ux /= l;
   uz /= l;
   let wx = bx - ox;
   let wz = bz - oz;
-  l = Math.hypot(wx, wz);
+  l = hypot2(wx, wz);
   wx /= l;
   wz /= l;
   const hx = ux + wx;

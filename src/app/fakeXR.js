@@ -6,17 +6,21 @@
 // The poses come from RobotHuman (which plays the points), with a short
 // scripted prologue on top that a person would do with the sticks and
 // buttons: walk forward, snap turn right and back, open the pause menu with
-// Y, point the laser at a menu item and pull the trigger, close the menu.
-// Haptic pulses are recorded instead of felt.
+// Y, go to the Game page and change the surface, back, go to Racket setup
+// and press Grip roll's "+", back, close the menu. The laser is aimed with
+// whichever hand main.js points with on that page (the off hand on the
+// racket pages). Haptic pulses are recorded instead of felt.
+// `headPitch` (radians, negative = look down) tilts the fake head, for a
+// screenshot of the racket in your hand.
 import * as THREE from 'three';
-
-const PX = 1024; // VRMenu canvas size and panel size (see src/ui/vrMenu.js)
-const SIZE = 0.9;
+import { MENU_PX as PX, MENU_SIZE as SIZE } from '../ui/vrMenu.js';
 const UP = new THREE.Vector3(0, 1, 0);
 const _m = new THREE.Matrix4();
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _qp = new THREE.Quaternion();
+const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 const button = () => ({ value: 0, pressed: false, touched: false });
 const xrPose = () => ({ transform: { position: { x: 0, y: 0, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } }, emulatedPosition: false });
@@ -58,15 +62,27 @@ function setPose(dst, position, quaternion) {
   t.orientation.w = quaternion.w;
 }
 
-// The prologue: [start, end, what]. Times in seconds of fake-XR time.
+// The prologue: [start, end, what, target?, part?]. Times in seconds of
+// fake-XR time. 'aim' points the laser at a menu item (part -1 / +1: a
+// stepper's − / + button); a 'click' inside an aim pulls that hand's trigger.
 export const FAKE_SCRIPT = Object.freeze([
   [1.2, 2.4, 'walk'],
   [2.8, 3.0, 'snapRight'],
   [3.5, 3.7, 'snapLeft'],
   [4.2, 4.3, 'menuOpen'],
-  [4.5, 5.6, 'aim'],
-  [5.2, 5.3, 'click'],
-  [6.0, 6.1, 'menuClose'],
+  [4.5, 5.3, 'aim', 'page:game'],
+  [5.0, 5.1, 'click'],
+  [5.4, 6.4, 'aim', 'surface'],
+  [6.1, 6.2, 'click'],
+  [6.5, 7.3, 'aim', 'back'],
+  [7.0, 7.1, 'click'],
+  [7.4, 8.2, 'aim', 'page:racket'],
+  [7.9, 8.0, 'click'],
+  [8.3, 9.6, 'aim', 'gripRollDeg', 1],
+  [9.2, 9.3, 'click'],
+  [9.7, 10.5, 'aim', 'back'],
+  [10.2, 10.3, 'click'],
+  [10.8, 10.9, 'menuClose'],
 ]);
 
 export class FakeXR {
@@ -96,6 +112,7 @@ export class FakeXR {
       },
     };
     this._done = new Set();
+    this.headPitch = 0;
   }
 
   _racketSource() {
@@ -110,8 +127,14 @@ export class FakeXR {
     return false;
   }
 
-  // Advance and return the frame for this tick. ctx: {game, shell, menu}
-  next(dt, { game, shell, menu }) {
+  // the 'aim' step running now, or null
+  _aimStep() {
+    for (const st of FAKE_SCRIPT) if (st[2] === 'aim' && this.time >= st[0] && this.time < st[1]) return st;
+    return null;
+  }
+
+  // Advance and return the frame for this tick. ctx: {game, shell, menu, pause}
+  next(dt, { game, shell, menu, pause = null }) {
     this.time += dt;
     this.hand = game.hand;
     const robot = this.robot;
@@ -121,7 +144,8 @@ export class FakeXR {
     const rs = this._racketSource();
     const os = this._offSource();
 
-    setPose(this.viewer, xr.head.position, xr.head.quaternion);
+    if (this.headPitch) setPose(this.viewer, xr.head.position, _qp.copy(xr.head.quaternion).multiply(_q.setFromAxisAngle(X_AXIS, this.headPitch)));
+    else setPose(this.viewer, xr.head.position, xr.head.quaternion);
     setPose(rs.gripSpace.pose, rh.grip.position, rh.grip.quaternion);
     setPose(rs.targetRaySpace.pose, rh.aim.position, rh.aim.quaternion);
     setPose(os.gripSpace.pose, oh.grip.position, oh.grip.quaternion);
@@ -153,16 +177,19 @@ export class FakeXR {
       ob[5].value = 1;
       this._note(this._active('menuOpen') ? 'menuOpen' : 'menuClose');
     }
-    if (menu && menu.isOpen && this._active('aim')) {
-      // point the racket hand's aim ray at the target item
-      const i = menu.items.findIndex((it) => it.id === this.menuTarget);
-      const r = menu.rects[i];
-      if (r) {
-        const lx = ((r.x + r.w / 2) / PX - 0.5) * SIZE;
-        const ly = (0.5 - (r.y + r.h / 2) / PX) * SIZE;
+    const step = this._aimStep();
+    if (menu && menu.isOpen && step) {
+      // aim with the hand main.js points with on this page
+      const racketPage = pause && (pause.page === 'racket' || pause.page === 'align');
+      const hand = racketPage ? oh : rh;
+      const src = racketPage ? os : rs;
+      const pt = menu.itemPoint(step[3], step[4] || 0);
+      if (pt) {
+        const lx = (pt.x / PX - 0.5) * SIZE;
+        const ly = (0.5 - pt.y / PX) * SIZE;
         _w.copy(menu.panel.position).addScaledVector(menu.right, lx).addScaledVector(menu.up, ly); // world target
-        // aim origin: the racket grip in the world
-        shell.loco.poseToWorld(rh.grip, this._tmpPose || (this._tmpPose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }));
+        // aim origin: that hand's grip in the world
+        shell.loco.poseToWorld(hand.grip, this._tmpPose || (this._tmpPose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }));
         const o = this._tmpPose.position;
         _m.lookAt(o, _w, UP);
         _q.setFromRotationMatrix(_m);
@@ -170,13 +197,14 @@ export class FakeXR {
         const yaw = shell.rig.rotation.y;
         const qy = new THREE.Quaternion().setFromAxisAngle(UP, -yaw);
         _v.copy(o).sub(shell.rig.position).applyQuaternion(qy);
-        setPose(rs.targetRaySpace.pose, _v, qy.multiply(_q));
-        this._note('aim');
-      }
-      if (this._active('click')) {
-        rb[0].value = 1;
-        rb[0].pressed = true;
-        this._note('click');
+        setPose(src.targetRaySpace.pose, _v, qy.multiply(_q));
+        this._note(`aim:${step[3]}${step[4] ? (step[4] > 0 ? '+' : '-') : ''}`);
+        if (this._active('click')) {
+          const b = src.gamepad.buttons[0];
+          b.value = 1;
+          b.pressed = true;
+          this._note(`click:${step[3]}`);
+        }
       }
     }
     return this.frame;

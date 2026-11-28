@@ -14,6 +14,17 @@
 // The centre of the ring is not covered by geometry at all, so the cost is
 // only the darkened periphery, and the mesh is hidden (zero cost) when idle.
 //
+// Checked against three r187's XR path (WebXRManager / WebGLRenderer): with
+// an ArrayCamera and no multiview, renderScene() runs once per eye with that
+// eye's sub-camera, its own viewport, and setProgram() uploads that eye's
+// (asymmetric) projectionMatrix. The vertex shader maps view-space direction
+// (t.x, t.y, -1) through it, so ndc = (t.x*P00 - P20, t.y*P11 - P21) and the
+// clear window is centred on each eye's own optical axis (ndc (-P20, -P21),
+// not the viewport centre), which is what makes the two eyes' rings fuse at
+// infinity. The overlays are frustumCulled = false, depthTest / depthWrite
+// off, transparent with renderOrder 9990 / 9999, so they draw last in each
+// eye (after the menu at 990 and callouts at 999) and never touch depth.
+//
 // FadeScreen: fadeOut(seconds) / fadeIn(seconds) return Promises that resolve
 // when the fade completes. It is driven by update(dt) from the render loop
 // (not timers) so it runs inside the XR frame loop. `opacity`, `isBlack`,
@@ -125,6 +136,14 @@ export class Vignette {
       this.strength = 0;
       this.mesh.visible = false;
     }
+  }
+
+  // Clear at once (session start / end: update() isn't called on desktop
+  // frames, so a vignette left mid-ease would stay on the monitor view).
+  reset() {
+    this.strength = 0;
+    this.material.uniforms.uOpacity.value = 0;
+    this.mesh.visible = false;
   }
 
   // speed: locomotion speed (m/s); turning: smooth turn in progress.

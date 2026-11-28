@@ -14,7 +14,19 @@
 // The objects in `hands` are allocated once and reused every frame.
 // `hands.left` / `hands.right` are null while that controller isn't connected;
 // a connected controller whose pose is missing this frame has tracked=false
-// and keeps its last known pose. Hand-tracking sources (src.hand) are ignored.
+// and keeps its last known pose. Hand-tracking sources (src.hand) are ignored,
+// and so are sources without a 'left'/'right' handedness. The input source
+// list is re-read every frame, so controllers that connect, disconnect or
+// swap mid-session are picked up on the next frame.
+//
+// Poses with `emulatedPosition` (the headset cameras lost the controller and
+// the runtime is dead-reckoning it, e.g. the racket behind your back in the
+// serve's trophy position) are used as they are, with `emulated` set: they
+// are the runtime's best estimate, and dropping them would make the racket
+// vanish in the middle of every serve.
+//
+// update() allocates nothing itself (indexed loops; the XRPose objects the
+// browser returns from getPose are its own).
 import * as THREE from 'three';
 
 export const BUTTON = Object.freeze({ trigger: 0, squeeze: 1, stick: 3, a: 4, b: 5 });
@@ -59,7 +71,7 @@ function copyPose(xrPose, out) {
 // Radial dead zone with rescaling: output magnitude runs 0..1 over
 // [deadZone, 1] of input so small tilts still give fine control.
 export function applyDeadZone(x, y, deadZone, out) {
-  const m = Math.hypot(x, y);
+  const m = Math.sqrt(x * x + y * y);
   if (m <= deadZone || m === 0) {
     out.x = 0;
     out.y = 0;
@@ -86,7 +98,10 @@ export class XRInput {
   update(frame, refSpace) {
     this._seen.left = this._seen.right = false;
     if (frame && refSpace) {
-      for (const src of frame.session.inputSources) {
+      // indexed loop: for..of would allocate an iterator every frame
+      const sources = frame.session.inputSources;
+      for (let i = 0; i < sources.length; i++) {
+        const src = sources[i];
         if (src.hand) continue; // hand tracking: not a controller
         const side = src.handedness;
         if (side !== 'left' && side !== 'right') continue;
@@ -102,7 +117,8 @@ export class XRInput {
       } else this.head.tracked = false;
     } else this.head.tracked = false;
 
-    for (const side of SIDES) {
+    for (let i = 0; i < 2; i++) {
+      const side = SIDES[i];
       const h = this._all[side];
       if (this._seen[side]) {
         this.hands[side] = h;
@@ -155,7 +171,8 @@ export class XRInput {
     next.a = bA;
     next.b = bB;
     next.stick = bS;
-    for (const k of KEYS) {
+    for (let i = 0; i < KEYS.length; i++) {
+      const k = KEYS[i];
       h.pressed[k] = next[k] && !held[k];
       h.released[k] = !next[k] && held[k];
       held[k] = next[k];

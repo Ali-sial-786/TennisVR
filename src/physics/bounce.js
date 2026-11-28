@@ -23,6 +23,7 @@
 // `contactImpulse` is the same grip-slip impulse for any static surface
 // normal, and net.js / ballSim.js reuse it for the net cord, posts and walls.
 import { BALL } from '../core/constants.js';
+import { hypot2, hypot3 } from './hypot.js';
 
 const R = BALL.radius;
 const ALPHA = BALL.inertiaFactor;
@@ -72,7 +73,7 @@ export function contactImpulse(velocity, spin, nx, ny, nz, e, mu, ex = 0, twistK
   const cx = tx - R * (w.y * nz - w.z * ny);
   const cy = ty - R * (w.z * nx - w.x * nz);
   const cz = tz - R * (w.x * ny - w.y * nx);
-  const vc = Math.hypot(cx, cy, cz);
+  const vc = hypot3(cx, cy, cz);
 
   // normal: v_n2 = -e v_n1
   const jn = -(1 + e) * vn;
@@ -120,7 +121,7 @@ export function bounce(state, surface, out = _info) {
   const vn = -v.y;
   out.speedIn = speedIn;
   out.normalSpeed = vn > 0 ? vn : 0;
-  out.angleIn = Math.atan2(vn, Math.hypot(v.x, v.z));
+  out.angleIn = Math.atan2(vn, hypot2(v.x, v.z));
   if (vn <= 0) {
     out.speedOut = speedIn;
     out.slid = false;
@@ -133,6 +134,6 @@ export function bounce(state, surface, out = _info) {
   out.cor = e;
   out.slid = mode === 2;
   out.speedOut = v.length();
-  out.angleOut = Math.atan2(v.y, Math.hypot(v.x, v.z));
+  out.angleOut = Math.atan2(v.y, hypot2(v.x, v.z));
   return out;
 }

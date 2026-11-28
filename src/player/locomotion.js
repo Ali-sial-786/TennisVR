@@ -16,10 +16,21 @@
 // Movement model: the stick sets a target velocity (analog: a gentle tilt is a
 // walk, full tilt a sprint ~6.5 m/s); the actual velocity chases it with a
 // finite acceleration (22 m/s^2) and a stronger brake (30 m/s^2), so starts
-// and stops are crisp but never instantaneous. No vertical motion ever.
+// and stops are crisp but never instantaneous (a full sprint ramps in 0.3 s,
+// stops in 0.22 s). No vertical motion, roll or pitch ever: the rig only
+// translates in x/z and yaws.
 // Turning rotates about the HEAD, so the world swings around you instead of
-// moving you sideways. The head (not the rig origin) is kept inside the walls
-// and on the near side of the net.
+// moving you sideways.
+//
+// Bounds: the stick can't carry the head past the walls, the net or the serve
+// line, but the rig NEVER pushes back against your own body. If you lean or
+// step over a bound physically (a server stepping into the court, a lunge at
+// the net), the world stays put and only further stick motion that way is
+// blocked; pulling the stick back inward still works. Pushing the rig against
+// a physical step would slide the whole world with your head (the classic
+// cause of VR sickness) and would also drag the racket mid-swing.
+//
+// update() allocates nothing (no Math.hypot: V8 boxes its arguments).
 import * as THREE from 'three';
 import { BOUNDS } from '../core/constants.js';
 
@@ -58,6 +69,14 @@ export function yawFromQuaternion(q) {
 // Default limits for the human's head on the near half.
 export function defaultBounds() {
   return { minX: -(BOUNDS.x - WALL_MARGIN), maxX: BOUNDS.x - WALL_MARGIN, minZ: NET_MARGIN, maxZ: BOUNDS.z - WALL_MARGIN };
+}
+
+// One axis of Locomotion._blockStick: the head was at `from` before the stick
+// moved it to `to`. Returns where it may be.
+function limitAxis(from, to, min, max) {
+  if (to > max) return Math.max(max, Math.min(from, to));
+  if (to < min) return Math.min(min, Math.max(from, to));
+  return to;
 }
 
 const _h = new THREE.Vector3();
@@ -124,7 +143,7 @@ export class Locomotion {
     if (!opts.locked && mv) {
       let mx = mv.x || 0;
       let my = -(mv.y || 0); // forward positive
-      const m = Math.hypot(mx, my);
+      const m = Math.sqrt(mx * mx + my * my);
       if (m > 1e-4) {
         const mag = Math.min(1, m);
         const sp = s.maxSpeed * s.moveSpeed * Math.pow(mag, s.stickCurve);
@@ -142,7 +161,7 @@ export class Locomotion {
     const v = this.velocity;
     const dvx = tvx - v.x;
     const dvz = tvz - v.z;
-    const dv = Math.hypot(dvx, dvz);
+    const dv = Math.sqrt(dvx * dvx + dvz * dvz);
     if (dv > 0) {
       const slowing = tvx * tvx + tvz * tvz < v.x * v.x + v.z * v.z;
       const step = (slowing ? s.brake : s.accel) * dt;
@@ -151,15 +170,38 @@ export class Locomotion {
       v.z += dvz * k;
     }
     v.y = 0;
+    // ---- move, but the stick can't carry the head out of bounds (see header)
+    const h0 = this.headWorld(_h);
+    const x0 = h0.x;
+    const z0 = h0.z;
     this.rig.position.x += v.x * dt;
     this.rig.position.z += v.z * dt;
-
-    // ---- keep the head inside the walls and off the net
-    this.clampHead(bounds);
-    this.speed = Math.hypot(v.x, v.z);
+    this._blockStick(bounds, x0, z0);
+    this.speed = Math.sqrt(v.x * v.x + v.z * v.z);
   }
 
-  // Shift the rig so the head is inside `bounds`; kills velocity into a wall.
+  // The stick moved the head from (x0, z0) to where it is now. Any part of
+  // that motion that goes further out of bounds is undone (and the velocity
+  // into the bound killed); a head that is already out because the player
+  // stepped there physically is left exactly where it is.
+  _blockStick(bounds, x0, z0) {
+    const h = this.headWorld(_h);
+    const v = this.velocity;
+    const x = limitAxis(x0, h.x, bounds.minX, bounds.maxX);
+    const z = limitAxis(z0, h.z, bounds.minZ, bounds.maxZ);
+    if (x !== h.x) {
+      this.rig.position.x += x - h.x;
+      if (v.x * (h.x - x) > 0) v.x = 0;
+    }
+    if (z !== h.z) {
+      this.rig.position.z += z - h.z;
+      if (v.z * (h.z - z) > 0) v.z = 0;
+    }
+  }
+
+  // Hard clamp: shift the rig so the head is inside `bounds` (kills velocity
+  // into a wall). Not used per frame (see the header): for explicit
+  // repositioning only.
   clampHead(bounds = this.bounds) {
     const h = this.headWorld(_h);
     const v = this.velocity;

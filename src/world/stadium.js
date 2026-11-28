@@ -1,41 +1,64 @@
-// The venue around the court: windscreen walls at the play boundary, a
-// ring of tiered stands with a canopy, the umpire chair, player benches,
-// line-judge chairs and the scoreboard mount. All untextured parts go into
-// the shared MeshBuilder (one draw call); the windscreens are one textured
-// mesh. The stand builder also returns the seat positions for the crowd.
+// The venue around the court: windscreen walls at the play boundary (with
+// the TENNISVR OPEN logotype on the back and side screens), a ring of tiered
+// stands with vomitories, aisle rails and planters, a cantilevered roof with
+// a visible truss, floodlights and flags, the umpire chair, benches, line
+// chairs, the scoreboard tower, a players' tunnel, the TV platform, court-
+// level media and the officials, ball kids and a few spectators in the
+// aisles. All of it except the windscreens goes into the shared MeshBuilder
+// (ONE draw call, textured by the branding atlas); the windscreens are one
+// textured mesh. The stand builder also returns the seat positions (with
+// baked sun/shade) for the crowd, and shadow casters for the court.
 import * as THREE from 'three';
 import { makeRng, makeCanvas, canvasTexture } from './textures.js';
-import { WALL, STANDS, rowFloor, rowFront, STAND_TOP, STAND_BACK, UMPIRE, BENCHES, LINE_CHAIRS, SCOREBOARD } from './layout.js';
-
-const W = WALL.x;
-const L = WALL.z;
+import {
+  WALL,
+  STANDS,
+  rowFloor,
+  rowFront,
+  STAND_TOP,
+  UMPIRE,
+  BENCHES,
+  LINE_CHAIRS,
+  SCOREBOARD,
+  VOM,
+  ROOF,
+  roofY,
+  CAMERA_PLATFORM,
+  TUNNEL,
+  BALL_KIDS,
+  PHOTOGRAPHERS,
+  TV_CAMERA,
+  OFFICIAL,
+} from './layout.js';
+import { SIDES, sunFactor, underRoof } from './sunlight.js';
+import { REGION, uvRect, uvSub, ACCENT_UV, DARK_UV } from './branding.js';
+import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
+import { unitBox } from './builder.js';
 
 const COL = {
   concrete: 0x8e8a83,
   concreteDark: 0x6b6862,
   aisle: 0xa39f97,
-  seat: 0x2a5a4a,
-  seatBack: 0x244d40,
   backWall: 0x2a3440,
-  canopy: 0x6a7079,
-  fascia: 0x26364a,
+  canopy: 0x59606a,
   lamp: 0xe9edf2,
   cap: 0x2c3136,
-  chair: 0x1f4232,
-  chairPanel: 0x1b3a2b,
   metal: 0x9aa0a4,
+  steel: 0x7d848b,
   white: 0xecebe6,
   board: 0x111418,
 };
+// accent multipliers (vertex colour × per-surface accent)
+const ACC = { seat: 0xd2d2d2, seatBack: 0xb0b0b0, chair: 0x9a9a9a, panel: 0x8a8a8a, fascia: 0x9c9c9c, planter: 0x7a7a7a, housing: 0x5a5a5a };
+const acc = { uv: ACCENT_UV };
 
-// The four sides: n = outward normal, t = along-axis chosen so t × n = +y.
-const SIDES = [
-  { n: new THREE.Vector3(1, 0, 0), t: new THREE.Vector3(0, 0, 1), D: W, H: L, long: true },
-  { n: new THREE.Vector3(-1, 0, 0), t: new THREE.Vector3(0, 0, -1), D: W, H: L, long: true },
-  { n: new THREE.Vector3(0, 0, 1), t: new THREE.Vector3(-1, 0, 0), D: L, H: W, long: false },
-  { n: new THREE.Vector3(0, 0, -1), t: new THREE.Vector3(1, 0, 0), D: L, H: W, long: false },
-];
-const P = (s, along, d, y) => new THREE.Vector3(s.t.x * along + s.n.x * (s.D + d), y, s.t.z * along + s.n.z * (s.D + d));
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+// side-local (along, d behind the wall, y) -> world Vector3
+const P = (s, along, d, y) => V3(s.t[0] * along + s.n[0] * (s.D + d), y, s.t[1] * along + s.n[1] * (s.D + d));
+const sideYaw = (s) => Math.atan2(-s.n[0], -s.n[1]); // facing the court
+const alongRot = (s) => Math.atan2(-s.t[1], s.t[0]); // box local x along t
+const clampAlong = (s, a, d) => Math.max(-(s.H + d), Math.min(s.H + d, a));
+const rowAt = (d) => Math.max(0, Math.min(STANDS.rows - 1, Math.floor((d - STANDS.start) / STANDS.rowDepth)));
 
 // ------------------------------------------------------------- windscreens
 
@@ -96,48 +119,96 @@ function windscreenTexture(quality) {
   return canvasTexture(c, { repeat: true, anisotropy: 4 });
 }
 
-function createWindscreens(quality) {
+// Logotype placements on the screens, in side-local metres. Back screens:
+// centred and low, white at 75 %: readable from the far baseline without
+// flaring behind the ball. Side screens: smaller, level with the baselines.
+const LOGO_TINT = 0.74;
+function screenLogos(si) {
+  const s = SIDES[si];
+  if (!s.long) return [{ a0: -3.5, a1: 3.5, y0: 0.4, y1: 0.4 + 7 / 6.4 }];
+  return [-11.3, 11.3].map((c) => ({ a0: c - 1.9, a1: c + 1.9, y0: 1.2, y1: 1.2 + 3.8 / 6.4 }));
+}
+// tunnel gap on the left side (side 1: along = -z)
+const TUNNEL_ALONG = -TUNNEL.z;
+const tunnelGap = (si) => (si === 1 ? { a0: TUNNEL_ALONG - TUNNEL.width / 2, a1: TUNNEL_ALONG + TUNNEL.width / 2, y: TUNNEL.height } : null);
+
+function createWindscreens(quality, atlas) {
   const pos = [];
   const uv = [];
+  const luv = [];
   const col = [];
   const nor = [];
   const idx = [];
   const H = WALL.height;
-  const ao = new THREE.Color();
-  const pushV = (p, u, v, n, k) => {
+  const word = uvRect(REGION.word, 2);
+  const none = ACCENT_UV;
+  const push = (s, along, y, k, lu) => {
+    const p = P(s, along, 0, y);
     pos.push(p.x, p.y, p.z);
-    uv.push(u, v);
-    nor.push(n.x, n.y, n.z);
-    ao.setScalar(k);
-    col.push(ao.r, ao.g, ao.b);
+    uv.push(along / 3.2, y / 3.2);
+    nor.push(-s.n[0], 0, -s.n[1]);
+    col.push(k, k, k);
+    luv.push(lu[0], lu[1]);
   };
-  for (const s of SIDES) {
-    // inner face at the boundary, facing the court; 3 rows of vertices so
-    // the foot of the wall can be darkened (contact occlusion)
-    const n = s.n.clone().negate();
-    const ys = [0, 0.35, H];
-    const ks = [0.55, 1, 1];
-    const base = pos.length / 3;
-    for (let r = 0; r < 3; r++) {
-      const a = P(s, -s.H, 0, ys[r]);
-      const b = P(s, s.H, 0, ys[r]);
-      pushV(a, -s.H / 3.2, ys[r] / 3.2, n, ks[r]);
-      pushV(b, s.H / 3.2, ys[r] / 3.2, n, ks[r]);
+  const ao = (y) => (y <= 0 ? 0.55 : y >= 0.35 ? 1 : 0.55 + 0.45 * (y / 0.35));
+  SIDES.forEach((s, si) => {
+    const logos = screenLogos(si);
+    const gap = tunnelGap(si);
+    const cuts = new Set([-s.H, s.H]);
+    for (const l of logos) cuts.add(l.a0).add(l.a1);
+    if (gap) cuts.add(gap.a0).add(gap.a1);
+    const xs = [...cuts].sort((a, b) => a - b);
+    for (let i = 0; i < xs.length - 1; i++) {
+      const a = xs[i];
+      const b = xs[i + 1];
+      const mid = (a + b) / 2;
+      const logo = logos.find((l) => mid > l.a0 && mid < l.a1);
+      const inGap = gap && mid > gap.a0 && mid < gap.a1;
+      const ys = inGap ? [gap.y, H] : logo ? [0, 0.35, logo.y0, logo.y1, H] : [0, 0.35, H];
+      for (let r = 0; r < ys.length - 1; r++) {
+        const y0 = ys[r];
+        const y1 = ys[r + 1];
+        const isLogo = logo && y0 === logo.y0;
+        const lu = (al, y) => (isLogo ? [word[0] + ((al - logo.a0) / (logo.a1 - logo.a0)) * (word[2] - word[0]), word[1] + ((y - logo.y0) / (logo.y1 - logo.y0)) * (word[3] - word[1])] : none);
+        const base = pos.length / 3;
+        push(s, a, y0, ao(y0), lu(a, y0));
+        push(s, b, y0, ao(y0), lu(b, y0));
+        push(s, b, y1, ao(y1), lu(b, y1));
+        push(s, a, y1, ao(y1), lu(a, y1));
+        // face toward the court
+        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
     }
-    for (let r = 0; r < 2; r++) {
-      const i = base + r * 2;
-      // order so the face points toward the court
-      idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
-    }
-  }
+  });
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('logoUv', new THREE.Float32BufferAttribute(luv, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeBoundingSphere();
-  const mat = new THREE.MeshLambertMaterial({ map: windscreenTexture(quality), vertexColors: true, color: 0x1b2d4f });
+  const fabric = windscreenTexture(quality);
+  const mat = new THREE.MeshLambertMaterial({ map: fabric, vertexColors: true, color: 0x1b2d4f });
+  const uniforms = { uAtlas: { value: atlas }, uLogoTint: { value: LOGO_TINT } };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 logoUv;\nvarying vec2 vLogoUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLogoUv = logoUv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nuniform float uLogoTint;\nvarying vec2 vLogoUv;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec4 lg = texture2D(uAtlas, vLogoUv);
+          diffuseColor.rgb = mix(diffuseColor.rgb, lg.rgb * uLogoTint, lg.a);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v2';
+  mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
   mesh.matrixAutoUpdate = false;
@@ -147,92 +218,350 @@ function createWindscreens(quality) {
 
 // ------------------------------------------------------------------ stands
 
-// Segment boundaries along a side at offset d: the ends are mitred at the
-// corners (|along| = H + d) so neighbouring sides meet on the diagonal.
-function segments(s) {
+// Segment boundaries along a side for row i at offset d: aisles (wider where
+// a vomitory cuts the row); the ends are mitred at the corners.
+function segments(s, row) {
   const aisles = s.long ? STANDS.aislesLong : STANDS.aislesShort;
   const out = [];
   let lo = -Infinity;
   for (const a of aisles) {
-    out.push({ lo, hi: a - STANDS.aisleHalf, aisle: false });
-    out.push({ lo: a - STANDS.aisleHalf, hi: a + STANDS.aisleHalf, aisle: true });
-    lo = a + STANDS.aisleHalf;
+    const vom = s.long && VOM.aisles.includes(a) && VOM.rows.includes(row);
+    const half = vom ? VOM.half : STANDS.aisleHalf;
+    out.push({ lo, hi: a - half, aisle: false });
+    out.push({ lo: a - half, hi: a + half, aisle: true, vom, centre: a });
+    lo = a + half;
   }
   out.push({ lo, hi: Infinity, aisle: false });
   return out;
 }
-const clampAlong = (s, a, d) => Math.max(-(s.H + d), Math.min(s.H + d, a));
+
+// ambient occlusion factor for stand surfaces: darker under the roof
+const standAO = (d) => 1 - 0.32 * underRoof(d);
+const shade = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
 
 function addStands(b, seats, rng) {
-  for (const s of SIDES) {
-    const segs = segments(s);
-    const yaw = Math.atan2(-s.n.x, -s.n.z);
+  SIDES.forEach((s, si) => {
+    const yaw = sideYaw(s);
+    const rot = alongRot(s);
     for (let i = 0; i < STANDS.rows; i++) {
       const d0 = rowFront(i);
       const d1 = rowFront(i + 1);
       const y = rowFloor(i);
       const yPrev = i === 0 ? y - 0.45 : rowFloor(i - 1);
-      for (const g of segs) {
+      const k0 = standAO(d0);
+      const k1 = standAO(d1);
+      const segs = segments(s, i);
+      segs.forEach((g, gi) => {
         const a0 = clampAlong(s, g.lo, d0);
         const b0 = clampAlong(s, g.hi, d0);
         const a1 = clampAlong(s, g.lo, d1);
         const b1 = clampAlong(s, g.hi, d1);
-        const top = g.aisle ? COL.aisle : (i % 2 ? COL.concrete : 0x938f88);
-        b.quad(P(s, a0, d0, y), P(s, b0, d0, y), P(s, b1, d1, y), P(s, a1, d1, y), top);
-        b.quad(P(s, a0, d0, yPrev), P(s, b0, d0, yPrev), P(s, b0, d0, y), P(s, a0, d0, y), COL.concreteDark, g.aisle ? 0x8a867f : 0x76736c);
+        if (g.vom) return; // the vomitory pit is built separately
+        const top = g.aisle ? COL.aisle : i % 2 ? COL.concrete : 0x938f88;
+        b.quad(P(s, a0, d0, y), P(s, b0, d0, y), P(s, b1, d1, y), P(s, a1, d1, y), shade(top, k0), shade(top, k1));
+        const riserTop = shade(g.aisle ? 0x8a867f : 0x76736c, k0);
+        const riserBot = shade(COL.concreteDark, k0 * 0.9);
+        if (s.long && i === VOM.back) {
+          // leave the vomitory openings out of this riser
+          let spans = [[a0, b0]];
+          for (const va of VOM.aisles) spans = spans.flatMap(([u, w]) => [[u, Math.min(w, va - VOM.half)], [Math.max(u, va + VOM.half), w]]).filter(([u, w]) => w - u > 1e-3);
+          for (const [u, w] of spans) b.quad(P(s, u, d0, yPrev), P(s, w, d0, yPrev), P(s, w, d0, y), P(s, u, d0, y), riserBot, riserTop);
+        } else b.quad(P(s, a0, d0, yPrev), P(s, b0, d0, yPrev), P(s, b0, d0, y), P(s, a0, d0, y), riserBot, riserTop);
         if (g.aisle) {
-          // half-height stair step in the aisle
+          // half-height stair step in the aisle, with a contrasting nosing
           const dm = d0 + STANDS.rowDepth * 0.5;
           const ym = y + STANDS.riser * 0.5;
           const am = clampAlong(s, g.lo, dm);
           const bm = clampAlong(s, g.hi, dm);
-          b.quad(P(s, am, dm, ym), P(s, bm, dm, ym), P(s, clampAlong(s, g.hi, d1), d1, ym), P(s, clampAlong(s, g.lo, d1), d1, ym), COL.aisle);
-          b.quad(P(s, am, dm, y), P(s, bm, dm, y), P(s, bm, dm, ym), P(s, am, dm, ym), 0x7d7973);
-          continue;
+          b.quad(P(s, am, dm, ym), P(s, bm, dm, ym), P(s, clampAlong(s, g.hi, d1), d1, ym), P(s, clampAlong(s, g.lo, d1), d1, ym), shade(COL.aisle, k1));
+          b.quad(P(s, am, dm, y), P(s, bm, dm, y), P(s, bm, dm, ym), P(s, am, dm, ym), shade(0x7d7973, k0));
+          const nz = P(s, g.centre, d0 + 0.02, y + 0.005);
+          b.box(nz.x, nz.y, nz.z, 2 * STANDS.aisleHalf, 0.012, 0.05, 0xd8c56a, { rotY: rot });
+          return;
         }
         // seat run: cushion block + backrest, stopping short of the mitre
         const lim = s.H + d0 + 0.3;
         const lo = Math.max(g.lo, -lim);
         const hi = Math.min(g.hi, lim);
-        if (hi - lo < 0.4) continue;
+        if (hi - lo < 0.4) return;
         const mid = (lo + hi) / 2;
         const len = hi - lo;
         const cs = P(s, mid, d0 + 0.6, y + 0.21);
-        b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, COL.seat, { rotY: Math.atan2(-s.t.z, s.t.x), aoBottom: 0.4, aoHeight: y + 0.42 });
+        b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, shade(ACC.seat, k0), { rotY: rot, aoBottom: 0.4, aoHeight: y + 0.42, ...acc, sunPerVertex: true, skip: [3] });
         const cb = P(s, mid, d0 + 0.79, y + 0.62);
-        b.box(cb.x, cb.y, cb.z, len, 0.42, 0.05, COL.seatBack, { rotY: Math.atan2(-s.t.z, s.t.x) });
+        b.box(cb.x, cb.y, cb.z, len, 0.42, 0.05, shade(ACC.seatBack, k1), { rotY: rot, ...acc, sunPerVertex: true, skip: [3, 5] });
         // crowd seats along this run
+        const section = si * 16 + gi;
         for (let a = lo + 0.3; a <= hi - 0.25; a += STANDS.seatSpacing) {
           const p = P(s, a + (rng() - 0.5) * 0.04, d0 + 0.4, y);
+          const chest = P(s, a, d0 + 0.6, y + 1.0);
           const centre = 1 - Math.abs(a) / (s.H + d0); // 1 mid-stand, 0 corner
-          seats.push({ x: p.x, y: p.y, z: p.z, yaw, row: i, centre, long: s.long });
+          seats.push({ x: p.x, y: p.y, z: p.z, yaw, row: i, centre, long: s.long, side: si, section, along: a, sun: sunFactor(chest.x, chest.y, chest.z), ao: standAO(d0 + 0.5) });
         }
+      });
+    }
+    addVomitories(b, s, si);
+    addAisleRails(b, s);
+    addRoof(b, s, si, rng);
+    addWall(b, s, si);
+  });
+}
+
+// Stair tunnels into the long stands: a pit cut through rows 2-4 with a
+// dark opening under row 5, parapets with rails, and a section sign.
+let sectionNo = 0;
+function addVomitories(b, s) {
+  if (!s.long) return;
+  const rot = alongRot(s);
+  for (const a of VOM.aisles) {
+    const h = VOM.half;
+    const r0 = VOM.rows[0];
+    const dA = rowFront(r0);
+    const dB = rowFront(VOM.back);
+    const yF = rowFloor(VOM.floorRow);
+    const yTop = rowFloor(VOM.back);
+    // floor
+    b.quad(P(s, a - h, dA, yF), P(s, a + h, dA, yF), P(s, a + h, dB, yF), P(s, a - h, dB, yF), 0x77736c, 0x5d5a55);
+    // dark opening in the back riser, framed
+    b.quad(P(s, a - h + 0.2, dB, yF), P(s, a + h - 0.2, dB, yF), P(s, a + h - 0.2, dB, yTop), P(s, a - h + 0.2, dB, yTop), 0xffffff, null, { uv: DARK_UV, sun: 1 });
+    b.quad(P(s, a - h, dB, yF), P(s, a - h + 0.2, dB, yF), P(s, a - h + 0.2, dB, yTop), P(s, a - h, dB, yTop), 0x6f6b65);
+    b.quad(P(s, a + h - 0.2, dB, yF), P(s, a + h, dB, yF), P(s, a + h, dB, yTop), P(s, a + h - 0.2, dB, yTop), 0x6f6b65);
+    // front face (riser of the first cut row down to the pit floor)
+    b.quad(P(s, a - h, dA, yF), P(s, a + h, dA, yF), P(s, a + h, dA, rowFloor(r0)), P(s, a - h, dA, rowFloor(r0)), 0x6b6862, 0x7d7973);
+    // parapet side walls (inner faces), stepped top approximated by a slope
+    for (const sg of [-1, 1]) {
+      const x = a + sg * h;
+      const yt0 = rowFloor(r0) + 0.25;
+      const yt1 = rowFloor(VOM.back - 1) + 0.25;
+      const pts = [P(s, x, dA, yF), P(s, x, dB, yF), P(s, x, dB, yt1), P(s, x, dA, yt0)];
+      if (sg < 0) b.quad(pts[0], pts[1], pts[2], pts[3], 0x76736c, 0x8f8b84);
+      else b.quad(pts[1], pts[0], pts[3], pts[2], 0x76736c, 0x8f8b84);
+      // parapet top + rail
+      const t0 = P(s, x, dA, yt0);
+      const t1 = P(s, x, dB, yt1);
+      b.beam(t0.x, t0.y + 0.03, t0.z, t1.x, t1.y + 0.03, t1.z, 0.14, 0x9c978f, { skip: [] });
+      b.beam(t0.x, t0.y + 0.9, t0.z, t1.x, t1.y + 0.9, t1.z, 0.04, COL.metal);
+      for (const d of [dA + 0.05, (dA + dB) / 2, dB - 0.05]) {
+        const yy = yt0 + ((d - dA) / (dB - dA)) * (yt1 - yt0);
+        const p = P(s, x, d, yy);
+        b.box(p.x, p.y + 0.45, p.z, 0.035, 0.9, 0.035, COL.metal, { skip: [2, 3] });
       }
     }
-    // back wall, canopy underside and fascia with floodlights
-    const yTop = STAND_TOP;
-    const yc = yTop + 2.9;
-    const dB = STAND_BACK;
-    const dC = dB - 3.0;
-    const e = (d) => s.H + d;
-    b.quad(P(s, -e(dB), dB, yTop), P(s, e(dB), dB, yTop), P(s, e(dB), dB, yc), P(s, -e(dB), dB, yc), 0x1e252e, COL.backWall);
-    // underside faces down: reverse winding
-    b.quad(P(s, -e(dC), dC, yc), P(s, -e(dB), dB, yc + 0.25), P(s, e(dB), dB, yc + 0.25), P(s, e(dC), dC, yc), COL.canopy);
-    b.quad(P(s, -e(dC), dC, yc), P(s, e(dC), dC, yc), P(s, e(dC), dC, yc + 0.7), P(s, -e(dC), dC, yc + 0.7), COL.fascia);
-    // fascia top (seen from high cameras) and roof top
-    b.quad(P(s, -e(dC), dC, yc + 0.7), P(s, e(dC), dC, yc + 0.7), P(s, e(dB), dB, yc + 0.95), P(s, -e(dB), dB, yc + 0.95), 0x5a6068);
-    // floodlight housings along the fascia
-    const nl = Math.floor((2 * s.H) / 4.2);
-    for (let k = 0; k <= nl; k++) {
-      const a = -s.H + (k / nl) * 2 * s.H;
-      const p = P(s, a, dC - 0.12, yc - 0.12);
-      b.box(p.x, p.y, p.z, 0.7, 0.22, 0.18, COL.lamp, { rotY: Math.atan2(-s.t.z, s.t.x), rotX: 0 });
+    // rail across the top of the opening (row 5 front edge)
+    const l = P(s, a - h, dB - 0.05, yTop + 0.9);
+    const r = P(s, a + h, dB - 0.05, yTop + 0.9);
+    b.beam(l.x, l.y, l.z, r.x, r.y, r.z, 0.04, COL.metal);
+    // section number on the rail
+    const sn = sectionNo++ % 8;
+    const c = P(s, a, dB - 0.08, yTop + 0.62);
+    const ex = V3(s.t[0], 0, s.t[1]).multiplyScalar(0.45);
+    const ey = V3(0, 0.16, 0);
+    const dn = V3(-s.n[0], 0, -s.n[1]).multiplyScalar(0.001);
+    const q0 = c.clone().sub(ex).sub(ey).add(dn);
+    const q1 = c.clone().add(ex).sub(ey).add(dn);
+    const q2 = c.clone().add(ex).add(ey).add(dn);
+    const q3 = c.clone().sub(ex).add(ey).add(dn);
+    const pc = P(s, a, dB - 0.06, yTop + 0.62);
+    b.box(pc.x, pc.y, pc.z, 0.92, 0.34, 0.03, ACC.panel, { rotY: rot, ...acc, skip: [3] });
+    b.quad(q0, q1, q2, q3, 0xffffff, null, { uvRect: uvSub(REGION.sections, sn / 8 + 0.02, 0.05, (sn + 1) / 8 - 0.02, 1) });
+  }
+}
+
+// Handrails down the centre of every aisle (posts every other row).
+function addAisleRails(b, s) {
+  const aisles = s.long ? STANDS.aislesLong : STANDS.aislesShort;
+  for (const a of aisles) {
+    const vom = s.long && VOM.aisles.includes(a);
+    const runs = vom ? [[0, VOM.rows[0] - 1], [VOM.back, STANDS.rows - 1]] : [[0, STANDS.rows - 1]];
+    for (const [r0, r1] of runs) {
+      if (r1 <= r0) continue;
+      const p0 = P(s, a, rowFront(r0) + 0.2, rowFloor(r0) + 0.9);
+      const p1 = P(s, a, rowFront(r1) + 0.6, rowFloor(r1) + 0.9 + STANDS.riser * 0.5);
+      b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.04, COL.metal);
+      for (let r = r0; r <= r1; r += 2) {
+        const q = P(s, a, rowFront(r) + 0.3, rowFloor(r));
+        b.box(q.x, q.y + 0.47, q.z, 0.035, 0.94, 0.035, COL.metal, { skip: [2, 3] });
+      }
     }
-    // windscreen wall: cap and back face (the textured face is separate)
-    const c = P(s, 0, WALL.thickness / 2, WALL.height + 0.025);
-    const lenW = 2 * s.H + 2 * WALL.thickness;
-    b.box(c.x, c.y, c.z, lenW, 0.05, WALL.thickness + 0.02, COL.cap, { rotY: Math.atan2(-s.t.z, s.t.x) });
-    b.quad(P(s, s.H + WALL.thickness, WALL.thickness, 0), P(s, -s.H - WALL.thickness, WALL.thickness, 0), P(s, -s.H - WALL.thickness, WALL.thickness, WALL.height), P(s, s.H + WALL.thickness, WALL.thickness, WALL.height), 0x23282e);
+  }
+}
+
+// Wind for the flags (unit, horizontal).
+const WIND = new THREE.Vector3(0.94, 0, 0.34).normalize();
+
+// Back wall, canopy, fascia (logotype every other bay), floodlights, a truss
+// along the roof edge, ribs under the canopy, and flags on top.
+function addRoof(b, s, si, rng) {
+  const dB = ROOF.outer;
+  const dC = ROOF.inner;
+  const e = (d) => s.H + d;
+  const rot = alongRot(s);
+  const yAt = (along, d) => {
+    const p = P(s, along, d, 0);
+    return roofY(p.x, p.z);
+  };
+  // bays along the side at the fascia line
+  const span = 2 * e(dC);
+  const bays = Math.max(4, Math.round(span / 4.5));
+  const word = uvRect(REGION.word, 2);
+  for (let k = 0; k < bays; k++) {
+    const f0 = -1 + (2 * k) / bays;
+    const f1 = -1 + (2 * (k + 1)) / bays;
+    const aB0 = f0 * e(dB);
+    const aB1 = f1 * e(dB);
+    const aC0 = f0 * e(dC);
+    const aC1 = f1 * e(dC);
+    const yB0 = yAt(aB0, dB);
+    const yB1 = yAt(aB1, dB);
+    const yC0 = yAt(aC0, dC);
+    const yC1 = yAt(aC1, dC);
+    // back wall (stand top to roof top)
+    b.quad(P(s, aB0, dB, STAND_TOP), P(s, aB1, dB, STAND_TOP), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), 0x1a2028, COL.backWall);
+    // canopy underside (faces down): darker toward the back
+    b.quad(P(s, aC0, dC, yC0), P(s, aB0, dB, yB0 + 0.25), P(s, aB1, dB, yB1 + 0.25), P(s, aC1, dC, yC1), COL.canopy, 0x3c424a);
+    // fascia: alternate logotype / plain accent bays
+    const logo = k % 2 === 1;
+    const fA = P(s, aC0, dC, yC0);
+    const fB = P(s, aC1, dC, yC1);
+    const fC = P(s, aC1, dC, yC1 + ROOF.fascia);
+    const fD = P(s, aC0, dC, yC0 + ROOF.fascia);
+    if (logo) {
+      // logotype centred in the bay at its natural aspect
+      const bw = Math.hypot(fB.x - fA.x, fB.z - fA.z);
+      const lw = Math.min(bw * 0.9, ROOF.fascia * 0.82 * 6.4);
+      const m0 = (bw - lw) / 2 / bw;
+      const m1 = 1 - m0;
+      const lerp = (p, q, t) => p.clone().lerp(q, t);
+      b.quad(fA, lerp(fA, fB, m0), lerp(fD, fC, m0), fD, ACC.fascia, null, acc);
+      b.quad(lerp(fA, fB, m1), fB, fC, lerp(fD, fC, m1), ACC.fascia, null, acc);
+      const y0 = 0.09 / ROOF.fascia;
+      const y1 = 1 - y0;
+      b.quad(lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y0), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y0), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y1), lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y1), ACC.fascia, null, { uvRect: word });
+      b.quad(lerp(fA, fB, m0), lerp(fA, fB, m1), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y0), lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y0), ACC.fascia, null, acc);
+      b.quad(lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y1), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y1), lerp(fC, fD, 1 - m1), lerp(fC, fD, 1 - m0), ACC.fascia, null, acc);
+    } else {
+      b.quad(fA, fB, fC, fD, ACC.fascia, null, acc);
+    }
+    // white trim line along the fascia foot
+    b.quad(P(s, aC0, dC - 0.012, yC0 - 0.06), P(s, aC1, dC - 0.012, yC1 - 0.06), P(s, aC1, dC - 0.012, yC1 + 0.01), P(s, aC0, dC - 0.012, yC0 + 0.01), 0xe8e8e2);
+    // fascia top / roof top (seen from high cameras)
+    b.quad(fD, fC, P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), 0x5a6068);
+    // rib under the canopy from the back wall to the fascia
+    const am = (aC0 + aC1) / 2;
+    if (Math.abs(am) < s.H + 1) {
+      const r0 = P(s, am, dB - 0.05, STAND_TOP + 1.2);
+      const r1 = P(s, am, dC + 0.25, yAt(am, dC) - 0.02);
+      b.beam(r0.x, r0.y, r0.z, r1.x, r1.y, r1.z, 0.14, 0x3d434b);
+    }
+  }
+  // floodlight housings along the fascia foot
+  const nl = Math.floor((2 * s.H) / 4.2);
+  for (let k = 0; k <= nl; k++) {
+    const a = -s.H + (k / nl) * 2 * s.H;
+    const p = P(s, a, dC - 0.12, yAt(a, dC) - 0.12);
+    b.box(p.x, p.y, p.z, 0.7, 0.22, 0.18, COL.lamp, { rotY: rot });
+  }
+  // truss along the roof edge: bottom chord on the fascia top, top chord
+  // behind and above it, zigzag diagonals; visible against the sky
+  const trussH = 1.25;
+  const nT = Math.round(span / 1.7);
+  const topAt = (a) => yAt(a, dC) + ROOF.fascia;
+  let prev = null;
+  for (let k = 0; k <= nT; k++) {
+    const a = -e(dC) + (k / nT) * span;
+    const aT = (a / e(dC)) * e(dC + 0.5);
+    const bot = P(s, a, dC + 0.05, topAt(a) + 0.03);
+    const top = P(s, aT, dC + 0.5, topAt(a) + trussH);
+    if (prev) {
+      b.beam(prev.bot.x, prev.bot.y, prev.bot.z, bot.x, bot.y, bot.z, 0.07, COL.steel);
+      b.beam(prev.top.x, prev.top.y, prev.top.z, top.x, top.y, top.z, 0.08, COL.steel);
+      const [p0, p1] = k % 2 ? [prev.bot, top] : [prev.top, bot];
+      b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.045, COL.steel);
+    }
+    if (k % 2 === 0) b.beam(bot.x, bot.y, bot.z, top.x, top.y, top.z, 0.045, COL.steel);
+    prev = { bot, top };
+  }
+  // flags on the truss
+  const nf = s.long ? 6 : 3;
+  const flagRegions = [REGION.flag0, REGION.flag1, REGION.flag2];
+  for (let k = 0; k < nf; k++) {
+    const a = -e(dC) * 0.82 + ((k + 0.5) / nf) * 2 * e(dC) * 0.82;
+    const aT = (a / e(dC)) * e(dC + 0.5);
+    const base = P(s, aT, dC + 0.5, topAt(a) + trussH);
+    addFlag(b, base, flagRegions[(k + si) % 3], rng() * 6.283);
+  }
+}
+
+function addFlag(b, base, region, phase) {
+  const poleH = 2.1;
+  b.beam(base.x, base.y, base.z, base.x, base.y + poleH + 0.05, base.z, 0.045, 0xd8d8d4, { sun: 1 });
+  const fw = 1.25;
+  const fh = 0.8;
+  const top = base.y + poleH;
+  const cols = 4;
+  const r = uvRect(region, 2);
+  const nrm = new THREE.Vector3().crossVectors(WIND, new THREE.Vector3(0, 1, 0)).normalize();
+  const mv = (u) => {
+    const amp = 0.16 * Math.pow(u, 1.1);
+    return [nrm.x * amp, nrm.z * amp, phase - u * 3.4, 4.6];
+  };
+  for (let c = 0; c < cols; c++) {
+    const u0 = c / cols;
+    const u1 = (c + 1) / cols;
+    const at = (u, dy) => new THREE.Vector3(base.x + WIND.x * fw * u, top - dy - u * 0.05, base.z + WIND.z * fw * u);
+    const a = at(u0, fh);
+    const bb = at(u1, fh);
+    const cc = at(u1, 0);
+    const d = at(u0, 0);
+    const ru = [r[0] + (r[2] - r[0]) * u0, r[1], r[0] + (r[2] - r[0]) * u1, r[3]];
+    const m = (i) => mv(i === 0 || i === 3 ? u0 : u1);
+    b.quad(a, bb, cc, d, 0xffffff, null, { uvRect: ru, move: m, sun: 1 });
+    // back face (mirrored print reads reversed, as on a real flag)
+    b.quad(bb, a, d, cc, 0xffffff, null, { uvRect: [ru[2], ru[1], ru[0], ru[3]], move: (i) => mv(i === 0 || i === 3 ? u1 : u0), sun: 1 });
+  }
+}
+
+// Windscreen wall back face and cap (the textured face is separate), with
+// the tunnel gap, and planters on the long sides' parapet.
+function addWall(b, s, si) {
+  const rot = alongRot(s);
+  const gap = tunnelGap(si);
+  const spans = gap ? [[-s.H - WALL.thickness, gap.a0], [gap.a1, s.H + WALL.thickness]] : [[-s.H - WALL.thickness, s.H + WALL.thickness]];
+  for (const [a0, a1] of spans) {
+    const c = P(s, (a0 + a1) / 2, WALL.thickness / 2, WALL.height + 0.025);
+    b.box(c.x, c.y, c.z, a1 - a0, 0.05, WALL.thickness + 0.02, COL.cap, { rotY: rot, skip: [3] });
+    b.quad(P(s, a1, WALL.thickness, 0), P(s, a0, WALL.thickness, 0), P(s, a0, WALL.thickness, WALL.height), P(s, a1, WALL.thickness, WALL.height), 0x23282e);
+  }
+  if (gap) {
+    // lintel back face and cap over the opening
+    const c = P(s, TUNNEL_ALONG, WALL.thickness / 2, WALL.height + 0.025);
+    b.box(c.x, c.y, c.z, gap.a1 - gap.a0, 0.05, WALL.thickness + 0.02, COL.cap, { rotY: rot, skip: [3] });
+    b.quad(P(s, gap.a1, WALL.thickness, gap.y), P(s, gap.a0, WALL.thickness, gap.y), P(s, gap.a0, WALL.thickness, WALL.height), P(s, gap.a1, WALL.thickness, WALL.height), 0x23282e);
+    const lb = P(s, TUNNEL_ALONG, WALL.thickness / 2, gap.y - 0.01);
+    b.box(lb.x, lb.y, lb.z, gap.a1 - gap.a0, 0.02, WALL.thickness, 0x2a2d31, { rotY: rot });
+  }
+  if (!s.long) return;
+  // planters along the parapet between the aisles
+  const flowers = REGION.flowers;
+  const fol = REGION.foliage;
+  const aisles = STANDS.aislesLong;
+  const edges = [-s.H + 0.4, ...aisles.flatMap((a) => [a - 0.75, a + 0.75]), s.H - 0.4];
+  for (let i = 0; i < edges.length; i += 2) {
+    const lo = edges[i];
+    const hi = edges[i + 1];
+    if (hi - lo < 1) continue;
+    const yb = WALL.height + 0.05;
+    const c = P(s, (lo + hi) / 2, 0.12, yb + 0.13);
+    b.box(c.x, c.y, c.z, hi - lo, 0.26, 0.44, ACC.planter, { rotY: rot, ...acc, skip: [3] });
+    // flower beds on top, front foliage spilling over the lip: 2 m tiles
+    const n = Math.max(1, Math.round((hi - lo) / 2));
+    for (let k = 0; k < n; k++) {
+      const a0 = lo + 0.03 + ((hi - lo - 0.06) * k) / n;
+      const a1 = lo + 0.03 + ((hi - lo - 0.06) * (k + 1)) / n;
+      const yt = yb + 0.3;
+      b.quad(P(s, a0, -0.112, yt), P(s, a1, -0.112, yt), P(s, a1, 0.32, yt), P(s, a0, 0.32, yt), 0xffffff, null, { uvRect: uvRect(flowers, 3) });
+      b.quad(P(s, a0, -0.112, yb + 0.15), P(s, a1, -0.112, yb + 0.15), P(s, a1, -0.112, yt), P(s, a0, -0.112, yt), 0xffffff, null, { uvRect: uvRect(fol, 3) });
+    }
   }
 }
 
@@ -244,20 +573,34 @@ function addUmpireChair(b) {
   const x1 = U.x + U.width / 2;
   const z0 = U.z - U.depth / 2;
   const z1 = U.z + U.depth / 2;
-  const ao = { aoBottom: 0.35, aoHeight: 0.8 };
-  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) b.box(x, (U.seatY - 0.05) / 2, z, 0.05, U.seatY - 0.05, 0.05, COL.chair, ao);
+  const ao = { aoBottom: 0.35, aoHeight: 0.8, ...acc };
+  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) b.box(x, (U.seatY - 0.05) / 2, z, 0.05, U.seatY - 0.05, 0.05, ACC.chair, { ...ao, skip: [2, 3] });
   for (const y of [0.55, 1.05]) {
-    b.box(U.x, y, z0, U.width, 0.035, 0.035, COL.chair);
-    b.box(U.x, y, z1, U.width, 0.035, 0.035, COL.chair);
-    b.box(x0, y, U.z, 0.035, 0.035, U.depth, COL.chair);
+    b.box(U.x, y, z0, U.width, 0.035, 0.035, ACC.chair, acc);
+    b.box(U.x, y, z1, U.width, 0.035, 0.035, ACC.chair, acc);
+    b.box(x0, y, U.z, 0.035, 0.035, U.depth, ACC.chair, acc);
   }
   b.box(U.x + 0.05, 1.47, U.z, U.width + 0.1, 0.04, U.depth, 0x2b2f2d); // footrest platform
-  b.box(x1 + 0.01, 1.15, U.z, 0.03, 1.1, U.depth + 0.04, COL.chairPanel); // court-side panel
+  // court-side skirt panel with the emblem, and side skirts
+  const em = uvRect(REGION.emblem, 4);
+  b.box(x1 + 0.01, 1.15, U.z, 0.03, 1.1, U.depth + 0.04, ACC.panel, acc);
+  const px = x1 + 0.033;
+  {
+    // emblem: a square on the panel, facing +x (a,b along -z so the face points +x)
+    const zc = U.z;
+    const yc = 1.2;
+    const r = 0.33;
+    b.quad(V3(px, yc - r, zc + r), V3(px, yc - r, zc - r), V3(px, yc + r, zc - r), V3(px, yc + r, zc + r), 0xffffff, null, { uvRect: em });
+  }
+  for (const z of [z0 - 0.01, z1 + 0.01]) b.box(U.x, 1.15, z, U.width, 1.1, 0.025, ACC.panel, acc);
   b.box(x1 + 0.03, 1.66, U.z, 0.03, 0.06, U.depth + 0.04, COL.white); // panel trim
   b.box(U.x - 0.05, U.seatY, U.z, 0.6, 0.08, 0.6, 0x23262a); // seat
-  b.box(x0 + 0.05, U.seatY + 0.38, U.z, 0.06, 0.72, 0.58, COL.chair); // backrest
-  for (const z of [z0 + 0.04, z1 - 0.04]) b.box(U.x - 0.05, U.seatY + 0.24, z, 0.5, 0.04, 0.04, COL.chair); // armrests
+  b.box(x0 + 0.05, U.seatY + 0.38, U.z, 0.06, 0.72, 0.58, ACC.chair, acc); // backrest
+  for (const z of [z0 + 0.04, z1 - 0.04]) b.box(U.x - 0.05, U.seatY + 0.24, z, 0.5, 0.04, 0.04, ACC.chair, acc); // armrests
   b.box(x1 - 0.02, U.seatY + 0.36, U.z, 0.25, 0.03, 0.55, 0x2e3236, { rotZ: -0.35 }); // desk / tablet shelf
+  b.box(x1 - 0.04, U.seatY + 0.4, U.z + 0.08, 0.16, 0.012, 0.22, 0x0e0f11, { rotZ: -0.35 }); // tablet
+  // microphone on a gooseneck
+  b.beam(x1 - 0.06, U.seatY + 0.4, U.z - 0.18, x1 - 0.2, U.seatY + 0.72, U.z - 0.12, 0.012, 0x1a1a1a);
   // ladder at the back
   for (const z of [U.z - 0.22, U.z + 0.22]) b.beam(x0 - 0.55, 0, z, x0 - 0.02, 1.47, z, 0.04, COL.metal);
   for (let k = 1; k <= 5; k++) {
@@ -265,69 +608,372 @@ function addUmpireChair(b) {
     b.box(x0 - 0.55 + 0.53 * t, 1.47 * t, U.z, 0.05, 0.025, 0.44, COL.metal);
   }
   // sun shade
-  for (const z of [z0 + 0.03, z1 - 0.03]) b.box(x0 + 0.03, U.seatY + 0.85, z, 0.03, 1.3, 0.03, COL.metal);
+  for (const z of [z0 + 0.03, z1 - 0.03]) b.box(x0 + 0.03, U.seatY + 0.85, z, 0.03, 1.3, 0.03, COL.metal, { skip: [2, 3] });
   b.box(U.x, U.seatY + 1.5, U.z, U.width + 0.3, 0.06, U.depth + 0.3, COL.white);
-  b.box(U.x, U.seatY + 1.45, U.z, U.width + 0.32, 0.05, U.depth + 0.32, COL.chair);
+  b.box(U.x, U.seatY + 1.45, U.z, U.width + 0.32, 0.05, U.depth + 0.32, ACC.chair, acc);
 }
 
 function addBench(b, bench) {
   const { x, z, length } = bench;
   const ao = { aoBottom: 0.3, aoHeight: 0.45 };
-  b.box(x, 0.45, z, 0.46, 0.06, length, COL.chair); // seat
-  b.box(x - 0.23, 0.74, z, 0.05, 0.5, length, COL.chair); // backrest
+  b.box(x, 0.45, z, 0.46, 0.06, length, ACC.chair, acc); // seat
+  b.box(x - 0.23, 0.74, z, 0.05, 0.5, length, ACC.chair, acc); // backrest
+  // logotype on the backrest, facing the court (+x)
+  const fx = x - 0.23 + 0.031;
+  const lw = Math.min(length * 0.92, 0.3 * 6.4);
+  const lh = lw / 6.4;
+  b.quad(V3(fx, 0.76 - lh / 2, z + lw / 2), V3(fx, 0.76 - lh / 2, z - lw / 2), V3(fx, 0.76 + lh / 2, z - lw / 2), V3(fx, 0.76 + lh / 2, z + lw / 2), 0xffffff, null, { uvRect: uvRect(REGION.word, 2) });
   for (const dz of [-length / 2 + 0.08, length / 2 - 0.08]) {
-    b.box(x + 0.15, 0.21, z + dz, 0.04, 0.42, 0.04, COL.metal, ao);
-    b.box(x - 0.2, 0.36, z + dz, 0.04, 0.72, 0.04, COL.metal, ao);
+    b.box(x + 0.15, 0.21, z + dz, 0.04, 0.42, 0.04, COL.metal, { ...ao, skip: [2, 3] });
+    b.box(x - 0.2, 0.36, z + dz, 0.04, 0.72, 0.04, COL.metal, { ...ao, skip: [2, 3] });
   }
   // sunshade canopy on two poles
-  for (const dz of [-length / 2 - 0.1, length / 2 + 0.1]) b.box(x - 0.35, 1.05, z + dz, 0.04, 2.1, 0.04, COL.metal, ao);
+  for (const dz of [-length / 2 - 0.1, length / 2 + 0.1]) b.box(x - 0.35, 1.05, z + dz, 0.04, 2.1, 0.04, COL.metal, { ...ao, skip: [2, 3] });
   b.box(x, 2.12, z, 0.95, 0.04, length + 0.4, COL.white);
-  // cooler box and towel bin beside the bench
-  b.box(x + 0.05, 0.22, z + length / 2 + 0.42, 0.4, 0.44, 0.34, 0x2f5f9e, ao);
-  b.box(x + 0.05, 0.45, z + length / 2 + 0.42, 0.42, 0.03, 0.36, COL.white);
+  b.box(x + 0.47, 2.07, z, 0.02, 0.12, length + 0.4, ACC.panel, acc); // valance
+  // cooler box (white, with the emblem) and towel bin beside the bench
+  const cz = z + length / 2 + 0.42;
+  b.box(x + 0.05, 0.22, cz, 0.4, 0.44, 0.34, 0xe9e9e4, ao);
+  b.box(x + 0.05, 0.45, cz, 0.42, 0.03, 0.36, ACC.chair, acc);
+  b.quad(V3(x + 0.257, 0.1, cz + 0.12), V3(x + 0.257, 0.1, cz - 0.12), V3(x + 0.257, 0.34, cz - 0.12), V3(x + 0.257, 0.34, cz + 0.12), 0xffffff, null, { uvRect: uvRect(REGION.emblem, 4) });
   b.box(x + 0.05, 0.3, z - length / 2 - 0.4, 0.34, 0.6, 0.34, 0x3a3d40, ao);
+  // towels folded on the bench
+  b.box(x + 0.02, 0.5, z - 0.35, 0.3, 0.04, 0.4, 0xf2f2ee);
+  b.box(x + 0.02, 0.5, z + 0.4, 0.3, 0.04, 0.4, 0xf2f2ee);
 }
 
 function addLineChair(b, c) {
   const s = Math.sin(c.yaw);
   const co = Math.cos(c.yaw);
   const at = (lx, lz) => [c.x + lx * co + lz * s, c.z - lx * s + lz * co];
-  const ao = { aoBottom: 0.3, aoHeight: 0.45 };
+  const ao = { aoBottom: 0.3, aoHeight: 0.45, skip: [2, 3] };
   for (const [lx, lz] of [[-0.2, -0.18], [0.2, -0.18], [-0.2, 0.18], [0.2, 0.18]]) {
     const [x, z] = at(lx, lz);
     b.box(x, 0.22, z, 0.035, 0.44, 0.035, COL.metal, ao);
   }
   const [sx, sz] = at(0, 0);
-  b.box(sx, 0.46, sz, 0.46, 0.05, 0.42, COL.chair, { rotY: c.yaw });
+  b.box(sx, 0.46, sz, 0.46, 0.05, 0.42, ACC.chair, { rotY: c.yaw, ...acc });
   const [bx, bz] = at(0, -0.2);
-  b.box(bx, 0.72, bz, 0.46, 0.42, 0.04, COL.chair, { rotY: c.yaw });
+  b.box(bx, 0.72, bz, 0.46, 0.42, 0.04, ACC.chair, { rotY: c.yaw, ...acc });
 }
 
+// Scoreboard tower: housing, a logotype header and the clock / serve-speed
+// readout on top. Built in the anchor's frame (+z faces the near baseline).
 function addScoreboardMount(b, anchor) {
   const { width, height } = SCOREBOARD;
   const m = new THREE.Matrix4();
   const local = new THREE.Matrix4();
-  const geo = new THREE.BoxGeometry(1, 1, 1);
-  const part = (lx, ly, lz, sx, sy, sz, color) => {
-    local.compose(new THREE.Vector3(lx, ly, lz), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz));
+  const part = (lx, ly, lz, sx, sy, sz, color, o = {}) => {
+    local.compose(V3(lx, ly, lz), new THREE.Quaternion(), V3(sx, sy, sz));
     m.multiplyMatrices(anchor.matrix, local);
-    b.addGeometry(geo, m, color);
+    b.addGeometry(unitBox(o.skip || []), m, color, o);
   };
-  part(0, 0, -0.08, width + 0.24, height + 0.24, 0.12, COL.board); // housing
-  part(0, height / 2 + 0.1, -0.02, width + 0.24, 0.04, 0.04, 0x3b4148); // top trim
+  const face = (cx, cy, z, w, h, rect) => {
+    const pts = [V3(cx - w / 2, cy - h / 2, z), V3(cx + w / 2, cy - h / 2, z), V3(cx + w / 2, cy + h / 2, z), V3(cx - w / 2, cy + h / 2, z)].map((p) => p.applyMatrix4(anchor.matrix));
+    b.quad(pts[0], pts[1], pts[2], pts[3], 0xffffff, null, { uvRect: rect });
+  };
+  part(0, 0, -0.08, width + 0.24, height + 0.24, 0.12, ACC.housing, acc); // housing
+  // header with the logotype
+  const hy = height / 2 + 0.12 + 0.3;
+  part(0, hy, -0.09, width + 0.24, 0.6, 0.14, ACC.housing, acc);
+  face(0, hy, -0.008, 0.48 * 6.4, 0.48, uvRect(REGION.word, 2));
+  // clock / serve speed box
+  const cy = hy + 0.3 + 0.06 + 0.47;
+  part(0, cy, -0.1, 2.36, 0.98, 0.16, 0x1b1e23);
+  face(0, cy, -0.008, 2.2, 0.894, uvRect(REGION.clock, 2));
+  part(0, height / 2 + 0.11, -0.02, width + 0.24, 0.035, 0.04, 0x3b4148); // trim
+  part(0, cy + 0.5, -0.1, 2.4, 0.03, 0.2, 0x3b4148);
   // two legs down to the wall cap
   const legH = SCOREBOARD.y - height / 2 - 0.12 - WALL.height;
-  for (const lx of [-width / 3, width / 3]) part(lx, -height / 2 - 0.12 - legH / 2, -0.1, 0.1, legH, 0.1, 0x2a2f35);
+  for (const lx of [-width / 3, width / 3]) part(lx, -height / 2 - 0.12 - legH / 2, -0.1, 0.1, legH, 0.1, 0x2a2f35, { skip: [2, 3] });
 }
 
-export function createStadium({ quality = 'high', rng = makeRng(99) } = {}) {
+// Players' tunnel through the left wall: lit corridor, accent frame, header.
+function addTunnel(b) {
+  const s = SIDES[1];
+  const a = TUNNEL_ALONG;
+  const hw = TUNNEL.width / 2;
+  const h = TUNNEL.height;
+  const D = TUNNEL.depth;
+  const rot = alongRot(s);
+  const sun = { sun: 0.35 };
+  // floor, side walls, ceiling, back wall (inner faces, dimmer toward the back)
+  b.quad(P(s, a + hw, 0, 0.002), P(s, a - hw, 0, 0.002), P(s, a - hw, D, 0.002), P(s, a + hw, D, 0.002), 0x3a3d41, 0x23262a, sun);
+  b.quad(P(s, a - hw, 0, 0), P(s, a - hw, D, 0), P(s, a - hw, D, h), P(s, a - hw, 0, h), 0x8c9096, 0x8c9096, sun);
+  b.quad(P(s, a + hw, D, 0), P(s, a + hw, 0, 0), P(s, a + hw, 0, h), P(s, a + hw, D, h), 0x8c9096, 0x8c9096, sun);
+  b.quad(P(s, a - hw, 0, h), P(s, a - hw, D, h), P(s, a + hw, D, h), P(s, a + hw, 0, h), 0x6a6e74, 0x4a4e54, sun);
+  b.quad(P(s, a + hw, D, 0), P(s, a - hw, D, 0), P(s, a - hw, D, h), P(s, a + hw, D, h), 0x2a2d31, 0x3a3e44, sun);
+  // a lit doorway at the end and a strip light
+  b.quad(P(s, a + 0.45, D - 0.01, 0), P(s, a - 0.45, D - 0.01, 0), P(s, a - 0.45, D - 0.01, 2.05), P(s, a + 0.45, D - 0.01, 2.05), 0xd9dde2, 0xeef1f4, { sun: 1 });
+  const lt = P(s, a, D * 0.5, h - 0.02);
+  b.box(lt.x, lt.y, lt.z, 0.12, 0.02, D * 0.8, 0xf4f6f8, { rotY: rot, sun: 1 });
+  // accent frame around the opening (court face) and the header sign
+  const fz = -0.03;
+  const fr = (al, y, w, hh) => {
+    const p = P(s, al, fz, y);
+    b.box(p.x, p.y, p.z, w, hh, 0.06, ACC.panel, { rotY: rot, ...acc });
+  };
+  fr(a - hw - 0.06, h / 2, 0.12, h + 0.06);
+  fr(a + hw + 0.06, h / 2, 0.12, h + 0.06);
+  const hc = P(s, a, -0.05, h + 0.36);
+  b.box(hc.x, hc.y, hc.z, TUNNEL.width + 0.36, 0.62, 0.08, ACC.panel, { rotY: rot, ...acc });
+  // PLAYERS lettering on the header (face toward the court = -n)
+  const ex = V3(s.t[0], 0, s.t[1]);
+  const c = P(s, a, -0.1, h + 0.36);
+  const w = 1.15;
+  const hh = w / 4;
+  const q = (u, v) => c.clone().addScaledVector(ex, u).add(V3(0, v, 0));
+  b.quad(q(-w, -hh), q(w, -hh), q(w, hh), q(-w, hh), 0xffffff, null, { uvRect: uvRect(REGION.players, 2) });
+}
+
+// The main TV platform on the near stand, two cameras with operators.
+function addCameraPlatform(b, casters) {
+  const s = SIDES[2];
+  const C = CAMERA_PLATFORM;
+  const rot = alongRot(s);
+  // along = -x on the near side
+  const a0 = -C.x1;
+  const a1 = -C.x0;
+  const am = (a0 + a1) / 2;
+  const dm = (C.d0 + C.d1) / 2;
+  const deck = P(s, am, dm, C.deck - 0.1);
+  b.box(deck.x, deck.y, deck.z, a1 - a0, 0.2, C.d1 - C.d0, 0x4d535b, { rotY: rot });
+  // posts down to the stand
+  for (const al of [a0 + 0.15, a1 - 0.15]) {
+    for (const d of [C.d0 + 0.15, C.d1 - 0.15]) {
+      const y0 = rowFloor(rowAt(d));
+      const p = P(s, al, d, (y0 + C.deck - 0.2) / 2);
+      b.box(p.x, p.y, p.z, 0.12, C.deck - 0.2 - y0, 0.12, 0x3d434b, { skip: [2, 3] });
+    }
+  }
+  // front rail with the banner (kept low: the game camera looks over it)
+  const railH = 0.72;
+  const fb = P(s, am, C.d0 + 0.03, C.deck + railH / 2 - 0.05);
+  b.box(fb.x, fb.y, fb.z, a1 - a0, railH - 0.1, 0.04, ACC.panel, { rotY: rot, ...acc });
+  const ex = V3(s.t[0], 0, s.t[1]);
+  const lw = 3.2;
+  const lh = lw / (REGION.camera.w / REGION.camera.h);
+  const c = P(s, am, C.d0 - 0.006, C.deck + railH / 2 - 0.05);
+  const q = (u, v) => c.clone().addScaledVector(ex, u).add(V3(0, v, 0));
+  b.quad(q(-lw / 2, -lh / 2), q(lw / 2, -lh / 2), q(lw / 2, lh / 2), q(-lw / 2, lh / 2), 0xffffff, null, { uvRect: uvRect(REGION.camera, 2) });
+  const rl = P(s, a0, C.d0 + 0.03, C.deck + railH);
+  const rr = P(s, a1, C.d0 + 0.03, C.deck + railH);
+  b.beam(rl.x, rl.y, rl.z, rr.x, rr.y, rr.z, 0.045, COL.metal);
+  for (const al of [a0, a1]) {
+    const p0 = P(s, al, C.d0 + 0.03, C.deck + railH);
+    const p1 = P(s, al, C.d1, C.deck + 1.0);
+    b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.04, COL.metal);
+  }
+  // cameras + operators, either side of the game camera's lens position
+  for (const x of [-2.05, 2.05]) {
+    const z = WALL.z + 5.45;
+    addTvCamera(b, { x, y: C.deck, z, yaw: Math.PI + (x > 0 ? 0.08 : -0.08) }, { lens: 0.55 });
+  }
+  void casters;
+}
+
+// A broadcast camera on a tripod with its operator standing behind.
+function addTvCamera(b, c, { lens = 0.42 } = {}) {
+  const cos = Math.cos(c.yaw);
+  const sin = Math.sin(c.yaw);
+  const y0 = c.y || 0;
+  const L = (lx, ly, lz) => V3(c.x + lx * cos + lz * sin, y0 + ly, c.z - lx * sin + lz * cos);
+  const head = L(0, 1.3, 0);
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * Math.PI * 2 + 0.5;
+    const f = L(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42);
+    b.beam(head.x, head.y, head.z, f.x, f.y, f.z, 0.03, 0x2a2c30);
+  }
+  const body = L(0, 1.46, 0.02);
+  b.box(body.x, body.y, body.z, 0.22, 0.28, 0.46, 0x1d1f23, { rotY: c.yaw });
+  const ln = L(0, 1.44, 0.25 + lens / 2);
+  b.box(ln.x, ln.y, ln.z, 0.16, 0.16, lens, 0x2b2e33, { rotY: c.yaw });
+  const hood = L(0, 1.44, 0.27 + lens);
+  b.box(hood.x, hood.y, hood.z, 0.2, 0.2, 0.06, 0x111214, { rotY: c.yaw });
+  const vf = L(-0.16, 1.58, -0.05);
+  b.box(vf.x, vf.y, vf.z, 0.12, 0.1, 0.16, 0x16171a, { rotY: c.yaw });
+  for (const sx of [-1, 1]) {
+    const p0 = L(sx * 0.1, 1.36, -0.2);
+    const p1 = L(sx * 0.2, 1.22, -0.5);
+    b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.025, 0x3a3c40);
+  }
+  addFigure(b, {
+    x: c.x - sin * 0.68,
+    y: y0,
+    z: c.z - cos * 0.68,
+    yaw: c.yaw,
+    lean: 0.12,
+    hip: V3(0, 0.93, 0),
+    feet: [V3(-0.14, 0.085, -0.05), V3(0.16, 0.085, 0.12)],
+    hands: [V3(-0.2, 1.2, 0.2), V3(0.2, 1.2, 0.2)],
+    elbowPoles: [V3(-1, -0.5, -0.4), V3(1, -0.5, -0.4)],
+    colors: { ...KIT.media, shirt: 0x202226, skin: 0xc68b63, hair: 0x2e2018, hat: 0x202226 },
+    longSleeves: true,
+  });
+}
+
+// Everyone on court and around it (static, posed).
+function addPeople(b, rng, casters) {
+  const skins = [0xf1c9a5, 0xe6b48f, 0xd9a27a, 0xc68b63, 0xa86e4a, 0x8a5636, 0x6b3f26];
+  const hairs = [0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0x9a9690];
+  const pick = (a) => a[Math.floor(rng() * a.length)];
+  const caster = (x, z, h, r = 0.22) => casters.push({ x, z, h, r });
+
+  // chair umpire: on the seat, leaning in, hands at the tablet
+  {
+    const U = UMPIRE;
+    const sp = seatedPose(0, { lean: 0.18 });
+    addFigure(b, {
+      x: U.x - 0.12,
+      y: U.seatY + 0.04,
+      z: U.z,
+      yaw: Math.PI / 2,
+      ...sp,
+      hip: V3(0, 0.1, -0.02),
+      feet: [V3(-0.14, 1.49 - (U.seatY + 0.04) + 0.085, 0.38), V3(0.14, 1.49 - (U.seatY + 0.04) + 0.085, 0.4)],
+      hands: [V3(-0.1, 0.33, 0.43), V3(0.12, 0.35, 0.45)],
+      kneePole: V3(0, 1, 1),
+      colors: { shirt: 0x1c2740, legs: 0x2a2d33, skin: 0xe6b48f, hair: 0x3a2c22, shoes: 0x16181b },
+      longSleeves: true,
+    });
+  }
+  // line judges on their chairs
+  LINE_CHAIRS.forEach((c, i) => {
+    const sp = seatedPose(0.485, { lean: 0.28 + rng() * 0.12 });
+    const hat = i % 3 !== 1 ? 0xe8e3d4 : null;
+    addFigure(b, {
+      x: c.x - Math.sin(c.yaw) * 0.02,
+      z: c.z - Math.cos(c.yaw) * 0.02,
+      yaw: c.yaw,
+      ...sp,
+      colors: { shirt: 0x1d2a44, legs: 0x23262b, skin: pick(skins), hair: pick(hairs), shoes: 0x16181b, hat: hat ?? undefined },
+    });
+    caster(c.x, c.z, 1.25, 0.25);
+  });
+  // ball kids
+  for (const k of BALL_KIDS) {
+    const pose = k.pose === 'kneel' ? kneelPose() : standingPose({ hands: 'behind', spread: 0.13 });
+    addFigure(b, {
+      x: k.x,
+      z: k.z,
+      yaw: k.yaw,
+      scale: 0.86,
+      ...pose,
+      colors: { ...KIT.ballkid, skin: pick(skins), hair: pick(hairs) },
+      bareShins: true,
+    });
+    caster(k.x, k.z, k.pose === 'kneel' ? 0.9 : 1.45, 0.2);
+  }
+  // photographers in the far-right corner: seated low, long lenses up
+  PHOTOGRAPHERS.forEach((p, i) => {
+    const h = 0.32;
+    const cos = Math.cos(p.yaw);
+    const sin = Math.sin(p.yaw);
+    b.box(p.x - sin * 0.05, h / 2, p.z - cos * 0.05, 0.3, h, 0.3, 0x2b2d31, { rotY: p.yaw, skip: [3] });
+    const lean = 0.22;
+    const sp = seatedPose(h, { lean });
+    const headY = h + 0.1 + 0.52 * Math.cos(lean) + 0.13;
+    const headZ = -0.06 + 0.65 * Math.sin(lean);
+    addFigure(b, {
+      x: p.x,
+      z: p.z,
+      yaw: p.yaw,
+      ...sp,
+      feet: [V3(-0.16, 0.085, 0.36), V3(0.18, 0.085, 0.3)],
+      hands: [V3(-0.05, headY - 0.1, headZ + 0.3), V3(0.09, headY - 0.07, headZ + 0.18)],
+      elbowPoles: [V3(-1, -1, 0), V3(1, -1, 0)],
+      colors: { shirt: [0x3a3d42, 0x6b6f5a, 0x23252a][i % 3], legs: 0x2b2a28, skin: pick(skins), hair: pick(hairs), shoes: 0x1a1a1a, hat: i === 1 ? 0x2a2c30 : undefined },
+      longSleeves: i !== 2,
+    });
+    // camera body at the eye and a long lens toward the court
+    const L = (lx, ly, lz) => V3(p.x + lx * cos + lz * sin, ly, p.z - lx * sin + lz * cos);
+    const body = L(0.02, headY - 0.02, headZ + 0.14);
+    b.box(body.x, body.y, body.z, 0.15, 0.12, 0.1, 0x111214, { rotY: p.yaw });
+    const lens = L(0.02, headY - 0.05, headZ + 0.38);
+    b.box(lens.x, lens.y, lens.z, 0.11, 0.11, 0.4, i === 2 ? 0x1b1c1f : 0xdedcd4, { rotY: p.yaw });
+    caster(p.x, p.z, 1.0, 0.25);
+  });
+  // court-level TV camera in the far-left corner
+  addTvCamera(b, TV_CAMERA);
+  caster(TV_CAMERA.x, TV_CAMERA.z, 1.6, 0.3);
+  // an official by the tunnel
+  addFigure(b, { x: OFFICIAL.x, z: OFFICIAL.z, yaw: OFFICIAL.yaw, ...standingPose({ hands: 'front' }), colors: { shirt: 0x24324f, legs: 0x2a2d33, skin: 0xd9a27a, hair: 0x9a9690, shoes: 0x16181b }, longSleeves: true });
+  caster(OFFICIAL.x, OFFICIAL.z, 1.75, 0.25);
+
+  // spectators walking the aisles
+  const SHIRTS = [0xf2f2ee, 0x9fc0e0, 0x1e2a44, 0xd8604c, 0xe8dcc0, 0x6f93c7, 0x2f6b4f, 0xd99ab0];
+  const walkers = [
+    [0, -15, 6, true],
+    [0, 15, 2, false],
+    [1, 0, 3, true],
+    [1, -15, 7, false],
+    [2, 6.5, 4, true],
+    [3, 6.5, 2, false],
+    [1, 15, 5, true],
+  ];
+  for (const [si, a, row, upward] of walkers) {
+    const s = SIDES[si];
+    const d = rowFront(row) + 0.27;
+    const p = P(s, a + (rng() - 0.5) * 0.3, d, rowFloor(row));
+    const yaw = sideYaw(s) + (upward ? Math.PI : 0) + (rng() - 0.5) * 0.3;
+    const pose = upward ? walkingPose(STANDS.riser / 2) : standingPose({ lean: 0.05 });
+    addFigure(b, {
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      yaw,
+      ...pose,
+      colors: { shirt: pick(SHIRTS), legs: pick([0x2c3a55, 0xb9ab8c, 0x23262c, 0xd6d0c2]), skin: pick(skins), hair: pick(hairs), shoes: pick([0xf0f0ec, 0x2a2a2a]), hat: rng() < 0.4 ? pick([0xf4f4f0, 0xe8dcc0, 0x1e2a44]) : undefined },
+      bareShins: rng() < 0.5,
+    });
+  }
+}
+
+// ------------------------------------------------------------------ venue material
+
+// Lambert + vertex colours + the branding atlas; alpha 0 in the atlas means
+// "accent colour" (per surface). Baked sun visibility scales direct light,
+// flags sway in the vertex shader, and far stands pick up a little haze.
+export function createVenueMaterial(atlas) {
+  const uniforms = {
+    uTime: { value: 0 },
+    uAccent: { value: new THREE.Color(0x1f3f73) },
+    uHaze: { value: new THREE.Color(0xc4d4e4) },
+    uHazeRange: { value: new THREE.Vector3(30, 95, 0.13) },
+  };
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aMove;\nattribute float aSun;\nuniform float uTime;\nuniform vec3 uHazeRange;\nvarying float vSun;\nvarying float vHaze;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);\nvSun = aSun;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying float vHaze;')
+      .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }')
+      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vSun;\n#include <aomap_fragment>')
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
+  };
+  mat.customProgramCacheKey = () => 'tennis-venue-v2';
+  mat.userData.textures = [atlas];
+  return { material: mat, uniforms };
+}
+
+export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {}) {
+  const casters = [];
   return {
-    windscreens: createWindscreens(quality),
+    windscreens: createWindscreens(quality, atlas),
+    casters,
     build(b, seats) {
+      sectionNo = 0;
+      b.sunFn = sunFactor;
       addStands(b, seats, rng);
       addUmpireChair(b);
       for (const bench of BENCHES) addBench(b, bench);
       for (const c of LINE_CHAIRS) addLineChair(b, c);
+      addTunnel(b);
+      addCameraPlatform(b, casters);
+      addPeople(b, makeRng(1234), casters);
     },
     scoreboardAnchor(b) {
       const anchor = new THREE.Object3D();
@@ -341,3 +987,4 @@ export function createStadium({ quality = 'high', rng = makeRng(99) } = {}) {
     },
   };
 }
+

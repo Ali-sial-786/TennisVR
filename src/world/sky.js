@@ -44,19 +44,28 @@ varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);
   float h = d.y;
-  vec3 col = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.5));
-  col = mix(col, uGround, smoothstep(0.0, -0.1, h));
   float sd = max(dot(d, uSunDir), 0.0);
-  col += uSunColor * (pow(sd, 6.0) * 0.18 + pow(sd, 90.0) * 0.6);
+  // sky: deep zenith, a wide milky band at the horizon, warmer toward the sun
+  vec3 horizon = mix(uHorizon, uHorizon * vec3(1.06, 1.0, 0.9), pow(sd, 3.0));
+  vec3 col = mix(horizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.42));
+  col = mix(col, horizon * 1.04, exp(-max(h, 0.0) * 22.0) * 0.6);
+  col = mix(col, uGround, smoothstep(0.0, -0.1, h));
+  col += uSunColor * (pow(sd, 6.0) * 0.16 + pow(sd, 90.0) * 0.6);
   if (h > 0.005) {
     vec2 uv = d.xz / (h + 0.1) * 0.16 + uCloudOffset;
     float c = texture2D(uClouds, uv).r;
     float c2 = texture2D(uClouds, uv * 2.7 + 0.37).r;
     float v = c * 0.75 + c2 * 0.25;
-    float dens = smoothstep(uCloudCover, uCloudCover + 0.3, v) * smoothstep(0.01, 0.3, h);
-    vec3 cloud = mix(vec3(0.62, 0.66, 0.74), vec3(1.0, 0.99, 0.97), smoothstep(uCloudCover, uCloudCover + 0.55, v));
+    // one tap toward the sun: denser there = this side is in the cloud's shade
+    vec2 toSun = normalize(uSunDir.xz + 1e-4) * 0.035;
+    float vs = texture2D(uClouds, uv + toSun).r * 0.75 + c2 * 0.25;
+    float dens = smoothstep(uCloudCover, uCloudCover + 0.3, v) * smoothstep(0.01, 0.25, h);
+    float lit = clamp(0.62 + (v - vs) * 3.2, 0.25, 1.0);
+    vec3 cloud = mix(vec3(0.58, 0.63, 0.72), vec3(1.0, 0.99, 0.97), lit * smoothstep(uCloudCover, uCloudCover + 0.5, v + 0.12));
     cloud += uSunColor * pow(sd, 5.0) * 0.35;
-    col = mix(col, cloud, dens * 0.92);
+    // far clouds melt into the horizon haze
+    cloud = mix(cloud, horizon * 1.05, exp(-h * 9.0) * 0.55);
+    col = mix(col, cloud, dens * 0.93);
   }
   col += uSunColor * smoothstep(0.99955, 0.9998, sd) * 3.0;
   gl_FragColor = vec4(col, 1.0);
@@ -67,8 +76,8 @@ void main() {
 
 export function createSky({ quality = 'high', sunDir } = {}) {
   const uniforms = {
-    uZenith: { value: new THREE.Color(0x2f6fc4) },
-    uHorizon: { value: new THREE.Color(0xc7dcef) },
+    uZenith: { value: new THREE.Color(0x2a66bd) },
+    uHorizon: { value: new THREE.Color(0xc9dcec) },
     uGround: { value: new THREE.Color(0x6f7a72) },
     uSunColor: { value: new THREE.Color(0xfff1d6) },
     uSunDir: { value: new THREE.Vector3(sunDir.x, sunDir.y, sunDir.z).normalize() },

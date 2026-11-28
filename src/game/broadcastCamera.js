@@ -90,14 +90,14 @@ export class BroadcastCamera {
     switch (this.shot) {
       case 'side': {
         // low beside the net post opposite the chair, looking along the court
-        gp.set(10.6, 1.7, 3.2 + 0.3 * Math.sin(this.shotTime * 0.3));
+        gp.set(8.55, 1.7, 3.2 + 0.3 * Math.sin(this.shotTime * 0.3));
         gl.set(0, 1.0, game.lastHitBy === FAR ? -9 : 9);
         fov = 40;
         omega = 1.2;
         break;
       }
       case 'chair': {
-        gp.set(-7.1, 3.6, 0.4);
+        gp.set(-6.2, 3.9, 0.9);
         gl.set(2, 0.8, 7 * Math.sin(this.shotTime * 0.12));
         fov = 52;
         omega = 1.0;

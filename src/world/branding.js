@@ -1,0 +1,379 @@
+// Tournament identity for the fictional "TENNISVR OPEN": an original emblem
+// (a ring around a ball seam) and a hand-built geometric logotype, drawn with
+// canvas paths so it looks the same on every device (no font dependency).
+//
+// Everything printed in the venue lives in ONE 1024² atlas shared by the
+// merged venue mesh and the windscreens, so branding costs no draw calls:
+//   rgb   = printed colour,
+//   alpha = 1 literal colour / 0 "accent": the shader substitutes the
+//           per-surface accent colour (signage backgrounds, seats, chairs).
+// The atlas is built as a DataTexture from two canvases (colour + coverage)
+// so the colour under transparent texels stays defined and the mipmaps don't
+// grow dark fringes around the lettering.
+import * as THREE from 'three';
+import { makeCanvas, makeRng } from './textures.js';
+
+export const EVENT = Object.freeze({ name: 'TENNISVR OPEN', short: 'TVO' });
+
+export const ATLAS = 1024;
+// Regions in canvas pixels {x, y, w, h} (y down).
+export const REGION = Object.freeze({
+  plain: { x: 4, y: 4, w: 24, h: 24 }, // opaque white
+  accent: { x: 36, y: 4, w: 24, h: 24 }, // transparent -> accent colour
+  dark: { x: 68, y: 4, w: 24, h: 24 }, // opaque near-black (vomitory voids, lenses)
+  word: { x: 0, y: 64, w: 1024, h: 160 }, // emblem + logotype, white on accent
+  emblem: { x: 0, y: 232, w: 256, h: 256 }, // white on accent
+  tape: { x: 256, y: 232, w: 768, h: 40 }, // navy print on the white net tape
+  clock: { x: 256, y: 280, w: 512, h: 208 }, // clock + serve speed readout (opaque)
+  flowers: { x: 768, y: 280, w: 256, h: 104 }, // planter top (opaque, tiles 2 m)
+  foliage: { x: 768, y: 392, w: 256, h: 96 }, // planter front: leaves over the lip
+  flag0: { x: 0, y: 496, w: 256, h: 160 },
+  flag1: { x: 256, y: 496, w: 256, h: 160 },
+  flag2: { x: 512, y: 496, w: 256, h: 160 },
+  players: { x: 768, y: 496, w: 256, h: 64 }, // tunnel header
+  camera: { x: 768, y: 568, w: 256, h: 88 }, // camera platform banner
+  sections: { x: 0, y: 664, w: 1024, h: 64 }, // 8 section numbers, 128 px each
+  wordDark: { x: 0, y: 736, w: 1024, h: 160 }, // logotype in navy on white (opaque)
+  stripes: { x: 0, y: 904, w: 512, h: 48 }, // accent / white pinstripe band (seat backs)
+});
+
+// uv (0..1, v up) of a canvas pixel position
+export const uvOf = (x, y) => [x / ATLAS, 1 - y / ATLAS];
+// [u0, v0, u1, v1] of a region: (u0,v0) bottom-left, (u1,v1) top-right.
+// inset (px) keeps bilinear taps inside the region.
+export function uvRect(r, inset = 1.5) {
+  return [(r.x + inset) / ATLAS, 1 - (r.y + r.h - inset) / ATLAS, (r.x + r.w - inset) / ATLAS, 1 - (r.y + inset) / ATLAS];
+}
+// a sub-rectangle of a region, fractions fx0..fx1 / fy0..fy1 (y down)
+export function uvSub(r, fx0, fy0, fx1, fy1) {
+  return uvRect({ x: r.x + fx0 * r.w, y: r.y + fy0 * r.h, w: (fx1 - fx0) * r.w, h: (fy1 - fy0) * r.h }, 1);
+}
+export const uvCenter = (r) => uvOf(r.x + r.w / 2, r.y + r.h / 2);
+export const PLAIN_UV = uvCenter(REGION.plain);
+export const ACCENT_UV = uvCenter(REGION.accent);
+export const DARK_UV = uvCenter(REGION.dark);
+
+// ------------------------------------------------------------- logotype
+
+// Geometric stroke glyphs on a unit box (x right, y down).
+const GLYPHS = {
+  T: { w: 0.78, d: (p) => (p.m(0, 0), p.l(1, 0), p.m(0.5, 0), p.l(0.5, 1)) },
+  E: { w: 0.62, d: (p) => (p.m(1, 0), p.l(0, 0), p.l(0, 1), p.l(1, 1), p.m(0, 0.5), p.l(0.82, 0.5)) },
+  N: { w: 0.74, d: (p) => (p.m(0, 1), p.l(0, 0), p.l(1, 1), p.l(1, 0)) },
+  I: { w: 0.12, d: (p) => (p.m(0.5, 0), p.l(0.5, 1)) },
+  S: {
+    w: 0.66,
+    d: (p) => (p.m(0.98, 0), p.l(0.3, 0), p.q(0, 0, 0, 0.25), p.q(0, 0.5, 0.3, 0.5), p.l(0.7, 0.5), p.q(1, 0.5, 1, 0.75), p.q(1, 1, 0.7, 1), p.l(0.02, 1)),
+  },
+  V: { w: 0.8, d: (p) => (p.m(0, 0), p.l(0.5, 1), p.l(1, 0)) },
+  R: { w: 0.68, d: (p) => (p.m(0, 1), p.l(0, 0), p.l(0.68, 0), p.q(1, 0, 1, 0.26), p.q(1, 0.52, 0.68, 0.52), p.l(0, 0.52), p.m(0.5, 0.52), p.l(1, 1)) },
+  O: {
+    w: 0.86,
+    d: (p) => (p.m(0.32, 0), p.l(0.68, 0), p.q(1, 0, 1, 0.32), p.l(1, 0.68), p.q(1, 1, 0.68, 1), p.l(0.32, 1), p.q(0, 1, 0, 0.68), p.l(0, 0.32), p.q(0, 0, 0.32, 0), p.z()),
+  },
+  P: { w: 0.64, d: (p) => (p.m(0, 1), p.l(0, 0), p.l(0.68, 0), p.q(1, 0, 1, 0.27), p.q(1, 0.54, 0.68, 0.54), p.l(0, 0.54)) },
+  ' ': { w: 0.32, d: () => {} },
+};
+
+// Draw a word in the geometric face. (x, y) top-left of the cap height h;
+// sw = stroke width (px); returns the advance.
+function drawWord(g, text, x, y, h, sw, track = 0.16, draw = true) {
+  let cx = x;
+  for (const ch of text) {
+    const gl = GLYPHS[ch] || GLYPHS[' '];
+    const w = gl.w * h;
+    if (draw && ch !== ' ') {
+      const ix = cx + sw / 2;
+      const iy = y + sw / 2;
+      const iw = Math.max(w - sw, 0.001);
+      const ih = h - sw;
+      const P = (u, v) => [ix + u * iw, iy + v * ih];
+      g.beginPath();
+      gl.d({
+        m: (u, v) => g.moveTo(...P(u, v)),
+        l: (u, v) => g.lineTo(...P(u, v)),
+        q: (a, b, u, v) => g.quadraticCurveTo(...P(a, b), ...P(u, v)),
+        z: () => g.closePath(),
+      });
+      g.lineWidth = sw;
+      g.stroke();
+    }
+    cx += w + track * h;
+  }
+  return cx - x - track * h;
+}
+
+// The emblem: a ring around a tennis-ball seam with a small sun spark.
+export function paintEmblem(g, cx, cy, r, color) {
+  g.save();
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.lineWidth = r * 0.13;
+  g.beginPath();
+  g.arc(cx, cy, r * 0.93, 0, Math.PI * 2);
+  g.stroke();
+  // ball and seam
+  g.lineWidth = r * 0.09;
+  g.beginPath();
+  g.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
+  g.stroke();
+  g.save();
+  g.beginPath();
+  g.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
+  g.clip();
+  g.lineWidth = r * 0.075;
+  g.beginPath();
+  g.arc(cx - r * 0.78, cy, r * 0.5, -0.9, 0.9);
+  g.stroke();
+  g.beginPath();
+  g.arc(cx + r * 0.78, cy, r * 0.5, Math.PI - 0.9, Math.PI + 0.9);
+  g.stroke();
+  g.restore();
+  // four-point spark at the top right of the ring
+  const sx = cx + r * 0.66;
+  const sy = cy - r * 0.66;
+  const s = r * 0.3;
+  g.beginPath();
+  g.moveTo(sx, sy - s);
+  g.quadraticCurveTo(sx, sy, sx + s, sy);
+  g.quadraticCurveTo(sx, sy, sx, sy + s);
+  g.quadraticCurveTo(sx, sy, sx - s, sy);
+  g.quadraticCurveTo(sx, sy, sx, sy - s);
+  g.fill();
+  g.restore();
+}
+
+// Emblem + "TENNISVR OPEN" fitted into a w × h box at (x, y) (centred).
+// Used for the atlas and painted straight onto the court surround.
+export function paintWordmark(g, x, y, w, h, color, { emblem = true, skew = -0.14 } = {}) {
+  g.save();
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  g.lineJoin = 'miter';
+  g.miterLimit = 3;
+  g.lineCap = 'butt';
+  const capH = h * 0.62;
+  const heavy = capH * 0.2;
+  const light = capH * 0.11;
+  // measure
+  const wa = drawWord(g, 'TENNISVR', 0, 0, capH, heavy, 0.15, false);
+  const wb = drawWord(g, 'OPEN', 0, 0, capH, light, 0.2, false);
+  const gap = capH * 0.42;
+  const er = h * 0.46;
+  const eGap = emblem ? er * 2 + capH * 0.45 : 0;
+  const total = eGap + wa + gap + wb;
+  const k = Math.min(1, (w * 0.96) / total);
+  const ox = x + (w - total * k) / 2;
+  const oy = y + h / 2;
+  g.translate(ox, oy);
+  g.scale(k, k);
+  if (emblem) paintEmblem(g, er, 0, er, color);
+  g.transform(1, 0, skew, 1, 0, 0);
+  drawWord(g, 'TENNISVR', eGap, -capH / 2, capH, heavy, 0.15);
+  drawWord(g, 'OPEN', eGap + wa + gap, -capH / 2, capH, light, 0.2);
+  g.restore();
+}
+
+// --------------------------------------------------------------- the atlas
+
+function rr(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+// Seven-segment digit (for the clock): segments a..g lit by mask.
+const SEG = { 0: 0x3f, 1: 0x06, 2: 0x5b, 3: 0x4f, 4: 0x66, 5: 0x6d, 6: 0x7d, 7: 0x07, 8: 0x7f, 9: 0x6f, '-': 0x40 };
+function segDigit(g, ch, x, y, w, h, on, off) {
+  const t = w * 0.18;
+  const m = SEG[ch] ?? 0;
+  const segs = [
+    [x + t * 0.6, y, w - t * 1.2, t], // a
+    [x + w - t, y + t * 0.6, t, h / 2 - t * 0.9], // b
+    [x + w - t, y + h / 2 + t * 0.3, t, h / 2 - t * 0.9], // c
+    [x + t * 0.6, y + h - t, w - t * 1.2, t], // d
+    [x, y + h / 2 + t * 0.3, t, h / 2 - t * 0.9], // e
+    [x, y + t * 0.6, t, h / 2 - t * 0.9], // f
+    [x + t * 0.6, y + h / 2 - t / 2, w - t * 1.2, t], // g
+  ];
+  segs.forEach((s, i) => {
+    g.fillStyle = m & (1 << i) ? on : off;
+    g.fillRect(s[0], s[1], s[2], s[3]);
+  });
+}
+
+export function createAtlas() {
+  const N = ATLAS;
+  const col = makeCanvas(N, N);
+  const cov = makeCanvas(N, N);
+  const g = col.getContext('2d');
+  const a = cov.getContext('2d');
+  const rng = makeRng(808);
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, N, N);
+  a.fillStyle = '#000';
+  a.fillRect(0, 0, N, N);
+  const opaque = (r) => {
+    a.fillStyle = '#fff';
+    a.fillRect(r.x, r.y, r.w, r.h);
+  };
+  const R = REGION;
+  opaque(R.plain);
+  opaque(R.dark);
+  g.fillStyle = '#08090b';
+  g.fillRect(R.dark.x, R.dark.y, R.dark.w, R.dark.h);
+
+  // logotype + emblem, white on accent (coverage only; colour stays white)
+  paintWordmark(a, R.word.x + 24, R.word.y + 18, R.word.w - 48, R.word.h - 36, '#fff');
+  paintEmblem(a, R.emblem.x + 128, R.emblem.y + 128, 104, '#fff');
+
+  // dark logotype on white (opaque): bench backs seen up close, tunnel
+  opaque(R.wordDark);
+  g.fillStyle = '#f3f3ef';
+  g.fillRect(R.wordDark.x, R.wordDark.y, R.wordDark.w, R.wordDark.h);
+  paintWordmark(g, R.wordDark.x + 24, R.wordDark.y + 18, R.wordDark.w - 48, R.wordDark.h - 36, '#13254a');
+
+  // net tape print
+  opaque(R.tape);
+  g.fillStyle = '#f1f1ec';
+  g.fillRect(R.tape.x, R.tape.y, R.tape.w, R.tape.h);
+  paintWordmark(g, R.tape.x + 40, R.tape.y + 6, R.tape.w - 80, R.tape.h - 12, '#1b2d55', { emblem: true });
+
+  // clock + serve speed housing face
+  {
+    const r = R.clock;
+    opaque(r);
+    g.fillStyle = '#15181d';
+    g.fillRect(r.x, r.y, r.w, r.h);
+    g.fillStyle = '#05070a';
+    rr(g, r.x + 12, r.y + 46, r.w / 2 - 18, r.h - 58, 10);
+    g.fill();
+    rr(g, r.x + r.w / 2 + 6, r.y + 46, r.w / 2 - 18, r.h - 58, 10);
+    g.fill();
+    g.fillStyle = '#c9ced6';
+    g.font = 'bold 26px sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('LOCAL TIME', r.x + r.w / 4, r.y + 24);
+    g.fillText('SERVE SPEED', r.x + (3 * r.w) / 4, r.y + 24);
+    const on = '#ffb547';
+    const off = 'rgba(255,181,71,0.08)';
+    const dw = 40;
+    const dh = 84;
+    const y0 = r.y + 80;
+    let x0 = r.x + 34;
+    for (const ch of '16') (segDigit(g, ch, x0, y0, dw, dh, on, off), (x0 += dw + 10));
+    g.fillStyle = on;
+    g.fillRect(x0 + 2, y0 + 22, 9, 9);
+    g.fillRect(x0 + 2, y0 + 54, 9, 9);
+    x0 += 20;
+    for (const ch of '24') (segDigit(g, ch, x0, y0, dw, dh, on, off), (x0 += dw + 10));
+    x0 = r.x + r.w / 2 + 30;
+    for (const ch of '888') (segDigit(g, ch, x0, y0, dw, dh, 'rgba(255,181,71,0.1)', 'rgba(255,181,71,0.08)'), (x0 += dw + 10));
+    g.fillStyle = '#8a9099';
+    g.font = 'bold 24px sans-serif';
+    g.fillText('KM/H', x0 + 36, y0 + dh - 12);
+  }
+
+  // planter: flowers seen from above, and the leafy front lip
+  {
+    const r = R.flowers;
+    opaque(r);
+    g.fillStyle = '#2e4a22';
+    g.fillRect(r.x, r.y, r.w, r.h);
+    const pal = ['#f4f1ea', '#f4f1ea', '#d8344a', '#e8758a', '#f7d9e0', '#c22d3a'];
+    for (let i = 0; i < 900; i++) {
+      const x = r.x + 2 + rng() * (r.w - 4);
+      const y = r.y + 2 + rng() * (r.h - 4);
+      const leaf = rng() < 0.55;
+      g.fillStyle = leaf ? (rng() < 0.5 ? '#3f6a2c' : '#22381a') : pal[Math.floor(rng() * pal.length)];
+      g.beginPath();
+      g.arc(x, y, leaf ? 2 + rng() * 3 : 1.5 + rng() * 2.2, 0, Math.PI * 2);
+      g.fill();
+    }
+    const f = R.foliage;
+    opaque(f);
+    g.fillStyle = '#26401d';
+    g.fillRect(f.x, f.y, f.w, f.h);
+    for (let i = 0; i < 700; i++) {
+      const x = f.x + 2 + rng() * (f.w - 4);
+      const t = rng();
+      const y = f.y + 2 + t * t * (f.h - 4);
+      const flower = t < 0.35 && rng() < 0.35;
+      g.fillStyle = flower ? pal[Math.floor(rng() * pal.length)] : rng() < 0.5 ? '#3d6a2a' : '#1d3216';
+      g.beginPath();
+      g.ellipse(x, y, 2 + rng() * 3, 3 + rng() * 4, rng() * 3, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
+  // flags (opaque): navy with emblem, coral with logotype band, white with navy emblem
+  {
+    const f0 = R.flag0;
+    opaque(f0);
+    g.fillStyle = '#16294f';
+    g.fillRect(f0.x, f0.y, f0.w, f0.h);
+    paintEmblem(g, f0.x + f0.w * 0.45, f0.y + f0.h / 2, f0.h * 0.32, '#f2f2ee');
+    const f1 = R.flag1;
+    opaque(f1);
+    g.fillStyle = '#e8613f';
+    g.fillRect(f1.x, f1.y, f1.w, f1.h);
+    g.fillStyle = '#f6f2ea';
+    g.fillRect(f1.x, f1.y + f1.h * 0.36, f1.w, f1.h * 0.28);
+    paintWordmark(g, f1.x + 10, f1.y + f1.h * 0.37, f1.w - 30, f1.h * 0.26, '#16294f', { emblem: false });
+    const f2 = R.flag2;
+    opaque(f2);
+    g.fillStyle = '#f4f3ee';
+    g.fillRect(f2.x, f2.y, f2.w, f2.h);
+    g.fillStyle = '#16294f';
+    g.fillRect(f2.x, f2.y + f2.h - 22, f2.w, 22);
+    paintEmblem(g, f2.x + f2.w * 0.45, f2.y + f2.h * 0.44, f2.h * 0.27, '#16294f');
+  }
+
+  // tunnel header, camera banner, section numbers: white on accent
+  a.fillStyle = '#fff';
+  a.textAlign = 'center';
+  a.textBaseline = 'middle';
+  a.font = 'bold 40px sans-serif';
+  if ('letterSpacing' in a) a.letterSpacing = '6px';
+  a.fillText('PLAYERS', R.players.x + R.players.w / 2, R.players.y + R.players.h / 2 + 2);
+  paintWordmark(a, R.camera.x + 10, R.camera.y + 14, R.camera.w - 20, R.camera.h - 28, '#fff');
+  a.font = 'bold 44px sans-serif';
+  if ('letterSpacing' in a) a.letterSpacing = '2px';
+  for (let i = 0; i < 8; i++) {
+    a.fillText(String(101 + i), R.sections.x + 64 + i * 128, R.sections.y + 34);
+    a.fillRect(R.sections.x + 34 + i * 128, R.sections.y + 58, 60, 3);
+  }
+  // pinstripe band
+  for (let i = 0; i < 4; i++) a.fillRect(R.stripes.x, R.stripes.y + 8 + i * 11, R.stripes.w, 3);
+
+  // ---- combine: rgb from col, alpha from cov, rows flipped so v = 1 - y/N
+  const ci = g.getImageData(0, 0, N, N).data;
+  const ai = a.getImageData(0, 0, N, N).data;
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) {
+    const src = y * N * 4;
+    const dst = (N - 1 - y) * N * 4;
+    for (let x = 0; x < N * 4; x += 4) {
+      data[dst + x] = ci[src + x];
+      data[dst + x + 1] = ci[src + x + 1];
+      data[dst + x + 2] = ci[src + x + 2];
+      data[dst + x + 3] = ai[src + x];
+    }
+  }
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  tex.name = 'venue-atlas';
+  return tex;
+}

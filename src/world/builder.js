@@ -1,8 +1,15 @@
-// Static-geometry accumulator. Everything untextured in the venue (stands,
-// posts, chair, benches, tape, frames) is appended here with a per-vertex
-// colour and becomes ONE merged mesh — one draw call for hundreds of parts.
-// Colours may carry a baked vertical gradient (darker at the foot of an object)
-// so the flat Lambert shading still reads as grounded.
+// Static-geometry accumulator. Everything static in the venue (stands, roof,
+// posts, chair, benches, tape, frames, signage, the people on court) is
+// appended here and becomes ONE merged mesh — one draw call for thousands of
+// parts. Per vertex it carries:
+//   color  — albedo multiplier (may carry a baked vertical gradient: darker at
+//            the foot of an object, so the flat Lambert shading reads grounded)
+//   uv     — a texel of the venue atlas (branding.js). Untextured parts point
+//            every vertex of a triangle at one texel, so the GPU samples mip 0
+//            exactly: the plain WHITE texel, or the transparent ACCENT texel
+//            whose colour is the per-surface accent uniform (seats, chairs...).
+//   aSun   — baked sun visibility (0 shadowed .. 1 lit) scaling direct light
+//   aMove  — (dirX, dirZ, phase, freq): a vertex-shader sway (flags), 0 = static
 import * as THREE from 'three';
 
 const _v = new THREE.Vector3();
@@ -14,42 +21,98 @@ const _s = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _nm = new THREE.Matrix3();
 const _c = new THREE.Color();
+const _lp = new THREE.Vector3();
+const _ln = new THREE.Vector3();
+
+// Unit box with some faces left out (hidden end caps cost triangles for
+// nothing). Faces: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z.
+const _boxes = {};
+export function unitBox(skip = []) {
+  const key = skip.join(',');
+  if (_boxes[key]) return _boxes[key];
+  const src = new THREE.BoxGeometry(1, 1, 1);
+  const idx = [];
+  const ix = src.index.array;
+  for (let f = 0; f < 6; f++) if (!skip.includes(f)) for (let k = 0; k < 6; k++) idx.push(ix[f * 6 + k]);
+  src.setIndex(idx);
+  src.clearGroups();
+  _boxes[key] = src;
+  return src;
+}
 
 export class MeshBuilder {
-  constructor() {
+  constructor({ plainUv = [0, 0] } = {}) {
     this.pos = [];
     this.nor = [];
     this.col = [];
+    this.uv = [];
+    this.sun = [];
+    this.move = [];
     this.idx = [];
+    this.plainUv = plainUv;
+    // defaults applied when an add call gives none (set by the caller for a
+    // block of parts, e.g. "everything from here on is in the accent colour")
+    this.sunFn = null; // (worldPos) -> 0..1
   }
 
   get vertexCount() {
     return this.pos.length / 3;
   }
 
+  _push(x, y, z, nx, ny, nz, r, g, b, u, v, sun, mv) {
+    this.pos.push(x, y, z);
+    this.nor.push(nx, ny, nz);
+    this.col.push(r, g, b);
+    this.uv.push(u, v);
+    this.sun.push(sun);
+    if (mv) this.move.push(mv[0], mv[1], mv[2], mv[3]);
+    else this.move.push(0, 0, 0, 0);
+  }
+
+  _sunAt(o, x, y, z) {
+    if (o.sun != null) return typeof o.sun === 'function' ? o.sun(x, y, z) : o.sun;
+    return this.sunFn ? this.sunFn(x, y, z) : 1;
+  }
+
   // Append a three.js geometry transformed by `matrix`. `color` is a hex or
-  // THREE.Color, or a function (localPosition, worldPosition) -> THREE.Color.
-  addGeometry(geo, matrix, color, { aoBottom = 0, aoHeight = 1 } = {}) {
+  // THREE.Color, or a function (localPosition, worldPosition, localNormal) -> THREE.Color.
+  // Options: aoBottom/aoHeight (darken toward the ground), uv ([u,v] or
+  // fn(localPos, localNormal) -> [u,v]), sun (number | fn(x,y,z)), move
+  // (fn(localPos, worldPos) -> [dx,dz,phase,freq] | null), faceColor (colour
+  // chosen once per triangle from its centroid: crisp part borders).
+  addGeometry(geo, matrix, color, o = {}) {
+    const { aoBottom = 0, aoHeight = 1 } = o;
     const base = this.vertexCount;
     const p = geo.attributes.position;
     const n = geo.attributes.normal;
     _nm.getNormalMatrix(matrix);
-    const fixed = typeof color === 'function' ? null : _c.set(color).clone();
+    const colorFn = typeof color === 'function' ? color : null;
+    const fixed = colorFn ? null : _c.set(color).clone();
+    const uvFn = typeof o.uv === 'function' ? o.uv : null;
+    const uvc = o.uv && !uvFn ? o.uv : this.plainUv;
+    // a sun value per object is enough for small parts: sample at the centre
+    let sunConst = null;
+    if (o.sunPerVertex !== true) {
+      geo.boundingSphere || geo.computeBoundingSphere();
+      _v.copy(geo.boundingSphere.center).applyMatrix4(matrix);
+      sunConst = this._sunAt(o, _v.x, _v.y, _v.z);
+    }
     for (let i = 0; i < p.count; i++) {
-      _v.fromBufferAttribute(p, i);
-      const local = typeof color === 'function' ? _v.clone() : null;
-      _v.applyMatrix4(matrix);
-      this.pos.push(_v.x, _v.y, _v.z);
-      _n.fromBufferAttribute(n, i).applyMatrix3(_nm).normalize();
-      this.nor.push(_n.x, _n.y, _n.z);
-      const c = fixed || color(local, _v);
+      _lp.fromBufferAttribute(p, i);
+      _v.copy(_lp).applyMatrix4(matrix);
+      _ln.fromBufferAttribute(n, i);
+      _n.copy(_ln).applyMatrix3(_nm).normalize();
+      const c = fixed || colorFn(_lp, _v, _ln);
       let k = 1;
       if (aoBottom > 0) {
         // darken toward the ground (world height 0..aoHeight)
         const h = THREE.MathUtils.clamp(_v.y / aoHeight, 0, 1);
         k = 1 - aoBottom * (1 - h);
       }
-      this.col.push(c.r * k, c.g * k, c.b * k);
+      const uv = uvFn ? uvFn(_lp, _ln) : uvc;
+      const sun = sunConst != null ? sunConst : this._sunAt(o, _v.x, _v.y, _v.z);
+      const mv = o.move ? o.move(_lp, _v) : null;
+      this._push(_v.x, _v.y, _v.z, _n.x, _n.y, _n.z, c.r * k, c.g * k, c.b * k, uv[0], uv[1], sun, mv);
     }
     if (geo.index) {
       const ix = geo.index.array;
@@ -60,43 +123,67 @@ export class MeshBuilder {
     return this;
   }
 
-  // Axis-aligned (optionally yawed) box given centre and size.
-  box(cx, cy, cz, sx, sy, sz, color, { rotY = 0, rotX = 0, rotZ = 0, aoBottom = 0, aoHeight = 1 } = {}) {
-    const g = MeshBuilder._box || (MeshBuilder._box = new THREE.BoxGeometry(1, 1, 1));
+  // Non-indexed geometry with one colour per triangle (chosen from the
+  // triangle's local centroid), e.g. a head whose top faces are hair.
+  addFaceColored(geo, matrix, faceColor, o = {}) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    const p = g.attributes.position;
+    const cols = [];
+    const cen = new THREE.Vector3();
+    for (let i = 0; i < p.count; i += 3) {
+      cen.set(0, 0, 0);
+      for (let k = 0; k < 3; k++) cen.x += p.getX(i + k) / 3, cen.y += p.getY(i + k) / 3, cen.z += p.getZ(i + k) / 3;
+      const c = new THREE.Color().set(faceColor(cen));
+      cols.push(c, c, c);
+    }
+    let vi = 0;
+    return this.addGeometry(g, matrix, () => cols[vi++], o);
+  }
+
+  // Axis-aligned (optionally rotated) box given centre and size.
+  box(cx, cy, cz, sx, sy, sz, color, o = {}) {
+    const { rotY = 0, rotX = 0, rotZ = 0, skip } = o;
+    const g = unitBox(skip || []);
     _q.setFromEuler(_e.set(rotX, rotY, rotZ, 'YXZ'));
     _m.compose(_p.set(cx, cy, cz), _q, _s.set(sx, sy, sz));
-    return this.addGeometry(g, _m, color, { aoBottom, aoHeight });
+    return this.addGeometry(g, _m, color, o);
   }
 
   // Box spanning two points (a beam/strut) with square cross-section `t`.
-  beam(ax, ay, az, bx, by, bz, t, color, opts) {
+  beam(ax, ay, az, bx, by, bz, t, color, o = {}) {
     const dx = bx - ax;
     const dy = by - ay;
     const dz = bz - az;
     const len = Math.hypot(dx, dy, dz);
-    const g = MeshBuilder._box || (MeshBuilder._box = new THREE.BoxGeometry(1, 1, 1));
+    const g = unitBox(o.skip || [2, 3]);
     _v.set(dx, dy, dz).normalize();
     _q.setFromUnitVectors(_n.set(0, 1, 0), _v);
     _m.compose(_p.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2), _q, _s.set(t, len, t));
-    return this.addGeometry(g, _m, color, opts);
+    return this.addGeometry(g, _m, color, o);
   }
 
-  cylinder(cx, cy, cz, r, h, color, segments = 10, opts) {
+  cylinder(cx, cy, cz, r, h, color, segments = 10, o) {
     const key = '_cyl' + segments;
     const g = MeshBuilder[key] || (MeshBuilder[key] = new THREE.CylinderGeometry(1, 1, 1, segments, 1));
     _m.compose(_p.set(cx, cy, cz), _q.identity(), _s.set(r, h, r));
-    return this.addGeometry(g, _m, color, opts);
+    return this.addGeometry(g, _m, color, o);
   }
 
-  // Quad from four corners (counter-clockwise seen from the front).
-  quad(a, b, c, d, color, colorTop = null) {
+  // Quad from four corners (counter-clockwise seen from the front: a, b
+  // along the bottom, c, d along the top). colorTop gives a vertical
+  // gradient. o.uvRect = [u0, v0, u1, v1] maps the quad onto an atlas
+  // region (u0,v0 at a; u1,v1 at c); otherwise o.uv or the plain texel.
+  quad(a, b, c, d, color, colorTop = null, o = {}) {
     const base = this.vertexCount;
     _v.subVectors(b, a);
     _n.subVectors(d, a);
-    const nx = _v.y * _n.z - _v.z * _n.y;
-    const ny = _v.z * _n.x - _v.x * _n.z;
-    const nz = _v.x * _n.y - _v.y * _n.x;
+    let nx = _v.y * _n.z - _v.z * _n.y;
+    let ny = _v.z * _n.x - _v.x * _n.z;
+    let nz = _v.x * _n.y - _v.y * _n.x;
     const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl;
+    ny /= nl;
+    nz /= nl;
     const c0 = _c.set(color);
     const r0 = c0.r;
     const g0 = c0.g;
@@ -111,12 +198,16 @@ export class MeshBuilder {
       b1 = c1.b;
     }
     const pts = [a, b, c, d];
+    const r = o.uvRect;
+    const uvs = r
+      ? [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]]
+      : [0, 1, 2, 3].map(() => o.uv || this.plainUv);
     for (let i = 0; i < 4; i++) {
       const p = pts[i];
-      this.pos.push(p.x, p.y, p.z);
-      this.nor.push(nx / nl, ny / nl, nz / nl);
       const top = i >= 2;
-      this.col.push(top ? r1 : r0, top ? g1 : g0, top ? b1 : b0);
+      const sun = this._sunAt(o, p.x, p.y, p.z);
+      const mv = o.move ? o.move(i, p) : null;
+      this._push(p.x, p.y, p.z, nx, ny, nz, top ? r1 : r0, top ? g1 : g0, top ? b1 : b0, uvs[i][0], uvs[i][1], sun, mv);
     }
     this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     return this;
@@ -127,6 +218,9 @@ export class MeshBuilder {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    geo.setAttribute('aSun', new THREE.Float32BufferAttribute(this.sun, 1));
+    geo.setAttribute('aMove', new THREE.Float32BufferAttribute(this.move, 4));
     const n = this.vertexCount;
     geo.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
     geo.computeBoundingSphere();

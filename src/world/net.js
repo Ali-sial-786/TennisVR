@@ -9,6 +9,7 @@
 // vertex-coloured static mesh.
 import * as THREE from 'three';
 import { NET, netHeightAt } from '../core/constants.js';
+import { REGION, uvRect, ACCENT_UV } from './branding.js';
 
 const CELL = 0.042; // mesh square (m)
 const CORD = 0.0032; // cord thickness (m)
@@ -107,14 +108,29 @@ export function addNetHardware(b) {
   const post = 0x1d3a2b;
   const knots = [-NET.postX, -NET.singlesStickX, 0, NET.singlesStickX, NET.postX];
   const t = 0.009; // half thickness of the folded tape
+  // the outer tape (singles stick to post, level at 1.07 m) carries the
+  // event logotype on both faces, at the print's natural aspect
+  const tape = uvRect(REGION.tape, 1.5);
+  const printLen = TAPE * (REGION.tape.w / REGION.tape.h) * 0.98;
+  const band = (x0, x1, h0, h1, o) => {
+    b.quad(v(x0, h0 - TAPE, t), v(x1, h1 - TAPE, t), v(x1, h1, t), v(x0, h0, t), 0xd9d9d4, white, o);
+    // back face starts at x1, which is on the left seen from behind: same uvs read right
+    b.quad(v(x1, h1 - TAPE, -t), v(x0, h0 - TAPE, -t), v(x0, h0, -t), v(x1, h1, -t), 0xd9d9d4, white, o);
+  };
   for (let i = 1; i < knots.length; i++) {
     const x0 = knots[i - 1];
     const x1 = knots[i];
     const h0 = netHeightAt(x0);
     const h1 = netHeightAt(x1);
     // front (+z) and back (-z) faces of the band, and the rounded-ish top
-    b.quad(v(x0, h0 - TAPE, t), v(x1, h1 - TAPE, t), v(x1, h1, t), v(x0, h0, t), 0xd9d9d4, white);
-    b.quad(v(x1, h1 - TAPE, -t), v(x0, h0 - TAPE, -t), v(x0, h0, -t), v(x1, h1, -t), 0xd9d9d4, white);
+    if (i === 1 || i === knots.length - 1) {
+      const xm = (x0 + x1) / 2;
+      const p0 = xm - printLen / 2;
+      const p1 = xm + printLen / 2;
+      band(x0, p0, h0, h0, {});
+      band(p0, p1, h0, h0, { uvRect: tape });
+      band(p1, x1, h0, h1, {});
+    } else band(x0, x1, h0, h1, {});
     b.quad(v(x0, h0, t), v(x1, h1, t), v(x1, h1 + 0.004, 0), v(x0, h0 + 0.004, 0), white);
     b.quad(v(x1, h1, -t), v(x0, h0, -t), v(x0, h0 + 0.004, 0), v(x1, h1 + 0.004, 0), white);
   }
@@ -138,6 +154,19 @@ export function addNetHardware(b) {
     // singles stick: slim dark pole holding the net up to 1.07 m
     const xs = sx * NET.singlesStickX;
     b.box(xs, NET.postHeight / 2, 0, 0.024, NET.postHeight + 0.005, 0.024, 0x2b2f2d, { aoBottom: 0.3, aoHeight: 0.5 });
+  }
+  // small emblem plates on the posts, both faces
+  const em = uvRect(REGION.emblem, 4);
+  for (const sx of [-1, 1]) {
+    const x = sx * NET.postX;
+    for (const sz of [-1, 1]) {
+      b.box(x, 0.72, sz * (NET.postRadius + 0.006), 0.13, 0.17, 0.012, 0xa0a0a0, { uv: ACCENT_UV });
+      const z = sz * (NET.postRadius + 0.0185);
+      const r = 0.055;
+      const xa = sz > 0 ? x - r : x + r;
+      const xb = sz > 0 ? x + r : x - r;
+      b.quad(v(xa, 0.72 - r, z), v(xb, 0.72 - r, z), v(xb, 0.72 + r, z), v(xa, 0.72 + r, z), 0xffffff, null, { uvRect: em });
+    }
   }
   // winder (crank housing + handle) on the right post, facing the near side
   b.box(NET.postX, 0.55, 0.06, 0.06, 0.12, 0.05, 0x101a14);

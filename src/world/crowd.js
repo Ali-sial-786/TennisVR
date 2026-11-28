@@ -1,56 +1,63 @@
-// The crowd: one InstancedMesh of ~60-triangle seated spectators. Shirt
-// colour comes from instanceColor; skin, hair/hat and trouser colours from
-// extra per-instance attributes picked per vertex by a "part" attribute.
-// All motion is in the vertex shader (idle sway, cheering bob, arms up), so
-// update() only writes two uniforms per frame.
+// The crowd: one InstancedMesh of 64-triangle seated spectators. Shirt
+// colour comes from instanceColor; skin, hair, hat and trouser colours from
+// per-instance attributes picked per vertex by a "part" id. Per instance the
+// vertex shader also poses the figure (lean, head turned toward the play,
+// arms on the lap / crossed / between the knees / on the armrest, cap brim
+// and long hair switched on or collapsed) and applies the baked sun/shade of
+// its seat. All motion is in the vertex shader (idle sway, cheering bob,
+// arms up), so update() only writes two uniforms per frame.
 import * as THREE from 'three';
 import { makeRng } from './textures.js';
+import { unitBox } from './builder.js';
 
+// A summer crowd: lots of white, light blue and navy, some pastels and a
+// few strong colours. [hex, weight]
 const SHIRTS = [
-  0xf2f2ee, 0xf2f2ee, 0xe8e4da, 0xdad6cc, 0x1e2a44, 0x2b3f66, 0x6f93c7, 0x9fc0e0, 0x222222, 0x3a3a3a,
-  0x7b7f86, 0xb43a32, 0xd8604c, 0xe9c14a, 0xf0d77c, 0x2f6b4f, 0x8bb88a, 0xd99ab0, 0xb7a58a, 0x553b6e,
-  0xe07b2f, 0x4a90a4,
+  [0xf4f4f0, 9], [0xebe8df, 7], [0xe2ddd0, 5],
+  [0xa9c8e8, 5], [0x8fb4dc, 4], [0xc5dbef, 4],
+  [0x1e2a44, 5], [0x2b3f66, 4], [0x34496e, 3],
+  [0x232323, 4], [0x3a3a3a, 3],
+  [0x8a8d92, 3], [0xb4b6b8, 4],
+  [0xcbb994, 3], [0xb7a58a, 3],
+  [0xf0b9c8, 3], [0xbfe3cf, 2], [0xf3e7a4, 2], [0xf6c9a8, 2],
+  [0xc83a32, 3], [0xe0644f, 3],
+  [0x2f6b4f, 2], [0x6e9e6a, 2],
+  [0xe9a23b, 2], [0x3f8f9a, 2],
 ];
+const SHIRT_TOTAL = SHIRTS.reduce((a, s) => a + s[1], 0);
 const SKINS = [0xf1c9a5, 0xe6b48f, 0xd9a27a, 0xc68b63, 0xa86e4a, 0x8a5636, 0x6b3f26, 0xf3d4b8];
-const HAIR = [0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0xb89464, 0x9a9690, 0xd9d3c7];
-const HATS = [0xf4f4f0, 0xe8dcc0, 0x1e2a44, 0xc23a30, 0x2f6b4f, 0xd8c79a];
-const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xb9ab8c, 0xd6d0c2, 0x3a3530, 0x5d6b7c, 0xf0eee8];
+const HAIR = [0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0xb89464, 0x9a9690, 0xd9d3c7, 0x2a1d16];
+const HATS = [0xf4f4f0, 0xf4f4f0, 0xe8dcc0, 0xd8c79a, 0x1e2a44, 0xc23a30, 0x26282c, 0x8fb4dc];
+const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xb9ab8c, 0xd6d0c2, 0x3a3530, 0x5d6b7c, 0xf0eee8, 0x6b7f99];
 
 // Build the person geometry. Origin: on the step floor at the seat's front
-// edge; the person faces +z, hips at seat height 0.45 m.
+// edge; the person faces +z, hips at seat height 0.45 m. Per vertex:
+// cInfo = (part, arm side, body group: 0 legs / 1 torso+arms / 2 head).
+// Parts: 0 shirt, 1 skin, 2 hair, 3 legs, 4 hat brim, 5 long hair, 6 crown
+// (hat if wearing one, else hair).
 function personGeometry() {
   const pos = [];
   const nor = [];
-  const part = [];
-  const arm = [];
+  const info = [];
   const v = new THREE.Vector3();
   const n = new THREE.Vector3();
   const nm = new THREE.Matrix3();
-  // add a geometry, optionally skipping BoxGeometry face groups
-  // (order +x, -x, +y, -y, +z, -z)
-  function add(geo, matrix, partFn, armSign = 0, skip = []) {
+  function add(geo, matrix, partFn, arm, body) {
     const g = geo.index ? geo.toNonIndexed() : geo;
     const p = g.attributes.position;
     const no = g.attributes.normal;
     nm.getNormalMatrix(matrix);
-    const groups = geo.groups && geo.groups.length ? geo.groups : [{ start: 0, count: p.count }];
-    for (let gi = 0; gi < groups.length; gi++) {
-      if (skip.includes(gi)) continue;
-      const { start, count } = groups[gi];
-      for (let i = start; i < start + count; i += 3) {
-        // per-face part so colour borders are crisp
-        const cx = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3;
-        const cy = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3;
-        const cz = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3;
-        const pt = typeof partFn === 'function' ? partFn(cx, cy, cz) : partFn;
-        for (let k = 0; k < 3; k++) {
-          v.fromBufferAttribute(p, i + k).applyMatrix4(matrix);
-          n.fromBufferAttribute(no, i + k).applyMatrix3(nm).normalize();
-          pos.push(v.x, v.y, v.z);
-          nor.push(n.x, n.y, n.z);
-          part.push(pt);
-          arm.push(armSign);
-        }
+    for (let i = 0; i < p.count; i += 3) {
+      const cx = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3;
+      const cy = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3;
+      const cz = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3;
+      const pt = typeof partFn === 'function' ? partFn(cx, cy, cz) : partFn;
+      for (let k = 0; k < 3; k++) {
+        v.fromBufferAttribute(p, i + k).applyMatrix4(matrix);
+        n.fromBufferAttribute(no, i + k).applyMatrix3(nm).normalize();
+        pos.push(v.x, v.y, v.z);
+        nor.push(n.x, n.y, n.z);
+        info.push(pt, arm, body);
       }
     }
   }
@@ -58,113 +65,187 @@ function personGeometry() {
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const t = new THREE.Vector3();
-  // torso: tapered box (wider at the shoulders), no bottom face
-  const torso = new THREE.BoxGeometry(1, 1, 1);
+  // torso: tapered box (wider, squarer at the shoulders), no bottom/back faces
+  const torso = unitBox([3, 5]).clone();
   const tp = torso.attributes.position;
   for (let i = 0; i < tp.count; i++) {
     const top = tp.getY(i) > 0;
-    tp.setX(i, tp.getX(i) * (top ? 0.4 : 0.31));
+    tp.setX(i, tp.getX(i) * (top ? 0.41 : 0.31));
     tp.setY(i, top ? 1.0 : 0.47);
-    tp.setZ(i, tp.getZ(i) * (top ? 0.2 : 0.23) + (top ? -0.23 : -0.2));
+    tp.setZ(i, tp.getZ(i) * (top ? 0.19 : 0.23) + (top ? -0.23 : -0.2));
   }
   torso.computeVertexNormals();
-  add(torso, m.identity(), 0, 0, [3]);
-  // head: low icosahedron; top and back faces are hair (or a hat)
+  add(torso, m.identity(), 0, 0, 1);
+  // head: low icosahedron; top faces are the crown (hat or hair), the back is hair
   const head = new THREE.IcosahedronGeometry(0.105, 0);
-  m.compose(t.set(0, 1.13, -0.2), q.identity(), s.set(0.95, 1.08, 1));
-  add(head, m, (x, y, z) => (y > 0.025 || z < -0.045 ? 2 : 1));
-  // arms: hang from the shoulders to the lap (no end caps)
-  const box = new THREE.BoxGeometry(1, 1, 1);
+  m.compose(t.set(0, 1.13, -0.2), q.identity(), s.set(0.93, 1.08, 1));
+  add(head, m, (x, y, z) => (y > 0.06 || (y > 0.02 && z < 0.01) ? 6 : z < -0.045 ? 2 : 1), 0, 2);
+  // cap brim (collapsed when no hat)
+  m.compose(t.set(0, 1.19, -0.1), q.identity(), s.set(0.19, 0.012, 0.13));
+  add(unitBox([0, 1, 4, 5]), m, 4, 0, 2);
+  // long hair over the shoulders (collapsed when short)
+  m.compose(t.set(0, 1.05, -0.245), q.identity(), s.set(0.215, 0.2, 0.1));
+  add(unitBox([2, 4, 5]), m, 5, 0, 2);
+  // arms: hang from the shoulders to the lap (no end caps, no inner face)
   for (const sgn of [-1, 1]) {
     const a = new THREE.Vector3(sgn * 0.215, 0.97, -0.21);
     const b = new THREE.Vector3(sgn * 0.19, 0.6, 0.03);
     const dir = b.clone().sub(a);
     q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
     m.compose(a.clone().add(b).multiplyScalar(0.5), q, s.set(0.085, dir.length(), 0.09));
-    add(box, m, 0, sgn, [2, 3]);
+    add(unitBox([2, 3, sgn < 0 ? 0 : 1]), m, 0, sgn, 1);
   }
   // thighs (both legs as one block) and shins
   m.compose(t.set(0, 0.52, 0.06), q.identity(), s.set(0.3, 0.13, 0.46));
-  add(box, m, 3, 0, [3, 5]);
+  add(unitBox([3, 5]), m, 3, 0, 0);
   m.compose(t.set(0, 0.26, 0.27), q.identity(), s.set(0.28, 0.48, 0.11));
-  add(box, m, 3, 0, [2, 3, 5]);
+  add(unitBox([2, 3, 5]), m, 3, 0, 0);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geo.setAttribute('cPart', new THREE.Float32BufferAttribute(part, 1));
-  geo.setAttribute('cArm', new THREE.Float32BufferAttribute(arm, 1));
+  geo.setAttribute('cInfo', new THREE.Float32BufferAttribute(info, 3));
   return geo;
 }
 
 const crowdVertPars = /* glsl */ `
-attribute float cPart;
-attribute float cArm;
+attribute vec3 cInfo;
 attribute vec3 iSkin;
 attribute vec3 iHair;
+attribute vec3 iHat;
 attribute vec3 iLegs;
-attribute vec2 iAnim;
+attribute vec4 iAnim; // phase, excitement, sun, ambient occlusion
+attribute vec4 iPose; // lean, head yaw, arm variant, flags (1 hat, 2 long hair)
 uniform float uTime;
 uniform float uCheer;
+uniform vec3 uHazeRange;
+varying vec2 vLight;
+varying float vHaze;
+vec3 rotX(vec3 r, float a) { float c = cos(a), s = sin(a); return vec3(r.x, r.y * c - r.z * s, r.y * s + r.z * c); }
+vec3 rotY(vec3 r, float a) { float c = cos(a), s = sin(a); return vec3(r.x * c + r.z * s, r.y, -r.x * s + r.z * c); }
+// rotate r taking unit u onto unit v (Rodrigues)
+vec3 rotTo(vec3 r, vec3 u, vec3 v) {
+  vec3 k = cross(u, v);
+  float s = length(k);
+  float c = dot(u, v);
+  if (s < 1e-4) return r;
+  k /= s;
+  return r * c + cross(k, r) * s + k * dot(k, r) * (1.0 - c);
+}
 `;
 const crowdVertMotion = /* glsl */ `
 #include <begin_vertex>
 {
+  float part = cInfo.x;
+  float arm = cInfo.y;
+  float body = cInfo.z;
   float ph = iAnim.x;
   float ch = uCheer * iAnim.y;
-  if (abs(cArm) > 0.5) {
-    vec3 piv = vec3(cArm * 0.215, 0.97, -0.21);
-    vec3 r = transformed - piv;
+  float hat = mod(iPose.w, 2.0);
+  float longHair = step(1.5, iPose.w);
+  vec3 headPivot = vec3(0.0, 1.13, -0.2);
+  if ((part > 3.5 && part < 4.5 && hat < 0.5) || (part > 4.5 && part < 5.5 && longHair < 0.5)) transformed = headPivot;
+  if (abs(arm) > 0.5) {
+    vec3 piv = vec3(arm * 0.215, 0.97, -0.21);
+    vec3 lap = vec3(arm * 0.19, 0.6, 0.03);
+    float v = iPose.z;
+    vec3 tgt = lap;
+    if (v > 0.5 && v < 1.5) tgt = vec3(-arm * 0.07, 0.79, -0.04);            // arms crossed
+    else if (v > 1.5 && v < 2.5) tgt = vec3(arm * 0.06, 0.53, 0.2);          // hands between the knees
+    else if (v > 2.5 && arm > 0.0) tgt = vec3(0.43, 0.62, -0.08);            // arm on the armrest
+    tgt = mix(tgt, lap, clamp(ch * 2.0, 0.0, 1.0));
+    vec3 u = lap - piv;
+    vec3 w = tgt - piv;
+    vec3 r = rotTo(transformed - piv, normalize(u), normalize(w)) * clamp(length(w) / length(u), 0.75, 1.1);
     float wave = sin(uTime * 9.0 + ph * 3.0);
-    float ang = -ch * (2.55 + 0.35 * wave);
-    float c = cos(ang);
-    float s = sin(ang);
-    r = vec3(r.x, r.y * c - r.z * s, r.y * s + r.z * c);
-    r.x += cArm * ch * 0.35 * max(r.y, 0.0);
+    r = rotX(r, -ch * (2.55 + 0.35 * wave));
+    r.x += arm * ch * 0.35 * max(r.y, 0.0);
     transformed = piv + r;
   }
+  if (body > 1.5) transformed = vec3(0.0, 1.02, -0.2) + rotY(transformed - vec3(0.0, 1.02, -0.2), iPose.y * (1.0 - ch * 0.6));
+  if (body > 0.5) transformed = vec3(0.0, 0.47, -0.2) + rotX(transformed - vec3(0.0, 0.47, -0.2), iPose.x * (1.0 - ch * 0.7));
   float above = max(transformed.y - 0.45, 0.0);
   transformed.x += 0.02 * sin(uTime * 0.7 + ph * 1.3) * above;
   transformed.z += 0.012 * sin(uTime * 0.53 + ph) * above;
   float lift = ch * (0.08 + 0.07 * abs(sin(uTime * 7.0 + ph * 2.0)));
   transformed.y += step(0.42, transformed.y) * lift;
+  vLight = iAnim.zw;
 }
 `;
 const crowdVertColor = /* glsl */ `
 #include <color_vertex>
-vColor.rgb = cPart < 0.5 ? vColor.rgb : (cPart < 1.5 ? iSkin : (cPart < 2.5 ? iHair : iLegs));
+{
+  float part = cInfo.x;
+  float hat = mod(iPose.w, 2.0);
+  vec3 crown = hat > 0.5 ? iHat : iHair;
+  vColor.rgb = part < 0.5 ? vColor.rgb : part < 1.5 ? iSkin : part < 2.5 ? iHair : part < 3.5 ? iLegs : part < 4.5 ? iHat : part < 5.5 ? iHair : crown;
+}
 `;
 
-// seats: [{x, y, z, yaw, row, centre, long}], extras: [{x,y,z,yaw, shirt, legs, excite}]
-export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242 } = {}) {
+// seats: [{x, y, z, yaw, row, centre, long, side?, section?, sun?, ao?}],
+// extras: [{x,y,z,yaw, shirt, legs, hair, excite}]
+export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242, hazeRange = null } = {}) {
   const rng = makeRng(seed);
-  const fill = quality === 'low' ? 0.4 : 0.74;
+  const fill = quality === 'low' ? 0.3 : 0.82;
+  // section fullness varies (cheap seats packed, a corporate block late back
+  // from lunch) and people come in groups: a two-state Markov chain along
+  // each row gives runs of occupied seats and gaps instead of salt-and-pepper
+  const sectionFill = new Map();
+  const secFill = (id) => {
+    if (!sectionFill.has(id)) sectionFill.set(id, 0.62 + rng() * 0.5);
+    return sectionFill.get(id);
+  };
   const chosen = [];
+  let prevOcc = false;
+  let prevKey = '';
+  const stay = 0.8;
   for (const s of seats) {
-    // fuller near the middle of each stand and in the lower rows
-    const p = fill * (0.6 + 0.4 * s.centre) * (1 - 0.025 * s.row) * (s.long ? 1 : 0.92);
-    if (rng() < p) chosen.push(s);
+    const key = `${s.side}:${s.row}:${s.section}`;
+    if (key !== prevKey) prevOcc = rng() < 0.5;
+    prevKey = key;
+    let p = fill * secFill(s.section ?? 0) * (0.62 + 0.38 * s.centre) * (1 - 0.022 * s.row) * (s.long ? 1 : 0.93);
+    // the courtside box on the umpire side: a thinner front block
+    if (s.side === 1 && s.row < 3 && Math.abs(s.along ?? 99) < 7) p *= 0.6;
+    p = Math.min(0.97, p);
+    const start = Math.min(1, (p * (1 - stay)) / Math.max(1e-3, 1 - p));
+    const occ = prevOcc ? rng() < stay : rng() < start;
+    prevOcc = occ;
+    if (occ) chosen.push(s);
   }
   const count = chosen.length + extras.length;
   const geo = personGeometry();
   const skin = new Float32Array(count * 3);
   const hair = new Float32Array(count * 3);
+  const hatC = new Float32Array(count * 3);
   const legs = new Float32Array(count * 3);
-  const anim = new Float32Array(count * 2);
+  const anim = new Float32Array(count * 4);
+  const pose = new Float32Array(count * 4);
   geo.setAttribute('iSkin', new THREE.InstancedBufferAttribute(skin, 3));
   geo.setAttribute('iHair', new THREE.InstancedBufferAttribute(hair, 3));
+  geo.setAttribute('iHat', new THREE.InstancedBufferAttribute(hatC, 3));
   geo.setAttribute('iLegs', new THREE.InstancedBufferAttribute(legs, 3));
-  geo.setAttribute('iAnim', new THREE.InstancedBufferAttribute(anim, 2));
+  geo.setAttribute('iAnim', new THREE.InstancedBufferAttribute(anim, 4));
+  geo.setAttribute('iPose', new THREE.InstancedBufferAttribute(pose, 4));
 
-  const uniforms = { uTime: { value: 0 }, uCheer: { value: 0 } };
+  const uniforms = {
+    uTime: { value: 0 },
+    uCheer: { value: 0 },
+    uHaze: { value: new THREE.Color(0xc4d4e4) },
+    uHazeRange: { value: hazeRange || new THREE.Vector3(30, 95, 0.13) },
+  };
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n' + crowdVertPars)
       .replace('#include <begin_vertex>', crowdVertMotion)
-      .replace('#include <color_vertex>', crowdVertColor);
+      .replace('#include <color_vertex>', crowdVertColor)
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uHaze;\nvarying vec2 vLight;\nvarying float vHaze;')
+      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vLight.x;\nreflectedLight.indirectDiffuse *= vLight.y;\n#include <aomap_fragment>')
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-crowd-v1';
+  mat.customProgramCacheKey = () => 'tennis-crowd-v2';
 
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.name = 'crowd';
@@ -176,28 +257,55 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242 
   const up = new THREE.Vector3(0, 1, 0);
   const c = new THREE.Color();
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+  const pickShirt = () => {
+    let r = rng() * SHIRT_TOTAL;
+    for (const [hexv, w] of SHIRTS) if ((r -= w) <= 0) return hexv;
+    return SHIRTS[0][0];
+  };
   const setRGB = (arr, i, hexv) => {
     c.set(hexv);
     arr[i * 3] = c.r;
     arr[i * 3 + 1] = c.g;
     arr[i * 3 + 2] = c.b;
   };
+  // a supporters' block in matching orange on the right-hand stand
+  const fanBlock = (s) => s.side === 0 && s.row >= 3 && s.row <= 6 && s.along > 2 && s.along < 6.6;
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const all = chosen.map((s) => ({ ...s, extra: false })).concat(extras.map((e) => ({ ...e, extra: true })));
   for (let i = 0; i < all.length; i++) {
     const s = all[i];
-    const k = s.extra ? 1 : 0.9 + rng() * 0.2;
-    q.setFromAxisAngle(up, s.yaw + (s.extra ? 0 : (rng() - 0.5) * 0.35));
-    m.compose(pp.set(s.x, s.y, s.z), q, sc.set(k, k * (0.95 + rng() * 0.1), k));
+    const child = !s.extra && rng() < 0.05;
+    const k = s.extra ? 1 : child ? 0.74 + rng() * 0.06 : 0.92 + rng() * 0.16;
+    // body turned a little toward centre court, head turned further
+    const toCentre = Math.atan2(-s.x, -s.z);
+    const off = wrap(toCentre - s.yaw);
+    const bodyYaw = s.extra ? s.yaw : s.yaw + off * 0.3 + (rng() - 0.5) * 0.2;
+    q.setFromAxisAngle(up, bodyYaw);
+    m.compose(pp.set(s.x, s.y, s.z), q, sc.set(k * (0.92 + rng() * 0.18), k * (0.95 + rng() * 0.1), k));
     mesh.setMatrixAt(i, m);
-    c.set(s.shirt != null ? s.shirt : pick(SHIRTS));
+    const fan = !s.extra && fanBlock(s) && rng() < 0.7;
+    c.set(s.shirt != null ? s.shirt : fan ? 0xe9772f : pickShirt());
     // slight per-person brightness variation so identical colours don't band
-    if (!s.extra) c.multiplyScalar(0.85 + rng() * 0.25);
+    if (!s.extra) c.multiplyScalar(0.86 + rng() * 0.2);
     mesh.setColorAt(i, c);
     setRGB(skin, i, pick(SKINS));
-    setRGB(hair, i, s.hair != null ? s.hair : rng() < 0.18 ? pick(HATS) : pick(HAIR));
+    setRGB(hair, i, s.hair != null ? s.hair : pick(HAIR));
+    const hat = !s.extra && rng() < (fan ? 0.5 : 0.27);
+    setRGB(hatC, i, fan && rng() < 0.6 ? 0xe9772f : pick(HATS));
     setRGB(legs, i, s.legs != null ? s.legs : pick(LEGS));
-    anim[i * 2] = rng() * 6.283;
-    anim[i * 2 + 1] = s.excite != null ? s.excite : rng() < 0.15 ? 0.15 : 0.5 + rng() * 0.5;
+    const longHair = !s.extra && !child && rng() < 0.36;
+    anim[i * 4] = rng() * 6.283;
+    anim[i * 4 + 1] = s.excite != null ? s.excite : rng() < 0.15 ? 0.15 : 0.5 + rng() * 0.5;
+    anim[i * 4 + 2] = s.sun != null ? s.sun : 1;
+    anim[i * 4 + 3] = s.ao != null ? s.ao : 1;
+    const r = rng();
+    const variant = s.extra ? 0 : r < 0.5 ? 0 : r < 0.68 ? 1 : r < 0.84 ? 2 : 3;
+    const lean = s.extra ? 0 : (variant === 2 ? 0.22 : 0) + (rng() - 0.45) * 0.22;
+    const headYaw = s.extra ? 0 : THREE.MathUtils.clamp(off * 0.6 + (rng() - 0.5) * 0.5, -0.75, 0.75);
+    pose[i * 4] = lean;
+    pose[i * 4 + 1] = headYaw;
+    pose[i * 4 + 2] = variant;
+    pose[i * 4 + 3] = (hat ? 1 : 0) + (longHair ? 2 : 0);
   }
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -209,6 +317,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242 
   return {
     mesh,
     count,
+    uniforms,
     cheer(lv = 1) {
       target = Math.max(target, THREE.MathUtils.clamp(lv, 0, 1));
     },

@@ -1,6 +1,8 @@
 // Throwaway visual test bench for the world: ?surface=hard|clay|grass
 // &quality=high|low &view=baseline|broadcast|net|lines|crowd|ball|chair
-// &cheer=1 &clean=1 (hide stats). Orbit with the mouse.
+// &cheer=1 &clean=1 (hide stats) &ball=x,y,z (pin the ball). Orbit with the mouse.
+// views also: wall (back-wall branding), people (corner officials/media),
+// tunnel, roof, stand (crowd close-up), vr (headset-wide from the baseline).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createWorld } from '../src/world/world.js';
@@ -19,7 +21,9 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
 
+const tLoad = performance.now();
 const world = createWorld(scene, { surface, quality });
+window.__loadMs = Math.round(performance.now() - tLoad);
 window.world = world;
 if (q.get('hemi')) world.lights.hemi.intensity = +q.get('hemi');
 if (q.get('sun')) world.lights.sun.intensity = +q.get('sun');
@@ -58,7 +62,15 @@ for (const [x, z, s] of [[1.5, -9.5, 28], [-2.2, -10.8, 22], [0.4, -5.9, 35], [-
 
 const views = {
   baseline: { pos: [0.4, 1.7, 12.6], look: [0, 0.8, 0], fov: 75 },
-  broadcast: { pos: [0, 8.6, 24.2], look: [0, 0, -1.2], fov: 42 },
+  broadcast: { pos: [0, 8.7, 23.3], look: [0, 0, 2.2], fov: 43 }, // the game's main TV camera
+  wall: { pos: [1.5, 1.7, 9.5], look: [0.3, 1.1, -18.3], fov: 38 },
+  people: { pos: [3.2, 1.7, -9.5], look: [7.4, 0.7, -17.2], fov: 55 },
+  tunnel: { pos: [-3.5, 1.7, -8], look: [-9.1, 1.4, -14.6], fov: 55 },
+  roof: { pos: [-2, 1.7, 8], look: [6, 9, -10], fov: 70 },
+  post: { pos: [4.6, 1.3, 1.6], look: [5.9, 0.95, 0], fov: 50 }, // net tape print + post plate
+  stand: { pos: [-1.5, 1.7, 6], look: [-12, 4.8, 2.5], fov: 45 },
+  quest: { pos: [0.6, 1.7, 12.4], look: [0, 0.9, -12], fov: 32 }, // Quest 3 pixel density (~25 px/deg) toward the far baseline
+  vr: { pos: [0.6, 1.7, 12.4], look: [0, 1.0, -18.3], fov: 90 }, // roughly the headset's field of view
   net: { pos: [2.3, 1.25, 1.7], look: [0.6, 0.75, 0], fov: 60 },
   lines: { pos: [3.0, 1.6, 13.4], look: [4.1, 0, 10.2], fov: 60 },
   crowd: { pos: [4, 1.7, 8], look: [-12, 5, -6], fov: 60 },
@@ -83,7 +95,8 @@ let last = performance.now();
 let time = 0;
 let frames = 0;
 const stats = document.getElementById('stats');
-const sim = q.get('static') !== null; // keep the ball still for close-ups
+const sim = q.get('static') !== null || q.get('ball') !== null; // keep the ball still for close-ups
+if (q.get('ball')) ballPos.fromArray(q.get('ball').split(',').map(Number));
 function frame() {
   const now = performance.now();
   const dt = Math.min((now - last) / 1000, 0.05);
@@ -115,7 +128,33 @@ function frame() {
     window.__stats = { calls: i.calls, triangles: i.triangles, crowd: world.crowdCount };
   }
   if (frames === 2 && q.get('swap')) world.setSurface(q.get('swap'));
-  if (frames === 4) window.__ready = true;
+  if (frames === 4) {
+    // venue-only numbers: hide the ball and the stand-in board for one render
+    ball.group.visible = false;
+    world.scoreboard.visible = false;
+    renderer.render(scene, camera);
+    const i = renderer.info.render;
+    window.__venue = { calls: i.calls, triangles: i.triangles };
+    let tex = 0;
+    const seen = new Set();
+    scene.traverse((o) => {
+      const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of mats) {
+        for (const k of Object.keys(m)) if (m[k] && m[k].isTexture) seen.add(m[k]);
+        if (m.uniforms) for (const u of Object.values(m.uniforms)) if (u.value && u.value.isTexture) seen.add(u.value);
+        if (m.userData && m.userData.textures) for (const t of m.userData.textures) seen.add(t);
+      }
+    });
+    for (const t of seen) {
+      const img = t.image;
+      if (img && img.width) tex += img.width * img.height * 4 * (t.generateMipmaps ? 4 / 3 : 1);
+    }
+    window.__venue.texMB = +(tex / 1048576).toFixed(1);
+    window.__venue.textures = [...seen].map((t) => (t.image ? t.image.width + 'x' + t.image.height : '?'));
+    ball.group.visible = true;
+    world.scoreboard.visible = true;
+    window.__ready = true;
+  }
   requestAnimationFrame(frame);
 }
 addEventListener('resize', () => {

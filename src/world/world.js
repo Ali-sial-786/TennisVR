@@ -1,21 +1,26 @@
-// The show court: assembles court surface, net, windscreens, stands and
-// crowd, furniture, sky and light into one group, and exposes the few things
-// the game drives at run time (surface swap, bounce marks, crowd cheer).
+// The show court of the (fictional) TENNISVR OPEN: assembles court surface,
+// net, windscreens, stands and crowd, furniture and the people on court, sky
+// and light into one group, and exposes the few things the game drives at
+// run time (surface swap, bounce marks, crowd cheer).
 //
-// Draw-call budget (Quest 3): sky 1, ground 1, windscreens 1, all static
-// furniture/stands/tape/posts merged into 1, net 1, crowd 1 (instanced),
+// Draw-call budget (Quest 3): sky 1, ground 1, windscreens 1, everything
+// static (stands, roof, truss, flags, furniture, signage, officials, ball
+// kids, media) merged into 1 atlas-textured mesh, net 1, crowd 1 (instanced),
 // marks 1, dust 1 — 8 draws for the whole venue, so characters and UI keep
-// almost the entire budget. No shadow maps: shadows are baked into the ground.
+// almost the entire budget. No shadow maps: sun and shade are baked (ground
+// texture, per-vertex on the venue, per-instance on the crowd) from one set
+// of occluders (sunlight.js), so they agree.
 import * as THREE from 'three';
 import { SURFACES } from '../core/constants.js';
 import { MeshBuilder } from './builder.js';
 import { createCourt, SURFACE_LOOK } from './court.js';
 import { createNetMesh, addNetHardware } from './net.js';
-import { createStadium } from './stadium.js';
+import { createStadium, createVenueMaterial } from './stadium.js';
 import { createCrowd } from './crowd.js';
 import { createSky } from './sky.js';
 import { createMarks } from './marks.js';
-import { SUN_DIR, UMPIRE } from './layout.js';
+import { createAtlas, PLAIN_UV } from './branding.js';
+import { SUN_DIR } from './layout.js';
 
 export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) {
   const group = new THREE.Group();
@@ -37,26 +42,27 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
   sky.mesh.renderOrder = 10; // after every opaque so depth rejects it
   group.add(sky.mesh);
 
-  const court = createCourt({ surface, quality });
-  group.add(court.mesh);
-
-  // ---- merged static furniture
-  const b = new MeshBuilder();
-  const stadium = createStadium({ quality });
+  // ---- merged static venue (one draw), textured by the branding atlas
+  const atlas = createAtlas();
+  const venueMat = createVenueMaterial(atlas);
+  const b = new MeshBuilder({ plainUv: PLAIN_UV });
+  const stadium = createStadium({ quality, atlas });
   const seats = [];
   stadium.build(b, seats);
   addNetHardware(b);
   const scoreboard = stadium.scoreboardAnchor(b);
-  const props = b.build(new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const props = b.build(venueMat.material);
   props.name = 'venue';
   group.add(props, stadium.windscreens, scoreboard);
+
+  // the court after the venue: its baked shadows include the people on court
+  const court = createCourt({ surface, quality, casters: stadium.casters });
+  group.add(court.mesh);
 
   const net = createNetMesh();
   group.add(net);
 
-  // crowd + chair umpire (an extra crowd instance on the chair, facing the court)
-  const umpire = { x: UMPIRE.x + 0.22, y: UMPIRE.seatY + 0.04 - 0.45, z: UMPIRE.z, yaw: Math.PI / 2, shirt: 0x1c2740, legs: 0x2a2d33, hair: 0x3a2c22, excite: 0 };
-  const crowd = createCrowd(seats, { quality, extras: [umpire] });
+  const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value });
   group.add(crowd.mesh);
 
   const marks = createMarks({ quality });
@@ -67,7 +73,9 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
     if (!SURFACES[id]) id = 'hard';
     current = id;
     court.setSurface(id);
-    stadium.windscreens.material.color.set(SURFACE_LOOK[id].windscreen);
+    const look = SURFACE_LOOK[id];
+    stadium.windscreens.material.color.set(look.windscreen);
+    venueMat.uniforms.uAccent.value.set(look.accent);
     marks.setSurface(id);
   }
   setSurface(surface);
@@ -92,6 +100,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
     },
     update(dt, time) {
       crowd.update(dt, time);
+      venueMat.uniforms.uTime.value = time;
       sky.update(dt);
       marks.update(dt);
     },

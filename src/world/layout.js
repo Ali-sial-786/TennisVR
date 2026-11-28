@@ -35,6 +35,28 @@ export const rowFront = (i) => STANDS.start + i * STANDS.rowDepth;
 export const STAND_TOP = rowFloor(STANDS.rows - 1);
 export const STAND_BACK = rowFront(STANDS.rows);
 
+// Vomitories (stair tunnels into the stands) at these long-side aisles,
+// cutting rows VOM.rows; the opening is in the riser in front of row VOM.back.
+export const VOM = Object.freeze({ aisles: [-7.5, 7.5], rows: [2, 3, 4], half: 1.3, floorRow: 1, back: 5 });
+
+// Roof: a cantilevered canopy over the back of every stand. Its edge sweeps
+// up toward the near-right corner (the main stand), so in the afternoon sun
+// the roof throws a soft diagonal shadow edge across the near-right corner.
+export const ROOF = Object.freeze({ inner: STAND_BACK - 3.0, outer: STAND_BACK, base: STAND_TOP + 2.9, fascia: 0.7, thick: 0.95, rise: 8 });
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+export function roofRise(x, z) {
+  const X = BOUNDS.x + ROOF.outer;
+  const Z = BOUNDS.z + ROOF.outer;
+  return ROOF.rise * clamp01((x / X + 1) / 2) * clamp01((z / Z + 1) / 2);
+}
+// height of the canopy underside above (x, z)
+export const roofY = (x, z) => ROOF.base + roofRise(x, z);
+
+// Broadcast platform on the near stand, behind the baseline (the game's
+// main TV camera sits at about (0, 8.7, 23.3), just in front of its rail).
+// d = distance behind the near wall.
+export const CAMERA_PLATFORM = Object.freeze({ x0: -2.7, x1: 2.7, d0: 4.7, d1: 6.6, deck: 7.32 });
+
 // Umpire chair beside the left net post (x < 0), facing the court (+x).
 export const UMPIRE = Object.freeze({ x: -7.35, z: 0, seatY: 2.05, width: 0.8, depth: 0.8 });
 // Player benches either side of the umpire chair, facing the court.
@@ -42,13 +64,45 @@ export const BENCHES = Object.freeze([
   { x: -8.15, z: -2.6, length: 1.6 },
   { x: -8.15, z: 2.6, length: 1.6 },
 ]);
-// Line-judge chairs in the back corners, facing the court.
+// Line-judge chairs: back corners (facing the court) and both side walls
+// level with the service lines (facing across the court). yaw: local +z is
+// the direction the chair faces.
 export const LINE_CHAIRS = Object.freeze([
   { x: -7.9, z: -17.6, yaw: 0 },
   { x: 7.9, z: -17.6, yaw: 0 },
   { x: -7.9, z: 17.6, yaw: Math.PI },
   { x: 7.9, z: 17.6, yaw: Math.PI },
+  { x: 8.72, z: -6.4, yaw: -Math.PI / 2 },
+  { x: 8.72, z: 6.4, yaw: -Math.PI / 2 },
+  { x: -8.72, z: -6.6, yaw: Math.PI / 2 },
+  { x: -8.72, z: 6.6, yaw: Math.PI / 2 },
 ]);
+
+// Ball kids: kneeling by the net posts (clear of the umpire chair) and
+// standing in the back corners, all well outside the doubles lines.
+export const BALL_KIDS = Object.freeze([
+  { x: 6.95, z: 0.75, yaw: -Math.PI / 2, pose: 'kneel' },
+  { x: 6.95, z: -0.75, yaw: -Math.PI / 2, pose: 'kneel' },
+  { x: -6.55, z: 0.95, yaw: Math.PI / 2, pose: 'kneel' },
+  { x: -6.55, z: -0.95, yaw: Math.PI / 2, pose: 'kneel' },
+  { x: 8.6, z: -17.85, yaw: -0.35, pose: 'stand' },
+  { x: -8.6, z: -17.85, yaw: 0.35, pose: 'stand' },
+  { x: 8.6, z: 17.85, yaw: Math.PI + 0.35, pose: 'stand' },
+  { x: -8.6, z: 17.85, yaw: Math.PI - 0.35, pose: 'stand' },
+]);
+
+// Court-level media: photographers' pit in the far-right corner, a TV
+// camera on a tripod in the far-left corner, an official by the tunnel.
+export const PHOTOGRAPHERS = Object.freeze([
+  { x: 6.05, z: -17.9, yaw: -0.25 },
+  { x: 6.75, z: -17.95, yaw: -0.4 },
+  { x: 7.3, z: -17.55, yaw: -0.55 },
+]);
+export const TV_CAMERA = Object.freeze({ x: -6.55, z: -17.45, yaw: 0.3 });
+export const OFFICIAL = Object.freeze({ x: -8.7, z: -12.55, yaw: Math.PI / 2 + 0.3 });
+
+// Players' tunnel through the left side wall near the far end.
+export const TUNNEL = Object.freeze({ z: -14.6, width: 2.2, height: 2.45, depth: 3.6 });
 
 // Scoreboard on the front of the far stand, left of centre, above the
 // windscreen, angled to face the near baseline. 4 m × 2 m (2:1) so the

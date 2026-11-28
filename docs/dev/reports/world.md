@@ -21,3 +21,13 @@ Integrator notes:
 - Sun comes from behind the near player's right (world.sunDirection); world.lights.sun/hemi light the characters too (they are added to the scene by createWorld).
 - Umpire chair at x ≈ -7.35, z = 0; benches x = -8.15, z = ±2.6 (no collision).
 - Preview page: tools/world-preview.html?surface=&quality=&view=baseline|broadcast|net|lines|crowd|ball|chair|far|top|side
+
+## Venue polish pass (later)
+- Still 8 draw calls; 83.6k triangles (high), 56.3k (low); ~21.6 MB GPU textures (high). createWorld takes 160–330 ms on desktop.
+- Fictional "TENNISVR OPEN" branding baked into one 1024² atlas; chair umpire, line judges, ball kids, photographers and camera
+  operators merged into the venue mesh (static, no collision, outside the playing area); richer crowd (975 people, baked sun/shade);
+  vomitories, planters, players' tunnel, TV platform, roof truss, flags; per-surface wall/accent colours and wear; baked roof shadow.
+- New files: src/world/branding.js, figures.js, sunlight.js. API and return shape of createWorld unchanged.
+- Main TV camera (0, 8.7, 23.3) sits above the platform rail. Right wall is at x = 9.145 (replay cameras must stay inside it).
+- If the ball needs more contrast against the back-wall lettering: lower LOGO_TINT in stadium.js.
+- Preview: tools/world-preview.html has views wall, people, tunnel, roof, stand, post, vr, quest and &ball=x,y,z.

@@ -11,15 +11,20 @@ import * as THREE from 'three';
 import { COURT, NET, SURFACES, netHeightAt } from '../core/constants.js';
 import { makeRng, makeCanvas, canvasTexture, blob, grainPattern, hex, fbmTile } from './textures.js';
 import { WALL, shadowOffset, UMPIRE, BENCHES, LINE_CHAIRS } from './layout.js';
+import { occluders, projectToGround, SHADOW_LEVEL } from './sunlight.js';
+import { paintWordmark } from './branding.js';
 
 const W = WALL.x;
 const L = WALL.z;
 
 // Per-surface shading parameters (detail strength, line dust, ...).
+// windscreen: wall tint; accent: seats, chairs, signage backgrounds, fascia.
+// Hard: blue court on green, deep blue walls. Clay: terracotta with bottle-
+// green walls. Grass: green on green with dark forest-green walls.
 export const SURFACE_LOOK = Object.freeze({
-  hard: { detailScale: 1.7, detail: 0.1, detail2: 0.05, lineDust: 0.0, windscreen: 0x1d3461, markColor: 0xd8dcc8 },
-  clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x21443a, markColor: 0x7a2c14 },
-  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x22432e, markColor: 0x2c5222 },
+  hard: { detailScale: 1.7, detail: 0.1, detail2: 0.05, lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8 },
+  clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14 },
+  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222 },
 });
 
 // Line rectangles in |x|,|z| space (mirror symmetric). Lower bounds are
@@ -124,15 +129,38 @@ function baselineSpot(rng, end, spreadX = 2.6, depth = 1.6) {
   return [x, z];
 }
 
+// The tournament logotype painted on the surround behind each baseline in the
+// court colour (reads upright from the opposite end, like the painted names
+// on real hard courts).
+function paintApron(g, s) {
+  const w = 9;
+  const h = 1.4;
+  const z = COURT.halfLength + 3.3;
+  const col = hex(s.court);
+  g.save();
+  g.globalAlpha = 0.9;
+  paintWordmark(g, -w / 2, -z - h / 2, w, h, col, { emblem: true });
+  g.translate(0, z);
+  g.rotate(Math.PI);
+  paintWordmark(g, -w / 2, -h / 2, w, h, col, { emblem: true });
+  g.restore();
+}
+
 function paintHard(g, s, rng) {
   fillCourt(g, s);
   tonal(g, rng, 60, 0.8, 3.5, 0.012);
-  // worn acrylic behind the baselines (lighter, slightly grey)
+  paintApron(g, s);
+  // worn acrylic behind the baselines (lighter, slightly grey), a polished
+  // band right along the baseline where the players push off
   for (const end of [-1, 1]) {
-    blob(g, 0, end * 12.5, 3.2, 1.5, 'rgba(200,210,220,A)', 0.07);
+    blob(g, 0, end * 12.5, 3.2, 1.5, 'rgba(200,210,220,A)', 0.05);
     blob(g, 0, end * 12.1, 1.5, 0.7, 'rgba(210,215,225,A)', 0.05);
+    for (let i = 0; i < 26; i++) {
+      const x = (rng() + rng() - 1) * 4.2;
+      blob(g, x, end * (COURT.halfLength + (rng() - 0.3) * 0.9), 0.5 + rng() * 0.9, 0.18 + rng() * 0.3, 'rgba(205,212,222,A)', 0.025 + rng() * 0.03, (rng() - 0.5) * 0.3);
+    }
     // rubber sole marks: short soft dark smudges
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 160; i++) {
       const [x, z] = baselineSpot(rng, end, 3.2, 2.2);
       g.strokeStyle = `rgba(20,24,30,${0.03 + rng() * 0.05})`;
       g.lineWidth = 0.05 + rng() * 0.06;
@@ -160,6 +188,25 @@ function paintHard(g, s, rng) {
       z = (rng() < 0.5 ? -1 : 1) * (7 + rng() * 4.8);
     }
     blob(g, x, z, 0.035 + rng() * 0.03, 0.08 + rng() * 0.1, 'rgba(225,230,190,A)', 0.04 + rng() * 0.07, (rng() - 0.5) * 0.6);
+  }
+  // felt fluff skids just inside the service lines: thin streaks along the
+  // ball's path (z), greenish-yellow, fading out
+  for (let i = 0; i < 140; i++) {
+    const end = rng() < 0.5 ? -1 : 1;
+    const x = (rng() * 2 - 1) * COURT.singlesHalf * 0.9;
+    const z = end * (COURT.serviceLine - 0.2 - Math.pow(rng(), 1.5) * 2.2);
+    const len = 0.12 + rng() * 0.22;
+    g.save();
+    g.translate(x, z);
+    g.rotate((rng() - 0.5) * 0.35);
+    const gr = g.createLinearGradient(0, -len * end, 0, len * end);
+    const a = 0.05 + rng() * 0.08;
+    gr.addColorStop(0, 'rgba(214,224,150,0)');
+    gr.addColorStop(0.35, `rgba(214,224,150,${a})`);
+    gr.addColorStop(1, 'rgba(214,224,150,0)');
+    g.fillStyle = gr;
+    g.fillRect(-0.025, -len, 0.05, 2 * len);
+    g.restore();
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
@@ -192,10 +239,23 @@ function paintClay(g, s, rng) {
       g.stroke();
     }
   }
+  // drag-mat passes: long straight bands across the court (along x), each
+  // with fine parallel bristle lines, overlapping slightly at the turns
+  for (let z = -L + 0.2; z < L; z += 1.8) {
+    const zz = z + (rng() - 0.5) * 0.2;
+    g.fillStyle = rng() < 0.5 ? 'rgba(255,215,175,0.03)' : 'rgba(95,32,10,0.03)';
+    g.fillRect(-W, zz, 2 * W, 1.75);
+    for (let k = 0; k < 14; k++) {
+      g.fillStyle = k % 2 ? 'rgba(255,220,185,0.035)' : 'rgba(85,28,8,0.035)';
+      g.fillRect(-W, zz + k * 0.125 + rng() * 0.03, 2 * W, 0.018 + rng() * 0.02);
+    }
+  }
   for (const end of [-1, 1]) {
-    // compacted, darker, smoother zone where the players live
-    blob(g, 0, end * 12.4, 4.2, 1.7, 'rgba(110,40,15,A)', 0.14);
-    blob(g, 0, end * 12.0, 2.0, 0.8, 'rgba(100,35,12,A)', 0.1);
+    // the swept, dusty, lighter zone behind the baseline where players slide
+    blob(g, 0, end * 13.0, 4.6, 1.9, 'rgba(232,160,118,A)', 0.2);
+    blob(g, 0, end * 12.5, 2.6, 0.9, 'rgba(238,172,130,A)', 0.14);
+    // compacted darker strip right on the baseline
+    blob(g, 0, end * 11.95, 3.4, 0.35, 'rgba(110,40,15,A)', 0.12);
     // slide marks: long streaks mostly along x, lighter grit pushed aside
     for (let i = 0; i < 70; i++) {
       const [x, z] = baselineSpot(rng, end, 3.4, 2.0);
@@ -241,9 +301,15 @@ function paintGrass(g, s, rng) {
     g.fillRect(-W, i * stripe, 2 * W, stripe);
   }
   tonal(g, rng, 90, 0.6, 3, 0.035);
-  // a gently worn centre lane and the T
+  // a gently worn centre lane and the T, where serve-volleyers land
   for (const end of [-1, 1]) {
-    blob(g, 0, end * 6.4, 1.6, 0.9, 'rgba(190,200,120,A)', 0.12);
+    blob(g, 0, end * 6.4, 1.6, 0.9, 'rgba(190,200,120,A)', 0.14);
+    blob(g, 0, end * 6.6, 0.75, 0.55, 'rgba(165,160,98,A)', 0.3);
+    for (let i = 0; i < 70; i++) {
+      const x = (rng() + rng() - 1) * 1.1;
+      const z = end * (6.6 + (rng() + rng() - 1) * 0.8);
+      blob(g, x, z, 0.06 + rng() * 0.14, 0.05 + rng() * 0.1, rng() < 0.6 ? 'rgba(150,140,92,A)' : 'rgba(140,148,80,A)', 0.2 + rng() * 0.3, rng() * 3);
+    }
   }
   // baseline wear: dry yellow-green halo, then bare earth broken up with tufts
   for (const end of [-1, 1]) {
@@ -345,7 +411,56 @@ function paintDetail(id) {
 
 // Baked lighting for the ground. R: sun visibility (1 lit, 0 shadow).
 // G: ambient occlusion. Painted with 'darken' so overlapping shadows don't double.
-function paintShadows(quality) {
+// Project the venue occluders (walls with the front row, back walls, the
+// sweeping roof) onto the ground, one soft layer per kind: the farther the
+// occluder, the wider its penumbra.
+function paintVenueShadows(g, cw, ch) {
+  const groups = { wall: 0.07, crowd: 0.16, back: 0.45, roof: 0.45 };
+  const occ = occluders();
+  const hasFilter = 'filter' in g;
+  for (const [kind, blurM] of Object.entries(groups)) {
+    const layer = makeCanvas(cw, ch);
+    const lg = layer.getContext('2d');
+    lg.setTransform(g.getTransform());
+    lg.fillStyle = '#fff';
+    lg.fillRect(-W - 2, -L - 2, 2 * W + 4, 2 * L + 4);
+    lg.globalCompositeOperation = 'darken';
+    let any = false;
+    for (const q of occ) {
+      if (q.kind !== kind) continue;
+      const pts = q.pts.map(projectToGround);
+      // skip shadows that land entirely outside the walls
+      if (pts.every(([x, z]) => Math.abs(x) > W + 0.5 || Math.abs(z) > L + 0.5)) {
+        const xs = pts.map((p) => p[0]);
+        const zs = pts.map((p) => p[1]);
+        const crosses = Math.min(...xs) < W && Math.max(...xs) > -W && Math.min(...zs) < L && Math.max(...zs) > -L;
+        if (!crosses) continue;
+      }
+      const v = 1 - q.opacity * (1 - SHADOW_LEVEL);
+      lg.fillStyle = `rgb(${Math.round(v * 255)},255,255)`;
+      lg.beginPath();
+      hull(pts).forEach(([x, z], i) => (i ? lg.lineTo(x, z) : lg.moveTo(x, z)));
+      lg.closePath();
+      lg.fill();
+      // a thin outline in the same tone closes the antialiased seams
+      // between neighbouring roof segments
+      lg.strokeStyle = lg.fillStyle;
+      lg.lineWidth = 0.08;
+      lg.stroke();
+      any = true;
+    }
+    if (!any) continue;
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'darken';
+    if (hasFilter) g.filter = `blur(${Math.max(0.5, blurM * (cw / (2 * W))).toFixed(1)}px)`;
+    g.drawImage(layer, 0, 0);
+    g.restore();
+  }
+  if (hasFilter) g.filter = 'none';
+}
+
+function paintShadows(quality, casters = []) {
   const cw = quality === 'low' ? 256 : 512;
   const { c, g, ppm } = worldCanvas(cw, cw * 2);
   g.fillStyle = '#ffffff';
@@ -359,27 +474,9 @@ function paintShadows(quality) {
   const off = shadowOffset;
 
   g.globalCompositeOperation = 'darken';
-  // --- sun shadows of the walls (with the front-row crowd above them)
-  blur(0.14);
-  const hw = WALL.height + 0.5;
-  const o = off(hw);
-  g.fillStyle = sun(0.12);
-  // right wall (x = +W) throws its shadow toward -x
-  g.beginPath();
-  g.moveTo(W + 1, -L - 1);
-  g.lineTo(W + 1, L + 1);
-  g.lineTo(W + o.x, L + 1 + o.z);
-  g.lineTo(W + o.x, -L - 1 + o.z);
-  g.closePath();
-  g.fill();
-  // near wall (z = +L) throws its shadow toward -z
-  g.beginPath();
-  g.moveTo(-W - 1, L + 1);
-  g.lineTo(W + 1, L + 1);
-  g.lineTo(W + 1 + o.x, L + o.z);
-  g.lineTo(-W - 1 + o.x, L + o.z);
-  g.closePath();
-  g.fill();
+  // --- venue: walls, front row, roof
+  paintVenueShadows(g, cw, cw * 2);
+  g.globalCompositeOperation = 'darken';
 
   // --- net: translucent mesh band, the tape line, posts, sticks, strap
   blur(0.03);
@@ -447,7 +544,19 @@ function paintShadows(quality) {
     box(b.x - 0.3, b.x - 0.22, b.z - b.length / 2, b.z + b.length / 2, 0.45, 1.0, 0.35);
     box(b.x - 0.45, b.x + 0.45, b.z - b.length / 2 - 0.2, b.z + b.length / 2 + 0.2, 2.1, 2.15, 0.35); // canopy
   }
-  for (const lc of LINE_CHAIRS) box(lc.x - 0.25, lc.x + 0.25, lc.z - 0.25, lc.z + 0.25, 0, 1.0, 0.35);
+  for (const lc of LINE_CHAIRS) box(lc.x - 0.25, lc.x + 0.25, lc.z - 0.25, lc.z + 0.25, 0, 0.95, 0.4);
+  // people and cameras around the court: soft capsules along the sun
+  blur(0.1);
+  g.lineCap = 'round';
+  for (const c of casters) {
+    const p = off(c.h);
+    g.strokeStyle = sun(0.38);
+    g.lineWidth = 2 * c.r;
+    g.beginPath();
+    g.moveTo(c.x, c.z);
+    g.lineTo(c.x + p.x * 0.92, c.z + p.z * 0.92);
+    g.stroke();
+  }
 
   // --- ambient occlusion
   g.globalCompositeOperation = 'multiply';
@@ -488,6 +597,7 @@ function paintShadows(quality) {
   g.fillRect(ux0 - 0.05, uz0 - 0.05, U.width + 0.1, U.depth + 0.1);
   for (const b of BENCHES) g.fillRect(b.x - 0.32, b.z - b.length / 2 - 0.05, 0.62, b.length + 0.1);
   for (const lc of LINE_CHAIRS) g.fillRect(lc.x - 0.25, lc.z - 0.25, 0.5, 0.5);
+  for (const c of casters) blob(g, c.x, c.z, c.r * 1.6, c.r * 1.6, 'rgba(255,150,255,A)', 0.8);
   if (hasFilter) g.filter = 'none';
   g.globalCompositeOperation = 'source-over';
   return canvasTexture(c, { srgb: false, anisotropy: 4 });
@@ -515,13 +625,13 @@ function hull(pts) {
 
 // ---------------------------------------------------------------- assembly
 
-export function createCourt({ surface = 'hard', quality = 'high' } = {}) {
+export function createCourt({ surface = 'hard', quality = 'high', casters = [] } = {}) {
   const geo = new THREE.PlaneGeometry(2 * W, 2 * L, 1, 1);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   const uniforms = {
     uDetail: { value: null },
-    uShadow: { value: paintShadows(quality) },
+    uShadow: { value: paintShadows(quality, casters) },
     uDetailScale: { value: 1 },
     uDetailAmt: { value: new THREE.Vector3() },
     uLineColor: { value: new THREE.Color() },
@@ -539,6 +649,7 @@ export function createCourt({ surface = 'hard', quality = 'high' } = {}) {
       .replace('#include <aomap_fragment>', groundFragLight);
   };
   mat.customProgramCacheKey = () => 'tennis-ground-v1';
+  mat.userData.textures = [uniforms.uShadow.value];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'court';
   mesh.userData.uniforms = uniforms;
@@ -553,9 +664,13 @@ export function createCourt({ surface = 'hard', quality = 'high' } = {}) {
     current = id;
     if (!cache[id]) cache[id] = { map: paintSurface(id, quality), detail: paintDetail(id) };
     const look = SURFACE_LOOK[id];
+    // free the previous surface's GPU copy (its canvas stays cached, so a
+    // switch back re-uploads without repainting)
+    if (mat.map && mat.map !== cache[id].map) mat.map.dispose();
     mat.map = cache[id].map;
     mat.needsUpdate = true;
     uniforms.uDetail.value = cache[id].detail;
+    mat.userData.textures = [uniforms.uShadow.value, cache[id].detail];
     uniforms.uDetailScale.value = look.detailScale;
     uniforms.uDetailAmt.value.set(look.detail, look.detail2, look.lineDust);
     uniforms.uLineColor.value.set(SURFACES[id].line);

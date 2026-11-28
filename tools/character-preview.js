@@ -8,6 +8,7 @@
 //   &y=0.9 &dx=0.1 &dz=-0.1   contact height and side/forward offsets from nominal
 //   &cam=tq|side|left|front|back|top   &hand=right|left   &spin=0.5 &power=0.75
 //   &size=320 (tile px)  &cols=4  &trail=0 (hide racket-head path)
+//   &t0=-0.3     start the stroke late (rushed) at this time
 //
 // Frozen frames are simulated from scratch at a fixed 1/120 s step, so a
 // capture is deterministic. window.__ready is set once the frame is drawn.
@@ -76,7 +77,7 @@ function setCamera(name, focus) {
     left: [4.6, 1.3, 0.25],
     front: [0, 1.45, 4.8],
     back: [0, 1.7, -4.8],
-    top: [0.01, 6.5, 0.4],
+    top: [0.01, 4.2, 0.4],
   };
   const p = presets[name] || presets.tq;
   const s = hand === 'left' && name !== 'front' && name !== 'back' && name !== 'top' ? -1 : 1;
@@ -154,7 +155,7 @@ function simulate(clipName, t) {
     pose.lookAt.copy(C);
     const s = strokeFor(type, C);
     pose.stroke = s;
-    const start = strokeStart(type);
+    const start = q.has('t0') ? Number(q.get('t0')) : strokeStart(type);
     const n = Math.round((t - start) / DT);
     const release = new THREE.Vector3();
     for (let i = 0; i <= n; i++) {
@@ -257,8 +258,8 @@ function focusOf(res) {
 const SX = hand === 'right' ? -1 : 1; // world x of the hitting side (player faces +z)
 const RALLY = (() => {
   const items = [
-    { type: 'forehand', dx: 1.8, dz: 0, y: 0.95, dur: 2.6 },
-    { type: 'backhand', dx: -2.2, dz: -0.3, y: 0.85, dur: 2.6 },
+    { type: 'forehand', dx: 1.8, dz: 0, y: 0.95, dur: 2.9 },
+    { type: 'backhand', dx: -2.2, dz: -0.3, y: 0.85, dur: 2.9 },
     { type: 'forehand', dx: 0.6, dz: 1.0, y: 1.25, dur: 2.4 },
     { type: 'slice', dx: -2.6, dz: -0.6, y: 0.55, dur: 2.6 },
     { type: 'forehandVolley', dx: 1.2, dz: 2.0, y: 1.2, dur: 2.2 },
@@ -305,10 +306,10 @@ function scriptPose(time, pose, state) {
     }
     return;
   }
-  const contactT = 1.35; // contact time within the item
+  const contactT = 1.6; // contact time within the item
   const start = strokeStart(it.type);
   const moveFrom = 0.35;
-  const moveTo = contactT - 0.32; // set step ~0.3 s before contact
+  const moveTo = contactT - 0.42; // arrive ~0.4 s before contact (set step)
   if (lt < 0.2) {
     pose.action = 'ready';
     pose.stroke = null;

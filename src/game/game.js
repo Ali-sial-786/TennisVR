@@ -1,0 +1,943 @@
+// TennisGame: the whole game as plain logic. No DOM, no rendering: it runs
+// the same in the headset, in the desktop exhibition and in Node tests.
+//
+// It owns the ball simulator, a referee per serve attempt, the match score,
+// the far-side AI (plus a near-side AI in the exhibition), and the human's
+// racket rig and serve toss. Each frame the shell passes the human's WORLD
+// poses (head, racket-hand grip, off-hand grip) and the game:
+//   1. moves the racket rig (filtered pose, velocities incl. locomotion),
+//   2. sweeps the racket against the ball over the frame (ball state at the
+//      start of the frame), steps the ball to the contact, resolves the
+//      impact and flies the rest of the frame,
+//   3. hands the ball's bounces / net / wall / rest events to the referee,
+//   4. updates the AI(s) and applies their toss / hit actions,
+//   5. runs the point state machine:
+//        setup -> ready -> (toss <-> ready) -> live -> pointOver -> ... -> matchOver
+// Everything the presenter or a test needs to know arrives as plain event
+// objects in `game.events` (the consumer clears it) plus a few read-only
+// fields (ball, poses, board). Locomotion stays in the shell, because it moves
+// the XR rig; the game only publishes `playerBounds` (where the head may be)
+// and `spawnRequest` (where the shell should put the head between points).
+//
+// The steady state allocates nothing: events are created only when something
+// happens (a hit, a bounce, a call), never per frame.
+import * as THREE from 'three';
+import { NEAR, FAR, other, zSign, COURT, SURFACES, kmh, rpm } from '../core/constants.js';
+import { BallSim } from '../physics/ballSim.js';
+import { spinComponents } from '../physics/flight.js';
+import { Referee, isIn, serviceBox, LINE_TOLERANCE } from './referee.js';
+import { MatchScore } from './score.js';
+import { RacketRig } from '../racket/racketRig.js';
+import { sweepBall, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
+import { ServeToss } from '../player/serveToss.js';
+import { defaultBounds } from '../player/locomotion.js';
+import { createOpponent } from './opponent.js';
+
+export const GAME = Object.freeze({
+  maxDt: 1 / 30, // a longer frame is clamped (slow motion beats tunnelling)
+  hitCooldown: 0.1, // s between two racket contacts
+  pointOver: 2.6, // s from the decision to the next point
+  gameOver: 4.0, // ... after a game / set
+  faultPause: 1.5, // s before the second serve
+  letPause: 1.5,
+  exhibitionRestart: 10, // s after match point before the exhibition starts again
+  aiServeDelay: 1.2, // s after the human is in place before the AI may serve
+  tossTimeout: 4, // s: a toss nobody hit goes back to the hand
+  tossBounceHold: 0.45, // s the dropped toss is left bouncing before it returns
+  feedDelay: 1.5, // s after a dead ball before the practice partner feeds again
+  callDelay: 1.0, // s after the point before the umpire calls the score
+  serveHeadX: 1.0,
+  serveHeadZ: COURT.halfLength + 0.45,
+  receiveHeadX: 3.0,
+  receiveHeadZ: COURT.halfLength + 1.0,
+  rallyHeadZ: COURT.halfLength + 1.0,
+  serveMinZ: COURT.halfLength + 0.15, // the foot-fault rule made physical
+  serveMinX: 0.1,
+  serveMaxX: 4.6,
+  closeCall: 0.12, // m: a bounce this close to a line is a close call
+});
+
+const SKILL_LABEL = { rookie: 'Rookie', club: 'Club', pro: 'Pro', legend: 'Legend' };
+const EXHIBITION_NAMES = Object.freeze({ near: 'LINDQVIST', far: 'OKAFOR' });
+
+// Small, fast, seedable PRNG (mulberry32) so tests and ?seed= runs repeat.
+export function makeRng(seed = 1) {
+  let a = seed >>> 0 || 1;
+  return function rng() {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Signed distance (m) of a bounce inside the relevant lines: > 0 in, < 0 out.
+// Mirrors referee.isIn (lines are in, plus LINE_TOLERANCE).
+export function lineMargin(position, opts = {}) {
+  const t = LINE_TOLERANCE;
+  const x = position.x;
+  const z = position.z;
+  if (opts.service) {
+    const b = serviceBox(opts.service.server, opts.service.serveSide);
+    const zIn = b.zMax === 0 ? Math.min(-z, z - (b.zMin - t)) : Math.min(z, b.zMax + t - z);
+    return Math.min(x - (b.xMin - t), b.xMax + t - x, zIn);
+  }
+  const mx = COURT.singlesHalf + t - Math.abs(x);
+  const mz = COURT.halfLength + t - Math.abs(z);
+  let m = Math.min(mx, mz);
+  if (opts.side) m = Math.min(m, zSign(opts.side) * z);
+  return m;
+}
+
+const ZERO = new THREE.Vector3();
+const NO_BUTTONS = Object.freeze({ trigger: 0, squeeze: 0 });
+const FORWARD = new THREE.Vector3(0, 0, -1);
+const _acc = new THREE.Vector3();
+const _rv = new THREE.Vector3();
+const _spinOut = { topspin: 0, sidespin: 0, gyro: 0 };
+
+const SURFACE_OF = (id) => SURFACES[id] || SURFACES.hard;
+
+export class TennisGame {
+  // opts: {mode: 'match'|'rally'|'serve', nearPlayer: 'human'|'ai', difficulty,
+  //   nearSkill, surface, sets (1|3), hand, tossAssist, swingScale,
+  //   gripRollDeg, gripPitchDeg, gripOffsetMm, seed | rng, firstServer, names}
+  constructor(opts = {}) {
+    this.opts = { ...opts };
+    this.rng = opts.rng || makeRng(opts.seed ?? ((Math.random() * 2 ** 31) | 0));
+    this.nearIsHuman = (opts.nearPlayer ?? 'human') !== 'ai';
+    this.mode = opts.mode || 'match';
+    this.sets = opts.sets === 3 ? 3 : 1;
+    this.difficulty = opts.difficulty || 'club';
+    this.hand = opts.hand === 'left' ? 'left' : 'right';
+    this.tossAssist = opts.tossAssist !== false;
+    this.swingScale = opts.swingScale ?? 1;
+    this.surfaceId = SURFACES[opts.surface] ? opts.surface : 'hard';
+
+    this.ball = new BallSim({ surface: SURFACE_OF(this.surfaceId) });
+    this.racket = new RacketRig({ hand: this.hand, trims: this._trims(opts) });
+    this.toss = new ServeToss({ hand: other(this.hand) === NEAR ? 'left' : this.hand === 'right' ? 'left' : 'right' });
+    this.far = createOpponent({ side: FAR, skill: this.difficulty, surface: SURFACE_OF(this.surfaceId), handed: 'right', rng: this.rng, cooperative: this.mode === 'rally' });
+    this.nearAI = this.nearIsHuman ? null : createOpponent({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
+    this.names = opts.names || (this.nearIsHuman ? { near: 'YOU', far: `${(SKILL_LABEL[this.difficulty] || 'Club').toUpperCase()} CPU` } : { ...EXHIBITION_NAMES });
+    this.voiceNames = this.nearIsHuman ? { near: 'You', far: 'Opponent' } : { near: 'Lindqvist', far: 'Okafor' };
+
+    this.events = [];
+    this.paused = false;
+    this.time = 0;
+    this.headWorld = new THREE.Vector3(0, 1.7, GAME.rallyHeadZ); // human head (world)
+    this.headTracked = false;
+    this.spawnRequest = null;
+    this._spawnReq = { position: new THREE.Vector3(), yaw: 0 };
+    this._boundsNormal = defaultBounds();
+    this._boundsServe = { ...this._boundsNormal };
+    this._ballEvents = [];
+    this._hitState = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
+    this._ctxBall = { position: this.ball.state.position, velocity: this.ball.state.velocity, spin: this.ball.state.spin };
+    this._ctx = { time: 0, ball: null, ballLive: false, opponentPosition: new THREE.Vector3(), phase: 'idle', canServe: false };
+    this._tossOpts = { assist: true, headWorld: this.headWorld, forwardDir: FORWARD };
+    this.board = { version: 0, snapshot: null, names: this.names, info: '', sub: '', mode: this.mode };
+    this.stats = this._freshStats();
+    this.restart();
+  }
+
+  _trims(s) {
+    return { rollDeg: s.gripRollDeg ?? 0, pitchDeg: s.gripPitchDeg ?? 0, offsetMm: s.gripOffsetMm ?? 0 };
+  }
+
+  _freshStats() {
+    return {
+      points: 0,
+      serves: 0, // serve attempts hit
+      servesIn: 0,
+      faults: 0,
+      doubleFaults: 0,
+      lets: 0,
+      aces: 0,
+      bestServeKmh: 0,
+      lastServeKmh: 0,
+      longestRally: 0,
+      tossRetries: 0,
+      humanHits: 0,
+      hits: { near: 0, far: 0 },
+      aiJumps: 0, // AI hit positions far from the real ball (should stay 0)
+      practiceServes: 0,
+      practiceServesIn: 0,
+    };
+  }
+
+  // ------------------------------------------------------------ settings --
+
+  // Apply changed settings. Things that can change mid-point do so at once;
+  // mode / match length restart the match. Returns true if it restarted.
+  configure(s = {}) {
+    let restart = false;
+    if (s.swingScale !== undefined) this.swingScale = s.swingScale;
+    if (s.tossAssist !== undefined) this.tossAssist = !!s.tossAssist;
+    if (s.gripRollDeg !== undefined || s.gripPitchDeg !== undefined || s.gripOffsetMm !== undefined) {
+      const t = this.racket.trims;
+      this.racket.setTrims({ rollDeg: s.gripRollDeg ?? t.rollDeg, pitchDeg: s.gripPitchDeg ?? t.pitchDeg, offsetMm: s.gripOffsetMm ?? t.offsetMm });
+    }
+    if (s.hand !== undefined && (s.hand === 'left' ? 'left' : 'right') !== this.hand) {
+      this.hand = s.hand === 'left' ? 'left' : 'right';
+      this.racket.setHand(this.hand);
+      const holding = this.toss.armed;
+      this.toss.setHand(this.hand === 'right' ? 'left' : 'right');
+      if (holding) this.toss.arm();
+    }
+    if (s.surface !== undefined && SURFACES[s.surface] && s.surface !== this.surfaceId) {
+      this.surfaceId = s.surface;
+      const surf = SURFACE_OF(s.surface);
+      this.ball.setSurface(surf);
+      this.far.setSurface?.(surf);
+      this.nearAI?.setSurface?.(surf);
+    }
+    if (s.difficulty !== undefined && s.difficulty !== this.difficulty) {
+      this.difficulty = s.difficulty;
+      this.far.setSkill?.(s.difficulty);
+      if (this.nearIsHuman) {
+        this.names = { ...this.names, far: `${(SKILL_LABEL[s.difficulty] || 'Club').toUpperCase()} CPU` };
+        this._board({ names: this.names });
+      }
+    }
+    if (s.mode !== undefined && s.mode !== this.mode) {
+      this.mode = s.mode;
+      restart = true;
+    }
+    if (s.sets !== undefined && (s.sets === 3 ? 3 : 1) !== this.sets) {
+      this.sets = s.sets === 3 ? 3 : 1;
+      if (this.mode === 'match') restart = true;
+    }
+    if (restart) this.restart();
+    return restart;
+  }
+
+  // A fresh match (or practice session) in the current mode.
+  restart() {
+    const first = this.opts.firstServer || (this.rng() < 0.5 ? NEAR : FAR);
+    this.score = new MatchScore({ setsToWin: this.sets === 3 ? 2 : 1, firstServer: this.mode === 'serve' ? NEAR : first });
+    this.far.setCooperative?.(this.mode === 'rally');
+    this.ball.stop();
+    this.ballHeld = null;
+    this.ballInPlay = false;
+    this.referee = null;
+    this.rally = { count: 0, best: this.rally?.best ?? 0 };
+    this.practice = { serveSide: 'deuce', last: 0, best: 0, total: 0, inCount: 0 };
+    this.stats = this._freshStats();
+    this.matchNumber = (this.matchNumber || 0) + 1;
+    this._lastServeKmh = 0;
+    this._pendingSay = null;
+    this._pendingSayAt = 0;
+    this._cooldown = 0;
+    this._tossDeadAt = -1;
+    this._started = false;
+    this.toss.disarm();
+    this.lastHitBy = null;
+    this.board.mode = this.mode;
+    this._emit({ type: 'restart', mode: this.mode });
+    if (this.mode === 'rally') this._enterRallyReady(true);
+    else this._enterSetup();
+    this._refreshBoard();
+  }
+
+  // ------------------------------------------------------------- queries --
+
+  // Where the human's head may be right now (Locomotion bounds, world).
+  get playerBounds() {
+    if (this.nearIsHuman && this.spawned && this.server === NEAR && (this.state === 'ready' || this.state === 'toss') && this.mode !== 'rally') {
+      return this._boundsServe;
+    }
+    return this._boundsNormal;
+  }
+
+  // 'serve' | 'rally' | 'over' | 'idle' for the AI context and the HUD.
+  get phase() {
+    switch (this.state) {
+      case 'setup':
+      case 'ready':
+      case 'toss':
+        return this.mode === 'rally' ? 'idle' : 'serve';
+      case 'live':
+        return 'rally';
+      case 'pointOver':
+        return 'over';
+      default:
+        return 'idle';
+    }
+  }
+
+  // Is the ball drawn by the simulator (not in a hand, launched this point)?
+  get ballVisible() {
+    return this.ballHeld === null && this.ballInPlay;
+  }
+
+  get isServing() {
+    return this.server === NEAR && this.mode !== 'rally';
+  }
+
+  // ------------------------------------------------------- shell signals --
+
+  // The shell has put the human's head at spawnRequest.
+  spawnDone() {
+    if (!this.spawnRequest) return;
+    this.spawnRequest = null;
+    if (!this.spawned) {
+      this.spawned = true;
+      this.stateTime = 0;
+      if (this.state === 'ready' && this.server === NEAR && this.ballHeld === NEAR && this.nearIsHuman) this.toss.arm();
+    }
+  }
+
+  // The rig jumped (snap turn / teleport): racket and toss velocities restart.
+  rigJumped() {
+    this.racket.reset();
+    this.toss.resetTracking();
+  }
+
+  // A/X: re-centre to the current spot and/or skip the wait after a point.
+  skip() {
+    if (this.state === 'pointOver') this.stateTime = Math.max(this.stateTime, this._overTime);
+    else if (this.state === 'matchOver') this.restart();
+    else if (this.state === 'ready' && this.nearIsHuman) this._requestSpawn(this._spotFor(), true);
+  }
+
+  // ---------------------------------------------------------------- step --
+
+  // humanInput (WORLD space): {head:{position, quaternion}, racketGrip|null,
+  //   offGrip|null, off:{trigger, squeeze}, canAct}. Ignored in the exhibition.
+  step(dt, humanInput = null) {
+    if (this.paused || !(dt > 0)) return;
+    if (dt > GAME.maxDt) dt = GAME.maxDt;
+    this.time += dt;
+    this.stateTime += dt;
+    this._cooldown -= dt;
+    const human = this.nearIsHuman ? humanInput : null;
+
+    if (human) {
+      if (human.head && human.head.position) {
+        this.headWorld.copy(human.head.position);
+        this.headTracked = true;
+      }
+      this.racket.update(human.racketGrip || null, dt);
+      this._humanToss(dt, human);
+    }
+
+    this._stepBall(dt, human);
+    this._updateAI(this.far, dt, human);
+    if (this.nearAI) this._updateAI(this.nearAI, dt, null);
+    this._tick(dt);
+  }
+
+  _humanToss(dt, human) {
+    if (!(this.state === 'ready' && this.server === NEAR && this.spawned && this.toss.armed)) return;
+    if (human.canAct === false) {
+      this.toss.resetTracking();
+      return;
+    }
+    this._tossOpts.assist = this.tossAssist;
+    const ev = this.toss.update(dt, human.offGrip || null, human.off || NO_BUTTONS, this._tossOpts);
+    if (!ev) return;
+    this.ball.launch(ev.position, ev.velocity, ZERO);
+    this.ballHeld = null;
+    this.ballInPlay = true;
+    this._tossDeadAt = -1;
+    this._setState('toss');
+    this._emit({ type: 'toss', by: NEAR, drop: !!ev.drop, assisted: !!ev.assisted, position: ev.position.clone(), velocity: ev.velocity.clone() });
+  }
+
+  _racketCanHit() {
+    if (this.state === 'live') return true;
+    if (this.state === 'toss') return this.server === NEAR && this._tossDeadAt < 0 && this.mode !== 'rally';
+    return this.state === 'pointOver'; // knock a dead ball about: physics only
+  }
+
+  _stepBall(dt, human) {
+    const ball = this.ball;
+    if (!ball.active) return;
+    const ev = this._ballEvents;
+    ev.length = 0;
+    let contact = null;
+    if (human && this.racket.valid && this._cooldown <= 0 && this._racketCanHit()) {
+      ball.acceleration(_acc);
+      contact = sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
+    }
+    if (!contact) {
+      ball.step(dt, ev);
+      this._ballEventsToGame(ev);
+      return;
+    }
+    if (contact.time > 0) ball.step(contact.time, ev);
+    let bounced = false;
+    for (let i = 0; i < ev.length; i++) if (ev[i].type !== 'net') bounced = true;
+    this._ballEventsToGame(ev);
+    ev.length = 0;
+    if (ball.active && this._racketCanHit()) this._humanContact(contact, bounced);
+    const rest = dt - contact.time;
+    if (rest > 0 && ball.active) {
+      ball.step(rest, ev);
+      this._ballEventsToGame(ev);
+    }
+  }
+
+  _humanContact(contact, bounced) {
+    const st = this.ball.state;
+    const racketV = this.racket.pointVelocity(contact.pointWorld, _rv);
+    const res = resolveImpact({ ballVelocity: st.velocity, ballSpin: st.spin, racketPointVelocity: racketV, contact, swingScale: this.swingScale });
+    if (res.separating) return;
+    const from = bounced ? st.position.clone() : contact.ballCenter;
+    this.ball.launch(from, res.velocity, res.spin);
+    this._cooldown = GAME.hitCooldown;
+    const h = impactHaptics(res);
+    this._emit({ type: 'haptic', hand: 'racket', intensity: h.intensity, duration: h.duration });
+    this.stats.humanHits++;
+    this._onHit(NEAR, from, res.velocity, res.spin, {
+      quality: res.quality.region,
+      sting: res.sting,
+      offCentre: res.quality.offCentre,
+      racketSpeed: racketV.length() * this.swingScale,
+      stroke: null,
+      human: true,
+    });
+  }
+
+  // A hit by either player (ball already launched with the new velocity).
+  _onHit(by, position, velocity, spin, info) {
+    const speed = velocity.length();
+    spinComponents(velocity, spin, _spinOut);
+    let serve = false;
+    let decision = null;
+    if (this.state === 'toss' && by === this.server) {
+      serve = true;
+      if (this.mode !== 'rally') {
+        this.referee = new Referee({ server: this.server, serveSide: this.serveSide, serveNumber: this.serveNumber });
+        this.referee.onHit(by);
+      }
+      this._setState('live');
+      this.stats.serves++;
+      const k = kmh(speed);
+      this._lastServeKmh = k;
+      this.stats.lastServeKmh = k;
+      if (k > this.stats.bestServeKmh) this.stats.bestServeKmh = k;
+      this._emit({ type: 'serveSpeed', by, kmh: k, serveNumber: this.serveNumber });
+    } else if (this.state === 'ready' && this.mode === 'rally' && by === FAR) {
+      // practice feed: a rally ball that must land in the near court
+      this.referee = new Referee({ server: FAR, serveSide: 'deuce', serveNumber: 1 });
+      this.referee.onHit(FAR);
+      this.referee.phase = 'rally';
+      this.rally.count = 0;
+      this.ballHeld = null;
+      this.ballInPlay = true;
+      this._setState('live');
+      this._emit({ type: 'feed', by });
+    } else if (this.state === 'live' && this.referee) {
+      decision = this.referee.onHit(by);
+    } else if (this.state !== 'live') {
+      // dead ball (after the decision): just physics and sound
+      this._emit({ type: 'hit', by, position: position.clone(), speed, spin: spin.clone(), topspin: _spinOut.topspin, sidespin: _spinOut.sidespin, quality: info.quality, sting: info.sting ?? 0, serve: false, stroke: info.stroke, dead: true, human: !!info.human });
+      return;
+    }
+    this.lastHitBy = by;
+    this.stats.hits[by]++;
+    this._emit({
+      type: 'hit',
+      by,
+      position: position.clone(),
+      speed,
+      spin: spin.clone(),
+      topspin: _spinOut.topspin,
+      sidespin: _spinOut.sidespin,
+      quality: info.quality,
+      sting: info.sting ?? 0,
+      offCentre: info.offCentre ?? 0,
+      racketSpeed: info.racketSpeed ?? 0,
+      serve,
+      stroke: info.stroke,
+      human: !!info.human,
+      rally: this.referee ? this.referee.rallyLength : 0,
+    });
+    if (info.human && !serve) this._board({ info: `${Math.round(kmh(speed))} km/h · ${spinText(_spinOut.topspin)}` });
+    if (serve) this._board({ info: `${by === NEAR && this.nearIsHuman ? 'Your serve' : `${this.names[by]} serve`} ${Math.round(kmh(speed))} km/h`, sub: this.serveNumber === 2 ? '2ND SERVE' : '' });
+    // the AIs see every new trajectory
+    const hs = this._hitState;
+    hs.position.copy(this.ball.state.position);
+    hs.velocity.copy(this.ball.state.velocity);
+    hs.spin.copy(this.ball.state.spin);
+    this.far.onBallHit({ by, state: hs, serve });
+    if (this.nearAI) this.nearAI.onBallHit({ by, state: hs, serve });
+    if (decision) this._decide(decision, null);
+  }
+
+  // Ball events from the simulator -> referee, AIs, presenter.
+  _ballEventsToGame(ev) {
+    for (let i = 0; i < ev.length; i++) {
+      const e = ev[i];
+      if (e.type === 'bounce') this._onBounce(e);
+      else if (e.type === 'net') {
+        this._emit({ type: 'net', kind: e.kind, position: e.position, speed: e.speed ?? e.velocityIn?.length() ?? 0 });
+        if (this.state === 'live' && this.referee) {
+          const d = this.referee.onNet(e.kind);
+          if (d) this._decide(d, e);
+          else if (e.kind === 'tape' && this.referee.phase === 'rally') this._emit({ type: 'crowd', kind: 'gasp', level: 0.4 });
+        }
+      } else if (e.type === 'wall') {
+        this._emit({ type: 'wall', position: e.position, speed: e.speed, over: !!e.over });
+        if (this.state === 'live' && this.referee) {
+          const d = this.referee.onWall();
+          if (d) this._decide(d, e);
+        } else if (this.state === 'toss') this._tossDead();
+      } else if (e.type === 'rest') {
+        if (this.state === 'live' && this.referee) {
+          const d = this.referee.onRest();
+          if (d) this._decide(d, e);
+        } else if (this.state === 'toss') this._tossDead();
+      }
+    }
+  }
+
+  _onBounce(e) {
+    const p = e.position;
+    let margin = lineMargin(p);
+    let inCourt = margin >= 0;
+    const live = this.state === 'live' && this.referee;
+    if (live) {
+      const r = this.referee;
+      if (r.phase === 'serveFlight') margin = lineMargin(p, { service: { server: r.server, serveSide: r.serveSide } });
+      else if (r.bounces === 0 && r.lastHitter) margin = lineMargin(p, { side: other(r.lastHitter) });
+      inCourt = margin >= 0;
+    }
+    const close = live && this.referee.bounces === 0 && Math.abs(margin) < GAME.closeCall;
+    this._emit({ type: 'bounce', position: p, speedIn: e.speedIn, velocity: e.velocity, inCourt, margin, close, count: e.count, surface: this.surfaceId, live: !!live });
+    this.far.onBounce?.({ position: p });
+    this.nearAI?.onBounce?.({ position: p });
+    if (this.state === 'toss') {
+      this._tossDead();
+      return;
+    }
+    if (!live) return;
+    const r = this.referee;
+    const wasServe = r.phase === 'serveFlight';
+    const d = r.onBounce(p);
+    if (d) {
+      this._decide(d, e, margin);
+      return;
+    }
+    if (wasServe && r.phase === 'rally') {
+      this.stats.servesIn++;
+      if (this.mode === 'serve') this.practice.inCount++;
+    }
+    if (this.mode === 'rally' && r.bounces === 1 && r.rallyLength >= 2) {
+      this.rally.count++;
+      if (this.rally.count > this.rally.best) this.rally.best = this.rally.count;
+      this._refreshBoard();
+    }
+  }
+
+  // A toss nobody hit: let it bounce a moment, then back to the hand.
+  _tossDead() {
+    if (this._tossDeadAt < 0) this._tossDeadAt = this.stateTime;
+  }
+
+  // ---------------------------------------------------------------- AI --
+
+  _updateAI(ai, dt, human) {
+    const ctx = this._ctx;
+    ctx.time = this.time;
+    const showBall = this.ballHeld === null && this.ballInPlay;
+    ctx.ball = showBall ? this._ctxBall : null;
+    ctx.ballLive = this.state === 'live' || (this.state === 'toss' && this.server === ai.side);
+    ctx.phase = this.phase;
+    if (ai.side === FAR) {
+      if (this.nearIsHuman) ctx.opponentPosition.set(this.headWorld.x, 0, this.headWorld.z);
+      else ctx.opponentPosition.copy(this.nearAI.pose.position).setY(0);
+    } else ctx.opponentPosition.copy(this.far.pose.position).setY(0);
+    ctx.canServe =
+      this.state === 'ready' &&
+      this.server === ai.side &&
+      this.spawned &&
+      this.stateTime >= GAME.aiServeDelay &&
+      (!human || human.canAct !== false);
+    const a = ai.update(dt, ctx);
+    if (a) this._aiAction(ai, a);
+  }
+
+  _aiAction(ai, a) {
+    const side = ai.side;
+    if (a.type === 'toss') {
+      if (!(this.state === 'ready' && this.server === side && this.mode !== 'rally')) return;
+      this.ball.launch(a.position, a.velocity, a.spin || ZERO);
+      this.ballHeld = null;
+      this.ballInPlay = true;
+      this._tossDeadAt = -1;
+      this._setState('toss');
+      this._emit({ type: 'toss', by: side, drop: false, position: a.position.clone ? a.position.clone() : a.position });
+      return;
+    }
+    if (a.type !== 'hit') return;
+    const servingNow = (this.state === 'toss' || this.state === 'ready') && this.server === side && this.mode !== 'rally';
+    const feeding = this.mode === 'rally' && this.state === 'ready' && side === FAR;
+    if (!(this.state === 'live' || servingNow || feeding)) return;
+    if (this.state === 'ready' && servingNow) this._setState('toss'); // served without a toss action
+    if (this.ball.active && this.ballHeld === null && this.ball.state.position.distanceTo(a.position) > 0.6) this.stats.aiJumps++;
+    this.ball.launch(a.position, a.velocity, a.spin || ZERO);
+    this.ballHeld = null;
+    this.ballInPlay = true;
+    this._onHit(side, this.ball.state.position, this.ball.state.velocity, this.ball.state.spin, {
+      quality: a.quality && a.quality.region ? a.quality.region : typeof a.quality === 'string' ? a.quality : 'sweet',
+      stroke: a.stroke || null,
+      human: false,
+    });
+  }
+
+  // ------------------------------------------------------- state machine --
+
+  _setState(s) {
+    const prev = this.state;
+    this.state = s;
+    this.stateTime = 0;
+    this._emit({ type: 'state', state: s, prev });
+  }
+
+  _spotFor() {
+    const out = this._spawnReq.position;
+    if (this.mode === 'rally') return out.set(0, 1.7, GAME.rallyHeadZ);
+    const sideSign = this.serveSide === 'ad' ? -1 : 1; // deuce court = x > 0 on the near half
+    if (this.server === NEAR) return out.set(sideSign * GAME.serveHeadX, 1.7, GAME.serveHeadZ);
+    return out.set(sideSign * GAME.receiveHeadX, 1.7, GAME.receiveHeadZ);
+  }
+
+  _requestSpawn(pos, force = false) {
+    if (!this.nearIsHuman) return;
+    const dx = this.headWorld.x - pos.x;
+    const dz = this.headWorld.z - pos.z;
+    if (!force && this.headTracked && dx * dx + dz * dz < 0.75 * 0.75) {
+      this.spawnRequest = null;
+      this.spawned = true;
+      return;
+    }
+    this._spawnReq.position.copy(pos);
+    this._spawnReq.yaw = 0;
+    this.spawnRequest = this._spawnReq;
+    if (!force) this.spawned = false;
+  }
+
+  _updateServeBounds() {
+    const b = this._boundsServe;
+    Object.assign(b, this._boundsNormal);
+    b.minZ = GAME.serveMinZ;
+    if (this.serveSide === 'ad') {
+      b.minX = -GAME.serveMaxX;
+      b.maxX = -GAME.serveMinX;
+    } else {
+      b.minX = GAME.serveMinX;
+      b.maxX = GAME.serveMaxX;
+    }
+  }
+
+  // New point: server and side from the score, players to their spots.
+  _enterSetup() {
+    this._setState('setup');
+    if (this.mode === 'serve') {
+      this.server = NEAR;
+      this.serveSide = this.practice.serveSide;
+    } else {
+      this.server = this.score.server;
+      this.serveSide = this.score.serveSide;
+    }
+    this.serveNumber = 1;
+    this.referee = null;
+    this.ballInPlay = false;
+    this.ball.stop();
+    this._updateServeBounds();
+    this.spawned = !this.nearIsHuman;
+    this._requestSpawn(this._spotFor());
+    if (!this.nearIsHuman) this.spawned = true;
+    this._beginPointAIs();
+    this._enterReady();
+  }
+
+  _beginPointAIs() {
+    const info = (side) => ({ serving: this.server === side, receiving: this.server !== side, serveSide: this.serveSide, serveNumber: this.serveNumber });
+    this.far.beginPoint(info(FAR));
+    if (this.nearAI) this.nearAI.beginPoint(info(NEAR));
+  }
+
+  _enterReady() {
+    this._setState('ready');
+    this.ball.stop();
+    this.ballHeld = this.server;
+    this._tossDeadAt = -1;
+    this.toss.disarm();
+    if (this.server === NEAR && this.nearIsHuman && this.spawned) this.toss.arm();
+    this._refreshBoard();
+    this._emit({ type: 'serveReady', server: this.server, serveSide: this.serveSide, serveNumber: this.serveNumber });
+    this._emit({ type: 'crowd', kind: 'hush', level: 0 });
+    if (this.mode === 'match' && this.serveNumber === 1) this._pressureCall();
+  }
+
+  _pressureCall() {
+    const s = this.score;
+    if (s.isOver) return;
+    const mp = s.matchPointFor;
+    const sp = s.setPointFor;
+    const pts = s.points;
+    let text = '';
+    if (mp) text = 'MATCH POINT';
+    else if (sp) text = 'SET POINT';
+    else if (s.isBreakPoint) text = 'BREAK POINT';
+    else if (!s.isTiebreak && pts.near >= 3 && pts.far >= 3) text = pts.near === pts.far ? 'DEUCE' : 'ADVANTAGE';
+    if (!text) return;
+    const who = mp || sp || (text === 'BREAK POINT' ? s.receiver : null) || (text === 'ADVANTAGE' ? (pts.near > pts.far ? NEAR : FAR) : null);
+    this._emit({ type: 'call', text, sub: who ? this.names[who] : '', tone: 'info', seconds: 1.8 });
+  }
+
+  // Rally practice: the partner feeds a new ball after a short pause.
+  _enterRallyReady(first = false) {
+    this._setState('ready');
+    this.server = FAR;
+    this.serveSide = 'deuce';
+    this.serveNumber = 1;
+    this.referee = null;
+    this.ball.stop();
+    this.ballInPlay = false;
+    this.ballHeld = FAR;
+    if (first) {
+      this.spawned = !this.nearIsHuman;
+      this._requestSpawn(this._spotFor());
+      this.far.beginPoint({ serving: false, receiving: true, serveSide: 'deuce', serveNumber: 1 });
+    }
+    this._feedAt = first ? 1.2 : 0.2;
+    this._feedAsked = false;
+    this.rally.count = 0;
+    this._refreshBoard();
+  }
+
+  _decide(d, ev, margin = null) {
+    if (this.state !== 'live') return;
+    const r = this.referee;
+    const rallyLength = r ? r.rallyLength : 0;
+    this._emit({ type: 'decision', decision: d, server: this.server, serveSide: this.serveSide, serveNumber: this.serveNumber, rallyLength, margin });
+    this._setState('pointOver');
+    this._overTime = GAME.pointOver;
+    this._next = 'point';
+    const closeSub = margin !== null && Math.abs(margin) < GAME.closeCall ? `${Math.max(1, Math.round(Math.abs(margin) * 100))} cm ${margin < 0 ? 'out' : 'in'}` : '';
+
+    if (this.mode === 'rally') {
+      this._overTime = GAME.feedDelay;
+      this._next = 'feed';
+      if (this.rally.count > this.stats.longestRally) this.stats.longestRally = this.rally.count;
+      if (d.call) this._emit({ type: 'call', text: d.call, sub: closeSub, tone: 'out', seconds: 1.2 });
+      this._emit({ type: 'call', text: `RALLY ${this.rally.count}`, sub: `Best ${this.rally.best}`, tone: this.rally.count >= this.rally.best && this.rally.count > 2 ? 'good' : 'info', seconds: 1.4 });
+      this._emit({ type: 'crowd', kind: this.rally.count >= 8 ? 'applause' : 'none', level: Math.min(1, this.rally.count / 15) });
+      this._refreshBoard();
+      return;
+    }
+
+    if (d.type === 'fault') {
+      this.stats.faults++;
+      this.serveNumber = 2;
+      this._overTime = GAME.faultPause;
+      this._next = 'second';
+      this._emit({ type: 'call', text: 'FAULT', sub: closeSub || (d.reason === 'net' ? 'Net' : ''), tone: 'fault', seconds: 1.3 });
+      this._emit({ type: 'say', text: 'Fault' });
+      return;
+    }
+    if (d.type === 'let') {
+      this.stats.lets++;
+      this._overTime = GAME.letPause;
+      this._next = 'let';
+      this._emit({ type: 'call', text: 'LET', sub: 'First serve'.slice(0, this.serveNumber === 1 ? 11 : 0) || 'Second serve', tone: 'let', seconds: 1.3 });
+      this._emit({ type: 'say', text: 'Let' });
+      return;
+    }
+
+    // a point
+    this.stats.points++;
+    if (rallyLength > this.stats.longestRally) this.stats.longestRally = rallyLength;
+    if (d.reason === 'ace') this.stats.aces++;
+    if (d.reason === 'double-fault') {
+      this.stats.doubleFaults++;
+      this.stats.faults++;
+    }
+    const winner = d.winner;
+    const humanWon = this.nearIsHuman && winner === NEAR;
+    let text = '';
+    let tone = winner === NEAR || !this.nearIsHuman ? 'good' : 'bad';
+    let sub = closeSub;
+    if (d.reason === 'ace') {
+      text = `ACE · ${Math.round(this._lastServeKmh)} km/h`;
+    } else if (d.reason === 'double-fault') {
+      text = 'DOUBLE FAULT';
+      tone = 'fault';
+    } else if (d.call === 'OUT') {
+      text = 'OUT';
+      tone = 'fault';
+    } else if (d.call === 'NET') {
+      text = 'NET';
+      tone = 'fault';
+    } else if (d.reason === 'service-winner') text = 'SERVICE WINNER';
+    else if (d.reason === 'winner') text = 'WINNER';
+    else if (d.reason === 'double-hit') text = 'DOUBLE HIT';
+    else if (d.reason === 'volleyed-serve') text = 'POINT';
+    if (d.call === 'OUT' || d.reason === 'double-fault') this._emit({ type: 'say', text: d.reason === 'double-fault' ? 'Double fault' : 'Out' });
+
+    let scoreEvents = [];
+    let excitement = 0.25 + Math.min(0.45, rallyLength * 0.045);
+    if (d.reason === 'ace' || d.reason === 'winner') excitement += 0.2;
+    if (humanWon) excitement += 0.12;
+    if (this.mode === 'match') {
+      const breakPoint = this.score.isBreakPoint;
+      const setPoint = this.score.setPointFor;
+      scoreEvents = this.score.pointWonBy(winner);
+      if (breakPoint) excitement += 0.12;
+      const game = scoreEvents.find((x) => x.type === 'game');
+      const set = scoreEvents.find((x) => x.type === 'set');
+      const match = scoreEvents.find((x) => x.type === 'match');
+      this._emit({ type: 'score', snapshot: this.score.snapshot(), events: scoreEvents, winner });
+      if (text) this._emit({ type: 'call', text, sub, tone, seconds: 1.6 });
+      if (match) {
+        const w = match.winner;
+        const sets = this.score.completedSets.map((s) => (w === NEAR ? `${s[0]}–${s[1]}` : `${s[1]}–${s[0]}`)).join('  ');
+        this._emit({ type: 'call', text: 'GAME, SET & MATCH', sub: `${this.names[w]} ${this.nearIsHuman ? (w === NEAR ? 'win' : 'wins') : 'wins'} ${sets}`, tone: this.nearIsHuman && w !== NEAR ? 'bad' : 'good', seconds: 4 });
+        excitement = 1;
+        this._overTime = GAME.gameOver;
+        this._next = 'match';
+      } else if (set) {
+        this._emit({ type: 'call', text: 'SET', sub: `${this.names[set.winner]} ${set.games[set.winner === NEAR ? 0 : 1]}–${set.games[set.winner === NEAR ? 1 : 0]}`, tone: 'good', seconds: 2.4 });
+        excitement = Math.max(excitement, 0.9);
+        this._overTime = GAME.gameOver;
+      } else if (game) {
+        const g = game.games;
+        this._emit({ type: 'call', text: game.broken ? 'BREAK' : 'GAME', sub: `${this.names[game.winner]} · ${g[0]}–${g[1]}`, tone: 'good', seconds: 2.0 });
+        excitement += 0.15;
+        this._overTime = GAME.gameOver;
+      }
+      if (setPoint && set) excitement = Math.max(excitement, 0.9);
+      this._pendingSay = this.score.callText(this.voiceNames);
+      this._pendingSayAt = GAME.callDelay;
+    } else {
+      // serve practice: no score, the stats are the scoreboard
+      this.practice.serveSide = this.practice.serveSide === 'deuce' ? 'ad' : 'deuce';
+      if (text) this._emit({ type: 'call', text, sub, tone, seconds: 1.5 });
+    }
+    excitement = Math.min(1, excitement);
+    const crowd = d.reason === 'double-fault' ? 'groan' : excitement > 0.8 ? 'bigApplause' : 'applause';
+    this._emit({ type: 'crowd', kind: crowd, level: excitement });
+    this.far.onPointOver?.({ winner, reason: d.reason });
+    this.nearAI?.onPointOver?.({ winner, reason: d.reason });
+    this._refreshBoard();
+  }
+
+  _tick() {
+    if (this._pendingSay && this.state === 'pointOver' && this.stateTime >= this._pendingSayAt) {
+      this._emit({ type: 'say', text: this._pendingSay });
+      this._pendingSay = null;
+    }
+    switch (this.state) {
+      case 'toss':
+        if (this.mode === 'rally') break;
+        if (this._tossDeadAt >= 0 ? this.stateTime - this._tossDeadAt >= GAME.tossBounceHold : this.stateTime >= GAME.tossTimeout) {
+          // nobody hit the toss: the ball returns to the server's hand, no penalty
+          this.stats.tossRetries++;
+          this._emit({ type: 'tossRetry', by: this.server });
+          if (this.server !== NEAR || !this.nearIsHuman) {
+            this._beginPointAIs();
+          }
+          this._enterReady();
+        }
+        break;
+      case 'ready':
+        if (this.mode === 'rally' && this.spawned && !this._feedAsked && this.stateTime >= this._feedAt) {
+          this._feedAsked = true;
+          this.far.beginFeed?.({});
+        }
+        break;
+      case 'pointOver':
+        if (this.stateTime >= this._overTime) this._afterPoint();
+        break;
+      case 'matchOver':
+        if (!this.nearIsHuman && this.stateTime >= GAME.exhibitionRestart) this.restart();
+        break;
+      default:
+        break;
+    }
+  }
+
+  _afterPoint() {
+    if (this._pendingSay) {
+      this._emit({ type: 'say', text: this._pendingSay });
+      this._pendingSay = null;
+    }
+    if (this._next === 'feed') return this._enterRallyReady(false);
+    if (this._next === 'second' || this._next === 'let') {
+      // same server, same side; nobody respawns unless the human is out of position
+      this.referee = null;
+      this.ballInPlay = false;
+      if (this.nearIsHuman && this.server === NEAR) {
+        const b = this._boundsServe;
+        const h = this.headWorld;
+        if (h.x < b.minX || h.x > b.maxX || h.z < b.minZ) {
+          const p = this._spawnReq.position.set(THREE.MathUtils.clamp(h.x, b.minX + 0.2, b.maxX - 0.2), 1.7, Math.max(h.z, GAME.serveHeadZ));
+          this._requestSpawn(p, false);
+        }
+      }
+      this._beginPointAIs();
+      this._enterReady();
+      return;
+    }
+    if (this.mode === 'match' && this.score.isOver) {
+      this._setState('matchOver');
+      this.toss.disarm();
+      this.ballHeld = null;
+      this._refreshBoard();
+      this._emit({ type: 'matchOver', winner: this.score.winner, sets: this.score.completedSets.map((s) => s.slice()) });
+      return;
+    }
+    this._enterSetup();
+  }
+
+  // ------------------------------------------------------------- board --
+
+  _board(fields) {
+    const b = this.board;
+    let changed = false;
+    for (const k in fields) {
+      if (b[k] !== fields[k]) {
+        b[k] = fields[k];
+        changed = true;
+      }
+    }
+    if (changed) b.version++;
+  }
+
+  _refreshBoard() {
+    if (this.mode === 'match') {
+      const s = this.score;
+      const sub = this.state === 'matchOver' ? 'FINAL' : this.serveNumber === 2 && this.state === 'ready' ? '2ND SERVE' : this.board.sub === '2ND SERVE' ? '' : this.board.sub;
+      this._board({ snapshot: s.snapshot(), names: this.names, mode: 'match', sub });
+    } else if (this.mode === 'rally') {
+      this._board({ snapshot: null, names: this.names, mode: 'rally', info: `Rally ${this.rally.count}`, sub: `BEST ${this.rally.best}` });
+    } else {
+      const st = this.stats;
+      const pct = st.serves ? Math.round((100 * st.servesIn) / st.serves) : 0;
+      this._board({
+        snapshot: null,
+        names: this.names,
+        mode: 'serve',
+        info: `In ${st.servesIn}/${st.serves} (${pct} %) · Best ${Math.round(st.bestServeKmh)} km/h`,
+        sub: st.lastServeKmh ? `${Math.round(st.lastServeKmh)} KM/H` : '',
+      });
+    }
+    this.board.version++;
+  }
+
+  _emit(e) {
+    this.events.push(e);
+  }
+}
+
+function spinText(topspin) {
+  const r = Math.round(Math.abs(rpm(topspin)) / 10) * 10;
+  if (r < 150) return 'flat';
+  return `${r} rpm ${topspin > 0 ? 'topspin' : 'slice'}`;
+}

@@ -181,13 +181,14 @@ export function serveReadyPose(p, ctx) {
 
 // Fist pump with the off hand: two pumps then a clenched hold, repeating.
 export function celebratePose(p, ctx) {
-  const t = ctx.actionTime % 2.4;
-  const pump = (x) => Math.exp(-(((t - x) / 0.09) ** 2));
-  const k = Math.max(pump(0.35), pump(0.8)); // 1 = fist pulled down
-  const crouch = 0.05 + 0.05 * k;
-  trunk(p, DIM.pelvisHeight - crouch, (8 + 14 * k) * DEG, 0, -10 * DEG);
-  p.headPitch = -12 * DEG * (1 - k) + 8 * DEG * k;
-  p.lookWeight = 0.2;
+  const t = ctx.actionTime % 2.6;
+  // two sharp pumps (fist driven down to the hip), then a held fist
+  const pump = (x) => Math.exp(-(((t - x) / 0.11) ** 2));
+  const k = Math.max(pump(0.4), pump(0.85)) * (t < 1.3 ? 1 : 0);
+  const crouch = 0.06 + 0.07 * k;
+  trunk(p, DIM.pelvisHeight - crouch, (6 + 20 * k) * DEG, 0, -12 * DEG);
+  p.headPitch = -14 * DEG * (1 - k) + 10 * DEG * k;
+  p.lookWeight = 0.15;
   // racket arm relaxed, a little out to the side
   shoulderOf(p, 1, _sh);
   chestFrame(p, _cp, _cq);
@@ -201,7 +202,7 @@ export function celebratePose(p, ctx) {
   p.offOnRacket = 0;
   shoulderOf(p, -1, _sh);
   const up = 1 - k;
-  p.offHandPos.set(-0.12, lerp(-0.32, 0.12, up), lerp(0.2, 0.32, up)).applyQuaternion(_cq).add(_sh);
+  p.offHandPos.set(lerp(-0.1, -0.06, up), lerp(-0.36, 0.2, up), lerp(0.16, 0.26, up)).applyQuaternion(_cq).add(_sh);
   _a.set(0.1, lerp(-0.3, 0.9, up), 0.4).applyQuaternion(_cq);
   _b.set(0.9, 0, -0.3).applyQuaternion(_cq);
   quatFromYZ(_a, _b, p.offHandQuat);

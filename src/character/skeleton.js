@@ -240,6 +240,7 @@ export class SkeletonSolver {
       const side = i === 0 ? 1 : -1;
       _hip.set(side * DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2]).applyQuaternion(pelvisQuat).add(p.pelvis);
       const a = ankles[i];
+      if (a.y > 0.26) continue; // a foot in the air does not hold the body down
       const dx = _hip.x - a.x;
       const dz = _hip.z - a.z;
       const horiz2 = dx * dx + dz * dz;
@@ -270,7 +271,8 @@ export class SkeletonSolver {
     SkeletonSolver.ankleOf(footOff, this.ankles[1]);
     quatYPR(p.pelvisYaw, p.pelvisPitch, p.pelvisBend, quat[BONE.pelvis]);
     pos[BONE.pelvis].copy(p.pelvis);
-    pos[BONE.pelvis].y -= SkeletonSolver.legDrop(p, this.ankles, quat[BONE.pelvis]);
+    // (capped: a foot that is simply too far gets dragged by the stepper)
+    pos[BONE.pelvis].y -= Math.min(0.26, SkeletonSolver.legDrop(p, this.ankles, quat[BONE.pelvis]));
 
     // --- trunk FK
     const P = pos[BONE.pelvis];

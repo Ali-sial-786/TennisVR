@@ -2,10 +2,10 @@
 //
 // Geometry (world frame, net in the plane z = 0, physics reference section 6):
 //   cord  the white band folded over the steel cable is a horizontal cylinder
-//         of radius CORD_R whose TOP is at netHeightAt(x), so its axis runs at
-//         netHeightAt(x) - CORD_R. It follows the net's sag: 0.914 m at the
-//         centre strap, rising straight to 1.07 m at the singles sticks, flat
-//         out to the posts at |x| = NET.postX.
+//         of radius NET_TUNING.cordRadius (1 cm) whose TOP is at netHeightAt(x),
+//         so its axis runs 1 cm lower. It follows the net's sag: 0.914 m at
+//         the centre strap, rising straight to 1.07 m at the singles sticks,
+//         flat out to the posts at |x| = NET.postX.
 //   mesh  the vertical sheet z = 0 below the cord axis, |x| <= NET.postX.
 //   posts vertical cylinders of radius NET.postRadius at x = +-NET.postX with
 //         rounded tops at NET.postHeight (capsules).
@@ -13,9 +13,9 @@
 // Responses:
 //   cord  sphere-cylinder contact with a low normal COR (the band and cable
 //         are compliant: 0.25 for a hit on top, falling to the mesh's 0.1 for
-//         a square hit on the side of the band, where the whole net gives,
-//         with the rebound speed capped) and grip-slip friction at the contact point, so spin
-//         matters the way it does on a real net cord: topspin rolls the ball
+//         a square hit on the side of the band, where the whole net gives;
+//         rebound speed capped) and grip-slip friction at the contact point,
+//         so spin matters the way it does on a real net cord: topspin rolls the ball
 //         up and over, backspin bites and drags it back. The band also wraps
 //         around a square hit and soaks up tangential speed (reference: 30-60%
 //         extra loss), scaled by how square the hit is. The geometry decides
@@ -31,7 +31,7 @@
 // nothing tunnels. A ball that passes even 1 mm clear of the cord is not
 // touched.
 import * as THREE from 'three';
-import { BALL, NET } from '../core/constants.js';
+import { BALL, NET, netHeightAt } from '../core/constants.js';
 import { contactImpulse } from './bounce.js';
 
 export const NET_TUNING = {
@@ -53,9 +53,7 @@ const SEP = 1e-6; // separation left after resolving a contact
 
 // Height of the cord axis at x.
 export function cordAxisHeight(x) {
-  const ax = Math.abs(x);
-  const top = ax >= NET.singlesStickX ? NET.postHeight : NET.centreHeight + SLOPE * ax;
-  return top - NET_TUNING.cordRadius;
+  return netHeightAt(x) - NET_TUNING.cordRadius;
 }
 // Slope dy/dx of the cord axis at x.
 function cordSlope(x) {
@@ -64,7 +62,8 @@ function cordSlope(x) {
   return x >= 0 ? SLOPE : -SLOPE;
 }
 
-// The cord polyline as 4 straight pieces: [xMin, xMax, axis intercept at x=0, slope]
+// The cord polyline (the same profile as netHeightAt) as 4 straight pieces:
+// [xMin, xMax, axis intercept at x = 0, slope]
 function pieces() {
   const cr = NET_TUNING.cordRadius;
   const px = NET.postX;

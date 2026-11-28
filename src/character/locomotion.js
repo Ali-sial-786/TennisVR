@@ -155,12 +155,17 @@ export class Stepper {
   }
 
   // Scripted step to a body-space target (fixed in the world once issued).
-  stepTo(i, root, targetBody, dirBody, dur, height, toePoint = 0) {
+  stepTo(i, root, targetBody, dirBody, dur, height, toePoint = 0, lead = 0) {
     const f = this.feet[i];
     f.from.copy(f.cur);
     f.fromDir.copy(f.curDir);
     f.fromPitch = f.pitch;
     root.bodyToWorld(targetBody, f.to);
+    // land where the body will be (it may still be moving into the ball)
+    if (lead > 0) {
+      _v.copy(root.velocity).multiplyScalar(lead * dur).setY(0);
+      f.to.add(_v.clampLength(0, 0.35)); // the body is usually braking by then
+    }
     f.to.y = targetBody.y;
     root.dirBodyToWorld(dirBody, f.toDir).setY(0).normalize();
     f.swinging = true;
@@ -260,10 +265,18 @@ export class Stepper {
       f.cur.copy(f.plant);
       f.cur.y += f.lift;
       f.curDir.copy(f.dir);
+      // a foot left absurdly far behind (lunging, or the body moved on while
+      // stepping was locked) drags along instead of pulling the body down
+      const dl = _d.length();
+      if (dl > 0.62) {
+        f.plant.addScaledVector(_d, -(dl - 0.62) / dl);
+        f.cur.copy(f.plant);
+        _d.multiplyScalar(0.62 / dl);
+      }
       if (usePhase) continue;
       if (req.auto < 0.5) {
         // locked: only an emergency step when the body has left the foot far behind
-        if (_d.length() < 0.6) continue;
+        if (_d.length() < 0.32) continue;
       }
       const behind = speed > 0.25 && along < -(g.behind + 0.02);
       const perpX = _d.x - (speed > 0.05 ? (along * vel.x) / speed : 0);

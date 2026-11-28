@@ -259,9 +259,13 @@ function solveBranch(aim, speed, branch) {
   const dt = T.coarseDt;
   const scan = branch === 'low' ? LOW_SCAN : HIGH_SCAN;
   let psi = 0;
+  // the azimuth follows the lateral miss as we go: an uncorrected sidespin
+  // curve would understate the reachable range (by ~ d * dpsi^2 / 2)
   const fwdAt = (th) => {
     shoot(aim, speed, th, psi, dt);
-    return aim.fwd;
+    const f = aim.fwd;
+    if (F.landed && Math.abs(aim.lat) >= T.landTol) psi -= aim.lat / Math.max(1, aim.d + f);
+    return f;
   };
   // bracket the root of fwd(theta) along the scan
   let a = NaN, fa = 0, b = NaN, fb = 0;
@@ -279,12 +283,19 @@ function solveBranch(aim, speed, branch) {
         // even the extreme launch overshoots: steeper still?
         const th2 = branch === 'low' ? -85 * DEG : 89 * DEG;
         const f2 = fwdAt(th2);
-        if (f2 >= 0) return null;
-        a = th2; fa = f2; b = th; fb = f;
-      } else {
+        if (f2 < 0) {
+          a = th2; fa = f2; b = th; fb = f;
+          break;
+        }
+        // can't land that short at this speed
+        if (branch === 'low') return null;
+        // high: heavy topspin carries a near-vertical lob forward (Magnus
+        // points ahead when the ball goes straight up), so the lob root
+        // can lie lower: keep scanning for the next short-to-long change
+      } else if (prevF < 0) {
         a = prevT; fa = prevF; b = th; fb = f;
+        break;
       }
-      break;
     }
     prevT = th;
     prevF = f;
@@ -308,13 +319,23 @@ function solveBranch(aim, speed, branch) {
   }
   let theta = illinois(fwdAt, a, fa, b, fb, T.landTol);
   if (Number.isNaN(theta)) return null;
-  const slope = (fb - fa) / (b - a);
-  // joint polish of elevation and azimuth (sidespin curve); F ends consistent
+  let slope = (fb - fa) / (b - a);
+  // joint polish of elevation and azimuth (sidespin curve), Newton on the
+  // elevation with a secant-updated slope (the bracket's slope can be well
+  // off the local one); F ends consistent with (theta, psi)
   const polish = (stepDt, iters) => {
+    let pt = NaN;
+    let pf = 0;
     for (let i = 0; i <= iters; i++) {
       shoot(aim, speed, theta, psi, stepDt);
       if (Math.abs(aim.fwd) < T.landTol && Math.abs(aim.lat) < T.landTol) return true;
       if (i === iters) break;
+      if (!Number.isNaN(pt) && theta !== pt) {
+        const sec = (aim.fwd - pf) / (theta - pt);
+        if (sec * slope > 0) slope = sec;
+      }
+      pt = theta;
+      pf = aim.fwd;
       psi -= aim.lat / Math.max(1, aim.d + aim.fwd);
       const dth = -aim.fwd / slope;
       theta += Math.max(-5 * DEG, Math.min(5 * DEG, dth));

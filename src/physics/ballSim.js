@@ -98,6 +98,8 @@ export class BallSim {
     this.rolling = false;
     this.out = false;
     this.bounces = 0;
+    // placed on the court without enough lift to leave it: it rolls
+    if (s.position.y <= R + 1e-9 && s.velocity.y < SIM_TUNING.rollSpeed) this._startRolling();
     return this;
   }
 
@@ -588,6 +590,9 @@ export function hermRoot(f0, d0, f1, d1, ua, ub) {
 
 // All crossings of coordinate k (1=x, 2=y, 3=z) through `value` for rows with
 // t in [tStart, tEnd]; pushes times into out, stops after `limit` crossings.
+function pushCrossing(out, t, tStart, tEnd) {
+  if (t >= tStart && t <= tEnd && (out.length === 0 || t > out[out.length - 1] + 1e-9)) out.push(t);
+}
 function crossings(pred, k, value, tStart, tEnd, out, limit) {
   const S = pred.samples;
   for (let i = 0; i + 1 < pred.count; i++) {
@@ -601,13 +606,9 @@ function crossings(pred, k, value, tStart, tEnd, out, limit) {
     const f1 = S[b + k] - value;
     const d0 = S[a + k + 3] * h;
     const d1 = S[b + k + 3] * h;
-    const push = (u) => {
-      const t = t0 + u * h;
-      if (t >= tStart && t <= tEnd && (out.length === 0 || t > out[out.length - 1] + 1e-9)) out.push(t);
-    };
-    if (f0 === 0 && i === 0) push(0);
+    if (f0 === 0 && i === 0) pushCrossing(out, t0, tStart, tEnd);
     if ((f0 < 0 && f1 >= 0) || (f0 > 0 && f1 <= 0)) {
-      push(hermRoot(f0, d0, f1, d1, 0, 1));
+      pushCrossing(out, t0 + h * hermRoot(f0, d0, f1, d1, 0, 1), tStart, tEnd);
     } else if (f0 !== 0 && (d0 > 0) !== (d1 > 0)) {
       // the cubic turns inside the interval: it may cross twice
       // derivative: A u^2 + B u + C
@@ -627,8 +628,8 @@ function crossings(pred, k, value, tStart, tEnd, out, limit) {
       if (ue > 0 && ue < 1) {
         const fe = herm(f0, d0, f1, d1, ue);
         if (fe * f0 < 0) {
-          push(hermRoot(f0, d0, f1, d1, 0, ue));
-          push(hermRoot(f0, d0, f1, d1, ue, 1));
+          pushCrossing(out, t0 + h * hermRoot(f0, d0, f1, d1, 0, ue), tStart, tEnd);
+          pushCrossing(out, t0 + h * hermRoot(f0, d0, f1, d1, ue, 1), tStart, tEnd);
         }
       }
     }

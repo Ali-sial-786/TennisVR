@@ -19,7 +19,7 @@ import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, chestFrame, shoulder
 import { Stepper, BaseLayer, FootRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
-import { approach, clamp, smooth01, window4, quatYPR, DEG } from './ik.js';
+import { approach, clamp, smooth01, ramp, window4, quatYPR, DEG } from './ik.js';
 
 // Body space <-> world for a player at `pos` facing `yaw`, mirrored for a
 // right-hander so body +x is always the hitting side.
@@ -163,7 +163,8 @@ export class PlayerBody {
     if (valid && s.t < STROKES[s.type].follow) {
       const fresh = !L.active || s.type !== L.type || s.t < L.lastT - 0.06;
       if (fresh) {
-        this.startFade(clamp((L.def && fresh ? 0.6 : 0.6) * (STROKE_DEFS[s.type].tA - s.t), 0.06, 0.22));
+        // fade in from the current pose; always complete well before contact
+        this.startFade(clamp(0.5 * (-0.04 - s.t), 0.05, 0.22));
         L.begin(s);
         this.strokeOn = true;
       }
@@ -186,7 +187,14 @@ export class PlayerBody {
       target = L.params;
       this.strokeW = Math.min(1, this.strokeW + dt / 0.15);
     } else this.strokeW = Math.max(0, this.strokeW - dt / 0.3);
-    if (this.strokeW > 0 && L.def) this.req.blend(L.req, this.strokeW);
+    if (this.strokeW > 0 && L.def) {
+      // still running into the ball during the windup: keep the running
+      // footwork, take the stroke's stance as contact approaches
+      const speed = Math.hypot(f.velocity.x, f.velocity.z);
+      const wf = this.strokeW * (1 - ramp(speed, 0.8, 2.2) * (1 - ramp(L.tau, -0.45, -0.25)));
+      this.req.blend(L.req, wf);
+      if (this.strokeW > 0.5 && L.def) this.req.auto = Math.min(this.req.auto, L.req.auto);
+    }
 
     this.fade = Math.min(1, this.fade + dt / this.fadeDur);
     if (this.fade < 1) this.out.copy(this.from).blend(target, smooth01(this.fade));
@@ -267,9 +275,10 @@ export class PlayerBody {
     _wr.set(DIM.palm[0], DIM.palm[1], DIM.palm[2]).applyQuaternion(_qh);
     _wr.subVectors(p.racketPos, _wr); // wrist target
     const reach = (DIM.upperArm + DIM.forearm) * 0.994;
-    for (let it = 0; it < 4; it++) {
+    let total = 0;
+    for (let it = 0; it < 4 && total < 0.55; it++) {
       quatYPR(p.pelvisYaw, p.pelvisPitch, p.pelvisBend, _qp);
-      const drop = SkeletonSolver.legDrop(p, _ank, _qp);
+      const drop = Math.min(0.26, SkeletonSolver.legDrop(p, _ank, _qp));
       p.pelvis.y -= drop;
       shoulderOf(p, 1, _sh);
       _piv.set(0, DIM.pelvisToSpine, 0).applyQuaternion(_qp).add(p.pelvis);
@@ -281,7 +290,8 @@ export class PlayerBody {
       _ax.crossVectors(_r, _dd);
       const lever = _ax.length();
       if (lever < 0.05) break;
-      const angle = Math.min(0.3, (e * 1.05) / lever) * w;
+      const angle = Math.min(0.3, 0.55 - total, (e * 1.05) / lever) * w;
+      total += angle;
       _ax.divideScalar(lever);
       _qy.setFromAxisAngle(_Y, p.spineYaw);
       _ax.applyQuaternion(_qinv.copy(_qp).multiply(_qy).invert());

@@ -169,6 +169,31 @@ test('racket-head speed scales with power', () => {
   }
 });
 
+test('rushed strokes (started late) still meet the ball', () => {
+  for (const type of Object.keys(STROKES)) {
+    for (const lateBy of [0.3, 0.6, 0.85]) {
+      const body = new PlayerBody({ handed: 'right' });
+      const p = makePose('right');
+      p.action = 'move';
+      for (let i = 0; i < 40; i++) body.update(DT, p);
+      const C = contactPointFor(type, p.position, p.yaw, 'right', BODY.contact[type].idealY);
+      const t0 = Math.min(-0.08, strokeStart(type) + lateBy * -strokeStart(type));
+      p.action = 'stroke';
+      p.stroke = { type, contactPoint: C, t: t0, swingDir: forwardOf(p.yaw), topspin: 0.4, power: 0.6 };
+      const n = Math.round(-t0 / DT);
+      for (let i = 0; i < n; i++) {
+        p.stroke.t = t0 + i * DT;
+        body.update(DT, p);
+      }
+      p.stroke.t = 0;
+      body.update(DT, p);
+      const err = body.racketHead(new THREE.Vector3()).distanceTo(C);
+      assert.ok(err < 0.03, `${type} started at t=${t0.toFixed(2)}: ${(err * 100).toFixed(1)} cm`);
+      body.dispose();
+    }
+  }
+});
+
 test('contact stays exact while the body is still moving into the ball', () => {
   for (const type of ['forehand', 'backhand', 'forehandVolley']) {
     const r = playStroke('right', type, { move: new THREE.Vector3(0.8, 0, 0.3) });

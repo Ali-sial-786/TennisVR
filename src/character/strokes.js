@@ -25,11 +25,11 @@
 //     own keys (balance arm, toss arm).
 import * as THREE from 'three';
 import { STROKES, BODY, strokeStart, serveReleasePoint } from './strokeSpec.js';
-import { DIM, PoseParams, chestFrame, shoulderOf, RACKET_GRIP_Y, RACKET_HEAD_Y } from './skeleton.js';
+import { DIM, PoseParams, FootState, SkeletonSolver, chestFrame, shoulderOf, RACKET_GRIP_Y, RACKET_HEAD_Y } from './skeleton.js';
 import { FootRequest } from './locomotion.js';
 import { GRIP, OFF_GRIP_Y } from './poses.js';
 import { Track } from './tracks.js';
-import { quatFromYZ, twistAngle, clamp, lerp, ramp, smooth01, DEG } from './ik.js';
+import { quatFromYZ, quatYPR, twistAngle, clamp, lerp, ramp, smooth01, DEG } from './ik.js';
 
 const REACH_G = RACKET_HEAD_Y - RACKET_GRIP_Y; // grip point to string-bed centre
 const UP = new THREE.Vector3(0, 1, 0);
@@ -96,8 +96,8 @@ const forehand = {
     R(-0.77, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
     R(-0.58, 'chest', [0.14, -0.18, 0.3], [-0.1, 0.85, 0.5], [0.95, 0.1, 0.1], [0.5, -1, -0.3]),
     R(-0.44, 'body', [0.34, 1.36, -0.14], [0.15, 0.9, -0.4], [0.9, -0.25, 0.3], [0.4, -0.7, -0.7]),
-    R(-0.32, 'body', [0.42, 1.14, -0.2], [0.2, -0.2, -0.96], [0.5, -0.85, 0.1], [0.35, -0.8, -0.6], [0.2, 0.4, 0]),
-    R(-0.22, 'body', [0.38, 0.97, -0.13], [0.15, -0.62, -0.77], [0.1, -0.78, 0.62], [0.35, -0.9, -0.45], [0.3, 0.8, 0.2]),
+    R(-0.32, 'body', [0.42, 1.14, -0.2], [0.2, -0.2, -0.96], [0.5, -0.85, 0.1], [0.35, -0.8, -0.6], [0.2, 0.2, 0]),
+    R(-0.22, 'body', [0.38, 0.97, -0.13], [0.15, -0.62, -0.77], [0.1, -0.78, 0.62], [0.35, -0.9, -0.45], [0.3, 0.35, 0.2]),
   ],
   post: [
     R(0.14, 'body', [0.02, 1.36, 0.5], [-0.75, 0.55, -0.35], [-0.1, -0.6, 0.6], [0.6, -0.3, 0.1], [0.2, 0.4, 0.2]),
@@ -161,7 +161,7 @@ const backhand = {
     R(-0.77, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
     R(-0.52, 'body', [-0.28, 1.04, 0.02], [-0.2, 0.7, -0.68], [0.6, 0.55, 0.6], [0.3, -1, 0.2]),
     R(-0.36, 'body', [-0.34, 1.02, -0.14], [-0.22, 0.55, -0.8], [0.5, 0.65, 0.55], [0.4, -1, 0.2]),
-    R(-0.22, 'body', [-0.3, 0.92, -0.18], [-0.25, -0.35, -0.9], [0.3, -0.85, 0.35], [0.3, -1, 0], [0.3, 0.8, 0.2]),
+    R(-0.22, 'body', [-0.3, 0.92, -0.18], [-0.25, -0.35, -0.9], [0.3, -0.85, 0.35], [0.3, -1, 0], [0.3, 0.35, 0.2]),
   ],
   post: [
     R(0.15, 'body', [-0.08, 1.34, 0.5], [0.6, 0.65, -0.35], [0.4, -0.5, 0.75], [-0.1, -1, 0.3], [0.2, 0.4, 0.2]),
@@ -213,8 +213,8 @@ const slice = {
   ],
   pre: [
     R(-0.76, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
-    R(-0.5, 'body', [-0.28, 1.3, 0.02], [-0.25, 0.85, -0.45], [0.55, 0.4, 0.75], [0.4, -1, 0.1]),
-    R(-0.24, 'body', [-0.34, 1.44, -0.12], [-0.1, 0.85, -0.52], [0.35, 0.45, 0.8], [0.5, -1, 0.1], [0.2, 0.5, 0]),
+    R(-0.5, 'body', [-0.28, 1.24, 0.02], [-0.25, 0.8, -0.55], [0.55, 0.45, 0.7], [0.4, -1, 0.1]),
+    R(-0.24, 'body', [-0.34, 1.34, -0.12], [-0.12, 0.72, -0.68], [0.35, 0.55, 0.75], [0.5, -1, 0.1], [0.2, 0.3, 0]),
   ],
   post: [
     R(0.16, 'body', [-0.12, 1.08, 0.68], [-0.85, 0.35, 0.25], [0.1, 0.55, 0.85], [0.4, -1, 0.2], [0.4, 0.6, 0.3]),
@@ -224,9 +224,9 @@ const slice = {
   off: [
     O(-0.76, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
     O(-0.28, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
-    O(-0.1, 0, 'body', [-0.42, 1.16, -0.2], [-0.4, -0.3, -0.85], [-0.6, 0.2, 0.2], [-0.4, -1, 0.3]),
-    O(0.1, 0, 'body', [-0.6, 1.22, -0.42], [-0.6, -0.2, -0.75], [-0.4, 0.3, 0.4], [-0.3, -1, 0.4]),
-    O(0.3, 0, 'body', [-0.58, 1.18, -0.38], [-0.6, -0.3, -0.7], [-0.4, 0.3, 0.4], [-0.3, -1, 0.4]),
+    O(-0.1, 0, 'body', [-0.5, 1.2, -0.4], [-0.45, -0.3, -0.85], [-0.6, 0.2, 0.2], [-0.4, -1, 0.3]),
+    O(0.1, 0, 'body', [-0.64, 1.24, -0.6], [-0.6, -0.2, -0.75], [-0.4, 0.3, 0.4], [-0.3, -1, 0.4]),
+    O(0.3, 0, 'body', [-0.62, 1.2, -0.56], [-0.6, -0.3, -0.7], [-0.4, 0.3, 0.4], [-0.3, -1, 0.4]),
     O(0.45, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
   ],
   offGripYs: [[-1, OFF_GRIP_Y.throat]],
@@ -269,8 +269,8 @@ const forehandVolley = {
   ],
   pre: [
     R(-0.34, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
-    R(-0.2, 'body', [0.46, 1.28, 0.16], [0.25, 0.85, -0.3], [-0.2, 0.3, 0.9], [0.5, -1, -0.4], [0.6, 0.7, 0.4]),
-    R(-0.12, 'body', [0.48, 1.3, 0.12], [0.3, 0.8, -0.35], [-0.15, 0.3, 0.9], [0.5, -1, -0.4], [0.7, 0.8, 0.5]),
+    R(-0.2, 'body', [0.46, 1.28, 0.16], [0.25, 0.85, -0.3], [-0.2, 0.3, 0.9], [0.5, -1, -0.4], [0.6, 0.45, 0.4]),
+    R(-0.12, 'body', [0.48, 1.3, 0.12], [0.3, 0.8, -0.35], [-0.15, 0.3, 0.9], [0.5, -1, -0.4], [0.7, 0.5, 0.5]),
   ],
   post: [
     R(0.1, 'body', [0.36, 1.14, 0.62], [0.45, 0.7, 0.1], [-0.2, 0.3, 0.9], [0.5, -1, -0.4], [0.8, 0.8, 0.5]),
@@ -320,8 +320,8 @@ const backhandVolley = {
   ],
   pre: [
     R(-0.34, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
-    R(-0.2, 'body', [-0.3, 1.28, 0.16], [-0.3, 0.85, -0.3], [0.2, 0.25, 0.95], [0.4, -1, 0.1], [0.6, 0.7, 0.4]),
-    R(-0.12, 'body', [-0.32, 1.3, 0.12], [-0.32, 0.82, -0.35], [0.2, 0.25, 0.95], [0.4, -1, 0.1], [0.7, 0.8, 0.5]),
+    R(-0.2, 'body', [-0.3, 1.28, 0.16], [-0.3, 0.85, -0.3], [0.2, 0.25, 0.95], [0.4, -1, 0.1], [0.6, 0.45, 0.4]),
+    R(-0.12, 'body', [-0.32, 1.3, 0.12], [-0.32, 0.82, -0.35], [0.2, 0.25, 0.95], [0.4, -1, 0.1], [0.7, 0.5, 0.5]),
   ],
   post: [
     R(0.1, 'body', [-0.2, 1.14, 0.64], [-0.5, 0.75, 0.15], [0.2, 0.25, 0.95], [0.3, -1, 0.1], [0.8, 0.8, 0.5]),
@@ -360,9 +360,9 @@ const overhead = {
   rise: () => -3,
   face: () => -2,
   droop: () => -78,
-  reach: [0.42, 0.565],
+  reach: [0.5, 0.565],
   contactPole: [0.6, -0.3, -0.5],
-  adapt: { lowDrop: 0.2, lowPitch: 8, highRise: 0.1, highBend: 0 },
+  adapt: { lowDrop: 0.55, lowPitch: 8, highRise: 0.1, highBend: 0 },
   trunk: [
     [-0.9, 0, 0, 14, 0, 0, 0.1, 0, 0],
     [-0.7, 50, 40, 6, -4, -6, 0.07, 0.02, -0.04],
@@ -402,8 +402,8 @@ const overhead = {
       { t: -0.6, foot: 1, to: [-0.12, 0.16, 45], rel: 0.2, dur: 0.22, h: 0.05 },
       // scissor kick: push off the back leg, the legs switch in the air,
       // land on the off foot, then the hitting leg comes through
-      { t: -0.2, foot: 0, to: [0.22, 0.28, 30], rel: 0.1, dur: 0.64, h: 0.44, toe: 0.5, air: true },
-      { t: -0.16, foot: 1, to: [-0.16, -0.12, 40], rel: 0.1, dur: 0.4, h: 0.36, toe: 0.4, air: true },
+      { t: -0.2, foot: 0, to: [0.22, 0.28, 30], rel: 0.1, dur: 0.64, h: 0.5, toe: 0.5, air: true },
+      { t: -0.16, foot: 1, to: [-0.16, -0.12, 40], rel: 0.1, dur: 0.4, h: 0.42, toe: 0.4, air: true },
     ],
     lock: [-0.4, 0.45],
     heel: { hit: [[-0.3, 0], [-0.18, 30]], off: [[-0.3, 0], [-0.14, 25]] },
@@ -426,14 +426,15 @@ const serve = {
   tA: -0.12,
   tB: 0.17,
   jump: 0.3,
+  airScale: (y) => clamp((y - 2.42) / 0.33, 0.35, 1.2),
   speed: [30, 50],
   handFrac: 0.26,
   rise: (ts) => lerp(4, 28, clamp(ts, 0, 1)),
   face: () => -3,
   droop: () => -76,
-  reach: [0.46, 0.568],
+  reach: [0.535, 0.568],
   contactPole: [0.6, -0.2, -0.5],
-  adapt: { lowDrop: 0, lowPitch: 0, highRise: 0.4, highBend: 0 },
+  adapt: { lowDrop: 0.9, lowPitch: 0, highRise: 0.4, highBend: 0 },
   trunk: [
     [-2.0, 62, 22, 6, 0, 0, 0.04, -0.02, -0.06],
     [-1.6, 66, 22, 10, 0, 2, 0.05, -0.04, -0.1],
@@ -651,6 +652,8 @@ export class StrokeLayer {
     this.poleC = new THREE.Vector3();
     this.reachErr = 0; // > 0 when the contact is beyond reach
     this.tossBody = new THREE.Vector3();
+    this.ankles = [new THREE.Vector3(), new THREE.Vector3()];
+    this._footTmp = [new FootState(1), new FootState(-1)];
   }
 
   get done() {
@@ -690,8 +693,11 @@ export class StrokeLayer {
         return def.start + clamp(u, 0, 1) * (rel - def.start);
       }
     }
+    // compress the windup at most 1.8x; with less time than that, play only
+    // its last part (a compact take-back) and let the fade-in cover the rest
+    const ws = Math.max(def.start, def.tA - (this.tA - t0c) * 1.8);
     const u = (t - t0c) / (this.tA - t0c);
-    return def.start + clamp(u, 0, 1) * (def.tA - def.start);
+    return ws + clamp(u, 0, 1) * (def.tA - ws);
   }
 
   // Trunk at clip time tau with the contact adaptation applied.
@@ -749,7 +755,7 @@ export class StrokeLayer {
   }
 
   // --- contact solve -------------------------------------------------------
-  solveContact(stroke, root) {
+  solveContact(stroke, root, stepper) {
     const def = this.def;
     root.worldToBody(stroke.contactPoint, this.C);
     // outgoing direction in body space
@@ -785,8 +791,14 @@ export class StrokeLayer {
     const maxRise = def.jump ?? 0.05;
     let best = phi0;
     this.girdleAt(0, _P.girdleHit);
-    for (let it = 0; it < 4; it++) {
+    const legAware = (def.jump ?? 0) < 0.1 && this.predictAnkles(root, stepper);
+    for (let it = 0; it < 5; it++) {
       this.trunkAt(0, _P);
+      if (legAware) {
+        // the planted feet decide how high the pelvis can be at contact
+        quatYPR(_P.pelvisYaw, _P.pelvisPitch, _P.pelvisBend, _q3);
+        _P.pelvis.y -= Math.min(0.26, SkeletonSolver.legDrop(_P, this.ankles, _q3));
+      }
       shoulderOf(_P, 1, _sh);
       best = this.searchShaft(phi0, _a, _b);
       if (this.reachErr <= 0.002) break;
@@ -800,6 +812,7 @@ export class StrokeLayer {
       this.lungeDrop = clamp(this.lungeDrop - _w.y, -maxRise, 0.32);
     }
     this.contactShaft(best, _a, _b, this.aC);
+    this.trunkAt(0, _P);
     quatFromYZ(this.aC, this.n, this.Qc);
     this.Hc.copy(this.C).addScaledVector(this.aC, -REACH_G);
 
@@ -815,6 +828,30 @@ export class StrokeLayer {
     // elbow direction at contact, chest relative
     chestFrame(_P, _cp, _cq);
     this.poleC.set(def.contactPole[0], def.contactPole[1], def.contactPole[2]).applyQuaternion(_cq);
+  }
+
+  // Ankles (body space) the feet will most likely have at contact: planted
+  // feet where they are, stepping feet where they land.
+  predictAnkles(root, stepper) {
+    if (!stepper) return false;
+    for (let i = 0; i < 2; i++) {
+      const f = stepper.feet[i];
+      const o = this._footTmp[i];
+      if (f.swinging) {
+        root.worldToBody(f.to, o.ball);
+        root.dirWorldToBody(f.toDir, o.dir);
+        o.pitch = 0;
+      } else {
+        o.ball.copy(stepper.out[i].ball);
+        o.dir.copy(stepper.out[i].dir);
+        o.pitch = stepper.out[i].pitch;
+      }
+      o.dir.y = 0;
+      if (o.dir.lengthSq() < 1e-6) o.dir.set(0, 0, 1);
+      o.dir.normalize();
+      SkeletonSolver.ankleOf(o, this.ankles[i]);
+    }
+    return true;
   }
 
   contactShaft(phi, eSide, eUp, out) {
@@ -954,7 +991,7 @@ export class StrokeLayer {
     const def = this.def;
     const tau = this.warp(stroke.t);
     this.tau = tau;
-    this.solveContact(stroke, root);
+    this.solveContact(stroke, root, stepper);
     this.setupSwing();
     const p = this.params;
     this.trunkAt(tau, p);
@@ -1049,7 +1086,7 @@ export class StrokeLayer {
         const yaw = ev.to[2] * DEG;
         _b.set(Math.sin(yaw), 0, Math.cos(yaw));
         const h = ev.air && def.airScale ? ev.h * def.airScale(this.C.y) : ev.h;
-        stepper.stepTo(ev.foot, root, _a, _b, ev.dur - (tau - ev.t), h, ev.toe ?? 0);
+        stepper.stepTo(ev.foot, root, _a, _b, ev.dur - (tau - ev.t), h, ev.toe ?? 0, 0.4);
       }
     }
     this.firedUpTo = Math.max(this.firedUpTo, tau);

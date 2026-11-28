@@ -1,0 +1,247 @@
+// Thumbstick locomotion for a tennis player: run to the ball, turn, stay on
+// your side of the net.
+//
+// The XR camera is a child of `rig`. Locomotion moves and yaws the rig; the
+// player's real head motion inside the rig is given each frame as
+// `headLocal` (head position in rig space) and `headYaw` (head yaw in rig
+// space), both straight from the XR viewer pose.
+//
+// Yaw convention (same as three.js rotation.y): a rotation about +y, and an
+// object with yaw 0 faces -z (the human faces the net at yaw 0).
+//   forward(yaw) = (-sin yaw, 0, -cos yaw)    right(yaw) = (cos yaw, 0, -sin yaw)
+// Positive yaw turns LEFT (counter-clockwise seen from above).
+// NOTE: src/character/strokeSpec.js uses a different body convention
+// (yaw 0 faces +z); convert with bodyYaw = headYaw + PI.
+//
+// Movement model: the stick sets a target velocity (analog: a gentle tilt is a
+// walk, full tilt a sprint ~6.5 m/s); the actual velocity chases it with a
+// finite acceleration (22 m/s^2) and a stronger brake (30 m/s^2), so starts
+// and stops are crisp but never instantaneous. No vertical motion ever.
+// Turning rotates about the HEAD, so the world swings around you instead of
+// moving you sideways. The head (not the rig origin) is kept inside the walls
+// and on the near side of the net.
+import * as THREE from 'three';
+import { BOUNDS } from '../core/constants.js';
+
+export const WALL_MARGIN = 0.4;
+export const NET_MARGIN = 0.35;
+
+export const DEFAULT_LOCOMOTION = Object.freeze({
+  moveSpeed: 1, // multiplier (UI setting 0.6-1.3)
+  maxSpeed: 6.5, // m/s at full tilt and moveSpeed 1
+  accel: 22, // m/s^2 toward a faster target velocity
+  brake: 30, // m/s^2 when slowing down / stopping
+  stickCurve: 1.4, // speed = maxSpeed * tilt^curve (1 = linear)
+  turnMode: 'snap', // 'snap' | 'smooth'
+  snapDeg: 45,
+  snapThreshold: 0.6, // stick |x| to fire a snap
+  snapRearm: 0.3, // stick |x| must fall below this before the next snap
+  smoothTurnDegPerSec: 120,
+});
+
+export const forwardOfYaw = (yaw, out = new THREE.Vector3()) => out.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+export const rightOfYaw = (yaw, out = new THREE.Vector3()) => out.set(Math.cos(yaw), 0, -Math.sin(yaw));
+export const wrapAngle = (a) => {
+  a = (a + Math.PI) % (2 * Math.PI);
+  if (a < 0) a += 2 * Math.PI;
+  return a - Math.PI;
+};
+
+const _euler = new THREE.Euler();
+// Yaw (this file's convention) of a head/controller orientation; robust when
+// looking up or down.
+export function yawFromQuaternion(q) {
+  _euler.setFromQuaternion(q, 'YXZ');
+  return _euler.y;
+}
+
+// Default limits for the human's head on the near half.
+export function defaultBounds() {
+  return { minX: -(BOUNDS.x - WALL_MARGIN), maxX: BOUNDS.x - WALL_MARGIN, minZ: NET_MARGIN, maxZ: BOUNDS.z - WALL_MARGIN };
+}
+
+const _h = new THREE.Vector3();
+const _f = new THREE.Vector3();
+const _r = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
+
+export class Locomotion {
+  constructor(rig, opts = {}) {
+    this.rig = rig;
+    this.settings = { ...DEFAULT_LOCOMOTION, ...opts };
+    this.bounds = opts.bounds ? { ...opts.bounds } : defaultBounds();
+    this.velocity = new THREE.Vector3(); // world, m/s (y always 0)
+    this.speed = 0;
+    this.isTurning = false; // smooth turn in progress this frame
+    this.snapped = 0; // signed radians of a snap turn made this frame (0 if none)
+    this.jumped = false; // rig moved discontinuously (snap or teleport) since the last update
+    this.headLocal = new THREE.Vector3(0, 1.6, 0);
+    this.headYaw = 0;
+    this._snapArmed = true;
+    this._jumpPending = false;
+  }
+
+  get rigYaw() {
+    return this.rig.rotation.y;
+  }
+
+  // input: { move:{x,y} (xr-standard, y<0 forward), turn:{x}, headYaw, headLocal }
+  // opts:  { locked (serve motion: no stick movement, turning allowed), bounds }
+  update(dt, input = {}, opts = {}) {
+    const s = this.settings;
+    this.jumped = this._jumpPending;
+    this._jumpPending = false;
+    this.snapped = 0;
+    this.isTurning = false;
+    if (input.headLocal) this.headLocal.copy(input.headLocal);
+    if (Number.isFinite(input.headYaw)) this.headYaw = input.headYaw;
+    if (!(dt > 0)) return;
+    const bounds = opts.bounds || this.bounds;
+
+    // ---- turning (about the head)
+    const tx = input.turn ? input.turn.x || 0 : 0;
+    if (s.turnMode === 'smooth') {
+      if (Math.abs(tx) > 0.05) {
+        this.rotateAboutHead(-tx * THREE.MathUtils.degToRad(s.smoothTurnDegPerSec) * dt);
+        this.isTurning = true;
+      }
+      this._snapArmed = true;
+    } else {
+      if (this._snapArmed && Math.abs(tx) > s.snapThreshold) {
+        const d = -Math.sign(tx) * THREE.MathUtils.degToRad(s.snapDeg);
+        this.rotateAboutHead(d);
+        this.snapped = d;
+        this.jumped = true;
+        this._snapArmed = false;
+      } else if (!this._snapArmed && Math.abs(tx) < s.snapRearm) this._snapArmed = true;
+    }
+
+    // ---- target velocity from the stick, relative to where the head looks
+    let tvx = 0;
+    let tvz = 0;
+    const mv = input.move;
+    if (!opts.locked && mv) {
+      let mx = mv.x || 0;
+      let my = -(mv.y || 0); // forward positive
+      const m = Math.hypot(mx, my);
+      if (m > 1e-4) {
+        const mag = Math.min(1, m);
+        const sp = s.maxSpeed * s.moveSpeed * Math.pow(mag, s.stickCurve);
+        mx /= m;
+        my /= m;
+        const yaw = this.headYawWorld();
+        forwardOfYaw(yaw, _f);
+        rightOfYaw(yaw, _r);
+        tvx = (_r.x * mx + _f.x * my) * sp;
+        tvz = (_r.z * mx + _f.z * my) * sp;
+      }
+    }
+
+    // ---- chase the target velocity with finite acceleration
+    const v = this.velocity;
+    const dvx = tvx - v.x;
+    const dvz = tvz - v.z;
+    const dv = Math.hypot(dvx, dvz);
+    if (dv > 0) {
+      const slowing = tvx * tvx + tvz * tvz < v.x * v.x + v.z * v.z;
+      const step = (slowing ? s.brake : s.accel) * dt;
+      const k = dv <= step ? 1 : step / dv;
+      v.x += dvx * k;
+      v.z += dvz * k;
+    }
+    v.y = 0;
+    this.rig.position.x += v.x * dt;
+    this.rig.position.z += v.z * dt;
+
+    // ---- keep the head inside the walls and off the net
+    this.clampHead(bounds);
+    this.speed = Math.hypot(v.x, v.z);
+  }
+
+  // Shift the rig so the head is inside `bounds`; kills velocity into a wall.
+  clampHead(bounds = this.bounds) {
+    const h = this.headWorld(_h);
+    const v = this.velocity;
+    let dx = 0;
+    let dz = 0;
+    if (h.x > bounds.maxX) dx = bounds.maxX - h.x;
+    else if (h.x < bounds.minX) dx = bounds.minX - h.x;
+    if (h.z > bounds.maxZ) dz = bounds.maxZ - h.z;
+    else if (h.z < bounds.minZ) dz = bounds.minZ - h.z;
+    if (dx !== 0) {
+      this.rig.position.x += dx;
+      if (v.x * dx < 0) v.x = 0;
+    }
+    if (dz !== 0) {
+      this.rig.position.z += dz;
+      if (v.z * dz < 0) v.z = 0;
+    }
+    return dx !== 0 || dz !== 0;
+  }
+
+  // Rotate the rig by `delta` radians about the vertical line through the
+  // head. The head's world position does not change; velocity turns with you.
+  rotateAboutHead(delta) {
+    const h = this.headWorld(_h);
+    const yaw = wrapAngle(this.rig.rotation.y + delta);
+    this.rig.rotation.set(0, yaw, 0);
+    this._placeHead(h.x, h.z, yaw);
+    const c = Math.cos(delta);
+    const sn = Math.sin(delta);
+    const v = this.velocity;
+    const vx = v.x * c + v.z * sn;
+    v.z = -v.x * sn + v.z * c;
+    v.x = vx;
+  }
+
+  // Put the rig so the HEAD is at headTarget (x, z; y untouched — your real
+  // height stays yours) facing `yaw` (this file's convention). Zeroes velocity.
+  teleport(headTarget, yaw = this.headYawWorld()) {
+    const rigYaw = wrapAngle(yaw - this.headYaw);
+    this.rig.rotation.set(0, rigYaw, 0);
+    this._placeHead(headTarget.x, headTarget.z, rigYaw);
+    this.velocity.set(0, 0, 0);
+    this.speed = 0;
+    this.jumped = true;
+    this._jumpPending = true;
+  }
+
+  _placeHead(hx, hz, rigYaw) {
+    const c = Math.cos(rigYaw);
+    const sn = Math.sin(rigYaw);
+    const lx = this.headLocal.x;
+    const lz = this.headLocal.z;
+    this.rig.position.x = hx - (lx * c + lz * sn);
+    this.rig.position.z = hz - (-lx * sn + lz * c);
+  }
+
+  // Head position in the world (rig assumed yaw-only).
+  headWorld(out = new THREE.Vector3()) {
+    const yaw = this.rig.rotation.y;
+    const c = Math.cos(yaw);
+    const sn = Math.sin(yaw);
+    const l = this.headLocal;
+    const p = this.rig.position;
+    return out.set(p.x + l.x * c + l.z * sn, p.y + l.y, p.z - l.x * sn + l.z * c);
+  }
+
+  headYawWorld() {
+    return wrapAngle(this.rig.rotation.y + this.headYaw);
+  }
+
+  // Horizontal unit vector the head looks along, in the world.
+  headForward(out = new THREE.Vector3()) {
+    return forwardOfYaw(this.headYawWorld(), out);
+  }
+
+  // Rig-space pose {position, quaternion} (e.g. XRInput grip) -> world pose.
+  // Uses the rig's current transform (call after update()).
+  poseToWorld(local, out) {
+    const yaw = this.rig.rotation.y;
+    _q.setFromAxisAngle(_up, yaw);
+    out.position.copy(local.position).applyQuaternion(_q).add(this.rig.position);
+    out.quaternion.copy(_q).multiply(local.quaternion);
+    return out;
+  }
+}

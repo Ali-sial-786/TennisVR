@@ -47,9 +47,10 @@
       #app::before {
         content: '';
         position: absolute; inset: 0;
-        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 600' preserveAspectRatio='xMidYMax slice'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='.10' stroke-width='3'%3E%3Cpath d='M250 590 L420 250 L580 250 L750 590 Z'/%3E%3Cpath d='M300 590 L436 250 M700 590 L564 250 M352 430 L648 430 M500 430 L500 590 M386 340 L614 340'/%3E%3C/g%3E%3Cpath d='M395 300 L605 300' stroke='%23ffffff' stroke-opacity='.16' stroke-width='5'/%3E%3C/svg%3E") center bottom / cover no-repeat;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 600'%3E%3Cpath d='M-102 585L333 299M1102 585L667 299M49 585L375 299M951 585L625 299M-102 585L1102 585M333 299L667 299M218 437L782 437M350 321L650 321M500 437L500 321M500 585L500 568' fill='none' stroke='%23ffffff' stroke-opacity='.13' stroke-width='3'/%3E%3Cpath d='M195 310L500 318L805 310L805 361L500 361L195 361Z' fill='%23ffffff' fill-opacity='.035'/%3E%3Cpath d='M195 310L500 318L805 310' fill='none' stroke='%23ffffff' stroke-opacity='.3' stroke-width='3'/%3E%3Cpath d='M195 310L195 361M805 310L805 361' stroke='%23ffffff' stroke-opacity='.22' stroke-width='4'/%3E%3C/svg%3E") center 78% / contain no-repeat;
         pointer-events: none;
       }
+      @media (min-width: 900px) { #app::before { left: calc(var(--pw) + 32px); } }
       #app:has(canvas)::before { display: none; }
 
       /* ---- side panel ---- */
@@ -69,7 +70,7 @@
       .panel-hidden #panel { transform: translateX(calc(-100% - 24px)); opacity: 0; pointer-events: none; }
       .scroll { overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 18px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; }
 
-      header.brand { display: flex; align-items: center; gap: 12px; padding-right: 44px; }
+      header.brand { display: flex; align-items: center; gap: 12px; }
       .logo { width: 44px; height: 44px; flex: none; filter: drop-shadow(0 4px 12px rgba(217, 242, 62, 0.35)); }
       h1 { margin: 0; font-size: 26px; line-height: 1.1; letter-spacing: -0.01em; font-weight: 800; }
       h1 span { color: var(--accent); }
@@ -125,10 +126,11 @@
       h2::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 
       table.controls { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-      .controls th, .controls td { padding: 9px 12px; text-align: left; vertical-align: top; }
+      .controls th, .controls td { padding: 9px 11px; text-align: left; vertical-align: top; }
       .controls tr + tr th, .controls tr + tr td { border-top: 1px solid var(--line); }
-      .controls th { width: 44%; font-weight: 600; color: var(--ink); }
+      .controls th { width: 49%; font-weight: 600; color: var(--ink); }
       .controls td { color: #b9c4d1; }
+      .nw { white-space: nowrap; }
       kbd {
         display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 6px; text-align: center;
         font: 700 11.5px/18px system-ui, sans-serif; color: var(--accent);
@@ -215,7 +217,7 @@
 
       /* ---- panel toggle ---- */
       #toggle {
-        position: fixed; z-index: 3; top: 28px; left: calc(16px + var(--pw) - 54px);
+        position: fixed; z-index: 3; top: 16px; left: calc(16px + var(--pw) + 10px);
         display: flex; align-items: center; gap: 8px;
         height: 38px; min-width: 38px; padding: 0 10px; border-radius: 12px;
         color: var(--ink); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line);
@@ -236,6 +238,7 @@
         :root { --pw: calc(100vw - 20px); }
         #panel { left: 10px; top: 10px; bottom: 10px; }
         .scroll { padding: 18px 16px 16px; }
+        header.brand { padding-right: 44px; }
         #toggle { top: 22px; left: calc(10px + var(--pw) - 50px); }
         .panel-hidden #toggle { left: 10px; top: 10px; }
         h1 { font-size: 24px; }
@@ -289,8 +292,8 @@
           <tr><th>Racket-hand thumbstick</th><td>Snap or smooth turn</td></tr>
           <tr><th>Swing the racket-hand controller</th><td>Every stroke is your real swing</td></tr>
           <tr><th>Serve</th><td>Lift and release the ball with your off hand (trigger / grip optional), then hit it</td></tr>
-          <tr><th>Menu button or <kbd>B</kbd> / <kbd>Y</kbd></th><td>Pause menu</td></tr>
-          <tr><th><kbd>A</kbd> / <kbd>X</kbd></th><td>Re-centre / skip</td></tr>
+          <tr><th>Menu button or <span class="nw"><kbd>B</kbd> / <kbd>Y</kbd></span></th><td>Pause menu</td></tr>
+          <tr><th><span class="nw"><kbd>A</kbd> / <kbd>X</kbd></span></th><td>Re-centre / skip</td></tr>
         </table>
 
         <h2>Settings</h2>

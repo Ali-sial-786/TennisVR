@@ -19,6 +19,7 @@ import * as THREE from 'three';
 
 export const BUTTON = Object.freeze({ trigger: 0, squeeze: 1, stick: 3, a: 4, b: 5 });
 const KEYS = ['trigger', 'squeeze', 'a', 'b', 'stick'];
+const SIDES = ['left', 'right'];
 
 // Analog trigger/squeeze count as "down" above 0.55 and "up" below 0.35, so a
 // half-held trigger doesn't chatter.
@@ -77,6 +78,7 @@ export class XRInput {
     this.hands = { left: null, right: null };
     this.head = { position: new THREE.Vector3(0, 1.6, 0), quaternion: new THREE.Quaternion(), yaw: 0, tracked: false };
     this._seen = { left: false, right: false };
+    this._next = flags();
   }
 
   // Call once per XR frame (inside setAnimationLoop when `frame` is set).
@@ -100,7 +102,7 @@ export class XRInput {
       } else this.head.tracked = false;
     } else this.head.tracked = false;
 
-    for (const side of ['left', 'right']) {
+    for (const side of SIDES) {
       const h = this._all[side];
       if (this._seen[side]) {
         this.hands[side] = h;
@@ -147,7 +149,7 @@ export class XRInput {
     h.squeeze = sq;
 
     const held = h.buttons;
-    const next = this._next || (this._next = flags());
+    const next = this._next;
     next.trigger = held.trigger ? trig > ANALOG_UP : trig > ANALOG_DOWN;
     next.squeeze = held.squeeze ? sq > ANALOG_UP : sq > ANALOG_DOWN;
     next.a = bA;

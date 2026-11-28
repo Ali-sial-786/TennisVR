@@ -120,7 +120,15 @@ export class TennisGame {
     this.racket = new RacketRig({ hand: this.hand, trims: this._trims(opts) });
     this.toss = new ServeToss({ hand: this.hand === 'right' ? 'left' : 'right' });
     const makeAI = opts.makeAI || createOpponent; // tests can inject a scripted opponent
-    this.far = makeAI({ side: FAR, skill: this.difficulty, surface: SURFACE_OF(this.surfaceId), handed: 'right', rng: this.rng, cooperative: this.mode === 'rally' });
+    this.far = makeAI({
+      side: FAR,
+      skill: this.difficulty,
+      surface: SURFACE_OF(this.surfaceId),
+      handed: 'right',
+      rng: this.rng,
+      cooperative: this.mode === 'rally',
+      opponentHanded: this.nearIsHuman ? this.hand : opts.nearHanded || 'right', // cooperative aim, backhand targeting
+    });
     this.nearAI = this.nearIsHuman ? null : makeAI({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
     this.names = opts.names || (this.nearIsHuman ? { near: 'YOU', far: `${(SKILL_LABEL[this.difficulty] || 'Club').toUpperCase()} CPU` } : { ...EXHIBITION_NAMES });
     this.voiceNames = this.nearIsHuman ? { near: 'You', far: 'Opponent' } : { near: 'Lindqvist', far: 'Okafor' };
@@ -184,6 +192,7 @@ export class TennisGame {
     if (s.hand !== undefined && (s.hand === 'left' ? 'left' : 'right') !== this.hand) {
       this.hand = s.hand === 'left' ? 'left' : 'right';
       this.racket.setHand(this.hand);
+      if ('opponentHanded' in this.far) this.far.opponentHanded = this.hand;
       const holding = this.toss.armed;
       this.toss.setHand(this.hand === 'right' ? 'left' : 'right');
       if (holding) this.toss.arm();
@@ -600,7 +609,8 @@ export class TennisGame {
     this.ballHeld = null;
     this.ballInPlay = true;
     this._onHit(side, this.ball.state.position, this.ball.state.velocity, this.ball.state.spin, {
-      quality: a.quality && a.quality.region ? a.quality.region : typeof a.quality === 'string' ? a.quality : 'sweet',
+      // the brain reports quality 0..1 plus the matching racket region for the sound
+      quality: typeof a.region === 'string' ? a.region : typeof a.quality === 'string' ? a.quality : 'sweet',
       stroke: a.stroke || null,
       human: false,
     });

@@ -15,7 +15,7 @@ import { FadeScreen } from '../src/player/comfort.js';
 import { VRMenu, MENU_PX, MENU_SIZE } from '../src/ui/vrMenu.js';
 import { PauseMenu, ALIGN_TEXT } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS } from '../src/ui/settings.js';
-import { TennisGame } from '../src/game/game.js';
+import { TennisGame, GAME } from '../src/game/game.js';
 import { Presenter, vrBallScale, SERVE_HINT, SERVE_HINTS_PER_SESSION } from '../src/game/presenter.js';
 import { NEAR, FAR } from '../src/core/constants.js';
 
@@ -219,6 +219,24 @@ test('a spawn interrupted by a cut fade restarts it, and reset() clears it', () 
   shell.spawnPhase = 'out';
   shell.reset();
   assert.equal(shell.spawnPhase, 'idle');
+});
+
+test('a long frame moves the rig no further than the game step it is clamped to', () => {
+  // The game clamps a hitch to GAME.maxDt (slow motion); the stick locomotion
+  // must use the same step, or the rig outruns the slowed ball and RacketRig
+  // (world motion / game dt) reads the extra rig jump as racket speed.
+  const s = spawnSetup(0);
+  s.game.spawnRequest = null;
+  s.xr.head.position.set(0, 1.62, 0);
+  s.rig.position.set(0, 0, 14); // behind the baseline, room to run at the net
+  s.xr.hands.left = { tracked: false, stick: { x: 0, y: -1 }, trigger: 0, squeeze: 0 }; // full sprint ahead
+  for (let i = 0; i < 60; i++) s.shell.update(1 / 72, s.xr, s.game);
+  const v = s.shell.loco.speed;
+  assert.ok(v > 6, `at a sprint (${v})`);
+  const z0 = s.rig.position.z;
+  s.shell.update(0.1, s.xr, s.game); // a 100 ms hitch
+  const moved = z0 - s.rig.position.z;
+  assert.ok(moved > 0 && moved <= v * GAME.maxDt + 1e-9, `a 100 ms frame moved the rig ${moved.toFixed(3)} m (game step allows ${(v * GAME.maxDt).toFixed(3)})`);
 });
 
 // ------------------------------------------------------------- the menu --
@@ -486,7 +504,9 @@ test('practice: session bests on a card when the practice restarts, and on the p
   assert.equal(presenter.lastCard.rows[0][1], 6);
 });
 
-test('the scoreboard never re-uploads while a ball is coming at you', () => {
+test('the scoreboard never re-uploads while a ball is in play', () => {
+  // a 1024 x 512 canvas upload is a hitch on a headset; the emulated session
+  // caught one in most rallies when it was allowed with the ball going away
   const { presenter, game, camera } = presenterSetup();
   presenter.update(1 / 72, camera, null);
   presenter.update(1 / 72, camera, null);
@@ -500,9 +520,12 @@ test('the scoreboard never re-uploads while a ball is coming at you', () => {
   for (let i = 0; i < 60; i++) presenter.update(1 / 72, camera, null);
   assert.equal(presenter.boardRepaints, n0, 'deferred');
   game.ball.state.position.set(0, 1.5, -4);
-  game.ball.state.velocity.set(0, 0, -25); // your shot, going away
+  game.ball.state.velocity.set(0, 0, -25); // your shot, going away: still a rally
+  for (let i = 0; i < 60; i++) presenter.update(1 / 72, camera, null);
+  assert.equal(presenter.boardRepaints, n0, 'not mid-rally either');
+  game.state = 'pointOver';
   presenter.update(1 / 72, camera, null);
-  assert.equal(presenter.boardRepaints, n0 + 1, 'painted once it is safe');
+  assert.equal(presenter.boardRepaints, n0 + 1, 'painted as the point ends');
   // and never while you toss to serve
   game.state = 'toss';
   game.server = NEAR;

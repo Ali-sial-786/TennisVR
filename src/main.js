@@ -188,6 +188,7 @@ let fake = null;
 let game = null;
 let mode = 'exhibition'; // 'exhibition' | 'robot' | 'xr'
 let xrHidden = false;
+let recenterPending = false; // the headset was recentred: re-centre at the next chance (onReferenceReset)
 let lastError = '';
 let errorCount = 0;
 
@@ -266,8 +267,15 @@ function onMenuAction(id, dir = 1) {
       closeMenu();
     } else if (r.id === 'exit') {
       closeMenu();
+      // End after this XR frame, not inside it: a runtime that fires 'end'
+      // synchronously (the emulator does) would otherwise tear the session
+      // down in the middle of xrFrame (the rest of the frame then ran headset
+      // logic on the new desktop game), and the frame's own layer
+      // composition, which runs after this callback, then left the GL
+      // viewport on one eye behind three's back: the desktop drew into half
+      // the canvas. Browsers fire 'end' later anyway, so this costs nothing.
       const s = renderer.xr.getSession();
-      if (s) s.end().catch(() => {});
+      if (s) setTimeout(() => s.end().catch(() => {}), 0);
     } else if (r.id === 'resetRacket') {
       for (const k of ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale']) changeSetting(k, DEFAULT_SETTINGS[k]);
       pause.setNote('Racket alignment back to the defaults', 'info');
@@ -325,6 +333,7 @@ function applySetting(key, value) {
     xrShell.applySettings({ hand: value });
     robotShell.applySettings({ hand: value });
     presenter.setHand(value);
+    warmGPU(); // the new gloves (in the menu or on the 2D page, never mid-rally)
   } else if (key === 'graphics') applyGraphics();
   else if (key === 'vignette') vignette.setEnabled(value);
   else if (key === 'volume') audio.setVolume(value);
@@ -505,7 +514,36 @@ function rebuildWorld(quality) {
   if (presenter) presenter.world = world;
   venueQuality = quality;
   if (window.__tvr) window.__tvr.world = world;
+  warmGPU();
   console.info(`perf: venue detail ${quality}`);
+}
+
+// Upload every texture and compile every material now, behind the landing
+// page (or the menu), not the first frame each one is drawn: three uploads a
+// texture and links a shader program lazily, and in the headset "first drawn"
+// meant the middle of a rally (the racket's grip wrap, 1 MB with mipmaps, went
+// up the first time the handle swung into view; found in the emulated
+// session's upload log). Programs compiled on the 2D page are reused in the
+// session: the XR render target keeps the canvas's colour space and tone
+// mapping, so their cache keys match.
+function warmGPU() {
+  const seen = new Set();
+  const add = (t) => {
+    if (!t || !t.isTexture || seen.has(t)) return;
+    seen.add(t);
+    renderer.initTexture(t);
+  };
+  scene.traverse((o) => {
+    const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : null;
+    if (!mats) return;
+    for (const m of mats) {
+      for (const k in m) add(m[k]);
+      if (m.uniforms) for (const k in m.uniforms) add(m.uniforms[k] && m.uniforms[k].value);
+      const extra = m.userData && m.userData.textures; // uniforms injected in onBeforeCompile (court, venue, windscreens)
+      if (extra) for (let i = 0; i < extra.length; i++) add(extra[i]);
+    }
+  });
+  renderer.compile(scene, camera);
 }
 
 // The landing panel's line under the Graphics choice.
@@ -530,6 +568,7 @@ const stickClick = (h) => !!h && h.pressed.stick && h.stick.x * h.stick.x + h.st
 // One headset frame. frame / refSpace are a real XRFrame and reference
 // space, or the fake ones from ?fakexr=1.
 function xrFrame(dt, frame, refSpace) {
+  const p0 = PROF ? performance.now() : 0;
   input.update(frame, refSpace);
   const L = input.hands.left;
   const R = input.hands.right;
@@ -567,6 +606,12 @@ function xrFrame(dt, frame, refSpace) {
     const aPressed = (L && L.pressed.a) || (R && R.pressed.a);
     if (aPressed) game.skip();
   }
+  // the headset was recentred (see onReferenceReset): re-centre like A / X,
+  // between points only (a spawn never happens with a ball in play)
+  if (recenterPending && !menu.isOpen && game.state === 'ready' && xrShell.spawnPhase === 'idle') {
+    recenterPending = false;
+    game.skip();
+  }
   xrShell.menuOpen = menu.isOpen;
   presenter.menuOpen = menu.isOpen;
   const inp = xrShell.update(dt, input, game);
@@ -585,6 +630,12 @@ function xrFrame(dt, frame, refSpace) {
   vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning);
   fade.update(dt);
   presenter.update(game.paused ? 0 : dt, camera, inp);
+  if (PROF) {
+    const i = PROF.n % PROF.size;
+    PROF.input[i] = t0 - p0;
+    PROF.step[i] = stepMs;
+    PROF.present[i] = performance.now() - t0 - stepMs;
+  }
 }
 
 // ------------------------------------------------------- desktop frame --
@@ -615,6 +666,107 @@ function desktopFrame(dt) {
   scoreBug.update(game);
 }
 
+// ------------------------------------------------- ?debug frame profile --
+// Per frame, in ring buffers (no allocation): the headset logic split into
+// input (XRInput, menu, HumanShell), game.step and presentation (vignette,
+// fade, presenter), renderer.render, the whole frame, draw calls and
+// triangles (both eyes in a session), and every texture upload
+// (texImage* / texSubImage* / compressedTex*, wrapped on the renderer's GL
+// context): counted per frame and listed with the game state, because an
+// upload in the middle of a rally is a hitch on a headset. __tvr.prof.
+const PROF_SIZE = 8192;
+const PROF = DEBUG
+  ? {
+      size: PROF_SIZE,
+      n: 0, // frames recorded (index n % size)
+      input: new Float32Array(PROF_SIZE),
+      step: new Float32Array(PROF_SIZE),
+      present: new Float32Array(PROF_SIZE),
+      render: new Float32Array(PROF_SIZE),
+      frame: new Float32Array(PROF_SIZE),
+      calls: new Uint16Array(PROF_SIZE),
+      tris: new Uint32Array(PROF_SIZE),
+      uploads: new Uint16Array(PROF_SIZE),
+      uploadBytes: new Float32Array(PROF_SIZE),
+      xr: new Uint8Array(PROF_SIZE), // 1: a headset frame
+      state: new Uint8Array(PROF_SIZE), // PROF_STATES index of game.state
+      events: [], // [{frame, fn, w, h, bytes, state, gameTime, ballZ, ballVz, xr}] (capped)
+      maxEvents: 4000,
+      links: 0, // shader programs linked
+      _up: 0,
+      _upBytes: 0,
+      _small: 0,
+      reset() {
+        this.n = 0;
+        this.events.length = 0;
+        this._small = 0;
+      },
+    }
+  : null;
+const PROF_STATES = ['other', 'live', 'toss', 'ready', 'pointOver', 'gameOver', 'matchOver'];
+
+function profFrame(frame, f0, r0) {
+  const P = PROF;
+  const i = P.n % P.size;
+  const now = performance.now();
+  P.render[i] = now - r0;
+  P.frame[i] = now - f0;
+  P.calls[i] = Math.min(65535, renderer.info.render.calls);
+  P.tris[i] = renderer.info.render.triangles;
+  P.uploads[i] = Math.min(65535, P._up);
+  P.uploadBytes[i] = P._upBytes;
+  P.xr[i] = frame ? 1 : 0;
+  const s = game ? PROF_STATES.indexOf(game.state) : 0;
+  P.state[i] = s < 0 ? 0 : s;
+  P._up = 0;
+  P._upBytes = 0;
+  P.n++;
+}
+
+if (PROF) {
+  const gl = renderer.getContext();
+  const dims = (fn, a) => {
+    // (target, level, x|internalformat, ...): the width/height arguments, or the source element's
+    if (fn === 'texImage2D' || fn === 'texSubImage2D') {
+      if (a.length >= 8 && typeof a[fn === 'texImage2D' ? 3 : 4] === 'number') return fn === 'texImage2D' ? [a[3], a[4]] : [a[4], a[5]];
+      const src = a[a.length - 1];
+      return src ? [src.width || src.videoWidth || 0, src.height || src.videoHeight || 0] : [0, 0];
+    }
+    if (fn === 'texImage3D') return [a[3], a[4] * a[5]];
+    if (fn === 'texSubImage3D') return [a[5], a[6] * a[7]];
+    if (fn === 'compressedTexImage2D') return [a[3], a[4]];
+    if (fn === 'compressedTexSubImage2D') return [a[4], a[5]];
+    return [0, 0];
+  };
+  // shader programs linked (a compile + link is a hitch of tens of ms on a headset)
+  const link = gl.linkProgram;
+  gl.linkProgram = function (program) {
+    if (PROF.events.length < PROF.maxEvents) PROF.events.push({ frame: PROF.n, fn: 'linkProgram', w: 0, h: 0, bytes: 0, state: game ? game.state : '', gameTime: game ? game.time : 0, ballZ: 0, ballVz: 0, xr: renderer.xr.isPresenting });
+    PROF.links++;
+    return link.call(this, program);
+  };
+  for (const fn of ['texImage2D', 'texSubImage2D', 'texImage3D', 'texSubImage3D', 'compressedTexImage2D', 'compressedTexSubImage2D']) {
+    const orig = gl[fn];
+    if (typeof orig !== 'function') continue;
+    gl[fn] = function (...a) {
+      const [w, h] = dims(fn, a);
+      const bytes = w * h * 4;
+      // a null data pointer only allocates storage (render targets): not an upload
+      const alloc = (fn === 'texImage2D' || fn === 'texImage3D') && a.length >= 9 && (a[a.length - 1] === null || a[a.length - 1] === undefined);
+      if (!alloc) {
+        PROF._up++;
+        PROF._upBytes += bytes;
+        // small uploads (three's 12 x 12 bone texture for a skinned body goes up every frame) are counted, but listed only the first few times
+        if (PROF.events.length < PROF.maxEvents && (bytes >= 16384 || PROF._small++ < 20)) {
+          const st = game ? game.ball.state : null;
+          PROF.events.push({ frame: PROF.n, fn, w, h, bytes, state: game ? game.state : '', gameTime: game ? game.time : 0, ballZ: st ? st.position.z : 0, ballVz: st ? st.velocity.z : 0, xr: renderer.xr.isPresenting });
+        }
+      }
+      return orig.apply(this, a);
+    };
+  }
+}
+
 // --------------------------------------------------------------- loop --
 let lastMs = null;
 let fpsAvg = 72;
@@ -626,21 +778,35 @@ function onFrame(timeMs, frame) {
   lastMs = timeMs;
   const dt = Math.min(0.1, Math.max(0, raw));
   const f0 = performance.now();
+  let r0 = f0;
+  if (PROF) {
+    const i = PROF.n % PROF.size;
+    PROF.input[i] = PROF.step[i] = PROF.present[i] = -1; // -1: no headset logic ran this frame
+  }
   try {
+    // ?debug: __tvr.pausedOn (set by __tvr.pauseWhen / __tvr.freeze) holds a
+    // headset frame's logic so the view stays on that exact moment (xrFrame
+    // re-derives game.paused every frame, so pausing the game alone is undone
+    // on the next frame); the eyes still follow the head and keep rendering.
+    const held = DEBUG && !!window.__tvr.pausedOn;
     if (frame) {
-      xrFrame(dt, frame, renderer.xr.getReferenceSpace());
+      if (!held) xrFrame(dt, frame, renderer.xr.getReferenceSpace());
       xrPerfFrame(timeMs);
     } else {
       desktopPerfFrame(timeMs);
       if (FAKE_XR) {
-        const fx = fake.next(Math.min(dt, 1 / 30), { game, shell: xrShell, menu, pause });
-        xrFrame(Math.min(dt, 1 / 30), fx, fake.refSpace);
+        if (!held) {
+          const fx = fake.next(Math.min(dt, 1 / 30), { game, shell: xrShell, menu, pause });
+          xrFrame(Math.min(dt, 1 / 30), fx, fake.refSpace);
+        }
       } else desktopFrame(dt);
     }
+    r0 = performance.now();
     renderer.render(scene, camera);
   } catch (err) {
     reportError(err);
   }
+  if (PROF) profFrame(frame, f0, r0);
   const info = renderer.info;
   stats.calls = info.render.calls;
   stats.triangles = info.render.triangles;
@@ -673,6 +839,7 @@ function reportError(err) {
 function resetXRState() {
   closeMenu();
   xrHidden = false;
+  recenterPending = false;
   lastMs = null; // the XR frame clock and the window's are not the same timeline
   fade.set(0);
   vignette.reset();
@@ -681,6 +848,18 @@ function resetXRState() {
   camera.quaternion.identity();
   rig.position.set(0, 0, 0);
   rig.rotation.set(0, 0, 0);
+}
+
+// The system recenter (hold the Meta button on Quest) moves the reference
+// space's origin to where you stand and look and fires 'reset' on it: from
+// then on the world would sit offset and turned under you until the next
+// spawn happened to move you. Treat it as A / X: re-centre to your spot,
+// facing the net, behind the fade, at once between points or when the next
+// point is set up. (Found running in an emulated session, whose device
+// offers recenter(); nothing listened for 'reset'.)
+function onReferenceReset() {
+  recenterPending = true;
+  xrGov.hold(1); // the jump is not a slow frame
 }
 
 // Audio needs a user gesture: the Enter VR click normally gives it, but a
@@ -714,6 +893,8 @@ function onSessionStart() {
     });
     session.addEventListener('selectstart', resumeAudioOnInput);
     session.addEventListener('squeezestart', resumeAudioOnInput);
+    const ref = renderer.xr.getReferenceSpace();
+    if (ref && typeof ref.addEventListener === 'function') ref.addEventListener('reset', onReferenceReset);
   }
   presenter.resetSession();
   startGame('xr');
@@ -806,7 +987,14 @@ if (DEBUG) {
     resume() {
       game.paused = false;
       window.__tvr.pausedOn = null;
-    }, game: null, world, settings, stats, presenter, renderer, scene, camera, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment,
+    },
+    // hold right now (in a headset session the frame logic stops, the view keeps rendering)
+    freeze(reason = 'freeze') {
+      game.paused = true;
+      window.__tvr.pausedOn = reason;
+    },
+    prof: PROF,
+    game: null, world, settings, stats, presenter, renderer, scene, camera, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment,
     // the frame-rate governors (perf is a fresh snapshot on each read)
     perfGov: { xr: xrGov, desktop: deskGov },
     xrPerfFrame,
@@ -824,6 +1012,11 @@ if (DEBUG) {
       requestedHz,
       frameRate: xrSession ? xrSession.frameRate : null,
       supportedFrameRates: xrRates,
+      // the eye buffer three renders into this session (both eyes side by side), e.g. to read on a headset
+      eyeBuffer: (() => {
+        const rt = renderer.xr.isPresenting ? renderer.getRenderTarget() : null;
+        return rt ? { width: rt.width, height: rt.height, samples: rt.samples } : null;
+      })(),
       start: xrStart,
       stored: { ...perfState },
       pinned: PERF_PINNED,
@@ -914,4 +1107,5 @@ document.addEventListener('visibilitychange', () => {
   deskGov.hold(1);
 });
 
+warmGPU();
 renderer.setAnimationLoop(onFrame);

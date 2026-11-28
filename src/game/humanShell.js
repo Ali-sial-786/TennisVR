@@ -19,8 +19,17 @@
 // The same class runs in the headset (fed by XRInput), in the fake-XR debug
 // mode and under RobotHuman in Node, so all three exercise the same path.
 // update() allocates nothing.
+//
+// A long frame (a hitch) is clamped to the game's own step (GAME.maxDt):
+// TennisGame.step slows the ball and the AI down rather than jump, so the
+// rig must too. Moving the rig by the whole frame while the game advanced
+// only 1/30 s would let you outrun the slowed ball, and RacketRig, which
+// divides the racket's world motion by the game's dt, would read the extra
+// rig jump as racket speed (+13 m/s on a 100 ms hitch at a sprint). Found
+// running in an emulated WebXR session, where frames are that long.
 import * as THREE from 'three';
 import { Locomotion, wrapAngle } from '../player/locomotion.js';
+import { GAME } from './game.js';
 
 export const SPAWN_YAW_TOLERANCE = THREE.MathUtils.degToRad(25);
 
@@ -85,6 +94,7 @@ export class HumanShell {
   // xr: {head:{position, quaternion, yaw, tracked}, hands:{left, right}} in
   // rig space (XRInput's shape). Returns the game's humanInput (reused).
   update(dt, xr, game) {
+    if (dt > GAME.maxDt) dt = GAME.maxDt; // the game's own step on a long frame (see the header)
     const racket = xr.hands[this.hand];
     const off = xr.hands[this.offHand];
     // keep Locomotion's head current before a spawn uses it

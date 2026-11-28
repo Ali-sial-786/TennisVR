@@ -6,8 +6,8 @@
 //
 // Per frame (update): consume game.events (hits, bounces, calls, crowd, voice,
 // haptics), pose the meshes from the game's read-only state, redraw the
-// scoreboard only when the game's board changed and only when no racket
-// contact can be near, move the callout with the head, keep the audio
+// scoreboard only when the game's board changed and never while a person
+// has a ball in play, move the callout with the head, keep the audio
 // listener on the camera. Allocation-free in the steady state; events
 // allocate when they happen.
 //
@@ -277,8 +277,8 @@ export class Presenter {
     this.ballView.update(pos, spin, dt, !!pos);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
 
-    // scoreboard: repaint when the board changed, but never where a racket
-    // contact could be near (a 1024 x 512 upload is a visible hitch on Quest)
+    // scoreboard: repaint when the board changed, but never while you have a
+    // ball in play (a 1024 x 512 upload is a visible hitch on Quest)
     if (game.board.version !== this._boardVersion && this._boardSafe(game)) {
       const b = game.board;
       this._boardVersion = b.version;
@@ -337,14 +337,19 @@ export class Presenter {
   }
 
   // May the scoreboard texture be re-uploaded this frame?
+  // With a person playing: never while a ball is in play, nor while you toss
+  // to serve. Every hit changes the board (the shot's speed, the rally
+  // length), and repainting it once the ball was on its way to the other end
+  // still put a 1024 x 512 canvas upload in the middle of most rallies: 4 ms
+  // of main thread on a desktop and 17-37 ms under 4x CPU throttling in the
+  // emulated WebXR session (docs/dev/reports/xr-emu.md), a dropped frame or
+  // more on a headset. Nobody reads a board 17-32 m away while tracking the
+  // ball, so the strip now updates as the point ends.
   _boardSafe(game) {
     if (this.time - this._lastHitAt <= 0.2) return false;
     if (!game.nearIsHuman) return true;
     if (game.state === 'toss' && game.server === NEAR) return false; // you're about to serve
-    if (game.state !== 'live') return true;
-    // in a rally: only while the ball is on the far half going away from you
-    const st = game.ball.state;
-    return st.position.z < -1 && st.velocity.z < 0;
+    return game.state !== 'live';
   }
 
   _events(game) {

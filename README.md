@@ -57,6 +57,7 @@ CPU or the shot planner is asking (`src/physics/`):
 | B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play |
 | A / X | Re-centre to your spot, or skip the wait after a point |
+| Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 
 Left-handed players set *Racket hand: Left* and every hand role swaps.
 
@@ -91,6 +92,13 @@ same trims as sliders.
 
 ## Play on a Quest
 
+The game is published at **https://ali-sial-786.github.io/TennisVR/**. Open
+that address in the Quest Browser and press **Enter VR**; there is nothing to
+install. Every push whose tests pass is built and republished there by
+`.github/workflows/pages.yml`.
+
+To run your own copy on your LAN instead:
+
 ```bash
 npm install
 npm run dev
@@ -106,7 +114,9 @@ you can host anywhere over HTTPS.
 
 Nothing in this project has run on a physical headset yet. Everything below
 was reasoned from three.js's XR code and the Quest controller profile, then
-exercised through tests and a scripted fake-XR mode. These are the things to
+exercised through tests, a scripted fake-XR mode and an emulated WebXR
+session (see [Emulated headset run](#emulated-headset-run)), none of which
+can tell how it looks and feels on a real Quest. These are the things to
 check, most important first:
 
 1. **Racket alignment.** This is the biggest unknown. Pause (B / Y) ›
@@ -142,6 +152,9 @@ check, most important first:
 4. **Comfort.** The vignette (on by default) and Snap 45° / Snap 30° /
    Smooth turning are on the Comfort page. A sprint ramps up in 0.3 s. After
    each point you face the net unless you were within 25° of it already.
+   Holding the Meta button (the headset's recenter) should put you back on
+   your spot facing the net, like A / X; this was only checked in the
+   emulator.
 5. **Ball size.** The ball grows up to 1.75× at the far baseline (see below).
    If it looks cartoonish, lower `BALL_SCALE.max` in
    `src/game/presenter.js`; if it is still hard to see, raise `perMetre`.
@@ -286,7 +299,10 @@ maxima are garbage-collection pauses. Garbage per frame is small: 3.5 B for
 a ball step, at most 16 B for a whole game step without a ball event, about
 33 B for the headset's input and locomotion, and about 2.4 KB for each
 animated body; planning a shot makes 1–3 KB. The scoreboard texture is
-never re-uploaded while a ball is coming at you, and nothing touches the
+never re-uploaded while you have a ball in play (it catches up as the point
+ends), every texture and shader is
+uploaded and compiled before play (three would otherwise do it the first time
+each thing comes into view, which can be mid-swing), and nothing touches the
 DOM while you play. A Quest's CPU is several times slower than a desktop's,
 which is one reason the governor exists. Re-measure with
 `node tools/bench.mjs`; the details are in `docs/dev/reports/perf.md`.
@@ -297,7 +313,7 @@ which is one reason the governor exists. Re-measure with
 | --- | --- |
 | `?robot=1` | Puts **RobotHuman** on the near side of the desktop view. It is a scripted player that drives the *real* human pipeline: thumbstick through Locomotion, grip poses through the racket rig, sweep and impact, and the off hand and trigger through the serve toss. Add `&fp=1` to watch from its eyes. |
 | `?fakexr=1` | Runs main.js's XR frame handler with a scripted fake `XRFrame`. It walks, snap-turns, opens the pause menu, changes the surface on the Game page and the grip roll on Racket setup with the laser, then plays. |
-| `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state and the stored tier). |
+| `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
 | `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
 | `?surface=clay&difficulty=pro&mode=rally&hand=left&graphics=balanced …` | Presets any setting. |
@@ -324,6 +340,7 @@ which is one reason the governor exists. Re-measure with
 | `src/main.js` | Browser entry: renderer, WebXR session, graphics tiers, the frame loop, menu and settings wiring. |
 | `src/app/` | The frame-rate governor (`perfGovernor.js`), the fake-XR driver, the desktop score bug, and freeing a rebuilt venue's GPU memory. |
 | `tools/shoot.mjs` | Playwright smoke test and screenshots of every mode (see below). |
+| `tools/xr-emu.mjs`, `tools/xr-emu-driver.js` | The game in an emulated Quest 3 WebXR session, played by RobotHuman (see "Emulated headset run"). |
 | `tools/bench.mjs` | Node benchmark of the physics, the AI and the player bodies: time and bytes allocated per call. |
 | `tools/*-preview.html` | Stand-alone previews of the world, character, racket and UI pieces (`npx vite`, then open them). |
 | `test/` | `node --test` unit and end-to-end tests. |
@@ -350,7 +367,7 @@ loss and a left-hander.
 space and on the handle whatever the trims, "Align to my hand", spawn
 facing and interrupted fades, the menu pages, row sizes and steppers, the VR
 ball size law, haptics, serve hints, the match summary and practice bests,
-and that the scoreboard never re-uploads while a ball is coming at you.
+and that the scoreboard never re-uploads while a ball is in play.
 `perfGovernor.test.js` feeds the governor synthetic frame times: steady
 90 Hz stays put; 45 Hz steps down after two windows and again if 72 Hz
 fails; single hitches, a paused or blurred period and spawn fades never
@@ -371,4 +388,52 @@ steps, the notice, the venue rebuilt at session end and the stored tier
 after a reload.
 
 Nothing here has been tested on a physical headset by the automated checks;
-the XR path is exercised through the fake-XR mode.
+the XR path is exercised through the fake-XR mode and the emulated session
+below.
+
+## Emulated headset run
+
+```bash
+NO_SSL=1 npx vite --port 5251 &
+npm run xr-emu               # about half an hour; --only prologue,serve,lefty,play runs parts
+```
+
+`tools/xr-emu.mjs` plays the game inside a genuine WebXR session in headless
+Chromium. Meta's Immersive Web Emulation Runtime (`iwer`, a dev-only
+dependency injected by the tool, never part of the page or the build) is
+`navigator.xr` and emulates a Meta Quest 3 with Touch Plus controllers. The
+tool loads the real game page and presses the real **Enter VR** button, so
+everything from there on is the shipped code on real WebXR objects: three.js's
+WebXRManager on the WebXR Layers path that Quest Browser takes (a projection
+layer at the graphics tier's framebuffer scale, 4× MSAA), both eyes rendered
+in stereo, `XRInputSource` grip and target-ray spaces, the xr-standard
+`Gamepad`, haptic actuators, the session's visibility changes,
+`updateTargetFrameRate`, session end and re-entry. RobotHuman, the scripted
+player the tests use, wears the headset (`tools/xr-emu-driver.js`): every
+frame its head pose, controller grip poses, sticks, trigger and buttons are
+handed to the emulated device the way a runtime reports them, so XRInput,
+HumanShell, locomotion, the racket rig, the serve toss, the pause menu and
+its laser, haptics and the presenter all run as they would in the headset.
+
+It checks, and fails on any console error or warning from the app: the
+session starts with two views; the stick walks you, a snap turn turns about
+your head, Y opens the menu, the laser changes a setting and the racket
+setup steppers change the grip roll; a serve tossed from the off hand and
+hit; rallies and the score over minutes of play; haptic pulses on contact
+and toss; the system menu (`visible-blurred`) pausing the game and opening
+the menu; a controller dropping out and coming back; the headset's recenter
+(`reset` on the reference space) re-centring you; a left-hander's hand roles;
+Exit VR from the menu back to the desktop exhibition, and Enter VR again; the
+frame-rate governor stepping down through the real session; no texture
+upload (beyond the scoreboard's scheduled repaint) and no shader compile while
+a ball is in play. It saves screenshots of both eyes as three rendered them,
+and measures the game's own per-frame CPU cost under Chrome's CPU throttling
+(4× and 6×) and every texture upload during play (`?debug`'s `__tvr.prof`).
+The findings are in `docs/dev/reports/xr-emu.md`.
+
+What it cannot tell you: real tracking noise and latency (the robot's poses
+are exact), the real compositor's timing and reprojection, the GPU cost (the
+emulator renders with software GL at a few frames a second, so the game runs
+in slow motion), how Quest's lenses and asymmetric per-eye views differ from
+the emulator's symmetric ones, and anything you feel: racket alignment, toss
+timing, comfort, haptic strength, sound.

@@ -8,7 +8,8 @@
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "xr-emu": "node tools/xr-emu.mjs"
   },
   "dependencies": {
     "three": "0.187.0"

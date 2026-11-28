@@ -1,0 +1,1012 @@
+// The computer tennis player's brain: where it runs, when it split-steps,
+// which stroke it plays, where and how hard it hits, how it serves and when
+// it misses. Pure logic (no rendering, no DOM): it reads the ball and the
+// opponent, moves a point-mass body under the profile's speed and
+// acceleration limits, and writes a PlayerPose that the animated body
+// (src/character/playerBody.js) plays. Its only effect on the game is the
+// Action returned by update(): a serve/feed toss or a racket hit, which the
+// game applies with BallSim.launch.
+//
+// One shot, start to finish:
+//   opponent hits -> onBallHit: the ball simulator predicts the flight; the
+//   player judges in/out (with its own judgement error) and a reaction timer
+//   starts (shorter after a well-timed split step) -> planIntercept picks the
+//   contact time, stroke and foot position -> the stroke timeline starts at
+//   strokeStart(type) (or as soon as the player can commit) while the legs
+//   run there -> 0.26 s before contact the contact point is frozen (snapped
+//   to the frame grid) and the shot is chosen and solved -> on the contact
+//   frame, if the real ball is within 15 cm of the planned point and within
+//   reach of the racket, a 'hit' is returned with execution error applied ->
+//   follow-through, recovery toward the bisector, split step timed to the
+//   opponent's contact.
+//
+// Steady-state update() does not allocate: scratch vectors are module level,
+// the pose, the stroke and the two Action objects are reused (the game must
+// use or copy an Action before the next update). Planning and solving run
+// only on events.
+import * as THREE from 'three';
+import { NEAR, FAR, COURT, GRAVITY, SURFACES, other, zSign, kmh, rpm } from '../core/constants.js';
+import { STROKES, BODY, strokeStart, strokeEnd, contactPointFor, serveReleasePoint, hittingSideOf } from '../character/strokeSpec.js';
+import { predict, sampleAt } from '../physics/ballSim.js';
+import { solveToss } from '../physics/shotSolver.js';
+import { spinComponents } from '../physics/flight.js';
+import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
+import { resolveProfile, surfaceId, COOPERATIVE } from './profiles.js';
+import { steer, clampTarget } from './movement.js';
+import { planIntercept, makePlan, judgeLanding, heightNorm } from './intercept.js';
+import { makeIntent, chooseIntent, solveIntent, executeShot, pressureOf, qualityOf, chooseServe, solveServe, isForehandSide } from './shotMaker.js';
+import { servePosition, returnPosition, recoveryPosition, estimateOpponentContact, netYaw, wrapAngle, yawToward } from './tactics.js';
+import { gauss, drawPair, uniformPair } from './random.js';
+
+export const AI_TUNING = {
+  yawRate: 8, // rad/s: body turn limit
+  freezeLead: 0.26, // s before contact: contact point and shot are fixed
+  hitTolerance: 0.15, // m: the real ball must be this close to the planned contact
+  splitLead: 0.19, // s: the hop starts this long before the opponent's contact (lands at it)
+  splitShow: 0.5, // s the split step stays reported in the pose
+  resyncTolerance: 0.05, // m: re-predict when the ball strays this far from the prediction
+  predictTime: 4.5, // s of flight predicted
+  feedToss: 0.55, // s from the feed toss to contact
+  overTime: [1.4, 2.4], // s of reaction after a point
+};
+
+const DEG = Math.PI / 180;
+const _p = new THREE.Vector3();
+const _r = new THREE.Vector3();
+const _hs = new THREE.Vector3();
+const _zero = new THREE.Vector3();
+const _sc = {};
+
+function makePred() {
+  return { samples: new Float64Array(0), count: 0, stride: 7, events: [], duration: 0, final: {} };
+}
+
+export class AIPlayer {
+  constructor({ side = FAR, skill = 'club', surface = 'hard', handed = 'right', rng = Math.random, cooperative = false, opponentHanded = 'right' } = {}) {
+    this.side = side === NEAR ? NEAR : FAR;
+    this.handed = handed === 'left' ? 'left' : 'right';
+    this.rng = typeof rng === 'function' ? rng : Math.random;
+    this.cooperative = !!cooperative;
+    this.opponentHanded = opponentHanded === 'left' ? 'left' : 'right';
+    this.skill = 'club';
+    this.surface = SURFACES.hard;
+    this.prof = null;
+    this.setSurface(surface);
+    this.setSkill(skill);
+    const zs = zSign(this.side);
+
+    // --- the pose the body plays (mutated in place, never reallocated)
+    this._stroke = {
+      type: 'forehand',
+      contactPoint: new THREE.Vector3(),
+      t: 0,
+      swingDir: new THREE.Vector3(0, 0, -zs),
+      topspin: 0.5,
+      power: 0.6,
+    };
+    this.pose = {
+      side: this.side,
+      handed: this.handed,
+      position: new THREE.Vector3(0, 0, zs * (COURT.halfLength + 1)),
+      velocity: new THREE.Vector3(),
+      yaw: netYaw(this.side),
+      lookAt: new THREE.Vector3(0, 1.2, 0),
+      action: 'idle',
+      stroke: null,
+      splitStep: null,
+      ballInHand: false,
+    };
+
+    // --- reusable Actions (the game must use or copy them before the next update)
+    this._hitAction = { type: 'hit', position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3(), stroke: 'forehand', serve: false, speed: 0, quality: 1, region: 'sweet' };
+    this._tossAction = { type: 'toss', position: new THREE.Vector3(), velocity: new THREE.Vector3() };
+
+    this.time = 0;
+    this.dt = 1 / 72;
+    this.mode = 'idle'; // idle | serve | rally | feed | over
+    this._target = this.pose.position.clone();
+    this._targetT = Infinity;
+    this._vCap = 0;
+    this._eager = 0.5;
+    this._yawGoal = this.pose.yaw;
+    this._oppPos = new THREE.Vector3(0, 0, -zs * (COURT.halfLength + 1));
+
+    // trajectory of the ball in play
+    this._pred = makePred();
+    this._predT0 = 0;
+    this._predBy = null;
+    this._predServe = false;
+    this._hasPred = false;
+
+    // incoming ball
+    this._incoming = false;
+    this._reactAt = 0;
+    this._planState = 'none'; // none | react | go | chase | leave | missed
+    this._plan = makePlan();
+    this._judge = { lands: false, outBy: Infinity, position: null, inByRules: false };
+    this._leave = false;
+    this._sliceBias = 0;
+    this._fhBias = 0;
+    this._me = { side: this.side, handed: this.handed, position: this.pose.position, velocity: this.pose.velocity, prof: this.prof, opts: { allowVolley: true, serveReturn: false, sliceBias: 0, forehandBias: 0, onlyType: null } };
+    this._feedHit = false;
+
+    // stroke in progress
+    this._strokeOn = false;
+    this._contactT = 0;
+    this._frozen = false;
+    this._hitDone = false;
+    this._strokeLate = 0;
+    this._strokeYaw = 0;
+    this._intent = makeIntent();
+    this._nominal = null;
+    this._sit = { opp: this._oppPos, contact: null };
+    this._pr = { stretchFrac: 0, runFrac: 0, lateFrac: 0, heightN: 0, incomingKmh: 0, speed: 0, meanSpeed: 1, margin: 2 };
+    this._sd = { dir: 0, elev: 0, speed: 0, spin: 0 };
+
+    // recovery
+    this._recoverAt = 0;
+    this._base = this.pose.position.clone();
+    this._oppContact = new THREE.Vector3();
+    this._oppContactT = Infinity;
+    this._netRush = false;
+
+    // split step
+    this._splitAt = null;
+    this._splitStart = null;
+    this._tossWatched = false;
+
+    // serve / receive / feed / point over
+    this._serving = false;
+    this._receiving = false;
+    this._serveSide = 'deuce';
+    this._serveNumber = 1;
+    this._serveStage = 'none'; // walk | pre | motion | retry
+    this._preUntil = 0;
+    this._tossed = false;
+    this._spot = this.pose.position.clone();
+    this._serveYaw = this.pose.yaw;
+    this._feedStage = 'none';
+    this._feedUntil = 0;
+    this._feedTarget = null;
+    this._overUntil = 0;
+    this._overAction = 'walk';
+
+    // read-outs for tests, HUD and the integrator
+    this.lastHit = { time: 0, stroke: '', kind: '', pressure: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, intendedTarget: new THREE.Vector3() };
+    this.lastMiss = null;
+    this.counters = { hits: 0, misses: 0, leaves: 0, resyncs: 0, plans: 0, badTosses: 0 };
+  }
+
+  // --- configuration ---------------------------------------------------------------
+  setSkill(skill) {
+    this.skill = ['rookie', 'club', 'pro', 'legend'].includes(skill) ? skill : 'club';
+    this.prof = resolveProfile(this.skill, surfaceId(this.surface));
+    if (this._me) this._me.prof = this.prof;
+  }
+
+  setSurface(surface) {
+    this.surface = SURFACES[surfaceId(surface)];
+    if (this.prof) this.setSkill(this.skill);
+  }
+
+  setCooperative(on) {
+    this.cooperative = !!on;
+  }
+
+  // Instant reposition (start of match, teleports between points).
+  placeAt(position, yaw) {
+    const pose = this.pose;
+    pose.position.set(position.x, 0, position.z);
+    pose.velocity.set(0, 0, 0);
+    pose.yaw = Number.isFinite(yaw) ? yaw : netYaw(this.side);
+    this._yawGoal = pose.yaw;
+    this._target.copy(pose.position);
+    this._targetT = Infinity;
+  }
+
+  // Receiver in place and settled: what the game should require (with its
+  // own between-point delay) before letting the other player serve.
+  get readyToReceive() {
+    if (this._serving || this.mode !== 'rally' || !this._receiving || this._incoming) return false;
+    const p = this.pose.position;
+    return Math.hypot(p.x - this._base.x, p.z - this._base.z) < 0.3 && this.pose.velocity.length() < 0.3;
+  }
+
+  // Server standing at the line with the ball, waiting for ctx.canServe.
+  get readyToServe() {
+    return this.mode === 'serve' && this._serveStage === 'pre';
+  }
+
+  // --- point flow ------------------------------------------------------------------
+  // serving: walk to the serve stance; else to the return position.
+  // instant: true teleports there (tests, or behind a fade).
+  beginPoint({ serving = false, serveSide = 'deuce', serveNumber = 1, instant = false } = {}) {
+    this._resetRally();
+    this._serving = !!serving;
+    this._receiving = !serving;
+    this._serveSide = serveSide === 'ad' ? 'ad' : 'deuce';
+    this._serveNumber = serveNumber >= 2 ? 2 : 1;
+    this._tossWatched = false;
+    const pose = this.pose;
+    if (this._serving) {
+      this.mode = 'serve';
+      this._serveStage = 'walk';
+      servePosition(this.side, this._serveSide, this.prof, this._spot);
+      const box = serviceBox(this.side, this._serveSide);
+      const n = netYaw(this.side);
+      const a = yawToward(this._spot.x, this._spot.z, 0.5 * (box.xMin + box.xMax), 0.5 * (box.zMin + box.zMax));
+      this._serveYaw = n + Math.max(-0.3, Math.min(0.3, wrapAngle(a - n)));
+      pose.ballInHand = true;
+      if (instant) this.placeAt(this._spot, this._serveYaw);
+    } else {
+      this.mode = 'rally';
+      this._serveStage = 'none';
+      returnPosition(this.side, this._serveSide, this._serveNumber, this.prof, this._spot);
+      clampTarget(this._spot, this.side);
+      this._base.copy(this._spot);
+      pose.ballInHand = false;
+      if (instant) this.placeAt(this._spot, netYaw(this.side));
+    }
+  }
+
+  // Rally practice: start a rally with a friendly drop-feed to the other
+  // player. target (optional) = where the feed should bounce.
+  beginFeed({ target = null } = {}) {
+    this._resetRally();
+    this.mode = 'feed';
+    this._feedStage = 'pre';
+    this._feedUntil = this.time + 0.6;
+    this._feedTarget = target ? new THREE.Vector3(target.x, 0, target.z) : null;
+    this._serving = false;
+    this._receiving = false;
+    this.pose.ballInHand = true;
+  }
+
+  // A racket (either player's) just hit the ball. time = game time at which
+  // `state` is valid (defaults to the last update's ctx.time).
+  onBallHit({ by, state, serve = false, time } = {}) {
+    if (!state || !state.position) return;
+    const t0 = Number.isFinite(time) ? time : this.time;
+    this._predictFrom(state, t0);
+    this._predBy = by;
+    this._predServe = !!serve;
+    if (by === this.side) this._onOwnShot(t0);
+    else this._onIncoming(t0, !!serve);
+  }
+
+  // Optional: the ball bounced. A bounce on this side refines the plan.
+  onBounce({ position } = {}) {
+    if (!position || !this._incoming || this._frozen) return;
+    if (zSign(this.side) * position.z <= 0) return;
+    if (this._planState === 'go' || this._planState === 'chase') this._replan(this.time, this._strokeOn);
+  }
+
+  // The point is decided: react, stop chasing.
+  onPointOver({ winner, reason } = {}) {
+    void reason;
+    this.mode = 'over';
+    this._overUntil = this.time + uniformPair(this.rng, AI_TUNING.overTime);
+    const won = winner === this.side;
+    const r = this.rng();
+    this._overAction = won ? (r < 0.45 ? 'celebrate' : 'walk') : r < 0.35 ? 'dejected' : 'walk';
+    this._incoming = false;
+    this._planState = 'none';
+    this._splitAt = null;
+    if (this._strokeOn && !this._hitDone) this._endStroke();
+    this.pose.ballInHand = false;
+    const zs = zSign(this.side);
+    this._base.set(this.pose.position.x * 0.5, 0, zs * (COURT.halfLength + 2.2));
+    clampTarget(this._base, this.side);
+  }
+
+  // --- per frame ---------------------------------------------------------------------
+  update(dt, ctx) {
+    if (!(dt > 0) || !ctx) return null;
+    const pose = this.pose;
+    this.dt = dt;
+    const now = ctx.time;
+    this.time = now;
+    if (ctx.opponentPosition) this._oppPos.copy(ctx.opponentPosition);
+    const live = ctx.ballLive !== false && ctx.phase !== 'over';
+
+    // keep the prediction honest (net cord, a racket we were not told about)
+    if (this._hasPred && ctx.ball && live && this.mode === 'rally') this._sync(now, ctx);
+    if (this._splitAt !== null && now >= this._splitAt) {
+      this._splitStart = now;
+      this._splitAt = null;
+    }
+
+    let act = null;
+    switch (this.mode) {
+      case 'serve':
+        act = this._updateServe(now, dt, ctx);
+        break;
+      case 'feed':
+        act = this._updateFeed(now, dt, ctx);
+        break;
+      case 'rally':
+        act = this._updateRally(now, dt, ctx, live);
+        break;
+      case 'over':
+        this._updateOver(now, dt);
+        break;
+      default:
+        this._hold(now);
+        break;
+    }
+
+    // legs
+    const p = this.prof;
+    steer(pose, this._target.x, this._target.z, this._targetT - now, Math.min(p.maxSpeed, this._vCap), p.accel, p.decel, dt, this._eager);
+
+    this._turn(dt, ctx);
+    this._finishPose(now, ctx);
+    return act;
+  }
+
+  // --- modes -----------------------------------------------------------------------------
+  _hold(now) {
+    this._target.copy(this.pose.position);
+    this._targetT = now;
+    this._vCap = this.prof.maxSpeed;
+    this._eager = 0;
+  }
+
+  _goTo(x, z, tLeftAbs, cap, eager) {
+    this._target.set(x, 0, z);
+    clampTarget(this._target, this.side);
+    this._targetT = tLeftAbs;
+    this._vCap = cap;
+    this._eager = eager;
+  }
+
+  _updateServe(now, dt, ctx) {
+    const pose = this.pose;
+    const p = this.prof;
+    const stage = this._serveStage;
+    if (stage === 'walk') {
+      const d = Math.hypot(this._spot.x - pose.position.x, this._spot.z - pose.position.z);
+      this._goTo(this._spot.x, this._spot.z, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.walkSpeed, 1);
+      this._yawGoal = d > 1.2 ? this._headingYaw() : this._serveYaw;
+      if (d < 0.05 && pose.velocity.length() < 0.15) {
+        this._serveStage = 'pre';
+        const pause = uniformPair(this.rng, p.serve.pause) * (this._serveNumber >= 2 ? 0.6 : 1);
+        this._preUntil = now + pause;
+      }
+      return null;
+    }
+    if (stage === 'pre' || stage === 'retry') {
+      this._goTo(this._spot.x, this._spot.z, Infinity, p.walkSpeed, 0.3);
+      this._yawGoal = this._serveYaw;
+      if (stage === 'retry') {
+        if (this._strokeOn) this._advanceStroke(now);
+        if (!this._strokeOn) {
+          this._serveStage = 'pre';
+          this._preUntil = now + 1.2;
+          pose.ballInHand = true;
+        }
+        return null;
+      }
+      const phaseOk = ctx.phase === undefined || ctx.phase === 'serve';
+      const aligned = Math.abs(wrapAngle(pose.yaw - this._serveYaw)) < 0.01;
+      if (now >= this._preUntil && ctx.canServe !== false && phaseOk && aligned) this._startServeMotion(now);
+      return null;
+    }
+    // motion: toss, then hit
+    this._goTo(pose.position.x, pose.position.z, now, p.walkSpeed, 0);
+    this._yawGoal = this._serveYaw;
+    const s = this._stroke;
+    s.t = now - this._contactT;
+    if (!this._tossed) {
+      if (now >= this._contactT - STROKES.serve.release - 0.5 * dt) {
+        this._tossed = true;
+        pose.ballInHand = false;
+        serveReleasePoint(pose.position, pose.yaw, this.handed, this._tossAction.position);
+        const v = solveToss({ from: this._tossAction.position, to: s.contactPoint, time: Math.max(0.2, this._contactT - now) });
+        this._tossAction.velocity.copy(v);
+        return this._tossAction;
+      }
+      return null;
+    }
+    if (now >= this._contactT - 0.5 * dt) {
+      const act = this._serveHit(now, ctx);
+      if (!act) {
+        // bad toss (or no ball): let it drop, go again
+        this.counters.badTosses++;
+        this._hitDone = true;
+        this._serveStage = 'retry';
+      }
+      return act;
+    }
+    return null;
+  }
+
+  _startServeMotion(now) {
+    const pose = this.pose;
+    const p = this.prof;
+    this._contactT = now - strokeStart('serve');
+    this._tossed = false;
+    const c = BODY.contact.serve;
+    const y = Math.max(c.minY, Math.min(c.maxY, p.serve.contactY));
+    const s = this._stroke;
+    s.type = 'serve';
+    contactPointFor('serve', pose.position, this._serveYaw, this.handed, y, s.contactPoint);
+    s.t = now - this._contactT;
+    chooseServe(p, this.side, this._serveSide, this._serveNumber, this.handed, this._oppPos, this.rng, this._intent);
+    this._nominal = solveServe(this._intent, s.contactPoint, this.surface);
+    this._presentShot();
+    this._strokeYaw = this._serveYaw;
+    this._strokeOn = true;
+    this._frozen = true;
+    this._hitDone = false;
+    this._strokeLate = 0;
+    this._serveStage = 'motion';
+  }
+
+  _serveHit(now, ctx) {
+    const s = this._stroke;
+    if (!ctx.ball) return null;
+    const B = ctx.ball.position;
+    if (B.distanceTo(s.contactPoint) > AI_TUNING.hitTolerance) return null;
+    let nom = this._nominal;
+    if (B.distanceTo(nom.position) > 0.03) nom = solveServe(this._intent, B, this.surface);
+    const err = this._intent.err;
+    const sd = this._sd;
+    sd.dir = err.dir;
+    sd.elev = err.elev;
+    sd.speed = err.speed;
+    sd.spin = err.spin;
+    hittingSideOf(this.pose.yaw, this.handed, _hs);
+    const a = this._hitAction;
+    executeShot(nom, sd, 0, _hs, this.rng, a.velocity, a.spin);
+    this._fillHit(a, B, 'serve', true, 0, nom);
+    this._hitDone = true;
+    this.mode = 'rally';
+    this._serveStage = 'none';
+    this._serving = false;
+    this._netRush = this._serveNumber === 1 && this.rng() < this.prof.serveVolley;
+    this._recoverAt = now + 0.4;
+    this._incoming = false;
+    this._planState = 'none';
+    return a;
+  }
+
+  _updateFeed(now, dt, ctx) {
+    const pose = this.pose;
+    const p = this.prof;
+    const s = this._stroke;
+    if (this._feedStage === 'pre') {
+      this._hold(now);
+      const opp = this._oppPos;
+      const n = netYaw(this.side);
+      this._yawGoal = n + Math.max(-0.4, Math.min(0.4, wrapAngle(yawToward(pose.position.x, pose.position.z, opp.x, opp.z) - n)));
+      const aligned = Math.abs(wrapAngle(pose.yaw - this._yawGoal)) < 0.02 && pose.velocity.length() < 0.1;
+      if (now >= this._feedUntil && aligned) {
+        const pl = this._plan;
+        pl.type = 'forehand';
+        pl.yaw = pose.yaw;
+        pl.volley = false;
+        pl.stretch = 0;
+        pl.runFrac = 0;
+        contactPointFor('forehand', pose.position, pose.yaw, this.handed, BODY.contact.forehand.idealY + 0.05, pl.ball);
+        pl.feet.copy(pose.position);
+        pl.ballVel.set(0, 0, 0);
+        pl.heightN = heightNorm('forehand', pl.ball.y);
+        this._contactT = now - strokeStart('forehand');
+        this._strokeYaw = pose.yaw;
+        s.type = 'forehand';
+        s.contactPoint.copy(pl.ball);
+        s.t = now - this._contactT;
+        this._strokeOn = true;
+        this._hitDone = false;
+        this._frozen = true;
+        this._strokeLate = 0;
+        this._tossed = false;
+        this._prepareFeedShot();
+        this._feedStage = 'motion';
+      }
+      return null;
+    }
+    // motion
+    this._hold(now);
+    this._yawGoal = this._strokeYaw;
+    s.t = now - this._contactT;
+    if (!this._tossed) {
+      if (now >= this._contactT - AI_TUNING.feedToss - 0.5 * dt) {
+        this._tossed = true;
+        pose.ballInHand = false;
+        // released a little above and inside the contact point: a small lift
+        const a = this._tossAction;
+        hittingSideOf(pose.yaw, this.handed, _hs);
+        a.position.copy(s.contactPoint).addScaledVector(_hs, -0.2);
+        a.position.y = s.contactPoint.y + 0.25;
+        a.velocity.copy(solveToss({ from: a.position, to: s.contactPoint, time: Math.max(0.2, this._contactT - now) }));
+        return a;
+      }
+      return null;
+    }
+    if (now >= this._contactT - 0.5 * dt) {
+      this._feedHit = true;
+      const act = this._rallyHit(now, ctx);
+      this.mode = 'rally';
+      this._feedStage = 'none';
+      if (!act) {
+        this._hitDone = true;
+        this.counters.badTosses++;
+      }
+      return act;
+    }
+    void p;
+    return null;
+  }
+
+  _prepareFeedShot() {
+    const it = this._intent;
+    const from = this._plan.ball;
+    this._fillSituation();
+    this._sit.cooperative = true;
+    chooseIntent(this._sit, it);
+    if (this._feedTarget) {
+      it.kind = 'feed';
+      it.target.copy(this._feedTarget);
+      it.clearance = null;
+      this._nominal = solveIntent(it, from, this.surface);
+    } else {
+      this._nominal = solveIntent(it, from, this.surface);
+    }
+    this._presentShot();
+  }
+
+  _updateRally(now, dt, ctx, live) {
+    const pose = this.pose;
+    const p = this.prof;
+    let act = null;
+
+    if (this._receiving && !this._incoming) this._watchToss(now, ctx);
+
+    if (this._incoming && live) {
+      if (this._planState === 'react' && now >= this._reactAt) this._replan(now, false);
+      const st = this._planState;
+      if (st === 'go' || st === 'chase') {
+        const pl = this._plan;
+        // start (or restart) the stroke when its timeline begins
+        if ((!this._strokeOn || this._hitDone) && now >= this._contactT + strokeStart(pl.type) - 1e-9) this._beginStroke(now);
+        const following = this._strokeOn && this._hitDone;
+        const cap = following ? p.maxSpeed * p.followSpeed : p.maxSpeed;
+        if (st === 'go') this._goTo(pl.feet.x, pl.feet.z, this._contactT - p.setTime, cap, 0.6);
+        else this._goTo(pl.feet.x, pl.feet.z, now, cap, 1);
+      } else if (st === 'leave' || st === 'missed') {
+        this._hold(now);
+      } else {
+        this._hold(now);
+      }
+    } else if (this._receiving) {
+      // walk / shuffle into the return position and wait
+      const d = Math.hypot(this._base.x - pose.position.x, this._base.z - pose.position.z);
+      this._goTo(this._base.x, this._base.z, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.maxSpeed * 0.5, d > 1.5 ? 1 : 0.4);
+    } else if (live) {
+      // recovering
+      if (now < this._recoverAt) this._goTo(pose.position.x, pose.position.z, now, p.maxSpeed * p.followSpeed, 0);
+      else {
+        const urgent = this._oppContactT - now < 0.6;
+        const cap = p.maxSpeed * (urgent ? Math.min(1, p.recoverSpeed + 0.2) : p.recoverSpeed);
+        this._goTo(this._base.x, this._base.z, Math.max(now + 0.2, this._oppContactT - 0.1), cap, 0.6);
+      }
+    } else {
+      this._hold(now);
+    }
+
+    if (this._strokeOn) {
+      if (this._hitDone) this._advanceStroke(now);
+      else act = this._updateStroke(now, dt, ctx);
+    }
+    return act;
+  }
+
+  _updateOver(now, dt) {
+    void dt;
+    if (this._strokeOn) this._advanceStroke(now);
+    if (now < this._overUntil) {
+      this._goTo(this.pose.position.x, this.pose.position.z, now, this.prof.walkSpeed, 0);
+    } else {
+      this._goTo(this._base.x, this._base.z, Infinity, this.prof.walkSpeed, 1);
+    }
+  }
+
+  // --- incoming ball pipeline -------------------------------------------------------------
+  _predictFrom(state, t0) {
+    predict(state, this.surface, { maxTime: AI_TUNING.predictTime, maxBounces: 2, into: this._pred });
+    this._predT0 = t0;
+    this._hasPred = true;
+  }
+
+  _onOwnShot(t0) {
+    this._incoming = false;
+    this._planState = 'none';
+    this._receiving = false;
+    const opp = other(this.side);
+    const tOpp = estimateOpponentContact(this._pred, this._oppPos, opp, this._oppContact);
+    this._splitAt = null;
+    if (tOpp > 0) {
+      this._oppContactT = t0 + tOpp;
+      const sp = this.prof.split;
+      if (this.rng() < sp.prob) this._splitAt = t0 + tOpp - AI_TUNING.splitLead + sp.bias + sp.sd * gauss(this.rng);
+    } else {
+      this._oppContact.set(this._oppPos.x, 0, this._oppPos.z);
+      this._oppContactT = t0 + 1.2;
+    }
+    this._computeBase();
+  }
+
+  _computeBase() {
+    const o = this._oppContact;
+    const p = this.prof;
+    if (this._netRush) recoveryPosition(this.side, o.x, o.z, -(COURT.halfLength - 2.8), 1, this._base);
+    else {
+      recoveryPosition(this.side, o.x, o.z, p.baseDepth, p.positioning, this._base);
+      this._base.x += 0.15 * (1 - p.positioning) * gauss(this.rng);
+    }
+    clampTarget(this._base, this.side);
+  }
+
+  _onIncoming(t0, serve) {
+    const p = this.prof;
+    let extra = 0;
+    const ss = this._splitStart;
+    if (ss === null || t0 - ss > 0.45 || t0 - ss < -0.05) {
+      this._splitStart = t0; // late hop as the ball comes
+      extra = p.noSplitPenalty;
+    } else {
+      const err = t0 - ss - AI_TUNING.splitLead;
+      extra = Math.min(0.1, Math.max(0, Math.abs(err) - 0.06) * 0.6);
+    }
+    this._splitAt = null;
+    this._receiving = false;
+    const rx = Math.max(0.1, drawPair(this.rng, p.reaction)) * (serve ? 0.8 : 1);
+    this._reactAt = t0 + rx + extra;
+    this._incoming = true;
+    this._planState = 'react';
+    this._frozen = false;
+    if (this._strokeOn && !this._hitDone) this._endStroke();
+    this._judgeIncoming(serve);
+    this._sliceBias = this.rng() < p.sliceRate ? 0.45 : 0;
+    this._fhBias = this.rng() < p.runAround ? 0.3 : 0;
+  }
+
+  _judgeIncoming(serve) {
+    const p = this.prof;
+    const service = serve ? { server: other(this.side), serveSide: this._serveSide } : null;
+    judgeLanding(this._pred, this.side, service, this._judge);
+    if (!this._judge.lands) this._leave = true;
+    else {
+      const perceived = this._judge.outBy - LINE_TOLERANCE + p.judgeSd * gauss(this.rng);
+      this._leave = perceived > p.leaveMargin;
+    }
+  }
+
+  _replan(now, keepType) {
+    if (this._leave) {
+      if (this._planState !== 'leave') this.counters.leaves++;
+      this._planState = 'leave';
+      return;
+    }
+    const me = this._me;
+    me.opts.allowVolley = !this._predServe;
+    me.opts.serveReturn = this._predServe;
+    me.opts.sliceBias = this._sliceBias;
+    me.opts.forehandBias = this._fhBias;
+    const oldType = this._plan.type;
+    const lock = keepType && this._strokeOn && !this._hitDone;
+    me.opts.onlyType = lock ? oldType : null;
+    let pl = planIntercept(this._pred, now - this._predT0, Math.max(0, this._reactAt - now), me, this._plan);
+    if (lock && !pl.valid) {
+      me.opts.onlyType = null;
+      pl = planIntercept(this._pred, now - this._predT0, Math.max(0, this._reactAt - now), me, this._plan);
+    }
+    this.counters.plans++;
+    if (!pl.valid) {
+      this._planState = 'leave';
+      return;
+    }
+    this._planState = pl.feasible ? 'go' : 'chase';
+    this._contactT = this._predT0 + pl.tRel;
+    if (this._strokeOn && !this._hitDone) {
+      if (pl.type !== oldType) this._beginStroke(now); // a different stroke: start it afresh
+      else {
+        this._stroke.contactPoint.copy(pl.ball);
+        this._strokeYaw = pl.yaw;
+      }
+    }
+  }
+
+  _beginStroke(now) {
+    const pl = this._plan;
+    const s = this._stroke;
+    s.type = pl.type;
+    s.contactPoint.copy(pl.ball);
+    s.t = now - this._contactT;
+    const full = -strokeStart(pl.type);
+    this._strokeLate = Math.max(0, Math.min(1, (full - (this._contactT - now)) / STROKES[pl.type].windup));
+    this._strokeYaw = pl.yaw;
+    this._strokeOn = true;
+    this._frozen = false;
+    this._hitDone = false;
+    // provisional look of the shot until it is chosen at the freeze
+    s.swingDir.set(-pl.ball.x * 0.1, 0.12, -zSign(this.side)).normalize();
+    s.topspin = pl.type === 'slice' ? -0.5 : 0.5;
+    s.power = 0.6;
+  }
+
+  _endStroke() {
+    this._strokeOn = false;
+    this._hitDone = false;
+    this._frozen = false;
+    this.pose.stroke = null;
+  }
+
+  _advanceStroke(now) {
+    const s = this._stroke;
+    s.t = now - this._contactT;
+    if (s.t >= strokeEnd(s.type)) this._endStroke();
+  }
+
+  // Stroke before contact: freeze, then hit on the contact frame.
+  _updateStroke(now, dt, ctx) {
+    const s = this._stroke;
+    s.t = now - this._contactT;
+    if (!this._frozen && s.t >= -AI_TUNING.freezeLead - 1e-9) {
+      this._freeze(now, dt);
+      s.t = now - this._contactT;
+    }
+    if (now >= this._contactT - 0.5 * dt) {
+      if (this._planState !== 'go' && this._planState !== 'chase') {
+        this._hitDone = true;
+        return null;
+      }
+      return this._rallyHit(now, ctx);
+    }
+    return null;
+  }
+
+  _freeze(now, dt) {
+    const pl = this._plan;
+    const k = Math.max(1, Math.round((this._contactT - now) / dt));
+    this._contactT = now + k * dt;
+    pl.tRel = this._contactT - this._predT0;
+    sampleAt(this._pred, pl.tRel, pl.ball, pl.ballVel);
+    contactPointFor(pl.type, _zero, pl.yaw, this.handed, 0, _r);
+    pl.feet.set(pl.ball.x - _r.x, 0, pl.ball.z - _r.z);
+    pl.heightN = heightNorm(pl.type, pl.ball.y);
+    this._stroke.contactPoint.copy(pl.ball);
+    this._fillSituation();
+    chooseIntent(this._sit, this._intent);
+    this._nominal = solveIntent(this._intent, pl.ball, this.surface);
+    this._presentShot();
+    this._frozen = true;
+  }
+
+  _fillSituation() {
+    const pl = this._plan;
+    const s = this._sit;
+    s.side = this.side;
+    s.handed = this.handed;
+    s.prof = this.prof;
+    s.rng = this.rng;
+    s.stroke = pl.type;
+    s.contact = pl.ball;
+    s.incomingKmh = kmh(pl.ballVel.length());
+    s.stretchFrac = pl.stretch / BODY.maxStretch;
+    s.runFrac = pl.runFrac;
+    s.lateFrac = this._strokeLate;
+    s.heightN = pl.heightN;
+    s.opp = this._oppPos;
+    s.oppHanded = this.opponentHanded;
+    s.serveReturn = this._predServe;
+    s.serveNumber = this._serveNumber;
+    s.cooperative = this.cooperative;
+  }
+
+  // Show the chosen shot on the stroke (swing direction, spin, power).
+  _presentShot() {
+    const s = this._stroke;
+    const n = this._nominal;
+    s.swingDir.copy(n.velocity).normalize();
+    spinComponents(n.velocity, n.spin, _sc);
+    s.topspin = Math.max(-1, Math.min(1, rpm(_sc.topspin) / 3000));
+    s.power = Math.max(0, Math.min(1, n.speed / (Math.max(10, this._intent.meanSpeed) * 1.3)));
+  }
+
+  // The contact frame of a rally stroke.
+  _rallyHit(now, ctx) {
+    const s = this._stroke;
+    const pose = this.pose;
+    const p = this.prof;
+    this._hitDone = true;
+    if (!ctx.ball || ctx.ballLive === false) return this._miss('no-ball');
+    const B = ctx.ball.position;
+    const off = B.distanceTo(s.contactPoint);
+    if (off > AI_TUNING.hitTolerance) return this._miss('off-plan');
+    contactPointFor(s.type, pose.position, pose.yaw, this.handed, B.y, _r);
+    const reach = Math.hypot(_r.x - B.x, _r.z - B.z);
+    if (reach > BODY.maxStretch) return this._miss('out-of-reach');
+    const c = BODY.contact[s.type];
+    if (B.y < c.minY - 0.1 || B.y > c.maxY + 0.15) return this._miss('height');
+
+    const it = this._intent;
+    let nom = this._nominal;
+    if (B.distanceTo(nom.position) > 0.03) nom = solveIntent(it, B, this.surface);
+    const pr = this._pr;
+    pr.stretchFrac = Math.min(1, reach / BODY.maxStretch);
+    pr.runFrac = Math.min(1, (1.3 * pose.velocity.length()) / p.maxSpeed);
+    pr.lateFrac = this._strokeLate;
+    pr.heightN = heightNorm(s.type, B.y);
+    pr.incomingKmh = kmh(ctx.ball.velocity.length());
+    pr.speed = nom.speed;
+    pr.meanSpeed = Math.max(10, it.meanSpeed);
+    pr.margin = it.margin;
+    const pressure = pressureOf(p, pr);
+    const coop = this.cooperative || this._feedHit;
+    this._feedHit = false;
+    const gain = coop ? COOPERATIVE.pressureGain : p.pressureGain;
+    const mult = (1 + gain * pressure) * (coop ? COOPERATIVE.errScale : 1);
+    const sd = this._sd;
+    sd.dir = p.err.dir * mult;
+    sd.elev = p.err.elev * mult;
+    sd.speed = p.err.speed * mult;
+    sd.spin = p.err.spin * mult;
+    // a late swing pushes the forehand toward the hitting side, the backhand away
+    const bias = (this._strokeLate * 7 + pr.runFrac * 2) * DEG * (isForehandSide(s.type) ? 1 : -1) * (coop ? 0.2 : 1);
+    hittingSideOf(pose.yaw, this.handed, _hs);
+    const a = this._hitAction;
+    executeShot(nom, sd, bias, _hs, this.rng, a.velocity, a.spin);
+    this._fillHit(a, B, s.type, false, pressure, nom);
+    this.lastHit.reachError = reach;
+    this.lastHit.contactError = off;
+    this._incoming = false;
+    this._planState = 'none';
+    this._recoverAt = now + p.recoverDelay;
+    this._netRush = it.netRush;
+    return a;
+  }
+
+  _fillHit(a, B, stroke, serve, pressure, nom) {
+    a.position.copy(B);
+    a.stroke = stroke;
+    a.serve = serve;
+    a.speed = a.velocity.length();
+    a.quality = qualityOf(pressure);
+    a.region = a.quality > 0.66 ? 'sweet' : a.quality > 0.3 ? 'strings' : 'frame';
+    const h = this.lastHit;
+    h.time = this.time;
+    h.stroke = stroke;
+    h.kind = this._intent.kind;
+    h.pressure = pressure;
+    h.quality = a.quality;
+    h.speedKmh = kmh(a.speed);
+    spinComponents(a.velocity, a.spin, _sc);
+    h.spinRpm = rpm(_sc.topspin);
+    h.fallback = nom.fallback || 0;
+    h.intendedTarget.copy(this._intent.target);
+    h.stretch = this._plan.stretch;
+    h.reachError = 0;
+    h.contactError = 0;
+    this.counters.hits++;
+  }
+
+  _miss(reason) {
+    this.lastMiss = reason;
+    this.counters.misses++;
+    this._planState = 'missed';
+    return null;
+  }
+
+  // The prediction must match the real ball; if not (net cord, an unreported
+  // racket touch), predict again from the live ball and re-plan.
+  _sync(now, ctx) {
+    const tRel = now - this._predT0;
+    if (tRel < 0 || tRel > this._pred.duration) return;
+    sampleAt(this._pred, tRel, _p, null);
+    if (_p.distanceTo(ctx.ball.position) <= AI_TUNING.resyncTolerance) return;
+    this.counters.resyncs++;
+    this._predictFrom(ctx.ball, now);
+    if (this._incoming) {
+      this._judgeIncoming(this._predServe);
+      const soon = this._strokeOn && !this._hitDone && this._contactT - now < 0.12;
+      if (!soon && (this._planState === 'go' || this._planState === 'chase' || this._planState === 'leave')) {
+        this._frozen = false;
+        this._replan(now, false);
+      }
+    } else if (this._predBy === this.side) {
+      const t = estimateOpponentContact(this._pred, this._oppPos, other(this.side), this._oppContact);
+      if (t > 0) this._oppContactT = now + t;
+      this._computeBase();
+    }
+  }
+
+  // Receiver: time the split step off the server's toss.
+  _watchToss(now, ctx) {
+    if (this._tossWatched || !ctx.ball || ctx.phase !== 'serve') return;
+    const b = ctx.ball;
+    const opp = this._oppPos;
+    if (b.position.y < 1.8 || b.velocity.y >= 0) return;
+    if (Math.hypot(b.position.x - opp.x, b.position.z - opp.z) > 2.5) return;
+    const h = b.position.y - 2.7;
+    const vy = b.velocity.y;
+    const tFall = h <= 0 ? 0 : (vy + Math.sqrt(vy * vy + 2 * GRAVITY * h)) / GRAVITY;
+    const sp = this.prof.split;
+    if (tFall <= AI_TUNING.splitLead - sp.bias) {
+      this._tossWatched = true;
+      if (this.rng() < sp.prob) this._splitStart = now;
+    }
+  }
+
+  _resetRally() {
+    this._incoming = false;
+    this._planState = 'none';
+    this._leave = false;
+    if (this._strokeOn) this._endStroke();
+    this.pose.stroke = null;
+    this._splitAt = null;
+    this._splitStart = null;
+    this._netRush = false;
+    this._hasPred = false;
+    this._feedStage = 'none';
+    this._serveStage = 'none';
+    this._tossed = false;
+    this._oppContactT = Infinity;
+  }
+
+  // --- facing and pose --------------------------------------------------------------------
+  _headingYaw() {
+    const v = this.pose.velocity;
+    return Math.hypot(v.x, v.z) > 0.3 ? Math.atan2(v.x, v.z) : this.pose.yaw;
+  }
+
+  _turn(dt, ctx) {
+    const pose = this.pose;
+    let goal;
+    if (this._strokeOn) goal = this._strokeYaw;
+    else if (this.mode === 'serve' || this.mode === 'feed') goal = this._yawGoal;
+    else if (this.mode === 'over' && pose.velocity.length() > 0.6) goal = this._headingYaw();
+    else {
+      const n = netYaw(this.side);
+      let lx = this._oppPos.x;
+      let lz = this._oppPos.z;
+      if (ctx.ball) {
+        lx = ctx.ball.position.x;
+        lz = ctx.ball.position.z;
+      }
+      const a = yawToward(pose.position.x, pose.position.z, lx, lz);
+      let d = wrapAngle(a - n);
+      // a ball behind the player (just passed): keep facing the net
+      if (Math.abs(d) > 2) d = 0;
+      goal = n + Math.max(-0.7, Math.min(0.7, 0.7 * d));
+      if (this._receiving && !this._incoming && pose.velocity.length() > 0.8 && this.mode === 'rally') {
+        const dist = Math.hypot(this._base.x - pose.position.x, this._base.z - pose.position.z);
+        if (dist > 1.5) goal = this._headingYaw();
+      }
+    }
+    const lim = AI_TUNING.yawRate * dt;
+    const d = Math.max(-lim, Math.min(lim, wrapAngle(goal - pose.yaw)));
+    pose.yaw = wrapAngle(pose.yaw + d);
+  }
+
+  _finishPose(now, ctx) {
+    const pose = this.pose;
+    const ss = this._splitStart;
+    pose.splitStep = ss !== null && now - ss >= 0 && now - ss <= AI_TUNING.splitShow ? now - ss : null;
+    if (ctx.ball && !pose.ballInHand) pose.lookAt.copy(ctx.ball.position);
+    else pose.lookAt.set(this._oppPos.x, 1.4, this._oppPos.z);
+    pose.stroke = this._strokeOn ? this._stroke : null;
+    const speed = Math.hypot(pose.velocity.x, pose.velocity.z);
+    let action;
+    if (this.mode === 'over') action = now < this._overUntil ? this._overAction : speed > 0.3 ? 'walk' : 'idle';
+    else if (this.mode === 'serve') action = this._serveStage === 'walk' && speed > 0.3 ? 'walk' : 'serve';
+    else if (this._strokeOn) action = this._stroke.type === 'serve' ? 'serve' : 'stroke';
+    else if (this.mode === 'feed') action = 'ready';
+    else if (this.mode === 'idle') action = speed > 0.3 ? 'walk' : 'idle';
+    else if (this._receiving && !this._incoming && speed > 0.5 && speed <= this.prof.walkSpeed * 1.7) action = 'walk';
+    else action = speed > 0.35 ? 'move' : 'ready';
+    pose.action = action;
+  }
+}

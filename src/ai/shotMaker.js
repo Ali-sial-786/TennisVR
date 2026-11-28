@@ -1,0 +1,502 @@
+// Shot selection and execution for the computer player.
+//
+//  1. chooseIntent: what a player of this level would try from here - kind of
+//     shot (neutral rally ball, attack, defend, pass, lob, drop shot, volley,
+//     overhead, return of serve, practice feed), target (direction + depth +
+//     margin from the lines), pace and spin drawn from the profile.
+//  2. solveIntent: the launch that does it, from the real flight model
+//     (shotSolver), checked against the profile's ranges, with fallbacks to
+//     safer shots so there is always a physically real answer.
+//  3. executeShot: execution error added to direction, elevation, speed and
+//     spin before the ball is launched, with standard deviations that grow
+//     with pressure (pace of the incoming ball, lunging, hitting on the run,
+//     late preparation, awkward height, going for too much). Misses are
+//     therefore real balls that fly long, wide or into the net.
+// Serves (chooseServe / solveServe) and the cooperative practice ball
+// (coopIntent) live here too. Everything runs on events (a few solver calls),
+// never per frame.
+import * as THREE from 'three';
+import { COURT, NEAR, FAR, other, zSign, mps, radPerSec, rpm, kmh } from '../core/constants.js';
+import { BODY, hittingSideOf } from '../character/strokeSpec.js';
+import { solveShot, solveShotByClearance } from '../physics/shotSolver.js';
+import { predict, crossTime, sampleAt, firstBounce } from '../physics/ballSim.js';
+import { spinVector, spinComponents } from '../physics/flight.js';
+import { serviceBox } from '../game/referee.js';
+import { gauss, drawPair, uniformPair, pickIndex } from './random.js';
+import { COOPERATIVE } from './profiles.js';
+import { netYaw } from './tactics.js';
+
+const DEG = Math.PI / 180;
+const HALF = COURT.singlesHalf;
+
+export function makeIntent() {
+  return {
+    kind: 'neutral',
+    stroke: 'forehand',
+    target: new THREE.Vector3(),
+    speed: 30, // m/s
+    topspin: 0, // rad/s (negative = backspin)
+    sidespin: 0,
+    gyro: 0,
+    minClear: 0.3,
+    maxClear: 2.5,
+    clearance: null, // when set: solve by clearance instead of speed
+    margin: 1.5, // m from the nearest line of the target
+    meanSpeed: 30, // the profile's mean for this stroke (m/s)
+    serve: false,
+    netRush: false,
+  };
+}
+
+// Which profile shot table a stroke uses.
+export function shotKey(stroke, kind) {
+  if (kind === 'lob') return 'lob';
+  if (kind === 'drop') return 'drop';
+  if (stroke === 'forehandVolley' || stroke === 'backhandVolley') return 'volley';
+  return stroke;
+}
+
+const isForehandSide = (stroke) => stroke === 'forehand' || stroke === 'forehandVolley' || stroke === 'overhead' || stroke === 'serve';
+
+// Sign of x of the opponent's backhand side (they face the net).
+function backhandX(oppSide, oppHanded) {
+  const fh = hittingSideOf(netYaw(oppSide), oppHanded, _hs).x;
+  return fh > 0 ? -1 : 1;
+}
+const _hs = new THREE.Vector3();
+
+// x of a target in direction `dir` (0 cross, 1 down the line, 2 middle,
+// 3 away from the opponent) from contact x, `margin` inside the sideline.
+function targetX(dir, cx, margin, s) {
+  const wide = HALF - margin;
+  if (dir === 0) {
+    const sg = Math.abs(cx) > 0.6 ? -Math.sign(cx) : s.bhX;
+    return sg * wide;
+  }
+  if (dir === 1) {
+    const sg = Math.abs(cx) > 0.6 ? Math.sign(cx) : -s.bhX;
+    return sg * wide;
+  }
+  if (dir === 3) {
+    const sg = Math.abs(s.oppX) > 0.3 ? -Math.sign(s.oppX) : s.bhX;
+    return sg * wide;
+  }
+  return Math.max(-1.6, Math.min(1.6, 0.8 * gauss(s.rng)));
+}
+
+const DIRS_ATTACK = [0.42, 0.45, 0.13];
+const DIRS_DEFEND = [0.55, 0.05, 0.4];
+const DIRS_RETURN1 = [0.42, 0.08, 0.5];
+
+// s (situation) = {side, handed, prof, rng, stroke, contact (Vector3),
+//   incomingKmh, stretchFrac, runFrac, lateFrac, heightN, opp (Vector3),
+//   oppHanded, serveReturn, serveNumber, cooperative}
+// Fills `intent`.
+export function chooseIntent(s, intent) {
+  const { prof, rng, contact: C, stroke, side } = s;
+  const zs = zSign(side);
+  const zo = -zs; // opponent's half
+  const oppSide = other(side);
+  s.bhX = backhandX(oppSide, s.oppHanded || 'right');
+  s.oppX = s.opp.x;
+  intent.stroke = stroke;
+  intent.serve = false;
+  intent.clearance = null;
+  intent.gyro = 0;
+  intent.netRush = false;
+  if (s.cooperative) return coopIntent(s, intent);
+
+  const myDepth = zs * C.z; // distance from the net
+  const oppDepth = zo * s.opp.z;
+  const oppAtNet = oppDepth < COURT.serviceLine + 1.0;
+  const pressure = 1.5 * s.stretchFrac + s.runFrac + s.lateFrac + 0.6 * s.heightN * s.heightN + Math.max(0, (s.incomingKmh - prof.paceComfort) / 50);
+
+  let kind = 'neutral';
+  const volley = stroke === 'forehandVolley' || stroke === 'backhandVolley';
+  if (stroke === 'overhead') kind = 'overhead';
+  else if (volley) kind = 'volley';
+  else if (s.serveReturn) kind = 'return';
+  else if (oppAtNet) kind = rng() < prof.lobRate + (pressure > 1 ? 0.25 : 0) ? 'lob' : 'pass';
+  else if (pressure > 1.05 || myDepth > COURT.halfLength + 3.4) kind = 'defend';
+  else if (myDepth < COURT.halfLength - prof.attackDepth && C.y > 0.7 && pressure < 0.65) {
+    kind = oppDepth > COURT.halfLength + 2.2 && myDepth < COURT.halfLength - 2 && rng() < prof.dropRate * 3 ? 'drop' : 'attack';
+  } else if (oppDepth > COURT.halfLength + 2.5 && myDepth < COURT.halfLength + 0.5 && pressure < 0.4 && rng() < prof.dropRate) kind = 'drop';
+  intent.kind = kind;
+
+  const key = shotKey(stroke, kind);
+  const tab = prof.shots[key];
+  let speedK = drawPair(rng, tab.speed);
+  let spinR = drawPair(rng, tab.spin);
+  intent.meanSpeed = mps(tab.speed[0]);
+  let dirs = prof.dirs;
+  let depth = uniformPair(rng, prof.depth);
+  let margin = uniformPair(rng, prof.sideMargin);
+  let minClear = stroke === 'slice' ? 0.12 : 0.42;
+  let maxClear = stroke === 'slice' ? 1.1 : 2.3;
+
+  switch (kind) {
+    case 'attack':
+      dirs = DIRS_ATTACK;
+      depth = uniformPair(rng, [0.7, 2.4]);
+      margin = uniformPair(rng, prof.attackMargin);
+      speedK *= prof.attackSpeed;
+      spinR *= stroke === 'slice' ? 1 : 0.85;
+      minClear = 0.2;
+      maxClear = 1.4;
+      intent.netRush = rng() < prof.netRush;
+      break;
+    case 'defend':
+      dirs = DIRS_DEFEND;
+      depth = uniformPair(rng, [Math.max(1.6, prof.depth[0]), prof.depth[1] + 0.8]);
+      margin += 0.5;
+      speedK *= 0.8 - 0.1 * Math.min(1, s.stretchFrac);
+      spinR *= stroke === 'slice' ? 1.1 : 1.1;
+      minClear = stroke === 'slice' ? 0.35 : 0.9;
+      maxClear = 3.5;
+      break;
+    case 'return':
+      if (s.serveNumber >= 2) {
+        speedK *= 1.0;
+      } else {
+        dirs = DIRS_RETURN1;
+        depth += 0.6;
+        margin += 0.3;
+        speedK *= 0.86;
+        minClear = stroke === 'slice' ? 0.25 : 0.5;
+      }
+      break;
+    case 'pass':
+      dirs = [0, 0, 0, 1];
+      depth = uniformPair(rng, [2.5, 5.5]);
+      margin = uniformPair(rng, [0.55, 1.2]);
+      speedK *= 1.08;
+      minClear = 0.12;
+      maxClear = 0.95;
+      break;
+    case 'lob':
+      dirs = [0.3, 0.2, 0.2, 0.3];
+      depth = uniformPair(rng, [1.0, 3.0]);
+      margin = uniformPair(rng, [1.0, 1.8]);
+      intent.clearance = uniformPair(rng, [2.6, 4.2]);
+      break;
+    case 'drop':
+      dirs = [0.3, 0.3, 0.1, 0.3];
+      depth = COURT.halfLength - uniformPair(rng, [1.3, 2.6]);
+      margin = uniformPair(rng, [1.0, 2.0]);
+      intent.clearance = uniformPair(rng, [0.25, 0.5]);
+      break;
+    case 'volley':
+      dirs = [0.35, 0.25, 0.05, 0.35];
+      depth = uniformPair(rng, [1.2, 4.5]);
+      margin = uniformPair(rng, [0.7, 1.4]);
+      minClear = 0.05;
+      maxClear = 1.3;
+      break;
+    case 'overhead':
+      dirs = [0.3, 0.2, 0.1, 0.4];
+      depth = uniformPair(rng, [1.2, 3.5]);
+      margin = uniformPair(rng, [0.7, 1.3]);
+      minClear = 0.1;
+      maxClear = 1.8;
+      break;
+    default:
+      break;
+  }
+  // stretched / on the run / late: less pace, more margin, safer direction
+  const hurt = Math.min(1, 0.8 * s.stretchFrac + 0.6 * s.runFrac + 0.5 * s.lateFrac);
+  if (hurt > 0 && kind !== 'lob' && kind !== 'drop') {
+    speedK *= 1 - 0.3 * hurt;
+    minClear += 0.4 * hurt;
+    maxClear += 0.6 * hurt;
+    margin += 0.4 * hurt;
+  }
+  // direction: profile weights, then "away from the opponent" if they are off-centre
+  let dir = pickIndex(rng, dirs);
+  if (kind !== 'defend' && Math.abs(s.opp.x) > 1.0 && rng() < prof.awayRate) dir = 3;
+  if (dirs.length === 4 && dir === 3 && Math.abs(s.opp.x) <= 0.3) dir = 0;
+  const tx = targetX(dir, C.x, margin, s);
+  const tz = zo * (COURT.halfLength - depth);
+  intent.target.set(tx, 0, tz);
+  intent.margin = Math.min(HALF - Math.abs(tx), depth);
+  intent.speed = mps(Math.max(25, speedK));
+  // topspin positive, slice / volley / drop backspin from the table sign
+  intent.topspin = radPerSec(spinR);
+  intent.sidespin = radPerSec(gauss(rng) * 120);
+  intent.minClear = minClear;
+  intent.maxClear = maxClear;
+  return intent;
+}
+
+// Practice partner: put the ball through the human's strike zone, in front
+// of them and to their forehand, at a friendly pace.
+export function coopIntent(s, intent) {
+  const { rng, side } = s;
+  intent.kind = 'coop';
+  intent.speed = mps(drawPair(rng, COOPERATIVE.speed));
+  intent.meanSpeed = intent.speed;
+  intent.topspin = radPerSec(drawPair(rng, COOPERATIVE.spin));
+  intent.sidespin = 0;
+  intent.minClear = 0.5;
+  intent.maxClear = 2.6;
+  intent.margin = COOPERATIVE.margin;
+  const zo = -zSign(side);
+  const fh = hittingSideOf(netYaw(other(side)), s.oppHanded || 'right', _hs);
+  // the zone: in front of the partner (toward the net) and to their forehand
+  const hx = s.opp.x + fh.x * COOPERATIVE.toForehand;
+  const hz = s.opp.z - zo * COOPERATIVE.inFront;
+  intent.zone = intent.zone || new THREE.Vector3();
+  intent.zone.set(hx, COOPERATIVE.height, hz);
+  // first guess for the bounce: ~3.5 m before the zone
+  intent.target.set(hx, 0, hz - zo * 3.5);
+  clampIn(intent.target, other(side), COOPERATIVE.margin);
+  return intent;
+}
+
+function clampIn(t, side, margin) {
+  const zs = zSign(side);
+  t.x = Math.max(-HALF + margin, Math.min(HALF - margin, t.x));
+  const d = Math.max(COURT.serviceLine * 0.5, Math.min(COURT.halfLength - margin, zs * t.z));
+  t.z = zs * d;
+  return t;
+}
+
+// --- solving ------------------------------------------------------------------
+
+const _tgt = new THREE.Vector3();
+
+// Launch for an intent from `from` (the contact point). Returns a solver
+// result {velocity, spin, speed, netClearance, landing, ...} plus
+// `fallback` (0 = as intended, 1 = adjusted, 2 = safe shot, 3 = emergency).
+export function solveIntent(intent, from, surface) {
+  if (intent.kind === 'coop') return solveCoop(intent, from, surface);
+  if (intent.clearance !== null) {
+    const r = solveShotByClearance({ from, target: intent.target, clearance: intent.clearance, topspin: intent.topspin, sidespin: intent.sidespin, surface });
+    if (r) {
+      r.fallback = 0;
+      return r;
+    }
+  } else {
+    let speed = intent.speed;
+    let last = null;
+    for (let k = 0; k < 6; k++) {
+      const r = solveShot({ from, target: intent.target, speed, topspin: intent.topspin, sidespin: intent.sidespin, gyro: intent.gyro, surface, loft: 'low' });
+      if (!r) {
+        speed *= 1.09; // can't carry that far (or only through the net) at this pace
+        continue;
+      }
+      if (r.netClearance < intent.minClear) {
+        last = r;
+        speed *= 0.93; // too flat for the margin wanted
+        continue;
+      }
+      if (r.netClearance > intent.maxClear && r.speed < intent.meanSpeed * 1.35) {
+        last = r;
+        speed *= 1.07; // a moonball: hit it a bit harder
+        continue;
+      }
+      r.fallback = k === 0 ? 0 : 1;
+      return r;
+    }
+    if (last && last.netClearance > 0.1) {
+      last.fallback = 1;
+      return last;
+    }
+  }
+  return safeShot(intent, from, surface);
+}
+
+// A deep, high, central ball that any player can make.
+export function safeShot(intent, from, surface) {
+  const zo = from.z > 0 ? -1 : 1;
+  _tgt.set(0, 0, zo * (COURT.halfLength - 4));
+  const top = intent.topspin > 0 ? intent.topspin * 0.7 : radPerSec(400);
+  let r = solveShotByClearance({ from, target: _tgt, clearance: 1.2, topspin: top, surface });
+  if (!r) r = solveShot({ from, target: _tgt, speed: 16, topspin: top, surface, loft: 'any' });
+  if (!r) r = solveShot({ from, target: _tgt, speed: 22, topspin: 0, surface, loft: 'high' });
+  if (r) {
+    r.fallback = 2;
+    return r;
+  }
+  // emergency: a plain lob toward the other half (still a real ball)
+  const v = new THREE.Vector3(-from.x * 0.15, 9, zo * 11);
+  return {
+    position: from.clone(),
+    velocity: v,
+    spin: new THREE.Vector3(),
+    speed: v.length(),
+    netClearance: 1,
+    landing: _tgt.clone(),
+    fallback: 3,
+  };
+}
+
+// Cooperative ball: find the bounce point that brings the ball through the
+// partner's strike zone at the zone height (two secant steps on the bounce
+// distance in front of the zone).
+const _cp = new THREE.Vector3();
+const _cpred = { samples: new Float64Array(0), count: 0, stride: 7, events: [], duration: 0, final: {} };
+const _ctmp = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
+
+function zoneHeight(r, from, zone, surface) {
+  _ctmp.position.copy(from);
+  _ctmp.velocity.copy(r.velocity);
+  _ctmp.spin.copy(r.spin);
+  predict(_ctmp, surface, { maxTime: 3.5, maxBounces: 2, into: _cpred });
+  const b = firstBounce(_cpred);
+  if (!b) return null;
+  const t = crossTime(_cpred, zone.z, b.t);
+  if (t === null) return null;
+  sampleAt(_cpred, t, _cp, null);
+  return _cp.y;
+}
+
+function solveCoop(intent, from, surface) {
+  const zone = intent.zone;
+  const zo = zone.z > 0 ? 1 : -1;
+  const solve = (L) => {
+    intent.target.set(zone.x, 0, zone.z - zo * L);
+    clampIn(intent.target, zo > 0 ? NEAR : FAR, COOPERATIVE.margin);
+    let r = solveShot({ from, target: intent.target, speed: intent.speed, topspin: intent.topspin, surface, loft: 'low' });
+    if (!r || r.netClearance < intent.minClear) r = solveShotByClearance({ from, target: intent.target, clearance: 0.9, topspin: intent.topspin, surface });
+    return r;
+  };
+  let L0 = 3.5;
+  let r0 = solve(L0);
+  if (!r0) return safeShot(intent, from, surface);
+  let h0 = zoneHeight(r0, from, zone, surface);
+  if (h0 === null) {
+    r0.fallback = 1;
+    return r0;
+  }
+  // a later bounce (smaller L) meets the zone lower on the rise; secant on L
+  let L1 = L0 + (h0 > zone.y ? 0.8 : -0.8);
+  let r1 = solve(L1);
+  let h1 = r1 ? zoneHeight(r1, from, zone, surface) : null;
+  if (r1 && h1 !== null && Math.abs(h1 - h0) > 1e-3) {
+    const L2 = Math.max(1.5, Math.min(7, L1 + ((zone.y - h1) * (L1 - L0)) / (h1 - h0)));
+    const r2 = solve(L2);
+    if (r2) {
+      r2.fallback = 0;
+      return r2;
+    }
+  }
+  const best = r1 && h1 !== null && Math.abs(h1 - zone.y) < Math.abs(h0 - zone.y) ? r1 : r0;
+  best.fallback = 1;
+  return best;
+}
+
+// --- execution ------------------------------------------------------------------
+
+// Pressure on a shot from the situation at contact. Each term is ~0..1.
+export function pressureOf(prof, p) {
+  const stretch = 1.6 * p.stretchFrac;
+  const run = 0.9 * p.runFrac;
+  const late = 1.0 * p.lateFrac;
+  const height = 0.8 * p.heightN * p.heightN;
+  const pace = Math.max(0, (p.incomingKmh - prof.paceComfort) / 45);
+  const ambition = 2.2 * Math.max(0, p.speed / p.meanSpeed - 1) + 0.5 * Math.max(0, 1 - p.margin / 1.1);
+  return stretch + run + late + height + pace + ambition;
+}
+
+export const qualityOf = (pressure) => Math.max(0, Math.min(1, 1 - pressure / 3));
+
+const _h = new THREE.Vector3();
+const _sc = {};
+
+// Perturb the nominal launch (velocity, spin) by execution error with the
+// given standard deviations (dir/elev in degrees, speed/spin fractions) and an
+// azimuth bias (rad, + = toward the hitter's hitting side). Writes outVel,
+// outSpin. Draws are clipped at 3 sd.
+export function executeShot(nominal, sd, biasToHittingSide, hitSide, rng, outVel, outSpin) {
+  const v = nominal.velocity;
+  const clip = (x) => Math.max(-3, Math.min(3, x));
+  const speed = v.length();
+  const hv = Math.hypot(v.x, v.z);
+  let az = Math.atan2(v.x, v.z);
+  let el = Math.atan2(v.y, hv);
+  // + rotation about y moves the direction toward (up x d); flip to point the
+  // bias toward the hitter's hitting side
+  const towardSide = hitSide.x * (v.z / hv) - hitSide.z * (v.x / hv) >= 0 ? 1 : -1;
+  az += clip(gauss(rng)) * sd.dir * DEG + towardSide * biasToHittingSide;
+  el += clip(gauss(rng)) * sd.elev * DEG;
+  const s = speed * (1 + clip(gauss(rng)) * sd.speed);
+  const ch = Math.cos(el) * s;
+  outVel.set(Math.sin(az) * ch, Math.sin(el) * s, Math.cos(az) * ch);
+  spinComponents(v, nominal.spin, _sc);
+  const k = 1 + clip(gauss(rng)) * sd.spin;
+  _h.set(outVel.x, 0, outVel.z);
+  spinVector(_h, _sc.topspin * k, _sc.sidespin * k, outSpin, _sc.gyro * k);
+  return outVel;
+}
+
+// --- serve ----------------------------------------------------------------------
+
+const SERVE_SPIN = {
+  // share of the total spin as topspin / sidespin / gyro (right-hander;
+  // a left-hander mirrors side and gyro). Spin axes are steep on real serves
+  // (Sakurai et al. 2013): even "flat" serves carry sidespin.
+  flat: [0.55, 0.38, 0],
+  slice: [0.32, 0.9, 0],
+  kick: [0.8, 0.32, 0.42],
+};
+
+// Serve plan: type, target box point, speed and spin. `receiver` = where the
+// receiver stands (for body serves).
+export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent) {
+  const sp = serveNumber >= 2 ? prof.serve.second : prof.serve.first;
+  const typeNames = Object.keys(sp.types);
+  const type = typeNames[pickIndex(rng, typeNames.map((k) => sp.types[k]))];
+  const box = serviceBox(side, serveSide);
+  const boxSign = box.xMin < -1 ? -1 : 1;
+  const zo = -zSign(side);
+  const dm = uniformPair(rng, sp.depth);
+  const sm = uniformPair(rng, sp.side);
+  const dir = pickIndex(rng, sp.dirs); // 0 T, 1 body, 2 wide
+  let x;
+  if (dir === 0) x = boxSign * sm * 0.8;
+  else if (dir === 2) x = boxSign * (HALF - sm);
+  else x = boxSign * Math.max(0.9, Math.min(HALF - 0.9, Math.abs(receiver ? receiver.x : 2.2) * 0.85));
+  const z = zo * (COURT.serviceLine - dm);
+  intent.kind = 'serve';
+  intent.serve = true;
+  intent.stroke = 'serve';
+  intent.serveType = type;
+  intent.serveDir = dir;
+  intent.target.set(x, 0, z);
+  intent.margin = Math.min(dm, sm);
+  intent.speed = mps(drawPair(rng, sp.speed[type]));
+  intent.meanSpeed = mps(sp.speed[type][0]);
+  const total = radPerSec(sp.spin[type] * (1 + 0.1 * gauss(rng)));
+  const sh = SERVE_SPIN[type];
+  const norm = Math.hypot(sh[0], sh[1], sh[2]);
+  const mirror = handed === 'left' ? -1 : 1;
+  intent.topspin = (total * sh[0]) / norm;
+  intent.sidespin = (mirror * total * sh[1]) / norm;
+  intent.gyro = (mirror * total * sh[2]) / norm;
+  intent.minClear = sp.minClear;
+  intent.maxClear = 3;
+  intent.clearance = null;
+  intent.err = sp.err;
+  return intent;
+}
+
+export function solveServe(intent, from, surface) {
+  let speed = intent.speed;
+  for (let k = 0; k < 7; k++) {
+    const r = solveShot({ from, target: intent.target, speed, topspin: intent.topspin, sidespin: intent.sidespin, gyro: intent.gyro, surface, loft: 'low' });
+    if (r && r.netClearance >= intent.minClear) {
+      r.fallback = k === 0 ? 0 : 1;
+      return r;
+    }
+    speed *= 0.95;
+  }
+  // can't serve that hard with that margin: a safe spin serve by clearance
+  const r = solveShotByClearance({ from, target: intent.target, clearance: Math.max(0.3, intent.minClear), topspin: intent.topspin, sidespin: intent.sidespin, surface });
+  if (r) {
+    r.fallback = 2;
+    return r;
+  }
+  return safeShot(intent, from, surface);
+}
+
+export { kmh, rpm, isForehandSide };

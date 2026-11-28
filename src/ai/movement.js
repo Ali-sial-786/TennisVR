@@ -96,11 +96,11 @@ export function steer(state, tx, tz, tLeft, vCap, accel, decel, dt, eager = 0.5)
 // Keep a movement target on the player's own half, inside the walls.
 export function clampTarget(target, side) {
   const zs = zSign(side);
-  const mx = BOUNDS.x - 0.6;
+  const mx = BOUNDS.x - 0.5;
   if (target.x > mx) target.x = mx;
   else if (target.x < -mx) target.x = -mx;
   const z = zs * target.z;
-  const zc = Math.min(BOUNDS.z - 0.6, Math.max(0.45, z));
+  const zc = Math.min(BOUNDS.z - 0.5, Math.max(0.45, z));
   target.z = zs * zc;
   target.y = 0;
   return target;

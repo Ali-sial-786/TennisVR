@@ -1,9 +1,11 @@
 // Performance bench for the physics and the AI brain (Node, no browser).
 //
-//   node tools/bench.mjs [--points 80] [--hz 72] [--only step,match] [--pairs pro,legend,coop]
+//   node tools/bench.mjs [--points 80] [--hz 72] [--only step,match,body] [--pairs pro,legend,coop]
 //
-// Prints, for (a) BallSim.step(1/hz) alone and (b) AI-vs-AI headless matches
-// (test/helpers/headlessMatch.js, the game's reference wiring, at 1/hz):
+// Prints, for (a) BallSim.step(1/hz) alone, (b) AI-vs-AI headless matches
+// (test/helpers/headlessMatch.js, the game's reference wiring, at 1/hz) and
+// (c) the animated body (PlayerBody.update) replaying both players' recorded
+// poses from such a match:
 //   - cost per call: median / p99 / p99.9 / max, and how many calls exceeded
 //     0.6 ms and 1 ms (AIPlayer.update, onBallHit, onBounce, and the per-frame
 //     sum of one AI's calls);
@@ -46,7 +48,7 @@ const opt = (name, def) => {
 };
 const POINTS = Number(opt('points', 80));
 const HZ = Number(opt('hz', 72));
-const ONLY = opt('only', 'step,match').split(',');
+const ONLY = opt('only', 'step,match,body').split(',');
 const PAIRS = opt('pairs', 'pro,legend,coop').split(',');
 
 const THREE = await import('three');
@@ -280,6 +282,68 @@ function benchMatch() {
   }
 }
 
+// --- (c) PlayerBody.update --------------------------------------------------------
+async function benchBody() {
+  const { PlayerBody } = await import('../src/character/playerBody.js');
+  // record both players' poses for a pro match (strokes, serves, running)
+  const m = new HeadlessMatch({ near: { skill: 'pro' }, far: { skill: 'legend', handed: 'left' }, surface: 'hard', seed: 3, dt: 1 / HZ });
+  const frames = [];
+  const snap = (p) => ({ position: p.position.clone(), velocity: p.velocity.clone(), yaw: p.yaw, lookAt: p.lookAt.clone(), action: p.action, splitStep: p.splitStep, ballInHand: p.ballInHand, stroke: p.stroke ? { type: p.stroke.type, contactPoint: p.stroke.contactPoint.clone(), t: p.stroke.t, swingDir: p.stroke.swingDir.clone(), topspin: p.stroke.topspin, power: p.stroke.power } : null });
+  const up = m.players.near.update.bind(m.players.near);
+  m.players.near.update = (dt, ctx) => {
+    const r = up(dt, ctx);
+    frames.push([snap(m.players.near.pose), snap(m.players.far.pose)]);
+    return r;
+  };
+  m.play(Math.max(6, POINTS >> 3));
+  // replay through reusable pose objects (the copy allocates nothing)
+  const mk = () => ({ position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(), action: 'ready', splitStep: null, ballInHand: false, stroke: null, s: { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(), topspin: 0, power: 0 } });
+  const load = (o, r) => {
+    o.position.copy(r.position); o.velocity.copy(r.velocity); o.yaw = r.yaw; o.lookAt.copy(r.lookAt); o.action = r.action; o.splitStep = r.splitStep; o.ballInHand = r.ballInHand;
+    if (r.stroke) { const s = o.s; s.type = r.stroke.type; s.contactPoint.copy(r.stroke.contactPoint); s.t = r.stroke.t; s.swingDir.copy(r.stroke.swingDir); s.topspin = r.stroke.topspin; s.power = r.stroke.power; o.stroke = s; } else o.stroke = null;
+  };
+  const bodies = [new PlayerBody({ handed: 'right' }), new PlayerBody({ handed: 'left' })];
+  const poses = [mk(), mk()];
+  const M = new Float64Array(2);
+  const mark = (k) => { M[k] = heap(); };
+  const pass = (times) => {
+    let bytes = 0, n = 0;
+    for (let i = 0; i < frames.length; i += 100) {
+      const end = Math.min(frames.length, i + 100);
+      mark(0);
+      for (let j = i; j < end; j++) {
+        for (let k = 0; k < 2; k++) {
+          load(poses[k], frames[j][k]);
+          if (times) {
+            const t0 = performance.now();
+            bodies[k].update(1 / HZ, poses[k]);
+            times.push(performance.now() - t0);
+          } else bodies[k].update(1 / HZ, poses[k]);
+        }
+      }
+      mark(1);
+      if (!times && M[1] >= M[0]) {
+        bytes += M[1] - M[0];
+        n += (end - i) * 2;
+      }
+    }
+    return bytes / n;
+  };
+  for (let k = 0; k < 4; k++) pass(null); // warm up
+  const times = [];
+  pass(times);
+  let best = Infinity;
+  for (let k = 0; k < 3; k++) {
+    globalThis.gc();
+    best = Math.min(best, pass(null));
+  }
+  console.log(`\n(c) PlayerBody.update: both players' poses from a ${frames.length}-frame pro-legend match (strokes, serves, running), replayed`);
+  console.log(TIME_HEAD);
+  console.log(timeRow('PlayerBody.update', times));
+  console.log(`bytes/call: ${best.toFixed(0)} B (batches of 100 frames, best of 3; JIT state moves this by ~15%)`);
+}
+
 console.log(`TennisVR bench - Node ${process.version}, ${new Date().toISOString().slice(0, 10)}`);
 if (ONLY.includes('step')) benchStep();
 if (ONLY.includes('match')) benchMatch();
+if (ONLY.includes('body')) await benchBody();

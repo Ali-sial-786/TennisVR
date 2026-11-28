@@ -23,7 +23,8 @@ import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, chestFrame, shoulder
 import { Stepper, BaseLayer, FootRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
-import { approach, clamp, smooth01, ramp, window4, quatYPR, DEG } from './ik.js';
+import { approach, clamp, smooth01, ramp, window4, quatPelvis, DEG } from './ik.js';
+import { hypot2 } from '../physics/hypot.js';
 
 // Body space <-> world for a player at `pos` facing `yaw`, mirrored for a
 // right-hander so body +x is always the hitting side.
@@ -199,7 +200,7 @@ export class PlayerBody {
     if (this.strokeW > 0 && L.def) {
       // still running into the ball during the windup: keep the running
       // footwork, take the stroke's stance as contact approaches
-      const speed = Math.hypot(f.velocity.x, f.velocity.z);
+      const speed = hypot2(f.velocity.x, f.velocity.z);
       const wf = this.strokeW * (1 - ramp(speed, 0.8, 2.2) * (1 - ramp(L.tau, -0.45, -0.25)));
       this.req.blend(L.req, wf);
       if (this.strokeW > 0.5 && L.def) this.req.auto = Math.min(this.req.auto, L.req.auto);
@@ -357,7 +358,7 @@ export class PlayerBody {
     const reach = (DIM.upperArm + DIM.forearm) * 0.994;
     let total = 0;
     for (let it = 0; it < 4 && total < 0.55; it++) {
-      quatYPR(p.pelvisYaw, p.pelvisPitch, p.pelvisBend, _qp);
+      quatPelvis(p, _qp);
       const drop = Math.min(0.26, SkeletonSolver.legDrop(p, _ank, _qp));
       p.pelvis.y -= drop;
       shoulderOf(p, 1, _sh);
@@ -405,7 +406,7 @@ export class PlayerBody {
     _v2.set(0, 0.4, 0.06).applyQuaternion(_cq).add(_cp); // between the eyes
     _v.sub(_v2).applyQuaternion(_cqi.copy(_cq).invert());
     let yaw = Math.atan2(_v.x, _v.z);
-    let pitch = Math.atan2(-_v.y, Math.hypot(_v.x, _v.z));
+    let pitch = Math.atan2(-_v.y, hypot2(_v.x, _v.z));
     yaw = clamp(yaw, -75 * DEG, 75 * DEG);
     pitch = clamp(pitch, -45 * DEG, 55 * DEG);
     const w = this.out.lookWeight;
@@ -434,7 +435,7 @@ export class PlayerBody {
     _v.set((a.x + b.x) * 0.25 + p.x * 0.5, 0, (a.z + b.z) * 0.25 + p.z * 0.5);
     f.bodyToWorld(_v, this.shadow.position);
     this.shadow.position.y = f.pos.y + 0.004;
-    const spread = Math.hypot(a.x - b.x, a.z - b.z);
+    const spread = hypot2(a.x - b.x, a.z - b.z);
     const air = clamp((Math.min(a.y, b.y) - DIM.ankleHeight) / 0.4, 0, 1);
     const sc = 0.75 + spread * 0.8;
     this.shadow.scale.set(sc * (1 - 0.25 * air), 1, (0.62 + spread * 0.3) * (1 - 0.25 * air));

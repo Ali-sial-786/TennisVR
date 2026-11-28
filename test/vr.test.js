@@ -254,7 +254,7 @@ test('pause menu: pages, legible row counts, back navigation', () => {
     for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 84, `${page} row ${menu.items[i].id}: ${menu.rects[i].h} px`);
   }
   pause.go('game');
-  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'sets', 'hand', 'back']);
+  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'sets', 'hand', 'graphics', 'back']);
   pause.go('comfort');
   assert.deepEqual(ids(menu), ['turn', 'vignette', 'moveSpeed', 'tossAssist', 'volume', 'voice', 'back']);
   pause.go('racket');

@@ -29,7 +29,7 @@ import { DIM, PoseParams, FootState, SkeletonSolver, chestFrame, shoulderOf, RAC
 import { FootRequest } from './locomotion.js';
 import { GRIP, OFF_GRIP_Y } from './poses.js';
 import { Track } from './tracks.js';
-import { quatFromYZ, quatYPR, twistAngle, clamp, lerp, ramp, smooth01, DEG } from './ik.js';
+import { quatFromYZ, quatPelvis, twistAngle, clamp, lerp, ramp, smooth01, DEG } from './ik.js';
 
 const REACH_G = RACKET_HEAD_Y - RACKET_GRIP_Y; // grip point to string-bed centre
 const UP = new THREE.Vector3(0, 1, 0);
@@ -595,6 +595,7 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _e = new THREE.Vector3();
+const _ph = new Float64Array(2); // searchShaft: angle in, violation / distance out
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _q3 = new THREE.Quaternion();
@@ -789,7 +790,7 @@ export class StrokeLayer {
       this.trunkAt(0, _P);
       if (legAware) {
         // the planted feet decide how high the pelvis can be at contact
-        quatYPR(_P.pelvisYaw, _P.pelvisPitch, _P.pelvisBend, _q3);
+        quatPelvis(_P, _q3);
         _P.pelvis.y -= Math.min(0.26, SkeletonSolver.legDrop(_P, this.ankles, _q3));
       }
       shoulderOf(_P, 1, _sh);
@@ -853,6 +854,9 @@ export class StrokeLayer {
 
   // Shaft angle in the string plane nearest phi0 that keeps the wrist inside
   // the stroke's reach window from the shoulder (_sh). Sets this.reachErr.
+  // (~100 evaluations per frame: the angle goes in and the violation comes
+  // out through _ph, not as arguments / return values, which V8 boxes when it
+  // does not inline the call)
   searchShaft(phi0, eSide, eUp) {
     let best = phi0;
     const v0 = this.violation(phi0, eSide, eUp);
@@ -864,7 +868,9 @@ export class StrokeLayer {
       for (let si = 0; si < 2; si++) {
         const s = si === 0 ? 1 : -1;
         const ph = phi0 + s * k * step;
-        const vv = this.violation(ph, eSide, eUp);
+        _ph[0] = ph;
+        this._violationBuf(eSide, eUp);
+        const vv = _ph[1];
         if (vv < bestV) {
           bestV = vv;
           best = ph;
@@ -875,7 +881,9 @@ export class StrokeLayer {
           let hi = ph;
           for (let r = 0; r < 8; r++) {
             const mid = (lo + hi) / 2;
-            if (this.violation(mid, eSide, eUp) === 0) hi = mid;
+            _ph[0] = mid;
+            this._violationBuf(eSide, eUp);
+            if (_ph[1] === 0) hi = mid;
             else lo = mid;
           }
           return hi;
@@ -893,18 +901,52 @@ export class StrokeLayer {
 
   // How far the wrist would be outside the stroke's reach window at contact
   violation(phi, eSide, eUp) {
-    const d = this.wristDist(phi, eSide, eUp);
-    const r = this.def.reach;
-    return d < r[0] ? r[0] - d : d > r[1] ? d - r[1] : 0;
+    _ph[0] = phi;
+    this._violationBuf(eSide, eUp);
+    return _ph[1];
   }
 
   wristDist(phi, eSide, eUp) {
-    this.contactShaft(phi, eSide, eUp, _c);
+    _ph[0] = phi;
+    this._wristDistBuf(eSide, eUp);
+    return _ph[1];
+  }
+
+  // violation / wristDist with phi in _ph[0] and the result in _ph[1]
+  _violationBuf(eSide, eUp) {
+    this._wristDistBuf(eSide, eUp);
+    const d = _ph[1];
+    const r = this.def.reach;
+    _ph[1] = d < r[0] ? r[0] - d : d > r[1] ? d - r[1] : 0;
+  }
+
+  _wristDistBuf(eSide, eUp) {
+    const phi = _ph[0];
+    // contactShaft (copy, multiplyScalar, addScaledVector, normalize), written out
+    const cs = Math.cos(phi);
+    const sn = Math.sin(phi);
+    let cx = eSide.x * cs + eUp.x * sn;
+    let cy = eSide.y * cs + eUp.y * sn;
+    let cz = eSide.z * cs + eUp.z * sn;
+    const k = 1 / (Math.sqrt(cx * cx + cy * cy + cz * cz) || 1);
+    cx *= k;
+    cy *= k;
+    cz *= k;
+    _c.x = cx;
+    _c.y = cy;
+    _c.z = cz;
     quatFromYZ(_c, this.n, _q);
     _q2.copy(_q).multiply(_qi.copy(this.def.gripQ).invert()); // hand
-    _palm.set(DIM.palm[0], DIM.palm[1], DIM.palm[2]).applyQuaternion(_q2);
+    _palm.x = DIM.palm[0];
+    _palm.y = DIM.palm[1];
+    _palm.z = DIM.palm[2];
+    _palm.applyQuaternion(_q2);
     _e.copy(this.C).addScaledVector(_c, -REACH_G).sub(_palm);
-    return _e.distanceTo(_sh);
+    // _e.distanceTo(_sh), written out
+    const dx = _e.x - _sh.x;
+    const dy = _e.y - _sh.y;
+    const dz = _e.z - _sh.z;
+    _ph[1] = Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
 
   // --- forward swing set-up --------------------------------------------------

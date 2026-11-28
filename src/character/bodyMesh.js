@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
+import { hypot3 } from '../physics/hypot.js';
 
 const DEFAULT_COLORS = {
   shirt: 0x2e6fd8,
@@ -74,7 +75,7 @@ class Builder {
     }
     for (let v = from; v < this.count; v++) {
       const i = v * 3;
-      const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1;
+      const l = hypot3(N[i], N[i + 1], N[i + 2]) || 1;
       N[i] /= l;
       N[i + 1] /= l;
       N[i + 2] /= l;

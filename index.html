@@ -407,6 +407,21 @@
           <label class="switch"><span>Umpire voice<small>Calls the score and the lines</small></span><input id="voice" type="checkbox" checked /></label>
         </fieldset>
 
+        <fieldset>
+          <legend>Graphics</legend>
+          <div class="field">
+            <label for="graphics">Headset graphics</label>
+            <select id="graphics">
+              <option value="auto" selected>Auto</option>
+              <option value="quality">Quality</option>
+              <option value="balanced">Balanced</option>
+              <option value="performance">Performance</option>
+            </select>
+            <p class="hint" id="graphics-note">Auto keeps the frame rate smooth: it steps down by itself if the headset can’t hold it.</p>
+          </div>
+          <p class="hint">Quality is 90&nbsp;Hz and the sharpest picture; Balanced 72&nbsp;Hz; Performance 72&nbsp;Hz with a lighter venue. Sharpness and venue detail change the next time you enter VR.</p>
+        </fieldset>
+
         <footer>
           <p>Best in the Meta Quest Browser. Clear a space of about 2&nbsp;×&nbsp;2&nbsp;m before you play.</p>
           <p>Settings are saved on this device. Links can preset them, e.g. <code>?surface=clay&amp;difficulty=pro</code>.</p>

@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { PoseParams, FootState } from './skeleton.js';
 import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, SERVE_STANCE } from './poses.js';
 import { approach, clamp, lerp, ramp, smooth01, DEG } from './ik.js';
+import { hypot2 } from '../physics/hypot.js';
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -188,7 +189,7 @@ export class Stepper {
   update(dt, root, req) {
     if (!this.ready) this.reset(root, req);
     const vel = root.velocity;
-    const speed = Math.hypot(vel.x, vel.z);
+    const speed = hypot2(vel.x, vel.z);
     const g = req.gait;
     let bob = 0;
     let stepping = false;
@@ -261,7 +262,7 @@ export class Stepper {
       if (speed > 0.05) along = (_d.x * vel.x + _d.z * vel.z) / speed;
       // push-off: heel peels up as the foot falls behind a moving body
       const push = speed > 0.4 ? smooth01((-along - 0.05) / Math.max(0.15, g.behind)) * lerp(0.4, 0.75, ramp(speed, 1.5, 4)) * ramp(speed, 0.4, 1.5) : 0;
-      f.pitch = lerp(f.pitch, Math.max(req.restPitch[i], push), approach(14, dt));
+      f.pitch = lerp(f.pitch, Math.max(req.restPitch[i], push), (1 - Math.exp(-14 * dt)));
       f.cur.copy(f.plant);
       f.cur.y += f.lift;
       f.curDir.copy(f.dir);
@@ -281,7 +282,7 @@ export class Stepper {
       const behind = speed > 0.25 && along < -(g.behind + 0.02);
       const perpX = _d.x - (speed > 0.05 ? (along * vel.x) / speed : 0);
       const perpZ = _d.z - (speed > 0.05 ? (along * vel.z) / speed : 0);
-      const lateral = Math.hypot(perpX, perpZ);
+      const lateral = hypot2(perpX, perpZ);
       const far = speed > 0.25 ? lateral > req.tol + 0.05 || -along > g.behind + 0.25 || along > g.behind + 0.25 : _d.length() > req.tol;
       root.dirBodyToWorld(req.restDir[i], _v2);
       const yawErr = Math.acos(clamp(_v2.x * f.dir.x + _v2.z * f.dir.z, -1, 1));
@@ -396,7 +397,7 @@ export class Stepper {
   // How far each foot is from its rest spot (body space metres)
   restError(root, req, i) {
     root.bodyToWorld(req.rest[i], _w);
-    return Math.hypot(this.feet[i].plant.x - _w.x, this.feet[i].plant.z - _w.z);
+    return hypot2(this.feet[i].plant.x - _w.x, this.feet[i].plant.z - _w.z);
   }
 }
 
@@ -461,7 +462,7 @@ export class BaseLayer {
       this.actionTime = 0;
     } else this.actionTime += dt;
     const mode = ACTION_MODE[action];
-    const kw = approach(5, dt);
+    const kw = (1 - Math.exp(-5 * dt));
     for (let mi = 0; mi < MODES.length; mi++) {
       const m = MODES[mi];
       this.weights[m] += ((m === mode ? 1 : 0) - this.weights[m]) * kw;
@@ -473,7 +474,7 @@ export class BaseLayer {
     const speed = _vb.length();
     if (dt > 0) {
       _v.subVectors(_vb, this.prevVel).divideScalar(dt);
-      this.acc.lerp(_v, approach(8, dt));
+      this.acc.lerp(_v, (1 - Math.exp(-8 * dt)));
     }
     this.prevVel.copy(_vb);
     const heading = Math.atan2(_vb.x, _vb.z); // 0 forward, +PI/2 toward the hitting side
@@ -495,15 +496,15 @@ export class BaseLayer {
     this.hipYaw += dy;
     const run = wF * runF + wL * runL + wB * runB;
     const shuffle = (wL * (1 - runL) + wB * (1 - runB) * 0.6) * ramp(speed, 0.15, 0.5) * (1 - walkW);
-    this.run += (run - this.run) * approach(10, dt);
-    this.shuffle += (shuffle - this.shuffle) * approach(10, dt);
-    this.walkGait += (walkW - this.walkGait) * approach(6, dt);
+    this.run += (run - this.run) * (1 - Math.exp(-10 * dt));
+    this.shuffle += (shuffle - this.shuffle) * (1 - Math.exp(-10 * dt));
+    this.walkGait += (walkW - this.walkGait) * (1 - Math.exp(-6 * dt));
 
     // lean into acceleration (body space: +z forward, +x hitting side)
     const lp = clamp(this.acc.z * 0.035, -0.18, 0.22) + 0.025 * speed * this.run;
     const lb = clamp(this.acc.x * 0.03, -0.2, 0.2);
-    this.leanPitch += (lp - this.leanPitch) * approach(6, dt);
-    this.leanBend += (lb - this.leanBend) * approach(6, dt);
+    this.leanPitch += (lp - this.leanPitch) * (1 - Math.exp(-6 * dt));
+    this.leanBend += (lb - this.leanBend) * (1 - Math.exp(-6 * dt));
 
     // --- split step: small hop, land wide and loaded
     let splitLift = 0;

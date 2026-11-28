@@ -27,6 +27,7 @@ export const SETTINGS_VERSION = 2;
 //     hand so the butt cap sits at the bottom of the controller's handle
 //     (+73 mm from the grip origin) the way most players hold a racket at
 //     its end, instead of 3 cm below it.
+//   graphics 'auto': the frame-rate governor picks the tier (perfGovernor.js).
 export const DEFAULT_SETTINGS = Object.freeze({
   hand: 'right',
   mode: 'match',
@@ -44,6 +45,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   tossAssist: true,
   volume: 0.8,
   voice: true,
+  graphics: 'auto',
 });
 
 const signed = (v, unit) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}${unit}`;
@@ -121,6 +123,19 @@ export const SETTING_OPTIONS = Object.freeze({
   tossAssist: { type: 'bool', label: 'Toss assist' },
   volume: { type: 'range', label: 'Volume', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   voice: { type: 'bool', label: 'Umpire voice' },
+  // The headset's frame rate, sharpness and venue detail (tiers in
+  // src/app/perfGovernor.js). 'auto' starts from what this device held last
+  // time and steps down by itself if the frame rate can't be held.
+  graphics: {
+    type: 'choice',
+    label: 'Graphics',
+    choices: [
+      { value: 'auto', label: 'Auto' },
+      { value: 'quality', label: 'Quality' },
+      { value: 'balanced', label: 'Balanced' },
+      { value: 'performance', label: 'Performance' },
+    ],
+  },
 });
 
 const BOOL_WORDS = { true: true, false: false, 1: true, 0: false, on: true, off: false, yes: true, no: false };

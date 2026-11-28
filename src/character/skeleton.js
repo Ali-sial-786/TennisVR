@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { BODY } from './strokeSpec.js';
 import { RACKET } from '../racket/racketSpec.js';
-import { solveTwoBone, quatFromYZ, quatYPR, clamp } from './ik.js';
+import { solveTwoBone, quatFromYZ, quatYPR, quatYPRBuffered, YPR, quatPelvis, quatSpine, quatChest, clamp } from './ik.js';
 
 const H = BODY.height / 1.85; // everything below is for 1.85 m, scaled to BODY.height
 
@@ -385,14 +385,14 @@ const _tq = new THREE.Quaternion();
 const _tq2 = new THREE.Quaternion();
 const _tv = new THREE.Vector3();
 export function chestFrame(p, outPos, outQuat) {
-  quatYPR(p.pelvisYaw, p.pelvisPitch, p.pelvisBend, _tq);
+  quatPelvis(p, _tq);
   _tv.set(0, DIM.pelvisToSpine, 0).applyQuaternion(_tq);
   outPos.copy(p.pelvis).add(_tv);
-  quatYPR(p.spineYaw, p.spinePitch, p.spineBend, _tq2);
+  quatSpine(p, _tq2);
   _tq.multiply(_tq2);
   _tv.set(0, DIM.spineToChest, 0).applyQuaternion(_tq);
   outPos.add(_tv);
-  quatYPR(p.chestYaw, p.chestPitch, p.chestBend, _tq2);
+  quatChest(p, _tq2);
   return outQuat.copy(_tq).multiply(_tq2);
 }
 
@@ -490,7 +490,7 @@ export class SkeletonSolver {
     // --- feet first: the pelvis may not sit higher than the legs can reach
     SkeletonSolver.ankleOf(footHit, this.ankles[0]);
     SkeletonSolver.ankleOf(footOff, this.ankles[1]);
-    quatYPR(p.pelvisYaw, p.pelvisPitch, p.pelvisBend, quat[BONE.pelvis]);
+    quatPelvis(p, quat[BONE.pelvis]);
     pos[BONE.pelvis].copy(p.pelvis);
     // (capped: a foot that is simply too far gets dragged by the stepper)
     pos[BONE.pelvis].y -= Math.min(0.26, SkeletonSolver.legDrop(p, this.ankles, quat[BONE.pelvis]));
@@ -498,10 +498,10 @@ export class SkeletonSolver {
     // --- trunk FK
     const P = pos[BONE.pelvis];
     const QP = quat[BONE.pelvis];
-    quatYPR(p.spineYaw, p.spinePitch, p.spineBend, _q);
+    quatSpine(p, _q);
     quat[BONE.spine].copy(QP).multiply(_q);
     pos[BONE.spine].set(0, DIM.pelvisToSpine, 0).applyQuaternion(QP).add(P);
-    quatYPR(p.chestYaw, p.chestPitch, p.chestBend, _q);
+    quatChest(p, _q);
     quat[BONE.chest].copy(quat[BONE.spine]).multiply(_q);
     pos[BONE.chest].set(0, DIM.spineToChest, 0).applyQuaternion(quat[BONE.spine]).add(pos[BONE.spine]);
     const C = pos[BONE.chest];
@@ -512,10 +512,16 @@ export class SkeletonSolver {
     pos[BONE.belly].copy(C);
     quat[BONE.belly].copy(quat[BONE.spine]).slerp(QC, 0.5);
     // neck takes 40% of the look, head the rest
-    quatYPR(headYaw * 0.4, headPitch * 0.4, 0, _q);
+    YPR[0] = headYaw * 0.4;
+    YPR[1] = headPitch * 0.4;
+    YPR[2] = 0;
+    quatYPRBuffered(_q);
     quat[BONE.neck].copy(QC).multiply(_q);
     pos[BONE.neck].set(DIM.chestToNeck[0], DIM.chestToNeck[1], DIM.chestToNeck[2]).applyQuaternion(QC).add(C);
-    quatYPR(headYaw * 0.6, headPitch * 0.6, 0, _q);
+    YPR[0] = headYaw * 0.6;
+    YPR[1] = headPitch * 0.6;
+    YPR[2] = 0;
+    quatYPRBuffered(_q);
     quat[BONE.head].copy(quat[BONE.neck]).multiply(_q);
     pos[BONE.head].set(DIM.neckToHead[0], DIM.neckToHead[1], DIM.neckToHead[2]).applyQuaternion(quat[BONE.neck]).add(pos[BONE.neck]);
 

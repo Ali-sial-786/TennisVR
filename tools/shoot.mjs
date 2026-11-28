@@ -280,6 +280,70 @@ const SCENARIOS = {
     await page.close();
   },
 
+  // the frame-rate governor through main.js's own XR handler, fed synthetic
+  // frame times (no real XRSession here): a 50 Hz session steps to balanced,
+  // 36 Hz to performance with one notice; session end rebuilds the venue at
+  // 'low'; the next page load starts at the stored tier; a fixed choice
+  // rebuilds it at 'high'.
+  async graphics(browser) {
+    const { page, problems } = await open(browser, '/?nopanel&debug&seed=2');
+    const infos = [];
+    page.on('console', (m) => {
+      if (m.type() === 'info' && m.text().startsWith('perf:')) infos.push(m.text());
+    });
+    const r = await page.evaluate(async () => {
+      const t = window.__tvr;
+      const xr = t.renderer.xr;
+      const before = { tier: t.perf.tier.id, venue: t.perf.venue, graphics: t.perf.graphics };
+      xr.dispatchEvent({ type: 'sessionstart' });
+      t.presenter.callout.clear(); // the first-session how-to would hold the notice back
+      let time = 1000;
+      const feed = (seconds, hz) => {
+        for (let i = 0; i < seconds * hz; i++) {
+          time += 1000 / hz;
+          t.xrPerfFrame(time);
+        }
+      };
+      feed(10, 90);
+      const steady = t.perf.tier.id;
+      feed(10, 50); // 20 ms frames: late at 90 Hz, on time at 72 Hz
+      const mid = t.perf.tier.id;
+      feed(10, 36);
+      const low = t.perf;
+      const notice = t.presenter.callout.current ? t.presenter.callout.current.text : '';
+      await new Promise((res) => setTimeout(res, 300));
+      const world0 = t.world;
+      xr.dispatchEvent({ type: 'sessionend' });
+      await new Promise((res) => setTimeout(res, 300));
+      return { before, steady, mid, tier: low.tier.id, stepped: low.xr.sessionSteps, pendingVenue: low.tier.venue, notice, rebuilt: t.world !== world0, venue: t.perf.venue, stored: JSON.parse(localStorage.getItem('tennisvr.perf') || '{}'), error: t.lastError };
+    });
+    await waitFor(page, `(t) => t.game.stats.serves >= 1`, 60000);
+    await shot(page, 'graphics-venue-low');
+    // the next page load starts at the stored tier, with the light venue
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0, null, { timeout: 30000 });
+    const reload = await page.evaluate(() => ({ tier: window.__tvr.perf.tier.id, venue: window.__tvr.perf.venue }));
+    // a fixed Quality choice on the desktop rebuilds the full venue at once
+    const fixed = await page.evaluate(() => {
+      const t = window.__tvr;
+      t.applySetting('graphics', 'quality');
+      return { tier: t.perf.tier.id, venue: t.perf.venue, auto: t.perf.xr.auto };
+    });
+    await waitFor(page, `(t) => t.game.stats.serves >= 1`, 60000);
+    if (r.before.graphics !== 'auto' || r.before.tier !== 'quality' || r.before.venue !== 'high') failures.push(`graphics: first launch ${JSON.stringify(r.before)}`);
+    if (r.steady !== 'quality') failures.push(`graphics: steady 90 Hz moved to ${r.steady}`);
+    if (r.mid !== 'balanced' || r.tier !== 'performance' || r.stepped !== 2) failures.push(`graphics: steps ${r.steady} -> ${r.mid} -> ${r.tier} (${r.stepped})`);
+    if (!/Graphics adjusted/.test(r.notice)) failures.push(`graphics: no notice ("${r.notice}")`);
+    if (!r.rebuilt || r.venue !== 'low') failures.push(`graphics: venue after session end ${r.venue} (rebuilt ${r.rebuilt})`);
+    if (r.stored.tier !== 'performance' || r.stored.notified !== true) failures.push(`graphics: stored ${JSON.stringify(r.stored)}`);
+    if (reload.tier !== 'performance' || reload.venue !== 'low') failures.push(`graphics: after reload ${JSON.stringify(reload)}`);
+    if (fixed.tier !== 'quality' || fixed.venue !== 'high' || fixed.auto) failures.push(`graphics: fixed Quality ${JSON.stringify(fixed)}`);
+    if (!infos.some((x) => /^perf: balanced \(late frames \d+ %\)$/.test(x)) || !infos.some((x) => /^perf: performance/.test(x))) failures.push(`graphics: console lines ${JSON.stringify(infos)}`);
+    notes.push(`graphics: ${r.steady} -> ${r.mid} -> ${r.tier}; notice "${r.notice}"; venue ${r.venue} after the session; stored ${JSON.stringify(r.stored)}; reload ${JSON.stringify(reload)}; fixed ${JSON.stringify(fixed)}; ${infos.join(' | ')}`);
+    await check('graphics', page, problems);
+    await page.close();
+  },
+
   // minutes of fast-forwarded play: no errors, points keep coming, score advances
   async soak(browser) {
     for (const url of ['/?nopanel&debug&seed=9&speed=8', '/?nopanel&debug&robot=1&seed=9&speed=8&mode=match']) {

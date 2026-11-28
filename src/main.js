@@ -12,7 +12,22 @@
 // ?speed=K (K sim steps per frame), ?server=near|far (first server),
 // ?nopanel (handled by index.html).
 // Headset tuning: ?fbscale=1.2 (framebuffer scale, 0.5-1.5), ?hz=90 (target
-// refresh rate if the headset offers it: 72 / 80 / 90 / 120), ?foveation=1.
+// refresh rate if the headset offers it: 72 / 80 / 90 / 120), ?foveation=1,
+// ?quality=low|high (venue detail). Each one pins that value over the
+// graphics tier.
+//
+// Graphics (settings.graphics, tiers in src/app/perfGovernor.js): 'auto'
+// starts each session at the tier stored for this device ('tennisvr.perf')
+// and the frame-rate governor steps it down when frames come late. A step
+// lowers the refresh rate (updateTargetFrameRate) and raises the fixed
+// foveation at once; the framebuffer scale (three reads it only in
+// setSession) and the venue detail (rebuilding the world costs a few hundred
+// ms on desktop, far more on a Quest) change for the next session: the venue
+// is rebuilt at session end, back on the 2D page. setSession is wrapped so the
+// tier, including the first launch's hint from supportedFrameRates, is chosen
+// before three creates the XR layer. On the desktop the same governor lowers
+// the canvas pixel ratio (2 -> 1.5 -> 1) between points when frames average
+// over 33 ms.
 //
 // The XR camera: the camera is a child of the locomotion rig. three r187's
 // WebXRManager composes each eye as rig.matrixWorld x view.transform at
@@ -44,6 +59,21 @@ import { Presenter } from './game/presenter.js';
 import { BroadcastCamera, HeadCamera } from './game/broadcastCamera.js';
 import { FakeXR } from './app/fakeXR.js';
 import { ScoreBug } from './app/scoreBug.js';
+import { disposeObject3D } from './app/dispose.js';
+import {
+  PerfGovernor,
+  XR_TIERS,
+  XR_GOVERNOR,
+  DESKTOP_GOVERNOR,
+  desktopTiers,
+  desktopTierFor,
+  effectiveTier,
+  tierIndex,
+  chooseStartTier,
+  recordSession,
+  loadPerfState,
+  savePerfState,
+} from './app/perfGovernor.js';
 
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
@@ -52,23 +82,51 @@ const FIRST_PERSON = params.get('fp') === '1';
 const FAKE_XR = params.has('fakexr');
 const SEED = params.has('seed') ? Number(params.get('seed')) || 1 : (Math.random() * 2 ** 31) | 0;
 const SPEED = Math.max(1, Math.min(16, Number(params.get('speed')) || 1));
-const QUALITY = params.get('quality') === 'low' ? 'low' : 'high';
-const numParam = (k, def, lo, hi) => {
+const numParam = (k, lo, hi) => {
   const v = Number(params.get(k));
-  return params.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def;
+  return params.has(k) && params.get(k) !== '' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null;
 };
-const FB_SCALE = numParam('fbscale', 1.2, 0.5, 1.5);
-const TARGET_HZ = numParam('hz', 90, 60, 120);
-const FOVEATION = numParam('foveation', 1, 0, 1);
+// URL switches that pin one value of the graphics tier (null: the tier decides)
+const PERF_OVERRIDES = Object.freeze({
+  hz: numParam('hz', 60, 120),
+  fbScale: numParam('fbscale', 0.5, 1.5),
+  foveation: numParam('foveation', 0, 1),
+  venue: params.has('quality') ? (params.get('quality') === 'low' ? 'low' : 'high') : null,
+});
+// a hand-tuned run says nothing about what the device holds: don't store it
+const PERF_PINNED = Object.values(PERF_OVERRIDES).some((v) => v !== null);
 const DESKTOP_NEAR = 0.05;
 const XR_NEAR = 0.03; // a racket or ball brought up to the face must not clip (the headset shell keeps a controller > 3 cm from the eyes); 24-bit depth still resolves ~2 mm at 30 m
 const statusEl = document.getElementById('status');
 
 const settings = loadSettings();
 
+// ------------------------------------------------------------- graphics --
+const perfStorage = (() => {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+})();
+let perfState = loadPerfState(perfStorage);
+// The XR tier for the current setting: 'auto' asks the stored state (and the
+// session's frame rates, once there is a session); a fixed tier is itself.
+function pickXrTier(rates) {
+  if (settings.graphics !== 'auto') return { index: tierIndex(settings.graphics), start: null };
+  const start = chooseStartTier(perfState, rates);
+  return { index: start.index, start };
+}
+const firstPick = pickXrTier(null);
+const xrGov = new PerfGovernor({ tiers: XR_TIERS, tier: firstPick.index, auto: settings.graphics === 'auto', ...XR_GOVERNOR });
+const currentXrTier = () => effectiveTier(xrGov.tier, PERF_OVERRIDES);
+const DESK_TIERS = desktopTiers(typeof window !== 'undefined' ? window.devicePixelRatio : 1);
+const deskGov = new PerfGovernor({ tiers: DESK_TIERS, tier: desktopTierFor(settings.graphics, DESK_TIERS), auto: settings.graphics === 'auto', ...DESKTOP_GOVERNOR });
+let pixelRatio = deskGov.tier.pixelRatio;
+
 // ------------------------------------------------------------- renderer --
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('capture') });
-renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.setPixelRatio(pixelRatio); // the device's ratio capped at 2 (or lower, see the desktop governor)
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping;
@@ -77,8 +135,8 @@ renderer.xr.enabled = true;
 // all three are read by WebXRManager.setSession, so they must be set before
 // a session starts (setFramebufferScaleFactor is ignored while presenting)
 renderer.xr.setReferenceSpaceType('local-floor'); // real standing height, floor at y = 0
-renderer.xr.setFoveation(FOVEATION);
-renderer.xr.setFramebufferScaleFactor(FB_SCALE);
+renderer.xr.setFoveation(currentXrTier().foveation);
+renderer.xr.setFramebufferScaleFactor(currentXrTier().fbScale);
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -88,7 +146,8 @@ rig.name = 'xr-rig';
 rig.add(camera);
 scene.add(rig);
 
-const world = createWorld(scene, { surface: settings.surface, quality: QUALITY });
+let venueQuality = currentXrTier().venue;
+let world = createWorld(scene, { surface: settings.surface, quality: venueQuality });
 const audio = new GameAudio({ volume: settings.volume, voice: settings.voice });
 const input = new XRInput();
 const vignette = new Vignette(camera);
@@ -178,6 +237,7 @@ const pause = new PauseMenu(menu, {
   exitLabel: FAKE_XR ? 'Exit (fake)' : 'Exit VR',
   restartLabel: () => (game && game.mode !== 'match' ? 'Restart practice' : 'Restart match'),
   sessionLine: () => presenter.sessionLine(),
+  autoTier: () => xrGov.tier.label,
 });
 
 function openMenu() {
@@ -265,7 +325,8 @@ function applySetting(key, value) {
     xrShell.applySettings({ hand: value });
     robotShell.applySettings({ hand: value });
     presenter.setHand(value);
-  } else if (key === 'vignette') vignette.setEnabled(value);
+  } else if (key === 'graphics') applyGraphics();
+  else if (key === 'vignette') vignette.setEnabled(value);
   else if (key === 'volume') audio.setVolume(value);
   else if (key === 'voice') audio.setVoiceEnabled(value);
   else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed') {
@@ -282,6 +343,181 @@ try {
   panel = bindSettingsPanel(document.getElementById('panel'), settings, (key, value) => applySetting(key, value));
 } catch (err) {
   reportError(err);
+}
+
+// --------------------------------------------------- graphics at runtime --
+let xrSession = null;
+let xrRates = null; // the session's supportedFrameRates, as an array (null: not reported)
+let xrPrepared = null; // the session prepareSession() last ran for
+let xrBase = perfState; // the stored state as it was when this session started
+let xrStart = null; // chooseStartTier's verdict for this session ('auto' only)
+let requestedHz = 0;
+let appliedFoveation = currentXrTier().foveation;
+let perfFrames = 0;
+let perfNotice = false; // a step happened: tell the player once, between points
+
+function readRates(session) {
+  try {
+    return session && session.supportedFrameRates && session.supportedFrameRates.length ? Array.from(session.supportedFrameRates) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Ask for a refresh rate only if the session offers it.
+function requestRate(hz) {
+  const s = xrSession;
+  if (!s || typeof s.updateTargetFrameRate !== 'function' || !xrRates || !xrRates.includes(hz)) return false;
+  try {
+    requestedHz = hz;
+    s.updateTargetFrameRate(hz).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setFoveation(v) {
+  appliedFoveation = v;
+  renderer.xr.setFoveation(v);
+}
+
+// Before three builds the XR layer (it reads the framebuffer scale there):
+// choose this session's tier, with the session's frame rates as the hint.
+function prepareSession(session) {
+  if (session && xrPrepared === session) return;
+  xrPrepared = session;
+  xrRates = readRates(session);
+  const pick = pickXrTier(xrRates);
+  xrBase = { ...perfState };
+  xrStart = pick.start;
+  xrGov.auto = settings.graphics === 'auto';
+  xrGov.setTier(pick.index);
+  xrGov.startSession();
+  perfFrames = 0;
+  const t = currentXrTier();
+  if (!renderer.xr.isPresenting) renderer.xr.setFramebufferScaleFactor(t.fbScale);
+  setFoveation(t.foveation);
+  if (t.venue !== venueQuality && !renderer.xr.isPresenting) rebuildWorld(t.venue);
+  if (xrStart && xrStart.reason !== 'stored') console.info(`perf: starting at ${t.id} (${xrStart.reason === 'step-up' ? 'the last session held a lower tier with room to spare' : xrStart.reason === 'no-90hz' ? 'this headset offers no 90 Hz' : 'first launch'})`);
+}
+{
+  const xrSetSession = renderer.xr.setSession;
+  renderer.xr.setSession = function (session) {
+    if (session) {
+      try {
+        prepareSession(session);
+      } catch (err) {
+        reportError(err);
+      }
+    }
+    return xrSetSession.call(this, session);
+  };
+}
+
+// The stored tier after (part of) this session: idempotent from the session
+// start, so a session the browser kills without 'sessionend' still counts.
+function storePerf() {
+  if (!xrStart || PERF_PINNED || !xrGov.auto) return;
+  const notified = perfState.notified;
+  perfState = recordSession(xrBase, xrStart, xrGov.report());
+  perfState.notified = perfState.notified || notified;
+  savePerfState(perfStorage, perfState);
+}
+
+// One XR frame for the governor: time is the XRFrame callback's timestamp.
+function xrPerfFrame(time) {
+  if (!fade.isClear) xrGov.hold(1); // spawns, teleports and surface changes happen behind the fade
+  const fr = xrSession ? xrSession.frameRate : 0;
+  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || xrHidden)) onXrStep();
+  if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
+  if (perfNotice && !menu.isOpen && game && game.state !== 'live' && game.state !== 'toss' && !presenter.callout.active) {
+    perfNotice = false;
+    presenter.callout.show('Graphics adjusted for a smooth frame rate', { small: true, color: '#dfe7f0', seconds: 3.2 });
+    perfState.notified = true; // once per device
+    xrBase.notified = true;
+    savePerfState(perfStorage, perfState);
+  }
+}
+
+function onXrStep() {
+  const t = currentXrTier();
+  if (PERF_OVERRIDES.hz === null && t.hz < (requestedHz || 1000)) requestRate(t.hz);
+  if (PERF_OVERRIDES.foveation === null && t.foveation > appliedFoveation) setFoveation(t.foveation);
+  console.info(`perf: ${t.id} (late frames ${Math.round(xrGov.lastStep.value * 100)} %)`);
+  if (!perfState.notified && !PERF_PINNED) perfNotice = true; // shown between points, the first time only
+  storePerf();
+}
+
+// One desktop frame for the governor: the pixel ratio changes between
+// points only, so a rally never flickers.
+function desktopPerfFrame(time) {
+  if (deskGov.feed(time, 0, document.hidden)) console.info(`perf: desktop pixel ratio ${deskGov.tier.pixelRatio} (frames averaged ${Math.round(deskGov.lastStep.value)} ms)`);
+  if (deskGov.tier.pixelRatio !== pixelRatio && (!game || (game.state !== 'live' && game.state !== 'toss'))) setPixelRatio(deskGov.tier.pixelRatio);
+}
+
+// The graphics setting changed (panel or VR menu).
+function applyGraphics() {
+  const auto = settings.graphics === 'auto';
+  if (renderer.xr.isPresenting && xrSession) {
+    // this session: rate and foveation now (up or down: the player chose),
+    // framebuffer and venue at the next session
+    const pick = pickXrTier(xrRates);
+    xrBase = { ...perfState };
+    xrStart = pick.start;
+    xrGov.auto = auto;
+    xrGov.setTier(pick.index);
+    const t = currentXrTier();
+    if (PERF_OVERRIDES.hz === null && t.hz !== requestedHz) requestRate(t.hz);
+    if (PERF_OVERRIDES.foveation === null) setFoveation(t.foveation);
+  } else {
+    xrGov.auto = auto;
+    xrGov.setTier(pickXrTier(null).index);
+    renderer.xr.setFramebufferScaleFactor(currentXrTier().fbScale);
+    setFoveation(currentXrTier().foveation);
+    const v = currentXrTier().venue;
+    if (v !== venueQuality) rebuildWorld(v);
+  }
+  deskGov.auto = auto;
+  deskGov.setTier(desktopTierFor(settings.graphics, DESK_TIERS));
+  deskGov.startSession();
+  if (!renderer.xr.isPresenting) setPixelRatio(deskGov.tier.pixelRatio);
+  updateGraphicsNote();
+}
+
+function setPixelRatio(r) {
+  if (r === pixelRatio) return;
+  pixelRatio = r;
+  renderer.setPixelRatio(r);
+}
+
+// The venue at another detail level: the old one is freed first (its
+// textures are ~20 MB), the presenter's scoreboard moves to the new anchor.
+function rebuildWorld(quality) {
+  if (quality === venueQuality) return;
+  const surface = world.surface;
+  const board = presenter ? presenter.scoreboard.mesh : null;
+  if (board) world.scoreboard.remove(board);
+  scene.remove(world.group);
+  disposeObject3D(world.group);
+  world = createWorld(scene, { surface, quality });
+  if (board) world.scoreboard.add(board);
+  if (presenter) presenter.world = world;
+  venueQuality = quality;
+  if (window.__tvr) window.__tvr.world = world;
+  console.info(`perf: venue detail ${quality}`);
+}
+
+// The landing panel's line under the Graphics choice.
+function updateGraphicsNote() {
+  const el = document.getElementById('graphics-note');
+  if (!el) return;
+  const t = currentXrTier();
+  const what = `${t.label}: ${t.hz} Hz, sharpness ×${t.fbScale}, ${t.venue === 'low' ? 'lighter' : 'full'} venue`;
+  el.textContent =
+    settings.graphics === 'auto'
+      ? `Now ${what}. Auto steps down by itself if the headset can’t hold its frame rate, and remembers it.`
+      : `${what}.`;
 }
 
 // ----------------------------------------------------------- XR frame --
@@ -391,11 +627,16 @@ function onFrame(timeMs, frame) {
   const dt = Math.min(0.1, Math.max(0, raw));
   const f0 = performance.now();
   try {
-    if (frame) xrFrame(dt, frame, renderer.xr.getReferenceSpace());
-    else if (FAKE_XR) {
-      const fx = fake.next(Math.min(dt, 1 / 30), { game, shell: xrShell, menu, pause });
-      xrFrame(Math.min(dt, 1 / 30), fx, fake.refSpace);
-    } else desktopFrame(dt);
+    if (frame) {
+      xrFrame(dt, frame, renderer.xr.getReferenceSpace());
+      xrPerfFrame(timeMs);
+    } else {
+      desktopPerfFrame(timeMs);
+      if (FAKE_XR) {
+        const fx = fake.next(Math.min(dt, 1 / 30), { game, shell: xrShell, menu, pause });
+        xrFrame(Math.min(dt, 1 / 30), fx, fake.refSpace);
+      } else desktopFrame(dt);
+    }
     renderer.render(scene, camera);
   } catch (err) {
     reportError(err);
@@ -456,18 +697,18 @@ function onSessionStart() {
   camera.updateProjectionMatrix();
   audio.resume();
   audio.crowd('ambient');
-  try {
-    const rates = session && session.supportedFrameRates ? Array.from(session.supportedFrameRates) : [];
-    if (session && typeof session.updateTargetFrameRate === 'function' && rates.includes(TARGET_HZ)) {
-      session.updateTargetFrameRate(TARGET_HZ).catch(() => {});
-    }
-  } catch {
-    /* not supported */
-  }
+  // the tier was normally chosen in setSession, before the layer existed
+  if (!session || xrPrepared !== session) prepareSession(session);
+  xrSession = session || null;
+  requestedHz = 0;
+  perfNotice = false;
+  const tier = currentXrTier();
+  requestRate(tier.hz); // guarded: only a rate the session offers
   if (session) {
     // the system menu / a dialog over the session: pause and open the menu
     session.addEventListener('visibilitychange', () => {
       xrHidden = session.visibilityState !== 'visible';
+      xrGov.hold(1); // the first frames back are not the game's
       if (xrHidden) openMenu();
       else audio.resume();
     });
@@ -480,7 +721,18 @@ function onSessionStart() {
 }
 
 function onSessionEnd() {
+  storePerf();
+  xrSession = null;
+  xrPrepared = null;
+  perfNotice = false;
   resetXRState();
+  // what a step left for the next session: the venue now (back on the 2D
+  // page, where the rebuild's pause doesn't matter), the framebuffer scale
+  // in prepareSession
+  const tier = currentXrTier();
+  if (tier.venue !== venueQuality) rebuildWorld(tier.venue);
+  deskGov.startSession();
+  updateGraphicsNote();
   camera.near = DESKTOP_NEAR;
   camera.fov = 34;
   layoutView();
@@ -554,8 +806,32 @@ if (DEBUG) {
     resume() {
       game.paused = false;
       window.__tvr.pausedOn = null;
-    }, game: null, world, settings, stats, presenter, renderer, scene, camera, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment };
+    }, game: null, world, settings, stats, presenter, renderer, scene, camera, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment,
+    // the frame-rate governors (perf is a fresh snapshot on each read)
+    perfGov: { xr: xrGov, desktop: deskGov },
+    xrPerfFrame,
+    rebuildWorld,
+  };
+  Object.defineProperty(window.__tvr, 'perf', {
+    enumerable: true,
+    get: () => ({
+      graphics: settings.graphics,
+      tier: currentXrTier(),
+      xr: xrGov.snapshot(),
+      desktop: { ...deskGov.snapshot(), pixelRatio },
+      venue: venueQuality,
+      foveation: appliedFoveation,
+      requestedHz,
+      frameRate: xrSession ? xrSession.frameRate : null,
+      supportedFrameRates: xrRates,
+      start: xrStart,
+      stored: { ...perfState },
+      pinned: PERF_PINNED,
+      overrides: PERF_OVERRIDES,
+    }),
+  });
 }
+updateGraphicsNote();
 
 if (FAKE_XR) {
   mode = 'xr';
@@ -635,6 +911,7 @@ layoutView();
 document.addEventListener('visibilitychange', () => {
   if (!renderer.xr.isPresenting && game) game.paused = document.hidden;
   lastMs = null;
+  deskGov.hold(1);
 });
 
 renderer.setAnimationLoop(onFrame);

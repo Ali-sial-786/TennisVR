@@ -2,7 +2,9 @@
 //
 //   Paused              Resume · Restart · Game… · Comfort & controls… ·
 //                       Racket setup… · (session line) · Exit VR
-//   Game                Mode · Opponent · Surface · Match length · Racket hand · Back
+//   Game                Mode · Opponent · Surface · Match length · Racket hand ·
+//                       Graphics · Back (Graphics shows the tier Auto is on:
+//                       "Auto · Balanced"; Comfort is full at 7 rows)
 //   Comfort & controls  Turn · Comfort vignette · Move speed · Toss assist ·
 //                       Volume · Umpire voice · Back
 //   Racket setup        Align to my hand… · Grip roll · Racket tilt · Slide ·
@@ -30,7 +32,7 @@ export const ALIGN_TEXT = 'Hold the racket so the strings face the far wall, edg
 export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1 });
 
 const PAGE_KEYS = Object.freeze({
-  game: ['mode', 'difficulty', 'surface', 'sets', 'hand'],
+  game: ['mode', 'difficulty', 'surface', 'sets', 'hand', 'graphics'],
   comfort: ['turn', 'vignette', 'moveSpeed', 'tossAssist', 'volume', 'voice'],
   racket: ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale'],
 });
@@ -45,9 +47,11 @@ const TURNS = [
 export const turnValue = (s) => (s.turnMode === 'smooth' ? 'smooth' : s.snapDeg === 30 ? 'snap30' : 'snap45');
 
 export class PauseMenu {
-  // menu: VRMenu. opts: {settings (live object), exitLabel, restartLabel()}
-  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '' } = {}) {
+  // menu: VRMenu. opts: {settings (live object), exitLabel, restartLabel(),
+  //   sessionLine(), autoTier() (the label of the tier 'auto' graphics is on)}
+  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', autoTier = () => '' } = {}) {
     this.menu = menu;
+    this.autoTier = autoTier;
     this.settings = settings;
     this.exitLabel = exitLabel;
     this.restartLabel = restartLabel;
@@ -170,11 +174,16 @@ export class PauseMenu {
       return { id: 'turn', kind: 'choice', label: LABELS.turn, value: t ? t.label : '' };
     }
     const spec = SETTING_OPTIONS[key];
+    let value = formatSetting(key, this.settings[key]);
+    if (key === 'graphics' && this.settings.graphics === 'auto') {
+      const tier = this.autoTier();
+      if (tier) value = `Auto · ${tier}`;
+    }
     return {
       id: key,
       kind: spec.type === 'range' ? 'stepper' : 'choice',
       label: LABELS[key] || spec.label,
-      value: formatSetting(key, this.settings[key]),
+      value,
     };
   }
 }

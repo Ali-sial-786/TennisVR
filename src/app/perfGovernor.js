@@ -1,0 +1,360 @@
+// Frame-rate governor: keeps the headset at a frame rate it can hold, with
+// no human tuning, and the desktop exhibition gentle on weak machines.
+//
+// Pure logic (no three.js, no DOM, no clock of its own), so it runs and is
+// tested in Node. main.js feeds it one timestamp per frame and applies the
+// tier it reports.
+//
+// Tiers (XR_TIERS, best first):
+//   quality      90 Hz  framebuffer x1.2  fixed foveation 0.5  venue 'high'
+//   balanced     72 Hz  framebuffer x1.1  fixed foveation 1    venue 'high'
+//   performance  72 Hz  framebuffer x1.0  fixed foveation 1    venue 'low'
+// Fixed foveation only lowers resolution at the edges of the lenses, where
+// the optics blur anyway: it is the cheapest thing to give up, so even the
+// quality tier keeps some (0.5) and the others use the maximum.
+//
+// How a step is judged (PerfGovernor.feed):
+//   - every frame interval (from the XRFrame callback's own `time`, not
+//     performance.now()) is compared with the session's current target
+//     interval; one longer than 1.5x the target is a late frame (a frame the
+//     compositor had to repeat or reproject).
+//   - frames are counted in windows of 2.5 s. A window with more than 10 %
+//     late frames is bad; two bad windows in a row step down one tier.
+//   - intervals the game causes itself are not counted: the first 3 s of a
+//     session (shader compiles, texture uploads), anything during a fade and
+//     the second after it (spawns, teleports, surface changes all happen
+//     behind one), the pause menu, the session not 'visible' (system menu),
+//     and gaps longer than 0.5 s (the app was not running).
+//   - never a step up within a session (that oscillates). The lowest tier
+//     that held is stored for the next session; a later session may start
+//     one tier higher if the previous one ran >= 3 min with < 1 % late
+//     frames (chooseStartTier / recordSession).
+// The desktop uses the same class with criterion 'mean': a window whose
+// average frame interval is over 33 ms steps the pixel ratio down
+// (desktopTiers: 2 -> 1.5 -> 1).
+//
+// feed() does no allocation: counters, and a preallocated ring buffer of the
+// recent intervals for snapshot(), which is only called for debugging.
+
+export const XR_TIERS = Object.freeze([
+  Object.freeze({ id: 'quality', label: 'Quality', hz: 90, fbScale: 1.2, foveation: 0.5, venue: 'high' }),
+  Object.freeze({ id: 'balanced', label: 'Balanced', hz: 72, fbScale: 1.1, foveation: 1, venue: 'high' }),
+  Object.freeze({ id: 'performance', label: 'Performance', hz: 72, fbScale: 1.0, foveation: 1, venue: 'low' }),
+]);
+
+export const tierIndex = (id, tiers = XR_TIERS) => Math.max(0, tiers.findIndex((t) => t.id === id));
+
+// The desktop pixel-ratio ladder for a screen with this devicePixelRatio:
+// the screen's own ratio capped at 2, then 1.5 and 1 where they are lower.
+export function desktopTiers(devicePixelRatio = 1) {
+  const cap = Math.min(2, Math.max(1, Number(devicePixelRatio) || 1));
+  const out = [{ id: `${cap}x`, pixelRatio: cap }];
+  for (const r of [1.5, 1]) if (r < cap - 1e-6) out.push({ id: `${r}x`, pixelRatio: r });
+  return Object.freeze(out.map((t) => Object.freeze(t)));
+}
+
+// The explicit graphics setting on the desktop ladder.
+export function desktopTierFor(graphics, tiers) {
+  if (graphics === 'performance') return tiers.length - 1;
+  if (graphics === 'balanced') {
+    const i = tiers.findIndex((t) => t.pixelRatio <= 1.5 + 1e-6);
+    return i < 0 ? tiers.length - 1 : i;
+  }
+  return 0;
+}
+
+// A tier with the URL switches (?hz= ?fbscale= ?foveation= ?quality=) on top.
+// overrides: {hz, fbScale, foveation, venue}, each null when not given.
+export function effectiveTier(tier, overrides = {}) {
+  const o = overrides || {};
+  return {
+    id: tier.id,
+    label: tier.label,
+    hz: o.hz ?? tier.hz,
+    fbScale: o.fbScale ?? tier.fbScale,
+    foveation: o.foveation ?? tier.foveation,
+    venue: o.venue ?? tier.venue,
+  };
+}
+
+export const XR_GOVERNOR = Object.freeze({ windowSeconds: 2.5, warmup: 3, lateFactor: 1.5, lateFraction: 0.1, windowsToStep: 2, settle: 1, gapMs: 500 });
+export const DESKTOP_GOVERNOR = Object.freeze({ criterion: 'mean', windowSeconds: 3, warmup: 3, meanLimitMs: 33.3, windowsToStep: 2, settle: 2, gapMs: 500 });
+
+export class PerfGovernor {
+  // tiers: best first. tier: the starting index. auto: false only measures.
+  constructor({
+    tiers = XR_TIERS,
+    tier = 0,
+    auto = true,
+    criterion = 'late', // 'late': fraction of late frames; 'mean': average interval
+    windowSeconds = 2.5,
+    warmup = 3,
+    lateFactor = 1.5,
+    lateFraction = 0.1,
+    meanLimitMs = 33.3,
+    windowsToStep = 2,
+    settle = 1, // s not counted after a step (the new rate / ratio settles)
+    gapMs = 500,
+    capacity = 512,
+  } = {}) {
+    this.tiers = tiers;
+    this.index = Math.min(tiers.length - 1, Math.max(0, tier | 0));
+    this.auto = auto;
+    this.criterion = criterion;
+    this.windowMs = windowSeconds * 1000;
+    this.warmupMs = warmup * 1000;
+    this.lateFactor = lateFactor;
+    this.lateFraction = lateFraction;
+    this.meanLimitMs = meanLimitMs;
+    this.windowsToStep = windowsToStep;
+    this.settleMs = settle * 1000;
+    this.gapMs = gapMs;
+    this._ring = new Float32Array(capacity);
+    this._ringLate = new Uint8Array(capacity);
+    this.steps = 0; // over the governor's life (all sessions)
+    this.lastStep = null; // {from, to, value} of the last step, for logging
+    this.startSession();
+  }
+
+  get tier() {
+    return this.tiers[this.index];
+  }
+
+  get atBottom() {
+    return this.index >= this.tiers.length - 1;
+  }
+
+  // A new session (or a new desktop run): warm-up, fresh windows and totals.
+  // The tier is kept (set it with setTier first if it should change).
+  startSession() {
+    this._last = -1; // no timestamp yet
+    this._pendingHoldMs = this.warmupMs;
+    this._holdUntil = -Infinity;
+    this._resetWindow();
+    this.streak = 0;
+    this.windows = 0;
+    this.badWindows = 0;
+    this.lastWindow = 0; // late fraction (or mean interval, ms) of the last closed window
+    this.frames = 0; // intervals seen this session
+    this.ignored = 0; // ...of which not counted
+    this.sessionSteps = 0;
+    this.targetHz = 0;
+    this._ringN = 0;
+    this._ringHead = 0;
+    this._resetTierTotals();
+  }
+
+  setTier(index) {
+    this.index = Math.min(this.tiers.length - 1, Math.max(0, index | 0));
+    this._resetWindow();
+    this.streak = 0;
+    this._resetTierTotals();
+  }
+
+  // Don't count the next `seconds` (from the last frame fed; from the first
+  // frame if none has been fed yet).
+  hold(seconds) {
+    const ms = seconds * 1000;
+    if (this._last < 0) this._pendingHoldMs = Math.max(this._pendingHoldMs, ms);
+    else if (this._last + ms > this._holdUntil) this._holdUntil = this._last + ms;
+  }
+
+  // One frame. timeMs: the frame's timestamp (ms). targetHz: the session's
+  // current target frame rate (0 / undefined: the tier's own rate).
+  // ignore: true while the frame is known not to count (menu open, hidden).
+  // Returns true when this frame stepped the tier down.
+  feed(timeMs, targetHz = 0, ignore = false) {
+    const last = this._last;
+    this._last = timeMs;
+    if (last < 0) {
+      if (this._pendingHoldMs > 0) this._holdUntil = timeMs + this._pendingHoldMs;
+      this._pendingHoldMs = 0;
+      return false;
+    }
+    const dt = timeMs - last;
+    if (!(dt > 0)) return false;
+    this.frames++;
+    if (ignore || timeMs < this._holdUntil || dt > this.gapMs) {
+      this.ignored++;
+      return false;
+    }
+    const hz = targetHz > 0 ? targetHz : this.tiers[this.index].hz || 60;
+    this.targetHz = hz;
+    const late = this.criterion === 'late' && dt > (this.lateFactor * 1000) / hz;
+    const h = this._ringHead;
+    this._ring[h] = dt;
+    this._ringLate[h] = late ? 1 : 0;
+    this._ringHead = h + 1 === this._ring.length ? 0 : h + 1;
+    if (this._ringN < this._ring.length) this._ringN++;
+
+    this._wFrames++;
+    this._wMs += dt;
+    this._tFrames++;
+    this._tMs += dt;
+    if (late) {
+      this._wLate++;
+      this._tLate++;
+    }
+    if (this._wMs < this.windowMs) return false;
+
+    // a window closed
+    const value = this.criterion === 'late' ? this._wLate / this._wFrames : this._wMs / this._wFrames;
+    const bad = this.criterion === 'late' ? value > this.lateFraction : value > this.meanLimitMs;
+    this.lastWindow = value;
+    this.windows++;
+    this._resetWindow();
+    if (bad) {
+      this.badWindows++;
+      this.streak++;
+    } else this.streak = 0;
+    if (!this.auto || this.streak < this.windowsToStep || this.atBottom) return false;
+
+    // step down one tier
+    const from = this.index;
+    this.index++;
+    this.steps++;
+    this.sessionSteps++;
+    this.lastStep = { from: this.tiers[from].id, to: this.tiers[this.index].id, value };
+    this.streak = 0;
+    this._resetTierTotals();
+    this._holdUntil = timeMs + this.settleMs;
+    return true;
+  }
+
+  // How the session went at the current tier (since the last step):
+  // {tier, seconds (counted), lateFraction, stepped}
+  report() {
+    return {
+      tier: this.tier.id,
+      seconds: this._tMs / 1000,
+      lateFraction: this._tFrames ? this._tLate / this._tFrames : 0,
+      meanMs: this._tFrames ? this._tMs / this._tFrames : 0,
+      stepped: this.sessionSteps > 0,
+    };
+  }
+
+  // A plain object for window.__tvr.perf (allocates: debugging only).
+  snapshot() {
+    let late = 0;
+    let sum = 0;
+    let max = 0;
+    for (let i = 0; i < this._ringN; i++) {
+      late += this._ringLate[i];
+      sum += this._ring[i];
+      if (this._ring[i] > max) max = this._ring[i];
+    }
+    const r = this.report();
+    return {
+      tier: this.tier.id,
+      tierIndex: this.index,
+      auto: this.auto,
+      criterion: this.criterion,
+      targetHz: this.targetHz,
+      windows: this.windows,
+      badWindows: this.badWindows,
+      streak: this.streak,
+      lastWindow: this.lastWindow,
+      steps: this.steps,
+      sessionSteps: this.sessionSteps,
+      lastStep: this.lastStep,
+      frames: this.frames,
+      ignored: this.ignored,
+      holding: this._last >= 0 && this._last < this._holdUntil,
+      recent: { frames: this._ringN, lateFraction: this._ringN ? late / this._ringN : 0, meanMs: this._ringN ? sum / this._ringN : 0, maxMs: max },
+      atTier: r,
+    };
+  }
+
+  _resetWindow() {
+    this._wFrames = 0;
+    this._wLate = 0;
+    this._wMs = 0;
+  }
+
+  _resetTierTotals() {
+    this._tFrames = 0;
+    this._tLate = 0;
+    this._tMs = 0;
+  }
+}
+
+// --------------------------------------------------------- stored tier --
+// localStorage 'tennisvr.perf' (separate from the settings, which the player
+// chooses; this is what the device has shown it can hold):
+//   {tier, last: {tier, seconds, lateFraction}, backoff, notified}
+
+export const PERF_STORAGE_KEY = 'tennisvr.perf';
+export const STEP_UP = Object.freeze({ minSeconds: 180, maxLateFraction: 0.01, backoffSessions: 3, proveSeconds: 60 });
+
+const validTier = (id) => (XR_TIERS.some((t) => t.id === id) ? id : null);
+
+export function loadPerfState(storage) {
+  const out = { tier: null, last: null, backoff: 0, notified: false };
+  try {
+    const text = storage ? storage.getItem(PERF_STORAGE_KEY) : null;
+    const s = text ? JSON.parse(text) : null;
+    if (!s || typeof s !== 'object') return out;
+    out.tier = validTier(s.tier);
+    if (s.last && typeof s.last === 'object' && validTier(s.last.tier) && Number.isFinite(s.last.seconds) && Number.isFinite(s.last.lateFraction)) {
+      out.last = { tier: s.last.tier, seconds: s.last.seconds, lateFraction: s.last.lateFraction };
+    }
+    out.backoff = Number.isInteger(s.backoff) && s.backoff > 0 ? Math.min(10, s.backoff) : 0;
+    out.notified = s.notified === true;
+  } catch {
+    /* bad JSON or blocked storage: a first launch */
+  }
+  return out;
+}
+
+export function savePerfState(storage, state) {
+  if (!storage) return false;
+  try {
+    storage.setItem(PERF_STORAGE_KEY, JSON.stringify({ tier: state.tier, last: state.last, backoff: state.backoff | 0, notified: !!state.notified }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The tier an 'auto' session starts at.
+//   supportedFrameRates: the session's list (or null when not known yet).
+// Returns {index, reason: 'default' | 'no-90hz' | 'stored' | 'step-up', probe}
+//   - first launch (nothing stored): quality, unless the headset reports
+//     frame rates without 90 Hz (an older headset), then balanced.
+//   - otherwise the stored tier, or one tier higher ('step-up', probe: true)
+//     when the last session ran at the stored tier >= 3 min with < 1 % late
+//     frames and no failed step-up is backing off.
+export function chooseStartTier(state, supportedFrameRates = null) {
+  const rates = supportedFrameRates && supportedFrameRates.length ? Array.from(supportedFrameRates) : null;
+  const no90 = !!rates && !rates.some((r) => Math.abs(r - 90) < 0.5);
+  if (!state || !state.tier) {
+    return no90 ? { index: tierIndex('balanced'), reason: 'no-90hz', probe: false } : { index: 0, reason: 'default', probe: false };
+  }
+  let index = tierIndex(state.tier);
+  if (no90 && XR_TIERS[index].hz === 90) index = tierIndex('balanced');
+  const last = state.last;
+  const clean = last && last.tier === state.tier && last.seconds >= STEP_UP.minSeconds && last.lateFraction < STEP_UP.maxLateFraction;
+  if (clean && index > 0 && !(state.backoff > 0)) {
+    const up = index - 1;
+    if (!(no90 && XR_TIERS[up].hz === 90)) return { index: up, reason: 'step-up', probe: true };
+  }
+  return { index, reason: 'stored', probe: false };
+}
+
+// The stored state after a session. base: the state as it was when the
+// session started; start: chooseStartTier's result; report: the governor's
+// report() at the end (or at a checkpoint: this is idempotent, so a session
+// the browser kills without a 'sessionend' still counts).
+export function recordSession(base, start, report) {
+  const next = { tier: base.tier, last: base.last, backoff: base.backoff | 0, notified: !!base.notified };
+  if (start.reason === 'stored' && next.backoff > 0) next.backoff--; // a session that did not probe uses up one backing-off session
+  if (start.probe) {
+    if (report.stepped) {
+      next.backoff = STEP_UP.backoffSessions; // it could not hold the higher tier
+      next.tier = report.tier;
+    } else if (report.seconds >= STEP_UP.proveSeconds) next.tier = report.tier; // the higher tier held
+    // a probe too short to tell keeps the old tier
+  } else next.tier = report.tier; // the lowest tier that held (never higher than the start)
+  next.last = { tier: report.tier, seconds: Math.round(report.seconds * 10) / 10, lateFraction: Math.round(report.lateFraction * 1e4) / 1e4 };
+  return next;
+}

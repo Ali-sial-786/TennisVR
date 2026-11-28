@@ -47,6 +47,7 @@ test('defaults match the contract', () => {
     tossAssist: true,
     volume: 0.8,
     voice: true,
+    graphics: 'auto',
   });
   // every key is described for the VR menu / panel, and nothing extra
   assert.deepEqual(Object.keys(SETTING_OPTIONS).sort(), Object.keys(DEFAULT_SETTINGS).sort());
@@ -198,4 +199,25 @@ test('VR steppers land on their step and stop at the ends', () => {
   assert.equal(stepSetting('swingScale', 1.2, 1), 1.2);
   assert.equal(stepSetting('swingScale', 0.6, -1), 0.6);
   assert.equal(stepSetting('surface', 'hard', 1), 'clay', 'choices still cycle');
+});
+
+test('graphics: auto by default, four tiers, validated, URL preset, saved', () => {
+  assert.equal(DEFAULT_SETTINGS.graphics, 'auto');
+  assert.deepEqual(SETTING_OPTIONS.graphics.choices.map((c) => c.value), ['auto', 'quality', 'balanced', 'performance']);
+  assert.equal(validateSetting('graphics', 'Performance'), 'performance');
+  assert.equal(validateSetting('graphics', 'ultra'), undefined);
+  assert.equal(validateSettings({ graphics: 7 }).graphics, 'auto');
+  assert.equal(formatSetting('graphics', 'balanced'), 'Balanced');
+  assert.equal(formatSetting('graphics', 'auto'), 'Auto');
+  assert.equal(cycleSetting('graphics', 'performance'), 'auto');
+  assert.equal(cycleSetting('graphics', 'auto', -1), 'performance');
+  assert.deepEqual(queryOverrides('?graphics=balanced'), { graphics: 'balanced' });
+  const storage = memoryStorage();
+  saveSettings({ ...DEFAULT_SETTINGS, graphics: 'quality' }, { storage });
+  assert.equal(loadSettings({ storage, search: '' }).graphics, 'quality');
+  // settings saved before the key existed get the default
+  const old = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: SETTINGS_VERSION, surface: 'clay' }) });
+  assert.equal(loadSettings({ storage: old, search: '' }).graphics, 'auto');
+  // the governor's own record is kept under a different key
+  assert.ok(!('tennisvr.perf' in storage.data));
 });

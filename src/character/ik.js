@@ -6,9 +6,6 @@ import * as THREE from 'three';
 
 const _d = new THREE.Vector3();
 const _b = new THREE.Vector3();
-const _x = new THREE.Vector3();
-const _y = new THREE.Vector3();
-const _z = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 
 // Two-bone IK (hip-knee-ankle, shoulder-elbow-wrist). `pole` is a POINT the
@@ -41,45 +38,140 @@ export function solveTwoBone(root, target, l1, l2, pole, outMid, outEnd) {
 
 // Orientation whose local +Y is `yDir` exactly and whose local +Z is as close
 // as possible to `zHint`. Falls back to `zFallback` when the hint is parallel.
+// (The vector maths is written out - the very operations three.js's Vector3
+// methods do, in the same order - so no double crosses a call V8 may not
+// inline: this runs dozens of times per frame per body.)
 export function quatFromYZ(yDir, zHint, out, zFallback) {
-  _y.copy(yDir);
-  const ly = _y.length();
-  if (!(ly > 1e-9)) _y.set(0, 1, 0);
-  else _y.divideScalar(ly);
-  _z.copy(zHint).addScaledVector(_y, -zHint.dot(_y));
-  if (_z.lengthSq() < 1e-8) {
-    if (zFallback) _z.copy(zFallback).addScaledVector(_y, -zFallback.dot(_y));
-    if (_z.lengthSq() < 1e-8) {
-      _z.set(0, 0, 1).addScaledVector(_y, -_y.z);
-      if (_z.lengthSq() < 1e-8) _z.set(1, 0, 0).addScaledVector(_y, -_y.x);
+  let yx = yDir.x, yy = yDir.y, yz = yDir.z;
+  const ly = Math.sqrt(yx * yx + yy * yy + yz * yz);
+  if (!(ly > 1e-9)) {
+    yx = 0;
+    yy = 1;
+    yz = 0;
+  } else {
+    const k = 1 / ly;
+    yx *= k;
+    yy *= k;
+    yz *= k;
+  }
+  let s = -(zHint.x * yx + zHint.y * yy + zHint.z * yz);
+  let zx = zHint.x + yx * s, zy = zHint.y + yy * s, zz = zHint.z + yz * s;
+  if (zx * zx + zy * zy + zz * zz < 1e-8) {
+    if (zFallback) {
+      s = -(zFallback.x * yx + zFallback.y * yy + zFallback.z * yz);
+      zx = zFallback.x + yx * s;
+      zy = zFallback.y + yy * s;
+      zz = zFallback.z + yz * s;
+    }
+    if (zx * zx + zy * zy + zz * zz < 1e-8) {
+      s = -yz;
+      zx = 0 + yx * s;
+      zy = 0 + yy * s;
+      zz = 1 + yz * s;
+      if (zx * zx + zy * zy + zz * zz < 1e-8) {
+        s = -yx;
+        zx = 1 + yx * s;
+        zy = 0 + yy * s;
+        zz = 0 + yz * s;
+      }
     }
   }
-  _z.normalize();
-  _x.crossVectors(_y, _z);
-  _m.makeBasis(_x, _y, _z);
+  const kz = 1 / (Math.sqrt(zx * zx + zy * zy + zz * zz) || 1);
+  zx *= kz;
+  zy *= kz;
+  zz *= kz;
+  basisOf(_m, yy * zz - yz * zy, yz * zx - yx * zz, yx * zy - yy * zx, yx, yy, yz, zx, zy, zz);
   return out.setFromRotationMatrix(_m);
 }
 
 // Same idea with +Z exact and +Y as close as possible to `yHint`.
 export function quatFromZY(zDir, yHint, out) {
-  _z.copy(zDir).normalize();
-  _y.copy(yHint).addScaledVector(_z, -yHint.dot(_z));
-  if (_y.lengthSq() < 1e-8) {
-    _y.set(0, 1, 0).addScaledVector(_z, -_z.y);
-    if (_y.lengthSq() < 1e-8) _y.set(1, 0, 0).addScaledVector(_z, -_z.x);
+  let zx = zDir.x, zy = zDir.y, zz = zDir.z;
+  const kz = 1 / (Math.sqrt(zx * zx + zy * zy + zz * zz) || 1);
+  zx *= kz;
+  zy *= kz;
+  zz *= kz;
+  let s = -(yHint.x * zx + yHint.y * zy + yHint.z * zz);
+  let yx = yHint.x + zx * s, yy = yHint.y + zy * s, yz = yHint.z + zz * s;
+  if (yx * yx + yy * yy + yz * yz < 1e-8) {
+    s = -zy;
+    yx = 0 + zx * s;
+    yy = 1 + zy * s;
+    yz = 0 + zz * s;
+    if (yx * yx + yy * yy + yz * yz < 1e-8) {
+      s = -zx;
+      yx = 1 + zx * s;
+      yy = 0 + zy * s;
+      yz = 0 + zz * s;
+    }
   }
-  _y.normalize();
-  _x.crossVectors(_y, _z);
-  _m.makeBasis(_x, _y, _z);
+  const ky = 1 / (Math.sqrt(yx * yx + yy * yy + yz * yz) || 1);
+  yx *= ky;
+  yy *= ky;
+  yz *= ky;
+  basisOf(_m, yy * zz - yz * zy, yz * zx - yx * zz, yx * zy - yy * zx, yx, yy, yz, zx, zy, zz);
   return out.setFromRotationMatrix(_m);
+}
+
+// m.makeBasis(x, y, z) for axis components (inlined into the two above).
+function basisOf(m, xx, xy, xz, yx, yy, yz, zx, zy, zz) {
+  const te = m.elements;
+  te[0] = xx; te[4] = yx; te[8] = zx; te[12] = 0;
+  te[1] = xy; te[5] = yy; te[9] = zy; te[13] = 0;
+  te[2] = xz; te[6] = yz; te[10] = zz; te[14] = 0;
+  te[3] = 0; te[7] = 0; te[11] = 0; te[15] = 1;
 }
 
 // Rotation of yaw (about +y), then pitch (about +x, positive tips +y toward +z,
 // i.e. leans forward), then side bend (positive tips +y toward +x).
-const _e = new THREE.Euler();
 export function quatYPR(yaw, pitch, bend, out) {
-  _e.set(pitch, yaw, -bend, 'YXZ');
-  return out.setFromEuler(_e);
+  YPR[0] = yaw;
+  YPR[1] = pitch;
+  YPR[2] = bend;
+  return quatYPRBuffered(out);
+}
+
+// quatYPR with the angles in YPR[0..2] (yaw, pitch, bend): per-frame callers
+// write them there, so no double crosses a call V8 may not inline.
+export const YPR = new Float64Array(3);
+export function quatYPRBuffered(out) {
+  // = out.setFromEuler(_e.set(pitch, yaw, -bend, 'YXZ')), written out (same
+  // arithmetic as three.js)
+  const x = YPR[1];
+  const y = YPR[0];
+  const z = -YPR[2];
+  const c1 = Math.cos(x / 2);
+  const c2 = Math.cos(y / 2);
+  const c3 = Math.cos(z / 2);
+  const s1 = Math.sin(x / 2);
+  const s2 = Math.sin(y / 2);
+  const s3 = Math.sin(z / 2);
+  out._x = s1 * c2 * c3 + c1 * s2 * s3;
+  out._y = c1 * s2 * c3 - s1 * c2 * s3;
+  out._z = c1 * c2 * s3 - s1 * s2 * c3;
+  out._w = c1 * c2 * c3 + s1 * s2 * s3;
+  out._onChangeCallback();
+  return out;
+}
+
+// quatYPR of a pose's pelvis / spine / chest angles (objects in, nothing boxed)
+export function quatPelvis(p, out) {
+  YPR[0] = p.pelvisYaw;
+  YPR[1] = p.pelvisPitch;
+  YPR[2] = p.pelvisBend;
+  return quatYPRBuffered(out);
+}
+export function quatSpine(p, out) {
+  YPR[0] = p.spineYaw;
+  YPR[1] = p.spinePitch;
+  YPR[2] = p.spineBend;
+  return quatYPRBuffered(out);
+}
+export function quatChest(p, out) {
+  YPR[0] = p.chestYaw;
+  YPR[1] = p.chestPitch;
+  YPR[2] = p.chestBend;
+  return quatYPRBuffered(out);
 }
 
 // Angle (radians, in (-PI, PI]) of the twist of q about the unit axis.

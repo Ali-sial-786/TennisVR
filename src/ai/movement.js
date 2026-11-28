@@ -10,35 +10,38 @@
 // plain numbers: no allocation.
 import { BOUNDS, zSign } from '../core/constants.js';
 
-// Minimum time to travel from (px, pz) with velocity (vx, vz) to (tx, tz).
-// stop = true: arrive at rest (balanced); false: arrive at any speed (on the
-// run). One-dimensional along the line, plus the time to kill the sideways
-// velocity and any velocity pointing away.
-export function timeToReach(px, pz, vx, vz, tx, tz, maxSpeed, accel, decel, stop) {
-  const dx = tx - px;
-  const dz = tz - pz;
+// Minimum time to travel from `pos` with velocity `vel` (Vector3s, y
+// ignored) to `target`, under lim = {maxSpeed, accel, decel}. stop = true:
+// arrive at rest (balanced); false: arrive at any speed (on the run).
+// One-dimensional along the line, plus the time to kill the sideways
+// velocity and any velocity pointing away. Everything is read from objects so
+// a per-frame call never boxes numeric arguments.
+export function timeToReach(pos, vel, target, lim, stop) {
+  const dx = target.x - pos.x;
+  const dz = target.z - pos.z;
+  const vx = vel.x;
+  const vz = vel.z;
+  const V = lim.maxSpeed;
+  const a = lim.accel;
+  const b = lim.decel;
   let d = Math.hypot(dx, dz);
   const sp = Math.hypot(vx, vz);
-  if (d < 1e-4) return stop ? sp / decel : 0;
+  if (d < 1e-4) return stop ? sp / b : 0;
   const ux = dx / d;
   const uz = dz / d;
   let v0 = vx * ux + vz * uz;
   const vPerp = Math.abs(vx * uz - vz * ux);
-  let t = (0.5 * vPerp) / decel;
+  let t = (0.5 * vPerp) / b;
   if (v0 < 0) {
-    t += -v0 / decel;
-    d += (v0 * v0) / (2 * decel);
+    t += -v0 / b;
+    d += (v0 * v0) / (2 * b);
     v0 = 0;
   }
-  if (v0 > maxSpeed) v0 = maxSpeed;
-  const V = maxSpeed;
-  const a = accel;
-  const b = decel;
+  if (v0 > V) v0 = V;
   if (stop) {
     const dStop = (v0 * v0) / (2 * b);
     if (dStop >= d) return t + (2 * d) / Math.max(v0, 1e-6); // already braking
-    const vpk2 = (d + (v0 * v0) / (2 * a)) / (1 / (2 * a) + 1 / (2 * b));
-    const vpk = Math.sqrt(vpk2);
+    const vpk = Math.sqrt((d + (v0 * v0) / (2 * a)) / (1 / (2 * a) + 1 / (2 * b)));
     if (vpk <= V) return t + (vpk - v0) / a + vpk / b;
     const da = (V * V - v0 * v0) / (2 * a);
     const db = (V * V) / (2 * b);
@@ -49,23 +52,38 @@ export function timeToReach(px, pz, vx, vz, tx, tz, maxSpeed, accel, decel, stop
   return t + (V - v0) / a + (d - da) / V;
 }
 
-// One steering step. state = {position, velocity} (Vector3, y ignored),
-// toward (tx, tz) with `tLeft` seconds to get there (Infinity = no hurry).
-// vCap <= maxSpeed. `eager` 0..1: how much of vCap to use even when there is
-// plenty of time (players move purposefully, then wait). Returns the speed.
-export function steer(state, tx, tz, tLeft, vCap, accel, decel, dt, eager = 0.5) {
+// Steering request for one frame (reused object, see steer).
+export function makeSteer() {
+  return { tx: 0, tz: 0, tLeft: Infinity, vCap: 0, accel: 1, decel: 1, dt: 0, eager: 0.5, brake: true };
+}
+
+// One steering step. state = {position, velocity} (Vector3, y ignored);
+// s = {tx, tz, tLeft (s to get there, Infinity = no hurry), vCap (<= the
+// player's top speed), accel, decel, dt, eager 0..1 (how much of vCap to use
+// even with plenty of time: players move purposefully, then wait), brake
+// (false runs through the spot, timed to pass it exactly at the deadline - a
+// ball that can only be reached on the run)}. Returns the speed.
+export function steer(state, s) {
   const p = state.position;
   const v = state.velocity;
-  const dx = tx - p.x;
-  const dz = tz - p.z;
+  const dt = s.dt;
+  const vCap = s.vCap;
+  const dx = s.tx - p.x;
+  const dz = s.tz - p.z;
   const d = Math.hypot(dx, dz);
   let wx = 0;
   let wz = 0;
   if (d > 0.004) {
-    const vStop = Math.sqrt(2 * decel * 0.8 * Math.max(0, d - 0.002));
-    const vNeed = d / Math.max(0.05, tLeft);
-    let vDes = Math.max(1.35 * vNeed, eager * vCap, Math.min(vCap, 0.8 + 2 * d) * 0.5);
-    vDes = Math.min(vDes, vCap, vStop);
+    const vNeed = d / Math.max(dt, s.tLeft);
+    let vDes;
+    if (s.brake) {
+      const vStop = Math.sqrt(2 * s.decel * 0.8 * Math.max(0, d - 0.002));
+      vDes = Math.max(1.35 * vNeed, s.eager * vCap, Math.min(vCap, 0.8 + 2 * d) * 0.5);
+      vDes = Math.min(vDes, vCap, vStop);
+    } else {
+      // on the run: pass the spot exactly at the deadline, no earlier
+      vDes = Math.min(vCap, vNeed);
+    }
     wx = (dx / d) * vDes;
     wz = (dz / d) * vDes;
   }
@@ -77,7 +95,7 @@ export function steer(state, tx, tz, tLeft, vCap, accel, decel, dt, eager = 0.5)
     // braking and turning use the larger decel
     const s0 = Math.hypot(v.x, v.z);
     const sw = Math.hypot(wx, wz);
-    const aLim = sw > s0 && wx * v.x + wz * v.z >= 0 ? accel : decel;
+    const aLim = sw > s0 && wx * v.x + wz * v.z >= 0 ? s.accel : s.decel;
     const lim = aLim * dt;
     if (e > lim) {
       ex *= lim / e;

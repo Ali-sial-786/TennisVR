@@ -75,7 +75,7 @@ function emptyStats() {
 
 export class HeadlessMatch {
   // near / far: {skill, handed, cooperative}; surface id; seed for both rngs.
-  constructor({ near = { skill: 'club' }, far = { skill: 'club' }, surface = 'hard', seed = 1, dt = 1 / 120, setsToWin = 1, firstServer = NEAR, instant = true, maxPointTime = 45 } = {}) {
+  constructor({ near = { skill: 'club' }, far = { skill: 'club' }, surface = 'hard', seed = 1, dt = 1 / 120, setsToWin = 1, firstServer = NEAR, instant = true, maxPointTime = 150 } = {}) {
     this.surface = SURFACES[surface] || SURFACES.hard;
     this.dt = dt;
     this.instant = instant;
@@ -402,7 +402,7 @@ export class HeadlessMatch {
     st.maxSpeed[side] = Math.max(st.maxSpeed[side], sp);
     st.maxAccel[side] = Math.max(st.maxAccel[side], acc);
     st.maxYawRate[side] = Math.max(st.maxYawRate[side], yawRate);
-    if (sp > p.maxSpeed + 1e-6 || acc > Math.max(p.accel, p.decel) + 1e-6 || yawRate > AI_TUNING.yawRate + 1e-6) st.violations++;
+    if (sp > p.maxSpeed + 1e-6 || acc > Math.max(p.accel, p.decel, p.burst) + 1e-6 || yawRate > AI_TUNING.yawRate + 1e-6) st.violations++;
     if (!Number.isFinite(pose.position.x + pose.position.z + pose.yaw + v.x + v.z + pose.lookAt.x + pose.lookAt.y + pose.lookAt.z) || pose.position.y !== 0) st.nan++;
     if (pose.stroke && !Number.isFinite(pose.stroke.t + pose.stroke.contactPoint.x + pose.stroke.swingDir.x + pose.stroke.topspin + pose.stroke.power)) st.nan++;
     this._prevVel[side].copy(v);

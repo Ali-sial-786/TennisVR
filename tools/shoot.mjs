@@ -1,0 +1,254 @@
+// Screenshot + smoke test of the running game in headless Chromium.
+//
+//   NO_SSL=1 npx vite --port 5201 &            (or npx vite preview --port 5201)
+//   node tools/shoot.mjs [--base http://localhost:5201] [--out shots/] [--only name,name]
+//                        [--soak 40] [--list]
+//
+// Each scenario opens a URL with ?debug, waits for moments in the game
+// (window.__tvr exposes the live TennisGame), freezes the game on the exact
+// event when it matters (__tvr.pauseWhen) and saves a PNG at device scale 1.
+// It fails (exit code 1) on any console error or warning from the app, any
+// page error, a non-empty __tvr.lastError, or a game that doesn't play points.
+// Headless Chromium renders with software GL: judge looks and correctness
+// here, not frame rate.
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+// Playwright is not a project dependency: resolve it the CommonJS way, which
+// also finds a globally installed copy (NODE_PATH).
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const args = process.argv.slice(2);
+const opt = (name, def) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : def;
+};
+const BASE = opt('base', 'http://localhost:5201');
+const OUT = opt('out', 'shots');
+const ONLY = opt('only', '')
+  .split(',')
+  .filter(Boolean);
+const SOAK = Number(opt('soak', '40')); // seconds of ?speed=8 play (≈ 5 simulated minutes)
+fs.mkdirSync(OUT, { recursive: true });
+
+// Console noise that is not the app: Chromium's software GL driver chatter
+// and Vite's dev-client messages.
+const IGNORE = [/GL Driver Message/i, /GPU stall/i, /\[vite\]/i, /WebGL: INVALID_ENUM/i, /Automatic fallback to software WebGL/i];
+
+const failures = [];
+const notes = [];
+
+async function open(browser, url, { width = 1280, height = 720 } = {}) {
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const problems = [];
+  page.on('console', (m) => {
+    const t = m.type();
+    if ((t === 'error' || t === 'warning') && !IGNORE.some((r) => r.test(m.text()))) problems.push(`${t}: ${m.text()}`);
+  });
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  await page.goto(`${BASE}${url}`, { waitUntil: 'load' });
+  await page.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0, null, { timeout: 30000 });
+  return { page, problems };
+}
+
+const shot = async (page, name) => {
+  const file = path.join(OUT, `${name}.png`);
+  await page.screenshot({ path: file });
+  notes.push(`saved ${file}`);
+  return file;
+};
+
+// Freeze the game on the first event matching `pred` (a function source
+// string evaluated in the page), wait a frame so it is drawn, run `then`.
+async function freezeOn(page, predSrc, timeout = 60000) {
+  await page.evaluate((src) => {
+    window.__tvr.pauseWhen = new Function('e', 'game', `return (${src})(e, game);`);
+  }, predSrc);
+  await page.waitForFunction(() => window.__tvr.pausedOn, null, { timeout, polling: 50 });
+  await page.waitForTimeout(250); // let a frame or two render with the game frozen
+}
+const resume = (page) => page.evaluate(() => window.__tvr.resume());
+const waitFor = (page, src, timeout = 60000) => page.waitForFunction(new Function(`return (${src})(window.__tvr);`), null, { timeout, polling: 50 });
+
+async function check(name, page, problems, { minPoints = 0 } = {}) {
+  const st = await page.evaluate(() => {
+    const t = window.__tvr;
+    const g = t.game;
+    return {
+      lastError: t.lastError,
+      points: g.stats.points,
+      serves: g.stats.serves,
+      hits: g.stats.hits,
+      humanHits: g.stats.humanHits,
+      score: g.mode === 'match' ? g.score.snapshot() : null,
+      calls: t.stats.calls,
+      triangles: t.stats.triangles,
+      state: g.state,
+      counts: t.counts,
+    };
+  });
+  if (problems.length) failures.push(`${name}: console/page problems:\n  ${problems.slice(0, 8).join('\n  ')}`);
+  if (st.lastError) failures.push(`${name}: __tvr.lastError = ${st.lastError}`);
+  if (st.points < minPoints) failures.push(`${name}: only ${st.points} points played (wanted >= ${minPoints})`);
+  notes.push(`${name}: points ${st.points}, serves ${st.serves}, hits ${JSON.stringify(st.hits)}, human hits ${st.humanHits}, draw calls ${st.calls}, triangles ${st.triangles}, score ${st.score ? JSON.stringify(st.score.sets) + ' ' + st.score.text : '-'}`);
+  return st;
+}
+
+const SCENARIOS = {
+  // the landing page with the settings panel over the exhibition
+  async landing(browser) {
+    const { page, problems } = await open(browser, '/?debug&seed=3');
+    await page.waitForTimeout(3500);
+    await shot(page, 'landing-panel');
+    await check('landing', page, problems);
+    await page.close();
+  },
+
+  // AI vs AI exhibition on each surface: serve toss, rally, hit, callout, scoreboard
+  async exhibition(browser) {
+    for (const surface of ['hard', 'clay', 'grass']) {
+      const { page, problems } = await open(browser, `/?nopanel&debug&seed=3&surface=${surface}`);
+      await freezeOn(page, `(e, g) => e.type === 'toss' && g.ball.state.position.z < 0`);
+      await resume(page);
+      await waitFor(page, `(t) => t.game.state === 'toss' && t.game.ball.state.position.y > 2.6`);
+      await shot(page, `exh-${surface}-serve-toss`);
+      await freezeOn(page, `(e, g) => e.type === 'hit' && !e.serve && g.referee && g.referee.rallyLength >= 3`);
+      await shot(page, `exh-${surface}-rally-hit`);
+      await resume(page);
+      await freezeOn(page, `(e) => e.type === 'call'`, 90000);
+      await page.evaluate(() => window.__tvr.resume());
+      await page.waitForTimeout(500);
+      await shot(page, `exh-${surface}-callout`);
+      await check(`exhibition-${surface}`, page, problems, { minPoints: 1 });
+      await page.close();
+    }
+  },
+
+  // RobotHuman on the near side through the real human pipeline, broadcast view
+  async robot(browser) {
+    const { page, problems } = await open(browser, '/?nopanel&debug&robot=1&seed=5');
+    await freezeOn(page, `(e) => e.type === 'hit' && e.human && !e.serve`, 90000);
+    await shot(page, 'robot-hit');
+    await resume(page);
+    await waitFor(page, `(t) => t.game.stats.points >= 1`, 90000);
+    await check('robot', page, problems, { minPoints: 1 });
+    await page.close();
+  },
+
+  // the closest thing to the headset view: the robot's eyes, racket in hand
+  async firstPerson(browser) {
+    for (const surface of ['hard', 'clay', 'grass']) {
+      const { page, problems } = await open(browser, `/?nopanel&debug&robot=1&fp=1&seed=5&server=near&surface=${surface}`);
+      if (surface === 'hard') {
+        await freezeOn(page, `(e, g) => e.type === 'toss' && e.by === 'near'`, 90000);
+        await resume(page);
+        await waitFor(page, `(t) => t.game.state === 'toss' && t.game.ball.state.velocity.y < 0`, 30000);
+        await page.evaluate(() => (window.__tvr.game.paused = true));
+        await page.waitForTimeout(250);
+        await shot(page, 'fp-serve-toss');
+        await resume(page);
+      }
+      await freezeOn(page, `(e, g) => e.type === 'hit' && e.by === 'far' && !e.serve`, 90000);
+      await resume(page);
+      await waitFor(page, `(t) => t.game.ball.state.position.z > 7 && t.game.ball.state.velocity.z > 0`, 30000);
+      await page.evaluate(() => (window.__tvr.game.paused = true));
+      await page.waitForTimeout(250);
+      await shot(page, `fp-${surface}-incoming`);
+      await resume(page);
+      await freezeOn(page, `(e) => e.type === 'hit' && e.human`, 60000);
+      await shot(page, `fp-${surface}-hit`);
+      await resume(page);
+      await check(`firstPerson-${surface}`, page, problems);
+      await page.close();
+    }
+  },
+
+  // scripted fake XRFrame through main.js's XR handler: walk, snap turn,
+  // pause menu + laser click, then the robot serves via XRInput
+  async fakexr(browser) {
+    const { page, problems } = await open(browser, '/?nopanel&debug&fakexr=1&seed=4');
+    const start = await page.evaluate(() => ({ z: window.__tvr.xrShell.headWorld().z, yaw: window.__tvr.xrShell.rig.rotation.y, surface: window.__tvr.settings.surface }));
+    await waitFor(page, `(t) => t.menu.isOpen && t.menu.hoveredId === 'surface'`, 30000);
+    await page.waitForTimeout(150);
+    await shot(page, 'fakexr-menu');
+    await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen`, 30000);
+    const mid = await page.evaluate(() => ({ log: window.__tvr.fake.log, surface: window.__tvr.settings.surface, yaw: window.__tvr.xrShell.rig.rotation.y }));
+    await freezeOn(page, `(e) => e.type === 'hit' && e.human`, 90000);
+    await shot(page, 'fakexr-hit');
+    await resume(page);
+    await page.waitForTimeout(4000);
+    const end = await page.evaluate(() => ({ haptics: window.__tvr.fake.haptics.length, humanHits: window.__tvr.game.stats.humanHits, tossRetries: window.__tvr.game.stats.tossRetries }));
+    const did = mid.log.map((x) => x.what);
+    for (const w of ['walk', 'snapRight', 'snapLeft', 'menuOpen', 'aim', 'click', 'menuClose']) if (!did.includes(w)) failures.push(`fakexr: prologue step ${w} did not run`);
+    if (mid.surface === start.surface) failures.push(`fakexr: menu click did not change the surface (${start.surface})`);
+    if (end.haptics < 1) failures.push('fakexr: no haptic pulse reached the fake actuator');
+    if (end.humanHits < 1) failures.push('fakexr: the racket never hit the ball through XRInput');
+    notes.push(`fakexr: surface ${start.surface} -> ${mid.surface}; prologue ${did.join(', ')}; haptic pulses ${end.haptics}; human hits ${end.humanHits}`);
+    await check('fakexr', page, problems);
+    await page.close();
+  },
+
+  // the session start / end handlers (no real XRSession here): start -> end ->
+  // start -> end must not throw, and the exhibition must come back and play
+  async session(browser) {
+    const { page, problems } = await open(browser, '/?nopanel&debug&seed=2');
+    const r = await page.evaluate(async () => {
+      const t = window.__tvr;
+      const xr = t.renderer.xr;
+      const kinds = [];
+      for (let i = 0; i < 2; i++) {
+        xr.dispatchEvent({ type: 'sessionstart' });
+        kinds.push(t.game.nearIsHuman ? 'human' : 'ai');
+        await new Promise((res) => setTimeout(res, 400));
+        xr.dispatchEvent({ type: 'sessionend' });
+        kinds.push(t.game.nearIsHuman ? 'human' : 'ai');
+        await new Promise((res) => setTimeout(res, 400));
+      }
+      return { kinds, error: t.lastError };
+    });
+    if (r.kinds.join() !== 'human,ai,human,ai') failures.push(`session: game kinds ${r.kinds.join()}`);
+    await waitFor(page, `(t) => t.game.stats.serves >= 1`, 60000);
+    notes.push(`session: start/end x2 -> ${r.kinds.join(' ')}`);
+    await check('session', page, problems);
+    await page.close();
+  },
+
+  // minutes of fast-forwarded play: no errors, points keep coming, score advances
+  async soak(browser) {
+    for (const url of ['/?nopanel&debug&seed=9&speed=8', '/?nopanel&debug&robot=1&seed=9&speed=8&mode=match']) {
+      const { page, problems } = await open(browser, url);
+      const p0 = await page.evaluate(() => window.__tvr.game.stats.points);
+      await page.waitForTimeout(SOAK * 1000);
+      const t = await page.evaluate(() => window.__tvr.game.time);
+      const name = url.includes('robot') ? 'soak-robot' : 'soak-exhibition';
+      const st = await check(name, page, problems, { minPoints: p0 + 8 });
+      notes.push(`${name}: ${t.toFixed(0)} s of match time simulated`);
+      if (name === 'soak-exhibition') await shot(page, 'exh-scoreboard-late');
+      void st;
+      await page.close();
+    }
+  },
+};
+
+const browser = await chromium.launch();
+try {
+  for (const [name, fn] of Object.entries(SCENARIOS)) {
+    if (ONLY.length && !ONLY.includes(name)) continue;
+    const t0 = Date.now();
+    try {
+      await fn(browser);
+    } catch (err) {
+      failures.push(`${name}: ${err.message.split('\n')[0]}`);
+    }
+    notes.push(`-- ${name} took ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  }
+} finally {
+  await browser.close();
+}
+console.log(notes.join('\n'));
+if (failures.length) {
+  console.log(`\nFAILED (${failures.length}):\n${failures.join('\n')}`);
+  process.exit(1);
+}
+console.log('\nOK');

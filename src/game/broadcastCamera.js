@@ -31,7 +31,7 @@ export class BroadcastCamera {
     this.rng = rng;
     this.shot = 'main';
     this.shotTime = 0;
-    this.pos = new THREE.Vector3(0, 7.4, 23.5);
+    this.pos = new THREE.Vector3(0, 8.7, 23.3);
     this.vel = new THREE.Vector3();
     this.look = new THREE.Vector3(0, 0.6, -2);
     this.lookVel = new THREE.Vector3();
@@ -121,10 +121,14 @@ export class BroadcastCamera {
         break;
       }
       default: {
-        // high behind the near baseline, drifting a little with the play
-        gp.set(bx * 0.18, 7.4, 23.5);
-        gl.set(bx * 0.42, 0.4, THREE.MathUtils.clamp(bz * 0.25 - 1.5, -5, 1.5));
-        fov = aspect < 1.2 ? 46 : 34;
+        // high behind the near baseline, drifting a little with the play and
+        // easing back when the near player is pushed deep
+        const nearZ = game.nearIsHuman ? game.headWorld.z : game.nearAI.pose.position.z;
+        const deep = THREE.MathUtils.clamp(nearZ - 12.9, 0, 4);
+        // (in front of the near stand's canopy, which starts at z = 23.9)
+        gp.set(bx * 0.16, 8.7, 23.3);
+        gl.set(bx * 0.4, 0, 2.2 + deep * 0.45 + THREE.MathUtils.clamp(bz, -12, 12) * 0.04);
+        fov = aspect < 1.2 ? 58 : 43;
         omega = 1.6;
       }
     }
@@ -169,8 +173,18 @@ export class HeadCamera {
     const ball = game.ball.state.position;
     if (game.ballVisible && ball.z < head.z + 1) _g.copy(ball);
     else _g.set(head.x * 0.5, 1.1, -6);
-    // keep the view mostly level and forward, like a player tracking the ball
-    _g.y = Math.max(_g.y, 0.2);
+    // keep the view within a comfortable pitch, like a player tracking the ball
+    // (a serve toss is watched from about 50 degrees up, not straight up)
+    let dx = _g.x - head.x;
+    let dz = _g.z - head.z;
+    let hd = Math.hypot(dx, dz);
+    if (hd < 1e-3) (dx = 0), (dz = -1), (hd = 1);
+    if (hd < 1.2) {
+      _g.x = head.x + (dx / hd) * 1.2;
+      _g.z = head.z + (dz / hd) * 1.2;
+      hd = 1.2;
+    }
+    _g.y = THREE.MathUtils.clamp(_g.y, 0.2, head.y + hd * 1.2);
     spring(this.look, this.lookVel, _g, 5, dt);
     const cam = this.camera;
     cam.position.copy(head);

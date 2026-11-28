@@ -32,9 +32,9 @@ import { solveToss } from '../physics/shotSolver.js';
 import { spinComponents } from '../physics/flight.js';
 import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
 import { resolveProfile, surfaceId, COOPERATIVE } from './profiles.js';
-import { steer, clampTarget } from './movement.js';
+import { steer, makeSteer, clampTarget, timeToReach } from './movement.js';
 import { planIntercept, makePlan, judgeLanding, heightNorm } from './intercept.js';
-import { makeIntent, chooseIntent, solveIntent, executeShot, pressureOf, qualityOf, chooseServe, solveServe, isForehandSide } from './shotMaker.js';
+import { makeIntent, makeSituation, chooseIntent, solveIntent, executeShot, mishit, pressureOf, qualityOf, chooseServe, solveServe, isForehandSide } from './shotMaker.js';
 import { servePosition, returnPosition, recoveryPosition, estimateOpponentContact, netYaw, wrapAngle, yawToward } from './tactics.js';
 import { gauss, drawPair, uniformPair } from './random.js';
 
@@ -108,6 +108,8 @@ export class AIPlayer {
     this._targetT = Infinity;
     this._vCap = 0;
     this._eager = 0.5;
+    this._brake = true;
+    this._steer = makeSteer();
     this._yawGoal = this.pose.yaw;
     this._oppPos = new THREE.Vector3(0, 0, -zs * (COURT.halfLength + 1));
 
@@ -117,6 +119,7 @@ export class AIPlayer {
     this._predBy = null;
     this._predServe = false;
     this._hasPred = false;
+    this._lastResync = -Infinity;
 
     // incoming ball
     this._incoming = false;
@@ -127,7 +130,7 @@ export class AIPlayer {
     this._leave = false;
     this._sliceBias = 0;
     this._fhBias = 0;
-    this._me = { side: this.side, handed: this.handed, position: this.pose.position, velocity: this.pose.velocity, prof: this.prof, opts: { allowVolley: true, serveReturn: false, sliceBias: 0, forehandBias: 0, onlyType: null } };
+    this._me = { side: this.side, handed: this.handed, position: this.pose.position, velocity: this.pose.velocity, prof: this.prof, opts: { allowVolley: true, serveReturn: false, sliceBias: 0, forehandBias: 0, onlyType: null, prepStart: 0 }, burst: false };
     this._feedHit = false;
 
     // stroke in progress
@@ -139,7 +142,8 @@ export class AIPlayer {
     this._strokeYaw = 0;
     this._intent = makeIntent();
     this._nominal = null;
-    this._sit = { opp: this._oppPos, contact: null };
+    this._sit = makeSituation();
+    this._sit.opp = this._oppPos;
     this._pr = { stretchFrac: 0, runFrac: 0, lateFrac: 0, heightN: 0, incomingKmh: 0, speed: 0, meanSpeed: 1, margin: 2 };
     this._sd = { dir: 0, elev: 0, speed: 0, spin: 0 };
 
@@ -151,10 +155,12 @@ export class AIPlayer {
     this._netRush = false;
     this._landing = new THREE.Vector3();
     this._landingUntil = -Infinity;
+    this._burstUntil = -Infinity;
 
     // split step
-    this._splitAt = null;
     this._splitStart = null;
+    this._splitArmed = false;
+    this._splitJitter = 0;
     this._tossWatched = false;
 
     // serve / receive / feed / point over
@@ -174,7 +180,7 @@ export class AIPlayer {
     this._overAction = 'walk';
 
     // read-outs for tests, HUD and the integrator
-    this.lastHit = { time: 0, stroke: '', kind: '', pressure: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, intendedTarget: new THREE.Vector3() };
+    this.lastHit = { time: 0, stroke: '', kind: '', pressure: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, mishit: false, intendedTarget: new THREE.Vector3() };
     this.lastMiss = null;
     this.counters = { hits: 0, misses: 0, leaves: 0, resyncs: 0, plans: 0, badTosses: 0 };
   }
@@ -204,6 +210,11 @@ export class AIPlayer {
     this._yawGoal = pose.yaw;
     this._target.copy(pose.position);
     this._targetT = Infinity;
+    // standing here is the plan until something else comes up
+    if (this.mode !== 'serve') {
+      this._base.copy(pose.position);
+      this._spot.copy(pose.position);
+    }
   }
 
   // Receiver in place and settled: what the game should require (with its
@@ -256,7 +267,11 @@ export class AIPlayer {
   beginFeed({ target = null } = {}) {
     this._resetRally();
     this.mode = 'feed';
-    this._feedStage = 'pre';
+    const zs = zSign(this.side);
+    const p = this.pose.position;
+    this._spot.set(Math.max(-1.5, Math.min(1.5, p.x)), 0, zs * (COURT.halfLength + 0.4));
+    const far = Math.hypot(this._spot.x - p.x, this._spot.z - p.z) > 0.3;
+    this._feedStage = far ? 'walk' : 'pre';
     this._feedUntil = this.time + 0.6;
     this._feedTarget = target ? new THREE.Vector3(target.x, 0, target.z) : null;
     this._serving = false;
@@ -293,7 +308,6 @@ export class AIPlayer {
     this._overAction = won ? (r < 0.45 ? 'celebrate' : 'walk') : r < 0.35 ? 'dejected' : 'walk';
     this._incoming = false;
     this._planState = 'none';
-    this._splitAt = null;
     if (this._strokeOn && !this._hitDone) this._endStroke();
     this.pose.ballInHand = false;
     const zs = zSign(this.side);
@@ -313,10 +327,6 @@ export class AIPlayer {
 
     // keep the prediction honest (net cord, a racket we were not told about)
     if (this._hasPred && ctx.ball && live && this.mode === 'rally') this._sync(now, ctx);
-    if (this._splitAt !== null && now >= this._splitAt) {
-      this._splitStart = now;
-      this._splitAt = null;
-    }
 
     let act = null;
     switch (this.mode) {
@@ -339,9 +349,24 @@ export class AIPlayer {
 
     // legs
     const p = this.prof;
-    steer(pose, this._target.x, this._target.z, this._targetT - now, Math.min(p.maxSpeed, this._vCap), p.accel, p.decel, dt, this._eager);
+    const st = this._steer;
+    st.tx = this._target.x;
+    st.tz = this._target.z;
+    st.tLeft = this._targetT - now;
+    st.vCap = Math.min(p.maxSpeed, this._vCap);
+    st.accel = now < this._burstUntil ? Math.max(p.accel, p.burst) : p.accel;
+    st.decel = p.decel;
+    st.dt = dt;
+    st.eager = this._eager;
+    st.brake = this._brake;
+    steer(pose, st);
 
     this._turn(dt, ctx);
+    // rally strokes: freeze / contact, with the body where it is at `now`
+    if (this.mode === 'rally' && this._strokeOn) {
+      if (this._hitDone) this._advanceStroke(now);
+      else act = this._updateStroke(now, dt, ctx);
+    }
     this._finishPose(now, ctx);
     return act;
   }
@@ -352,14 +377,16 @@ export class AIPlayer {
     this._targetT = now;
     this._vCap = this.prof.maxSpeed;
     this._eager = 0;
+    this._brake = true;
   }
 
-  _goTo(x, z, tLeftAbs, cap, eager) {
+  _goTo(x, z, tLeftAbs, cap, eager, brake = true) {
     this._target.set(x, 0, z);
     clampTarget(this._target, this.side);
     this._targetT = tLeftAbs;
     this._vCap = cap;
     this._eager = eager;
+    this._brake = brake;
   }
 
   _updateServe(now, dt, ctx) {
@@ -481,6 +508,17 @@ export class AIPlayer {
     const pose = this.pose;
     const p = this.prof;
     const s = this._stroke;
+    if (this._feedStage === 'walk') {
+      // to the feeding spot first: just behind the baseline, near the middle
+      const d = Math.hypot(this._spot.x - pose.position.x, this._spot.z - pose.position.z);
+      this._goTo(this._spot.x, this._spot.z, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.walkSpeed, 1);
+      this._yawGoal = d > 1.2 ? this._headingYaw() : netYaw(this.side);
+      if (d < 0.08 && pose.velocity.length() < 0.15) {
+        this._feedStage = 'pre';
+        this._feedUntil = now + 0.6;
+      }
+      return null;
+    }
     if (this._feedStage === 'pre') {
       this._hold(now);
       const opp = this._oppPos;
@@ -569,44 +607,43 @@ export class AIPlayer {
     let act = null;
 
     if (this._receiving && !this._incoming) this._watchToss(now, ctx);
+    else if (!this._incoming && this._splitArmed && live) this._watchReply(now, ctx);
 
-    if (this._incoming && live) {
-      if (this._planState === 'react' && now >= this._reactAt) this._replan(now, false);
-      const st = this._planState;
-      if (st === 'go' || st === 'chase') {
-        const pl = this._plan;
-        // start (or restart) the stroke when its timeline begins
-        if ((!this._strokeOn || this._hitDone) && now >= this._contactT + strokeStart(pl.type) - 1e-9) this._beginStroke(now);
-        const following = this._strokeOn && this._hitDone;
-        const cap = following ? p.maxSpeed * p.followSpeed : p.maxSpeed;
-        if (st === 'go') this._goTo(pl.feet.x, pl.feet.z, this._contactT - p.setTime, cap, 0.6);
-        else this._goTo(pl.feet.x, pl.feet.z, now, cap, 1);
-      } else if (st === 'leave' || st === 'missed') {
-        this._hold(now);
-      } else {
-        this._hold(now);
-      }
-    } else if (this._receiving) {
+    const st = this._planState;
+    if (this._incoming && live && this._planState === 'react' && now >= this._reactAt) this._replan(now, false);
+    const going = this._incoming && live && (this._planState === 'go' || this._planState === 'chase');
+    if (going) {
+      const pl = this._plan;
+      // start (or restart) the stroke when its timeline begins
+      if ((!this._strokeOn || this._hitDone) && now >= this._contactT + strokeStart(pl.type) - 1e-9) this._beginStroke(now);
+      const following = this._strokeOn && this._hitDone;
+      const cap = following ? p.maxSpeed * p.followSpeed : p.maxSpeed;
+      // brake into the spot only if the player can still stop there before
+      // contact; otherwise run through it and hit on the run
+      const tBal = timeToReach(pose.position, pose.velocity, pl.feet, p, true);
+      const tLeft = this._contactT - now;
+      if (tBal <= tLeft) this._goTo(pl.feet.x, pl.feet.z, this._contactT - Math.min(p.setTime, Math.max(0, tLeft - tBal)), cap, 0.6, true);
+      else this._goTo(pl.feet.x, pl.feet.z, this._contactT, cap, 1, false);
+    } else if (this._incoming && live && (st === 'leave' || st === 'missed')) {
+      this._hold(now);
+    } else if (this._receiving && !this._incoming) {
       // walk / shuffle into the return position and wait
       const d = Math.hypot(this._base.x - pose.position.x, this._base.z - pose.position.z);
       this._goTo(this._base.x, this._base.z, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.maxSpeed * 0.5, d > 1.5 ? 1 : 0.4);
-    } else if (live) {
-      // recovering
+    } else if (live && !this._receiving) {
+      // recovering (also while reacting to the opponent's shot: the legs
+      // carry on with what they were doing until the brain has read the ball)
       if (now < this._landingUntil) this._goTo(this._landing.x, this._landing.z, this._landingUntil, p.maxSpeed, 1);
       else if (now < this._recoverAt) this._goTo(pose.position.x, pose.position.z, now, p.maxSpeed * p.followSpeed, 0);
       else {
-        const urgent = this._oppContactT - now < 0.6;
-        const cap = p.maxSpeed * (urgent ? Math.min(1, p.recoverSpeed + 0.2) : p.recoverSpeed);
+        const urgent = this._netRush || this._oppContactT - now < 0.6;
+        const cap = p.maxSpeed * (this._netRush ? 1 : urgent ? Math.min(1, p.recoverSpeed + 0.2) : p.recoverSpeed);
         this._goTo(this._base.x, this._base.z, Math.max(now + 0.2, this._oppContactT - 0.1), cap, 0.6);
       }
     } else {
       this._hold(now);
     }
 
-    if (this._strokeOn) {
-      if (this._hitDone) this._advanceStroke(now);
-      else act = this._updateStroke(now, dt, ctx);
-    }
     return act;
   }
 
@@ -633,11 +670,13 @@ export class AIPlayer {
     this._receiving = false;
     const opp = other(this.side);
     const tOpp = estimateOpponentContact(this._pred, this._oppPos, opp, this._oppContact);
-    this._splitAt = null;
+    // the split step is triggered from the live ball as it reaches the
+    // opponent (_watchReply); the timing error is this player's own
+    const sp = this.prof.split;
+    this._splitArmed = this.rng() < sp.prob;
+    this._splitJitter = sp.bias + sp.sd * gauss(this.rng);
     if (tOpp > 0) {
       this._oppContactT = t0 + tOpp;
-      const sp = this.prof.split;
-      if (this.rng() < sp.prob) this._splitAt = t0 + tOpp - AI_TUNING.splitLead + sp.bias + sp.sd * gauss(this.rng);
     } else {
       this._oppContact.set(this._oppPos.x, 0, this._oppPos.z);
       this._oppContactT = t0 + 1.2;
@@ -660,17 +699,25 @@ export class AIPlayer {
     const p = this.prof;
     let extra = 0;
     const ss = this._splitStart;
-    if (ss === null || t0 - ss > 0.45 || t0 - ss < -0.05) {
-      this._splitStart = t0; // late hop as the ball comes
-      extra = p.noSplitPenalty;
-    } else {
+    if (ss !== null && t0 - ss <= 0.45 && t0 - ss >= -0.05) {
+      // hopped: the closer the landing to the opponent's contact, the quicker the first step
       const err = t0 - ss - AI_TUNING.splitLead;
       extra = Math.min(0.1, Math.max(0, Math.abs(err) - 0.06) * 0.6);
+    } else if (this._splitArmed) {
+      // was about to hop: the opponent struck a little earlier than expected
+      extra = 0.5 * p.noSplitPenalty;
+      this._splitStart = t0;
+    } else {
+      this._splitStart = t0; // no split step: hop as the ball comes, react late
+      extra = p.noSplitPenalty;
     }
-    this._splitAt = null;
+    this._splitArmed = false;
     this._receiving = false;
     const rx = Math.max(0.1, drawPair(this.rng, p.reaction)) * (serve ? 0.8 : 1);
     this._reactAt = t0 + rx + extra;
+    // a well-timed split step loads the legs: explosive first step
+    this._burstUntil = extra < 0.03 ? this._reactAt + p.burstTime : -Infinity;
+    this._me.burst = this._burstUntil > 0;
     this._incoming = true;
     this._planState = 'react';
     this._frozen = false;
@@ -687,7 +734,8 @@ export class AIPlayer {
     if (!this._judge.lands) this._leave = true;
     else {
       const perceived = this._judge.outBy - LINE_TOLERANCE + p.judgeSd * gauss(this.rng);
-      this._leave = perceived > p.leaveMargin;
+      // a practice partner keeps the rally going on balls that are just out
+      this._leave = perceived > (this.cooperative ? Math.max(p.leaveMargin, COOPERATIVE.playOut) : p.leaveMargin);
     }
   }
 
@@ -702,6 +750,7 @@ export class AIPlayer {
     me.opts.serveReturn = this._predServe;
     me.opts.sliceBias = this._sliceBias;
     me.opts.forehandBias = this._fhBias;
+    me.opts.prepStart = this._reactAt - this._predT0;
     const oldType = this._plan.type;
     const lock = keepType && this._strokeOn && !this._hitDone;
     me.opts.onlyType = lock ? oldType : null;
@@ -802,6 +851,8 @@ export class AIPlayer {
     s.stroke = pl.type;
     s.contact = pl.ball;
     s.incomingKmh = kmh(pl.ballVel.length());
+    const jb = this._judge.position;
+    s.incomingDepth = !pl.volley && this._judge.lands && jb ? COURT.halfLength - Math.abs(jb.z) : 0;
     s.stretchFrac = pl.stretch / BODY.maxStretch;
     s.runFrac = pl.runFrac;
     s.lateFrac = this._strokeLate;
@@ -844,7 +895,8 @@ export class AIPlayer {
     if (B.distanceTo(nom.position) > 0.03) nom = solveIntent(it, B, this.surface);
     const pr = this._pr;
     pr.stretchFrac = Math.min(1, reach / BODY.maxStretch);
-    pr.runFrac = Math.min(1, (1.3 * pose.velocity.length()) / p.maxSpeed);
+    // moving at contact: adjustment steps are free, real running costs
+    pr.runFrac = Math.max(0, Math.min(1, (pose.velocity.length() - 1.2) / (0.7 * p.maxSpeed - 1.2)));
     pr.lateFrac = this._strokeLate;
     pr.heightN = heightNorm(s.type, B.y);
     pr.incomingKmh = kmh(ctx.ball.velocity.length());
@@ -866,13 +918,19 @@ export class AIPlayer {
     hittingSideOf(pose.yaw, this.handed, _hs);
     const a = this._hitAction;
     executeShot(nom, sd, bias, _hs, this.rng, a.velocity, a.spin);
-    this._fillHit(a, B, s.type, false, pressure, nom);
+    // now and then the ball comes off the frame - more often under pressure
+    const pMis = coop ? 0 : p.mishit * (1 + 1.5 * pressure);
+    const mis = this.rng() < pMis;
+    if (mis) mishit(a.velocity, a.spin, this.rng);
+    this._fillHit(a, B, s.type, false, pressure + (mis ? 1.5 : 0), nom);
+    this.lastHit.mishit = mis;
     this.lastHit.reachError = reach;
     this.lastHit.contactError = off;
     this._incoming = false;
     this._planState = 'none';
-    this._recoverAt = now + p.recoverDelay;
     this._netRush = it.netRush;
+    // an approach shot is hit on the move: no pause before running in
+    this._recoverAt = this._netRush ? now : now + p.recoverDelay;
     return a;
   }
 
@@ -914,6 +972,8 @@ export class AIPlayer {
     if (tRel < 0 || tRel > this._pred.duration) return;
     sampleAt(this._pred, tRel, _p, null);
     if (_p.distanceTo(ctx.ball.position) <= AI_TUNING.resyncTolerance) return;
+    if (now - this._lastResync < 0.1) return; // a ball the game holds still / teleports: don't re-predict every frame
+    this._lastResync = now;
     this.counters.resyncs++;
     this._predictFrom(ctx.ball, now);
     if (this._incoming) {
@@ -927,6 +987,23 @@ export class AIPlayer {
       const t = estimateOpponentContact(this._pred, this._oppPos, other(this.side), this._oppContact);
       if (t > 0) this._oppContactT = now + t;
       this._computeBase();
+    }
+  }
+
+  // After this player's shot: hop when the ball is about to reach the
+  // opponent's contact zone (about 0.4 m in front of them), so the landing
+  // coincides with their contact - a human may step in, volley or wait.
+  _watchReply(now, ctx) {
+    const b = ctx.ball;
+    if (!b) return;
+    const zo = -zSign(this.side);
+    const vz = b.velocity.z * zo;
+    if (vz <= 0.5) return; // not travelling toward the opponent
+    const zc = zo * this._oppPos.z - 0.4; // their contact plane, distance from the net
+    const tz = (zc - zo * b.position.z) / vz;
+    if (tz <= AI_TUNING.splitLead + this._splitJitter) {
+      this._splitStart = now;
+      this._splitArmed = false;
     }
   }
 
@@ -953,8 +1030,8 @@ export class AIPlayer {
     this._leave = false;
     if (this._strokeOn) this._endStroke();
     this.pose.stroke = null;
-    this._splitAt = null;
     this._splitStart = null;
+    this._splitArmed = false;
     this._netRush = false;
     this._hasPred = false;
     this._feedStage = 'none';
@@ -1013,7 +1090,7 @@ export class AIPlayer {
     if (this.mode === 'over') action = now < this._overUntil ? this._overAction : speed > 0.3 ? 'walk' : 'idle';
     else if (this.mode === 'serve') action = this._serveStage === 'walk' && speed > 0.3 ? 'walk' : 'serve';
     else if (this._strokeOn) action = this._stroke.type === 'serve' ? 'serve' : 'stroke';
-    else if (this.mode === 'feed') action = 'ready';
+    else if (this.mode === 'feed') action = this._feedStage === 'walk' && speed > 0.3 ? 'walk' : 'ready';
     else if (this.mode === 'idle') action = speed > 0.3 ? 'walk' : 'idle';
     else if (this._receiving && !this._incoming && speed > 0.5 && speed <= this.prof.walkSpeed * 1.7) action = 'walk';
     else action = speed > 0.35 ? 'move' : 'ready';

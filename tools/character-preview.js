@@ -10,6 +10,8 @@
 //   &size=320 (tile px)  &cols=4  &trail=0 (hide racket-head path)
 //   &t0=-0.3     start the stroke late (rushed) at this time
 //   &racket=real use createRacketMesh() from src/racket/racketModel.js
+//   &close=hit|off|head|feet|waist  close-up camera on that part (&dist=0.7 m)
+//   &kit=white|red  alternative colour sets (opponent / near-side AI)
 //
 // Frozen frames are simulated from scratch at a fixed 1/120 s step, so a
 // capture is deterministic. window.__ready is set once the frame is drawn.
@@ -17,6 +19,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PlayerBody } from '../src/character/playerBody.js';
 import { STROKES, BODY, strokeStart, contactPointFor, forwardOf, hittingSideOf } from '../src/character/strokeSpec.js';
+import { DIM } from '../src/character/skeleton.js';
 
 window.__errors = [];
 window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
@@ -47,7 +50,14 @@ if (q.get('racket') === 'real') {
     console.warn('racketModel.js not available, using the built-in racket', e);
   }
 }
-const newBody = () => new PlayerBody({ handed: hand, racketMesh: makeRacket ? makeRacket() : null });
+const KITS = {
+  white: { shirt: 0xf4f4f2, shorts: 0x1c2a4a, cap: 0x1c2a4a, wristband: 0x1c2a4a, shoeAccent: 0x1c2a4a, skin: 0xb98463, hair: 0x1d1612, racket: 0xc23b2a },
+  red: { shirt: 0xc8202a, shorts: 0x18181c, cap: 0xf4f4f2, wristband: 0x18181c, socks: 0x18181c, shoes: 0x202024, sole: 0xe8e8e8, skin: 0x8d5a3c, hair: 0x120c08 },
+};
+const kit = KITS[q.get('kit')] || {};
+const closeQ = q.get('close');
+const distQ = Number(q.get('dist') || 0.7);
+const newBody = () => new PlayerBody({ handed: hand, colors: kit, racketMesh: makeRacket ? makeRacket() : null });
 
 // --- scene -----------------------------------------------------------------------
 const app = document.getElementById('app');
@@ -81,7 +91,7 @@ scene.add(contactBall);
 const tossBall = new THREE.Mesh(new THREE.SphereGeometry(0.0335, 16, 12), ballMat);
 scene.add(tossBall);
 
-function setCamera(name, focus) {
+function setCamera(name, focus, body) {
   const f = focus;
   const presets = {
     tq: [-2.9, 1.65, 3.4],
@@ -97,6 +107,26 @@ function setCamera(name, focus) {
   const lookY = name === 'top' ? 0 : clip === 'serve' || clip === 'overhead' ? 1.45 : 1.05;
   camera.position.set(f.x + s * p[0] * tall, p[1] * (tall > 1 ? 1.12 : 1), f.z + p[2] * tall);
   camera.lookAt(f.x, lookY, f.z + (name === 'top' ? 0.4 : 0.15));
+  if (closeQ && body) {
+    // close-up: same viewing direction as the preset, aimed at one body part
+    const t = closeTarget(body, closeQ);
+    const dir = new THREE.Vector3(s * p[0], p[1] - 1.05, p[2]).normalize();
+    camera.position.copy(t).addScaledVector(dir, distQ);
+    camera.lookAt(t);
+  }
+}
+
+function closeTarget(body, part) {
+  const B = body.bones;
+  const w = (i) => B[i].getWorldPosition(new THREE.Vector3());
+  // bone order: see BONE in src/character/skeleton.js
+  if (part === 'hit') return w(7).lerp(body.racket.getWorldPosition(new THREE.Vector3()), 0.25);
+  if (part === 'off') return w(10).add(new THREE.Vector3(0, 0, 0)).lerp(w(9), -0.25);
+  if (part === 'head') return w(4).add(new THREE.Vector3(0, 0.08, 0));
+  if (part === 'feet') return w(13).lerp(w(16), 0.5).setY(0.1);
+  if (part === 'waist') return w(1);
+  if (part === 'hands') return w(7).lerp(w(10), 0.5);
+  return w(2);
 }
 
 // --- poses -----------------------------------------------------------------------
@@ -145,6 +175,67 @@ function serveBall(body, stroke, release, out) {
   const v = new THREE.Vector3().subVectors(stroke.contactPoint, release).multiplyScalar(1 / T);
   v.y += 0.5 * 9.81 * T;
   return out.copy(release).addScaledVector(v, tt).add(new THREE.Vector3(0, -0.5 * 9.81 * tt * tt, 0));
+}
+
+// Hand lab (?clip=handlab&view=palm|side|back): the hand shapes of both hands
+// in every pose, unskinned, with the handle they wrap and the ball they cup.
+function handLab() {
+  const body = newBody();
+  const g = body.mesh.geometry;
+  const idx = g.index.array;
+  const col = g.attributes.color.array;
+  const lab = new THREE.Group();
+  const poses = ['grip', 'open', 'cup'];
+  body.hands.forEach((H, row) => {
+    const tris = [];
+    for (let i = 0; i < idx.length; i += 3) {
+      if (idx[i] >= H.from && idx[i] < H.to) tris.push(idx[i] - H.from, idx[i + 1] - H.from, idx[i + 2] - H.from);
+    }
+    poses.forEach((pose, c) => {
+      const hg = new THREE.BufferGeometry();
+      hg.setAttribute('position', new THREE.Float32BufferAttribute(H.shapes[pose].pos, 3));
+      hg.setAttribute('normal', new THREE.Float32BufferAttribute(H.shapes[pose].nrm, 3));
+      hg.setAttribute('color', new THREE.Float32BufferAttribute(col.slice(H.from * 3, H.to * 3), 3));
+      hg.setIndex(tris);
+      const m = new THREE.Mesh(hg, new THREE.MeshLambertMaterial({ vertexColors: true }));
+      const cell = new THREE.Group();
+      cell.add(m);
+      if (pose === 'cup') {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.0335, 20, 14), ballMat);
+        b.position.set(...DIM.ballInHand);
+        cell.add(b);
+      }
+      if (pose === 'grip') {
+        const t = H.side > 0 ? -1 : 1;
+        const a = (H.side > 0 ? 54 : 66) * (Math.PI / 180);
+        const h = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.0165, 0.22, 8), new THREE.MeshLambertMaterial({ color: 0xf0f0ea }));
+        h.position.set(...DIM.palm);
+        h.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(t * Math.sin(a), Math.cos(a), 0));
+        cell.add(h);
+      }
+      cell.position.set((c - 1) * 0.24, 1.0 + (0.5 - row) * 0.26, 0);
+      lab.add(cell);
+    });
+  });
+  const view = q.get('view') || 'palm';
+  const rot = { palm: 0, back: Math.PI, side: Math.PI / 2, side2: -Math.PI / 2, top: 0 }[view] ?? 0;
+  lab.children.forEach((cell) => {
+    cell.rotation.y = rot;
+    if (view === 'top') cell.rotation.x = Math.PI / 2;
+  });
+  scene.add(lab);
+  const size = Number(q.get('w') || 720);
+  renderer.setSize(size, size);
+  camera.aspect = 1;
+  camera.fov = 20;
+  camera.updateProjectionMatrix();
+  // &lx &ly &ld: look at (lx, ly) from distance ld (zoom into one cell)
+  const lx = Number(q.get('lx') || 0);
+  const ly = Number(q.get('ly') || 1.0);
+  camera.position.set(lx, ly, Number(q.get('ld') || 2.1));
+  camera.lookAt(lx, ly, 0);
+  renderer.render(scene, camera);
+  window.__ready = true;
 }
 
 // Simulates `clip` to time t from scratch. Returns {body, focus, ball?, trail?}
@@ -213,6 +304,7 @@ function simulate(clipName, t) {
   pose.action = { ready: 'ready', idle: 'idle', celebrate: 'celebrate', dejected: 'dejected', serveReady: 'serve' }[clipName] || 'ready';
   pose.ballInHand = clipName === 'serveReady';
   run(body, pose, Math.max(0.05, t ?? 1.2));
+  if (pose.ballInHand) res.toss = body.tossHand(new THREE.Vector3());
   return res;
 }
 
@@ -431,6 +523,7 @@ function loopMode() {
 // --- modes -------------------------------------------------------------------------
 const info = document.getElementById('info');
 function main() {
+  if (clip === 'handlab') return handLab();
   if (strip) {
     const rows = Math.ceil(strip.length / cols);
     const W = cols * tile;
@@ -444,7 +537,7 @@ function main() {
     strip.forEach((t, i) => {
       const res = simulate(clip, t);
       stage(res);
-      setCamera(camName, focusOf(res));
+      setCamera(camName, focusOf(res), res.body);
       const x = (i % cols) * tile;
       const y = Math.floor(i / cols) * tile;
       renderer.setViewport(x, Hh - y - tile, tile, tile);
@@ -463,9 +556,10 @@ function main() {
     const res = simulate(clip, tFreeze ?? 0);
     stage(res);
     if (STROKE_TYPES.includes(clip) && showTrail) scene.add(trailFor(clip));
-    setCamera(camName, focusOf(res));
+    setCamera(camName, focusOf(res), res.body);
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(focusOf(res).x, 1.05, focusOf(res).z);
+    if (closeQ) controls.target.copy(closeTarget(res.body, closeQ));
+    else controls.target.set(focusOf(res).x, 1.05, focusOf(res).z);
     controls.update();
     const draw = () => {
       renderer.render(scene, camera);

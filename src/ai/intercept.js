@@ -96,6 +96,8 @@ function coverable(v0, T, V, a) {
 }
 
 const _B = new THREE.Vector3();
+const _T = new THREE.Vector3();
+const _lim = { maxSpeed: 1, accel: 1, decel: 1 };
 const _V = new THREE.Vector3();
 const _f = new THREE.Vector3();
 const _s = new THREE.Vector3();
@@ -106,15 +108,21 @@ const _cand = makePlan();
 // pred: Prediction of the incoming ball. nowRel: current time relative to
 // the prediction start. reactLeft: s until the player may start moving.
 // me = {side, handed, position, velocity, prof, opts}
-//   opts: {allowVolley, serveReturn, sliceBias (s), forehandBias (s)}
+//   opts: {allowVolley, serveReturn, sliceBias (s), forehandBias (s),
+//          onlyType, prepStart (rel time the player committed; a re-plan
+//          keeps the preparation time already spent)}
 // Writes the chosen plan into `out` and returns it (out.valid false if the
 // ball never becomes playable on this side).
 export function planIntercept(pred, nowRel, reactLeft, me, out) {
   const { side, handed, position: P, velocity: Vp, prof, opts } = me;
   const zs = zSign(side);
   const V = prof.maxSpeed;
-  const A = prof.accel;
+  // with a loaded first step (good split) the run starts harder
+  const A = me.burst ? 0.5 * (prof.accel + prof.burst) : prof.accel;
+  _lim.maxSpeed = V;
+  _lim.accel = A;
   const D = prof.decel;
+  _lim.decel = D;
   const setTime = prof.setTime;
   const aggr = prof.aggression;
   const maxStretch = BODY.maxStretch;
@@ -143,6 +151,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
   _chase.valid = false;
   _chase.deficit = Infinity;
   const tMoveStart = nowRel + reactLeft;
+  const prepFrom = Math.min(tMoveStart, Number.isFinite(opts.prepStart) ? opts.prepStart : Infinity);
   const atNet = zs * P.z < COURT.serviceLine + 2;
   const allowVolley = opts.allowVolley && !opts.serveReturn;
 
@@ -163,7 +172,8 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
       const yaw = strokeYaw(side, _B.x, _B.z);
       forwardOf(yaw, _f);
       hittingSideOf(yaw, handed, _s);
-      const prep = t - tMoveStart; // time to react-move-and-swing
+      const prep = t - prepFrom; // time to prepare the swing
+      const avail = Math.max(0, t - tMoveStart); // time to move
       const list = volley ? VOLLEYS : GROUND;
       const nTypes = list.length + 1; // + overhead
       for (let k = 0; k < nTypes; k++) {
@@ -180,13 +190,12 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         const dx = fx - P.x;
         const dz = fz - P.z;
         const dist = Math.hypot(dx, dz);
-        const avail = Math.max(0, prep);
-        const tBal = timeToReach(P.x, P.z, Vp.x, Vp.z, fx, fz, V, A, D, true);
+        const tBal = timeToReach(P, Vp, _T.set(fx, 0, fz), _lim, true);
         // run without stopping, to within a full lunge of the spot
         let tReach = 0;
         if (dist > maxStretch) {
           const r = (dist - maxStretch) / dist;
-          tReach = timeToReach(P.x, P.z, Vp.x, Vp.z, P.x + dx * r, P.z + dz * r, V, A, D, false);
+          tReach = timeToReach(P, Vp, _T.set(P.x + dx * r, 0, P.z + dz * r), _lim, false);
         }
         const feasible = tReach <= avail;
         _cand.type = type;
@@ -232,9 +241,9 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         if (type === 'backhand' || type === 'backhandVolley') cost += prof.bhPenalty;
         if (type === 'forehand') cost -= opts.forehandBias || 0;
         if (type === 'slice') {
-          let sb = 0.32 - (opts.sliceBias || 0);
+          let sb = 0.45 - (opts.sliceBias || 0);
           if (_B.y < 0.6) sb -= 0.15;
-          if (stretch > 0.1 || runFrac > 0.4) sb -= 0.2;
+          if (stretch > 0.15 || runFrac > 0.5) sb -= 0.18;
           cost += sb;
         }
         if (cost < _best.cost) {

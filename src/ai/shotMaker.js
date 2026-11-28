@@ -16,8 +16,8 @@
 // (coopIntent) live here too. Everything runs on events (a few solver calls),
 // never per frame.
 import * as THREE from 'three';
-import { COURT, NEAR, FAR, other, zSign, mps, radPerSec, rpm, kmh } from '../core/constants.js';
-import { BODY, hittingSideOf } from '../character/strokeSpec.js';
+import { COURT, NEAR, FAR, other, zSign, mps, radPerSec } from '../core/constants.js';
+import { hittingSideOf } from '../character/strokeSpec.js';
 import { solveShot, solveShotByClearance } from '../physics/shotSolver.js';
 import { predict, crossTime, sampleAt, firstBounce } from '../physics/ballSim.js';
 import { spinVector, spinComponents } from '../physics/flight.js';
@@ -45,6 +45,20 @@ export function makeIntent() {
     meanSpeed: 30, // the profile's mean for this stroke (m/s)
     serve: false,
     netRush: false,
+    zone: new THREE.Vector3(), // cooperative: where the partner should meet the ball
+    serveType: 'flat',
+    serveDir: 0,
+    err: null, // serve: execution error table
+  };
+}
+
+// Situation of a shot, filled in by the player before chooseIntent (one per
+// player, reused).
+export function makeSituation() {
+  return {
+    side: 'far', handed: 'right', prof: null, rng: null, stroke: 'forehand', contact: null,
+    incomingKmh: 0, incomingDepth: 0, stretchFrac: 0, runFrac: 0, lateFrac: 0, heightN: 0,
+    opp: null, oppHanded: 'right', serveReturn: false, serveNumber: 1, cooperative: false, bhX: 1, oppX: 0,
   };
 }
 
@@ -56,7 +70,7 @@ export function shotKey(stroke, kind) {
   return stroke;
 }
 
-const isForehandSide = (stroke) => stroke === 'forehand' || stroke === 'forehandVolley' || stroke === 'overhead' || stroke === 'serve';
+export const isForehandSide = (stroke) => stroke === 'forehand' || stroke === 'forehandVolley' || stroke === 'overhead' || stroke === 'serve';
 
 // Sign of x of the opponent's backhand side (they face the net).
 function backhandX(oppSide, oppHanded) {
@@ -68,7 +82,8 @@ const _hs = new THREE.Vector3();
 // x of a target in direction `dir` (0 cross, 1 down the line, 2 middle,
 // 3 away from the opponent) from contact x, `margin` inside the sideline.
 function targetX(dir, cx, margin, s) {
-  const wide = HALF - margin;
+  // from the middle of the court the angles are smaller: aim less wide
+  const wide = (HALF - margin) * (Math.abs(cx) < 1.2 ? 0.75 + 0.2 * (Math.abs(cx) / 1.2) : 1);
   if (dir === 0) {
     const sg = Math.abs(cx) > 0.6 ? -Math.sign(cx) : s.bhX;
     return sg * wide;
@@ -89,8 +104,9 @@ const DIRS_DEFEND = [0.55, 0.05, 0.4];
 const DIRS_RETURN1 = [0.42, 0.08, 0.5];
 
 // s (situation) = {side, handed, prof, rng, stroke, contact (Vector3),
-//   incomingKmh, stretchFrac, runFrac, lateFrac, heightN, opp (Vector3),
-//   oppHanded, serveReturn, serveNumber, cooperative}
+//   incomingKmh, incomingDepth (m inside this player's baseline where the
+//   ball bounced; 0 for volleys), stretchFrac, runFrac, lateFrac, heightN,
+//   opp (Vector3), oppHanded, serveReturn, serveNumber, cooperative}
 // Fills `intent`.
 export function chooseIntent(s, intent) {
   const { prof, rng, contact: C, stroke, side } = s;
@@ -109,7 +125,7 @@ export function chooseIntent(s, intent) {
   const myDepth = zs * C.z; // distance from the net
   const oppDepth = zo * s.opp.z;
   const oppAtNet = oppDepth < COURT.serviceLine + 1.0;
-  const pressure = 1.5 * s.stretchFrac + s.runFrac + s.lateFrac + 0.6 * s.heightN * s.heightN + Math.max(0, (s.incomingKmh - prof.paceComfort) / 50);
+  const pressure = 1.5 * s.stretchFrac + s.runFrac + s.lateFrac + 0.6 * s.heightN * s.heightN + Math.max(0, (s.incomingKmh - prof.paceComfort) / 35);
 
   let kind = 'neutral';
   const volley = stroke === 'forehandVolley' || stroke === 'backhandVolley';
@@ -118,9 +134,15 @@ export function chooseIntent(s, intent) {
   else if (s.serveReturn) kind = 'return';
   else if (oppAtNet) kind = rng() < prof.lobRate + (pressure > 1 ? 0.25 : 0) ? 'lob' : 'pass';
   else if (pressure > 1.05 || myDepth > COURT.halfLength + 3.4) kind = 'defend';
-  else if (myDepth < COURT.halfLength - prof.attackDepth && C.y > 0.7 && pressure < 0.65) {
-    kind = oppDepth > COURT.halfLength + 2.2 && myDepth < COURT.halfLength - 2 && rng() < prof.dropRate * 3 ? 'drop' : 'attack';
-  } else if (oppDepth > COURT.halfLength + 2.5 && myDepth < COURT.halfLength + 0.5 && pressure < 0.4 && rng() < prof.dropRate) kind = 'drop';
+  else {
+    // a short ball (bounced well inside this player's baseline) that sits up
+    // is attacked; a comfortable ball sometimes too, by aggressive players
+    const short = s.incomingDepth >= prof.attackDepth && myDepth < COURT.halfLength + 0.4;
+    const sitter = pressure < 0.3 && myDepth < COURT.halfLength + 1.2 && rng() < 0.35 * prof.aggression;
+    if (C.y > 0.6 && pressure < 0.65 && (short || sitter)) {
+      kind = short && oppDepth > COURT.halfLength + 2.2 && myDepth < COURT.halfLength - 1.5 && rng() < prof.dropRate * 3 ? 'drop' : 'attack';
+    } else if (oppDepth > COURT.halfLength + 2.5 && myDepth < COURT.halfLength + 0.5 && pressure < 0.4 && rng() < prof.dropRate) kind = 'drop';
+  }
   intent.kind = kind;
 
   const key = shotKey(stroke, kind);
@@ -136,6 +158,17 @@ export function chooseIntent(s, intent) {
 
   switch (kind) {
     case 'attack':
+      intent.netRush = myDepth < COURT.halfLength - 0.5 && rng() < prof.netRush;
+      if (intent.netRush) {
+        // approach shot: deep and controlled, mostly down the line, then in
+        kind = intent.kind = 'approach';
+        dirs = [0.3, 0.6, 0.1];
+        depth = uniformPair(rng, [1.0, 2.8]);
+        margin = uniformPair(rng, prof.sideMargin);
+        minClear = 0.3;
+        maxClear = 1.6;
+        break;
+      }
       dirs = DIRS_ATTACK;
       depth = uniformPair(rng, [0.7, 2.4]);
       margin = uniformPair(rng, prof.attackMargin);
@@ -143,7 +176,6 @@ export function chooseIntent(s, intent) {
       spinR *= stroke === 'slice' ? 1 : 0.85;
       minClear = 0.2;
       maxClear = 1.4;
-      intent.netRush = rng() < prof.netRush;
       break;
     case 'defend':
       dirs = DIRS_DEFEND;
@@ -161,7 +193,7 @@ export function chooseIntent(s, intent) {
         dirs = DIRS_RETURN1;
         depth += 0.6;
         margin += 0.3;
-        speedK *= 0.86;
+        speedK *= 0.9;
         minClear = stroke === 'slice' ? 0.25 : 0.5;
       }
       break;
@@ -205,7 +237,7 @@ export function chooseIntent(s, intent) {
   // stretched / on the run / late: less pace, more margin, safer direction
   const hurt = Math.min(1, 0.8 * s.stretchFrac + 0.6 * s.runFrac + 0.5 * s.lateFrac);
   if (hurt > 0 && kind !== 'lob' && kind !== 'drop') {
-    speedK *= 1 - 0.3 * hurt;
+    speedK *= 1 - 0.2 * hurt;
     minClear += 0.4 * hurt;
     maxClear += 0.6 * hurt;
     margin += 0.4 * hurt;
@@ -244,7 +276,6 @@ export function coopIntent(s, intent) {
   // the zone: in front of the partner (toward the net) and to their forehand
   const hx = s.opp.x + fh.x * COOPERATIVE.toForehand;
   const hz = s.opp.z - zo * COOPERATIVE.inFront;
-  intent.zone = intent.zone || new THREE.Vector3();
   intent.zone.set(hx, COOPERATIVE.height, hz);
   // first guess for the bounce: ~3.5 m before the zone
   intent.target.set(hx, 0, hz - zo * 3.5);
@@ -353,35 +384,48 @@ function zoneHeight(r, from, zone, surface) {
 function solveCoop(intent, from, surface) {
   const zone = intent.zone;
   const zo = zone.z > 0 ? 1 : -1;
+  // bounce L metres before the zone on the line from the hitter through it,
+  // so the ball keeps its line through the zone after the bounce
+  const dx = zone.x - from.x;
+  const dz = zone.z - from.z;
+  const D = Math.hypot(dx, dz);
   const solve = (L) => {
-    intent.target.set(zone.x, 0, zone.z - zo * L);
+    intent.target.set(zone.x - (dx / D) * L, 0, zone.z - (dz / D) * L);
     clampIn(intent.target, zo > 0 ? NEAR : FAR, COOPERATIVE.margin);
     let r = solveShot({ from, target: intent.target, speed: intent.speed, topspin: intent.topspin, surface, loft: 'low' });
     if (!r || r.netClearance < intent.minClear) r = solveShotByClearance({ from, target: intent.target, clearance: 0.9, topspin: intent.topspin, surface });
     return r;
   };
-  let L0 = 3.5;
-  let r0 = solve(L0);
-  if (!r0) return safeShot(intent, from, surface);
-  let h0 = zoneHeight(r0, from, zone, surface);
-  if (h0 === null) {
-    r0.fallback = 1;
-    return r0;
+  let best = null;
+  let bestErr = Infinity;
+  let La = 3.5;
+  let ra = solve(La);
+  if (!ra) return safeShot(intent, from, surface);
+  let ha = zoneHeight(ra, from, zone, surface);
+  if (ha === null) {
+    ra.fallback = 1;
+    return ra;
   }
-  // a later bounce (smaller L) meets the zone lower on the rise; secant on L
-  let L1 = L0 + (h0 > zone.y ? 0.8 : -0.8);
-  let r1 = solve(L1);
-  let h1 = r1 ? zoneHeight(r1, from, zone, surface) : null;
-  if (r1 && h1 !== null && Math.abs(h1 - h0) > 1e-3) {
-    const L2 = Math.max(1.5, Math.min(7, L1 + ((zone.y - h1) * (L1 - L0)) / (h1 - h0)));
-    const r2 = solve(L2);
-    if (r2) {
-      r2.fallback = 0;
-      return r2;
+  best = ra;
+  bestErr = Math.abs(ha - zone.y);
+  // a later bounce (smaller L) meets the zone lower, on the rise: secant on L
+  let Lb = La + (ha > zone.y ? 0.8 : -0.8);
+  for (let it = 0; it < 3 && bestErr > 0.03; it++) {
+    const rb = solve(Lb);
+    const hb = rb ? zoneHeight(rb, from, zone, surface) : null;
+    if (!rb || hb === null) break;
+    const e = Math.abs(hb - zone.y);
+    if (e < bestErr) {
+      best = rb;
+      bestErr = e;
     }
+    if (Math.abs(hb - ha) < 1e-3) break;
+    const Lc = Math.max(1.5, Math.min(7, Lb + ((zone.y - hb) * (Lb - La)) / (hb - ha)));
+    La = Lb;
+    ha = hb;
+    Lb = Lc;
   }
-  const best = r1 && h1 !== null && Math.abs(h1 - zone.y) < Math.abs(h0 - zone.y) ? r1 : r0;
-  best.fallback = 1;
+  best.fallback = bestErr < 0.15 ? 0 : 1;
   return best;
 }
 
@@ -393,8 +437,8 @@ export function pressureOf(prof, p) {
   const run = 0.9 * p.runFrac;
   const late = 1.0 * p.lateFrac;
   const height = 0.8 * p.heightN * p.heightN;
-  const pace = Math.max(0, (p.incomingKmh - prof.paceComfort) / 45);
-  const ambition = 2.2 * Math.max(0, p.speed / p.meanSpeed - 1) + 0.5 * Math.max(0, 1 - p.margin / 1.1);
+  const pace = Math.max(0, (p.incomingKmh - prof.paceComfort) / 35);
+  const ambition = 1.6 * Math.max(0, p.speed / p.meanSpeed - 1) + 0.4 * Math.max(0, 1 - p.margin / 1.1);
   return stretch + run + late + height + pace + ambition;
 }
 
@@ -429,6 +473,21 @@ export function executeShot(nominal, sd, biasToHittingSide, hitSide, rng, outVel
   return outVel;
 }
 
+// A mishit (frame / late, off-centre contact): the ball comes off slower and
+// lower than meant, a little off line, with less spin - the typical way real
+// players put the ball into the net or leave it short.
+export function mishit(vel, spin, rng) {
+  const s = vel.length();
+  const hv = Math.hypot(vel.x, vel.z);
+  let az = Math.atan2(vel.x, vel.z) + 4 * DEG * gauss(rng);
+  const el = Math.atan2(vel.y, hv) - (2 + 5 * rng()) * DEG;
+  const k = 0.5 + 0.3 * rng();
+  const ch = Math.cos(el) * s * k;
+  vel.set(Math.sin(az) * ch, Math.sin(el) * s * k, Math.cos(az) * ch);
+  spin.multiplyScalar(0.5);
+  return vel;
+}
+
 // --- serve ----------------------------------------------------------------------
 
 const SERVE_SPIN = {
@@ -437,7 +496,7 @@ const SERVE_SPIN = {
   // (Sakurai et al. 2013): even "flat" serves carry sidespin.
   flat: [0.55, 0.38, 0],
   slice: [0.32, 0.9, 0],
-  kick: [0.8, 0.32, 0.42],
+  kick: [0.86, 0.3, 0.3],
 };
 
 // Serve plan: type, target box point, speed and spin. `receiver` = where the
@@ -499,4 +558,3 @@ export function solveServe(intent, from, surface) {
   return safeShot(intent, from, surface);
 }
 
-export { kmh, rpm, isForehandSide };

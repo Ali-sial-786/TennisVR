@@ -327,3 +327,193 @@ test('mesh budget: <= 25 draw calls and <= 12k triangles per body', () => {
   assert.ok(tris <= 12000, `${tris} triangles`);
   body.dispose();
 });
+
+// --- polish: hands, wrist, budget ------------------------------------------------
+import { DIM, BONE, WRIST_LIMIT, wristExcess } from '../src/character/skeleton.js';
+
+const W_GRIP = 0;
+const W_OPEN = 1;
+const W_CUP = 2;
+function settle(body, p, frames = 90) {
+  for (let i = 0; i < frames; i++) body.update(DT, p);
+}
+
+test('hand poses follow what the body is doing', () => {
+  for (const handed of ['right', 'left']) {
+    const body = new PlayerBody({ handed });
+    const p = makePose(handed);
+    const hit = body.handWeights[0];
+    const off = body.handWeights[1];
+    // ready: off hand on the throat
+    settle(body, p);
+    assert.ok(off[W_GRIP] > 0.95, `ready: off hand grip ${off[W_GRIP]}`);
+    // pre-serve with the ball: cupped
+    p.action = 'serve';
+    p.ballInHand = true;
+    settle(body, p, 120);
+    assert.ok(off[W_CUP] > 0.95, `serve stance: off hand cup ${off[W_CUP]}`);
+    // the toss: cupped until release, then open (flat) with the arm up
+    const C = contactPointFor('serve', p.position, p.yaw, handed, BODY.contact.serve.idealY);
+    p.stroke = { type: 'serve', contactPoint: C, t: strokeStart('serve'), swingDir: forwardOf(p.yaw), topspin: 0.3, power: 0.8 };
+    const rel = -STROKES.serve.release;
+    for (; p.stroke.t < rel - 0.02; p.stroke.t += DT) body.update(DT, p);
+    assert.ok(off[W_CUP] > 0.95, `toss before release: cup ${off[W_CUP]}`);
+    for (; p.stroke.t < rel + 0.15; p.stroke.t += DT) body.update(DT, p);
+    assert.ok(off[W_OPEN] > 0.9, `after release: open ${off[W_OPEN]}`);
+    // running: off hand free and open
+    p.stroke = null;
+    p.ballInHand = false;
+    p.action = 'move';
+    for (let i = 0; i < 120; i++) {
+      p.velocity.set(0, 0, 4);
+      p.position.addScaledVector(p.velocity, DT);
+      body.update(DT, p);
+    }
+    assert.ok(off[W_OPEN] > 0.9, `running: open ${off[W_OPEN]}`);
+    // celebrating: a fist (the grip shape)
+    p.velocity.set(0, 0, 0);
+    p.action = 'celebrate';
+    settle(body, p, 120);
+    assert.ok(off[W_GRIP] > 0.9, `celebrate: fist ${off[W_GRIP]}`);
+    // the hitting hand never lets go of the racket
+    assert.equal(hit[W_GRIP], 1);
+    // weights are a partition of unity and the mesh shows them
+    for (const w of [hit, off]) assert.ok(Math.abs(w[0] + w[1] + w[2] - 1) < 1e-5);
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(body.handShown[1][k] - off[k]) < 0.005);
+    body.dispose();
+  }
+});
+
+test('hand shapes: grip wraps the handle, cup holds a ball at tossHand()', () => {
+  const body = new PlayerBody({ handed: 'right' });
+  for (const H of body.hands) {
+    const n = (H.to - H.from) * 3;
+    for (const pose of ['grip', 'open', 'cup']) assert.equal(H.shapes[pose].pos.length, n);
+    // cup: the ball (radius 0.0335) centred at DIM.ballInHand rests on the
+    // palm and fingers - nothing inside it, skin within a few mm of it
+    const c = new THREE.Vector3(...DIM.ballInHand);
+    const P = H.shapes.cup.pos;
+    let min = Infinity;
+    let near = 0;
+    for (let i = 0; i < P.length; i += 3) {
+      const d = Math.hypot(P[i] - c.x, P[i + 1] - c.y, P[i + 2] - c.z);
+      min = Math.min(min, d);
+      if (d < 0.0335 + 0.01) near++;
+    }
+    assert.ok(min > 0.0335 - 0.0035, `cup: skin ${((0.0335 - min) * 1000).toFixed(1)} mm inside the ball`);
+    assert.ok(min < 0.0335 + 0.002, `cup: the ball floats ${((min - 0.0335) * 1000).toFixed(1)} mm off the palm`);
+    assert.ok(near >= 10, `cup: only ${near} vertices within 1 cm of the ball`);
+    // grip: fingers wrap round the racket axis through DIM.palm (the wrap
+    // goes most of the way round: vertices on the far side of the handle)
+    const a = new THREE.Vector3(...DIM.palm);
+    const G = H.shapes.grip.pos;
+    let front = 0;
+    for (let i = 0; i < G.length; i += 3) if (G[i + 2] > a.z + 0.017) front++;
+    assert.ok(front > 30, `grip: ${front} vertices in front of the handle`);
+  }
+  body.dispose();
+});
+
+test('tossHand() is the centre of the ball cupped in the palm, palm turned up', () => {
+  const body = new PlayerBody({ handed: 'right' });
+  const p = makePose('right');
+  p.action = 'serve';
+  p.ballInHand = true;
+  settle(body, p, 120);
+  // ball point = hand bone frame * DIM.ballInHand
+  const S = body.solver;
+  const local = new THREE.Vector3(...DIM.ballInHand).applyQuaternion(S.quat[BONE.handOff]).add(S.pos[BONE.handOff]);
+  assert.ok(local.distanceTo(S.ballPoint) < 1e-9);
+  assert.ok(body.handWeights[1][W_CUP] > 0.95);
+  // palm turned up under the ball while it is held
+  const palm = new THREE.Vector3(0, 0, 1).applyQuaternion(S.quat[BONE.handOff]);
+  assert.ok(palm.y > 0.5, `palm should face up under the ball (${palm.y.toFixed(2)})`);
+  body.dispose();
+});
+
+test('wrist stays inside a real wrist range (elbow swivel / forearm roll / regrip absorb the rest)', () => {
+  assert.ok(Math.abs(WRIST_LIMIT.flex - 70 / DEG) < 1e-9 && Math.abs(WRIST_LIMIT.dev - 35 / DEG) < 1e-9);
+  // neutral hand: inside; 90 deg of flexion or 50 of deviation: outside
+  const q = new THREE.Quaternion();
+  assert.ok(wristExcess(new THREE.Vector3(0, 1, 0), q) < 0);
+  assert.ok(wristExcess(new THREE.Vector3(0, 0.2, 1), q) > 0);
+  assert.ok(wristExcess(new THREE.Vector3(Math.sin(0.87), Math.cos(0.87), 0), q) > 0);
+  // base poses: always inside (both hands)
+  const body = new PlayerBody({ handed: 'right' });
+  const p = makePose('right');
+  for (const action of ['ready', 'idle', 'walk', 'serve', 'celebrate', 'dejected']) {
+    p.action = action;
+    p.ballInHand = action === 'serve';
+    settle(body, p, 150);
+    for (let i = 0; i < 60; i++) {
+      body.update(DT, p);
+      for (const k of [0, 1]) assert.ok(body.solver.wristExcess[k] < 0.05, `${action}: wrist ${k} ${body.solver.wristExcess[k].toFixed(2)} beyond`);
+    }
+  }
+  body.dispose();
+  // strokes: the hitting wrist is within 1.25x the range on most frames (the
+  // authored racket path is kept exactly, so a few fast-swing frames may still
+  // exceed it), and the forearm always rolls with the hand
+  const fractions = [];
+  for (const type of Object.keys(STROKES)) {
+    const b = new PlayerBody({ handed: 'right' });
+    const q2 = makePose('right');
+    settle(b, q2, 60);
+    if (type === 'serve') {
+      q2.action = 'serve';
+      q2.ballInHand = true;
+      settle(b, q2, 90);
+    } else q2.action = 'stroke';
+    const C = contactPointFor(type, q2.position, q2.yaw, 'right', BODY.contact[type].idealY);
+    q2.stroke = { type, contactPoint: C, t: strokeStart(type), swingDir: forwardOf(q2.yaw), topspin: SPIN[type] ?? 0.5, power: 0.7 };
+    let n = 0;
+    let bad = 0;
+    for (; q2.stroke.t < STROKES[type].follow; q2.stroke.t += DT) {
+      b.update(DT, q2);
+      n++;
+      if (b.solver.wristExcess[0] > 0.25) bad++;
+      const S = b.solver;
+      const hz = new THREE.Vector3(0, 0, 1).applyQuaternion(S.quat[BONE.handHit]);
+      const fy = new THREE.Vector3(0, 1, 0).applyQuaternion(S.quat[BONE.forearmHit]);
+      const fz = new THREE.Vector3(0, 0, 1).applyQuaternion(S.quat[BONE.forearmHit]);
+      const hp = hz.addScaledVector(fy, -hz.dot(fy));
+      if (hp.lengthSq() > 0.01) assert.ok(hp.normalize().dot(fz) > 0.99, `${type}: forearm does not roll with the hand`);
+    }
+    if (process.env.WRIST_STATS) console.log(type, ((bad / n) * 100).toFixed(0) + '%');
+    assert.ok(bad / n < 0.35, `${type}: wrist beyond 1.25x its range on ${((bad / n) * 100).toFixed(0)}% of frames`);
+    fractions.push(bad / n);
+    b.dispose();
+  }
+  const mean = fractions.reduce((x, y) => x + y, 0) / fractions.length;
+  assert.ok(mean < 0.15, `wrist beyond 1.25x its range on ${(mean * 100).toFixed(0)}% of stroke frames`);
+});
+
+test('mesh budget with the built-in racket: <= 6 draw calls, <= 9.5k triangles; update() is allocation-free-sized', () => {
+  for (const colors of [{}, { shirt: 0xf4f4f2, shorts: 0x1c2a4a, cap: 0x1c2a4a }, { shirt: 0xc8202a, shorts: 0x18181c }]) {
+    const body = new PlayerBody({ handed: 'left', colors });
+    let calls = 0;
+    let tris = 0;
+    body.group.traverse((o) => {
+      if (o.isMesh) {
+        calls++;
+        tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+      }
+      if (o.material && o.material.map) assert.ok(o.material.map.image.width <= 512 && o.material.map.image.height <= 512);
+    });
+    assert.ok(calls <= 6, `${calls} draw calls`);
+    assert.ok(tris <= 9500, `${tris} triangles`);
+    body.dispose();
+  }
+  // hand blending touches only the hand range and keeps a single update range
+  const body = new PlayerBody({ handed: 'right' });
+  const p = makePose('right');
+  p.action = 'move';
+  for (let i = 0; i < 200; i++) {
+    p.velocity.set(0, 0, i < 100 ? 4 : 0);
+    p.position.addScaledVector(p.velocity, DT);
+    p.action = i < 100 ? 'move' : 'ready';
+    body.update(DT, p);
+    assert.ok(body.mesh.geometry.attributes.position.updateRanges.length <= 1);
+  }
+  body.dispose();
+});

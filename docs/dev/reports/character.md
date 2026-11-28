@@ -26,3 +26,10 @@ What the brain/integrator must respect
 Known weaknesses: mitten hands (off hand always a fist), wrist has no joint limit, slight waist volume loss at full twist, no arm/body collision,
 overheads/serves at the minimum heights hit with a slightly bent arm, very late arrivals give a wide lunging stance.
 Preview: tools/character-preview.html?clip=…&t=…&strip=…&y=…&cam=…&hand=…&racket=real (default clip=rally loops a scripted rally).
+
+## Polish pass (later)
+- Hands are now real hands (palm, thumb, four fingers) with grip / open / cup poses chosen automatically; tossHand() is the centre of a ball
+  resting in the cupped palm. Wrist joint limits with regrip + elbow swivel; new head, kit details, waist twist bones.
+- Still 4 draw calls; 9.0k triangles with the built-in racket. update() ≈ 0.033 ms per body.
+- New optional colours: colors.trim, colors.cap, colors.capBrim. Preview: &kit=white|red, &close=hit|off|hands|head|…
+- body.handWeights / body.handShown expose the off-hand pose blend.

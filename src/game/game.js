@@ -102,7 +102,8 @@ const SURFACE_OF = (id) => SURFACES[id] || SURFACES.hard;
 export class TennisGame {
   // opts: {mode: 'match'|'rally'|'serve', nearPlayer: 'human'|'ai', difficulty,
   //   nearSkill, surface, sets (1|3), hand, tossAssist, swingScale,
-  //   gripRollDeg, gripPitchDeg, gripOffsetMm, seed | rng, firstServer, names}
+  //   gripRollDeg, gripPitchDeg, gripOffsetMm, seed | rng, firstServer, names,
+  //   makeAI (factory for the AI players, default: the AI brain)}
   constructor(opts = {}) {
     this.opts = { ...opts };
     this.rng = opts.rng || makeRng(opts.seed ?? ((Math.random() * 2 ** 31) | 0));
@@ -118,8 +119,9 @@ export class TennisGame {
     this.ball = new BallSim({ surface: SURFACE_OF(this.surfaceId) });
     this.racket = new RacketRig({ hand: this.hand, trims: this._trims(opts) });
     this.toss = new ServeToss({ hand: this.hand === 'right' ? 'left' : 'right' });
-    this.far = createOpponent({ side: FAR, skill: this.difficulty, surface: SURFACE_OF(this.surfaceId), handed: 'right', rng: this.rng, cooperative: this.mode === 'rally' });
-    this.nearAI = this.nearIsHuman ? null : createOpponent({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
+    const makeAI = opts.makeAI || createOpponent; // tests can inject a scripted opponent
+    this.far = makeAI({ side: FAR, skill: this.difficulty, surface: SURFACE_OF(this.surfaceId), handed: 'right', rng: this.rng, cooperative: this.mode === 'rally' });
+    this.nearAI = this.nearIsHuman ? null : makeAI({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
     this.names = opts.names || (this.nearIsHuman ? { near: 'YOU', far: `${(SKILL_LABEL[this.difficulty] || 'Club').toUpperCase()} CPU` } : { ...EXHIBITION_NAMES });
     this.voiceNames = this.nearIsHuman ? { near: 'You', far: 'Opponent' } : { near: 'Lindqvist', far: 'Okafor' };
 
@@ -432,7 +434,7 @@ export class TennisGame {
       decision = this.referee.onHit(by);
     } else if (this.state !== 'live') {
       // dead ball (after the decision): just physics and sound
-      this._emit({ type: 'hit', by, position: position.clone(), speed, spin: spin.clone(), topspin: _spinOut.topspin, sidespin: _spinOut.sidespin, quality: info.quality, sting: info.sting ?? 0, serve: false, stroke: info.stroke, dead: true, human: !!info.human });
+      this._emit({ type: 'hit', by, position: position.clone(), speed, spin: spin.clone(), topspin: _spinOut.topspin, sidespin: _spinOut.sidespin, quality: info.quality, sting: info.sting ?? 0, racketSpeed: info.racketSpeed ?? 0, serve: false, stroke: info.stroke, dead: true, human: !!info.human });
       return;
     }
     this.lastHitBy = by;
@@ -454,7 +456,8 @@ export class TennisGame {
       human: !!info.human,
       rally: this.referee ? this.referee.rallyLength : 0,
     });
-    if (serve) {
+    if (serve && this.mode === 'serve') this._refreshBoard(); // practice: the stats line, with this serve's speed
+    else if (serve) {
       const who = by === NEAR && this.nearIsHuman ? 'Your serve' : `${capitalise(this.names[by])} serve`;
       this._board({ info: `${who} ${Math.round(kmh(speed))} km/h`, sub: this.serveNumber === 2 ? '2ND SERVE' : '' });
     } else if (this.mode !== 'serve' && this.referee) {
@@ -467,8 +470,8 @@ export class TennisGame {
     hs.position.copy(this.ball.state.position);
     hs.velocity.copy(this.ball.state.velocity);
     hs.spin.copy(this.ball.state.spin);
-    this.far.onBallHit({ by, state: hs, serve });
-    if (this.nearAI) this.nearAI.onBallHit({ by, state: hs, serve });
+    this.far.onBallHit({ by, state: hs, serve, time: this.time });
+    if (this.nearAI) this.nearAI.onBallHit({ by, state: hs, serve, time: this.time });
     if (decision) this._decide(decision, null);
   }
 
@@ -560,9 +563,19 @@ export class TennisGame {
       this.server === ai.side &&
       this.spawned &&
       this.stateTime >= GAME.aiServeDelay &&
-      (!human || human.canAct !== false);
+      (!human || human.canAct !== false) &&
+      this._receiverReady(ai.side);
     const a = ai.update(dt, ctx);
     if (a) this._aiAction(ai, a);
+  }
+
+  // An AI receiver says when it has settled in its return position (the real
+  // brain's readyToReceive); never wait more than a few seconds for it.
+  _receiverReady(server) {
+    const r = server === FAR ? this.nearAI : this.far;
+    if (!r) return true; // the human receiver: the delay and canAct are enough
+    const ready = r.readyToReceive;
+    return ready === undefined || ready || this.stateTime > GAME.aiServeDelay + 5;
   }
 
   _aiAction(ai, a) {
@@ -661,7 +674,10 @@ export class TennisGame {
   }
 
   _beginPointAIs() {
-    const info = (side) => ({ serving: this.server === side, receiving: this.server !== side, serveSide: this.serveSide, serveNumber: this.serveNumber });
+    // the first point of a match starts with everyone in place (instant)
+    const instant = !this._started;
+    this._started = true;
+    const info = (side) => ({ serving: this.server === side, receiving: this.server !== side, serveSide: this.serveSide, serveNumber: this.serveNumber, instant });
     this.far.beginPoint(info(FAR));
     if (this.nearAI) this.nearAI.beginPoint(info(NEAR));
   }

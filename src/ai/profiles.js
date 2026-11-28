@@ -36,7 +36,9 @@ const BASE = {
     noSplitPenalty: 0.1, // extra reaction when the split step was missed
     maxSpeed: 3.4, // m/s
     accel: 4.0, // m/s^2 speeding up
-    decel: 5.2, // m/s^2 braking (always >= accel)
+    decel: 5.6, // m/s^2 braking (always >= accel and burst)
+    burst: 5.4, // m/s^2 explosive first step for burstTime after a well-timed split step
+    burstTime: 0.3,
     walkSpeed: 1.25,
     recoverDelay: 0.34, // s after contact before the first recovery step
     followSpeed: 0.35, // speed cap during the follow-through (fraction of maxSpeed)
@@ -57,8 +59,8 @@ const BASE = {
     sliceRate: 0.12, // neutral backhands sliced
     // --- strokes [mean, sd]: speed km/h, spin rpm (negative = backspin)
     shots: {
-      forehand: { speed: [70, 7], spin: [1000, 250] },
-      backhand: { speed: [62, 6], spin: [780, 200] },
+      forehand: { speed: [73, 7], spin: [1000, 250] },
+      backhand: { speed: [64, 6], spin: [780, 200] },
       slice: { speed: [56, 5], spin: [-650, 180] },
       volley: { speed: [52, 7], spin: [-450, 150] },
       overhead: { speed: [82, 9], spin: [350, 150] },
@@ -67,44 +69,48 @@ const BASE = {
     },
     // --- tactics
     depth: [3.6, 6.8], // neutral target, m inside the opponent's baseline
-    sideMargin: [1.5, 2.4], // wide targets, m inside the sideline
+    sideMargin: [1.6, 2.5], // wide targets, m inside the sideline
     dirs: [0.42, 0.1, 0.48], // neutral [cross, down the line, middle]
     awayRate: 0.15, // hits to the open court when the opponent is off-centre
-    attackDepth: 4.2, // contact this far inside the baseline = short ball
+    attackDepth: 5.6, // incoming bounce this far inside the baseline = a short ball to attack
     attackSpeed: 1.12,
     attackMargin: [1.0, 1.7],
     netRush: 0.04,
     serveVolley: 0,
     dropRate: 0.02,
     lobRate: 0.35,
-    paceComfort: 55, // km/h incoming before pace becomes pressure
+    paceComfort: 33, // km/h of the ball AT CONTACT before its pace becomes pressure
     // --- execution error (1 sd in neutral conditions)
-    err: { dir: 3.0, elev: 1.35, speed: 0.07, spin: 0.15 },
+    err: { dir: 3.57, elev: 1.6, speed: 0.082, spin: 0.15 },
+    neutralErr: 0.21, // calibration target: per-shot error on a comfortable neutral ball
     pressureGain: 1.0,
+    mishit: 0.05, // chance of a frame / off-centre hit (x (1 + 1.5 pressure))
     // --- serve
     serve: {
       contactY: 2.6,
       stanceX: 0.5, // m from the centre mark
       pause: [1.6, 3.0],
       first: {
+        inPct: 0.55, // calibration target (Monte-Carlo, test/aiPlayer.test.js)
         types: { flat: 0.8, slice: 0.2 },
         speed: { flat: [113, 6], slice: [102, 6] },
         spin: { flat: 800, slice: 1300 },
         depth: [0.7, 1.7], // m inside the service line
-        side: [0.6, 1.2], // m inside the box's side lines
-        dirs: [0.3, 0.45, 0.25], // [T, body, wide]
+        side: [0.7, 1.3], // m inside the box's side lines
+        dirs: [0.22, 0.6, 0.18], // [T, body, wide]: rookies mostly serve at the middle of the box
         minClear: 0.06,
-        err: { dir: 2.1, elev: 1.05, speed: 0.04, spin: 0.15 },
+        err: { dir: 3.24, elev: 1.62, speed: 0.062, spin: 0.15 },
       },
       second: {
+        inPct: 0.83,
         types: { kick: 0.25, slice: 0.75 },
         speed: { kick: [90, 5], slice: [94, 5] },
-        spin: { kick: 1500, slice: 1200 },
+        spin: { kick: 1600, slice: 1200 },
         depth: [1.3, 2.4],
         side: [0.9, 1.5],
         dirs: [0.3, 0.5, 0.2],
-        minClear: 0.3,
-        err: { dir: 2.0, elev: 1.0, speed: 0.04, spin: 0.15 },
+        minClear: 0.4,
+        err: { dir: 2.5, elev: 1.25, speed: 0.05, spin: 0.15 },
       },
     },
   },
@@ -113,9 +119,11 @@ const BASE = {
     label: 'Club',
     reaction: [0.29, 0.05],
     noSplitPenalty: 0.09,
-    maxSpeed: 4.3,
+    maxSpeed: 4.6,
     accel: 5.2,
-    decel: 6.6,
+    decel: 7.2,
+    burst: 7.0,
+    burstTime: 0.3,
     walkSpeed: 1.3,
     recoverDelay: 0.3,
     followSpeed: 0.38,
@@ -133,8 +141,8 @@ const BASE = {
     bhPenalty: 0.09,
     sliceRate: 0.12,
     shots: {
-      forehand: { speed: [90, 8], spin: [1550, 300] },
-      backhand: { speed: [80, 7], spin: [1250, 250] },
+      forehand: { speed: [93, 8], spin: [1550, 300] },
+      backhand: { speed: [83, 7], spin: [1250, 250] },
       slice: { speed: [70, 6], spin: [-950, 250] },
       volley: { speed: [68, 8], spin: [-600, 200] },
       overhead: { speed: [108, 10], spin: [450, 180] },
@@ -142,24 +150,27 @@ const BASE = {
       drop: { speed: [44, 4], spin: [-1500, 300] },
     },
     depth: [2.6, 5.4],
-    sideMargin: [1.05, 1.8],
+    sideMargin: [1.2, 2.0],
     dirs: [0.55, 0.17, 0.28],
     awayRate: 0.35,
-    attackDepth: 3.2,
+    attackDepth: 4.8,
     attackSpeed: 1.16,
     attackMargin: [0.75, 1.35],
     netRush: 0.18,
     serveVolley: 0.02,
     dropRate: 0.05,
     lobRate: 0.3,
-    paceComfort: 75,
-    err: { dir: 2.0, elev: 0.95, speed: 0.05, spin: 0.12 },
+    paceComfort: 40,
+    err: { dir: 2.12, elev: 1.01, speed: 0.053, spin: 0.12 },
+    neutralErr: 0.1,
     pressureGain: 1.0,
+    mishit: 0.03,
     serve: {
       contactY: 2.65,
       stanceX: 0.6,
       pause: [1.4, 2.6],
       first: {
+        inPct: 0.58,
         types: { flat: 0.65, slice: 0.35 },
         speed: { flat: [145, 7], slice: [131, 6] },
         spin: { flat: 1000, slice: 1800 },
@@ -167,17 +178,18 @@ const BASE = {
         side: [0.45, 1.0],
         dirs: [0.4, 0.25, 0.35],
         minClear: 0.06,
-        err: { dir: 1.6, elev: 0.8, speed: 0.03, spin: 0.12 },
+        err: { dir: 2.08, elev: 1.04, speed: 0.039, spin: 0.12 },
       },
       second: {
+        inPct: 0.88,
         types: { kick: 0.5, slice: 0.5 },
         speed: { kick: [112, 5], slice: [116, 5] },
-        spin: { kick: 2300, slice: 1700 },
+        spin: { kick: 2400, slice: 1700 },
         depth: [1.2, 2.2],
         side: [0.8, 1.35],
         dirs: [0.32, 0.45, 0.23],
-        minClear: 0.32,
-        err: { dir: 1.6, elev: 0.8, speed: 0.03, spin: 0.12 },
+        minClear: 0.34,
+        err: { dir: 1.95, elev: 0.98, speed: 0.037, spin: 0.12 },
       },
     },
   },
@@ -186,9 +198,11 @@ const BASE = {
     label: 'Pro',
     reaction: [0.23, 0.035],
     noSplitPenalty: 0.08,
-    maxSpeed: 5.4,
+    maxSpeed: 5.8,
     accel: 6.5,
-    decel: 8.0,
+    decel: 8.8,
+    burst: 8.6,
+    burstTime: 0.3,
     walkSpeed: 1.3,
     recoverDelay: 0.25,
     followSpeed: 0.4,
@@ -206,8 +220,8 @@ const BASE = {
     bhPenalty: 0.05,
     sliceRate: 0.1,
     shots: {
-      forehand: { speed: [111, 9], spin: [2300, 350] },
-      backhand: { speed: [100, 8], spin: [1650, 300] },
+      forehand: { speed: [117, 9], spin: [2300, 350] },
+      backhand: { speed: [105, 8], spin: [1650, 300] },
       slice: { speed: [86, 7], spin: [-1300, 300] },
       volley: { speed: [84, 9], spin: [-800, 250] },
       overhead: { speed: [132, 12], spin: [550, 200] },
@@ -215,24 +229,27 @@ const BASE = {
       drop: { speed: [48, 4], spin: [-2000, 350] },
     },
     depth: [1.8, 4.2],
-    sideMargin: [0.8, 1.45],
+    sideMargin: [1.0, 1.75],
     dirs: [0.63, 0.2, 0.17],
-    awayRate: 0.55,
-    attackDepth: 2.5,
+    awayRate: 0.45,
+    attackDepth: 4.2,
     attackSpeed: 1.2,
     attackMargin: [0.55, 1.05],
     netRush: 0.28,
     serveVolley: 0.05,
     dropRate: 0.08,
     lobRate: 0.28,
-    paceComfort: 95,
-    err: { dir: 1.4, elev: 0.66, speed: 0.035, spin: 0.1 },
+    paceComfort: 48,
+    err: { dir: 1.44, elev: 0.68, speed: 0.036, spin: 0.1 },
+    neutralErr: 0.05,
     pressureGain: 0.95,
+    mishit: 0.016,
     serve: {
       contactY: 2.72,
       stanceX: 0.6,
       pause: [1.3, 2.4],
       first: {
+        inPct: 0.615,
         types: { flat: 0.6, slice: 0.4 },
         speed: { flat: [182, 6], slice: [165, 6] },
         spin: { flat: 1200, slice: 2200 },
@@ -240,17 +257,18 @@ const BASE = {
         side: [0.35, 0.85],
         dirs: [0.45, 0.15, 0.4],
         minClear: 0.06,
-        err: { dir: 1.05, elev: 0.55, speed: 0.022, spin: 0.1 },
+        err: { dir: 1.47, elev: 0.77, speed: 0.031, spin: 0.1 },
       },
       second: {
+        inPct: 0.915,
         types: { kick: 0.75, slice: 0.25 },
-        speed: { kick: [145, 6], slice: [150, 6] },
-        spin: { kick: 3000, slice: 2200 },
+        speed: { kick: [150, 6], slice: [148, 6] },
+        spin: { kick: 3300, slice: 2200 },
         depth: [1.0, 2.0],
         side: [0.7, 1.2],
         dirs: [0.37, 0.4, 0.23],
-        minClear: 0.35,
-        err: { dir: 1.05, elev: 0.55, speed: 0.022, spin: 0.1 },
+        minClear: 0.27,
+        err: { dir: 1.33, elev: 0.7, speed: 0.028, spin: 0.1 },
       },
     },
   },
@@ -259,9 +277,11 @@ const BASE = {
     label: 'Legend',
     reaction: [0.19, 0.025],
     noSplitPenalty: 0.07,
-    maxSpeed: 6.3,
+    maxSpeed: 6.8,
     accel: 7.6,
-    decel: 9.2,
+    decel: 9.8,
+    burst: 9.6,
+    burstTime: 0.3,
     walkSpeed: 1.3,
     recoverDelay: 0.2,
     followSpeed: 0.42,
@@ -279,8 +299,8 @@ const BASE = {
     bhPenalty: 0.03,
     sliceRate: 0.08,
     shots: {
-      forehand: { speed: [121, 9], spin: [2750, 400] },
-      backhand: { speed: [108, 8], spin: [1900, 300] },
+      forehand: { speed: [126, 9], spin: [2750, 400] },
+      backhand: { speed: [113, 8], spin: [1900, 300] },
       slice: { speed: [94, 7], spin: [-1600, 300] },
       volley: { speed: [94, 10], spin: [-900, 250] },
       overhead: { speed: [148, 12], spin: [650, 200] },
@@ -288,24 +308,27 @@ const BASE = {
       drop: { speed: [50, 4], spin: [-2300, 350] },
     },
     depth: [1.4, 3.6],
-    sideMargin: [0.65, 1.25],
+    sideMargin: [0.9, 1.6],
     dirs: [0.65, 0.22, 0.13],
-    awayRate: 0.7,
-    attackDepth: 2.1,
+    awayRate: 0.55,
+    attackDepth: 3.9,
     attackSpeed: 1.22,
     attackMargin: [0.45, 0.9],
     netRush: 0.32,
     serveVolley: 0.06,
     dropRate: 0.1,
     lobRate: 0.28,
-    paceComfort: 110,
-    err: { dir: 1.12, elev: 0.53, speed: 0.028, spin: 0.08 },
+    paceComfort: 52,
+    err: { dir: 0.85, elev: 0.405, speed: 0.0215, spin: 0.08 },
+    neutralErr: 0.03,
     pressureGain: 0.9,
+    mishit: 0.011,
     serve: {
       contactY: 2.8,
       stanceX: 0.55,
       pause: [1.3, 2.4],
       first: {
+        inPct: 0.645,
         types: { flat: 0.6, slice: 0.4 },
         speed: { flat: [201, 6], slice: [180, 6] },
         spin: { flat: 1300, slice: 2400 },
@@ -313,17 +336,18 @@ const BASE = {
         side: [0.3, 0.75],
         dirs: [0.48, 0.12, 0.4],
         minClear: 0.06,
-        err: { dir: 0.95, elev: 0.5, speed: 0.02, spin: 0.08 },
+        err: { dir: 1.26, elev: 0.665, speed: 0.027, spin: 0.08 },
       },
       second: {
+        inPct: 0.935,
         types: { kick: 0.8, slice: 0.2 },
-        speed: { kick: [158, 6], slice: [162, 6] },
-        spin: { kick: 3300, slice: 2400 },
+        speed: { kick: [163, 6], slice: [160, 6] },
+        spin: { kick: 3500, slice: 2400 },
         depth: [0.9, 1.9],
         side: [0.6, 1.1],
         dirs: [0.4, 0.37, 0.23],
-        minClear: 0.36,
-        err: { dir: 0.95, elev: 0.5, speed: 0.02, spin: 0.08 },
+        minClear: 0.25,
+        err: { dir: 1.19, elev: 0.625, speed: 0.025, spin: 0.08 },
       },
     },
   },
@@ -348,6 +372,7 @@ export const COOPERATIVE = Object.freeze({
   toForehand: 0.65, // ... and this far to their forehand side
   height: 0.95, // at this height
   margin: 1.0, // keep the bounce at least this far inside the lines
+  playOut: 0.6, // keeps playing balls judged up to this far out
 });
 
 export const SKILLS = Object.freeze(['rookie', 'club', 'pro', 'legend']);

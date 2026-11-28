@@ -10,7 +10,7 @@
 // camera. Allocation-free in the steady state; events allocate when they
 // happen.
 import * as THREE from 'three';
-import { NEAR, FAR } from '../core/constants.js';
+import { NEAR, FAR, BALL } from '../core/constants.js';
 import { BallView } from '../world/ballView.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
@@ -82,7 +82,7 @@ export class Presenter {
 
     // close-call marker: a ring round the mark for a moment
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.13, 0.17, 40).rotateX(-Math.PI / 2),
+      new THREE.RingGeometry(0.15, 0.175, 48).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }),
     );
     ring.name = 'close-call';
@@ -93,6 +93,11 @@ export class Presenter {
     this._ringT = 0;
 
     this.lastClose = null; // {position, margin, time}: the broadcast camera reads it
+    // Desktop views only: keep the ball at least this many pixels in radius
+    // (a 67 mm ball is under a pixel from a TV camera 40 m away). The headset
+    // always shows it at its true size.
+    this.minBallPixels = 0;
+    this.viewportHeight = 720;
     this._listenerAt = new THREE.Vector3(1e9, 0, 0);
     this._listenerFwd = new THREE.Vector3();
     this.counters = { hits: 0, bounces: 0, calls: 0, says: 0, haptics: 0, marks: 0 };
@@ -128,7 +133,8 @@ export class Presenter {
 
   // dt: frame time (s, 0 while paused). camera: the viewing camera (XR camera
   // in a session). humanInput: the frame's world poses (or null).
-  update(dt, camera, humanInput = null) {
+  // calloutEye: where the callout toast takes the head to be (default: camera).
+  update(dt, camera, humanInput = null, calloutEye = camera) {
     const game = this.game;
     if (!game) return;
     this.time += dt;
@@ -170,6 +176,12 @@ export class Presenter {
       else if (game.nearAI.pose.ballInHand) pos = this.nearBody.tossHand(_bp);
     } else if (game.ballHeld === FAR && game.far.pose.ballInHand) pos = this.farBody.tossHand(_bp);
     this.ballView.update(pos, spin, dt, !!pos);
+    if (this.minBallPixels > 0 && pos) {
+      const d = Math.max(0.1, camera.position.distanceTo(pos));
+      const px = (BALL.radius / d) * (this.viewportHeight / 2) / Math.tan(((camera.fov || 50) * Math.PI) / 360);
+      const k = this.minBallPixels / px;
+      this.ballView.mesh.scale.setScalar(k > 1 ? Math.min(3.5, k) : 1);
+    } else this.ballView.mesh.scale.setScalar(1);
 
     // scoreboard: repaint when the board changed, but not on a hit frame
     if (game.board.version !== this._boardVersion && this.time - this._lastHitAt > 0.2) {
@@ -180,7 +192,7 @@ export class Presenter {
     this.scoreboard.draw();
 
     this._updateRing(dt);
-    this.callout.update(dt, camera);
+    this.callout.update(dt, calloutEye);
     this.world.update(dt, this.time);
     this._listener(camera);
   }

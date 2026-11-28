@@ -312,6 +312,7 @@ export class RobotHuman {
     this._syncMount(game);
     const loco = shell.loco;
     const head = loco.headWorld(_h);
+    head.y = shell.rig.position.y + this.headY; // its own head height (Locomotion's starts at a default)
 
     if (this._wantPlan) {
       this._wantPlan = false;
@@ -403,7 +404,10 @@ export class RobotHuman {
       this.letGo++;
       return; // watch it go out
     }
-    const tEnd = bounces[1] ? bounces[1].t - 0.02 : pred.duration;
+    // before the second bounce, and before the ball reaches a wall (it's dead then)
+    const wall = pred.events.find((e) => e.type === 'wall');
+    let tEnd = bounces[1] ? bounces[1].t - 0.02 : pred.duration;
+    if (wall) tEnd = Math.min(tEnd, wall.t - 0.05);
     const bounds = game._boundsNormal;
     let best = null;
     for (let t = b1.t + 0.03; t < tEnd; t += 1 / 120) {
@@ -438,7 +442,7 @@ export class RobotHuman {
     const plan = this._solve(game, contact, target, clearance, {
       topspinRpm: 1400,
       sigma: best.fh ? -this.side : this.side,
-      kt: 0.42,
+      kt: 0.6, // low-to-high: the racket path climbs ~30 deg across the face
       radial: new THREE.Vector3(s, 0, 0),
       uRef: UP,
     });
@@ -487,6 +491,7 @@ export class RobotHuman {
     const target = new THREE.Vector3(xs * (0.7 + this.rng() * 2.6), 0, -(4.5 + this.rng() * 1.3));
     const clearance = first ? 0.25 + this.rng() * 0.2 : 0.55 + this.rng() * 0.25;
     const plan = this._solve(game, contact, target, clearance, {
+      maxSpeed: 60,
       topspinRpm: first ? 300 : 1800,
       sigma: -this.side,
       kt: first ? 0.08 : 0.3,
@@ -513,9 +518,12 @@ export class RobotHuman {
     let plan = null;
     const comps = {};
     for (let it = 0; it < 4; it++) {
-      const sol =
-        solveShotByClearance({ from: contact.position, target, clearance, topspin: top, sidespin: side, gyro, surface }) ||
-        solveShotByClearance({ from: contact.position, target, clearance: clearance + 0.5, topspin: top, sidespin: side, gyro, surface });
+      // a person loops the ball higher rather than hit a 150 km/h drive from deep
+      let sol = null;
+      for (const extra of [0, 0.5, 1.0, 1.6]) {
+        sol = solveShotByClearance({ from: contact.position, target, clearance: clearance + extra, topspin: top, sidespin: side, gyro, surface });
+        if (sol && sol.speed <= (o.maxSpeed ?? 40)) break;
+      }
       if (!sol) return plan;
       const imp = solveRacketForShot({
         Pc: contact.position,

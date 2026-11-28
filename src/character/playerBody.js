@@ -8,6 +8,10 @@
 //                 the string-bed centre on pose.stroke.contactPoint at t = 0
 //   feet        : world-planted stepping (no skating) + two-bone leg IK
 //   head        : tracks pose.lookAt within neck limits, still on the contact
+//   hands       : grip / open / cup shapes blended per hand from what the body
+//                 is doing (racket hold, ball in hand, toss, balance arm, fist)
+//   wrist       : the solver swivels the elbow (and re-aims a free off hand)
+//                 so the hand stays inside a real wrist's range
 //
 // Layers are cross-faded through a snapshot of the last output, so changes of
 // action never pop. All animation is computed in body space (x toward the
@@ -107,6 +111,12 @@ export class PlayerBody {
     this.mesh = body.mesh;
     this.bones = body.bones;
     this.triangles = body.triangles;
+    // hand shapes: [grip, open, cup] weights per hand, hitting hand first
+    this.hands = body.hands;
+    this.handWeights = [new Float32Array([1, 0, 0]), new Float32Array([1, 0, 0])];
+    this.handShown = [new Float32Array([1, 0, 0]), new Float32Array([1, 0, 0])];
+    this.offFree = { cup: 0, fist: 0 }; // smoothed free-hand intent
+    this._handRange = { start: 0, count: 0 };
     for (const b of this.bones) this.rig.add(b);
     this.rig.add(this.mesh);
     this.ownRacket = !racketMesh;
@@ -206,9 +216,14 @@ export class PlayerBody {
     // --- head look-at (body space, relative to the chest)
     this.updateLook(dt, pose);
 
+    // --- hand shapes (the cup also turns the palm up in the solver)
+    this.updateHands(dt, pose, s);
+
     // --- solve and write the rig
+    this.solver.dt = jumped ? 1 : dt;
     this.solver.solve(this.out, this.stepper.out[0], this.stepper.out[1], this.headYaw, this.headPitch);
     this.writeRig();
+    this.writeHands();
     this.started = true;
   }
 
@@ -254,6 +269,71 @@ export class PlayerBody {
   }
 
   // --- internals ----------------------------------------------------------------
+  // Hand pose targets. Hitting hand: always round the handle. Off hand: on
+  // the racket (throat / two-handed grip) -> grip; holding the ball before the
+  // toss leaves it -> cup; celebrating -> fist (the grip shape); otherwise
+  // open (running, balance arm, after the toss).
+  updateHands(dt, pose, s) {
+    const L = this.stroke;
+    let cup = 0;
+    let fist = 0;
+    if (this.strokeOn && L.def) {
+      if (L.type === 'serve') cup = s.t < -STROKES.serve.release ? 1 : 0;
+    } else {
+      cup = pose.ballInHand ? 1 : 0;
+      fist = this.base.weights.celebrate || 0;
+    }
+    const F = this.offFree;
+    const k = this.started ? 1 - Math.exp(-28 * dt) : 1;
+    F.cup += (cup - F.cup) * k;
+    F.fist += (fist - F.fist) * k;
+    const on = clamp(this.out.offOnRacket, 0, 1);
+    const w = this.handWeights[1];
+    w[0] = on + (1 - on) * F.fist;
+    w[2] = (1 - on) * F.cup * (1 - F.fist);
+    w[1] = Math.max(0, 1 - w[0] - w[2]);
+    this.solver.offCup = F.cup * (1 - F.fist);
+  }
+
+  // Blends the hand vertices (only when a weight changed).
+  writeHands() {
+    const g = this.mesh.geometry;
+    const P = g.attributes.position;
+    const N = g.attributes.normal;
+    let changed = false;
+    for (let h = 0; h < this.hands.length; h++) {
+      const w = this.handWeights[h];
+      const shown = this.handShown[h];
+      if (Math.abs(w[0] - shown[0]) + Math.abs(w[1] - shown[1]) + Math.abs(w[2] - shown[2]) < 0.004) continue;
+      shown.set(w);
+      const H = this.hands[h];
+      const a = H.shapes.grip;
+      const b = H.shapes.open;
+      const c = H.shapes.cup;
+      const pa = P.array;
+      const na = N.array;
+      const o = H.from * 3;
+      const n = (H.to - H.from) * 3;
+      for (let i = 0; i < n; i++) {
+        pa[o + i] = a.pos[i] * w[0] + b.pos[i] * w[1] + c.pos[i] * w[2];
+        na[o + i] = a.nrm[i] * w[0] + b.nrm[i] * w[1] + c.nrm[i] * w[2];
+      }
+      changed = true;
+    }
+    if (changed) {
+      // one range over both hands (contiguous), reused: no allocation
+      const r = this._handRange;
+      r.start = this.hands[0].from * 3;
+      r.count = (this.hands[this.hands.length - 1].to - this.hands[0].from) * 3;
+      P.updateRanges.length = 0;
+      P.updateRanges.push(r);
+      P.needsUpdate = true;
+      N.updateRanges.length = 0;
+      N.updateRanges.push(r);
+      N.needsUpdate = true;
+    }
+  }
+
   startFade(dur) {
     this.from.copy(this.out);
     this.fade = 0;
@@ -270,7 +350,8 @@ export class PlayerBody {
     const p = this.out;
     SkeletonSolver.ankleOf(this.stepper.out[0], _ank[0]);
     SkeletonSolver.ankleOf(this.stepper.out[1], _ank[1]);
-    _qh.copy(p.racketQuat).multiply(_qg.copy(p.gripQuat).invert());
+    // (with the solver's current regrip about the handle)
+    _qh.copy(p.racketQuat).multiply(_qy.setFromAxisAngle(_Y, this.solver.psi[0])).multiply(_qg.copy(p.gripQuat).invert());
     _wr.set(DIM.palm[0], DIM.palm[1], DIM.palm[2]).applyQuaternion(_qh);
     _wr.subVectors(p.racketPos, _wr); // wrist target
     const reach = (DIM.upperArm + DIM.forearm) * 0.994;

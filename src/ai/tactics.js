@@ -61,12 +61,14 @@ export function returnPosition(side, serveSide, serveNumber, prof, out) {
   const sz = -zs * (COURT.halfLength + 0.1);
   const depth = COURT.halfLength + prof.returnDepth[serveNumber >= 2 ? 1 : 0];
   const zLine = zs * depth;
-  const boxSign = box.xMin < -1 ? -1 : 1; // which side of the centre line the box is
-  const tX = 0.05 * boxSign;
-  const wideX = boxSign * COURT.singlesHalf;
-  const deep = zs * (COURT.serviceLine - 0.3);
-  const wideZ = zs * (COURT.serviceLine - 1.4);
-  const x = bisectorX(sx, sz, tX, deep, wideX, wideZ, zLine);
+  const boxSign = box.xMin < -1 ? -1 : 1;
+  // the extremes a server really uses: T just inside the centre line, wide
+  // half a metre inside the sideline and a little short
+  const tX = 0.3 * boxSign;
+  const tZ = zs * (COURT.serviceLine - 0.6);
+  const wideX = boxSign * (COURT.singlesHalf - 0.5);
+  const wideZ = zs * (COURT.serviceLine - 1.1);
+  const x = bisectorX(sx, sz, tX, tZ, wideX, wideZ, zLine);
   return out.set(x, 0, zLine);
 }
 

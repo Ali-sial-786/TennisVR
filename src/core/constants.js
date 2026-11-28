@@ -67,19 +67,23 @@ export const BALL_AREA = Math.PI * BALL.radius * BALL.radius;
 
 export const AIR = Object.freeze({
   density: 1.21, // kg/m^3 at about 20 C, sea level
+  cd: 0.55, // drag coefficient of a new ball (flat across rally speeds)
+  clMax: 0.35, // lift coefficient cap; CL = S / (2S + 1), S = R w / v
+  spinDecay: 0.0067, // 1/m: dw/dt = -spinDecay * v * w
 });
 
 export const GRAVITY = 9.81;
 export const GRAVITY_VEC = Object.freeze(new THREE.Vector3(0, -GRAVITY, 0));
 
 // Court surfaces. `cor` is the vertical coefficient of restitution for a
-// medium-speed bounce, `mu` the sliding friction coefficient, `corX` the
-// tangential restitution when the ball grips. See src/physics/bounce.js.
-// (ITF court pace rating: CPR = 100 (1 - mu) + 150 (0.81 - cor).)
+// medium-speed oblique bounce, `mu` the sliding friction coefficient, `corX`
+// the tangential restitution when the ball grips. See src/physics/bounce.js.
+// ITF court pace rating: CPR = 100 (1 - mu) + 150 (0.81 - cor), which puts
+// these at 41.5 (hard, medium-fast), 22 (clay, slow) and 46.5 (grass, fast).
 export const SURFACES = Object.freeze({
-  hard: Object.freeze({ id: 'hard', name: 'Hard court', cor: 0.79, mu: 0.66, corX: 0.1, court: 0x2f5f9e, surround: 0x2d7a55, line: 0xf4f4f0 }),
-  clay: Object.freeze({ id: 'clay', name: 'Clay', cor: 0.84, mu: 0.8, corX: 0.1, court: 0xc2603a, surround: 0xb5562f, line: 0xf2ede4 }),
-  grass: Object.freeze({ id: 'grass', name: 'Grass', cor: 0.74, mu: 0.55, corX: 0.1, court: 0x4c8c3a, surround: 0x3f7d31, line: 0xf6f6f2 }),
+  hard: Object.freeze({ id: 'hard', name: 'Hard court', cor: 0.8, mu: 0.6, corX: 0.1, court: 0x2f5f9e, surround: 0x2d7a55, line: 0xf4f4f0 }),
+  clay: Object.freeze({ id: 'clay', name: 'Clay', cor: 0.83, mu: 0.75, corX: 0.1, court: 0xc2603a, surround: 0xb5562f, line: 0xf2ede4 }),
+  grass: Object.freeze({ id: 'grass', name: 'Grass', cor: 0.78, mu: 0.58, corX: 0.05, court: 0x4c8c3a, surround: 0x3f7d31, line: 0xf6f6f2 }),
 });
 
 export const rpm = (radPerSec) => (radPerSec * 60) / (2 * Math.PI);

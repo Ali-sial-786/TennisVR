@@ -1,0 +1,186 @@
+// Tennis ball flight through still air: gravity, aerodynamic drag, Magnus lift
+// from spin, and the slow decay of spin from skin friction on the felt.
+//
+// Why these models (see the physics reference, section 2):
+//   drag    F_D = -1/2 rho A C_D |v| v, with a constant C_D = 0.55. Flight
+//           measurements on new balls show C_D flat across rally speeds and
+//           spins; 0.55 reproduces Cross's published trajectory tables.
+//   lift    F_L = 1/2 rho A C_L |v|^2 along (w x v)/|w x v|, the Magnus
+//           direction (topspin dips, backspin floats, sidespin curves). Only
+//           the spin component perpendicular to the velocity makes lift, so
+//           the spin parameter is S = R |w x v^| / |v| and
+//           C_L = min(clMax, S / (2S + 1)) (Cross & Lindsey).
+//   decay   dw/dt = -k |v| w (James & Haake found the spin-down rate scales
+//           with w * v), k = AIR.spinDecay.
+//
+// The integrator is classic 4th-order Runge-Kutta over (position, velocity,
+// spin). At the 2 ms sub-step the ball simulator uses it is accurate to well
+// under a micrometre per second of flight; at 1/240 s it is still far inside
+// any measurable error. Gravity-only motion is integrated exactly, so vacuum
+// tests conserve energy to rounding.
+//
+// Every hot function works on plain numbers and module-level scratch: no
+// allocations per call.
+import { AIR, BALL, BALL_AREA, GRAVITY } from '../core/constants.js';
+
+const R = BALL.radius;
+const M = BALL.mass;
+
+// Optional air model override (tests switch the air off). Any missing field
+// falls back to AIR, so {density: 0} is a vacuum and {spinDecay: 0} matches
+// Cross's tables, which ignore spin decay.
+//   env = { density, cd, clMax, spinDecay, gravity }
+export const VACUUM = Object.freeze({ density: 0, spinDecay: 0 });
+
+// Scratch: the derivative written by `deriv` (ax, ay, az, dwx, dwy, dwz)
+const D = new Float64Array(6);
+// Per-call constants resolved from env
+let kDrag = 0; // 1/2 rho A C_D / m   (1/m)
+let kLift = 0; // 1/2 rho A / m       (1/m)
+let clMax = AIR.clMax;
+let decay = AIR.spinDecay;
+let grav = GRAVITY;
+
+function useEnv(env) {
+  const rho = env.density ?? AIR.density;
+  const k = (0.5 * rho * BALL_AREA) / M;
+  kDrag = k * (env.cd ?? AIR.cd);
+  kLift = k;
+  clMax = env.clMax ?? AIR.clMax;
+  decay = env.spinDecay ?? AIR.spinDecay;
+  grav = env.gravity ?? GRAVITY;
+}
+
+// Lift coefficient for spin parameter S = R w_perp / v (Cross & Lindsey).
+export function liftCoefficient(S, cap = AIR.clMax) {
+  if (!(S > 0)) return 0;
+  const cl = S / (2 * S + 1);
+  return cl < cap ? cl : cap;
+}
+
+// Derivative of (velocity, spin) for the given velocity and spin.
+function deriv(vx, vy, vz, wx, wy, wz) {
+  const s2 = vx * vx + vy * vy + vz * vz;
+  const s = Math.sqrt(s2);
+  const kd = kDrag * s;
+  let ax = -kd * vx;
+  let ay = -grav - kd * vy;
+  let az = -kd * vz;
+  if (kLift > 0 && s > 1e-9) {
+    // w x v; its length is |w_perp| * s
+    const cx = wy * vz - wz * vy;
+    const cy = wz * vx - wx * vz;
+    const cz = wx * vy - wy * vx;
+    const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+    if (c > 1e-12) {
+      const S = (R * c) / s2;
+      let cl = S / (2 * S + 1);
+      if (cl > clMax) cl = clMax;
+      const f = (kLift * cl * s2) / c; // |a_L| / |w x v|
+      ax += f * cx;
+      ay += f * cy;
+      az += f * cz;
+    }
+  }
+  const dw = -decay * s;
+  D[0] = ax;
+  D[1] = ay;
+  D[2] = az;
+  D[3] = dw * wx;
+  D[4] = dw * wy;
+  D[5] = dw * wz;
+}
+
+// Aerodynamic coefficients at a given speed and perpendicular spin rate (rad/s).
+const _aero = { cd: AIR.cd, cl: 0, S: 0 };
+export function aero(speed, spinRate, out = _aero, env = AIR) {
+  const S = speed > 1e-9 ? (R * Math.abs(spinRate)) / speed : 0;
+  out.cd = env.cd ?? AIR.cd;
+  out.cl = liftCoefficient(S, env.clMax ?? AIR.clMax);
+  out.S = S;
+  return out;
+}
+
+// Total acceleration (gravity + drag + Magnus) of a ball in flight.
+export function acceleration(velocity, spin, out, env = AIR) {
+  useEnv(env);
+  deriv(velocity.x, velocity.y, velocity.z, spin.x, spin.y, spin.z);
+  return out.set(D[0], D[1], D[2]);
+}
+
+// Advances state = {position, velocity, spin} (THREE.Vector3s) by dt in place.
+export function stepFlight(state, dt, env = AIR) {
+  useEnv(env);
+  const p = state.position;
+  const v = state.velocity;
+  const w = state.spin;
+  const vx = v.x, vy = v.y, vz = v.z;
+  const wx = w.x, wy = w.y, wz = w.z;
+  const h2 = dt * 0.5;
+
+  deriv(vx, vy, vz, wx, wy, wz);
+  const a1x = D[0], a1y = D[1], a1z = D[2], b1x = D[3], b1y = D[4], b1z = D[5];
+
+  const v2x = vx + h2 * a1x, v2y = vy + h2 * a1y, v2z = vz + h2 * a1z;
+  deriv(v2x, v2y, v2z, wx + h2 * b1x, wy + h2 * b1y, wz + h2 * b1z);
+  const a2x = D[0], a2y = D[1], a2z = D[2], b2x = D[3], b2y = D[4], b2z = D[5];
+
+  const v3x = vx + h2 * a2x, v3y = vy + h2 * a2y, v3z = vz + h2 * a2z;
+  deriv(v3x, v3y, v3z, wx + h2 * b2x, wy + h2 * b2y, wz + h2 * b2z);
+  const a3x = D[0], a3y = D[1], a3z = D[2], b3x = D[3], b3y = D[4], b3z = D[5];
+
+  const v4x = vx + dt * a3x, v4y = vy + dt * a3y, v4z = vz + dt * a3z;
+  deriv(v4x, v4y, v4z, wx + dt * b3x, wy + dt * b3y, wz + dt * b3z);
+
+  const h6 = dt / 6;
+  p.x += h6 * (vx + 2 * v2x + 2 * v3x + v4x);
+  p.y += h6 * (vy + 2 * v2y + 2 * v3y + v4y);
+  p.z += h6 * (vz + 2 * v2z + 2 * v3z + v4z);
+  v.x = vx + h6 * (a1x + 2 * a2x + 2 * a3x + D[0]);
+  v.y = vy + h6 * (a1y + 2 * a2y + 2 * a3y + D[1]);
+  v.z = vz + h6 * (a1z + 2 * a2z + 2 * a3z + D[2]);
+  w.x = wx + h6 * (b1x + 2 * b2x + 2 * b3x + D[3]);
+  w.y = wy + h6 * (b1y + 2 * b2y + 2 * b3y + D[4]);
+  w.z = wz + h6 * (b1z + 2 * b2z + 2 * b3z + D[5]);
+  return state;
+}
+
+// Spin vector from the convention in the build contract, for a ball whose
+// horizontal direction of travel is `dirHorizontal` (y is ignored):
+//   topspin  > 0 : w = topspin * (up x d)      (backspin < 0)
+//   sidespin > 0 : w_y > 0, curves the ball to the LEFT of its travel
+//   gyro         : spin about d itself (rifle spin; no lift, but it makes a
+//                  kick serve jump sideways off the court)
+// All in rad/s.
+export function spinVector(dirHorizontal, topspin, sidespin = 0, out, gyro = 0) {
+  const dx = dirHorizontal.x;
+  const dz = dirHorizontal.z;
+  const h = Math.hypot(dx, dz);
+  if (h < 1e-12) return out.set(0, sidespin, 0);
+  const ux = dx / h;
+  const uz = dz / h;
+  // up x d = (dz, 0, -dx)
+  return out.set(topspin * uz + gyro * ux, sidespin, -topspin * ux + gyro * uz);
+}
+
+// Inverse of spinVector for a ball moving with `velocity` (HUD read-outs).
+// Returns {topspin, sidespin, gyro} in rad/s. Pass `out` to avoid allocating.
+export function spinComponents(velocity, spin, out = {}) {
+  const h = Math.hypot(velocity.x, velocity.z);
+  out.sidespin = spin.y;
+  if (h < 1e-12) {
+    out.topspin = Math.hypot(spin.x, spin.z);
+    out.gyro = 0;
+    return out;
+  }
+  const ux = velocity.x / h;
+  const uz = velocity.z / h;
+  out.topspin = spin.x * uz - spin.z * ux;
+  out.gyro = spin.x * ux + spin.z * uz;
+  return out;
+}
+
+// Drag-per-metre constant 1/2 rho A C_D / m for an env (used by rolling).
+export function dragConstant(env = AIR) {
+  return (0.5 * (env.density ?? AIR.density) * BALL_AREA * (env.cd ?? AIR.cd)) / M;
+}

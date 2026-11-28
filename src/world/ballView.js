@@ -1,0 +1,230 @@
+// What the player sees of the ball: an optic-yellow felt sphere whose seam
+// turns with the real spin, a soft blob shadow straight below it (the depth
+// cue that lets you judge height and bounce point in VR), and a faint motion
+// streak that appears only for fast balls. A little emissive keeps the ball
+// bright against dark windscreens and in shade.
+import * as THREE from 'three';
+import { BALL } from '../core/constants.js';
+import { makeCanvas, makeRng, canvasTexture } from './textures.js';
+
+const OPTIC = 0xd6f03c;
+
+function feltTexture() {
+  const W = 512;
+  const H = 256;
+  const c = makeCanvas(W, H);
+  const g = c.getContext('2d');
+  const rng = makeRng(808);
+  g.fillStyle = '#d4ee3a';
+  g.fillRect(0, 0, W, H);
+  // fuzz: random fibres in slightly lighter / darker yellow-green
+  for (let i = 0; i < 9000; i++) {
+    const x = rng() * W;
+    const y = rng() * H;
+    const a = rng() * Math.PI;
+    const l = 1 + rng() * 3.5;
+    g.strokeStyle = rng() < 0.5 ? `rgba(245,255,140,${0.25 + rng() * 0.3})` : `rgba(150,175,20,${0.2 + rng() * 0.25})`;
+    g.lineWidth = 0.8;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+    g.stroke();
+  }
+  // seam: the classic two-lobe curve on the unit sphere,
+  //   (a cos t + b cos 3t, a sin t - b sin 3t, 2 sqrt(ab) sin 2t), a + b = 1,
+  // with its third axis mapped to the sphere's pole axis (stays within ±60°
+  // latitude so the equirect distortion is mild). Stamped as ellipses that
+  // widen with 1/sin(theta) to stay a constant width on the sphere.
+  const bb = 0.28;
+  const aa = 1 - bb;
+  const cc = 2 * Math.sqrt(aa * bb);
+  const width = 0.085; // radians of half-width (≈ 2.8 mm on the ball)
+  const stamp = (style, scale) => {
+    g.fillStyle = style;
+    for (let i = 0; i < 2400; i++) {
+      const t = (i / 2400) * Math.PI * 2;
+      const x = aa * Math.cos(t) + bb * Math.cos(3 * t);
+      const z = aa * Math.sin(t) - bb * Math.sin(3 * t);
+      const y = cc * Math.sin(2 * t);
+      // SphereGeometry: x = -cos(phi) sin(theta), y = cos(theta), z = sin(phi) sin(theta)
+      const theta = Math.acos(Math.max(-1, Math.min(1, y)));
+      let phi = Math.atan2(z, -x);
+      if (phi < 0) phi += Math.PI * 2;
+      const px = (phi / (Math.PI * 2)) * W;
+      const py = (theta / Math.PI) * H;
+      const ry = ((width * scale) / Math.PI) * H;
+      const rx = ry / Math.max(0.3, Math.sin(theta));
+      for (const off of [-W, 0, W]) {
+        g.beginPath();
+        g.ellipse(px + off, py, rx, ry, 0, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  };
+  stamp('rgba(150,170,60,0.5)', 1.35); // soft shadow either side of the seam
+  stamp('#f4f6ea', 1.0);
+  stamp('rgba(205,210,190,0.9)', 0.35); // groove
+  return canvasTexture(c, { anisotropy: 4 });
+}
+
+function blobTexture() {
+  const N = 64;
+  const c = makeCanvas(N, N);
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
+  gr.addColorStop(0, 'rgba(0,0,0,1)');
+  gr.addColorStop(0.35, 'rgba(0,0,0,0.8)');
+  gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, N, N);
+  return canvasTexture(c, { anisotropy: 1 });
+}
+
+const streakVert = /* glsl */ `
+uniform vec3 uHead;
+uniform vec3 uTail;
+uniform float uRadius;
+attribute float aT;
+attribute float aSide;
+varying float vT;
+varying float vSide;
+void main() {
+  vec3 h = (viewMatrix * vec4(uHead, 1.0)).xyz;
+  vec3 t = (viewMatrix * vec4(uTail, 1.0)).xyz;
+  vec3 p = mix(t, h, aT);
+  vec3 dir = h - t;
+  float len = length(dir);
+  dir = len > 1e-5 ? dir / len : vec3(0.0, 1.0, 0.0);
+  vec3 side = normalize(cross(dir, normalize(-p)) + vec3(1e-6));
+  float r = uRadius * mix(0.25, 0.95, aT);
+  p += side * aSide * r;
+  vT = aT;
+  vSide = aSide;
+  gl_Position = projectionMatrix * vec4(p, 1.0);
+}
+`;
+const streakFrag = /* glsl */ `
+uniform float uOpacity;
+uniform vec3 uColor;
+varying float vT;
+varying float vSide;
+void main() {
+  float a = uOpacity * vT * vT * (1.0 - vSide * vSide);
+  gl_FragColor = vec4(uColor, a);
+  #include <colorspace_fragment>
+}
+`;
+
+const _dq = new THREE.Quaternion();
+const _axis = new THREE.Vector3();
+const _vel = new THREE.Vector3();
+
+export class BallView {
+  constructor(scene) {
+    this.group = new THREE.Group();
+    this.group.name = 'ball-view';
+    if (scene) scene.add(this.group);
+
+    const map = feltTexture();
+    this.material = new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.32 });
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(BALL.radius, 24, 16), this.material);
+    this.mesh.name = 'ball';
+    this.group.add(this.mesh);
+
+    this.shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
+    );
+    this.shadow.name = 'ball-shadow';
+    this.shadow.renderOrder = 3;
+    this.group.add(this.shadow);
+
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.Float32BufferAttribute(new Array(18).fill(0), 3));
+    sg.setAttribute('aT', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 1], 1));
+    sg.setAttribute('aSide', new THREE.Float32BufferAttribute([-1, 0, 1, -1, 0, 1], 1));
+    sg.setIndex([0, 3, 1, 1, 3, 4, 1, 4, 2, 2, 4, 5]);
+    this.streakUniforms = {
+      uHead: { value: new THREE.Vector3() },
+      uTail: { value: new THREE.Vector3() },
+      uRadius: { value: BALL.radius },
+      uOpacity: { value: 0 },
+      uColor: { value: new THREE.Color(0xeaff8a) },
+    };
+    this.streak = new THREE.Mesh(
+      sg,
+      new THREE.ShaderMaterial({ uniforms: this.streakUniforms, vertexShader: streakVert, fragmentShader: streakFrag, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.streak.frustumCulled = false;
+    this.streak.renderOrder = 4;
+    this.streak.name = 'ball-streak';
+    this.group.add(this.streak);
+
+    this.prev = new THREE.Vector3();
+    this.velocity = new THREE.Vector3();
+    this.hasPrev = false;
+    this.maxSpinStep = 0.9; // rad per frame: above this the seam would strobe
+    this.groundY = 0;
+  }
+
+  // position: Vector3 (world); spin: angular velocity Vector3 (rad/s, world);
+  // dt: frame time (s); visible: boolean.
+  update(position, spin, dt, visible = true) {
+    const show = !!visible && !!position;
+    this.mesh.visible = this.shadow.visible = show;
+    if (!show) {
+      this.streak.visible = false;
+      this.hasPrev = false;
+      return;
+    }
+    this.mesh.position.copy(position);
+
+    // visual rotation from the spin vector: q <- dq(omega * dt) * q
+    if (spin && dt > 0) {
+      const w = spin.length();
+      if (w > 1e-4) {
+        const step = Math.min(w * dt, this.maxSpinStep);
+        _dq.setFromAxisAngle(_axis.copy(spin).divideScalar(w), step);
+        this.mesh.quaternion.premultiply(_dq);
+      }
+    }
+
+    // velocity from motion (smoothed); a jump means a new ball / reset
+    if (this.hasPrev && dt > 0) {
+      _vel.subVectors(position, this.prev).divideScalar(dt);
+      if (_vel.lengthSq() > 120 * 120) this.velocity.set(0, 0, 0);
+      else this.velocity.lerp(_vel, 0.6);
+    } else this.velocity.set(0, 0, 0);
+    this.prev.copy(position);
+    this.hasPrev = true;
+
+    // blob shadow straight down: grows and fades with height
+    const h = Math.max(0, position.y - this.groundY - BALL.radius);
+    const size = BALL.radius * 2.3 * (1 + h * 0.55);
+    this.shadow.position.set(position.x, this.groundY + 0.003, position.z);
+    this.shadow.scale.set(size, 1, size);
+    this.shadow.material.opacity = 0.62 / (1 + h * 0.9 + h * h * 0.08);
+
+    // streak only for fast balls (> ~15 m/s), short and faint
+    const speed = this.velocity.length();
+    const k = THREE.MathUtils.smoothstep(speed, 15, 32);
+    if (k > 0.001) {
+      this.streak.visible = true;
+      const len = Math.min(0.9, speed * 0.018);
+      this.streakUniforms.uHead.value.copy(position);
+      this.streakUniforms.uTail.value.copy(position).addScaledVector(this.velocity, -len / speed);
+      this.streakUniforms.uOpacity.value = 0.38 * k;
+    } else this.streak.visible = false;
+  }
+
+  dispose() {
+    this.group.removeFromParent();
+    this.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        if (o.material.map) o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+  }
+}

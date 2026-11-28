@@ -54,19 +54,20 @@ export class VRMenu {
     beam.translate(0, 0, -0.5);
     this.laser = new THREE.Mesh(
       beam,
-      new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }),
+      // white, so it stays visible over the accent-coloured hovered button
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }),
     );
     this.laser.renderOrder = 991;
     this.laser.frustumCulled = false;
 
     this.cursor = new THREE.Mesh(
-      new THREE.CircleGeometry(0.011, 24),
+      new THREE.CircleGeometry(0.009, 24),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, toneMapped: false }),
     );
     this.cursor.renderOrder = 992;
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.011, 0.016, 24),
-      new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, depthWrite: false, toneMapped: false }),
+      new THREE.RingGeometry(0.009, 0.014, 24),
+      new THREE.MeshBasicMaterial({ color: 0x0b1220, transparent: true, depthWrite: false, toneMapped: false }),
     );
     ring.renderOrder = 992;
     this.cursor.add(ring);
@@ -185,7 +186,7 @@ export class VRMenu {
     this.laser.position.copy(_o);
     this.laser.quaternion.copy(aimPoseWorld.quaternion);
     this.laser.scale.set(1, 1, length);
-    this.laser.material.opacity = onPanel ? 0.9 : 0.35;
+    this.laser.material.opacity = onPanel ? 0.8 : 0.3;
     this.cursor.visible = onPanel;
 
     this._setHover(idx);
@@ -239,8 +240,8 @@ export class VRMenu {
 
     // panel
     const grad = g.createLinearGradient(0, 0, 0, PX);
-    grad.addColorStop(0, 'rgba(18, 28, 46, 0.97)');
-    grad.addColorStop(1, 'rgba(9, 14, 24, 0.97)');
+    grad.addColorStop(0, '#121c2e');
+    grad.addColorStop(1, '#090e18');
     g.fillStyle = grad;
     roundRect(g, 0, 0, PX, PX, 56);
     g.fill();
@@ -254,13 +255,13 @@ export class VRMenu {
     g.textAlign = 'left';
     g.font = `800 64px ${FONT}`;
     g.fillStyle = '#ffffff';
-    g.fillText('Tennis', SIDE + 88, 86);
+    g.fillText('Tennis', SIDE + 88, 80);
     const tw = g.measureText('Tennis').width;
     g.fillStyle = ACCENT;
-    g.fillText('VR', SIDE + 88 + tw, 86);
+    g.fillText('VR', SIDE + 88 + tw, 80);
     g.font = `600 36px ${FONT}`;
     g.fillStyle = '#93a1b3';
-    g.fillText(this.title, SIDE + 90, 136);
+    g.fillText(this.title, SIDE + 90, 138);
     g.fillStyle = 'rgba(255,255,255,0.08)';
     g.fillRect(SIDE, TOP - 26, PX - SIDE * 2, 3);
 

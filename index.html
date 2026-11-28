@@ -68,9 +68,9 @@
         transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s;
       }
       .panel-hidden #panel { transform: translateX(calc(-100% - 24px)); opacity: 0; pointer-events: none; }
-      .scroll { overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 18px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; }
+      .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 22px 18px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; }
 
-      header.brand { display: flex; align-items: center; gap: 12px; }
+      header.brand { flex: none; display: flex; align-items: center; gap: 12px; padding: 18px 22px 14px; border-bottom: 1px solid var(--line); }
       .logo { width: 44px; height: 44px; flex: none; filter: drop-shadow(0 4px 12px rgba(217, 242, 62, 0.35)); }
       h1 { margin: 0; font-size: 26px; line-height: 1.1; letter-spacing: -0.01em; font-weight: 800; }
       h1 span { color: var(--accent); }
@@ -237,9 +237,10 @@
       @media (max-width: 520px) {
         :root { --pw: calc(100vw - 20px); }
         #panel { left: 10px; top: 10px; bottom: 10px; }
-        .scroll { padding: 18px 16px 16px; }
+        .scroll { padding: 2px 16px 16px; }
+        header.brand { padding: 14px 16px 12px; }
         header.brand { padding-right: 44px; }
-        #toggle { top: 22px; left: calc(10px + var(--pw) - 50px); }
+        #toggle { top: 26px; left: calc(10px + var(--pw) - 52px); }
         .panel-hidden #toggle { left: 10px; top: 10px; }
         h1 { font-size: 24px; }
         .controls th { width: 42%; }
@@ -259,20 +260,20 @@
     </button>
 
     <section id="panel" aria-label="TennisVR">
+      <header class="brand">
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <radialGradient id="felt" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#f1ff7a" /><stop offset="1" stop-color="#b7d61c" /></radialGradient>
+          </defs>
+          <circle cx="32" cy="32" r="30" fill="url(#felt)" />
+          <path d="M9 15c13 8 13 26 0 34M55 15c-13 8-13 26 0 34" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" />
+        </svg>
+        <div>
+          <h1>Tennis<span>VR</span></h1>
+          <p class="tag">Real tennis · Meta Quest 3</p>
+        </div>
+      </header>
       <div class="scroll">
-        <header class="brand">
-          <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
-            <defs>
-              <radialGradient id="felt" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#f1ff7a" /><stop offset="1" stop-color="#b7d61c" /></radialGradient>
-            </defs>
-            <circle cx="32" cy="32" r="30" fill="url(#felt)" />
-            <path d="M9 15c13 8 13 26 0 34M55 15c-13 8-13 26 0 34" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" />
-          </svg>
-          <div>
-            <h1>Tennis<span>VR</span></h1>
-            <p class="tag">Real tennis · Meta Quest 3</p>
-          </div>
-        </header>
 
         <p class="pitch">
           Step onto a show court and play real tennis. Your controller is the racket, so every
@@ -406,7 +407,7 @@
         </fieldset>
 
         <footer>
-          <p>Best in the Meta Quest Browser. Clear a space of about 2 × 2 m before you play.</p>
+          <p>Best in the Meta Quest Browser. Clear a space of about 2&nbsp;×&nbsp;2&nbsp;m before you play.</p>
           <p>Settings are saved on this device. Links can preset them, e.g. <code>?surface=clay&amp;difficulty=pro</code>.</p>
         </footer>
       </div>

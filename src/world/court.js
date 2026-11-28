@@ -1,0 +1,567 @@
+// The playing surface: one big quad from wall to wall with
+//   - a per-surface colour map (court + surround, wear, stripes, scuffs),
+//   - a tiling detail map for close-up grain (acrylic sand, clay grit, grass),
+//   - a baked shadow map (R = sun visibility, G = ambient occlusion) so the
+//     net, walls, chair and benches feel grounded with no shadow maps at run time,
+//   - court lines evaluated ANALYTICALLY in the fragment shader, box-filtered
+//     against the pixel footprint. In VR the lines are seen at grazing angles
+//     from 2 to 30 m; a filtered analytic line stays razor sharp up close and
+//     fades smoothly with distance instead of shimmering or z-fighting.
+import * as THREE from 'three';
+import { COURT, NET, SURFACES, netHeightAt } from '../core/constants.js';
+import { makeRng, makeCanvas, canvasTexture, shade, blob, grainPattern, hex, fbmTile } from './textures.js';
+import { WALL, shadowOffset, UMPIRE, BENCHES, LINE_CHAIRS } from './layout.js';
+
+const W = WALL.x;
+const L = WALL.z;
+
+// Per-surface shading parameters (detail strength, line dust, ...).
+export const SURFACE_LOOK = Object.freeze({
+  hard: { detailScale: 1.7, detail: 0.1, detail2: 0.05, lineDust: 0.0, windscreen: 0x16294a, markColor: 0xd8dcc8 },
+  clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x1c3a2a, markColor: 0x7a2c14 },
+  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3626, markColor: 0x2c5222 },
+});
+
+// Line rectangles in |x|,|z| space (mirror symmetric). Lower bounds are
+// negative for lines that straddle an axis so the box filter stays exact.
+// ITF: measurements are to the outside of the lines (centre service line is centred).
+function lineRects() {
+  const { halfLength: hl, singlesHalf: sh, doublesHalf: dh, serviceLine: sl, lineWidth: lw, baselineWidth: bw, centreMark: cm } = COURT;
+  const r = (x0, x1, z0, z1) => new THREE.Vector4(x0, x1, z0, z1);
+  return [
+    r(-dh, dh, hl - bw, hl), // baselines
+    r(dh - lw, dh, -hl, hl), // doubles sidelines
+    r(sh - lw, sh, -hl, hl), // singles sidelines
+    r(-sh, sh, sl - lw, sl), // service lines
+    r(-lw / 2, lw / 2, -sl, sl), // centre service line
+    r(-lw / 2, lw / 2, hl - bw - cm, hl - bw + 0.001), // centre marks
+  ];
+}
+
+const groundVert = /* glsl */ `
+varying vec2 vCourt;
+`;
+const groundFragPars = /* glsl */ `
+varying vec2 vCourt;
+uniform sampler2D uDetail;
+uniform sampler2D uShadow;
+uniform float uDetailScale;
+uniform vec3 uDetailAmt; // fine, medium, line dust
+uniform vec3 uLineColor;
+uniform vec4 uLines[6];
+uniform vec2 uHalf;
+float boxCov(float p, float a, float b, float w) {
+  float h = 0.5 * w;
+  return clamp((min(p + h, b) - max(p - h, a)) / w, 0.0, 1.0);
+}
+float courtLines(vec2 p) {
+  vec2 dx = dFdx(p);
+  vec2 dy = dFdy(p);
+  // pixel footprint per axis, slightly widened to kill crawl at grazing angles
+  vec2 w = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))) * 1.25, vec2(1e-4));
+  vec2 a = abs(p);
+  if (a.x > 5.6 || a.y > 12.0) return 0.0;
+  float c = 0.0;
+  for (int i = 0; i < 6; i++) {
+    vec4 r = uLines[i];
+    c = max(c, boxCov(a.x, r.x, r.y, w.x) * boxCov(a.y, r.z, r.w, w.y));
+  }
+  return c;
+}
+`;
+const groundFragMap = /* glsl */ `
+#include <map_fragment>
+{
+  vec2 cp = vCourt;
+  float d1 = texture2D(uDetail, cp * uDetailScale).r;
+  float d2 = texture2D(uDetail, cp * (uDetailScale * 0.137) + vec2(0.31, 0.77)).g;
+  diffuseColor.rgb *= 1.0 + (d1 - 0.5) * uDetailAmt.x + (d2 - 0.5) * uDetailAmt.y;
+  float cov = courtLines(cp);
+  float dust = uDetailAmt.z * smoothstep(0.3, 0.8, d2 * 0.7 + d1 * 0.5);
+  vec3 lc = mix(uLineColor, diffuseColor.rgb * 1.6, dust);
+  diffuseColor.rgb = mix(diffuseColor.rgb, lc, cov);
+}
+`;
+const groundFragLight = /* glsl */ `
+{
+  vec2 suv = vec2((vCourt.x + uHalf.x) / (2.0 * uHalf.x), 1.0 - (vCourt.y + uHalf.y) / (2.0 * uHalf.y));
+  vec3 sh = texture2D(uShadow, suv).rgb;
+  reflectedLight.directDiffuse *= sh.r;
+  reflectedLight.indirectDiffuse *= sh.g;
+}
+#include <aomap_fragment>
+`;
+
+// ---------------------------------------------------------------- painting
+
+function worldCanvas(cw, ch) {
+  const c = makeCanvas(cw, ch);
+  const g = c.getContext('2d');
+  // draw in metres: x right, z down (canvas top = far end, z = -L)
+  g.setTransform(cw / (2 * W), 0, 0, ch / (2 * L), cw / 2, ch / 2);
+  return { c, g, ppm: cw / (2 * W) };
+}
+
+function fillCourt(g, s) {
+  g.fillStyle = hex(s.surround);
+  g.fillRect(-W, -L, 2 * W, 2 * L);
+  g.fillStyle = hex(s.court);
+  g.fillRect(-COURT.doublesHalf, -COURT.halfLength, COURT.doublesWidth, COURT.length);
+}
+
+function tonal(g, rng, n, rMin, rMax, alpha) {
+  for (let i = 0; i < n; i++) {
+    const light = rng() < 0.5;
+    const r = rMin + rng() * (rMax - rMin);
+    blob(g, (rng() * 2 - 1) * W, (rng() * 2 - 1) * L, r, r * (0.5 + rng() * 0.8), light ? 'rgba(255,255,255,A)' : 'rgba(0,0,0,A)', alpha * (0.5 + rng()), rng() * 3);
+  }
+}
+
+// Around-the-baseline positions where players stand and push off.
+function baselineSpot(rng, end, spreadX = 2.6, depth = 1.6) {
+  const x = (rng() + rng() + rng() - 1.5) * spreadX;
+  const z = end * (COURT.halfLength + (rng() * 1.3 - 0.35) * depth);
+  return [x, z];
+}
+
+function paintHard(g, s, rng, ppm) {
+  fillCourt(g, s);
+  tonal(g, rng, 70, 0.8, 3.5, 0.025);
+  // worn acrylic behind the baselines (lighter, slightly grey)
+  for (const end of [-1, 1]) {
+    blob(g, 0, end * 12.5, 3.2, 1.5, 'rgba(200,210,220,A)', 0.1);
+    blob(g, 0, end * 12.1, 1.5, 0.7, 'rgba(210,215,225,A)', 0.08);
+    // rubber sole marks: short dark curved strokes
+    for (let i = 0; i < 140; i++) {
+      const [x, z] = baselineSpot(rng, end, 3.2, 2.2);
+      g.strokeStyle = `rgba(20,24,30,${0.05 + rng() * 0.12})`;
+      g.lineWidth = 0.025 + rng() * 0.05;
+      g.beginPath();
+      const a = rng() * Math.PI * 2;
+      const len = 0.15 + rng() * 0.6;
+      g.moveTo(x, z);
+      g.quadraticCurveTo(x + Math.cos(a) * len * 0.5 + (rng() - 0.5) * 0.2, z + Math.sin(a) * len * 0.5, x + Math.cos(a) * len, z + Math.sin(a) * len);
+      g.stroke();
+    }
+  }
+  // ball fuzz scuffs: faint yellow-grey smudges where balls land
+  for (let i = 0; i < 360; i++) {
+    let x;
+    let z;
+    const t = rng();
+    if (t < 0.45) {
+      // serves: in the service boxes, biased toward the service line
+      x = (rng() * 2 - 1) * COURT.singlesHalf * 0.95;
+      z = (rng() < 0.5 ? -1 : 1) * (COURT.serviceLine - Math.pow(rng(), 1.8) * 4.5);
+    } else {
+      // rally balls: deep, between service line and baseline
+      x = (rng() + rng() - 1) * COURT.singlesHalf;
+      z = (rng() < 0.5 ? -1 : 1) * (7 + rng() * 4.8);
+    }
+    blob(g, x, z, 0.04 + rng() * 0.04, 0.09 + rng() * 0.12, 'rgba(225,230,190,A)', 0.06 + rng() * 0.1, (rng() - 0.5) * 0.6);
+  }
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = grainPattern(g, 128, rng, 0.08);
+  g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  g.restore();
+  void ppm;
+}
+
+function paintClay(g, s, rng, ppm) {
+  fillCourt(g, s);
+  tonal(g, rng, 110, 0.6, 3.2, 0.05);
+  // drag-brush sweeps: big overlapping loops of slightly lighter/darker grit,
+  // each with fine bristle striations
+  for (let i = 0; i < 16; i++) {
+    const cx = (rng() * 2 - 1) * 5;
+    const cz = (rng() * 2 - 1) * 13;
+    const r = 3 + rng() * 6;
+    const light = i % 2 === 0;
+    g.strokeStyle = light ? 'rgba(255,214,170,0.05)' : 'rgba(90,30,10,0.05)';
+    g.lineWidth = 1.1 + rng() * 0.8;
+    g.beginPath();
+    g.arc(cx, cz, r, 0, Math.PI * 2);
+    g.stroke();
+    for (let k = 0; k < 14; k++) {
+      g.strokeStyle = (k + i) % 2 ? 'rgba(255,220,180,0.06)' : 'rgba(80,25,8,0.06)';
+      g.lineWidth = 0.02 + rng() * 0.03;
+      g.beginPath();
+      g.arc(cx, cz, r - 0.8 + k * 0.12, 0, Math.PI * 2);
+      g.stroke();
+    }
+  }
+  for (const end of [-1, 1]) {
+    // compacted, darker, smoother zone where the players live
+    blob(g, 0, end * 12.4, 4.2, 1.7, 'rgba(110,40,15,A)', 0.14);
+    blob(g, 0, end * 12.0, 2.0, 0.8, 'rgba(100,35,12,A)', 0.1);
+    // slide marks: long streaks mostly along x, lighter grit pushed aside
+    for (let i = 0; i < 70; i++) {
+      const [x, z] = baselineSpot(rng, end, 3.4, 2.0);
+      const len = 0.4 + rng() * 1.3;
+      const ang = (rng() - 0.5) * 0.5 + (rng() < 0.15 ? Math.PI / 2 : 0);
+      g.save();
+      g.translate(x, z);
+      g.rotate(ang);
+      g.fillStyle = `rgba(${rng() < 0.5 ? '235,170,130' : '90,32,12'},${0.08 + rng() * 0.12})`;
+      g.beginPath();
+      g.ellipse(0, 0, len / 2, 0.05 + rng() * 0.06, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+    // footprints
+    for (let i = 0; i < 260; i++) {
+      const [x, z] = baselineSpot(rng, end, 3.0, 2.4);
+      g.fillStyle = `rgba(95,32,12,${0.06 + rng() * 0.1})`;
+      g.beginPath();
+      g.ellipse(x, z, 0.05, 0.11, rng() * Math.PI, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // a few old ball marks
+  for (let i = 0; i < 90; i++) {
+    const x = (rng() * 2 - 1) * COURT.singlesHalf;
+    const z = (rng() < 0.5 ? -1 : 1) * (3 + rng() * 8.8);
+    blob(g, x, z, 0.04, 0.12 + rng() * 0.1, 'rgba(105,38,15,A)', 0.12 + rng() * 0.1, (rng() - 0.5) * 0.4);
+  }
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = grainPattern(g, 128, rng, 0.14);
+  g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  g.restore();
+  void ppm;
+}
+
+function paintGrass(g, s, rng, ppm) {
+  fillCourt(g, s);
+  // mown stripes across the court (parallel to the net), aligned on the net
+  const stripe = COURT.halfLength / 12;
+  for (let i = -20; i < 20; i++) {
+    g.fillStyle = i % 2 === 0 ? 'rgba(255,255,230,0.075)' : 'rgba(0,20,0,0.06)';
+    g.fillRect(-W, i * stripe, 2 * W, stripe);
+  }
+  tonal(g, rng, 90, 0.6, 3, 0.035);
+  // a gently worn centre lane and the T
+  for (const end of [-1, 1]) {
+    blob(g, 0, end * 6.4, 1.6, 0.9, 'rgba(190,200,120,A)', 0.12);
+  }
+  // baseline wear: dry yellow-green halo, then bare earth broken up with tufts
+  for (const end of [-1, 1]) {
+    blob(g, 0, end * 12.4, 3.8, 1.9, 'rgba(170,175,95,A)', 0.4);
+    for (const sx of [-1, 1]) blob(g, sx * 2.9, end * 12.6, 1.2, 1.0, 'rgba(175,175,100,A)', 0.3);
+    for (let i = 0; i < 420; i++) {
+      const u = rng() * 2 - 1;
+      const v = rng() * 2 - 1;
+      if (u * u + v * v > 1) continue;
+      const fall = 1 - Math.sqrt(u * u + v * v);
+      const x = u * 2.3;
+      const z = end * (12.35 + v * 0.9);
+      const earth = rng() < 0.7;
+      blob(g, x, z, 0.08 + rng() * 0.22, 0.06 + rng() * 0.14, earth ? 'rgba(140,112,70,A)' : 'rgba(120,130,70,A)', (0.25 + 0.5 * fall) * (0.5 + rng() * 0.5), rng() * 3);
+    }
+    blob(g, 0, end * 12.25, 1.1, 0.45, 'rgba(130,100,62,A)', 0.55);
+  }
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = grainPattern(g, 128, rng, 0.12);
+  g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  g.restore();
+  void ppm;
+}
+
+function paintSurface(id, quality) {
+  const s = SURFACES[id];
+  const cw = quality === 'low' ? 512 : 1024;
+  const { c, g, ppm } = worldCanvas(cw, cw * 2);
+  const rng = makeRng(id === 'hard' ? 11 : id === 'clay' ? 23 : 37);
+  if (id === 'clay') paintClay(g, s, rng, ppm);
+  else if (id === 'grass') paintGrass(g, s, rng, ppm);
+  else paintHard(g, s, rng, ppm);
+  return canvasTexture(c, { anisotropy: quality === 'low' ? 4 : 8 });
+}
+
+// 256² tiling detail: R = fine grain around 0.5, G = medium-scale variation.
+function paintDetail(id) {
+  const N = 256;
+  const rng = makeRng(id === 'hard' ? 5 : id === 'clay' ? 6 : 7);
+  const c = makeCanvas(N, N);
+  const g = c.getContext('2d');
+  const med = fbmTile(N, 4, 4, rng, 0.55);
+  const img = g.createImageData(N, N);
+  const fine = new Float32Array(N * N);
+  for (let i = 0; i < N * N; i++) fine[i] = rng();
+  if (id === 'grass') {
+    // blades: short streaks along z with random brightness
+    fine.fill(0.5);
+    for (let k = 0; k < 2600; k++) {
+      const x = Math.floor(rng() * N);
+      const y = Math.floor(rng() * N);
+      const len = 3 + Math.floor(rng() * 9);
+      const v = rng();
+      const lean = rng() - 0.5;
+      for (let j = 0; j < len; j++) {
+        const xx = (((x + Math.round(lean * j * 0.6)) % N) + N) % N;
+        const yy = (y + j) % N;
+        fine[yy * N + xx] = v * (0.6 + 0.4 * (j / len));
+      }
+    }
+  } else if (id === 'clay') {
+    // coarse grit: blur the noise a little, then sprinkle bright and dark grains
+    const t = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        let sum = 0;
+        for (let k = -1; k <= 1; k++) for (let m = -1; m <= 1; m++) sum += fine[((y + k + N) % N) * N + ((x + m + N) % N)];
+        t[y * N + x] = sum / 9;
+      }
+    }
+    for (let i = 0; i < N * N; i++) fine[i] = 0.5 + (t[i] - 0.5) * 2.2;
+    for (let k = 0; k < 900; k++) {
+      const x = Math.floor(rng() * N);
+      const y = Math.floor(rng() * N);
+      const v = rng() < 0.5 ? 0.95 : 0.1;
+      fine[y * N + x] = v;
+      fine[y * N + ((x + 1) % N)] = v * 0.8 + 0.1;
+    }
+  } else {
+    // acrylic: fine sand, slightly softened
+    const t = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const i = y * N + x;
+        t[i] = 0.6 * fine[i] + 0.2 * fine[y * N + ((x + 1) % N)] + 0.2 * fine[((y + 1) % N) * N + x];
+      }
+    }
+    for (let i = 0; i < N * N; i++) fine[i] = 0.5 + (t[i] - 0.5) * 1.6;
+  }
+  for (let i = 0; i < N * N; i++) {
+    img.data[i * 4] = Math.max(0, Math.min(255, fine[i] * 255));
+    img.data[i * 4 + 1] = Math.max(0, Math.min(255, (0.5 + (med[i] - 0.5) * 2.2) * 255));
+    img.data[i * 4 + 2] = 128;
+    img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return canvasTexture(c, { srgb: false, repeat: true, anisotropy: 8 });
+}
+
+// Baked lighting for the ground. R: sun visibility (1 lit, 0 shadow).
+// G: ambient occlusion. Painted with 'darken' so overlapping shadows don't double.
+function paintShadows(quality) {
+  const cw = quality === 'low' ? 256 : 512;
+  const { c, g, ppm } = worldCanvas(cw, cw * 2);
+  g.fillStyle = '#ffffff';
+  g.fillRect(-W, -L, 2 * W, 2 * L);
+  const hasFilter = 'filter' in g;
+  const blur = (m) => {
+    if (hasFilter) g.filter = m > 0 ? `blur(${Math.max(0.5, m * ppm).toFixed(1)}px)` : 'none';
+  };
+  const sun = (v) => `rgb(${Math.round(v * 255)},255,255)`;
+  const ao = (v, a = 1) => `rgba(255,${Math.round(v * 255)},255,${a})`;
+  const off = shadowOffset;
+
+  g.globalCompositeOperation = 'darken';
+  // --- sun shadows of the walls (with the front-row crowd above them)
+  blur(0.35);
+  const hw = WALL.height + 0.5;
+  const o = off(hw);
+  g.fillStyle = sun(0.12);
+  // right wall (x = +W) throws its shadow toward -x
+  g.beginPath();
+  g.moveTo(W + 1, -L - 1);
+  g.lineTo(W + 1, L + 1);
+  g.lineTo(W + o.x, L + 1 + o.z);
+  g.lineTo(W + o.x, -L - 1 + o.z);
+  g.closePath();
+  g.fill();
+  // near wall (z = +L) throws its shadow toward -z
+  g.beginPath();
+  g.moveTo(-W - 1, L + 1);
+  g.lineTo(W + 1, L + 1);
+  g.lineTo(W + 1 + o.x, L + o.z);
+  g.lineTo(-W - 1 + o.x, L + o.z);
+  g.closePath();
+  g.fill();
+
+  // --- net: translucent mesh band, the tape line, posts, sticks, strap
+  blur(0.03);
+  const xs = [-NET.postX, -NET.singlesStickX, 0, NET.singlesStickX, NET.postX];
+  g.fillStyle = sun(0.72);
+  g.beginPath();
+  g.moveTo(-NET.postX, 0);
+  g.lineTo(NET.postX, 0);
+  for (let i = xs.length - 1; i >= 0; i--) {
+    const h = netHeightAt(xs[i]) - 0.05;
+    const p = off(h);
+    g.lineTo(xs[i] + p.x, p.z);
+  }
+  g.closePath();
+  g.fill();
+  g.strokeStyle = sun(0.3);
+  g.lineWidth = 0.035;
+  g.beginPath();
+  for (let i = 0; i < xs.length; i++) {
+    const p = off(netHeightAt(xs[i]) - 0.025);
+    if (i === 0) g.moveTo(xs[i] + p.x, p.z);
+    else g.lineTo(xs[i] + p.x, p.z);
+  }
+  g.stroke();
+  const stick = (x, h, w, v) => {
+    const p = off(h);
+    g.strokeStyle = sun(v);
+    g.lineWidth = w;
+    g.beginPath();
+    g.moveTo(x, 0);
+    g.lineTo(x + p.x, p.z);
+    g.stroke();
+  };
+  for (const sx of [-1, 1]) {
+    stick(sx * NET.postX, NET.postHeight + 0.05, NET.postRadius * 2, 0.15);
+    stick(sx * NET.singlesStickX, NET.postHeight, 0.03, 0.3);
+  }
+  stick(0, NET.centreHeight, 0.05, 0.45);
+
+  // --- umpire chair: legs, platform, seat + back, sun shade
+  blur(0.12);
+  const box = (x0, x1, z0, z1, h0, h1, v) => {
+    // shadow of a solid box = hull of its bottom and top footprints
+    const a = off(h0);
+    const b = off(h1);
+    const pts = [];
+    for (const p of [a, b]) for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]) pts.push([x + p.x, z + p.z]);
+    g.fillStyle = sun(v);
+    g.beginPath();
+    hull(pts).forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z)));
+    g.closePath();
+    g.fill();
+  };
+  const U = UMPIRE;
+  const ux0 = U.x - U.width / 2;
+  const ux1 = U.x + U.width / 2;
+  const uz0 = U.z - U.depth / 2;
+  const uz1 = U.z + U.depth / 2;
+  for (const [lx, lz] of [[ux0, uz0], [ux1, uz0], [ux0, uz1], [ux1, uz1]]) box(lx - 0.03, lx + 0.03, lz - 0.03, lz + 0.03, 0, U.seatY, 0.25);
+  box(ux0, ux1, uz0, uz1, 1.0, 1.8, 0.3); // front panel + platform
+  box(ux0 - 0.05, ux0 + 0.15, uz0, uz1, U.seatY, U.seatY + 0.9, 0.2); // back + umpire
+  box(ux0 - 0.15, ux1 + 0.1, uz0 - 0.15, uz1 + 0.15, U.seatY + 1.3, U.seatY + 1.4, 0.2); // shade
+  for (const b of BENCHES) {
+    box(b.x - 0.25, b.x + 0.25, b.z - b.length / 2, b.z + b.length / 2, 0.0, 0.48, 0.3);
+    box(b.x - 0.3, b.x - 0.22, b.z - b.length / 2, b.z + b.length / 2, 0.45, 1.0, 0.35);
+    box(b.x - 0.45, b.x + 0.45, b.z - b.length / 2 - 0.2, b.z + b.length / 2 + 0.2, 2.1, 2.15, 0.35); // canopy
+  }
+  for (const lc of LINE_CHAIRS) box(lc.x - 0.25, lc.x + 0.25, lc.z - 0.25, lc.z + 0.25, 0, 1.0, 0.35);
+
+  // --- ambient occlusion
+  g.globalCompositeOperation = 'multiply';
+  blur(0);
+  const d = 0.9;
+  g.save();
+  // left/right walls: gradients across x, full length in z
+  let gr = g.createLinearGradient(-W, 0, -W + d, 0);
+  gr.addColorStop(0, ao(0.5));
+  gr.addColorStop(1, ao(1));
+  g.fillStyle = gr;
+  g.fillRect(-W - 0.1, -L - 0.1, d + 0.1, 2 * L + 0.2);
+  gr = g.createLinearGradient(W, 0, W - d, 0);
+  gr.addColorStop(0, ao(0.5));
+  gr.addColorStop(1, ao(1));
+  g.fillStyle = gr;
+  g.fillRect(W - d, -L - 0.1, d + 0.1, 2 * L + 0.2);
+  gr = g.createLinearGradient(0, -L, 0, -L + d);
+  gr.addColorStop(0, ao(0.5));
+  gr.addColorStop(1, ao(1));
+  g.fillStyle = gr;
+  g.fillRect(-W - 0.1, -L - 0.1, 2 * W + 0.2, d + 0.1);
+  gr = g.createLinearGradient(0, L, 0, L - d);
+  gr.addColorStop(0, ao(0.5));
+  gr.addColorStop(1, ao(1));
+  g.fillStyle = gr;
+  g.fillRect(-W - 0.1, L - d, 2 * W + 0.2, d + 0.1);
+  g.restore();
+  blur(0.08);
+  // under the net: a thin occlusion line, darker blobs at posts
+  g.fillStyle = ao(0.8);
+  g.fillRect(-NET.postX, -0.05, NET.postX * 2, 0.1);
+  for (const sx of [-1, 1]) {
+    blob(g, sx * NET.postX, 0, 0.18, 0.18, 'rgba(255,128,255,A)', 0.9);
+  }
+  blur(0.2);
+  g.fillStyle = ao(0.55);
+  g.fillRect(ux0 - 0.05, uz0 - 0.05, U.width + 0.1, U.depth + 0.1);
+  for (const b of BENCHES) g.fillRect(b.x - 0.32, b.z - b.length / 2 - 0.05, 0.62, b.length + 0.1);
+  for (const lc of LINE_CHAIRS) g.fillRect(lc.x - 0.25, lc.z - 0.25, 0.5, 0.5);
+  if (hasFilter) g.filter = 'none';
+  g.globalCompositeOperation = 'source-over';
+  return canvasTexture(c, { srgb: false, anisotropy: 4 });
+}
+
+// Convex hull (monotone chain) of [x, z] points.
+function hull(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [];
+  for (const q of p) {
+    while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop();
+    lo.push(q);
+  }
+  const up = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop();
+    up.push(q);
+  }
+  up.pop();
+  lo.pop();
+  return lo.concat(up);
+}
+
+// ---------------------------------------------------------------- assembly
+
+export function createCourt({ surface = 'hard', quality = 'high' } = {}) {
+  const geo = new THREE.PlaneGeometry(2 * W, 2 * L, 1, 1);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const uniforms = {
+    uDetail: { value: null },
+    uShadow: { value: paintShadows(quality) },
+    uDetailScale: { value: 1 },
+    uDetailAmt: { value: new THREE.Vector3() },
+    uLineColor: { value: new THREE.Color() },
+    uLines: { value: lineRects() },
+    uHalf: { value: new THREE.Vector2(W, L) },
+  };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' + groundVert)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCourt = position.xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + groundFragPars)
+      .replace('#include <map_fragment>', groundFragMap)
+      .replace('#include <aomap_fragment>', groundFragLight);
+    mat.userData.shader = shader;
+  };
+  mat.customProgramCacheKey = () => 'tennis-ground-v1';
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'court';
+  mesh.userData.uniforms = uniforms;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+
+  const cache = {};
+  let current = null;
+  function setSurface(id) {
+    if (!SURFACES[id]) id = 'hard';
+    if (id === current) return;
+    current = id;
+    if (!cache[id]) cache[id] = { map: paintSurface(id, quality), detail: paintDetail(id) };
+    const look = SURFACE_LOOK[id];
+    mat.map = cache[id].map;
+    mat.needsUpdate = true;
+    uniforms.uDetail.value = cache[id].detail;
+    uniforms.uDetailScale.value = look.detailScale;
+    uniforms.uDetailAmt.value.set(look.detail, look.detail2, look.lineDust);
+    uniforms.uLineColor.value.set(SURFACES[id].line);
+  }
+  setSurface(surface);
+  return { mesh, setSurface, get surface() { return current; } };
+}

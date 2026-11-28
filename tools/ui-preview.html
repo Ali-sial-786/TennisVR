@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TennisVR UI preview</title>
+    <style>
+      body { margin: 0; padding: 24px; background: #0a111c; color: #eef2f6; font: 14px/1.4 system-ui, sans-serif; }
+      h1 { font-size: 18px; margin: 0 0 16px; }
+      h2 { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: #93a1b3; margin: 0 0 8px; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+      .card { background: #111a28; border: 1px solid #1d2a40; border-radius: 12px; padding: 14px; }
+      .card canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: repeating-conic-gradient(#1a2333 0 25%, #141c2a 0 50%) 0 0 / 24px 24px; }
+      .row { display: flex; gap: 12px; }
+      .row > * { flex: 1; min-width: 0; }
+      table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+      td, th { padding: 4px 8px; border-bottom: 1px solid #1d2a40; text-align: right; }
+      td:first-child, th:first-child { text-align: left; }
+      button { background: #d9f23e; color: #10160a; border: 0; border-radius: 8px; padding: 6px 10px; font-weight: 700; cursor: pointer; margin: 0 6px 6px 0; }
+    </style>
+  </head>
+  <body>
+    <h1>TennisVR UI preview <small style="color:#93a1b3">(dev tool, not shipped)</small></h1>
+    <div class="grid">
+      <div class="card"><h2>Scoreboard: mid-match (best of 3)</h2><canvas id="sb1"></canvas></div>
+      <div class="card"><h2>Scoreboard: tiebreak</h2><canvas id="sb2"></canvas></div>
+      <div class="card"><h2>Scoreboard: match over / practice</h2><div class="row"><canvas id="sb3"></canvas><canvas id="sb4"></canvas></div></div>
+      <div class="card"><h2>Callouts</h2><div class="row"><canvas id="co1"></canvas><canvas id="co2"></canvas></div><div class="row" style="margin-top:8px"><canvas id="co3"></canvas><canvas id="co4"></canvas></div></div>
+      <div class="card"><h2>In headset: board at 26 m, rendered at 25 px/deg (Quest 3)</h2><div id="view1"></div></div>
+      <div class="card"><h2>In headset: callout after a serve (wide view)</h2><div id="view2"></div></div>
+      <div class="card"><h2>In headset: pause menu, laser on "Surface"</h2><div id="view3"></div></div>
+      <div class="card"><h2>Menu canvas (hovered)</h2><canvas id="menu2d"></canvas></div>
+      <div class="card" style="grid-column: 1 / -1">
+        <h2>Audio (OfflineAudioContext analysis)</h2>
+        <div id="play"></div>
+        <table id="audio"><thead><tr><th>sound</th><th>peak dBFS</th><th>RMS dBFS</th><th>length (−40 dB)</th><th>length (−60 dBFS)</th><th>clipped</th></tr></thead><tbody></tbody></table>
+        <p id="audio-notes"></p>
+      </div>
+    </div>
+    <script type="module" src="./ui-preview.js"></script>
+  </body>
+</html>

@@ -13,7 +13,7 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Ar
 
 const DIST = 2.2; // m in front of the head
 const DROP = 0.32; // m below eye level
-const PLANE_W = 1.15; // m; ~29 degrees wide at 2.2 m
+const PLANE_W = 1.5; // m: the canvas is 37 degrees wide at 2.2 m; a short word's pill is about half that
 const IN_T = 0.18;
 const OUT_T = 0.32;
 const MIN_HOLD = 0.45; // a queued toast waits at least this long before replacing the current one

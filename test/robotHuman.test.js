@@ -105,9 +105,10 @@ test('a dropped toss goes back to the hand without a fault', () => {
 });
 
 test('while serving the head stays behind the baseline on the correct side', () => {
-  const { game, shell, events, run } = setup({ firstServer: NEAR }, { cheatServe: true });
+  const { game, shell, robot, events, run } = setup({ firstServer: NEAR }, { cheatServe: true });
+  robot._planReturn = () => {}; // this test is about serving: let the returns go so points end quickly
   let checked = 0;
-  run(90 * 90, {
+  run(90 * 150, {
     keep: true,
     onFrame: () => {
       if (game.server === NEAR && game.spawned && (game.state === 'ready' || game.state === 'toss')) {

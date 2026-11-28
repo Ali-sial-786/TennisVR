@@ -222,7 +222,8 @@ export class BallSim {
     const v1 = this.state.velocity;
     let kind = EV_NONE;
     let tau = 2;
-    if (this.netEnabled && netContact(p0, p1, R, this._hit)) {
+    // (cheap reject first: the net is only reachable within ~8 cm of z = 0)
+    if (this.netEnabled && (Math.abs(p1.z) < 0.08 || Math.abs(p0.z) < 0.08 || p0.z * p1.z < 0) && netContact(p0, p1, R, this._hit)) {
       kind = EV_NET;
       tau = this._hit.tau;
     }

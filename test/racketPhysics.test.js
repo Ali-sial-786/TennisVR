@@ -321,11 +321,12 @@ test('energy: in the racket frame the ball never gains energy (two-body bound)',
     }
     const ke = (v, w) => 0.5 * m * v.clone().sub(racketPointVelocity).lengthSq() + 0.5 * BALL_INERTIA * w.lengthSq();
     assert.ok(ke(r.velocity, r.spin) <= ke(ballVelocity, ballSpin) * (1 + 1e-9), 'no energy from nowhere');
-    // normal rebound bounded by the clamped-head COR
+    // normal rebound bounded by the clamped-head COR (it can be negative
+    // near the tip: the light end of the racket recoils faster than the ball)
     const n = contact.normalWorld;
     const un0 = ballVelocity.clone().sub(racketPointVelocity).dot(n);
     const un1 = r.velocity.clone().sub(racketPointVelocity).dot(n);
-    assert.ok(un1 <= -RACKET.corString * un0 + 1e-9 && un1 > 0);
+    assert.ok(un1 <= -RACKET.corString * un0 + 1e-9 && un1 > un0);
     // ball speed bounded by a rigid, infinitely heavy, perfectly elastic racket
     assert.ok(r.exitSpeed <= ballVelocity.length() + 2 * racketPointVelocity.length() + R * ballSpin.length() + 1e-9);
   }
@@ -389,7 +390,7 @@ test('end to end: a scripted forehand at 90 Hz hits one clean topspin drive back
   const flight = 0.9;
   const vIn = V(0, 0, 20);
   const vAt0 = vIn.clone().add(V(0, -1.5, 0));
-  const start = headAt0.clone().addScaledVector(vAt0, -flight).addScaledVector(G, -0.5 * flight * flight);
+  const start = headAt0.clone().addScaledVector(vAt0, -flight).addScaledVector(G, 0.5 * flight * flight);
   const ball = { position: start, velocity: vAt0.clone().addScaledVector(G, -flight) };
   let spin = V(0, 0, 0);
   const rig = new RacketRig({ hand: 'right' });

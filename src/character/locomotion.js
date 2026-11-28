@@ -60,6 +60,7 @@ class StepFoot {
     this.ground = 1;
     this.lift = 0; // extra height while a hop carries the planted foot
     this.toePoint = 0; // toes pointed down in the air (jumps)
+    this.pivotAcc = 0; // stroke pivot already applied to this plant
   }
 }
 

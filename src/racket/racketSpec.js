@@ -70,7 +70,7 @@ export const RACKET = Object.freeze({
     halfWidth: 0.0065, // in plane
     halfDepth: 0.0105, // across the strings
   }),
-  shaft: Object.freeze({ y0: 0.188, y1: 0.232, halfWidth: 0.0105, halfDepth: 0.0115 }),
+  shaft: Object.freeze({ y0: 0.188, y1: 0.224, halfWidth: 0.0105, halfDepth: 0.0115 }),
   handle: Object.freeze({
     length: 0.2,
     radius: 0.0168, // collision cylinder; the octagon below lies within +/-0.7 mm of it

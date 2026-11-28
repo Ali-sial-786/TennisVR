@@ -76,10 +76,14 @@ function setView() {
   } else {
     // Held out in front at about eye distance in VR: handle toward the
     // viewer's lower right, head up and away, face 3/4 on
-    holder.position.set(0.12, -0.25, -0.3);
-    holder.rotation.set(-0.55, 0.35, -0.65, 'YXZ');
-    camera.position.set(0, 0, 0.12);
-    camera.lookAt(holder.localToWorld(head.clone()));
+    // (camera at the eye; the grip ~45 cm away, low and to the right)
+    camera.fov = 62;
+    camera.updateProjectionMatrix();
+    holder.position.set(0.17, -0.3, -0.38);
+    holder.rotation.set(-0.5, 0.45, 0.62, 'YXZ');
+    holder.updateMatrixWorld(true);
+    camera.position.set(0, 0, 0);
+    camera.lookAt(holder.localToWorld(new THREE.Vector3(0, 0.36, 0)));
     ball.visible = true;
     holder.updateMatrixWorld(true);
     ball.position.copy(holder.localToWorld(new THREE.Vector3(0.0, SWEET_SPOT_Y, 0.0335 + 0.002)));

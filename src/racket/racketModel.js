@@ -37,7 +37,7 @@ export const DEFAULT_COLORS = Object.freeze({
   cap: 0x18191c,
 });
 
-const SEG_HOOP = 104;
+const SEG_HOOP = 96;
 const SEG_SECTION = 16;
 
 class Builder {
@@ -67,8 +67,8 @@ class Builder {
     const at = (i) => new THREE.Vector3(P[3 * i], P[3 * i + 1], P[3 * i + 2]);
     // pick a non-degenerate quad to decide the winding
     let flip = false;
-    const r0 = Math.floor(rows / 2);
-    const c0 = Math.floor(cols / 2);
+    const r0 = Math.min(Math.floor(rows / 2), rows - 2);
+    const c0 = Math.min(Math.floor(cols / 2), cols - 2);
     const a = start + r0 * cols + c0;
     const e1 = at(a + 1).sub(at(a));
     const e2 = at(a + cols).sub(at(a));
@@ -211,6 +211,25 @@ export function buildFrameGeometry() {
   // Shaft with a rounded top in the crotch of the V: rows [0.75, 1)
   const sr = segmentRings(0, HD.length + 0.012, 0, SH.y1, 3, SH.halfWidth, 5);
   scaledTube(bld, sr, SH.halfWidth, SH.halfDepth, 0.75, 0.25);
+  // Web fillet in the crotch of the V: a U-shaped rib joining the arms. The
+  // gap there is narrower than the ball, so the collision shape needs no
+  // counterpart.
+  const slope = (TH.x1 - TH.x0) / (TH.y1 - TH.y0);
+  const yt = SH.y1 + 0.038;
+  const xw = TH.x0 + (yt - TH.y0) * slope - 0.004;
+  const yb = SH.y1 + 0.012;
+  const cs = [];
+  const ns = [];
+  const us = [];
+  const n = 10;
+  for (let i = 0; i <= n; i++) {
+    const t = -1 + (2 * i) / n;
+    cs.push(new THREE.Vector3(t * xw, yb + (yt - yb) * t * t, 0));
+    // in-plane normal of the parabola, pointing up into the open throat
+    ns.push(new THREE.Vector3(-2 * (yt - yb) * t, xw, 0).normalize());
+    us.push(0.5);
+  }
+  tube(bld, cs, ns, us, 0.0035, TH.halfDepth * 0.78, { sections: 10, v0: 0.75, vh: 0.25 });
   return bld.geometry();
 }
 
@@ -351,7 +370,7 @@ export function buildCapGeometry() {
   for (const [pi, qi] of inner) {
     const a = bld.vert(_p.set(pi[0], 0, pi[1]), _n.set(0, -1, 0), 0, 0);
     const b = bld.vert(_p.set(qi[0], 0, qi[1]), _n.set(0, -1, 0), 0, 0);
-    bld.tri(c, b, a);
+    bld.tri(c, a, b);
   }
   // Collar: octagon at the top of the grip tapering to the shaft
   const y0 = HD.length - 0.006;

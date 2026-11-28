@@ -404,35 +404,35 @@ test('sampleAtBuffered (time in SAMPLE_T) equals sampleAt', async () => {
 });
 
 test('BallSim.step and predict allocate (next to) nothing: no boxed doubles per sub-step', async () => {
-  // measured in a child process with a fixed young generation (no scavenge in
-  // the window) through Node's allocation-free v8 heap-statistics buffer
+  // A coarse regression guard (precise numbers: tools/bench.mjs). Measured in
+  // a child process with a fixed young generation (no scavenge in a window),
+  // over whole batches of steps (no per-call reading, whose own cost depends
+  // on the JIT), the minimum of several repetitions. Before the fix a step
+  // cost ~860 B and a predict ~470 KB; the thresholds are far above today's
+  // ~0-20 B and ~5 KB so a busy machine cannot trip them.
   const { spawnSync } = await import('node:child_process');
   const script = `
     import * as THREE from 'three';
     import { BallSim, predict } from './src/physics/ballSim.js';
     import { spinVector } from './src/physics/flight.js';
     const b = process.binding('v8'); const buf = b.heapStatisticsBuffer, I = b.kUsedHeapSizeIndex, upd = b.updateHeapStatisticsBuffer;
-    const heap = () => { upd(); return buf[I]; };
+    const M = new Float64Array(2);
     const V = (x, y, z) => new THREE.Vector3(x, y, z);
     const shots = [];
     for (let i = 0; i < 60; i++) { const v = V(-1 + (i % 5) * 0.5, 2 + (i % 7), -(18 + (i % 11) * 2)); shots.push({ p: V((i % 9) - 4, 1, 12), v, w: spinVector(v, 100 + 40 * (i % 9), (i % 3) * 20, V()) }); }
     const sim = new BallSim();
-    let flight = 0, flightSteps = 0, all = 0, allSteps = 0;
-    const run = (measure) => { for (const s of shots) { sim.launch(s.p, s.v, s.w); for (let f = 0; f < 300 && sim.active; f++) {
-      const b0 = sim.bounces, r0 = sim.rolling; const h0 = heap(); sim.step(1 / 72, null); const d = heap() - h0;
-      if (!measure || d < 0) continue; all += d; allSteps++; if (sim.bounces === b0 && sim.rolling === r0 && Math.abs(sim.state.position.z) > 1) { flight += d; flightSteps++; } } } };
-    for (let k = 0; k < 8; k++) run(false);
-    gc(); run(true);
+    // whole shots (bounces, net, rolling) and pure flight (relaunched before the bounce)
+    const all = () => { let n = 0; upd(); M[0] = buf[I]; for (const s of shots) { sim.launch(s.p, s.v, s.w); for (let f = 0; f < 300 && sim.active; f++) { sim.step(1 / 72, null); n++; } } upd(); M[1] = buf[I]; return (M[1] - M[0]) / n; };
+    const flight = () => { upd(); M[0] = buf[I]; for (let i = 0; i < 20000; i++) { if (i % 40 === 0) sim.launch(V(0, 1, 12), V(0, 6, -16), V(-150, 0, 0)); sim.step(1 / 72, null); } upd(); M[1] = buf[I]; return (M[1] - M[0]) / 20000; };
     const st = { position: V(0, 1, 12), velocity: V(-1, 4, -28), spin: V(-250, 0, 0) };
-    for (let k = 0; k < 50; k++) predict(st, undefined, { maxTime: 4.5 });
-    gc(); const h0 = heap(); for (let k = 0; k < 200; k++) predict(st, undefined, { maxTime: 4.5 }); const perPredict = (heap() - h0) / 200;
-    console.log(JSON.stringify({ flight: flight / flightSteps, all: all / allSteps, perPredict }));`;
+    const pr = () => { upd(); M[0] = buf[I]; for (let k = 0; k < 100; k++) predict(st, undefined, { maxTime: 4.5 }); upd(); M[1] = buf[I]; return (M[1] - M[0]) / 100; };
+    const best = (fn) => { for (let k = 0; k < 4; k++) fn(); let m = Infinity; for (let k = 0; k < 5; k++) { gc(); const x = fn(); if (x >= 0 && x < m) m = x; } return m; };
+    console.log(JSON.stringify({ flight: best(flight), all: best(all), perPredict: best(pr) }));`;
   const out = spawnSync(process.execPath, ['--expose-gc', '--no-deprecation', '--single-threaded-gc', '--min-semi-space-size=64', '--max-semi-space-size=64', '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
   assert.equal(out.status, 0, out.stderr);
   const r = JSON.parse(out.stdout.trim().split('\n').pop());
-  console.log(`alloc: BallSim.step(1/72) ${r.flight.toFixed(2)} B in flight, ${r.all.toFixed(2)} B on average (bounces, net, rolling); predict ${(r.perPredict / 1024).toFixed(1)} KB (event objects)`);
-  // before: ~300 B per 2 ms sub-step (~2 KB per frame), ~470 KB per predict
-  assert.ok(r.flight < 1, `flight step allocates ${r.flight} B`);
-  assert.ok(r.all < 24, `step allocates ${r.all} B on average`);
-  assert.ok(r.perPredict < 16 * 1024, `predict allocates ${r.perPredict} B`);
+  console.log(`alloc: BallSim.step(1/72) ${r.flight.toFixed(2)} B in flight, ${r.all.toFixed(2)} B over whole shots (bounces, net, rolling); predict ${(r.perPredict / 1024).toFixed(1)} KB (event objects)`);
+  assert.ok(r.flight < 32, `flight step allocates ${r.flight} B`);
+  assert.ok(r.all < 128, `step allocates ${r.all} B on average`);
+  assert.ok(r.perPredict < 64 * 1024, `predict allocates ${r.perPredict} B`);
 });

@@ -535,6 +535,17 @@ test('cost: steady-state update is cheap and allocation-free; planning events st
         sc.ai.onBallHit({ by: FAR, state: sc.ball.state, time: sc.time });
       }
     }
+    // the AI flies the rest of its own shot's prediction (and any solve) over
+    // the next few update() calls: those frames are planning, not steady state
+    for (let i = 0; i < 30 && (!sc.ai._predictor.done || sc.ai._jobPending); i++) {
+      sc.time += DT;
+      ev.length = 0;
+      sc.ball.step(DT, ev);
+      t1 = performance.now();
+      sc.ai.update(DT, { time: sc.time, ball: sc.ball.state, ballLive: true, opponentPosition: sc.opp, phase: 'rally', canServe: false });
+      const ms = performance.now() - t1;
+      if (k >= 10 && ms > 0.05) events.push(ms);
+    }
     // steady state: own ball in flight to the opponent, recovering, nothing to plan
     const ctx = { time: sc.time, ball: sc.ball.state, ballLive: true, opponentPosition: sc.opp, phase: 'rally', canServe: false };
     const t0 = performance.now();

@@ -39,6 +39,8 @@ CPU or the shot planner is asking (`src/physics/`):
   racket's velocity comes from world poses, so running into a shot adds pace.
 - **Feel.** Each contact sends a haptic pulse shaped by the impact. A clean
   hit is a short crisp tap; off-centre hits buzz longer and frame hits jar.
+  The off hand ticks as the toss leaves it, and a point you win gives a
+  double tick.
 - **The CPU plays the same physics.** Every CPU shot is a launch velocity
   solved through the real flight model (`shotSolver.js`), with humanly
   possible speed and spin. It misses because of its execution error, not
@@ -51,14 +53,41 @@ CPU or the shot planner is asking (`src/physics/`):
 | Off-hand thumbstick | Move around the court, relative to where you look (a full tilt is a sprint of about 6.5 m/s) |
 | Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
-| Serve | The ball sits in your off hand. Lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss comes back to your hand with no fault. |
-| B / Y | Pause menu. Point with the racket hand and pull the trigger. |
+| Serve | The ball sits in your off hand. Lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss comes back to your hand with no fault. For your first three serves a quiet hint shows how. |
+| B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
+| Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play |
 | A / X | Re-centre to your spot, or skip the wait after a point |
 
-Left-handed players set *Racket hand: Left* and every hand role swaps. The
-settings panel (and the in-VR menu) also has the grip alignment trims (roll,
-pitch, slide along the handle), swing power, toss assist, turning style,
-comfort vignette, volume and the umpire voice.
+Left-handed players set *Racket hand: Left* and every hand role swaps.
+
+**Your hand is on the racket.** A gloved fist wraps the grip and follows it
+whatever the alignment trims, and the off hand is a glove that holds the
+ball in its cupped fingers. No controller model is drawn.
+
+**The pause menu** is split into pages so its text stays large enough to
+read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away):
+
+| Page | What's on it |
+| --- | --- |
+| Paused | Resume · Restart match (or practice) · Game › · Comfort & controls › · Racket setup › · your session line · Exit VR |
+| Game | Mode · Opponent · Surface · Match length · Racket hand · Graphics |
+| Comfort & controls | Turn (Snap 45° / Snap 30° / Smooth) · Comfort vignette · Move speed · Toss assist · Volume · Umpire voice |
+| Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
+
+Choices step forward on a click and back on the left chevron; the racket
+setup values have explicit − and + buttons and stop at the ends.
+
+**Racket setup** is live: the racket keeps following your hand while the
+menu is open (nothing can be hit), and the laser moves to the off hand so
+you can watch the racket change. **Align to my hand** asks you to hold the
+racket so the strings face the far wall, edge up (as if waving at your
+opponent, palm to the net, tip to the sky) and pull the racket-hand
+trigger: it sets the grip roll and racket tilt from how you hold the
+controller, saves them and confirms with a pulse. The defaults (roll 0°,
+tilt −25°, slide +30 mm) are worked out from the Quest Touch Plus grip pose
+for a handshake grip; the reasoning is in `src/ui/settings.js`. Every change
+is saved and also shows on the landing page's settings panel, which has the
+same trims as sliders.
 
 ## Play on a Quest
 
@@ -73,31 +102,205 @@ WebXR needs a secure page, which is why the dev server uses HTTPS on your LAN.
 Clear a space of about 2 × 2 m. `npm run build` makes a static `dist/` that
 you can host anywhere over HTTPS.
 
+## Your first session on the headset
+
+Nothing in this project has run on a physical headset yet. Everything below
+was reasoned from three.js's XR code and the Quest controller profile, then
+exercised through tests and a scripted fake-XR mode. These are the things to
+check, most important first:
+
+1. **Racket alignment.** This is the biggest unknown. Pause (B / Y) ›
+   Racket setup › **Align to my hand**: hold the controller as if waving the
+   racket at your opponent (palm to the net, tip to the sky) and pull the
+   racket-hand trigger. Then fine-tune live:
+
+   | If the racket… | Change |
+   | --- | --- |
+   | points too far forward or down | Racket tilt toward 0 / + |
+   | stands too upright | Racket tilt toward −30 |
+   | face is closed (balls go into the net) | Grip roll − |
+   | face is open (balls fly up) | Grip roll + |
+   | head feels too far away | Slide − |
+   | shots fly long in a small room | Swing power below 100 % |
+
+   If the result says "at the limit of the range", the default ranges may
+   need widening. While you're there, look at the gloves: the off-hand glove
+   should point its fingers forward with the ball in them, and the racket
+   glove should wrap the handle. A glove turned 90° would mean the grip pose
+   was read wrong.
+2. **Frame rate.** Graphics is on *Auto*, so this should take care of
+   itself: if the headset can't hold 90 Hz the game steps down and says
+   "Graphics adjusted for a smooth frame rate" once. Watch for judder
+   anyway, especially at the moment the CPU commits to a shot: its planning
+   is spread over frames now, but that is where a spike would show. To see what it decided, open the page with `?debug` and
+   read `window.__tvr.perf` from the Quest Browser's remote inspector, or
+   pin a tier with `?hz=72` / `?fbscale=1.0` to compare.
+3. **Serving.** Lean or step into the court as you serve: the world must
+   stay still. Check that the racket doesn't jump when the controller comes
+   back into view after the trophy position. Toss assist on or off is your
+   choice.
+4. **Comfort.** The vignette (on by default) and Snap 45° / Snap 30° /
+   Smooth turning are on the Comfort page. A sprint ramps up in 0.3 s. After
+   each point you face the net unless you were within 25° of it already.
+5. **Ball size.** The ball grows up to 1.75× at the far baseline (see below).
+   If it looks cartoonish, lower `BALL_SCALE.max` in
+   `src/game/presenter.js`; if it is still hard to see, raise `perMetre`.
+6. **Menu.** B / Y open it and go back; a centred thumbstick click also
+   opens it between points. Check the laser, the − / + steppers and that the
+   text is easy to read.
+7. **Haptics.** The contact strength, the toss tick and the double tick for
+   a point won.
+8. **Sound.** The crowd should start on the first trigger press if not
+   before. The umpire voice may be silent if the Quest Browser has no speech
+   voices; that is harmless.
+9. **Far-away flicker.** Look for flicker on distant stand details (the near
+   plane is 3 cm in the headset so a racket brought to your face doesn't
+   clip). The court itself can't flicker.
+
 ## Modes
 
 - **Match vs CPU.** Standard scoring: one set or best of three, a tiebreak at
-  6–6, and correct serve rotation and sides. The opponent is Beginner, Club, Pro
-  or Legend. A chair umpire calls the score before each serve, and there are
-  line calls, lets, aces with the serve speed, and a crowd that hushes for the
-  serve and reacts to the point.
+  6–6, and correct serve rotation and sides. The opponent is Beginner (the
+  default for a first session), Club, Pro or Legend. A chair umpire calls the
+  score before each serve, and there are line calls, lets, aces with the
+  serve speed, and a crowd that hushes for the serve and reacts to the point.
+  At match point a **match summary** card shows points won, winners, aces,
+  double faults, the fastest serve and the longest rally for both players,
+  and the scoreboard keeps a one-line version until the restart.
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best.
 - **Serve practice.** You serve every point, alternating deuce and ad. The
   board shows the last speed, how many landed in, and your best.
+  Both practice modes keep session bests, shown on the pause menu and as a
+  card when you restart or leave.
 - **Desktop exhibition** (no headset). Two CPU players play a match, with a
   broadcast camera that follows the play and cuts to other angles between
   points, and a top-down replay of close line calls. Sound starts after the
   first click.
+
+## The venue
+
+You play on the show court of the **TENNISVR OPEN**, a fictional
+tournament: stands with an instanced crowd of 975 in baked sun and shade, a
+roof and truss, a chair umpire, line judges, ball kids, photographers and
+camera crews, the tournament branding, and two scoreboards (one high on the
+far end, one on the right side wall about 17 m from you). All the static
+venue is one merged, atlas-textured mesh, so the whole venue is 8 draw
+calls. There are no shadow maps: the sun is baked into the court, the
+venue and the crowd from the same set of occluders, so they agree.
+
+**Ball size at a distance.** A 6.7 cm ball at the far baseline, 24 m away,
+covers about 0.16° of your view: roughly 4 pixels on a Quest 3 display
+(about 25 pixels per degree). In real life your eyes resolve it easily; in
+the headset it shrinks to a speck. So in VR only the ball's *mesh* grows
+with distance: life-size within 6 m and whenever it is in a hand, then
+1 + 4.5 % per metre up to 1.75×, easing up over 0.25 s and shrinking at
+once, so it is exactly life-size by the time it reaches your racket. It is
+a display-resolution fix, not physics: the collision radius, the flight and
+the shadow all keep the real ball. The desktop views use a minimum on-screen
+size instead.
+
+## Graphics and frame rate
+
+A VR game that misses its frame rate judders: the compositor falls back to
+half rate and repeats frames. So the headset's graphics come in three
+tiers, and by default (*Graphics: Auto*) the game picks and adjusts the
+tier by itself:
+
+| Tier | Refresh rate | Framebuffer scale | Fixed foveation | Venue |
+| --- | --- | --- | --- | --- |
+| Quality | 90 Hz | ×1.2 | 0.5 | full |
+| Balanced | 72 Hz | ×1.1 | 1 (maximum) | full |
+| Performance | 72 Hz | ×1.0 | 1 (maximum) | lighter (`quality: 'low'`) |
+
+Fixed foveation only lowers the resolution at the edges of the lenses,
+where the optics blur anyway, so it is the first thing given up.
+
+**The governor** (`src/app/perfGovernor.js`) watches the interval between
+XR frames (the frame callback's own timestamps). A frame more than 1.5× the
+session's target interval is late. In windows of 2.5 s, more than 10 % late
+frames is a bad window, and two bad windows in a row step down one tier.
+It doesn't count the moments the game itself causes: the first 3 s of a
+session, anything during a fade and the second after it (spawns, teleports
+and surface changes all happen behind one), the pause menu, and the system
+menu being up. A step lowers the refresh rate (only to a rate the headset
+offers) and raises the foveation at once; the framebuffer scale and the
+venue detail change the next time you enter VR, because three.js only reads
+the framebuffer scale when a session starts and rebuilding the venue takes
+far too long to do in front of you (it is rebuilt when the session ends,
+back on the 2D page). The first step shows "Graphics adjusted for a smooth
+frame rate" once per device, between points; nothing else is ever shown.
+
+It never steps up within a session, because that oscillates. It remembers
+the lowest tier that held, in `localStorage` key `tennisvr.perf` (separate
+from your settings), and starts the next session there. If a session ran at
+least 3 minutes with under 1 % late frames, the next one starts one tier
+higher; if that fails it steps down again and waits three sessions before
+trying once more.
+
+**First launch.** With nothing stored, the only device hint used is the one
+the headset gives: if the session's `supportedFrameRates` has no 90 Hz (an
+older headset), it starts at Balanced; otherwise at Quality. Quest 3 and 3S
+offer 72, 80, 90 and 120 Hz, so they start at Quality. The game wraps
+three.js's `setSession` so this choice, framebuffer scale included, is made
+before the XR layer is created.
+
+You can also fix a tier: *Quality*, *Balanced* or *Performance* in the
+landing panel's Graphics section or on the pause menu's Game page. A fixed
+tier never moves. The URL switches `?hz=`, `?fbscale=`, `?foveation=` and
+`?quality=` pin one value over any tier, and a session with any of them is
+not remembered.
+
+**On the desktop** the exhibition is gentle on weak machines too: the
+canvas pixel ratio is the screen's capped at 2, and if frames average more
+than 33 ms for two 3 s windows the same governor lowers it, 2 → 1.5 → 1,
+changing only between points so a rally never flickers.
+
+## Performance
+
+Measured on a desktop (headless Chromium for the views, Node for the
+simulation); none of this is a Quest measurement.
+
+| | Draw calls | Triangles |
+| --- | --- | --- |
+| Whole venue (high / low detail) | 8 | 84k / 56k |
+| Exhibition view, whole frame | 9–24 | 84k–107k (about 80k with the lighter venue) |
+| VR view, one eye (fake XR) | about 20 | about 98k |
+| Budget per eye | 120 | 250k |
+
+Each player body is 4 draw calls and about 9k triangles; the hand on your
+racket is one draw call and about 3k triangles.
+
+| Per call (desktop Node, 1/72 s frames) | Median | p99.9 | Max |
+| --- | --- | --- | --- |
+| `BallSim.step(1/72)` | about 2 µs | — | — |
+| CPU player `update()` (Pro) | 0.25 µs | 0.29 ms | 1.3 ms |
+| CPU player `onBallHit` (starts planning a shot) | 0.08 ms | 0.23 ms | 0.23 ms |
+| Rally partner `update()` | — | 0.41 ms | 6.8 ms |
+| One animated player body | about 0.03 ms | — | — |
+
+The CPU's shot planning (predicting the ball, then solving a shot through
+the flight model) is spread over frames with a fixed amount of work per
+frame, and gives bit-identical results for a seeded match; the remaining
+maxima are garbage-collection pauses. Garbage per frame is small: 3.5 B for
+a ball step, at most 16 B for a whole game step without a ball event, about
+33 B for the headset's input and locomotion, and about 2.4 KB for each
+animated body; planning a shot makes 1–3 KB. The scoreboard texture is
+never re-uploaded while a ball is coming at you, and nothing touches the
+DOM while you play. A Quest's CPU is several times slower than a desktop's,
+which is one reason the governor exists. Re-measure with
+`node tools/bench.mjs`; the details are in `docs/dev/reports/perf.md`.
 
 ## Developer switches (URL parameters)
 
 | Parameter | Effect |
 | --- | --- |
 | `?robot=1` | Puts **RobotHuman** on the near side of the desktop view. It is a scripted player that drives the *real* human pipeline: thumbstick through Locomotion, grip poses through the racket rig, sweep and impact, and the off hand and trigger through the serve toss. Add `&fp=1` to watch from its eyes. |
-| `?fakexr=1` | Runs main.js's XR frame handler with a scripted fake `XRFrame`. It walks, snap-turns, opens the pause menu, clicks an item with the laser, then plays. |
-| `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error). |
+| `?fakexr=1` | Runs main.js's XR frame handler with a scripted fake `XRFrame`. It walks, snap-turns, opens the pause menu, changes the surface on the Game page and the grip roll on Racket setup with the laser, then plays. |
+| `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state and the stored tier). |
+| `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
-| `?surface=clay&difficulty=pro&mode=rally&hand=left …` | Presets any setting. |
+| `?surface=clay&difficulty=pro&mode=rally&hand=left&graphics=balanced …` | Presets any setting. |
 | `?nopanel` `?capture` | Hides the landing panel, or keeps the drawing buffer for screenshots. |
 
 ## Project layout
@@ -107,20 +310,22 @@ you can host anywhere over HTTPS.
 | `src/core/constants.js` | Court, ball, air and surfaces. One world frame: the net is z = 0, you play the z > 0 half. |
 | `src/physics/` | Flight, bounce, net, ball simulator with prediction, shot solver. Pure; runs in Node. |
 | `src/racket/` | Racket spec, controller → racket rig (One-Euro filtered), swept collision and impact physics, haptics, procedural mesh. |
-| `src/player/` | XR input, thumbstick locomotion, comfort vignette and fades, serve toss, off-hand glove. |
+| `src/player/` | XR input, thumbstick locomotion, comfort vignette and fades, serve toss, the gloves, "Align to my hand" (`racketSetup.js`). |
 | `src/game/score.js`, `referee.js` | Tennis scoring and the umpire and line judges. |
 | `src/ai/` | The CPU player's brain: reaction, split step, movement, stroke and shot choice, errors, serve. |
 | `src/character/` | The animated procedural player: locomotion, strokes, serve, IK, head tracking. |
-| `src/world/` | The show court, net, stands with an instanced crowd, sky, bounce marks, ball view. |
-| `src/ui/`, `src/audio/` | Settings, scoreboard, callouts, VR menu; synthesised sound and the umpire voice. |
+| `src/world/` | The TENNISVR OPEN show court, net, stands with an instanced crowd, branding, sky, bounce marks, ball view. |
+| `src/ui/`, `src/audio/` | Settings, scoreboard, callouts, VR menu and its pages (`pauseMenu.js`); synthesised sound and the umpire voice. |
 | `src/game/game.js` | **TennisGame**: all game logic and the point state machine. No DOM; the same code in VR, on desktop and in tests. |
 | `src/game/humanShell.js` | Turns tracked input into world poses, moves the player and carries out spawns behind a fade. |
-| `src/game/presenter.js` | Game state and events → meshes, scoreboard, callouts, sound, haptics, crowd. |
+| `src/game/presenter.js` | Game state and events → meshes, scoreboard, callouts, match summary, sound, haptics, crowd, VR ball size. |
 | `src/game/robotHuman.js` | The scripted human used by the tests, `?robot=1` and `?fakexr=1`. |
 | `src/game/broadcastCamera.js` | The exhibition's TV director, and the robot's first-person camera. |
-| `src/main.js` | Browser entry: renderer, WebXR session, the frame loop, menu and settings wiring. |
-| `src/app/` | Fake-XR driver and the desktop score bug. |
+| `src/main.js` | Browser entry: renderer, WebXR session, graphics tiers, the frame loop, menu and settings wiring. |
+| `src/app/` | The frame-rate governor (`perfGovernor.js`), the fake-XR driver, the desktop score bug, and freeing a rebuilt venue's GPU memory. |
 | `tools/shoot.mjs` | Playwright smoke test and screenshots of every mode (see below). |
+| `tools/bench.mjs` | Node benchmark of the physics, the AI and the player bodies: time and bytes allocated per call. |
+| `tools/*-preview.html` | Stand-alone previews of the world, character, racket and UI pieces (`npx vite`, then open them). |
 | `test/` | `node --test` unit and end-to-end tests. |
 
 ## Tests
@@ -128,6 +333,7 @@ you can host anywhere over HTTPS.
 ```bash
 npm test                                             # everything
 node --test test/game.test.js test/robotHuman.test.js # the whole game, headless
+node tools/bench.mjs                                 # cost and allocation per call
 ```
 
 `game.test.js` plays complete AI-vs-AI matches at several seeds and checks
@@ -140,6 +346,16 @@ at least 50 % of its serves and 60 % of its comfortable groundstrokes go in,
 and that its shot speeds and spins are realistic. It also covers the
 dropped-toss retry, the foot-fault bounds while serving, controller tracking
 loss and a left-hander.
+`vr.test.js` covers the headset-specific pieces: the gloves in true grip
+space and on the handle whatever the trims, "Align to my hand", spawn
+facing and interrupted fades, the menu pages, row sizes and steppers, the VR
+ball size law, haptics, serve hints, the match summary and practice bests,
+and that the scoreboard never re-uploads while a ball is coming at you.
+`perfGovernor.test.js` feeds the governor synthetic frame times: steady
+90 Hz stays put; 45 Hz steps down after two windows and again if 72 Hz
+fails; single hitches, a paused or blurred period and spawn fades never
+step; it never steps up in a session; the stored tier across sessions; the
+desktop ladder; and that a frame allocates nothing.
 
 Browser smoke test with screenshots (Chromium via Playwright, software GL):
 
@@ -149,7 +365,10 @@ node tools/shoot.mjs --base http://localhost:5201 --out shots
 ```
 
 It fails on any console error or warning from the app, a page error, a
-recorded frame error, or a match that stops scoring.
+recorded frame error, or a match that stops scoring. Its `graphics` scenario
+drives the governor through main.js with synthetic frame times, checks the
+steps, the notice, the venue rebuilt at session end and the stored tier
+after a reload.
 
 Nothing here has been tested on a physical headset by the automated checks;
 the XR path is exercised through the fake-XR mode.

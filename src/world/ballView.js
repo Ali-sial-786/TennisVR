@@ -200,10 +200,10 @@ export class BallView {
 
     // blob shadow straight down: grows and fades with height
     const h = Math.max(0, position.y - this.groundY - BALL.radius);
-    const size = BALL.radius * 2.3 * (1 + h * 0.55);
+    const size = BALL.radius * 2.8 * (1 + h * 0.7);
     this.shadow.position.set(position.x, this.groundY + 0.003, position.z);
     this.shadow.scale.set(size, 1, size);
-    this.shadow.material.opacity = 0.62 / (1 + h * 0.9 + h * h * 0.08);
+    this.shadow.material.opacity = 0.6 / (1 + h * 0.75 + h * h * 0.06);
 
     // streak only for fast balls (> ~15 m/s), short and faint
     const speed = this.velocity.length();

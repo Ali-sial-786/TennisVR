@@ -1,0 +1,543 @@
+// Footwork and the base animation layer.
+//
+// Feet are planted in WORLD space and only move when they step, so they never
+// skate. A foot steps when the body has carried its rest position far enough
+// away (half a stance length behind it while moving, a few cm when settling),
+// alternating with the other foot; stride length and cadence come from the
+// speed, so the stride phase is driven by the distance travelled. The landing
+// spot is predicted from the current velocity, so mid-stance falls under the
+// hip. Strokes and the split step add scripted steps and hops on top.
+//
+// The base layer turns the PlayerPose (velocity relative to yaw, action) into
+// the gait (ready bounce, side shuffle, crossover/run with the hips turned
+// toward the travel while the chest stays on the ball, backpedal / drop step,
+// relaxed walk) and blends the base upper-body poses from poses.js.
+import * as THREE from 'three';
+import { DIM, PoseParams, FootState } from './skeleton.js';
+import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, SERVE_STANCE } from './poses.js';
+import { approach, clamp, lerp, ramp, smooth01, DEG } from './ik.js';
+
+const _v = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _d = new THREE.Vector3();
+
+// Stride length per cycle (two steps), duty factor and phase durations.
+export function gaitTiming(speed, shuffle, walk, out) {
+  let L = lerp(0.55 + 0.42 * speed, 0.36 + 0.24 * speed, shuffle);
+  let duty = lerp(lerp(0.6, 0.36, ramp(speed, 1.5, 4.2)), 0.5, shuffle);
+  if (walk > 0) {
+    L = lerp(L, 0.62 + 0.56 * speed, walk);
+    duty = lerp(duty, 0.62, walk);
+  }
+  const cycle = clamp(L / Math.max(speed, 0.25), 0.3, 1.3);
+  out.stride = L;
+  out.duty = duty;
+  out.stance = duty * cycle;
+  out.swing = clamp((1 - duty) * cycle, 0.15, 0.4);
+  out.behind = (duty * L) / 2; // how far behind its rest a planted foot gets before it lifts
+  return out;
+}
+
+class StepFoot {
+  constructor(side) {
+    this.side = side;
+    this.plant = new THREE.Vector3(); // world, ball of the foot
+    this.dir = new THREE.Vector3(0, 0, 1); // world, horizontal
+    this.pitch = 0;
+    this.swinging = false;
+    this.forced = false;
+    this.t = 0;
+    this.dur = 0.25;
+    this.height = 0.08;
+    this.from = new THREE.Vector3();
+    this.fromDir = new THREE.Vector3();
+    this.fromPitch = 0;
+    this.to = new THREE.Vector3();
+    this.toDir = new THREE.Vector3();
+    this.cur = new THREE.Vector3();
+    this.curDir = new THREE.Vector3(0, 0, 1);
+    this.ground = 1;
+    this.lift = 0; // extra height while a hop carries the planted foot
+    this.toePoint = 0; // toes pointed down in the air (jumps)
+  }
+}
+
+// Requests from the layers, body space.
+export class FootRequest {
+  constructor() {
+    this.rest = [new THREE.Vector3(0.3, 0, 0), new THREE.Vector3(-0.3, 0, 0)];
+    this.restDir = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)];
+    this.restPitch = [0, 0]; // heel lift while planted
+    this.lat = new THREE.Vector3(1, 0, 0); // hip-frame lateral axis (anti-crossing)
+    this.speed = 0;
+    this.shuffle = 0;
+    this.walk = 0;
+    this.auto = 1; // 0 = feet stay planted unless a scripted step moves them
+    this.stepHeight = 0.08;
+    this.gait = { stride: 1, duty: 0.6, stance: 0.4, swing: 0.25, behind: 0.2 };
+    this.yawTol = 32 * DEG;
+    this.tol = 0.09;
+  }
+  copyFrom(r) {
+    for (let i = 0; i < 2; i++) {
+      this.rest[i].copy(r.rest[i]);
+      this.restDir[i].copy(r.restDir[i]);
+      this.restPitch[i] = r.restPitch[i];
+    }
+    this.lat.copy(r.lat);
+    this.speed = r.speed;
+    this.shuffle = r.shuffle;
+    this.walk = r.walk;
+    this.auto = r.auto;
+    this.stepHeight = r.stepHeight;
+    Object.assign(this.gait, r.gait);
+    this.yawTol = r.yawTol;
+    this.tol = r.tol;
+    return this;
+  }
+  blend(r, t) {
+    if (t <= 0) return this;
+    for (let i = 0; i < 2; i++) {
+      this.rest[i].lerp(r.rest[i], t);
+      this.restDir[i].lerp(r.restDir[i], t).normalize();
+      this.restPitch[i] = lerp(this.restPitch[i], r.restPitch[i], t);
+    }
+    this.lat.lerp(r.lat, t).normalize();
+    this.shuffle = lerp(this.shuffle, r.shuffle, t);
+    this.walk = lerp(this.walk, r.walk, t);
+    this.auto = lerp(this.auto, r.auto, t);
+    this.stepHeight = lerp(this.stepHeight, r.stepHeight, t);
+    this.tol = lerp(this.tol, r.tol, t);
+    return this;
+  }
+}
+
+export class Stepper {
+  constructor() {
+    this.feet = [new StepFoot(1), new StepFoot(-1)];
+    this.out = [new FootState(1), new FootState(-1)];
+    this.ready = false;
+    this.bobPhase = 0; // swing progress of the stepping foot (for the pelvis bob)
+    this.stepping = false;
+  }
+
+  reset(root, req) {
+    for (let i = 0; i < 2; i++) {
+      const f = this.feet[i];
+      root.bodyToWorld(req.rest[i], f.plant).setY(0);
+      root.dirBodyToWorld(req.restDir[i], f.dir).setY(0).normalize();
+      f.swinging = false;
+      f.forced = false;
+      f.pitch = req.restPitch[i];
+      f.cur.copy(f.plant);
+      f.curDir.copy(f.dir);
+      f.ground = 1;
+      f.lift = 0;
+    }
+    this.ready = true;
+  }
+
+  // Scripted step to a body-space target (fixed in the world once issued).
+  stepTo(i, root, targetBody, dirBody, dur, height, toePoint = 0) {
+    const f = this.feet[i];
+    f.from.copy(f.cur);
+    f.fromDir.copy(f.curDir);
+    f.fromPitch = f.pitch;
+    root.bodyToWorld(targetBody, f.to);
+    f.to.y = targetBody.y;
+    root.dirBodyToWorld(dirBody, f.toDir).setY(0).normalize();
+    f.swinging = true;
+    f.forced = true;
+    f.t = 0;
+    f.dur = Math.max(0.05, dur);
+    f.height = height;
+    f.toePoint = toePoint;
+  }
+
+  // Both feet leave the ground together and land on their rest spots,
+  // `widen` metres further apart along the lateral axis (split step).
+  hop(root, req, dur, height, widen, stagger = 0.02) {
+    for (let i = 0; i < 2; i++) {
+      _v.copy(req.rest[i]).addScaledVector(req.lat, (i === 0 ? 1 : -1) * widen * 0.5);
+      this.stepTo(i, root, _v, req.restDir[i], dur + (i === 1 ? stagger : 0), height, 0.25);
+    }
+  }
+
+  update(dt, root, req) {
+    if (!this.ready) this.reset(root, req);
+    const vel = root.velocity;
+    const speed = Math.hypot(vel.x, vel.z);
+    const g = req.gait;
+    let bob = 0;
+    let stepping = false;
+    // --- swinging feet
+    for (let i = 0; i < 2; i++) {
+      const f = this.feet[i];
+      if (!f.swinging) continue;
+      stepping = true;
+      f.t += dt / f.dur;
+      if (!f.forced) {
+        const remain = Math.max(0, 1 - f.t) * f.dur;
+        root.bodyToWorld(req.rest[i], f.to);
+        f.to.addScaledVector(vel, remain + g.stance * 0.5).setY(0);
+        root.dirBodyToWorld(req.restDir[i], f.toDir).setY(0).normalize();
+        this.antiCross(i, root, req);
+      }
+      const s = clamp(f.t, 0, 1);
+      const e = 0.5 - 0.5 * Math.cos(Math.PI * s);
+      f.cur.lerpVectors(f.from, f.to, e);
+      f.cur.y = lerp(f.from.y, f.to.y, e) + f.height * Math.pow(Math.sin(Math.PI * s), 0.85);
+      f.curDir.lerpVectors(f.fromDir, f.toDir, e);
+      if (f.curDir.lengthSq() < 1e-6) f.curDir.copy(f.toDir);
+      f.curDir.normalize();
+      f.pitch = lerp(f.fromPitch, 0, smooth01(s * 1.6)) + (0.18 + f.toePoint) * Math.sin(Math.PI * s);
+      bob = Math.max(bob, Math.sin(Math.PI * s));
+      if (f.t >= 1) {
+        f.swinging = false;
+        f.forced = false;
+        f.plant.copy(f.to);
+        f.plant.y = Math.max(0, f.to.y);
+        f.dir.copy(f.toDir);
+        f.cur.copy(f.plant);
+        f.curDir.copy(f.dir);
+        f.ground = 0;
+      }
+    }
+    // --- planted feet: heel lift and step triggers
+    let want = -1;
+    let wantScore = 0;
+    for (let i = 0; i < 2; i++) {
+      const f = this.feet[i];
+      if (f.swinging) continue;
+      f.ground += dt;
+      root.bodyToWorld(req.rest[i], _w);
+      _d.subVectors(f.plant, _w).setY(0);
+      let along = 0;
+      if (speed > 0.05) along = (_d.x * vel.x + _d.z * vel.z) / speed;
+      // push-off: heel peels up as the foot falls behind a moving body
+      const push = speed > 0.4 ? smooth01((-along - 0.05) / 0.3) * 0.45 * ramp(speed, 0.4, 1.5) : 0;
+      f.pitch = lerp(f.pitch, Math.max(req.restPitch[i], push), approach(14, dt));
+      f.cur.copy(f.plant);
+      f.cur.y += f.lift;
+      f.curDir.copy(f.dir);
+      if (req.auto < 0.5) {
+        // locked: only an emergency step when the body has left the foot far behind
+        if (_d.length() < 0.6) continue;
+      }
+      const behind = speed > 0.25 && along < -(g.behind + 0.02);
+      const perpX = _d.x - (speed > 0.05 ? (along * vel.x) / speed : 0);
+      const perpZ = _d.z - (speed > 0.05 ? (along * vel.z) / speed : 0);
+      const lateral = Math.hypot(perpX, perpZ);
+      const far = speed > 0.25 ? lateral > req.tol + 0.05 || -along > g.behind + 0.25 || along > g.behind + 0.25 : _d.length() > req.tol;
+      root.dirBodyToWorld(req.restDir[i], _v2);
+      const yawErr = Math.acos(clamp(_v2.x * f.dir.x + _v2.z * f.dir.z, -1, 1));
+      const turn = yawErr > req.yawTol;
+      if (!(behind || far || turn)) continue;
+      const score = (behind ? 1 : 0) + _d.length() + yawErr * 0.3;
+      if (score > wantScore) {
+        wantScore = score;
+        want = i;
+      }
+    }
+    if (want >= 0) {
+      const f = this.feet[want];
+      const o = this.feet[1 - want];
+      const fly = speed > 2.8 && o.swinging && o.t > 0.55; // running flight phase
+      if ((!o.swinging && o.ground > 0.05) || fly) {
+        f.swinging = true;
+        f.forced = false;
+        f.t = 0;
+        f.dur = speed > 0.25 ? g.swing : 0.22;
+        f.height = speed > 0.25 ? req.stepHeight : 0.045;
+        f.toePoint = 0;
+        f.from.copy(f.cur);
+        f.fromDir.copy(f.dir);
+        f.fromPitch = f.pitch;
+        f.to.copy(f.plant);
+        f.toDir.copy(f.dir);
+      }
+    }
+    this.bobPhase = bob;
+    this.stepping = stepping;
+    // --- body-space output for the solver
+    for (let i = 0; i < 2; i++) {
+      const f = this.feet[i];
+      const o = this.out[i];
+      root.worldToBody(f.cur, o.ball);
+      root.dirWorldToBody(f.curDir, o.dir);
+      o.dir.y = 0;
+      o.dir.normalize();
+      o.pitch = f.pitch;
+    }
+  }
+
+  // Shuffle steps must not cross: keep the hitting-side foot on its side.
+  antiCross(i, root, req) {
+    if (req.shuffle < 0.4) return;
+    const f = this.feet[i];
+    const o = this.feet[1 - i];
+    root.worldToBody(f.to, _v);
+    root.worldToBody(o.swinging ? o.to : o.plant, _v2);
+    const side = i === 0 ? 1 : -1;
+    const gap = (_v.x - _v2.x) * req.lat.x + (_v.z - _v2.z) * req.lat.z;
+    const minGap = 0.22;
+    if (side * gap < minGap) {
+      _v.addScaledVector(req.lat, side * minGap - gap);
+      root.bodyToWorld(_v, f.to);
+      f.to.y = 0;
+    }
+  }
+
+  // How far each foot is from its rest spot (body space metres)
+  restError(root, req, i) {
+    root.bodyToWorld(req.rest[i], _w);
+    return Math.hypot(this.feet[i].plant.x - _w.x, this.feet[i].plant.z - _w.z);
+  }
+}
+
+// --- base layer ---------------------------------------------------------------
+const MODES = ['idle', 'athletic', 'walk', 'serveReady', 'celebrate', 'dejected'];
+const ACTION_MODE = {
+  idle: 'idle',
+  ready: 'athletic',
+  move: 'athletic',
+  stroke: 'athletic',
+  serve: 'serveReady',
+  walk: 'walk',
+  celebrate: 'celebrate',
+  dejected: 'dejected',
+};
+
+const _vb = new THREE.Vector3();
+const _tmpReq = new FootRequest();
+
+export class BaseLayer {
+  constructor() {
+    this.weights = { idle: 1, athletic: 0, walk: 0, serveReady: 0, celebrate: 0, dejected: 0 };
+    this.params = new PoseParams();
+    this.modeParams = new PoseParams();
+    this.req = new FootRequest();
+    this.hipYaw = 0;
+    this.leanPitch = 0;
+    this.leanBend = 0;
+    this.prevVel = new THREE.Vector3();
+    this.acc = new THREE.Vector3();
+    this.run = 0;
+    this.shuffle = 0;
+    this.walkGait = 0;
+    this.crouch = 0;
+    this.lastSplit = null;
+    this.pendingHop = false;
+    this.hopRequested = 0;
+    this.splitWiden = 0;
+    this.splitLift = 0;
+    this.actionTime = 0;
+    this.action = 'idle';
+    this.ctx = {
+      time: 0,
+      armSwing: 0,
+      runBlend: 0,
+      shuffleBlend: 0,
+      speed: 0,
+      hipYaw: 0,
+      bob: 0,
+      leanPitch: 0,
+      leanBend: 0,
+      crouch: 0,
+      actionTime: 0,
+    };
+  }
+
+  // Writes this.params (pose) and this.req (feet) for the frame.
+  update(dt, pose, root, stepper, time) {
+    const action = ACTION_MODE[pose.action] ? pose.action : 'idle';
+    if (action !== this.action) {
+      this.action = action;
+      this.actionTime = 0;
+    } else this.actionTime += dt;
+    const mode = ACTION_MODE[action];
+    const kw = approach(5, dt);
+    for (const m of MODES) this.weights[m] += ((m === mode ? 1 : 0) - this.weights[m]) * kw;
+
+    // --- velocity in body space
+    root.dirWorldToBody(root.velocity, _vb);
+    _vb.y = 0;
+    const speed = _vb.length();
+    if (dt > 0) {
+      _v.subVectors(_vb, this.prevVel).divideScalar(dt);
+      this.acc.lerp(_v, approach(8, dt));
+    }
+    this.prevVel.copy(_vb);
+    const heading = Math.atan2(_vb.x, _vb.z); // 0 forward, +PI/2 toward the hitting side
+    const ah = Math.abs(heading);
+    const wF = 1 - ramp(ah, 40 * DEG, 65 * DEG);
+    const wB = ramp(ah, 115 * DEG, 140 * DEG);
+    const wL = Math.max(0, 1 - wF - wB);
+    const walkW = this.weights.walk + this.weights.idle * 0.5 + this.weights.dejected;
+    const runF = ramp(speed, 0.5, 1.6);
+    const runL = ramp(speed, 2.1, 3.0) * (1 - walkW) + ramp(speed, 0.6, 1.2) * walkW;
+    const runB = ramp(speed, 2.3, 3.2);
+    const sideSign = Math.abs(_vb.x) > 0.05 ? Math.sign(_vb.x) : 1;
+    const lateralHeading = clamp(heading, -100 * DEG, 100 * DEG);
+    let yawT = wF * heading * runF + wL * lateralHeading * runL + wB * sideSign * 80 * DEG * runB;
+    if (speed < 0.35) yawT *= speed / 0.35;
+    if (this.weights.serveReady > 0.5) yawT *= 1 - this.weights.serveReady;
+    // turn the hips quickly but not instantly
+    const dy = clamp(yawT - this.hipYaw, -9 * dt, 9 * dt);
+    this.hipYaw += dy;
+    const run = wF * runF + wL * runL + wB * runB;
+    const shuffle = (wL * (1 - runL) + wB * (1 - runB) * 0.6) * ramp(speed, 0.15, 0.5) * (1 - walkW);
+    this.run += (run - this.run) * approach(10, dt);
+    this.shuffle += (shuffle - this.shuffle) * approach(10, dt);
+    this.walkGait += (walkW - this.walkGait) * approach(6, dt);
+
+    // lean into acceleration (body space: +z forward, +x hitting side)
+    const lp = clamp(this.acc.z * 0.035, -0.18, 0.22) + 0.025 * speed * this.run;
+    const lb = clamp(this.acc.x * 0.03, -0.2, 0.2);
+    this.leanPitch += (lp - this.leanPitch) * approach(6, dt);
+    this.leanBend += (lb - this.leanBend) * approach(6, dt);
+
+    // --- split step: small hop, land wide and loaded
+    let splitLift = 0;
+    let splitDip = 0;
+    const sp = typeof pose.splitStep === 'number' ? pose.splitStep : null;
+    if (sp !== null && sp >= 0 && sp < 0.9) {
+      const prev = this.lastSplit;
+      if ((prev === null || prev > sp) && sp < 0.2) {
+        // hop begins: take off after a short dip, feet land wide at ~0.2 s
+        this.pendingHop = true;
+      }
+      if (this.pendingHop && sp >= 0.05) {
+        this.pendingHop = false;
+        this.splitWiden = 0.18;
+        this.hopRequested = Math.max(0.08, 0.2 - sp);
+      }
+      const flight = (sp - 0.05) / 0.15;
+      if (flight > 0 && flight < 1) splitLift = 0.065 * Math.sin(Math.PI * flight);
+      splitDip = 0.015 * Math.exp(-(((sp - 0.02) / 0.03) ** 2)) + 0.055 * Math.exp(-(((sp - 0.27) / 0.08) ** 2));
+    }
+    this.lastSplit = sp;
+    this.splitWiden *= 1 - approach(sp !== null ? 0.6 : 1.8, dt);
+    this.splitLift = splitLift;
+
+    // --- foot requests per mode
+    this.blendRequests(speed, root, stepper);
+    if (this.hopRequested) {
+      stepper.hop(root, this.req, this.hopRequested, 0.07, 0.18);
+      this.hopRequested = 0;
+    }
+
+    // --- upper body: blend the mode poses
+    const c = this.ctx;
+    c.time = time;
+    c.actionTime = this.actionTime;
+    c.speed = speed;
+    c.runBlend = this.run;
+    c.shuffleBlend = this.shuffle;
+    c.hipYaw = this.hipYaw;
+    c.leanPitch = this.leanPitch;
+    c.leanBend = this.leanBend;
+    c.crouch = splitDip + this.splitWiden * 0.15;
+    // arm swing from where the feet are: the off foot forward = hitting arm forward
+    const f0 = stepper.out[0].ball;
+    const f1 = stepper.out[1].ball;
+    const fx = Math.sin(this.hipYaw);
+    const fz = Math.cos(this.hipYaw);
+    const stride = Math.max(0.3, this.req.gait.stride * 0.5);
+    c.armSwing = clamp(((f1.x - f0.x) * fx + (f1.z - f0.z) * fz) / stride, -1, 1) * ramp(speed, 0.2, 1.0);
+    const bobAmp = lerp(0.012, -0.03, this.run) * ramp(speed, 0.3, 1.2);
+    c.bob = bobAmp * stepper.bobPhase + splitLift;
+    let total = 0;
+    for (const m of MODES) {
+      const w = this.weights[m];
+      if (w < 0.002) continue;
+      const target = total === 0 ? this.params : this.modeParams;
+      this.poseFor(m, target, c);
+      if (total > 0) this.params.blend(this.modeParams, w / (total + w));
+      total += w;
+    }
+  }
+
+  poseFor(mode, p, c) {
+    switch (mode) {
+      case 'athletic':
+        return athleticPose(p, c);
+      case 'idle':
+        return relaxedPose(p, c, false);
+      case 'walk':
+        return relaxedPose(p, c, true);
+      case 'serveReady':
+        return serveReadyPose(p, c);
+      case 'celebrate':
+        return celebratePose(p, c);
+      case 'dejected':
+        return dejectedPose(p, c);
+      default:
+        return athleticPose(p, c);
+    }
+  }
+
+  blendRequests(speed, root, stepper) {
+    const r = this.req;
+    let total = 0;
+    for (const m of MODES) {
+      const w = this.weights[m];
+      if (w < 0.002) continue;
+      const target = total === 0 ? r : _tmpReq;
+      this.requestFor(m, target, speed);
+      if (total > 0) r.blend(_tmpReq, w / (total + w));
+      total += w;
+    }
+    r.speed = speed;
+    gaitTiming(speed, this.shuffle, this.walkGait, r.gait);
+    r.stepHeight = lerp(lerp(0.07, 0.05, this.shuffle), 0.13, this.run * ramp(speed, 2, 4.5));
+    r.stepHeight = lerp(r.stepHeight, 0.06, this.walkGait);
+  }
+
+  requestFor(mode, r, speed) {
+    const yaw = this.hipYaw;
+    let width;
+    let toe = 9 * DEG;
+    let heel = 0;
+    r.auto = 1;
+    r.tol = 0.09;
+    r.yawTol = 32 * DEG;
+    if (mode === 'serveReady') {
+      const s = SERVE_STANCE;
+      r.rest[0].set(s.back.x, 0, s.back.z);
+      r.rest[1].set(s.front.x, 0, s.front.z);
+      r.restDir[0].set(Math.sin(s.back.yawDeg * DEG), 0, Math.cos(s.back.yawDeg * DEG));
+      r.restDir[1].set(Math.sin(s.front.yawDeg * DEG), 0, Math.cos(s.front.yawDeg * DEG));
+      r.restPitch[0] = r.restPitch[1] = 0;
+      r.lat.set(1, 0, 0);
+      r.tol = 0.07;
+      r.yawTol = 20 * DEG;
+      return;
+    }
+    if (mode === 'athletic') {
+      width = lerp(lerp(0.66, 0.58, this.shuffle), 0.2, this.run) + this.splitWiden;
+      heel = lerp(0.12, 0, this.run);
+      toe = lerp(12, 4, this.run) * DEG;
+    } else if (mode === 'walk' || mode === 'dejected') {
+      width = lerp(0.3, 0.2, ramp(speed, 0.2, 0.8));
+      toe = 7 * DEG;
+    } else {
+      width = 0.32;
+    }
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    r.lat.set(c, 0, -s);
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? 1 : -1;
+      const x = (side * width) / 2;
+      const z = mode === 'athletic' ? -0.02 * side : 0;
+      r.rest[i].set(x * c + z * s, 0, -x * s + z * c);
+      const fy = yaw + side * toe;
+      r.restDir[i].set(Math.sin(fy), 0, Math.cos(fy));
+      r.restPitch[i] = heel;
+    }
+  }
+}
+
+export { DIM };

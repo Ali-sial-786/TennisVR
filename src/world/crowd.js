@@ -137,7 +137,7 @@ vColor.rgb = cPart < 0.5 ? vColor.rgb : (cPart < 1.5 ? iSkin : (cPart < 2.5 ? iH
 // seats: [{x, y, z, yaw, row, centre, long}], extras: [{x,y,z,yaw, shirt, legs, excite}]
 export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242 } = {}) {
   const rng = makeRng(seed);
-  const fill = quality === 'low' ? 0.32 : 0.74;
+  const fill = quality === 'low' ? 0.4 : 0.74;
   const chosen = [];
   for (const s of seats) {
     // fuller near the middle of each stand and in the lower rows

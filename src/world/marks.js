@@ -128,7 +128,7 @@ export function createMarks({ quality = 'high' } = {}) {
     q.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origin, 4));
     q.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
     q.instanceCount = n;
-    dustUniforms = { uTime: { value: 0 }, uMap: { value: puffTexture() }, uColor: { value: new THREE.Color(0xd9916a) } };
+    dustUniforms = { uTime: { value: 0 }, uMap: { value: puffTexture() }, uColor: { value: new THREE.Color(0xe9b38c) } };
     const dm = new THREE.ShaderMaterial({
       uniforms: dustUniforms,
       transparent: true,
@@ -150,7 +150,7 @@ export function createMarks({ quality = 'high' } = {}) {
           float size = (0.05 + 0.22 * sqrt(k)) * aSeed.w * alive;
           mv.xy += position.xy * size;
           vUv = uv;
-          vAlpha = (1.0 - k) * (1.0 - k) * 0.42 * alive;
+          vAlpha = (1.0 - k) * (1.0 - k) * 0.55 * alive;
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `

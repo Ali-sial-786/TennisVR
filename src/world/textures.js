@@ -81,19 +81,6 @@ export function canvasTexture(canvas, { srgb = true, repeat = false, anisotropy 
 
 export const hex = (c) => '#' + c.toString(16).padStart(6, '0');
 
-// Scale an 0xRRGGBB colour's brightness (sRGB space, good enough for paint).
-export function shade(c, k, alpha = 1) {
-  const r = Math.min(255, Math.max(0, Math.round(((c >> 16) & 255) * k)));
-  const g = Math.min(255, Math.max(0, Math.round(((c >> 8) & 255) * k)));
-  const b = Math.min(255, Math.max(0, Math.round((c & 255) * k)));
-  return alpha >= 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${alpha})`;
-}
-
-export function mixHex(a, b, t) {
-  const ch = (s) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t);
-  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
-}
-
 // Soft round blob (radial gradient) — the workhorse for wear, dirt, shadows.
 export function blob(g, x, y, rx, ry, color, alpha, rot = 0) {
   g.save();
@@ -112,7 +99,7 @@ export function blob(g, x, y, rx, ry, color, alpha, rot = 0) {
 
 // A small tileable grain pattern drawn over large canvases (cheaper than a
 // per-pixel loop over millions of pixels).
-export function grainPattern(g, size, rng, strength, mono = true) {
+export function grainPattern(g, size, rng, strength) {
   const c = makeCanvas(size, size);
   const cg = c.getContext('2d');
   const img = cg.createImageData(size, size);
@@ -121,7 +108,7 @@ export function grainPattern(g, size, rng, strength, mono = true) {
     const dark = v < 0.5;
     const a = Math.abs(v - 0.5) * 2 * strength * 255;
     const lum = dark ? 0 : 255;
-    img.data[i * 4] = mono ? lum : lum;
+    img.data[i * 4] = lum;
     img.data[i * 4 + 1] = lum;
     img.data[i * 4 + 2] = lum;
     img.data[i * 4 + 3] = a;

@@ -62,14 +62,15 @@ export const RACKET = Object.freeze({
   throat: Object.freeze({
     joinDeg: throatJoinDeg,
     // arm centre lines, right arm (+X); the left arm mirrors it
-    x0: 0.0045,
-    y0: 0.238,
+    x0: 0,
+    y0: 0.205, // starts buried in the collar
+
     x1: throatHoopX,
     y1: throatHoopY,
     halfWidth: 0.0065, // in plane
     halfDepth: 0.0105, // across the strings
   }),
-  shaft: Object.freeze({ y0: 0.188, y1: 0.246, halfWidth: 0.0095, halfDepth: 0.0115 }),
+  shaft: Object.freeze({ y0: 0.188, y1: 0.232, halfWidth: 0.0105, halfDepth: 0.0115 }),
   handle: Object.freeze({
     length: 0.2,
     radius: 0.0168, // collision cylinder; the octagon below lies within +/-0.7 mm of it

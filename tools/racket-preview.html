@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TennisVR racket preview</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0d1420; color: #eef2f6; font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+      #app { position: fixed; inset: 0; }
+      #hud { position: fixed; left: 12px; top: 10px; background: rgba(8, 12, 20, 0.7); padding: 8px 10px; border-radius: 8px; pointer-events: auto; }
+      #hud a { color: #d9f23e; margin-right: 8px; }
+      #stats { color: #93a1b3; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud">
+      <b>Racket preview</b> (dev tool, not shipped) &nbsp;
+      <a href="?view=face">face</a><a href="?view=side">side</a><a href="?view=hand">hand-held</a><a href="?view=throat">throat</a><a href="?view=orbit">orbit</a>
+      <a href="?view=hand&collision=1">+collision</a>
+      <div id="stats"></div>
+    </div>
+    <script type="module" src="./racket-preview.js"></script>
+  </body>
+</html>

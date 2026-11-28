@@ -51,5 +51,6 @@ export const LINE_CHAIRS = Object.freeze([
 ]);
 
 // Scoreboard on the front of the far stand, left of centre, above the
-// windscreen, angled to face the near baseline.
-export const SCOREBOARD = Object.freeze({ x: -5.4, y: 4.85, z: -BOUNDS.z - 0.32, width: 3.2, height: 1.6 });
+// windscreen, angled to face the near baseline. 4 m × 2 m (2:1) so the
+// score stays readable from the near baseline ~31 m away.
+export const SCOREBOARD = Object.freeze({ x: -5.2, y: 4.8, z: -BOUNDS.z - 0.32, width: 4.0, height: 2.0 });

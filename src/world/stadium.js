@@ -17,8 +17,8 @@ const COL = {
   seat: 0x2a5a4a,
   seatBack: 0x244d40,
   backWall: 0x2a3440,
-  canopy: 0x30353c,
-  fascia: 0x1d2633,
+  canopy: 0x6a7079,
+  fascia: 0x26364a,
   lamp: 0xe9edf2,
   cap: 0x2c3136,
   chair: 0x1f4232,
@@ -213,7 +213,7 @@ function addStands(b, seats, rng) {
     const yTop = STAND_TOP;
     const yc = yTop + 2.9;
     const dB = STAND_BACK;
-    const dC = dB - 4.4;
+    const dC = dB - 3.0;
     const e = (d) => s.H + d;
     b.quad(P(s, -e(dB), dB, yTop), P(s, e(dB), dB, yTop), P(s, e(dB), dB, yc), P(s, -e(dB), dB, yc), 0x1e252e, COL.backWall);
     // underside faces down: reverse winding

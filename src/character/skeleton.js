@@ -178,6 +178,32 @@ const _zh = new THREE.Vector3();
 const _X = new THREE.Vector3(1, 0, 0);
 const _Y = new THREE.Vector3(0, 1, 0);
 
+// Chest frame (origin + orientation, body space) for a pose, without the leg
+// clamp. Layers use it to place chest-relative keys (racket held in front...).
+const _tq = new THREE.Quaternion();
+const _tq2 = new THREE.Quaternion();
+const _tv = new THREE.Vector3();
+export function chestFrame(p, outPos, outQuat) {
+  quatYPR(p.pelvisYaw, p.pelvisPitch, p.pelvisBend, _tq);
+  _tv.set(0, DIM.pelvisToSpine, 0).applyQuaternion(_tq);
+  outPos.copy(p.pelvis).add(_tv);
+  quatYPR(p.spineYaw, p.spinePitch, p.spineBend, _tq2);
+  _tq.multiply(_tq2);
+  _tv.set(0, DIM.spineToChest, 0).applyQuaternion(_tq);
+  outPos.add(_tv);
+  quatYPR(p.chestYaw, p.chestPitch, p.chestBend, _tq2);
+  return outQuat.copy(_tq).multiply(_tq2);
+}
+
+// Shoulder joint (body space) for a pose; side +1 hitting, -1 off.
+const _tq3 = new THREE.Quaternion();
+export function shoulderOf(p, side, out) {
+  const g = side > 0 ? p.girdleHit : p.girdleOff;
+  chestFrame(p, out, _tq3);
+  _tv.set(side * DIM.shoulder[0] + g.x, DIM.shoulder[1] + g.y, DIM.shoulder[2] + g.z).applyQuaternion(_tq3);
+  return out.add(_tv);
+}
+
 // Solves bone transforms (body space) from a pose and the feet.
 export class SkeletonSolver {
   constructor() {

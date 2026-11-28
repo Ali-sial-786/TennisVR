@@ -21,6 +21,8 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 4
 
 const world = createWorld(scene, { surface, quality });
 window.world = world;
+if (q.get('hemi')) world.lights.hemi.intensity = +q.get('hemi');
+if (q.get('sun')) world.lights.sun.intensity = +q.get('sun');
 
 // stand-in scoreboard so its placement/readability can be judged
 {
@@ -64,6 +66,7 @@ const views = {
   chair: { pos: [-3.5, 1.7, 3.5], look: [-7.6, 1.6, 0], fov: 60 },
   far: { pos: [0, 1.7, -12.6], look: [0, 0.8, 0], fov: 75 },
   top: { pos: [0, 45, 0.01], look: [0, 0, 0], fov: 60 },
+  side: { pos: [3.2, 1.3, -1.2], look: [1.2, 0.7, -2.4], fov: 55 },
 };
 const v = views[view] || views.baseline;
 camera.position.fromArray(v.pos);
@@ -74,21 +77,35 @@ controls.target.fromArray(v.look);
 controls.update();
 
 if (q.get('cheer')) world.cheer(1);
+let puffT = 0;
 
-const clock = new THREE.Clock();
+let last = performance.now();
 let time = 0;
 let frames = 0;
 const stats = document.getElementById('stats');
 const sim = q.get('static') !== null; // keep the ball still for close-ups
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = performance.now();
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
   time += dt;
   if (!sim && view !== 'ball') {
     // fly the ball down the court so the streak/shadow show
     ballPos.set(1.2, 1.1 + Math.sin(time * 1.7) * 0.6, 4 - ((time * 24) % 18));
   }
+  if (q.get('puff') && (puffT -= dt) <= 0) {
+    puffT = 0.5;
+    world.addBounceMark(new THREE.Vector3(3.2, 0, 10.9), 26, new THREE.Vector3(0.5, -4, 20));
+  }
   world.update(dt, time);
-  ball.update(ballPos, spin, dt, true);
+  if (view === 'side') {
+    // fast ball frozen mid-flight: fake the previous position so the streak shows
+    ballPos.set(1.2, 0.75, -2.2);
+    ball.prev.copy(ballPos).addScaledVector(ballVel, -1 / 60);
+    ball.hasPrev = true;
+    ball.velocity.copy(ballVel);
+    ball.update(ballPos, spin, 1 / 60, true);
+  } else ball.update(ballPos, spin, dt, true);
   if (view === 'ball' && !sim) ball.velocity.copy(ballVel);
   renderer.render(scene, camera);
   frames++;
@@ -97,6 +114,7 @@ function frame() {
     stats.textContent = `calls ${i.calls}  tris ${i.triangles}  crowd ${world.crowdCount}  ${surface}/${quality}/${view}`;
     window.__stats = { calls: i.calls, triangles: i.triangles, crowd: world.crowdCount };
   }
+  if (frames === 2 && q.get('swap')) world.setSurface(q.get('swap'));
   if (frames === 4) window.__ready = true;
   requestAnimationFrame(frame);
 }

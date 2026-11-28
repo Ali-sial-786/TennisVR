@@ -12,7 +12,9 @@
 //
 // Responses:
 //   cord  sphere-cylinder contact with a low normal COR (the band and cable
-//         are compliant) and grip-slip friction at the contact point, so spin
+//         are compliant: 0.25 for a hit on top, falling to the mesh's 0.1 for
+//         a square hit on the side of the band, where the whole net gives,
+//         with the rebound speed capped) and grip-slip friction at the contact point, so spin
 //         matters the way it does on a real net cord: topspin rolls the ball
 //         up and over, backspin bites and drags it back. The band also wraps
 //         around a square hit and soaks up tangential speed (reference: 30-60%
@@ -34,7 +36,8 @@ import { contactImpulse } from './bounce.js';
 
 export const NET_TUNING = {
   cordRadius: 0.01, // rounded top of band + cable (NET.cordRadius is the bare cable)
-  cordCor: 0.25,
+  cordCor: 0.25, // normal COR for a hit on top of the cord (normal straight up)
+  cordMaxRebound: 2, // m/s, cap on the normal rebound speed off the band
   cordMu: 0.5,
   cordEx: 0, // tangential COR on the cord (ball leaves rolling on it)
   cordWrap: 0.9, // extra tangential loss = cordWrap * (|v_n| / |v|)
@@ -273,7 +276,11 @@ export function resolveNetContact(state, hit, radius) {
   const nx = hit.nx, ny = hit.ny, nz = hit.nz;
   if (hit.kind === 'tape') {
     const vnIn = v.x * nx + v.y * ny + v.z * nz;
-    if (contactImpulse(v, w, nx, ny, nz, T.cordCor, T.cordMu, T.cordEx, 1) !== 0) {
+    // Over the top the cable holds the ball (cordCor); on the side of the
+    // band the whole net gives and it is as dead as the mesh.
+    let e = T.meshCor + (T.cordCor - T.meshCor) * (ny > 0 ? ny : 0);
+    if (vnIn < 0 && -e * vnIn > T.cordMaxRebound) e = T.cordMaxRebound / -vnIn;
+    if (contactImpulse(v, w, nx, ny, nz, e, T.cordMu, T.cordEx, 1) !== 0) {
       // the band wraps around a square hit: extra tangential loss
       const keep = Math.max(0, 1 - (T.cordWrap * -vnIn) / Math.max(speed, 1e-9));
       const vn = v.x * nx + v.y * ny + v.z * nz;

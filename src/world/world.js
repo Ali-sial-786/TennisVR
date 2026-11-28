@@ -23,8 +23,8 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
   if (scene) scene.add(group);
 
   // ---- light: sky/ground hemisphere + one sun, no shadows
-  const hemi = new THREE.HemisphereLight(0xd7e6f7, 0x5d6b52, 1.55);
-  const sun = new THREE.DirectionalLight(0xfff2de, 2.35);
+  const hemi = new THREE.HemisphereLight(0xd7e6f7, 0x5d6b52, 1.2);
+  const sun = new THREE.DirectionalLight(0xfff2de, 2.75);
   sun.position.set(SUN_DIR.x * 50, SUN_DIR.y * 50, SUN_DIR.z * 50);
   sun.castShadow = false;
   group.add(hemi, sun, sun.target);
@@ -55,7 +55,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
   group.add(net);
 
   // crowd + chair umpire (an extra crowd instance on the chair, facing the court)
-  const umpire = { x: UMPIRE.x + 0.22, y: UMPIRE.seatY + 0.04 - 0.45, z: UMPIRE.z, yaw: Math.PI / 2, shirt: 0x1c2740, legs: 0x2a2d33, hair: 0xe9e4d8, excite: 0 };
+  const umpire = { x: UMPIRE.x + 0.22, y: UMPIRE.seatY + 0.04 - 0.45, z: UMPIRE.z, yaw: Math.PI / 2, shirt: 0x1c2740, legs: 0x2a2d33, hair: 0x3a2c22, excite: 0 };
   const crowd = createCrowd(seats, { quality, extras: [umpire] });
   group.add(crowd.mesh);
 

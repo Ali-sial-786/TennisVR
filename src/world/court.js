@@ -9,7 +9,7 @@
 //     fades smoothly with distance instead of shimmering or z-fighting.
 import * as THREE from 'three';
 import { COURT, NET, SURFACES, netHeightAt } from '../core/constants.js';
-import { makeRng, makeCanvas, canvasTexture, shade, blob, grainPattern, hex, fbmTile } from './textures.js';
+import { makeRng, makeCanvas, canvasTexture, blob, grainPattern, hex, fbmTile } from './textures.js';
 import { WALL, shadowOffset, UMPIRE, BENCHES, LINE_CHAIRS } from './layout.js';
 
 const W = WALL.x;
@@ -17,9 +17,9 @@ const L = WALL.z;
 
 // Per-surface shading parameters (detail strength, line dust, ...).
 export const SURFACE_LOOK = Object.freeze({
-  hard: { detailScale: 1.7, detail: 0.1, detail2: 0.05, lineDust: 0.0, windscreen: 0x16294a, markColor: 0xd8dcc8 },
-  clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x1c3a2a, markColor: 0x7a2c14 },
-  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3626, markColor: 0x2c5222 },
+  hard: { detailScale: 1.7, detail: 0.1, detail2: 0.05, lineDust: 0.0, windscreen: 0x1d3461, markColor: 0xd8dcc8 },
+  clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x21443a, markColor: 0x7a2c14 },
+  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x22432e, markColor: 0x2c5222 },
 });
 
 // Line rectangles in |x|,|z| space (mirror symmetric). Lower bounds are
@@ -124,28 +124,29 @@ function baselineSpot(rng, end, spreadX = 2.6, depth = 1.6) {
   return [x, z];
 }
 
-function paintHard(g, s, rng, ppm) {
+function paintHard(g, s, rng) {
   fillCourt(g, s);
-  tonal(g, rng, 70, 0.8, 3.5, 0.025);
+  tonal(g, rng, 60, 0.8, 3.5, 0.012);
   // worn acrylic behind the baselines (lighter, slightly grey)
   for (const end of [-1, 1]) {
-    blob(g, 0, end * 12.5, 3.2, 1.5, 'rgba(200,210,220,A)', 0.1);
-    blob(g, 0, end * 12.1, 1.5, 0.7, 'rgba(210,215,225,A)', 0.08);
-    // rubber sole marks: short dark curved strokes
-    for (let i = 0; i < 140; i++) {
+    blob(g, 0, end * 12.5, 3.2, 1.5, 'rgba(200,210,220,A)', 0.07);
+    blob(g, 0, end * 12.1, 1.5, 0.7, 'rgba(210,215,225,A)', 0.05);
+    // rubber sole marks: short soft dark smudges
+    for (let i = 0; i < 80; i++) {
       const [x, z] = baselineSpot(rng, end, 3.2, 2.2);
-      g.strokeStyle = `rgba(20,24,30,${0.05 + rng() * 0.12})`;
-      g.lineWidth = 0.025 + rng() * 0.05;
+      g.strokeStyle = `rgba(20,24,30,${0.03 + rng() * 0.05})`;
+      g.lineWidth = 0.05 + rng() * 0.06;
+      g.lineCap = 'round';
       g.beginPath();
       const a = rng() * Math.PI * 2;
-      const len = 0.15 + rng() * 0.6;
+      const len = 0.08 + rng() * 0.3;
       g.moveTo(x, z);
       g.quadraticCurveTo(x + Math.cos(a) * len * 0.5 + (rng() - 0.5) * 0.2, z + Math.sin(a) * len * 0.5, x + Math.cos(a) * len, z + Math.sin(a) * len);
       g.stroke();
     }
   }
   // ball fuzz scuffs: faint yellow-grey smudges where balls land
-  for (let i = 0; i < 360; i++) {
+  for (let i = 0; i < 220; i++) {
     let x;
     let z;
     const t = rng();
@@ -158,17 +159,16 @@ function paintHard(g, s, rng, ppm) {
       x = (rng() + rng() - 1) * COURT.singlesHalf;
       z = (rng() < 0.5 ? -1 : 1) * (7 + rng() * 4.8);
     }
-    blob(g, x, z, 0.04 + rng() * 0.04, 0.09 + rng() * 0.12, 'rgba(225,230,190,A)', 0.06 + rng() * 0.1, (rng() - 0.5) * 0.6);
+    blob(g, x, z, 0.035 + rng() * 0.03, 0.08 + rng() * 0.1, 'rgba(225,230,190,A)', 0.04 + rng() * 0.07, (rng() - 0.5) * 0.6);
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = grainPattern(g, 128, rng, 0.08);
   g.fillRect(0, 0, g.canvas.width, g.canvas.height);
   g.restore();
-  void ppm;
 }
 
-function paintClay(g, s, rng, ppm) {
+function paintClay(g, s, rng) {
   fillCourt(g, s);
   tonal(g, rng, 110, 0.6, 3.2, 0.05);
   // drag-brush sweeps: big overlapping loops of slightly lighter/darker grit,
@@ -178,16 +178,17 @@ function paintClay(g, s, rng, ppm) {
     const cz = (rng() * 2 - 1) * 13;
     const r = 3 + rng() * 6;
     const light = i % 2 === 0;
-    g.strokeStyle = light ? 'rgba(255,214,170,0.05)' : 'rgba(90,30,10,0.05)';
+    g.strokeStyle = light ? 'rgba(255,214,170,0.045)' : 'rgba(90,30,10,0.045)';
     g.lineWidth = 1.1 + rng() * 0.8;
     g.beginPath();
     g.arc(cx, cz, r, 0, Math.PI * 2);
     g.stroke();
-    for (let k = 0; k < 14; k++) {
-      g.strokeStyle = (k + i) % 2 ? 'rgba(255,220,180,0.06)' : 'rgba(80,25,8,0.06)';
+    for (let k = 0; k < 10; k++) {
+      g.strokeStyle = (k + i) % 2 ? 'rgba(255,220,180,0.025)' : 'rgba(80,25,8,0.025)';
       g.lineWidth = 0.02 + rng() * 0.03;
       g.beginPath();
-      g.arc(cx, cz, r - 0.8 + k * 0.12, 0, Math.PI * 2);
+      const a0 = rng() * Math.PI * 2;
+      g.arc(cx, cz, r - 0.8 + k * 0.15 + rng() * 0.05, a0, a0 + 1.5 + rng() * 3);
       g.stroke();
     }
   }
@@ -229,10 +230,9 @@ function paintClay(g, s, rng, ppm) {
   g.fillStyle = grainPattern(g, 128, rng, 0.14);
   g.fillRect(0, 0, g.canvas.width, g.canvas.height);
   g.restore();
-  void ppm;
 }
 
-function paintGrass(g, s, rng, ppm) {
+function paintGrass(g, s, rng) {
   fillCourt(g, s);
   // mown stripes across the court (parallel to the net), aligned on the net
   const stripe = COURT.halfLength / 12;
@@ -247,7 +247,7 @@ function paintGrass(g, s, rng, ppm) {
   }
   // baseline wear: dry yellow-green halo, then bare earth broken up with tufts
   for (const end of [-1, 1]) {
-    blob(g, 0, end * 12.4, 3.8, 1.9, 'rgba(170,175,95,A)', 0.4);
+    blob(g, 0, end * 12.4, 3.8, 1.9, 'rgba(165,170,95,A)', 0.38);
     for (const sx of [-1, 1]) blob(g, sx * 2.9, end * 12.6, 1.2, 1.0, 'rgba(175,175,100,A)', 0.3);
     for (let i = 0; i < 420; i++) {
       const u = rng() * 2 - 1;
@@ -257,26 +257,25 @@ function paintGrass(g, s, rng, ppm) {
       const x = u * 2.3;
       const z = end * (12.35 + v * 0.9);
       const earth = rng() < 0.7;
-      blob(g, x, z, 0.08 + rng() * 0.22, 0.06 + rng() * 0.14, earth ? 'rgba(140,112,70,A)' : 'rgba(120,130,70,A)', (0.25 + 0.5 * fall) * (0.5 + rng() * 0.5), rng() * 3);
+      blob(g, x, z, 0.08 + rng() * 0.22, 0.06 + rng() * 0.14, earth ? 'rgba(152,142,92,A)' : 'rgba(138,146,78,A)', (0.25 + 0.5 * fall) * (0.5 + rng() * 0.5), rng() * 3);
     }
-    blob(g, 0, end * 12.25, 1.1, 0.45, 'rgba(130,100,62,A)', 0.55);
+    blob(g, 0, end * 12.25, 1.1, 0.45, 'rgba(150,138,90,A)', 0.5);
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = grainPattern(g, 128, rng, 0.12);
   g.fillRect(0, 0, g.canvas.width, g.canvas.height);
   g.restore();
-  void ppm;
 }
 
 function paintSurface(id, quality) {
   const s = SURFACES[id];
   const cw = quality === 'low' ? 512 : 1024;
-  const { c, g, ppm } = worldCanvas(cw, cw * 2);
+  const { c, g } = worldCanvas(cw, cw * 2);
   const rng = makeRng(id === 'hard' ? 11 : id === 'clay' ? 23 : 37);
-  if (id === 'clay') paintClay(g, s, rng, ppm);
-  else if (id === 'grass') paintGrass(g, s, rng, ppm);
-  else paintHard(g, s, rng, ppm);
+  if (id === 'clay') paintClay(g, s, rng);
+  else if (id === 'grass') paintGrass(g, s, rng);
+  else paintHard(g, s, rng);
   return canvasTexture(c, { anisotropy: quality === 'low' ? 4 : 8 });
 }
 
@@ -361,7 +360,7 @@ function paintShadows(quality) {
 
   g.globalCompositeOperation = 'darken';
   // --- sun shadows of the walls (with the front-row crowd above them)
-  blur(0.35);
+  blur(0.14);
   const hw = WALL.height + 0.5;
   const o = off(hw);
   g.fillStyle = sun(0.12);
@@ -385,7 +384,7 @@ function paintShadows(quality) {
   // --- net: translucent mesh band, the tape line, posts, sticks, strap
   blur(0.03);
   const xs = [-NET.postX, -NET.singlesStickX, 0, NET.singlesStickX, NET.postX];
-  g.fillStyle = sun(0.72);
+  g.fillStyle = sun(0.6);
   g.beginPath();
   g.moveTo(-NET.postX, 0);
   g.lineTo(NET.postX, 0);
@@ -396,8 +395,8 @@ function paintShadows(quality) {
   }
   g.closePath();
   g.fill();
-  g.strokeStyle = sun(0.3);
-  g.lineWidth = 0.035;
+  g.strokeStyle = sun(0.22);
+  g.lineWidth = 0.06;
   g.beginPath();
   for (let i = 0; i < xs.length; i++) {
     const p = off(netHeightAt(xs[i]) - 0.025);
@@ -538,7 +537,6 @@ export function createCourt({ surface = 'hard', quality = 'high' } = {}) {
       .replace('#include <common>', '#include <common>\n' + groundFragPars)
       .replace('#include <map_fragment>', groundFragMap)
       .replace('#include <aomap_fragment>', groundFragLight);
-    mat.userData.shader = shader;
   };
   mat.customProgramCacheKey = () => 'tennis-ground-v1';
   const mesh = new THREE.Mesh(geo, mat);

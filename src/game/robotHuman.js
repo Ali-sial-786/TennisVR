@@ -250,9 +250,10 @@ export class RobotHuman {
     return this.hand === 'right' ? 1 : -1; // racket-hand side (+x for a right-hander facing -z)
   }
 
-  // Read the game's events (call every frame before they are cleared).
-  observe(events) {
-    for (let i = 0; i < events.length; i++) {
+  // Read the game's events (call after every game.step, before they are
+  // cleared; `from` skips events already seen this frame).
+  observe(events, from = 0) {
+    for (let i = from; i < events.length; i++) {
       const e = events[i];
       if (e.type === 'hit') {
         if (e.by === FAR && !e.dead) this._wantPlan = true;

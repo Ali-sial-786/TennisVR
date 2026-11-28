@@ -46,7 +46,7 @@ const BASE = {
     maxBehind: 2.2, // retreating further behind the baseline for a ball is avoided
     returnDepth: [0.6, 0.2], // first / second serve
     split: { prob: 0.5, sd: 0.12, bias: 0.07 }, // split step: chance, timing scatter, lateness
-    setTime: 0.18, // s: arrive this long before contact to be balanced
+    setTime: 0.28, // s: arrive this long before contact to be balanced
     // --- judgement
     judgeSd: 0.25, // m, misjudging where the ball lands
     leaveMargin: 0.3, // m: plays anything judged less than this out
@@ -125,7 +125,7 @@ const BASE = {
     maxBehind: 2.6,
     returnDepth: [1.0, 0.35],
     split: { prob: 0.8, sd: 0.07, bias: 0.03 },
-    setTime: 0.2,
+    setTime: 0.32,
     judgeSd: 0.14,
     leaveMargin: 0.12,
     aggression: 0.28,
@@ -198,7 +198,7 @@ const BASE = {
     maxBehind: 3.0,
     returnDepth: [1.6, 0.6],
     split: { prob: 0.95, sd: 0.04, bias: 0.01 },
-    setTime: 0.22,
+    setTime: 0.36,
     judgeSd: 0.07,
     leaveMargin: 0.05,
     aggression: 0.5,
@@ -271,7 +271,7 @@ const BASE = {
     maxBehind: 3.0,
     returnDepth: [1.8, 0.5],
     split: { prob: 1, sd: 0.025, bias: 0 },
-    setTime: 0.24,
+    setTime: 0.38,
     judgeSd: 0.04,
     leaveMargin: 0.03,
     aggression: 0.65,

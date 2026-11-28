@@ -26,7 +26,7 @@
 // only on events.
 import * as THREE from 'three';
 import { NEAR, FAR, COURT, GRAVITY, SURFACES, other, zSign, kmh, rpm } from '../core/constants.js';
-import { STROKES, BODY, strokeStart, strokeEnd, contactPointFor, serveReleasePoint, hittingSideOf } from '../character/strokeSpec.js';
+import { STROKES, BODY, strokeStart, strokeEnd, contactPointFor, serveReleasePoint, hittingSideOf, forwardOf } from '../character/strokeSpec.js';
 import { predict, sampleAt } from '../physics/ballSim.js';
 import { solveToss } from '../physics/shotSolver.js';
 import { spinComponents } from '../physics/flight.js';
@@ -149,6 +149,8 @@ export class AIPlayer {
     this._oppContact = new THREE.Vector3();
     this._oppContactT = Infinity;
     this._netRush = false;
+    this._landing = new THREE.Vector3();
+    this._landingUntil = -Infinity;
 
     // split step
     this._splitAt = null;
@@ -465,7 +467,11 @@ export class AIPlayer {
     this._serveStage = 'none';
     this._serving = false;
     this._netRush = this._serveNumber === 1 && this.rng() < this.prof.serveVolley;
-    this._recoverAt = now + 0.4;
+    // the body jumps into the court and lands ~0.5 m inside it: the feet follow
+    // (within the speed limits) during the follow-through, recovery after +0.3
+    this._recoverAt = now + 0.3;
+    this._landing.copy(this.pose.position).addScaledVector(forwardOf(this.pose.yaw, _r), 0.55);
+    this._landingUntil = now + 0.3;
     this._incoming = false;
     this._planState = 'none';
     return a;
@@ -586,7 +592,8 @@ export class AIPlayer {
       this._goTo(this._base.x, this._base.z, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.maxSpeed * 0.5, d > 1.5 ? 1 : 0.4);
     } else if (live) {
       // recovering
-      if (now < this._recoverAt) this._goTo(pose.position.x, pose.position.z, now, p.maxSpeed * p.followSpeed, 0);
+      if (now < this._landingUntil) this._goTo(this._landing.x, this._landing.z, this._landingUntil, p.maxSpeed, 1);
+      else if (now < this._recoverAt) this._goTo(pose.position.x, pose.position.z, now, p.maxSpeed * p.followSpeed, 0);
       else {
         const urgent = this._oppContactT - now < 0.6;
         const cap = p.maxSpeed * (urgent ? Math.min(1, p.recoverSpeed + 0.2) : p.recoverSpeed);
@@ -954,6 +961,7 @@ export class AIPlayer {
     this._serveStage = 'none';
     this._tossed = false;
     this._oppContactT = Infinity;
+    this._landingUntil = -Infinity;
   }
 
   // --- facing and pose --------------------------------------------------------------------
@@ -965,7 +973,9 @@ export class AIPlayer {
   _turn(dt, ctx) {
     const pose = this.pose;
     let goal;
-    if (this._strokeOn) goal = this._strokeYaw;
+    const planned = this._incoming && (this._planState === 'go' || this._planState === 'chase');
+    if (this._strokeOn && !(this._hitDone && planned)) goal = this._strokeYaw;
+    else if (planned) goal = this._plan.yaw;
     else if (this.mode === 'serve' || this.mode === 'feed') goal = this._yawGoal;
     else if (this.mode === 'over' && pose.velocity.length() > 0.6) goal = this._headingYaw();
     else {

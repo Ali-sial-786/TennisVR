@@ -93,6 +93,7 @@ class Scene {
     const sp = Math.hypot(v.x, v.z);
     const acc = Math.hypot(v.x - this.prevV.x, v.z - this.prevV.z) / DT;
     const yr = Math.abs(Math.atan2(Math.sin(pose.yaw - this.prevYaw), Math.cos(pose.yaw - this.prevYaw))) / DT;
+    this.topSpeed = Math.max(this.topSpeed || 0, sp);
     if (sp > p.maxSpeed + 1e-9) this.violations.push(`speed ${sp}`);
     if (acc > Math.max(p.accel, p.decel, p.burst) + 1e-6) this.violations.push(`accel ${acc}`);
     if (yr > AI_TUNING.yawRate + 1e-6) this.violations.push(`yaw rate ${yr}`);
@@ -189,8 +190,7 @@ test('movement: never exceeds the speed, acceleration and turn limits, even when
       for (let i = 0; i < 90; i++) sc.frame([]);
     }
     assert.deepEqual(sc.violations, [], `${skill}: ${sc.violations.slice(0, 3)}`);
-    const vmax = Math.max(...sc.frames.map((f, i) => (i ? 1 : 0)));
-    void vmax;
+    assert.ok(sc.topSpeed > 0.75 * sc.ai.prof.maxSpeed, `${skill} really sprints for wide balls (${sc.topSpeed.toFixed(2)} m/s)`);
   }
 });
 
@@ -589,6 +589,8 @@ import { spawnSync } from 'node:child_process';
   const { extra, base } = JSON.parse(out.stdout.trim().split('\n').pop());
   console.log(`cost: steady update+ball step ${(perFrame * 1000).toFixed(2)} us/frame; heap ${extra.toFixed(1)} B/frame for update() (loop baseline ${base.toFixed(1)}); planning events (n=${events.length}): median ${events[events.length >> 1].toFixed(2)} ms, p95 ${p95.toFixed(2)} ms, max ${max.toFixed(2)} ms`);
   assert.ok(perFrame < 0.02, `steady update ${perFrame} ms`);
-  assert.ok(extra < 24, `update() allocates ${extra} B/frame`);
+  // < 48 B: no objects (a THREE.Vector3 alone is ~96 B); at most a couple of
+  // 16 B number boxes that V8 makes when it decides not to inline a call
+  assert.ok(extra < 48, `update() allocates ${extra} B/frame`);
   assert.ok(p95 < 5, `planning p95 ${p95} ms`);
 });

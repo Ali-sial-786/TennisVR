@@ -62,7 +62,7 @@ export function makeSteer() {
 // player's top speed), accel, decel, dt, eager 0..1 (how much of vCap to use
 // even with plenty of time: players move purposefully, then wait), brake
 // (false runs through the spot, timed to pass it exactly at the deadline - a
-// ball that can only be reached on the run)}. Returns the speed.
+// ball that can only be reached on the run)}.
 export function steer(state, s) {
   const p = state.position;
   const v = state.velocity;
@@ -108,7 +108,6 @@ export function steer(state, s) {
   p.x += v.x * dt;
   p.z += v.z * dt;
   p.y = 0;
-  return Math.hypot(v.x, v.z);
 }
 
 // Keep a movement target on the player's own half, inside the walls.

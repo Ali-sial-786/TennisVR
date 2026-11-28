@@ -111,6 +111,8 @@ export class AIPlayer {
     this._brake = true;
     this._steer = makeSteer();
     this._yawGoal = this.pose.yaw;
+    this._netYaw = netYaw(this.side);
+    this._frame = 0;
     this._oppPos = new THREE.Vector3(0, 0, -zs * (COURT.halfLength + 1));
 
     // trajectory of the ball in play
@@ -322,6 +324,7 @@ export class AIPlayer {
     this.dt = dt;
     const now = ctx.time;
     this.time = now;
+    this._frame++;
     if (ctx.opponentPosition) this._oppPos.copy(ctx.opponentPosition);
     const live = ctx.ballLive !== false && ctx.phase !== 'over';
 
@@ -380,10 +383,11 @@ export class AIPlayer {
     this._brake = true;
   }
 
-  _goTo(x, z, tLeftAbs, cap, eager, brake = true) {
-    this._target.set(x, 0, z);
+  // Movement goal for this frame: feet to `v` by game time `tAbs`.
+  _goTo(v, tAbs, cap, eager, brake = true) {
+    this._target.copy(v);
     clampTarget(this._target, this.side);
-    this._targetT = tLeftAbs;
+    this._targetT = tAbs;
     this._vCap = cap;
     this._eager = eager;
     this._brake = brake;
@@ -395,7 +399,7 @@ export class AIPlayer {
     const stage = this._serveStage;
     if (stage === 'walk') {
       const d = Math.hypot(this._spot.x - pose.position.x, this._spot.z - pose.position.z);
-      this._goTo(this._spot.x, this._spot.z, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.walkSpeed, 1);
+      this._goTo(this._spot, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.walkSpeed, 1);
       this._yawGoal = d > 1.2 ? this._headingYaw() : this._serveYaw;
       if (d < 0.05 && pose.velocity.length() < 0.15) {
         this._serveStage = 'pre';
@@ -405,7 +409,7 @@ export class AIPlayer {
       return null;
     }
     if (stage === 'pre' || stage === 'retry') {
-      this._goTo(this._spot.x, this._spot.z, Infinity, p.walkSpeed, 0.3);
+      this._goTo(this._spot, Infinity, p.walkSpeed, 0.3);
       this._yawGoal = this._serveYaw;
       if (stage === 'retry') {
         if (this._strokeOn) this._advanceStroke(now);
@@ -422,7 +426,7 @@ export class AIPlayer {
       return null;
     }
     // motion: toss, then hit
-    this._goTo(pose.position.x, pose.position.z, now, p.walkSpeed, 0);
+    this._goTo(pose.position, now, p.walkSpeed, 0);
     this._yawGoal = this._serveYaw;
     const s = this._stroke;
     s.t = now - this._contactT;
@@ -511,7 +515,7 @@ export class AIPlayer {
     if (this._feedStage === 'walk') {
       // to the feeding spot first: just behind the baseline, near the middle
       const d = Math.hypot(this._spot.x - pose.position.x, this._spot.z - pose.position.z);
-      this._goTo(this._spot.x, this._spot.z, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.walkSpeed, 1);
+      this._goTo(this._spot, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.walkSpeed, 1);
       this._yawGoal = d > 1.2 ? this._headingYaw() : netYaw(this.side);
       if (d < 0.08 && pose.velocity.length() < 0.15) {
         this._feedStage = 'pre';
@@ -622,23 +626,23 @@ export class AIPlayer {
       // contact; otherwise run through it and hit on the run
       const tBal = timeToReach(pose.position, pose.velocity, pl.feet, p, true);
       const tLeft = this._contactT - now;
-      if (tBal <= tLeft) this._goTo(pl.feet.x, pl.feet.z, this._contactT - Math.min(p.setTime, Math.max(0, tLeft - tBal)), cap, 0.6, true);
-      else this._goTo(pl.feet.x, pl.feet.z, this._contactT, cap, 1, false);
+      if (tBal <= tLeft) this._goTo(pl.feet, this._contactT - Math.min(p.setTime, Math.max(0, tLeft - tBal)), cap, 0.6, true);
+      else this._goTo(pl.feet, this._contactT, cap, 1, false);
     } else if (this._incoming && live && (st === 'leave' || st === 'missed')) {
       this._hold(now);
     } else if (this._receiving && !this._incoming) {
       // walk / shuffle into the return position and wait
       const d = Math.hypot(this._base.x - pose.position.x, this._base.z - pose.position.z);
-      this._goTo(this._base.x, this._base.z, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.maxSpeed * 0.5, d > 1.5 ? 1 : 0.4);
+      this._goTo(this._base, Infinity, d > 1.5 ? p.walkSpeed * 1.6 : p.maxSpeed * 0.5, d > 1.5 ? 1 : 0.4);
     } else if (live && !this._receiving) {
       // recovering (also while reacting to the opponent's shot: the legs
       // carry on with what they were doing until the brain has read the ball)
-      if (now < this._landingUntil) this._goTo(this._landing.x, this._landing.z, this._landingUntil, p.maxSpeed, 1);
-      else if (now < this._recoverAt) this._goTo(pose.position.x, pose.position.z, now, p.maxSpeed * p.followSpeed, 0);
+      if (now < this._landingUntil) this._goTo(this._landing, this._landingUntil, p.maxSpeed, 1);
+      else if (now < this._recoverAt) this._goTo(pose.position, now, p.maxSpeed * p.followSpeed, 0);
       else {
         const urgent = this._netRush || this._oppContactT - now < 0.6;
         const cap = p.maxSpeed * (this._netRush ? 1 : urgent ? Math.min(1, p.recoverSpeed + 0.2) : p.recoverSpeed);
-        this._goTo(this._base.x, this._base.z, Math.max(now + 0.2, this._oppContactT - 0.1), cap, 0.6);
+        this._goTo(this._base, Math.max(now + 0.2, this._oppContactT - 0.1), cap, 0.6);
       }
     } else {
       this._hold(now);
@@ -651,9 +655,9 @@ export class AIPlayer {
     void dt;
     if (this._strokeOn) this._advanceStroke(now);
     if (now < this._overUntil) {
-      this._goTo(this.pose.position.x, this.pose.position.z, now, this.prof.walkSpeed, 0);
+      this._goTo(this.pose.position, now, this.prof.walkSpeed, 0);
     } else {
-      this._goTo(this._base.x, this._base.z, Infinity, this.prof.walkSpeed, 1);
+      this._goTo(this._base, Infinity, this.prof.walkSpeed, 1);
     }
   }
 
@@ -968,6 +972,8 @@ export class AIPlayer {
   // The prediction must match the real ball; if not (net cord, an unreported
   // racket touch), predict again from the live ball and re-plan.
   _sync(now, ctx) {
+    // every other frame is plenty (a net cord is caught within ~25 ms)
+    if ((this._frame & 1) === 1) return;
     const tRel = now - this._predT0;
     if (tRel < 0 || tRel > this._pred.duration) return;
     sampleAt(this._pred, tRel, _p, null);
@@ -1048,34 +1054,37 @@ export class AIPlayer {
   }
 
   _turn(dt, ctx) {
+    // (angle maths inline: helpers returning numbers box them when V8 does
+    // not inline the call, and this runs every frame)
     const pose = this.pose;
+    const v = pose.velocity;
+    const speed = Math.sqrt(v.x * v.x + v.z * v.z);
     let goal;
     const planned = this._incoming && (this._planState === 'go' || this._planState === 'chase');
     if (this._strokeOn && !(this._hitDone && planned)) goal = this._strokeYaw;
     else if (planned) goal = this._plan.yaw;
     else if (this.mode === 'serve' || this.mode === 'feed') goal = this._yawGoal;
-    else if (this.mode === 'over' && pose.velocity.length() > 0.6) goal = this._headingYaw();
+    else if (this.mode === 'over' && speed > 0.6) goal = Math.atan2(v.x, v.z);
     else {
-      const n = netYaw(this.side);
-      let lx = this._oppPos.x;
-      let lz = this._oppPos.z;
-      if (ctx.ball) {
-        lx = ctx.ball.position.x;
-        lz = ctx.ball.position.z;
-      }
-      const a = yawToward(pose.position.x, pose.position.z, lx, lz);
-      let d = wrapAngle(a - n);
+      const n = this._netYaw;
+      const p = pose.position;
+      const look = ctx.ball ? ctx.ball.position : this._oppPos;
+      const a = Math.atan2(look.x - p.x, look.z - p.z) - n;
+      let d = Math.atan2(Math.sin(a), Math.cos(a));
       // a ball behind the player (just passed): keep facing the net
-      if (Math.abs(d) > 2) d = 0;
+      if (d > 2 || d < -2) d = 0;
       goal = n + Math.max(-0.7, Math.min(0.7, 0.7 * d));
-      if (this._receiving && !this._incoming && pose.velocity.length() > 0.8 && this.mode === 'rally') {
-        const dist = Math.hypot(this._base.x - pose.position.x, this._base.z - pose.position.z);
-        if (dist > 1.5) goal = this._headingYaw();
+      if (this._receiving && !this._incoming && speed > 0.8 && this.mode === 'rally') {
+        const dx = this._base.x - p.x;
+        const dz = this._base.z - p.z;
+        if (dx * dx + dz * dz > 2.25) goal = Math.atan2(v.x, v.z);
       }
     }
     const lim = AI_TUNING.yawRate * dt;
-    const d = Math.max(-lim, Math.min(lim, wrapAngle(goal - pose.yaw)));
-    pose.yaw = wrapAngle(pose.yaw + d);
+    const e = goal - pose.yaw;
+    const d = Math.max(-lim, Math.min(lim, Math.atan2(Math.sin(e), Math.cos(e))));
+    const y = pose.yaw + d;
+    pose.yaw = Math.atan2(Math.sin(y), Math.cos(y));
   }
 
   _finishPose(now, ctx) {

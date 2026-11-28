@@ -9,21 +9,33 @@
 // research/physics.md section 5; [M] there means "coaching value, unverified"):
 //   - reaction: ATP first movement ~0.31 s after the opponent's contact,
 //     0.14-0.18 s on returns/volleys with a good split step; juniors 0.29-0.36.
+//     Returns use 0.8x. A missed / mistimed split step adds noSplitPenalty.
 //   - speed/acceleration: ATP sprint 4.2-4.5 m/s, peak lateral accel ~4.8 m/s^2,
-//     braking 5-8 m/s^2, club ~3-3.5 m/s and ~3 m/s^2. The game's "legend" is a
-//     little faster than the measured averages (peak bursts, and a VR
-//     opponent must reach balls a broadcast player would) - see maxSpeed.
+//     braking 5-8 m/s^2, club ~3-3.5 m/s and ~3 m/s^2. The game's levels sit a
+//     little above the measured averages (top speed is a peak, not a mean; the
+//     brief asks ~3.2 m/s rookie .. ~7 m/s legend). `burst` is the explosive
+//     first step out of a well-timed split step (burstTime s), never above
+//     `decel`, which is the hardest acceleration a player ever produces.
 //   - shots: tour FH 117-121 km/h at ~2700 rpm, BH 106-109 km/h ~1800-1950 rpm,
 //     club FH 80-100 km/h 1200-1800 rpm; slice 80-110 (pro) / 60-80 (club);
 //     serves: ATP 1st 180-220, 2nd 140-170, club 1st 130-160, 2nd 100-125;
-//     serve spin flat ~1200, slice ~2200, kick ~3200 rpm.
+//     serve spin flat ~1200, slice ~2200, kick ~3200 rpm. The tables are the
+//     NEUTRAL rally ball; returns, defence and stretched shots are slower, so
+//     the match averages come out a notch lower (see test/aiMatch.test.js).
 //   - tactics: rally ~60-70% cross-court, 15-25% down the line; targets 1-2 m
 //     inside the sideline and 1.5-4 m inside the baseline at high level
-//     (4-7 m at club level); topspin clearance 0.6-1.5 m.
+//     (4-7 m at club level); topspin clearance 0.6-1.5 m (it follows from pace,
+//     spin and depth through the real flight model).
 //   - execution error standard deviations (err, serve.*.err) were calibrated by
-//     Monte-Carlo against the per-shot error rates in the build brief
-//     (neutral rally: rookie ~20%, club ~10%, pro ~5%, legend ~3%) and
-//     first/second serve percentages (see test/aiPlayer.test.js).
+//     Monte-Carlo (test/aiPlayer.test.js) to neutralErr / inPct: comfortable
+//     neutral rally ball rookie ~20%, club ~10%, pro ~5%, legend ~3% per shot;
+//     first/second serves in 55/83, 58/88, 61.5/91.5, 64.5/93.5%. Pressure
+//     (lunging, running, late preparation, awkward height, incoming pace above
+//     paceComfort - measured at contact - and going for too much) multiplies
+//     them by 1 + pressureGain * pressure, and adds frame mishits.
+//   - second serves: the flight model's Magnus lift caps what a kick can do, so
+//     a 150 km/h kick clears the net by only ~0.3 m (real ones 0.6-1 m);
+//     minClear is set to what the physics allows at the profile's pace.
 // Units: speeds km/h and spins rpm in the tables (converted where used),
 // distances m, times s, angles deg in `err`.
 import { SURFACES } from '../core/constants.js';
@@ -34,7 +46,7 @@ const BASE = {
     // --- movement
     reaction: [0.36, 0.07], // s after the opponent's contact (with a split step)
     noSplitPenalty: 0.1, // extra reaction when the split step was missed
-    maxSpeed: 3.4, // m/s
+    maxSpeed: 3.4, // m/s top speed
     accel: 4.0, // m/s^2 speeding up
     decel: 5.6, // m/s^2 braking (always >= accel and burst)
     burst: 5.4, // m/s^2 explosive first step for burstTime after a well-timed split step

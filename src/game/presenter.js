@@ -10,7 +10,7 @@
 // camera. Allocation-free in the steady state; events allocate when they
 // happen.
 import * as THREE from 'three';
-import { NEAR, FAR, BALL } from '../core/constants.js';
+import { NEAR, FAR, BALL, BOUNDS, COURT } from '../core/constants.js';
 import { BallView } from '../world/ballView.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
@@ -72,6 +72,17 @@ export class Presenter {
     const size = world.scoreboard.userData?.size;
     this.scoreboard.mesh.scale.setScalar(size ? size.width / 3.2 : 1.25);
     world.scoreboard.add(this.scoreboard.mesh);
+    // a second view of the same board (same texture: one more draw call, no
+    // more painting) on the right side wall by the net, angled at the near
+    // baseline: about 17 m from where you play instead of 31 m
+    this.sideBoard = new THREE.Mesh(this.scoreboard.mesh.geometry, this.scoreboard.material);
+    this.sideBoard.name = 'scoreboard-side';
+    this.sideBoard.position.set(BOUNDS.x - 0.12, COURT.fenceHeight + 0.95, -1.2);
+    this.sideBoard.lookAt(0, 1.7, COURT.halfLength + 1);
+    this.sideBoard.scale.setScalar(0.9);
+    this.sideBoard.updateMatrix();
+    this.sideBoard.matrixAutoUpdate = false;
+    scene.add(this.sideBoard);
     this._boardVersion = -1;
     this._lastHitAt = -10;
 

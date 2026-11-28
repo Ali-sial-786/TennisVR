@@ -30,7 +30,7 @@ import { MatchScore } from '../../src/game/score.js';
 import { AIPlayer, AI_TUNING } from '../../src/ai/aiPlayer.js';
 import { mulberry32 } from '../../src/ai/random.js';
 import { NEAR, FAR, BALL, COURT, SURFACES, netHeightAt, other, kmh, rpm } from '../../src/core/constants.js';
-import { BODY, contactPointFor } from '../../src/character/strokeSpec.js';
+import { contactPointFor } from '../../src/character/strokeSpec.js';
 
 const SIDES = [NEAR, FAR];
 const ZERO = new THREE.Vector3();
@@ -166,8 +166,7 @@ export class HeadlessMatch {
       this.players[side].onPointOver({ winner, reason: decision.reason });
     }
     // let the players react for a moment (exercises the 'over' state)
-    const ctxPhase = 'over';
-    for (let i = 0; i < 30; i++) this._think(ctxPhase, null, null);
+    for (let i = 0; i < 30; i++) this._think('over', null, null);
     this.score.pointWonBy(winner);
     return { decision, hits: attempt.hits.length, server };
   }
@@ -260,8 +259,6 @@ export class HeadlessMatch {
         return;
       }
     }
-    // a serve still in the air when its referee decides nothing: counted at the bounce
-
     // 2 + 3. the players
     const phase = ref.phase === 'serve' ? 'serve' : 'rally';
     this._think(phase, rec, ref);
@@ -354,9 +351,7 @@ export class HeadlessMatch {
   _serveBounce(rec, p) {
     const st = this.stats;
     const ref = rec.ref;
-    const inBox = ref.phase === 'serveFlight' ? null : null;
-    void inBox;
-    // decided by the referee right after this; peek with the same rule
+    // the referee decides right after this; count with the same rule
     const box = this._box(ref);
     const ok = p.x >= box.xMin - 0.03 && p.x <= box.xMax + 0.03 && (box.zMax === 0 ? p.z < 0 && p.z >= box.zMin - 0.03 : p.z > 0 && p.z <= box.zMax + 0.03);
     if (ok && !ref.letPending) {

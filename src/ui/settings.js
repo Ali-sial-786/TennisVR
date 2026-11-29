@@ -28,8 +28,10 @@ export const SETTINGS_VERSION = 2;
 //     (+73 mm from the grip origin) the way most players hold a racket at
 //     its end, instead of 3 cm below it.
 //   graphics 'auto': the frame-rate governor picks the tier (perfGovernor.js).
+//   handTone 'medium': the skin tone the hands were first built with.
 export const DEFAULT_SETTINGS = Object.freeze({
   hand: 'right',
+  handTone: 'medium',
   mode: 'match',
   difficulty: 'rookie',
   surface: 'hard',
@@ -96,6 +98,20 @@ export const SETTING_OPTIONS = Object.freeze({
     choices: [
       { value: 'right', label: 'Right' },
       { value: 'left', label: 'Left' },
+    ],
+  },
+  // Your hands' skin tone (the colours are HAND_TONES in src/player/hands.js,
+  // keyed by these values; changing it is a colour uniform, nothing rebuilt).
+  handTone: {
+    type: 'choice',
+    label: 'Hands',
+    choices: [
+      { value: 'light', label: 'Light' },
+      { value: 'fair', label: 'Fair' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'tan', label: 'Tan' },
+      { value: 'brown', label: 'Brown' },
+      { value: 'deep', label: 'Deep' },
     ],
   },
   turnMode: {

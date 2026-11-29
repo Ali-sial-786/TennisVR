@@ -8,6 +8,9 @@
 // WebXR "xr-standard" gamepad layout for Touch / Touch Plus:
 //   buttons[0] trigger   buttons[1] squeeze (grip)   buttons[3] thumbstick press
 //   buttons[4] A / X     buttons[5] B / Y            axes[2], axes[3] thumbstick
+//   buttons[6] thumbrest (touch only, where the runtime reports it)
+// `thumb` is true while the thumb touches the stick, A / X, B / Y or the
+// thumbrest (the hands lay the thumb down on the controller then).
 // Thumbstick y is NEGATIVE when pushed forward (we keep the raw sign; the
 // locomotion maths handles it).
 //
@@ -52,6 +55,7 @@ function makeHand(handedness) {
     stick: { x: 0, y: 0 }, // dead-zoned, rescaled; y < 0 = pushed forward
     trigger: 0,
     squeeze: 0,
+    thumb: false, // the thumb rests on the stick, a face button or the thumbrest
     buttons: flags(), // held now (trigger/squeeze use hysteresis)
     pressed: flags(), // went down this frame
     released: flags(), // went up this frame
@@ -149,6 +153,7 @@ export class XRInput {
     let bA = false;
     let bB = false;
     let bS = false;
+    let thumb = false;
     if (gp) {
       const ax = gp.axes || [];
       if (ax.length >= 4) (sx = ax[2] || 0), (sy = ax[3] || 0);
@@ -159,10 +164,12 @@ export class XRInput {
       bS = !!b[BUTTON.stick]?.pressed;
       bA = !!b[BUTTON.a]?.pressed;
       bB = !!b[BUTTON.b]?.pressed;
+      for (let i = 3; i <= 6 && i < b.length; i++) if (b[i] && (b[i].touched || b[i].pressed)) thumb = true;
     }
     applyDeadZone(sx, sy, this.deadZone, h.stick);
     h.trigger = trig;
     h.squeeze = sq;
+    h.thumb = thumb;
 
     const held = h.buttons;
     const next = this._next;
@@ -184,6 +191,7 @@ export class XRInput {
     h.grip.valid = h.aim.valid = false;
     h.stick.x = h.stick.y = 0;
     h.trigger = h.squeeze = 0;
+    h.thumb = false;
     for (const k of KEYS) h.buttons[k] = h.pressed[k] = h.released[k] = false;
     h.source = null;
     h.gamepad = null;

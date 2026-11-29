@@ -1,12 +1,20 @@
 // The player's two hands, built in WebXR GRIP space so they can be posed
-// straight from a controller's grip pose. Three poses:
-//   'grip'  the racket hand: a fist wrapped round the racket handle
-//   'hold'  the off hand with the ball: fingers cupped round it for the toss
-//   'open'  the off hand without the ball: relaxed and open
-// Each hand is ONE mesh (one draw call): a bare hand in a natural skin tone
-// ending in a towelling sweatband, one geometry per pose. The off hand swaps
-// between its 'hold' and 'open' geometries (setHandPose) on the same mesh
-// and material, so the swap costs no draw call and compiles nothing.
+// straight from a controller's grip pose, with fingers that follow the
+// controller:
+//   the racket hand  wrapped round the racket handle; its index finger
+//                    follows the trigger and the whole fist tightens a
+//                    little with the grip (squeeze) button, never into the
+//                    handle
+//   the off hand     relaxed-open with nothing pressed; the index finger
+//                    follows the analog trigger, the middle, ring and little
+//                    fingers the grip button, the thumb a rule (below), up
+//                    to a loose fist; it blends into a cup round the ball
+//                    while the serve ball is in it and back out as the toss
+//                    leaves
+// Each hand is ONE mesh (one draw call): a bare hand in a skin tone ending
+// in a towelling sweatband with a short forearm stub, GPU-skinned with 16
+// bones (below). The skin tone is four colour uniforms: changing it rebuilds
+// nothing and uploads nothing.
 //
 // Grip space (WebXR spec, and OpenXR's grip pose that Quest Browser passes
 // through): if you hold a straight rod, the origin is the centroid of your
@@ -31,26 +39,49 @@
 //     (rounded joints, a knuckle bulge, a waist between joints, a flattened
 //     cross-section, a domed fingertip, a nail): no seams between phalanges.
 //     The thumb's tube starts wide inside the palm, which makes the thenar;
-//   - the fingers are posed by a contact solver: each joint flexes until the
-//     phalanx touches the object (the handle for 'grip', the ball for
-//     'hold'), within real joint limits; 'open' uses relaxed angles;
-//   - the sweatband is a closed rounded band round the wrist, 6.5 cm long,
-//     textured with ribbed towelling and the event emblem; its forearm end is
-//     closed, so the hand looks finished from every angle.
+//   - poses are joint angles found by a contact solver: each joint flexes
+//     until the phalanx touches the object (the handle, the ball, the curled
+//     index for the thumb of a fist), within real joint limits;
+//   - the sweatband is a slim rounded band round the wrist, 8 cm long,
+//     textured with ribbed towelling and the event emblem, its forearm end
+//     rolled in onto a short skin-tone forearm stub that darkens toward its
+//     rounded end (so looking down your own forearm you see band, then
+//     knuckles, not a white disc).
 // The hand frame maps to grip space by (x, y, z) -> (z, -y, x) plus a
-// per-pose offset (palm on the handle / ball in the fingers); the left hand
+// per-hand offset (palm on the handle / ball in the fingers); the left hand
 // is the right one mirrored in grip x.
 //
-// The racket hand's fist hugs a handle of radius GRIP_HANDLE_RADIUS along Z:
-// every finger stays tangent to (never deep inside) it. It is posed from the
-// RACKET's pose, not the controller's, with gripHandMount(), so it stays on
-// the handle whatever the alignment trims are (see there).
+// Why skinning (and not morph targets). The fingers rotate through up to
+// ~200° (summed down a finger) between open and fist, and the cup blend
+// starts from whatever pose the buttons hold. Morph targets blend vertex
+// POSITIONS linearly, so a phalanx turning by D between two targets shrinks
+// by 1 - cos(D/2) half-way: under 2 % needs targets every ~23° of summed
+// rotation, i.e. ~9 targets for the index, 9 for the other three, ~5 for
+// the thumb, and the cup blend (from any pose) cannot be built from
+// independent additive targets at all (open -> cup shrinks a fingertip by
+// ~30 % half-way). ~25 targets x 1.9k vertices x position + normal is
+// ~1.5 MB of morph texture per hand. Rigid bones keep every phalanx its
+// length at any blend, and blending happens in joint-angle space, where the
+// contact limits apply exactly. Linear-blend skinning only thins the one
+// ring at a joint's crease by cos(dθ/2) for a flex dθ away from the bind
+// pose; the off hand is bound in its cup pose, mid-way between open and fist
+// (|dθ| <= ~45°: <= 8 % on that ring), the racket hand on the handle (a few
+// degrees). Cost per hand: 16 mat4 uniforms (1 KB, a uniform update: no
+// texture or buffer upload, unlike three's SkinnedMesh, whose bone texture
+// is re-uploaded every frame), two matrix fetches per vertex, ~15 matrix
+// products on the CPU per frame, no allocation.
 //
-// Cost per hand: 1 draw call, ~2.8k triangles; one shared 256 x 128
-// sweatband texture (skin samples its white corner), vertex colours (back of
-// the hand, a lighter palm, nails, creases), MeshStandardMaterial lit by the
-// scene's hemisphere + sun like the racket. Built once per hand change, never
-// per frame.
+// The racket hand's fist hugs a handle of radius GRIP_HANDLE_RADIUS along Z:
+// every finger stays tangent to (never deep inside) it at any trigger /
+// squeeze. It is posed from the RACKET's pose, not the controller's, with
+// gripHandMount(), so it stays on the handle whatever the alignment trims
+// are (see there).
+//
+// Budget per hand: 1 draw call, < 3.5k triangles; one shared 256 x 128
+// sweatband texture (skin samples its white corner); vertex colours carry
+// paint WEIGHTS (palm, nail, shade), the tone comes from uniforms;
+// MeshStandardMaterial lit by the scene's hemisphere + sun like the racket.
+// Built once per hand change, never per frame.
 import * as THREE from 'three';
 import { BALL } from '../core/constants.js';
 import { RACKET } from '../racket/racketSpec.js';
@@ -64,9 +95,9 @@ export const palmSign = (hand) => (hand === 'left' ? 1 : -1);
 // z ≈ +0.055): the hands are centred there too.
 const STACK_Z = 0.01;
 
-// Where the ball's centre sits in grip space when held in the cupped 'hold'
-// hand: in front of the palm, in the curled fingers. (The serve toss starts
-// from here; it is part of the game's feel, not just the look.)
+// Where the ball's centre sits in grip space when held in the cupped hand:
+// in front of the palm, in the curled fingers. (The serve toss starts from
+// here; it is part of the game's feel, not just the look.)
 const PALM_SURFACE = 0.009; // palm skin is this far from the grip origin toward the palm side
 export const BALL_OFFSET = Object.freeze({
   right: Object.freeze(new THREE.Vector3(-(PALM_SURFACE + BALL.radius + 0.003), -0.056, STACK_Z)),
@@ -74,17 +105,51 @@ export const BALL_OFFSET = Object.freeze({
 });
 export const ballOffset = (hand, out = new THREE.Vector3()) => out.copy(hand === 'left' ? BALL_OFFSET.left : BALL_OFFSET.right);
 
-// The racket handle the 'grip' hand closes on: the octagonal pallet's
+// The racket handle the racket hand closes on: the octagonal pallet's
 // corners (apothem 16.2 mm / cos 22.5°) plus an overgrip.
 export const GRIP_HANDLE_RADIUS = RACKET.handle.apothem / Math.cos(Math.PI / 8) + 0.0005;
 
+// createHandMesh's starting pose: 'grip' builds the racket hand, 'open' /
+// 'hold' the off hand (open, or already cupped round the ball).
 export const HAND_POSES = Object.freeze(['grip', 'hold', 'open']);
 
-// Default look: a warm mid skin tone and a white towelling band.
-export const HAND_LOOK = Object.freeze({ skin: 0xcf9a74, band: 0xffffff });
+// Skin tones (the "Hands" setting; ids match SETTING_OPTIONS.handTone in
+// src/ui/settings.js). skin: the back of the hand; palm: the lighter, less
+// saturated palm and finger pads (proportionally lighter on darker skin).
+// 'medium' is the tone the hands were first built with.
+export const HAND_TONES = Object.freeze({
+  light: Object.freeze({ skin: 0xf0cbad, palm: 0xf6dccb }),
+  fair: Object.freeze({ skin: 0xe2b28c, palm: 0xefc9ae }),
+  medium: Object.freeze({ skin: 0xcf9a74, palm: null }),
+  tan: Object.freeze({ skin: 0xb27a52, palm: 0xd3a685 }),
+  brown: Object.freeze({ skin: 0x8a5838, palm: 0xc29475 }),
+  deep: Object.freeze({ skin: 0x5c3a26, palm: 0xae836a }),
+});
+export const DEFAULT_HAND_TONE = 'medium';
+
+// Default look: the medium tone and a white towelling band.
+export const HAND_LOOK = Object.freeze({ skin: HAND_TONES.medium.skin, band: 0xffffff });
+
+// The bones: 0 the palm (and band), 1 + 3f .. 3 + 3f finger f's proximal,
+// middle and distal phalanges (f = 0 index .. 3 little), 13 - 15 the thumb's
+// metacarpal, proximal and distal phalanges.
+export const HAND_BONES = 16;
+// Finger response: each input is followed with this time constant (95 % in
+// 3 tau = 75 ms), and the ball cup blends in over CUP_IN and out over CUP_OUT.
+export const FINGER_TAU = 0.025;
+export const CUP_IN = 0.12;
+export const CUP_OUT = 0.1;
+// Joint limits every pose and every blend stays inside (radians): finger
+// MCP / PIP / DIP flexion, and the spread of a finger from straight ahead.
+const DEG = Math.PI / 180;
+export const JOINT_LIMITS = Object.freeze({
+  mcp: Object.freeze([-5 * DEG, 95 * DEG]),
+  pip: Object.freeze([0, 110 * DEG]),
+  dip: Object.freeze([-5 * DEG, 85 * DEG]),
+  spread: Object.freeze([-20 * DEG, 25 * DEG]),
+});
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const DEG = Math.PI / 180;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const smooth = (t) => {
   const u = clamp(t, 0, 1);
@@ -104,6 +169,7 @@ const FINGERS = [
 ];
 const THUMB = { cmc: V(-0.0185, 0.0255, -0.0075), len: [0.0425, 0.0305, 0.0242], rad: [0.0158, 0.0116, 0.0103, 0.0089] };
 const DEPTH = 0.86; // finger cross-section: depth / width
+const PALMAR = V(0, 0, -1);
 
 // The palm loft: wrist (inside the band) to just short of the knuckle line.
 const PALM_Y0 = -0.014;
@@ -121,62 +187,65 @@ const knuckleY = (x) => {
   return k[3].mcp.y;
 };
 
-// The sweatband: superellipse round the wrist, profile along the forearm.
-const BAND = { a: 0.0304, b: 0.0236, cx: -0.0004, cz: -0.0008, n: 2.3, cols: 18 };
-// [y, scale]: the distal rim rolled in onto the skin, the body, the soft
-// closed end (a rounded cushion, not a lid)
+// The sweatband: superellipse round the wrist, profile along the forearm,
+// and the forearm stub inside it.
+const BAND = { a: 0.029, b: 0.0208, cx: -0.0004, cz: -0.0008, n: 2.3, cols: 20 };
+// [y, scale]: the distal rim rolled in onto the skin, the body tapering a
+// little toward the elbow, the forearm hem rolled in
 const BAND_PROFILE = [
-  [0.0072, 0.6],
-  [0.0068, 0.78],
-  [0.0056, 0.9],
-  [0.0036, 0.965],
-  [0.001, 0.995],
-  [-0.004, 1.0],
-  [-0.025, 1.01],
-  [-0.045, 1.0],
-  [-0.0495, 0.985],
-  [-0.0532, 0.93],
-  [-0.0558, 0.8],
-  [-0.0572, 0.58],
-  [-0.0578, 0.3],
+  [0.0068, 0.62],
+  [0.0063, 0.8],
+  [0.0051, 0.91],
+  [0.0031, 0.97],
+  [0.0004, 0.995],
+  [-0.005, 1.0],
+  [-0.03, 0.988],
+  [-0.052, 0.962],
+  [-0.0588, 0.948],
+  [-0.0638, 0.915],
+  [-0.0672, 0.865],
+  [-0.0692, 0.81],
+  [-0.07, 0.765],
 ];
-const BAND_END_Y = -0.058;
-const BAND_END_RING = 9; // profile rings from here on are the closed end
-const BAND_EDGE_Y = 0.0072; // where skin meets the band (a soft contact shadow there)
+const BAND_EDGE_Y = 0.0068; // where skin meets the band (a soft contact shadow there)
+// Inside the forearm hem: a shallow dish of skin in shadow (the wrist going
+// on into the band, seen from behind) closing the band. [y, scale, shade]
+const BAND_DISH = [
+  [-0.07, 0.765, 0.44],
+  [-0.0693, 0.68, 0.34],
+  [-0.0681, 0.52, 0.27],
+  [-0.0672, 0.3, 0.23],
+];
+const BAND_DISH_Y = -0.0669;
 
-// Per pose: where the hand frame sits in grip space (hand point p maps to
+// Where the hand frame sits in grip space (hand point p maps to
 // (p.z + t.x, -p.y + t.y, p.x + t.z)), and the palm's hollow.
 //  grip: the handle (grip Z axis) lies across the palm at the distal crease,
 //        2 mm into the flesh (hand y = 0.074, z = -0.028);
-//  hold / open: the palm skin PALM_SURFACE from the origin on the palm side,
+//  off:  the palm skin PALM_SURFACE from the origin on the palm side,
 //        knuckles 3.2 cm in front of it, the ball (BALL_OFFSET) 2 cm past the
 //        middle knuckle in the cupped fingers.
-const POSE_T = {
-  grip: V(0.028, 0.074, 0.015),
-  hold: V(0.003, 0.06, 0.015),
-  open: V(0.003, 0.06, 0.015),
-};
-const CUP = { grip: 0.0018, hold: 0.0042, open: 0.0028 };
+const HAND_T = { racket: V(0.028, 0.074, 0.015), off: V(0.003, 0.06, 0.015) };
+const CUP = { racket: 0.0018, off: 0.0036 };
 
 const gripToHand = (p, t) => V(p.z - t.z, t.y - p.y, p.x - t.x);
 const dirToHand = (d) => V(d.z, -d.y, d.x);
 
 // ------------------------------------------------------------ colours --
-// Linear-space colours for vertex paint (three converts the sRGB hex).
-function palette(skinHex, bandHex) {
-  const skin = new THREE.Color(skinHex);
-  const hsl = { h: 0, s: 0, l: 0 };
-  skin.getHSL(hsl);
-  const palm = new THREE.Color().setHSL(hsl.h * 0.92, Math.min(1, hsl.s * 0.92), Math.min(0.92, hsl.l * 1.13 + 0.03));
-  const crease = new THREE.Color().copy(skin).multiply(new THREE.Color(0.86, 0.78, 0.76));
-  const knuckle = new THREE.Color().copy(skin).lerp(new THREE.Color(0xc77a6a), 0.18);
-  const nail = new THREE.Color().copy(skin).lerp(new THREE.Color(0xf3d6cf), 0.62);
-  const nailTip = new THREE.Color().copy(skin).lerp(new THREE.Color(0xfbf1ea), 0.82);
-  const pulp = new THREE.Color().copy(palm).lerp(new THREE.Color(0xe9a39a), 0.18);
-  const band = new THREE.Color(bandHex);
-  const bandEnd = new THREE.Color().copy(band).multiplyScalar(0.8);
-  return { skin, palm, crease, knuckle, nail, nailTip, pulp, band, bandEnd };
+// The tone's linear colours for the uniforms (three converts the sRGB hex).
+function toneColors(tone, out = { skin: new THREE.Color(), palm: new THREE.Color(), nail: new THREE.Color() }) {
+  const t = typeof tone === 'string' ? HAND_TONES[tone] || HAND_TONES[DEFAULT_HAND_TONE] : { skin: tone, palm: null };
+  out.skin.setHex(t.skin);
+  if (t.palm !== null && t.palm !== undefined) out.palm.setHex(t.palm);
+  else {
+    const hsl = { h: 0, s: 0, l: 0 };
+    out.skin.getHSL(hsl);
+    out.palm.setHSL(hsl.h * 0.92, Math.min(1, hsl.s * 0.92), Math.min(0.92, hsl.l * 1.13 + 0.03));
+  }
+  out.nail.copy(out.skin).lerp(_nailTint, 0.6);
+  return out;
 }
+const _nailTint = new THREE.Color(0xf5dcd4);
 
 // ------------------------------------------------------------ texture --
 // 256 x 128: rows 0-15 white (the skin's texel: vertex colour x 1), rows
@@ -226,11 +295,11 @@ export function handTexture() {
   }
   g.putImageData(img, 0, 0);
   // the emblem, once per half circumference (back of the wrist and inside),
-  // stretched in x to undo the texel aspect (0.38 mm across, 0.68 mm along)
+  // stretched in x to undo the texel aspect
   g.save();
-  g.translate(TEX_W / 2, TEX_BAND0 + bandRows / 2);
-  g.scale(1.75, 1);
-  paintEmblem(g, 0, 0, 15, '#1b2d55');
+  g.translate(TEX_W / 2, TEX_BAND0 + bandRows * 0.46);
+  g.scale(1.6, 1);
+  paintEmblem(g, 0, 0, 14, '#1b2d55');
   g.restore();
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -243,21 +312,25 @@ export function handTexture() {
 }
 
 // --------------------------------------------------------- mesh parts --
-// A part: positions, colours, uvs, triangle indices (local), normals
-// computed from its own faces (area-weighted) and welded across seams.
+// A part: positions, paint weights (palm, nail, shade), uvs, skin (bone a,
+// bone b, weight of a), triangle indices (local), normals computed from its
+// own faces (area-weighted) and welded across seams.
 class Part {
   constructor() {
     this.p = [];
     this.c = [];
     this.uv = [];
+    this.sk = [];
     this.idx = [];
     this.seams = []; // [i, j] vertex pairs at the same place (normals averaged)
     this.flip = false; // grid/fan winding: false when rows x columns faces outward
   }
-  vert(pos, col, u, v) {
+  // paint: {p, n, s}; skin: [boneA, boneB, weightA]
+  vert(pos, paint, u, v, skin = ROOT_SKIN) {
     this.p.push(pos.x, pos.y, pos.z);
-    this.c.push(col.r, col.g, col.b);
+    this.c.push(paint.p, paint.n, paint.s);
     this.uv.push(u, v);
+    this.sk.push(skin[0], skin[1], skin[2]);
     return this.p.length / 3 - 1;
   }
   tri(a, b, c) {
@@ -321,23 +394,24 @@ class Part {
     return this;
   }
 }
+const ROOT_SKIN = [0, 0, 1];
+const paint = (p = 0, n = 0, s = 1) => ({ p, n, s });
 
 // ------------------------------------------------------------- palm --
-function palmPart(pose, C) {
+function palmPart(cup) {
   const part = new Part();
-  const cup = CUP[pose];
   const n = 2.6;
   const se = (v) => Math.sign(v) * Math.pow(Math.abs(v), 2 / n);
-  // the wrist end fills the band's rim; the heel is thick, the knuckles less
-  const halfW = (v) => (v < 0.4 ? lerp(0.0278, 0.0396, smooth(v / 0.4)) : lerp(0.0396, 0.0374, smooth((v - 0.4) / 0.6)));
-  const dorsal = (v) => lerp(0.0152, 0.0118, smooth(v / 0.7));
-  const palmar = (v) => lerp(0.0178, 0.0116, smooth(v));
+  // the wrist end fits inside the band; the heel widens past it, the
+  // knuckles narrower again
+  const halfW = (v) => (v < 0.42 ? lerp(0.0266, 0.0396, smooth((v - 0.1) / 0.32)) : lerp(0.0396, 0.0374, smooth((v - 0.42) / 0.58)));
+  const dorsal = (v) => lerp(0.0146, 0.0118, smooth(v / 0.7));
+  const palmar = (v) => lerp(0.0172, 0.0116, smooth(v));
   const rings = [];
   // body rings v = 0..1, then three cap rings rounding over the knuckle end
   for (let r = 0; r < PALM_ROWS; r++) rings.push({ v: r / (PALM_ROWS - 1), cap: 0 });
   for (const phi of [32, 60, 82]) rings.push({ v: 1, cap: phi * DEG });
   const capLen = 0.0085;
-  const col = new THREE.Color();
   for (const ring of rings) {
     const v = ring.v;
     const s = Math.cos(ring.cap);
@@ -359,68 +433,82 @@ function palmPart(pose, C) {
       // dorsal arch: the back of the hand is domed across
       if (sn > 0) z += 0.0012 * (1 - xn * xn) * sn * s;
       const y = PALM_Y0 + v * (knuckleY(x) - 0.0035 - PALM_Y0) + capLen * Math.sin(ring.cap);
-      // colour: palm side lighter, a soft contact shadow at the band's edge
-      col.copy(C.skin).lerp(C.palm, smooth(palmSide * 1.6 - 0.15));
-      if (sn > 0 && v > 0.88) col.lerp(C.knuckle, 0.35 * smooth((v - 0.88) / 0.12) * sn);
-      const sh = 1 - 0.2 * smooth(1 - (y - BAND_EDGE_Y) / 0.011);
-      col.multiplyScalar(sh);
-      part.vert(V(x, y, z), col, SKIN_UV[0], SKIN_UV[1]);
+      // paint: palm side lighter, the knuckles a touch darker, a soft
+      // contact shadow at the band's edge
+      const pt = paint(smooth(palmSide * 1.6 - 0.15), 0, 1);
+      if (sn > 0 && v > 0.88) pt.s *= 1 - 0.05 * smooth((v - 0.88) / 0.12) * sn;
+      pt.s *= 1 - 0.22 * smooth(1 - (y - BAND_EDGE_Y) / 0.011);
+      part.vert(V(x, y, z), pt, SKIN_UV[0], SKIN_UV[1]);
     }
   }
   part.grid(0, rings.length, PALM_COLS, true);
   const last = (rings.length - 1) * PALM_COLS;
-  const apex = part.vert(V(-0.0008, knuckleY(0) - 0.0035 + capLen, 0.0003), C.skin, SKIN_UV[0], SKIN_UV[1]);
+  const apex = part.vert(V(-0.0008, knuckleY(0) - 0.0035 + capLen, 0.0003), paint(), SKIN_UV[0], SKIN_UV[1]);
   part.fan(last, PALM_COLS, apex);
   return part.normals();
 }
 
 // ------------------------------------------------------------- band --
-function bandPart(C) {
+const seN = (v, n) => Math.sign(v) * Math.pow(Math.abs(v), 2 / n);
+function bandPart() {
   const part = new Part();
   part.flip = true;
   const { a, b, cx, cz, n } = BAND;
   const cols = BAND.cols;
-  const se = (v) => Math.sign(v) * Math.pow(Math.abs(v), 2 / n);
   // texture v follows the outer surface's arc length along the profile
   const prof = BAND_PROFILE;
   const arc = [0];
   for (let i = 1; i < prof.length; i++) {
     const dy = prof[i][0] - prof[i - 1][0];
-    const dr = (prof[i][1] - prof[i - 1][1]) * 0.03;
+    const dr = (prof[i][1] - prof[i - 1][1]) * 0.026;
     arc.push(arc[i - 1] + Math.hypot(dy, dr));
   }
-  const endStart = BAND_END_RING;
-  const col = new THREE.Color();
+  const total = arc[arc.length - 1];
   for (let i = 0; i < prof.length; i++) {
     const [y, k] = prof[i];
-    const end = i >= endStart;
-    const tv = lerp(BAND_V0, BAND_V1, Math.min(1, arc[i] / arc[endStart]));
-    col.copy(C.band).lerp(C.bandEnd, smooth((1 - k) / 0.7));
+    const tv = lerp(BAND_V0, BAND_V1, arc[i] / total);
+    // the rolled hems turn away from the light a little: shade them
+    const sh = 1 - 0.28 * smooth((1 - k) / 0.24);
     for (let j = 0; j <= cols; j++) {
       // u = 0 on the palm side, 0.5 (the emblem) on the back of the wrist
       const th = -Math.PI / 2 + (j / cols) * Math.PI * 2;
-      const x = cx + a * k * se(Math.cos(th));
-      const z = cz + b * k * se(Math.sin(th));
+      const x = cx + a * k * seN(Math.cos(th), n);
+      const z = cz + b * k * seN(Math.sin(th), n);
       const u = (j / cols) * 2;
-      if (end) part.vert(V(x, y, z), col, SKIN_UV[0], SKIN_UV[1]);
-      else part.vert(V(x, y, z), C.band, u, i === 0 ? BAND_V0 : tv);
+      part.vert(V(x, y, z), paint(0, 0, sh), u, tv);
     }
   }
   const cc = cols + 1;
   part.grid(0, prof.length, cc, false);
   for (let i = 0; i < prof.length; i++) part.seams.push([i * cc, i * cc + cols]);
-  const apex = part.vert(V(cx, BAND_END_Y, cz), C.bandEnd, SKIN_UV[0], SKIN_UV[1]);
-  part.fan((prof.length - 1) * cc, cc, apex, false);
+  return part.normals();
+}
+
+// The band's forearm end: a shallow dish of skin in shadow inside the hem.
+function dishPart() {
+  const part = new Part();
+  part.flip = true;
+  const { a, b, cx, cz, n, cols } = BAND;
+  for (const [y, k, sh] of BAND_DISH) {
+    for (let j = 0; j < cols; j++) {
+      const th = (j / cols) * Math.PI * 2;
+      part.vert(V(cx + a * k * seN(Math.cos(th), n), y, cz + b * k * seN(Math.sin(th), n)), paint(0.15, 0, sh), SKIN_UV[0], SKIN_UV[1]);
+    }
+  }
+  part.grid(0, BAND_DISH.length, cols, true);
+  const apex = part.vert(V(cx, BAND_DISH_Y, cz), paint(0.15, 0, 0.21), SKIN_UV[0], SKIN_UV[1]);
+  part.fan((BAND_DISH.length - 1) * cols, cols, apex);
   return part.normals();
 }
 
 // ------------------------------------------------------- finger tubes --
 // Sample a joint chain (J0 inside the palm, J1.. joints, last = bone end)
 // as a smooth path: straight bones, rounded joints. Returns points with
-// arc length s and the index of the bone each lies on.
+// arc length s and skin weights: the segment each lies on (a, b, weight of
+// a), a joint's rounding blending from the segment before it to the next.
 function chainPath(J, rads, interior) {
   const pts = [];
-  const push = (p, bone) => pts.push({ p, bone });
+  const push = (p, a, b, w) => pts.push({ p, a, b, w });
   const dirs = [];
   const lens = [];
   for (let i = 0; i < J.length - 1; i++) {
@@ -428,18 +516,18 @@ function chainPath(J, rads, interior) {
     lens.push(d.length());
     dirs.push(d.normalize());
   }
-  push(J[0].clone(), 0);
+  push(J[0].clone(), 0, 0, 1);
   for (let i = 1; i < J.length; i++) {
-    const bone = i - 1; // the bone arriving at joint i
+    const bone = i - 1; // the segment arriving at joint i
     if (i === J.length - 1) {
       // straight run to the end
       const startCut = i - 1 >= 1 ? Math.min(rads[i - 1] * 0.95, 0.35 * Math.min(lens[i - 2] ?? 1, lens[i - 1])) : 0;
       const k = interior[bone] ?? 1;
       for (let m = 1; m <= k; m++) {
         const t = startCut / lens[bone] + (1 - startCut / lens[bone]) * (m / (k + 1));
-        push(J[i - 1].clone().addScaledVector(dirs[bone], t * lens[bone]), bone);
+        push(J[i - 1].clone().addScaledVector(dirs[bone], t * lens[bone]), bone, bone, 1);
       }
-      push(J[i].clone(), bone);
+      push(J[i].clone(), bone, bone, 1);
       break;
     }
     const cIn = Math.min(rads[i] * 0.95, 0.35 * Math.min(lens[i - 1], lens[i]));
@@ -448,13 +536,13 @@ function chainPath(J, rads, interior) {
     const k = bone === 0 ? 0 : interior[bone] ?? 1;
     const a0 = prevCut;
     const a1 = lens[bone] - cIn;
-    for (let m = 1; m <= k; m++) push(J[i - 1].clone().addScaledVector(dirs[bone], a0 + (a1 - a0) * (m / (k + 1))), bone);
+    for (let m = 1; m <= k; m++) push(J[i - 1].clone().addScaledVector(dirs[bone], a0 + (a1 - a0) * (m / (k + 1))), bone, bone, 1);
     // the joint: a quadratic Bezier from the cut-in to the cut-out
     const p0 = J[i].clone().addScaledVector(dirs[i - 1], -cIn);
     const p2 = J[i].clone().addScaledVector(dirs[i], cIn);
     for (const t of [0, 0.5, 1]) {
       const q = p0.clone().multiplyScalar((1 - t) * (1 - t)).addScaledVector(J[i], 2 * t * (1 - t)).addScaledVector(p2, t * t);
-      push(q, t < 0.5 ? bone : bone + 1);
+      push(q, bone, bone + 1, 1 - t);
     }
   }
   let s = 0;
@@ -467,8 +555,10 @@ function chainPath(J, rads, interior) {
 
 // A tube along a joint chain. J: [base, joint1, ..., end]; radius keys at
 // each J; S: the chain's side axis (normal of its flexion plane), so the
-// flattened cross-section and the nail stay on the right side.
-function tubePart(J, rkeys, S, C, { cols = 10, interior = [], nail = true, thumb = false, depth = DEPTH } = {}) {
+// flattened cross-section and the nail stay on the right side. bones: the
+// rig bone of each segment. web: skin weights run linearly from the first
+// segment's bone to the last's along the tube instead.
+function tubePart(J, rkeys, S, bones, { cols = 10, interior = [], nail = true, thumb = false, depth = DEPTH, web = false } = {}) {
   const part = new Part();
   part.flip = true;
   const pts = chainPath(J, rkeys, interior);
@@ -500,8 +590,15 @@ function tubePart(J, rkeys, S, C, { cols = 10, interior = [], nail = true, thumb
   const T = new THREE.Vector3();
   const Sx = new THREE.Vector3();
   const U = new THREE.Vector3();
-  const col = new THREE.Color();
-  const ringAt = (center, tan, r, sArc, scaleR, tip) => {
+  const lastBone = bones[bones.length - 1];
+  const skinOf = (q, sArc) => {
+    if (web) {
+      const w = smooth(sArc / Math.max(1e-6, total));
+      return [bones[0], lastBone, 1 - w];
+    }
+    return q ? [bones[q.a], bones[q.b], q.w] : [lastBone, lastBone, 1];
+  };
+  const ringAt = (center, tan, r, sArc, scaleR, tip, skin) => {
     Sx.copy(S).addScaledVector(tan, -S.dot(tan)).normalize();
     U.crossVectors(tan, Sx); // dorsal
     for (let j = 0; j < cols; j++) {
@@ -511,57 +608,55 @@ function tubePart(J, rkeys, S, C, { cols = 10, interior = [], nail = true, thumb
       const w = r * scaleR;
       const dpt = r * depth * scaleR * (sn < 0 ? 1.02 : 0.98);
       const p = center.clone().addScaledVector(Sx, w * cs).addScaledVector(U, dpt * sn);
-      // colour: back of the finger skin, the front palm-coloured; creases
-      // over the joints; the nail on the last phalanx
-      const palmSide = smooth(-sn * 1.4 + 0.1);
-      col.copy(C.skin).lerp(C.palm, palmSide);
+      // paint: back of the finger skin, the front palm-coloured; creases
+      // over the joints; the nail on the last phalanx; fuller pads
+      const pt = paint(smooth(-sn * 1.4 + 0.1), 0, 1);
       for (let k = 1; k < jointS.length - 1; k++) {
         const near = 1 - Math.abs(sArc - jointS[k]) / 0.006;
-        if (near > 0 && sn > 0.2) col.lerp(k === 1 ? C.knuckle : C.crease, 0.5 * near * sn);
+        if (near > 0 && sn > 0.2) pt.s *= 1 - (k === 1 ? 0.05 : 0.09) * near * sn;
       }
-      if (sArc > distal0 + 0.003 && sn < -0.3) col.lerp(C.pulp, 0.5 * smooth((sArc - distal0) / 0.01));
+      if (sArc > distal0 + 0.003 && sn < -0.3) pt.p = lerp(pt.p, 1, 0.5 * smooth((sArc - distal0) / 0.01));
       if (nail) {
         const along = (sArc - (distal0 + 0.0042)) / (total - distal0 - 0.0042);
         const across = Math.abs(cs);
-        if ((along > 0 || tip > 0) && sn > 0.45 && across < 0.72) {
-          const edge = smooth((0.72 - across) / 0.12) * smooth((sn - 0.45) / 0.15);
-          col.lerp(tip > 0.3 ? C.nailTip : C.nail, edge);
-        }
+        if ((along > 0 || tip > 0) && sn > 0.45 && across < 0.72) pt.n = smooth((0.72 - across) / 0.12) * smooth((sn - 0.45) / 0.15) * (tip > 0.3 ? 1 : 0.92);
       }
-      if (thumb && sArc < jointS[1] && sn < 0) col.lerp(C.palm, 0.3);
-      part.vert(p, col, SKIN_UV[0], SKIN_UV[1]);
+      if (thumb && sArc < jointS[1] && sn < 0) pt.p = lerp(pt.p, 1, 0.3);
+      part.vert(p, pt, SKIN_UV[0], SKIN_UV[1], skin);
     }
   };
   for (let i = 0; i < pts.length; i++) {
     const a = pts[Math.max(0, i - 1)].p;
     const b = pts[Math.min(pts.length - 1, i + 1)].p;
     T.subVectors(b, a).normalize();
-    ringAt(pts[i].p, T, radAt(pts[i].s), pts[i].s, 1, 0);
+    ringAt(pts[i].p, T, radAt(pts[i].s), pts[i].s, 1, 0, skinOf(pts[i], pts[i].s));
   }
   // the fingertip: a dome
   const end = pts[pts.length - 1].p;
   const rTip = rkeys[rkeys.length - 1];
   const domes = [26, 52, 74];
+  const endSkin = skinOf(null, total);
   for (const phi of domes) {
     const c = end.clone().addScaledVector(T, rTip * 0.92 * Math.sin(phi * DEG));
-    ringAt(c, T, rTip, total + rTip * Math.sin(phi * DEG), Math.cos(phi * DEG), phi / 90);
+    ringAt(c, T, rTip, total + rTip * Math.sin(phi * DEG), Math.cos(phi * DEG), phi / 90, endSkin);
   }
   const rings = pts.length + domes.length;
   part.grid(0, rings, cols, true);
-  const apex = part.vert(end.clone().addScaledVector(T, rTip * 0.92), C.pulp, SKIN_UV[0], SKIN_UV[1]);
+  const apex = part.vert(end.clone().addScaledVector(T, rTip * 0.92), paint(1, 0, 1), SKIN_UV[0], SKIN_UV[1], endSkin);
   part.fan((rings - 1) * cols, cols, apex);
   return part.normals();
 }
 
-// --------------------------------------------------------- the poser --
-// Flex a chain in its plane (D distal, N the flexing direction, both unit,
-// origin P) until each phalanx touches a circle (centre (cu, cw) in the
-// plane, radius rho), within [minF, maxF] per joint. No circle: maxF.
-// Returns the joint points after P.
+// --------------------------------------------------------- the solver --
+// Flex a chain in its plane until each phalanx touches a circle (centre
+// (u, w) in the plane coordinates (along D, along N), need(r): how far a
+// finger axis of radius r must stay from the centre), within [minF, maxF]
+// per joint; `clear` keeps that much more gap (a relaxed grip). No circle:
+// maxF. Returns the joint angles (radians, relative to the previous bone).
 // A phalanx already touching at its minimum flex straightens (down to 90°
-// less) rather than go into the object; the last one is checked with its
-// fingertip (rads[last] past the bone end).
-function flexChain(P, D, N, lens, rads, circle, minF, maxF, margin = 0.85) {
+// less, never past the joint limit `floor`) rather than go into the object;
+// the last one is checked with its fingertip (rads[last] past the bone end).
+function solveFlex(lens, rads, circle, minF, maxF, margin = 0.85, clear = 0, floor = null) {
   const out = [];
   let qu = 0;
   let qw = 0;
@@ -570,14 +665,15 @@ function flexChain(P, D, N, lens, rads, circle, minF, maxF, margin = 0.85) {
   for (let i = 0; i < lens.length; i++) {
     let f = minF ? minF[i] : 0;
     if (circle) {
-      const need = circle.need(rads[i] * margin);
+      const need = circle.need(rads[i] * margin) + clear;
       const L = lens[i] + (i === last ? rads[i] * 0.95 : 0);
       // scan up from well below the minimum: the most flex before contact,
       // once clear of the object (or, touching everywhere, the clearest)
+      const lo = Math.max(minF[i] - 90 * DEG, floor ? floor[i] : -Infinity);
       let ok = null;
       let bestA = minF[i];
       let bestC = -Infinity;
-      for (let a = minF[i] - 90 * DEG; a <= maxF[i] + 1e-9; a += 0.5 * DEG) {
+      for (let a = lo; a <= maxF[i] + 1e-9; a += 0.25 * DEG) {
         const eu = qu + L * Math.cos(phi + a);
         const ew = qw + L * Math.sin(phi + a);
         const c = segPointDist(qu, qw, eu, ew, circle.u, circle.w) - need;
@@ -596,12 +692,95 @@ function flexChain(P, D, N, lens, rads, circle, minF, maxF, margin = 0.85) {
         if (segPointDist(qu, qw, eu, ew, circle.u, circle.w) >= need) f = minF[i];
       }
     } else f = maxF[i];
+    out.push(f);
     phi += f;
+    qu += lens[i] * Math.cos(phi);
+    qw += lens[i] * Math.sin(phi);
+  }
+  return out;
+}
+
+// The joint points after P for flex angles in the plane (P; D, N).
+function chainJoints(P, D, N, lens, angles) {
+  const out = [];
+  let qu = 0;
+  let qw = 0;
+  let phi = 0;
+  for (let i = 0; i < lens.length; i++) {
+    phi += angles[i];
     qu += lens[i] * Math.cos(phi);
     qw += lens[i] * Math.sin(phi);
     out.push(P.clone().addScaledVector(D, qu).addScaledVector(N, qw));
   }
   return out;
+}
+
+// The held ball in each finger's plane (at the cup's spread): its centre
+// (u, w), its offset h from the plane, and each phalanx's radius at its two
+// ends. A phalanx keeps its surface BALL_CLEAR off the ball: its axis stays
+// sqrt((R + r)^2 - h^2) from the centre in the plane, r the phalanx's
+// radius at the closest point, flattened toward the palm (DEPTH) when the
+// ball is in front of the finger rather than beside it.
+let ballCircles = null;
+function ballCircle(i) {
+  if (!ballCircles) {
+    const center = gripToHand(BALL_OFFSET.right, HAND_T.off);
+    ballCircles = FINGERS.map((F) => {
+      const D = fingerD(F.spread * CUP_SPREAD);
+      const S = new THREE.Vector3().crossVectors(D, PALMAR);
+      const c = new THREE.Vector3().subVectors(center, F.mcp);
+      return { u: c.dot(D), w: c.dot(PALMAR), h: Math.abs(c.dot(S)), r0: [F.rad[0] * 1.08, F.rad[1], F.rad[2]], r1: [F.rad[1], F.rad[2], F.rad[3]] };
+    });
+  }
+  return ballCircles[i];
+}
+
+// Is finger i clear of the ball with its flex at fraction _frac[0] from O
+// to A? (The fraction is passed in a typed array: a double argument to a
+// call that is not inlined is boxed, i.e. garbage every frame.)
+const _frac = new Float64Array(1);
+function fingerClear(i, A, O) {
+  const m = _frac[0];
+  const b = ballCircle(i);
+  const F = FINGERS[i];
+  let qu = 0;
+  let qw = 0;
+  let phi = 0;
+  for (let k = 0; k < 3; k++) {
+    phi += lerp(O[i * 4 + 1 + k], A[i * 4 + 1 + k], m);
+    const L = F.len[k] + (k === 2 ? F.rad[3] * 0.95 : 0);
+    const vx = L * Math.cos(phi);
+    const vy = L * Math.sin(phi);
+    const t = clamp(((b.u - qu) * vx + (b.w - qw) * vy) / (vx * vx + vy * vy), 0, 1);
+    const dx = qu + vx * t - b.u;
+    const dy = qw + vy * t - b.w;
+    const d = Math.sqrt(dx * dx + dy * dy); // (not Math.hypot: a builtin call boxes its arguments)
+    const r = lerp(b.r0[k], b.r1[k], t);
+    const R = BALL.radius + r * (DEPTH + (1 - DEPTH) * Math.min(1, b.h / (BALL.radius + r))) + BALL_CLEAR;
+    if (R > b.h && d * d + b.h * b.h < R * R) return false;
+    qu += F.len[k] * Math.cos(phi);
+    qw += F.len[k] * Math.sin(phi);
+  }
+  return true;
+}
+
+// Each finger of A (rig angles) closes from O (relaxed, clear of the ball)
+// no further than touching the held ball: the largest fraction of the way
+// that is clear (bisection, no allocation). Returns A.
+function ballContact(A, O) {
+  for (let i = 0; i < 4; i++) {
+    _frac[0] = 1;
+    if (fingerClear(i, A, O)) continue;
+    let lo = 0;
+    let hi = 1;
+    for (let n = 0; n < 16; n++) {
+      _frac[0] = 0.5 * (lo + hi);
+      if (fingerClear(i, A, O)) lo = _frac[0];
+      else hi = _frac[0];
+    }
+    for (let k = 1; k <= 3; k++) A[i * 4 + k] = lerp(O[i * 4 + k], A[i * 4 + k], lo);
+  }
+  return A;
 }
 
 function segPointDist(ax, ay, bx, by, px, py) {
@@ -611,14 +790,15 @@ function segPointDist(ax, ay, bx, by, px, py) {
   return Math.hypot(ax + vx * t - px, ay + vy * t - py);
 }
 
-// The object a pose closes on, in the hand frame: a line (the handle axis)
-// or a sphere (the ball). Returns its circle in the plane (P; D, N): centre
-// (u, w) and need(r), how far a finger axis of radius r must stay from that
-// centre (for the ball, in 3D: the plane may pass beside its centre).
+// The object a pose closes on, in the hand frame: a line (a cylinder's axis:
+// the handle, or a curled finger for the thumb) or a sphere (the ball).
+// Returns its circle in the plane (P; D, N): centre (u, w) and need(r), how
+// far a finger axis of radius r must stay from that centre (for the ball, in
+// 3D: the plane may pass beside its centre).
 function circleIn(obj, P, D, N) {
   const S = new THREE.Vector3().crossVectors(D, N);
   if (obj.kind === 'line') {
-    // the handle axis meets the plane at one point (fingers run across it)
+    // the axis meets the plane at one point (fingers run across it)
     const t = -new THREE.Vector3().subVectors(obj.point, P).dot(S) / obj.dir.dot(S);
     const c = obj.point.clone().addScaledVector(obj.dir, t).sub(P);
     const rho = obj.radius / Math.abs(obj.dir.dot(S));
@@ -630,65 +810,106 @@ function circleIn(obj, P, D, N) {
   return { u: c.dot(D), w: c.dot(N), need: (r) => Math.sqrt(Math.max(0, (obj.radius + r) * (obj.radius + r) - h * h)) };
 }
 
-// Joint chains for every finger and the thumb, in the hand frame.
-function poseChains(pose) {
-  const t = POSE_T[pose];
-  const chains = [];
-  const palmar = V(0, 0, -1);
+const fingerD = (spread) => V(Math.sin(spread), Math.cos(spread), 0);
+// The racket hand at rest (trigger and grip released): how far each joint
+// (MCP, PIP, DIP) of each finger opens from the wrapped grip (radians).
+const RACKET_LOOSE = [
+  [14 * DEG, 8 * DEG, 10 * DEG],
+  [3 * DEG, 3 * DEG, 5 * DEG],
+  [4 * DEG, 4 * DEG, 7 * DEG],
+  [5 * DEG, 6 * DEG, 9 * DEG],
+];
+// The fist's thumb: its MCP from the CMC, where its pad rests (along the
+// curled index's middle phalanx, out to its radial side by this many thumb
+// radii, toward the palm), and which way it bends.
+const FIST_THUMB = { mcp: V(-0.0205, 0.0345, -0.0145), along: 0.45, side: 0.85, palmar: 0, bend: V(0.5, 0, -1) };
+const FLOOR = [JOINT_LIMITS.mcp[0], JOINT_LIMITS.pip[0], JOINT_LIMITS.dip[0]];
+const BALL_CLEAR = 0.0003; // a held ball's skin gap to the fingers (m)
+const CUP_SPREAD = 1.15; // the cup spreads the fingers a little round the ball
+
+// A pose: finger spreads and flex angles, the thumb's MCP position, flexion
+// plane (D, N) and two flex angles. Names:
+//   grip       racket hand, wrapped on the handle (trigger and grip held)
+//   gripLoose  racket hand at rest: index lifted off the handle, the other
+//              fingers and the thumb 1.5-3.5 mm off it
+//   open       off hand, relaxed and open
+//   fist       off hand, a loose fist (thumb against the curled index)
+//   cup        off hand, cupped round the ball
+function solvePose(name) {
+  const racket = name === 'grip' || name === 'gripLoose';
+  const t = racket ? HAND_T.racket : HAND_T.off;
+  const loose = name === 'gripLoose';
   let obj = null;
-  if (pose === 'grip') {
-    const R = GRIP_HANDLE_RADIUS;
-    obj = { kind: 'line', point: gripToHand(V(0, 0, 0), t), dir: dirToHand(V(0, 0, 1)).normalize(), radius: R };
-  } else if (pose === 'hold') {
-    obj = { kind: 'sphere', center: gripToHand(BALL_OFFSET.right, t), radius: BALL.radius };
-  }
-  FINGERS.forEach((f, i) => {
-    const spread = pose === 'grip' ? (i === 0 ? -0.05 : 0) : pose === 'hold' ? f.spread * 1.15 : f.spread;
-    const D = V(Math.sin(spread), Math.cos(spread), 0);
-    const N = palmar.clone();
-    const S = new THREE.Vector3().crossVectors(D, N);
-    let joints;
-    if (pose === 'grip') {
-      const c = circleIn(obj, f.mcp, D, N);
-      joints = flexChain(f.mcp, D, N, f.len, f.rad, c, [0, 0, 0], [96 * DEG, 108 * DEG, 78 * DEG], 0.82);
-    } else if (pose === 'hold') {
-      const c = circleIn(obj, f.mcp, D, N);
+  if (racket) obj = { kind: 'line', point: gripToHand(V(0, 0, 0), t), dir: dirToHand(V(0, 0, 1)).normalize(), radius: GRIP_HANDLE_RADIUS };
+  else if (name === 'cup') obj = { kind: 'sphere', center: gripToHand(BALL_OFFSET.right, t), radius: BALL.radius };
+  const fingers = FINGERS.map((f, i) => {
+    let spread;
+    let flex;
+    if (racket) {
+      spread = i === 0 ? -0.05 : 0;
+      const D = fingerD(spread);
+      const c = circleIn(obj, f.mcp, D, PALMAR);
+      flex = solveFlex(f.len, f.rad, c, [0, 0, 0], [96 * DEG, 108 * DEG, 78 * DEG], 0.82, 0, FLOOR);
+      // at rest every joint opens a few degrees from the wrapped grip (the
+      // index most: the trigger finger lifts up the handle), so the fingers
+      // only ever move one way, off the handle, as you let go
+      if (loose) flex = flex.map((a, k) => Math.max(FLOOR[k], a - RACKET_LOOSE[i][k]));
+    } else if (name === 'cup') {
+      spread = f.spread * CUP_SPREAD;
+      const D = fingerD(spread);
+      const c = circleIn(obj, f.mcp, D, PALMAR);
       const k = i * 0.05;
       const lo = [(14 + 18 * k) * DEG, (20 + 20 * k) * DEG, 12 * DEG];
       const hi = [(52 + 10 * k) * DEG, 64 * DEG, 40 * DEG];
       // a finger beside the ball (its plane misses it) curls part way
-      joints = c ? flexChain(f.mcp, D, N, f.len, f.rad, c, lo, hi, 0.92) : flexChain(f.mcp, D, N, f.len, f.rad, null, null, lo.map((a, j) => lerp(a, hi[j], 0.55)));
+      flex = c ? solveFlex(f.len, f.rad, c, lo, hi, 0.92, 0, FLOOR) : lo.map((a, j) => lerp(a, hi[j], 0.55));
+    } else if (name === 'fist') {
+      // a loose fist: the little finger curls most, the index least
+      spread = f.spread * 0.4;
+      const k = i / 3;
+      flex = [(62 + 12 * k) * DEG, (84 + 8 * k) * DEG, (44 + 10 * k) * DEG];
     } else {
-      const k = i / 3; // a natural cascade: the little finger curls most
-      joints = flexChain(f.mcp, D, N, f.len, f.rad, null, null, [(7 + 9 * k) * DEG, (12 + 12 * k) * DEG, (7 + 6 * k) * DEG]);
+      // open: a natural cascade, the little finger curls most
+      spread = f.spread;
+      const k = i / 3;
+      flex = [(7 + 9 * k) * DEG, (12 + 12 * k) * DEG, (7 + 6 * k) * DEG];
     }
-    const base = f.mcp.clone().addScaledVector(D, -0.017).addScaledVector(N, 0.0012);
-    const J = [base, f.mcp.clone(), ...joints];
-    const r = f.rad;
-    chains.push({ J, rad: [r[0] * 1.02, r[0] * 1.08, r[1], r[2], r[3]], S, interior: [0, 1, 1, 1] });
+    return { spread, flex };
   });
+  if (name === 'cup') {
+    // the solver's margin is a little generous for a finger beside the ball:
+    // settle every finger exactly on the contact model the rig enforces
+    const A = new Float64Array(16);
+    const O = new Float64Array(16);
+    const open = solvePose('open').fingers;
+    fingers.forEach((fp, i) => {
+      for (let k = 0; k < 3; k++) (A[i * 4 + 1 + k] = fp.flex[k]), (O[i * 4 + 1 + k] = open[i].flex[k]);
+    });
+    ballContact(A, O);
+    fingers.forEach((fp, i) => (fp.flex = [A[i * 4 + 1], A[i * 4 + 2], A[i * 4 + 3]]));
+  }
 
   // thumb: the metacarpal from the CMC (inside the thenar) to the MCP, then
-  // two phalanges flexing round the object
+  // two phalanges flexing in the plane (D, N)
   const cmc = THUMB.cmc;
+  const L = THUMB.len.slice(1);
+  const R = THUMB.rad.slice(1);
   let mcp;
   let D;
   let N;
   let flex;
-  if (pose === 'grip') {
+  if (racket) {
     // the thumb comes round the handle from the other side, over the index
     mcp = gripToHand(V(0.0262, 0.0226, -0.0348), t);
-    const axisP = obj.point;
     const ax = obj.dir;
-    const rel = new THREE.Vector3().subVectors(mcp, axisP);
+    const rel = new THREE.Vector3().subVectors(mcp, obj.point);
     rel.addScaledVector(ax, -rel.dot(ax));
     const out = rel.clone().normalize();
     const tang = new THREE.Vector3().crossVectors(ax, out).normalize(); // round the axis, the other way from the fingers
     D = tang.addScaledVector(out, 0.22).normalize();
     N = new THREE.Vector3().crossVectors(ax, D).normalize();
-    const c = circleIn(obj, mcp, D, N);
-    flex = flexChain(mcp, D, N, THUMB.len.slice(1), THUMB.rad.slice(1), c, [0, 0], [82 * DEG, 76 * DEG], 0.82);
-  } else if (pose === 'hold') {
+    flex = solveFlex(L, R, circleIn(obj, mcp, D, N), [0, 0], [82 * DEG, 76 * DEG], 0.82, loose ? 0.002 : 0);
+  } else if (name === 'cup') {
     // opposing the fingers, its pad on the ball's thumb side
     mcp = V(-0.0455, 0.0585, -0.0185);
     const ball = obj.center;
@@ -697,42 +918,119 @@ function poseChains(pose) {
     D.lerp(new THREE.Vector3().subVectors(mcp, cmc).normalize(), 0.35).normalize();
     N = new THREE.Vector3().subVectors(ball, mcp);
     N.addScaledVector(D, -N.dot(D)).normalize();
-    const c = circleIn(obj, mcp, D, N);
-    flex = flexChain(mcp, D, N, THUMB.len.slice(1), THUMB.rad.slice(1), c, [4 * DEG, 6 * DEG], [40 * DEG, 48 * DEG], 0.92);
+    flex = solveFlex(L, R, circleIn(obj, mcp, D, N), [4 * DEG, 6 * DEG], [40 * DEG, 48 * DEG], 0.92);
+  } else if (name === 'fist') {
+    // folded in front of the palm, its pad against the radial side of the
+    // curled index's middle phalanx
+    const f = FINGERS[0];
+    const fp = fingers[0];
+    const Df = fingerD(fp.spread);
+    const J = chainJoints(f.mcp, Df, PALMAR, f.len, fp.flex);
+    mcp = cmc.clone().add(FIST_THUMB.mcp);
+    const sideS = new THREE.Vector3().crossVectors(Df, PALMAR).normalize(); // radial
+    const target = J[0].clone().lerp(J[1], FIST_THUMB.along).addScaledVector(sideS, f.rad[1] + R[1] * FIST_THUMB.side).addScaledVector(PALMAR, FIST_THUMB.palmar);
+    // two phalanges flexed b1, b2 = 1.3 b1, aimed so the pad lands on target
+    const toT = new THREE.Vector3().subVectors(target, mcp);
+    const dist = toT.length();
+    const dirT = toT.normalize();
+    const Nc = FIST_THUMB.bend.clone().normalize().addScaledVector(dirT, -FIST_THUMB.bend.clone().normalize().dot(dirT)).normalize();
+    let best = null;
+    for (let b1 = 0; b1 <= 60 * DEG; b1 += 0.5 * DEG) {
+      const b2 = 1.3 * b1;
+      const tu = L[0] * Math.cos(b1) + (L[1] + R[1] * 0.6) * Math.cos(b1 + b2);
+      const tw = L[0] * Math.sin(b1) + (L[1] + R[1] * 0.6) * Math.sin(b1 + b2);
+      const err = Math.abs(Math.hypot(tu, tw) - dist);
+      if (!best || err < best.err) best = { err, b1, b2, al: Math.atan2(tw, tu) };
+    }
+    D = dirT.clone().multiplyScalar(Math.cos(best.al)).addScaledVector(Nc, -Math.sin(best.al));
+    N = dirT.clone().multiplyScalar(Math.sin(best.al)).addScaledVector(Nc, Math.cos(best.al));
+    flex = [best.b1, best.b2];
   } else {
     // relaxed beside the index, a little in front of the palm
     mcp = cmc.clone().add(V(-0.0272, 0.0315, -0.0085));
     D = V(-0.36, 0.86, -0.36).normalize();
     N = V(0.45, 0.05, -0.89);
     N.addScaledVector(D, -N.dot(D)).normalize();
-    flex = flexChain(mcp, D, N, THUMB.len.slice(1), THUMB.rad.slice(1), null, null, [10 * DEG, 14 * DEG]);
+    flex = [10 * DEG, 14 * DEG];
   }
+  return { name, racket, t, fingers, thumb: { mcp, D, N, flex } };
+}
+
+// Joint chains for every finger, the thumb and the thumb's webs (hand
+// frame), for building the mesh in this pose.
+function poseChains(P) {
+  const chains = [];
+  FINGERS.forEach((f, i) => {
+    const fp = P.fingers[i];
+    const D = fingerD(fp.spread);
+    const N = PALMAR.clone();
+    const S = new THREE.Vector3().crossVectors(D, N);
+    const joints = chainJoints(f.mcp, D, N, f.len, fp.flex);
+    const base = f.mcp.clone().addScaledVector(D, -0.017).addScaledVector(N, 0.0012);
+    const r = f.rad;
+    chains.push({ J: [base, f.mcp.clone(), ...joints], rad: [r[0] * 1.02, r[0] * 1.08, r[1], r[2], r[3]], S, interior: [0, 1, 1, 1], bones: [0, 1 + 3 * i, 2 + 3 * i, 3 + 3 * i] });
+  });
+  const { mcp, D, N, flex } = P.thumb;
+  const cmc = THUMB.cmc;
+  const fl = chainJoints(mcp, D, N, THUMB.len.slice(1), flex);
   const m = new THREE.Vector3().subVectors(mcp, cmc).normalize();
   const base = cmc.clone().addScaledVector(m, -0.011);
   const S = new THREE.Vector3().crossVectors(D, N).normalize();
   const tr = THUMB.rad;
-  chains.push({ J: [base, cmc.clone(), mcp, ...flex], rad: [tr[0] * 0.95, tr[0], tr[1], tr[2], tr[3]], S, interior: [0, 1, 1, 1], thumb: true });
-
+  chains.push({ J: [base, cmc.clone(), mcp.clone(), ...fl], rad: [tr[0] * 0.95, tr[0], tr[1], tr[2], tr[3]], S, interior: [0, 1, 1, 1], thumb: true, bones: [0, 13, 14, 15] });
   // the web between thumb and index: a wide flat band of skin from the side
   // of the index metacarpal to the thumb's first phalanx, and the thenar
   // muscle filling the angle between the thumb's metacarpal and the palm
   // (without them the thumb reads as a stick growing out of the wrist)
-  const flat = (a, b, r0, r1, depth) => {
+  const flat = (a, b, r0, r1, depth, bones) => {
     const t = new THREE.Vector3().subVectors(b, a).normalize();
     const n = new THREE.Vector3().crossVectors(t, new THREE.Vector3().subVectors(FINGERS[0].mcp, a)).normalize();
-    chains.push({ J: [a, b], rad: [r0, r1], S: new THREE.Vector3().crossVectors(t, n).normalize(), interior: [1], web: true, depth });
+    chains.push({ J: [a, b], rad: [r0, r1], S: new THREE.Vector3().crossVectors(t, n).normalize(), interior: [1], web: true, depth, bones });
   };
-  flat(V(-0.0262, 0.0635, -0.0035), mcp.clone().lerp(flex[0], 0.3), 0.0148, 0.0098, 0.4);
-  flat(V(-0.0135, 0.024, -0.0085), cmc.clone().lerp(mcp, 0.7).lerp(V(-0.02, 0.06, -0.006), 0.25), 0.0145, 0.0118, 0.72);
+  flat(V(-0.0262, 0.0635, -0.0035), mcp.clone().lerp(fl[0], 0.3), 0.0148, 0.0098, 0.4, [0, 14]);
+  flat(V(-0.0135, 0.024, -0.0085), cmc.clone().lerp(mcp, 0.7).lerp(V(-0.02, 0.06, -0.006), 0.25), 0.0145, 0.0118, 0.72, [0, 13]);
   return chains;
 }
 
+// --------------------------------------------------- rig pose (runtime) --
+// A pose in the form the rig blends: per finger [spread, a1, a2, a3]
+// (linear), the thumb as local rotations (slerp) and its metacarpal length.
+function rigPose(P) {
+  const f = new Float64Array(16);
+  P.fingers.forEach((fp, i) => {
+    f[i * 4] = fp.spread;
+    f[i * 4 + 1] = fp.flex[0];
+    f[i * 4 + 2] = fp.flex[1];
+    f[i * 4 + 3] = fp.flex[2];
+  });
+  const { mcp, D, N, flex } = P.thumb;
+  const cmc = THUMB.cmc;
+  const S = new THREE.Vector3().crossVectors(D, N).normalize();
+  const lm = mcp.distanceTo(cmc);
+  const frame = (Y, X) => {
+    const x = X.clone().addScaledVector(Y, -X.dot(Y)).normalize();
+    const z = new THREE.Vector3().crossVectors(x, Y);
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, Y, z));
+  };
+  const Ym = new THREE.Vector3().subVectors(mcp, cmc).normalize();
+  const d1 = D.clone().multiplyScalar(Math.cos(flex[0])).addScaledVector(N, Math.sin(flex[0]));
+  const d2 = D.clone().multiplyScalar(Math.cos(flex[0] + flex[1])).addScaledVector(N, Math.sin(flex[0] + flex[1]));
+  const Q13 = frame(Ym, S);
+  const Q14 = frame(d1, S);
+  const Q15 = frame(d2, S);
+  const q14 = Q13.clone().invert().multiply(Q14);
+  const q15 = Q14.clone().invert().multiply(Q15);
+  return { f, tq: [Q13, q14, q15], lm, thumbFlex: flex.slice() };
+}
+
 // ------------------------------------------------------ the geometry --
-function buildGeometry(hand, pose, C) {
-  const parts = [palmPart(pose, C), bandPart(C)];
-  for (const ch of poseChains(pose)) {
-    const opts = ch.web ? { cols: 8, interior: ch.interior, nail: false, depth: ch.depth } : { cols: 10, interior: ch.interior, thumb: !!ch.thumb };
-    parts.push(tubePart(ch.J, ch.rad, ch.S, C, opts));
+// The mesh in the bind pose, in grip space, with the skin attribute
+// (boneA, boneB, weightA).
+function buildGeometry(hand, kind, bind) {
+  const parts = [palmPart(CUP[kind]), bandPart(), dishPart()];
+  for (const ch of poseChains(bind)) {
+    const opts = ch.web ? { cols: 8, interior: ch.interior, nail: false, depth: ch.depth, web: true } : { cols: 10, interior: ch.interior, thumb: !!ch.thumb };
+    parts.push(tubePart(ch.J, ch.rad, ch.S, ch.bones, opts));
   }
   let nv = 0;
   let ni = 0;
@@ -741,8 +1039,9 @@ function buildGeometry(hand, pose, C) {
   const nrm = new Float32Array(nv * 3);
   const col = new Float32Array(nv * 3);
   const uv = new Float32Array(nv * 2);
+  const sk = new Float32Array(nv * 3);
   const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
-  const t = POSE_T[pose];
+  const t = HAND_T[kind];
   const mx = hand === 'left' ? -1 : 1; // the left hand: mirrored in grip x
   let vo = 0;
   let io = 0;
@@ -759,9 +1058,10 @@ function buildGeometry(hand, pose, C) {
       nrm[(vo + i) * 3] = mx * p.n[i * 3 + 2];
       nrm[(vo + i) * 3 + 1] = -p.n[i * 3 + 1];
       nrm[(vo + i) * 3 + 2] = p.n[i * 3];
-      col[(vo + i) * 3] = p.c[i * 3];
-      col[(vo + i) * 3 + 1] = p.c[i * 3 + 1];
-      col[(vo + i) * 3 + 2] = p.c[i * 3 + 2];
+      for (let k = 0; k < 3; k++) {
+        col[(vo + i) * 3 + k] = p.c[i * 3 + k];
+        sk[(vo + i) * 3 + k] = p.sk[i * 3 + k];
+      }
       uv[(vo + i) * 2] = p.uv[i * 2];
       uv[(vo + i) * 2 + 1] = p.uv[i * 2 + 1];
     }
@@ -781,55 +1081,416 @@ function buildGeometry(hand, pose, C) {
   g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('handSkin', new THREE.BufferAttribute(sk, 3));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.computeBoundingSphere();
   g.computeBoundingBox();
-  g.name = `hand-${hand}-${pose}`;
+  g.name = `hand-${hand}-${kind}`;
   return g;
 }
 
-// hand: 'left' | 'right'. pose: 'grip' (racket hand round the handle),
-// 'hold' (off hand cupped round the ball) or 'open'. extraPoses: more poses
-// to build for the same mesh (setHandPose swaps between them). color: skin;
-// cuffColor: the sweatband's tint (the texture is white towelling).
-// Returns a Group in grip space holding one Mesh.
-export function createHandMesh(hand = 'left', { pose = 'hold', extraPoses = [], color = HAND_LOOK.skin, cuffColor = HAND_LOOK.band } = {}) {
-  const C = palette(color, cuffColor);
-  const poses = {};
-  for (const p of [pose, ...extraPoses]) if (!poses[p]) poses[p] = buildGeometry(hand, p, C);
+// ------------------------------------------------------------ the rig --
+
+// Scratch (the rig's update allocates nothing).
+const _F = new THREE.Matrix4();
+const _K = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _qa = new THREE.Quaternion();
+const _qb = new THREE.Quaternion();
+const _qc = new THREE.Quaternion();
+const _v = new THREE.Vector3();
+const _o = new THREE.Vector3();
+const _x = new THREE.Vector3();
+const _y = new THREE.Vector3();
+const _z = new THREE.Vector3();
+const _one = new THREE.Vector3(1, 1, 1);
+
+// The bones of a hand, its inputs and the 16 skinning matrices (grip space)
+// the shader reads.
+//   setInput(trigger, squeeze, thumbTouch)  the controller, 0..1 analog
+//   setHolding(bool)                        the serve ball is in this hand
+//   update(dt)                              follow the inputs, pose, write
+//                                           the matrices (no allocation)
+//   snap()                                  jump to the inputs at once
+// Off hand: index = trigger; middle, ring, little = squeeze; thumb =
+// max(squeeze, 0.6 x trigger, 0.45 if the thumb rests on a stick / button /
+// thumbrest): squeezing closes the thumb over the fingers, a resting thumb
+// lies part way down, a lifted thumb stands relaxed. While holding the ball
+// no joint closes past the cup (the ball is in the way), and the hand blends
+// to the cup over CUP_IN; once the ball has left it blends back over
+// CUP_OUT. Racket hand: index between lifted and wrapped with the trigger,
+// the other fingers and the thumb from 1.5-3.5 mm off the handle to on it
+// with squeeze.
+export class HandRig {
+  constructor(hand, kind, geometry) {
+    this.hand = hand;
+    this.kind = kind; // 'racket' | 'off'
+    this.geometry = geometry;
+    this.bones = new Float32Array(HAND_BONES * 16); // the uniform's data
+    this.trigger = 0; // targets
+    this.squeeze = 0;
+    this.thumbTouch = false;
+    this.holding = false;
+    this.t = 0; // smoothed index (trigger)
+    this.s = 0; // smoothed squeeze
+    this.h = 0; // smoothed thumb
+    this.cup = 0; // 0..1 linear ramp of the ball cup (shown through smoothstep)
+    this.angles = new Float64Array(16); // the pose shown: per finger [spread, a1, a2, a3]
+    this.thumbQ = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
+    this.thumbLen = 0;
+    this.hBall = 1; // the thumb's limit (0..1 of its open -> fist path) with the ball in the hand
+    const names = kind === 'racket' ? ['gripLoose', 'grip'] : ['open', 'fist', 'cup'];
+    this.poses = {};
+    for (const n of names) this.poses[n] = rigPose(solvePose(n));
+    // hand frame -> grip space (G) and back
+    const T = HAND_T[kind];
+    const mx = hand === 'left' ? -1 : 1;
+    this.G = new THREE.Matrix4().set(0, 0, mx, mx * T.x, 0, -1, 0, T.y, 1, 0, 0, T.z, 0, 0, 0, 1);
+    const Ginv = this.G.clone().invert();
+    // per bone: (bind frame)^-1 x G^-1, so matrix = G x frame x bindInv
+    this.bindInv = [];
+    const bind = this.poses[kind === 'racket' ? 'grip' : 'cup'];
+    this._shown = { f: this.angles, tq: this.thumbQ, lm: 0 }; // the pose shown, for _frames
+    this._frames(bind, (b, F) => {
+      this.bindInv[b] = F.clone().invert().multiply(Ginv);
+    });
+    this.bindInv[0] = new THREE.Matrix4().identity();
+    this.snap();
+  }
+
+  setInput(trigger = 0, squeeze = 0, thumbTouch = false) {
+    this.trigger = clamp(trigger || 0, 0, 1);
+    this.squeeze = clamp(squeeze || 0, 0, 1);
+    this.thumbTouch = !!thumbTouch;
+  }
+
+  setHolding(holding) {
+    this.holding = !!holding && this.kind === 'off';
+  }
+
+  // the thumb's target from the inputs (see the class comment)
+  _thumbTarget() {
+    if (this.kind === 'racket') return this.squeeze;
+    return Math.max(this.squeeze, 0.6 * this.trigger, this.thumbTouch ? 0.45 : 0);
+  }
+
+  update(dt) {
+    if (dt > 0) {
+      const k = 1 - Math.exp(-dt / FINGER_TAU);
+      this.t += (this.trigger - this.t) * k;
+      this.s += (this.squeeze - this.s) * k;
+      this.h += (this._thumbTarget() - this.h) * k;
+      if (this.holding) this.cup = Math.min(1, this.cup + dt / CUP_IN);
+      else this.cup = Math.max(0, this.cup - dt / CUP_OUT);
+    }
+    this._pose();
+  }
+
+  snap() {
+    this.t = this.trigger;
+    this.s = this.squeeze;
+    this.h = this._thumbTarget();
+    this.cup = this.holding ? 1 : 0;
+    this._pose();
+  }
+
+  // The pose from the smoothed inputs, then the matrices.
+  _pose() {
+    const A = this.angles;
+    const P = this.poses;
+    const tq = this.thumbQ;
+    if (this.kind === 'racket') {
+      const a = P.gripLoose;
+      const b = P.grip;
+      for (let i = 0; i < 16; i++) A[i] = lerp(a.f[i], b.f[i], i < 4 ? this.t : this.s);
+      for (let k = 0; k < 3; k++) tq[k].slerpQuaternions(a.tq[k], b.tq[k], this.s);
+      this.thumbLen = lerp(a.lm, b.lm, this.s);
+    } else {
+      const o = P.open;
+      const f = P.fist;
+      const c = P.cup;
+      for (let i = 0; i < 16; i++) A[i] = lerp(o.f[i], f.f[i], i < 4 ? this.t : this.s);
+      let h = this.h;
+      if (this.holding) {
+        // the ball is in the way: nothing closes past the cup
+        // (and the fingers keep the cup's spread, or a closing little finger
+        // would swing into the ball's plane)
+        for (let i = 0; i < 16; i++) if (i % 4 === 0 || A[i] > c.f[i]) A[i] = c.f[i];
+        if (h > this.hBall) h = this.hBall;
+      }
+      for (let k = 0; k < 3; k++) tq[k].slerpQuaternions(o.tq[k], f.tq[k], h);
+      this.thumbLen = lerp(o.lm, f.lm, h);
+      const w = smooth(this.cup);
+      if (w > 0) {
+        for (let i = 0; i < 16; i++) A[i] = lerp(A[i], c.f[i], w);
+        for (let k = 0; k < 3; k++) tq[k].slerp(c.tq[k], w);
+        this.thumbLen = lerp(this.thumbLen, c.lm, w);
+      }
+      if (this.holding) this._ballContact();
+    }
+    this._write();
+  }
+
+  _ballContact() {
+    ballContact(this.angles, this.poses.open.f);
+  }
+
+  // Bone frames (hand frame) for a pose {f: finger params, tq: thumb
+  // locals, lm: thumb metacarpal length}: calls fn(bone, frameMatrix) for
+  // bones 1..15 (the matrix is scratch).
+  _frames(pose, fn) {
+    const f = pose.f;
+    const tq = pose.tq;
+    const lm = pose.lm;
+    // (plain element arithmetic: a Vector3 / Matrix4 method taking doubles,
+    // left un-inlined in a function this size, boxes them: garbage)
+    const e = _F.elements;
+    for (let i = 0; i < 4; i++) {
+      const F = FINGERS[i];
+      const sp = f[i * 4];
+      const dx = Math.sin(sp);
+      const dy = Math.cos(sp);
+      // X = S = D x N with N = (0, 0, -1): (-dy, dx, 0)
+      let ox = F.mcp.x;
+      let oy = F.mcp.y;
+      let oz = F.mcp.z;
+      let phi = 0;
+      for (let k = 0; k < 3; k++) {
+        phi += f[i * 4 + 1 + k];
+        const c = Math.cos(phi);
+        const s = Math.sin(phi);
+        // Y = D cos + N sin; Z = X x Y
+        const yx = dx * c;
+        const yy = dy * c;
+        const yz = -s;
+        e[0] = -dy;
+        e[1] = dx;
+        e[2] = 0;
+        e[3] = 0;
+        e[4] = yx;
+        e[5] = yy;
+        e[6] = yz;
+        e[7] = 0;
+        e[8] = dx * yz;
+        e[9] = dy * yz;
+        e[10] = -dy * yy - dx * yx;
+        e[11] = 0;
+        e[12] = ox;
+        e[13] = oy;
+        e[14] = oz;
+        e[15] = 1;
+        fn(1 + i * 3 + k, _F);
+        const L = F.len[k];
+        ox += yx * L;
+        oy += yy * L;
+        oz += yz * L;
+      }
+    }
+    // thumb
+    _qa.copy(tq[0]);
+    _o.copy(THUMB.cmc);
+    _F.compose(_o, _qa, _one);
+    fn(13, _F);
+    // the next joint: len along the bone's +Y (inline: no double arguments)
+    let q = _qa;
+    let len = lm;
+    _o.x += len * 2 * (q.x * q.y - q.w * q.z);
+    _o.y += len * (1 - 2 * (q.x * q.x + q.z * q.z));
+    _o.z += len * 2 * (q.y * q.z + q.w * q.x);
+    _qb.multiplyQuaternions(_qa, tq[1]);
+    _F.compose(_o, _qb, _one);
+    fn(14, _F);
+    q = _qb;
+    len = THUMB.len[1];
+    _o.x += len * 2 * (q.x * q.y - q.w * q.z);
+    _o.y += len * (1 - 2 * (q.x * q.x + q.z * q.z));
+    _o.z += len * 2 * (q.y * q.z + q.w * q.x);
+    _qc.multiplyQuaternions(_qb, tq[2]);
+    _F.compose(_o, _qc, _one);
+    fn(15, _F);
+  }
+
+  _write() {
+    const out = this.bones;
+    const G = this.G;
+    const inv = this.bindInv;
+    _K.identity().toArray(out, 0);
+    this._shown.lm = this.thumbLen;
+    this._frames(this._shown, this._writeBone || (this._writeBone = (b, F) => _K.multiplyMatrices(G, F).multiply(inv[b]).toArray(out, b * 16)));
+  }
+
+  // CPU skinning of vertex i (tests, previews, bounds): out in grip space.
+  skinned(i, out = new THREE.Vector3()) {
+    const g = this.geometry;
+    const p = g.attributes.position;
+    const sk = g.attributes.handSkin.array;
+    const a = sk[i * 3];
+    const b = sk[i * 3 + 1];
+    const w = sk[i * 3 + 2];
+    const m = this.bones;
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const tr = (o, r) => m[o + r] * x + m[o + 4 + r] * y + m[o + 8 + r] * z + m[o + 12 + r];
+    const oa = a * 16;
+    const ob = b * 16;
+    out.set(w * tr(oa, 0) + (1 - w) * tr(ob, 0), w * tr(oa, 1) + (1 - w) * tr(ob, 1), w * tr(oa, 2) + (1 - w) * tr(ob, 2));
+    return out;
+  }
+}
+
+// ---------------------------------------------------------- material --
+// MeshStandardMaterial with the skinning and the tone in onBeforeCompile:
+// one program for both hands (customProgramCacheKey), its uniforms per
+// material.
+function handMaterial(rig, tone) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: handTexture(), roughness: 0.64, metalness: 0 });
   mat.name = 'hand';
-  const mesh = new THREE.Mesh(poses[pose], mat);
-  mesh.name = `hand-${hand}-${pose}`;
+  const cols = toneColors(tone);
+  const u = {
+    uHandBones: { value: rig.bones },
+    uHandSkin: { value: cols.skin },
+    uHandPalm: { value: cols.palm },
+    uHandNail: { value: cols.nail },
+    uHandBand: { value: new THREE.Color(HAND_LOOK.band) },
+  };
+  mat.userData.handUniforms = u;
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <skinning_pars_vertex>', '#include <skinning_pars_vertex>\nuniform mat4 uHandBones[16];\nattribute vec3 handSkin;')
+      .replace(
+        '#include <beginnormal_vertex>',
+        '#include <beginnormal_vertex>\nmat4 handM = uHandBones[int(handSkin.x + 0.5)] * handSkin.z + uHandBones[int(handSkin.y + 0.5)] * (1.0 - handSkin.z);\nobjectNormal = mat3(handM) * objectNormal;',
+      )
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (handM * vec4(transformed, 1.0)).xyz;');
+    // vertex colour = paint weights: palm, nail, shade; the band (texture
+    // rows below the white skin texels) takes the band colour
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;')
+      .replace(
+        '#include <color_fragment>',
+        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;',
+      );
+  };
+  mat.customProgramCacheKey = () => 'tvr-hand-skin-1';
+  return mat;
+}
+
+// Change a hand's skin tone (a uniform: nothing rebuilt, nothing uploaded).
+export function setHandTone(group, tone) {
+  const mesh = group.userData.mesh;
+  const u = mesh && mesh.material.userData.handUniforms;
+  if (!u) return;
+  toneColors(tone, { skin: u.uHandSkin.value, palm: u.uHandPalm.value, nail: u.uHandNail.value });
+  group.userData.tone = tone;
+}
+
+// hand: 'left' | 'right'. pose: 'grip' (the racket hand round the handle),
+// 'open' or 'hold' (the off hand, open or cupped round the ball). tone: a
+// HAND_TONES id (or color: a skin hex). cuffColor: the sweatband's tint.
+// Returns a Group in grip space holding one Mesh; group.userData.rig is its
+// HandRig (call rig.setInput / setHolding / update each frame).
+export function createHandMesh(hand = 'left', { pose = 'open', tone = DEFAULT_HAND_TONE, color = null, cuffColor = HAND_LOOK.band } = {}) {
+  const kind = pose === 'grip' ? 'racket' : 'off';
+  const bind = solvePose(kind === 'racket' ? 'grip' : 'cup');
+  const geometry = buildGeometry(hand, kind, bind);
+  const rig = new HandRig(hand, kind, geometry);
+  if (kind === 'off') {
+    rig.hBall = thumbBallLimit(rig);
+    rig.setHolding(pose === 'hold');
+    rig.snap();
+  }
+  setBounds(rig);
+  const mat = handMaterial(rig, color !== null ? color : tone);
+  mat.userData.handUniforms.uHandBand.value.setHex(cuffColor);
+  const mesh = new THREE.Mesh(geometry, mat);
+  mesh.name = `hand-${hand}-${kind}`;
   const group = new THREE.Group();
-  group.name = `hand-${hand}-${pose}-grip`;
+  group.name = `hand-${hand}-${kind}-grip`;
   group.add(mesh);
-  group.userData.poses = poses;
-  group.userData.pose = pose;
+  group.userData.rig = rig;
   group.userData.mesh = mesh;
+  group.userData.kind = kind;
+  group.userData.tone = color !== null ? null : tone;
   return group;
 }
 
-// Show another pose built for this hand (extraPoses). No allocation.
-export function setHandPose(group, pose) {
-  const u = group.userData;
-  if (u.pose === pose || !u.poses || !u.poses[pose]) return false;
-  u.pose = pose;
-  u.mesh.geometry = u.poses[pose];
+// The largest thumb closure (0..1 along open -> fist) that keeps the thumb
+// clear of the held ball, with the fingers in the cup.
+function thumbBallLimit(rig) {
+  const g = rig.geometry;
+  const sk = g.attributes.handSkin.array;
+  const ball = BALL_OFFSET[rig.hand];
+  const thumbVerts = [];
+  for (let i = 0; i < g.attributes.position.count; i++) if (sk[i * 3] >= 13 || sk[i * 3 + 1] >= 13) thumbVerts.push(i);
+  const saved = [rig.trigger, rig.squeeze, rig.thumbTouch, rig.holding];
+  rig.hBall = 1;
+  rig.setHolding(false);
+  let limit = 0;
+  const p = new THREE.Vector3();
+  for (let k = 0; k <= 20; k++) {
+    rig.h = k / 20;
+    rig.t = rig.s = 0;
+    rig.cup = 0;
+    rig._pose();
+    let min = Infinity;
+    for (const i of thumbVerts) min = Math.min(min, rig.skinned(i, p).distanceTo(ball));
+    if (min < BALL.radius + 0.0003) break;
+    limit = k / 20;
+  }
+  [rig.trigger, rig.squeeze, rig.thumbTouch, rig.holding] = saved;
+  return limit;
+}
+
+// Bounds covering every pose the hand can show (frustum culling).
+function setBounds(rig) {
+  const g = rig.geometry;
+  const box = new THREE.Box3();
+  const p = new THREE.Vector3();
+  const states = rig.kind === 'racket' ? [[0, 0], [1, 1], [0, 1], [1, 0]] : [[0, 0, false], [1, 1, false], [1, 0, false], [0, 1, false], [0, 0, true]];
+  const saved = [rig.trigger, rig.squeeze, rig.holding];
+  for (const [t, s, hold] of states) {
+    rig.setInput(t, s, false);
+    rig.setHolding(!!hold);
+    rig.snap();
+    for (let i = 0; i < g.attributes.position.count; i++) box.expandByPoint(rig.skinned(i, p));
+  }
+  rig.setInput(saved[0], saved[1], false);
+  rig.setHolding(saved[2]);
+  rig.snap();
+  g.boundingBox = box;
+  g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+}
+
+// Snap a hand to a pose for a still (previews, tests): the off hand 'open'
+// or 'hold', with optional inputs. Returns true if it changed.
+// cup: show the ball-cup blend part way (0..1 of its ramp) instead of done.
+export function setHandPose(group, pose, { trigger = 0, squeeze = 0, thumbTouch = false, cup = null } = {}) {
+  const rig = group.userData.rig;
+  if (!rig || (rig.kind === 'racket') !== (pose === 'grip')) return false;
+  rig.setInput(trigger, squeeze, thumbTouch);
+  rig.setHolding(pose === 'hold');
+  rig.snap();
+  if (cup !== null && rig.kind === 'off') {
+    rig.cup = clamp(cup, 0, 1);
+    rig.update(0);
+  }
   return true;
 }
 
-// Free a hand's geometries (all poses) and material. The shared sweatband
-// texture stays.
+// Free a hand's geometry and material. The shared sweatband texture stays.
 export function disposeHandMesh(group) {
   const u = group.userData;
-  if (u.poses) for (const k in u.poses) u.poses[k].dispose();
-  if (u.mesh) u.mesh.material.dispose();
+  if (u.mesh) {
+    u.mesh.geometry.dispose();
+    u.mesh.material.dispose();
+  }
 }
 
 // ------------------------------------------------------- racket mounting --
 
-const _y = new THREE.Vector3(0, 1, 0);
+const _yAxis = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
 // RacketRig's nominal mount basis (racket X = -grip Y, Y = -grip Z, Z = +grip X)
 const BASIS_INV = new THREE.Quaternion()
@@ -838,7 +1499,7 @@ const BASIS_INV = new THREE.Quaternion()
 const _qr = new THREE.Quaternion();
 const _pm = new THREE.Vector3();
 
-// Where the 'grip' hand sits in the RACKET frame: handWorld = racketWorld x
+// Where the racket hand sits in the RACKET frame: handWorld = racketWorld x
 // gripHandMount(hand, trims). The hand's origin is the palm point on the
 // handle (racket y = gripOriginY - offset, i.e. exactly the controller's grip
 // origin), it follows the pitch trim so the handle always runs straight
@@ -850,7 +1511,7 @@ export function gripHandMount(hand = 'right', trims = {}, out = new THREE.Matrix
   const rollDeg = (trims && trims.rollDeg) || 0;
   const offsetMm = (trims && trims.offsetMm) || 0;
   const handSign = hand === 'left' ? 1 : -1;
-  _qr.setFromAxisAngle(_y, -handSign * rollDeg * DEG).multiply(BASIS_INV);
+  _qr.setFromAxisAngle(_yAxis, -handSign * rollDeg * DEG).multiply(BASIS_INV);
   const gripY = Math.min(0.19, Math.max(0.02, RACKET.gripOriginY - offsetMm / 1000));
   return out.compose(_pm.set(0, gripY, 0), _qr, ONE);
 }

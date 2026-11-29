@@ -4,8 +4,9 @@
 //
 // Legibility at Quest 3's ~25 px/deg: the 0.9 m panel 1.2 m away spans 41°
 // for its 1024 px, i.e. one canvas pixel per display pixel. Pages are kept to
-// at most ~8 rows so labels stay >= ~40 px (about 1.7° tall); a long page
-// would shrink the text below what reads comfortably.
+// at most 8 rows so labels stay >= ~40 px (about 1.7° tall; an 8-row page
+// halves the gaps between rows to keep them 85 px); a long page would shrink
+// the text below what reads comfortably.
 //
 // Item kinds ({id, label, kind?, value?, tone?: 'primary' | 'danger'}):
 //   'action'  (default) a button; a click returns its id
@@ -40,6 +41,7 @@ const TOP = 196; // px reserved for the title block
 const BOTTOM = 92; // px reserved for the footer hint
 const SIDE = 64;
 const GAP = 16;
+const GAP_FULL = 8; // between the rows of an 8-row page
 const TEXT_FONT = 34; // px, 'text' rows
 const TEXT_LINE = 44;
 const STEP_BTN = 84; // px, width of a stepper's − / + button
@@ -106,6 +108,7 @@ export class VRMenu {
     this.footer = footer;
     this.items = [];
     this.rects = []; // px rects per item: {x, y, w, h}
+    this._gap = GAP; // px between rows (the layout's)
     this.lines = []; // wrapped lines per 'text' item
     this.hover = -1;
     this.hoverPart = 0; // stepper: -1 on the − button, +1 on the +, 0 elsewhere
@@ -266,7 +269,7 @@ export class VRMenu {
     for (let i = 0; i < this.rects.length; i++) {
       if (this.items[i].kind === 'text') continue;
       const r = this.rects[i];
-      if (px >= r.x && px <= r.x + r.w && py >= r.y - GAP / 2 && py <= r.y + r.h + GAP / 2) return i;
+      if (px >= r.x && px <= r.x + r.w && py >= r.y - this._gap / 2 && py <= r.y + r.h + this._gap / 2) return i;
     }
     return -1;
   }
@@ -317,13 +320,16 @@ export class VRMenu {
       return lines;
     });
     const n = Math.max(1, this.items.length);
-    const h = buttons ? Math.max(48, Math.min(112, Math.floor((avail - textH - GAP * (n - 1)) / buttons))) : 0;
-    const total = textH + buttons * h + (n - 1) * GAP;
+    // a full page (8 rows) closes up the gaps so its rows stay ~85 px tall
+    const gap = n >= 8 ? GAP_FULL : GAP;
+    this._gap = gap;
+    const h = buttons ? Math.max(48, Math.min(112, Math.floor((avail - textH - gap * (n - 1)) / buttons))) : 0;
+    const total = textH + buttons * h + (n - 1) * gap;
     let y = TOP + Math.max(0, (avail - total) / 2);
     this.rects = this.items.map((it, i) => {
       const rh = it.kind === 'text' ? this.lines[i].length * TEXT_LINE + 8 : h;
       const r = { x: SIDE, y, w: PX - SIDE * 2, h: rh };
-      y += rh + GAP;
+      y += rh + gap;
       return r;
     });
   }

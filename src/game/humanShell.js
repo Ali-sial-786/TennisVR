@@ -58,7 +58,8 @@ export class HumanShell {
       head: makePose(),
       racketGrip: null,
       offGrip: null,
-      off: { trigger: 0, squeeze: 0 },
+      off: { trigger: 0, squeeze: 0, thumb: false },
+      racketButtons: { trigger: 0, squeeze: 0 }, // for the hands only (the racket never needs a button)
       canAct: true,
     };
     this._racketW = makePose();
@@ -123,6 +124,9 @@ export class HumanShell {
     inp.offGrip = off && off.tracked ? this.loco.poseToWorld(off.grip, this._offW) : null;
     inp.off.trigger = off ? off.trigger : 0;
     inp.off.squeeze = off ? off.squeeze : 0;
+    inp.off.thumb = !!(off && off.thumb);
+    inp.racketButtons.trigger = racket ? racket.trigger || 0 : 0;
+    inp.racketButtons.squeeze = racket ? racket.squeeze || 0 : 0;
     inp.canAct = !this.menuOpen && this.spawnPhase === 'idle';
     return inp;
   }

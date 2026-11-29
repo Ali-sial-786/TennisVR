@@ -32,6 +32,7 @@ test('defaults match the contract', () => {
   // Touch controller held naturally (see settings.js)
   assert.deepEqual({ ...DEFAULT_SETTINGS }, {
     hand: 'right',
+    handTone: 'medium',
     mode: 'match',
     difficulty: 'rookie',
     surface: 'hard',

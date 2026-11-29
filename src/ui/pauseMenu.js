@@ -3,8 +3,8 @@
 //   Paused              Resume · Restart · Game… · Comfort & controls… ·
 //                       Racket setup… · (session line) · Exit VR
 //   Game                Mode · Opponent · Surface · Match length · Racket hand ·
-//                       Graphics · Back (Graphics shows the tier Auto is on:
-//                       "Auto · Balanced"; Comfort is full at 7 rows)
+//                       Hands (skin tone) · Graphics · Back (Graphics shows the
+//                       tier Auto is on: "Auto · Balanced"; 8 rows, full)
 //   Comfort & controls  Turn · Comfort vignette · Move speed · Toss assist ·
 //                       Volume · Umpire voice · Back
 //   Racket setup        Align to my hand… · Grip roll · Racket tilt · Slide ·
@@ -32,7 +32,7 @@ export const ALIGN_TEXT = 'Hold the racket so the strings face the far wall, edg
 export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1 });
 
 const PAGE_KEYS = Object.freeze({
-  game: ['mode', 'difficulty', 'surface', 'sets', 'hand', 'graphics'],
+  game: ['mode', 'difficulty', 'surface', 'sets', 'hand', 'handTone', 'graphics'],
   comfort: ['turn', 'vignette', 'moveSpeed', 'tossAssist', 'volume', 'voice'],
   racket: ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale'],
 });

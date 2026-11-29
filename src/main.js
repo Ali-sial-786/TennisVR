@@ -334,7 +334,8 @@ function applySetting(key, value) {
     robotShell.applySettings({ hand: value });
     presenter.setHand(value);
     warmGPU(); // the new hands (in the menu or on the 2D page, never mid-rally)
-  } else if (key === 'graphics') applyGraphics();
+  } else if (key === 'handTone') presenter.setHandTone(value); // colour uniforms: nothing to build or upload
+  else if (key === 'graphics') applyGraphics();
   else if (key === 'vignette') vignette.setEnabled(value);
   else if (key === 'volume') audio.setVolume(value);
   else if (key === 'voice') audio.setVoiceEnabled(value);
@@ -530,8 +531,9 @@ function rebuildWorld(quality) {
 // session: the XR render target keeps the canvas's colour space and tone
 // mapping, so their cache keys match.
 function warmGPU() {
-  // the hands are hidden on the 2D page and three only compiles what is
-  // visible: show them for the compile so a session's first frame links nothing
+  // the hands are hidden on the 2D page and three only compiles (and
+  // uploads the buffers of) what it draws: show them for the compile so a
+  // session's first frame links nothing
   const hidden = presenter ? [presenter.offHand, presenter.gripHand].filter((h) => h && !h.visible) : [];
   for (const h of hidden) h.visible = true;
   const seen = new Set();
@@ -551,7 +553,28 @@ function warmGPU() {
     }
   });
   renderer.compile(scene, camera);
+  // and draw them once, shrunk to nothing, so their vertex buffers are on the
+  // GPU too (three uploads a geometry the first time it is drawn; compile
+  // does not). Every pose, the ball cup and every skin tone after that is a
+  // uniform update: the first toss, open hand or squeeze uploads nothing.
+  // On the 2D page only (in a session the menu's hand change shows them at
+  // once, in the menu).
+  if (hidden.length && !renderer.xr.isPresenting) primeHands(hidden);
   for (const h of hidden) h.visible = false;
+}
+function primeHands(hands) {
+  const saved = hands.map((h) => {
+    const m = h.userData.mesh;
+    const st = { m, s: m.scale.x, f: m.frustumCulled };
+    m.scale.setScalar(1e-6);
+    m.frustumCulled = false;
+    return st;
+  });
+  renderer.render(scene, camera); // one extra frame on the 2D page (it is drawn over at once)
+  for (const st of saved) {
+    st.m.scale.setScalar(st.s);
+    st.m.frustumCulled = st.f;
+  }
 }
 
 // The landing panel's line under the Graphics choice.
@@ -637,7 +660,7 @@ function xrFrame(dt, frame, refSpace) {
   }
   vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning);
   fade.update(dt);
-  presenter.update(game.paused ? 0 : dt, camera, inp);
+  presenter.update(game.paused ? 0 : dt, camera, inp, camera, dt); // the fingers follow the buttons in the menu too
   if (PROF) {
     const i = PROF.n % PROF.size;
     PROF.input[i] = t0 - p0;
@@ -681,7 +704,9 @@ function desktopFrame(dt) {
 // triangles (both eyes in a session), and every texture upload
 // (texImage* / texSubImage* / compressedTex*, wrapped on the renderer's GL
 // context): counted per frame and listed with the game state, because an
-// upload in the middle of a rally is a hitch on a headset. __tvr.prof.
+// upload in the middle of a rally is a hitch on a headset; vertex / index
+// buffer uploads (bufferData / bufferSubData) likewise, in bufferUploads /
+// bufferEvents. __tvr.prof.
 const PROF_SIZE = 8192;
 const PROF = DEBUG
   ? {
@@ -696,17 +721,24 @@ const PROF = DEBUG
       tris: new Uint32Array(PROF_SIZE),
       uploads: new Uint16Array(PROF_SIZE),
       uploadBytes: new Float32Array(PROF_SIZE),
+      bufferUploads: new Uint16Array(PROF_SIZE), // bufferData / bufferSubData calls with data
+      bufferBytes: new Float32Array(PROF_SIZE),
       xr: new Uint8Array(PROF_SIZE), // 1: a headset frame
       state: new Uint8Array(PROF_SIZE), // PROF_STATES index of game.state
       events: [], // [{frame, fn, w, h, bytes, state, gameTime, ballZ, ballVz, xr}] (capped)
       maxEvents: 4000,
+      bufferEvents: [], // [{frame, fn, bytes, state, gameTime}] (capped; vertex / index buffer uploads)
+      buffers: 0, // buffer uploads in all
       links: 0, // shader programs linked
       _up: 0,
       _upBytes: 0,
+      _buf: 0,
+      _bufBytes: 0,
       _small: 0,
       reset() {
         this.n = 0;
         this.events.length = 0;
+        this.bufferEvents.length = 0;
         this._small = 0;
       },
     }
@@ -723,6 +755,10 @@ function profFrame(frame, f0, r0) {
   P.tris[i] = renderer.info.render.triangles;
   P.uploads[i] = Math.min(65535, P._up);
   P.uploadBytes[i] = P._upBytes;
+  P.bufferUploads[i] = Math.min(65535, P._buf);
+  P.bufferBytes[i] = P._bufBytes;
+  P._buf = 0;
+  P._bufBytes = 0;
   P.xr[i] = frame ? 1 : 0;
   const s = game ? PROF_STATES.indexOf(game.state) : 0;
   P.state[i] = s < 0 ? 0 : s;
@@ -753,6 +789,21 @@ if (PROF) {
     PROF.links++;
     return link.call(this, program);
   };
+  // vertex / index buffer uploads (a new geometry, or attributes changed);
+  // listed apart from the texture uploads in `events`
+  for (const fn of ['bufferData', 'bufferSubData']) {
+    const orig = gl[fn];
+    gl[fn] = function (target, data, ...rest) {
+      const bytes = data && typeof data === 'object' ? data.byteLength || 0 : 0;
+      if (bytes > 0) {
+        PROF._buf++;
+        PROF._bufBytes += bytes;
+        PROF.buffers++;
+        if (PROF.bufferEvents.length < 2000) PROF.bufferEvents.push({ frame: PROF.n, fn, bytes, state: game ? game.state : '', gameTime: game ? game.time : 0 });
+      }
+      return orig.call(this, target, data, ...rest);
+    };
+  }
   for (const fn of ['texImage2D', 'texSubImage2D', 'texImage3D', 'texSubImage3D', 'compressedTexImage2D', 'compressedTexSubImage2D']) {
     const orig = gl[fn];
     if (typeof orig !== 'function') continue;

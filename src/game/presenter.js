@@ -1,7 +1,8 @@
 // Presenter: turns TennisGame's state and events into what you see, hear
 // and feel. It owns the ball view, the player bodies, the racket and the two
-// hands (the off hand, open or cupped round the ball, and the racket hand
-// wrapped round the handle), the scoreboard, the courtside speed display,
+// hands (the off hand, whose fingers follow its trigger and grip and which
+// cups the ball while you hold it, and the racket hand wrapped round the
+// handle, its index on the trigger), the scoreboard, the courtside speed display,
 // the callout toast, the close-call marker, and it routes sounds, haptics
 // and crowd reactions. It never changes the game.
 //
@@ -38,7 +39,7 @@ import { NEAR, FAR, BALL, BOUNDS, COURT, kmh } from '../core/constants.js';
 import { BallView } from '../world/ballView.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
-import { createHandMesh, setHandPose, disposeHandMesh, gripHandMount } from '../player/hands.js';
+import { createHandMesh, setHandTone, disposeHandMesh, gripHandMount, DEFAULT_HAND_TONE } from '../player/hands.js';
 import { Scoreboard } from '../ui/scoreboard.js';
 import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT } from '../ui/speedBoard.js';
 import { Callout } from '../ui/callout.js';
@@ -101,6 +102,7 @@ export class Presenter {
     this._mountRoll = NaN;
     this._mountOffset = NaN;
     this._gripMount = new THREE.Matrix4();
+    this.handTone = settings.handTone || DEFAULT_HAND_TONE;
     this.setHand(settings.hand || 'right');
 
     this.farBody = new PlayerBody({ handed: 'right', colors: FAR_KIT });
@@ -214,14 +216,14 @@ export class Presenter {
       disposeHandMesh(g);
     }
     this._handName = racketHand;
-    // the off hand: open, or cupped round the ball while you hold it (two
-    // geometries on one mesh: the swap costs no draw call)
-    this.offHand = createHandMesh(off, { pose: 'open', extraPoses: ['hold'] });
+    // the off hand: its fingers follow its trigger and grip; it cups the
+    // ball while you hold it (one skinned mesh: a pose is a uniform update)
+    this.offHand = createHandMesh(off, { pose: 'open', tone: this.handTone });
     this.offHand.name = 'off-hand';
     this.offHand.visible = false;
     this.scene.add(this.offHand);
     // the racket hand, wrapped round the handle, posed from the racket
-    this.gripHand = createHandMesh(racketHand, { pose: 'grip' });
+    this.gripHand = createHandMesh(racketHand, { pose: 'grip', tone: this.handTone });
     this.gripHand.name = 'racket-hand';
     this.gripHand.matrixAutoUpdate = false;
     this.gripHand.visible = false;
@@ -229,10 +231,19 @@ export class Presenter {
     this._mountKey = '';
   }
 
+  // The "Hands" setting: both hands' skin tone (colour uniforms only).
+  setHandTone(tone) {
+    this.handTone = tone || DEFAULT_HAND_TONE;
+    setHandTone(this.offHand, this.handTone);
+    setHandTone(this.gripHand, this.handTone);
+  }
+
   // dt: frame time (s, 0 while paused). camera: the viewing camera (XR camera
   // in a session). humanInput: the frame's world poses (or null).
   // calloutEye: where the callout toast takes the head to be (default: camera).
-  update(dt, camera, humanInput = null, calloutEye = camera) {
+  // handDt: the fingers' frame time (default dt; main.js passes the real
+  // frame time so the hands keep following the buttons in the pause menu).
+  update(dt, camera, humanInput = null, calloutEye = camera, handDt = dt) {
     const game = this.game;
     if (!game) return;
     this.time += dt;
@@ -259,14 +270,23 @@ export class Presenter {
         this.racket.matrix.copy(rr.pose.matrix);
         this.racket.matrixWorldNeedsUpdate = true;
         this._poseGripHand(rr);
+        const rb = humanInput && humanInput.racketButtons;
+        const rig = this.gripHand.userData.rig;
+        rig.setInput(rb ? rb.trigger : 0, rb ? rb.squeeze : 0, false);
+        rig.update(handDt);
       }
       const og = humanInput && humanInput.offGrip;
       this.offHand.visible = !!og;
       if (og) {
         this.offHand.position.copy(og.position);
         this.offHand.quaternion.copy(og.quaternion);
-        // cupped exactly while the ball is drawn in it (ServeToss holds it)
-        setHandPose(this.offHand, game.ballHeld === NEAR && game.toss.holding ? 'hold' : 'open');
+        // the fingers follow the buttons; cupped while the ball is drawn in
+        // it (ServeToss holds it), blending in and out
+        const ob = humanInput.off;
+        const rig = this.offHand.userData.rig;
+        rig.setInput(ob ? ob.trigger : 0, ob ? ob.squeeze : 0, !!(ob && ob.thumb));
+        rig.setHolding(game.ballHeld === NEAR && game.toss.holding);
+        rig.update(handDt);
       }
     } else {
       this.racket.visible = false;

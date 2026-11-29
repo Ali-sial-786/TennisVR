@@ -69,10 +69,10 @@ export const SETTING_OPTIONS = Object.freeze({
     type: 'choice',
     label: 'Opponent',
     choices: [
-      { value: 'rookie', label: 'Beginner' },
-      { value: 'club', label: 'Club' },
-      { value: 'pro', label: 'Pro' },
-      { value: 'legend', label: 'Legend' },
+      { value: 'rookie', label: 'Beginner · Pemberton' },
+      { value: 'club', label: 'Club · Adeyemi' },
+      { value: 'pro', label: 'Pro · Moretti' },
+      { value: 'legend', label: 'Legend · Sandoval' },
     ],
   },
   surface: {

@@ -399,7 +399,7 @@ export class Presenter {
           // your groundstrokes and volleys on the speed display (serves come
           // from 'serveSpeed', for either player)
           if (e.human && !e.serve && !e.dead && game.nearIsHuman) this.speedBoard.set(shotReadout(kmh(e.speed), e.topspin));
-          this.audio?.hit({ speed: e.speed, quality: e.quality, position: e.position });
+          this.audio?.hit(e);
           break;
         case 'haptic':
           this.counters.haptics++;
@@ -436,14 +436,14 @@ export class Presenter {
           this.counters.bounces++;
           this.counters.marks++;
           this.world.addBounceMark(e.position, e.speedIn, e.velocity);
-          this.audio?.bounce({ speed: e.speedIn, surface: e.surface, position: e.position });
+          this.audio?.bounce(e);
           if (e.close) this._closeCall(e);
           break;
         case 'net':
           this.audio?.net({ kind: e.kind, speed: e.speed, position: e.position });
           break;
         case 'wall':
-          this.audio?.bounce({ speed: Math.min(6, e.speed * 0.3), surface: 'hard', position: e.position });
+          this.audio?.wall(e);
           break;
         case 'call':
           this.counters.calls++;
@@ -456,7 +456,7 @@ export class Presenter {
         case 'crowd':
           if (e.kind === 'hush') this.audio?.hush(14);
           else if (e.kind !== 'none') {
-            this.audio?.crowd(e.kind);
+            this.audio?.crowd(e.kind, e.level);
             this.world.cheer(e.level ?? 0.5);
           }
           break;

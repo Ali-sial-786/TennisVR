@@ -157,11 +157,11 @@ test('format and cycle for the VR menu', () => {
   assert.equal(cycleSetting('volume', 0.8), 0.85);
 });
 
-test('the rookie level is called Beginner; the others keep their names', () => {
-  assert.equal(formatSetting('difficulty', 'rookie'), 'Beginner');
-  assert.equal(formatSetting('difficulty', 'club'), 'Club');
-  assert.equal(formatSetting('difficulty', 'pro'), 'Pro');
-  assert.equal(formatSetting('difficulty', 'legend'), 'Legend');
+test('the rookie level is called Beginner; every level names its player', () => {
+  assert.equal(formatSetting('difficulty', 'rookie'), 'Beginner · Pemberton');
+  assert.equal(formatSetting('difficulty', 'club'), 'Club · Adeyemi');
+  assert.equal(formatSetting('difficulty', 'pro'), 'Pro · Moretti');
+  assert.equal(formatSetting('difficulty', 'legend'), 'Legend · Sandoval');
   assert.equal(validateSetting('difficulty', 'rookie'), 'rookie', 'the stored value stays rookie');
 });
 

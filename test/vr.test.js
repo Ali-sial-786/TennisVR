@@ -618,7 +618,7 @@ test('speed display: readouts for serves and your shots', () => {
   assert.notEqual(shotReadout(100, radPerSec(1500)).key, serveReadout(100, 1, 'YOU').key);
   assert.equal(boardName('YOU', true), 'YOU');
   assert.equal(boardName('BEGINNER CPU'), 'CPU');
-  assert.equal(boardName('LINDQVIST'), 'LINDQVIST');
+  assert.equal(boardName('HALVORSEN'), 'HALVORSEN');
   assert.equal(boardName('Ana de la Fuentemayor'), 'FUENTEMAY', 'surname, 9 letters at most');
   assert.equal(SPEED_BOARD_PX.w <= 256 && SPEED_BOARD_PX.h <= 128, true, 'a small texture');
 });

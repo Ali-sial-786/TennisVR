@@ -120,6 +120,10 @@ const SCENARIOS = {
       await page.evaluate(() => window.__tvr.resume());
       await page.waitForTimeout(500);
       await shot(page, `exh-${surface}-callout`);
+      // the courtside speed display shows the serves in the exhibition too
+      const sb = await page.evaluate(() => window.__tvr.presenter.speedBoard.shown);
+      if (sb.kind !== 'serve') failures.push(`exhibition-${surface}: the speed display shows ${JSON.stringify(sb)}, not a serve`);
+      else notes.push(`exhibition-${surface}: speed display ${sb.digits} km/h ${sb.mid} ${sb.low}`);
       await check(`exhibition-${surface}`, page, problems, { minPoints: 1 });
       await page.close();
     }
@@ -159,6 +163,10 @@ const SCENARIOS = {
       await freezeOn(page, `(e) => e.type === 'hit' && e.human`, 60000);
       await shot(page, `fp-${surface}-hit`);
       await resume(page);
+      // your shot appears on the speed display during the rally, never near your contact
+      await waitFor(page, `(t) => t.presenter.speedBoard.shown.kind !== 'blank'`, 60000);
+      const sp = await page.evaluate(() => ({ shown: window.__tvr.presenter.speedBoard.shown, state: window.__tvr.game.state, repaints: window.__tvr.presenter.speedRepaints }));
+      notes.push(`firstPerson-${surface}: speed display ${sp.shown.digits} km/h ${sp.shown.mid} ${sp.shown.low} (game ${sp.state}, ${sp.repaints} repaints)`);
       await check(`firstPerson-${surface}`, page, problems);
       await page.close();
     }
@@ -227,7 +235,7 @@ const SCENARIOS = {
     if (!(far.scale > 1.3)) failures.push(`fakexr: a far ball is not enlarged in VR (scale ${far.scale} at z ${far.z})`);
     if (end.haptics < 1) failures.push('fakexr: no haptic pulse reached the fake actuator');
     if (end.humanHits < 1) failures.push('fakexr: the racket never hit the ball through XRInput');
-    notes.push(`fakexr: surface ${start.surface} -> ${mid.surface}; roll ${start.roll} -> ${setup.roll}; prologue ${did.join(', ')}; haptic pulses ${end.haptics}; human hits ${end.humanHits}; serve hints ${end.hints}; ball scale at a far hit ${far.scale.toFixed(2)} (z ${far.z.toFixed(1)}); gloves ${JSON.stringify(hand)}`);
+    notes.push(`fakexr: surface ${start.surface} -> ${mid.surface}; roll ${start.roll} -> ${setup.roll}; prologue ${did.join(', ')}; haptic pulses ${end.haptics}; human hits ${end.humanHits}; serve hints ${end.hints}; ball scale at a far hit ${far.scale.toFixed(2)} (z ${far.z.toFixed(1)}); hands ${JSON.stringify(hand)}`);
     await check('fakexr', page, problems);
     await page.close();
   },

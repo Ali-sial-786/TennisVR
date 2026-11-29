@@ -20,6 +20,8 @@ import {
   BENCHES,
   LINE_CHAIRS,
   SCOREBOARD,
+  SPEED_BOARD,
+  SPEED_BOARD_YAW,
   VOM,
   ROOF,
   roofY,
@@ -688,6 +690,35 @@ function addScoreboardMount(b, anchor) {
   for (const lx of [-width / 3, width / 3]) part(lx, -height / 2 - 0.12 - legH / 2, -0.1, 0.1, legH, 0.1, 0x2a2f35, { skip: [2, 3] });
 }
 
+// Speed display mount: a dark LED housing with an accent frame and the
+// logotype on a header strip, on a post with a base plate. Built in the
+// anchor's frame (+z faces the near baseline); the presenter's LED face
+// (its own canvas texture, one draw) sits on the anchor at z = 0.
+function addSpeedBoardMount(b, anchor) {
+  const { width, height } = SPEED_BOARD;
+  const m = new THREE.Matrix4();
+  const local = new THREE.Matrix4();
+  const part = (lx, ly, lz, sx, sy, sz, color, o = {}) => {
+    local.compose(V3(lx, ly, lz), new THREE.Quaternion(), V3(sx, sy, sz));
+    m.multiplyMatrices(anchor.matrix, local);
+    b.addGeometry(unitBox(o.skip || []), m, color, o);
+  };
+  const face = (cx, cy, z, w, h, rect) => {
+    const pts = [V3(cx - w / 2, cy - h / 2, z), V3(cx + w / 2, cy - h / 2, z), V3(cx + w / 2, cy + h / 2, z), V3(cx - w / 2, cy + h / 2, z)].map((p) => p.applyMatrix4(anchor.matrix));
+    b.quad(pts[0], pts[1], pts[2], pts[3], 0xffffff, null, { uvRect: rect });
+  };
+  part(0, 0, -0.07, width + 0.1, height + 0.1, 0.12, 0x1b1e23); // LED housing
+  part(0, 0, -0.075, width + 0.16, height + 0.16, 0.1, ACC.housing, acc); // accent frame
+  // header strip with the logotype
+  const hy = height / 2 + 0.08 + 0.075;
+  part(0, hy, -0.07, width + 0.16, 0.15, 0.1, ACC.housing, acc);
+  face(0, hy, -0.018, 0.13 * 6.4, 0.13, uvRect(REGION.word, 2));
+  // post and base plate
+  const postH = SPEED_BOARD.y - height / 2 - 0.08;
+  part(0, -height / 2 - 0.08 - postH / 2, -0.07, 0.09, postH, 0.09, 0x2a2f35, { skip: [2, 3] });
+  part(0, -SPEED_BOARD.y + 0.015, -0.07, 0.5, 0.03, 0.36, 0x2a2f35, { aoBottom: 0.2, aoHeight: 0.1 });
+}
+
 // Players' tunnel through the left wall: lit corridor, accent frame, header.
 function addTunnel(b) {
   const s = SIDES[1];
@@ -983,6 +1014,16 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
       anchor.updateMatrix();
       anchor.userData.size = { width: SCOREBOARD.width, height: SCOREBOARD.height };
       addScoreboardMount(b, anchor);
+      return anchor;
+    },
+    speedBoardAnchor(b) {
+      const anchor = new THREE.Object3D();
+      anchor.name = 'speed-board-anchor';
+      anchor.position.set(SPEED_BOARD.x, SPEED_BOARD.y, SPEED_BOARD.z);
+      anchor.rotation.y = SPEED_BOARD_YAW;
+      anchor.updateMatrix();
+      anchor.userData.size = { width: SPEED_BOARD.width, height: SPEED_BOARD.height };
+      addSpeedBoardMount(b, anchor);
       return anchor;
     },
   };

@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { installFakeDom, fakeCanvas } from './helpers/fakeDom.js';
-import { createHandMesh, gripHandMount, BALL_OFFSET, GRIP_HANDLE_RADIUS } from '../src/player/hands.js';
+import { createHandMesh, setHandPose, gripHandMount, BALL_OFFSET, GRIP_HANDLE_RADIUS, HAND_POSES } from '../src/player/hands.js';
+import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT, SPEED_HIT_GUARD, SPEED_HOLD, SPEED_BOARD_PX } from '../src/ui/speedBoard.js';
+import { BALL } from '../src/core/constants.js';
 import { alignTrims, ALIGN_LIMITS } from '../src/player/racketSetup.js';
 import { mountMatrix, RacketRig } from '../src/racket/racketRig.js';
 import { HumanShell, SPAWN_YAW_TOLERANCE } from '../src/game/humanShell.js';
@@ -17,7 +19,7 @@ import { PauseMenu, ALIGN_TEXT } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS } from '../src/ui/settings.js';
 import { TennisGame, GAME } from '../src/game/game.js';
 import { Presenter, vrBallScale, SERVE_HINT, SERVE_HINTS_PER_SESSION } from '../src/game/presenter.js';
-import { NEAR, FAR } from '../src/core/constants.js';
+import { NEAR, FAR, radPerSec } from '../src/core/constants.js';
 
 installFakeDom();
 
@@ -94,6 +96,54 @@ test('the racket-hand glove stays on the handle and on the controller whatever t
       close(Math.abs(qa.dot(qg)), 1, 1e-9, 'pitch 0: glove orientation = grip orientation');
     }
   }
+});
+
+test('hands: within budget, one mesh, a closed wrist end, the ball held without going into it', () => {
+  for (const hand of ['left', 'right']) {
+    for (const pose of HAND_POSES) {
+      const g = createHandMesh(hand, { pose });
+      assert.equal(g.children.length, 1, `${hand} ${pose}: one mesh = one draw call`);
+      const geo = g.children[0].geometry;
+      const tris = geo.index.count / 3;
+      assert.ok(tris < 3000, `${hand} ${pose}: ${tris} triangles`);
+      for (const a of ['position', 'normal', 'color', 'uv']) assert.ok(geo.attributes[a], `${hand} ${pose}: ${a}`);
+      // the forearm end of the sweatband is closed: a vertex on the band's
+      // axis at its far end (no open tube to look into)
+      const pos = geo.attributes.position;
+      let maxY = -Infinity;
+      for (let i = 0; i < pos.count; i++) maxY = Math.max(maxY, pos.getY(i));
+      let capped = false;
+      const cx = (geo.boundingBox.min.x + geo.boundingBox.max.x) / 2;
+      for (let i = 0; i < pos.count; i++) if (pos.getY(i) > maxY - 0.001 && Math.hypot(pos.getX(i) - cx, pos.getZ(i) - 0.015) < 0.03) capped = true;
+      assert.ok(capped, `${hand} ${pose}: the band's end is closed`);
+      // mirrored hands: the palm side is -X for the right hand, +X for the left
+      if (pose === 'hold') {
+        const b = BALL_OFFSET[hand];
+        let inside = 0;
+        for (let i = 0; i < pos.count; i++) if (Math.hypot(pos.getX(i) - b.x, pos.getY(i) - b.y, pos.getZ(i) - b.z) < BALL.radius - 0.001) inside++;
+        assert.equal(inside, 0, `${hand}: nothing inside the held ball`);
+      }
+    }
+  }
+  // left = right mirrored in grip x
+  const r = createHandMesh('right', { pose: 'open' }).children[0].geometry.boundingBox;
+  const l = createHandMesh('left', { pose: 'open' }).children[0].geometry.boundingBox;
+  close(l.min.x, -r.max.x, 1e-6, 'mirror');
+  close(l.max.y, r.max.y, 1e-6, 'mirror');
+});
+
+test('hands: the off hand swaps open / cupped on the same mesh and material', () => {
+  const g = createHandMesh('left', { pose: 'open', extraPoses: ['hold'] });
+  const mesh = g.children[0];
+  const open = mesh.geometry;
+  const mat = mesh.material;
+  assert.equal(setHandPose(g, 'open'), false, 'already open');
+  assert.equal(setHandPose(g, 'hold'), true);
+  assert.notEqual(mesh.geometry, open);
+  assert.equal(mesh.material, mat, 'same material: no new program, no new draw call');
+  assert.equal(g.children.length, 1);
+  assert.equal(setHandPose(g, 'grip'), false, 'a pose not built for this hand is ignored');
+  assert.equal(g.userData.pose, 'hold');
 });
 
 // ------------------------------------------------------------- alignment --
@@ -532,4 +582,191 @@ test('the scoreboard never re-uploads while a ball is in play', () => {
   game.board.version++;
   presenter.update(1 / 72, camera, null);
   assert.equal(presenter.boardRepaints, n0 + 1);
+});
+
+// ---------------------------------------------------------- speed display --
+
+test('speed display: readouts for serves and your shots', () => {
+  assert.deepEqual(
+    { ...serveReadout(184.4, 1, 'OKAFOR'), key: undefined },
+    { kind: 'serve', digits: '184', unit: 'KM/H', mid: '1ST SERVE', low: 'OKAFOR', key: undefined },
+  );
+  const s2 = serveReadout(97.6, 2, 'YOU');
+  assert.equal(s2.digits, '98');
+  assert.equal(s2.mid, '2ND SERVE');
+  const top = shotReadout(104.2, radPerSec(1847));
+  assert.equal(top.digits, '104');
+  assert.equal(top.mid, 'TOPSPIN');
+  assert.equal(top.low, '1850 RPM', 'rounded to 10 rpm like the scoreboard');
+  const sl = shotReadout(71.5, -radPerSec(912));
+  assert.equal(sl.mid, 'SLICE');
+  assert.equal(sl.low, '910 RPM', 'slice shows the magnitude');
+  const flat = shotReadout(130, radPerSec(120));
+  assert.equal(flat.mid, 'FLAT');
+  assert.equal(flat.low, '');
+  assert.equal(shotReadout(1234, 0).digits, '999', 'three digits at most');
+  assert.equal(shotReadout(-3, 0).digits, '0');
+  assert.notEqual(shotReadout(100, radPerSec(1500)).key, serveReadout(100, 1, 'YOU').key);
+  assert.equal(boardName('YOU', true), 'YOU');
+  assert.equal(boardName('BEGINNER CPU'), 'CPU');
+  assert.equal(boardName('LINDQVIST'), 'LINDQVIST');
+  assert.equal(boardName('Ana de la Fuentemayor'), 'FUENTEMAY', 'surname, 9 letters at most');
+  assert.equal(SPEED_BOARD_PX.w <= 256 && SPEED_BOARD_PX.h <= 128, true, 'a small texture');
+});
+
+test('speed display: may repaint only clear of your own contact', () => {
+  const game = new TennisGame({ seed: 4, nearPlayer: 'human', difficulty: 'rookie', firstServer: NEAR });
+  const st = game.ball.state;
+  const live = (z, vz) => {
+    game.state = 'live';
+    game.ballHeld = null;
+    game.ballInPlay = true;
+    st.position.set(0.3, 1.2, z);
+    st.velocity.set(0, 0, vz);
+  };
+  live(-4, -25); // your shot on the far half, going away
+  assert.equal(speedBoardSafe(game, 1), true);
+  assert.equal(speedBoardSafe(game, SPEED_HIT_GUARD), false, 'not within the hit guard');
+  live(-0.5, -25);
+  assert.equal(speedBoardSafe(game, 1), false, 'not until it is well past the net');
+  live(-6, 25);
+  assert.equal(speedBoardSafe(game, 1), false, 'the CPU\'s shot coming at you');
+  live(6, 25);
+  assert.equal(speedBoardSafe(game, 1), false, 'coming at you on your half');
+  live(6, -25);
+  assert.equal(speedBoardSafe(game, 1), false, 'your shot still on your half');
+  game.state = 'toss';
+  game.server = NEAR;
+  game.ballHeld = NEAR;
+  assert.equal(speedBoardSafe(game, 5), false, 'never during your toss');
+  game.server = FAR;
+  game.ballHeld = null;
+  game.ballInPlay = false;
+  assert.equal(speedBoardSafe(game, 5), true, 'the CPU tossing: no ball near you');
+  game.state = 'pointOver';
+  game.ballInPlay = true;
+  st.velocity.set(0, -2, 8);
+  assert.equal(speedBoardSafe(game, 5), false, 'a dead ball still flying at you');
+  st.velocity.set(0, 0, -3);
+  assert.equal(speedBoardSafe(game, 5), true, 'between points');
+  // the exhibition (no person): anything but the hit guard
+  const ex = new TennisGame({ seed: 4, nearPlayer: 'ai' });
+  ex.state = 'live';
+  ex.ballHeld = null;
+  ex.ballInPlay = true;
+  ex.ball.state.velocity.set(0, 0, 30);
+  assert.equal(speedBoardSafe(ex, 1), true);
+  assert.equal(speedBoardSafe(ex, 0.1), false);
+});
+
+test('speed display: a pending serve keeps its turn, each readout is held, a new game clears it', () => {
+  const b = new SpeedBoard();
+  assert.equal(b.shown, BLANK_READOUT);
+  assert.equal(b.dirty, false);
+  const cpu = serveReadout(171, 1, 'CPU');
+  const ret = shotReadout(88, radPerSec(1400));
+  const next = shotReadout(95, radPerSec(1600));
+  b.set(cpu);
+  b.set(ret); // you returned it before it could be shown
+  assert.deepEqual(b.queue.map((r) => r.kind), ['serve', 'shot']);
+  assert.ok(b.ready(0));
+  b.draw(10);
+  assert.equal(b.shown, cpu, 'the serve first');
+  assert.equal(b.ready(10 + SPEED_HOLD.serve - 0.01), false, 'held');
+  b.set(next); // your next shot replaces your return
+  assert.deepEqual(b.queue, [next]);
+  assert.ok(b.ready(10 + SPEED_HOLD.serve));
+  b.draw(12);
+  assert.equal(b.shown, next);
+  assert.equal(b.paints, 2);
+  b.set(next);
+  assert.equal(b.dirty, false, 'the same readout is not painted twice');
+  b.set(BLANK_READOUT);
+  assert.ok(b.ready(0), 'a new game clears the board at once');
+  b.draw(13);
+  assert.equal(b.shown, BLANK_READOUT);
+});
+
+test('speed display: the presenter shows the serve and your shot mid-rally, at safe moments only', () => {
+  const { presenter, game, camera } = presenterSetup();
+  presenter.update(1 / 72, camera, null);
+  const sb = presenter.speedBoard;
+  const n0 = presenter.speedRepaints;
+  const st = game.ball.state;
+  const step = (n, vz) => {
+    for (let i = 0; i < n; i++) {
+      st.position.z += vz / 72;
+      presenter.update(1 / 72, camera, null);
+    }
+  };
+  const hit = (by, kmh, extra = {}) => ({ type: 'hit', by, speed: kmh / 3.6, topspin: radPerSec(1500), serve: false, human: by === NEAR, position: st.position.clone(), spin: new THREE.Vector3(), ...extra });
+  game.state = 'live';
+  game.ballHeld = null;
+  game.ballInPlay = true;
+  // the CPU serves: the readout waits while the ball comes at you
+  game.events.push({ type: 'serveSpeed', by: FAR, kmh: 171.4, serveNumber: 1 }, hit(FAR, 171.4, { serve: true }));
+  st.position.set(0, 2.5, -11.5);
+  st.velocity.set(0, 0, 45);
+  step(40, 45);
+  assert.equal(presenter.speedRepaints, n0, 'never while the ball comes at you');
+  // you return it: the serve appears once your return is past the net
+  game.events.push(hit(NEAR, 92));
+  st.position.set(0, 1, 11.5);
+  st.velocity.set(0, 0, -25);
+  step(30, -25); // 0.42 s: z ≈ 1.1, still on your half
+  assert.equal(presenter.speedRepaints, n0, 'not while your shot is on your half');
+  step(20, -25);
+  assert.equal(presenter.speedRepaints, n0 + 1, 'painted as your shot goes away');
+  assert.equal(sb.shown.kind, 'serve');
+  assert.equal(sb.shown.low, 'CPU');
+  // the CPU's shot comes back; then your next shot shows (the return was replaced)
+  st.velocity.set(0, 0, 25);
+  step(60, 25);
+  game.events.push(hit(NEAR, 104));
+  st.position.set(0, 1, 11);
+  st.velocity.set(0, 0, -28);
+  step(60, -28);
+  assert.equal(presenter.speedRepaints, n0 + 2);
+  assert.equal(sb.shown.digits, '104');
+  assert.equal(sb.shown.mid, 'TOPSPIN');
+  // your serve: shown right after it leaves, never during your toss
+  game.state = 'toss';
+  game.server = NEAR;
+  game.ballHeld = NEAR;
+  game.events.push({ type: 'serveSpeed', by: NEAR, kmh: 128.6, serveNumber: 2 });
+  step(30, 0);
+  assert.equal(presenter.speedRepaints, n0 + 2, 'not during your toss');
+  game.state = 'live';
+  game.ballHeld = null;
+  game.events.push(hit(NEAR, 128.6, { serve: true }));
+  st.position.set(0.5, 2.6, 11.6);
+  st.velocity.set(0, -2, -36);
+  step(60, -36);
+  assert.equal(presenter.speedRepaints, n0 + 3);
+  assert.deepEqual([sb.shown.digits, sb.shown.mid, sb.shown.low], ['129', '2ND SERVE', 'YOU']);
+  // dead-ball hits and the CPU's groundstrokes never show
+  game.events.push(hit(NEAR, 60, { dead: true }), hit(FAR, 140));
+  game.state = 'pointOver';
+  st.velocity.set(0, 0, -1);
+  step(10, 0);
+  assert.equal(presenter.speedRepaints, n0 + 3);
+});
+
+test('speed display: the exhibition shows both players\' serves', () => {
+  const scoreboard = new THREE.Object3D();
+  scoreboard.userData.size = { width: 4, height: 2 };
+  const anchor = new THREE.Object3D();
+  const world = { scoreboard, speedBoard: anchor, update() {}, addBounceMark() {}, cheer() {} };
+  const presenter = new Presenter({ scene: new THREE.Scene(), world, settings: { hand: 'right' } });
+  assert.equal(presenter.speedBoard.mesh.parent, anchor, 'mounted on the venue\'s anchor');
+  const game = new TennisGame({ seed: 4, nearPlayer: 'ai' });
+  presenter.setGame(game);
+  const camera = new THREE.PerspectiveCamera();
+  for (const [by, kmh] of [[NEAR, 176.2], [FAR, 163.9]]) {
+    game.events.push({ type: 'serveSpeed', by, kmh, serveNumber: 1 });
+    for (let i = 0; i < 40; i++) presenter.update(1 / 72, camera, null);
+    assert.equal(presenter.speedBoard.shown.digits, String(Math.round(kmh)));
+    assert.equal(presenter.speedBoard.shown.low, boardName(game.names[by]));
+    for (let i = 0; i < 150; i++) presenter.update(1 / 72, camera, null); // past the hold
+  }
 });

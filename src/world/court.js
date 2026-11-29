@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { COURT, NET, SURFACES, netHeightAt } from '../core/constants.js';
 import { makeRng, makeCanvas, canvasTexture, blob, grainPattern, hex, fbmTile } from './textures.js';
-import { WALL, shadowOffset, UMPIRE, BENCHES, LINE_CHAIRS } from './layout.js';
+import { WALL, shadowOffset, UMPIRE, BENCHES, LINE_CHAIRS, SPEED_BOARD, SPEED_BOARD_YAW } from './layout.js';
 import { occluders, projectToGround, SHADOW_LEVEL } from './sunlight.js';
 import { paintWordmark } from './branding.js';
 
@@ -545,6 +545,24 @@ function paintShadows(quality, casters = []) {
     box(b.x - 0.45, b.x + 0.45, b.z - b.length / 2 - 0.2, b.z + b.length / 2 + 0.2, 2.1, 2.15, 0.35); // canopy
   }
   for (const lc of LINE_CHAIRS) box(lc.x - 0.25, lc.x + 0.25, lc.z - 0.25, lc.z + 0.25, 0, 0.95, 0.4);
+  {
+    // the speed display: a turned panel on a post
+    const S = SPEED_BOARD;
+    const c = Math.cos(SPEED_BOARD_YAW);
+    const s = Math.sin(SPEED_BOARD_YAW);
+    const hw = S.width / 2 + 0.08;
+    const pts = [];
+    for (const h of [S.y - S.height / 2 - 0.08, S.y + S.height / 2 + 0.23]) {
+      const p = off(h);
+      for (const [a, d] of [[-hw, -0.13], [hw, -0.13], [hw, 0], [-hw, 0]]) pts.push([S.x + a * c + d * s + p.x, S.z - a * s + d * c + p.z]);
+    }
+    g.fillStyle = sun(0.35);
+    g.beginPath();
+    hull(pts).forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z)));
+    g.closePath();
+    g.fill();
+    box(S.x - 0.05, S.x + 0.05, S.z - 0.05, S.z + 0.05, 0, S.y - S.height / 2, 0.3);
+  }
   // people and cameras around the court: soft capsules along the sun
   blur(0.1);
   g.lineCap = 'round';

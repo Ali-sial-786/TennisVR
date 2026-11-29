@@ -51,9 +51,10 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
   stadium.build(b, seats);
   addNetHardware(b);
   const scoreboard = stadium.scoreboardAnchor(b);
+  const speedBoard = stadium.speedBoardAnchor(b);
   const props = b.build(venueMat.material);
   props.name = 'venue';
-  group.add(props, stadium.windscreens, scoreboard);
+  group.add(props, stadium.windscreens, scoreboard, speedBoard);
 
   // the court after the venue: its baked shadows include the people on court
   const court = createCourt({ surface, quality, casters: stadium.casters });
@@ -83,6 +84,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
   return {
     group,
     scoreboard,
+    speedBoard, // anchor for the presenter's courtside speed display
     sunDirection: new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z),
     lights: { hemi, sun },
     crowdCount: crowd.count,

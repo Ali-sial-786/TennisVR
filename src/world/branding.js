@@ -190,7 +190,7 @@ function rr(g, x, y, w, h, r) {
 
 // Seven-segment digit (for the clock): segments a..g lit by mask.
 const SEG = { 0: 0x3f, 1: 0x06, 2: 0x5b, 3: 0x4f, 4: 0x66, 5: 0x6d, 6: 0x7d, 7: 0x07, 8: 0x7f, 9: 0x6f, '-': 0x40 };
-function segDigit(g, ch, x, y, w, h, on, off) {
+export function segDigit(g, ch, x, y, w, h, on, off) {
   const t = w * 0.18;
   const m = SEG[ch] ?? 0;
   const segs = [

@@ -334,8 +334,8 @@ const SCENARIOS = {
     const dy = g1.ball[1] - g1.head[1];
     const dz = g1.ball[2] - g1.head[2];
     await P.look(Math.max(-1.1, Math.atan2(dy, Math.hypot(dx, dz))), Math.max(-0.9, Math.min(0.9, Math.atan2(-dx, -dz) * 0.7)));
-    await P.shot('03-mid-swing', `a groundstroke at contact: the glove on the handle, the ball just off the strings at (${v3(g1.ball)}), ${g1.kmh.toFixed(0)} km/h; head (${v3(g1.head)})`);
-    assert(g1.racket && g1.grip, `mid-swing: racket ${g1.racket}, racket glove ${g1.grip}`);
+    await P.shot('03-mid-swing', `a groundstroke at contact: the hand on the handle, the ball just off the strings at (${v3(g1.ball)}), ${g1.kmh.toFixed(0)} km/h; head (${v3(g1.head)})`);
+    assert(g1.racket && g1.grip, `mid-swing: racket ${g1.racket}, racket hand ${g1.grip}`);
     await P.resume();
 
     await P.freezeWhen(`(t) => t.game.state === 'live' && t.game.lastHitBy === 'far' && t.game.ball.state.position.z < -3 && t.game.ball.state.position.z > -9 && t.game.ball.state.velocity.z > 0`);
@@ -453,7 +453,7 @@ const SCENARIOS = {
     });
     await P.shot('01-baseline-before-serve', `at the baseline before the first serve (${pre.side} court), head (${v3(pre.head)}), with the first-serves hint`);
     await P.look(-0.78, 0.15);
-    await P.shot('02-ball-in-off-hand', `looking down: the ball at (${v3(pre.ball)}) in the off-hand glove, the racket in the right fist`);
+    await P.shot('02-ball-in-off-hand', `looking down: the ball at (${v3(pre.ball)}) cupped in the off hand, the racket in the right fist`);
     await P.resume();
     await P.freezeOn(`(e) => e.type === 'toss' && e.by === 'near'`);
     const toss = await P.ev(() => ({ ball: window.__tvr.game.ball.state.position.toArray(), v: window.__tvr.game.ball.state.velocity.toArray(), haptics: window.__xremu.haptics.slice(-1)[0] }));
@@ -670,8 +670,15 @@ const SCENARIOS = {
     const live = up.filter((e) => e.fn !== 'linkProgram' && (e.state === 'live' || e.state === 'toss'));
     note(`uploads in the session's play: ${up.length} listed (${[...new Set(up.map((e) => `${e.fn} ${e.w}x${e.h} in ${e.state}`))].join('; ')}); during live/toss: ${live.length}${live.length ? ' -> ' + JSON.stringify(live.filter((e) => e.bytes >= 16384).slice(0, 6)) : ''}`);
     // nothing large goes up while a ball is in play (the scoreboard waits for the point to end: presenter._boardSafe);
-    // three's 12 x 12 bone texture for the far player's skinned body goes up every frame (2.3 KB: harmless)
-    const hitch = live.filter((e) => e.bytes >= 16384);
+    // three's 12 x 12 bone texture for the far player's skinned body goes up every frame (2.3 KB: harmless).
+    // The one exception is the courtside speed display (256 x 96, ~100 KB), which may update mid-rally, but
+    // only while your shot is on the far half going away (speedBoardSafe): never near your own contact.
+    const speedUp = (e) => e.w === 256 && e.h === 96;
+    const speedLive = live.filter(speedUp);
+    const speedBad = speedLive.filter((e) => !(e.state === 'live' && e.ballZ < -1 && e.ballVz < 0));
+    note(`speed display uploads while a ball was in play: ${speedLive.length}, all with the ball on the far half going away: ${speedBad.length === 0}`);
+    assert(speedBad.length === 0, `uploads: the speed display went up near your contact: ${JSON.stringify(speedBad.slice(0, 4))}`);
+    const hitch = live.filter((e) => e.bytes >= 16384 && !speedUp(e));
     assert(hitch.length === 0, `uploads: ${hitch.length} large texture uploads while a ball was in play: ${JSON.stringify(hitch.slice(0, 4))}`);
     const links = up.filter((e) => e.fn === 'linkProgram');
     note(`shader programs linked during the session's play: ${links.length}${links.length ? ' ' + JSON.stringify(links.slice(0, 4)) : ''}`);

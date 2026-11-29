@@ -59,6 +59,14 @@ export const CAMERA_PLATFORM = Object.freeze({ x0: -2.7, x1: 2.7, d0: 4.7, d1: 6
 
 // Umpire chair beside the left net post (x < 0), facing the court (+x).
 export const UMPIRE = Object.freeze({ x: -7.35, z: 0, seatY: 2.05, width: 0.8, depth: 0.8 });
+// Courtside speed display: an LED panel (1.6 m x 0.6 m) on a post just in
+// front of the umpire chair, on the near side of the net, turned to face the
+// near baseline. About 13 m from where you play and 34° left of straight
+// ahead: clear of the court, the far player, the ball's flight and both
+// scoreboards, and close enough that its 0.4 m digits are ~1.7° tall.
+export const SPEED_BOARD = Object.freeze({ x: -7.35, y: 1.28, z: 1.02, width: 1.6, height: 0.6 });
+// yaw (about +y) that turns the board's +z face toward the near baseline centre
+export const SPEED_BOARD_YAW = Math.atan2(-SPEED_BOARD.x, COURT.halfLength - SPEED_BOARD.z);
 // Player benches either side of the umpire chair, facing the court.
 export const BENCHES = Object.freeze([
   { x: -8.15, z: -2.6, length: 1.6 },

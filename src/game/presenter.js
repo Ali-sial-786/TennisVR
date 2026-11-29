@@ -1,15 +1,17 @@
 // Presenter: turns TennisGame's state and events into what you see, hear
 // and feel. It owns the ball view, the player bodies, the racket and the two
-// gloves (the off hand, and the racket hand wrapped round the handle), the
-// scoreboard, the callout toast, the close-call marker, and it routes
-// sounds, haptics and crowd reactions. It never changes the game.
+// hands (the off hand, open or cupped round the ball, and the racket hand
+// wrapped round the handle), the scoreboard, the courtside speed display,
+// the callout toast, the close-call marker, and it routes sounds, haptics
+// and crowd reactions. It never changes the game.
 //
 // Per frame (update): consume game.events (hits, bounces, calls, crowd, voice,
 // haptics), pose the meshes from the game's read-only state, redraw the
 // scoreboard only when the game's board changed and never while a person
-// has a ball in play, move the callout with the head, keep the audio
-// listener on the camera. Allocation-free in the steady state; events
-// allocate when they happen.
+// has a ball in play, redraw the small speed display when its readout
+// changed at a moment clear of your own contact (speedBoardSafe), move the
+// callout with the head, keep the audio listener on the camera.
+// Allocation-free in the steady state; events allocate when they happen.
 //
 // Headset-only touches (vr = true):
 //   - ball legibility: a 6.7 cm ball 24 m away is ~0.16° (about 4 px on a
@@ -32,12 +34,13 @@
 // session bests instead, shown as a card when that practice is restarted or
 // left, and as a line on the pause menu (sessionLine()).
 import * as THREE from 'three';
-import { NEAR, FAR, BALL, BOUNDS, COURT } from '../core/constants.js';
+import { NEAR, FAR, BALL, BOUNDS, COURT, kmh } from '../core/constants.js';
 import { BallView } from '../world/ballView.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
-import { createHandMesh, gripHandMount } from '../player/hands.js';
+import { createHandMesh, setHandPose, disposeHandMesh, gripHandMount } from '../player/hands.js';
 import { Scoreboard } from '../ui/scoreboard.js';
+import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT } from '../ui/speedBoard.js';
 import { Callout } from '../ui/callout.js';
 
 export const TONES = Object.freeze({
@@ -127,6 +130,13 @@ export class Presenter {
     this._lastHitAt = -10;
     this.boardRepaints = 0;
 
+    // the courtside speed display (its own small texture: it may update
+    // mid-rally, see speedBoardSafe); its housing is part of the venue
+    this.speedBoard = new SpeedBoard();
+    if (world.speedBoard) world.speedBoard.add(this.speedBoard.mesh);
+    else scene.add(this.speedBoard.mesh);
+    this.speedRepaints = 0;
+
     this.callout = new Callout();
     this.callout.object3D.name = 'callout';
     scene.add(this.callout.object3D);
@@ -175,6 +185,7 @@ export class Presenter {
     if (this.offHand) this.offHand.visible = false;
     if (this.gripHand) this.gripHand.visible = false;
     this._boardVersion = -1;
+    this.speedBoard.set(BLANK_READOUT);
     this.summaryLine = '';
     this.callout.clear();
     this._pendingCard = null;
@@ -192,7 +203,7 @@ export class Presenter {
     s.rallies = s.bestRally = s.serves = s.servesIn = s.bestServeKmh = s.aces = 0;
   }
 
-  // Racket hand changed: the gloves swap hands.
+  // Racket hand changed: the hands swap.
   setHand(hand) {
     const racketHand = hand === 'left' ? 'left' : 'right';
     if (racketHand === this._handName) return;
@@ -200,13 +211,12 @@ export class Presenter {
     for (const g of [this.offHand, this.gripHand]) {
       if (!g) continue;
       g.removeFromParent();
-      g.traverse((o) => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) o.material.dispose();
-      });
+      disposeHandMesh(g);
     }
     this._handName = racketHand;
-    this.offHand = createHandMesh(off, { pose: 'hold' });
+    // the off hand: open, or cupped round the ball while you hold it (two
+    // geometries on one mesh: the swap costs no draw call)
+    this.offHand = createHandMesh(off, { pose: 'open', extraPoses: ['hold'] });
     this.offHand.name = 'off-hand';
     this.offHand.visible = false;
     this.scene.add(this.offHand);
@@ -240,7 +250,7 @@ export class Presenter {
     this.farBody.update(dt, game.far.pose);
     if (!game.nearIsHuman) this.nearBody.update(dt, game.nearAI.pose);
 
-    // human racket and gloves
+    // human racket and hands
     if (game.nearIsHuman) {
       const rr = game.racket;
       this.racket.visible = rr.valid;
@@ -255,6 +265,8 @@ export class Presenter {
       if (og) {
         this.offHand.position.copy(og.position);
         this.offHand.quaternion.copy(og.quaternion);
+        // cupped exactly while the ball is drawn in it (ServeToss holds it)
+        setHandPose(this.offHand, game.ballHeld === NEAR && game.toss.holding ? 'hold' : 'open');
       }
     } else {
       this.racket.visible = false;
@@ -287,6 +299,11 @@ export class Presenter {
       this.boardRepaints++;
     }
     this.scoreboard.draw();
+    // the speed display: small enough to update mid-rally, never near your contact
+    if (this.speedBoard.ready(this.time) && speedBoardSafe(game, this.time - this._lastHitAt)) {
+      this.speedBoard.draw(this.time);
+      this.speedRepaints++;
+    }
 
     this._updateRing(dt);
     this.callout.update(dt, calloutEye);
@@ -294,7 +311,7 @@ export class Presenter {
     this._listener(camera);
   }
 
-  // The racket-hand glove on the handle: racket pose x the trims' grip mount.
+  // The racket hand on the handle: racket pose x the trims' grip mount.
   _poseGripHand(rr) {
     const t = rr.trims;
     if (this._mountRoll !== t.rollDeg || this._mountOffset !== t.offsetMm || this._mountKey !== this._handName) {
@@ -361,6 +378,9 @@ export class Presenter {
         case 'hit':
           this.counters.hits++;
           this._lastHitAt = this.time;
+          // your groundstrokes and volleys on the speed display (serves come
+          // from 'serveSpeed', for either player)
+          if (e.human && !e.serve && !e.dead && game.nearIsHuman) this.speedBoard.set(shotReadout(kmh(e.speed), e.topspin));
           this.audio?.hit({ speed: e.speed, quality: e.quality, position: e.position });
           break;
         case 'haptic':
@@ -379,7 +399,11 @@ export class Presenter {
           if (e.server === NEAR && game.nearIsHuman && game.mode !== 'rally') this._hintArmed = true;
           break;
         case 'serveSpeed':
-          if (e.by === NEAR || e.by === FAR) this.match[e.by].fastest = Math.max(this.match[e.by].fastest, e.kmh);
+          if (e.by === NEAR || e.by === FAR) {
+            this.match[e.by].fastest = Math.max(this.match[e.by].fastest, e.kmh);
+            const you = e.by === NEAR && game.nearIsHuman;
+            this.speedBoard.set(serveReadout(e.kmh, e.serveNumber, boardName(game.names && game.names[e.by], you)));
+          }
           break;
         case 'decision':
           this._onDecision(game, e);

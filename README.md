@@ -61,9 +61,13 @@ CPU or the shot planner is asking (`src/physics/`):
 
 Left-handed players set *Racket hand: Left* and every hand role swaps.
 
-**Your hand is on the racket.** A gloved fist wraps the grip and follows it
-whatever the alignment trims, and the off hand is a glove that holds the
-ball in its cupped fingers. No controller model is drawn.
+**Your hands.** Both are bare hands in a natural skin tone (palm, thumb and
+four jointed, tapering fingers with nails) ending in a white towelling
+sweatband. The racket hand's fist wraps the grip, thumb round the other
+side, and follows it whatever the alignment trims. The off hand is open and
+relaxed, and cups the ball in its fingers while you hold it to serve; it
+opens as the toss leaves. Each hand is one draw call and under 3k triangles.
+No controller model is drawn.
 
 **The pause menu** is split into pages so its text stays large enough to
 read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away):
@@ -134,9 +138,9 @@ check, most important first:
    | shots fly long in a small room | Swing power below 100 % |
 
    If the result says "at the limit of the range", the default ranges may
-   need widening. While you're there, look at the gloves: the off-hand glove
+   need widening. While you're there, look at your hands: the off hand
    should point its fingers forward with the ball in them, and the racket
-   glove should wrap the handle. A glove turned 90° would mean the grip pose
+   hand should wrap the handle. A hand turned 90° would mean the grip pose
    was read wrong.
 2. **Frame rate.** Graphics is on *Auto*, so this should take care of
    itself: if the headset can't hold 90 Hz the game steps down and says
@@ -177,11 +181,17 @@ check, most important first:
   default for a first session), Club, Pro or Legend. A chair umpire calls the
   score before each serve, and there are line calls, lets, aces with the
   serve speed, and a crowd that hushes for the serve and reacts to the point.
+  A **courtside speed display** beside the umpire chair shows the last serve
+  speed for either player and, for you, each shot's speed and spin
+  ("104 km/h, topspin 1850 rpm"), during the rally: it updates as your shot
+  crosses the net (never while a ball comes at you or during your toss). The
+  big scoreboard's info strip catches up when the point ends.
   At match point a **match summary** card shows points won, winners, aces,
   double faults, the fastest serve and the longest rally for both players,
   and the scoreboard keeps a one-line version until the restart.
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
-  The board counts the rally and your best.
+  The board counts the rally and your best; the speed display shows every
+  shot's speed and spin as you play.
 - **Serve practice.** You serve every point, alternating deuce and ad. The
   board shows the last speed, how many landed in, and your best.
   Both practice modes keep session bests, shown on the pause menu and as a
@@ -196,10 +206,12 @@ check, most important first:
 You play on the show court of the **TENNISVR OPEN**, a fictional
 tournament: stands with an instanced crowd of 975 in baked sun and shade, a
 roof and truss, a chair umpire, line judges, ball kids, photographers and
-camera crews, the tournament branding, and two scoreboards (one high on the
-far end, one on the right side wall about 17 m from you). All the static
-venue is one merged, atlas-textured mesh, so the whole venue is 8 draw
-calls. There are no shadow maps: the sun is baked into the court, the
+camera crews, the tournament branding, two scoreboards (one high on the
+far end, one on the right side wall about 17 m from you) and an LED speed
+display on a post in front of the umpire chair, about 13 m from you with
+digits 0.45 m tall. All the static venue is one merged, atlas-textured mesh,
+so the whole venue is 8 draw calls (the speed display's lit face is one
+more). There are no shadow maps: the sun is baked into the court, the
 venue and the crowd from the same set of occluders, so they agree.
 
 **Ball size at a distance.** A 6.7 cm ball at the far baseline, 24 m away,
@@ -281,8 +293,9 @@ simulation); none of this is a Quest measurement.
 | VR view, one eye (fake XR) | about 20 | about 98k |
 | Budget per eye | 120 | 250k |
 
-Each player body is 4 draw calls and about 9k triangles; the hand on your
-racket is one draw call and about 3k triangles.
+Each player body is 4 draw calls and about 9k triangles; each of your hands
+is one draw call and about 2.8k triangles; the speed display is one draw
+call.
 
 | Per call (desktop Node, 1/72 s frames) | Median | p99.9 | Max |
 | --- | --- | --- | --- |
@@ -300,7 +313,9 @@ a ball step, at most 16 B for a whole game step without a ball event, about
 33 B for the headset's input and locomotion, and about 2.4 KB for each
 animated body; planning a shot makes 1–3 KB. The scoreboard texture is
 never re-uploaded while you have a ball in play (it catches up as the point
-ends), every texture and shader is
+ends); the speed display is a separate 256 × 96 texture (about 100 KB per
+upload, against 2 MB for the scoreboard) that updates mid-rally only while
+your shot is on the far half going away; every texture and shader is
 uploaded and compiled before play (three would otherwise do it the first time
 each thing comes into view, which can be mid-swing), and nothing touches the
 DOM while you play. A Quest's CPU is several times slower than a desktop's,
@@ -326,15 +341,15 @@ which is one reason the governor exists. Re-measure with
 | `src/core/constants.js` | Court, ball, air and surfaces. One world frame: the net is z = 0, you play the z > 0 half. |
 | `src/physics/` | Flight, bounce, net, ball simulator with prediction, shot solver. Pure; runs in Node. |
 | `src/racket/` | Racket spec, controller → racket rig (One-Euro filtered), swept collision and impact physics, haptics, procedural mesh. |
-| `src/player/` | XR input, thumbstick locomotion, comfort vignette and fades, serve toss, the gloves, "Align to my hand" (`racketSetup.js`). |
+| `src/player/` | XR input, thumbstick locomotion, comfort vignette and fades, serve toss, the hands (`hands.js`), "Align to my hand" (`racketSetup.js`). |
 | `src/game/score.js`, `referee.js` | Tennis scoring and the umpire and line judges. |
 | `src/ai/` | The CPU player's brain: reaction, split step, movement, stroke and shot choice, errors, serve. |
 | `src/character/` | The animated procedural player: locomotion, strokes, serve, IK, head tracking. |
 | `src/world/` | The TENNISVR OPEN show court, net, stands with an instanced crowd, branding, sky, bounce marks, ball view. |
-| `src/ui/`, `src/audio/` | Settings, scoreboard, callouts, VR menu and its pages (`pauseMenu.js`); synthesised sound and the umpire voice. |
+| `src/ui/`, `src/audio/` | Settings, scoreboard, the courtside speed display (`speedBoard.js`), callouts, VR menu and its pages (`pauseMenu.js`); synthesised sound and the umpire voice. |
 | `src/game/game.js` | **TennisGame**: all game logic and the point state machine. No DOM; the same code in VR, on desktop and in tests. |
 | `src/game/humanShell.js` | Turns tracked input into world poses, moves the player and carries out spawns behind a fade. |
-| `src/game/presenter.js` | Game state and events → meshes, scoreboard, callouts, match summary, sound, haptics, crowd, VR ball size. |
+| `src/game/presenter.js` | Game state and events → meshes, scoreboard, speed display, callouts, match summary, sound, haptics, crowd, VR ball size. |
 | `src/game/robotHuman.js` | The scripted human used by the tests, `?robot=1` and `?fakexr=1`. |
 | `src/game/broadcastCamera.js` | The exhibition's TV director, and the robot's first-person camera. |
 | `src/main.js` | Browser entry: renderer, WebXR session, graphics tiers, the frame loop, menu and settings wiring. |
@@ -342,7 +357,7 @@ which is one reason the governor exists. Re-measure with
 | `tools/shoot.mjs` | Playwright smoke test and screenshots of every mode (see below). |
 | `tools/xr-emu.mjs`, `tools/xr-emu-driver.js` | The game in an emulated Quest 3 WebXR session, played by RobotHuman (see "Emulated headset run"). |
 | `tools/bench.mjs` | Node benchmark of the physics, the AI and the player bodies: time and bytes allocated per call. |
-| `tools/*-preview.html` | Stand-alone previews of the world, character, racket and UI pieces (`npx vite`, then open them). |
+| `tools/*-preview.html` | Stand-alone previews of the world, character, racket, hands and UI pieces (`npx vite`, then open them; `hands-preview.html?set=angles` shows the racket hand from every side). |
 | `test/` | `node --test` unit and end-to-end tests. |
 
 ## Tests
@@ -363,8 +378,10 @@ at least 50 % of its serves and 60 % of its comfortable groundstrokes go in,
 and that its shot speeds and spins are realistic. It also covers the
 dropped-toss retry, the foot-fault bounds while serving, controller tracking
 loss and a left-hander.
-`vr.test.js` covers the headset-specific pieces: the gloves in true grip
-space and on the handle whatever the trims, "Align to my hand", spawn
+`vr.test.js` covers the headset-specific pieces: the hands in true grip
+space and on the handle whatever the trims (within budget, mirrored, closed
+at the wrist, the ball held without going into it, open / cupped swap),
+the speed display's readouts and its timing rule, "Align to my hand", spawn
 facing and interrupted fades, the menu pages, row sizes and steppers, the VR
 ball size law, haptics, serve hints, the match summary and practice bests,
 and that the scoreboard never re-uploads while a ball is in play.

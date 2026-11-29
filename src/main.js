@@ -32,7 +32,7 @@
 // The XR camera: the camera is a child of the locomotion rig. three r187's
 // WebXRManager composes each eye as rig.matrixWorld x view.transform at
 // render time (after the frame logic moved the rig, so the eyes, the racket
-// and the gloves all use the same rig pose), then writes the user camera
+// and the hands all use the same rig pose), then writes the user camera
 // back as rig^-1 x (left eye). During the frame logic, camera.matrixWorld
 // would therefore be last frame's left eye: xrFrame() sets the camera to this
 // frame's centre-eye pose before the presenter runs, so callouts, the audio
@@ -333,7 +333,7 @@ function applySetting(key, value) {
     xrShell.applySettings({ hand: value });
     robotShell.applySettings({ hand: value });
     presenter.setHand(value);
-    warmGPU(); // the new gloves (in the menu or on the 2D page, never mid-rally)
+    warmGPU(); // the new hands (in the menu or on the 2D page, never mid-rally)
   } else if (key === 'graphics') applyGraphics();
   else if (key === 'vignette') vignette.setEnabled(value);
   else if (key === 'volume') audio.setVolume(value);
@@ -506,11 +506,14 @@ function rebuildWorld(quality) {
   if (quality === venueQuality) return;
   const surface = world.surface;
   const board = presenter ? presenter.scoreboard.mesh : null;
+  const speed = presenter ? presenter.speedBoard.mesh : null;
   if (board) world.scoreboard.remove(board);
+  if (speed) speed.removeFromParent();
   scene.remove(world.group);
   disposeObject3D(world.group);
   world = createWorld(scene, { surface, quality });
   if (board) world.scoreboard.add(board);
+  if (speed) world.speedBoard.add(speed);
   if (presenter) presenter.world = world;
   venueQuality = quality;
   if (window.__tvr) window.__tvr.world = world;
@@ -527,6 +530,10 @@ function rebuildWorld(quality) {
 // session: the XR render target keeps the canvas's colour space and tone
 // mapping, so their cache keys match.
 function warmGPU() {
+  // the hands are hidden on the 2D page and three only compiles what is
+  // visible: show them for the compile so a session's first frame links nothing
+  const hidden = presenter ? [presenter.offHand, presenter.gripHand].filter((h) => h && !h.visible) : [];
+  for (const h of hidden) h.visible = true;
   const seen = new Set();
   const add = (t) => {
     if (!t || !t.isTexture || seen.has(t)) return;
@@ -544,6 +551,7 @@ function warmGPU() {
     }
   });
   renderer.compile(scene, camera);
+  for (const h of hidden) h.visible = false;
 }
 
 // The landing panel's line under the Graphics choice.
@@ -994,7 +1002,7 @@ if (DEBUG) {
       window.__tvr.pausedOn = reason;
     },
     prof: PROF,
-    game: null, world, settings, stats, presenter, renderer, scene, camera, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment,
+    game: null, world, settings, stats, presenter, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment,
     // the frame-rate governors (perf is a fresh snapshot on each read)
     perfGov: { xr: xrGov, desktop: deskGov },
     xrPerfFrame,

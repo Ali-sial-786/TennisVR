@@ -89,6 +89,7 @@ export class Callout {
     this.yaw = 0;
     this.placed = false;
     this.vis = 0; // 0..1: faded out while held
+    this.held = false; // the last update's hold
     this.paints = 0; // canvas paints (each one is an upload)
   }
 
@@ -99,7 +100,10 @@ export class Callout {
   show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null } = {}) {
     const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds), note: !!(small || note), card, hint: this.hintText && String(text) === this.hintText, waited: 0 };
     if (!this.current) {
-      this.queue.push(item);
+      // nothing up: start now unless the last frame said to hold (then the
+      // next safe update starts it)
+      if (this.held || this.queue.length) this.queue.push(item);
+      else this._start(item);
       return;
     }
     // same text again (e.g. repeated 'FAULT'): just restart it
@@ -159,6 +163,7 @@ export class Callout {
   // hold: true while a caption must not show (your toss, a ball coming at
   // you): the current one fades out and waits, nothing new starts.
   update(dt, camera, hold = false) {
+    this.held = hold;
     // waiting calls go stale (cards and notes wait for their moment)
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const q = this.queue[i];
@@ -293,7 +298,7 @@ function paintLabel(g, item, h) {
   const F = CALLOUT.font;
   g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
-  g.fillStyle = 'rgba(6, 10, 18, 0.58)';
+  g.fillStyle = 'rgba(6, 10, 18, 0.66)';
   roundRect(g, 0, 0, W, h, 14);
   g.fill();
   g.fillStyle = item.color;

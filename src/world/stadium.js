@@ -277,7 +277,8 @@ function addStands(b, seats, rng) {
         const a1 = clampAlong(s, g.lo, d1);
         const b1 = clampAlong(s, g.hi, d1);
         if (g.vom) return; // the vomitory pit is built separately
-        const dark = inSightBlock(s.long, i);
+        // the sight-screen rows, and the stairs behind each baseline all the way up
+        const dark = inSightBlock(s.long, i) || (!s.long && g.aisle);
         const top = dark ? (g.aisle ? SIGHT.aisle : SIGHT.top) : g.aisle ? COL.aisle : i % 2 ? COL.concrete : 0x938f88;
         b.quad(P(s, a0, d0, y), P(s, b0, d0, y), P(s, b1, d1, y), P(s, a1, d1, y), shade(top, k0), shade(top, k1));
         const riserTop = shade(dark ? SIGHT.riser : g.aisle ? 0x8a867f : 0x76736c, k0);

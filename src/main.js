@@ -807,7 +807,9 @@ if (PROF) {
     gl[fn] = function (target, data, ...rest) {
       // bufferData(target, data, usage) / bufferSubData(target, offset, data, ...)
       const src = fn === 'bufferSubData' ? rest[0] : data;
-      const bytes = src && typeof src === 'object' ? src.byteLength || 0 : 0;
+      // a partial update (srcOffset, length in elements) sends only that range
+      const part = fn === 'bufferSubData' && rest.length >= 3 && rest[2] > 0 && src && src.BYTES_PER_ELEMENT;
+      const bytes = part ? rest[2] * src.BYTES_PER_ELEMENT : src && typeof src === 'object' ? src.byteLength || 0 : 0;
       if (bytes > 0) {
         PROF._buf++;
         PROF._bufBytes += bytes;

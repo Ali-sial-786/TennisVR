@@ -126,10 +126,11 @@ export const TUNNEL = Object.freeze({ z: -14.6, width: 2.2, height: 2.45, depth:
 export const READ_EYE = Object.freeze({ x: 0, y: 1.7, z: 12.3 });
 
 // Scoreboard on the front of the far stand, left of centre, above the
-// windscreen, angled to face the near baseline, 31 m away: 5.6 m x 1.82 m
+// windscreen (its bottom edge 4 m up, above where a ball over the far court
+// sits from the near baseline), angled to face the near baseline, 31 m away: 5.6 m x 1.82 m
 // (the two player rows of the scoreboard canvas, src/ui/scoreboard.js), so
 // the names are 0.65 deg and the score digits 0.9 deg tall from there.
-export const SCOREBOARD = Object.freeze({ x: -5.0, y: 4.6, z: -BOUNDS.z - 0.32, width: 5.6, height: 5.6 * (332 / 1024) });
+export const SCOREBOARD = Object.freeze({ x: -5.0, y: 4.95, z: -BOUNDS.z - 0.32, width: 5.6, height: 5.6 * (332 / 1024) });
 
 // The side scoreboard (the whole canvas: rows and the info strip), on the
 // right by the net, 16 m from the near baseline, turned to face it. It

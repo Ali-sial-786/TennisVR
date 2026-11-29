@@ -5,7 +5,7 @@ it is, how to run it and what to check on a first headset session.
 
 ## Verified
 
-- `npm test`: 276 tests pass (physics, racket, rules, AI, character, VR shell,
+- `npm test`: 313 tests pass (physics, racket, rules, AI, character, VR shell,
   full headless matches through the real human pipeline, performance guards).
 - `NO_SSL=1 npx vite build` succeeds; the built page loads and plays.
 - `node tools/shoot.mjs` (headless Chromium): exhibition on all three
@@ -22,6 +22,90 @@ it is, how to run it and what to check on a first headset session.
   the frame-rate governor stepping through the real session; plus the
   per-frame CPU cost under 4× / 6× CPU throttling. See
   `docs/dev/reports/xr-emu.md`.
+
+## Venue and interface pass (judged at headset density)
+
+Every claim below was measured at the Quest 3's ~25 px/deg (1280 px over
+51 deg) from the player's eye at the near baseline (z = 12.3, 1.7 m), in
+headless Chromium with software GL; none of it has been seen through a
+headset's lenses.
+
+- **Ball against the backdrop** (`src/world/stadium.js`, `layout.js`,
+  `crowd.js`): the back-wall logotype is tone-on-tone (fabric x 1.9), the
+  light lettering stays on the side walls, and the first three rows behind
+  each baseline are a dark sight-screen block (charcoal steps, dark seats,
+  dark clothes). Ball contrast (Michelson, ball luma ~179) over a grid of
+  28,350 ball positions behind and over the far court, seven eyes
+  (1.5-1.9 m, up to 17 m behind the baseline), against the far wall:
+  5th percentile 0.41 -> 0.70 (hard; 0.68-0.72 on clay, grass and
+  the Performance venue), positions under 0.3 2.2 % -> 0.3 % (what is left
+  is the net tape and posts in front of the wall), the minimum against the
+  old lettering was 0.09-0.10; against the rows above it: 5th percentile 0.13 -> 0.46 (0.52 Performance), under 0.3 14.7 % ->
+  1.2 %. The big board was raised so its lower edge (4.0 m) is above the band.
+  Scripts and images: the scratchpad's `venue2/band.cjs`, `band.py`.
+- **Boards** (`src/ui/scoreboard.js`, `speedBoard.js`, `layout.js`): every
+  letter meant to be read from the baseline is >= 0.6 deg (test/venueUi.test.js
+  computes it from the layout and the placement): big board 5.6 x 1.82 m at
+  31.4 m, rows only (names 0.65 deg, games 0.82 deg, points 0.88 deg);
+  side board (rows + info strip, strip 0.68 deg at 15.6 m); speed display
+  words 0.62 deg (was 0.33), digits 1.9 deg. Long names condense sideways,
+  never shrink; the strip drops the tag, then " · " parts.
+- **Side scoreboard** fully visible: it now hangs 1.6 m in from the side wall
+  (x = 7.55, y = 4.55) instead of x = 9.03 where the planter covered its
+  lower-right corner; checked from seven spots behind the near baseline and
+  the main TV camera, and by a test (all corners in front of the wall line,
+  above 3.6 m).
+- **Captions** (`src/ui/callout.js`, presenter): a lower-third 16 x 4 deg
+  (BREAK POINT was 31 x 9 deg) at 17 deg below eye level, translucent,
+  depth-tested (racket and hands in front), held back during your toss and
+  while a ball is coming at you (calls older than 2.5 s are dropped), calls
+  in capitals and notes in sentence case, the match card on one aligned grid
+  with Longest rally as a full-width row. Its canvas is 512 x 320 with no
+  mipmaps (640 KB per paint, was 1.7 MB) and is painted only when a caption
+  starts at a safe moment; the serve hint has its own canvas painted once.
+- **Crowd** (`src/world/crowd.js`, `figures.js`, `stadium.js`): 975
+  spectators on every tier (Performance drew 550): 62-triangle figures
+  (Quality / Balanced) or 28-triangle ones (Performance), still one draw
+  call; faces painted in the shader; every head in the stadium, crowd and
+  officials, turns toward the ball from one smoothed uniform (no uploads).
+- **Pause menu** (`src/ui/pauseMenu.js`): Restart, Exit VR and the racket
+  Reset ask for a second pull within 4 s; Restart moved to the bottom.
+  `tools/xr-emu.mjs` now clicks Exit twice.
+- **Uploads** (`src/world/marks.js`, `src/main.js`): bounce marks and clay
+  dust read uniform arrays (no buffer upload per frame or per bounce);
+  `warmGPU()` now also draws every hidden mesh once (vignette, close-call
+  ring, caption, racket cap and grip), and `__tvr.prof` counts
+  `bufferSubData` correctly.
+  Measured in fake-XR sessions on hard, clay and grass (and clay and hard
+  on the Performance venue), with the menu closed and a ball in play: 0
+  shader links; texture uploads only the speed display's 256 x 96 (1-2 per
+  session, in its window) and the far body's small bone texture; no vertex
+  buffer upload from the venue or the interface (before, on clay: the marks'
+  fade attribute on 81 frames, the 1024 x 320 caption twice and first draws
+  of the vignette and the racket's cap). One remains, outside this pass: the
+  far body's hand-pose vertex blend (`src/character/playerBody.js`, a
+  partial `bufferSubData` on up to 60 frames in 50 s).
+- **Lighting** (`src/world/ballView.js`, `court.js`, presenter): the ball's
+  shadow is offset along the sun's ground direction (0.73 m per metre of
+  height) and stretched by 1/sin(elevation); the players' blobs are
+  stretched and moved along the sun; the court has a soft sun-side
+  gradient, a satin highlight broken by wear and the antisolar glow on clay
+  and grass, in the existing draw call.
+- Checks: `npm test` 313 pass (`test/venueUi.test.js` is new: the 0.6 deg
+  rule from layout and placement, names and strip fitting, the side board
+  in front of the wall line, the backdrop contrast on every surface, the
+  crowd per tier, the menu confirm, the caption rule, the shadows);
+  `NO_SSL=1 npx vite build` passes; `npm run xr-emu -- --only
+  prologue,serve` passes (Exit VR now takes the second pull);
+  `tools/shoot.mjs` (no file watching): every scenario passes except the two
+  soak runs' 8-points-in-fixed-time threshold (6 and 7 points: the CPU's
+  longer rallies, not this pass).
+- Draw calls and triangles, whole scene without culling (`venue2/budget.cjs`):
+  Quality / Balanced 24 draws, 107.0k -> 105.1k triangles (venue 83.6k ->
+  81.8k); Performance 23 draws, 79.7k -> 71.9k (venue 56.4k -> 48.5k, with
+  975 spectators instead of 550). No new draw call. From the baseline at
+  25 px/deg: 14 -> 15 draws (the side board is now in view), 92.7k -> 90.8k
+  triangles; Performance 13 -> 14, 65.4k -> 57.5k.
 
 ## Hands and the courtside speed display
 
@@ -121,10 +205,40 @@ it is, how to run it and what to check on a first headset session.
   completes within its time; allocation; the setting round-trips).
 - Preview: `tools/hands-preview.html?set=strip|cup|play|tones|lefty`.
 
+## Independent audit and the fixes that followed
+
+An independent reviewer judged the game at Quest pixel density (25 px/deg)
+against commercial VR sports titles and ranked 15 findings. Fixed since:
+
+- **Opponent body** (findings 1, 5): no pelvis pops in 15-minute matches at
+  every level at 90 and 72 Hz (was 56-63 % of strokes at Club and above),
+  pelvis never below 0.52 m, planted stance at most about 1.1 m, steps
+  instead of stretching, running forehand/backhand, weight shifts, racket
+  twirls and ball bounces between points, a continuous serve through the
+  trophy position; racket-to-ball error at contact still 0. Locked by
+  `test/characterMotion.test.js`. `PlayerBody.update` now allocates about
+  10 B per call (was about 2.2 KB), with bit-identical poses.
+- **CPU brain** (1, 2, 10): groundstrokes hit on the run 38 % -> 7-10 % at
+  Club and Pro; net approaches on about 13 % of Pro points on hard and 21 %
+  on grass (was near zero volleys); Beginner lands about 85 % of rally shots
+  against a steady player (was 59 %). Locked by `test/aiBehaviour.test.js`.
+- **Audio** (3, 4): impacts and crowd rebuilt from noise models, synthesised
+  in idle time; stadium reverb send; limiter and ceiling (worst-case mix
+  -4.8 dBFS, the old mix clipped); umpire voice primed and cancel-safe, with
+  non-speech cues when no local voice exists; one naming scheme with named
+  opponents. See `docs/dev/reports/audio.md`. Judged by analysis only.
+- **Venue and interface** (6, 7, 8, 9, 11, 12, 14, 15): see the section
+  below.
+
+Not acted on: finding 13 (clay's vertical bounce). Clay is modelled with a
+higher vertical restitution than hard court on purpose; this follows the
+research notes in `docs/dev/research/physics.md`, whose sources could not be
+opened from the build environment.
+
 ## Not verified
 
 **Nothing has run on a physical headset.** Racket alignment and feel,
-locomotion comfort, toss timing, haptics, audio and speech on the device,
+locomotion comfort, toss timing, haptics, how any of the sound actually sounds (it was judged by analysis, never by ear), speech on the device,
 how the hands, their finger response and the speed display look and feel through the lenses, and real Quest
 frame rate are unknown. The emulated session proves the WebXR
 plumbing, not any of these: it has no tracking noise or latency, no real
@@ -142,7 +256,13 @@ racket-impact and net-cord constants rest on weaker sources.
 
 - Players never change ends (the human always plays the near half).
 - A missed swing at your own toss is not a fault (forgiving by design).
-- The animated body still allocates about 2 KB per frame (short-lived).
+- Each CPU level still beats the one below in nearly every set (73-83 % of
+  the points); the levels are distinct steps, not a fine ladder
+  (`docs/dev/reports/ai.md`).
+- Very low volleys while moving sideways fold the opponent's trunk for about
+  0.1 s; some overhead leaps move the pelvis 2 cm in a frame.
+- The far body's hand-pose blend sends a small partial vertex-buffer update
+  on some frames during play.
 - Kick serves clear the net by less than real ones at the same speed and spin.
 
 ## Where things are

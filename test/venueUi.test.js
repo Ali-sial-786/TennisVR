@@ -310,6 +310,7 @@ test('captions: small, depth-tested, never during your toss or with a ball comin
   // held: nothing starts and nothing is painted (no upload); released: it starts
   c.clear();
   const paints = c.paints;
+  c.update(1 / 60, camera, true); // the frame says hold
   c.show('OUT', { sub: '8 cm out' });
   for (let i = 0; i < 30; i++) c.update(1 / 60, camera, true);
   assert.equal(c.current, null);
@@ -319,6 +320,7 @@ test('captions: small, depth-tested, never during your toss or with a ball comin
   assert.equal(c.paints, paints + 1);
   // a call held longer than WAIT_MAX is dropped; a card waits
   c.clear();
+  c.update(1 / 60, camera, true);
   c.show('FAULT');
   c.show('MATCH', { card: { title: 'YOU WIN 6–0', rows: [] } });
   for (let t = 0; t < WAIT_MAX + 1; t += 1 / 30) c.update(1 / 30, camera, true);

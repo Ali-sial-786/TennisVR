@@ -180,9 +180,12 @@ check, most important first:
    text is easy to read.
 7. **Haptics.** The contact strength, the toss tick and the double tick for
    a point won.
-8. **Sound.** The crowd should start on the first trigger press if not
-   before. The umpire voice may be silent if the Quest Browser has no speech
-   voices; that is harmless.
+8. **Sound.** Sound starts on the Enter VR click or the first trigger press.
+   All of it is synthesised and has only been judged by analysis, never by
+   ear: listen for whether the hit "pop", the bounces per surface and the
+   crowd sound natural. If the Quest Browser has no local English speech
+   voice, the umpire uses non-speech cues (a line-call beep, a microphone
+   click, a game/set chime) along with the on-screen callouts.
 9. **Far-away flicker.** Look for flicker on distant stand details (the near
    plane is 3 cm in the headset so a racket brought to your face doesn't
    clip). The court itself can't flicker.
@@ -191,7 +194,13 @@ check, most important first:
 
 - **Match vs CPU.** Standard scoring: one set or best of three, a tiebreak at
   6–6, and correct serve rotation and sides. The opponent is Beginner (the
-  default for a first session), Club, Pro or Legend. A chair umpire calls the
+  default for a first session), Club, Pro or Legend, each a named fictional
+  player (Pemberton, Adeyemi, Moretti, Sandoval). Beginner is a friendly
+  hitting partner: slow, central, and it lands about nine balls in ten. Club
+  is steady at moderate pace; Pro and Legend win points with pace, depth and
+  placement. The CPU gets to the ball early and sets its feet, approaches on
+  short balls, volleys and smashes, passes or lobs when you come in, and
+  serve-and-volleys now and then on grass at Pro and Legend. A chair umpire calls the
   score before each serve, and there are line calls, lets, aces with the
   serve speed, and a crowd that hushes for the serve and reacts to the point.
   A **courtside speed display** beside the umpire chair shows the last serve
@@ -224,7 +233,7 @@ tournament: stands with an instanced crowd of 975 in baked sun and shade, a
 roof and truss, a chair umpire, line judges, ball kids, photographers and
 camera crews, the tournament branding, two scoreboards and an LED speed
 display. All the static venue is one merged, atlas-textured mesh, so the
-whole venue is 9 draw calls (the speed display's lit face and the two
+whole venue is 8 draw calls (the speed display's lit face and the two
 scoreboard faces are three more). There are no shadow maps: the sun is baked
 into the court, the venue and the crowd from the same set of occluders, so
 they agree, and the ball's and the players' shadows are cast by the same sun
@@ -255,7 +264,7 @@ uniform the venue updates each frame: nothing is re-uploaded.
 meant to read from the near baseline is at least 0.6° tall (a test computes
 it from the layout and the placement). The big scoreboard on the far stand,
 31 m away, is 5.6 m wide and shows the two player rows only: names 0.65°,
-score digits about 0.9°. The side scoreboard on the right by the net, 16 m
+games 0.82° and the point 0.88°. The side scoreboard on the right by the net, 16 m
 away, shows the same rows plus the info strip (the last serve or shot speed,
 the rally length, 2ND SERVE, FINAL); it hangs on brackets 1.6 m in from the
 side wall, so its whole face is clear of the stands from anywhere behind the
@@ -356,7 +365,7 @@ simulation); none of this is a Quest measurement.
 
 | | Draw calls | Triangles |
 | --- | --- | --- |
-| Whole venue (high / low detail) | 8 | 84k / 56k |
+| Whole venue (high / low detail) | 8 | 82k / 49k (the same 975 spectators on both) |
 | Exhibition view, whole frame | 9–24 | 84k–107k (about 80k with the lighter venue) |
 | VR view, one eye (fake XR) | about 20 | about 98k |
 | Budget per eye | 120 | 250k |
@@ -453,6 +462,14 @@ the speed display's readouts and its timing rule, "Align to my hand", spawn
 facing and interrupted fades, the menu pages, row sizes and steppers, the VR
 ball size law, haptics, serve hints, the match summary and practice bests,
 and that the scoreboard never re-uploads while a ball is in play.
+`venueUi.test.js` holds the venue and interface to the headset's
+resolution: every board's text at least 0.6° tall from the near baseline
+(computed from the layout and the placement), the longest names and strip
+texts fitting without shrinking, the side scoreboard in front of the wall
+line, the backdrop behind the far court dark against the ball on every
+surface, the crowd as full on the Performance tier within its old triangle
+budget, the menu's press-again confirm, the captions' visibility rule and
+the players' shadows along the sun.
 `perfGovernor.test.js` feeds the governor synthetic frame times: steady
 90 Hz stays put; 45 Hz steps down after two windows and again if 72 Hz
 fails; single hitches, a paused or blurred period and spawn fades never

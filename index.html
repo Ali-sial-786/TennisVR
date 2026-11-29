@@ -152,6 +152,9 @@
       .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
       .field + .field, .grid + .field, .field + .grid, .grid + .grid { margin-top: 12px; }
       .grid > .field + .field { margin-top: 0; }
+      /* the opponent label ("Beginner · Pemberton") takes the whole row; the grid back-fills around it */
+      .grid { grid-auto-flow: row dense; }
+      .grid > .field.wide { grid-column: 1 / -1; }
       .field > label, .field > .label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; color: #c5cfdb; }
       output {
         font: 700 12.5px/1 system-ui, sans-serif; color: var(--accent); font-variant-numeric: tabular-nums;
@@ -310,7 +313,7 @@
                 <option value="serve">Serve practice</option>
               </select>
             </div>
-            <div class="field">
+            <div class="field wide">
               <label for="difficulty">Opponent</label>
               <select id="difficulty">
                 <option value="rookie" selected>Beginner · Pemberton</option>

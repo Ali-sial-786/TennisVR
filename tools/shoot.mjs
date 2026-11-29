@@ -360,7 +360,9 @@ const SCENARIOS = {
       await page.waitForTimeout(SOAK * 1000);
       const t = await page.evaluate(() => window.__tvr.game.time);
       const name = url.includes('robot') ? 'soak-robot' : 'soak-exhibition';
-      const st = await check(name, page, problems, { minPoints: p0 + 8 });
+      // points keep coming: at least one per 25 s of simulated play (rallies
+      // average 5-6 shots, and how much time is simulated depends on the machine)
+      const st = await check(name, page, problems, { minPoints: p0 + Math.max(3, Math.floor(t / 25)) });
       notes.push(`${name}: ${t.toFixed(0)} s of match time simulated`);
       if (name === 'soak-exhibition') await shot(page, 'exh-scoreboard-late');
       void st;

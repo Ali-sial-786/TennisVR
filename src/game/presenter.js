@@ -422,7 +422,8 @@ export class Presenter {
   // still flying at you; a caption never covers a ball you might track, and
   // its canvas is never uploaded right before your contact.
   _calloutHold(game, camera) {
-    if (!game.nearIsHuman) return false;
+    if (!game.nearIsHuman || !this.vr) return false; // the monitor views place the caption apart from any player
+    if (game.paused) return false; // nothing is in play while the game is paused
     if (game.state === 'toss' && game.server === NEAR) return true;
     if (game.state === 'live') return true;
     if (game.ballHeld === null && game.ballInPlay) {

@@ -161,7 +161,10 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
     problems,
     ev,
     sleep: (ms) => page.waitForTimeout(ms),
-    waitFor: (src, timeout = 300000) => page.waitForFunction(new Function(`return (${src})(window.__tvr, window.__xremu, window.__xrDevice);`), null, { timeout, polling: 50 }),
+    waitFor: (src, timeout = 300000) =>
+      page.waitForFunction(new Function(`return (${src})(window.__tvr, window.__xremu, window.__xrDevice);`), null, { timeout, polling: 50 }).catch((e) => {
+        throw new Error(`${e.message.split('\n')[0]} waiting for ${src}`);
+      }),
     async shot(file, what) {
       const p = path.join(OUT, `${file}.png`);
       await page.screenshot({ path: p });

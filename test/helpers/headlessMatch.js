@@ -51,6 +51,7 @@ function emptyStats() {
     between: [], // s between consecutive contacts, both players behind the baseline
     errors: { net: 0, long: 0, wide: 0 },
     reasons: {},
+    reasonsBy: { near: {}, far: {} }, // point endings by the point's winner
     winners: 0,
     aces: 0,
     doubleFaults: 0,
@@ -67,6 +68,14 @@ function emptyStats() {
     nan: 0,
     timeouts: 0,
     badTosses: 0,
+    contactSpeed: { near: [], far: [] }, // m/s, the hitter's feet at groundstroke contact
+    splitSpeed: { near: [], far: [] }, // m/s, the feet as each split-step hop starts
+    // groundstrokes by footwork at contact: errors of shots hit on the run vs set
+    runShots: { set: { n: 0, errors: 0, speed: 0 }, run: { n: 0, errors: 0, speed: 0 } },
+    // points in which a player came to the net (an approach, serve and volley,
+    // a volley / overhead or any contact inside the service line + 0.5 m)
+    netPoints: { near: { n: 0, won: 0 }, far: { n: 0, won: 0 } },
+    matches: { near: 0, far: 0 }, // completed matches (sets with setsToWin 1) won
     planMs: [], // ms spent in update() on frames with planning
     frameMs: 0,
     frames: 0,
@@ -93,6 +102,7 @@ export class HeadlessMatch {
     this._ctx = { near: this._makeCtx(), far: this._makeCtx() };
     this._prevVel = { near: new THREE.Vector3(), far: new THREE.Vector3() };
     this._prevYaw = { near: 0, far: 0 };
+    this._hop = { near: false, far: false };
     this._prevPos = { near: new THREE.Vector3(), far: new THREE.Vector3() };
     this.timing = false; // measure update() cost
     this.onFrame = null; // optional per-frame hook (match, frameInfo)
@@ -137,6 +147,7 @@ export class HeadlessMatch {
     st.pointsWon[winner]++;
     if (winner === server) st.serverWon++;
     st.reasons[decision.reason] = (st.reasons[decision.reason] || 0) + 1;
+    st.reasonsBy[winner][decision.reason] = (st.reasonsBy[winner][decision.reason] || 0) + 1;
     const hits = decision.reason === 'double-fault' ? 0 : attempt.hits.length;
     const errorEnd = decision.reason === 'out' || decision.reason === 'net' || decision.reason === 'service-winner';
     st.rally.push(hits);
@@ -160,6 +171,17 @@ export class HeadlessMatch {
       if (h.serve) continue;
       const k = (st.kinds[h.kind] ||= { n: 0, errors: 0, winners: 0 });
       k.n++;
+      if (h.ground) {
+        const r = h.runSpeed > 2 ? st.runShots.run : st.runShots.set;
+        r.n++;
+        r.speed += kmh(h.speedMps);
+        if (h === last && errorEnd) r.errors++;
+      }
+    }
+    for (const side of SIDES) {
+      if (!attempt.net[side]) continue;
+      st.netPoints[side].n++;
+      if (winner === side) st.netPoints[side].won++;
     }
     for (const side of SIDES) {
       st.distance.push(attempt.dist[side]);
@@ -168,6 +190,7 @@ export class HeadlessMatch {
     // let the players react for a moment (exercises the 'over' state)
     for (let i = 0; i < 30; i++) this._think('over', null, null);
     this.score.pointWonBy(winner);
+    if (this.score.isOver) st.matches[this.score.winner]++;
     return { decision, hits: attempt.hits.length, server };
   }
 
@@ -181,6 +204,7 @@ export class HeadlessMatch {
       decision: null,
       hits: [],
       dist: { near: 0, far: 0 },
+      net: { near: false, far: false },
       lastBounce: null,
       ref,
       serveNumber,
@@ -324,7 +348,12 @@ export class HeadlessMatch {
       speed: kmh(act.speed),
       from: act.position.clone(),
       behind: Math.abs(act.position.z) > COURT.halfLength - 1,
+      ground: act.stroke === 'forehand' || act.stroke === 'backhand' || act.stroke === 'slice',
+      runSpeed: Math.hypot(ai.pose.velocity.x, ai.pose.velocity.z),
+      speedMps: act.speed,
     };
+    if (ai.netRushing || (!act.serve && (Math.abs(act.position.z) < COURT.serviceLine + 0.5 || act.stroke === 'forehandVolley' || act.stroke === 'backhandVolley'))) rec.net[side] = true;
+    if (h.ground && !act.serve) st.contactSpeed[side].push(h.runSpeed);
     spinComponents(act.velocity, act.spin, _sc);
     h.spin = rpm(_sc.topspin);
     const prev = rec.hits[rec.hits.length - 1];
@@ -400,6 +429,10 @@ export class HeadlessMatch {
     if (sp > p.maxSpeed + 1e-6 || acc > Math.max(p.accel, p.decel, p.burst) + 1e-6 || yawRate > AI_TUNING.yawRate + 1e-6) st.violations++;
     if (!Number.isFinite(pose.position.x + pose.position.z + pose.yaw + v.x + v.z + pose.lookAt.x + pose.lookAt.y + pose.lookAt.z) || pose.position.y !== 0) st.nan++;
     if (pose.stroke && !Number.isFinite(pose.stroke.t + pose.stroke.contactPoint.x + pose.stroke.swingDir.x + pose.stroke.topspin + pose.stroke.power)) st.nan++;
+    // speed as the split-step hop starts (rally and return splits)
+    const hop = typeof pose.splitStep === 'number';
+    if (hop && !this._hop[side]) st.splitSpeed[side].push(sp);
+    this._hop[side] = hop;
     this._prevVel[side].copy(v);
     this._prevYaw[side] = pose.yaw;
   }

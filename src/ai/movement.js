@@ -68,6 +68,36 @@ export function timeToReachInto(pos, vel, target, lim, stop, out) {
   out[0] = t + (V - v0) / a + (d - da) / V;
 }
 
+// Share of `decel` the steering brakes with (the rest is margin), and so the
+// braking the planner may count on.
+export const BRAKE_USE = 0.8;
+
+// Lowest speed at which a player can arrive at a spot `d` m away in exactly
+// `T` s: flat-out acceleration, then the hardest braking (BRAKE_USE x decel)
+// as late as possible - what steer() does when it cannot stop in time. v0 =
+// speed already toward the spot (>= 0). 0 = can stop there in time;
+// Infinity = cannot get there at all. Plain numbers in and out: planning
+// only, never per frame.
+export function arrivalSpeed(d, T, v0, a, decel, V) {
+  if (T <= 0) return d < 1e-3 ? v0 : Infinity;
+  const b = BRAKE_USE * decel;
+  if (v0 > 0) {
+    // as if accelerating from rest a little earlier (exact for v0 along the line)
+    v0 = Math.min(v0, V);
+    T += v0 / a;
+    d += (v0 * v0) / (2 * a);
+  }
+  // accelerate to vp, brake to vf, no cruise
+  const disc = T * T - (b * T * T + 2 * d) / (a + b);
+  if (disc < 0) return Infinity; // even flat out it is too far
+  const vp = a * (T - Math.sqrt(disc));
+  if (vp <= V) return Math.max(0, vp * (1 + b / a) - b * T);
+  // with a cruise at V
+  const rem = (V * V) / (2 * a) + V * (T - V / a) - d;
+  if (rem < 0) return Infinity;
+  return Math.max(0, V - Math.sqrt(2 * b * rem));
+}
+
 const _t = new Float64Array(1);
 export function timeToReach(pos, vel, target, lim, stop) {
   timeToReachInto(pos, vel, target, lim, stop, _t);
@@ -98,13 +128,19 @@ export function steer(state, s) {
   if (d > 0.004) {
     const vNeed = d / Math.max(dt, s.tLeft);
     let vDes;
+    const b = BRAKE_USE * s.decel;
+    const vStop = Math.sqrt(2 * b * Math.max(0, d - 0.002));
     if (s.brake) {
-      const vStop = Math.sqrt(2 * s.decel * 0.8 * Math.max(0, d - 0.002));
       vDes = Math.max(1.35 * vNeed, s.eager * vCap, Math.min(vCap, 0.8 + 2 * d) * 0.5);
       vDes = Math.min(vDes, vCap, vStop);
     } else {
-      // on the run: pass the spot exactly at the deadline, no earlier
-      vDes = Math.min(vCap, vNeed);
+      // can't stop there in time: get there exactly at the deadline as slowly
+      // as possible - flat out, then the hardest braking that still makes it
+      // (the speed from which braking at b covers d in tLeft), or stop if
+      // that is possible after all
+      const T = Math.max(dt, s.tLeft);
+      vDes = d >= 0.5 * b * T * T ? d / T + 0.5 * b * T : vStop;
+      vDes = Math.min(vCap, vDes);
     }
     wx = (dx / d) * vDes;
     wz = (dz / d) * vDes;

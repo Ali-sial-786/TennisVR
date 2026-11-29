@@ -25,17 +25,21 @@ const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'sev
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 const DASH = '–'; // en dash, as on a broadcast scoreboard
 
-const DEFAULT_NAMES = Object.freeze({ near: 'You', far: 'Opponent' });
+// callText's default: you are near, the other player is 'Opponent'.
+const DEFAULT_NAMES = Object.freeze({ near: 'You', far: 'Opponent', you: NEAR });
 
 const capitalise = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const numberWord = (n) => NUMBER_WORDS[n] ?? String(n);
 
-// callText accepts a names object, or a side string meaning "this side is You"
+// callText accepts {near, far, you} (you: the side the human plays, if any:
+// that side is addressed as "you"), or a side string meaning "this side is
+// you". A missing name reads 'Opponent'.
 function resolveNames(names) {
   if (typeof names === 'string') {
-    return names === FAR ? { near: 'Opponent', far: 'You' } : { near: 'You', far: 'Opponent' };
+    return names === FAR ? { near: 'Opponent', far: 'You', you: FAR } : { ...DEFAULT_NAMES };
   }
-  return { ...DEFAULT_NAMES, ...(names || {}) };
+  if (!names) return { ...DEFAULT_NAMES };
+  return { near: names.near || 'Opponent', far: names.far || 'Opponent', you: names.you === NEAR || names.you === FAR ? names.you : null };
 }
 
 export class MatchScore {
@@ -242,17 +246,22 @@ export class MatchScore {
     return `${POINT_NAMES[a]}${DASH}${POINT_NAMES[b]}`;
   }
 
-  // What the chair umpire says after the last point: 'Fifteen–love',
-  // 'Thirty all', 'Deuce', 'Advantage You', 'Game Opponent',
-  // 'Game and first set You', 'Game, set and match You'; tiebreak 'Four–two You', 'Three all'.
-  // `names` = {near, far} display names, or a side string (that side is 'You').
+  // What the chair umpire says after the last point, the way a chair umpire
+  // says it: 'Fifteen–love', 'Thirty all', 'Deuce', 'Advantage, Moretti',
+  // 'Game, Moretti', 'Game and set, Moretti', 'Game, set and match, Moretti';
+  // tiebreak 'Four–two, Moretti', 'Three all'. The player you are is
+  // addressed directly: 'Your advantage', 'Game to you', 'Game and set to
+  // you', 'Game, set and match to you', 'Four–two to you'.
+  // `names` = {near, far, you} (see resolveNames), or a side string (that side is you).
   callText(names) {
     const n = resolveNames(names);
+    // "<call>, Name" or "<call> to you"
+    const to = (call, side) => (n.you === side ? `${call} to you` : `${call}, ${n[side]}`);
     if (this._lastCall) {
-      const who = n[this._lastCall.side];
-      if (this._lastCall.kind === 'match') return `Game, set and match ${who}`;
-      if (this._lastCall.kind === 'set') return `Game and set ${who}`;
-      return `Game ${who}`;
+      const side = this._lastCall.side;
+      if (this._lastCall.kind === 'match') return to('Game, set and match', side);
+      if (this._lastCall.kind === 'set') return to('Game and set', side);
+      return to('Game', side);
     }
     const s = this.server;
     const a = this.points[s];
@@ -262,11 +271,12 @@ export class MatchScore {
       const lead = a > b ? s : other(s);
       const hi = Math.max(a, b);
       const lo = Math.min(a, b);
-      return `${capitalise(numberWord(hi))}${DASH}${numberWord(lo)} ${n[lead]}`;
+      return to(`${capitalise(numberWord(hi))}${DASH}${numberWord(lo)}`, lead);
     }
     if (a >= 3 && b >= 3) {
       if (a === b) return 'Deuce';
-      return `Advantage ${n[a > b ? s : other(s)]}`;
+      const lead = a > b ? s : other(s);
+      return n.you === lead ? 'Your advantage' : `Advantage, ${n[lead]}`;
     }
     if (a === b) return `${capitalise(POINT_WORDS[a])} all`;
     return `${capitalise(POINT_WORDS[a])}${DASH}${POINT_WORDS[b]}`;

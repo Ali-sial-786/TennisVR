@@ -19,11 +19,11 @@
 // left-hand frame (the rig is scaled by -1 in x). update() allocates nothing.
 import * as THREE from 'three';
 import { STROKES } from './strokeSpec.js';
-import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, chestFrame, shoulderOf } from './skeleton.js';
+import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, JUMP_HEEL, chestFrame, shoulderOf } from './skeleton.js';
 import { Stepper, BaseLayer, FootRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
-import { approach, clamp, smooth01, ramp, window4, quatPelvis, DEG } from './ik.js';
+import { approach, clamp, lerp, smooth01, ramp, window4, quatPelvis, DEG } from './ik.js';
 import { hypot2 } from '../physics/hypot.js';
 
 // Body space <-> world for a player at `pos` facing `yaw`, mirrored for a
@@ -97,6 +97,8 @@ const _ax = new THREE.Vector3();
 const _Y = new THREE.Vector3(0, 1, 0);
 
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const JUMP_STEP = 0.0148; // m: most the pelvis rises or falls in one frame in a jump
+const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 
 export class PlayerBody {
   constructor({ handed = 'right', colors = {}, racketMesh = null } = {}) {
@@ -198,20 +200,45 @@ export class PlayerBody {
       this.strokeW = Math.min(1, this.strokeW + dt / 0.15);
     } else this.strokeW = Math.max(0, this.strokeW - dt / 0.3);
     if (this.strokeW > 0 && L.def) {
-      // still running into the ball during the windup: keep the running
-      // footwork, take the stroke's stance as contact approaches
-      const speed = hypot2(f.velocity.x, f.velocity.z);
-      const wf = this.strokeW * (1 - ramp(speed, 0.8, 2.2) * (1 - ramp(L.tau, -0.45, -0.25)));
+      // The stroke's stance and locked feet only while the body has (nearly)
+      // stopped. Still running into the ball (the brain may arrive at 5 m/s),
+      // the gait keeps stepping through the stroke: a running forehand /
+      // backhand, see StrokeLayer.run. The jumping strokes keep their own
+      // footwork (scripted take-off and landing).
+      const own = 1 - L.run;
+      const wf = this.strokeW * own;
       this.req.blend(L.req, wf);
-      if (this.strokeW > 0.5 && L.def) this.req.auto = Math.min(this.req.auto, L.req.auto);
+      if (this.strokeW > 0.5) this.req.auto = lerp(this.req.auto, Math.min(this.req.auto, L.req.auto), own);
     }
 
     this.fade = Math.min(1, this.fade + dt / this.fadeDur);
     if (this.fade < 1) this.out.copy(this.from).blend(target, smooth01(this.fade));
     else this.out.copy(target);
 
-    // --- feet
+    // --- feet (landing spots stay within reach of where the pelvis is)
+    this.req.hip.set(this.out.pelvis.x, 0, this.out.pelvis.z);
     this.stepper.update(dt, f, this.req);
+    // --- pelvis height: legs reach the supporting feet, floor, rate limit
+    const S = this.solver;
+    let vmax = PELVIS_VMAX;
+    if (this.strokeOn && L.def && L.def.jump !== undefined) {
+      // the leg drive and landing move faster; still never more than
+      // JUMP_STEP in one frame, whatever the frame rate
+      // ... except a leap for a ball at the top of the reach, when that
+      // limit could not get the pelvis to its contact height in the time
+      // left (a 0.3-0.4 m rise after take-off is ~2 m/s: physics, not a pop)
+      let jv = dt > 0 ? Math.min(L.def.jumpVMax, JUMP_STEP / dt) : L.def.jumpVMax;
+      if (L.tau < 0 && L.tau > L.tA - 0.3) {
+        const need = (DIM.pelvisHeight + L.contactRise - S.pelvisY) / Math.max(0.04, -L.tau);
+        if (need > jv) jv = Math.min(LEAP_VMAX, need * 1.1);
+      }
+      vmax = lerp(PELVIS_VMAX, Math.max(PELVIS_VMAX, jv), window4(L.tau, L.tA - 0.45, L.tA - 0.3, 0.3, 0.5));
+    }
+    S.pelvisVMax = vmax;
+    // through a jump's leg drive both feet rise onto their toes
+    JUMP_HEEL[0] = this.strokeOn && L.def && L.def.jump !== undefined ? 0.95 * window4(L.tau, L.tA - 0.4, L.tA - 0.2, 0.05, 0.2) : 0;
+    S.preparePelvis(this.out, this.stepper.out[0], this.stepper.out[1], this.stepper.support, dt, jumped);
+    S.prepared = true;
     if (this.strokeOn) this.reachFixup();
 
     // --- head look-at (body space, relative to the chest)
@@ -223,6 +250,8 @@ export class PlayerBody {
     // --- solve and write the rig
     this.solver.dt = jumped ? 1 : dt;
     this.solver.solve(this.out, this.stepper.out[0], this.stepper.out[1], this.headYaw, this.headPitch);
+    this.stepper.reachErr[0] = this.solver.ankleErr[0];
+    this.stepper.reachErr[1] = this.solver.ankleErr[1];
     this.writeRig();
     this.writeHands();
     this.started = true;
@@ -349,8 +378,8 @@ export class PlayerBody {
     const w = window4(L.tau, L.tA - 0.14, L.tA + 0.02, 0.05, 0.2);
     if (w <= 0) return;
     const p = this.out;
-    SkeletonSolver.ankleOf(this.stepper.out[0], _ank[0]);
-    SkeletonSolver.ankleOf(this.stepper.out[1], _ank[1]);
+    // (the pelvis sits where preparePelvis put it this frame)
+    const drop = p.pelvis.y - this.solver.pelvisY;
     // (with the solver's current regrip about the handle)
     _qh.copy(p.racketQuat).multiply(_qy.setFromAxisAngle(_Y, this.solver.psi[0])).multiply(_qg.copy(p.gripQuat).invert());
     _wr.set(DIM.palm[0], DIM.palm[1], DIM.palm[2]).applyQuaternion(_qh);
@@ -359,7 +388,6 @@ export class PlayerBody {
     let total = 0;
     for (let it = 0; it < 4 && total < 0.55; it++) {
       quatPelvis(p, _qp);
-      const drop = Math.min(0.26, SkeletonSolver.legDrop(p, _ank, _qp));
       p.pelvis.y -= drop;
       shoulderOf(p, 1, _sh);
       _piv.set(0, DIM.pelvisToSpine, 0).applyQuaternion(_qp).add(p.pelvis);

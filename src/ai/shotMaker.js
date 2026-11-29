@@ -49,6 +49,7 @@ export function makeIntent() {
     meanSpeed: 30, // the profile's mean for this stroke (m/s)
     serve: false,
     netRush: false,
+    press: 0, // extra execution pressure of this kind of shot (a pass threads a narrow gap)
     zone: new THREE.Vector3(), // cooperative: where the partner should meet the ball
     serveType: 'flat',
     serveDir: 0,
@@ -63,6 +64,9 @@ export function makeSituation() {
     side: 'far', handed: 'right', prof: null, rng: null, stroke: 'forehand', contact: null,
     incomingKmh: 0, incomingDepth: 0, stretchFrac: 0, runFrac: 0, lateFrac: 0, heightN: 0,
     opp: null, oppHanded: 'right', serveReturn: false, serveNumber: 1, cooperative: false, bhX: 1, oppX: 0,
+    oppIn: 0, // m/s the opponent is moving toward the net
+    approach: false, // the player decided to come in behind this ball
+    rushing: false, // the player is on its way to the net
   };
 }
 
@@ -104,6 +108,9 @@ function targetX(dir, cx, margin, s) {
 }
 
 const DIRS_ATTACK = [0.42, 0.45, 0.13];
+// a passing shot against a net player: a dipping ball through a narrow gap
+// with someone crowding it - harder to execute than a rally ball
+const PASS_PRESSURE = 0.9;
 const DIRS_DEFEND = [0.55, 0.05, 0.4];
 const DIRS_RETURN1 = [0.42, 0.08, 0.5];
 
@@ -124,11 +131,14 @@ export function chooseIntent(s, intent) {
   intent.clearance = null;
   intent.gyro = 0;
   intent.netRush = false;
+  intent.press = 0;
   if (s.cooperative) return coopIntent(s, intent);
 
   const myDepth = zs * C.z; // distance from the net
   const oppDepth = zo * s.opp.z;
-  const oppAtNet = oppDepth < COURT.serviceLine + 1.0;
+  // where the opponent will be when this ball reaches them: one who is
+  // running in is treated as a net player
+  const oppAtNet = oppDepth - 0.6 * Math.max(0, s.oppIn || 0) < COURT.serviceLine + 1.0;
   const pressure = 1.5 * s.stretchFrac + s.runFrac + s.lateFrac + 0.6 * s.heightN * s.heightN + Math.max(0, (s.incomingKmh - prof.paceComfort) / 35);
 
   let kind = 'neutral';
@@ -136,18 +146,26 @@ export function chooseIntent(s, intent) {
   if (stroke === 'overhead') kind = 'overhead';
   else if (volley) kind = 'volley';
   else if (s.serveReturn) kind = 'return';
-  else if (oppAtNet) kind = rng() < prof.lobRate + (pressure > 1 ? 0.25 : 0) ? 'lob' : 'pass';
+  else if (oppAtNet) kind = rng() < prof.lobRate + (pressure > 1 ? 0.25 : 0) - (myDepth < COURT.serviceLine + 1 ? 0.2 : 0) ? 'lob' : 'pass';
+  else if (s.approach && pressure < 0.8 && myDepth < COURT.halfLength - 0.2 && C.y > 0.45) kind = 'approach';
   else if (pressure > 1.05 || myDepth > COURT.halfLength + 3.4) kind = 'defend';
   else {
     // a short ball (bounced well inside this player's baseline) that sits up
-    // is attacked; a comfortable ball sometimes too, by aggressive players
+    // is attacked; a comfortable ball sometimes too, by aggressive players;
+    // against an opponent pinned well back, now and then a drop shot from
+    // inside the court
     const short = s.incomingDepth >= prof.attackDepth && myDepth < COURT.halfLength + 0.4;
     const sitter = pressure < 0.3 && myDepth < COURT.halfLength + 1.2 && rng() < 0.35 * prof.aggression;
-    if (C.y > 0.6 && pressure < 0.65 && (short || sitter)) {
-      kind = short && oppDepth > COURT.halfLength + 2.2 && myDepth < COURT.halfLength - 1.5 && rng() < prof.dropRate * 3 ? 'drop' : 'attack';
-    } else if (oppDepth > COURT.halfLength + 2.5 && myDepth < COURT.halfLength + 0.5 && pressure < 0.4 && rng() < prof.dropRate) kind = 'drop';
+    const dropOk = oppDepth > COURT.halfLength + prof.dropBehind && myDepth < COURT.halfLength - 0.6 && pressure < 0.45 && C.y > 0.5;
+    if (dropOk && rng() < prof.dropRate) kind = 'drop';
+    else if (C.y > 0.6 && pressure < 0.65 && (short || sitter)) kind = 'attack';
   }
   intent.kind = kind;
+  // close to the net after this shot (an approach, a volley, a ball that drew
+  // this player in): stay there, there is no time to get back
+  // (one already on the way in keeps coming unless this ball pushed it back)
+  const stay = volley || kind === 'overhead' ? 2.2 : s.rushing ? 2.6 : 0.6;
+  intent.netRush = kind === 'approach' || (kind !== 'lob' && myDepth < COURT.serviceLine + stay);
 
   const key = shotKey(stroke, kind);
   const tab = prof.shots[key];
@@ -161,18 +179,16 @@ export function chooseIntent(s, intent) {
   let maxClear = stroke === 'slice' ? 1.1 : 2.3;
 
   switch (kind) {
+    case 'approach':
+      // deep and controlled, mostly down the line, then in
+      dirs = [0.3, 0.6, 0.1];
+      depth = uniformPair(rng, [0.8, 2.4]);
+      margin = uniformPair(rng, prof.sideMargin);
+      speedK *= prof.approachSpeed;
+      minClear = stroke === 'slice' ? 0.2 : 0.3;
+      maxClear = 1.6;
+      break;
     case 'attack':
-      intent.netRush = myDepth < COURT.halfLength - 0.5 && rng() < prof.netRush;
-      if (intent.netRush) {
-        // approach shot: deep and controlled, mostly down the line, then in
-        kind = intent.kind = 'approach';
-        dirs = [0.3, 0.6, 0.1];
-        depth = uniformPair(rng, [1.0, 2.8]);
-        margin = uniformPair(rng, prof.sideMargin);
-        minClear = 0.3;
-        maxClear = 1.6;
-        break;
-      }
       dirs = DIRS_ATTACK;
       depth = uniformPair(rng, [0.7, 2.4]);
       margin = uniformPair(rng, prof.attackMargin);
@@ -204,8 +220,8 @@ export function chooseIntent(s, intent) {
     case 'pass':
       dirs = [0, 0, 0, 1];
       depth = uniformPair(rng, [2.5, 5.5]);
-      margin = uniformPair(rng, [0.55, 1.2]);
-      speedK *= 1.08;
+      margin = uniformPair(rng, [0.6, 1.3]);
+      intent.press = PASS_PRESSURE;
       minClear = 0.12;
       maxClear = 0.95;
       break;
@@ -481,7 +497,8 @@ export function pressureOf(prof, p) {
   const run = 0.9 * p.runFrac;
   const late = 1.0 * p.lateFrac;
   const height = 0.8 * p.heightN * p.heightN;
-  const pace = Math.max(0, (p.incomingKmh - prof.paceComfort) / 35);
+  // (a volley blocks the pace back: half the pressure of a drive)
+  const pace = Math.max(0, (p.incomingKmh - prof.paceComfort) / 35) * (p.volley ? 0.5 : 1);
   const ambition = 1.6 * Math.max(0, p.speed / p.meanSpeed - 1) + 0.4 * Math.max(0, 1 - p.margin / 1.1);
   return stretch + run + late + height + pace + ambition;
 }

@@ -22,11 +22,16 @@ import { BOUNDS, COURT, zSign } from '../core/constants.js';
 import { STROKES, BODY, forwardOf, hittingSideOf } from '../character/strokeSpec.js';
 import { sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
 import { isIn, serviceBox } from '../game/referee.js';
-import { timeToReachInto } from './movement.js';
+import { timeToReachInto, arrivalSpeed, BRAKE_USE } from './movement.js';
 import { netYaw, wrapAngle, yawToward } from './tactics.js';
 import { hypot2 } from '../physics/hypot.js';
 
 export const PLAN_STEP = 1 / 60; // s between candidate contact times
+// share of BODY.maxStretch a planned lunge may use (the rest is margin for
+// the legs' own small errors)
+const LUNGE = 0.67;
+// s-equivalent discomfort of hitting with the feet still moving at v m/s
+const runCost = (v, w) => w * (0.35 * v + 0.3 * v * v);
 const MIN_WINDUP = 0.12; // s of preparation the shortest stroke still needs
 
 const GROUND = ['forehand', 'backhand', 'slice'];
@@ -45,6 +50,9 @@ export function makePlan() {
     heightN: 0, // contact height off ideal, normalised (0 ideal, 1 at the stroke's limit)
     stretch: 0, // m of lunge needed (0..BODY.maxStretch)
     runFrac: 0, // 0 balanced .. 1 fully on the run
+    vArr: 0, // m/s the feet will still be moving at contact (0 = set)
+    lunge: 0, // m the feet stop short of the ideal spot (a planned lunge)
+    gated: false, // a chase only because this player won't hit at that speed
     volley: false,
     rising: false,
     cost: 0,
@@ -64,6 +72,9 @@ export function copyPlan(dst, src) {
   dst.heightN = src.heightN;
   dst.stretch = src.stretch;
   dst.runFrac = src.runFrac;
+  dst.vArr = src.vArr;
+  dst.lunge = src.lunge;
+  dst.gated = src.gated;
   dst.volley = src.volley;
   dst.rising = src.rising;
   dst.cost = src.cost;
@@ -112,21 +123,30 @@ const _cand = makePlan();
 // me = {side, handed, position, velocity, prof, opts}
 //   opts: {allowVolley, serveReturn, sliceBias (s), forehandBias (s),
 //          onlyType, prepStart (rel time the player committed; a re-plan
-//          keeps the preparation time already spent)}
+//          keeps the preparation time already spent), approach (about to
+//          come in: prefers a contact well inside the baseline), rushing
+//          (on the way to the net), prevFeet (a re-plan: the feet target the
+//          legs are already heading for, or null)}
 // Writes the chosen plan into `out` and returns it (out.valid false if the
 // ball never becomes playable on this side).
 export function planIntercept(pred, nowRel, reactLeft, me, out) {
   const { side, handed, position: P, velocity: Vp, prof, opts } = me;
   const zs = zSign(side);
   const V = prof.maxSpeed;
-  // with a loaded first step (good split) the run starts harder
-  const A = me.burst ? 0.5 * (prof.accel + prof.burst) : prof.accel;
+  // with a loaded first step (good split) the run starts harder, for the
+  // burst time that is left (me.burstLeft s from the start of the move)
+  const burstLeft = me.burstLeft || 0;
+  let A = prof.accel;
   _lim.maxSpeed = V;
   _lim.accel = A;
+  // the legs brake at BRAKE_USE of decel (movement.steer): plan with that
   const D = prof.decel;
-  _lim.decel = D;
+  _lim.decel = BRAKE_USE * D;
   const setTime = prof.setTime;
   const aggr = prof.aggression;
+  const runLimit = prof.runHit ?? Infinity; // m/s: fastest it will hit on the run
+  const runW = prof.runCost ?? 1;
+  const prev = opts.prevFeet || null;
   const maxStretch = BODY.maxStretch;
 
   // first and second bounce
@@ -154,7 +174,8 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
   _chase.deficit = Infinity;
   const tMoveStart = nowRel + reactLeft;
   const prepFrom = Math.min(tMoveStart, Number.isFinite(opts.prepStart) ? opts.prepStart : Infinity);
-  const atNet = zs * P.z < COURT.serviceLine + 2;
+  // at the net, or on the way in behind an approach: volley it if possible
+  const atNet = zs * P.z < COURT.serviceLine + (opts.rushing ? 4.5 : 2);
   const allowVolley = opts.allowVolley && !opts.serveReturn;
 
   const phases = 2;
@@ -177,6 +198,8 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
       hittingSideOf(yaw, handed, _s);
       const prep = t - prepFrom; // time to prepare the swing
       const avail = Math.max(0, t - tMoveStart); // time to move
+      A = prof.accel + (prof.burst - prof.accel) * Math.min(1, burstLeft / Math.max(0.05, avail));
+      _lim.accel = A;
       const list = volley ? VOLLEYS : GROUND;
       const nTypes = list.length + 1; // + overhead
       for (let k = 0; k < nTypes; k++) {
@@ -212,6 +235,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         _cand.volley = volley;
         _cand.rising = !volley && _V.y > 0;
         _cand.heightN = heightNorm(type, _B.y);
+        _cand.lunge = 0;
         if (!feasible) {
           const deficit = tReach - avail;
           if (deficit < _chase.deficit) {
@@ -221,26 +245,78 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
             _chase.deficit = deficit;
             _chase.stretch = maxStretch;
             _chase.runFrac = 1;
+            _chase.vArr = V;
+            _chase.gated = false;
             _chase.cost = Infinity;
           }
           continue;
         }
         // how much of a lunge / run it will be
         let stretch = 0;
+        const vToward = dist > 1e-6 ? (Vp.x * dx + Vp.z * dz) / dist : 0;
         if (dist > 0) {
-          const vToward = dist > 1e-6 ? (Vp.x * dx + Vp.z * dz) / dist : 0;
           const cov = coverable(vToward, avail, V, A);
           stretch = Math.min(maxStretch, Math.max(0, dist - cov));
         }
-        const late = tBal + setTime - avail;
-        const runFrac = late > 0 ? Math.min(1, late / 0.45) : 0;
+        // feet speed at contact (0 when it can stop there in time): the legs
+        // brake as late as they can (movement.steer), so this is the least
+        // the player can be moving when it hits
+        let vArr = tBal <= avail ? 0 : stretch > 0 ? V : Math.min(V, arrivalSpeed(dist, avail, Math.max(0, vToward), A, D, V));
+        // ... or plant short of the spot and reach for the ball (a lunge:
+        // stretched, but the feet stop): whichever costs less
+        let lunge = 0;
+        if (vArr > 0 && stretch === 0) {
+          let best = runCost(vArr, runW);
+          for (let j = 1; j <= 2; j++) {
+            const L = Math.min(dist, 0.5 * j * LUNGE * maxStretch);
+            const vL = Math.min(V, arrivalSpeed(dist - L, avail, Math.max(0, vToward), A, D, V));
+            const cL = runCost(vL, runW) + (2.4 * L) / maxStretch;
+            if (cL < best) {
+              best = cL;
+              lunge = L;
+              vArr = vL;
+            }
+          }
+          if (lunge > 0) {
+            stretch = lunge;
+            _cand.feet.set(fx - (dx / dist) * lunge, 0, fz - (dz / dist) * lunge);
+          }
+        }
+        _cand.lunge = lunge;
+        if (vArr > runLimit) {
+          // this player does not hit balls at a sprint: it would not get there
+          // in any shape to play it (chases it, usually too late)
+          const deficit = tBal - avail;
+          if (deficit < _chase.deficit) {
+            copyPlan(_chase, _cand);
+            _chase.valid = true;
+            _chase.feasible = false;
+            _chase.deficit = deficit;
+            _chase.stretch = stretch;
+            _chase.runFrac = 1;
+            _chase.vArr = vArr;
+            _chase.gated = true;
+            _chase.cost = Infinity;
+          }
+          continue;
+        }
+        const late = tBal + setTime - avail; // > 0: not balanced (set) in time
+        const runFrac = vArr > 0 ? Math.min(1, 0.4 + vArr / (0.7 * V)) : late > 0 ? Math.min(0.4, late / setTime * 0.4) : 0;
         // --- cost (seconds of discomfort)
         let cost = 1.1 * _cand.heightN * _cand.heightN;
         if (_cand.rising) cost += 0.3 * (1 - aggr) + (_B.y < 0.55 ? 0.35 : 0);
         const behind = zs * fz - COURT.halfLength;
         if (behind > prof.maxBehind) cost += 0.9 * (behind - prof.maxBehind);
         if (behind > 0) cost += 0.12 * aggr * behind; // aggressive players hold the baseline
-        cost += 1.3 * runFrac + (2.4 * stretch) / maxStretch + 0.04 * dist;
+        // coming in behind this ball: take it early, inside the court
+        if (opts.approach) cost += 1.2 * Math.max(0, behind + 0.8) - 0.25 * Math.min(2.5, Math.max(0, -behind - 0.8)) - (_cand.rising ? 0.2 : 0);
+        // hitting on the run is a last resort; arriving without time to set
+        // the feet costs a little; waiting for a later, deeper ball is better
+        cost += runCost(vArr, runW) + (late > 0 && vArr === 0 ? (0.6 * late) / setTime : 0);
+        cost += (2.4 * stretch) / maxStretch + 0.04 * dist;
+        // a re-plan once committed: keep to the spot the legs are already
+        // heading for unless another one is clearly better
+        if (prev) cost += 1.2 * hypot2(_cand.feet.x - prev.x, _cand.feet.z - prev.z);
         if (volley) cost += atNet ? -0.45 : 0.6;
         if (type === 'overhead') cost += _B.y > 2.35 ? -0.25 : 0.15;
         if (type === 'backhand' || type === 'backhandVolley') cost += prof.bhPenalty;
@@ -257,6 +333,8 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
           _best.feasible = true;
           _best.stretch = stretch;
           _best.runFrac = runFrac;
+          _best.vArr = vArr;
+          _best.gated = false;
           _best.cost = cost;
           _best.deficit = 0;
         }

@@ -270,9 +270,8 @@ export class Presenter {
         this.racket.matrix.copy(rr.pose.matrix);
         this.racket.matrixWorldNeedsUpdate = true;
         this._poseGripHand(rr);
-        const rb = humanInput && humanInput.racketButtons;
         const rig = this.gripHand.userData.rig;
-        rig.setInput(rb ? rb.trigger : 0, rb ? rb.squeeze : 0, false);
+        rig.readInput(humanInput && humanInput.racketButtons);
         rig.update(handDt);
       }
       const og = humanInput && humanInput.offGrip;
@@ -282,9 +281,8 @@ export class Presenter {
         this.offHand.quaternion.copy(og.quaternion);
         // the fingers follow the buttons; cupped while the ball is drawn in
         // it (ServeToss holds it), blending in and out
-        const ob = humanInput.off;
         const rig = this.offHand.userData.rig;
-        rig.setInput(ob ? ob.trigger : 0, ob ? ob.squeeze : 0, !!(ob && ob.thumb));
+        rig.readInput(humanInput.off);
         rig.setHolding(game.ballHeld === NEAR && game.toss.holding);
         rig.update(handDt);
       }

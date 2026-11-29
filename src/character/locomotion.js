@@ -22,14 +22,20 @@ const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _d = new THREE.Vector3();
+const _toPrev = new THREE.Vector3();
+const _dTo = new THREE.Vector3();
+const _curPrev = new THREE.Vector3();
+const _latW = new THREE.Vector3();
 
 // Stride length per cycle (two steps), duty factor and phase durations.
 export function gaitTiming(speed, shuffle, walk, out) {
   let L = lerp(0.55 + 0.42 * speed, 0.36 + 0.24 * speed, shuffle);
   let duty = lerp(lerp(0.6, 0.36, ramp(speed, 1.5, 4.2)), 0.5, shuffle);
   if (walk > 0) {
-    L = lerp(L, 0.62 + 0.56 * speed, walk);
-    duty = lerp(duty, 0.62, walk);
+    // a walk up to ~1.8 m/s, then a jog (shorter ground contact, a flight phase)
+    const jog = ramp(speed, 1.7, 2.3);
+    L = lerp(L, lerp(0.62 + 0.56 * speed, 0.55 + 0.42 * speed, jog), walk);
+    duty = lerp(duty, lerp(0.62, 0.46, jog), walk);
   }
   const cycle = clamp(L / Math.max(speed, 0.25), 0.3, 1.3);
   out.stride = L;
@@ -67,8 +73,24 @@ class StepFoot {
     this.toePoint = 0; // toes pointed down in the air (jumps)
     this.pivotAcc = 0; // stroke pivot already applied to this plant
     this.kick = 0; // 0 walk/shuffle step .. 1 running heel kick
+    this.s0 = 0; // gait phase (0..1 of the swing) at which a phase-driven step lifted
+    this.own = false; // phase-driven step running on its own clock (lifted late)
   }
 }
+
+// Support weight of a foot for the pelvis height: 1 planted, fading out
+// through the first 30% of a step and back in through the last 30%.
+const supportOf = (f) => (f.swinging ? 1 - smooth01(f.t / 0.3) + smooth01((f.t - 0.7) / 0.3) : 1);
+// Widest the feet may be planted apart (m) by default, and how close a swing
+// foot may pass the other foot before its path bends round it.
+const MAX_STANCE = 1.0;
+const PASS_GAP = 0.2;
+// Furthest a foot lands (ball of the foot, horizontally) from where the hip
+// will be: a leg reaches that far without the hips dropping much.
+const MAX_REACH = 0.66;
+// A planted foot this far (horizontally) from the hip, and getting further,
+// steps now, lock or no lock: a leg reaches only so far.
+const REACH_STEP = 0.56;
 
 // Requests from the layers, body space.
 export class FootRequest {
@@ -85,6 +107,8 @@ export class FootRequest {
     this.gait = { stride: 1, duty: 0.6, stance: 0.4, swing: 0.25, behind: 0.2, lead: 0.2 };
     this.yawTol = 32 * DEG;
     this.tol = 0.09;
+    this.maxStance = MAX_STANCE;
+    this.hip = new THREE.Vector3(); // body-space pelvis (x, z) the layers put the body at
   }
   copyFrom(r) {
     for (let i = 0; i < 2; i++) {
@@ -108,6 +132,8 @@ export class FootRequest {
     g.lead = o.lead;
     this.yawTol = r.yawTol;
     this.tol = r.tol;
+    this.maxStance = r.maxStance;
+    this.hip.copy(r.hip);
     return this;
   }
   blend(r, t) {
@@ -123,6 +149,7 @@ export class FootRequest {
     this.auto = lerp(this.auto, r.auto, t);
     this.stepHeight = lerp(this.stepHeight, r.stepHeight, t);
     this.tol = lerp(this.tol, r.tol, t);
+    this.maxStance = lerp(this.maxStance, r.maxStance, t);
     return this;
   }
 }
@@ -131,12 +158,17 @@ export class Stepper {
   constructor() {
     this.feet = [new StepFoot(1), new StepFoot(-1)];
     this.out = [new FootState(1), new FootState(-1)];
+    this.support = [1, 1]; // per foot, for the pelvis height (see supportOf)
     this.ready = false;
     this.bobPhase = 0; // swing progress of the stepping foot (for the pelvis bob)
     this.stepping = false;
     this.phase = 0;
     this.phaseOn = false;
     this.leadFoot = 0;
+    this.maxStance = MAX_STANCE;
+    this.req = null; // the last request (stepTo uses its hip)
+    this.reachErr = [0, 0]; // per foot: how far the drawn ankle missed its target last frame (solver)
+    this.hipW = new THREE.Vector3(); // world position of the hip (req.hip) this frame
   }
 
   reset(root, req) {
@@ -146,11 +178,13 @@ export class Stepper {
       root.dirBodyToWorld(req.restDir[i], f.dir).setY(0).normalize();
       f.swinging = false;
       f.forced = false;
+      f.own = false;
       f.pitch = req.restPitch[i];
       f.cur.copy(f.plant);
       f.curDir.copy(f.dir);
       f.ground = 1;
       f.lift = 0;
+      this.support[i] = 1;
     }
     this.ready = true;
   }
@@ -171,10 +205,13 @@ export class Stepper {
     root.dirBodyToWorld(dirBody, f.toDir).setY(0).normalize();
     f.swinging = true;
     f.forced = true;
+    f.own = false;
     f.t = 0;
     f.dur = Math.max(0.05, dur);
     f.height = height;
     f.toePoint = toePoint;
+    if (targetBody.y <= 0.001) this.capStance(i);
+    this.capReach(i, root, this.req, f.dur);
   }
 
   // Both feet leave the ground together and land on their rest spots,
@@ -186,11 +223,45 @@ export class Stepper {
     }
   }
 
+  // A landing spot never further than maxStance from where the other foot
+  // is (or will be, if it is stepping too): the feet step instead of doing
+  // the splits.
+  capStance(i) {
+    const f = this.feet[i];
+    const o = this.feet[1 - i];
+    const ref = o.swinging ? o.to : o.plant;
+    const dx = f.to.x - ref.x;
+    const dz = f.to.z - ref.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    const m = this.maxStance;
+    if (d > m) {
+      f.to.x = ref.x + (dx * m) / d;
+      f.to.z = ref.z + (dz * m) / d;
+    }
+  }
+
+  // ... and within a leg's reach of where the hip will be when it lands.
+  capReach(i, root, req, remain) {
+    if (!req) return;
+    const f = this.feet[i];
+    root.bodyToWorld(req.hip, _w);
+    _w.addScaledVector(root.velocity, Math.min(remain, 0.35));
+    const dx = f.to.x - _w.x;
+    const dz = f.to.z - _w.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d > MAX_REACH) {
+      f.to.x = _w.x + (dx * MAX_REACH) / d;
+      f.to.z = _w.z + (dz * MAX_REACH) / d;
+    }
+  }
+
   update(dt, root, req) {
     if (!this.ready) this.reset(root, req);
+    this.req = req;
     const vel = root.velocity;
     const speed = hypot2(vel.x, vel.z);
     const g = req.gait;
+    this.maxStance = req.maxStance;
     let bob = 0;
     let stepping = false;
     // --- walking / running: a distance-driven gait phase keeps the two feet
@@ -203,15 +274,30 @@ export class Stepper {
       const cycle = clamp(g.stride / speed, 0.3, 1.3);
       this.phase = (this.phase + dt / cycle) % 1;
       this.updateLead(root, req, speed);
+      const swingDur = (1 - g.duty) * cycle;
       for (let i = 0; i < 2; i++) {
         const f = this.feet[i];
+        if (f.own) continue;
         const ph = (this.phase + this.offsetOf(i, req)) % 1;
         if (ph >= g.duty) {
           const s = (ph - g.duty) / (1 - g.duty);
-          if (!f.swinging) this.lift(f, req, speed, (1 - g.duty) * cycle);
-          f.t = s;
-          f.dur = (1 - g.duty) * cycle;
-        } else if (f.swinging && f.t > 0.5) f.t = 1; // land on the beat
+          if (!f.swinging) {
+            this.lift(f, req, speed, swingDur);
+            // lifted late in its window: finish the step on its own clock
+            // rather than starting it part-way through (a pop)
+            f.s0 = s;
+            if (s > 0.2) {
+              f.own = true;
+              f.dur = Math.max(0.18, (1 - s) * swingDur);
+              continue;
+            }
+          }
+          // follow the beat, but never faster than twice the step's own pace
+          // (a change of cycle or of the shuffle offset would make it jump)
+          const want = f.s0 < 0.999 ? (s - f.s0) / (1 - f.s0) : 1;
+          f.dur = swingDur;
+          f.t = clamp(want, f.t, f.t + (2 * dt) / Math.max(0.05, f.dur));
+        } else if (f.swinging && !f.own) f.own = true; // the beat came early: land on its own clock
       }
     }
     // --- swinging feet
@@ -219,17 +305,46 @@ export class Stepper {
       const f = this.feet[i];
       if (!f.swinging) continue;
       stepping = true;
-      if (!usePhase || f.forced) f.t += dt / f.dur;
+      if (!usePhase || f.forced || f.own) {
+        // a step on its own clock that the gait wants down soon lands briskly
+        const k = f.own && usePhase ? Math.max(1, 0.08 / Math.max(0.02, (1 - f.t) * f.dur)) : 1;
+        f.t += (dt / f.dur) * Math.min(k, 1.5);
+      }
+      const o = this.feet[1 - i];
       if (!f.forced) {
+        // where the foot should land now; the landing spot follows it at a
+        // bounded speed (so the drawn foot never jumps when it changes)
         const remain = Math.max(0, 1 - f.t) * f.dur;
+        _toPrev.copy(f.to);
         root.bodyToWorld(req.rest[i], f.to);
         f.to.addScaledVector(vel, remain + (speed > 0.05 ? g.lead / speed : 0)).setY(0);
         root.dirBodyToWorld(req.restDir[i], f.toDir).setY(0).normalize();
         this.antiCross(i, root, req);
+        this.capStance(i);
+        this.capReach(i, root, req, remain);
+        if (f.t > 0) {
+          const lim = (2.5 + 1.5 * speed) * dt;
+          _dTo.subVectors(f.to, _toPrev);
+          const m = _dTo.length();
+          if (m > lim) f.to.copy(_toPrev).addScaledVector(_dTo, lim / m);
+        }
       }
       const s = clamp(f.t, 0, 1);
       const e = 0.5 - 0.5 * Math.cos(Math.PI * s);
+      _curPrev.copy(f.cur);
       f.cur.lerpVectors(f.from, f.to, e);
+      this.passAround(f, o, e);
+      // safety: a swinging foot moves at most ~2x the body speed + 2.5 m/s
+      {
+        const lim = (2.5 + 2 * speed) * dt;
+        const dx = f.cur.x - _curPrev.x;
+        const dz = f.cur.z - _curPrev.z;
+        const m = Math.sqrt(dx * dx + dz * dz);
+        if (m > lim) {
+          f.cur.x = _curPrev.x + (dx * lim) / m;
+          f.cur.z = _curPrev.z + (dz * lim) / m;
+        }
+      }
       // running: the heel kicks up early in the swing, then the knee drives through
       const sk = f.forced ? s : Math.pow(s, lerp(1, 0.62, f.kick));
       f.cur.y = lerp(f.from.y, f.to.y, e) + f.height * Math.pow(Math.sin(Math.PI * sk), 0.85);
@@ -241,6 +356,10 @@ export class Stepper {
       if (f.t >= 1) {
         f.swinging = false;
         f.forced = false;
+        f.own = false;
+        // (planted where it is drawn: the speed cap may have held it short)
+        f.to.x = f.cur.x;
+        f.to.z = f.cur.z;
         f.plant.copy(f.to);
         f.plant.y = Math.max(0, f.to.y);
         f.dir.copy(f.toDir);
@@ -249,49 +368,59 @@ export class Stepper {
         f.ground = 0;
       }
     }
-    // --- planted feet: heel lift and step triggers
+    // --- planted feet: heel lift and step triggers (a planted foot never
+    // slides: one left too far behind steps, whatever else is going on)
     let want = -1;
     let wantScore = 0;
+    let urgent = false;
+    root.bodyToWorld(req.hip, this.hipW);
+    root.dirBodyToWorld(req.lat, _latW);
     for (let i = 0; i < 2; i++) {
       const f = this.feet[i];
       if (f.swinging) continue;
       f.ground += dt;
+      // crossed: on the other foot's side of the hips (the body turned on
+      // planted feet) - step it back to its own side
+      const o = this.feet[1 - i];
+      const oref = o.swinging ? o.to : o.plant;
+      const crossed = (i === 0 ? 1 : -1) * ((f.plant.x - oref.x) * _latW.x + (f.plant.z - oref.z) * _latW.z) < 0.02;
+      // out of reach (or about to be): the hip is moving away from the foot
+      const hx = f.plant.x - this.hipW.x;
+      const hz = f.plant.z - this.hipW.z;
+      const hd = Math.sqrt(hx * hx + hz * hz);
+      const away = hd > 1e-6 ? -(hx * vel.x + hz * vel.z) / hd : 0;
+      const outOfReach = (hd > REACH_STEP && away > 0.1) || hd > MAX_REACH || this.reachErr[i] > 0.02;
       root.bodyToWorld(req.rest[i], _w);
       _d.subVectors(f.plant, _w).setY(0);
       let along = 0;
       if (speed > 0.05) along = (_d.x * vel.x + _d.z * vel.z) / speed;
       // push-off: heel peels up as the foot falls behind a moving body
-      const push = speed > 0.4 ? smooth01((-along - 0.05) / Math.max(0.15, g.behind)) * lerp(0.4, 0.75, ramp(speed, 1.5, 4)) * ramp(speed, 0.4, 1.5) : 0;
+      const push = speed > 0.4 ? smooth01((-along - 0.05) / Math.max(0.15, g.behind)) * lerp(0.4, 0.9, ramp(speed, 1.5, 5)) * ramp(speed, 0.4, 1.5) : 0;
       f.pitch = lerp(f.pitch, Math.max(req.restPitch[i], push), (1 - Math.exp(-14 * dt)));
       f.cur.copy(f.plant);
       f.cur.y += f.lift;
       f.curDir.copy(f.dir);
-      // a foot left absurdly far behind (lunging, or the body moved on while
-      // stepping was locked) drags along instead of pulling the body down
       const dl = _d.length();
-      if (dl > 0.62) {
-        f.plant.addScaledVector(_d, -(dl - 0.62) / dl);
-        f.cur.copy(f.plant);
-        _d.multiplyScalar(0.62 / dl);
-      }
-      if (usePhase) continue;
-      if (req.auto < 0.5) {
-        // locked: only an emergency step when the body has left the foot far behind
-        if (_d.length() < 0.32) continue;
+      const emergency = dl > 0.5 || outOfReach || (crossed && f.ground > 0.08);
+      if (usePhase && !emergency) continue;
+      if (req.auto < 0.5 && !emergency) {
+        // locked: only a step when the body has left the foot well behind
+        if (dl < 0.3) continue;
       }
       const behind = speed > 0.25 && along < -(g.behind + 0.02);
       const perpX = _d.x - (speed > 0.05 ? (along * vel.x) / speed : 0);
       const perpZ = _d.z - (speed > 0.05 ? (along * vel.z) / speed : 0);
       const lateral = hypot2(perpX, perpZ);
-      const far = speed > 0.25 ? lateral > req.tol + 0.05 || -along > g.behind + 0.25 || along > g.behind + 0.25 : _d.length() > req.tol;
+      const far = speed > 0.25 ? lateral > req.tol + 0.05 || -along > g.behind + 0.25 || along > g.behind + 0.25 : dl > req.tol;
       root.dirBodyToWorld(req.restDir[i], _v2);
       const yawErr = Math.acos(clamp(_v2.x * f.dir.x + _v2.z * f.dir.z, -1, 1));
       const turn = yawErr > req.yawTol;
-      if (!(behind || far || turn)) continue;
-      const score = (behind ? 1 : 0) + _d.length() + yawErr * 0.3;
+      if (!(behind || far || turn || emergency || (req.auto < 0.5 && dl >= 0.3))) continue;
+      const score = (behind ? 1 : 0) + (emergency ? 2 : 0) + dl + yawErr * 0.3;
       if (score > wantScore) {
         wantScore = score;
         want = i;
+        urgent = emergency || (req.auto < 0.5 && dl >= 0.3);
       }
     }
     if (want >= 0) {
@@ -299,8 +428,14 @@ export class Stepper {
       const o = this.feet[1 - want];
       // walking needs a moment of double support; running has a flight phase
       const runK = ramp(speed, 1.6, 3.2);
-      const fly = speed > 2 && o.swinging && o.t > lerp(0.8, 0.5, runK);
-      if ((!o.swinging && o.ground > lerp(0.05, 0, runK)) || fly) this.lift(f, req, speed, speed > 0.25 ? g.swing : 0.22);
+      // (a foot out of reach goes as soon as the other is well on its way:
+      // a short flight, and the other foot is hurried down)
+      const fly = o.swinging && (urgent ? o.t > 0.3 : speed > 2 && o.t > lerp(0.8, 0.5, runK));
+      if (urgent && o.swinging && !fly) o.dur = Math.max(0.16, o.dur * 0.92);
+      if ((!o.swinging && o.ground > lerp(0.05, 0, runK)) || fly) {
+        this.lift(f, req, speed, speed > 0.25 ? clamp(g.swing, 0.16, 0.3) : 0.22);
+        f.own = usePhase; // outside the gait's beat: its own clock
+      }
     }
     this.bobPhase = bob;
     this.stepping = stepping;
@@ -313,12 +448,15 @@ export class Stepper {
       o.dir.y = 0;
       o.dir.normalize();
       o.pitch = f.pitch;
+      this.support[i] = supportOf(f);
     }
   }
 
   lift(f, req, speed, dur) {
     f.swinging = true;
     f.forced = false;
+    f.own = false;
+    f.s0 = 0;
     f.t = 0;
     f.dur = dur;
     f.height = speed > 0.25 ? req.stepHeight : 0.045;
@@ -329,6 +467,32 @@ export class Stepper {
     f.fromPitch = f.pitch;
     f.to.copy(f.plant);
     f.toDir.copy(f.dir);
+  }
+
+  // A swing foot whose straight path would brush the other foot bends round
+  // it (the legs never pass through each other).
+  passAround(f, o, e) {
+    const ax = f.from.x;
+    const az = f.from.z;
+    const bx = f.to.x - ax;
+    const bz = f.to.z - az;
+    const L2 = bx * bx + bz * bz;
+    if (L2 < 1e-4) return;
+    const ox = o.cur.x - ax;
+    const oz = o.cur.z - az;
+    const u = (ox * bx + oz * bz) / L2;
+    if (u <= 0.05 || u >= 0.95) return;
+    const L = Math.sqrt(L2);
+    // signed distance of the other foot from the path (left of travel +)
+    const side = (bx * oz - bz * ox) / L;
+    const gap = PASS_GAP - Math.abs(side);
+    if (gap <= 0) return;
+    // most where the foot passes it, nothing at lift-off and landing
+    const bump = e < u ? Math.sin((0.5 * Math.PI * e) / u) : Math.sin((0.5 * Math.PI * (1 - e)) / (1 - u));
+    const k = (side >= 0 ? -1 : 1) * gap * bump;
+    // perpendicular to the path, away from the other foot
+    f.cur.x += (-bz / L) * k;
+    f.cur.z += (bx / L) * k;
   }
 
   // Entering the phase-driven gait: continue from whatever the feet are doing.
@@ -377,16 +541,17 @@ export class Stepper {
     }
   }
 
-  // Shuffle steps must not cross: keep the hitting-side foot on its side.
+  // Steps must not cross: keep the hitting-side foot on its side of the hip
+  // frame's lateral axis (the hips turn toward the run, so running and
+  // crossover steps still land one in front of the other).
   antiCross(i, root, req) {
-    if (req.shuffle < 0.4) return;
     const f = this.feet[i];
     const o = this.feet[1 - i];
     root.worldToBody(f.to, _v);
     root.worldToBody(o.swinging ? o.to : o.plant, _v2);
     const side = i === 0 ? 1 : -1;
     const gap = (_v.x - _v2.x) * req.lat.x + (_v.z - _v2.z) * req.lat.z;
-    const minGap = 0.22;
+    const minGap = lerp(0.13, 0.22, clamp(req.shuffle * 1.5, 0, 1));
     if (side * gap < minGap) {
       _v.addScaledVector(req.lat, side * minGap - gap);
       root.bodyToWorld(_v, f.to);
@@ -522,7 +687,8 @@ export class BaseLayer {
         this.hopRequested = Math.max(0.08, 0.2 - sp);
       }
       const flight = (sp - 0.05) / 0.15;
-      if (flight > 0 && flight < 1) splitLift = 0.065 * Math.sin(Math.PI * flight);
+      // (0.15 s of flight is a ~3 cm hop: g t^2 / 8)
+      if (flight > 0 && flight < 1) splitLift = 0.035 * Math.sin(Math.PI * flight);
       splitDip = 0.015 * Math.exp(-(((sp - 0.02) / 0.03) ** 2)) + 0.055 * Math.exp(-(((sp - 0.27) / 0.08) ** 2));
     }
     this.lastSplit = sp;
@@ -554,7 +720,8 @@ export class BaseLayer {
     const fz = Math.cos(this.hipYaw);
     const stride = Math.max(0.3, this.req.gait.stride * 0.5);
     c.armSwing = clamp(((f1.x - f0.x) * fx + (f1.z - f0.z) * fz) / stride, -1, 1) * ramp(speed, 0.2, 1.0);
-    const bobAmp = lerp(0.012, -0.03, this.run) * ramp(speed, 0.3, 1.2);
+    // walking rides up over the planted leg; running dips through each stance
+    const bobAmp = lerp(0.012, -0.03, this.run * (1 - this.walkGait)) * ramp(speed, 0.3, 1.2);
     c.bob = bobAmp * stepper.bobPhase + splitLift;
     let total = 0;
     for (let mi = 0; mi < MODES.length; mi++) {
@@ -605,6 +772,8 @@ export class BaseLayer {
     gaitTiming(speed, this.shuffle, this.walkGait, r.gait);
     r.stepHeight = lerp(lerp(0.07, 0.05, this.shuffle), 0.26, this.run * ramp(speed, 2, 4.5));
     r.stepHeight = lerp(r.stepHeight, 0.06, this.walkGait);
+    // running has no double support: the stance cap only binds at a walk
+    r.maxStance = lerp(r.maxStance, 1.6, ramp(speed, 2.0, 4.0));
   }
 
   requestFor(mode, r, speed) {
@@ -615,6 +784,7 @@ export class BaseLayer {
     r.auto = 1;
     r.tol = 0.09;
     r.yawTol = 32 * DEG;
+    r.maxStance = 1.0;
     if (mode === 'serveReady') {
       const s = SERVE_STANCE;
       r.rest[0].set(s.back.x, 0, s.back.z);

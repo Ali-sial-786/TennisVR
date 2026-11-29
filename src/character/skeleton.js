@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { BODY } from './strokeSpec.js';
 import { RACKET } from '../racket/racketSpec.js';
-import { solveTwoBone, quatFromYZ, quatYPR, quatYPRBuffered, YPR, quatPelvis, quatSpine, quatChest, clamp } from './ik.js';
+import { solveTwoBone, quatFromYZ, quatYPR, quatYPRBuffered, YPR, quatPelvis, quatSpine, quatChest, clamp, smooth01 } from './ik.js';
 
 const H = BODY.height / 1.85; // everything below is for 1.85 m, scaled to BODY.height
 
@@ -379,6 +379,30 @@ const CUP_TWIST = 100 * (Math.PI / 180); // most the forearm turns to cup a ball
 const CUP_TILT_OK = 25 * (Math.PI / 180); // palm this close to facing up is enough
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
+// Legs and pelvis height.
+export const LEG_REACH = (DIM.thigh + DIM.shin) * 0.985; // hip to ankle with a soft knee
+const LEG_FULL = (DIM.thigh + DIM.shin) * 0.995; // hip to ankle, straight leg
+// Lowest the pelvis origin (about hip-joint height) ever goes: a full lunge
+// with the front thigh about horizontal puts it near 0.5 m.
+export const PELVIS_FLOOR = 0.48;
+// Knee joint centre never closer to the court than this (the kneecap stays
+// ~15 cm clear: a deep lunge, never a kneel).
+export const KNEE_FLOOR = 0.2;
+const HEEL_MAX = 1.15; // rad: most a planted foot rolls up onto its toes
+const HEEL_REACH = 0.85; // rad: toe-off a trailing foot may use instead of the hips dropping
+const HEEL_RATE = 9; // rad/s: fastest the drawn heel lift changes
+// heel lift every supporting foot may use (the owner sets JUMP_HEEL[0]
+// through a jump's leg drive: up onto the toes before take-off)
+export const JUMP_HEEL = new Float64Array(1);
+const _feet = [null, null];
+export const PELVIS_VMAX = 1.0; // m/s: default pelvis rate limit (1.1 cm a frame at 90 Hz)
+const _qPel = new THREE.Quaternion();
+const _kc = new THREE.Vector3();
+const _ku = new THREE.Vector3();
+const _kw = new THREE.Vector3();
+const _ka = new THREE.Vector3();
+const _fp = new FootState(1);
+
 // Chest frame (origin + orientation, body space) for a pose, without the leg
 // clamp. Layers use it to place chest-relative keys (racket held in front...).
 const _tq = new THREE.Quaternion();
@@ -421,6 +445,17 @@ export class SkeletonSolver {
     this.hitReach = 0; // |shoulder - wrist target| / arm length
     this.offReach = 0;
     this.ankles = [new THREE.Vector3(), new THREE.Vector3()];
+    // pelvis height state (see preparePelvis)
+    this.pelvisY = DIM.pelvisHeight;
+    this.pelvisTarget = DIM.pelvisHeight;
+    this.pelvisInit = false;
+    this.pelvisVMax = PELVIS_VMAX;
+    this.prepared = false; // preparePelvis ran for this solve
+    this.footPitch = [0, 0]; // foot pitch as drawn (heel lifted to reach)
+    this.heelExtra = [0, 0]; // the heel lift added to the stepper's pitch
+    this.support = null; // the feet's support weights (preparePelvis)
+    this.knees = [new THREE.Vector3(), new THREE.Vector3()];
+    this.ankleErr = [0, 0]; // how far each drawn ankle is from its target (leg too short)
     // wrist limit state: smoothed elbow swivel (rad) per arm, and the excess
     // left after swivel (and, for a free off hand, re-aiming the hand)
     this.swivel = [0, 0];
@@ -454,31 +489,84 @@ export class SkeletonSolver {
   }
 
   // How far the pelvis must come down so both legs reach their ankles.
-  static legDrop(p, ankles, pelvisQuat) {
-    const legMax = (DIM.thigh + DIM.shin) * 0.985;
+  // Continuous in everything: each leg counts with its support weight (1 on
+  // the ground, fading to 0 through a step's lift-off and back at landing,
+  // see Stepper.support), and a foot beyond horizontal reach asks for the
+  // pelvis at its own height instead of being ignored. (The caller limits
+  // the result: PELVIS_FLOOR, and the heel lift in solve() for the rest.)
+  // feet (optional): with the FootStates, a foot trailing behind the hip may
+  // roll up onto its toes (toe-off) rather than pull the hips down; solve()
+  // then lifts that heel just enough.
+  static legDrop(p, ankles, pelvisQuat, support = null, feet = null) {
+    const legMax = LEG_REACH;
     let drop = 0;
     for (let i = 0; i < 2; i++) {
+      const w = support ? support[i] : 1;
+      if (!(w > 0)) continue;
       const side = i === 0 ? 1 : -1;
       _hip.set(side * DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2]).applyQuaternion(pelvisQuat).add(p.pelvis);
       const a = ankles[i];
-      if (a.y > 0.26) continue; // a foot in the air does not hold the body down
-      const dx = _hip.x - a.x;
-      const dz = _hip.z - a.z;
-      const horiz2 = dx * dx + dz * dz;
-      if (horiz2 < legMax * legMax) {
-        const maxY = a.y + Math.sqrt(legMax * legMax - horiz2);
-        if (_hip.y > maxY) drop = Math.max(drop, _hip.y - maxY);
+      let dx = _hip.x - a.x;
+      let dz = _hip.z - a.z;
+      let maxY = a.y + Math.sqrt(Math.max(0, legMax * legMax - dx * dx - dz * dz));
+      if (feet) {
+        const f = feet[i];
+        // how far the ankle trails the hip along the foot
+        const behind = dx * f.dir.x + dz * f.dir.z;
+        const allow = Math.max(HEEL_REACH * smooth01((behind - 0.1) / 0.3), JUMP_HEEL[0]);
+        if (allow > f.pitch + 0.02) {
+          _fp.ball.copy(f.ball);
+          _fp.dir.copy(f.dir);
+          for (let k = 1; k <= 2; k++) {
+            _fp.pitch = f.pitch + ((allow - f.pitch) * k) / 2;
+            SkeletonSolver.ankleOf(_fp, _ka);
+            dx = _hip.x - _ka.x;
+            dz = _hip.z - _ka.z;
+            const y = _ka.y + Math.sqrt(Math.max(0, legMax * legMax - dx * dx - dz * dz));
+            if (y > maxY) maxY = y;
+          }
+        }
       }
+      const d = (_hip.y - maxY) * w;
+      if (d > drop) drop = d;
     }
     return drop;
   }
 
-  static footQuat(foot, out) {
+  // Final pelvis height for this frame (sets this.pelvisY): the layers'
+  // height, lowered so the supporting legs reach their feet, never below
+  // PELVIS_FLOOR, and rate-limited to this.pelvisVMax (m/s). The limiter has
+  // no lag while the target moves slower than that, so authored motion
+  // (knee bends, the serve's leg drive) is followed exactly; what it removes
+  // is any step a layer change or a foot landing would put into one frame.
+  // snap: take the target as is (first frame, teleport).
+  preparePelvis(p, footHit, footOff, support, dt, snap) {
+    SkeletonSolver.ankleOf(footHit, this.ankles[0]);
+    SkeletonSolver.ankleOf(footOff, this.ankles[1]);
+    quatPelvis(p, _qPel);
+    this.support = support;
+    _feet[0] = footHit;
+    _feet[1] = footOff;
+    let target = p.pelvis.y - SkeletonSolver.legDrop(p, this.ankles, _qPel, support, _feet);
+    if (target < PELVIS_FLOOR) target = PELVIS_FLOOR;
+    this.pelvisTarget = target;
+    if (snap || !this.pelvisInit || !(dt > 0)) {
+      if (snap || !this.pelvisInit) this.pelvisY = target;
+      this.pelvisInit = true;
+      return this.pelvisY;
+    }
+    const lim = this.pelvisVMax * dt;
+    const d = target - this.pelvisY;
+    this.pelvisY += d > lim ? lim : d < -lim ? -lim : d;
+    return this.pelvisY;
+  }
+
+  static footQuat(foot, out, pitch = foot.pitch) {
     _v.set(foot.dir.x, 0, foot.dir.z);
     if (_v.lengthSq() < 1e-8) _v.set(0, 0, 1);
     _v.normalize();
     _qYaw.setFromAxisAngle(_Y, Math.atan2(_v.x, _v.z));
-    _qPitch.setFromAxisAngle(_X, foot.pitch);
+    _qPitch.setFromAxisAngle(_X, pitch);
     return out.copy(_qYaw).multiply(_qPitch);
   }
 
@@ -488,12 +576,13 @@ export class SkeletonSolver {
     const quat = this.quat;
 
     // --- feet first: the pelvis may not sit higher than the legs can reach
-    SkeletonSolver.ankleOf(footHit, this.ankles[0]);
-    SkeletonSolver.ankleOf(footOff, this.ankles[1]);
+    // (the owner normally ran preparePelvis with the feet's support weights
+    // and its frame time; standalone use: both feet support, no limiter)
+    if (!this.prepared) this.preparePelvis(p, footHit, footOff, null, 0, true);
+    this.prepared = false;
     quatPelvis(p, quat[BONE.pelvis]);
     pos[BONE.pelvis].copy(p.pelvis);
-    // (capped: a foot that is simply too far gets dragged by the stepper)
-    pos[BONE.pelvis].y -= Math.min(0.26, SkeletonSolver.legDrop(p, this.ankles, quat[BONE.pelvis]));
+    pos[BONE.pelvis].y = this.pelvisY;
 
     // --- trunk FK
     const P = pos[BONE.pelvis];
@@ -570,16 +659,105 @@ export class SkeletonSolver {
       const bT = i === 0 ? BONE.thighHit : BONE.thighOff;
       _hip.set(side * DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2]).applyQuaternion(QP).add(P);
       const a = this.ankles[i];
+      // a leg that cannot reach its foot (the pelvis is held up by the floor
+      // or the rate limit) rolls the foot up onto its toes about the ball of
+      // the foot, which stays where it is planted
+      // (feet that bear weight only; the extra lift is rate-limited so the
+      // drawn ankle never jumps)
+      let need = foot.pitch;
+      const sup = this.support ? this.support[i] : 1;
+      if (sup > 0.5 && _hip.distanceTo(a) > LEG_FULL && need < HEEL_MAX) {
+        _fp.ball.copy(foot.ball);
+        _fp.dir.copy(foot.dir);
+        _fp.pitch = HEEL_MAX;
+        SkeletonSolver.ankleOf(_fp, _ka);
+        if (_hip.distanceTo(_ka) <= LEG_FULL) {
+          let lo = need;
+          let hi = HEEL_MAX;
+          for (let it = 0; it < 7; it++) {
+            _fp.pitch = (lo + hi) * 0.5;
+            SkeletonSolver.ankleOf(_fp, _ka);
+            if (_hip.distanceTo(_ka) > LEG_FULL) lo = _fp.pitch;
+            else hi = _fp.pitch;
+          }
+          need = hi;
+        } else {
+          // cannot reach at all: the lift that brings the ankle closest
+          let bestD = _hip.distanceTo(a);
+          const p0 = need;
+          for (let k = 1; k <= 4; k++) {
+            _fp.pitch = p0 + ((HEEL_MAX - p0) * k) / 4;
+            SkeletonSolver.ankleOf(_fp, _ka);
+            const d = _hip.distanceTo(_ka);
+            if (d < bestD) {
+              bestD = d;
+              need = _fp.pitch;
+            }
+          }
+        }
+      }
+      let extra = need - foot.pitch;
+      if (this.dt < 0.5) extra = clamp(extra, this.heelExtra[i] - HEEL_RATE * this.dt, this.heelExtra[i] + 2.2 * HEEL_RATE * this.dt);
+      if (extra < 0) extra = 0;
+      this.heelExtra[i] = extra;
+      const pitch = foot.pitch + extra;
+      if (extra > 0) {
+        _fp.ball.copy(foot.ball);
+        _fp.dir.copy(foot.dir);
+        _fp.pitch = pitch;
+        SkeletonSolver.ankleOf(_fp, a);
+      }
+      this.footPitch[i] = pitch;
       // knee points along the foot, a little outward
       _pole.addVectors(_hip, a).multiplyScalar(0.5).addScaledVector(foot.dir, 0.6);
       _pole.x += side * 0.08;
       solveTwoBone(_hip, a, DIM.thigh, DIM.shin, _pole, _mid, _end);
+      this.ankleErr[i] = _end.distanceTo(a);
+      if (_mid.y < KNEE_FLOOR) this.liftKnee(side, _hip, _end, _mid, _pole);
+      this.knees[i].copy(_mid);
       this.setLimb(bT, _hip, _mid, _pole, 1);
       this.setLimb(bT + 1, _mid, _end, _pole, 1);
       // foot at the reached ankle
       pos[bT + 2].copy(_end);
-      SkeletonSolver.footQuat(foot, quat[bT + 2]);
+      SkeletonSolver.footQuat(foot, quat[bT + 2], pitch);
     }
+  }
+
+  // Knee about to touch the court (a deep lunge): turn it about the
+  // hip-ankle axis, outward, until it clears KNEE_FLOOR (or as high as it
+  // goes). Rewrites knee and pole (a point on the side the knee bends to).
+  liftKnee(side, hip, ankle, knee, pole) {
+    _ka.subVectors(ankle, hip);
+    const L = _ka.length();
+    if (L < 1e-6) return;
+    _ka.divideScalar(L);
+    _kc.copy(hip).addScaledVector(_ka, _ku.subVectors(knee, hip).dot(_ka)); // circle centre
+    _ku.subVectors(knee, _kc);
+    const h = _ku.length();
+    if (h < 1e-6) return;
+    _ku.divideScalar(h);
+    _kw.crossVectors(_ka, _ku); // knee(th) = c + h (cos th u + sin th w)
+    const A = _ku.y;
+    const B = _kw.y;
+    const Rr = Math.sqrt(A * A + B * B);
+    if (Rr < 1e-6) return;
+    const k = (KNEE_FLOOR - _kc.y) / h;
+    const base = Math.atan2(B, A); // the highest knee
+    let th;
+    if (k >= Rr) th = base;
+    else {
+      const off = Math.acos(clamp(k / Rr, -1, 1));
+      const t1 = wrapAngle(base - off);
+      const t2 = wrapAngle(base + off);
+      // prefer the solution that turns the knee outward (body +x side * side)
+      const x1 = side * (Math.cos(t1) * _ku.x + Math.sin(t1) * _kw.x);
+      const x2 = side * (Math.cos(t2) * _ku.x + Math.sin(t2) * _kw.x);
+      th = x1 >= x2 ? t1 : t2;
+    }
+    const c = Math.cos(th);
+    const s = Math.sin(th);
+    knee.copy(_kc).addScaledVector(_ku, h * c).addScaledVector(_kw, h * s);
+    pole.copy(knee).sub(_kc).add(knee);
   }
 
   // Hand orientation and wrist target of arm i for a regrip angle (the

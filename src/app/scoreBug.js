@@ -13,6 +13,7 @@ const CSS = `
 #scorebug .sv{width:9px;height:9px;border-radius:50%;background:transparent;flex:none}
 #scorebug .sv.on{background:#d9f23e;box-shadow:0 0 8px rgba(217,242,62,.7)}
 #scorebug .nm{flex:1;font-weight:800;letter-spacing:.04em}
+#scorebug .nm small{margin-left:6px;font-size:10px;font-weight:700;letter-spacing:.1em;color:#93a1b3}
 #scorebug .st{min-width:16px;text-align:center;color:#c9d3e0;font-variant-numeric:tabular-nums}
 #scorebug .pt{min-width:38px;text-align:center;padding:4px 6px;border-radius:6px;background:#d9f23e;color:#10160a;font-weight:900;font-variant-numeric:tabular-nums}
 #scorebug .in{padding:7px 12px;font-size:12px;color:#c5cfdb;background:rgba(0,0,0,.25);display:flex;justify-content:space-between;gap:12px}
@@ -59,7 +60,15 @@ export class ScoreBug {
     for (let i = 0; i < 2; i++) {
       const side = sides[i];
       const r = this.rows[i];
-      r.querySelector('.nm').textContent = (b.names && b.names[side]) || side.toUpperCase();
+      const nm = r.querySelector('.nm');
+      nm.textContent = (b.names && b.names[side]) || side.toUpperCase();
+      // the opponent's level after the name ('MORETTI  PRO')
+      const level = b.names && b.names.levels && b.names.levels[side];
+      if (level) {
+        const tag = nm.ownerDocument.createElement('small');
+        tag.textContent = level;
+        nm.appendChild(tag);
+      }
       r.querySelector('.sv').classList.toggle('on', !!snap && !snap.isOver && snap.server === side);
       r.querySelector('.sets').innerHTML = snap ? snap.sets.map((s) => `<span class="st">${s[i]}</span>`).join('') : '';
       const pt = r.querySelector('.pt');

@@ -102,7 +102,7 @@ You always serve, alternating deuce and ad. Points are played out but not scored
 
 ### Desktop exhibition
 
-- **Players.** Two AI players, the fictional "Lindqvist" and "Okafor", both at pro level, play through the same TennisGame.
+- **Players.** Two AI players, the fictional "Halvorsen" and "Okafor", both at pro level, play through the same TennisGame.
 - **Camera.** High behind the near baseline, in front of the stand's canopy, tracking smoothly. Between points it sometimes cuts to beside the net, the umpire's chair, or a close-up of the server. A close call cuts to a top-down view of the mark.
 - **Graphics.** The TV score bug, and callouts as a lower-third.
 - **Timing.** The sim runs in fixed 1/90 s sub-steps. A new match starts 10 s after match point.

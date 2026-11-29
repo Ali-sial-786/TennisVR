@@ -44,7 +44,7 @@ export class Scoreboard {
     this.height = height;
 
     this.snapshot = null;
-    this.extras = { names: { near: 'YOU', far: 'CPU' }, info: '', sub: '', mode: 'match' };
+    this.extras = { names: { near: 'YOU', far: 'OPPONENT' }, info: '', sub: '', mode: 'match' };
     this.dirty = true;
     this._key = '';
   }
@@ -176,7 +176,17 @@ function paint(g, snap, extras) {
     const name = String((extras.names && extras.names[side]) || side.toUpperCase());
     g.textAlign = 'left';
     g.fillStyle = winner && winner !== side ? C.dim : C.ink;
-    fitText(g, name, nameX, cy + 4, nameMax, 96, 800);
+    const nameW = fitText(g, name, nameX, cy + 4, nameMax, 96, 800);
+    // the opponent's level ('PRO'), small and dim after the name, when it fits
+    const level = extras.names && extras.names.levels && extras.names.levels[side];
+    if (level) {
+      g.font = `700 40px ${FONT}`;
+      const lw = g.measureText(level).width;
+      if (nameW + 22 + lw <= nameMax) {
+        g.fillStyle = C.dim;
+        g.fillText(String(level), nameX + nameW + 22, cy + 4);
+      }
+    }
 
     // games per set, the set in progress is the last column
     for (let i = 0; i < nSets; i++) {
@@ -277,8 +287,10 @@ function fitText(g, text, x, y, maxW, size, weight, align) {
   if (w > maxW && maxW > 0) {
     s = Math.max(24, Math.floor(s * (maxW / w)));
     g.font = `${weight} ${s}px ${FONT}`;
+    w = g.measureText(text).width;
   }
   g.fillText(text, x, y);
+  return w;
 }
 
 function drawBall(g, x, y, r) {

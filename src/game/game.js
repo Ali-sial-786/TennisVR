@@ -58,7 +58,39 @@ export const GAME = Object.freeze({
 });
 
 const SKILL_LABEL = { rookie: 'Beginner', club: 'Club', pro: 'Pro', legend: 'Legend' }; // 'rookie' is shown as Beginner
-const EXHIBITION_NAMES = Object.freeze({ near: 'LINDQVIST', far: 'OKAFOR' });
+const EXHIBITION_NAMES = Object.freeze({ near: 'HALVORSEN', far: 'OKAFOR' });
+
+// Who you play. The CPU opponent is a fictional player per level, named
+// like the exhibition's players (one surname, no real player's), shown with
+// the level where there is room: boards 'MORETTI' with a small 'PRO' tag,
+// menus 'Pro · Moretti'. You are 'YOU' on the boards, and the umpire
+// addresses you as a chair umpire would a player with no name: "Game to
+// you", "Your advantage" (score.callText). docs/dev/reports/audio.md has the
+// whole scheme.
+export const OPPONENTS = Object.freeze({ rookie: 'Pemberton', club: 'Adeyemi', pro: 'Moretti', legend: 'Sandoval' });
+
+export function opponentName(level) {
+  return OPPONENTS[level] || OPPONENTS.club;
+}
+
+export function levelLabel(level) {
+  return SKILL_LABEL[level] || SKILL_LABEL.club;
+}
+
+// Board names ({near, far, levels: {near, far}}: capitals, level tags) and
+// umpire names ({near, far, you}: 'you' names the human's side) for a game.
+export function playerNames({ nearIsHuman = true, difficulty = 'club', names = null } = {}) {
+  if (names) {
+    const cap = (x) => String(x || '').charAt(0).toUpperCase() + String(x || '').slice(1).toLowerCase();
+    return { board: names, voice: { near: cap(names.near), far: cap(names.far), you: nearIsHuman ? NEAR : null } };
+  }
+  if (!nearIsHuman) return { board: { ...EXHIBITION_NAMES }, voice: { near: 'Halvorsen', far: 'Okafor', you: null } };
+  const far = opponentName(difficulty);
+  return {
+    board: { near: 'YOU', far: far.toUpperCase(), levels: { near: '', far: levelLabel(difficulty).toUpperCase() } },
+    voice: { near: 'You', far, you: NEAR },
+  };
+}
 
 // Small, fast, seedable PRNG (mulberry32) so tests and ?seed= runs repeat.
 export function makeRng(seed = 1) {
@@ -130,8 +162,9 @@ export class TennisGame {
       opponentHanded: this.nearIsHuman ? this.hand : opts.nearHanded || 'right', // cooperative aim, backhand targeting
     });
     this.nearAI = this.nearIsHuman ? null : makeAI({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
-    this.names = opts.names || (this.nearIsHuman ? { near: 'YOU', far: `${(SKILL_LABEL[this.difficulty] || 'Club').toUpperCase()} CPU` } : { ...EXHIBITION_NAMES });
-    this.voiceNames = this.nearIsHuman ? { near: 'You', far: 'Opponent' } : { near: 'Lindqvist', far: 'Okafor' };
+    const who = playerNames({ nearIsHuman: this.nearIsHuman, difficulty: this.difficulty, names: opts.names });
+    this.names = who.board;
+    this.voiceNames = who.voice;
 
     this.events = [];
     this.paused = false;
@@ -207,8 +240,10 @@ export class TennisGame {
     if (s.difficulty !== undefined && s.difficulty !== this.difficulty) {
       this.difficulty = s.difficulty;
       this.far.setSkill?.(s.difficulty);
-      if (this.nearIsHuman) {
-        this.names = { ...this.names, far: `${(SKILL_LABEL[s.difficulty] || 'Club').toUpperCase()} CPU` };
+      if (this.nearIsHuman && !this.opts.names) {
+        const who = playerNames({ nearIsHuman: true, difficulty: s.difficulty });
+        this.names = who.board;
+        this.voiceNames = who.voice;
         this._board({ names: this.names });
       }
     }

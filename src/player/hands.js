@@ -1020,7 +1020,9 @@ function rigPose(P) {
   const Q15 = frame(d2, S);
   const q14 = Q13.clone().invert().multiply(Q14);
   const q15 = Q14.clone().invert().multiply(Q15);
-  return { f, tq: [Q13, q14, q15], lm, thumbFlex: flex.slice() };
+  // (lm in a typed array: a number field written every frame can end up
+  // boxed, i.e. a fresh heap number per write)
+  return { f, tq: [Q13, q14, q15], lm: new Float64Array([lm]), thumbFlex: flex.slice() };
 }
 
 // ------------------------------------------------------ the geometry --
@@ -1090,6 +1092,47 @@ function buildGeometry(hand, kind, bind) {
 }
 
 // ------------------------------------------------------------ the rig --
+// out = slerp(a, b, _w[0]) (out may be a). The weight comes through a typed
+// array so the call takes no double (see HandRig.update).
+const _w = new Float64Array(1);
+function slerpW(out, a, b) {
+  const t = _w[0];
+  let bx = b.x;
+  let by = b.y;
+  let bz = b.z;
+  let bw = b.w;
+  let cos = a.x * bx + a.y * by + a.z * bz + a.w * bw;
+  if (cos < 0) {
+    cos = -cos;
+    bx = -bx;
+    by = -by;
+    bz = -bz;
+    bw = -bw;
+  }
+  let ka = 1 - t;
+  let kb = t;
+  if (cos < 0.9995) {
+    const th = Math.acos(cos);
+    const sn = Math.sin(th);
+    ka = Math.sin((1 - t) * th) / sn;
+    kb = Math.sin(t * th) / sn;
+  }
+  let x = ka * a.x + kb * bx;
+  let y = ka * a.y + kb * by;
+  let z = ka * a.z + kb * bz;
+  let w = ka * a.w + kb * bw;
+  const l = Math.sqrt(x * x + y * y + z * z + w * w) || 1;
+  x /= l;
+  y /= l;
+  z /= l;
+  w /= l;
+  // (assigning the private fields: Quaternion's setters call back)
+  out._x = x;
+  out._y = y;
+  out._z = z;
+  out._w = w;
+}
+
 
 // Scratch (the rig's update allocates nothing).
 const _F = new THREE.Matrix4();
@@ -1108,6 +1151,7 @@ const _one = new THREE.Vector3(1, 1, 1);
 // The bones of a hand, its inputs and the 16 skinning matrices (grip space)
 // the shader reads.
 //   setInput(trigger, squeeze, thumbTouch)  the controller, 0..1 analog
+//   readInput({trigger, squeeze, thumb})    the same, per frame (no boxing)
 //   setHolding(bool)                        the serve ball is in this hand
 //   update(dt)                              follow the inputs, pose, write
 //                                           the matrices (no allocation)
@@ -1137,7 +1181,6 @@ export class HandRig {
     this.cup = 0; // 0..1 linear ramp of the ball cup (shown through smoothstep)
     this.angles = new Float64Array(16); // the pose shown: per finger [spread, a1, a2, a3]
     this.thumbQ = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
-    this.thumbLen = 0;
     this.hBall = 1; // the thumb's limit (0..1 of its open -> fist path) with the ball in the hand
     const names = kind === 'racket' ? ['gripLoose', 'grip'] : ['open', 'fist', 'cup'];
     this.poses = {};
@@ -1148,9 +1191,14 @@ export class HandRig {
     this.G = new THREE.Matrix4().set(0, 0, mx, mx * T.x, 0, -1, 0, T.y, 1, 0, 0, T.z, 0, 0, 0, 1);
     const Ginv = this.G.clone().invert();
     // per bone: (bind frame)^-1 x G^-1, so matrix = G x frame x bindInv
-    this.bindInv = [];
     const bind = this.poses[kind === 'racket' ? 'grip' : 'cup'];
-    this._shown = { f: this.angles, tq: this.thumbQ, lm: 0 }; // the pose shown, for _frames
+    this._shown = { f: this.angles, tq: this.thumbQ, lm: new Float64Array(1) }; // the pose shown, for _frames
+    // writes bone b's matrix into the uniform (made once: a closure created
+    // in the frame path is garbage every frame)
+    const out = this.bones;
+    const G = this.G;
+    const inv = (this.bindInv = []);
+    this._writeBone = (b, F) => _K.multiplyMatrices(G, F).multiply(inv[b]).toArray(out, b * 16);
     this._frames(bind, (b, F) => {
       this.bindInv[b] = F.clone().invert().multiply(Ginv);
     });
@@ -1159,27 +1207,42 @@ export class HandRig {
   }
 
   setInput(trigger = 0, squeeze = 0, thumbTouch = false) {
-    this.trigger = clamp(trigger || 0, 0, 1);
-    this.squeeze = clamp(squeeze || 0, 0, 1);
+    this.trigger = Math.min(1, Math.max(0, trigger || 0));
+    this.squeeze = Math.min(1, Math.max(0, squeeze || 0));
     this.thumbTouch = !!thumbTouch;
+  }
+
+  // The same from a controller's button state {trigger, squeeze, thumb}
+  // (XRInput's hand, HumanShell's off / racketButtons; null: released),
+  // without passing numbers (the per-frame path: see update).
+  readInput(src) {
+    if (!src) {
+      this.trigger = this.squeeze = 0;
+      this.thumbTouch = false;
+      return;
+    }
+    this.trigger = Math.min(1, Math.max(0, src.trigger || 0));
+    this.squeeze = Math.min(1, Math.max(0, src.squeeze || 0));
+    this.thumbTouch = !!src.thumb;
   }
 
   setHolding(holding) {
     this.holding = !!holding && this.kind === 'off';
   }
 
-  // the thumb's target from the inputs (see the class comment)
-  _thumbTarget() {
-    if (this.kind === 'racket') return this.squeeze;
-    return Math.max(this.squeeze, 0.6 * this.trigger, this.thumbTouch ? 0.45 : 0);
-  }
-
+  // Per frame. Everything from here down is written so that no call takes
+  // or returns a double: V8 boxes those when it does not inline the call
+  // (it often does not in functions this size), and the Quest's GC then
+  // collects the garbage mid-rally. Blend weights go through _w.
   update(dt) {
     if (dt > 0) {
       const k = 1 - Math.exp(-dt / FINGER_TAU);
       this.t += (this.trigger - this.t) * k;
       this.s += (this.squeeze - this.s) * k;
-      this.h += (this._thumbTarget() - this.h) * k;
+      // the thumb: the racket hand's follows the grip; the off hand's
+      // max(squeeze, 0.6 x trigger, 0.45 resting on the controller)
+      const ht = this.kind === 'racket' ? this.squeeze : Math.max(this.squeeze, 0.6 * this.trigger, this.thumbTouch ? 0.45 : 0);
+      this.h += (ht - this.h) * k;
       if (this.holding) this.cup = Math.min(1, this.cup + dt / CUP_IN);
       else this.cup = Math.max(0, this.cup - dt / CUP_OUT);
     }
@@ -1189,7 +1252,7 @@ export class HandRig {
   snap() {
     this.t = this.trigger;
     this.s = this.squeeze;
-    this.h = this._thumbTarget();
+    this.h = this.kind === 'racket' ? this.squeeze : Math.max(this.squeeze, 0.6 * this.trigger, this.thumbTouch ? 0.45 : 0);
     this.cup = this.holding ? 1 : 0;
     this._pose();
   }
@@ -1199,17 +1262,21 @@ export class HandRig {
     const A = this.angles;
     const P = this.poses;
     const tq = this.thumbQ;
+    const L = this._shown.lm;
+    const t = this.t;
+    const s = this.s;
     if (this.kind === 'racket') {
       const a = P.gripLoose;
       const b = P.grip;
-      for (let i = 0; i < 16; i++) A[i] = lerp(a.f[i], b.f[i], i < 4 ? this.t : this.s);
-      for (let k = 0; k < 3; k++) tq[k].slerpQuaternions(a.tq[k], b.tq[k], this.s);
-      this.thumbLen = lerp(a.lm, b.lm, this.s);
+      for (let i = 0; i < 16; i++) A[i] = a.f[i] + (b.f[i] - a.f[i]) * (i < 4 ? t : s);
+      _w[0] = s;
+      for (let k = 0; k < 3; k++) slerpW(tq[k], a.tq[k], b.tq[k]);
+      L[0] = a.lm[0] + (b.lm[0] - a.lm[0]) * s;
     } else {
       const o = P.open;
       const f = P.fist;
       const c = P.cup;
-      for (let i = 0; i < 16; i++) A[i] = lerp(o.f[i], f.f[i], i < 4 ? this.t : this.s);
+      for (let i = 0; i < 16; i++) A[i] = o.f[i] + (f.f[i] - o.f[i]) * (i < 4 ? t : s);
       let h = this.h;
       if (this.holding) {
         // the ball is in the way: nothing closes past the cup
@@ -1218,13 +1285,16 @@ export class HandRig {
         for (let i = 0; i < 16; i++) if (i % 4 === 0 || A[i] > c.f[i]) A[i] = c.f[i];
         if (h > this.hBall) h = this.hBall;
       }
-      for (let k = 0; k < 3; k++) tq[k].slerpQuaternions(o.tq[k], f.tq[k], h);
-      this.thumbLen = lerp(o.lm, f.lm, h);
-      const w = smooth(this.cup);
+      _w[0] = h;
+      for (let k = 0; k < 3; k++) slerpW(tq[k], o.tq[k], f.tq[k]);
+      L[0] = o.lm[0] + (f.lm[0] - o.lm[0]) * h;
+      const u = Math.min(1, Math.max(0, this.cup));
+      const w = u * u * (3 - 2 * u);
       if (w > 0) {
-        for (let i = 0; i < 16; i++) A[i] = lerp(A[i], c.f[i], w);
-        for (let k = 0; k < 3; k++) tq[k].slerp(c.tq[k], w);
-        this.thumbLen = lerp(this.thumbLen, c.lm, w);
+        for (let i = 0; i < 16; i++) A[i] += (c.f[i] - A[i]) * w;
+        _w[0] = w;
+        for (let k = 0; k < 3; k++) slerpW(tq[k], tq[k], c.tq[k]);
+        L[0] += (c.lm[0] - L[0]) * w;
       }
       if (this.holding) this._ballContact();
     }
@@ -1241,7 +1311,7 @@ export class HandRig {
   _frames(pose, fn) {
     const f = pose.f;
     const tq = pose.tq;
-    const lm = pose.lm;
+    const lm = pose.lm[0];
     // (plain element arithmetic: a Vector3 / Matrix4 method taking doubles,
     // left un-inlined in a function this size, boxes them: garbage)
     const e = _F.elements;
@@ -1311,12 +1381,8 @@ export class HandRig {
   }
 
   _write() {
-    const out = this.bones;
-    const G = this.G;
-    const inv = this.bindInv;
-    _K.identity().toArray(out, 0);
-    this._shown.lm = this.thumbLen;
-    this._frames(this._shown, this._writeBone || (this._writeBone = (b, F) => _K.multiplyMatrices(G, F).multiply(inv[b]).toArray(out, b * 16)));
+    _K.identity().toArray(this.bones, 0);
+    this._frames(this._shown, this._writeBone);
   }
 
   // CPU skinning of vertex i (tests, previews, bounds): out in grip space.

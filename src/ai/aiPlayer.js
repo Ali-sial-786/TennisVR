@@ -48,7 +48,7 @@ import { solveToss, SolveJob } from '../physics/shotSolver.js';
 import { spinComponents } from '../physics/flight.js';
 import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
 import { resolveProfile, surfaceId, COOPERATIVE } from './profiles.js';
-import { steer, makeSteer, clampTarget, timeToReachInto } from './movement.js';
+import { steer, makeSteer, clampTarget, timeToReachInto, BRAKE_USE } from './movement.js';
 import { planIntercept, makePlan, judgeLanding, heightNorm } from './intercept.js';
 import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, pressureOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
 import { servePosition, returnPosition, recoveryPosition, estimateOpponentContact, netYaw, wrapAngle, yawToward } from './tactics.js';
@@ -61,6 +61,10 @@ export const AI_TUNING = {
   hitTolerance: 0.15, // m: the real ball must be this close to the planned contact
   splitLead: 0.19, // s: the hop starts this long before the opponent's contact (lands at it)
   splitShow: 0.5, // s the split step stays reported in the pose
+  splitSettle: 0, // s: slowed down this long before the hop starts ...
+  splitSpeed: 1.0, // m/s: ... to at most this speed (a check step, not a run)
+  splitSpeedNet: 1.6, // m/s: closing in on the net: a check step, still moving in
+  netReaction: 0.75, // reaction x this at the net (volleys are reflexes)
   resyncTolerance: 0.05, // m: re-predict when the ball strays this far from the prediction
   predictTime: 4.5, // s of flight predicted
   feedToss: 0.55, // s from the feed toss to contact
@@ -77,6 +81,7 @@ const _hs = new THREE.Vector3();
 const _zero = new THREE.Vector3();
 const _sc = {};
 const _ttr = new Float64Array(1);
+const _prevFeet = new THREE.Vector3();
 
 export class AIPlayer {
   constructor({ side = FAR, skill = 'club', surface = 'hard', handed = 'right', rng = Math.random, cooperative = false, opponentHanded = 'right' } = {}) {
@@ -157,7 +162,14 @@ export class AIPlayer {
     this._leave = false;
     this._sliceBias = 0;
     this._fhBias = 0;
-    this._me = { side: this.side, handed: this.handed, position: this.pose.position, velocity: this.pose.velocity, prof: this.prof, opts: { allowVolley: true, serveReturn: false, sliceBias: 0, forehandBias: 0, onlyType: null, prepStart: 0 }, burst: false };
+    // approach: decided when a short ball is read (the roll is drawn with the
+    // other per-ball draws so the rng order never depends on the situation)
+    this._approachRoll = 1;
+    this._approach = false;
+    this._approachDecided = false;
+    this._oppVx = 0; // the opponent's smoothed velocity (m/s), from their positions
+    this._oppVz = 0;
+    this._me = { side: this.side, handed: this.handed, position: this.pose.position, velocity: this.pose.velocity, prof: this.prof, opts: { allowVolley: true, serveReturn: false, sliceBias: 0, forehandBias: 0, onlyType: null, prepStart: 0, approach: false, rushing: false, prevFeet: null }, burstLeft: 0 };
     this._feedHit = false;
 
     // stroke in progress
@@ -174,7 +186,7 @@ export class AIPlayer {
     this._solveFrom = new THREE.Vector3();
     this._sit = makeSituation();
     this._sit.opp = this._oppPos;
-    this._pr = { stretchFrac: 0, runFrac: 0, lateFrac: 0, heightN: 0, incomingKmh: 0, speed: 0, meanSpeed: 1, margin: 2 };
+    this._pr = { stretchFrac: 0, runFrac: 0, lateFrac: 0, heightN: 0, incomingKmh: 0, speed: 0, meanSpeed: 1, margin: 2, volley: false };
     this._sd = { dir: 0, elev: 0, speed: 0, spin: 0 };
 
     // recovery
@@ -223,6 +235,8 @@ export class AIPlayer {
     this.skill = ['rookie', 'club', 'pro', 'legend'].includes(skill) ? skill : 'club';
     this.prof = resolveProfile(this.skill, surfaceId(this.surface));
     if (this._me) this._me.prof = this.prof;
+    // the legs' limits as the steering brakes (for "can it still stop there?")
+    this._limBrake = { maxSpeed: this.prof.maxSpeed, accel: this.prof.accel, decel: BRAKE_USE * this.prof.decel };
   }
 
   setSurface(surface) {
@@ -257,6 +271,11 @@ export class AIPlayer {
     if (this._serving || this.mode !== 'rally' || !this._receiving || this._incoming) return false;
     const p = this.pose.position;
     return hypot2(p.x - this._base.x, p.z - this._base.z) < 0.3 && this.pose.velocity.length() < 0.3;
+  }
+
+  // Coming to the net after its last shot (approach, serve and volley).
+  get netRushing() {
+    return this._netRush;
   }
 
   // Server standing at the line with the ball, waiting for ctx.canServe.
@@ -368,7 +387,16 @@ export class AIPlayer {
     const now = ctx.time;
     this.time = now;
     this._frame++;
-    if (ctx.opponentPosition) this._oppPos.copy(ctx.opponentPosition);
+    if (ctx.opponentPosition) {
+      // the opponent's velocity, smoothed (teleports between points clipped)
+      const o = ctx.opponentPosition;
+      const k = Math.min(1, dt / 0.12);
+      const vx = Math.max(-8, Math.min(8, (o.x - this._oppPos.x) / dt));
+      const vz = Math.max(-8, Math.min(8, (o.z - this._oppPos.z) / dt));
+      this._oppVx += k * (vx - this._oppVx);
+      this._oppVz += k * (vz - this._oppVz);
+      this._oppPos.copy(o);
+    }
     const live = ctx.ballLive !== false && ctx.phase !== 'over';
 
     // planning spread over frames: the prediction's next slice
@@ -701,10 +729,13 @@ export class AIPlayer {
       const cap = following ? p.maxSpeed * p.followSpeed : p.maxSpeed;
       // brake into the spot only if the player can still stop there before
       // contact; otherwise run through it and hit on the run
-      timeToReachInto(pose.position, pose.velocity, pl.feet, p, true, _ttr);
+      timeToReachInto(pose.position, pose.velocity, pl.feet, this._limBrake, true, _ttr);
       const tBal = _ttr[0];
       const tLeft = this._contactT - now;
-      if (tBal <= tLeft) {
+      if (tBal <= tLeft || pl.gated) {
+        // arrive set: stopped, setTime early when there is slack (a gated
+        // chase - a ball this player won't sprint through - also brakes in,
+        // and only plays it if it ends up within reach)
         this._targetT = this._contactT - Math.min(p.setTime, Math.max(0, tLeft - tBal));
         this._vCap = cap;
         this._eager = 0.6;
@@ -740,8 +771,14 @@ export class AIPlayer {
         this._goTo(pose.position, true);
       } else {
         const urgent = this._netRush || this._oppContactT - now < 0.6;
-        const cap = p.maxSpeed * (this._netRush ? 1 : urgent ? Math.min(1, p.recoverSpeed + 0.2) : p.recoverSpeed);
-        this._targetT = Math.max(now + 0.2, this._oppContactT - 0.1);
+        let cap = p.maxSpeed * (this._netRush ? 1 : urgent ? Math.min(1, p.recoverSpeed + 0.2) : p.recoverSpeed);
+        // be (nearly) still for the split step as the opponent strikes: slow
+        // down in time wherever the recovery has got to by then
+        // (closing in on the net, the split is a check step: slower, not still)
+        const tSplit = this._oppContactT - AI_TUNING.splitLead - (this._netRush ? 0 : AI_TUNING.splitSettle);
+        const vSplit = BRAKE_USE * p.decel * Math.max(0, tSplit - now) + (this._netRush ? AI_TUNING.splitSpeedNet : AI_TUNING.splitSpeed);
+        if (vSplit < cap) cap = vSplit;
+        this._targetT = Math.max(now + 0.2, tSplit);
         this._vCap = cap;
         this._eager = 0.6;
         this._goTo(this._base, true);
@@ -832,7 +869,7 @@ export class AIPlayer {
   _computeBase(g) {
     const o = this._oppContact;
     const p = this.prof;
-    if (this._netRush) recoveryPosition(this.side, o.x, o.z, -(COURT.halfLength - 2.8), 1, this._base);
+    if (this._netRush) recoveryPosition(this.side, o.x, o.z, -(COURT.halfLength - p.netDepth), 1, this._base);
     else {
       recoveryPosition(this.side, o.x, o.z, p.baseDepth, p.positioning, this._base);
       this._base.x += 0.15 * (1 - p.positioning) * g;
@@ -858,11 +895,13 @@ export class AIPlayer {
     }
     this._splitArmed = false;
     this._receiving = false;
-    const rx = Math.max(0.1, drawPair(this.rng, p.reaction)) * (serve ? 0.8 : 1);
+    // returns and volleys at the net are reflexes off a split step: quicker
+    const atNet = zSign(this.side) * this.pose.position.z < COURT.serviceLine + 1.5;
+    const rx = Math.max(0.1, drawPair(this.rng, p.reaction)) * (serve ? 0.8 : atNet ? AI_TUNING.netReaction : 1);
     this._reactAt = t0 + rx + extra;
     // a well-timed split step loads the legs: explosive first step
     this._burstUntil = extra < 0.03 ? this._reactAt + p.burstTime : -Infinity;
-    this._me.burst = this._burstUntil > 0;
+
     this._incoming = true;
     this._planState = 'react';
     this._frozen = false;
@@ -874,6 +913,29 @@ export class AIPlayer {
     this._judgeIncoming(serve);
     this._sliceBias = this.rng() < p.sliceRate ? 0.45 : 0;
     this._fhBias = this.rng() < p.runAround ? 0.3 : 0;
+    this._approachRoll = this.rng();
+    this._approach = false;
+    this._approachDecided = false;
+  }
+
+  // Come in behind this ball? A short rally ball (judged to bounce at least
+  // approachDepth inside the baseline) against an opponent who is back, and
+  // the profile's netRush roll. The plan then prefers taking it early, inside
+  // the court; the shot itself is chosen at the freeze (chooseIntent).
+  _approachTest() {
+    const p = this.prof;
+    const j = this._judge;
+    if (this._predServe || this.cooperative || this._leave || !j.lands || !j.position) return false;
+    const zs = zSign(this.side);
+    const depthIn = COURT.halfLength - zs * j.position.z;
+    const oppDepth = -zs * this._oppPos.z;
+    const myDepth = zs * this.pose.position.z;
+    return depthIn >= p.approachDepth && oppDepth > COURT.serviceLine + 2 && myDepth > COURT.serviceLine + 1.5;
+  }
+
+  _decideApproach() {
+    this._approachDecided = true;
+    this._approach = this._approachRoll < this.prof.netRush && this._approachTest();
   }
 
   _judgeIncoming(serve) {
@@ -901,13 +963,19 @@ export class AIPlayer {
     me.opts.serveReturn = this._predServe;
     me.opts.sliceBias = this._sliceBias;
     me.opts.forehandBias = this._fhBias;
+    if (!this._approachDecided) this._decideApproach();
+    me.opts.approach = this._approach;
+    me.burstLeft = Math.max(0, this._burstUntil - Math.max(now, this._reactAt));
+    me.opts.rushing = this._netRush;
     me.opts.prepStart = this._reactAt - this._predT0;
     const oldType = this._plan.type;
     const lock = keepType && this._strokeOn && !this._hitDone;
     me.opts.onlyType = lock ? oldType : null;
+    me.opts.prevFeet = lock && this._plan.valid ? _prevFeet.copy(this._plan.feet) : null;
     let pl = planIntercept(this._pred, now - this._predT0, Math.max(0, this._reactAt - now), me, this._plan);
     if (lock && !pl.valid) {
       me.opts.onlyType = null;
+      me.opts.prevFeet = null;
       pl = planIntercept(this._pred, now - this._predT0, Math.max(0, this._reactAt - now), me, this._plan);
     }
     this.counters.plans++;
@@ -915,6 +983,8 @@ export class AIPlayer {
       this._planState = 'leave';
       return;
     }
+    // an approach needs a ball taken inside the baseline, in balance
+    if (this._approach && (COURT.halfLength - zSign(this.side) * pl.feet.z < 0.3 || pl.vArr > 2.5 || pl.stretch > 0.2 || pl.volley)) this._approach = false;
     this._planState = pl.feasible ? 'go' : 'chase';
     this._contactT = this._predT0 + pl.tRel;
     if (this._strokeOn && !this._hitDone) {
@@ -988,6 +1058,16 @@ export class AIPlayer {
     sampleAt(this._pred, pl.tRel, pl.ball, pl.ballVel);
     contactPointFor(pl.type, _zero, pl.yaw, this.handed, 0, _r);
     pl.feet.set(pl.ball.x - _r.x, 0, pl.ball.z - _r.z);
+    if (pl.lunge > 0) {
+      // a planned lunge: the feet stop that far short of the spot
+      const p = this.pose.position;
+      const dx = pl.feet.x - p.x;
+      const dz = pl.feet.z - p.z;
+      const d = hypot2(dx, dz);
+      const k = d > pl.lunge ? pl.lunge / d : 0;
+      pl.feet.x -= dx * k;
+      pl.feet.z -= dz * k;
+    }
     pl.heightN = heightNorm(pl.type, pl.ball.y);
     this._stroke.contactPoint.copy(pl.ball);
     this._fillSituation();
@@ -1059,6 +1139,10 @@ export class AIPlayer {
     s.lateFrac = this._strokeLate;
     s.heightN = pl.heightN;
     s.opp = this._oppPos;
+    // the opponent's speed toward the net (> 0: coming in)
+    s.oppIn = zSign(this.side) * this._oppVz;
+    s.approach = this._approach;
+    s.rushing = this._netRush;
     s.oppHanded = this.opponentHanded;
     s.serveReturn = this._predServe;
     s.serveNumber = this._serveNumber;
@@ -1105,10 +1189,11 @@ export class AIPlayer {
     pr.lateFrac = this._strokeLate;
     pr.heightN = heightNorm(s.type, B.y);
     pr.incomingKmh = kmh(ctx.ball.velocity.length());
+    pr.volley = s.type === 'forehandVolley' || s.type === 'backhandVolley';
     pr.speed = nom.speed;
     pr.meanSpeed = Math.max(10, it.meanSpeed);
     pr.margin = it.margin;
-    const pressure = pressureOf(p, pr);
+    const pressure = pressureOf(p, pr) + it.press;
     const coop = this.cooperative || this._feedHit;
     this._feedHit = false;
     const gain = coop ? COOPERATIVE.pressureGain : p.pressureGain;
@@ -1251,6 +1336,7 @@ export class AIPlayer {
     this._splitStart = null;
     this._splitArmed = false;
     this._netRush = false;
+    this._approach = false;
     this._hasPred = false;
     this._feedStage = 'none';
     this._serveStage = 'none';

@@ -42,8 +42,9 @@ test('a love game: points text, calls and events', () => {
   assert.equal(ev[0].winner, NEAR);
   assert.deepEqual(ev[0].games, [1, 0]);
   assert.equal(ev[0].broken, false);
-  assert.equal(s.callText(), 'Game You');
-  assert.equal(s.callText({ near: 'Ana', far: 'Bea' }), 'Game Ana');
+  assert.equal(s.callText(), 'Game to you');
+  assert.equal(s.callText({ near: 'Ana', far: 'Bea' }), 'Game, Ana');
+  assert.equal(s.callText({ near: 'You', far: 'Moretti', you: NEAR }), 'Game to you');
   assert.equal(s.server, FAR, 'server alternates');
   assert.equal(s.serveSide, 'deuce');
   assert.equal(s.pointsText(), `0${D}0`);
@@ -63,8 +64,9 @@ test('deuce and advantage sequence', () => {
   const adv = s.pointWonBy(FAR);
   assert.deepEqual(adv, [{ type: 'advantage', side: FAR }]);
   assert.equal(s.pointsText(), 'Ad Out', 'receiver ahead');
-  assert.equal(s.callText(), 'Advantage Opponent');
-  assert.equal(s.callText(FAR), 'Advantage You', 'perspective side');
+  assert.equal(s.callText(), 'Advantage, Opponent');
+  assert.equal(s.callText(FAR), 'Your advantage', 'perspective side');
+  assert.equal(s.callText({ near: 'You', far: 'Moretti', you: NEAR }), 'Advantage, Moretti');
   assert.deepEqual(s.snapshot().points, { near: '40', far: 'AD' });
   assert.equal(s.isBreakPoint, true);
   assert.equal(s.serveSide, 'ad');
@@ -72,7 +74,7 @@ test('deuce and advantage sequence', () => {
   assert.deepEqual(types(s.pointWonBy(NEAR)), ['deuce']);
   s.pointWonBy(NEAR);
   assert.equal(s.pointsText(), 'Ad In');
-  assert.equal(s.callText({ near: 'Ana' }), 'Advantage Ana');
+  assert.equal(s.callText({ near: 'Ana' }), 'Advantage, Ana');
   assert.equal(s.gamePointFor, NEAR);
   assert.equal(s.isBreakPoint, false);
   const ev2 = s.pointWonBy(NEAR);
@@ -107,7 +109,7 @@ test('set won 6-4 with change of ends after odd games', () => {
   assert.deepEqual(types(ev), ['game', 'set'], '10 games: no change of ends');
   assert.deepEqual(ev[1].games, [6, 4]);
   assert.equal(ev[1].winner, NEAR);
-  assert.equal(s.callText(), 'Game and set You');
+  assert.equal(s.callText(), 'Game and set to you');
   assert.deepEqual(s.setsWon, { near: 1, far: 0 });
   assert.deepEqual(s.sets, [[6, 4], [0, 0]]);
   assert.equal(s.isOver, false);
@@ -125,7 +127,8 @@ test('set won 7-5 (no tiebreak at 6-5)', () => {
   assert.deepEqual(ev[1].games, [7, 5]);
   assert.equal(s.isOver, true);
   assert.equal(s.winner, NEAR);
-  assert.equal(s.callText(), 'Game, set and match You');
+  assert.equal(s.callText(), 'Game, set and match to you');
+  assert.equal(s.callText({ near: 'Halvorsen', far: 'Okafor' }), 'Game, set and match, Halvorsen');
   assert.deepEqual(s.pointWonBy(FAR), [], 'nothing after match over');
 });
 
@@ -158,7 +161,7 @@ test('tiebreak at 6-6: start, serve rotation, sides, change of ends, next set se
   s.pointWonBy(FAR); // near 6, far 7; point 14 is served by far
   assert.equal(s.server, FAR);
   assert.equal(s.pointsText(), `7${D}6`, 'server first');
-  assert.equal(s.callText(), `Seven${D}six Opponent`);
+  assert.equal(s.callText(), `Seven${D}six, Opponent`);
 });
 
 test('tiebreak text, set 7-6 and the tiebreak receiver serving next', () => {
@@ -169,7 +172,7 @@ test('tiebreak text, set 7-6 and the tiebreak receiver serving next', () => {
   // 5 points played: server for point 5 is far (points 5,6 -> far)
   assert.equal(s.server, FAR);
   assert.equal(s.pointsText(), `1${D}4`, 'server (far) first');
-  assert.equal(s.callText(), `Four${D}one You`);
+  assert.equal(s.callText(), `Four${D}one to you`);
   assert.equal(s.setPointFor, null);
   s.pointWonBy(NEAR);
   s.pointWonBy(NEAR); // 6-1

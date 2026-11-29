@@ -294,13 +294,21 @@ test('hands: HandRig.update allocates nothing (coarse guard)', () => {
     const { createHandMesh } = await import('./src/player/hands.js');
     const off = createHandMesh('left', { pose: 'open' }).userData.rig;
     const rk = createHandMesh('right', { pose: 'grip' }).userData.rig;
+    // the buttons come in objects, as from XRInput / HumanShell (a number
+    // passed as an argument is boxed by the caller: the harness, not update)
+    const ob = { trigger: 0.5, squeeze: 0.5, thumb: false };
+    const rb = { trigger: 0.5, squeeze: 0.5 };
     const loop = (n) => {
       for (let i = 0; i < n; i++) {
         const k = i % 97;
-        off.setInput(k / 96, (96 - k) / 96, k < 40);
+        ob.trigger = k / 96;
+        ob.squeeze = (96 - k) / 96;
+        ob.thumb = k < 40;
+        rb.trigger = rb.squeeze = k / 96;
+        off.readInput(ob);
         off.setHolding(i % 300 < 150);
         off.update(0.0125);
-        rk.setInput(k / 96, k / 96, false);
+        rk.readInput(rb);
         rk.update(0.0125);
       }
     };

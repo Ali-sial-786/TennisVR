@@ -105,22 +105,27 @@ test('hands: within budget, one mesh, a closed wrist end, the ball held without 
       assert.equal(g.children.length, 1, `${hand} ${pose}: one mesh = one draw call`);
       const geo = g.children[0].geometry;
       const tris = geo.index.count / 3;
-      assert.ok(tris < 3000, `${hand} ${pose}: ${tris} triangles`);
-      for (const a of ['position', 'normal', 'color', 'uv']) assert.ok(geo.attributes[a], `${hand} ${pose}: ${a}`);
-      // the forearm end of the sweatband is closed: a vertex on the band's
-      // axis at its far end (no open tube to look into)
+      assert.ok(tris < 3500, `${hand} ${pose}: ${tris} triangles`);
+      for (const a of ['position', 'normal', 'color', 'uv', 'handSkin']) assert.ok(geo.attributes[a], `${hand} ${pose}: ${a}`);
+      // the forearm end of the sweatband is closed: its hem rolls in to a
+      // dish with a vertex on the band's axis a few mm inside the end (no
+      // open tube to look into)
       const pos = geo.attributes.position;
       let maxY = -Infinity;
       for (let i = 0; i < pos.count; i++) maxY = Math.max(maxY, pos.getY(i));
-      let capped = false;
-      const cx = (geo.boundingBox.min.x + geo.boundingBox.max.x) / 2;
-      for (let i = 0; i < pos.count; i++) if (pos.getY(i) > maxY - 0.001 && Math.hypot(pos.getX(i) - cx, pos.getZ(i) - 0.015) < 0.03) capped = true;
+      const end = [];
+      for (let i = 0; i < pos.count; i++) if (pos.getY(i) > maxY - 0.006) end.push(i);
+      const cx = end.reduce((a, i) => a + pos.getX(i), 0) / end.length;
+      const cz = end.reduce((a, i) => a + pos.getZ(i), 0) / end.length;
+      const capped = end.some((i) => Math.hypot(pos.getX(i) - cx, pos.getZ(i) - cz) < 0.0015);
       assert.ok(capped, `${hand} ${pose}: the band's end is closed`);
-      // mirrored hands: the palm side is -X for the right hand, +X for the left
+      // the ball held in the cupped hand (the hand as shown, skinned)
       if (pose === 'hold') {
         const b = BALL_OFFSET[hand];
+        const rig = g.userData.rig;
+        const p = new THREE.Vector3();
         let inside = 0;
-        for (let i = 0; i < pos.count; i++) if (Math.hypot(pos.getX(i) - b.x, pos.getY(i) - b.y, pos.getZ(i) - b.z) < BALL.radius - 0.001) inside++;
+        for (let i = 0; i < pos.count; i++) if (rig.skinned(i, p).distanceTo(b) < BALL.radius - 0.001) inside++;
         assert.equal(inside, 0, `${hand}: nothing inside the held ball`);
       }
     }
@@ -132,18 +137,22 @@ test('hands: within budget, one mesh, a closed wrist end, the ball held without 
   close(l.max.y, r.max.y, 1e-6, 'mirror');
 });
 
-test('hands: the off hand swaps open / cupped on the same mesh and material', () => {
-  const g = createHandMesh('left', { pose: 'open', extraPoses: ['hold'] });
+test('hands: the off hand opens, closes and cups on the same mesh and material', () => {
+  const g = createHandMesh('left', { pose: 'open' });
   const mesh = g.children[0];
-  const open = mesh.geometry;
+  const geo = mesh.geometry;
   const mat = mesh.material;
-  assert.equal(setHandPose(g, 'open'), false, 'already open');
+  const rig = g.userData.rig;
+  const before = rig.bones.slice();
   assert.equal(setHandPose(g, 'hold'), true);
-  assert.notEqual(mesh.geometry, open);
+  assert.equal(rig.cup, 1);
+  assert.notDeepEqual(rig.bones, before, 'the bones moved');
+  assert.equal(setHandPose(g, 'open', { trigger: 1, squeeze: 1 }), true);
+  assert.equal(mesh.geometry, geo, 'same geometry: nothing re-uploaded');
   assert.equal(mesh.material, mat, 'same material: no new program, no new draw call');
   assert.equal(g.children.length, 1);
-  assert.equal(setHandPose(g, 'grip'), false, 'a pose not built for this hand is ignored');
-  assert.equal(g.userData.pose, 'hold');
+  assert.equal(setHandPose(g, 'grip'), false, 'the off hand has no racket grip');
+  assert.equal(setHandPose(createHandMesh('right', { pose: 'grip' }), 'hold'), false, 'nor the racket hand a cup');
 });
 
 // ------------------------------------------------------------- alignment --
@@ -718,7 +727,7 @@ test('speed display: the presenter shows the serve and your shot mid-rally, at s
   step(20, -25);
   assert.equal(presenter.speedRepaints, n0 + 1, 'painted as your shot goes away');
   assert.equal(sb.shown.kind, 'serve');
-  assert.equal(sb.shown.low, 'CPU');
+  assert.equal(sb.shown.low, boardName(game.names.far), "the opponent's surname");
   // the CPU's shot comes back; then your next shot shows (the return was replaced)
   st.velocity.set(0, 0, 25);
   step(60, 25);

@@ -118,8 +118,6 @@ const R_READY = { p: v(0.22, 1.12, -0.38), q: gripQuat(v(0.15, -0.25, 1), v(1, 0
 const L_PALM_UP = { p: v(-0.2, 1.15, -0.4), q: gripQuat(v(-0.1, -0.2, 1), v(0.1, 1, 0)) }; // left palm up, fingers forward
 const R_PALM_UP = { p: v(0.2, 1.15, -0.4), q: gripQuat(v(0.1, -0.2, 1), v(-0.1, -1, 0)) }; // right off hand (lefty), palm up
 const L_READY = { p: v(-0.22, 1.12, -0.38), q: gripQuat(v(-0.15, -0.25, 1), v(1, -0.1, -0.1)) }; // lefty racket hand
-// the off hand held out in front, palm in (a handshake), as when you walk
-const L_SHAKE = { p: v(-0.2, 1.1, -0.4), q: gripQuat(v(-0.15, -0.3, 1), v(-1, 0.05, 0.1)) };
 
 // play poses for the racket hand (right-handed, the eye at EYE looking at -Z)
 const PLAY = {
@@ -169,7 +167,7 @@ if (set === 'main') {
   const opts = (k) => (set === 'cup' ? { cup: k, input: { trigger: 0, squeeze: 0 } } : { input: { trigger: k, squeeze: k } });
   const name = (k) => (set === 'cup' ? `cup ${Math.round(k * 100)} %` : `trigger = squeeze = ${k}`);
   for (const k of steps) cell(name(k), (s) => offHand(s, 'left', L_PALM_UP.p, L_PALM_UP.q, pose, opts(k)), EYE, v(-0.2, 1.15, -0.45), 32);
-  for (const k of steps) cell(`${name(k)}, side`, (s) => offHand(s, 'left', L_SHAKE.p, L_SHAKE.q, pose, opts(k)), v(-0.62, 1.2, -0.5), L_SHAKE.p, 30);
+  for (const k of steps) cell(`${name(k)}, side`, (s) => offHand(s, 'left', L_PALM_UP.p, L_PALM_UP.q, pose, opts(k)), v(-0.56, 1.22, -0.5), L_PALM_UP.p.clone().add(v(0, 0.03, -0.06)), 34);
 } else if (set === 'play') {
   for (const [k, P] of Object.entries(PLAY)) cell(`${k}: from the eye`, (s) => racketHand(s, 'right', P.p, P.q), EYE, P.look, 70);
   // looking straight down the forearm at the racket hand (the worst case)

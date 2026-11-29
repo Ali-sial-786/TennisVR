@@ -218,9 +218,12 @@ const slice = {
     R(-0.5, 'body', [-0.28, 1.24, 0.02], [-0.25, 0.8, -0.55], [0.55, 0.45, 0.7], [0.4, -1, 0.1]),
     R(-0.24, 'body', [-0.34, 1.34, -0.12], [-0.12, 0.72, -0.68], [0.35, 0.55, 0.75], [0.5, -1, 0.1], [0.2, 0.3, 0]),
   ],
+  // long through the ball, then out toward the target: the arm extends
+  // forward and rises to about shoulder height on the right, racket pointing
+  // at the target, face still open (not wrapped like a topspin finish)
   post: [
-    R(0.16, 'body', [-0.12, 1.08, 0.68], [-0.85, 0.35, 0.25], [0.1, 0.55, 0.85], [0.4, -1, 0.2], [0.4, 0.6, 0.3]),
-    R(0.3, 'body', [-0.02, 1.32, 0.66], [-0.75, 0.55, 0.3], [0.2, 0.6, 0.8], [0.5, -1, 0.1], [0.2, 0.3, 0.2]),
+    R(0.16, 'body', [-0.1, 1.06, 0.72], [-0.45, 0.25, 0.86], [0.15, 0.85, 0.5], [0.4, -1, 0.2], [0.4, 0.6, 0.3]),
+    R(0.3, 'body', [0.36, 1.3, 0.5], [0.3, 0.72, 0.62], [-0.2, 0.65, -0.73], [0.7, -0.6, 0.1], [0.2, 0.3, 0.2]),
     R(0.45, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
@@ -257,10 +260,11 @@ const forehandVolley = {
   handFrac: 0.6,
   rise: () => -9,
   face: () => 12,
-  droop: (y) => clamp(lerp(5, -50, (y - 0.4) / 0.9), -55, 8),
+  droop: (y) => clamp(lerp(-4, -52, (y - 0.4) / 0.9), -55, -4), // head above the wrist (level only very low)
   reach: [0.3, 0.54],
   contactPole: [0.5, -1, -0.5],
-  adapt: { lowDrop: 0.5, lowPitch: 18, highRise: 0.04, highBend: -8 },
+  // a low volley is taken with the knees, the trunk stays fairly upright
+  adapt: { lowDrop: 0.7, lowPitch: 8, highRise: 0.04, highBend: -8 },
   trunk: [
     [-0.34, 0, 0, 16, 0, 0, 0.12, 0, 0],
     [-0.2, 30, 10, 15, 0, -2, 0.13, 0.03, 0],
@@ -308,10 +312,10 @@ const backhandVolley = {
   handFrac: 0.6,
   rise: () => -9,
   face: () => 12,
-  droop: (y) => clamp(lerp(5, -50, (y - 0.4) / 0.9), -55, 8),
+  droop: (y) => clamp(lerp(-4, -52, (y - 0.4) / 0.9), -55, -4), // head above the wrist (level only very low)
   reach: [0.3, 0.55],
   contactPole: [0.3, -1, 0],
-  adapt: { lowDrop: 0.5, lowPitch: 18, highRise: 0.04, highBend: 8 },
+  adapt: { lowDrop: 0.7, lowPitch: 8, highRise: 0.04, highBend: 8 },
   trunk: [
     [-0.34, 0, 0, 16, 0, 0, 0.12, 0, 0],
     [-0.2, -40, -14, 15, 0, 2, 0.13, -0.03, 0],
@@ -405,8 +409,8 @@ const overhead = {
       { t: -0.6, foot: 1, to: [-0.12, 0.16, 45], rel: 0.2, dur: 0.22, h: 0.05 },
       // scissor kick: push off the back leg, the legs switch in the air,
       // land on the off foot, then the hitting leg comes through
-      { t: -0.2, foot: 0, to: [0.22, 0.28, 30], rel: 0.1, dur: 0.64, h: 0.5, toe: 0.5, air: true },
-      { t: -0.16, foot: 1, to: [-0.16, -0.12, 40], rel: 0.1, dur: 0.4, h: 0.42, toe: 0.4, air: true },
+      { t: -0.28, foot: 0, to: [0.22, 0.28, 30], rel: 0.1, dur: 0.72, h: 0.5, toe: 0.5, air: true },
+      { t: -0.24, foot: 1, to: [-0.16, -0.12, 40], rel: 0.1, dur: 0.48, h: 0.42, toe: 0.4, air: true },
     ],
     lock: [-0.4, 0.45],
     heel: { hit: [[-0.3, 0], [-0.18, 30]], off: [[-0.3, 0], [-0.14, 25]] },
@@ -467,11 +471,12 @@ const serve = {
     R(-1.25, 'body', [0.4, 0.96, -0.18], [0.1, -0.6, -0.8], [0.0, 0.8, -0.6], [0.7, -0.6, -0.4]),
     // the racket never parks: up into the trophy (tip rising through
     // vertical), on over the head, then falling behind the back into the drop
-    R(-0.95, 'body', [0.42, 1.36, -0.32], [0.15, 0.2, -0.97], [0.8, 0.5, 0.1], [0.9, -0.4, -0.3]),
-    R(-0.62, 'body', [0.34, 1.57, -0.31], [0.1, 0.88, -0.46], [0.75, 0.25, 0.6], [0.9, 0.0, -0.4]),
-    R(-0.42, 'body', [0.31, 1.65, -0.3], [0.03, 0.98, -0.18], [0.7, 0.2, 0.7], [0.9, 0.1, -0.4]),
-    R(-0.27, 'body', [0.3, 1.68, -0.28], [-0.02, 0.76, -0.65], [0.85, 0.1, 0.5], [0.9, 0.15, -0.35]),
-    R(-0.18, 'body', [0.3, 1.66, -0.26], [0.03, 0.18, -0.98], [0.95, 0.0, 0.2], [0.85, 0.3, -0.35]),
+    R(-0.95, 'body', [0.41, 1.14, -0.3], [0.12, -0.3, -0.95], [0.6, 0.75, 0.1], [0.9, -0.6, -0.3]),
+    R(-0.7, 'body', [0.38, 1.42, -0.33], [0.15, 0.45, -0.88], [0.8, 0.4, 0.3], [0.9, -0.2, -0.35]),
+    R(-0.5, 'body', [0.33, 1.6, -0.31], [0.08, 0.9, -0.42], [0.75, 0.25, 0.6], [0.9, 0.0, -0.4]),
+    R(-0.36, 'body', [0.31, 1.66, -0.3], [0.02, 0.98, -0.16], [0.7, 0.2, 0.7], [0.9, 0.1, -0.4]),
+    R(-0.25, 'body', [0.3, 1.68, -0.28], [-0.02, 0.72, -0.7], [0.85, 0.1, 0.5], [0.9, 0.15, -0.35]),
+    R(-0.17, 'body', [0.3, 1.66, -0.26], [0.03, 0.15, -0.99], [0.95, 0.0, 0.2], [0.85, 0.3, -0.35]),
     R(-0.12, 'body', [0.3, 1.62, -0.24], [0.05, -0.85, -0.5], [0.95, 0.0, 0.2], [0.8, 0.4, -0.4], [0.3, 0.3, 0.2]),
   ],
   post: [

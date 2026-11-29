@@ -65,6 +65,8 @@ export const AI_TUNING = {
   splitSpeed: 1.0, // m/s: ... to at most this speed (a check step, not a run)
   splitSpeedNet: 1.6, // m/s: closing in on the net: a check step, still moving in
   netReaction: 0.75, // reaction x this at the net (volleys are reflexes)
+  returnReaction: 0.7, // reaction x this on a return of serve (timed off the toss)
+  approachGo: 0.12, // s after an approach shot before the run to the net
   resyncTolerance: 0.05, // m: re-predict when the ball strays this far from the prediction
   predictTime: 4.5, // s of flight predicted
   feedToss: 0.55, // s from the feed toss to contact
@@ -772,9 +774,9 @@ export class AIPlayer {
       } else {
         const urgent = this._netRush || this._oppContactT - now < 0.6;
         let cap = p.maxSpeed * (this._netRush ? 1 : urgent ? Math.min(1, p.recoverSpeed + 0.2) : p.recoverSpeed);
-        // be (nearly) still for the split step as the opponent strikes: slow
-        // down in time wherever the recovery has got to by then
-        // (closing in on the net, the split is a check step: slower, not still)
+        // slow down for the split step as the opponent strikes, wherever the
+        // recovery has got to by then: the hop is a check step at walking
+        // pace at most (closing in on the net a little faster, still moving in)
         const tSplit = this._oppContactT - AI_TUNING.splitLead - (this._netRush ? 0 : AI_TUNING.splitSettle);
         const vSplit = BRAKE_USE * p.decel * Math.max(0, tSplit - now) + (this._netRush ? AI_TUNING.splitSpeedNet : AI_TUNING.splitSpeed);
         if (vSplit < cap) cap = vSplit;
@@ -897,11 +899,10 @@ export class AIPlayer {
     this._receiving = false;
     // returns and volleys at the net are reflexes off a split step: quicker
     const atNet = zSign(this.side) * this.pose.position.z < COURT.serviceLine + 1.5;
-    const rx = Math.max(0.1, drawPair(this.rng, p.reaction)) * (serve ? 0.8 : atNet ? AI_TUNING.netReaction : 1);
+    const rx = Math.max(0.1, drawPair(this.rng, p.reaction)) * (serve ? AI_TUNING.returnReaction : atNet ? AI_TUNING.netReaction : 1);
     this._reactAt = t0 + rx + extra;
     // a well-timed split step loads the legs: explosive first step
     this._burstUntil = extra < 0.03 ? this._reactAt + p.burstTime : -Infinity;
-
     this._incoming = true;
     this._planState = 'react';
     this._frozen = false;
@@ -1219,8 +1220,10 @@ export class AIPlayer {
     this._incoming = false;
     this._planState = 'none';
     this._netRush = it.netRush;
-    // an approach shot is hit on the move: no pause before running in
-    this._recoverAt = this._netRush ? now : now + p.recoverDelay;
+    // an approach shot is hit moving forward: only the follow-through's
+    // first moment before running in (by then the own shot's prediction,
+    // which the net position needs, is normally flown: see the header)
+    this._recoverAt = now + (this._netRush ? AI_TUNING.approachGo : p.recoverDelay);
     return a;
   }
 

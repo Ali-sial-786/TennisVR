@@ -97,6 +97,7 @@ function offHand(scene, hand, pos, q, pose, { tone = TONE, input = IN, cup = nul
     b.position.copy(BALL_OFFSET[hand]).applyQuaternion(q).add(pos);
     scene.add(b);
   }
+  tris = h.children[0].geometry.index.count / 3;
   hands.push(h);
   return h;
 }

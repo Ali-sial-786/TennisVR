@@ -57,17 +57,26 @@ CPU or the shot planner is asking (`src/physics/`):
 | B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play |
 | A / X | Re-centre to your spot, or skip the wait after a point |
+| Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 
 Left-handed players set *Racket hand: Left* and every hand role swaps.
 
-**Your hands.** Both are bare hands in a natural skin tone (palm, thumb and
-four jointed, tapering fingers with nails) ending in a white towelling
-sweatband. The racket hand's fist wraps the grip, thumb round the other
-side, and follows it whatever the alignment trims. The off hand is open and
-relaxed, and cups the ball in its fingers while you hold it to serve; it
-opens as the toss leaves. Each hand is one draw call and under 3k triangles.
-No controller model is drawn.
+**Your hands.** Both are bare hands (palm, thumb and four jointed, tapering
+fingers with nails) ending in a white towelling sweatband, in the skin tone
+you choose (*Hands*: Light, Fair, Medium, Tan, Brown or Deep). The fingers
+follow your controller, smoothed over about 75 ms. The off hand is relaxed
+and open with nothing pressed; its index follows the analog trigger and the
+other three fingers the grip button, up to a loose fist, and the thumb
+closes with them (or lies down while it rests on the stick or a button).
+While you hold the ball to serve it blends into a cup round the ball
+(0.12 s) and opens again as the toss leaves; nothing ever closes into the
+ball. The racket hand stays wrapped on the grip, thumb round the other
+side, whatever the alignment trims; its index lifts up the handle when you
+let go of the trigger and the fist tightens a little with the grip button,
+never into the handle. Each hand is one draw call and under 3k triangles
+(GPU-skinned: a finger movement or a tone change is a uniform update, no
+upload). No controller model is drawn.
 
 **The pause menu** is split into pages so its text stays large enough to
 read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away):
@@ -75,7 +84,7 @@ read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away):
 | Page | What's on it |
 | --- | --- |
 | Paused | Resume · Restart match (or practice) · Game › · Comfort & controls › · Racket setup › · your session line · Exit VR |
-| Game | Mode · Opponent · Surface · Match length · Racket hand · Graphics |
+| Game | Mode · Opponent · Surface · Match length · Racket hand · Hands (skin tone) · Graphics |
 | Comfort & controls | Turn (Snap 45° / Snap 30° / Smooth) · Comfort vignette · Move speed · Toss assist · Volume · Umpire voice |
 | Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
 
@@ -331,7 +340,7 @@ which is one reason the governor exists. Re-measure with
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
 | `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
-| `?surface=clay&difficulty=pro&mode=rally&hand=left&graphics=balanced …` | Presets any setting. |
+| `?surface=clay&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced …` | Presets any setting. |
 | `?nopanel` `?capture` | Hides the landing panel, or keeps the drawing buffer for screenshots. |
 
 ## Project layout
@@ -357,7 +366,7 @@ which is one reason the governor exists. Re-measure with
 | `tools/shoot.mjs` | Playwright smoke test and screenshots of every mode (see below). |
 | `tools/xr-emu.mjs`, `tools/xr-emu-driver.js` | The game in an emulated Quest 3 WebXR session, played by RobotHuman (see "Emulated headset run"). |
 | `tools/bench.mjs` | Node benchmark of the physics, the AI and the player bodies: time and bytes allocated per call. |
-| `tools/*-preview.html` | Stand-alone previews of the world, character, racket, hands and UI pieces (`npx vite`, then open them; `hands-preview.html?set=angles` shows the racket hand from every side). |
+| `tools/*-preview.html` | Stand-alone previews of the world, character, racket, hands and UI pieces (`npx vite`, then open them; `hands-preview.html?set=` angles, strip, cup, play, tones or lefty shows the racket hand from every side, the fingers at five trigger / grip values, the ball-cup blend, the racket hand from the eye in play poses, every skin tone and the left-handed hands; `&gl=1` counts GPU uploads while the hands animate). |
 | `test/` | `node --test` unit and end-to-end tests. |
 
 ## Tests

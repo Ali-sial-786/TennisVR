@@ -95,6 +95,7 @@ const _r = new THREE.Vector3();
 const _dd = new THREE.Vector3();
 const _ax = new THREE.Vector3();
 const _Y = new THREE.Vector3(0, 1, 0);
+const _tb = new THREE.Vector3();
 
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const JUMP_STEP = 0.0148; // m: most the pelvis rises or falls in one frame in a jump
@@ -187,6 +188,8 @@ export class PlayerBody {
     }
 
     // --- layers
+    this.base.strokeOn = this.strokeOn;
+    this.base.ballInHand = !!pose.ballInHand;
     if (jumped) {
       this.base.update(0, pose, f, this.stepper, this.time);
       this.stepper.reset(f, this.base.req);
@@ -252,6 +255,8 @@ export class PlayerBody {
     this.solver.solve(this.out, this.stepper.out[0], this.stepper.out[1], this.headYaw, this.headPitch);
     this.stepper.reachErr[0] = this.solver.ankleErr[0];
     this.stepper.reachErr[1] = this.solver.ankleErr[1];
+    // the bounced ball leaves from where the hand actually is
+    this.base.handBall.copy(this.solver.ballPoint);
     this.writeRig();
     this.writeHands();
     this.started = true;
@@ -262,9 +267,17 @@ export class PlayerBody {
     return this.frame.bodyToWorld(this.solver.racketHead, out);
   }
 
-  // World position of the ball when held in the tossing hand.
+  // World position of the ball when held in the tossing hand. (Before a
+  // serve the body bounces the ball: while it is out of the hand this is
+  // where it is, so drawing the ball here shows the bounce.)
   tossHand(out = new THREE.Vector3()) {
-    return this.frame.bodyToWorld(this.solver.ballPoint, out);
+    const d = this.base.drib;
+    if (!d.free) return this.frame.bodyToWorld(this.solver.ballPoint, out);
+    _tb.set(d.x, d.y, d.z);
+    // a serve started mid-bounce: the ball ends its flight in the hand
+    const k = d.toHand;
+    if (k > 0) _tb.lerp(this.solver.ballPoint, k);
+    return this.frame.bodyToWorld(_tb, out);
   }
 
   // World normal of the string bed on the side that meets the ball (extra).
@@ -310,7 +323,7 @@ export class PlayerBody {
     if (this.strokeOn && L.def) {
       if (L.type === 'serve') cup = s.t < -STROKES.serve.release ? 1 : 0;
     } else {
-      cup = pose.ballInHand ? 1 : 0;
+      cup = pose.ballInHand ? (this.base.drib.free ? 0.35 : 1) : 0;
       fist = this.base.weights.celebrate || 0;
     }
     const F = this.offFree;
@@ -426,6 +439,12 @@ export class PlayerBody {
         _look.copy(L.look);
         lock = 1;
       }
+    }
+    const d = this.base.drib;
+    if (d.lookW > 0.01 && !this.strokeOn) {
+      // bouncing the ball before a serve: eyes on the ball
+      this.tossHand(_v2);
+      _look.lerp(_v2, d.lookW * 0.85);
     }
     this.lookTarget.copy(_look);
     // direction from the eyes in chest space

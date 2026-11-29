@@ -566,6 +566,99 @@ export class Stepper {
   }
 }
 
+// --- pre-serve ball bounce -------------------------------------------------------
+// The off hand pushes the ball down in front of the front foot, it bounces
+// and comes back up into the hand: real ball physics from wherever the hand
+// lets go (pushed down at DRIB_V0, coefficient of restitution DRIB_COR,
+// caught on the way up at about waist height). While the ball is out of the
+// hand, PlayerBody.tossHand() returns where it is, so the game draws it
+// bouncing; over the last 0.1 s of its flight it settles into the hand as
+// the hand really is. Three bounces after settling, then ball and racket
+// together; a serve that starts mid-bounce lets the ball finish its flight.
+const DRIB_HOLD = 1.0; // ball held at the hip (m)
+const DRIB_PUSH = 0.08; // the hand pushes down this far before letting go
+const DRIB_V0 = -3.5;
+const DRIB_COR = 0.78;
+const DRIB_R = 0.0335;
+const DRIB_CATCH = 0.86;
+const DRIB_RELEASE = 0.15; // s into the cycle the ball leaves the hand
+const DRIB_FLIGHT0 = 0.5; // s, nominal (the hand's timing)
+const DRIB_CYCLE = 0.92;
+const DRIB_START = 0.45; // s settled before the first bounce
+const DRIB_COUNT = 3;
+
+class Dribble {
+  constructor() {
+    this.clock = 0;
+    this.mix = 0; // dribble stance weight
+    this.hand = 0; // off hand height offset
+    this.free = false; // ball out of the hand
+    this.flight = 0; // s since release
+    this.y0 = DRIB_HOLD - DRIB_PUSH; // release height
+    this.tb = 0.2; // release -> bounce (s)
+    this.v1 = 4; // speed up after the bounce
+    this.tf = DRIB_FLIGHT0; // release -> catch (s)
+    this.y = DRIB_HOLD; // ball height while free
+    this.x = 0; // body-space x, z of the ball (taken at release)
+    this.z = 0;
+    this.lookW = 0; // head follows the ball
+    this.toHand = 0; // 0..1 the free ball blending into the hand
+  }
+
+  // handBall: where the hand holds the ball now (body space)
+  release(handBall) {
+    this.free = true;
+    this.flight = 0;
+    this.x = handBall.x;
+    this.z = handBall.z;
+    const y0 = Math.max(0.3, handBall.y);
+    this.y0 = y0;
+    const vi = Math.sqrt(DRIB_V0 * DRIB_V0 + 2 * 9.81 * (y0 - DRIB_R));
+    this.tb = (vi + DRIB_V0) / 9.81;
+    this.v1 = DRIB_COR * vi;
+    const disc = this.v1 * this.v1 - 2 * 9.81 * (DRIB_CATCH - DRIB_R);
+    this.tf = this.tb + (disc > 0 ? (this.v1 - Math.sqrt(disc)) / 9.81 : this.v1 / 9.81);
+  }
+
+  update(dt, on, handBall) {
+    if (on) this.clock += dt;
+    else if (!this.free) this.clock = 0;
+    const c = this.clock;
+    const done = DRIB_START + DRIB_COUNT * DRIB_CYCLE;
+    const target = on ? (c < done ? ramp(c, 0, 0.3) : 1 - ramp(c, done, done + 0.45)) : 0;
+    this.mix += (target - this.mix) * approach(on ? 12 : 6, dt);
+    // which cycle, and how far into it
+    let u = -1;
+    if (on && c >= DRIB_START && c < done) u = (c - DRIB_START) % DRIB_CYCLE;
+    if (u >= DRIB_RELEASE && u < DRIB_RELEASE + DRIB_FLIGHT0 && !this.free && u - DRIB_RELEASE < dt * 1.5 && this.mix > 0.8) this.release(handBall);
+    else if (this.free) this.flight += dt;
+    this.toHand = 0;
+    if (this.free) {
+      const f = this.flight;
+      this.toHand = ramp(f, this.tf - 0.1, this.tf);
+      if (f >= this.tf) this.free = false;
+      else if (f < this.tb) this.y = this.y0 + DRIB_V0 * f - 4.905 * f * f;
+      else {
+        const s = f - this.tb;
+        this.y = DRIB_R + this.v1 * s - 4.905 * s * s;
+      }
+    }
+    // the hand: push down, go to meet the ball, cushion it, back up
+    let h = 0;
+    if (u >= 0) {
+      if (u < DRIB_RELEASE) h = -DRIB_PUSH * smooth01(u / DRIB_RELEASE);
+      else if (u < DRIB_RELEASE + DRIB_FLIGHT0) h = lerp(-DRIB_PUSH, DRIB_CATCH - DRIB_HOLD, smooth01((u - DRIB_RELEASE) / DRIB_FLIGHT0));
+      else {
+        const v = clamp((u - DRIB_RELEASE - DRIB_FLIGHT0) / 0.24, 0, 1);
+        h = (DRIB_CATCH - DRIB_HOLD) * (1 - smooth01(v)) - 0.03 * Math.sin(Math.PI * v);
+      }
+    }
+    this.hand += (h - this.hand) * (u >= 0 ? 1 : approach(10, dt));
+    const lw = on && c > DRIB_START - 0.25 && c < done + 0.1 ? 1 : 0;
+    this.lookW += (lw - this.lookW) * approach(5, dt);
+  }
+}
+
 // --- base layer ---------------------------------------------------------------
 const MODES = ['idle', 'athletic', 'walk', 'serveReady', 'celebrate', 'dejected'];
 const ACTION_MODE = {
@@ -584,7 +677,9 @@ const _tmpReq = new FootRequest();
 
 export class BaseLayer {
   constructor() {
-    this.weights = { idle: 1, athletic: 0, walk: 0, serveReady: 0, celebrate: 0, dejected: 0 };
+    this.weights = { idle: 1.5, athletic: 0.5, walk: 0.5, serveReady: 0.5, celebrate: 0.5, dejected: 0.5 }; // (double fields)
+    this.modeW = new Float64Array([1, 0, 0, 0, 0, 0]); // per MODES entry
+    for (let i = 0; i < 6; i++) this.weights[MODES[i]] = this.modeW[i];
     this.params = new PoseParams();
     this.modeParams = new PoseParams();
     this.req = new FootRequest();
@@ -604,7 +699,23 @@ export class BaseLayer {
     this.splitLift = 0;
     this.actionTime = 0;
     this.action = 'idle';
+    // idle life between points (see updateIdle)
+    this.strokeOn = false; // set by the owner each frame
+    this.ballInHand = false;
+    this.still = 0; // s standing still (no split step, no stroke)
+    this.idleW = 0;
+    this.twirlT = -1; // racket twirl in progress (s), -1 none
+    this.nextTwirl = 2.6; // s of stillness before the next twirl
+    this.drib = new Dribble();
+    this.handBall = new THREE.Vector3(0, DRIB_HOLD, 0.4); // the off hand's ball point last frame (set by the owner)
     this.ctx = {
+      idle: 0, // 0..1 how much of the idle life plays
+      sway: 0, // -1..1 weight shift (+ onto the hitting-side leg)
+      bounce: 0, // 0..1 bounce on the toes
+      twirl: 0, // rad racket turned about its shaft in a loose grip
+      twirlLoose: 0, // 0..1 off hand off the throat for the twirl
+      dribMix: 0, // 0..1 pre-serve: racket at the hip, ball bounced in front
+      dribHand: 0, // m off hand height offset (the bounce)
       time: 0,
       armSwing: 0,
       runBlend: 0,
@@ -628,10 +739,16 @@ export class BaseLayer {
     } else this.actionTime += dt;
     const mode = ACTION_MODE[action];
     const kw = (1 - Math.exp(-5 * dt));
-    for (let mi = 0; mi < MODES.length; mi++) {
-      const m = MODES[mi];
-      this.weights[m] += ((m === mode ? 1 : 0) - this.weights[m]) * kw;
-    }
+    // (a typed array: keyed stores of doubles into an object box them)
+    const MW = this.modeW;
+    for (let mi = 0; mi < MODES.length; mi++) MW[mi] += ((MODES[mi] === mode ? 1 : 0) - MW[mi]) * kw;
+    const W = this.weights;
+    W.idle = MW[0];
+    W.athletic = MW[1];
+    W.walk = MW[2];
+    W.serveReady = MW[3];
+    W.celebrate = MW[4];
+    W.dejected = MW[5];
 
     // --- velocity in body space
     root.dirWorldToBody(root.velocity, _vb);
@@ -692,6 +809,7 @@ export class BaseLayer {
       splitDip = 0.015 * Math.exp(-(((sp - 0.02) / 0.03) ** 2)) + 0.055 * Math.exp(-(((sp - 0.27) / 0.08) ** 2));
     }
     this.lastSplit = sp;
+    this.updateIdle(dt, speed, sp, root);
     this.splitWiden *= 1 - approach(sp !== null ? 0.6 : 1.8, dt);
     this.splitLift = splitLift;
 
@@ -726,13 +844,59 @@ export class BaseLayer {
     let total = 0;
     for (let mi = 0; mi < MODES.length; mi++) {
       const m = MODES[mi];
-      const w = this.weights[m];
+      const w = this.modeW[mi];
       if (w < 0.002) continue;
       const target = total === 0 ? this.params : this.modeParams;
       this.poseFor(m, target, c);
       if (total > 0) this.params.blend(this.modeParams, w / (total + w));
       total += w;
     }
+  }
+
+  // Between points the body is never a statue: weight shifts from leg to
+  // leg (~0.6 Hz), the odd burst of small bounces on the toes, the racket
+  // twirled in a loosened grip now and then, and before a serve the ball is
+  // bounced 2-3 times in front of the front foot (Dribble).
+  updateIdle(dt, speed, sp, root) {
+    const c = this.ctx;
+    const stillNow = speed < 0.3 && sp === null && !this.strokeOn;
+    this.still = stillNow ? this.still + dt : 0;
+    const want = ramp(this.still, 0.3, 1.0);
+    this.idleW += (want - this.idleW) * approach(stillNow ? 2.5 : 9, dt);
+    c.idle = this.idleW;
+    const t = c.time + dt; // (c.time is set below; any steady clock will do)
+    this.idleClock = (this.idleClock || 0) + dt;
+    const k = this.idleClock;
+    // weight shift: a ~0.6 Hz sway with a slower drift on top
+    c.sway = Math.sin(k * 3.7) * 0.75 + Math.sin(k * 1.27 + 1.3) * 0.25;
+    // a burst of three small bounces on the toes every ~3.4 s
+    const bp = (k + 0.9) % 3.4;
+    c.bounce = bp < 0.9 ? Math.pow(Math.sin((Math.PI * bp) / 0.3), 2) * Math.sin((Math.PI * bp) / 0.9) : 0;
+    // racket twirl: only started from a settled stance, always finished
+    if (this.twirlT < 0) {
+      if (this.idleW > 0.9 || (this.walkGait > 0.8 && speed < 2)) this.nextTwirl -= dt;
+      if (this.nextTwirl <= 0 && this.drib.mix < 0.05) {
+        this.twirlT = 0;
+        this.nextTwirl = 4.2 + 2.4 * (0.5 + 0.5 * Math.sin(k * 0.71));
+      }
+    }
+    if (this.twirlT >= 0) {
+      this.twirlT += dt;
+      const u = this.twirlT;
+      c.twirl = Math.PI * 2 * smooth01((u - 0.08) / 0.42);
+      c.twirlLoose = ramp(u, 0, 0.08) * (1 - ramp(u, 0.5, 0.66));
+      if (u >= 0.66) {
+        this.twirlT = -1;
+        c.twirl = 0;
+        c.twirlLoose = 0;
+      }
+    }
+    void t;
+    // pre-serve ball bounce
+    const d = this.drib;
+    d.update(dt, this.weights.serveReady > 0.9 && speed < 0.05 && this.ballInHand && !this.strokeOn, this.handBall);
+    c.dribMix = d.mix;
+    c.dribHand = d.hand;
   }
 
   poseFor(mode, p, c) {
@@ -759,7 +923,7 @@ export class BaseLayer {
     let total = 0;
     for (let mi = 0; mi < MODES.length; mi++) {
       const m = MODES[mi];
-      const w = this.weights[m];
+      const w = this.modeW[mi];
       if (w < 0.002) continue;
       const target = total === 0 ? r : _tmpReq;
       this.requestFor(m, target, speed);
@@ -799,7 +963,8 @@ export class BaseLayer {
     }
     if (mode === 'athletic') {
       width = lerp(lerp(0.66, 0.58, this.shuffle), 0.2, this.run) + this.splitWiden;
-      heel = lerp(0.12, 0, this.run);
+      // (up on the toes through the idle bounces)
+      heel = lerp(0.12, 0, this.run) + 0.3 * this.ctx.bounce * this.idleW;
       toe = lerp(12, 4, this.run) * DEG;
     } else if (mode === 'walk' || mode === 'dejected') {
       width = lerp(0.3, 0.2, ramp(speed, 0.2, 0.8));

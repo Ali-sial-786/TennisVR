@@ -313,7 +313,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         // hitting on the run is a last resort; arriving without time to set
         // the feet costs a little; waiting for a later, deeper ball is better
         cost += runCost(vArr, runW) + (late > 0 && vArr === 0 ? (0.6 * late) / setTime : 0);
-        cost += (2.4 * stretch) / maxStretch + 0.04 * dist;
+        cost += (2.4 * stretch) / maxStretch + 0.1 * dist;
         // a re-plan once committed: keep to the spot the legs are already
         // heading for unless another one is clearly better
         if (prev) cost += 1.2 * hypot2(_cand.feet.x - prev.x, _cand.feet.z - prev.z);

@@ -12,8 +12,7 @@
 //                    while the serve ball is in it and back out as the toss
 //                    leaves
 // Each hand is ONE mesh (one draw call): a bare hand in a skin tone ending
-// in a towelling sweatband with a short forearm stub, GPU-skinned with 16
-// bones (below). The skin tone is four colour uniforms: changing it rebuilds
+// in a towelling sweatband, GPU-skinned with 16 bones (below). The skin tone is four colour uniforms: changing it rebuilds
 // nothing and uploads nothing.
 //
 // Grip space (WebXR spec, and OpenXR's grip pose that Quest Browser passes
@@ -42,11 +41,12 @@
 //   - poses are joint angles found by a contact solver: each joint flexes
 //     until the phalanx touches the object (the handle, the ball, the curled
 //     index for the thumb of a fist), within real joint limits;
-//   - the sweatband is a slim rounded band round the wrist, 8 cm long,
-//     textured with ribbed towelling and the event emblem, its forearm end
-//     rolled in onto a short skin-tone forearm stub that darkens toward its
-//     rounded end (so looking down your own forearm you see band, then
-//     knuckles, not a white disc).
+//   - the sweatband is a slim band round the wrist (5.8 x 4.2 cm, 7.7 cm
+//     long, tapering 5 % toward the elbow), textured with ribbed towelling
+//     and the event emblem; its forearm hem rolls in to a shallow recessed
+//     dish of skin in shadow (the wrist going on into the band), so looking
+//     down your own forearm you see a towelling cuff, then the knuckles and
+//     the handle, not a white disc.
 // The hand frame maps to grip space by (x, y, z) -> (z, -y, x) plus a
 // per-hand offset (palm on the handle / ball in the fingers); the left hand
 // is the right one mirrored in grip x.
@@ -187,8 +187,7 @@ const knuckleY = (x) => {
   return k[3].mcp.y;
 };
 
-// The sweatband: superellipse round the wrist, profile along the forearm,
-// and the forearm stub inside it.
+// The sweatband: superellipse round the wrist, profile along the forearm.
 const BAND = { a: 0.029, b: 0.0208, cx: -0.0004, cz: -0.0008, n: 2.3, cols: 20 };
 // [y, scale]: the distal rim rolled in onto the skin, the body tapering a
 // little toward the elbow, the forearm hem rolled in
@@ -830,8 +829,8 @@ const CUP_SPREAD = 1.15; // the cup spreads the fingers a little round the ball
 // A pose: finger spreads and flex angles, the thumb's MCP position, flexion
 // plane (D, N) and two flex angles. Names:
 //   grip       racket hand, wrapped on the handle (trigger and grip held)
-//   gripLoose  racket hand at rest: index lifted off the handle, the other
-//              fingers and the thumb 1.5-3.5 mm off it
+//   gripLoose  racket hand at rest: every finger joint a few degrees open
+//              (the index most, lifted up the handle), the thumb 2 mm off it
 //   open       off hand, relaxed and open
 //   fist       off hand, a loose fist (thumb against the curled index)
 //   cup        off hand, cupped round the ball
@@ -1162,9 +1161,9 @@ const _one = new THREE.Vector3(1, 1, 1);
 // lies part way down, a lifted thumb stands relaxed. While holding the ball
 // no joint closes past the cup (the ball is in the way), and the hand blends
 // to the cup over CUP_IN; once the ball has left it blends back over
-// CUP_OUT. Racket hand: index between lifted and wrapped with the trigger,
-// the other fingers and the thumb from 1.5-3.5 mm off the handle to on it
-// with squeeze.
+// CUP_OUT. Racket hand: index between lifted (MCP 14° open) and wrapped
+// with the trigger, the other fingers and the thumb from a few degrees open
+// to on the handle with squeeze (RACKET_LOOSE).
 export class HandRig {
   constructor(hand, kind, geometry) {
     this.hand = hand;

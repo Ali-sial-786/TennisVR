@@ -352,7 +352,7 @@ export class HeadlessMatch {
       runSpeed: Math.hypot(ai.pose.velocity.x, ai.pose.velocity.z),
       speedMps: act.speed,
     };
-    if (ai.netRushing || (!act.serve && (Math.abs(act.position.z) < COURT.serviceLine + 0.5 || act.stroke === 'forehandVolley' || act.stroke === 'backhandVolley'))) rec.net[side] = true;
+    if (ai.netRushing || h.kind === 'approach' || (!act.serve && (Math.abs(act.position.z) < COURT.serviceLine + 0.5 || act.stroke === 'forehandVolley' || act.stroke === 'backhandVolley'))) rec.net[side] = true;
     if (h.ground && !act.serve) st.contactSpeed[side].push(h.runSpeed);
     spinComponents(act.velocity, act.spin, _sc);
     h.spin = rpm(_sc.topspin);

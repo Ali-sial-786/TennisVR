@@ -402,6 +402,8 @@ const _ku = new THREE.Vector3();
 const _kw = new THREE.Vector3();
 const _ka = new THREE.Vector3();
 const _fp = new FootState(1);
+const _kt = new THREE.Vector3();
+const KNEE_GAP = 0.16; // m between the knee joints (the knees are ~0.12 m thick)
 
 // Chest frame (origin + orientation, body space) for a pose, without the leg
 // clamp. Layers use it to place chest-relative keys (racket held in front...).
@@ -455,6 +457,9 @@ export class SkeletonSolver {
     this.heelExtra = [0, 0]; // the heel lift added to the stepper's pitch
     this.support = null; // the feet's support weights (preparePelvis)
     this.knees = [new THREE.Vector3(), new THREE.Vector3()];
+    this.hips = [new THREE.Vector3(), new THREE.Vector3()];
+    this.ends = [new THREE.Vector3(), new THREE.Vector3()];
+    this.poles = [new THREE.Vector3(), new THREE.Vector3()];
     this.ankleErr = [0, 0]; // how far each drawn ankle is from its target (leg too short)
     // wrist limit state: smoothed elbow swivel (rad) per arm, and the excess
     // left after swivel (and, for a free off hand, re-aiming the hand)
@@ -715,11 +720,59 @@ export class SkeletonSolver {
       this.ankleErr[i] = _end.distanceTo(a);
       if (_mid.y < KNEE_FLOOR) this.liftKnee(side, _hip, _end, _mid, _pole);
       this.knees[i].copy(_mid);
-      this.setLimb(bT, _hip, _mid, _pole, 1);
-      this.setLimb(bT + 1, _mid, _end, _pole, 1);
+      this.hips[i].copy(_hip);
+      this.ends[i].copy(_end);
+      this.poles[i].copy(_pole);
+    }
+    // the knees never meet: closer than KNEE_GAP, each turns about its own
+    // hip-ankle axis away from the other (the feet stay where they are)
+    this.separateKnees();
+    for (let i = 0; i < 2; i++) {
+      const foot = i === 0 ? footHit : footOff;
+      const bT = i === 0 ? BONE.thighHit : BONE.thighOff;
+      this.setLimb(bT, this.hips[i], this.knees[i], this.poles[i], 1);
+      this.setLimb(bT + 1, this.knees[i], this.ends[i], this.poles[i], 1);
       // foot at the reached ankle
-      pos[bT + 2].copy(_end);
-      SkeletonSolver.footQuat(foot, quat[bT + 2], pitch);
+      pos[bT + 2].copy(this.ends[i]);
+      SkeletonSolver.footQuat(foot, quat[bT + 2], this.footPitch[i]);
+    }
+  }
+
+  separateKnees() {
+    const K = this.knees;
+    const d0 = K[0].distanceTo(K[1]);
+    if (d0 >= KNEE_GAP) return;
+    // away from the other knee; (nearly) coincident: along the pelvis's
+    // lateral axis
+    _ku.subVectors(K[0], K[1]);
+    if (d0 < 1e-4) _ku.set(1, 0, 0).applyQuaternion(this.quat[BONE.pelvis]);
+    _ku.y = 0;
+    if (_ku.lengthSq() < 1e-8) return;
+    _ku.normalize();
+    const push = (KNEE_GAP - d0) * 0.5;
+    for (let i = 0; i < 2; i++) {
+      const sgn = i === 0 ? 1 : -1;
+      const knee = K[i];
+      _ka.subVectors(this.ends[i], this.hips[i]);
+      const L = _ka.length();
+      if (L < 1e-6) continue;
+      _ka.divideScalar(L);
+      _kc.copy(this.hips[i]).addScaledVector(_ka, _kw.subVectors(knee, this.hips[i]).dot(_ka));
+      _kw.subVectors(knee, _kc);
+      const h = _kw.length();
+      if (h < 0.02) continue;
+      // the knee's tangent on its circle about the axis, and the turn that
+      // moves it `push` along the away direction
+      _kt.crossVectors(_ka, _kw).divideScalar(h);
+      const along = _kt.dot(_ku) * sgn;
+      if (Math.abs(along) < 0.15) continue;
+      const th = clamp((push / along) / h, -0.6, 0.6);
+      const c = Math.cos(th);
+      const sn = Math.sin(th);
+      _kw.divideScalar(h);
+      knee.copy(_kc).addScaledVector(_kw, h * c).addScaledVector(_kt, h * sn);
+      if (knee.y < KNEE_FLOOR) knee.y = Math.max(knee.y, KNEE_FLOOR - 0.02);
+      this.poles[i].copy(knee).sub(_kc).add(knee);
     }
   }
 

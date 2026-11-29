@@ -146,7 +146,7 @@ test('profiles: every level resolves on every surface with sane, ordered numbers
     }
   }
   assert.ok(resolveProfile('pro', 'clay').baseDepth > resolveProfile('pro', 'hard').baseDepth, 'deeper on clay');
-  assert.ok(PROFILES.legend.serve.first.speed.flat[0] >= 190 && PROFILES.rookie.serve.first.speed.flat[0] <= 125);
+  assert.ok(PROFILES.legend.serve.first.speed.flat[0] >= 175 && PROFILES.rookie.serve.first.speed.flat[0] <= 125);
 });
 
 test('timeToReach: matches a straight-line kinematic run', () => {
@@ -352,7 +352,7 @@ test('serve: stance on the correct side, toss at -release, ball arrives at the p
 
 test('serve: Monte-Carlo first/second serve percentages and speeds per level (400 serves each)', () => {
   const N = 400;
-  const SPEED = { rookie: [100, 125], club: [130, 160], pro: [170, 195], legend: [188, 215] };
+  const SPEED = { rookie: [100, 125], club: [128, 155], pro: [155, 185], legend: [165, 200] };
   const rows = [];
   for (const skill of SKILLS) {
     const res = {};
@@ -385,8 +385,10 @@ test('serve: Monte-Carlo first/second serve percentages and speeds per level (40
 
 // rally error calibration -------------------------------------------------------------------
 
-// balls that make each level run and stretch (lateral target, speed factor)
-const WIDE = { rookie: [2.5, 1.1], club: [3.0, 1.1], pro: [3.15, 1.1], legend: [3.25, 1.12] };
+// balls that make each level run and stretch (lateral target, speed factor):
+// at the edge of what each level reaches (a few cm wider and the faster balls
+// are out of reach altogether)
+const WIDE = { rookie: [3.1, 1.2], club: [3.0, 1.1], pro: [2.9, 1.0], legend: [2.9, 1.0] };
 
 function rallyErrors(skill, N, seed, { wide = false } = {}) {
   const rng = mulberry32(seed);
@@ -419,7 +421,8 @@ function rallyErrors(skill, N, seed, { wide = false } = {}) {
 }
 
 test('rally errors: neutral per-shot error rates per level, rising sharply under pressure', () => {
-  const BAND = { rookie: [0.16, 0.27], club: [0.07, 0.14], pro: [0.03, 0.075], legend: [0.012, 0.05] };
+  // a beginner lands ~9 of 10 comfortable balls; then a steep drop with level
+  const BAND = { rookie: [0.05, 0.13], club: [0.015, 0.065], pro: [0.002, 0.03], legend: [0, 0.02] };
   const rows = [];
   for (const skill of SKILLS) {
     const calm = rallyErrors(skill, 500, 31);

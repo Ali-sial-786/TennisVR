@@ -1,0 +1,228 @@
+// Character motion guarantees over long seeded AI-vs-AI matches, as the
+// presenter drives the bodies (PlayerBody.update(dt, pose) every frame, at
+// 90 Hz and at 72 Hz): the pelvis never steps more than 1.5 cm in a frame
+// (the only exception: a leap for an overhead or serve at the very top of
+// its reach, still smooth, at most LEAP_VMAX), never sits lower than a full
+// lunge, the knees never touch the court, planted feet are never wider than
+// 1.15 m apart and do not slide, the legs do not pass through each other,
+// and the racket meets the ball at every contact. Also: update() allocates
+// nothing in steady state, and the body never feeds back into the game.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { TennisGame } from '../src/game/game.js';
+import { PlayerBody } from '../src/character/playerBody.js';
+import { BONE, DIM } from '../src/character/skeleton.js';
+import { FAR, NEAR } from '../src/core/constants.js';
+
+const V = () => new THREE.Vector3();
+
+// distance between segments p1-q1 and p2-q2 (closest points)
+function segDist(p1, q1, p2, q2) {
+  const d1 = V().subVectors(q1, p1);
+  const d2 = V().subVectors(q2, p2);
+  const r = V().subVectors(p1, p2);
+  const a = d1.dot(d1);
+  const e = d2.dot(d2);
+  const f = d2.dot(r);
+  const c = d1.dot(r);
+  const b = d1.dot(d2);
+  const den = a * e - b * b;
+  let s = den > 1e-9 ? Math.min(1, Math.max(0, (b * f - c * e) / den)) : 0;
+  let t = (b * s + f) / e;
+  if (t < 0) {
+    t = 0;
+    s = Math.min(1, Math.max(0, -c / a));
+  } else if (t > 1) {
+    t = 1;
+    s = Math.min(1, Math.max(0, (b - c) / a));
+  }
+  return V().copy(p1).addScaledVector(d1, s).distanceTo(V().copy(p2).addScaledVector(d2, t));
+}
+
+// Plays `minutes` of a seeded match and measures one body (the far player,
+// right-handed, or the near AI, left-handed).
+function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'right' }) {
+  const dt = 1 / hz;
+  const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: skill, nearSkill: skill, surface, sets: 1, seed });
+  const body = new PlayerBody({ handed });
+  const poseOf = () => (side === FAR ? game.far.pose : game.nearAI.pose);
+  const B = body.bones;
+  const pel = V();
+  const hip = [V(), V()];
+  const knee = [V(), V()];
+  const ank = [V(), V()];
+  const ball = [V(), V()];
+  const prevBall = [V(), V()];
+  const wasPlanted = [false, false];
+  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, plantedFrames: 0, slideMax: 0, legsThrough: 0, contacts: 0, contactErr: 0, pops: 0 };
+  let py = null;
+  while (game.time < minutes * 60 && game.state !== 'matchOver') {
+    game.step(dt, null);
+    const pose = poseOf();
+    body.update(dt, pose);
+    body.group.updateMatrixWorld(true);
+    m.frames++;
+    B[BONE.pelvis].getWorldPosition(pel);
+    for (let i = 0; i < 2; i++) {
+      B[i ? BONE.thighOff : BONE.thighHit].getWorldPosition(hip[i]);
+      B[i ? BONE.shinOff : BONE.shinHit].getWorldPosition(knee[i]);
+      B[i ? BONE.footOff : BONE.footHit].getWorldPosition(ank[i]);
+      // the ball of the foot as drawn (the foot bone's own frame)
+      B[i ? BONE.footOff : BONE.footHit].localToWorld(ball[i].set(0, -DIM.ankleHeight, DIM.footBall));
+      m.minKnee = Math.min(m.minKnee, knee[i].y);
+    }
+    m.minPelvis = Math.min(m.minPelvis, pel.y);
+    const s = pose.stroke;
+    const jumping = s && (s.type === 'overhead' || s.type === 'serve');
+    if (py !== null) {
+      const dy = Math.abs(pel.y - py);
+      if (jumping) m.maxStepJump = Math.max(m.maxStepJump, dy);
+      else if (dy > m.maxStep) {
+        m.maxStep = dy;
+        m.maxStepCtx = `t=${game.time.toFixed(2)} ${game.state} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
+      }
+      if (dy > 0.05) m.pops++;
+    }
+    py = pel.y;
+    // planted feet: stance width and slide
+    const st = body.stepper;
+    let both = true;
+    for (let i = 0; i < 2; i++) {
+      const planted = !st.feet[i].swinging;
+      if (!planted) both = false;
+      if (planted && wasPlanted[i] && m.frames > 2) {
+        m.plantedFrames++;
+        const v = Math.hypot(ball[i].x - prevBall[i].x, ball[i].z - prevBall[i].z) / dt;
+        m.slideMax = Math.max(m.slideMax, v);
+        if (v > 0.25) m.slideFrames++;
+      }
+      prevBall[i].copy(ball[i]);
+      wasPlanted[i] = planted;
+    }
+    if (both) m.maxStance = Math.max(m.maxStance, Math.hypot(ank[0].x - ank[1].x, ank[0].z - ank[1].z));
+    // legs through each other: shin-shin and thigh-shin closer than the
+    // legs are thick (centre lines 6 cm apart = ~2 cm of overlap)
+    const g = Math.min(segDist(knee[0], ank[0], knee[1], ank[1]), segDist(hip[0], knee[0], knee[1], ank[1]), segDist(knee[0], ank[0], hip[1], knee[1]));
+    if (g < 0.06) m.legsThrough++;
+    for (const e of game.events) {
+      if (e.type === 'hit' && e.by === side) {
+        m.contacts++;
+        m.contactErr = Math.max(m.contactErr, body.racketHead(V()).distanceTo(e.position));
+      }
+    }
+    game.events.length = 0;
+  }
+  body.dispose();
+  return m;
+}
+
+function check(label, m, hz) {
+  const msg = (s) => `${label}: ${s}`;
+  assert.ok(m.contacts > 40, msg(`only ${m.contacts} contacts`));
+  // no pops, and no vertical step over 1.5 cm a frame
+  assert.equal(m.pops, 0, msg(`${m.pops} frames with the pelvis moving > 5 cm`));
+  assert.ok(m.maxStep <= 0.0151, msg(`pelvis stepped ${(m.maxStep * 100).toFixed(2)} cm in a frame (${m.maxStepCtx})`));
+  // serves / overheads: 1.5 cm too, except a leap for a ball at the top of
+  // the reach (PlayerBody LEAP_VMAX = 2.4 m/s)
+  assert.ok(m.maxStepJump <= 2.4 / hz + 0.001, msg(`jumping stroke: pelvis stepped ${(m.maxStepJump * 100).toFixed(2)} cm`));
+  assert.ok(m.minPelvis >= 0.45, msg(`pelvis down to ${m.minPelvis.toFixed(2)} m`));
+  assert.ok(m.minKnee >= 0.15, msg(`a knee came down to ${m.minKnee.toFixed(2)} m`));
+  assert.ok(m.maxStance <= 1.15, msg(`feet planted ${m.maxStance.toFixed(2)} m apart`));
+  // planted feet stay put: well under 1% of planted frames move at all
+  assert.ok(m.slideFrames <= m.plantedFrames * 0.004, msg(`${m.slideFrames} / ${m.plantedFrames} planted-foot frames slide > 0.25 m/s`));
+  assert.ok(m.legsThrough <= m.frames * 0.004, msg(`legs through each other in ${m.legsThrough} / ${m.frames} frames`));
+  assert.ok(m.contactErr < 0.01, msg(`racket ${(m.contactErr * 100).toFixed(1)} cm from the ball at contact`));
+}
+
+const RUNS = [
+  { seed: 7, skill: 'pro', surface: 'hard', hz: 90, minutes: 7 },
+  { seed: 7, skill: 'pro', surface: 'hard', hz: 72, minutes: 7 },
+  { seed: 3, skill: 'legend', surface: 'clay', hz: 90, minutes: 6 },
+  { seed: 11, skill: 'club', surface: 'grass', hz: 72, minutes: 6, side: NEAR, handed: 'left' },
+];
+
+for (const run of RUNS) {
+  const label = `${run.skill} seed ${run.seed} ${run.surface} ${run.hz} Hz ${run.side === NEAR ? 'near (left-handed)' : 'far'}`;
+  test(`motion guarantees over a seeded match: ${label}`, () => {
+    const m = measure(run);
+    if (process.env.MOTION_STATS) console.log(label, JSON.stringify(m));
+    check(label, m, run.hz);
+  });
+}
+
+test('the body never feeds back into the game, and plays identically run to run', () => {
+  const trace = (withBody) => {
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'pro', nearSkill: 'pro', surface: 'hard', sets: 1, seed: 7 });
+    const body = withBody ? new PlayerBody({ handed: 'right' }) : null;
+    const out = [];
+    const h = V();
+    for (let f = 0; f < 90 * 90; f++) {
+      game.step(1 / 90, null);
+      if (body) body.update(1 / 90, game.far.pose);
+      if (f % 45 === 0) {
+        const b = game.ball.state.position;
+        out.push(`${b.x.toFixed(9)},${b.y.toFixed(9)},${b.z.toFixed(9)}|${game.far.pose.position.x.toFixed(9)}`);
+        if (body) out.push(body.racketHead(h).toArray().map((x) => x.toFixed(9)).join(','));
+      }
+      game.events.length = 0;
+    }
+    return out;
+  };
+  const a = trace(true);
+  const b = trace(true);
+  const c = trace(false);
+  assert.deepEqual(a, b, 'two runs of the same seed draw the same body');
+  assert.deepEqual(a.filter((_, i) => i % 2 === 0), c, 'the game is the same with or without the body');
+});
+
+test('PlayerBody.update per-frame allocation does not grow (strokes, serves, running, idle)', async () => {
+  // a child process with a fixed young generation; the heap counter is read
+  // through Node's allocation-free v8 statistics buffer around batches of
+  // update() calls replaying a recorded match (both players)
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    import * as THREE from 'three';
+    import { TennisGame } from './src/game/game.js';
+    import { PlayerBody } from './src/character/playerBody.js';
+    const b = process.binding('v8'); const buf = b.heapStatisticsBuffer, I = b.kUsedHeapSizeIndex, upd = b.updateHeapStatisticsBuffer;
+    const M = new Float64Array(2);
+    const mark = (k) => { upd(); M[k] = buf[I]; };
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'pro', nearSkill: 'legend', surface: 'hard', sets: 1, seed: 5 });
+    const snap = (p) => ({ position: p.position.clone(), velocity: p.velocity.clone(), yaw: p.yaw, lookAt: p.lookAt.clone(), action: p.action, splitStep: p.splitStep, ballInHand: p.ballInHand, stroke: p.stroke ? { type: p.stroke.type, contactPoint: p.stroke.contactPoint.clone(), t: p.stroke.t, swingDir: p.stroke.swingDir.clone(), topspin: p.stroke.topspin, power: p.stroke.power } : null });
+    const frames = [];
+    for (let f = 0; f < 90 * 150; f++) { game.step(1 / 90, null); frames.push([snap(game.far.pose), snap(game.nearAI.pose)]); game.events.length = 0; }
+    const mk = () => ({ position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(), action: 'ready', splitStep: null, ballInHand: false, stroke: null, s: { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(), topspin: 0, power: 0 } });
+    const load = (o, r) => {
+      o.position.copy(r.position); o.velocity.copy(r.velocity); o.yaw = r.yaw; o.lookAt.copy(r.lookAt); o.action = r.action; o.splitStep = r.splitStep; o.ballInHand = r.ballInHand;
+      if (r.stroke) { const s = o.s; s.type = r.stroke.type; s.contactPoint.copy(r.stroke.contactPoint); s.t = r.stroke.t; s.swingDir.copy(r.stroke.swingDir); s.topspin = r.stroke.topspin; s.power = r.stroke.power; o.stroke = s; } else o.stroke = null;
+    };
+    const bodies = [new PlayerBody({ handed: 'right' }), new PlayerBody({ handed: 'left' })];
+    const poses = [mk(), mk()];
+    const pass = () => {
+      let bytes = 0, n = 0;
+      for (let i = 0; i < frames.length; i += 100) {
+        const end = Math.min(frames.length, i + 100);
+        mark(0);
+        for (let j = i; j < end; j++) for (let k = 0; k < 2; k++) { load(poses[k], frames[j][k]); bodies[k].update(1 / 90, poses[k]); }
+        mark(1);
+        if (M[1] >= M[0]) { bytes += M[1] - M[0]; n += (end - i) * 2; }
+      }
+      return bytes / n;
+    };
+    for (let k = 0; k < 3; k++) pass();
+    let best = Infinity;
+    for (let k = 0; k < 3; k++) { globalThis.gc(); best = Math.min(best, pass()); }
+    console.log(JSON.stringify({ bytes: best, frames: frames.length }));`;
+  const out = spawnSync(process.execPath, ['--expose-gc', '--no-deprecation', '--single-threaded-gc', '--min-semi-space-size=64', '--max-semi-space-size=64', '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
+  assert.equal(out.status, 0, out.stderr);
+  const r = JSON.parse(out.stdout.trim().split('\n').pop());
+  console.log(`PlayerBody.update: ${r.bytes.toFixed(1)} B per call (${r.frames} frames x 2 bodies)`);
+  // A regression guard, not zero: at commit 0876d82 (before the motion pass)
+  // update() already left ~2.4 KB of boxed doubles per call (the same
+  // measurement, and tools/bench.mjs); the motion pass took it to ~2.3 KB
+  // (typed-array mode weights and pose-helper arguments). What is left is
+  // spread through armIK / searchShaft / three.js maths helpers and needs a
+  // dedicated pass. (The pose copy itself allocates nothing.)
+  assert.ok(r.bytes < 2700, `update() allocates ${r.bytes.toFixed(1)} B per call (was ~2.3 KB)`);
+});

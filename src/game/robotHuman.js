@@ -45,8 +45,8 @@ import { makeRng } from './game.js';
 
 const R = BALL.radius;
 const BED = RACKET.stringBed.halfThickness;
-const HIT_Y = 0.52; // where on the strings the robot aims (between head centre and sweet spot)
-const ARM = 1.0; // pivot to contact (m)
+export const HIT_Y = 0.52; // where on the strings the robot aims (between head centre and sweet spot)
+export const ARM = 1.0; // pivot to contact (m)
 const UP = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
 
@@ -108,7 +108,7 @@ const smooth = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
 // points along `radial` made perpendicular to n. Writes X, Y, Z (world axes of
 // the racket) and u (in the face plane, perpendicular to the handle, signed
 // toward uRef): the direction of the "brush" that makes spin.
-function racketFrame(n, sigma, radial, uRef, X, Y, Z, u) {
+export function racketFrame(n, sigma, radial, uRef, X, Y, Z, u) {
   Y.copy(radial).addScaledVector(n, -radial.dot(n));
   if (Y.lengthSq() < 1e-8) Y.set(1, 0, 0).addScaledVector(n, -n.x);
   Y.normalize();
@@ -120,7 +120,7 @@ function racketFrame(n, sigma, radial, uRef, X, Y, Z, u) {
 
 // Everything resolveImpact needs for a centred strings hit with the racket
 // at the given frame, the ball centre at Pc.
-function syntheticContact(Pc, n, sigma, X, Y, Z) {
+export function syntheticContact(Pc, n, sigma, X, Y, Z) {
   const pointWorld = Pc.clone().addScaledVector(n, -R);
   const origin = pointWorld.clone().addScaledVector(Y, -HIT_Y).addScaledVector(n, -BED);
   const q = new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(X, Y, Z));
@@ -202,7 +202,7 @@ export function solveRacketForShot({ Pc, Vin, Win, Vdes, sigma, kt, radial, uRef
 
 // Ball state (position, velocity, spin) a time t after `state`, through the
 // same simulator the game uses.
-function stateAfter(state, surface, t, out) {
+export function stateAfter(state, surface, t, out) {
   _sim.setSurface(surface);
   _sim.launch(state.position, state.velocity, state.spin);
   _sim.step(t);

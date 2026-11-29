@@ -100,6 +100,13 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
       return current;
     },
     setSurface,
+    // the Play style's landing ring (one more instance of the marks' draw)
+    showLandingRing(x, z, seconds) {
+      marks.ring(x, z, seconds);
+    },
+    hideLandingRing() {
+      marks.ringOff();
+    },
     // position: Vector3 (y ignored); speed: impact speed m/s; velocity
     // (optional Vector3): orients the skid along the ball's path.
     addBounceMark(position, speed, velocity) {

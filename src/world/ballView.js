@@ -236,6 +236,14 @@ export class BallView {
     } else this.streak.visible = false;
   }
 
+  // The Play style's "in reach" cue (presenter): 0 = the normal ball, 1 =
+  // glowing warm. Material uniforms only: no recompile, no upload.
+  setGlow(k) {
+    const m = this.material;
+    m.emissiveIntensity = 0.32 + 0.68 * k;
+    m.emissive.setRGB(1, 1 - 0.08 * k, 1 - 0.5 * k);
+  }
+
   dispose() {
     this.group.removeFromParent();
     this.group.traverse((o) => {

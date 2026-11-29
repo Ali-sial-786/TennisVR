@@ -396,6 +396,457 @@ function makeContact(tau, radius) {
   };
 }
 
+// ------------------------------------------------- assisted swept contact
+//
+// The Play style's contact assist (src/game/assist.js), for the human's racket
+// only. The racket is the same; what counts as touching it is more generous:
+//   (a) the head (string bed and hoop) is tested against a larger ball,
+//       A.radius instead of 33 mm; the throat and handle keep the real ball;
+//   (b) a near miss: while the head moves faster than A.minSpeed, a ball
+//       centre that comes within A.plane of the string plane inside the hoop
+//       outline grown by A.grow along the racket and A.growAcross across it
+//       counts too (either face).
+// Both are swept exactly like sweepBall (the same screw motion, the same
+// sub-steps scaled to the relative motion, the string-plane crossing
+// backstop), so a fast racket can't tunnel past the bigger zone either, and a
+// ball already inside the zone at the start of the frame only counts if it is
+// still closing on the face. Classification (contact.assist.kind) is by
+// where the ball centre is when it first touches: 'strings' (over the string
+// bed), 'frame' (over the frame band), 'rescue' (beyond the frame: a near
+// miss), 'throat' or 'handle' (the real ball on the rest of the racket). A
+// head contact is reported on the face the ball is on: pointLocal is the ball
+// centre projected onto the strings (clamped inside the bed), normalLocal is
+// (0, 0, side). The ball itself is never moved: the game launches it from
+// where it really is. src/game/assist.js decides what each kind becomes.
+// sweepBall above is untouched: the 'off' Play style stays bit-identical.
+
+// the call in progress: ball radius on the head, rescue plane, grown hoop
+// semi-axes (a Float64Array: no boxed module-level doubles)
+const _AS = new Float64Array(4);
+let _asRescue = false;
+let _asKind = 0; // 0 head (enlarged ball), 1 rest (real ball), 2 rescue
+
+// The assisted sweep's distance functions pass their doubles through _E
+// (never as arguments or return values: V8 boxes a double that crosses a
+// call it does not inline, 16 B each, and a module-level `let` double on
+// every store; that is what makes the plain sweep allocate ~1-3 KB on a
+// frame it samples). Same arithmetic as sdEllipse / sdTube / sdf.
+//   _E[0..3] ellipse in (px, py, a, b), _E[4] its distance out
+//   _E[8..10] point (x, y, z), _E[11] head distance out, _E[12] rest
+//   distance out
+const _E = new Float64Array(16);
+
+function sdEllipseE() {
+  const E = _E;
+  const px = E[0];
+  const py = E[1];
+  const a = E[2];
+  const b = E[3];
+  const ax = Math.abs(px);
+  const ay = Math.abs(py);
+  let tx = 0.70710678;
+  let ty = 0.70710678;
+  const k = a * a - b * b;
+  for (let i = 0; i < 3; i++) {
+    const x = a * tx;
+    const y = b * ty;
+    const ex = (k * tx * tx * tx) / a;
+    const ey = (-k * ty * ty * ty) / b;
+    const rx = x - ex;
+    const ry = y - ey;
+    const qx = ax - ex;
+    const qy = ay - ey;
+    const r = Math.sqrt(rx * rx + ry * ry);
+    const q = Math.sqrt(qx * qx + qy * qy) || 1e-12;
+    tx = Math.min(1, Math.max(0, ((qx * r) / q + ex) / a));
+    ty = Math.min(1, Math.max(0, ((qy * r) / q + ey) / b));
+    const t = Math.sqrt(tx * tx + ty * ty);
+    tx /= t;
+    ty /= t;
+  }
+  const dx = ax - a * tx;
+  const dy = ay - b * ty;
+  const d = Math.sqrt(dx * dx + dy * dy);
+  E[4] = (px * px) / (a * a) + (py * py) / (b * b) < 1 ? -d : d;
+}
+
+// Tube around (x0, y0)-(x1, y1) of half sizes hw, hd at the point _E[8..10]
+// (x mirrored when `mirror`): the distance in _E[4].
+function sdTubeE(mirror, x0, y0, x1, y1, hw, hd) {
+  const E = _E;
+  const x = mirror ? Math.abs(E[8]) : E[8];
+  const y = E[9];
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  let t = ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const ox = x - (x0 + t * dx);
+  const oy = y - (y0 + t * dy);
+  E[0] = Math.sqrt(ox * ox + oy * oy);
+  E[1] = E[10];
+  E[2] = hw;
+  E[3] = hd;
+  sdEllipseE();
+}
+
+// String bed and hoop at _E[8..10]: _E[11]. (Same as sdf()'s first part.)
+function sdfHeadE() {
+  const E = _E;
+  const z = E[10];
+  E[0] = E[8];
+  E[1] = E[9] - YC;
+  E[2] = HOOP_B;
+  E[3] = HOOP_A;
+  sdEllipseE();
+  const dc = E[4];
+  const wy = Math.abs(z) - BED_H;
+  const mx = dc > 0 ? dc : 0;
+  const my = wy > 0 ? wy : 0;
+  const bed = Math.min(Math.max(dc, wy), 0) + Math.sqrt(mx * mx + my * my);
+  E[0] = dc;
+  E[1] = z;
+  E[2] = TUBE_W;
+  E[3] = TUBE_D;
+  sdEllipseE();
+  E[11] = bed < E[4] ? bed : E[4];
+}
+
+// Throat, shaft and handle at _E[8..10]: _E[12] (Infinity away from
+// them); _part (a small integer) says which.
+function sdfRestE() {
+  const E = _E;
+  const x = E[8];
+  const y = E[9];
+  const z = E[10];
+  if (y >= TH.y1 + 0.02) {
+    E[12] = Infinity;
+    return;
+  }
+  sdTubeE(true, TH.x0, TH.y0, TH.x1, TH.y1, TH.halfWidth, TH.halfDepth);
+  const arm = E[4];
+  sdTubeE(false, 0, SH.y0, 0, SH.y1, SH.halfWidth, SH.halfDepth);
+  let d = Math.min(arm, E[4]);
+  _part = P_THROAT;
+  if (y < HD.length + 0.05) {
+    const hx = Math.sqrt(x * x + z * z) - HD.radius;
+    const hy = Math.abs(y - HD.length / 2) - HD.length / 2;
+    const mx = hx > 0 ? hx : 0;
+    const my = hy > 0 ? hy : 0;
+    const h = Math.min(Math.max(hx, hy), 0) + Math.sqrt(mx * mx + my * my);
+    if (h < d) {
+      d = h;
+      _part = P_HANDLE;
+    }
+  }
+  E[12] = d;
+}
+
+// The frame's motion as plain numbers for the assisted sweep's samples
+// (scalar maths in one place: passing doubles to three.js methods per sample
+// boxes them, ~20 B a sample): screw p0, q0, axis, x, axis x x, along, angle;
+// ball p0, v0, a; dt. Filled by sweepBallAssisted.
+const _M = new Float64Array(32);
+const M_P0 = 0, M_Q0 = 3, M_AX = 7, M_X = 10, M_AXX = 13, M_ALONG = 16, M_ANG = 17, M_LIN = 18, M_DP = 19, M_BP = 22, M_BV = 25, M_BA = 28, M_DT = 31;
+
+function loadMotion(ball) {
+  const m = _M;
+  m[M_P0] = _S.p0.x;
+  m[M_P0 + 1] = _S.p0.y;
+  m[M_P0 + 2] = _S.p0.z;
+  m[M_Q0] = _S.q0.x;
+  m[M_Q0 + 1] = _S.q0.y;
+  m[M_Q0 + 2] = _S.q0.z;
+  m[M_Q0 + 3] = _S.q0.w;
+  m[M_AX] = _S.axis.x;
+  m[M_AX + 1] = _S.axis.y;
+  m[M_AX + 2] = _S.axis.z;
+  m[M_X] = _S.x.x;
+  m[M_X + 1] = _S.x.y;
+  m[M_X + 2] = _S.x.z;
+  m[M_AXX] = _S.axis.y * _S.x.z - _S.axis.z * _S.x.y;
+  m[M_AXX + 1] = _S.axis.z * _S.x.x - _S.axis.x * _S.x.z;
+  m[M_AXX + 2] = _S.axis.x * _S.x.y - _S.axis.y * _S.x.x;
+  m[M_ALONG] = _S.along;
+  m[M_ANG] = _S.angle;
+  m[M_LIN] = _S.linear ? 1 : 0;
+  m[M_DP] = _S.dp.x;
+  m[M_DP + 1] = _S.dp.y;
+  m[M_DP + 2] = _S.dp.z;
+  m[M_BP] = ball.position.x;
+  m[M_BP + 1] = ball.position.y;
+  m[M_BP + 2] = ball.position.z;
+  m[M_BV] = ball.velocity.x;
+  m[M_BV + 1] = ball.velocity.y;
+  m[M_BV + 2] = ball.velocity.z;
+  m[M_BA] = _sweepA.x;
+  m[M_BA + 1] = _sweepA.y;
+  m[M_BA + 2] = _sweepA.z;
+  m[M_DT] = _sweepDt;
+}
+
+// The assisted gap at fraction tau = _E[13] (<= 0: touching), into _E[14]
+// (see _E). Leaves the ball centre in racket coordinates in _E[8..10] (and
+// in _loc when `pose`), which test decided it in _asKind, and with `pose`
+// the racket pose (_rp, _rq) and the world ball centre (_bc): the contact.
+function gapAssistE(pose) {
+  const m = _M;
+  const E = _E;
+  const tau = E[13];
+  // racket pose at tau: q = (axis, tau angle) * q0; p as screwPoseAt
+  const phi = tau * m[M_ANG];
+  const h = 0.5 * phi;
+  const sh = Math.sin(h);
+  const ax = m[M_AX] * sh;
+  const ay = m[M_AX + 1] * sh;
+  const az = m[M_AX + 2] * sh;
+  const aw = Math.cos(h);
+  const bx = m[M_Q0];
+  const by = m[M_Q0 + 1];
+  const bz = m[M_Q0 + 2];
+  const bw = m[M_Q0 + 3];
+  const qx = ax * bw + aw * bx + ay * bz - az * by;
+  const qy = ay * bw + aw * by + az * bx - ax * bz;
+  const qz = az * bw + aw * bz + ax * by - ay * bx;
+  const qw = aw * bw - ax * bx - ay * by - az * bz;
+  let px;
+  let py;
+  let pz;
+  if (m[M_LIN] > 0.5) {
+    px = m[M_P0] + m[M_DP] * tau;
+    py = m[M_P0 + 1] + m[M_DP + 1] * tau;
+    pz = m[M_P0 + 2] + m[M_DP + 2] * tau;
+  } else {
+    const c1 = Math.cos(phi) - 1;
+    const s1 = Math.sin(phi);
+    const al = tau * m[M_ALONG];
+    px = m[M_P0] + m[M_X] * c1 + m[M_AXX] * s1 + m[M_AX] * al;
+    py = m[M_P0 + 1] + m[M_X + 1] * c1 + m[M_AXX + 1] * s1 + m[M_AX + 1] * al;
+    pz = m[M_P0 + 2] + m[M_X + 2] * c1 + m[M_AXX + 2] * s1 + m[M_AX + 2] * al;
+  }
+  // ball at t = tau dt
+  const t = tau * m[M_DT];
+  const t2 = 0.5 * t * t;
+  const wx = m[M_BP] + m[M_BV] * t + m[M_BA] * t2;
+  const wy = m[M_BP + 1] + m[M_BV + 1] * t + m[M_BA + 1] * t2;
+  const wz = m[M_BP + 2] + m[M_BV + 2] * t + m[M_BA + 2] * t2;
+  // into the racket frame: conj(q) * (w - p)
+  const dx = wx - px;
+  const dy = wy - py;
+  const dz = wz - pz;
+  // v' = v + 2 r x (r x v + w v) with r = -q.xyz (the conjugate)
+  const rx = -qx;
+  const ry = -qy;
+  const rz = -qz;
+  const cx = ry * dz - rz * dy + qw * dx;
+  const cy = rz * dx - rx * dz + qw * dy;
+  const cz = rx * dy - ry * dx + qw * dz;
+  const x = dx + 2 * (ry * cz - rz * cy);
+  const y = dy + 2 * (rz * cx - rx * cz);
+  const z = dz + 2 * (rx * cy - ry * cx);
+  E[8] = x;
+  E[9] = y;
+  E[10] = z;
+  if (pose) {
+    _loc.set(x, y, z);
+    _rp.set(px, py, pz);
+    _rq.set(qx, qy, qz, qw);
+    _bc.set(wx, wy, wz);
+  }
+  sdfHeadE();
+  let g = E[11] - _AS[0];
+  _asKind = 0;
+  if (y < TH.y1 + 0.02) {
+    sdfRestE();
+    const r = E[12] - BALL.radius;
+    if (r < g) {
+      g = r;
+      _asKind = 1;
+    }
+  }
+  if (_asRescue) {
+    E[0] = x;
+    E[1] = y - YC;
+    E[2] = _AS[3];
+    E[3] = _AS[2];
+    sdEllipseE();
+    const gr = Math.max(Math.abs(z) - _AS[1], E[4]);
+    if (gr < g) {
+      g = gr;
+      _asKind = 2;
+    }
+  }
+  E[14] = g;
+}
+
+// gapAssistE at tau (the rare calls: bisection, the contact).
+function gapAssistAt(tau, pose = false) {
+  _E[13] = tau;
+  gapAssistE(pose);
+  return _E[14];
+}
+
+function bisectAssist(lo, hi) {
+  for (let it = 0; it < 16; it++) {
+    const m = 0.5 * (lo + hi);
+    if (gapAssistAt(m) > 0) lo = m;
+    else hi = m;
+  }
+  return hi;
+}
+
+const _hc = new THREE.Vector3();
+
+// sweepBall with the Play style's contact assist (see above).
+//   A: {radius (m, the ball's radius against the head), grow, growAcross
+//       (m, rescue hoop growth along / across the racket; growAcross
+//       defaults to grow), plane (m, rescue distance from the string plane),
+//       minSpeed (m/s of head speed for a rescue; Infinity: no rescue)}
+// Returns null or sweepBall's contact plus `assist: {kind, side, headSpeed}`.
+export function sweepBallAssisted(ball, prevPose, curPose, dt, accel, A) {
+  computeScrew(prevPose, curPose, _S);
+  _sweepP0 = ball.position;
+  _sweepV0 = ball.velocity;
+  _sweepA = accel || _zeroAccel;
+  _sweepDt = dt;
+  _AS[0] = A.radius;
+  _AS[1] = A.plane;
+  _AS[2] = HOOP_A + A.grow;
+  _AS[3] = HOOP_B + (A.growAcross ?? A.grow);
+
+  // quick reject against a bounding sphere at mid-frame (the largest zone)
+  const racketReach = _S.dp.length() + 2 * Math.sin(Math.min(Math.PI, _S.angle) / 2) * (RACKET.length + 0.01);
+  const ballTravel = ball.velocity.length() * dt + 0.5 * _sweepA.length() * dt * dt;
+  screwPoseAt(_S, 0.5, _rp, _rq);
+  _mid.copy(RACKET_MID).applyQuaternion(_rq).add(_rp);
+  ballAt(0.5 * dt, _bc);
+  const growMax = Math.max(A.grow, A.growAcross ?? A.grow);
+  if (_bc.distanceTo(_mid) > RACKET_BOUND + Math.max(A.radius, growMax + A.plane) + 0.5 * (racketReach + ballTravel) + 0.01) return null;
+
+  // head speed this frame (string-bed centre): the near miss needs a swing
+  screwTwist(_S, dt, _vb, _vEnd);
+  _t2.set(0, YC, 0).applyQuaternion(curPose.quaternion).add(curPose.position);
+  _t1.subVectors(_t2, _S.p1);
+  _hc.crossVectors(_vb, _t1).add(_vEnd);
+  const headSpeed = _hc.length();
+  _asRescue = headSpeed >= A.minSpeed;
+  loadMotion(ball);
+
+  const stepLen = 0.6 * (BALL.radius + BED_H);
+  const steps = Math.min(400, Math.max(4, Math.ceil((racketReach + ballTravel) / stepLen)));
+
+  let g = gapAssistAt(0, true);
+  if (g <= 0) {
+    // already in the zone: a contact only if the ball is still closing on
+    // the face it is on (or on the surface it touches)
+    const side = _loc.z >= 0 ? 1 : -1;
+    if (_asKind === 1) {
+      racketNormal(_loc, _n);
+      _w.copy(_n).applyQuaternion(_rq);
+    } else _w.set(0, 0, side).applyQuaternion(_rq);
+    _t1.subVectors(_bc, _S.p1);
+    const vr = _t2.crossVectors(_vb, _t1).add(_vEnd);
+    const closing = _t1.subVectors(ball.velocity, vr).dot(_w);
+    return closing < 0 ? makeAssistContact(0, side, headSpeed) : null;
+  }
+  // the samples: doubles through _E only (see there)
+  const E = _E;
+  let zPrev = E[10];
+  let lo = 0;
+  for (let k = 1; k <= steps; k++) {
+    const tau = k / steps;
+    E[13] = tau;
+    gapAssistE(false);
+    if (E[14] <= 0) {
+      const side = zPrev >= 0 ? 1 : -1;
+      return makeAssistContact(bisectAssist(lo, tau), side, headSpeed);
+    }
+    const z = E[10];
+    if (zPrev * z < 0) {
+      const sub = 32;
+      for (let j = 1; j <= sub; j++) {
+        E[13] = lo + ((tau - lo) * j) / sub;
+        gapAssistE(false);
+        if (E[14] <= 0) return makeAssistContact(bisectAssist(lo + ((tau - lo) * (j - 1)) / sub, lo + ((tau - lo) * j) / sub), zPrev >= 0 ? 1 : -1, headSpeed);
+      }
+      E[13] = tau;
+      gapAssistE(false);
+    }
+    zPrev = E[10];
+    lo = tau;
+  }
+  return null;
+}
+
+// side: the face the ball came at (+1: +Z, -1: -Z), from before the touch.
+function makeAssistContact(tau, sideIn, headSpeed) {
+  gapAssistAt(tau, true);
+  const ballCenterLocal = _loc.clone();
+  const racketMatrix = new THREE.Matrix4().compose(_rp, _rq, new THREE.Vector3(1, 1, 1));
+  const ballCenter = _bc.clone();
+  let kind;
+  let pointLocal;
+  let normalLocal;
+  let part;
+  if (_asKind === 1) {
+    // the real ball on the throat or the handle: the physical contact
+    _E[8] = _loc.x;
+    _E[9] = _loc.y;
+    _E[10] = _loc.z;
+    sdfRestE();
+    const d = _E[12];
+    part = PARTS[_part];
+    kind = part === 'handle' ? 'handle' : 'throat';
+    normalLocal = racketNormal(ballCenterLocal, new THREE.Vector3());
+    pointLocal = ballCenterLocal.clone().addScaledVector(normalLocal, -d);
+  } else {
+    // the head: on the face the ball is on, at its centre's foot on the strings
+    const side = Math.abs(_loc.z) > 1e-4 ? (_loc.z > 0 ? 1 : -1) : sideIn;
+    const r = bedRadius(_loc);
+    _E[0] = _loc.x;
+    _E[1] = _loc.y - YC;
+    _E[2] = HOOP_B;
+    _E[3] = HOOP_A;
+    sdEllipseE();
+    const over = _E[4]; // to the hoop centre line
+    kind = r <= 1 ? 'strings' : over <= TUBE_W + BALL.radius ? 'frame' : 'rescue';
+    part = kind === 'strings' ? 'strings' : 'frame';
+    const k = r > 0.98 ? 0.98 / r : 1;
+    pointLocal = new THREE.Vector3(_loc.x * k, YC + (_loc.y - YC) * k, side * BED_H);
+    normalLocal = new THREE.Vector3(0, 0, side);
+  }
+  const normalWorld = normalLocal.clone().applyQuaternion(_rq);
+  const pointWorld = pointLocal.clone().applyMatrix4(racketMatrix);
+  return {
+    tau,
+    time: tau * _sweepDt,
+    pointWorld,
+    normalWorld,
+    pointLocal,
+    normalLocal,
+    ballCenter,
+    ballCenterLocal,
+    racketMatrix,
+    racketQuaternion: _rq.clone(),
+    part,
+    onBed: kind !== 'throat' && kind !== 'handle',
+    assist: { kind, side: normalLocal.z >= 0 ? 1 : -1, headSpeed },
+  };
+}
+
+// Move an assisted head contact to another point of the string bed (racket
+// frame x, y), keeping its face: the world point follows.
+export function moveContactOnBed(contact, x, y) {
+  const side = contact.normalLocal.z >= 0 ? 1 : -1;
+  contact.pointLocal.set(x, y, side * BED_H);
+  contact.normalLocal.set(0, 0, side);
+  _qR.setFromRotationMatrix(contact.racketMatrix);
+  contact.normalWorld.copy(contact.normalLocal).applyQuaternion(_qR);
+  contact.pointWorld.copy(contact.pointLocal).applyMatrix4(contact.racketMatrix);
+  contact.part = 'strings';
+  contact.onBed = true;
+  return contact;
+}
+
 // Velocity of a racket point during the frame prevPose -> curPose, from the
 // same screw the sweep uses (handy without a RacketRig, e.g. scripted swings).
 export function racketPointVelocity(prevPose, curPose, dt, pointWorld, out = new THREE.Vector3()) {

@@ -19,7 +19,7 @@ import { VRMenu } from '../src/ui/vrMenu.js';
 import { PauseMenu, CONFIRM_S, DESTRUCTIVE } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS } from '../src/ui/settings.js';
 import { OPPONENTS, TennisGame } from '../src/game/game.js';
-import { Presenter, SERVE_HINT } from '../src/game/presenter.js';
+import { Presenter } from '../src/game/presenter.js';
 import { NEAR, FAR, BOUNDS } from '../src/core/constants.js';
 import { screenLogos, LOGO_TINT } from '../src/world/stadium.js';
 import { SIDES } from '../src/world/sunlight.js';
@@ -329,7 +329,7 @@ test('captions: small, depth-tested, never during your toss or with a ball comin
   // the serve hint uses its own canvas: showing it paints (uploads) nothing
   c.clear();
   const p2 = c.paints;
-  c.show(SERVE_HINT, { small: true });
+  c.show(c.hintText, { small: true });
   c.update(1 / 60, camera, false);
   assert.equal(c.material.map, c.hintTexture);
   assert.equal(c.paints, p2);

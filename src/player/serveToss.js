@@ -25,10 +25,17 @@
 // almost no upward speed (< 0.5 m/s) is a drop: it is released unassisted and
 // flagged so the game can let the player catch it or re-toss.
 //
+// With `ideal` (the Assisted play style, src/game/assist.js idealToss) any
+// release, a drop included (a trigger click with the arm still), sends the
+// ball to the ideal apex above and in front of the racket shoulder
+// (racketSide: +1 when the racket hand is to the right of forwardDir), about
+// a second before it falls through the contact height.
+//
 // Pure maths (three.js Vector3/Quaternion only): runs in Node.
 import * as THREE from 'three';
 import { GRAVITY } from '../core/constants.js';
 import { BALL_OFFSET } from './hands.js';
+import { idealToss } from '../game/assist.js';
 
 export const TOSS = Object.freeze({
   windowSec: 0.075, // velocity estimation window
@@ -121,8 +128,9 @@ export class ServeToss {
 
   // dt: seconds. pose: off-hand grip pose in WORLD {position, quaternion} or
   // null when untracked (the ball stays where it was). buttons: {trigger,
-  // squeeze} 0..1 of the off-hand controller. opts: {assist, headWorld
-  // (Vector3, optional), forwardDir (horizontal unit toward the opponent)}.
+  // squeeze} 0..1 of the off-hand controller. opts: {assist, ideal,
+  // racketSide, headWorld (Vector3, optional), forwardDir (horizontal unit
+  // toward the opponent)}.
   // Returns null or {type:'toss', position, velocity, drop, assisted, raw}.
   update(dt, pose, buttons, opts = {}) {
     this.time += dt > 0 ? dt : 0;
@@ -187,8 +195,16 @@ export class ServeToss {
 
   _release(position, velocity, opts) {
     const raw = velocity.clone();
-    const drop = raw.y < this.cfg.dropSpeed;
     const out = raw.clone();
+    if (opts.ideal) {
+      idealToss(position, opts.headWorld || null, opts.forwardDir || null, opts.racketSide ?? (this.hand === 'left' ? 1 : -1), out);
+      this.holding = false;
+      this.armed = false;
+      this._held = false;
+      this._peak = 0;
+      return { type: 'toss', position: position.clone(), velocity: out, drop: false, assisted: true, ideal: true, raw };
+    }
+    const drop = raw.y < this.cfg.dropSpeed;
     const assisted = !!opts.assist && !drop;
     if (assisted) assistToss(position, raw, opts, this.cfg, out);
     this.holding = false;

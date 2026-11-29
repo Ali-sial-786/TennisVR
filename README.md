@@ -46,6 +46,11 @@ CPU or the shot planner is asking (`src/physics/`):
   possible speed and spin. It misses because of its execution error, not
   because a script decides it should.
 
+All of this is the **Simulation** play style. The default, **Assisted**, keeps
+the same ball flight and bounce but helps you make contact and shapes the
+launch of your shot (your direction and pace, safely over the net and in):
+see [Play style](#play-style).
+
 ## Controls (in the headset)
 
 | Do this | To |
@@ -53,7 +58,7 @@ CPU or the shot planner is asking (`src/physics/`):
 | Off-hand thumbstick | Move around the court, relative to where you look (a full tilt is a sprint of about 6.5 m/s) |
 | Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
-| Serve | The ball sits in your off hand. Lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss comes back to your hand with no fault. For your first three serves a quiet hint shows how. |
+| Serve | The ball sits in your off hand. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. For your first three serves a quiet hint shows how, and where the racket alignment is. |
 | B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play |
 | A / X | Re-centre to your spot, or skip the wait after a point |
@@ -61,6 +66,32 @@ CPU or the shot planner is asking (`src/physics/`):
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 
 Left-handed players set *Racket hand: Left* and every hand role swaps.
+
+### Play style
+
+How much the game helps you hit the ball. It is the first row of the pause
+menu and the first block of the landing page's settings, and it changes at
+once, mid-point included. The owner's first session on the strict physics
+was "unplayable, even on easy it's hard to hit a serve or return": a
+controller has no weight and no strings to feel, so **start on Assisted**.
+
+| | Assisted (default) | Light | Simulation |
+| --- | --- | --- | --- |
+| Making contact | the strings meet a ball 2.5× its size, and a ball passing within ~12-16 cm of the frame while you swing counts; a frame or throat touch becomes a hit toward the middle of the strings | a ball 1.8× its size, near misses within ~7 cm; a frame touch is a softer hit near the rim | the true racket and the true ball |
+| Your shot | your direction (kept inside the sidelines) and a pace from your swing speed, solved through the real flight model to clear the net and land in; 80 % of the assisted launch and 20 % of your real one. A gentle block or push always goes in (a loopy ball), a wild swipe lands in most of the time | 40 % assisted, 60 % yours; a push still goes in | exactly what the impact gives |
+| Serve | any swing that touches the ball (overhead, sidearm, even underarm) goes into the right box, up to ~150 km/h from a fast swing | half-way | yours |
+| Toss | a trigger click is enough: the ball goes to an ideal height above your racket shoulder | the toss assist evens it out | the *Toss assist* setting |
+| Beginner opponent | feeds you: slow balls (about 45-50 km/h at the bounce) to your forehand, knee to chest high, about two seconds to get there, and 75 km/h serves into the middle of the box; Club and above play properly | the same | its normal game |
+| Cues | a soft ring on the court where the opponent's ball will bounce, and the ball glows warm as it comes into your reach | the ring | none |
+
+Measured with a scripted "sloppy" beginner (10 cm contact error, 50 ms
+timing, 15° face error, a 3-20 m/s swing, walking pace) against the
+Beginner: on Simulation it lands 6 % of its contacts and double-faults almost
+every service point; on Assisted it makes contact on 91 % of the balls it can
+reach, lands 96 % of them, serves in on every point, rallies 5.6 shots and
+wins 62 % of the points; Light sits in between. A good player's shots stay
+its own: on Assisted they go within 4° of where it aimed. Details:
+`docs/dev/reports/assist.md`.
 
 **Your hands.** Both are bare hands (palm, thumb and four jointed, tapering
 fingers with nails) ending in a white towelling sweatband, in the skin tone
@@ -83,9 +114,9 @@ read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away):
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Game › · Comfort & controls › · Racket setup › · your session line · Restart match (or practice) · Exit VR |
+| Paused | Resume · Play style (Assisted / Light / Simulation) · Game › · Comfort & controls › · Racket setup › · your session line · Restart match (or practice) · Exit VR |
 | Game | Mode · Opponent · Surface · Match length · Racket hand · Hands (skin tone) · Graphics |
-| Comfort & controls | Turn (Snap 45° / Snap 30° / Smooth) · Comfort vignette · Move speed · Toss assist · Volume · Umpire voice |
+| Comfort & controls | Turn (Snap 45° / Snap 30° / Smooth) · Comfort vignette · Move speed · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Volume · Umpire voice |
 | Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
 
 Choices step forward on a click and back on the left chevron; the racket
@@ -129,14 +160,30 @@ you can host anywhere over HTTPS.
 
 ## Your first session on the headset
 
-Nothing in this project has run on a physical headset yet. Everything below
-was reasoned from three.js's XR code and the Quest controller profile, then
-exercised through tests, a scripted fake-XR mode and an emulated WebXR
-session (see [Emulated headset run](#emulated-headset-run)), none of which
-can tell how it looks and feels on a real Quest. These are the things to
-check, most important first:
+The owner's first session reported the game "unplayable, even on easy it's
+hard to hit a serve or return"; the Play style is the response, and none of
+it has been tried on a headset by me. Everything below was reasoned from
+three.js's XR code and the Quest controller profile, then exercised through
+tests, a scripted fake-XR mode and an emulated WebXR session (see
+[Emulated headset run](#emulated-headset-run)), none of which can tell how it
+looks and feels on a real Quest. These are the things to check, most
+important first:
 
-1. **Racket alignment.** This is the biggest unknown. Pause (B / Y) ›
+1. **Play style: start on Assisted** (the default; first row of the pause
+   menu). It helps you touch the ball, keeps your direction and pace but puts
+   the ball over the net and in, serves any swing that touches the ball into
+   the box, tosses on a trigger click, shows a ring where the opponent's ball
+   will bounce, makes the ball glow as it comes into reach, and has the
+   Beginner feed you. *Light* is half the help. *Simulation* is the strict
+   physics with nothing added (the game as it was). Tell me where Assisted
+   feels too much (the ball "jumps" off a racket that visibly missed, or every
+   shot looks the same) or too little; the numbers are one table in
+   `src/game/assist.js`.
+2. **Racket alignment.** This is the biggest unknown, and the most likely
+   reason a person still misses: a racket that points somewhere your hand
+   does not expect makes you swing past the ball however much help there is.
+   If you whiff on Assisted, or the strings seem to meet the ball late or
+   low, fix this first (the first-serve hint says where). Pause (B / Y) ›
    Racket setup › **Align to my hand**: hold the controller as if waving the
    racket at your opponent (palm to the net, tip to the sky) and pull the
    racket-hand trigger. Then fine-tune live:
@@ -155,38 +202,40 @@ check, most important first:
    should point its fingers forward with the ball in them, and the racket
    hand should wrap the handle. A hand turned 90° would mean the grip pose
    was read wrong.
-2. **Frame rate.** Graphics is on *Auto*, so this should take care of
+3. **Frame rate.** Graphics is on *Auto*, so this should take care of
    itself: if the headset can't hold 90 Hz the game steps down and says
    "Graphics adjusted for a smooth frame rate" once. Watch for judder
    anyway, especially at the moment the CPU commits to a shot: its planning
    is spread over frames now, but that is where a spike would show. To see what it decided, open the page with `?debug` and
    read `window.__tvr.perf` from the Quest Browser's remote inspector, or
    pin a tier with `?hz=72` / `?fbscale=1.0` to compare.
-3. **Serving.** Lean or step into the court as you serve: the world must
+4. **Serving.** Lean or step into the court as you serve: the world must
    stay still. Check that the racket doesn't jump when the controller comes
-   back into view after the trophy position. Toss assist on or off is your
-   choice.
-4. **Comfort.** The vignette (on by default) and Snap 45° / Snap 30° /
+   back into view after the trophy position. On Assisted, check that a
+   trigger click puts the ball where you would like to hit it (above and a
+   little in front of your racket shoulder, about a second to fall to the
+   contact height: `IDEAL_TOSS` in `src/game/assist.js`).
+5. **Comfort.** The vignette (on by default) and Snap 45° / Snap 30° /
    Smooth turning are on the Comfort page. A sprint ramps up in 0.3 s. After
    each point you face the net unless you were within 25° of it already.
    Holding the Meta button (the headset's recenter) should put you back on
    your spot facing the net, like A / X; this was only checked in the
    emulator.
-5. **Ball size.** The ball grows up to 1.75× at the far baseline (see below).
+6. **Ball size.** The ball grows up to 1.75× at the far baseline (see below).
    If it looks cartoonish, lower `BALL_SCALE.max` in
    `src/game/presenter.js`; if it is still hard to see, raise `perMetre`.
-6. **Menu.** B / Y open it and go back; a centred thumbstick click also
+7. **Menu.** B / Y open it and go back; a centred thumbstick click also
    opens it between points. Check the laser, the − / + steppers and that the
    text is easy to read.
-7. **Haptics.** The contact strength, the toss tick and the double tick for
+8. **Haptics.** The contact strength, the toss tick and the double tick for
    a point won.
-8. **Sound.** Sound starts on the Enter VR click or the first trigger press.
+9. **Sound.** Sound starts on the Enter VR click or the first trigger press.
    All of it is synthesised and has only been judged by analysis, never by
    ear: listen for whether the hit "pop", the bounces per surface and the
    crowd sound natural. If the Quest Browser has no local English speech
    voice, the umpire uses non-speech cues (a line-call beep, a microphone
    click, a game/set chime) along with the on-screen callouts.
-9. **Far-away flicker.** Look for flicker on distant stand details (the near
+10. **Far-away flicker.** Look for flicker on distant stand details (the near
    plane is 3 cm in the headset so a racket brought to your face doesn't
    clip). The court itself can't flicker.
 
@@ -196,7 +245,10 @@ check, most important first:
   6–6, and correct serve rotation and sides. The opponent is Beginner (the
   default for a first session), Club, Pro or Legend, each a named fictional
   player (Pemberton, Adeyemi, Moretti, Sandoval). Beginner is a friendly
-  hitting partner: slow, central, and it lands about nine balls in ten. Club
+  hitting partner: slow, central, and it lands about nine balls in ten; on
+  the Assisted and Light play styles it feeds you (slow balls to your
+  forehand, slow serves into the middle of the box) and still plays the
+  point, missing when you move it around. Club
   is steady at moderate pace; Pro and Legend win points with pace, depth and
   placement. The CPU gets to the ball early and sets its feet, approaches on
   short balls, volleys and smashes, passes or lobs when you come in, and
@@ -385,7 +437,12 @@ call.
 The CPU's shot planning (predicting the ball, then solving a shot through
 the flight model) is spread over frames with a fixed amount of work per
 frame, and gives bit-identical results for a seeded match; the remaining
-maxima are garbage-collection pauses. Garbage per frame is small: 3.5 B for
+maxima are garbage-collection pauses. The Play style adds work only on your
+contact frame (the aim assist's solves: p50 0.28 ms, p90 0.69 ms for the
+whole impact on Assisted, against 0.11 / 0.22 ms on Simulation) and a slice
+of the landing-ring prediction (p99 0.035 ms) on the frames after the
+opponent's hit; its sweep allocates nothing with the ball away and less than
+the plain sweep beside the racket, and the ring is no extra draw call. Garbage per frame is small: 3.5 B for
 a ball step, at most 16 B for a whole game step without a ball event, about
 33 B for the headset's input and locomotion, and about 2.4 KB for each
 animated body; planning a shot makes 1–3 KB. The scoreboard texture is
@@ -408,7 +465,7 @@ which is one reason the governor exists. Re-measure with
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
 | `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
-| `?surface=clay&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced …` | Presets any setting. |
+| `?surface=clay&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off …` | Presets any setting (`assist`: `full` Assisted, `light`, `off` Simulation). |
 | `?nopanel` `?capture` | Hides the landing panel, or keeps the drawing buffer for screenshots. |
 
 ## Project layout
@@ -420,6 +477,7 @@ which is one reason the governor exists. Re-measure with
 | `src/racket/` | Racket spec, controller → racket rig (One-Euro filtered), swept collision and impact physics, haptics, procedural mesh. |
 | `src/player/` | XR input, thumbstick locomotion, comfort vignette and fades, serve toss, the hands (`hands.js`), "Align to my hand" (`racketSetup.js`). |
 | `src/game/score.js`, `referee.js` | Tennis scoring and the umpire and line judges. |
+| `src/game/assist.js` | The Play style: every tunable in one table per level (`ASSIST`), the contact conversion, the aim and serve assist, the ideal toss. |
 | `src/ai/` | The CPU player's brain: reaction, split step, movement, stroke and shot choice, errors, serve. |
 | `src/character/` | The animated procedural player: locomotion, strokes, serve, IK, head tracking. |
 | `src/world/` | The TENNISVR OPEN show court, net, stands with an instanced crowd, branding, sky, bounce marks, ball view. |
@@ -434,6 +492,7 @@ which is one reason the governor exists. Re-measure with
 | `tools/shoot.mjs` | Playwright smoke test and screenshots of every mode (see below). |
 | `tools/xr-emu.mjs`, `tools/xr-emu-driver.js` | The game in an emulated Quest 3 WebXR session, played by RobotHuman (see "Emulated headset run"). |
 | `tools/bench.mjs` | Node benchmark of the physics, the AI and the player bodies: time and bytes allocated per call. |
+| `tools/assist-stats.mjs` | The Play style table: a scripted sloppy beginner (`test/helpers/sloppyHuman.js`) against the CPU on each level, 300 points per cell, and what the CPU sends you. |
 | `tools/*-preview.html` | Stand-alone previews of the world, character, racket, hands and UI pieces (`npx vite`, then open them; `hands-preview.html?set=` angles, strip, cup, play, tones or lefty shows the racket hand from every side, the fingers at five trigger / grip values, the ball-cup blend, the racket hand from the eye in play poses, every skin tone and the left-handed hands; `&gl=1` counts GPU uploads while the hands animate). |
 | `test/` | `node --test` unit and end-to-end tests. |
 
@@ -470,6 +529,15 @@ line, the backdrop behind the far court dark against the ball on every
 surface, the crowd as full on the Performance tier within its old triangle
 budget, the menu's press-again confirm, the captions' visibility rule and
 the players' shadows along the sun.
+`assist.test.js`, `assistPlay.test.js` and `assistClub.test.js` cover the
+Play style: Simulation hashes bit-identical to the game before it; the
+assisted sweep (the bigger ball, near misses only while swinging, both faces,
+no tunnelling), what a touch becomes, the aim and serve assist (your
+direction, over and in, pace from the swing, the right service box), the
+ideal toss, the landing prediction, the menu row and the sweep's allocation;
+then a sloppy beginner (`test/helpers/sloppyHuman.js`) against the Beginner on
+each level and against Club, a competent player's heading on Assisted, a
+left-hander, and what the Beginner sends you.
 `perfGovernor.test.js` feeds the governor synthetic frame times: steady
 90 Hz stays put; 45 Hz steps down after two windows and again if 72 Hz
 fails; single hitches, a paused or blurred period and spawn fades never

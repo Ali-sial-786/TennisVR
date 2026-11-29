@@ -4,10 +4,20 @@
 // per-puff data from uniform arrays and fade from a time uniform: update()
 // writes two floats, a bounce writes a few uniform values, and no vertex
 // buffer is ever re-uploaded after the first draw.
+//
+// The same draw has one more instance: the Play style's landing ring
+// (src/game/assist.js), a soft ring on the court where the opponent's ball
+// will bounce. ring(x, z, seconds) shows it (it fades in, tightens as the
+// ball comes, and fades out at the bounce), ringOff() fades it now. Like the
+// marks it is a few uniform values: no extra draw call, no buffer upload, no
+// allocation, and warmGPU() compiles it with the marks.
 import * as THREE from 'three';
 import { makeCanvas, canvasTexture, makeRng } from './textures.js';
 
 const MAX_MARKS = 24;
+// The landing ring's look: radius when it appears and at the bounce (m),
+// strength (alpha), colour (a soft warm white that reads on all three courts).
+export const RING = Object.freeze({ from: 0.6, to: 0.3, strength: 0.6, color: 0xfff3c4 });
 const PUFFS = 6;
 const PER_PUFF = 7;
 
@@ -69,17 +79,35 @@ export const MARK_LOOKS = MARK_LOOK;
 const markVert = /* glsl */ `
 uniform vec4 uMarkA[${MAX_MARKS}]; // x, z, yaw, birth time
 uniform vec4 uMarkB[${MAX_MARKS}]; // width, length, strength, 0
+uniform vec4 uRing; // landing ring: x, z, shown at, bounce at (marks clock)
+uniform vec4 uRingB; // radius at first, radius at the bounce, strength, off at
 uniform float uTime;
 uniform float uLife;
 varying vec2 vUv;
 varying float vFade;
+varying float vRing;
 void main() {
+  vUv = uv;
+  if (gl_InstanceID >= ${MAX_MARKS}) {
+    // the landing ring (the last instance)
+    vRing = 1.0;
+    float t0 = uRing.z;
+    float tb = uRing.w;
+    float tOff = min(tb, uRingB.w);
+    float k = clamp((uTime - t0) / max(0.05, tb - t0), 0.0, 1.0);
+    vFade = uRingB.z * min(1.0, (uTime - t0) / 0.2) * (1.0 - clamp((uTime - tOff) / 0.35, 0.0, 1.0));
+    if (vFade <= 0.0 || uTime < t0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    float rad = mix(uRingB.x, uRingB.y, k * k);
+    vec3 w = vec3(uRing.x + position.x * 2.0 * rad, 0.003, uRing.y + position.z * 2.0 * rad);
+    gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+    return;
+  }
+  vRing = 0.0;
   vec4 a = uMarkA[gl_InstanceID];
   vec4 b = uMarkB[gl_InstanceID];
   float k = 1.0 - (uTime - a.w) / uLife;
   // hold, then ease out
   vFade = k <= 0.0 ? 0.0 : b.z * min(1.0, k * 1.6);
-  vUv = uv;
   if (vFade <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 l = position.xz * b.xy;
   float c = cos(a.z), s = sin(a.z);
@@ -89,12 +117,22 @@ void main() {
 const markFrag = /* glsl */ `
 uniform sampler2D uMap;
 uniform vec3 uColor;
+uniform vec3 uRingColor;
 varying vec2 vUv;
 varying float vFade;
+varying float vRing;
 void main() {
-  float a = texture2D(uMap, vUv).a * vFade;
+  float a;
+  vec3 col = uColor;
+  if (vRing > 0.5) {
+    // the landing ring: a soft band, a faint fill inside it
+    float r = length(vUv - 0.5) * 2.0;
+    float band = smoothstep(0.66, 0.8, r) * (1.0 - smoothstep(0.88, 1.0, r));
+    a = (band + 0.12 * (1.0 - smoothstep(0.0, 0.8, r))) * vFade;
+    col = uRingColor;
+  } else a = texture2D(uMap, vUv).a * vFade;
   if (a < 0.003) discard;
-  gl_FragColor = vec4(uColor, a);
+  gl_FragColor = vec4(col, a);
   #include <colorspace_fragment>
 }`;
 
@@ -109,7 +147,7 @@ export function createMarks({ quality = 'high' } = {}) {
   geo.index = plane.index;
   geo.setAttribute('position', plane.attributes.position);
   geo.setAttribute('uv', plane.attributes.uv);
-  geo.instanceCount = MAX_MARKS;
+  geo.instanceCount = MAX_MARKS + 1; // + the landing ring
   const markA = [];
   const markB = [];
   for (let i = 0; i < MAX_MARKS; i++) {
@@ -123,6 +161,9 @@ export function createMarks({ quality = 'high' } = {}) {
     uLife: { value: MARK_LOOK.clay.life },
     uMap: { value: markTexture() },
     uColor: { value: new THREE.Color(MARK_LOOK.clay.color) },
+    uRing: { value: new THREE.Vector4(0, 0, -1e9, -1e9) },
+    uRingB: { value: new THREE.Vector4(0.55, 0.3, RING.strength, -1e9) },
+    uRingColor: { value: new THREE.Color(RING.color) },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -247,5 +288,22 @@ export function createMarks({ quality = 'high' } = {}) {
     if (dustUniforms) dustUniforms.uTime.value = clock;
   }
 
-  return { group, add, update, setSurface, uniforms };
+  // The landing ring at (x, z), the ball bouncing there in `seconds`. Called
+  // again for the same ball (a better prediction) it moves without fading
+  // in again.
+  function ring(x, z, seconds) {
+    const r = uniforms.uRing.value;
+    const b = uniforms.uRingB.value;
+    const showing = b.w > clock && r.z <= clock;
+    r.set(x, z, showing ? r.z : clock, clock + Math.max(0.05, seconds));
+    b.set(RING.from, RING.to, RING.strength, 1e9);
+  }
+
+  // Fade the ring out now (the ball bounced, or the point is over).
+  function ringOff() {
+    const b = uniforms.uRingB.value;
+    if (b.w > clock) b.w = clock;
+  }
+
+  return { group, add, update, setSurface, ring, ringOff, uniforms };
 }

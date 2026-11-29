@@ -295,12 +295,25 @@
           <tr><th>Off-hand thumbstick</th><td>Move around the court</td></tr>
           <tr><th>Racket-hand thumbstick</th><td>Snap or smooth turn</td></tr>
           <tr><th>Swing the racket-hand controller</th><td>Every stroke is your real swing</td></tr>
-          <tr><th>Serve</th><td>Lift and release the ball with your off hand (trigger / grip optional), then hit it</td></tr>
+          <tr><th>Serve</th><td>Click the off-hand trigger to toss (or lift the ball and let go), then hit it</td></tr>
           <tr><th><span class="nw"><kbd>B</kbd> / <kbd>Y</kbd></span> (or click a thumbstick)</th><td>Pause menu, with racket setup</td></tr>
           <tr><th><span class="nw"><kbd>A</kbd> / <kbd>X</kbd></span></th><td>Re-centre / skip</td></tr>
         </table>
 
         <h2>Settings</h2>
+
+        <fieldset>
+          <legend>Play style</legend>
+          <div class="field">
+            <label for="assist">How much help</label>
+            <select id="assist">
+              <option value="full" selected>Assisted</option>
+              <option value="light">Light</option>
+              <option value="off">Simulation</option>
+            </select>
+            <p class="hint"><em>Assisted</em> (start here): the racket finds the ball even if you are a little off, your shot keeps your direction and pace but goes over the net and lands in, any serve swing that touches the ball goes in, a trigger click tosses, the court shows where the ball will bounce and the ball glows when it is in reach, and the Beginner feeds you. <em>Light</em>: half the help. <em>Simulation</em>: the strict physics, nothing added.</p>
+          </div>
+        </fieldset>
 
         <fieldset>
           <legend>Game</legend>
@@ -381,7 +394,7 @@
             </div>
           </div>
           <label class="switch"><span>Comfort vignette<small>Narrows the view while you move</small></span><input id="vignette" type="checkbox" checked /></label>
-          <label class="switch"><span>Toss assist<small>Evens out a crooked serve toss</small></span><input id="tossAssist" type="checkbox" checked /></label>
+          <label class="switch"><span>Toss assist<small>Evens out a crooked serve toss (Simulation; Assisted and Light set the toss themselves)</small></span><input id="tossAssist" type="checkbox" checked /></label>
         </fieldset>
 
         <fieldset>

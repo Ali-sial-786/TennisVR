@@ -47,7 +47,7 @@ import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from 
 import { solveToss, SolveJob } from '../physics/shotSolver.js';
 import { spinComponents } from '../physics/flight.js';
 import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
-import { resolveProfile, surfaceId, COOPERATIVE } from './profiles.js';
+import { resolveProfile, surfaceId, COOPERATIVE, FEEDING } from './profiles.js';
 import { steer, makeSteer, clampTarget, timeToReachInto, BRAKE_USE } from './movement.js';
 import { planIntercept, makePlan, judgeLanding, heightNorm } from './intercept.js';
 import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, pressureOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
@@ -92,6 +92,8 @@ export class AIPlayer {
     this.handed = handed === 'left' ? 'left' : 'right';
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this.cooperative = !!cooperative;
+    this.feeding = false; // the Beginner feeding a human who plays with help (setFeeding)
+    this._feedOpp = { oppHanded: 'right' };
     this.opponentHanded = opponentHanded === 'left' ? 'left' : 'right';
     this.skill = 'club';
     this.surface = SURFACES.hard;
@@ -249,6 +251,13 @@ export class AIPlayer {
 
   setCooperative(on) {
     this.cooperative = !!on;
+  }
+
+  // Feed a human who plays with help (profiles.js FEEDING): rally balls to
+  // their forehand at a friendly pace, slow serves into the middle of the box.
+  // The game turns it on for the Beginner only; AI-vs-AI never.
+  setFeeding(on) {
+    this.feeding = !!on;
   }
 
   // Instant reposition (start of match, teleports between points).
@@ -565,7 +574,8 @@ export class AIPlayer {
     s.type = 'serve';
     contactPointFor('serve', pose.position, this._serveYaw, this.handed, y, s.contactPoint);
     s.t = now - this._contactT;
-    chooseServe(p, this.side, this._serveSide, this._serveNumber, this.handed, this._oppPos, this.rng, this._intent);
+    this._feedOpp.oppHanded = this.opponentHanded;
+    chooseServe(p, this.side, this._serveSide, this._serveNumber, this.handed, this._oppPos, this.rng, this._intent, this.feeding ? this._feedOpp : null);
     this._startSolve(solveServeSteps(this._intent, this._solveFrom.copy(s.contactPoint), this.surface, this._job.ctx));
     this._strokeYaw = this._serveYaw;
     this._strokeOn = true;
@@ -1148,6 +1158,7 @@ export class AIPlayer {
     s.serveReturn = this._predServe;
     s.serveNumber = this._serveNumber;
     s.cooperative = this.cooperative;
+    s.feeding = this.feeding && !this.cooperative;
   }
 
   // Show the chosen shot on the stroke (swing direction, spin, power).
@@ -1198,7 +1209,7 @@ export class AIPlayer {
     const coop = this.cooperative || this._feedHit;
     this._feedHit = false;
     const gain = coop ? COOPERATIVE.pressureGain : p.pressureGain;
-    const mult = (1 + gain * pressure) * (coop ? COOPERATIVE.errScale : 1);
+    const mult = (1 + gain * pressure) * (coop ? COOPERATIVE.errScale : this.feeding ? FEEDING.errScale : 1);
     const sd = this._sd;
     sd.dir = p.err.dir * mult;
     sd.elev = p.err.elev * mult;

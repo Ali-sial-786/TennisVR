@@ -9,8 +9,11 @@
 export const STORAGE_KEY = 'tennisvr.settings';
 // Stored settings carry this version. Version 1 (no `v`) saved the old
 // defaults explicitly, so values equal to an old default are dropped on load
-// and pick up the new default instead (see MIGRATE_V1).
-export const SETTINGS_VERSION = 2;
+// and pick up the new default instead (see MIGRATE_V1). Version 3 added the
+// Play style: an install from before it gets 'full' (Assisted), whatever it
+// stored, because the strict simulation it played was the one reported as
+// unplayable (see migrate()).
+export const SETTINGS_VERSION = 3;
 
 // First-time defaults.
 //   difficulty 'rookie' (shown as "Beginner"): a first VR session against
@@ -29,7 +32,12 @@ export const SETTINGS_VERSION = 2;
 //     its end, instead of 3 cm below it.
 //   graphics 'auto': the frame-rate governor picks the tier (perfGovernor.js).
 //   handTone 'medium': the skin tone the hands were first built with.
+//   assist 'full' ("Assisted"): the Play style (src/game/assist.js). The
+//     owner's first report from a headset was "unplayable, even on easy it's
+//     hard to hit a serve or return"; Light and Simulation (the strict
+//     physics, the game as it was) are one choice away.
 export const DEFAULT_SETTINGS = Object.freeze({
+  assist: 'full',
   hand: 'right',
   handTone: 'medium',
   mode: 'match',
@@ -56,6 +64,16 @@ const signed = (v, unit) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}${
 // type 'range' : number clamped to [min, max] and snapped to `step`
 // type 'bool'  : true / false
 export const SETTING_OPTIONS = Object.freeze({
+  // How much the game helps you hit the ball (src/game/assist.js ASSIST).
+  assist: {
+    type: 'choice',
+    label: 'Play style',
+    choices: [
+      { value: 'full', label: 'Assisted' },
+      { value: 'light', label: 'Light' },
+      { value: 'off', label: 'Simulation' },
+    ],
+  },
   mode: {
     type: 'choice',
     label: 'Mode',
@@ -249,10 +267,15 @@ export function loadSettings(opts = {}) {
 
 // Version 1 wrote every key, defaults included: a value equal to the old
 // default was almost certainly never chosen, so it gives way to the new one.
+// Version 2 had no Play style: such an install starts on the default
+// (Assisted). Each step applies only to the versions before it, so a v2
+// player's real choice of Club or a 0° tilt is kept.
 const MIGRATE_V1 = Object.freeze({ difficulty: 'club', gripPitchDeg: 0, gripOffsetMm: 0 });
 function migrate(stored) {
   const out = { ...stored };
-  for (const [k, old] of Object.entries(MIGRATE_V1)) if (out[k] === old) delete out[k];
+  const v = Number.isFinite(stored.v) ? stored.v : 1;
+  if (v < 2) for (const [k, old] of Object.entries(MIGRATE_V1)) if (out[k] === old) delete out[k];
+  if (v < 3) delete out.assist;
   return out;
 }
 

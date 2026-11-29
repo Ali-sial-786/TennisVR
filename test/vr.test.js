@@ -18,7 +18,7 @@ import { VRMenu, MENU_PX, MENU_SIZE } from '../src/ui/vrMenu.js';
 import { PauseMenu, ALIGN_TEXT } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS } from '../src/ui/settings.js';
 import { TennisGame, GAME } from '../src/game/game.js';
-import { Presenter, vrBallScale, SERVE_HINT, SERVE_HINTS_PER_SESSION } from '../src/game/presenter.js';
+import { Presenter, vrBallScale, SERVE_HINT, SERVE_HINTS_PER_SESSION, serveHint } from '../src/game/presenter.js';
 import { NEAR, FAR, radPerSec } from '../src/core/constants.js';
 
 installFakeDom();
@@ -322,7 +322,9 @@ const ids = (menu) => menu.items.map((it) => it.id);
 
 test('pause menu: pages, legible row counts, back navigation', () => {
   const { menu, pause } = menuSetup();
-  assert.deepEqual(ids(menu), ['resume', 'page:game', 'page:comfort', 'page:racket', 'session', 'restart', 'exit']);
+  assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:racket', 'session', 'restart', 'exit']);
+  assert.equal(menu.items[1].value, 'Assisted', 'the Play style is on the first page, Assisted by default');
+  assert.ok(menu.items.length <= 8);
   for (const page of ['game', 'comfort', 'racket']) {
     pause.go(page);
     assert.ok(menu.items.length <= 8, `${page}: ${menu.items.length} rows`);
@@ -481,7 +483,12 @@ test('serve hints: shown while you hold the ball, the first three serves of a se
   const { presenter, game, camera } = presenterSetup();
   game.spawnDone(); // in place: the ball is in your hand
   assert.ok(game.toss.armed && game.state === 'ready' && game.server === NEAR);
-  const shown = () => presenter.callout.current && presenter.callout.current.text === SERVE_HINT;
+  // the hint follows the Play style: Simulation (TennisGame's default) lifts and lets go
+  assert.equal(presenter.callout.hintText, serveHint('off'));
+  assert.notEqual(serveHint('off'), SERVE_HINT);
+  assert.match(SERVE_HINT, /click the trigger/, 'Assisted: a trigger click tosses');
+  for (const lvl of ['full', 'light', 'off']) assert.match(serveHint(lvl), /Racket setup › Align to my hand/, `${lvl}: the hint says where the racket alignment is`);
+  const shown = () => presenter.callout.current && presenter.callout.current.text === presenter.callout.hintText;
   presenter.update(1 / 72, camera, null);
   assert.ok(shown(), 'first hint');
   for (let k = 2; k <= SERVE_HINTS_PER_SESSION + 2; k++) {

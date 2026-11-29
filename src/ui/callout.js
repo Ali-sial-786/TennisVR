@@ -32,6 +32,7 @@ import { roundRect } from './scoreboard.js';
 const W = 512;
 const H = 320;
 const LABEL_H = 128; // the caption is the top LABEL_H px of the canvas
+const HINT_H = 168; // the serve hint's own canvas: up to four lines
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
 export const CALLOUT = Object.freeze({
@@ -63,9 +64,9 @@ export class Callout {
     this.hintText = hintText;
     this.hintCanvas = document.createElement('canvas');
     this.hintCanvas.width = W;
-    this.hintCanvas.height = LABEL_H;
+    this.hintCanvas.height = HINT_H;
     this.hintTexture = noMips(new THREE.CanvasTexture(this.hintCanvas));
-    if (hintText) paintLabel(this.hintCanvas.getContext('2d'), { text: hintText, sub: '', color: '#e8f5a8', note: true }, LABEL_H);
+    if (hintText) paintLabel(this.hintCanvas.getContext('2d'), { text: hintText, sub: '', color: '#e8f5a8', note: true }, HINT_H, 4);
     this.material = new THREE.MeshBasicMaterial({
       map: this.texture,
       transparent: true,
@@ -116,6 +117,19 @@ export class Callout {
     this.queue.push(item);
   }
 
+  // A different serve hint (the Play style changed): repainted now, from a
+  // settings change, never in play (main.js uploads it at once). Returns
+  // true if it changed.
+  setHint(text) {
+    text = String(text || '');
+    if (text === this.hintText) return false;
+    if (this.current && this.current.hint) this.clear();
+    this.hintText = text;
+    paintLabel(this.hintCanvas.getContext('2d'), { text, sub: '', color: '#e8f5a8', note: true }, HINT_H, 4);
+    this.hintTexture.needsUpdate = true;
+    return true;
+  }
+
   clear() {
     this.queue.length = 0;
     this.current = null;
@@ -155,7 +169,7 @@ export class Callout {
     tex.repeat.set(1, frac);
     tex.offset.set(0, 1 - frac);
     const w = card ? CALLOUT.cardW : CALLOUT.labelW;
-    this.mesh.scale.set(w, (w * (card ? H : LABEL_H)) / W, 1);
+    this.mesh.scale.set(w, (w * (card ? H : item.hint ? HINT_H : LABEL_H)) / W, 1);
     this.object3D.visible = true;
   }
 
@@ -294,7 +308,8 @@ export function captionText(item) {
 }
 
 // A caption on the top h px: translucent backing, accent bar on the left.
-function paintLabel(g, item, h) {
+// A note wraps to `maxLines` lines (3 on a caption, 4 on the serve hint).
+function paintLabel(g, item, h, maxLines = 3) {
   const F = CALLOUT.font;
   g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
@@ -316,7 +331,7 @@ function paintLabel(g, item, h) {
     }
     g.font = `600 ${F.note}px ${FONT}`;
     g.fillStyle = '#e6ecf3';
-    const lines = wrapLines(g, body, maxW, title ? 2 : 3);
+    const lines = wrapLines(g, body, maxW, title ? 2 : maxLines);
     const lh = F.note + 6;
     y = title ? 72 : h / 2 - ((lines.length - 1) * lh) / 2;
     for (let i = 0; i < lines.length; i++) fitDraw(g, lines[i], x, y + i * lh, maxW);

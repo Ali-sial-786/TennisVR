@@ -1,0 +1,437 @@
+// Play style: how much the game helps a person in a headset hit the ball.
+//
+// The game was built as a strict simulation (the controller is a true-size
+// racket, the ball is a true 33 mm ball, the impact is the real free-racket
+// model), and the owner's first report from a headset was "unplayable, even
+// on easy it's hard to hit a serve or return": a weightless controller gives
+// no feel for where the strings are, so people whiff, frame it, or send it
+// into the net or the back fence. The Play style setting puts help in four
+// places, each tuned in one table per level below (ASSIST):
+//
+//   1. contact  The human's racket sweep tests the head against a bigger ball
+//               and counts near misses close to the strings while the racket
+//               is swinging (racketPhysics.sweepBallAssisted). What a touch
+//               becomes (adjustContact): on Assisted every head, frame or
+//               throat touch is a strings hit pulled toward the sweet spot
+//               (no shanks); on Light a frame touch or near miss is a hit near
+//               the rim (softened, slower), a strings hit stays where it is.
+//   2. aim      The impact is resolved for real (resolveImpact), then an
+//               assisted launch is solved through the real flight model
+//               (shotSolver): the player's own direction (toward where the
+//               physical shot would land, for a clean hit; the racket path's
+//               heading for a frame touch or a near miss), clamped so it lands
+//               inside the singles court,
+//               pace from the swing speed between a floor and a cap, the spin
+//               sense the swing gave, a safe net clearance and a depth that
+//               grows with swing speed. The physical and the assisted launch
+//               are blended by `strength`. The blended ball is then flown
+//               once: if it would still miss, a gentle swing (up to `check`
+//               m/s of head speed) is solved again at the blended pace, so a
+//               block or a mishit comes off a little slower but goes over; a
+//               faster swing gets one blend at `wild` instead, and if that
+//               misses too it goes out (a hard swing lands in most of the
+//               time, not always: skill still shows). assistShot().
+//   3. serve    The same for the serve, into the correct service box: on
+//               Assisted it is the solved serve (strength 1), any swing that
+//               touches the ball, overhead, sidearm or underarm, pace from
+//               the swing up to ~150 km/h; Light blends half-way, with the
+//               same gentle / wild-swing check.
+//   4. toss     Assisted: any release (the trigger let go, even without
+//               moving the arm, or the upward gesture) sends the ball to an
+//               ideal apex above and in front of the racket shoulder, about a
+//               second before it falls through the contact height
+//               (idealToss). Light: the existing toss assist
+//               (serveToss.assistToss). Simulation: the Toss assist setting,
+//               as before.
+// Plus, outside this file: the Beginner opponent feeds a human who plays with
+// help (src/ai/profiles.js FEEDING), and the court shows where the incoming
+// ball will bounce and, on Assisted, when it is in reach (presenter, marks).
+//
+// 'off' ("Simulation") is exactly the old game: game.js then calls none of
+// this, and seeded runs are bit-identical to before.
+//
+// Everything here runs on a contact frame or a toss, never per frame; the
+// solves allocate their results (like the AI's), nothing else does.
+import * as THREE from 'three';
+import { COURT, BALL, GRAVITY, rpm, radPerSec } from '../core/constants.js';
+import { solveShot, solveShotByClearance, flyFirstBounce, solveToss } from '../physics/shotSolver.js';
+import { spinComponents } from '../physics/flight.js';
+import { serviceBox } from './referee.js';
+import { RACKET, SWEET_SPOT_Y, HEAD_CENTER_Y } from '../racket/racketSpec.js';
+import { moveContactOnBed } from '../racket/racketPhysics.js';
+
+export const ASSIST_LEVELS = Object.freeze(['full', 'light', 'off']);
+export const ASSIST_LABELS = Object.freeze({ full: 'Assisted', light: 'Light', off: 'Simulation' });
+
+const deepFreeze = (o) => {
+  for (const v of Object.values(o)) if (v && typeof v === 'object') deepFreeze(v);
+  return Object.freeze(o);
+};
+
+// The tunables, one table per level. Speeds m/s, spins rpm, distances m.
+export const ASSIST = deepFreeze({
+  full: {
+    contact: {
+      ballScale: 2.5, // the ball's radius against the string bed and hoop, x 33 mm
+      grow: 0.12, // near miss: the hoop outline grown by this much along the racket ...
+      growAcross: 0.16, // ... and this much across it (where people miss: above / below a forehand) ...
+      plane: 0.1, // ... and the ball centre this close to the string plane ...
+      minSpeed: 1.0, // ... while the head moves at least this fast
+      frame: 'centre', // frame / throat touches become strings hits toward the centre
+      pull: 0.55, // every head contact moves to this fraction of its distance from the sweet spot
+      maxR: 0.7, // and at most this far out on the bed (1 = the frame)
+    },
+    aim: {
+      strength: 0.8, // blend: 0 = the physical launch, 1 = the assisted one
+      margin: 0.9, // landing at least this far inside the singles sidelines
+      depth: [6.0, 2.6], // landing m inside the far baseline, gentle .. hard swing
+      swing: [3, 16], // head speed (m/s) mapped onto that range
+      pace: [13, 30], // ball speed floor (a push still lands in) .. cap (108 km/h)
+      paceBase: 8, // ball speed = paceBase + paceGain x head speed, clamped to `pace`
+      paceGain: 1.25,
+      minClear: 0.55, // net clearance of the assisted ball ...
+      maxClear: 2.4, // ... and no moonballs
+      topspin: [700, 2400], // a low-to-high swing's topspin range
+      slice: [-1400, -350], // a high-to-low swing's backspin range
+      flat: 350, // neither: a little topspin keeps it in
+      check: 13, // fly the blended ball; if it would still miss, solve it again at its pace,
+      // for a swing up to this head speed (m/s): a block or a push always goes in ...
+      wild: 0.9, // ... a faster swipe gets one more try blended this strongly, and if that
+      // still misses it goes out: a hard swing lands in most of the time, not always
+    },
+    serve: {
+      strength: 1, // the serve is the solved serve
+      margin: 0.45, // inside the box's lines
+      depth: [2.4, 1.0], // landing m inside the service line, gentle .. hard
+      swing: [3, 22],
+      pace: [16, 41.7], // a tap still reaches the box .. 150 km/h
+      paceBase: 5,
+      paceGain: 1.5,
+      minClear: 0.22,
+      maxClear: 2.6,
+      topspin: 900,
+      check: Infinity, // (strength 1: nothing to check)
+      wild: 0,
+    },
+    toss: 'ideal', // any release goes to the ideal apex
+    feed: true, // the Beginner feeds you (profiles.js FEEDING)
+    ring: true, // landing ring on the court
+    zone: true, // the ball glows in reach
+  },
+  light: {
+    contact: { ballScale: 1.8, grow: 0.07, growAcross: 0.07, plane: 0.08, minSpeed: 1.5, frame: 'rim', pull: 1, maxR: 0.92 }, // frame touches and near misses: a hit near the rim
+    aim: {
+      strength: 0.4,
+      margin: 0.6,
+      depth: [5.0, 2.2],
+      swing: [3, 18],
+      pace: [10, 38],
+      paceBase: 7,
+      paceGain: 1.35,
+      minClear: 0.45,
+      maxClear: 2.6,
+      topspin: [600, 2800],
+      slice: [-1600, -300],
+      flat: 250,
+      check: 8, // a block or a push is solved again if it would miss ...
+      wild: 0.65, // ... a faster swing gets one blend this strong, then it is what it is
+    },
+    serve: { strength: 0.5, margin: 0.35, depth: [2.0, 0.8], swing: [3, 24], pace: [15, 41.7], paceBase: 5, paceGain: 1.6, minClear: 0.15, maxClear: 2.6, topspin: 700, check: 10, wild: 0.8 },
+    toss: 'assist', // serveToss.assistToss
+    feed: true,
+    ring: true,
+    zone: false,
+  },
+});
+
+// 'full' | 'light' | 'off' from anything (unknown: 'off').
+export function assistLevel(x) {
+  return x === 'full' || x === 'light' ? x : 'off';
+}
+
+// The table of a level, or null for 'off'.
+export function assistConfig(level) {
+  return ASSIST[assistLevel(level)] || null;
+}
+
+// The sweep's options for a level (racketPhysics.sweepBallAssisted), reused.
+export function sweepOptions(cfg, out = {}) {
+  const c = cfg.contact;
+  out.radius = c.ballScale * BALL.radius;
+  out.grow = c.grow;
+  out.growAcross = c.growAcross;
+  out.plane = c.plane;
+  out.minSpeed = c.minSpeed;
+  return out;
+}
+
+const IA = RACKET.head.innerA;
+const IB = RACKET.head.innerB;
+const YC = HEAD_CENTER_Y;
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const clamp01 = (x) => clamp(x, 0, 1);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// ------------------------------------------------------------------ contact
+
+// What an assisted touch becomes (see the header). Mutates and returns the
+// contact from sweepBallAssisted; contacts without `assist` pass through.
+export function adjustContact(contact, cfg) {
+  const a = contact.assist;
+  if (!a || !cfg) return contact;
+  const C = cfg.contact;
+  a.converted = false;
+  if (a.kind === 'handle') return contact; // a ball on your hand: as it is
+  const p = contact.pointLocal;
+  let x = p.x;
+  let y = p.y;
+  if (a.kind === 'throat') {
+    // the strings just above the throat, on the face the ball is on
+    if (Math.abs(contact.normalLocal.z) < 0.3) contact.normalLocal.set(0, 0, contact.ballCenterLocal.z >= 0 ? 1 : -1);
+    x = clamp(x, -0.4 * IB, 0.4 * IB);
+    y = YC - 0.95 * IA;
+  } else if (C.frame !== 'centre' && a.kind === 'strings') return contact; // Light: a strings hit is what it is
+  if (C.frame === 'centre') {
+    x *= C.pull;
+    y = SWEET_SPOT_Y + (y - SWEET_SPOT_Y) * C.pull;
+  }
+  const u = x / IB;
+  const v = (y - YC) / IA;
+  const r = Math.sqrt(u * u + v * v);
+  if (r > C.maxR) {
+    x *= C.maxR / r;
+    y = YC + (y - YC) * (C.maxR / r);
+  }
+  moveContactOnBed(contact, x, y);
+  a.converted = a.kind !== 'strings';
+  return contact;
+}
+
+// --------------------------------------------------------------------- aim
+
+const _sc = {};
+const _fl = {};
+const _target = new THREE.Vector3();
+const _dir = { x: 0, z: -1 };
+
+// The player's horizontal intent (unit x, z): for a clean strings hit the
+// way the physical shot goes (toward where it would land, when that is over
+// the net: its sidespin curve is part of the intent), else the racket path's
+// heading, else the physical launch's, else straight on.
+function heading(from, Vp, Wp, Hv, clean, zo, out) {
+  const ph = Math.sqrt(Vp.x * Vp.x + Vp.z * Vp.z);
+  const pz = Vp.z * zo;
+  const rh = Math.sqrt(Hv.x * Hv.x + Hv.z * Hv.z);
+  const rz = Hv.z * zo;
+  if (clean && pz > 2 && pz > 0.5 * ph) {
+    const fl = flyFirstBounce(from, Vp, Wp, _fl);
+    const lx = fl.x - from.x;
+    const lz = fl.z - from.z;
+    const l = Math.sqrt(lx * lx + lz * lz);
+    if (fl.landed && fl.z * zo > 1 && lz * zo > 0.5 * l) {
+      out.x = lx / l;
+      out.z = lz / l;
+      out.from = 'shot';
+      return out;
+    }
+    out.x = Vp.x / ph;
+    out.z = Vp.z / ph;
+    out.from = 'shot';
+  } else if (rh > 2 && rz > 0.4 * rh) {
+    out.x = Hv.x / rh;
+    out.z = Hv.z / rh;
+    out.from = 'racket';
+  } else if (pz > 1 && pz > 0.3 * ph) {
+    out.x = Vp.x / ph;
+    out.z = Vp.z / ph;
+    out.from = 'shot';
+  } else {
+    const l = Math.sqrt(1 + from.x * from.x * 0.0025);
+    out.x = (-from.x * 0.05) / l;
+    out.z = zo / l;
+    out.from = 'none';
+  }
+  return out;
+}
+
+// A launch from `from` landing on `target` at about `speed` with `top`
+// (rad/s) topspin, clearing the net by minClear..maxClear. The speed gives
+// way first, a little (too flat: slower; a moonball: faster). A target out of
+// range at that pace (a push from behind the baseline) is solved for a high
+// clearance instead: the slowest ball that gets there is a loopy one, not a
+// flat fast one. Coarse-step solves (shotSolver `fine: false`) keep a contact
+// frame cheap. null if nothing works.
+// quick: only the fixed-pace solves (no pace raise, no by-clearance): null
+// when the pace can't be kept.
+export function solveAssisted(from, target, speed, top, minClear, maxClear, quick = false) {
+  let v = speed;
+  let last = null;
+  for (let k = 0; k < (quick ? 2 : 3); k++) {
+    const r = solveShot({ from, target, speed: v, topspin: top, loft: 'low', fine: false });
+    if (!r) {
+      if (quick) return null;
+      if (k === 0) {
+        v *= 1.3; // just out of range: a little more pace, the low root is then a loopy ball
+        continue;
+      }
+      // still out of range: loop it over by clearance
+      const loop = solveShotByClearance({ from, target, clearance: Math.max(minClear, Math.min(1.8, maxClear - 0.4)), topspin: top, fine: false });
+      if (loop) return loop;
+      break;
+    }
+    if (r.netClearance < minClear) {
+      last = r;
+      v *= 0.88;
+      continue;
+    }
+    if (r.netClearance > maxClear) {
+      last = r;
+      v *= 1.1;
+      continue;
+    }
+    return r;
+  }
+  if (last && last.netClearance >= minClear && last.netClearance <= maxClear + 1) return last;
+  if (quick) return null;
+  return (
+    solveShotByClearance({ from, target, clearance: Math.max(minClear, 0.4) + 0.2, topspin: top, fine: false }) ||
+    solveShotByClearance({ from, target, clearance: 1.2, topspin: 0, fine: false })
+  );
+}
+
+// Is a first bounce (x, z) inside the far singles court (rally) or the box
+// (serve) with `margin` to spare?
+function landsIn(x, z, zo, box, margin) {
+  if (box) return x >= box.xMin + margin && x <= box.xMax - margin && z >= box.zMin + margin && z <= box.zMax - margin;
+  return Math.abs(x) <= COURT.singlesHalf - margin && z * zo >= 0.3 && z * zo <= COURT.halfLength - margin;
+}
+
+// The assisted launch for a human contact.
+//   cfg: assistConfig(level); o: {from (ball centre at contact), velocity,
+//   spin (the physical result), head (racket velocity at the contact point,
+//   world, swing power included), clean (a strings hit where it really
+//   was: not a near miss, not converted), serve: null | {server, serveSide}}
+// Writes and returns out = {velocity, spin, target, physicalSpeed,
+// speed, headSpeed, strength, solved (false: kept the physical launch),
+// checked (re-solved after the blend), heading ('shot' | 'racket' | 'none')}.
+export function assistShot(cfg, o, out = makeAssistOut()) {
+  const A = o.serve ? cfg.serve : cfg.aim;
+  const from = o.from;
+  const Vp = o.velocity;
+  const Wp = o.spin;
+  const Hv = o.head;
+  const zo = from.z > 0 ? -1 : 1; // toward the other half
+  const hs = Hv.length();
+  out.physicalSpeed = Vp.length();
+  out.headSpeed = hs;
+  out.strength = A.strength;
+  out.checked = false;
+  heading(from, Vp, Wp, Hv, o.clean, zo, _dir);
+  out.heading = _dir.from;
+
+  // where: the player's heading, as deep as the swing, inside the lines
+  const f = clamp01((hs - A.swing[0]) / (A.swing[1] - A.swing[0]));
+  const depthIn = lerp(A.depth[0], A.depth[1], f);
+  const box = o.serve ? serviceBox(o.serve.server, o.serve.serveSide) : null;
+  const zT = zo * ((box ? COURT.serviceLine : COURT.halfLength) - depthIn);
+  const t = (zT - from.z) / _dir.z;
+  let xT = from.x + _dir.x * (t > 0 ? t : 0);
+  if (box) xT = clamp(xT, box.xMin + A.margin, box.xMax - A.margin);
+  else xT = clamp(xT, -COURT.singlesHalf + A.margin, COURT.singlesHalf - A.margin);
+  _target.set(xT, 0, zT);
+  out.target.copy(_target);
+
+  // how hard: the swing, between a floor and a cap
+  const speed = clamp(A.paceBase + A.paceGain * hs, A.pace[0], A.pace[1]);
+
+  // which spin: the sense the swing gave (low-to-high topspin, high-to-low slice)
+  let top;
+  if (o.serve) top = A.topspin;
+  else {
+    spinComponents(Vp, Wp, _sc);
+    const topP = rpm(_sc.topspin);
+    const rise = hs > 1e-6 ? Hv.y / hs : 0;
+    let sense = 0;
+    if (o.clean && Math.abs(topP) > 300) sense = Math.sign(topP);
+    else if (hs > 2) sense = rise > 0.15 ? 1 : rise < -0.2 ? -1 : 0;
+    if (sense > 0) top = clamp(o.clean ? Math.abs(topP) : 900 + 1500 * Math.min(1, rise), A.topspin[0], A.topspin[1]);
+    else if (sense < 0) top = clamp(o.clean ? topP : -600 + 1000 * Math.max(-1, rise), A.slice[0], A.slice[1]);
+    else top = A.flat;
+  }
+
+  const sol = solveAssisted(from, _target, speed, radPerSec(top), A.minClear, A.maxClear);
+  if (!sol) {
+    out.velocity.copy(Vp);
+    out.spin.copy(Wp);
+    out.solved = false;
+    out.speed = out.physicalSpeed;
+    return out;
+  }
+  out.solved = true;
+  // blend: V = Va + (1 - s)(Vp - Va), the spin likewise
+  out.velocity.copy(sol.velocity).lerp(Vp, 1 - A.strength);
+  out.spin.copy(sol.spin).lerp(Wp, 1 - A.strength);
+  if (A.strength < 1 && (hs <= A.check || A.wild)) {
+    let fl = flyFirstBounce(from, out.velocity, out.spin, _fl);
+    let ok = fl.landed && fl.netClearance > 0.1 && landsIn(fl.x, fl.z, zo, box, 0.2);
+    if (!ok && hs > A.check) {
+      // a wild swipe: one tighter blend, then it is what it is
+      out.velocity.copy(sol.velocity).lerp(Vp, 1 - A.wild);
+      out.spin.copy(sol.spin).lerp(Wp, 1 - A.wild);
+      out.checked = true;
+      ok = true;
+    }
+    if (!ok) {
+      // the physical part would still cost the point: the same shot at the
+      // blended pace (a mishit stays a little slower, but goes over)
+      // (no slower than 90 % of the first solution: a slower one may not reach)
+      const v2 = clamp(out.velocity.length(), Math.max(A.pace[0], 0.9 * sol.speed), A.pace[1]);
+      const sol2 = (Math.abs(v2 - sol.speed) > 0.3 && solveAssisted(from, _target, v2, radPerSec(top), A.minClear, A.maxClear, true)) || sol;
+      out.velocity.copy(sol2.velocity);
+      out.spin.copy(sol2.spin);
+      out.checked = true;
+    }
+  }
+  out.speed = out.velocity.length();
+  return out;
+}
+
+export function makeAssistOut() {
+  return { velocity: new THREE.Vector3(), spin: new THREE.Vector3(), target: new THREE.Vector3(), physicalSpeed: 0, speed: 0, headSpeed: 0, strength: 0, solved: false, checked: false, heading: 'none' };
+}
+
+// --------------------------------------------------------------------- toss
+
+// The Assisted toss: from the ball in the off hand to an apex above and a
+// little in front of the racket-hand shoulder, timed so it falls through the
+// comfortable contact point (head + contactAboveHead) about a second after it
+// leaves the hand, whatever the hand did.
+export const IDEAL_TOSS = Object.freeze({
+  shoulderOut: 0.19, // racket shoulder, m to the racket side of the head
+  outward: 0.08, // contact a little outside it ...
+  inFront: 0.32, // ... and in front (toward the net)
+  contactAboveHead: 0.85, // the contact height above the eyes
+  apexAboveContact: 0.6, // apex above it: ~0.35 s from the apex down to the contact
+  minRise: 0.5,
+});
+
+const _ct = new THREE.Vector3();
+
+// from: release point (world); head: head position (world); forward:
+// horizontal facing (toward the opponent); racketSide: +1 when the racket
+// hand is on the right of `forward`, -1 on the left. Writes out (velocity).
+export function idealToss(from, head, forward, racketSide, out = new THREE.Vector3()) {
+  const T = IDEAL_TOSS;
+  let fx = forward ? forward.x : 0;
+  let fz = forward ? forward.z : -1;
+  const l = Math.sqrt(fx * fx + fz * fz) || 1;
+  fx /= l;
+  fz /= l;
+  // right of forward: (-fz, 0, fx)
+  const out2 = racketSide * (T.shoulderOut + T.outward);
+  const base = head || from;
+  _ct.set(base.x - fz * out2 + fx * T.inFront, (head ? head.y : from.y + 0.5) + T.contactAboveHead, base.z + fx * out2 + fz * T.inFront);
+  const rise = Math.max(T.minRise, _ct.y + T.apexAboveContact - from.y);
+  const time = Math.sqrt((2 * rise) / GRAVITY) + Math.sqrt((2 * T.apexAboveContact) / GRAVITY);
+  return out.copy(solveToss({ from, to: _ct, time }));
+}

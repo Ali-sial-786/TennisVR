@@ -41,7 +41,7 @@ const TOP = 196; // px reserved for the title block
 const BOTTOM = 92; // px reserved for the footer hint
 const SIDE = 64;
 const GAP = 16;
-const GAP_FULL = 8; // between the rows of an 8-row page
+const GAP_FULL = 6; // between the rows of an 8-row page (the first page with a two-line session line keeps its buttons >= 84 px)
 const TEXT_FONT = 34; // px, 'text' rows
 const TEXT_LINE = 44;
 const STEP_BTN = 84; // px, width of a stepper's − / + button

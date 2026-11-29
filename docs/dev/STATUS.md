@@ -5,8 +5,9 @@ it is, how to run it and what to check on a first headset session.
 
 ## Verified
 
-- `npm test`: 313 tests pass (physics, racket, rules, AI, character, VR shell,
-  full headless matches through the real human pipeline, performance guards).
+- `npm test`: 334 tests pass (physics, racket, rules, AI, character, VR shell,
+  full headless matches through the real human pipeline, the Play style with
+  a sloppy scripted beginner, performance guards), about 35 s.
 - `NO_SSL=1 npx vite build` succeeds; the built page loads and plays.
 - `node tools/shoot.mjs` (headless Chromium): exhibition on all three
   surfaces, robot human, first-person, the scripted fake-XR run (move, snap
@@ -22,6 +23,50 @@ it is, how to run it and what to check on a first headset session.
   the frame-rate governor stepping through the real session; plus the
   per-frame CPU cost under 4× / 6× CPU throttling. See
   `docs/dev/reports/xr-emu.md`.
+
+## Play style pass (the owner's first headset report)
+
+The owner's first play on a real headset: *"The game is unplayable; even on
+easy mode it's hard to hit a serve or return."* The game was a strict
+simulation (true-size racket and ball, the real impact, only a toss assist),
+and every automated player solved the exact racket pose, so no test had
+shown it. This pass is the response; none of it has been verified by me on a
+physical headset. Design, tables and numbers: `docs/dev/reports/assist.md`.
+
+- **Play style setting** `assist`: Assisted (`'full'`, the default for new
+  installs and, through a version-3 settings migration, existing ones),
+  Light, Simulation (`'off'`: the old game, bit-identical: seeded runs hash
+  the same as on commit c2f7109, `test/assist.test.js`). On the landing
+  panel, the first page of the VR pause menu, live mid-point. All tunables
+  in one table per level, `ASSIST` in `src/game/assist.js`.
+- **Contact**: the human's sweep tests the head against a 2.5× ball and
+  counts near misses within 12 cm (along) / 16 cm (across) of the hoop and
+  10 cm of the string plane while swinging; frame and throat touches become
+  strings hits toward the centre (Light: 1.8×, 7 cm, softened rim hits).
+  Swept (no tunnelling), both faces, allocation-free per frame.
+- **Aim and serve**: the real impact, then a launch solved through the flight
+  model with your direction, pace from your swing (floor to 108 km/h; serves
+  to 150 km/h into the right box), the swing's spin sense, safe clearance;
+  blended 80 % (Light 40 %) with your physical shot; a push always goes in, a
+  wild swipe usually. A competent player's shots stay within 4° of its aim.
+- **Toss**: on Assisted a trigger click (or any release) sends the ball to an
+  ideal apex above the racket shoulder, ~1 s to the contact height.
+- **Beginner feeds you** (with help on): 45-51 km/h at the bounce, 75-81 % of
+  balls within 1 m of your forehand (was 31 %), p10 1.64-1.74 s to your
+  contact (was 1.44 s), serves 71-83 km/h well inside the box (were 87-121,
+  a tenth of them faults); Club and above and all AI-vs-AI play unchanged.
+- **Cues**: a landing ring (one more instance of the bounce marks' draw: no
+  extra draw call, time-sliced prediction) and on Assisted the ball glowing
+  as it comes into reach; the first-serve hint explains the toss and where
+  Racket setup › Align to my hand is.
+- **Measured** with a sloppy scripted beginner (`test/helpers/sloppyHuman.js`:
+  10 cm / 50 ms / 15° errors, 3-20 m/s swings, walking pace), 300 points each
+  vs Beginner: Simulation contact 72 %, in 6 %, serve in 1 %, won 2 %; Light
+  78 / 55 / 86 %, won 12 %; Assisted 91 / 96 / 100 %, rally 5.6, won 62 %;
+  Assisted vs Club 90 / 92 / 100 %, won 26 %.
+- Checks: `npm test` 334 pass; `NO_SSL=1 npx vite build` passes;
+  `tools/shoot.mjs` every scenario passes (both soak runs now too: 8 and 13
+  points); `npm run xr-emu -- --only serve,lefty` passes.
 
 ## Venue and interface pass (judged at headset density)
 
@@ -237,7 +282,9 @@ opened from the build environment.
 
 ## Not verified
 
-**Nothing has run on a physical headset.** Racket alignment and feel,
+**Nothing has been verified by me on a physical headset.** The owner has
+played it once (the report above, which the Play style pass answers); the
+Play style itself has not been on a headset. Racket alignment and feel,
 locomotion comfort, toss timing, haptics, how any of the sound actually sounds (it was judged by analysis, never by ear), speech on the device,
 how the hands, their finger response and the speed display look and feel through the lenses, and real Quest
 frame rate are unknown. The emulated session proves the WebXR
@@ -256,6 +303,10 @@ racket-impact and net-cord constants rest on weaker sources.
 
 - Players never change ends (the human always plays the near half).
 - A missed swing at your own toss is not a fault (forgiving by design).
+- Even on Assisted the sloppy scripted beginner misses 9 % of its rally swings
+  (the ball passing more than ~15 cm above or below the frame) and 22 % of
+  its serve swings (no penalty: a re-toss); how a real person's timing
+  compares is unknown.
 - Each CPU level still beats the one below in nearly every set (73-83 % of
   the points); the levels are distinct steps, not a fine ladder
   (`docs/dev/reports/ai.md`).

@@ -420,6 +420,39 @@ export const COOPERATIVE = Object.freeze({
   playOut: 0.6, // keeps playing balls judged up to this far out
 });
 
+// The Beginner against a person who plays with help (Play style Assisted or
+// Light, src/game/assist.js): a hitting partner who still plays the point.
+// Every rally ball is solved through the real flight model (the cooperative
+// zone solve, keeping a friendly pace) to come through a strike zone in front
+// of you and to your forehand, knee to chest high, with big margins; its
+// serves are slow and land in the middle of the box on the line to your
+// forehand. Its legs and judgement are the Beginner's own and so is its
+// execution error, scaled down (it aims with care): with the full error a
+// third of its balls missed your forehand by more than 1 m (3.25 deg at
+// 24 m is 1.4 m), and a larger error did not win you more points (its extra
+// misses were offset by balls you could not reach). It misses when your ball
+// moves it around or comes fast. The game turns this on only for a human
+// against the Beginner with help on: AI-vs-AI play never uses it
+// (test/aiMatch.test.js, aiBehaviour.test.js), nor do Club and above.
+// Measured in docs/dev/reports/assist.md.
+export const FEEDING = Object.freeze({
+  speed: [64, 4], // km/h launch (about 40-50 km/h at the bounce)
+  spin: [1000, 150], // rpm topspin
+  inFront: 1.0, // the zone: this far in front of you ...
+  toForehand: 0.6, // ... this far to your forehand side ...
+  height: 0.95, // ... at this height (between knee and chest)
+  margin: 1.1, // the bounce at least this far inside the lines
+  minClear: 0.6, // net clearance of a feed
+  errScale: 0.45, // of the Beginner's execution error: it aims with care (its misses come under pressure)
+  serve: {
+    speed: [[77, 4], [73, 3]], // km/h, first / second serve (the slow end of 70-95: more time to return it)
+    spin: 900, // rpm, mostly topspin: it dips into the box
+    depth: [1.6, 2.4], // bounce m inside the service line (the middle of the box)
+    margin: 0.8, // at least this far inside the box's side lines
+    minClear: 0.45,
+  },
+});
+
 export const SKILLS = Object.freeze(['rookie', 'club', 'pro', 'legend']);
 
 const deepCopy = (o) => JSON.parse(JSON.stringify(o));

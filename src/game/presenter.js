@@ -26,7 +26,18 @@
 //     impactHaptics), a faint tick on the off hand as the toss leaves it, and
 //     a double tick on the racket hand when you win a point
 //   - serve hints: the first three times you hold the ball to serve in a
-//     session, a quiet "Lift and let go — then swing up at the ball"
+//     session, a quiet note on how to toss for your Play style and where the
+//     racket alignment is ("Racket feels off? B / Y › Racket setup › Align
+//     to my hand"): a racket that points somewhere unexpected is the most
+//     likely reason a person misses, and it can only be set in the headset
+//
+// Play style cues (game.assistCfg, src/game/assist.js; any view with a
+// person playing): a soft ring on the court where the opponent's ball will
+// bounce (game.landing, predicted a little each frame), shown when it is
+// hit and fading at the bounce, drawn as one more instance of the bounce
+// marks (no extra draw call, a few uniforms); and on Assisted the ball
+// glows warmer as it comes within reach of your racket hand (the ball
+// material's emissive uniforms: nothing drawn, nothing uploaded).
 //
 // Match summary: per-player stats (points won, winners, aces, double
 // faults, fastest serve, longest rally) are counted from the events; at
@@ -58,8 +69,22 @@ export const TONES = Object.freeze({
 export const FAR_KIT = Object.freeze({ shirt: 0xe4553f, shorts: 0x23262e, skin: 0xc68a62, hair: 0x2b1d14, shoes: 0xf2f2f2, cap: 0xf4f1ea, racket: 0x202227 });
 export const NEAR_KIT = Object.freeze({ shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin: 0xe0b08a, hair: 0x6b4a2b, shoes: 0xf6f6f6, racket: 0x1a1c20 });
 
-export const SERVE_HINT = 'Lift and let go — then swing up at the ball';
+// The first serves' hint, per Play style (the toss differs, see assist.js).
+const ALIGN_HINT = 'Racket feels off? B / Y › Racket setup › Align to my hand';
+export const SERVE_HINTS = Object.freeze({
+  full: `Ball hand: click the trigger to toss, then swing. ${ALIGN_HINT}`,
+  light: `Lift the ball and let go, then swing up at it. ${ALIGN_HINT}`,
+  off: `Lift the ball and let go, then swing up at it. ${ALIGN_HINT}`,
+});
+export const serveHint = (level) => SERVE_HINTS[level] || SERVE_HINTS.off;
+export const SERVE_HINT = SERVE_HINTS.full;
 export const SERVE_HINTS_PER_SESSION = 3;
+
+// "In reach" glow on Assisted: full while the ball is within ZONE.reach (m)
+// of the racket hand, warming up over the last ZONE.lead s before it gets
+// there (by its closing speed: a cue you can still time a swing to), easing
+// over ZONE.ease s.
+export const ZONE = Object.freeze({ reach: 0.85, lead: [0.12, 0.45], ease: 0.04 });
 
 // VR ball legibility (see the header)
 export const BALL_SCALE = Object.freeze({ near: 6, perMetre: 0.045, max: 1.75, easeUp: 0.25 });
@@ -72,6 +97,8 @@ const _bp = new THREE.Vector3();
 const _lp = new THREE.Vector3();
 const _lf = new THREE.Vector3();
 const _lu = new THREE.Vector3();
+const _hand = new THREE.Vector3();
+const HAND_LOCAL = new THREE.Vector3(0, 0.1, 0); // the grip on the racket (RACKET.gripOriginY)
 
 // A player's blob shadow, cast by the venue's sun like the baked shadows:
 // the body's own blob (under the feet, spread with the stance) is stretched
@@ -147,7 +174,10 @@ export class Presenter {
     else scene.add(this.speedBoard.mesh);
     this.speedRepaints = 0;
 
-    this.callout = new Callout({ hintText: SERVE_HINT });
+    this.assistLevel = settings.assist || 'full';
+    this.callout = new Callout({ hintText: serveHint(this.assistLevel) });
+    this.zoneGlow = 0; // 0..1, the Assisted "in reach" cue
+    this._ringVersion = -1;
     this.callout.object3D.name = 'callout';
     scene.add(this.callout.object3D);
     this.calloutsEnabled = true;
@@ -190,6 +220,11 @@ export class Presenter {
 
   setGame(game) {
     this.game = game;
+    if (game.nearIsHuman && game.assist) this.setAssist(game.assist);
+    this._ringVersion = -1;
+    this.world.hideLandingRing?.();
+    this.zoneGlow = 0;
+    this.ballView.setGlow?.(0);
     this.nearBody.group.visible = !game.nearIsHuman;
     this.racket.visible = false;
     if (this.offHand) this.offHand.visible = false;
@@ -203,6 +238,13 @@ export class Presenter {
     const p = this._prac;
     p.mode = '';
     p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+  }
+
+  // The Play style changed (or a new game): the serve hint follows it.
+  // Returns true if the hint texture was repainted (main.js uploads it).
+  setAssist(level) {
+    this.assistLevel = level || 'full';
+    return this.callout.setHint(serveHint(this.assistLevel));
   }
 
   // A new headset session: the serve hints and the practice bests start over.
@@ -318,6 +360,8 @@ export class Presenter {
     } else if (game.ballHeld === FAR && game.far.pose.ballInHand) pos = this.farBody.tossHand(_bp);
     this.ballView.update(pos, spin, dt, !!pos);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
+    this._zoneCue(dt, game, pos);
+    this._ring(game);
     this._look(game, pos, camera);
 
     // scoreboard: repaint when the board changed, but never while you have a
@@ -340,6 +384,48 @@ export class Presenter {
     this.callout.update(dt, calloutEye, this._calloutHold(game, calloutEye));
     this.world.update(dt, this.time);
     this._listener(camera);
+  }
+
+  // The landing ring follows game.landing (a version counter: no work
+  // between changes).
+  _ring(game) {
+    const L = game.landing;
+    if (!L || L.version === this._ringVersion) return;
+    this._ringVersion = L.version;
+    if (L.ready && this.world.showLandingRing) this.world.showLandingRing(L.x, L.z, L.bounceAt - game.time);
+    else if (!L.active && this.world.hideLandingRing) this.world.hideLandingRing();
+  }
+
+  // Assisted: the ball glows as it comes within reach of the racket hand
+  // (a ball coming to you, or your own toss falling), then cools as it leaves.
+  _zoneCue(dt, game, pos) {
+    let target = 0;
+    const cfg = game.assistCfg;
+    if (cfg && cfg.zone && pos && game.nearIsHuman && game.ballHeld === null && game.racket.valid) {
+      const coming = (game.state === 'live' && game.lastHitBy !== NEAR) || (game.state === 'toss' && game.server === NEAR);
+      if (coming) {
+        _hand.copy(HAND_LOCAL).applyMatrix4(game.racket.pose.matrix);
+        const v = game.ball.state.velocity;
+        const dx = pos.x - _hand.x;
+        const dy = pos.y - _hand.y;
+        const dz = pos.z - _hand.z;
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d <= ZONE.reach) target = 1;
+        else {
+          const closing = -(dx * v.x + dy * v.y + dz * v.z) / d; // m/s toward the hand
+          if (closing > 0.5) {
+            const u = Math.min(1, Math.max(0, ((d - ZONE.reach) / closing - ZONE.lead[0]) / (ZONE.lead[1] - ZONE.lead[0])));
+            target = 1 - u * u * (3 - 2 * u);
+          }
+        }
+      }
+    }
+    const k = dt > 0 ? 1 - Math.exp(-dt / ZONE.ease) : target > this.zoneGlow ? 0 : 1;
+    const g = this.zoneGlow + (target - this.zoneGlow) * k;
+    if (Math.abs(g - this.zoneGlow) > 1e-4 || (target === 0 && this.zoneGlow !== 0 && g < 1e-3)) {
+      this.zoneGlow = g < 1e-3 ? 0 : g;
+      this.ballView.setGlow(this.zoneGlow);
+    }
   }
 
   // The racket hand on the handle: racket pose x the trims' grip mount.
@@ -471,7 +557,7 @@ export class Presenter {
           // the ball leaves your off hand: a faint tick in it
           if (e.by === NEAR && game.nearIsHuman) {
             this._pulse(this._handName === 'left' ? 'right' : 'left', 0.16, 14);
-            this.callout.dismiss(SERVE_HINT); // the hint leaves with the ball
+            this.callout.dismiss(this.callout.hintText); // the hint leaves with the ball
           }
           this._hintArmed = false;
           break;
@@ -550,7 +636,7 @@ export class Presenter {
     this._hintArmed = false;
     this.hintsLeft--;
     this.counters.hints++;
-    this.callout.show(SERVE_HINT, { small: true, color: '#e8f5a8', seconds: 4.2 });
+    this.callout.show(this.callout.hintText, { small: true, color: '#e8f5a8', seconds: 5.5 });
   }
 
   _onDecision(game, e) {
@@ -677,7 +763,8 @@ export class Presenter {
     }
     const m = this.match;
     if (m.near.points + m.far.points === 0) return '';
-    return `This match: aces ${m.near.aces}–${m.far.aces} · winners ${m.near.winners}–${m.far.winners} · fastest serve ${Math.round(m.near.fastest)} km/h`;
+    // one line on the menu's first page (8 rows: a wrapped line would squeeze them)
+    return `Aces ${m.near.aces}–${m.far.aces} · winners ${m.near.winners}–${m.far.winners} · top serve ${Math.round(m.near.fastest)} km/h`;
   }
 
   _closeCall(e) {

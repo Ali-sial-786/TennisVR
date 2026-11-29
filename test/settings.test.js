@@ -28,9 +28,10 @@ const memoryStorage = (initial = {}) => {
 };
 
 test('defaults match the contract', () => {
-  // first-time defaults: the Beginner opponent, and a racket alignment for a
-  // Touch controller held naturally (see settings.js)
+  // first-time defaults: the Assisted play style, the Beginner opponent, and
+  // a racket alignment for a Touch controller held naturally (see settings.js)
   assert.deepEqual({ ...DEFAULT_SETTINGS }, {
+    assist: 'full',
     hand: 'right',
     handTone: 'medium',
     mode: 'match',
@@ -221,4 +222,31 @@ test('graphics: auto by default, four tiers, validated, URL preset, saved', () =
   assert.equal(loadSettings({ storage: old, search: '' }).graphics, 'auto');
   // the governor's own record is kept under a different key
   assert.ok(!('tennisvr.perf' in storage.data));
+});
+
+test('Play style: Assisted by default, three levels, validated, URL preset, and every older install starts on Assisted', () => {
+  assert.equal(DEFAULT_SETTINGS.assist, 'full');
+  assert.deepEqual(SETTING_OPTIONS.assist.choices.map((c) => [c.value, c.label]), [['full', 'Assisted'], ['light', 'Light'], ['off', 'Simulation']]);
+  assert.equal(validateSetting('assist', 'LIGHT'), 'light');
+  assert.equal(validateSetting('assist', 'on'), undefined);
+  assert.equal(formatSetting('assist', 'off'), 'Simulation');
+  assert.equal(cycleSetting('assist', 'full'), 'light');
+  assert.equal(cycleSetting('assist', 'full', -1), 'off');
+  assert.deepEqual(queryOverrides('?assist=off'), { assist: 'off' });
+  // an install from before the Play style (version 2, and version 1) gets Assisted ...
+  const v2 = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ ...DEFAULT_SETTINGS, assist: undefined, v: 2, difficulty: 'club', gripPitchDeg: 0, surface: 'grass' }) });
+  const a = loadSettings({ storage: v2, search: '' });
+  assert.equal(a.assist, 'full');
+  // ... and keeps its version-2 choices (club and a 0° tilt were real choices there)
+  assert.equal(a.difficulty, 'club');
+  assert.equal(a.gripPitchDeg, 0);
+  assert.equal(a.surface, 'grass');
+  const v1 = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ surface: 'clay', assist: 'off' }) });
+  assert.equal(loadSettings({ storage: v1, search: '' }).assist, 'full');
+  // from version 3 on, a choice of Simulation sticks
+  const v3 = memoryStorage();
+  saveSettings({ ...DEFAULT_SETTINGS, assist: 'off' }, { storage: v3 });
+  assert.equal(JSON.parse(v3.data[STORAGE_KEY]).v, 3);
+  assert.equal(loadSettings({ storage: v3, search: '' }).assist, 'off');
+  assert.equal(loadSettings({ storage: v3, search: '?assist=light' }).assist, 'light');
 });

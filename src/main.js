@@ -203,6 +203,7 @@ function makeGame(kind) {
     sets: human ? settings.sets : 1,
     hand: settings.hand,
     tossAssist: settings.tossAssist,
+    assist: human ? settings.assist : 'off', // the Play style (src/game/assist.js)
     swingScale: settings.swingScale,
     gripRollDeg: settings.gripRollDeg,
     gripPitchDeg: settings.gripPitchDeg,
@@ -217,6 +218,7 @@ function startGame(kind) {
   mode = kind;
   game = makeGame(kind);
   presenter.setGame(game);
+  uploadHint();
   presenter.vr = kind === 'xr';
   // a monitor view keeps the ball visible from far away; the headset uses its own distance law
   presenter.minBallPixels = kind === 'xr' ? 0 : FIRST_PERSON ? 1.6 : 2.6;
@@ -316,10 +318,24 @@ function captureAlignment(racketHand) {
 }
 const _alignPose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
 
+// The serve hint's canvas after a Play style change (or a new game) is
+// uploaded at once, from the menu or the 2D page, never when it first shows
+// (you hold the ball then).
+function uploadHint() {
+  const t = presenter.callout.hintTexture;
+  if (t) renderer.initTexture(t); // a no-op when it is already up to date
+}
+
 // ------------------------------------------------------------ settings --
 function applySetting(key, value) {
   settings[key] = value;
-  if (key === 'surface') {
+  if (key === 'assist') {
+    // the Play style: live, mid-point included (the next contact uses it)
+    if (mode !== 'exhibition') {
+      game.configure({ assist: value });
+      if (presenter.setAssist(value)) uploadHint();
+    }
+  } else if (key === 'surface') {
     if (renderer.xr.isPresenting || FAKE_XR) {
       fade.fadeOut(0.15).then(() => {
         world.setSurface(value);
@@ -1008,7 +1024,8 @@ function showHowTo() {
   const c = presenter.callout;
   c.show('Move', { sub: `${cap(off)} stick runs · ${settings.hand} stick turns`, note: true, seconds: 3.4 });
   c.show('Swing', { sub: 'Your controller is the racket', note: true, seconds: 3.0 });
-  c.show('Serve', { sub: `Lift the ball in your ${off} hand, let go, hit it`, note: true, seconds: 3.6 });
+  c.show('Serve', { sub: settings.assist === 'full' ? `Click the ${off} trigger to toss, then swing` : `Lift the ball in your ${off} hand, let go, hit it`, note: true, seconds: 3.6 });
+  c.show('Play style', { sub: `${formatSetting('assist', settings.assist)} · change it on the first page of the menu`, note: true, seconds: 3.4 });
   c.show('Pause', { sub: 'B or Y opens the menu · A or X re-centres', note: true, seconds: 3.0 });
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -1104,6 +1121,7 @@ if (FAKE_XR) {
   mode = 'xr';
   game = makeGame('xr');
   presenter.setGame(game);
+  uploadHint();
   presenter.vr = true;
   robot = new RobotHuman({ seed: SEED + 100, hand: settings.hand });
   fake = new FakeXR({ robot, hand: settings.hand });

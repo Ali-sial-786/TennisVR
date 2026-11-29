@@ -384,7 +384,7 @@ const HIGH_SCAN = [86, 80, 74, 68, 62, 56, 50, 45, 40, 35, 30, 25, 20, 15].map((
 
 // Solve elevation (and azimuth) for one branch at fixed speed. On success
 // returns {theta, psi} with c.F holding the verified 2 ms flight.
-function* solveBranch(c, aim, speed, branch) {
+function* solveBranch(c, aim, speed, branch, fine = true) {
   const T = SOLVER_TUNING;
   const dt = T.coarseDt;
   const scan = branch === 'low' ? LOW_SCAN : HIGH_SCAN;
@@ -474,8 +474,10 @@ function* solveBranch(c, aim, speed, branch) {
     return Math.abs(aim.fwd) < 3 * T.landTol && Math.abs(aim.lat) < 3 * T.landTol;
   };
   yield* polish(dt, 8);
-  // verify with the game's step (polishes only if it ever disagrees)
-  yield* polish(T.fineDt, 3);
+  // verify with the game's step (polishes only if it ever disagrees);
+  // fine: false (the Play style's contact-frame solves) trusts the coarse
+  // flight, which agrees with it to micrometres (see the header)
+  if (fine) yield* polish(T.fineDt, 3);
   if (hypot2(aim.fwd, aim.lat) > T.acceptLand) return null;
   return { theta, psi };
 }
@@ -490,7 +492,7 @@ export function solveShot(opts) {
 }
 
 // solveShot as a resumable generator on solve context c (see SolveJob).
-export function* solveShotSteps({ from, target, speed, topspin = 0, sidespin = 0, gyro = 0, surface = null, loft = 'low', allowNet = false, env = AIR }, c) {
+export function* solveShotSteps({ from, target, speed, topspin = 0, sidespin = 0, gyro = 0, surface = null, loft = 'low', allowNet = false, env = AIR, fine = true }, c) {
   void surface; // the first-bounce landing does not depend on the court
   if (!from || !target || !finite(from.x, from.y, from.z, target.x, target.z, speed, topspin, sidespin, gyro)) return null;
   if (!(speed > 0) || from.y < R * 0.5) return null;
@@ -502,7 +504,7 @@ export function* solveShotSteps({ from, target, speed, topspin = 0, sidespin = 0
     aim.budget = SOLVER_TUNING.budget;
     let sol;
     try {
-      sol = yield* solveBranch(c, aim, speed, br);
+      sol = yield* solveBranch(c, aim, speed, br, fine);
     } catch (e) {
       if (e !== OUT_OF_BUDGET) throw e;
       sol = null;
@@ -613,7 +615,7 @@ export function solveShotByClearance(opts) {
 }
 
 // solveShotByClearance as a resumable generator on solve context c.
-export function* solveShotByClearanceSteps({ from, target, clearance, topspin = 0, sidespin = 0, gyro = 0, surface = null, env = AIR, maxSpeed = SOLVER_TUNING.maxSpeed }, c) {
+export function* solveShotByClearanceSteps({ from, target, clearance, topspin = 0, sidespin = 0, gyro = 0, surface = null, env = AIR, maxSpeed = SOLVER_TUNING.maxSpeed, fine = true }, c) {
   void surface;
   const T = SOLVER_TUNING;
   if (!from || !target || !finite(from.x, from.y, from.z, target.x, target.z, clearance, topspin, sidespin, gyro)) return null;
@@ -661,14 +663,16 @@ export function* solveShotByClearanceSteps({ from, target, clearance, topspin = 
     const g0 = yield* G(theta0, T.coarseDt);
     let theta = yield* increasingRoot(Gcoarse, theta0, g0, slopeAt(theta0), thMin, thMax, T.clearTol, 0.02 * DEG, 12 * DEG, 2e-5, DEG);
     if (Number.isNaN(theta)) return null;
-    // verify with the game's step; polish only if it disagrees
-    let g = yield* G(theta, T.fineDt);
-    if (!(Math.abs(g) < T.clearTol)) {
+    // verify with the game's step; polish only if it disagrees (fine: false
+    // keeps the coarse flight, see solveBranch)
+    const vDt = fine ? T.fineDt : T.coarseDt;
+    let g = yield* G(theta, vDt);
+    if (fine && !(Math.abs(g) < T.clearTol)) {
       theta = yield* increasingRoot(Gfine, theta, g, slopeAt(theta), thMin, thMax, T.clearTol, 1e-4 * DEG, 2 * DEG);
       if (Number.isNaN(theta)) return null;
       g = yield* G(theta, T.fineDt);
     }
-    if (lastTheta !== theta || lastDt !== T.fineDt) return null;
+    if (lastTheta !== theta || lastDt !== vDt) return null;
     if (!F.landed || hypot2(aim.fwd, aim.lat) > T.acceptLand) return null;
     const res = result(c, aim, lastSpeed, theta, state.psi, {});
     if (!(Math.abs(res.netClearance - clearance) <= T.acceptClear)) return null;
@@ -677,6 +681,36 @@ export function* solveShotByClearanceSteps({ from, target, clearance, topspin = 
     if (e === OUT_OF_BUDGET) return null;
     throw e;
   }
+}
+
+// ---------------------------------------------------------------------------
+// One flight check: where a launch (from, velocity, spin) first lands and how
+// it passes the net, at the search's coarse step (agrees with the game's
+// 2 ms step to a few micrometres over tennis shots, see the header; net
+// contact is not simulated). About 60 RK4 steps: cheap enough for a contact
+// frame. Writes out = {landed, x, z, t, netCrossed, netClearance, apex}.
+export function flyFirstBounce(from, velocity, spin, out = {}, env = AIR) {
+  const c = SYNC;
+  const L = c.L;
+  L[0] = from.x;
+  L[1] = from.y;
+  L[2] = from.z;
+  L[3] = velocity.x;
+  L[4] = velocity.y;
+  L[5] = velocity.z;
+  L[6] = spin ? spin.x : 0;
+  L[7] = spin ? spin.y : 0;
+  L[8] = spin ? spin.z : 0;
+  L[9] = SOLVER_TUNING.coarseDt;
+  const F = runSolve(fly(c, env));
+  out.landed = F.landed;
+  out.x = F.x;
+  out.z = F.z;
+  out.t = F.t;
+  out.apex = F.apex;
+  out.netCrossed = F.netCrossed;
+  out.netClearance = F.netCrossed ? F.netY - R - netHeightAt(F.netX) : Infinity;
+  return out;
 }
 
 // ---------------------------------------------------------------------------

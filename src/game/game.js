@@ -21,6 +21,14 @@
 //
 // The steady state allocates nothing: events are created only when something
 // happens (a hit, a bounce, a call), never per frame.
+//
+// Play style (opts.assist: 'full' | 'light' | 'off', src/game/assist.js):
+// with help on, the human's racket is swept with the contact assist, every
+// human contact gets the aim / serve assist, the toss follows the level, the
+// Beginner feeds a human (AIPlayer.setFeeding) and `landing` predicts where
+// the opponent's ball will bounce, a little each frame, for the court ring.
+// 'off' (the default here; the settings default is 'full') touches none of
+// it: seeded runs are bit-identical to the game before the Play style.
 import * as THREE from 'three';
 import { NEAR, FAR, other, zSign, COURT, SURFACES, kmh, rpm } from '../core/constants.js';
 import { BallSim } from '../physics/ballSim.js';
@@ -28,7 +36,9 @@ import { spinComponents } from '../physics/flight.js';
 import { Referee, isIn, serviceBox, LINE_TOLERANCE } from './referee.js';
 import { MatchScore } from './score.js';
 import { RacketRig } from '../racket/racketRig.js';
-import { sweepBall, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
+import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
+import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut } from './assist.js';
+import { Predictor, makePrediction } from '../physics/ballSim.js';
 import { ServeToss } from '../player/serveToss.js';
 import { defaultBounds } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
@@ -128,13 +138,23 @@ const FORWARD = new THREE.Vector3(0, 0, -1);
 const _acc = new THREE.Vector3();
 const _rv = new THREE.Vector3();
 const _spinOut = { topspin: 0, sidespin: 0, gyro: 0 };
+const _sweepOpts = {};
+const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null };
+const _serveInfo = { server: NEAR, serveSide: 'deuce' };
+const _assistOut = makeAssistOut();
+
+// The landing prediction for the court ring: sample intervals flown per frame
+// (1/60 s of flight each, ~8 ball sub-steps): a 1.5 s flight is ready in about
+// 5 frames, never one big prediction on the opponent's hit frame.
+export const LANDING_BUDGET = 20;
 
 const SURFACE_OF = (id) => SURFACES[id] || SURFACES.hard;
 
 export class TennisGame {
   // opts: {mode: 'match'|'rally'|'serve', nearPlayer: 'human'|'ai', difficulty,
   //   nearSkill, surface, sets (1|3), hand, tossAssist, swingScale,
-  //   gripRollDeg, gripPitchDeg, gripOffsetMm, seed | rng, firstServer, names,
+  //   gripRollDeg, gripPitchDeg, gripOffsetMm, assist ('full' | 'light' |
+  //   'off', default 'off'), seed | rng, firstServer, names,
   //   makeAI (factory for the AI players, default: the AI brain)}
   constructor(opts = {}) {
     this.opts = { ...opts };
@@ -147,6 +167,8 @@ export class TennisGame {
     this.tossAssist = opts.tossAssist !== false;
     this.swingScale = opts.swingScale ?? 1;
     this.surfaceId = SURFACES[opts.surface] ? opts.surface : 'hard';
+    this.assist = assistLevel(opts.assist);
+    this.assistCfg = assistConfig(this.assist);
 
     this.ball = new BallSim({ surface: SURFACE_OF(this.surfaceId) });
     this.racket = new RacketRig({ hand: this.hand, trims: this._trims(opts) });
@@ -162,6 +184,13 @@ export class TennisGame {
       opponentHanded: this.nearIsHuman ? this.hand : opts.nearHanded || 'right', // cooperative aim, backhand targeting
     });
     this.nearAI = this.nearIsHuman ? null : makeAI({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
+    // where the opponent's ball will bounce (the court ring): {active, ready,
+    // x, z, bounceAt (game time), hitAt, version}; filled over a few frames
+    this.landing = { active: false, ready: false, x: 0, z: 0, bounceAt: 0, hitAt: 0, version: 0 };
+    this._landingPred = new Predictor();
+    this._landingInto = makePrediction();
+    this._landingOpts = { maxTime: 4, maxBounces: 1, into: this._landingInto };
+    this.lastAssist = null; // the last assisted human shot (tests, debug)
     const who = playerNames({ nearIsHuman: this.nearIsHuman, difficulty: this.difficulty, names: opts.names });
     this.names = who.board;
     this.voiceNames = who.voice;
@@ -179,7 +208,7 @@ export class TennisGame {
     this._hitState = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
     this._ctxBall = { position: this.ball.state.position, velocity: this.ball.state.velocity, spin: this.ball.state.spin };
     this._ctx = { time: 0, ball: null, ballLive: false, opponentPosition: new THREE.Vector3(), phase: 'idle', canServe: false };
-    this._tossOpts = { assist: true, headWorld: this.headWorld, forwardDir: FORWARD };
+    this._tossOpts = { assist: true, ideal: false, racketSide: 1, headWorld: this.headWorld, forwardDir: FORWARD };
     this.board = { version: 0, snapshot: null, names: this.names, info: '', sub: '', mode: this.mode };
     this.stats = this._freshStats();
     this.restart();
@@ -203,6 +232,8 @@ export class TennisGame {
       longestRally: 0,
       tossRetries: 0,
       humanHits: 0,
+      assistedHits: 0, // human contacts the Play style shaped
+      rescuedHits: 0, // ... of them near misses or frame / throat touches made into strings hits
       hits: { near: 0, far: 0 },
       aiJumps: 0, // AI hit positions far from the real ball (should stay 0)
       practiceServes: 0,
@@ -218,6 +249,11 @@ export class TennisGame {
     let restart = false;
     if (s.swingScale !== undefined) this.swingScale = s.swingScale;
     if (s.tossAssist !== undefined) this.tossAssist = !!s.tossAssist;
+    if (s.assist !== undefined && assistLevel(s.assist) !== this.assist) {
+      this.assist = assistLevel(s.assist);
+      this.assistCfg = assistConfig(this.assist);
+      if (!this.assistCfg) this._landingOff();
+    }
     if (s.gripRollDeg !== undefined || s.gripPitchDeg !== undefined || s.gripOffsetMm !== undefined) {
       const t = this.racket.trims;
       this.racket.setTrims({ rollDeg: s.gripRollDeg ?? t.rollDeg, pitchDeg: s.gripPitchDeg ?? t.pitchDeg, offsetMm: s.gripOffsetMm ?? t.offsetMm });
@@ -256,7 +292,14 @@ export class TennisGame {
       if (this.mode === 'match') restart = true;
     }
     if (restart) this.restart();
+    else this._applyFeeding();
     return restart;
+  }
+
+  // The Beginner feeds a human who plays with help (src/ai/profiles.js FEEDING).
+  _applyFeeding() {
+    const on = this.nearIsHuman && this.difficulty === 'rookie' && this.mode !== 'rally' && !!(this.assistCfg && this.assistCfg.feed);
+    this.far.setFeeding?.(on);
   }
 
   // A fresh match (or practice session) in the current mode.
@@ -264,6 +307,8 @@ export class TennisGame {
     const first = this.opts.firstServer || (this.rng() < 0.5 ? NEAR : FAR);
     this.score = new MatchScore({ setsToWin: this.sets === 3 ? 2 : 1, firstServer: this.mode === 'serve' ? NEAR : first });
     this.far.setCooperative?.(this.mode === 'rally');
+    this._applyFeeding();
+    this._landingOff();
     this.ball.stop();
     this.ballHeld = null;
     this.ballInPlay = false;
@@ -377,6 +422,7 @@ export class TennisGame {
     }
 
     this._stepBall(dt, human);
+    if (this.landing.active) this._landingStep();
     this._updateAI(this.far, dt, human);
     if (this.nearAI) this._updateAI(this.nearAI, dt, null);
     this._tick(dt);
@@ -388,7 +434,10 @@ export class TennisGame {
       this.toss.resetTracking();
       return;
     }
-    this._tossOpts.assist = this.tossAssist;
+    // Play style: Assisted = the ideal toss, Light = the toss assist, off = the setting
+    this._tossOpts.assist = this.assist === 'light' ? true : this.tossAssist;
+    this._tossOpts.ideal = !!(this.assistCfg && this.assistCfg.toss === 'ideal');
+    this._tossOpts.racketSide = this.hand === 'right' ? 1 : -1;
     const ev = this.toss.update(dt, human.offGrip || null, human.off || NO_BUTTONS, this._tossOpts);
     if (!ev) return;
     this.ball.launch(ev.position, ev.velocity, ZERO);
@@ -396,7 +445,7 @@ export class TennisGame {
     this.ballInPlay = true;
     this._tossDeadAt = -1;
     this._setState('toss');
-    this._emit({ type: 'toss', by: NEAR, drop: !!ev.drop, assisted: !!ev.assisted, position: ev.position.clone(), velocity: ev.velocity.clone() });
+    this._emit({ type: 'toss', by: NEAR, drop: !!ev.drop, assisted: !!ev.assisted, ideal: !!ev.ideal, position: ev.position.clone(), velocity: ev.velocity.clone() });
   }
 
   _racketCanHit() {
@@ -413,7 +462,8 @@ export class TennisGame {
     let contact = null;
     if (human && this.racket.valid && this._cooldown <= 0 && this._racketCanHit()) {
       ball.acceleration(_acc);
-      contact = sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
+      if (this._assistSweep()) contact = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this.assistCfg, _sweepOpts));
+      else contact = sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
     }
     if (!contact) {
       ball.step(dt, ev);
@@ -433,24 +483,68 @@ export class TennisGame {
     }
   }
 
+  // Is the ball a rally or serve ball the Play style helps with? (A dead
+  // ball after the decision is plain physics.)
+  _assistBall() {
+    if (!this.assistCfg) return false;
+    if (this.state === 'live') return true;
+    return this.state === 'toss' && this.server === NEAR && this.mode !== 'rally' && this._tossDeadAt < 0;
+  }
+
+  // The contact assist's sweep this frame? During your toss only once the
+  // ball has been up a moment or the racket really swings (the bigger zone
+  // must not catch the ball as it leaves your hand next to the racket).
+  _assistSweep() {
+    if (!this._assistBall()) return false;
+    if (this.state !== 'toss') return true;
+    return this.stateTime > 0.25 || this.racket.headSpeed > 3;
+  }
+
   _humanContact(contact, bounced) {
     const st = this.ball.state;
+    const cfg = this._assistBall() ? this.assistCfg : null;
+    if (cfg && contact.assist) adjustContact(contact, cfg);
     const racketV = this.racket.pointVelocity(contact.pointWorld, _rv);
     const res = resolveImpact({ ballVelocity: st.velocity, ballSpin: st.spin, racketPointVelocity: racketV, contact, swingScale: this.swingScale });
     if (res.separating) return;
     const from = bounced ? st.position.clone() : contact.ballCenter;
-    this.ball.launch(from, res.velocity, res.spin);
+    let vel = res.velocity;
+    let spin = res.spin;
+    let assisted = null;
+    if (cfg) {
+      // the aim / serve assist on top of the real impact (src/game/assist.js)
+      const a = contact.assist;
+      const ai = _aimIn;
+      ai.from = from;
+      ai.velocity = res.velocity;
+      ai.spin = res.spin;
+      ai.head.copy(racketV).multiplyScalar(this.swingScale);
+      ai.clean = !a || (a.kind === 'strings' && !a.converted);
+      if (this.state === 'toss') {
+        _serveInfo.server = NEAR;
+        _serveInfo.serveSide = this.serveSide;
+        ai.serve = _serveInfo;
+      } else ai.serve = null;
+      assisted = assistShot(cfg, ai, _assistOut);
+      vel = assisted.velocity;
+      spin = assisted.spin;
+      this.stats.assistedHits++;
+      if (a && (a.kind === 'rescue' || a.converted)) this.stats.rescuedHits++;
+      this.lastAssist = { kind: a ? a.kind : 'strings', converted: !!(a && a.converted), physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve };
+    }
+    this.ball.launch(from, vel, spin);
     this._cooldown = GAME.hitCooldown;
     const h = impactHaptics(res);
     this._emit({ type: 'haptic', hand: 'racket', intensity: h.intensity, duration: h.duration });
     this.stats.humanHits++;
-    this._onHit(NEAR, from, res.velocity, res.spin, {
+    this._onHit(NEAR, from, this.ball.state.velocity, this.ball.state.spin, {
       quality: res.quality.region,
       sting: res.sting,
       offCentre: res.quality.offCentre,
       racketSpeed: racketV.length() * this.swingScale,
       stroke: null,
       human: true,
+      assist: assisted ? this.lastAssist : null,
     });
   }
 
@@ -494,6 +588,7 @@ export class TennisGame {
       type: 'hit',
       by,
       position: position.clone(),
+      velocity: velocity.clone(),
       speed,
       spin: spin.clone(),
       topspin: _spinOut.topspin,
@@ -506,6 +601,7 @@ export class TennisGame {
       stroke: info.stroke,
       human: !!info.human,
       rally: this.referee ? this.referee.rallyLength : 0,
+      assist: info.assist || null,
     });
     if (serve && this.mode === 'serve') this._refreshBoard(); // practice: the stats line, with this serve's speed
     else if (serve) {
@@ -523,7 +619,50 @@ export class TennisGame {
     hs.spin.copy(this.ball.state.spin);
     this.far.onBallHit({ by, state: hs, serve, time: this.time });
     if (this.nearAI) this.nearAI.onBallHit({ by, state: hs, serve, time: this.time });
+    if (by === FAR && this.nearIsHuman && this.assistCfg && this.assistCfg.ring) this._landingBegin(hs);
+    else this._landingOff();
     if (decision) this._decide(decision, null);
+  }
+
+  // ------------------------------------------------------- landing ring --
+
+  _landingBegin(state) {
+    const L = this.landing;
+    this._landingPred.begin(state, this.ball.surface, this._landingOpts);
+    L.active = true;
+    L.ready = false;
+    L.hitAt = this.time;
+    L.version++;
+  }
+
+  _landingOff() {
+    const L = this.landing;
+    if (!L || (!L.active && !L.ready)) return;
+    this._landingPred.cancel();
+    L.active = false;
+    L.ready = false;
+    L.version++;
+  }
+
+  // A few sample intervals of the prediction per frame (LANDING_BUDGET).
+  _landingStep() {
+    const L = this.landing;
+    if (!L.active || L.ready) return;
+    const P = this._landingPred;
+    if (!P.advance(LANDING_BUDGET)) return;
+    const ev = this._landingInto.events;
+    let b = null;
+    for (let i = 0; i < ev.length; i++) if (ev[i].type === 'bounce') b = b || ev[i];
+    if (!b || b.position.z <= 0) {
+      L.active = false; // into the net, or it never reaches your side
+      L.version++;
+      return;
+    }
+    L.x = b.position.x;
+    L.z = b.position.z;
+    L.bounceAt = L.hitAt + b.t;
+    L.ready = true;
+    L.version++;
   }
 
   // Ball events from the simulator -> referee, AIs, presenter.
@@ -566,6 +705,7 @@ export class TennisGame {
     }
     const close = live && this.referee.bounces === 0 && Math.abs(margin) < GAME.closeCall;
     this._emit({ type: 'bounce', position: p, speedIn: e.speedIn, velocity: e.velocity, inCourt, margin, close, count: e.count, surface: this.surfaceId, live: !!live });
+    if (this.landing.active && p.z > 0) this._landingOff(); // the ring fades as the ball lands
     this.far.onBounce?.({ position: p });
     this.nearAI?.onBounce?.({ position: p });
     if (this.state === 'toss') {
@@ -792,6 +932,7 @@ export class TennisGame {
 
   _decide(d, ev, margin = null) {
     if (this.state !== 'live') return;
+    this._landingOff();
     const r = this.referee;
     const rallyLength = r ? r.rallyLength : 0;
     this._emit({ type: 'decision', decision: d, server: this.server, serveSide: this.serveSide, serveNumber: this.serveNumber, rallyLength, margin });

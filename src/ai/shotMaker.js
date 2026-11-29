@@ -26,7 +26,7 @@ import { Predictor, makePrediction, crossTime, sampleAt, firstBounce } from '../
 import { spinVector, spinComponents } from '../physics/flight.js';
 import { serviceBox } from '../game/referee.js';
 import { gauss, drawPair, uniformPair, pickIndex } from './random.js';
-import { COOPERATIVE } from './profiles.js';
+import { COOPERATIVE, FEEDING } from './profiles.js';
 import { netYaw } from './tactics.js';
 import { hypot2, hypot3 } from '../physics/hypot.js';
 
@@ -67,6 +67,7 @@ export function makeSituation() {
     oppIn: 0, // m/s the opponent is moving toward the net
     approach: false, // the player decided to come in behind this ball
     rushing: false, // the player is on its way to the net
+    feeding: false, // the Beginner feeding a human who plays with help (profiles.js FEEDING)
   };
 }
 
@@ -133,6 +134,7 @@ export function chooseIntent(s, intent) {
   intent.netRush = false;
   intent.press = 0;
   if (s.cooperative) return coopIntent(s, intent);
+  if (s.feeding) return feedIntent(s, intent);
 
   const myDepth = zs * C.z; // distance from the net
   const oppDepth = zo * s.opp.z;
@@ -303,6 +305,30 @@ export function coopIntent(s, intent) {
   return intent;
 }
 
+// The Beginner feeding a human who plays with help: the cooperative zone
+// solve with FEEDING's pace and zone (a ball to your forehand you can reach
+// standing still); the execution error stays the Beginner's.
+export function feedIntent(s, intent) {
+  const { rng, side } = s;
+  const F = FEEDING;
+  intent.kind = 'feeding';
+  intent.speed = mps(drawPair(rng, F.speed));
+  intent.meanSpeed = intent.speed;
+  intent.topspin = radPerSec(drawPair(rng, F.spin));
+  intent.sidespin = 0;
+  intent.minClear = F.minClear;
+  intent.maxClear = 2.6;
+  intent.margin = F.margin;
+  const zo = -zSign(side);
+  const fh = hittingSideOf(netYaw(other(side)), s.oppHanded || 'right', _hs);
+  const hx = s.opp.x + fh.x * F.toForehand;
+  const hz = s.opp.z - zo * F.inFront;
+  intent.zone.set(hx, F.height, hz);
+  intent.target.set(hx, 0, hz - zo * 3.5);
+  clampIn(intent.target, other(side), F.margin);
+  return intent;
+}
+
 function clampIn(t, side, margin) {
   const zs = zSign(side);
   t.x = Math.max(-HALF + margin, Math.min(HALF - margin, t.x));
@@ -326,7 +352,7 @@ export function solveIntent(intent, from, surface) {
 // solveIntent as a resumable generator on solve context c. It reads `from`
 // and `intent` as it goes: keep them unchanged until it finishes.
 export function* solveIntentSteps(intent, from, surface, c) {
-  if (intent.kind === 'coop') return yield* solveCoopSteps(intent, from, surface, c);
+  if (intent.kind === 'coop' || intent.kind === 'feeding') return yield* solveCoopSteps(intent, from, surface, c);
   if (intent.clearance !== null) {
     const r = yield* solveShotByClearanceSteps({ from, target: intent.target, clearance: intent.clearance, topspin: intent.topspin, sidespin: intent.sidespin, surface }, c);
     if (r) {
@@ -449,9 +475,11 @@ function* solveCoopSteps(intent, from, surface, c) {
   const dx = zone.x - from.x;
   const dz = zone.z - from.z;
   const D = hypot2(dx, dz);
+  const feeding = intent.kind === 'feeding';
   const solve = function* (L) {
     intent.target.set(zone.x - (dx / D) * L, 0, zone.z - (dz / D) * L);
-    clampIn(intent.target, zo > 0 ? NEAR : FAR, COOPERATIVE.margin);
+    clampIn(intent.target, zo > 0 ? NEAR : FAR, intent.margin);
+    if (feeding) return yield* solveFeedSteps(intent, from, surface, c);
     let r = yield* solveShotSteps({ from, target: intent.target, speed: intent.speed, topspin: intent.topspin, surface, loft: 'low' }, c);
     if (!r || r.netClearance < intent.minClear) r = yield* solveShotByClearanceSteps({ from, target: intent.target, clearance: 0.9, topspin: intent.topspin, surface }, c);
     return r;
@@ -487,6 +515,29 @@ function* solveCoopSteps(intent, from, surface, c) {
   }
   best.fallback = bestErr < 0.15 ? 0 : 1;
   return best;
+}
+
+// A feed keeps its friendly pace: the speed gives way a little (slower for a
+// ball too flat to clear the net safely, faster for one that can't carry)
+// rather than a by-clearance solve that may come out at any pace.
+function* solveFeedSteps(intent, from, surface, c) {
+  let speed = intent.speed;
+  let last = null;
+  for (let k = 0; k < 5; k++) {
+    const r = yield* solveShotSteps({ from, target: intent.target, speed, topspin: intent.topspin, surface, loft: 'low' }, c);
+    if (!r) {
+      speed *= 1.08;
+      continue;
+    }
+    if (r.netClearance < intent.minClear) {
+      last = r;
+      speed *= 0.93;
+      continue;
+    }
+    return r;
+  }
+  if (last && last.netClearance > 0.3) return last;
+  return yield* solveShotByClearanceSteps({ from, target: intent.target, clearance: 1.0, topspin: intent.topspin, surface, maxSpeed: intent.speed * 1.2 }, c);
 }
 
 // --- execution ------------------------------------------------------------------
@@ -561,8 +612,10 @@ const SERVE_SPIN = {
 };
 
 // Serve plan: type, target box point, speed and spin. `receiver` = where the
-// receiver stands (for body serves).
-export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent) {
+// receiver stands (for body serves). feeding (optional): {oppHanded} for the
+// Beginner's friendly serve (profiles.js FEEDING.serve).
+export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent, feeding = null) {
+  if (feeding) return feedServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent, feeding);
   const sp = serveNumber >= 2 ? prof.serve.second : prof.serve.first;
   const typeNames = Object.keys(sp.types);
   const type = typeNames[pickIndex(rng, typeNames.map((k) => sp.types[k]))];
@@ -597,6 +650,46 @@ export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver
   intent.maxClear = 3;
   intent.clearance = null;
   intent.err = sp.err;
+  return intent;
+}
+
+// The Beginner's friendly serve: slow, topspin, into the middle of the box,
+// on the line from the server through your forehand (so it comes to it), the
+// bounce well inside the lines. The profile's second-serve error table.
+export function feedServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent, feeding) {
+  const F = FEEDING.serve;
+  const box = serviceBox(side, serveSide);
+  const zo = -zSign(side);
+  const z = zo * (COURT.serviceLine - uniformPair(rng, F.depth));
+  // the receiver's forehand, 1 m in front of them
+  const fh = hittingSideOf(netYaw(other(side)), feeding.oppHanded || 'right', _hs);
+  const rx = receiver ? receiver.x + fh.x * 0.65 : (box.xMin + box.xMax) / 2;
+  const rz = receiver ? receiver.z - zo * 1.0 : zo * (COURT.halfLength + 1);
+  // the server is near its own baseline, about 0.5 m from the centre mark
+  const sx = -Math.sign(rx || 1) * 0.5;
+  const sz = -zo * COURT.halfLength;
+  const k = (z - sz) / (rz - sz);
+  let x = sx + (rx - sx) * k;
+  x = Math.max(box.xMin + F.margin, Math.min(box.xMax - F.margin, x));
+  intent.kind = 'serve';
+  intent.serve = true;
+  intent.stroke = 'serve';
+  intent.serveType = 'kick';
+  intent.serveDir = 1;
+  intent.target.set(x, 0, z);
+  intent.margin = Math.min(COURT.serviceLine - Math.abs(z), x - box.xMin, box.xMax - x);
+  const sp = F.speed[serveNumber >= 2 ? 1 : 0];
+  intent.speed = mps(drawPair(rng, sp));
+  intent.meanSpeed = mps(sp[0]);
+  const total = radPerSec(F.spin * (1 + 0.1 * gauss(rng)));
+  const mirror = handed === 'left' ? -1 : 1;
+  intent.topspin = total * 0.92;
+  intent.sidespin = mirror * total * 0.3;
+  intent.gyro = 0;
+  intent.minClear = F.minClear;
+  intent.maxClear = 3;
+  intent.clearance = null;
+  intent.err = prof.serve.second.err;
   return intent;
 }
 

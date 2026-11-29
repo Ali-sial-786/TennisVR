@@ -1,0 +1,231 @@
+// Play-style statistics: a SloppyHuman (or RobotHuman) through the real human
+// pipeline against the CPU for a number of points, and what happened.
+// Used by test/assistPlay.test.js (smaller samples, wide bands) and
+// tools/assist-stats.mjs (the full table in docs/dev/reports/assist.md).
+//
+// Per cell:
+//   contact      share of swings at reachable rally balls that touched the ball
+//   landedIn     share of those contacts that went over and landed in
+//   serve        per service point of yours: first serve in, in after a
+//                fault, double fault; toss retries per service point
+//   rally        mean shots that landed in per point (ace 1, double fault 0,
+//                an error does not count), as test/aiMatch.test.js
+//   won          share of the points the human won
+//   incoming     what the CPU sent you: launch and bounce speed, height and
+//                sideways miss of your forehand contact point where the ball
+//                passes 0.45 m in front of where you stood when it was hit,
+//                time from its hit to that plane and to your real contact
+//   serveIn      the CPU's serves: speed, bounce distance from the box centre
+//                and from the nearest line
+import * as THREE from 'three';
+import { TennisGame } from '../../src/game/game.js';
+import { HumanShell } from '../../src/game/humanShell.js';
+import { RobotHuman } from '../../src/game/robotHuman.js';
+import { SloppyHuman } from './sloppyHuman.js';
+import { NEAR, FAR, SURFACES, kmh } from '../../src/core/constants.js';
+import { predict, crossTime, sampleAt } from '../../src/physics/ballSim.js';
+import { serviceBox } from '../../src/game/referee.js';
+
+const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN);
+const pctl = (a, q) => {
+  if (!a.length) return NaN;
+  const s = [...a].sort((x, y) => x - y);
+  return s[Math.min(s.length - 1, Math.max(0, Math.round(q * (s.length - 1))))];
+};
+export const stats = { mean, pctl };
+
+export function pearson(xs, ys) {
+  const n = xs.length;
+  if (n < 3) return NaN;
+  const mx = mean(xs);
+  const my = mean(ys);
+  let sxy = 0;
+  let sxx = 0;
+  let syy = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (xs[i] - mx) * (ys[i] - my);
+    sxx += (xs[i] - mx) ** 2;
+    syy += (ys[i] - my) ** 2;
+  }
+  return sxy / Math.sqrt(sxx * syy);
+}
+
+const _p = new THREE.Vector3();
+
+// What a CPU ball does on its way to you (from its launch state).
+function incoming(state, surface, head, side, serve) {
+  const pred = predict(state, surface, { maxTime: 4, maxBounces: 2, sample: 1 / 120 });
+  const b = pred.events.find((e) => e.type === 'bounce');
+  if (!b || b.position.z <= 0) return null;
+  const zc = head.z - 0.45;
+  const t = crossTime(pred, zc, b.t);
+  const r = { launchKmh: kmh(state.velocity.length()), bounceKmh: kmh(b.velocityIn ? b.velocityIn.length() : b.velocity.length()), bounce: b.position.clone(), serve };
+  if (t !== null) {
+    sampleAt(pred, t, _p, null);
+    r.height = _p.y;
+    r.tPlane = t;
+    r.lateral = (_p.x - (head.x + side * 0.65)) * side; // + toward the forehand side of the forehand point
+    r.fromBody = Math.abs(_p.x - head.x);
+  }
+  return r;
+}
+
+// opts: {assist, difficulty, points, seed, hand, surface, dt, player: 'sloppy' | 'robot', sloppy, mode}
+export function playCell(opts = {}) {
+  const { assist = 'off', difficulty = 'rookie', points = 100, seed = 1, hand = 'right', surface = 'hard', dt = 1 / 72, player = 'sloppy', mode = 'match', maxMinutes = 400 } = opts;
+  const game = new TennisGame({ seed, sets: 3, difficulty, assist, hand, surface, mode });
+  const shell = new HumanShell(new THREE.Group(), { settings: { hand } });
+  const human = player === 'robot' ? new RobotHuman({ seed: seed + 1000, hand }) : new SloppyHuman({ seed: seed + 1000, hand, sloppy: opts.sloppy });
+  const side = hand === 'left' ? -1 : 1;
+  const surf = SURFACES[surface];
+  const S = {
+    assist, difficulty, player,
+    points: 0, won: 0, shotsIn: [], rallyHits: [],
+    service: { points: 0, in1: 0, in2: 0, df: 0, faults: 0 },
+    tossRetries: 0, tosses: 0, idealTosses: 0, drops: 0,
+    incoming: [], cpuServes: [], contactDelay: [],
+    hitSpeeds: [], swingSpeeds: [], headingErr: [], humanHitKmh: [], serveKmh: [],
+    reasons: {},
+    stepMs: { hit: [], other: [] },
+    frames: 0,
+  };
+  let lastFar = null; // the CPU's last rally hit: {time}
+  let svPoint = null;
+  const maxFrames = Math.round((maxMinutes * 60) / dt);
+  while (S.points < points && S.frames < maxFrames) {
+    const xr = human.update(dt, game, shell);
+    const inp = shell.update(dt, xr, game);
+    const from = game.events.length;
+    const t0 = performance.now();
+    game.step(dt, inp);
+    const ms = performance.now() - t0;
+    human.observe(game.events, from);
+    S.frames++;
+    let humanHit = false;
+    for (const e of game.events) {
+      if (e.type === 'hit' && !e.dead) {
+        if (e.by === FAR) {
+          const st = game.ball.state;
+          const inc = incoming({ position: st.position, velocity: st.velocity, spin: st.spin }, surf, shell.headWorld(new THREE.Vector3()), side, e.serve);
+          if (inc) (e.serve ? S.cpuServes : S.incoming).push(inc);
+          if (inc && e.serve) {
+            const box = serviceBox(FAR, game.serveSide);
+            const cx = (box.xMin + box.xMax) / 2;
+            const cz = (box.zMin + box.zMax) / 2;
+            inc.fromCentre = Math.hypot(inc.bounce.x - cx, inc.bounce.z - cz);
+            inc.toLine = Math.min(inc.bounce.x - box.xMin, box.xMax - inc.bounce.x, inc.bounce.z - box.zMin, box.zMax - inc.bounce.z);
+          }
+          lastFar = { time: game.time };
+        } else if (e.human) {
+          humanHit = true;
+          if (lastFar) S.contactDelay.push(game.time - lastFar.time);
+          lastFar = null;
+          S.humanHitKmh.push(kmh(e.speed));
+          if (e.serve) S.serveKmh.push(kmh(e.speed));
+          S.hitSpeeds.push(e.speed);
+          S.swingSpeeds.push(e.racketSpeed);
+          // the competent player's heading: intended (its target) vs actual
+          const shot = human.shots[human.shots.length - 1];
+          if (shot && shot.target && e.velocity && !e.serve) {
+            const want = Math.atan2(shot.target.x - e.position.x, -(shot.target.z - e.position.z));
+            const got = Math.atan2(e.velocity.x, -e.velocity.z);
+            S.headingErr.push(Math.abs(((got - want + Math.PI) % (2 * Math.PI)) - Math.PI) * (180 / Math.PI));
+          }
+        }
+      } else if (e.type === 'toss' && e.by === NEAR) {
+        S.tosses++;
+        if (e.ideal) S.idealTosses++;
+        if (e.drop) S.drops++;
+      } else if (e.type === 'tossRetry' && e.by === NEAR) S.tossRetries++;
+      else if (e.type === 'serveReady' && e.server === NEAR && e.serveNumber === 1 && !svPoint) svPoint = { faults: 0 };
+      else if (e.type === 'decision') {
+        const d = e.decision;
+        if (e.server === NEAR && svPoint) {
+          if (d.type === 'fault') svPoint.faults++;
+          else if (d.type === 'point') {
+            S.service.points++;
+            if (d.reason === 'double-fault') S.service.df++;
+            else if (e.serveNumber === 1) S.service.in1++;
+            else S.service.in2++;
+            S.service.faults += svPoint.faults;
+            svPoint = null;
+          }
+        }
+        if (d.type === 'point') {
+          S.points++;
+          if (d.winner === NEAR) S.won++;
+          S.reasons[d.reason] = (S.reasons[d.reason] || 0) + 1;
+          const errorEnd = d.reason === 'out' || d.reason === 'net' || d.reason === 'service-winner';
+          S.shotsIn.push(d.reason === 'double-fault' ? 0 : errorEnd ? e.rallyLength - 1 : e.rallyLength);
+          S.rallyHits.push(e.rallyLength);
+          lastFar = null;
+        }
+      }
+    }
+    (humanHit ? S.stepMs.hit : S.stepMs.other).push(ms);
+    game.events.length = 0;
+    if (game.state === 'matchOver') game.restart();
+  }
+  // the human's swings
+  const ground = human.shots.filter((s) => s.kind === 'ground' && s.reachable && (s.hit || s.missed));
+  const contacts = ground.filter((s) => s.hit);
+  const known = contacts.filter((s) => s.result);
+  S.swings = ground.length;
+  S.contacts = contacts.length;
+  S.contactsIn = known.filter((s) => s.result === 'in').length;
+  S.contactsKnown = known.length;
+  const serves = human.shots.filter((s) => s.kind === 'serve' && (s.hit || s.missed));
+  S.serveSwings = serves.length;
+  S.serveContacts = serves.filter((s) => s.hit).length;
+  if (human.log) {
+    const inc = human.log.incoming.filter((r) => !r.notMine && !r.out);
+    S.reachable = inc.filter((r) => r.reachable).length;
+    S.unreachable = inc.length - S.reachable;
+  }
+  S.assistedHits = game.stats.assistedHits;
+  S.rescuedHits = game.stats.rescuedHits;
+  S.human = human;
+  return S;
+}
+
+// The headline numbers of a cell.
+export function summarizeCell(S) {
+  const sv = S.service;
+  return {
+    contact: S.contacts / Math.max(1, S.swings),
+    landedIn: S.contactsIn / Math.max(1, S.contactsKnown),
+    serveIn: (sv.in1 + sv.in2) / Math.max(1, sv.points),
+    firstIn: sv.in1 / Math.max(1, sv.points),
+    df: sv.df / Math.max(1, sv.points),
+    retriesPerServe: S.tossRetries / Math.max(1, sv.points),
+    rally: mean(S.shotsIn),
+    won: S.won / Math.max(1, S.points),
+    points: S.points,
+    servicePoints: sv.points,
+    swings: S.swings,
+    reachable: S.reachable,
+    unreachable: S.unreachable,
+    serveContact: S.serveContacts / Math.max(1, S.serveSwings),
+  };
+}
+
+export function incomingSummary(S) {
+  const r = S.incoming;
+  const ok = r.filter((x) => x.tPlane !== undefined);
+  const sv = S.cpuServes;
+  return {
+    n: r.length,
+    launchKmh: mean(r.map((x) => x.launchKmh)),
+    bounceKmh: [pctl(r.map((x) => x.bounceKmh), 0.1), mean(r.map((x) => x.bounceKmh)), pctl(r.map((x) => x.bounceKmh), 0.9)],
+    height: [pctl(ok.map((x) => x.height), 0.1), mean(ok.map((x) => x.height)), pctl(ok.map((x) => x.height), 0.9)],
+    kneeToChest: ok.filter((x) => x.height >= 0.45 && x.height <= 1.4).length / Math.max(1, ok.length), // 0.45-1.40 m where it reaches you
+    lateralAbs: [mean(ok.map((x) => Math.abs(x.lateral))), pctl(ok.map((x) => Math.abs(x.lateral)), 0.9)],
+    within1m: ok.filter((x) => Math.abs(x.lateral) <= 1).length / Math.max(1, ok.length),
+    tPlane: [pctl(ok.map((x) => x.tPlane), 0.1), mean(ok.map((x) => x.tPlane))],
+    contactDelay: [pctl(S.contactDelay, 0.1), mean(S.contactDelay)],
+    serveKmh: [pctl(sv.map((x) => x.launchKmh), 0.1), mean(sv.map((x) => x.launchKmh)), pctl(sv.map((x) => x.launchKmh), 0.9)],
+    serveFromCentre: mean(sv.filter((x) => x.fromCentre !== undefined).map((x) => x.fromCentre)),
+    serveToLine: [pctl(sv.filter((x) => x.toLine !== undefined).map((x) => x.toLine), 0.1), mean(sv.filter((x) => x.toLine !== undefined).map((x) => x.toLine))],
+    serveLateral: mean(sv.filter((x) => x.lateral !== undefined).map((x) => Math.abs(x.lateral))),
+  };
+}

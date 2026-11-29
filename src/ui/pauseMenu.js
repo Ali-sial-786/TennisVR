@@ -1,12 +1,16 @@
 // The pause menu's pages on top of VRMenu:
 //
-//   Paused              Resume · Game… · Comfort & controls… · Racket
-//                       setup… · (session line) · Restart · Exit VR
+//   Paused              Resume · Play style · Game… · Comfort & controls… ·
+//                       Racket setup… · (session line) · Restart · Exit VR
+//                       (Play style: Assisted / Light / Simulation, the
+//                       first thing to change if hitting feels hard or too easy)
 //   Game                Mode · Opponent · Surface · Match length · Racket hand ·
 //                       Hands (skin tone) · Graphics · Back (Graphics shows the
 //                       tier Auto is on: "Auto · Balanced"; 8 rows, full)
 //   Comfort & controls  Turn · Comfort vignette · Move speed · Toss assist ·
-//                       Volume · Umpire voice · Back
+//                       Volume · Umpire voice · Back (Toss assist is the
+//                       Simulation toss; Assisted and Light set the toss
+//                       themselves, and the row says so)
 //   Racket setup        Align to my hand… · Grip roll · Racket tilt · Slide ·
 //                       Swing power · Reset · Back (· result line)
 //   Align to my hand    the instruction · Cancel (the racket-hand trigger captures)
@@ -184,6 +188,7 @@ export class PauseMenu {
     const back = { id: 'back', label: 'Back' };
     if (this.page === 'main') {
       items.push({ id: 'resume', label: 'Resume', tone: 'primary' });
+      items.push(this._item('assist'));
       items.push({ id: 'page:game', label: 'Game', nav: true });
       items.push({ id: 'page:comfort', label: 'Comfort & controls', nav: true });
       items.push({ id: 'page:racket', label: 'Racket setup', nav: true });
@@ -227,6 +232,9 @@ export class PauseMenu {
       const tier = this.autoTier();
       if (tier) value = `Auto · ${tier}`;
     }
+    // the Play style sets the toss in Assisted and Light (src/game/assist.js)
+    if (key === 'tossAssist' && this.settings.assist === 'full') value = 'Ideal (Assisted)';
+    else if (key === 'tossAssist' && this.settings.assist === 'light') value = 'On (Light)';
     return {
       id: key,
       kind: spec.type === 'range' ? 'stepper' : 'choice',

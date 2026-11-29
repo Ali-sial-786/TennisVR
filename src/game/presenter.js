@@ -35,8 +35,9 @@
 // session bests instead, shown as a card when that practice is restarted or
 // left, and as a line on the pause menu (sessionLine()).
 import * as THREE from 'three';
-import { NEAR, FAR, BALL, BOUNDS, COURT, kmh } from '../core/constants.js';
-import { BallView } from '../world/ballView.js';
+import { NEAR, FAR, BALL, kmh } from '../core/constants.js';
+import { SCOREBOARD, SIDE_BOARD } from '../world/layout.js';
+import { BallView, SHADOW_DIR, SHADOW_PER_M } from '../world/ballView.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
 import { createHandMesh, setHandTone, disposeHandMesh, gripHandMount, DEFAULT_HAND_TONE } from '../player/hands.js';
@@ -71,6 +72,13 @@ const _bp = new THREE.Vector3();
 const _lp = new THREE.Vector3();
 const _lf = new THREE.Vector3();
 const _lu = new THREE.Vector3();
+
+// A player's blob shadow, cast by the venue's sun like the baked shadows:
+// the body's own blob (under the feet, spread with the stance) is stretched
+// along the sun's ground direction by the shadow of a 1.75 m body and moved
+// half that way, so it starts at the feet and falls with the umpire chair's.
+export const PLAYER_SHADOW_LEN = 1.75 * SHADOW_PER_M;
+const PLAYER_SHADOW_YAW = Math.atan2(SHADOW_DIR.x, SHADOW_DIR.z);
 
 const freshSide = () => ({ points: 0, aces: 0, doubleFaults: 0, winners: 0, fastest: 0 });
 
@@ -113,18 +121,18 @@ export class Presenter {
     this.nearBody.group.visible = false;
     scene.add(this.nearBody.group);
 
-    this.scoreboard = new Scoreboard({ width: 3.2, height: 1.6 });
+    // the big board at the far end shows the score rows of the canvas; the
+    // side board (the same texture: one more draw call, no more painting)
+    // shows rows and info strip, 16 m from where you play (layout.js)
     const size = world.scoreboard.userData?.size;
-    this.scoreboard.mesh.scale.setScalar(size ? size.width / 3.2 : 1.25);
+    this.scoreboard = new Scoreboard({ width: size ? size.width : SCOREBOARD.width });
     world.scoreboard.add(this.scoreboard.mesh);
-    // a second view of the same board (same texture: one more draw call, no
-    // more painting) on the right side wall by the net, angled at the near
-    // baseline: about 17 m from where you play instead of 31 m
-    this.sideBoard = new THREE.Mesh(this.scoreboard.mesh.geometry, this.scoreboard.material);
+    this.sideBoard = new THREE.Mesh(this.scoreboard.sideGeometry, this.scoreboard.material);
     this.sideBoard.name = 'scoreboard-side';
-    this.sideBoard.position.set(BOUNDS.x - 0.12, COURT.fenceHeight + 0.95, -1.2);
-    this.sideBoard.lookAt(0, 1.7, COURT.halfLength + 1);
-    this.sideBoard.scale.setScalar(0.9);
+    this.sideBoard.position.set(SIDE_BOARD.x, SIDE_BOARD.y, SIDE_BOARD.z);
+    this.sideBoard.lookAt(...SIDE_BOARD.look);
+    this.sideBoard.position.addScaledVector(this.sideBoard.getWorldDirection(_lf), 0.004); // proud of its housing
+    this.sideBoard.scale.setScalar(SIDE_BOARD.width);
     this.sideBoard.updateMatrix();
     this.sideBoard.matrixAutoUpdate = false;
     scene.add(this.sideBoard);
@@ -139,7 +147,7 @@ export class Presenter {
     else scene.add(this.speedBoard.mesh);
     this.speedRepaints = 0;
 
-    this.callout = new Callout();
+    this.callout = new Callout({ hintText: SERVE_HINT });
     this.callout.object3D.name = 'callout';
     scene.add(this.callout.object3D);
     this.calloutsEnabled = true;
@@ -259,7 +267,11 @@ export class Presenter {
 
     // bodies first: the held ball sits in their hands
     this.farBody.update(dt, game.far.pose);
-    if (!game.nearIsHuman) this.nearBody.update(dt, game.nearAI.pose);
+    this._sunShadow(this.farBody);
+    if (!game.nearIsHuman) {
+      this.nearBody.update(dt, game.nearAI.pose);
+      this._sunShadow(this.nearBody);
+    }
 
     // human racket and hands
     if (game.nearIsHuman) {
@@ -306,6 +318,7 @@ export class Presenter {
     } else if (game.ballHeld === FAR && game.far.pose.ballInHand) pos = this.farBody.tossHand(_bp);
     this.ballView.update(pos, spin, dt, !!pos);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
+    this._look(game, pos, camera);
 
     // scoreboard: repaint when the board changed, but never while you have a
     // ball in play (a 1024 x 512 upload is a visible hitch on Quest)
@@ -324,7 +337,7 @@ export class Presenter {
     }
 
     this._updateRing(dt);
-    this.callout.update(dt, calloutEye);
+    this.callout.update(dt, calloutEye, this._calloutHold(game, calloutEye));
     this.world.update(dt, this.time);
     this._listener(camera);
   }
@@ -340,6 +353,39 @@ export class Presenter {
     }
     this.gripHand.matrix.multiplyMatrices(rr.pose.matrix, this._gripMount);
     this.gripHand.matrixWorldNeedsUpdate = true;
+  }
+
+  // The body's blob shadow along the sun (see PLAYER_SHADOW_LEN).
+  _sunShadow(body) {
+    const sh = body.shadow;
+    if (!sh) return;
+    const across = Math.max(0.42, Math.min(sh.scale.x, sh.scale.z) * 0.9);
+    sh.position.x += SHADOW_DIR.x * PLAYER_SHADOW_LEN * 0.5;
+    sh.position.z += SHADOW_DIR.z * PLAYER_SHADOW_LEN * 0.5;
+    sh.rotation.set(0, PLAYER_SHADOW_YAW, 0);
+    sh.scale.set(across, 1, across + PLAYER_SHADOW_LEN);
+    // the body sets 0.42 (fading in the air); spread over a longer shape it
+    // needs more to read as a sun shadow, still lighter than the baked ones
+    sh.material.opacity = Math.min(0.62, sh.material.opacity * 1.45);
+    sh.updateMatrix();
+    sh.updateMatrixWorld();
+  }
+
+  // Where the crowd and the officials look: the ball, else whoever serves.
+  _look(game, pos, camera) {
+    const w = this.world;
+    if (!w.lookAt) return;
+    if (pos) {
+      w.lookAt(pos.x, pos.y, pos.z);
+      return;
+    }
+    if (game.server === FAR || !game.nearIsHuman) {
+      const p = (game.server === FAR ? this.farBody : this.nearBody).rig.position;
+      w.lookAt(p.x, 1.4, p.z);
+      return;
+    }
+    const e = camera.matrixWorld.elements;
+    w.lookAt(e[12], 1.4, e[14]);
   }
 
   // Ball mesh scale: the VR distance law, or the desktop minimum pixel size.
@@ -369,6 +415,21 @@ export class Presenter {
     this.ballScale = s;
     this.ballView.mesh.scale.setScalar(s);
     this.ballView.streakUniforms.uRadius.value = BALL.radius * s;
+  }
+
+  // Must the caption wait (fade out, start nothing, paint nothing)? With a
+  // person playing: during your toss, during play, and while a dead ball is
+  // still flying at you; a caption never covers a ball you might track, and
+  // its canvas is never uploaded right before your contact.
+  _calloutHold(game, camera) {
+    if (!game.nearIsHuman) return false;
+    if (game.state === 'toss' && game.server === NEAR) return true;
+    if (game.state === 'live') return true;
+    if (game.ballHeld === null && game.ballInPlay) {
+      const st = game.ball.state;
+      if (st.velocity.z > 0.3 && st.position.z < camera.matrixWorld.elements[14] - 0.3) return true;
+    }
+    return false;
   }
 
   // May the scoreboard texture be re-uploaded this frame?
@@ -568,24 +629,24 @@ export class Presenter {
     const sets = (e.sets || []).map((s) => (w === NEAR ? `${s[0]}–${s[1]}` : `${s[1]}–${s[0]}`)).join('  ');
     const human = game.nearIsHuman;
     const title = human ? (w === NEAR ? `YOU WIN ${sets}` : `${names.far} WINS ${sets}`) : `${names[w]} WINS ${sets}`;
-    const short = (s) => String(s).split(' ')[0];
     const kmh = (v) => (v > 0 ? Math.round(v) : '–');
     this._showCard({
       title,
       sub: 'MATCH SUMMARY',
-      cols: [short(names.near), short(names.far)],
+      cols: [String(names.near), String(names.far)],
       rows: [
         ['Points won', n.points, f.points],
         ['Winners', n.winners, f.winners],
         ['Aces', n.aces, f.aces],
         ['Double faults', n.doubleFaults, f.doubleFaults, 'low'],
-        ['Fastest serve km/h', kmh(n.fastest), kmh(f.fastest)],
+        ['Fastest serve (km/h)', kmh(n.fastest), kmh(f.fastest)],
         ['Longest rally', m.longestRally],
       ],
       seconds: 8,
       color: human && w !== NEAR ? TONES.bad : TONES.good,
     });
-    this.summaryLine = `Aces ${n.aces}–${f.aces} · Winners ${n.winners}–${f.winners} · DF ${n.doubleFaults}–${f.doubleFaults} · Fastest ${kmh(Math.max(n.fastest, f.fastest))} km/h · Rally ${m.longestRally}`;
+    // the side board's strip keeps it (it shows the first parts that fit)
+    this.summaryLine = `Aces ${n.aces}–${f.aces} · Winners ${n.winners}–${f.winners} · Fastest ${kmh(Math.max(n.fastest, f.fastest))} km/h · Rally ${m.longestRally}`;
   }
 
   _showCard(card) {

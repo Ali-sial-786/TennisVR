@@ -23,8 +23,7 @@ import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, JUMP_HE
 import { Stepper, BaseLayer, FootRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
-import { approach, clamp, lerp, smooth01, ramp, window4, quatPelvis, DEG } from './ik.js';
-import { hypot2 } from '../physics/hypot.js';
+import { quatPelvis, DEG, N, qAxisAngle, vNormalize, vLerp, vDistance, hypot2N } from './ik.js';
 
 // Body space <-> world for a player at `pos` facing `yaw`, mirrored for a
 // right-hander so body +x is always the hitting side.
@@ -38,31 +37,68 @@ class BodyFrame {
     this.s = 0;
   }
   setYaw(y) {
+    N[0] = y;
+    this.setYawN();
+  }
+  // setYaw with the yaw in N[0] (see N in ik.js)
+  setYawN() {
+    const y = N[0];
     this.yaw = y;
     this.c = Math.cos(y);
     this.s = Math.sin(y);
   }
+  // (the four below write the components rather than out.set(x, y, z): no
+  // double crosses a call, see N in ik.js)
   bodyToWorld(b, out) {
     const x = this.mirror * b.x;
     const z = b.z;
-    return out.set(x * this.c + z * this.s + this.pos.x, b.y + this.pos.y, -x * this.s + z * this.c + this.pos.z);
+    const ox = x * this.c + z * this.s + this.pos.x;
+    const oy = b.y + this.pos.y;
+    const oz = -x * this.s + z * this.c + this.pos.z;
+    out.x = ox;
+    out.y = oy;
+    out.z = oz;
+    return out;
   }
   worldToBody(w, out) {
     const dx = w.x - this.pos.x;
     const dz = w.z - this.pos.z;
-    return out.set(this.mirror * (dx * this.c - dz * this.s), w.y - this.pos.y, dx * this.s + dz * this.c);
+    const ox = this.mirror * (dx * this.c - dz * this.s);
+    const oy = w.y - this.pos.y;
+    const oz = dx * this.s + dz * this.c;
+    out.x = ox;
+    out.y = oy;
+    out.z = oz;
+    return out;
   }
   dirBodyToWorld(b, out) {
     const x = this.mirror * b.x;
     const z = b.z;
-    return out.set(x * this.c + z * this.s, b.y, -x * this.s + z * this.c);
+    const ox = x * this.c + z * this.s;
+    const oy = b.y;
+    const oz = -x * this.s + z * this.c;
+    out.x = ox;
+    out.y = oy;
+    out.z = oz;
+    return out;
   }
   dirWorldToBody(w, out) {
-    return out.set(this.mirror * (w.x * this.c - w.z * this.s), w.y, w.x * this.s + w.z * this.c);
+    const ox = this.mirror * (w.x * this.c - w.z * this.s);
+    const oy = w.y;
+    const oz = w.x * this.s + w.z * this.c;
+    out.x = ox;
+    out.y = oy;
+    out.z = oz;
+    return out;
   }
   // rotate a world direction by a yaw expressed in body space
   rotateWorldDirAboutUp(dir, bodyAngle) {
-    const a = this.mirror * bodyAngle;
+    N[0] = bodyAngle;
+    return this.rotateWorldDirAboutUpN(dir);
+  }
+  // ... with the angle in N[0] (see N in ik.js)
+  rotateWorldDirAboutUpN(dir) {
+    const a = this.mirror * N[0];
     const c = Math.cos(a);
     const s = Math.sin(a);
     const x = dir.x;
@@ -96,9 +132,25 @@ const _dd = new THREE.Vector3();
 const _ax = new THREE.Vector3();
 const _Y = new THREE.Vector3(0, 1, 0);
 const _tb = new THREE.Vector3();
-
-const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const V_PALM = new THREE.Vector3(DIM.palm[0], DIM.palm[1], DIM.palm[2]);
+const V_SPINE = new THREE.Vector3(0, DIM.pelvisToSpine, 0);
 const JUMP_STEP = 0.0148; // m: most the pelvis rises or falls in one frame in a jump
+// window4(L.tau, L.tA + w[0], L.tA + w[1], w[2], w[3]) -> N[3], for the stroke
+// layer L (written out: see N in ik.js)
+const W_VMAX = new Float64Array([-0.45, -0.3, 0.3, 0.5]); // jump: faster pelvis
+const W_HEEL = new Float64Array([-0.4, -0.2, 0.05, 0.2]); // jump: up on the toes
+const W_FIX = new Float64Array([-0.14, 0.02, 0.05, 0.2]); // reachFixup
+function strokeWindow(L, w) {
+  const t = L.tau;
+  let u;
+  if (t < L.tA + w[1]) {
+    const a = L.tA + w[0];
+    u = (t - a) / (L.tA + w[1] - a);
+  } else u = (t - w[2]) / (w[3] - w[2]);
+  u = u < 0 ? 0 : u > 1 ? 1 : u;
+  const sm = u * u * (3 - 2 * u);
+  N[3] = t < L.tA + w[1] ? sm : 1 - sm;
+}
 const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 
 export class PlayerBody {
@@ -148,23 +200,37 @@ export class PlayerBody {
     this.headYaw = 0;
     this.headPitch = 0;
     this.lookTarget = new THREE.Vector3();
+    this.dt = 0; // this frame's (clamped) time step
   }
 
   // --- public API --------------------------------------------------------------
   update(dt, pose) {
-    dt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1);
+    // (Per frame nothing here passes a double to a call or returns one - V8
+    // boxes them when it does not inline the call: the layers read this
+    // frame's dt from their own field, scalars go through N, and clamp /
+    // lerp / smooth01 / window4 are written out. See N in ik.js.)
+    const dt0 = Number.isFinite(dt) ? dt : 0;
+    dt = dt0 < 0 ? 0 : dt0 > 0.1 ? 0.1 : dt0;
+    this.dt = dt;
     this.time += dt;
     const f = this.frame;
     // root: follow the brain, smooth the yaw a little (no pops on a snap)
-    const jumped = !this.started || f.pos.distanceToSquared(pose.position) > 1.5 * 1.5;
-    f.pos.copy(pose.position);
-    f.pos.y = Number.isFinite(pose.position.y) ? pose.position.y : 0;
-    if (jumped) f.setYaw(pose.yaw || 0);
+    const pp = pose.position;
+    const jx = f.pos.x - pp.x;
+    const jy = f.pos.y - pp.y;
+    const jz = f.pos.z - pp.z;
+    const jumped = !this.started || jx * jx + jy * jy + jz * jz > 1.5 * 1.5;
+    f.pos.copy(pp);
+    f.pos.y = Number.isFinite(pp.y) ? pp.y : 0;
+    if (jumped) N[0] = pose.yaw || 0;
     else {
-      const dy = wrapAngle((pose.yaw || 0) - f.yaw);
+      const ya = (pose.yaw || 0) - f.yaw;
+      const dy = Math.atan2(Math.sin(ya), Math.cos(ya)); // wrapAngle
       const rate = this.strokeOn ? 10 : 14;
-      f.setYaw(f.yaw + clamp(dy, -rate * dt, rate * dt));
+      const lim = rate * dt;
+      N[0] = f.yaw + (dy < -lim ? -lim : dy > lim ? lim : dy);
     }
+    f.setYawN();
     if (pose.velocity) f.velocity.copy(pose.velocity);
     else f.velocity.set(0, 0, 0);
     f.velocity.y = 0;
@@ -177,7 +243,9 @@ export class PlayerBody {
       const fresh = !L.active || s.type !== L.type || s.t < L.lastT - 0.06;
       if (fresh) {
         // fade in from the current pose; always complete well before contact
-        this.startFade(clamp(0.5 * (-0.04 - s.t), 0.05, 0.22));
+        const fd = 0.5 * (-0.04 - s.t);
+        N[0] = fd < 0.05 ? 0.05 : fd > 0.22 ? 0.22 : fd;
+        this.startFadeN();
         L.begin(s);
         this.strokeOn = true;
       }
@@ -188,17 +256,22 @@ export class PlayerBody {
     }
 
     // --- layers
-    this.base.strokeOn = this.strokeOn;
-    this.base.ballInHand = !!pose.ballInHand;
+    const B = this.base;
+    B.strokeOn = this.strokeOn;
+    B.ballInHand = !!pose.ballInHand;
+    B.time = this.time;
     if (jumped) {
-      this.base.update(0, pose, f, this.stepper, this.time);
-      this.stepper.reset(f, this.base.req);
+      B.dt = 0;
+      B.update(pose, f, this.stepper);
+      this.stepper.reset(f, B.req);
     }
-    this.base.update(dt, pose, f, this.stepper, this.time);
-    this.req.copyFrom(this.base.req);
-    let target = this.base.params;
+    B.dt = dt;
+    B.update(pose, f, this.stepper);
+    this.req.copyFrom(B.req);
+    let target = B.params;
     if (this.strokeOn) {
-      L.update(dt, s, f, this.stepper);
+      L.dt = dt;
+      L.update(s, f, this.stepper);
       target = L.params;
       this.strokeW = Math.min(1, this.strokeW + dt / 0.15);
     } else this.strokeW = Math.max(0, this.strokeW - dt / 0.3);
@@ -209,22 +282,33 @@ export class PlayerBody {
       // backhand, see StrokeLayer.run. The jumping strokes keep their own
       // footwork (scripted take-off and landing).
       const own = 1 - L.run;
-      const wf = this.strokeW * own;
-      this.req.blend(L.req, wf);
-      if (this.strokeW > 0.5) this.req.auto = lerp(this.req.auto, Math.min(this.req.auto, L.req.auto), own);
+      N[2] = this.strokeW * own;
+      this.req.blendN(L.req);
+      if (this.strokeW > 0.5) {
+        const ra = this.req.auto;
+        this.req.auto = ra + (Math.min(ra, L.req.auto) - ra) * own; // lerp
+      }
     }
 
     this.fade = Math.min(1, this.fade + dt / this.fadeDur);
-    if (this.fade < 1) this.out.copy(this.from).blend(target, smooth01(this.fade));
-    else this.out.copy(target);
+    if (this.fade < 1) {
+      const u = this.fade; // smooth01(fade)
+      const x = u < 0 ? 0 : u > 1 ? 1 : u;
+      N[2] = x * x * (3 - 2 * x);
+      this.out.copy(this.from).blendN(target);
+    } else this.out.copy(target);
 
     // --- feet (landing spots stay within reach of where the pelvis is)
-    this.req.hip.set(this.out.pelvis.x, 0, this.out.pelvis.z);
-    this.stepper.update(dt, f, this.req);
+    const hip = this.req.hip;
+    hip.x = this.out.pelvis.x;
+    hip.y = 0;
+    hip.z = this.out.pelvis.z;
+    this.stepper.dt = dt;
+    this.stepper.update(f, this.req);
     // --- pelvis height: legs reach the supporting feet, floor, rate limit
     const S = this.solver;
-    let vmax = PELVIS_VMAX;
-    if (this.strokeOn && L.def && L.def.jump !== undefined) {
+    const jumpStroke = this.strokeOn && L.def && L.def.isJump;
+    if (jumpStroke) {
       // the leg drive and landing move faster; still never more than
       // JUMP_STEP in one frame, whatever the frame rate
       // ... except a leap for a ball at the top of the reach, when that
@@ -235,28 +319,35 @@ export class PlayerBody {
         const need = (DIM.pelvisHeight + L.contactRise - S.pelvisY) / Math.max(0.04, -L.tau);
         if (need > jv) jv = Math.min(LEAP_VMAX, need * 1.1);
       }
-      vmax = lerp(PELVIS_VMAX, Math.max(PELVIS_VMAX, jv), window4(L.tau, L.tA - 0.45, L.tA - 0.3, 0.3, 0.5));
-    }
-    S.pelvisVMax = vmax;
+      // lerp(PELVIS_VMAX, max(PELVIS_VMAX, jv), window4(tau, tA - 0.45, tA - 0.3, 0.3, 0.5))
+      strokeWindow(L, W_VMAX);
+      S.pelvisVMax = PELVIS_VMAX + (Math.max(PELVIS_VMAX, jv) - PELVIS_VMAX) * N[3];
+    } else S.pelvisVMax = PELVIS_VMAX;
     // through a jump's leg drive both feet rise onto their toes
-    JUMP_HEEL[0] = this.strokeOn && L.def && L.def.jump !== undefined ? 0.95 * window4(L.tau, L.tA - 0.4, L.tA - 0.2, 0.05, 0.2) : 0;
-    S.preparePelvis(this.out, this.stepper.out[0], this.stepper.out[1], this.stepper.support, dt, jumped);
+    if (jumpStroke) {
+      strokeWindow(L, W_HEEL);
+      JUMP_HEEL[0] = 0.95 * N[3];
+    } else JUMP_HEEL[0] = 0;
+    // (preparePelvis reads the frame time from S.dt: swivel smoothing too)
+    S.dt = jumped ? 1 : dt;
+    S.preparePelvis(this.out, this.stepper.out[0], this.stepper.out[1], this.stepper.support, jumped);
     S.prepared = true;
     if (this.strokeOn) this.reachFixup();
 
     // --- head look-at (body space, relative to the chest)
-    this.updateLook(dt, pose);
+    this.updateLook(pose);
 
     // --- hand shapes (the cup also turns the palm up in the solver)
-    this.updateHands(dt, pose, s);
+    this.updateHands(pose, s);
 
     // --- solve and write the rig
-    this.solver.dt = jumped ? 1 : dt;
-    this.solver.solve(this.out, this.stepper.out[0], this.stepper.out[1], this.headYaw, this.headPitch);
-    this.stepper.reachErr[0] = this.solver.ankleErr[0];
-    this.stepper.reachErr[1] = this.solver.ankleErr[1];
+    S.headYaw = this.headYaw;
+    S.headPitch = this.headPitch;
+    S.solve(this.out, this.stepper.out[0], this.stepper.out[1]);
+    this.stepper.reachErr[0] = S.ankleErr[0];
+    this.stepper.reachErr[1] = S.ankleErr[1];
     // the bounced ball leaves from where the hand actually is
-    this.base.handBall.copy(this.solver.ballPoint);
+    B.handBall.copy(S.ballPoint);
     this.writeRig();
     this.writeHands();
     this.started = true;
@@ -276,7 +367,10 @@ export class PlayerBody {
     _tb.set(d.x, d.y, d.z);
     // a serve started mid-bounce: the ball ends its flight in the hand
     const k = d.toHand;
-    if (k > 0) _tb.lerp(this.solver.ballPoint, k);
+    if (k > 0) {
+      N[0] = k;
+      vLerp(_tb, this.solver.ballPoint);
+    }
     return this.frame.bodyToWorld(_tb, out);
   }
 
@@ -316,7 +410,8 @@ export class PlayerBody {
   // the racket (throat / two-handed grip) -> grip; holding the ball before the
   // toss leaves it -> cup; celebrating -> fist (the grip shape); otherwise
   // open (running, balance arm, after the toss).
-  updateHands(dt, pose, s) {
+  updateHands(pose, s) {
+    const dt = this.dt;
     const L = this.stroke;
     let cup = 0;
     let fist = 0;
@@ -330,7 +425,8 @@ export class PlayerBody {
     const k = this.started ? 1 - Math.exp(-28 * dt) : 1;
     F.cup += (cup - F.cup) * k;
     F.fist += (fist - F.fist) * k;
-    const on = clamp(this.out.offOnRacket, 0, 1);
+    const oo = this.out.offOnRacket;
+    const on = oo < 0 ? 0 : oo > 1 ? 1 : oo; // clamp
     const w = this.handWeights[1];
     w[0] = on + (1 - on) * F.fist;
     w[2] = (1 - on) * F.cup * (1 - F.fist);
@@ -342,7 +438,7 @@ export class PlayerBody {
   writeHands() {
     const g = this.mesh.geometry;
     const P = g.attributes.position;
-    const N = g.attributes.normal;
+    const Nm = g.attributes.normal;
     let changed = false;
     for (let h = 0; h < this.hands.length; h++) {
       const w = this.handWeights[h];
@@ -354,7 +450,7 @@ export class PlayerBody {
       const b = H.shapes.open;
       const c = H.shapes.cup;
       const pa = P.array;
-      const na = N.array;
+      const na = Nm.array;
       const o = H.from * 3;
       const n = (H.to - H.from) * 3;
       for (let i = 0; i < n; i++) {
@@ -368,19 +464,30 @@ export class PlayerBody {
       const r = this._handRange;
       r.start = this.hands[0].from * 3;
       r.count = (this.hands[this.hands.length - 1].to - this.hands[0].from) * 3;
-      P.updateRanges.length = 0;
-      P.updateRanges.push(r);
+      // (left alone when it already is [r]: emptying an array drops its
+      // backing store, and the push would allocate a new one)
+      if (P.updateRanges.length !== 1 || P.updateRanges[0] !== r) {
+        P.updateRanges.length = 0;
+        P.updateRanges.push(r);
+      }
       P.needsUpdate = true;
-      N.updateRanges.length = 0;
-      N.updateRanges.push(r);
-      N.needsUpdate = true;
+      if (Nm.updateRanges.length !== 1 || Nm.updateRanges[0] !== r) {
+        Nm.updateRanges.length = 0;
+        Nm.updateRanges.push(r);
+      }
+      Nm.needsUpdate = true;
     }
   }
 
   startFade(dur) {
+    N[0] = dur;
+    this.startFadeN();
+  }
+  // startFade with the duration in N[0]
+  startFadeN() {
     this.from.copy(this.out);
     this.fade = 0;
-    this.fadeDur = Math.max(0.03, dur);
+    this.fadeDur = Math.max(0.03, N[0]);
   }
 
   // Safety net around contact: if the legs held the pelvis lower than the
@@ -388,14 +495,16 @@ export class PlayerBody {
   // the racket target until the arm reaches it.
   reachFixup() {
     const L = this.stroke;
-    const w = window4(L.tau, L.tA - 0.14, L.tA + 0.02, 0.05, 0.2);
+    strokeWindow(L, W_FIX);
+    const w = N[3];
     if (w <= 0) return;
     const p = this.out;
     // (the pelvis sits where preparePelvis put it this frame)
     const drop = p.pelvis.y - this.solver.pelvisY;
     // (with the solver's current regrip about the handle)
-    _qh.copy(p.racketQuat).multiply(_qy.setFromAxisAngle(_Y, this.solver.psi[0])).multiply(_qg.copy(p.gripQuat).invert());
-    _wr.set(DIM.palm[0], DIM.palm[1], DIM.palm[2]).applyQuaternion(_qh);
+    N[0] = this.solver.psi[0];
+    _qh.copy(p.racketQuat).multiply(qAxisAngle(_qy, _Y)).multiply(_qg.copy(p.gripQuat).invert());
+    _wr.copy(V_PALM).applyQuaternion(_qh);
     _wr.subVectors(p.racketPos, _wr); // wrist target
     const reach = (DIM.upperArm + DIM.forearm) * 0.994;
     let total = 0;
@@ -403,19 +512,24 @@ export class PlayerBody {
       quatPelvis(p, _qp);
       p.pelvis.y -= drop;
       shoulderOf(p, 1, _sh);
-      _piv.set(0, DIM.pelvisToSpine, 0).applyQuaternion(_qp).add(p.pelvis);
+      _piv.copy(V_SPINE).applyQuaternion(_qp).add(p.pelvis);
       p.pelvis.y += drop;
-      const e = _wr.distanceTo(_sh) - reach;
+      vDistance(_wr, _sh);
+      const e = N[3] - reach;
       if (e <= 0.0005) break;
       _r.subVectors(_sh, _piv);
-      _dd.subVectors(_wr, _sh).normalize();
+      vNormalize(_dd.subVectors(_wr, _sh));
       _ax.crossVectors(_r, _dd);
-      const lever = _ax.length();
+      const lever = Math.sqrt(_ax.x * _ax.x + _ax.y * _ax.y + _ax.z * _ax.z);
       if (lever < 0.05) break;
       const angle = Math.min(0.3, 0.55 - total, (e * 1.05) / lever) * w;
       total += angle;
-      _ax.divideScalar(lever);
-      _qy.setFromAxisAngle(_Y, p.spineYaw);
+      const il = 1 / lever;
+      _ax.x *= il;
+      _ax.y *= il;
+      _ax.z *= il;
+      N[0] = p.spineYaw;
+      qAxisAngle(_qy, _Y);
       _ax.applyQuaternion(_qinv.copy(_qp).multiply(_qy).invert());
       const dp = angle * _ax.x;
       const db = -angle * _ax.z;
@@ -426,14 +540,18 @@ export class PlayerBody {
     }
   }
 
-  updateLook(dt, pose) {
+  updateLook(pose) {
+    const dt = this.dt;
     const L = this.stroke;
     if (pose.lookAt) _look.copy(pose.lookAt);
     else this.frame.bodyToWorld(_v.set(0, 1.5, 6), _look);
     let lock = 0;
     if (this.strokeOn && L.def) {
       lock = L.lookWeightContact;
-      if (lock > 0) _look.lerp(L.look, lock);
+      if (lock > 0) {
+        N[0] = lock;
+        vLerp(_look, L.look);
+      }
       if (L.type === 'serve' && L.tau > -STROKES.serve.release - 0.1 && L.tau < 0.1) {
         // follow the toss up and down
         _look.copy(L.look);
@@ -444,7 +562,8 @@ export class PlayerBody {
     if (d.lookW > 0.01 && !this.strokeOn) {
       // bouncing the ball before a serve: eyes on the ball
       this.tossHand(_v2);
-      _look.lerp(_v2, d.lookW * 0.85);
+      N[0] = d.lookW * 0.85;
+      vLerp(_look, _v2);
     }
     this.lookTarget.copy(_look);
     // direction from the eyes in chest space
@@ -453,13 +572,16 @@ export class PlayerBody {
     _v2.set(0, 0.4, 0.06).applyQuaternion(_cq).add(_cp); // between the eyes
     _v.sub(_v2).applyQuaternion(_cqi.copy(_cq).invert());
     let yaw = Math.atan2(_v.x, _v.z);
-    let pitch = Math.atan2(-_v.y, hypot2(_v.x, _v.z));
-    yaw = clamp(yaw, -75 * DEG, 75 * DEG);
-    pitch = clamp(pitch, -45 * DEG, 55 * DEG);
+    N[0] = _v.x;
+    N[1] = _v.z;
+    hypot2N();
+    let pitch = Math.atan2(-_v.y, N[3]);
+    yaw = yaw < -75 * DEG ? -75 * DEG : yaw > 75 * DEG ? 75 * DEG : yaw;
+    pitch = pitch < -45 * DEG ? -45 * DEG : pitch > 55 * DEG ? 55 * DEG : pitch;
     const w = this.out.lookWeight;
     yaw *= w;
     pitch = pitch * w + this.out.headPitch;
-    const k = approach(lock > 0.5 ? 22 : 10, dt);
+    const k = 1 - Math.exp(-(lock > 0.5 ? 22 : 10) * dt); // approach
     this.headYaw += (yaw - this.headYaw) * k;
     this.headPitch += (pitch - this.headPitch) * k;
   }
@@ -474,20 +596,40 @@ export class PlayerBody {
     this.racket.quaternion.copy(S.racketQuat);
     const f = this.frame;
     this.rig.position.copy(f.pos);
-    this.rig.rotation.set(0, f.yaw, 0);
+    // this.rig.rotation.set(0, f.yaw, 0), written out (see N in ik.js)
+    const rr = this.rig.rotation;
+    rr._x = 0;
+    rr._y = f.yaw;
+    rr._z = 0;
+    rr._onChangeCallback();
     // blob shadow under the body, stretched over the feet, fading in the air
     const a = S.pos[BONE.footHit];
     const b = S.pos[BONE.footOff];
     const p = S.pos[BONE.pelvis];
-    _v.set((a.x + b.x) * 0.25 + p.x * 0.5, 0, (a.z + b.z) * 0.25 + p.z * 0.5);
+    _v.x = (a.x + b.x) * 0.25 + p.x * 0.5;
+    _v.y = 0;
+    _v.z = (a.z + b.z) * 0.25 + p.z * 0.5;
     f.bodyToWorld(_v, this.shadow.position);
     this.shadow.position.y = f.pos.y + 0.004;
-    const spread = hypot2(a.x - b.x, a.z - b.z);
-    const air = clamp((Math.min(a.y, b.y) - DIM.ankleHeight) / 0.4, 0, 1);
+    N[0] = a.x - b.x;
+    N[1] = a.z - b.z;
+    hypot2N();
+    const spread = N[3];
+    let air = (Math.min(a.y, b.y) - DIM.ankleHeight) / 0.4;
+    air = air < 0 ? 0 : air > 1 ? 1 : air;
     const sc = 0.75 + spread * 0.8;
-    this.shadow.scale.set(sc * (1 - 0.25 * air), 1, (0.62 + spread * 0.3) * (1 - 0.25 * air));
-    f.dirBodyToWorld(_v2.set(a.x - b.x, 0, a.z - b.z), _v2);
-    this.shadow.rotation.y = spread > 0.02 ? Math.atan2(-_v2.z, _v2.x) : f.yaw;
+    const ssc = this.shadow.scale;
+    ssc.x = sc * (1 - 0.25 * air);
+    ssc.y = 1;
+    ssc.z = (0.62 + spread * 0.3) * (1 - 0.25 * air);
+    _v2.x = a.x - b.x;
+    _v2.y = 0;
+    _v2.z = a.z - b.z;
+    f.dirBodyToWorld(_v2, _v2);
+    // this.shadow.rotation.y = ..., written out
+    const sr = this.shadow.rotation;
+    sr._y = spread > 0.02 ? Math.atan2(-_v2.z, _v2.x) : f.yaw;
+    sr._onChangeCallback();
     this.shadow.material.opacity = 0.42 * (1 - 0.5 * air);
     this.group.updateMatrixWorld(true);
   }

@@ -1,23 +1,52 @@
-// Broadcast-style scoreboard on a canvas texture, for the big board at the
-// end of the court. Two rows (names, games per set, current point in an
-// accent box), a ball by the server's name, and an info strip underneath for
-// serve speed / rally length. It has to read from the far baseline (about
-// 25 m) in a headset, so the type is huge, the contrast is high and nothing
-// subtle carries meaning. Only repaints when `set()` changed something.
+// Broadcast-style scoreboard on one canvas texture, shown on two boards:
+//
+//   the big board at the far end (31 m from the near baseline) shows the
+//   top of the canvas: the two player rows (server ball, name, games per
+//   set, the current point in an accent box);
+//   the side board on the right (16 m away) shows the whole canvas: the
+//   same rows plus the info strip (serve or shot speed, rally length,
+//   practice numbers, the one-line match summary) and its tag (2ND SERVE,
+//   RALLY 7, FINAL, SET 2...).
+//
+// Legibility at Quest 3's ~25 px/deg: everything on either board is at
+// least 0.6 deg tall from the near baseline (eye 1.7 m at z = 12.3), the
+// score digits ~0.9 deg; test/boards.test.js computes it from the layout
+// below and the board placements (layout.js). Text never shrinks below its
+// size to fit: long names are condensed sideways (letters keep their
+// height, down to MIN_CONDENSE), the strip drops its secondary parts first
+// (the tag, then " · " segments), so nothing is ever drawn smaller.
+// All caps throughout (it is a sign). Repaints only when `set()` changed
+// something (one 1024 x 512 upload, which the presenter keeps out of play).
 import * as THREE from 'three';
 
 const W = 1024;
 const H = 512;
 
+// The layout, in canvas px (exported for the legibility test).
+export const BOARD_LAYOUT = Object.freeze({
+  canvas: { w: W, h: H },
+  rowsH: 332, // the big board shows canvas rows 0..rowsH
+  rows: [{ y: 4, h: 160 }, { y: 172, h: 160 }],
+  strip: { y: 342, h: 166 },
+  font: { name: 92, games: 116, points: 124, strip: 92, tag: 92 },
+  ballX: 40,
+  nameX: 72,
+  colW: 104,
+  ptsW: 170,
+  pad: 14,
+});
+// cap height / font size of a bold sans (system-ui: Roboto 0.711, DejaVu 0.729)
+export const CAP_RATIO = 0.71;
+export const MIN_CONDENSE = 0.68;
+
 const C = {
   board: '#0b1424',
   boardEdge: '#1d2a40',
-  header: '#070d18',
   row: '#132036',
   rowAlt: '#101b2e',
   ink: '#ffffff',
   dim: '#7f8da3',
-  setCol: 'rgba(255,255,255,0.06)',
+  setCol: 'rgba(255,255,255,0.07)',
   accent: '#d9f23e',
   accentInk: '#10160a',
   strip: '#050a13',
@@ -28,8 +57,10 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Ar
 const MODE_LABEL = { match: 'MATCH', rally: 'RALLY PRACTICE', serve: 'SERVE PRACTICE' };
 
 export class Scoreboard {
-  // opts: {width (m), height (m), canvas?: an existing <canvas> to draw into}
-  constructor({ width = 3.2, height = 1.6, canvas = null } = {}) {
+  // opts: {width: the big board's width (m), canvas?: an existing <canvas>}
+  // The big board's mesh (`mesh`) shows the rows; `sideGeometry` is a plane
+  // of the whole canvas (1 m wide) for the side board.
+  constructor({ width = 5.6, canvas = null } = {}) {
     this.canvas = canvas || document.createElement('canvas');
     this.canvas.width = W;
     this.canvas.height = H;
@@ -38,15 +69,23 @@ export class Scoreboard {
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 8; // read at a grazing angle from the side of the court
     this.material = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, toneMapped: false });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), this.material);
+    const rowsAspect = BOARD_LAYOUT.rowsH / W;
+    const geo = new THREE.PlaneGeometry(1, rowsAspect);
+    // the top rowsH px of the canvas (flipY: v = 1 is the canvas top)
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - (1 - uv.getY(i)) * (BOARD_LAYOUT.rowsH / H));
+    this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.name = 'scoreboard';
+    this.mesh.scale.setScalar(width);
+    this.sideGeometry = new THREE.PlaneGeometry(1, H / W);
     this.width = width;
-    this.height = height;
+    this.height = width * rowsAspect;
 
     this.snapshot = null;
     this.extras = { names: { near: 'YOU', far: 'OPPONENT' }, info: '', sub: '', mode: 'match' };
     this.dirty = true;
     this._key = '';
+    this.lastStrip = null; // what the strip drew (tests): {left, right, condense}
   }
 
   // snapshot: MatchScore.snapshot() or null (practice modes: names + info only)
@@ -68,7 +107,7 @@ export class Scoreboard {
   draw() {
     if (!this.dirty) return false;
     this.dirty = false;
-    paint(this.ctx, this.snapshot, this.extras);
+    this.lastStrip = paint(this.ctx, this.snapshot, this.extras);
     this.texture.needsUpdate = true;
     return true;
   }
@@ -77,12 +116,74 @@ export class Scoreboard {
     this.texture.dispose();
     this.material.dispose();
     this.mesh.geometry.dispose();
+    this.sideGeometry.dispose();
   }
+}
+
+// ---------------------------------------------------------------- strip --
+
+// The strip's text from the game's info line: capitals, the speed without
+// "Okafor serve" / "Your serve", the percentage dropped; then candidates
+// with fewer " · " parts, most first.
+export function stripCandidates(info) {
+  let s = String(info || '').toUpperCase().trim();
+  s = s.replace(/^[A-Z'’-]+ SERVE\s+/, '').replace(/\s*\(\d+\s*%\)/, '');
+  s = s.replace(/\s+/g, ' ');
+  if (!s) return [''];
+  const parts = s.split(' · ');
+  const out = [];
+  for (let k = parts.length; k >= 1; k--) out.push(parts.slice(0, k).join(' · '));
+  return out;
+}
+
+// Width of text at size px with a sideways condense factor.
+function widthAt(g, text, size, weight = 800) {
+  g.font = `${weight} ${size}px ${FONT}`;
+  return g.measureText(text).width;
+}
+
+// Lay out the strip: [left text, right tag] at the strip font, condensed if
+// need be; drops the tag, then segments, before giving up on width.
+export function layoutStrip(g, info, sub, maxW) {
+  const size = BOARD_LAYOUT.font.strip;
+  const tagSize = BOARD_LAYOUT.font.tag;
+  const cands = stripCandidates(info);
+  const tag = String(sub || '').toUpperCase();
+  const gap = 40;
+  const tries = tag ? [true, false] : [false];
+  for (const withTag of tries) {
+    const tw = withTag ? widthAt(g, tag, tagSize) * 0.86 : 0;
+    for (const left of cands) {
+      const lw = widthAt(g, left, size);
+      const room = maxW - (withTag ? tw + gap : 0);
+      if (lw * MIN_CONDENSE <= room || !left) return { left, right: withTag ? tag : '', condense: left ? Math.min(1, room / lw) : 1, tagCondense: 0.86 };
+    }
+  }
+  const left = cands[cands.length - 1];
+  const lw = widthAt(g, left, size);
+  return { left, right: '', condense: Math.min(1, maxW / lw), tagCondense: 0.86 };
+}
+
+// Draw text condensed sideways by k (height unchanged). align: left | right | center.
+function drawCondensed(g, text, x, y, k, align = 'left') {
+  g.save();
+  g.translate(x, y);
+  g.scale(k, 1);
+  g.textAlign = align;
+  g.fillText(text, 0, 0);
+  g.restore();
+}
+
+// Fit a name in maxW at size px: the condense factor (>= MIN_CONDENSE when it fits).
+export function nameCondense(g, name, maxW) {
+  const w = widthAt(g, name, BOARD_LAYOUT.font.name);
+  return w <= maxW ? 1 : maxW / w;
 }
 
 // ---------------------------------------------------------------- drawing --
 
 function paint(g, snap, extras) {
+  const Lt = BOARD_LAYOUT;
   g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
 
@@ -91,161 +192,104 @@ function paint(g, snap, extras) {
   grad.addColorStop(0, '#101c31');
   grad.addColorStop(1, C.board);
   g.fillStyle = grad;
-  roundRect(g, 0, 0, W, H, 34);
+  roundRect(g, 0, 0, W, Lt.rowsH, 26);
   g.fill();
-  g.lineWidth = 4;
-  g.strokeStyle = C.boardEdge;
-  roundRect(g, 2, 2, W - 4, H - 4, 32);
-  g.stroke();
+  g.fillStyle = C.board;
+  roundRect(g, 0, Lt.strip.y - 6, W, H - Lt.strip.y + 6, 26);
+  g.fill();
 
-  // ---- header: brand + set / tiebreak / final
-  const HY = 0;
-  const HH = 70;
-  g.save();
-  roundRect(g, 0, 0, W, H, 34);
-  g.clip();
-  g.fillStyle = C.header;
-  g.fillRect(0, HY, W, HH);
-  g.restore();
-  drawBall(g, 44, HY + HH / 2, 17);
-  g.fillStyle = C.ink;
-  g.font = `800 38px ${FONT}`;
-  g.textAlign = 'left';
-  g.fillText('TENNIS', 74, HY + HH / 2 + 2);
-  const tw = g.measureText('TENNIS').width;
-  g.fillStyle = C.accent;
-  g.fillText('VR', 74 + tw, HY + HH / 2 + 2);
-
-  let tag = MODE_LABEL[extras.mode] || String(extras.mode || '').toUpperCase();
-  let tagAccent = false;
-  if (snap) {
-    if (snap.isOver) {
-      tag = 'FINAL';
-      tagAccent = true;
-    } else if (snap.isTiebreak) {
-      tag = 'TIEBREAK';
-      tagAccent = true;
-    } else if (extras.mode === 'match' || !extras.mode) {
-      tag = `SET ${Math.max(1, (snap.sets || []).length)}`;
-    }
-  }
-  if (tag) {
-    g.font = `800 34px ${FONT}`;
-    const w = g.measureText(tag).width + 36;
-    const x = W - 24 - w;
-    g.fillStyle = tagAccent ? C.accent : 'rgba(255,255,255,0.1)';
-    roundRect(g, x, HY + 12, w, HH - 24, 12);
-    g.fill();
-    g.fillStyle = tagAccent ? C.accentInk : '#c9d3e0';
-    g.textAlign = 'center';
-    g.fillText(tag, x + w / 2, HY + HH / 2 + 1);
-  }
-
-  // ---- the two player rows
-  const rowX = 18;
-  const rowW = W - 36;
-  const rowH = 138;
-  const rowY = [HH + 14, HH + 14 + rowH + 8];
-  // Fixed order (YOU on top) so the player never has to search for their row.
+  // ---- the two player rows (YOU on top: the player never has to search)
   const sides = ['near', 'far'];
-
   const sets = snap ? normaliseSets(snap) : [];
   const nSets = sets.length;
-  const ptsW = snap && !snap.isOver ? 196 : 0;
-  const colW = 104;
+  const ptsW = snap && !snap.isOver ? Lt.ptsW : 0;
+  const rowX = 8;
+  const rowW = W - 16;
   const ptsX = rowX + rowW - ptsW;
-  const setsRight = ptsX - (ptsW ? 14 : 18);
-  const nameX = rowX + 96;
-  const nameMax = setsRight - nSets * colW - nameX - 16;
+  const setsRight = ptsX - (ptsW ? 8 : Lt.pad);
+  const nameMax = setsRight - nSets * Lt.colW - Lt.nameX - Lt.pad;
   const winner = snap && snap.isOver ? snap.winner : null;
+  const names = [];
 
   for (let r = 0; r < 2; r++) {
     const side = sides[r];
-    const y = rowY[r];
-    const cy = y + rowH / 2;
-
+    const { y, h } = Lt.rows[r];
+    const cy = y + h / 2;
     g.fillStyle = r === 0 ? C.row : C.rowAlt;
-    roundRect(g, rowX, y, rowW, rowH, 18);
+    roundRect(g, rowX, y, rowW, h, 16);
     g.fill();
 
     // server ball / winner tick
-    if (snap && !snap.isOver && snap.server === side) drawBall(g, rowX + 50, cy, 27);
-    if (winner === side) drawTick(g, rowX + 50, cy, 30);
+    if (snap && !snap.isOver && snap.server === side) drawBall(g, rowX + Lt.ballX - 8, cy, 25);
+    if (winner === side) drawTick(g, rowX + Lt.ballX - 8, cy, 28);
 
-    // name
-    const name = String((extras.names && extras.names[side]) || side.toUpperCase());
-    g.textAlign = 'left';
+    // name, condensed sideways if it is long (never smaller)
+    const name = String((extras.names && extras.names[side]) || side.toUpperCase()).toUpperCase();
     g.fillStyle = winner && winner !== side ? C.dim : C.ink;
-    const nameW = fitText(g, name, nameX, cy + 4, nameMax, 96, 800);
-    // the opponent's level ('PRO'), small and dim after the name, when it fits
-    const level = extras.names && extras.names.levels && extras.names.levels[side];
-    if (level) {
-      g.font = `700 40px ${FONT}`;
-      const lw = g.measureText(level).width;
-      if (nameW + 22 + lw <= nameMax) {
-        g.fillStyle = C.dim;
-        g.fillText(String(level), nameX + nameW + 22, cy + 4);
-      }
-    }
+    g.font = `800 ${Lt.font.name}px ${FONT}`;
+    const k = nameCondense(g, name, nameMax);
+    names.push({ name, condense: k });
+    drawCondensed(g, name, Lt.nameX, cy + 5, Math.max(MIN_CONDENSE * 0.9, k));
 
     // games per set, the set in progress is the last column
     for (let i = 0; i < nSets; i++) {
-      const x = setsRight - (nSets - i) * colW;
+      const x = setsRight - (nSets - i) * Lt.colW;
       const [a, b] = sets[i];
       const mine = side === 'near' ? a : b;
       const theirs = side === 'near' ? b : a;
       const current = !snap.isOver && i === nSets - 1;
-      if (current) {
-        g.fillStyle = C.setCol;
-        g.fillRect(x + 6, y + 10, colW - 12, rowH - 20);
-      }
+      // each set in its own cell, the one in progress lighter
+      g.fillStyle = current ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.035)';
+      roundRect(g, x + 5, y + 10, Lt.colW - 10, h - 20, 10);
+      g.fill();
       const wonSet = !current && mine > theirs;
-      g.fillStyle = current ? C.ink : wonSet ? C.ink : C.dim;
-      g.font = `${current || wonSet ? 800 : 600} 92px ${FONT}`;
+      g.fillStyle = current || wonSet ? C.ink : C.dim;
+      g.font = `${current || wonSet ? 800 : 600} ${Lt.font.games}px ${FONT}`;
       g.textAlign = 'center';
-      g.fillText(String(mine), x + colW / 2, cy + 5);
-      // tiebreak score of a finished 7-6 set, as a small superscript
-      const tb = snap.tiebreaks && snap.tiebreaks[i];
-      if (!current && tb && !wonSet) {
-        g.font = `700 34px ${FONT}`;
-        g.fillText(String(side === 'near' ? tb[0] : tb[1]), x + colW - 14, y + 34);
-      }
+      g.fillText(String(mine), x + Lt.colW / 2, cy + 6);
     }
 
     // current point in the accent box
     if (ptsW) {
       const pts = pointText(snap, side);
       g.fillStyle = C.accent;
-      roundRect(g, ptsX, y + 8, ptsW - 8, rowH - 16, 14);
+      roundRect(g, ptsX, y + 6, ptsW, h - 12, 14);
       g.fill();
       g.fillStyle = C.accentInk;
-      g.textAlign = 'center';
-      fitText(g, pts, ptsX + (ptsW - 8) / 2, cy + 5, ptsW - 28, 100, 900, 'center');
+      g.font = `900 ${Lt.font.points}px ${FONT}`;
+      const pw = g.measureText(pts).width;
+      drawCondensed(g, pts, ptsX + ptsW / 2, cy + 6, Math.min(1, (ptsW - 16) / Math.max(1, pw)), 'center');
     }
   }
 
-  // ---- info strip
-  const sy = rowY[1] + rowH + 10;
-  const sh = H - sy - 14;
+  // ---- info strip (the side board only): text left, tag right
+  const { y: sy, h: sh } = Lt.strip;
   g.fillStyle = C.strip;
   roundRect(g, rowX, sy, rowW, sh, 16);
   g.fill();
   g.fillStyle = C.accent;
-  roundRect(g, rowX, sy, 10, sh, 5);
+  roundRect(g, rowX, sy, 12, sh, 6);
   g.fill();
 
   let info = extras.info || '';
-  if (!info && snap && snap.isOver && snap.winner) info = 'GAME, SET AND MATCH';
-  const sub = extras.sub || '';
-  g.textAlign = 'left';
+  let tag = extras.sub || '';
+  if (snap && snap.isOver && snap.winner) {
+    if (!info) info = 'GAME, SET AND MATCH';
+    if (!tag) tag = 'FINAL';
+  } else if (!tag && snap && (extras.mode === 'match' || !extras.mode)) {
+    tag = snap.isTiebreak ? 'TIEBREAK' : `SET ${Math.max(1, (snap.sets || []).length)}`;
+  } else if (!info && !snap) info = MODE_LABEL[extras.mode] || '';
+  const maxW = rowW - 40 - 30;
+  const L = layoutStrip(g, info, tag, maxW);
+  g.font = `800 ${Lt.font.strip}px ${FONT}`;
   g.fillStyle = C.ink;
-  const subW = sub ? Math.min(380, measure(g, sub, 54, 700) + 10) : 0;
-  fitText(g, info, rowX + 36, sy + sh / 2 + 3, rowW - 72 - subW - (sub ? 24 : 0), 60, 700);
-  if (sub) {
-    g.textAlign = 'right';
+  if (L.left) drawCondensed(g, L.left, rowX + 40, sy + sh / 2 + 4, L.condense);
+  if (L.right) {
+    g.font = `800 ${Lt.font.tag}px ${FONT}`;
     g.fillStyle = C.accent;
-    fitText(g, sub, rowX + rowW - 28, sy + sh / 2 + 3, subW, 54, 700, 'right');
+    drawCondensed(g, L.right, rowX + rowW - 26, sy + sh / 2 + 4, L.tagCondense, 'right');
   }
+  return { ...L, names };
 }
 
 // The snapshot's `sets` already includes the set in progress (score.js).
@@ -271,26 +315,6 @@ function pointText(snap, side) {
   const o = p[side === 'near' ? 'far' : 'near'] || 0;
   if (v >= 3 && o >= 3) return v > o ? 'AD' : '40';
   return POINT_NAMES[Math.min(3, v)];
-}
-
-function measure(g, text, size, weight) {
-  g.font = `${weight} ${size}px ${FONT}`;
-  return g.measureText(text).width;
-}
-
-// Draw text at the largest size <= `size` that fits in maxW.
-function fitText(g, text, x, y, maxW, size, weight, align) {
-  if (align) g.textAlign = align;
-  let s = size;
-  g.font = `${weight} ${s}px ${FONT}`;
-  let w = g.measureText(text).width;
-  if (w > maxW && maxW > 0) {
-    s = Math.max(24, Math.floor(s * (maxW / w)));
-    g.font = `${weight} ${s}px ${FONT}`;
-    w = g.measureText(text).width;
-  }
-  g.fillText(text, x, y);
-  return w;
 }
 
 function drawBall(g, x, y, r) {

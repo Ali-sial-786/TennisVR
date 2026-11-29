@@ -5,6 +5,8 @@
 // the extreme it was authored with. Before the first / after the last key the
 // end value is held. Evaluation is allocation-free.
 
+const _time = new Float64Array(1);
+
 export class Track {
   constructor(keys) {
     if (!keys.length) throw new Error('Track needs keys');
@@ -48,7 +50,19 @@ export class Track {
 
   // Writes the channels at time `time` into out[offset ...]. Returns out.
   eval(time, out, offset = 0) {
-    const { n, dim, t, v, m } = this;
+    _time[0] = time;
+    return this.evalBuf(_time, out, offset);
+  }
+
+  // eval with the time in tbuf[0] (a Float64Array): for per-frame callers, as
+  // a double passed to a call V8 does not inline is boxed.
+  evalBuf(tbuf, out, offset = 0) {
+    const time = tbuf[0];
+    const n = this.n;
+    const dim = this.dim;
+    const t = this.t;
+    const v = this.v;
+    const m = this.m;
     if (time <= t[0] || n === 1) {
       for (let c = 0; c < dim; c++) out[offset + c] = v[c];
       return out;

@@ -20,6 +20,7 @@ import {
   BENCHES,
   LINE_CHAIRS,
   SCOREBOARD,
+  SIDE_BOARD,
   SPEED_BOARD,
   SPEED_BOARD_YAW,
   VOM,
@@ -31,11 +32,13 @@ import {
   PHOTOGRAPHERS,
   TV_CAMERA,
   OFFICIAL,
+  inSightBlock,
 } from './layout.js';
 import { SIDES, sunFactor, underRoof } from './sunlight.js';
 import { REGION, uvRect, uvSub, ACCENT_UV, DARK_UV } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
 import { unitBox } from './builder.js';
+import { FACE_GLSL } from './crowd.js';
 
 const COL = {
   concrete: 0x8e8a83,
@@ -121,14 +124,19 @@ function windscreenTexture(quality) {
   return canvasTexture(c, { repeat: true, anisotropy: 4 });
 }
 
-// Logotype placements on the screens, in side-local metres. Back screens:
-// centred and low, white at 75 %: readable from the far baseline without
-// flaring behind the ball. Side screens: smaller, level with the baselines.
-const LOGO_TINT = 0.74;
-function screenLogos(si) {
+// Logotype placements on the screens, in side-local metres, and their ink.
+// Back screens (behind each baseline): the whole 3.2 m wall is where a ball
+// in the far court sits against the backdrop from the near baseline (eyes
+// 1.5-1.9 m anywhere behind it), so it stays plain and dark there, as at
+// real venues: the logotype is tone-on-tone, the fabric a little lighter
+// (tint < 0: the fabric colour x (1 - tint)), never light lettering behind
+// the opponent's contact. Side screens: light lettering (white x tint),
+// level with the baselines, where no ball you track sits in front of them.
+export const LOGO_TINT = Object.freeze({ side: 0.74, back: -0.9 });
+export function screenLogos(si) {
   const s = SIDES[si];
-  if (!s.long) return [{ a0: -3.5, a1: 3.5, y0: 0.4, y1: 0.4 + 7 / 6.4 }];
-  return [-11.3, 11.3].map((c) => ({ a0: c - 1.9, a1: c + 1.9, y0: 1.2, y1: 1.2 + 3.8 / 6.4 }));
+  if (!s.long) return [{ a0: -3.5, a1: 3.5, y0: 0.4, y1: 0.4 + 7 / 6.4, tint: LOGO_TINT.back }];
+  return [-11.3, 11.3].map((c) => ({ a0: c - 1.9, a1: c + 1.9, y0: 1.2, y1: 1.2 + 3.8 / 6.4, tint: LOGO_TINT.side }));
 }
 // tunnel gap on the left side (side 1: along = -z)
 const TUNNEL_ALONG = -TUNNEL.z;
@@ -138,19 +146,21 @@ function createWindscreens(quality, atlas) {
   const pos = [];
   const uv = [];
   const luv = [];
+  const tint = [];
   const col = [];
   const nor = [];
   const idx = [];
   const H = WALL.height;
   const word = uvRect(REGION.word, 2);
   const none = ACCENT_UV;
-  const push = (s, along, y, k, lu) => {
+  const push = (s, along, y, k, lu, t) => {
     const p = P(s, along, 0, y);
     pos.push(p.x, p.y, p.z);
     uv.push(along / 3.2, y / 3.2);
     nor.push(-s.n[0], 0, -s.n[1]);
     col.push(k, k, k);
     luv.push(lu[0], lu[1]);
+    tint.push(t);
   };
   const ao = (y) => (y <= 0 ? 0.55 : y >= 0.35 ? 1 : 0.55 + 0.45 * (y / 0.35));
   SIDES.forEach((s, si) => {
@@ -173,10 +183,11 @@ function createWindscreens(quality, atlas) {
         const isLogo = logo && y0 === logo.y0;
         const lu = (al, y) => (isLogo ? [word[0] + ((al - logo.a0) / (logo.a1 - logo.a0)) * (word[2] - word[0]), word[1] + ((y - logo.y0) / (logo.y1 - logo.y0)) * (word[3] - word[1])] : none);
         const base = pos.length / 3;
-        push(s, a, y0, ao(y0), lu(a, y0));
-        push(s, b, y0, ao(y0), lu(b, y0));
-        push(s, b, y1, ao(y1), lu(b, y1));
-        push(s, a, y1, ao(y1), lu(a, y1));
+        const t = isLogo ? logo.tint : 0;
+        push(s, a, y0, ao(y0), lu(a, y0), t);
+        push(s, b, y0, ao(y0), lu(b, y0), t);
+        push(s, b, y1, ao(y1), lu(b, y1), t);
+        push(s, a, y1, ao(y1), lu(a, y1), t);
         // face toward the court
         idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
@@ -187,29 +198,32 @@ function createWindscreens(quality, atlas) {
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setAttribute('logoUv', new THREE.Float32BufferAttribute(luv, 2));
+  geo.setAttribute('logoTint', new THREE.Float32BufferAttribute(tint, 1));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeBoundingSphere();
   const fabric = windscreenTexture(quality);
   const mat = new THREE.MeshLambertMaterial({ map: fabric, vertexColors: true, color: 0x1b2d4f });
-  const uniforms = { uAtlas: { value: atlas }, uLogoTint: { value: LOGO_TINT } };
+  const uniforms = { uAtlas: { value: atlas } };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 logoUv;\nvarying vec2 vLogoUv;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLogoUv = logoUv;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 logoUv;\nattribute float logoTint;\nvarying vec2 vLogoUv;\nvarying float vLogoTint;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLogoUv = logoUv;\nvLogoTint = logoTint;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nuniform float uLogoTint;\nvarying vec2 vLogoUv;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nvarying vec2 vLogoUv;\nvarying float vLogoTint;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         {
           vec4 lg = texture2D(uAtlas, vLogoUv);
-          diffuseColor.rgb = mix(diffuseColor.rgb, lg.rgb * uLogoTint, lg.a);
+          // tint >= 0: light lettering (white x tint); < 0: tone-on-tone
+          vec3 ink = vLogoTint >= 0.0 ? lg.rgb * vLogoTint : diffuseColor.rgb * (1.0 - vLogoTint);
+          diffuseColor.rgb = mix(diffuseColor.rgb, ink, lg.a);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'tennis-windscreen-v2';
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v3';
   mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
@@ -237,6 +251,10 @@ function segments(s, row) {
   return out;
 }
 
+// The sight-screen rows behind each baseline (layout.js inSightBlock):
+// charcoal steps, dark seats, a dim stair nosing.
+const SIGHT = { top: 0x30353c, aisle: 0x383d44, riser: 0x262a30, step: 0x2d3137, nosing: 0x5e5a44, seat: 0.42 };
+
 // ambient occlusion factor for stand surfaces: darker under the roof
 const standAO = (d) => 1 - 0.32 * underRoof(d);
 const shade = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
@@ -259,10 +277,11 @@ function addStands(b, seats, rng) {
         const a1 = clampAlong(s, g.lo, d1);
         const b1 = clampAlong(s, g.hi, d1);
         if (g.vom) return; // the vomitory pit is built separately
-        const top = g.aisle ? COL.aisle : i % 2 ? COL.concrete : 0x938f88;
+        const dark = inSightBlock(s.long, i);
+        const top = dark ? (g.aisle ? SIGHT.aisle : SIGHT.top) : g.aisle ? COL.aisle : i % 2 ? COL.concrete : 0x938f88;
         b.quad(P(s, a0, d0, y), P(s, b0, d0, y), P(s, b1, d1, y), P(s, a1, d1, y), shade(top, k0), shade(top, k1));
-        const riserTop = shade(g.aisle ? 0x8a867f : 0x76736c, k0);
-        const riserBot = shade(COL.concreteDark, k0 * 0.9);
+        const riserTop = shade(dark ? SIGHT.riser : g.aisle ? 0x8a867f : 0x76736c, k0);
+        const riserBot = shade(dark ? SIGHT.riser : COL.concreteDark, k0 * 0.9);
         if (s.long && i === VOM.back) {
           // leave the vomitory openings out of this riser
           let spans = [[a0, b0]];
@@ -275,10 +294,10 @@ function addStands(b, seats, rng) {
           const ym = y + STANDS.riser * 0.5;
           const am = clampAlong(s, g.lo, dm);
           const bm = clampAlong(s, g.hi, dm);
-          b.quad(P(s, am, dm, ym), P(s, bm, dm, ym), P(s, clampAlong(s, g.hi, d1), d1, ym), P(s, clampAlong(s, g.lo, d1), d1, ym), shade(COL.aisle, k1));
-          b.quad(P(s, am, dm, y), P(s, bm, dm, y), P(s, bm, dm, ym), P(s, am, dm, ym), shade(0x7d7973, k0));
+          b.quad(P(s, am, dm, ym), P(s, bm, dm, ym), P(s, clampAlong(s, g.hi, d1), d1, ym), P(s, clampAlong(s, g.lo, d1), d1, ym), shade(dark ? SIGHT.aisle : COL.aisle, k1));
+          b.quad(P(s, am, dm, y), P(s, bm, dm, y), P(s, bm, dm, ym), P(s, am, dm, ym), shade(dark ? SIGHT.step : 0x7d7973, k0));
           const nz = P(s, g.centre, d0 + 0.02, y + 0.005);
-          b.box(nz.x, nz.y, nz.z, 2 * STANDS.aisleHalf, 0.012, 0.05, 0xd8c56a, { rotY: rot });
+          b.box(nz.x, nz.y, nz.z, 2 * STANDS.aisleHalf, 0.012, 0.05, dark ? SIGHT.nosing : 0xd8c56a, { rotY: rot });
           return;
         }
         // seat run: cushion block + backrest, stopping short of the mitre
@@ -289,9 +308,10 @@ function addStands(b, seats, rng) {
         const mid = (lo + hi) / 2;
         const len = hi - lo;
         const cs = P(s, mid, d0 + 0.6, y + 0.21);
-        b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, shade(ACC.seat, k0), { rotY: rot, aoBottom: 0.4, aoHeight: y + 0.42, ...acc, sunPerVertex: true, skip: [3] });
+        const sk = dark ? SIGHT.seat : 1;
+        b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, shade(ACC.seat, k0 * sk), { rotY: rot, aoBottom: 0.4, aoHeight: y + 0.42, ...acc, sunPerVertex: true, skip: [3] });
         const cb = P(s, mid, d0 + 0.79, y + 0.62);
-        b.box(cb.x, cb.y, cb.z, len, 0.42, 0.05, shade(ACC.seatBack, k1), { rotY: rot, ...acc, sunPerVertex: true, skip: [3, 5] });
+        b.box(cb.x, cb.y, cb.z, len, 0.42, 0.05, shade(ACC.seatBack, k1 * sk), { rotY: rot, ...acc, sunPerVertex: true, skip: [3, 5] });
         // crowd seats along this run
         const section = si * 16 + gi;
         for (let a = lo + 0.3; a <= hi - 0.25; a += STANDS.seatSpacing) {
@@ -690,6 +710,27 @@ function addScoreboardMount(b, anchor) {
   for (const lx of [-width / 3, width / 3]) part(lx, -height / 2 - 0.12 - legH / 2, -0.1, 0.1, legH, 0.1, 0x2a2f35, { skip: [2, 3] });
 }
 
+// Side scoreboard mount: a housing behind the face and two brackets back to
+// the side wall. Built in the anchor's frame (+z faces the near baseline).
+function addSideBoardMount(b, anchor) {
+  const { width, height } = SIDE_BOARD;
+  const m = new THREE.Matrix4();
+  const local = new THREE.Matrix4();
+  const part = (lx, ly, lz, sx, sy, sz, color, o = {}) => {
+    local.compose(V3(lx, ly, lz), new THREE.Quaternion(), V3(sx, sy, sz));
+    m.multiplyMatrices(anchor.matrix, local);
+    b.addGeometry(unitBox(o.skip || []), m, color, o);
+  };
+  part(0, 0, -0.07, width + 0.14, height + 0.14, 0.1, ACC.housing, acc);
+  part(0, -height / 2 - 0.06, -0.04, width + 0.14, 0.03, 0.05, 0x3b4148);
+  for (const lx of [-width / 3, width / 3]) {
+    for (const ly of [height * 0.3, -height * 0.3]) {
+      const p0 = V3(lx, ly, -0.12).applyMatrix4(anchor.matrix);
+      b.beam(p0.x, p0.y, p0.z, WALL.x + 0.05, p0.y + 0.15, p0.z, 0.06, 0x2a2f35, { skip: [] });
+    }
+  }
+}
+
 // Speed display mount: a dark LED housing with an accent frame and the
 // logotype on a header strip, on a post with a base plate. Built in the
 // anchor's frame (+z faces the near baseline); the presenter's LED face
@@ -829,6 +870,7 @@ function addTvCamera(b, c, { lens = 0.42 } = {}) {
     b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.025, 0x3a3c40);
   }
   addFigure(b, {
+    look: false, // eye on the viewfinder
     x: c.x - sin * 0.68,
     y: y0,
     z: c.z - cos * 0.68,
@@ -906,6 +948,7 @@ function addPeople(b, rng, casters) {
     const headY = h + 0.1 + 0.52 * Math.cos(lean) + 0.13;
     const headZ = -0.06 + 0.65 * Math.sin(lean);
     addFigure(b, {
+      look: false, // eye at the camera
       x: p.x,
       z: p.z,
       yaw: p.yaw,
@@ -965,27 +1008,66 @@ function addPeople(b, rng, casters) {
 // Lambert + vertex colours + the branding atlas; alpha 0 in the atlas means
 // "accent colour" (per surface). Baked sun visibility scales direct light,
 // flags sway in the vertex shader, and far stands pick up a little haze.
-export function createVenueMaterial(atlas) {
+// The heads of the people on court (umpire, line judges, ball kids, media)
+// turn toward the play: their vertices carry aMove = (head centre, -2 - (rest
+// yaw + pi)) (figures.js), and the vertex shader turns them about that centre
+// toward uLook (one uniform the world smooths toward the ball each frame:
+// nothing is uploaded), within +-70 deg of where the body faces; the
+// fragment shader paints a face at a distance on them (crowd.js FACE_GLSL).
+export function createVenueMaterial(atlas, look = null) {
   const uniforms = {
     uTime: { value: 0 },
     uAccent: { value: new THREE.Color(0x1f3f73) },
     uHaze: { value: new THREE.Color(0xc4d4e4) },
     uHazeRange: { value: new THREE.Vector3(30, 95, 0.13) },
+    uLook: { value: look ? look.fast : new THREE.Vector3(0, 1, 0) },
   };
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aMove;\nattribute float aSun;\nuniform float uTime;\nuniform vec3 uHazeRange;\nvarying float vSun;\nvarying float vHaze;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);\nvSun = aSun;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec4 aMove;
+attribute float aSun;
+uniform float uTime;
+uniform vec3 uHazeRange;
+uniform vec3 uLook;
+varying float vSun;
+varying float vHaze;
+varying vec3 vFaceP;
+varying float vFace;
+vec3 rotYv(vec3 r, float a) { float c = cos(a), s = sin(a); return vec3(r.x * c + r.z * s, r.y, -r.x * s + r.z * c); }
+float headRest() { return -aMove.w - 2.0 - 3.14159265; }
+float headTurn() {
+  float d = atan(uLook.x - aMove.x, uLook.z - aMove.z) - headRest();
+  d = mod(d + 3.14159265, 6.2831853) - 3.14159265;
+  return clamp(d, -1.22, 1.22);
+}`,
+      )
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nif (aMove.w < -1.5) objectNormal = rotYv(objectNormal, headTurn());')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vFace = 0.0;
+vFaceP = vec3(0.0);
+if (aMove.w < -1.5) {
+  vec3 rel = transformed - aMove.xyz;
+  vFaceP = rotYv(rel, -headRest());
+  vFace = 1.0;
+  transformed = aMove.xyz + rotYv(rel, headTurn());
+} else transformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);
+vSun = aSun;`,
+      )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying float vHaze;')
-      .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\n' + FACE_GLSL)
+      .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }\nif (vFace > 0.5) diffuseColor.rgb *= facePaint(normalize(vFaceP));')
       .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vSun;\n#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-venue-v2';
+  mat.customProgramCacheKey = () => 'tennis-venue-v3';
   mat.userData.textures = [atlas];
   return { material: mat, uniforms };
 }
@@ -1010,10 +1092,20 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
       const anchor = new THREE.Object3D();
       anchor.name = 'scoreboard-anchor';
       anchor.position.set(SCOREBOARD.x, SCOREBOARD.y, SCOREBOARD.z);
-      anchor.lookAt(0, 1.7, 11.885); // +z of the anchor faces the near baseline
+      anchor.lookAt(0, 1.7, 12.3); // +z of the anchor faces the near baseline
       anchor.updateMatrix();
       anchor.userData.size = { width: SCOREBOARD.width, height: SCOREBOARD.height };
       addScoreboardMount(b, anchor);
+      return anchor;
+    },
+    sideBoardAnchor(b) {
+      const anchor = new THREE.Object3D();
+      anchor.name = 'side-board-anchor';
+      anchor.position.set(SIDE_BOARD.x, SIDE_BOARD.y, SIDE_BOARD.z);
+      anchor.lookAt(...SIDE_BOARD.look);
+      anchor.updateMatrix();
+      anchor.userData.size = { width: SIDE_BOARD.width, height: SIDE_BOARD.height };
+      addSideBoardMount(b, anchor);
       return anchor;
     },
     speedBoardAnchor(b) {

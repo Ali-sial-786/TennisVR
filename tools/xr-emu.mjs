@@ -405,6 +405,10 @@ const SCENARIOS = {
     await P.waitFor(`(t) => t.menu.isOpen && t.pause.page === 'main'`, 30000);
     await P.ev(() => (window.__xremu.aim = { id: 'exit', part: 0 }));
     await P.waitFor(`(t) => t.menu.hoveredId === 'exit'`, 30000);
+    // Exit VR asks for a second pull ("Exit VR? Press again to confirm")
+    await P.ev(() => window.__xremu.click(3));
+    await P.waitFor(`(t) => t.pause.armed === 'exit'`, 30000);
+    await P.sleep(300);
     await P.ev(() => window.__xremu.click(3));
     await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
     await P.ev(() => (window.__xremu.aim = null));

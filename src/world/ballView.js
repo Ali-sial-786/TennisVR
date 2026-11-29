@@ -1,11 +1,27 @@
 // What the player sees of the ball: an optic-yellow felt sphere whose seam
-// turns with the real spin, a soft blob shadow straight below it (the depth
-// cue that lets you judge height and bounce point in VR), and a faint motion
-// streak that appears only for fast balls. A little emissive keeps the ball
-// bright against dark windscreens and in shade.
+// turns with the real spin, its shadow on the court (the depth cue that lets
+// you judge height and bounce point in VR), and a faint motion streak that
+// appears only for fast balls. A little emissive keeps the ball bright
+// against dark windscreens and in shade.
+//
+// The shadow is cast by the venue's sun, like the baked shadows around it:
+// it sits where the sun puts it, offset from the point under the ball along
+// the sun's ground direction by the ball's height / tan(elevation) (0.73 m
+// per metre of height), an ellipse stretched along that direction by
+// 1 / sin(elevation), and it stays dark and fairly tight as the ball rises
+// (a real sun shadow barely blurs), so the gap between ball and shadow
+// reads the height and the two meet exactly at the bounce.
 import * as THREE from 'three';
 import { BALL } from '../core/constants.js';
 import { makeCanvas, makeRng, canvasTexture } from './textures.js';
+import { SUN_DIR } from './layout.js';
+
+// the sun's ground direction (where shadows fall), its elevation stretch
+const SUN_GROUND = Math.hypot(SUN_DIR.x, SUN_DIR.z);
+export const SHADOW_DIR = Object.freeze({ x: -SUN_DIR.x / SUN_GROUND, z: -SUN_DIR.z / SUN_GROUND });
+export const SHADOW_PER_M = SUN_GROUND / SUN_DIR.y; // ground offset per metre of height
+export const SHADOW_STRETCH = 1 / SUN_DIR.y; // 1 / sin(elevation): SUN_DIR is a unit vector
+const SHADOW_YAW = Math.atan2(SHADOW_DIR.x, SHADOW_DIR.z);
 
 const OPTIC = 0xd6f03c;
 
@@ -137,6 +153,7 @@ export class BallView {
     );
     this.shadow.name = 'ball-shadow';
     this.shadow.renderOrder = 3;
+    this.shadow.rotation.y = SHADOW_YAW; // local z along the sun's ground direction
     this.group.add(this.shadow);
 
     const sg = new THREE.BufferGeometry();
@@ -198,12 +215,14 @@ export class BallView {
     this.prev.copy(position);
     this.hasPrev = true;
 
-    // blob shadow straight down: grows and fades with height
+    // the sun's shadow: offset along its ground direction, stretched along
+    // it, a little softer and lighter with height but always clear
     const h = Math.max(0, position.y - this.groundY - BALL.radius);
-    const size = BALL.radius * 2.8 * (1 + h * 0.7);
-    this.shadow.position.set(position.x, this.groundY + 0.003, position.z);
-    this.shadow.scale.set(size, 1, size);
-    this.shadow.material.opacity = 0.6 / (1 + h * 0.75 + h * h * 0.06);
+    const off = (position.y - this.groundY) * SHADOW_PER_M;
+    const size = BALL.radius * 2.6 * (1 + h * 0.3);
+    this.shadow.position.set(position.x + SHADOW_DIR.x * off, this.groundY + 0.003, position.z + SHADOW_DIR.z * off);
+    this.shadow.scale.set(size, 1, size * SHADOW_STRETCH);
+    this.shadow.material.opacity = 0.62 / (1 + h * 0.3);
 
     // streak only for fast balls (> ~15 m/s), short and faint
     const speed = this.velocity.length();

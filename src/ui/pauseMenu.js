@@ -1,7 +1,7 @@
 // The pause menu's pages on top of VRMenu:
 //
-//   Paused              Resume · Restart · Game… · Comfort & controls… ·
-//                       Racket setup… · (session line) · Exit VR
+//   Paused              Resume · Game… · Comfort & controls… · Racket
+//                       setup… · (session line) · Restart · Exit VR
 //   Game                Mode · Opponent · Surface · Match length · Racket hand ·
 //                       Hands (skin tone) · Graphics · Back (Graphics shows the
 //                       tier Auto is on: "Auto · Balanced"; 8 rows, full)
@@ -15,12 +15,22 @@
 // comfortably at Quest resolution, so they are split into pages of <= 8
 // rows. B / Y on a page goes back; on the first page it resumes.
 //
+// Destructive rows (Restart, Exit VR, the racket Reset) never act on one
+// pull: the first turns the row into "Restart? Press again to confirm" for
+// CONFIRM_S seconds and the second pull within that time acts; anything
+// else (another row, a page change, the timeout) cancels it. Restart sits
+// at the bottom, next to Exit and away from Resume, so a pull that lands a
+// row low on Resume never restarts a match.
+//
 // The controller only builds items and turns clicks into intents. main.js
 // does the side effects: handle(id, dir) returns
 //   {type:'setting', key, value}  -> apply, save, refresh the panel, then menu.refresh()
 //   {type:'action', id}           -> 'resume' | 'restart' | 'exit' | 'resetRacket'
+//   {type:'confirm', id}          -> a destructive row is armed (nothing to do)
 //   {type:'align'}                -> the align page is waiting for the racket trigger
 //   {type:'page'}                 -> navigation only (already done)
+// tick(now) reverts an armed row when its time is up (call it each frame
+// while the menu is open).
 import { SETTING_OPTIONS, formatSetting, cycleSetting, stepSetting } from './settings.js';
 
 export const PAGES = Object.freeze({ main: 'Paused', game: 'Game', comfort: 'Comfort & controls', racket: 'Racket setup', align: 'Align to my hand' });
@@ -29,6 +39,9 @@ export const ALIGN_TEXT = 'Hold the racket so the strings face the far wall, edg
 
 // The VR menu's step for each range setting (the landing panel keeps the
 // finer step of SETTING_OPTIONS).
+export const CONFIRM_S = 4;
+export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm' });
+
 export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1 });
 
 const PAGE_KEYS = Object.freeze({
@@ -49,8 +62,11 @@ export const turnValue = (s) => (s.turnMode === 'smooth' ? 'smooth' : s.snapDeg 
 export class PauseMenu {
   // menu: VRMenu. opts: {settings (live object), exitLabel, restartLabel(),
   //   sessionLine(), autoTier() (the label of the tier 'auto' graphics is on)}
-  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', autoTier = () => '' } = {}) {
+  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', autoTier = () => '', now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
     this.menu = menu;
+    this.now = now;
+    this.armed = null; // the destructive row waiting for its second pull
+    this.armedUntil = 0;
     this.autoTier = autoTier;
     this.settings = settings;
     this.exitLabel = exitLabel;
@@ -68,6 +84,7 @@ export class PauseMenu {
   open(headPose) {
     this.page = 'main';
     this.note = '';
+    this.armed = null;
     this._build();
     this.menu.open(headPose);
   }
@@ -78,6 +95,7 @@ export class PauseMenu {
 
   go(page) {
     this.page = page;
+    this.armed = null;
     if (page !== 'racket') this.note = '';
     this._build();
   }
@@ -103,8 +121,32 @@ export class PauseMenu {
     this._build();
   }
 
+  // Revert an armed destructive row once its time is up.
+  tick(now = this.now()) {
+    if (this.armed && now >= this.armedUntil) {
+      this.armed = null;
+      this._build();
+    }
+  }
+
   // A click on item `id` (dir from VRMenu.clickDir). See the header.
   handle(id, dir = 1) {
+    if (id in DESTRUCTIVE) {
+      const t = this.now();
+      if (this.armed === id && t < this.armedUntil) {
+        this.armed = null;
+        this._build();
+        return { type: 'action', id };
+      }
+      this.armed = id;
+      this.armedUntil = t + CONFIRM_S;
+      this._build();
+      return { type: 'confirm', id };
+    }
+    if (this.armed) {
+      this.armed = null;
+      this._build();
+    }
     if (id === 'back') {
       this.back();
       return { type: 'page' };
@@ -142,13 +184,13 @@ export class PauseMenu {
     const back = { id: 'back', label: 'Back' };
     if (this.page === 'main') {
       items.push({ id: 'resume', label: 'Resume', tone: 'primary' });
-      items.push({ id: 'restart', label: this.restartLabel() });
       items.push({ id: 'page:game', label: 'Game', nav: true });
       items.push({ id: 'page:comfort', label: 'Comfort & controls', nav: true });
       items.push({ id: 'page:racket', label: 'Racket setup', nav: true });
       const line = this.sessionLine();
       if (line) items.push({ id: 'session', kind: 'text', label: line });
-      items.push({ id: 'exit', label: this.exitLabel, tone: 'danger' });
+      items.push(this._destructive('restart', this.restartLabel()));
+      items.push(this._destructive('exit', this.exitLabel));
       m.setTitle(PAGES.main, 'Point and pull the trigger  ·  B / Y to resume');
     } else if (this.page === 'align') {
       items.push({ id: 'alignText', kind: 'text', label: ALIGN_TEXT });
@@ -159,13 +201,19 @@ export class PauseMenu {
       if (this.page === 'racket') items.push({ id: 'align', label: 'Align to my hand', nav: true });
       for (const k of PAGE_KEYS[this.page] || []) items.push(this._item(k));
       if (this.page === 'racket') {
-        items.push({ id: 'resetRacket', label: 'Reset' });
+        items.push(this._destructive('resetRacket', 'Reset'));
         if (this.note) items.push({ id: 'note', kind: 'text', label: this.note, tone: this.noteTone });
       }
       items.push(back);
       m.setTitle(PAGES[this.page] || '', this.page === 'racket' ? 'The racket stays live: watch it change  ·  B / Y back' : 'Point and pull the trigger  ·  B / Y back');
     }
     m.setItems(items);
+  }
+
+  // A destructive row: its label, or the confirm prompt while armed.
+  _destructive(id, label) {
+    const armed = this.armed === id;
+    return { id, label: armed ? DESTRUCTIVE[id] : label, tone: armed || id === 'exit' ? 'danger' : undefined, armed };
   }
 
   _item(key) {

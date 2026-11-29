@@ -25,11 +25,11 @@
 //     own keys (balance arm, toss arm).
 import * as THREE from 'three';
 import { STROKES, BODY, strokeStart, serveReleasePoint } from './strokeSpec.js';
-import { DIM, PoseParams, FootState, SkeletonSolver, PELVIS_FLOOR, chestFrame, shoulderOf, RACKET_GRIP_Y, RACKET_HEAD_Y } from './skeleton.js';
-import { FootRequest } from './locomotion.js';
+import { DIM, PoseParams, FootState, SkeletonSolver, PELVIS_FLOOR, LEG_DROP, chestFrame, shoulderOf, RACKET_GRIP_Y, RACKET_HEAD_Y } from './skeleton.js';
+import { FootRequest, STEP_ARGS } from './locomotion.js';
 import { GRIP, OFF_GRIP_Y } from './poses.js';
 import { Track } from './tracks.js';
-import { quatFromYZ, quatPelvis, twistAngle, clamp, lerp, ramp, smooth01, DEG } from './ik.js';
+import { quatFromYZ, quatPelvis, clamp, lerp, DEG, N, qAxisAngle, qSlerp, vNormalize, vLerp, vLerpVectors, vDistance } from './ik.js';
 
 const REACH_G = RACKET_HEAD_Y - RACKET_GRIP_Y; // grip point to string-bed centre
 const UP = new THREE.Vector3(0, 1, 0);
@@ -538,7 +538,9 @@ const DROP_RANGE = DIM.pelvisHeight - 0.52 - DROP_SOFT;
 
 // Trunk channels (radians / metres) -> PoseParams trunk fields
 function applyTrunk(p, ch) {
-  p.pelvis.set(ch[TR.sx], DIM.pelvisHeight - ch[TR.drop], ch[TR.sz]);
+  p.pelvis.x = ch[TR.sx];
+  p.pelvis.y = DIM.pelvisHeight - ch[TR.drop];
+  p.pelvis.z = ch[TR.sz];
   p.pelvisYaw = ch[TR.pYaw];
   p.spineYaw = ch[TR.cYaw] * 0.45;
   p.chestYaw = ch[TR.cYaw] * 0.55;
@@ -611,6 +613,12 @@ function compile(def, type) {
   def.start = strokeStart(type);
   def.end = STROKES[type].follow;
   def.gripQ = GRIP[def.grip];
+  // def.jump exists only on the jumping strokes: its polymorphic load (a
+  // double on some maps, undefined on others) would be boxed per frame
+  def.isJump = def.jump !== undefined;
+  def.jumpOr0 = def.jump ?? 0;
+  def.jumpOr005 = def.jump ?? 0.05;
+  def.contactPoleV = new THREE.Vector3(def.contactPole[0], def.contactPole[1], def.contactPole[2]);
   def.offGripQ = GRIP[def.offGrip];
   return def;
 }
@@ -625,7 +633,9 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _e = new THREE.Vector3();
-const _ph = new Float64Array(2); // searchShaft: angle in, violation / distance out
+const _ph = new Float64Array(4); // searchShaft: [0] angle in, [1] violation / distance out, [2] phi0 in, [3] angle out
+const _T = new Float64Array(1); // clip time for trunkAt / racketKey / swingAt / girdleAt / tracks
+const _sw = new Float64Array(1); // bezierBuf parameter
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _q3 = new THREE.Quaternion();
@@ -693,6 +703,14 @@ export class StrokeLayer {
     this.runPitch = 0;
     this.ankles = [new THREE.Vector3(), new THREE.Vector3()];
     this._footTmp = [new FootState(1), new FootState(-1)];
+    this.dt = 0; // frame time, set by the owner before update()
+    // def.rise / face / droop at the last inputs (see updateCurves)
+    this.curveDef = null;
+    this.curveTs = NaN;
+    this.curveY = NaN;
+    this.curveRise = 0;
+    this.curveFace = 0;
+    this.curveDroop = 0;
   }
 
   // Starts a new stroke instance from the PlayerPose stroke.
@@ -711,36 +729,55 @@ export class StrokeLayer {
     this.tA = late ? Math.max(def.tA, Math.min(-0.06, stroke.t + 0.08)) : def.tA;
   }
 
-  // PlayerPose time -> authored clip time. From this.tA on the clip runs in
-  // real time (the analytic swing); before it the windup [t0, tA] is squeezed
-  // onto [start, def.tA] when the stroke began late. The serve keeps the toss
-  // release on its exact time.
-  warp(t) {
+  // PlayerPose time -> authored clip time (this.tau). From this.tA on the
+  // clip runs in real time (the analytic swing); before it the windup
+  // [t0, tA] is squeezed onto [start, def.tA] when the stroke began late. The
+  // serve keeps the toss release on its exact time.
+  // (Per frame, this layer passes no double to a call and returns none: V8
+  // boxes them when it does not inline the call. Clip times go through _T,
+  // other scalars through _ph / _sw / N; ramp / smooth01 / clamp / lerp are
+  // written out.)
+  warpInto(stroke) {
     const def = this.def;
-    if (t >= this.tA) return t;
+    const t = stroke.t;
+    this.tau = t;
+    if (t >= this.tA) return;
     const t0 = Math.min(this.t0, this.tA - 0.05);
-    if (t0 <= def.start && this.tA === def.tA) return t;
+    if (t0 <= def.start && this.tA === def.tA) return;
     const t0c = Math.max(t0, def.start);
     if (this.type === 'serve') {
       const rel = -STROKES.serve.release;
       if (t0c < rel - 0.25) {
-        if (t >= rel) return t;
-        const u = (t - t0c) / (rel - t0c);
-        return def.start + clamp(u, 0, 1) * (rel - def.start);
+        if (t >= rel) return;
+        let u = (t - t0c) / (rel - t0c);
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        this.tau = def.start + u * (rel - def.start);
+        return;
       }
     }
     // compress the windup at most 1.8x; with less time than that, play only
     // its last part (a compact take-back) and let the fade-in cover the rest
     const ws = Math.max(def.start, def.tA - (this.tA - t0c) * 1.8);
-    const u = (t - t0c) / (this.tA - t0c);
-    return ws + clamp(u, 0, 1) * (def.tA - ws);
+    let u = (t - t0c) / (this.tA - t0c);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    this.tau = ws + u * (def.tA - ws);
   }
-
-  // Trunk at clip time tau with the contact adaptation applied.
-  trunkAt(tau, p) {
+  // Trunk at clip time _T[0] with the contact adaptation applied.
+  trunkAt(p) {
+    const tau = _T[0];
     const def = this.def;
-    def.trunkTrack.eval(tau, _tr);
-    const env = this.adaptEnvelope(tau);
+    def.trunkTrack.evalBuf(_T, _tr);
+    // adaptEnvelope(tau)
+    let a = def.start;
+    let b = def.start + 0.35;
+    let u = (tau - a) / (b - a);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    let r = u * u * (3 - 2 * u);
+    a = def.end - 0.25;
+    b = def.end;
+    u = (tau - a) / (b - a);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const env = r * (1 - u * u * (3 - 2 * u));
     const low = Math.max(0, def.ideal - this.C.y);
     const high = Math.max(0, this.C.y - def.ideal);
     const ad = def.adapt;
@@ -750,7 +787,19 @@ export class StrokeLayer {
     _tr[TR.drop] += env * (ad.lowDrop * (1 - 0.3 * run) * low - ad.highRise * high);
     _tr[TR.pitch] += env * ad.lowPitch * (1 + 0.35 * run) * DEG * low;
     _tr[TR.bend] += env * ad.highBend * DEG * high;
-    const lw = this.lungeEnvelope(tau);
+    // lungeEnvelope(tau)
+    // (a jump for a high ball rises over a longer time: the pelvis may move
+    // at most jumpVMax, see PlayerBody)
+    a = def.isJump ? def.tA - 0.6 : def.tA - 0.25;
+    b = -0.04;
+    u = (tau - a) / (b - a);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    r = u * u * (3 - 2 * u);
+    a = 0.12;
+    b = def.end;
+    u = (tau - a) / (b - a);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const lw = r * (1 - u * u * (3 - 2 * u));
     _tr[TR.sx] += lw * this.lunge.x;
     _tr[TR.sz] += lw * this.lunge.z;
     _tr[TR.drop] += lw * this.lungeDrop;
@@ -758,10 +807,22 @@ export class StrokeLayer {
       // lean into the run (side bend toward it, a little forward), hips
       // opened toward the travel with the shoulders kept where the stroke
       // has them (the racket keys ride on the chest)
-      const re = this.runEnv(tau) * run;
+      // runEnv(tau) * run
+      a = def.start;
+      b = def.start + 0.2;
+      u = (tau - a) / (b - a);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      r = u * u * (3 - 2 * u);
+      a = def.end - 0.3;
+      b = def.end;
+      u = (tau - a) / (b - a);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const re = r * (1 - u * u * (3 - 2 * u)) * run;
       _tr[TR.bend] += re * this.runLean;
       _tr[TR.pitch] += re * this.runPitch;
-      const dy = re * 0.5 * clamp(this.runHip - _tr[TR.pYaw], -1.05, 1.05);
+      let hy = this.runHip - _tr[TR.pYaw];
+      hy = hy < -1.05 ? -1.05 : hy > 1.05 ? 1.05 : hy;
+      const dy = re * 0.5 * hy;
       _tr[TR.pYaw] += dy;
       _tr[TR.cYaw] -= dy;
     }
@@ -771,72 +832,104 @@ export class StrokeLayer {
     applyTrunk(p, _tr);
   }
 
-  // How much of the running-stroke trunk applies at clip time tau: through
-  // the stroke, fading out over the follow-through.
-  runEnv(tau) {
-    const def = this.def;
-    return ramp(tau, def.start, def.start + 0.2) * (1 - ramp(tau, def.end - 0.3, def.end));
-  }
-
   // Root speed / heading -> the running-stroke amounts (body space).
-  updateRun(dt, root) {
+  updateRun(root) {
+    const dt = this.dt;
     root.dirWorldToBody(root.velocity, _d);
     const sp = Math.sqrt(_d.x * _d.x + _d.z * _d.z);
     const k = this.runInit ? 1 - Math.exp(-10 * dt) : 1;
     this.runInit = true;
     this.runSpeed += (sp - this.runSpeed) * k;
     // jumping strokes play their own footwork until they have landed
-    this.run = ramp(this.runSpeed, 1.3, 2.8);
-    if (this.def.jump !== undefined) this.run *= ramp(this.tau, 0.28, 0.42);
+    // (ramp(this.runSpeed, 1.3, 2.8), ramp(this.tau, 0.28, 0.42))
+    let u = (this.runSpeed - 1.3) / (2.8 - 1.3);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    this.run = u * u * (3 - 2 * u);
+    if (this.def.isJump) {
+      u = (this.tau - 0.28) / (0.42 - 0.28);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      this.run *= u * u * (3 - 2 * u);
+    }
     if (sp > 0.3) {
       const heading = Math.atan2(_d.x, _d.z); // + toward the hitting side
       const ah = Math.abs(heading);
-      const hipT = ah < 115 * DEG ? clamp(heading, -100 * DEG, 100 * DEG) : Math.sign(heading) * 80 * DEG;
+      const hipT = ah < 115 * DEG ? (heading < -100 * DEG ? -100 * DEG : heading > 100 * DEG ? 100 * DEG : heading) : Math.sign(heading) * 80 * DEG;
       this.runHip += (hipT - this.runHip) * k;
-      const lean = clamp(_d.x / 4.5, -1, 1) * 12 * DEG;
-      const pitch = clamp(_d.z / 4.5, -0.6, 1) * 8 * DEG;
+      let lx = _d.x / 4.5;
+      lx = lx < -1 ? -1 : lx > 1 ? 1 : lx;
+      const lean = lx * 12 * DEG;
+      let pz = _d.z / 4.5;
+      pz = pz < -0.6 ? -0.6 : pz > 1 ? 1 : pz;
+      const pitch = pz * 8 * DEG;
       this.runLean += (lean - this.runLean) * k;
       this.runPitch += (pitch - this.runPitch) * k;
     }
   }
 
   // serve/overhead: the shoulder girdle rises with the arm above the head
-  girdleAt(tau, out) {
+  // (clip time in _T[0])
+  girdleAt(out) {
     out.set(0, 0, 0);
     if (this.type === 'serve' || this.type === 'overhead') {
-      const up = ramp(tau, this.def.start + 0.6, -0.4) * (1 - ramp(tau, 0.1, 0.4));
-      out.set(0, 0.05 * up, 0.012 * up);
+      // ramp(tau, start + 0.6, -0.4) * (1 - ramp(tau, 0.1, 0.4))
+      const tau = _T[0];
+      const a = this.def.start + 0.6;
+      let u = (tau - a) / (-0.4 - a);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const r = u * u * (3 - 2 * u);
+      u = (tau - 0.1) / (0.4 - 0.1);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const up = r * (1 - u * u * (3 - 2 * u));
+      out.y = 0.05 * up;
+      out.z = 0.012 * up;
     }
     return out;
   }
 
-  adaptEnvelope(tau) {
-    const def = this.def;
-    return ramp(tau, def.start, def.start + 0.35) * (1 - ramp(tau, def.end - 0.25, def.end));
-  }
-
-  lungeEnvelope(tau) {
-    // (a jump for a high ball rises over a longer time: the pelvis may move
-    // at most jumpVMax, see PlayerBody)
-    const t0 = this.def.jump !== undefined ? this.def.tA - 0.6 : this.def.tA - 0.25;
-    return ramp(tau, t0, -0.04) * (1 - ramp(tau, 0.12, this.def.end));
-  }
-
-  // Racket key (pre or post track) at clip time -> grip point + orientation (body space)
-  racketKey(track, tau, outH, outQ, outPole) {
-    track.eval(tau, _pre);
-    this.trunkAt(tau, _P);
+  // Racket key (pre or post track) at clip time _T[0] -> grip point +
+  // orientation (body space)
+  racketKey(track, outH, outQ, outPole) {
+    track.evalBuf(_T, _pre);
+    this.trunkAt(_P);
     chestFrame(_P, _cp, _cq);
-    outH.set(_pre[0], _pre[1], _pre[2]).applyQuaternion(_cq).add(_cp);
+    outH.x = _pre[0];
+    outH.y = _pre[1];
+    outH.z = _pre[2];
+    outH.applyQuaternion(_cq).add(_cp);
     // follow part of the contact offset from the nominal contact
     _d.subVectors(this.C, this.def.nominal);
     outH.x += _d.x * _pre[12];
     outH.y += _d.y * _pre[13];
     outH.z += _d.z * _pre[14];
-    _a.set(_pre[3], _pre[4], _pre[5]).applyQuaternion(_cq);
-    _b.set(_pre[6], _pre[7], _pre[8]).applyQuaternion(_cq);
+    _a.x = _pre[3];
+    _a.y = _pre[4];
+    _a.z = _pre[5];
+    _a.applyQuaternion(_cq);
+    _b.x = _pre[6];
+    _b.y = _pre[7];
+    _b.z = _pre[8];
+    _b.applyQuaternion(_cq);
     quatFromYZ(_a, _b, outQ);
-    if (outPole) outPole.set(_pre[9], _pre[10], _pre[11]).applyQuaternion(_cq);
+    if (outPole) {
+      outPole.x = _pre[9];
+      outPole.y = _pre[10];
+      outPole.z = _pre[11];
+      outPole.applyQuaternion(_cq);
+    }
+  }
+
+  // def.rise / face / droop are authored per stroke (a call V8 cannot inline:
+  // boxed argument and result); they are pure, so they are evaluated only
+  // when their input changes (the topspin, the contact height), mostly once
+  // per stroke.
+  // (Each curve gives the same value for 0 and -0, so === is a safe test.)
+  updateCurves(def, ts, y) {
+    this.curveDef = def;
+    this.curveTs = ts;
+    this.curveY = y;
+    this.curveRise = def.rise(ts);
+    this.curveFace = def.face(ts);
+    this.curveDroop = def.droop(y);
   }
 
   // --- contact solve -------------------------------------------------------
@@ -845,61 +938,90 @@ export class StrokeLayer {
     root.worldToBody(stroke.contactPoint, this.C);
     // outgoing direction in body space
     root.dirWorldToBody(stroke.swingDir, _d);
-    if (_d.lengthSq() < 1e-8) _d.set(0, 0, 1);
-    _d.normalize();
-    const elev = Math.asin(clamp(_d.y, -0.95, 0.95));
-    _e.set(_d.x, 0, _d.z);
-    if (_e.lengthSq() < 1e-6) _e.set(0, 0, 1);
-    _e.normalize(); // heading
-    const ts = clamp(stroke.topspin ?? 0.5, -1, 1);
-    const beta = elev + def.rise(ts) * DEG;
-    const gamma = elev + def.face(ts) * DEG;
-    const speed = lerp(def.speed[0], def.speed[1], clamp(stroke.power ?? 0.7, 0, 1));
-    this.V.copy(_e).multiplyScalar(Math.cos(beta) * speed);
+    if (_d.x * _d.x + _d.y * _d.y + _d.z * _d.z < 1e-8) _d.set(0, 0, 1);
+    vNormalize(_d);
+    const dy = _d.y;
+    const elev = Math.asin(dy < -0.95 ? -0.95 : dy > 0.95 ? 0.95 : dy);
+    _e.x = _d.x;
+    _e.y = 0;
+    _e.z = _d.z;
+    if (_e.x * _e.x + _e.y * _e.y + _e.z * _e.z < 1e-6) _e.set(0, 0, 1);
+    vNormalize(_e); // heading
+    const tsp = stroke.topspin ?? 0.5;
+    const ts = tsp < -1 ? -1 : tsp > 1 ? 1 : tsp;
+    if (def !== this.curveDef || ts !== this.curveTs || this.C.y !== this.curveY) this.updateCurves(def, ts, this.C.y);
+    const beta = elev + this.curveRise * DEG;
+    const gamma = elev + this.curveFace * DEG;
+    const pw = stroke.power ?? 0.7;
+    const speed = def.speed[0] + (def.speed[1] - def.speed[0]) * (pw < 0 ? 0 : pw > 1 ? 1 : pw);
+    const vs = Math.cos(beta) * speed;
+    this.V.x = _e.x * vs;
+    this.V.y = _e.y * vs;
+    this.V.z = _e.z * vs;
     this.V.y = Math.sin(beta) * speed;
-    this.n.copy(_e).multiplyScalar(Math.cos(gamma));
+    const ns = Math.cos(gamma);
+    this.n.x = _e.x * ns;
+    this.n.y = _e.y * ns;
+    this.n.z = _e.z * ns;
     this.n.y = Math.sin(gamma);
 
     // string plane basis: e_side (toward the stroke's side), e_up
     const sideSign = def.side;
     _a.crossVectors(UP, this.n);
-    if (_a.lengthSq() < 1e-6) _a.set(1, 0, 0);
-    _a.normalize().multiplyScalar(sideSign);
+    if (_a.x * _a.x + _a.y * _a.y + _a.z * _a.z < 1e-6) _a.set(1, 0, 0);
+    vNormalize(_a).multiplyScalar(sideSign);
     _b.crossVectors(this.n, _a).multiplyScalar(sideSign);
     if (_b.y < 0) _b.negate();
-    const phi0 = -def.droop(this.C.y) * DEG;
+    const phi0 = -this.curveDroop * DEG;
 
     // lunge: when no shaft angle keeps the wrist within reach, shift the
     // pelvis (and the whole upper body) toward the ball and try again
     this.lunge.set(0, 0, 0);
     this.lungeDrop = 0;
-    const maxRise = def.jump ?? 0.05;
+    const maxRise = def.jumpOr005;
     let best = phi0;
-    this.girdleAt(0, _P.girdleHit);
-    const legAware = (def.jump ?? 0) < 0.1 && this.predictAnkles(root, stepper);
+    _T[0] = 0;
+    this.girdleAt(_P.girdleHit);
+    const legAware = def.jumpOr0 < 0.1 && this.predictAnkles(root, stepper);
     for (let it = 0; it < 5; it++) {
-      this.trunkAt(0, _P);
+      _T[0] = 0;
+      this.trunkAt(_P);
       if (legAware) {
         // the feet decide how high the pelvis can be at contact (the
         // solver's own model: toe-off, the floor)
         // (running, the feet will have stepped again by then: no prediction)
         quatPelvis(_P, _q3);
-        const drop = Math.min(0.25, SkeletonSolver.legDrop(_P, this.ankles, _q3, null, this._footTmp)) * (1 - ramp(this.run, 0.05, 0.3));
+        SkeletonSolver.legDropInto(_P, this.ankles, _q3, null, this._footTmp);
+        // ramp(this.run, 0.05, 0.3)
+        let u = (this.run - 0.05) / (0.3 - 0.05);
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const drop = Math.min(0.25, LEG_DROP[0]) * (1 - u * u * (3 - 2 * u));
         _P.pelvis.y = Math.max(PELVIS_FLOOR, _P.pelvis.y - drop);
       }
       shoulderOf(_P, 1, _sh);
-      best = this.searchShaft(phi0, _a, _b);
+      _ph[2] = phi0;
+      this.searchShaftBuf(_a, _b);
+      best = _ph[3];
       if (this.reachErr <= 0.002) break;
-      this.wristAt(best, _a, _b, _w);
+      // wristAt(best, _a, _b, _w)
+      _ph[0] = best;
+      this._wristDistBuf(_a, _b);
+      _w.copy(_e);
       _w.sub(_sh);
-      const d = _w.length();
+      const d = Math.sqrt(_w.x * _w.x + _w.y * _w.y + _w.z * _w.z);
       const push = d > this.def.reach[1] ? this.reachErr + 0.012 : -(this.reachErr + 0.012); // too far / too cramped
-      _w.multiplyScalar(push / Math.max(d, 1e-6));
+      const ws = push / Math.max(d, 1e-6);
+      _w.x *= ws;
+      _w.y *= ws;
+      _w.z *= ws;
       // at most over the front foot: beyond that the trunk leans out (the
       // reach fix-up) and the feet stay under the body
-      this.lunge.x = clamp(this.lunge.x + _w.x, -LUNGE_X, LUNGE_X);
-      this.lunge.z = clamp(this.lunge.z + _w.z, -0.25, 0.42);
-      this.lungeDrop = clamp(this.lungeDrop - _w.y, -maxRise, 0.15);
+      let lx = this.lunge.x + _w.x;
+      this.lunge.x = Math.min(Math.max(lx, -LUNGE_X), LUNGE_X);
+      lx = this.lunge.z + _w.z;
+      this.lunge.z = lx < -0.25 ? -0.25 : lx > 0.42 ? 0.42 : lx;
+      lx = this.lungeDrop - _w.y;
+      this.lungeDrop = lx < -maxRise ? -maxRise : lx > 0.15 ? 0.15 : lx;
     }
     // Through the forward swing the shaft solution stays where it was (the
     // search may otherwise jump to the other side of a reach limit as the
@@ -908,10 +1030,16 @@ export class StrokeLayer {
     if (this.phiValid && this.tau > this.tA - 0.12) {
       let ph = this.phiPrev;
       const tol = this.reachErr + 0.001;
-      if (this.violation(ph, _a, _b) <= tol) {
+      _ph[0] = ph;
+      this._violationBuf(_a, _b);
+      if (_ph[1] <= tol) {
         for (let k = 0; k < 6 && Math.abs(best - ph) > 1e-5; k++) {
-          const next = ph + clamp(best - ph, -DEG, DEG);
-          if (this.violation(next, _a, _b) > tol) break;
+          let st = best - ph;
+          st = Math.min(Math.max(st, -DEG), DEG); // clamp (bounds as phi inputs would be boxed)
+          const next = ph + st;
+          _ph[0] = next;
+          this._violationBuf(_a, _b);
+          if (_ph[1] > tol) break;
           ph = next;
         }
         best = ph;
@@ -919,24 +1047,47 @@ export class StrokeLayer {
     }
     this.phiPrev = best;
     this.phiValid = true;
-    this.contactShaft(best, _a, _b, this.aC);
-    this.trunkAt(0, _P);
+    _ph[0] = best;
+    this.contactShaftBuf(_a, _b, this.aC);
+    _T[0] = 0;
+    this.trunkAt(_P);
     this.contactRise = _P.pelvis.y - DIM.pelvisHeight; // > 0: in the air at contact
     quatFromYZ(this.aC, this.n, this.Qc);
-    this.Hc.copy(this.C).addScaledVector(this.aC, -REACH_G);
+    // this.Hc.copy(this.C).addScaledVector(this.aC, -REACH_G)
+    this.Hc.x = this.C.x + this.aC.x * -REACH_G;
+    this.Hc.y = this.C.y + this.aC.y * -REACH_G;
+    this.Hc.z = this.C.z + this.aC.z * -REACH_G;
 
     // split the head velocity: hand carries part, the racket rotation the rest
-    _c.copy(this.aC).multiplyScalar(this.V.dot(this.aC)); // along the shaft
+    const va = this.V.x * this.aC.x + this.V.y * this.aC.y + this.V.z * this.aC.z;
+    _c.x = this.aC.x * va; // along the shaft
+    _c.y = this.aC.y * va;
+    _c.z = this.aC.z * va;
     _d.subVectors(this.V, _c); // across
-    this.Vh.copy(_d).multiplyScalar(def.handFrac).add(_c);
-    _d.multiplyScalar(1 - def.handFrac);
-    this.axis.crossVectors(this.aC, _d).divideScalar(REACH_G);
-    this.omega = this.axis.length();
-    if (this.omega > 1e-6) this.axis.divideScalar(this.omega);
-    else this.axis.set(0, 1, 0);
+    const hf = def.handFrac;
+    this.Vh.x = _d.x * hf + _c.x;
+    this.Vh.y = _d.y * hf + _c.y;
+    this.Vh.z = _d.z * hf + _c.z;
+    const rf = 1 - hf;
+    _d.x *= rf;
+    _d.y *= rf;
+    _d.z *= rf;
+    this.axis.crossVectors(this.aC, _d);
+    const ir = 1 / REACH_G;
+    this.axis.x *= ir;
+    this.axis.y *= ir;
+    this.axis.z *= ir;
+    const ax = this.axis;
+    this.omega = Math.sqrt(ax.x * ax.x + ax.y * ax.y + ax.z * ax.z);
+    if (this.omega > 1e-6) {
+      const io = 1 / this.omega;
+      ax.x *= io;
+      ax.y *= io;
+      ax.z *= io;
+    } else this.axis.set(0, 1, 0);
     // elbow direction at contact, chest relative
     chestFrame(_P, _cp, _cq);
-    this.poleC.set(def.contactPole[0], def.contactPole[1], def.contactPole[2]).applyQuaternion(_cq);
+    this.poleC.copy(def.contactPoleV).applyQuaternion(_cq);
   }
 
   // Ankles (body space) the feet will most likely have at contact: planted
@@ -956,27 +1107,39 @@ export class StrokeLayer {
         o.pitch = stepper.out[i].pitch;
       }
       o.dir.y = 0;
-      if (o.dir.lengthSq() < 1e-6) o.dir.set(0, 0, 1);
-      o.dir.normalize();
+      if (o.dir.x * o.dir.x + o.dir.y * o.dir.y + o.dir.z * o.dir.z < 1e-6) o.dir.set(0, 0, 1);
+      vNormalize(o.dir);
       SkeletonSolver.ankleOf(o, this.ankles[i]);
     }
     return true;
   }
 
-  contactShaft(phi, eSide, eUp, out) {
-    return out.copy(eSide).multiplyScalar(Math.cos(phi)).addScaledVector(eUp, Math.sin(phi)).normalize();
+  // Contact shaft direction for the angle in _ph[0] (in the string plane)
+  contactShaftBuf(eSide, eUp, out) {
+    const phi = _ph[0];
+    const c = Math.cos(phi);
+    const s = Math.sin(phi);
+    out.x = eSide.x * c + eUp.x * s;
+    out.y = eSide.y * c + eUp.y * s;
+    out.z = eSide.z * c + eUp.z * s;
+    return vNormalize(out);
   }
 
   // Shaft angle in the string plane nearest phi0 that keeps the wrist inside
   // the stroke's reach window from the shoulder (_sh). Sets this.reachErr.
-  // (~100 evaluations per frame: the angle goes in and the violation comes
-  // out through _ph, not as arguments / return values, which V8 boxes when it
-  // does not inline the call)
-  searchShaft(phi0, eSide, eUp) {
-    let best = phi0;
-    const v0 = this.violation(phi0, eSide, eUp);
+  // (~100 evaluations per frame: phi0 goes in through _ph[2] and the angle
+  // comes out through _ph[3], each candidate through _ph[0] / _ph[1], not as
+  // arguments / return values, which V8 boxes when it does not inline the
+  // call)
+  searchShaftBuf(eSide, eUp) {
+    const phi0 = _ph[2];
+    _ph[0] = phi0;
+    this._violationBuf(eSide, eUp);
+    const v0 = _ph[1];
     this.reachErr = 0;
-    if (v0 <= 0) return best;
+    _ph[3] = phi0;
+    if (v0 <= 0) return;
+    let best = phi0;
     let bestV = v0;
     const step = 3 * DEG;
     for (let k = 1; k <= 55; k++) {
@@ -1001,33 +1164,19 @@ export class StrokeLayer {
             if (_ph[1] === 0) hi = mid;
             else lo = mid;
           }
-          return hi;
+          _ph[3] = hi;
+          return;
         }
       }
     }
     this.reachErr = bestV;
-    return best;
-  }
-
-  wristAt(phi, eSide, eUp, out) {
-    this.wristDist(phi, eSide, eUp);
-    return out.copy(_e);
+    _ph[3] = best;
   }
 
   // How far the wrist would be outside the stroke's reach window at contact
-  violation(phi, eSide, eUp) {
-    _ph[0] = phi;
-    this._violationBuf(eSide, eUp);
-    return _ph[1];
-  }
-
-  wristDist(phi, eSide, eUp) {
-    _ph[0] = phi;
-    this._wristDistBuf(eSide, eUp);
-    return _ph[1];
-  }
-
-  // violation / wristDist with phi in _ph[0] and the result in _ph[1]
+  // (_violationBuf), and the wrist's distance from the shoulder
+  // (_wristDistBuf, leaving the wrist in _e), for the angle in _ph[0]; the
+  // result in _ph[1]
   _violationBuf(eSide, eUp) {
     this._wristDistBuf(eSide, eUp);
     const d = _ph[1];
@@ -1056,7 +1205,11 @@ export class StrokeLayer {
     _palm.y = DIM.palm[1];
     _palm.z = DIM.palm[2];
     _palm.applyQuaternion(_q2);
-    _e.copy(this.C).addScaledVector(_c, -REACH_G).sub(_palm);
+    // _e.copy(this.C).addScaledVector(_c, -REACH_G).sub(_palm), written out
+    const rg = -REACH_G;
+    _e.x = this.C.x + _c.x * rg - _palm.x;
+    _e.y = this.C.y + _c.y * rg - _palm.y;
+    _e.z = this.C.z + _c.z * rg - _palm.z;
     // _e.distanceTo(_sh), written out
     const dx = _e.x - _sh.x;
     const dy = _e.y - _sh.y;
@@ -1070,167 +1223,264 @@ export class StrokeLayer {
     const T = -this.tA;
     const Tf = def.tB;
     // lag pose
-    this.racketKey(def.preTrack, def.tA, this.Hlag, this.Qlag, this.poleLag);
+    _T[0] = def.tA;
+    this.racketKey(def.preTrack, this.Hlag, this.Qlag, this.poleLag);
     // twist of the lag about the swing axis, the rest is a residual that fades
     _q.copy(this.Qlag).multiply(_qi.copy(this.Qc).invert()); // D
-    let lam = -twistAngle(_q, this.axis);
+    twistAngleN(_q, this.axis);
+    let lam = -N[3];
     if (lam < 0) lam += Math.PI * 2 * (lam < -2.6 ? 1 : 0);
     lam = Math.max(lam, (this.omega * T) / 6, 0.35);
     this.lam = lam;
-    _q2.setFromAxisAngle(this.axis, lam);
+    N[0] = lam;
+    qAxisAngle(_q2, this.axis);
     this.Elag.copy(_q2).multiply(_q);
     this.pExp = (this.omega * T) / lam;
     // hand path
-    const vh = this.Vh.length();
-    const vd = this.VhDir.copy(this.Vh);
-    if (vh > 1e-6) vd.divideScalar(vh);
-    const chord = this.Hlag.distanceTo(this.Hc);
-    const L2 = clamp(0.42 * chord, 0.04, 0.45);
-    this.B[0].copy(this.Hlag);
-    this.B[3].copy(this.Hc);
-    this.B[2].copy(this.Hc).addScaledVector(vd, -L2);
-    this.B[1].lerpVectors(this.Hlag, this.B[2], 0.35);
-    this.B[1].y -= 0.04 * chord; // the hand drops a touch as the swing starts
+    const Vh = this.Vh;
+    const vh = Math.sqrt(Vh.x * Vh.x + Vh.y * Vh.y + Vh.z * Vh.z);
+    const vd = this.VhDir.copy(Vh);
+    if (vh > 1e-6) {
+      const k = 1 / vh;
+      vd.x *= k;
+      vd.y *= k;
+      vd.z *= k;
+    }
+    vDistance(this.Hlag, this.Hc);
+    const chord = N[3];
+    let L2 = 0.42 * chord;
+    L2 = L2 < 0.04 ? 0.04 : L2 > 0.45 ? 0.45 : L2;
+    const B = this.B;
+    B[0].copy(this.Hlag);
+    B[3].copy(this.Hc);
+    B[2].x = this.Hc.x + vd.x * -L2;
+    B[2].y = this.Hc.y + vd.y * -L2;
+    B[2].z = this.Hc.z + vd.z * -L2;
+    N[0] = 0.35;
+    vLerpVectors(B[1], this.Hlag, B[2]);
+    B[1].y -= 0.04 * chord; // the hand drops a touch as the swing starts
     this.pH = (vh * T) / (3 * L2);
 
     // follow-through
-    this.racketKey(def.postTrack, Tf, this.Hpost, this.Qpost, this.polePost);
+    _T[0] = Tf;
+    this.racketKey(def.postTrack, this.Hpost, this.Qpost, this.polePost);
     _q.copy(this.Qpost).multiply(_qi.copy(this.Qc).invert()); // Df
-    let lamF = twistAngle(_q, this.axis);
+    twistAngleN(_q, this.axis);
+    let lamF = N[3];
     if (lamF < 0) lamF += Math.PI * 2 * (lamF < -2.6 ? 1 : 0);
     lamF = Math.max(lamF, (this.omega * Tf) / 5, 0.35);
     this.lamF = lamF;
-    _q2.setFromAxisAngle(this.axis, -lamF);
+    N[0] = -lamF;
+    qAxisAngle(_q2, this.axis);
     this.Epost.copy(_q2).multiply(_q);
     this.qExp = (this.omega * Tf) / lamF;
-    const chordF = this.Hc.distanceTo(this.Hpost);
-    const L2f = clamp(0.4 * chordF, 0.04, 0.45);
-    this.BF[0].copy(this.Hc);
-    this.BF[1].copy(this.Hc).addScaledVector(vd, L2f);
-    this.BF[3].copy(this.Hpost);
-    this.BF[2].lerpVectors(this.BF[1], this.Hpost, 0.65);
+    vDistance(this.Hc, this.Hpost);
+    const chordF = N[3];
+    let L2f = 0.4 * chordF;
+    L2f = L2f < 0.04 ? 0.04 : L2f > 0.45 ? 0.45 : L2f;
+    const BF = this.BF;
+    BF[0].copy(this.Hc);
+    BF[1].x = this.Hc.x + vd.x * L2f;
+    BF[1].y = this.Hc.y + vd.y * L2f;
+    BF[1].z = this.Hc.z + vd.z * L2f;
+    BF[3].copy(this.Hpost);
+    N[0] = 0.65;
+    vLerpVectors(BF[2], BF[1], this.Hpost);
     this.qH = (vh * Tf) / (3 * L2f);
   }
 
-  // Racket during the analytic window
-  swingAt(tau, outH, outQ) {
+  // Racket during the analytic window (clip time in _T[0])
+  // (accelProfile / decelProfile written out)
+  swingAt(outH, outQ) {
     const def = this.def;
+    const tau = _T[0];
     if (tau <= 0) {
       const T = -this.tA;
-      const u = clamp((tau - this.tA) / T, 0, 1);
-      const sig = -this.lam * (1 - accelProfile(u, this.pExp));
-      bezier(this.B, accelProfile(u, this.pH), outH);
+      let u = (tau - this.tA) / T;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      let m = this.pExp;
+      const ap = m <= 3 ? u * u * (3 - 2 * u) + m * u * u * (u - 1) : Math.pow(u, m);
+      const sig = -this.lam * (1 - ap);
+      m = this.pH;
+      _sw[0] = m <= 3 ? u * u * (3 - 2 * u) + m * u * u * (u - 1) : Math.pow(u, m);
+      bezierBuf(this.B, outH);
       const r = (1 - u) * (1 - u);
-      _q3.identity().slerp(this.Elag, r);
-      _q.setFromAxisAngle(this.axis, sig);
+      _q3.identity();
+      N[0] = r;
+      qSlerp(_q3, this.Elag);
+      N[0] = sig;
+      qAxisAngle(_q, this.axis);
       outQ.copy(_q).multiply(_q3).multiply(this.Qc);
     } else {
       const Tf = def.tB;
-      const u = clamp(tau / Tf, 0, 1);
-      const sig = this.lamF * decelProfile(u, this.qExp);
-      bezier(this.BF, decelProfile(u, this.qH), outH);
-      _q3.identity().slerp(this.Epost, u * u);
-      _q.setFromAxisAngle(this.axis, sig);
+      let u = tau / Tf;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const v = 1 - u;
+      let m = this.qExp;
+      const dp = 1 - (m <= 3 ? v * v * (3 - 2 * v) + m * v * v * (v - 1) : Math.pow(v, m));
+      const sig = this.lamF * dp;
+      m = this.qH;
+      _sw[0] = 1 - (m <= 3 ? v * v * (3 - 2 * v) + m * v * v * (v - 1) : Math.pow(v, m));
+      bezierBuf(this.BF, outH);
+      _q3.identity();
+      N[0] = u * u;
+      qSlerp(_q3, this.Epost);
+      N[0] = sig;
+      qAxisAngle(_q, this.axis);
       outQ.copy(_q).multiply(_q3).multiply(this.Qc);
     }
   }
 
   // --- per frame ----------------------------------------------------------------
-  // Writes this.params / this.req. Returns false when the stroke has finished.
-  update(dt, stroke, root, stepper) {
+  // Writes this.params / this.req (the owner sets this.dt first). Returns
+  // false when the stroke has finished.
+  update(stroke, root, stepper) {
     const def = this.def;
-    const tau = this.warp(stroke.t);
-    this.tau = tau;
-    this.updateRun(dt, root);
+    this.warpInto(stroke);
+    const tau = this.tau;
+    this.updateRun(root);
     this.solveContact(stroke, root, stepper);
     this.setupSwing();
     const p = this.params;
-    this.trunkAt(tau, p);
+    _T[0] = tau;
+    this.trunkAt(p);
     p.headPitch = 0;
     p.lookWeight = 1;
-    this.girdleAt(tau, p.girdleHit);
+    this.girdleAt(p.girdleHit);
     p.girdleOff.set(0, 0, 0);
 
     // racket
     if (stroke.t < this.tA) {
-      this.racketKey(def.preTrack, tau, p.racketPos, p.racketQuat, p.hitPole);
+      this.racketKey(def.preTrack, p.racketPos, p.racketQuat, p.hitPole);
     } else if (tau < def.tB) {
-      this.swingAt(tau, p.racketPos, p.racketQuat);
+      this.swingAt(p.racketPos, p.racketQuat);
       // elbow: lag pole -> contact pole -> follow pole
-      if (tau <= 0) p.hitPole.lerpVectors(this.poleLag, this.poleC, smooth01((tau - this.tA) / -this.tA));
-      else p.hitPole.lerpVectors(this.poleC, this.polePost, smooth01(tau / def.tB));
+      // (smooth01((tau - tA) / -tA), smooth01(tau / tB))
+      let u = tau <= 0 ? (tau - this.tA) / -this.tA : tau / def.tB;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      N[0] = u * u * (3 - 2 * u);
+      if (tau <= 0) vLerpVectors(p.hitPole, this.poleLag, this.poleC);
+      else vLerpVectors(p.hitPole, this.poleC, this.polePost);
     } else {
-      this.racketKey(def.postTrack, tau, p.racketPos, p.racketQuat, p.hitPole);
+      this.racketKey(def.postTrack, p.racketPos, p.racketQuat, p.hitPole);
     }
     p.gripQuat.copy(def.gripQ);
 
     // off hand
-    def.offTrack.eval(tau, _off);
-    this.trunkAt(tau, _P);
+    _T[0] = tau;
+    def.offTrack.evalBuf(_T, _off);
+    this.trunkAt(_P);
     chestFrame(_P, _cp, _cq);
     p.offOnRacket = _off[0];
-    p.offHandPos.set(_off[1], _off[2], _off[3]).applyQuaternion(_cq).add(_cp);
-    const bw = clamp(_off[13], 0, 1);
+    p.offHandPos.x = _off[1];
+    p.offHandPos.y = _off[2];
+    p.offHandPos.z = _off[3];
+    p.offHandPos.applyQuaternion(_cq).add(_cp);
+    const o13 = _off[13];
+    const bw = o13 < 0 ? 0 : o13 > 1 ? 1 : o13;
     if (bw > 0) {
-      _a.set(_off[14], _off[15], _off[16]);
+      _a.x = _off[14];
+      _a.y = _off[15];
+      _a.z = _off[16];
       if (this.type === 'serve') {
         // the toss is exact: release at serveReleasePoint (body space)
         const R0 = SERVE_RELEASE_BODY;
-        def.offTrack.eval(-STROKES.serve.release, _off);
+        _T[0] = -STROKES.serve.release;
+        def.offTrack.evalBuf(_T, _off);
         _a.x += R0.x - _off[14];
         _a.y += R0.y - _off[15];
         _a.z += R0.z - _off[16];
-        def.offTrack.eval(tau, _off);
+        _T[0] = tau;
+        def.offTrack.evalBuf(_T, _off);
       }
-      p.offHandPos.lerp(_a, bw);
+      N[0] = bw;
+      vLerp(p.offHandPos, _a);
     }
-    _a.set(_off[4], _off[5], _off[6]).applyQuaternion(_cq);
-    _b.set(_off[7], _off[8], _off[9]).applyQuaternion(_cq);
+    _a.x = _off[4];
+    _a.y = _off[5];
+    _a.z = _off[6];
+    _a.applyQuaternion(_cq);
+    _b.x = _off[7];
+    _b.y = _off[8];
+    _b.z = _off[9];
+    _b.applyQuaternion(_cq);
     quatFromYZ(_a, _b, p.offHandQuat);
-    p.offPole.set(_off[10], _off[11], _off[12]).applyQuaternion(_cq);
-    def.offGripTrack.eval(tau, _one);
+    p.offPole.x = _off[10];
+    p.offPole.y = _off[11];
+    p.offPole.z = _off[12];
+    p.offPole.applyQuaternion(_cq);
+    _T[0] = tau;
+    def.offGripTrack.evalBuf(_T, _one);
     p.offGripY = _one[0];
     p.offGripQuat.copy(def.offGripQ);
 
     // look: lock on the contact point through the hit
-    const lw = ramp(tau, def.look[0] - 0.08, def.look[0]) * (1 - ramp(tau, def.look[1], def.look[1] + 0.12));
+    // ramp(tau, look[0] - 0.08, look[0]) * (1 - ramp(tau, look[1], look[1] + 0.12))
+    let a = def.look[0] - 0.08;
+    let b = def.look[0];
+    let u = (tau - a) / (b - a);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const r = u * u * (3 - 2 * u);
+    a = def.look[1];
+    b = def.look[1] + 0.12;
+    u = (tau - a) / (b - a);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const lw = r * (1 - u * u * (3 - 2 * u));
     this.lookWeightContact = lw;
     root.bodyToWorld(this.C, this.look);
     if (this.type === 'serve' || this.type === 'overhead') {
       // watch the ball fall onto the contact point
-      const k = clamp(-tau / 0.6, 0, 1);
+      let k = -tau / 0.6;
+      k = k < 0 ? 0 : k > 1 ? 1 : k;
       this.look.y += 0.6 * k;
     }
 
-    this.updateFeet(dt, stroke, root, stepper, tau);
+    this.updateFeet(stroke, root, stepper);
     this.lastT = stroke.t;
     return stroke.t < def.end;
   }
 
-  updateFeet(dt, stroke, root, stepper, tau) {
+  updateFeet(stroke, root, stepper) {
+    const tau = this.tau;
     const def = this.def;
     const ft = def.feet;
     const r = this.req;
     _d.subVectors(this.C, def.nominal);
     const fk = 1 - this.run;
-    _d.x = clamp(_d.x, -STANCE_FOLLOW_X, STANCE_FOLLOW_X) * fk;
-    _d.z = clamp(_d.z, -STANCE_FOLLOW_Z, STANCE_FOLLOW_Z) * fk;
-    const st = [ft.stance.hit, ft.stance.off];
+    const dx = _d.x;
+    // clamp(dx, -F, F) as min / max: a bare constant as a phi input is boxed
+    _d.x = Math.min(Math.max(dx, -STANCE_FOLLOW_X), STANCE_FOLLOW_X) * fk;
+    const dz = _d.z;
+    _d.z = Math.min(Math.max(dz, -STANCE_FOLLOW_Z), STANCE_FOLLOW_Z) * fk;
     for (let i = 0; i < 2; i++) {
-      const s = st[i];
-      r.rest[i].set(s[0] + _d.x * s[3], 0, s[1] + _d.z * s[3]);
+      const s = i === 0 ? ft.stance.hit : ft.stance.off;
+      const rest = r.rest[i];
+      rest.x = s[0] + _d.x * s[3];
+      rest.y = 0;
+      rest.z = s[1] + _d.z * s[3];
       const py = s[2] * DEG;
-      r.restDir[i].set(Math.sin(py), 0, Math.cos(py));
-      def.heelTracks[i].eval(tau, _one);
+      const rd = r.restDir[i];
+      rd.x = Math.sin(py);
+      rd.y = 0;
+      rd.z = Math.cos(py);
+      _T[0] = tau;
+      def.heelTracks[i].evalBuf(_T, _one);
       r.restPitch[i] = _one[0];
     }
     // a ball further out is reached by the lunge and the arm, not by
     // planting the feet wider: the stance stays within STANCE_MAX
-    const w = r.rest[0].distanceTo(r.rest[1]);
+    vDistance(r.rest[0], r.rest[1]);
+    const w = N[3];
     if (w > STANCE_MAX) {
       _a.addVectors(r.rest[0], r.rest[1]).multiplyScalar(0.5);
-      r.rest[0].sub(_a).multiplyScalar(STANCE_MAX / w).add(_a);
-      r.rest[1].sub(_a).multiplyScalar(STANCE_MAX / w).add(_a);
+      const k = STANCE_MAX / w;
+      for (let i = 0; i < 2; i++) {
+        const rest = r.rest[i].sub(_a);
+        rest.x *= k;
+        rest.y *= k;
+        rest.z *= k;
+        rest.add(_a);
+      }
     }
     r.maxStance = STANCE_MAX + 0.08;
     r.lat.set(1, 0, 0);
@@ -1247,11 +1497,19 @@ export class StrokeLayer {
       const ev = def.events[k];
       if (ev.t > this.firedUpTo && ev.t <= tau) {
         if (tau - ev.t > ev.dur * 0.8 || !scripted) continue; // too late to play it
-        _a.set(ev.to[0] + _d.x * ev.rel, 0, ev.to[1] + _d.z * ev.rel);
+        _a.x = ev.to[0] + _d.x * ev.rel;
+        _a.y = 0;
+        _a.z = ev.to[1] + _d.z * ev.rel;
         const yaw = ev.to[2] * DEG;
-        _b.set(Math.sin(yaw), 0, Math.cos(yaw));
-        const h = ev.air && def.airScale ? ev.h * def.airScale(this.C.y) : ev.h;
-        stepper.stepTo(ev.foot, root, _a, _b, ev.dur - (tau - ev.t), h, ev.toe ?? 0, 0.4);
+        _b.x = Math.sin(yaw);
+        _b.y = 0;
+        _b.z = Math.cos(yaw);
+        const S = STEP_ARGS;
+        S[0] = ev.dur - (tau - ev.t);
+        S[1] = ev.air && def.airScale ? ev.h * def.airScale(this.C.y) : ev.h;
+        S[2] = ev.toe ?? 0;
+        S[3] = 0.4;
+        stepper.stepToBuf(ev.foot, root, _a, _b);
       }
     }
     this.firedUpTo = Math.max(this.firedUpTo, tau);
@@ -1260,30 +1518,44 @@ export class StrokeLayer {
       const win = i === 0 ? ft.pivot.hit : ft.pivot.off;
       const f = stepper.feet[i];
       if (tau >= win[0] && tau <= win[1] && !f.swinging) {
-        def.pivotYawTracks[i].eval(tau, _one);
+        _T[0] = tau;
+        def.pivotYawTracks[i].evalBuf(_T, _one);
         const target = _one[0];
         const prev = f.pivotAcc ?? 0;
         const dYaw = (target - prev) * (def.side > 0 ? 1 : 1);
         f.pivotAcc = target;
         // rotate the world toe direction about +y (body handedness via the root)
-        root.rotateWorldDirAboutUp(f.dir, dYaw);
+        N[0] = dYaw;
+        root.rotateWorldDirAboutUpN(f.dir);
       } else if (!(tau >= win[0] && tau <= win[1])) f.pivotAcc = 0;
     }
   }
 }
 
-function bezier(B, s, out) {
+// bezier with the parameter in _sw[0] (the vector maths written out)
+function bezierBuf(B, out) {
+  const s = _sw[0];
   const u = 1 - s;
   const b0 = u * u * u;
   const b1 = 3 * u * u * s;
   const b2 = 3 * u * s * s;
   const b3 = s * s * s;
-  out.set(
-    b0 * B[0].x + b1 * B[1].x + b2 * B[2].x + b3 * B[3].x,
-    b0 * B[0].y + b1 * B[1].y + b2 * B[2].y + b3 * B[3].y,
-    b0 * B[0].z + b1 * B[1].z + b2 * B[2].z + b3 * B[3].z,
-  );
+  out.x = b0 * B[0].x + b1 * B[1].x + b2 * B[2].x + b3 * B[3].x;
+  out.y = b0 * B[0].y + b1 * B[1].y + b2 * B[2].y + b3 * B[3].y;
+  out.z = b0 * B[0].z + b1 * B[1].z + b2 * B[2].z + b3 * B[3].z;
   return out;
+}
+
+// N[3] = ik.twistAngle(q, axis)
+function twistAngleN(q, axis) {
+  const p = q._x * axis.x + q._y * axis.y + q._z * axis.z;
+  let w = q._w;
+  let s = p;
+  if (w < 0) {
+    w = -w;
+    s = -s;
+  }
+  N[3] = 2 * Math.atan2(s, w);
 }
 
 // serveReleasePoint in body space (it is defined relative to the feet and yaw)

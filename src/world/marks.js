@@ -1,7 +1,9 @@
 // Ball marks and clay dust. A ring buffer of 24 skid decals in ONE
-// InstancedMesh (per-instance fade attribute), plus a small pool of dust puffs
-// as camera-facing instanced quads animated entirely in the vertex shader.
-// update() only touches a 24-float array.
+// instanced draw, plus a small pool of dust puffs as camera-facing instanced
+// quads animated entirely in the vertex shader. Both read their per-mark /
+// per-puff data from uniform arrays and fade from a time uniform: update()
+// writes two floats, a bounce writes a few uniform values, and no vertex
+// buffer is ever re-uploaded after the first draw.
 import * as THREE from 'three';
 import { makeCanvas, canvasTexture, makeRng } from './textures.js';
 
@@ -56,54 +58,94 @@ const MARK_LOOK = {
   clay: { color: 0x7b2d15, alpha: 0.62, life: 45, length: 0.1, perSpeed: 0.0085 },
 };
 
-const _m = new THREE.Matrix4();
-const _q = new THREE.Quaternion();
-const _p = new THREE.Vector3();
-const _s = new THREE.Vector3();
-const _up = new THREE.Vector3(0, 1, 0);
+export const MARK_LOOKS = MARK_LOOK;
+
+// Ball marks without per-frame uploads: a mark's place, heading, size,
+// strength and birth time live in two uniform arrays (indexed by the
+// instance id in the vertex shader), the fade is computed from a time
+// uniform. Adding a mark writes 8 floats of uniform data; nothing is ever
+// re-uploaded as a buffer, neither per frame nor per bounce (the clay fade
+// used to re-upload its fade attribute every frame for the 45 s a mark lives).
+const markVert = /* glsl */ `
+uniform vec4 uMarkA[${MAX_MARKS}]; // x, z, yaw, birth time
+uniform vec4 uMarkB[${MAX_MARKS}]; // width, length, strength, 0
+uniform float uTime;
+uniform float uLife;
+varying vec2 vUv;
+varying float vFade;
+void main() {
+  vec4 a = uMarkA[gl_InstanceID];
+  vec4 b = uMarkB[gl_InstanceID];
+  float k = 1.0 - (uTime - a.w) / uLife;
+  // hold, then ease out
+  vFade = k <= 0.0 ? 0.0 : b.z * min(1.0, k * 1.6);
+  vUv = uv;
+  if (vFade <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec2 l = position.xz * b.xy;
+  float c = cos(a.z), s = sin(a.z);
+  vec3 w = vec3(a.x + l.x * c + l.y * s, 0.002, a.y - l.x * s + l.y * c);
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+const markFrag = /* glsl */ `
+uniform sampler2D uMap;
+uniform vec3 uColor;
+varying vec2 vUv;
+varying float vFade;
+void main() {
+  float a = texture2D(uMap, vUv).a * vFade;
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(uColor, a);
+  #include <colorspace_fragment>
+}`;
 
 export function createMarks({ quality = 'high' } = {}) {
   const group = new THREE.Group();
   group.name = 'bounce-marks';
 
   // ---------- skid decals
-  const geo = new THREE.PlaneGeometry(1, 1);
-  geo.rotateX(-Math.PI / 2); // flat; local z = length direction
-  const fade = new Float32Array(MAX_MARKS);
-  geo.setAttribute('aFade', new THREE.InstancedBufferAttribute(fade, 1));
-  const mat = new THREE.MeshBasicMaterial({
-    map: markTexture(),
-    color: MARK_LOOK.clay.color,
+  const geo = new THREE.InstancedBufferGeometry();
+  const plane = new THREE.PlaneGeometry(1, 1);
+  plane.rotateX(-Math.PI / 2); // flat; local z = length direction
+  geo.index = plane.index;
+  geo.setAttribute('position', plane.attributes.position);
+  geo.setAttribute('uv', plane.attributes.uv);
+  geo.instanceCount = MAX_MARKS;
+  const markA = [];
+  const markB = [];
+  for (let i = 0; i < MAX_MARKS; i++) {
+    markA.push(new THREE.Vector4(0, 0, 0, -1e9));
+    markB.push(new THREE.Vector4(0, 0, 0, 0));
+  }
+  const uniforms = {
+    uMarkA: { value: markA },
+    uMarkB: { value: markB },
+    uTime: { value: 0 },
+    uLife: { value: MARK_LOOK.clay.life },
+    uMap: { value: markTexture() },
+    uColor: { value: new THREE.Color(MARK_LOOK.clay.color) },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: markVert,
+    fragmentShader: markFrag,
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aFade;\nvarying float vFade;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade = aFade;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vFade;')
-      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= vFade;');
-  };
-  mat.customProgramCacheKey = () => 'tennis-marks-v1';
-  const marks = new THREE.InstancedMesh(geo, mat, MAX_MARKS);
+  const marks = new THREE.Mesh(geo, mat);
+  marks.name = 'marks';
   marks.frustumCulled = false;
   marks.renderOrder = 1;
-  _m.makeScale(0, 0, 0);
-  for (let i = 0; i < MAX_MARKS; i++) marks.setMatrixAt(i, _m);
   group.add(marks);
-  const birth = new Float32Array(MAX_MARKS).fill(-1e9);
-  const strength = new Float32Array(MAX_MARKS);
   let next = 0;
   let look = MARK_LOOK.clay;
   let surface = 'clay';
   let clock = 0;
-  let active = 0;
 
-  // ---------- dust puffs (clay only)
+  // ---------- dust puffs (clay only): origins and birth times in a uniform
+  // array too (6 puffs of 7 quads; the instance id picks its puff)
   const dustOn = quality !== 'low';
   let dust = null;
   let dustUniforms = null;
@@ -114,7 +156,6 @@ export function createMarks({ quality = 'high' } = {}) {
     q.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
     q.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
     q.setIndex([0, 1, 2, 0, 2, 3]);
-    const origin = new Float32Array(n * 4); // xyz + birth time
     const seed = new Float32Array(n * 4); // dir xz, rise, size
     const rng = makeRng(31);
     for (let i = 0; i < n; i++) {
@@ -123,28 +164,29 @@ export function createMarks({ quality = 'high' } = {}) {
       seed[i * 4 + 1] = Math.sin(a);
       seed[i * 4 + 2] = 0.3 + rng() * 0.7;
       seed[i * 4 + 3] = 0.6 + rng() * 0.8;
-      origin[i * 4 + 3] = -1e6;
     }
-    q.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origin, 4));
     q.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
     q.instanceCount = n;
-    dustUniforms = { uTime: { value: 0 }, uMap: { value: puffTexture() }, uColor: { value: new THREE.Color(0xe9b38c) } };
+    const puffs = [];
+    for (let i = 0; i < PUFFS; i++) puffs.push(new THREE.Vector4(0, 0, 0, -1e6));
+    dustUniforms = { uTime: { value: 0 }, uPuff: { value: puffs }, uMap: { value: puffTexture() }, uColor: { value: new THREE.Color(0xe9b38c) } };
     const dm = new THREE.ShaderMaterial({
       uniforms: dustUniforms,
       transparent: true,
       depthWrite: false,
       vertexShader: /* glsl */ `
-        attribute vec4 aOrigin;
         attribute vec4 aSeed;
         uniform float uTime;
+        uniform vec4 uPuff[${PUFFS}]; // x, y, z, birth time
         varying vec2 vUv;
         varying float vAlpha;
         void main() {
-          float age = uTime - aOrigin.w;
+          vec4 o = uPuff[gl_InstanceID / ${PER_PUFF}];
+          float age = uTime - (o.w + float(gl_InstanceID % ${PER_PUFF}) * 0.012);
           float life = 1.1;
           float k = clamp(age / life, 0.0, 1.0);
           float alive = step(0.0, age) * step(age, life);
-          vec3 c = aOrigin.xyz + vec3(aSeed.x, 0.0, aSeed.y) * 0.22 * (1.0 - exp(-age * 5.0)) * aSeed.z
+          vec3 c = o.xyz + vec3(aSeed.x, 0.0, aSeed.y) * 0.22 * (1.0 - exp(-age * 5.0)) * aSeed.z
                  + vec3(0.0, 0.04 + 0.22 * aSeed.z * (1.0 - exp(-age * 3.0)), 0.0);
           vec4 mv = modelViewMatrix * vec4(c, 1.0);
           float size = (0.05 + 0.22 * sqrt(k)) * aSeed.w * alive;
@@ -166,6 +208,7 @@ export function createMarks({ quality = 'high' } = {}) {
         }`,
     });
     dust = new THREE.Mesh(q, dm);
+    dust.name = 'dust';
     dust.frustumCulled = false;
     dust.renderOrder = 2;
     group.add(dust);
@@ -174,14 +217,10 @@ export function createMarks({ quality = 'high' } = {}) {
   function setSurface(id) {
     surface = MARK_LOOK[id] ? id : 'hard';
     look = MARK_LOOK[surface];
-    mat.color.set(look.color);
+    uniforms.uColor.value.set(look.color);
+    uniforms.uLife.value = look.life;
     // existing marks belong to the old surface
-    for (let i = 0; i < MAX_MARKS; i++) {
-      fade[i] = 0;
-      birth[i] = -1e9;
-    }
-    geo.attributes.aFade.needsUpdate = true;
-    active = 0;
+    for (let i = 0; i < MAX_MARKS; i++) markA[i].w = -1e9;
   }
 
   // position: Vector3 on the court; speed: impact speed (m/s);
@@ -193,47 +232,20 @@ export function createMarks({ quality = 'high' } = {}) {
     if (velocity && velocity.x * velocity.x + velocity.z * velocity.z > 1e-6) yaw = Math.atan2(velocity.x, velocity.z);
     const len = Math.min(0.45, look.length + speed * look.perSpeed);
     const width = surface === 'clay' ? 0.068 : 0.06;
-    _q.setFromAxisAngle(_up, yaw);
-    _m.compose(_p.set(position.x, 0.002, position.z), _q, _s.set(width, 1, len));
-    marks.setMatrixAt(i, _m);
-    marks.instanceMatrix.needsUpdate = true;
-    birth[i] = clock;
-    strength[i] = look.alpha * THREE.MathUtils.clamp(0.45 + speed / 40, 0.45, 1);
-    fade[i] = strength[i];
-    geo.attributes.aFade.needsUpdate = true;
-    active = MAX_MARKS;
+    markA[i].set(position.x, position.z, yaw, clock);
+    markB[i].set(width, len, look.alpha * THREE.MathUtils.clamp(0.45 + speed / 40, 0.45, 1), 0);
     if (dust && surface === 'clay') {
-      const attr = dust.geometry.attributes.aOrigin;
       const k = nextPuff;
       nextPuff = (nextPuff + 1) % PUFFS;
-      for (let j = 0; j < PER_PUFF; j++) {
-        const o = (k * PER_PUFF + j) * 4;
-        attr.array[o] = position.x;
-        attr.array[o + 1] = 0.02;
-        attr.array[o + 2] = position.z;
-        attr.array[o + 3] = clock + j * 0.012;
-      }
-      attr.needsUpdate = true;
+      dustUniforms.uPuff.value[k].set(position.x, 0.02, position.z, clock);
     }
   }
 
   function update(dt) {
     clock += dt;
+    uniforms.uTime.value = clock;
     if (dustUniforms) dustUniforms.uTime.value = clock;
-    if (active === 0) return;
-    let any = false;
-    for (let i = 0; i < MAX_MARKS; i++) {
-      if (fade[i] <= 0) continue;
-      const age = clock - birth[i];
-      const k = 1 - age / look.life;
-      // hold, then ease out
-      const f = k <= 0 ? 0 : strength[i] * Math.min(1, k * 1.6);
-      fade[i] = f;
-      any = true;
-    }
-    geo.attributes.aFade.needsUpdate = true;
-    if (!any) active = 0;
   }
 
-  return { group, add, update, setSurface };
+  return { group, add, update, setSurface, uniforms };
 }

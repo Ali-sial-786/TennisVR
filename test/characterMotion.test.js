@@ -176,10 +176,12 @@ test('the body never feeds back into the game, and plays identically run to run'
   assert.deepEqual(a.filter((_, i) => i % 2 === 0), c, 'the game is the same with or without the body');
 });
 
-test('PlayerBody.update per-frame allocation does not grow (strokes, serves, running, idle)', async () => {
+test('PlayerBody.update allocates (next to) nothing per frame (every stroke, serves, running, idle)', async () => {
   // a child process with a fixed young generation; the heap counter is read
   // through Node's allocation-free v8 statistics buffer around batches of
-  // update() calls replaying a recorded match (both players)
+  // update() calls replaying recorded matches (both players): seed 5 (pro vs
+  // legend, hard) and 150 s of seed 2 (legend vs legend, grass), which adds
+  // both volleys and an overhead to the groundstrokes and serves
   const { spawnSync } = await import('node:child_process');
   const script = `
     import * as THREE from 'three';
@@ -188,10 +190,14 @@ test('PlayerBody.update per-frame allocation does not grow (strokes, serves, run
     const b = process.binding('v8'); const buf = b.heapStatisticsBuffer, I = b.kUsedHeapSizeIndex, upd = b.updateHeapStatisticsBuffer;
     const M = new Float64Array(2);
     const mark = (k) => { upd(); M[k] = buf[I]; };
-    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'pro', nearSkill: 'legend', surface: 'hard', sets: 1, seed: 5 });
     const snap = (p) => ({ position: p.position.clone(), velocity: p.velocity.clone(), yaw: p.yaw, lookAt: p.lookAt.clone(), action: p.action, splitStep: p.splitStep, ballInHand: p.ballInHand, stroke: p.stroke ? { type: p.stroke.type, contactPoint: p.stroke.contactPoint.clone(), t: p.stroke.t, swingDir: p.stroke.swingDir.clone(), topspin: p.stroke.topspin, power: p.stroke.power } : null });
     const frames = [];
-    for (let f = 0; f < 90 * 150; f++) { game.step(1 / 90, null); frames.push([snap(game.far.pose), snap(game.nearAI.pose)]); game.events.length = 0; }
+    const record = (opts, from, to) => {
+      const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', sets: 1, ...opts });
+      for (let f = 0; f < 90 * to; f++) { game.step(1 / 90, null); if (f >= 90 * from) frames.push([snap(game.far.pose), snap(game.nearAI.pose)]); game.events.length = 0; }
+    };
+    record({ difficulty: 'pro', nearSkill: 'legend', surface: 'hard', seed: 5 }, 0, 150);
+    record({ difficulty: 'legend', nearSkill: 'legend', surface: 'grass', seed: 2 }, 100, 250);
     const mk = () => ({ position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(), action: 'ready', splitStep: null, ballInHand: false, stroke: null, s: { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(), topspin: 0, power: 0 } });
     const load = (o, r) => {
       o.position.copy(r.position); o.velocity.copy(r.velocity); o.yaw = r.yaw; o.lookAt.copy(r.lookAt); o.action = r.action; o.splitStep = r.splitStep; o.ballInHand = r.ballInHand;
@@ -218,11 +224,11 @@ test('PlayerBody.update per-frame allocation does not grow (strokes, serves, run
   assert.equal(out.status, 0, out.stderr);
   const r = JSON.parse(out.stdout.trim().split('\n').pop());
   console.log(`PlayerBody.update: ${r.bytes.toFixed(1)} B per call (${r.frames} frames x 2 bodies)`);
-  // A regression guard, not zero: at commit 0876d82 (before the motion pass)
-  // update() already left ~2.4 KB of boxed doubles per call (the same
-  // measurement, and tools/bench.mjs); the motion pass took it to ~2.3 KB
-  // (typed-array mode weights and pose-helper arguments). What is left is
-  // spread through armIK / searchShaft / three.js maths helpers and needs a
-  // dedicated pass. (The pose copy itself allocates nothing.)
-  assert.ok(r.bytes < 2700, `update() allocates ${r.bytes.toFixed(1)} B per call (was ~2.3 KB)`);
+  // ~2.3 KB of boxed doubles per call before the allocation pass (doubles
+  // crossing calls V8 did not inline, see N in src/character/ik.js), ~11 B
+  // after it: what is left is the odd rarely-run path still running
+  // unoptimised (a knee lift in a deep lunge, a scripted step), not a
+  // per-frame cost. One boxed double a frame is 16 B. (The pose copy itself
+  // allocates nothing.)
+  assert.ok(r.bytes < 48, `update() allocates ${r.bytes.toFixed(1)} B per call (was ~11 B; ~2.3 KB before the allocation pass)`);
 });

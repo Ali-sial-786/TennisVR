@@ -42,28 +42,35 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
   sky.mesh.renderOrder = 10; // after every opaque so depth rejects it
   group.add(sky.mesh);
 
+  // ---- where the people in the venue look: the play (the ball), smoothed
+  // here each frame (two uniforms shared by the venue and the crowd)
+  const look = { fast: new THREE.Vector3(0, 1, -6), slow: new THREE.Vector3(0, 1, -6), target: new THREE.Vector3(0, 1, -6) };
+
   // ---- merged static venue (one draw), textured by the branding atlas
   const atlas = createAtlas();
-  const venueMat = createVenueMaterial(atlas);
+  const venueMat = createVenueMaterial(atlas, look);
   const b = new MeshBuilder({ plainUv: PLAIN_UV });
   const stadium = createStadium({ quality, atlas });
   const seats = [];
   stadium.build(b, seats);
   addNetHardware(b);
   const scoreboard = stadium.scoreboardAnchor(b);
+  const sideBoard = stadium.sideBoardAnchor(b);
   const speedBoard = stadium.speedBoardAnchor(b);
   const props = b.build(venueMat.material);
   props.name = 'venue';
-  group.add(props, stadium.windscreens, scoreboard, speedBoard);
+  group.add(props, stadium.windscreens, scoreboard, sideBoard, speedBoard);
 
   // the court after the venue: its baked shadows include the people on court
-  const court = createCourt({ surface, quality, casters: stadium.casters });
+  const sunDir = new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z);
+  const sunColor = sun.color.clone().multiplyScalar(sun.intensity / Math.PI);
+  const court = createCourt({ surface, quality, casters: stadium.casters, sunDir, sunColor });
   group.add(court.mesh);
 
   const net = createNetMesh();
   group.add(net);
 
-  const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value });
+  const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value, look });
   group.add(crowd.mesh);
 
   const marks = createMarks({ quality });
@@ -84,6 +91,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
   return {
     group,
     scoreboard,
+    sideBoard, // anchor for the presenter's side scoreboard (the same canvas, rows and strip)
     speedBoard, // anchor for the presenter's courtside speed display
     sunDirection: new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z),
     lights: { hemi, sun },
@@ -100,7 +108,24 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
     cheer(level = 1) {
       crowd.cheer(level);
     },
+    // Where the crowd and the officials look (the ball, or the server
+    // between points); followed with a lag in update(). No allocation.
+    lookAt(x, y, z) {
+      look.target.set(x, y, z);
+    },
+    look,
     update(dt, time) {
+      if (dt > 0) {
+        const t = look.target;
+        const kf = 1 - Math.exp(-dt / 0.16);
+        const ks = 1 - Math.exp(-dt / 0.55);
+        look.fast.x += (t.x - look.fast.x) * kf;
+        look.fast.y += (t.y - look.fast.y) * kf;
+        look.fast.z += (t.z - look.fast.z) * kf;
+        look.slow.x += (t.x - look.slow.x) * ks;
+        look.slow.y += (t.y - look.slow.y) * ks;
+        look.slow.z += (t.z - look.slow.z) * ks;
+      }
       crowd.update(dt, time);
       venueMat.uniforms.uTime.value = time;
       sky.update(dt);

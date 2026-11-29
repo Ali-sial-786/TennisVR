@@ -30,6 +30,14 @@ export const STANDS = Object.freeze({
   aislesLong: [-15, -7.5, 0, 7.5, 15],
   aislesShort: [-6.5, 0, 6.5],
 });
+// The rows right behind each baseline are the backdrop of a ball in play
+// seen from the other end (the windscreen is 3.2 m; a serve or a lob at the
+// far baseline sits 3.2-4 m up it from your eye): those rows are a dark,
+// matt "sight screen" block (charcoal steps and dark seats in stadium.js,
+// people in dark clothes in crowd.js), so no light concrete, white shirt or
+// stair nosing sits behind the opponent's contact.
+export const SIGHT_ROWS = 3;
+export const inSightBlock = (long, row) => !long && row < SIGHT_ROWS;
 export const rowFloor = (i) => STANDS.firstFloor + i * STANDS.riser;
 export const rowFront = (i) => STANDS.start + i * STANDS.rowDepth;
 export const STAND_TOP = rowFloor(STANDS.rows - 1);
@@ -112,7 +120,21 @@ export const OFFICIAL = Object.freeze({ x: -8.7, z: -12.55, yaw: Math.PI / 2 + 0
 // Players' tunnel through the left side wall near the far end.
 export const TUNNEL = Object.freeze({ z: -14.6, width: 2.2, height: 2.45, depth: 3.6 });
 
+// Where the player stands to read the boards: the near baseline centre,
+// eye 1.7 m (test/boards.test.js holds every board's text to >= 0.6 deg
+// from here; the Quest 3 shows about 25 px per degree).
+export const READ_EYE = Object.freeze({ x: 0, y: 1.7, z: 12.3 });
+
 // Scoreboard on the front of the far stand, left of centre, above the
-// windscreen, angled to face the near baseline. 4 m × 2 m (2:1) so the
-// score stays readable from the near baseline ~31 m away.
-export const SCOREBOARD = Object.freeze({ x: -5.2, y: 4.8, z: -BOUNDS.z - 0.32, width: 4.0, height: 2.0 });
+// windscreen, angled to face the near baseline, 31 m away: 5.6 m x 1.82 m
+// (the two player rows of the scoreboard canvas, src/ui/scoreboard.js), so
+// the names are 0.65 deg and the score digits 0.9 deg tall from there.
+export const SCOREBOARD = Object.freeze({ x: -5.0, y: 4.6, z: -BOUNDS.z - 0.32, width: 5.6, height: 5.6 * (332 / 1024) });
+
+// The side scoreboard (the whole canvas: rows and the info strip), on the
+// right by the net, 16 m from the near baseline, turned to face it. It
+// hangs on brackets about 1.6 m in from the side wall, so its whole face is
+// in front of the wall line (no corner behind the stand front or the
+// planters) and above 3.8 m (over everything on court) from anywhere a
+// player stands behind the near baseline and from the TV cameras.
+export const SIDE_BOARD = Object.freeze({ x: 7.55, y: 4.55, z: -1.0, width: 2.88, height: 1.44, look: Object.freeze([0, 1.7, 12.3]) });

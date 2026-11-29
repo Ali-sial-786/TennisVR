@@ -83,13 +83,17 @@ read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away):
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Restart match (or practice) · Game › · Comfort & controls › · Racket setup › · your session line · Exit VR |
+| Paused | Resume · Game › · Comfort & controls › · Racket setup › · your session line · Restart match (or practice) · Exit VR |
 | Game | Mode · Opponent · Surface · Match length · Racket hand · Hands (skin tone) · Graphics |
 | Comfort & controls | Turn (Snap 45° / Snap 30° / Smooth) · Comfort vignette · Move speed · Toss assist · Volume · Umpire voice |
 | Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
 
 Choices step forward on a click and back on the left chevron; the racket
-setup values have explicit − and + buttons and stop at the ends.
+setup values have explicit − and + buttons and stop at the ends. Nothing
+destructive happens on one pull: Restart, Exit VR and the racket Reset turn
+into "Restart? Press again to confirm" (and so on) for 4 seconds, and only a
+second pull in that time acts; Restart sits at the bottom next to Exit, away
+from Resume.
 
 **Racket setup** is live: the racket keeps following your hand while the
 menu is open (nothing can be hit), and the laser moves to the off hand so
@@ -191,13 +195,16 @@ check, most important first:
   score before each serve, and there are line calls, lets, aces with the
   serve speed, and a crowd that hushes for the serve and reacts to the point.
   A **courtside speed display** beside the umpire chair shows the last serve
-  speed for either player and, for you, each shot's speed and spin
-  ("104 km/h, topspin 1850 rpm"), during the rally: it updates as your shot
-  crosses the net (never while a ball comes at you or during your toss). The
-  big scoreboard's info strip catches up when the point ends.
-  At match point a **match summary** card shows points won, winners, aces,
-  double faults, the fastest serve and the longest rally for both players,
-  and the scoreboard keeps a one-line version until the restart.
+  speed for either player (with who served, as a three-letter code, and
+  1ST / 2ND) and, for you, each shot's speed and spin ("104", TOPSPIN,
+  1850) during the rally: it updates as your shot crosses the net (never
+  while a ball comes at you or during your toss). The side scoreboard's info
+  strip catches up when the point ends.
+  The umpire's and line judges' calls appear as a small broadcast-style
+  caption low in front of you (see "The venue"). At match point a **match
+  summary** card shows points won, winners, aces, double faults, the
+  fastest serve and the longest rally for both players, and the side
+  scoreboard's strip keeps a short version until the restart.
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best; the speed display shows every
   shot's speed and spin as you play.
@@ -215,13 +222,65 @@ check, most important first:
 You play on the show court of the **TENNISVR OPEN**, a fictional
 tournament: stands with an instanced crowd of 975 in baked sun and shade, a
 roof and truss, a chair umpire, line judges, ball kids, photographers and
-camera crews, the tournament branding, two scoreboards (one high on the
-far end, one on the right side wall about 17 m from you) and an LED speed
-display on a post in front of the umpire chair, about 13 m from you with
-digits 0.45 m tall. All the static venue is one merged, atlas-textured mesh,
-so the whole venue is 8 draw calls (the speed display's lit face is one
-more). There are no shadow maps: the sun is baked into the court, the
-venue and the crowd from the same set of occluders, so they agree.
+camera crews, the tournament branding, two scoreboards and an LED speed
+display. All the static venue is one merged, atlas-textured mesh, so the
+whole venue is 9 draw calls (the speed display's lit face and the two
+scoreboard faces are three more). There are no shadow maps: the sun is baked
+into the court, the venue and the crowd from the same set of occluders, so
+they agree, and the ball's and the players' shadows are cast by the same sun
+(below).
+
+**A dark backdrop behind each baseline.** From the near baseline, a ball over
+the far court sits in front of the whole 3.2 m of the far windscreen, and a
+serve or a lob in front of the first rows above it. So, as at real venues,
+that backdrop is plain and dark: the logotype on both back walls is
+tone-on-tone (the fabric a little lighter), the light lettering is on the
+side walls only, and the first three rows behind each baseline are a dark
+"sight screen" block (charcoal steps, dark seats, the people in them in dark
+clothes). Measured at headset density from seven eye positions behind the
+near baseline (1.5–1.9 m high), the ball's contrast against the wall behind
+the far court is now at least about 0.7 everywhere (it was 0.10 against the
+white lettering); see `docs/dev/STATUS.md`.
+
+**People.** The crowd is the same 975 people on every graphics tier: the
+Performance venue draws them as 28-triangle figures (only the faces the
+court sees), the others as 62-triangle figures with sloped shoulders, a
+neck, bent arms and a smooth round head. Spectators and officials have a
+face at a distance (eyes, brows, mouth and the hairline painted by the
+shader), and every head in the stadium, crowd and officials, turns toward
+the ball, each person a little differently and some a little late. It is one
+uniform the venue updates each frame: nothing is re-uploaded.
+
+**The boards** are laid out for the headset's resolution: everything you are
+meant to read from the near baseline is at least 0.6° tall (a test computes
+it from the layout and the placement). The big scoreboard on the far stand,
+31 m away, is 5.6 m wide and shows the two player rows only: names 0.65°,
+score digits about 0.9°. The side scoreboard on the right by the net, 16 m
+away, shows the same rows plus the info strip (the last serve or shot speed,
+the rally length, 2ND SERVE, FINAL); it hangs on brackets 1.6 m in from the
+side wall, so its whole face is clear of the stands from anywhere behind the
+near baseline and from the TV cameras. Long names are condensed sideways,
+never drawn smaller; the strip drops its secondary parts first. The speed
+display (on a post in front of the umpire chair, 13.5 m from you) has digits
+0.44 m tall (about 1.9°) and two short words beside them.
+
+**Captions.** Line calls (OUT, FAULT, LET), the score calls (GAME, BREAK
+POINT, ACE · 189 KM/H) and hints appear as a small broadcast lower-third,
+0.62 m wide at 2.2 m (16° by 4°), 17° below eye level, on a see-through dark
+backing. It is depth-tested, so your racket and hands are in front of it,
+and it never shows during your toss or while a ball is coming at you (it
+waits, and a call that waited more than 2.5 s is dropped). Calls are in
+capitals; instructions keep sentence case under a capital title.
+
+**Sun and surface.** The ball's shadow sits where the venue's sun puts it:
+offset from the point under the ball along the sun's ground direction by
+0.73 m per metre of height and stretched along it, so the gap between ball
+and shadow reads the height and the two meet at the bounce. The players'
+blob shadows are stretched and moved the same way. The court has a soft
+gradient toward the sun's side, a broad satin highlight broken up by wear
+(strongest on the acrylic hard court) and, on clay and grass, the
+back-scatter glow around your own shadow's direction; none of it adds a
+draw call or touches the analytic court lines.
 
 **Ball size at a distance.** A 6.7 cm ball at the far baseline, 24 m away,
 covers about 0.16° of your view: roughly 4 pixels on a Quest 3 display
@@ -245,7 +304,7 @@ tier by itself:
 | --- | --- | --- | --- | --- |
 | Quality | 90 Hz | ×1.2 | 0.5 | full |
 | Balanced | 72 Hz | ×1.1 | 1 (maximum) | full |
-| Performance | 72 Hz | ×1.0 | 1 (maximum) | lighter (`quality: 'low'`) |
+| Performance | 72 Hz | ×1.0 | 1 (maximum) | lighter (`quality: 'low'`: smaller textures, no clay dust, the same full crowd as cheaper figures) |
 
 Fixed foveation only lowers the resolution at the edges of the lenses,
 where the optics blur anyway, so it is the first thing given up.

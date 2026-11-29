@@ -21,10 +21,14 @@ const L = WALL.z;
 // windscreen: wall tint; accent: seats, chairs, signage backgrounds, fascia.
 // Hard: blue court on green, deep blue walls. Clay: terracotta with bottle-
 // green walls. Grass: green on green with dark forest-green walls.
+// sheen: [strength, shininess, opposition] of the sun on the surface: a
+// broad satin highlight (acrylic most, clay least) broken up by the wear
+// map, and the back-scatter brightening around the antisolar point (your
+// own shadow's direction) that rough clay and grass show.
 export const SURFACE_LOOK = Object.freeze({
-  hard: { detailScale: 1.7, detail: 0.1, detail2: 0.05, lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8 },
-  clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14 },
-  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222 },
+  hard: { detailScale: 1.7, detail: 0.1, detail2: 0.05, lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04] },
+  clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12] },
+  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14] },
 });
 
 // Line rectangles in |x|,|z| space (mirror symmetric). Lower bounds are
@@ -55,6 +59,9 @@ uniform vec3 uDetailAmt; // fine, medium, line dust
 uniform vec3 uLineColor;
 uniform vec4 uLines[6];
 uniform vec2 uHalf;
+uniform vec3 uSunDir; // world, toward the sun
+uniform vec3 uSunCol; // the sun's diffuse irradiance factor (colour x intensity / pi)
+uniform vec3 uSheen; // strength, shininess, opposition
 float boxCov(float p, float a, float b, float w) {
   float h = 0.5 * w;
   return clamp((min(p + h, b) - max(p - h, a)) / w, 0.0, 1.0);
@@ -76,11 +83,16 @@ float courtLines(vec2 p) {
 `;
 const groundFragMap = /* glsl */ `
 #include <map_fragment>
+float courtWear = 0.5;
 {
   vec2 cp = vCourt;
   float d1 = texture2D(uDetail, cp * uDetailScale).r;
   float d2 = texture2D(uDetail, cp * (uDetailScale * 0.137) + vec2(0.31, 0.77)).g;
+  courtWear = d2;
   diffuseColor.rgb *= 1.0 + (d1 - 0.5) * uDetailAmt.x + (d2 - 0.5) * uDetailAmt.y;
+  // a soft gradient across the whole surface: a touch brighter toward the
+  // sun's side (+x, +z), the far shaded corner a touch deeper (+-4 %)
+  diffuseColor.rgb *= 1.0 + 0.04 * clamp(cp.x / 9.1 * 0.55 + cp.y / 18.3 * 0.45, -1.0, 1.0);
   float cov = courtLines(cp);
   float dust = uDetailAmt.z * smoothstep(0.3, 0.8, d2 * 0.7 + d1 * 0.5);
   vec3 lc = mix(uLineColor, diffuseColor.rgb * 1.6, dust);
@@ -93,6 +105,15 @@ const groundFragLight = /* glsl */ `
   vec3 sh = texture2D(uShadow, suv).rgb;
   reflectedLight.directDiffuse *= sh.r;
   reflectedLight.indirectDiffuse *= sh.g;
+  // the sun on the surface: a broad satin highlight, uneven with wear, and
+  // the back-scatter glow around the antisolar point; only where the baked
+  // sun reaches (sh.r), so both agree with the painted shadows
+  vec3 Lv = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+  vec3 Vv = normalize(vViewPosition);
+  vec3 Hv = normalize(Lv + Vv);
+  float spec = pow(max(dot(normal, Hv), 0.0), uSheen.y) * uSheen.x * (0.45 + 1.1 * courtWear);
+  float opp = uSheen.z * pow(max(dot(Vv, Lv), 0.0), 16.0);
+  reflectedLight.directDiffuse += uSunCol * sh.r * (spec + opp * diffuseColor.rgb);
 }
 #include <aomap_fragment>
 `;
@@ -643,7 +664,7 @@ function hull(pts) {
 
 // ---------------------------------------------------------------- assembly
 
-export function createCourt({ surface = 'hard', quality = 'high', casters = [] } = {}) {
+export function createCourt({ surface = 'hard', quality = 'high', casters = [], sunDir = null, sunColor = null } = {}) {
   const geo = new THREE.PlaneGeometry(2 * W, 2 * L, 1, 1);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -655,6 +676,9 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [] }
     uLineColor: { value: new THREE.Color() },
     uLines: { value: lineRects() },
     uHalf: { value: new THREE.Vector2(W, L) },
+    uSunDir: { value: sunDir ? sunDir.clone() : new THREE.Vector3(0.5, 0.8, 0.3).normalize() },
+    uSunCol: { value: sunColor ? sunColor.clone() : new THREE.Color(0.85, 0.82, 0.76) },
+    uSheen: { value: new THREE.Vector3() },
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -666,7 +690,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [] }
       .replace('#include <map_fragment>', groundFragMap)
       .replace('#include <aomap_fragment>', groundFragLight);
   };
-  mat.customProgramCacheKey = () => 'tennis-ground-v1';
+  mat.customProgramCacheKey = () => 'tennis-ground-v2';
   mat.userData.textures = [uniforms.uShadow.value];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'court';
@@ -692,6 +716,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [] }
     uniforms.uDetailScale.value = look.detailScale;
     uniforms.uDetailAmt.value.set(look.detail, look.detail2, look.lineDust);
     uniforms.uLineColor.value.set(SURFACES[id].line);
+    uniforms.uSheen.value.fromArray(look.sheen);
   }
   setSurface(surface);
   return { mesh, setSurface, get surface() { return current; } };

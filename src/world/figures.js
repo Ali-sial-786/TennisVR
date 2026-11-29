@@ -51,11 +51,14 @@ function torsoGeo(bw, tw, dd) {
   _torsos[key] = g;
   return g;
 }
+// smooth-shaded (normals from the centre): a round head, not a faceted one
 const headGeo = (() => {
   const g = new THREE.IcosahedronGeometry(1, 0);
+  g.attributes.normal.copy(g.attributes.position);
   g.computeBoundingSphere();
   return g;
 })();
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // default palette pieces
 export const KIT = {
@@ -130,21 +133,27 @@ export function addFigure(b, f) {
   }
   // pelvis / shorts block
   seg(toWorld(hip.clone().add(V(0, 0.05, 0))), toWorld(hip.clone().add(V(0, -0.11, 0))), 0.33, 0.21, c.legs, [2]);
-  // head with hair cap (face toward +z stays skin)
+  // head with hair cap (face toward +z stays skin). Unless f.look is false
+  // (photographers and camera operators keep their eye on the viewfinder)
+  // the head turns toward the play in the venue shader: aMove carries the
+  // head centre and its rest yaw (stadium.js createVenueMaterial).
   {
-    const yawQ = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), (f.yaw || 0) + (f.headYaw || 0));
+    const headYaw = (f.yaw || 0) + (f.headYaw || 0);
+    const yawQ = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), headYaw);
     const tilt = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), (f.headPitch || 0) + lean * 0.4);
-    _m.compose(toWorld(headC), yawQ.multiply(tilt), V(0.095 * s, 0.112 * s, 0.105 * s));
+    const hc = toWorld(headC);
+    _m.compose(hc, yawQ.multiply(tilt), V(0.095 * s, 0.112 * s, 0.105 * s));
     const hat = c.hat;
+    const ho = f.look === false ? opt : { ...opt, move: () => [hc.x, hc.y, hc.z, -2 - (wrapAngle(headYaw) + Math.PI)] };
     b.addFaceColored(headGeo, _m, (p) => {
       const crown = p.y > 0.55 || (p.y > 0.2 && p.z < 0.1);
       if (crown) return hat != null ? hat : c.hair;
       return p.z < -0.42 ? c.hair : c.skin;
-    }, opt);
+    }, ho);
     if (hat != null && f.brim !== false) {
       // cap brim, forward
       const brim = new THREE.Matrix4().compose(V(0, 0.32, 0.95), new THREE.Quaternion(), V(1.9, 0.08, 1.2));
-      b.addGeometry(unitBox([0, 1]), _m.clone().multiply(brim), hat, opt);
+      b.addGeometry(unitBox([0, 1]), _m.clone().multiply(brim), hat, ho);
     }
   }
   // neck

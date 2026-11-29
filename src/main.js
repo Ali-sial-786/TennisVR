@@ -260,6 +260,8 @@ function onMenuAction(id, dir = 1) {
     changeSetting('turnMode', r.turnMode);
     if (r.snapDeg) changeSetting('snapDeg', r.snapDeg);
     pause.refresh();
+  } else if (r.type === 'confirm') {
+    input.pulse(settings.hand, 0.3, 18); // armed: press again to confirm
   } else if (r.type === 'action') {
     if (r.id === 'resume') closeMenu();
     else if (r.id === 'restart') {
@@ -443,7 +445,7 @@ function xrPerfFrame(time) {
   if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
   if (perfNotice && !menu.isOpen && game && game.state !== 'live' && game.state !== 'toss' && !presenter.callout.active) {
     perfNotice = false;
-    presenter.callout.show('Graphics adjusted for a smooth frame rate', { small: true, color: '#dfe7f0', seconds: 3.2 });
+    presenter.callout.show('Graphics adjusted for a smooth frame rate', { note: true, color: '#dfe7f0', seconds: 3.2 });
     perfState.notified = true; // once per device
     xrBase.notified = true;
     savePerfState(perfStorage, perfState);
@@ -553,27 +555,35 @@ function warmGPU() {
     }
   });
   renderer.compile(scene, camera);
-  // and draw them once, shrunk to nothing, so their vertex buffers are on the
-  // GPU too (three uploads a geometry the first time it is drawn; compile
-  // does not). Every pose, the ball cup and every skin tone after that is a
-  // uniform update: the first toss, open hand or squeeze uploads nothing.
-  // On the 2D page only (in a session the menu's hand change shows them at
-  // once, in the menu).
-  if (hidden.length && !renderer.xr.isPresenting) primeHands(hidden);
+  // and draw everything once, so every vertex buffer is on the GPU too
+  // (three uploads a geometry the first time it is drawn; compile does
+  // not): the hands, and whatever is hidden or out of view until play
+  // shows it (the comfort vignette, the close-call ring, the caption, the
+  // racket's butt cap and grip below the view). Every pose, the ball cup
+  // and every skin tone after that is a uniform update: nothing uploads
+  // when they first appear mid-rally. On the 2D page only (in a session
+  // the menu's hand change shows the hands at once, in the menu).
+  if (!renderer.xr.isPresenting) primeBuffers();
   for (const h of hidden) h.visible = false;
 }
-function primeHands(hands) {
-  const saved = hands.map((h) => {
+function primeBuffers() {
+  const saved = [];
+  scene.traverse((o) => {
+    saved.push(o, o.visible, o.frustumCulled);
+    o.visible = true;
+    o.frustumCulled = false;
+  });
+  const hands = [presenter.offHand, presenter.gripHand].filter(Boolean).map((h) => {
     const m = h.userData.mesh;
-    const st = { m, s: m.scale.x, f: m.frustumCulled };
+    const st = { m, s: m.scale.x };
     m.scale.setScalar(1e-6);
-    m.frustumCulled = false;
     return st;
   });
   renderer.render(scene, camera); // one extra frame on the 2D page (it is drawn over at once)
-  for (const st of saved) {
-    st.m.scale.setScalar(st.s);
-    st.m.frustumCulled = st.f;
+  for (const st of hands) st.m.scale.setScalar(st.s);
+  for (let i = 0; i < saved.length; i += 3) {
+    saved[i].visible = saved[i + 1];
+    saved[i].frustumCulled = saved[i + 2];
   }
 }
 
@@ -628,6 +638,7 @@ function xrFrame(dt, frame, refSpace) {
     const second = racketPage ? racketHand : offHand;
     const pointer = first && first.tracked && first.aim.valid ? first : second && second.tracked && second.aim.valid ? second : null;
     const aim = pointer ? xrShell.loco.poseToWorld(pointer.aim, _aim) : null;
+    pause.tick();
     const id = menu.update(aim, !!(pointer && pointer.pressed.trigger));
     if (menu.hoverChanged && menu.hoveredId && pointer) input.pulse(pointer.handedness, 0.12, 10);
     if (id) onMenuAction(id, menu.clickDir);
@@ -794,7 +805,9 @@ if (PROF) {
   for (const fn of ['bufferData', 'bufferSubData']) {
     const orig = gl[fn];
     gl[fn] = function (target, data, ...rest) {
-      const bytes = data && typeof data === 'object' ? data.byteLength || 0 : 0;
+      // bufferData(target, data, usage) / bufferSubData(target, offset, data, ...)
+      const src = fn === 'bufferSubData' ? rest[0] : data;
+      const bytes = src && typeof src === 'object' ? src.byteLength || 0 : 0;
       if (bytes > 0) {
         PROF._buf++;
         PROF._bufBytes += bytes;
@@ -991,10 +1004,10 @@ function showHowTo() {
   if (seen && !FAKE_XR) return;
   const off = settings.hand === 'left' ? 'right' : 'left';
   const c = presenter.callout;
-  c.show('MOVE', { sub: `${cap(off)} stick runs · ${settings.hand} stick turns`, seconds: 3.4 });
-  c.show('SWING', { sub: 'Your controller is the racket', seconds: 3.0 });
-  c.show('SERVE', { sub: `Lift the ball in your ${off} hand, let go, hit it`, seconds: 3.6 });
-  c.show('PAUSE', { sub: 'B or Y opens the menu · A or X re-centres', seconds: 3.0 });
+  c.show('Move', { sub: `${cap(off)} stick runs · ${settings.hand} stick turns`, note: true, seconds: 3.4 });
+  c.show('Swing', { sub: 'Your controller is the racket', note: true, seconds: 3.0 });
+  c.show('Serve', { sub: `Lift the ball in your ${off} hand, let go, hit it`, note: true, seconds: 3.6 });
+  c.show('Pause', { sub: 'B or Y opens the menu · A or X re-centres', note: true, seconds: 3.0 });
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 

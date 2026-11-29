@@ -7,11 +7,14 @@
 // (~100 KB per upload instead of 2 MB), so it can update during play, at a
 // moment that cannot coincide with your own contact (speedBoardSafe).
 //
-// Layout: three big amber seven-segment digits (0.45 m tall: ~2° from the
-// near baseline, ~13 px even at the emulator's ~7 px/°), and a column with
-// the unit, what it was (1ST SERVE / 2ND SERVE / TOPSPIN / SLICE / FLAT) and
-// who served or the spin rate. Repainted only when the readout changes.
-//
+// Layout (every letter >= 0.6 deg tall from the near baseline, 13.5 m
+// away; test/boards.test.js): three big amber seven-segment digits (70 px of
+// the 96, 0.44 m: ~1.9 deg), and a column of two short words in condensed
+// capitals 33 px tall (0.62 deg): for a serve, who served (a three-letter
+// code, YOU for you) over 1ST / 2ND; for your shot, the spin (TOPSPIN,
+// SLICE, FLAT) over its rate in rpm. No unit: a speed board's digits are
+// km/h. Repainted only when the readout changes.
+
 // Readouts queue (at most a serve and your latest shot): a serve not yet
 // shown keeps its turn, so the CPU's serve speed still appears when you
 // return it (both become paintable as your return crosses the net), and each
@@ -161,14 +164,42 @@ export class SpeedBoard {
   }
 }
 
-function fitText(g, text, x, y, maxW, size, weight = 700) {
-  let s = size;
-  g.font = `${weight} ${s}px ${FONT}`;
-  while (s > 9 && g.measureText(text).width > maxW) {
-    s -= 1;
-    g.font = `${weight} ${s}px ${FONT}`;
+// The layout in canvas px (exported for the legibility test).
+export const SPEED_LAYOUT = Object.freeze({ digit: { w: 38, h: 70, gap: 5, x: 6, y: 13 }, col: { x: 138, w: 112 }, font: 33, lines: [30, 70], minCondense: 0.62 });
+
+// A player's three-letter code on the board (YOU stays YOU).
+export const playerCode = (name) => String(name || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+
+// The column's two words for a readout: [top, bottom], each a list of
+// forms, longest first (the painter takes the first that fits condensed).
+export function speedBoardLines(r) {
+  if (r.kind === 'serve') return [[playerCode(r.low)], [r.mid.startsWith('2') ? '2ND' : '1ST']];
+  if (r.kind === 'shot') return [[r.mid, r.mid.slice(0, 3)], [r.low ? r.low.replace(/\s*RPM$/, '') : '']];
+  return [[''], ['']];
+}
+
+// Draw the first form that fits maxW condensed to >= minCondense (else the
+// last form, condensed to fit): letters keep their height.
+function fitWord(g, forms, x, y, maxW) {
+  const L = SPEED_LAYOUT;
+  g.font = `800 ${L.font}px ${FONT}`;
+  let text = forms[forms.length - 1];
+  let w = g.measureText(text).width;
+  for (const f of forms) {
+    const fw = g.measureText(f).width;
+    if (fw * L.minCondense <= maxW) {
+      text = f;
+      w = fw;
+      break;
+    }
   }
-  g.fillText(text, x, y);
+  if (!text) return;
+  const k = Math.min(0.92, maxW / Math.max(1, w));
+  g.save();
+  g.translate(x, y);
+  g.scale(k, 1);
+  g.fillText(text, 0, 0);
+  g.restore();
 }
 
 function paint(g, r) {
@@ -180,11 +211,8 @@ function paint(g, r) {
   g.fillStyle = 'rgba(255,255,255,0.035)';
   for (let y = 2; y < H; y += 4) for (let x = 2; x < W; x += 4) g.fillRect(x, y, 1, 1);
   // three digit cells, right-aligned, unlit segments faintly visible
-  const dw = 42;
-  const dh = 72;
-  const gap = 8;
-  const x0 = 8;
-  const y0 = 12;
+  const L = SPEED_LAYOUT;
+  const { w: dw, h: dh, gap, x: x0, y: y0 } = L.digit;
   const d = r.digits;
   for (let i = 0; i < 3; i++) {
     const ch = d.length ? d[d.length - 3 + i] : '-';
@@ -192,15 +220,12 @@ function paint(g, r) {
     if (ch === undefined) segDigit(g, '8', x, y0, dw, dh, AMBER_OFF, AMBER_OFF);
     else segDigit(g, ch, x, y0, dw, dh, AMBER, AMBER_OFF);
   }
-  // the column: unit, what, who / spin
-  const cx = x0 + 3 * (dw + gap) + 4;
-  const cw = W - cx - 6;
+  // the column: two short words, condensed capitals
+  const [top, bottom] = speedBoardLines(r);
   g.textAlign = 'left';
   g.textBaseline = 'middle';
-  g.fillStyle = '#aeb6c2';
-  fitText(g, r.unit, cx, 22, cw, 18);
   g.fillStyle = '#d9f23e';
-  fitText(g, r.mid, cx, 49, cw, 19);
+  fitWord(g, top, L.col.x, L.lines[0], L.col.w);
   g.fillStyle = '#eef2f6';
-  if (r.low) fitText(g, r.low, cx, 75, cw, 18);
+  fitWord(g, bottom, L.col.x, L.lines[1], L.col.w);
 }

@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { BODY } from './strokeSpec.js';
 import { RACKET } from '../racket/racketSpec.js';
-import { solveTwoBone, quatFromYZ, quatYPR, quatYPRBuffered, YPR, quatPelvis, quatSpine, quatChest, clamp, smooth01 } from './ik.js';
+import { quatFromYZ, quatYPR, quatYPRBuffered, YPR, quatPelvis, quatSpine, quatChest, N, qAxisAngle, qSlerp, qFromUnitVectors, vNormalize, vLerp, vDistance } from './ik.js';
 
 const H = BODY.height / 1.85; // everything below is for 1.85 m, scaled to BODY.height
 
@@ -84,8 +84,8 @@ export function wristExcess(forearmDir, qHand) {
 // frame and must not allocate).
 const _num = new Float64Array(2);
 function wristExcessInto(forearmDir, qHand) {
-  _wv.copy(forearmDir).normalize().applyQuaternion(_wq.copy(qHand).invert());
-  const a = Math.acos(clamp(_wv.y, -1, 1));
+  vNormalize(_wv.copy(forearmDir)).applyQuaternion(_wq.copy(qHand).invert());
+  const a = Math.acos(_wv.y < -1 ? -1 : _wv.y > 1 ? 1 : _wv.y);
   const rr = Math.sqrt(_wv.x * _wv.x + _wv.z * _wv.z);
   if (rr < 1e-9) {
     _num[0] = a > 1 ? 9 : -1;
@@ -96,31 +96,64 @@ function wristExcessInto(forearmDir, qHand) {
   _num[0] = a * Math.sqrt(cb * cb + sb * sb) - 1;
 }
 
-// Two-bone IK like ik.solveTwoBone (same result), writing the reach ratio to
-// _num[1] instead of returning it.
-const _tb = new THREE.Vector3();
-const _tbb = new THREE.Vector3();
-function twoBone(root, target, l1, l2, pole, outMid, outEnd) {
-  _tb.subVectors(target, root);
-  let dist = _tb.length();
+// Two-bone IK like ik.solveTwoBone (same result, the vector maths written
+// out), writing the reach ratio to _num[1] instead of returning it. limb: 0
+// an arm (upper arm, forearm), 1 a leg (thigh, shin).
+function twoBone(root, target, limb, pole, outMid, outEnd) {
+  const l1 = limb === 0 ? DIM.upperArm : DIM.thigh;
+  const l2 = limb === 0 ? DIM.forearm : DIM.shin;
+  const rx = root.x;
+  const ry = root.y;
+  const rz = root.z;
+  let tx = target.x - rx;
+  let ty = target.y - ry;
+  let tz = target.z - rz;
+  let dist = Math.sqrt(tx * tx + ty * ty + tz * tz);
   if (!(dist > 1e-6)) {
-    _tb.set(0, -1, 0);
+    tx = 0;
+    ty = -1;
+    tz = 0;
     dist = 1e-6;
-  } else _tb.divideScalar(dist);
+  } else {
+    const k = 1 / dist;
+    tx *= k;
+    ty *= k;
+    tz *= k;
+  }
   const maxR = (l1 + l2) * 0.9995;
   const minR = Math.abs(l1 - l2) + 0.02;
   const d = Math.min(maxR, Math.max(minR, dist));
   const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
   const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
-  _tbb.subVectors(pole, root);
-  _tbb.addScaledVector(_tb, -_tbb.dot(_tb));
-  if (_tbb.lengthSq() < 1e-10) {
-    _tbb.set(0, 0, 1).addScaledVector(_tb, -_tb.z);
-    if (_tbb.lengthSq() < 1e-6) _tbb.set(1, 0, 0).addScaledVector(_tb, -_tb.x);
+  let bx = pole.x - rx;
+  let by = pole.y - ry;
+  let bz = pole.z - rz;
+  let s = -(bx * tx + by * ty + bz * tz);
+  bx += tx * s;
+  by += ty * s;
+  bz += tz * s;
+  if (bx * bx + by * by + bz * bz < 1e-10) {
+    s = -tz;
+    bx = 0 + tx * s;
+    by = 0 + ty * s;
+    bz = 1 + tz * s;
+    if (bx * bx + by * by + bz * bz < 1e-6) {
+      s = -tx;
+      bx = 1 + tx * s;
+      by = 0 + ty * s;
+      bz = 0 + tz * s;
+    }
   }
-  _tbb.normalize();
-  outMid.copy(root).addScaledVector(_tb, x).addScaledVector(_tbb, h);
-  outEnd.copy(root).addScaledVector(_tb, d);
+  const kb = 1 / (Math.sqrt(bx * bx + by * by + bz * bz) || 1);
+  bx *= kb;
+  by *= kb;
+  bz *= kb;
+  outMid.x = rx + tx * x + bx * h;
+  outMid.y = ry + ty * x + by * h;
+  outMid.z = rz + tz * x + bz * h;
+  outEnd.x = rx + tx * d;
+  outEnd.y = ry + ty * d;
+  outEnd.z = rz + tz * d;
   _num[1] = dist / (l1 + l2);
 }
 
@@ -290,33 +323,41 @@ export class PoseParams {
 
   // this = lerp(this, p, t)
   blend(p, t) {
+    N[2] = t;
+    return this.blendN(p);
+  }
+
+  // blend with t in N[2] (per-frame callers: see N in ik.js); the lerps and
+  // slerps written out / through the N helpers
+  blendN(p) {
+    const t = N[2];
     if (t <= 0) return this;
     if (t >= 1) return this.copy(p);
-    const L = (a, b) => a + (b - a) * t;
-    this.pelvis.lerp(p.pelvis, t);
-    this.pelvisYaw = L(this.pelvisYaw, p.pelvisYaw);
-    this.pelvisPitch = L(this.pelvisPitch, p.pelvisPitch);
-    this.pelvisBend = L(this.pelvisBend, p.pelvisBend);
-    this.spineYaw = L(this.spineYaw, p.spineYaw);
-    this.spinePitch = L(this.spinePitch, p.spinePitch);
-    this.spineBend = L(this.spineBend, p.spineBend);
-    this.chestYaw = L(this.chestYaw, p.chestYaw);
-    this.chestPitch = L(this.chestPitch, p.chestPitch);
-    this.chestBend = L(this.chestBend, p.chestBend);
-    this.headPitch = L(this.headPitch, p.headPitch);
-    this.lookWeight = L(this.lookWeight, p.lookWeight);
-    this.girdleHit.lerp(p.girdleHit, t);
-    this.girdleOff.lerp(p.girdleOff, t);
-    this.racketPos.lerp(p.racketPos, t);
-    this.racketQuat.slerp(p.racketQuat, t);
-    this.gripQuat.slerp(p.gripQuat, t);
-    this.hitPole.lerp(p.hitPole, t);
-    this.offOnRacket = L(this.offOnRacket, p.offOnRacket);
-    this.offGripY = L(this.offGripY, p.offGripY);
-    this.offGripQuat.slerp(p.offGripQuat, t);
-    this.offHandPos.lerp(p.offHandPos, t);
-    this.offHandQuat.slerp(p.offHandQuat, t);
-    this.offPole.lerp(p.offPole, t);
+    N[0] = t;
+    vLerp(this.pelvis, p.pelvis);
+    this.pelvisYaw = this.pelvisYaw + (p.pelvisYaw - this.pelvisYaw) * t;
+    this.pelvisPitch = this.pelvisPitch + (p.pelvisPitch - this.pelvisPitch) * t;
+    this.pelvisBend = this.pelvisBend + (p.pelvisBend - this.pelvisBend) * t;
+    this.spineYaw = this.spineYaw + (p.spineYaw - this.spineYaw) * t;
+    this.spinePitch = this.spinePitch + (p.spinePitch - this.spinePitch) * t;
+    this.spineBend = this.spineBend + (p.spineBend - this.spineBend) * t;
+    this.chestYaw = this.chestYaw + (p.chestYaw - this.chestYaw) * t;
+    this.chestPitch = this.chestPitch + (p.chestPitch - this.chestPitch) * t;
+    this.chestBend = this.chestBend + (p.chestBend - this.chestBend) * t;
+    this.headPitch = this.headPitch + (p.headPitch - this.headPitch) * t;
+    this.lookWeight = this.lookWeight + (p.lookWeight - this.lookWeight) * t;
+    vLerp(this.girdleHit, p.girdleHit);
+    vLerp(this.girdleOff, p.girdleOff);
+    vLerp(this.racketPos, p.racketPos);
+    qSlerp(this.racketQuat, p.racketQuat);
+    qSlerp(this.gripQuat, p.gripQuat);
+    vLerp(this.hitPole, p.hitPole);
+    this.offOnRacket = this.offOnRacket + (p.offOnRacket - this.offOnRacket) * t;
+    this.offGripY = this.offGripY + (p.offGripY - this.offGripY) * t;
+    qSlerp(this.offGripQuat, p.offGripQuat);
+    vLerp(this.offHandPos, p.offHandPos);
+    qSlerp(this.offHandQuat, p.offHandQuat);
+    vLerp(this.offPole, p.offPole);
     return this;
   }
 }
@@ -377,7 +418,53 @@ const ELBOW_MAX_SPEED = 24; // rad/s fastest turn of the elbow about the shoulde
 const FOLD_REACH = 0.5; // wrist closer to the shoulder than this (x arm length) costs
 const CUP_TWIST = 100 * (Math.PI / 180); // most the forearm turns to cup a ball
 const CUP_TILT_OK = 25 * (Math.PI / 180); // palm this close to facing up is enough
-const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// (wrapAngle(a) = Math.atan2(Math.sin(a), Math.cos(a)) is written out where it
+// is used: see N in ik.js)
+// body-space offsets as vectors (copied, not .set() from numbers: see N in ik.js)
+const V_SPINE = new THREE.Vector3(0, DIM.pelvisToSpine, 0);
+const V_CHEST = new THREE.Vector3(0, DIM.spineToChest, 0);
+const V_NECK = new THREE.Vector3(DIM.chestToNeck[0], DIM.chestToNeck[1], DIM.chestToNeck[2]);
+const V_HEAD = new THREE.Vector3(DIM.neckToHead[0], DIM.neckToHead[1], DIM.neckToHead[2]);
+const V_SHOULDER_HIT = new THREE.Vector3(DIM.shoulder[0], DIM.shoulder[1], DIM.shoulder[2]);
+const V_SHOULDER_OFF = new THREE.Vector3(-DIM.shoulder[0], DIM.shoulder[1], DIM.shoulder[2]);
+const V_PALM = new THREE.Vector3(DIM.palm[0], DIM.palm[1], DIM.palm[2]);
+const V_BALL_IN_HAND = new THREE.Vector3(DIM.ballInHand[0], DIM.ballInHand[1], DIM.ballInHand[2]);
+const V_GRIP = new THREE.Vector3(0, RACKET_GRIP_Y, 0);
+const V_HEAD_C = new THREE.Vector3(0, RACKET_HEAD_Y, 0);
+const V_HIP = [new THREE.Vector3(DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2]), new THREE.Vector3(-1 * DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2])];
+
+// SkeletonSolver.footQuat with the pitch in N[1]
+function footQuatN(foot, out) {
+  let vx = foot.dir.x;
+  let vy = 0;
+  let vz = foot.dir.z;
+  if (vx * vx + vy * vy + vz * vz < 1e-8) {
+    vx = 0;
+    vy = 0;
+    vz = 1;
+  }
+  const k = 1 / (Math.sqrt(vx * vx + vy * vy + vz * vz) || 1);
+  vx *= k;
+  vy *= k;
+  vz *= k;
+  N[0] = Math.atan2(vx, vz);
+  qAxisAngle(_qYaw, _Y);
+  N[0] = N[1];
+  qAxisAngle(_qPitch, _X);
+  return out.copy(_qYaw).multiply(_qPitch);
+}
+
+// _ax = unit direction shoulder -> target (or straight down)
+function setAxis(shoulder, target) {
+  _ax.subVectors(target, shoulder);
+  const axLen = Math.sqrt(_ax.x * _ax.x + _ax.y * _ax.y + _ax.z * _ax.z);
+  if (axLen > 1e-6) {
+    const k = 1 / axLen;
+    _ax.x *= k;
+    _ax.y *= k;
+    _ax.z *= k;
+  } else _ax.set(0, -1, 0);
+}
 
 // Legs and pelvis height.
 export const LEG_REACH = (DIM.thigh + DIM.shin) * 0.985; // hip to ankle with a soft knee
@@ -394,6 +481,8 @@ const HEEL_RATE = 9; // rad/s: fastest the drawn heel lift changes
 // heel lift every supporting foot may use (the owner sets JUMP_HEEL[0]
 // through a jump's leg drive: up onto the toes before take-off)
 export const JUMP_HEEL = new Float64Array(1);
+// SkeletonSolver.legDropInto() writes its result here
+export const LEG_DROP = new Float64Array(1);
 const _feet = [null, null];
 export const PELVIS_VMAX = 1.0; // m/s: default pelvis rate limit (1.1 cm a frame at 90 Hz)
 const _qPel = new THREE.Quaternion();
@@ -412,11 +501,11 @@ const _tq2 = new THREE.Quaternion();
 const _tv = new THREE.Vector3();
 export function chestFrame(p, outPos, outQuat) {
   quatPelvis(p, _tq);
-  _tv.set(0, DIM.pelvisToSpine, 0).applyQuaternion(_tq);
+  _tv.copy(V_SPINE).applyQuaternion(_tq);
   outPos.copy(p.pelvis).add(_tv);
   quatSpine(p, _tq2);
   _tq.multiply(_tq2);
-  _tv.set(0, DIM.spineToChest, 0).applyQuaternion(_tq);
+  _tv.copy(V_CHEST).applyQuaternion(_tq);
   outPos.add(_tv);
   quatChest(p, _tq2);
   return outQuat.copy(_tq).multiply(_tq2);
@@ -427,7 +516,10 @@ const _tq3 = new THREE.Quaternion();
 export function shoulderOf(p, side, out) {
   const g = side > 0 ? p.girdleHit : p.girdleOff;
   chestFrame(p, out, _tq3);
-  _tv.set(side * DIM.shoulder[0] + g.x, DIM.shoulder[1] + g.y, DIM.shoulder[2] + g.z).applyQuaternion(_tq3);
+  _tv.x = side * DIM.shoulder[0] + g.x;
+  _tv.y = DIM.shoulder[1] + g.y;
+  _tv.z = DIM.shoulder[2] + g.z;
+  _tv.applyQuaternion(_tq3);
   return out.add(_tv);
 }
 
@@ -466,6 +558,8 @@ export class SkeletonSolver {
     this.swivel = [0, 0];
     this.wristExcess = [0, 0];
     this.dt = 1 / 60; // set by the owner before solve(): swivel smoothing
+    this.headYaw = 0; // look direction relative to the chest (see solve)
+    this.headPitch = 0;
     this.offCup = 0; // 0..1 the off hand cups a ball: palm turned up about the ball
     this.psi = [0, 0]; // regrip angle per hand (hand turned about the racket axis)
     this.prevElbow = [new THREE.Vector3(), new THREE.Vector3()]; // last elbow - shoulder
@@ -490,7 +584,15 @@ export class SkeletonSolver {
     // (0, ankleHeight, -footBall) in the foot frame, pitched about the ball
     const y = DIM.ankleHeight * c + DIM.footBall * s;
     const z = DIM.ankleHeight * s - DIM.footBall * c;
-    return out.copy(foot.ball).addScaledVector(foot.dir, z).setY(foot.ball.y + y);
+    // out.copy(foot.ball).addScaledVector(foot.dir, z).setY(foot.ball.y + y)
+    const b = foot.ball;
+    const d = foot.dir;
+    const ox = b.x + d.x * z;
+    const oz = b.z + d.z * z;
+    out.x = ox;
+    out.y = b.y + y;
+    out.z = oz;
+    return out;
   }
 
   // How far the pelvis must come down so both legs reach their ankles.
@@ -503,13 +605,18 @@ export class SkeletonSolver {
   // roll up onto its toes (toe-off) rather than pull the hips down; solve()
   // then lifts that heel just enough.
   static legDrop(p, ankles, pelvisQuat, support = null, feet = null) {
+    SkeletonSolver.legDropInto(p, ankles, pelvisQuat, support, feet);
+    return LEG_DROP[0];
+  }
+  // legDrop with the result in LEG_DROP[0] (per-frame callers: see N in ik.js)
+  static legDropInto(p, ankles, pelvisQuat, support, feet) {
     const legMax = LEG_REACH;
     let drop = 0;
     for (let i = 0; i < 2; i++) {
       const w = support ? support[i] : 1;
       if (!(w > 0)) continue;
       const side = i === 0 ? 1 : -1;
-      _hip.set(side * DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2]).applyQuaternion(pelvisQuat).add(p.pelvis);
+      _hip.copy(V_HIP[i]).applyQuaternion(pelvisQuat).add(p.pelvis);
       const a = ankles[i];
       let dx = _hip.x - a.x;
       let dz = _hip.z - a.z;
@@ -518,7 +625,9 @@ export class SkeletonSolver {
         const f = feet[i];
         // how far the ankle trails the hip along the foot
         const behind = dx * f.dir.x + dz * f.dir.z;
-        const allow = Math.max(HEEL_REACH * smooth01((behind - 0.1) / 0.3), JUMP_HEEL[0]);
+        let u = (behind - 0.1) / 0.3; // smooth01, written out
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const allow = Math.max(HEEL_REACH * (u * u * (3 - 2 * u)), JUMP_HEEL[0]);
         if (allow > f.pitch + 0.02) {
           _fp.ball.copy(f.ball);
           _fp.dir.copy(f.dir);
@@ -535,7 +644,7 @@ export class SkeletonSolver {
       const d = (_hip.y - maxY) * w;
       if (d > drop) drop = d;
     }
-    return drop;
+    LEG_DROP[0] = drop;
   }
 
   // Final pelvis height for this frame (sets this.pelvisY): the layers'
@@ -544,46 +653,49 @@ export class SkeletonSolver {
   // no lag while the target moves slower than that, so authored motion
   // (knee bends, the serve's leg drive) is followed exactly; what it removes
   // is any step a layer change or a foot landing would put into one frame.
-  // snap: take the target as is (first frame, teleport).
-  preparePelvis(p, footHit, footOff, support, dt, snap) {
+  // snap: take the target as is (first frame, teleport). The frame time is
+  // this.dt (set by the owner). (Returns nothing: read this.pelvisY. A
+  // double passed to or returned from a call is boxed, see N in ik.js.)
+  preparePelvis(p, footHit, footOff, support, snap) {
+    const dt = this.dt;
     SkeletonSolver.ankleOf(footHit, this.ankles[0]);
     SkeletonSolver.ankleOf(footOff, this.ankles[1]);
     quatPelvis(p, _qPel);
     this.support = support;
     _feet[0] = footHit;
     _feet[1] = footOff;
-    let target = p.pelvis.y - SkeletonSolver.legDrop(p, this.ankles, _qPel, support, _feet);
-    if (target < PELVIS_FLOOR) target = PELVIS_FLOOR;
+    SkeletonSolver.legDropInto(p, this.ankles, _qPel, support, _feet);
+    // (max, not `if (t < F) t = F`: a bare constant as a phi input is boxed)
+    const target = Math.max(p.pelvis.y - LEG_DROP[0], PELVIS_FLOOR);
     this.pelvisTarget = target;
     if (snap || !this.pelvisInit || !(dt > 0)) {
       if (snap || !this.pelvisInit) this.pelvisY = target;
       this.pelvisInit = true;
-      return this.pelvisY;
+      return;
     }
     const lim = this.pelvisVMax * dt;
     const d = target - this.pelvisY;
     this.pelvisY += d > lim ? lim : d < -lim ? -lim : d;
-    return this.pelvisY;
   }
 
   static footQuat(foot, out, pitch = foot.pitch) {
-    _v.set(foot.dir.x, 0, foot.dir.z);
-    if (_v.lengthSq() < 1e-8) _v.set(0, 0, 1);
-    _v.normalize();
-    _qYaw.setFromAxisAngle(_Y, Math.atan2(_v.x, _v.z));
-    _qPitch.setFromAxisAngle(_X, pitch);
-    return out.copy(_qYaw).multiply(_qPitch);
+    N[1] = pitch;
+    return footQuatN(foot, out);
   }
 
-  // headYaw/headPitch: look direction relative to the chest (already limited)
+  // headYaw/headPitch: look direction relative to the chest (already
+  // limited). Per-frame owners leave them out and set this.headYaw /
+  // this.headPitch instead (doubles passed as arguments are boxed).
   solve(p, footHit, footOff, headYaw, headPitch) {
+    if (headYaw !== undefined) this.headYaw = headYaw;
+    if (headPitch !== undefined) this.headPitch = headPitch;
     const pos = this.pos;
     const quat = this.quat;
 
     // --- feet first: the pelvis may not sit higher than the legs can reach
     // (the owner normally ran preparePelvis with the feet's support weights
     // and its frame time; standalone use: both feet support, no limiter)
-    if (!this.prepared) this.preparePelvis(p, footHit, footOff, null, 0, true);
+    if (!this.prepared) this.preparePelvis(p, footHit, footOff, null, true);
     this.prepared = false;
     quatPelvis(p, quat[BONE.pelvis]);
     pos[BONE.pelvis].copy(p.pelvis);
@@ -594,10 +706,10 @@ export class SkeletonSolver {
     const QP = quat[BONE.pelvis];
     quatSpine(p, _q);
     quat[BONE.spine].copy(QP).multiply(_q);
-    pos[BONE.spine].set(0, DIM.pelvisToSpine, 0).applyQuaternion(QP).add(P);
+    pos[BONE.spine].copy(V_SPINE).applyQuaternion(QP).add(P);
     quatChest(p, _q);
     quat[BONE.chest].copy(quat[BONE.spine]).multiply(_q);
-    pos[BONE.chest].set(0, DIM.spineToChest, 0).applyQuaternion(quat[BONE.spine]).add(pos[BONE.spine]);
+    pos[BONE.chest].copy(V_CHEST).applyQuaternion(quat[BONE.spine]).add(pos[BONE.spine]);
     const C = pos[BONE.chest];
     const QC = quat[BONE.chest];
     // twist helpers (see BONE.waist / BONE.belly)
@@ -606,22 +718,22 @@ export class SkeletonSolver {
     pos[BONE.belly].copy(C);
     quat[BONE.belly].copy(quat[BONE.spine]).slerp(QC, 0.5);
     // neck takes 40% of the look, head the rest
-    YPR[0] = headYaw * 0.4;
-    YPR[1] = headPitch * 0.4;
+    YPR[0] = this.headYaw * 0.4;
+    YPR[1] = this.headPitch * 0.4;
     YPR[2] = 0;
     quatYPRBuffered(_q);
     quat[BONE.neck].copy(QC).multiply(_q);
-    pos[BONE.neck].set(DIM.chestToNeck[0], DIM.chestToNeck[1], DIM.chestToNeck[2]).applyQuaternion(QC).add(C);
-    YPR[0] = headYaw * 0.6;
-    YPR[1] = headPitch * 0.6;
+    pos[BONE.neck].copy(V_NECK).applyQuaternion(QC).add(C);
+    YPR[0] = this.headYaw * 0.6;
+    YPR[1] = this.headPitch * 0.6;
     YPR[2] = 0;
     quatYPRBuffered(_q);
     quat[BONE.head].copy(quat[BONE.neck]).multiply(_q);
-    pos[BONE.head].set(DIM.neckToHead[0], DIM.neckToHead[1], DIM.neckToHead[2]).applyQuaternion(quat[BONE.neck]).add(pos[BONE.neck]);
+    pos[BONE.head].copy(V_HEAD).applyQuaternion(quat[BONE.neck]).add(pos[BONE.neck]);
 
     // --- shoulders
-    this.shoulderHit.set(DIM.shoulder[0], DIM.shoulder[1], DIM.shoulder[2]).add(p.girdleHit).applyQuaternion(QC).add(C);
-    this.shoulderOff.set(-DIM.shoulder[0], DIM.shoulder[1], DIM.shoulder[2]).add(p.girdleOff).applyQuaternion(QC).add(C);
+    this.shoulderHit.copy(V_SHOULDER_HIT).add(p.girdleHit).applyQuaternion(QC).add(C);
+    this.shoulderOff.copy(V_SHOULDER_OFF).add(p.girdleOff).applyQuaternion(QC).add(C);
 
     // --- hitting arm: hand follows the racket. To keep the wrist inside its
     // range the hand may turn about the handle (psi, a regrip) and the elbow
@@ -631,69 +743,78 @@ export class SkeletonSolver {
     A0.G.copy(p.gripQuat);
     A0.grip.copy(p.racketPos);
     A0.w = 1;
-    this.hitReach = this.armIK(0, this.shoulderHit, p.hitPole, this.elbowHit, _v2);
+    this.armIK(0, this.shoulderHit, p.hitPole, this.elbowHit, _v2); // sets this.hitReach
     const qHand = quat[BONE.handHit];
     pos[BONE.handHit].copy(_v2);
     // racket rides in the actual hand (identical to the target when reachable;
     // the palm point lies on the racket axis whatever psi is)
     this.racketQuat.copy(p.racketQuat);
-    _v.set(DIM.palm[0], DIM.palm[1], DIM.palm[2]).applyQuaternion(qHand).add(_v2); // grip point
-    this.racketOrigin.copy(_v).addScaledVector(_v3.set(0, RACKET_GRIP_Y, 0).applyQuaternion(this.racketQuat), -1);
-    this.racketHead.set(0, RACKET_HEAD_Y, 0).applyQuaternion(this.racketQuat).add(this.racketOrigin);
+    _v.copy(V_PALM).applyQuaternion(qHand).add(_v2); // grip point
+    this.racketOrigin.copy(_v).addScaledVector(_v3.copy(V_GRIP).applyQuaternion(this.racketQuat), -1);
+    this.racketHead.copy(V_HEAD_C).applyQuaternion(this.racketQuat).add(this.racketOrigin);
 
     // --- off arm: free target (ball point) or a hold on the racket
-    const w = clamp(p.offOnRacket, 0, 1);
+    const ow = p.offOnRacket;
+    const w = ow < 0 ? 0 : ow > 1 ? 1 : ow;
     const A1 = this.arm[1];
     A1.w = w;
     A1.qFree.copy(p.offHandQuat);
     A1.ball.copy(p.offHandPos);
-    A1.free.copy(p.offHandPos).sub(_v.set(DIM.ballInHand[0], DIM.ballInHand[1], DIM.ballInHand[2]).applyQuaternion(A1.qFree));
+    A1.free.copy(p.offHandPos).sub(_v.copy(V_BALL_IN_HAND).applyQuaternion(A1.qFree));
     if (w > 0) {
       A1.R.copy(this.racketQuat);
       A1.G.copy(p.offGripQuat);
-      A1.grip.set(0, p.offGripY, 0).applyQuaternion(this.racketQuat).add(this.racketOrigin);
+      A1.grip.x = 0;
+      A1.grip.y = p.offGripY;
+      A1.grip.z = 0;
+      A1.grip.applyQuaternion(this.racketQuat).add(this.racketOrigin);
     }
-    this.offReach = this.armIK(1, this.shoulderOff, p.offPole, this.elbowOff, _v2);
+    this.armIK(1, this.shoulderOff, p.offPole, this.elbowOff, _v2); // sets this.offReach
     pos[BONE.handOff].copy(_v2);
-    this.ballPoint.set(DIM.ballInHand[0], DIM.ballInHand[1], DIM.ballInHand[2]).applyQuaternion(quat[BONE.handOff]).add(_v2);
+    this.ballPoint.copy(V_BALL_IN_HAND).applyQuaternion(quat[BONE.handOff]).add(_v2);
 
     // --- legs
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? 1 : -1;
       const foot = i === 0 ? footHit : footOff;
-      const bT = i === 0 ? BONE.thighHit : BONE.thighOff;
-      _hip.set(side * DIM.hipOffset[0], DIM.hipOffset[1], DIM.hipOffset[2]).applyQuaternion(QP).add(P);
+      _hip.copy(V_HIP[i]).applyQuaternion(QP).add(P);
       const a = this.ankles[i];
       // a leg that cannot reach its foot (the pelvis is held up by the floor
       // or the rate limit) rolls the foot up onto its toes about the ball of
       // the foot, which stays where it is planted
       // (feet that bear weight only; the extra lift is rate-limited so the
       // drawn ankle never jumps)
+      // (distances through vDistance -> N[3]: see N in ik.js)
       let need = foot.pitch;
       const sup = this.support ? this.support[i] : 1;
-      if (sup > 0.5 && _hip.distanceTo(a) > LEG_FULL && need < HEEL_MAX) {
+      vDistance(_hip, a);
+      if (sup > 0.5 && N[3] > LEG_FULL && need < HEEL_MAX) {
         _fp.ball.copy(foot.ball);
         _fp.dir.copy(foot.dir);
         _fp.pitch = HEEL_MAX;
         SkeletonSolver.ankleOf(_fp, _ka);
-        if (_hip.distanceTo(_ka) <= LEG_FULL) {
+        vDistance(_hip, _ka);
+        if (N[3] <= LEG_FULL) {
           let lo = need;
-          let hi = HEEL_MAX;
+          let hi = _fp.pitch; // = HEEL_MAX (a bare constant as a phi input is boxed)
           for (let it = 0; it < 7; it++) {
             _fp.pitch = (lo + hi) * 0.5;
             SkeletonSolver.ankleOf(_fp, _ka);
-            if (_hip.distanceTo(_ka) > LEG_FULL) lo = _fp.pitch;
+            vDistance(_hip, _ka);
+            if (N[3] > LEG_FULL) lo = _fp.pitch;
             else hi = _fp.pitch;
           }
           need = hi;
         } else {
           // cannot reach at all: the lift that brings the ankle closest
-          let bestD = _hip.distanceTo(a);
+          vDistance(_hip, a);
+          let bestD = N[3];
           const p0 = need;
           for (let k = 1; k <= 4; k++) {
             _fp.pitch = p0 + ((HEEL_MAX - p0) * k) / 4;
             SkeletonSolver.ankleOf(_fp, _ka);
-            const d = _hip.distanceTo(_ka);
+            vDistance(_hip, _ka);
+            const d = N[3];
             if (d < bestD) {
               bestD = d;
               need = _fp.pitch;
@@ -702,7 +823,12 @@ export class SkeletonSolver {
         }
       }
       let extra = need - foot.pitch;
-      if (this.dt < 0.5) extra = clamp(extra, this.heelExtra[i] - HEEL_RATE * this.dt, this.heelExtra[i] + 2.2 * HEEL_RATE * this.dt);
+      if (this.dt < 0.5) {
+        // clamp(extra, lo, hi), written out
+        const lo = this.heelExtra[i] - HEEL_RATE * this.dt;
+        const hi = this.heelExtra[i] + 2.2 * HEEL_RATE * this.dt;
+        extra = extra < lo ? lo : extra > hi ? hi : extra;
+      }
       if (extra < 0) extra = 0;
       this.heelExtra[i] = extra;
       const pitch = foot.pitch + extra;
@@ -716,8 +842,9 @@ export class SkeletonSolver {
       // knee points along the foot, a little outward
       _pole.addVectors(_hip, a).multiplyScalar(0.5).addScaledVector(foot.dir, 0.6);
       _pole.x += side * 0.08;
-      solveTwoBone(_hip, a, DIM.thigh, DIM.shin, _pole, _mid, _end);
-      this.ankleErr[i] = _end.distanceTo(a);
+      twoBone(_hip, a, 1, _pole, _mid, _end);
+      vDistance(_end, a);
+      this.ankleErr[i] = N[3];
       if (_mid.y < KNEE_FLOOR) this.liftKnee(side, _hip, _end, _mid, _pole);
       this.knees[i].copy(_mid);
       this.hips[i].copy(_hip);
@@ -734,43 +861,64 @@ export class SkeletonSolver {
       this.setLimb(bT + 1, this.knees[i], this.ends[i], this.poles[i], 1);
       // foot at the reached ankle
       pos[bT + 2].copy(this.ends[i]);
-      SkeletonSolver.footQuat(foot, quat[bT + 2], this.footPitch[i]);
+      N[1] = this.footPitch[i];
+      footQuatN(foot, quat[bT + 2]);
     }
   }
 
   separateKnees() {
     const K = this.knees;
-    const d0 = K[0].distanceTo(K[1]);
+    vDistance(K[0], K[1]);
+    const d0 = N[3];
     if (d0 >= KNEE_GAP) return;
     // away from the other knee; (nearly) coincident: along the pelvis's
     // lateral axis
     _ku.subVectors(K[0], K[1]);
     if (d0 < 1e-4) _ku.set(1, 0, 0).applyQuaternion(this.quat[BONE.pelvis]);
     _ku.y = 0;
-    if (_ku.lengthSq() < 1e-8) return;
-    _ku.normalize();
+    if (_ku.x * _ku.x + _ku.y * _ku.y + _ku.z * _ku.z < 1e-8) return;
+    vNormalize(_ku);
     const push = (KNEE_GAP - d0) * 0.5;
     for (let i = 0; i < 2; i++) {
       const sgn = i === 0 ? 1 : -1;
       const knee = K[i];
-      _ka.subVectors(this.ends[i], this.hips[i]);
-      const L = _ka.length();
+      const hip = this.hips[i];
+      _ka.subVectors(this.ends[i], hip);
+      const L = Math.sqrt(_ka.x * _ka.x + _ka.y * _ka.y + _ka.z * _ka.z);
       if (L < 1e-6) continue;
-      _ka.divideScalar(L);
-      _kc.copy(this.hips[i]).addScaledVector(_ka, _kw.subVectors(knee, this.hips[i]).dot(_ka));
+      let k = 1 / L;
+      _ka.x *= k;
+      _ka.y *= k;
+      _ka.z *= k;
+      _kw.subVectors(knee, hip);
+      const s = _kw.x * _ka.x + _kw.y * _ka.y + _kw.z * _ka.z;
+      _kc.x = hip.x + _ka.x * s;
+      _kc.y = hip.y + _ka.y * s;
+      _kc.z = hip.z + _ka.z * s;
       _kw.subVectors(knee, _kc);
-      const h = _kw.length();
+      const h = Math.sqrt(_kw.x * _kw.x + _kw.y * _kw.y + _kw.z * _kw.z);
       if (h < 0.02) continue;
       // the knee's tangent on its circle about the axis, and the turn that
       // moves it `push` along the away direction
-      _kt.crossVectors(_ka, _kw).divideScalar(h);
-      const along = _kt.dot(_ku) * sgn;
+      _kt.crossVectors(_ka, _kw);
+      k = 1 / h;
+      _kt.x *= k;
+      _kt.y *= k;
+      _kt.z *= k;
+      const along = (_kt.x * _ku.x + _kt.y * _ku.y + _kt.z * _ku.z) * sgn;
       if (Math.abs(along) < 0.15) continue;
-      const th = clamp((push / along) / h, -0.6, 0.6);
+      let th = (push / along) / h;
+      th = th < -0.6 ? -0.6 : th > 0.6 ? 0.6 : th;
       const c = Math.cos(th);
       const sn = Math.sin(th);
-      _kw.divideScalar(h);
-      knee.copy(_kc).addScaledVector(_kw, h * c).addScaledVector(_kt, h * sn);
+      _kw.x *= k;
+      _kw.y *= k;
+      _kw.z *= k;
+      const hc = h * c;
+      const hs = h * sn;
+      knee.x = _kc.x + _kw.x * hc + _kt.x * hs;
+      knee.y = _kc.y + _kw.y * hc + _kt.y * hs;
+      knee.z = _kc.z + _kw.z * hc + _kt.z * hs;
       if (knee.y < KNEE_FLOOR) knee.y = Math.max(knee.y, KNEE_FLOOR - 0.02);
       this.poles[i].copy(knee).sub(_kc).add(knee);
     }
@@ -781,35 +929,50 @@ export class SkeletonSolver {
   // goes). Rewrites knee and pole (a point on the side the knee bends to).
   liftKnee(side, hip, ankle, knee, pole) {
     _ka.subVectors(ankle, hip);
-    const L = _ka.length();
+    const L = Math.sqrt(_ka.x * _ka.x + _ka.y * _ka.y + _ka.z * _ka.z);
     if (L < 1e-6) return;
-    _ka.divideScalar(L);
-    _kc.copy(hip).addScaledVector(_ka, _ku.subVectors(knee, hip).dot(_ka)); // circle centre
+    let k = 1 / L;
+    _ka.x *= k;
+    _ka.y *= k;
+    _ka.z *= k;
+    _ku.subVectors(knee, hip);
+    const s = _ku.x * _ka.x + _ku.y * _ka.y + _ku.z * _ka.z;
+    _kc.x = hip.x + _ka.x * s; // circle centre
+    _kc.y = hip.y + _ka.y * s;
+    _kc.z = hip.z + _ka.z * s;
     _ku.subVectors(knee, _kc);
-    const h = _ku.length();
+    const h = Math.sqrt(_ku.x * _ku.x + _ku.y * _ku.y + _ku.z * _ku.z);
     if (h < 1e-6) return;
-    _ku.divideScalar(h);
+    k = 1 / h;
+    _ku.x *= k;
+    _ku.y *= k;
+    _ku.z *= k;
     _kw.crossVectors(_ka, _ku); // knee(th) = c + h (cos th u + sin th w)
     const A = _ku.y;
     const B = _kw.y;
     const Rr = Math.sqrt(A * A + B * B);
     if (Rr < 1e-6) return;
-    const k = (KNEE_FLOOR - _kc.y) / h;
+    const kk = (KNEE_FLOOR - _kc.y) / h;
     const base = Math.atan2(B, A); // the highest knee
     let th;
-    if (k >= Rr) th = base;
+    if (kk >= Rr) th = base;
     else {
-      const off = Math.acos(clamp(k / Rr, -1, 1));
-      const t1 = wrapAngle(base - off);
-      const t2 = wrapAngle(base + off);
+      const r = kk / Rr;
+      const off = Math.acos(r < -1 ? -1 : r > 1 ? 1 : r);
+      const a1 = base - off;
+      const a2 = base + off;
+      const t1 = Math.atan2(Math.sin(a1), Math.cos(a1)); // wrapAngle
+      const t2 = Math.atan2(Math.sin(a2), Math.cos(a2));
       // prefer the solution that turns the knee outward (body +x side * side)
       const x1 = side * (Math.cos(t1) * _ku.x + Math.sin(t1) * _kw.x);
       const x2 = side * (Math.cos(t2) * _ku.x + Math.sin(t2) * _kw.x);
       th = x1 >= x2 ? t1 : t2;
     }
-    const c = Math.cos(th);
-    const s = Math.sin(th);
-    knee.copy(_kc).addScaledVector(_ku, h * c).addScaledVector(_kw, h * s);
+    const hc = h * Math.cos(th);
+    const hs = h * Math.sin(th);
+    knee.x = _kc.x + _ku.x * hc + _kw.x * hs;
+    knee.y = _kc.y + _ku.y * hc + _kw.y * hs;
+    knee.z = _kc.z + _ku.z * hc + _kw.z * hs;
     pole.copy(knee).sub(_kc).add(knee);
   }
 
@@ -819,13 +982,21 @@ export class SkeletonSolver {
   handFor(i, outQ, outT) {
     const A = this.arm[i];
     if (A.w > 0) {
-      _hq.setFromAxisAngle(_Y, _P[14]);
+      N[0] = _P[14];
+      qAxisAngle(_hq, _Y);
       outQ.copy(A.R).multiply(_hq).multiply(_hq2.copy(A.G).invert());
-      outT.copy(A.grip).sub(_hv.set(DIM.palm[0], DIM.palm[1], DIM.palm[2]).applyQuaternion(outQ));
+      outT.copy(A.grip).sub(_hv.copy(V_PALM).applyQuaternion(outQ));
       if (A.w < 1) {
-        outT.sub(A.free).multiplyScalar(A.w).add(A.free);
+        // outT.sub(A.free).multiplyScalar(A.w).add(A.free), outQ = slerp(qFree, outQ, w)
+        const w = A.w;
+        outT.sub(A.free);
+        outT.x *= w;
+        outT.y *= w;
+        outT.z *= w;
+        outT.add(A.free);
         _hq.copy(outQ);
-        outQ.copy(A.qFree).slerp(_hq, A.w);
+        N[0] = w;
+        qSlerp(outQ.copy(A.qFree), _hq);
       }
     } else {
       outQ.copy(A.qFree);
@@ -839,10 +1010,7 @@ export class SkeletonSolver {
   // current side first), else the least bad. Writes _swOut = [angle, excess].
   // Also leaves the swivel axis in _ax.
   bestSwivel(i, shoulder, target, q) {
-    _ax.subVectors(target, shoulder);
-    const axLen = _ax.length();
-    if (axLen > 1e-6) _ax.divideScalar(axLen);
-    else _ax.set(0, -1, 0);
+    setAxis(shoulder, target);
     prepareSwivel(shoulder, target, q, _pb);
     let best = 0;
     let bestE = Infinity;
@@ -886,30 +1054,34 @@ export class SkeletonSolver {
   // A free off hand cups a ball palm-up (turning about the forearm, keeping
   // the ball point) and, if still beyond the range, is re-aimed about its
   // ball point. The forearm rolls with the hand (pronation / supination).
-  // Writes both arm bones and the hand bone's orientation.
+  // Writes both arm bones and the hand bone's orientation, and the reach
+  // (|shoulder - wrist target| / arm length) to this.hitReach / offReach.
+  // (No double crosses a call here: helpers take scalars through _P / N and
+  // hand them back through _num / N, see N in ik.js.)
   armIK(i, shoulder, poleDir, outElbow, outWrist) {
     const A = this.arm[i];
     const bU = i === 0 ? BONE.upperArmHit : BONE.upperArmOff;
     const bF = bU + 1;
     const qH = this.quat[bU + 2];
-    _pb.copy(poleDir).normalize().multiplyScalar(0.5); // pole offset from the shoulder
+    vNormalize(_pb.copy(poleDir)).multiplyScalar(0.5); // pole offset from the shoulder
     const lmax = (DIM.upperArm + DIM.forearm) * 0.9995;
     const dt = Math.max(0, this.dt);
     // 1. regrip angle and swivel
     const psi0 = this.psi[i];
     const step = A.w > 0 ? Math.min(Math.PI, PSI_RATE * dt) / PSI_N : 0;
-    const home = wrapAngle(psi0) > 0 ? -1 : 1; // try toward the authored grip first
+    const home = Math.atan2(Math.sin(psi0), Math.cos(psi0)) > 0 ? -1 : 1; // try toward the authored grip first
     let bestCost = Infinity;
     let bestPsi = psi0;
     let bestSw = this.swivel[i];
     for (let k = 0; k <= (step > 0 ? 2 * PSI_N : 0); k++) {
       const d = k === 0 ? 0 : (k & 1 ? home : -home) * Math.ceil(k / 2) * step;
       const cand = psi0 + d;
-      const base = PSI_MOVE * Math.abs(d) + PSI_HOME * Math.abs(wrapAngle(cand));
+      const base = PSI_MOVE * Math.abs(d) + PSI_HOME * Math.abs(Math.atan2(Math.sin(cand), Math.cos(cand)));
       if (base >= bestCost) continue;
       _P[14] = cand;
       this.handFor(i, _qc, _tc);
-      const dS = _tc.distanceTo(shoulder);
+      vDistance(_tc, shoulder);
+      const dS = N[3];
       const far = dS - lmax;
       const r = this.bestSwivel(i, shoulder, _tc, _qc);
       let cost = base + SW_COST * Math.abs(r[0]);
@@ -928,11 +1100,13 @@ export class SkeletonSolver {
       // stuck outside the range: head for the nearest regrip that works
       let bestD = Infinity;
       for (let k = 1; k < 12; k++) {
-        const d = wrapAngle((k * Math.PI) / 6);
+        const a = (k * Math.PI) / 6;
+        const d = Math.atan2(Math.sin(a), Math.cos(a));
         if (Math.abs(d) >= bestD) continue;
         _P[14] = psi0 + d;
         this.handFor(i, _qc, _tc);
-        if (_tc.distanceTo(shoulder) > lmax) continue;
+        vDistance(_tc, shoulder);
+        if (N[3] > lmax) continue;
         if (this.bestSwivel(i, shoulder, _tc, _qc)[1] <= 0) bestD = Math.abs(d) * Math.sign(d);
       }
       if (bestD < Infinity) {
@@ -943,7 +1117,7 @@ export class SkeletonSolver {
         bestSw = this.bestSwivel(i, shoulder, _tc, _qc)[0];
       }
     }
-    this.psi[i] = wrapAngle(bestPsi);
+    this.psi[i] = Math.atan2(Math.sin(bestPsi), Math.cos(bestPsi));
     // smooth the swivel (elbowPole also limits how fast the elbow turns)
     this.swivel[i] += (bestSw - this.swivel[i]) * (1 - Math.exp(-SW_RATE * dt));
     // 2. solve; a free hand gets the cup turn and re-aim passes
@@ -952,41 +1126,50 @@ export class SkeletonSolver {
     for (let pass = 0; pass < 3; pass++) {
       _P[14] = this.psi[i];
       this.handFor(i, qH, _tc);
-      _ax.subVectors(_tc, shoulder);
-      const axLen = _ax.length();
-      if (axLen > 1e-6) _ax.divideScalar(axLen);
-      else _ax.set(0, -1, 0);
-      this.elbowPole(i, shoulder, dt);
-      twoBone(shoulder, _tc, DIM.upperArm, DIM.forearm, _pt, outElbow, outWrist);
+      setAxis(shoulder, _tc);
+      this.elbowPole(i, shoulder);
+      twoBone(shoulder, _tc, 0, _pt, outElbow, outWrist);
       reach = _num[1];
       _fd.subVectors(outWrist, outElbow);
       wristExcessInto(_fd, qH);
       const ex = _num[0];
       this.wristExcess[i] = ex;
       if (!(free > 0) || pass === 2) break;
-      _fd.normalize();
+      vNormalize(_fd);
       if (pass === 0 && this.offCup > 0) {
         // palm up under the ball: turn the free hand about the forearm
         _hz.set(0, 0, 1).applyQuaternion(A.qFree);
-        _hz.addScaledVector(_fd, -_hz.dot(_fd));
-        _e1.copy(_UP).addScaledVector(_fd, -_fd.y);
-        if (_hz.lengthSq() > 1e-8 && _e1.lengthSq() > 1e-8) {
-          _hz.normalize();
-          _e1.normalize();
-          let a = Math.atan2(_e2.crossVectors(_hz, _e1).dot(_fd), _hz.dot(_e1));
-          a = clamp(a, -CUP_TWIST, CUP_TWIST) * this.offCup;
-          _qa.setFromAxisAngle(_fd, a);
+        // _hz.addScaledVector(_fd, -_hz.dot(_fd)); _e1.copy(_UP).addScaledVector(_fd, -_fd.y)
+        let s = -(_hz.x * _fd.x + _hz.y * _fd.y + _hz.z * _fd.z);
+        _hz.x += _fd.x * s;
+        _hz.y += _fd.y * s;
+        _hz.z += _fd.z * s;
+        s = -_fd.y;
+        _e1.x = _UP.x + _fd.x * s;
+        _e1.y = _UP.y + _fd.y * s;
+        _e1.z = _UP.z + _fd.z * s;
+        if (_hz.x * _hz.x + _hz.y * _hz.y + _hz.z * _hz.z > 1e-8 && _e1.x * _e1.x + _e1.y * _e1.y + _e1.z * _e1.z > 1e-8) {
+          vNormalize(_hz);
+          vNormalize(_e1);
+          _e2.crossVectors(_hz, _e1);
+          let a = Math.atan2(_e2.x * _fd.x + _e2.y * _fd.y + _e2.z * _fd.z, _hz.x * _e1.x + _hz.y * _e1.y + _hz.z * _e1.z);
+          a = Math.min(Math.max(a, -CUP_TWIST), CUP_TWIST) * this.offCup; // clamp
+          N[0] = a;
+          qAxisAngle(_qa, _fd);
           A.qFree.premultiply(_qa);
           // then extend the wrist toward palm-up (the re-aim below keeps it
           // inside the range)
           _hz.set(0, 0, 1).applyQuaternion(A.qFree);
-          const tilt = Math.acos(clamp(_hz.y, -1, 1)) - CUP_TILT_OK;
+          const hy = _hz.y;
+          const tilt = Math.acos(hy < -1 ? -1 : hy > 1 ? 1 : hy) - CUP_TILT_OK;
           _e1.crossVectors(_hz, _UP);
-          if (tilt > 0 && _e1.lengthSq() > 1e-8) {
-            _qa.setFromAxisAngle(_e1.normalize(), tilt * this.offCup);
+          if (tilt > 0 && _e1.x * _e1.x + _e1.y * _e1.y + _e1.z * _e1.z > 1e-8) {
+            vNormalize(_e1);
+            N[0] = tilt * this.offCup;
+            qAxisAngle(_qa, _e1);
             A.qFree.premultiply(_qa);
           }
-          A.free.copy(A.ball).sub(_hv.set(DIM.ballInHand[0], DIM.ballInHand[1], DIM.ballInHand[2]).applyQuaternion(A.qFree));
+          A.free.copy(A.ball).sub(_hv.copy(V_BALL_IN_HAND).applyQuaternion(A.qFree));
           continue;
         }
       }
@@ -996,17 +1179,26 @@ export class SkeletonSolver {
       wristExcessInto(_fd, A.qFree);
       const exF = _num[0];
       if (exF <= 0) break;
-      const a0 = Math.acos(clamp(_wv2.y, -1, 1));
+      const wy = _wv2.y;
+      const a0 = Math.acos(wy < -1 ? -1 : wy > 1 ? 1 : wy);
       const aT = a0 / (1 + exF);
       _e1.copy(_wv2);
-      _e2.set(_wv2.x, 0, _wv2.z);
-      if (_e2.lengthSq() < 1e-10) break;
-      _e2.normalize().multiplyScalar(Math.sin(aT));
+      _e2.x = _wv2.x;
+      _e2.y = 0;
+      _e2.z = _wv2.z;
+      if (_e2.x * _e2.x + _e2.y * _e2.y + _e2.z * _e2.z < 1e-10) break;
+      vNormalize(_e2);
+      const sa = Math.sin(aT);
+      _e2.x *= sa;
+      _e2.y *= sa;
+      _e2.z *= sa;
       _e2.y = Math.cos(aT);
-      _qa.setFromUnitVectors(_e2, _e1); // carries the limited direction onto the actual one
+      qFromUnitVectors(_qa, _e2, _e1); // carries the limited direction onto the actual one
       A.qFree.multiply(_qa);
-      A.free.copy(A.ball).sub(_hv.set(DIM.ballInHand[0], DIM.ballInHand[1], DIM.ballInHand[2]).applyQuaternion(A.qFree));
+      A.free.copy(A.ball).sub(_hv.copy(V_BALL_IN_HAND).applyQuaternion(A.qFree));
     }
+    if (i === 0) this.hitReach = reach;
+    else this.offReach = reach;
     this.prevElbow[i].copy(outElbow).sub(shoulder);
     this.hasPrev[i] = true;
     this.setLimb(bU, shoulder, outElbow, _pt, -1);
@@ -1016,35 +1208,54 @@ export class SkeletonSolver {
     _wr.subVectors(outElbow, _pt); // fallback: away from the pole
     this.pos[bF].copy(outElbow);
     quatFromYZ(_el, _hz, this.quat[bF], _wr);
-    return reach;
   }
 
   // Pole point (_pt) for the current swivel about the shoulder-wrist axis
   // (_ax), limited so the elbow's direction around that axis turns at most
   // ELBOW_MAX_SPEED from last frame's: a folded arm whose axis swings fast
   // would otherwise flip the elbow. Keeps this.swivel consistent.
-  elbowPole(i, shoulder, dt) {
+  elbowPole(i, shoulder) {
+    const dt = Math.max(0, this.dt);
     const k = _ax;
     // b0: authored pole direction, perpendicular to the axis
-    _e1.copy(_pb).addScaledVector(k, -_pb.dot(k));
-    if (_e1.lengthSq() < 1e-10) _e1.set(1, 0, 0).addScaledVector(k, -k.x);
-    _e1.normalize();
-    _qs.setFromAxisAngle(k, this.swivel[i]);
+    // (_e1.copy(_pb).addScaledVector(k, -_pb.dot(k)), written out)
+    let s = -(_pb.x * k.x + _pb.y * k.y + _pb.z * k.z);
+    _e1.x = _pb.x + k.x * s;
+    _e1.y = _pb.y + k.y * s;
+    _e1.z = _pb.z + k.z * s;
+    if (_e1.x * _e1.x + _e1.y * _e1.y + _e1.z * _e1.z < 1e-10) {
+      s = -k.x;
+      _e1.x = 1 + k.x * s;
+      _e1.y = 0 + k.y * s;
+      _e1.z = 0 + k.z * s;
+    }
+    vNormalize(_e1);
+    N[0] = this.swivel[i];
+    qAxisAngle(_qs, k);
     _e2.copy(_e1).applyQuaternion(_qs); // wanted direction
     if (this.hasPrev[i] && dt < 0.5) {
-      _hv.copy(this.prevElbow[i]).addScaledVector(k, -this.prevElbow[i].dot(k));
-      if (_hv.lengthSq() > 1e-8) {
-        _hv.normalize();
-        const ang = Math.atan2(_wv2.crossVectors(_hv, _e2).dot(k), _hv.dot(_e2));
+      const pe = this.prevElbow[i];
+      s = -(pe.x * k.x + pe.y * k.y + pe.z * k.z);
+      _hv.x = pe.x + k.x * s;
+      _hv.y = pe.y + k.y * s;
+      _hv.z = pe.z + k.z * s;
+      if (_hv.x * _hv.x + _hv.y * _hv.y + _hv.z * _hv.z > 1e-8) {
+        vNormalize(_hv);
+        _wv2.crossVectors(_hv, _e2);
+        const ang = Math.atan2(_wv2.x * k.x + _wv2.y * k.y + _wv2.z * k.z, _hv.x * _e2.x + _hv.y * _e2.y + _hv.z * _e2.z);
         const maxA = ELBOW_MAX_SPEED * dt;
         if (Math.abs(ang) > maxA) {
-          _qs.setFromAxisAngle(k, Math.sign(ang) * maxA);
+          N[0] = Math.sign(ang) * maxA;
+          qAxisAngle(_qs, k);
           _e2.copy(_hv).applyQuaternion(_qs);
-          this.swivel[i] = Math.atan2(_wv2.crossVectors(_e1, _e2).dot(k), _e1.dot(_e2));
+          _wv2.crossVectors(_e1, _e2);
+          this.swivel[i] = Math.atan2(_wv2.x * k.x + _wv2.y * k.y + _wv2.z * k.z, _e1.x * _e2.x + _e1.y * _e2.y + _e1.z * _e2.z);
         }
       }
     }
-    _pt.copy(shoulder).addScaledVector(_e2, 0.5);
+    _pt.x = shoulder.x + _e2.x * 0.5;
+    _pt.y = shoulder.y + _e2.y * 0.5;
+    _pt.z = shoulder.z + _e2.z * 0.5;
   }
 
   // Limb bone from joint a to joint b: +Y along the limb, +Z toward

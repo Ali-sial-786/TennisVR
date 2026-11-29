@@ -295,7 +295,7 @@ export class VRMenu {
     const r = this.rects[i];
     const fs = this._fontSize(r);
     this.ctx.font = `800 ${fs}px ${FONT}`;
-    const vw = this.ctx.measureText(String(it.value ?? '')).width;
+    const vw = Math.min(r.w * 0.6, this.ctx.measureText(String(it.value ?? '')).width);
     return r.x + r.w - 40 - 44 - vw - 30;
   }
 
@@ -417,7 +417,16 @@ export class VRMenu {
     g.textAlign = 'left';
     g.font = `700 ${fs}px ${FONT}`;
     g.fillStyle = ink;
-    const labelMax = stepper ? r.w - 80 - (STEP_BTN * 2 + STEP_VALUE + 16) : r.w - 80;
+    // the label never runs into the value (a choice's value and chevrons
+    // take what they need first, up to 60 % of the row; both condense
+    // sideways rather than overlap)
+    let valueW = 0;
+    if (!stepper && !it.nav && it.value !== undefined && it.value !== null && it.value !== '') {
+      g.font = `800 ${fs}px ${FONT}`;
+      valueW = Math.min(g.measureText(String(it.value)).width, r.w * 0.6) + (it.kind === 'choice' ? 44 + 30 + 24 : 24);
+      g.font = `700 ${fs}px ${FONT}`;
+    }
+    const labelMax = stepper ? r.w - 80 - (STEP_BTN * 2 + STEP_VALUE + 16) : r.w - 80 - valueW;
     g.fillText(it.label, r.x + 40, cy, labelMax);
 
     if (it.nav) {
@@ -451,15 +460,16 @@ export class VRMenu {
       return;
     }
     g.font = `800 ${fs}px ${FONT}`;
-    const vw = g.measureText(v).width;
+    const vMax = r.w * 0.6;
+    const vw = Math.min(vMax, g.measureText(v).width);
     const rx = r.x + r.w - 40;
     g.textAlign = 'right';
     g.fillStyle = rowHot ? ACCENT_INK : ACCENT;
     if (it.kind !== 'choice') {
-      g.fillText(v, rx, cy); // an action with a value: just the value
+      g.fillText(v, rx, cy, vMax); // an action with a value: just the value
       return;
     }
-    g.fillText(v, rx - 44, cy);
+    g.fillText(v, rx - 44, cy, vMax);
     const back = hot && this.hoverPart < 0;
     drawChevron(g, rx - 14, cy, fs * 0.32, rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)');
     drawChevron(g, rx - 44 - vw - 30, cy, fs * (back ? 0.42 : 0.32), rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)', true);

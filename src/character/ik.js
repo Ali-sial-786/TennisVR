@@ -39,8 +39,8 @@ export function solveTwoBone(root, target, l1, l2, pole, outMid, outEnd) {
 // Orientation whose local +Y is `yDir` exactly and whose local +Z is as close
 // as possible to `zHint`. Falls back to `zFallback` when the hint is parallel.
 // (The vector maths is written out - the very operations three.js's Vector3
-// methods do, in the same order - so no double crosses a call V8 may not
-// inline: this runs dozens of times per frame per body.)
+// methods and Matrix4.makeBasis do, in the same order - so no double crosses
+// a call V8 may not inline: this runs dozens of times per frame per body.)
 export function quatFromYZ(yDir, zHint, out, zFallback) {
   let yx = yDir.x, yy = yDir.y, yz = yDir.z;
   const ly = Math.sqrt(yx * yx + yy * yy + yz * yz);
@@ -80,7 +80,24 @@ export function quatFromYZ(yDir, zHint, out, zFallback) {
   zx *= kz;
   zy *= kz;
   zz *= kz;
-  basisOf(_m, yy * zz - yz * zy, yz * zx - yx * zz, yx * zy - yy * zx, yx, yy, yz, zx, zy, zz);
+  // _m.makeBasis(x, y, z), written out
+  const te = _m.elements;
+  te[0] = yy * zz - yz * zy;
+  te[1] = yz * zx - yx * zz;
+  te[2] = yx * zy - yy * zx;
+  te[3] = 0;
+  te[4] = yx;
+  te[5] = yy;
+  te[6] = yz;
+  te[7] = 0;
+  te[8] = zx;
+  te[9] = zy;
+  te[10] = zz;
+  te[11] = 0;
+  te[12] = 0;
+  te[13] = 0;
+  te[14] = 0;
+  te[15] = 1;
   return out.setFromRotationMatrix(_m);
 }
 
@@ -109,17 +126,25 @@ export function quatFromZY(zDir, yHint, out) {
   yx *= ky;
   yy *= ky;
   yz *= ky;
-  basisOf(_m, yy * zz - yz * zy, yz * zx - yx * zz, yx * zy - yy * zx, yx, yy, yz, zx, zy, zz);
+  // _m.makeBasis(x, y, z), written out
+  const te = _m.elements;
+  te[0] = yy * zz - yz * zy;
+  te[1] = yz * zx - yx * zz;
+  te[2] = yx * zy - yy * zx;
+  te[3] = 0;
+  te[4] = yx;
+  te[5] = yy;
+  te[6] = yz;
+  te[7] = 0;
+  te[8] = zx;
+  te[9] = zy;
+  te[10] = zz;
+  te[11] = 0;
+  te[12] = 0;
+  te[13] = 0;
+  te[14] = 0;
+  te[15] = 1;
   return out.setFromRotationMatrix(_m);
-}
-
-// m.makeBasis(x, y, z) for axis components (inlined into the two above).
-function basisOf(m, xx, xy, xz, yx, yy, yz, zx, zy, zz) {
-  const te = m.elements;
-  te[0] = xx; te[4] = yx; te[8] = zx; te[12] = 0;
-  te[1] = xy; te[5] = yy; te[9] = zy; te[13] = 0;
-  te[2] = xz; te[6] = yz; te[10] = zz; te[14] = 0;
-  te[3] = 0; te[7] = 0; te[11] = 0; te[15] = 1;
 }
 
 // Rotation of yaw (about +y), then pitch (about +x, positive tips +y toward +z,
@@ -213,6 +238,186 @@ export function quatFromRotVec(v, out) {
   if (a < 1e-9) return out.set(v.x / 2, v.y / 2, v.z / 2, 1).normalize();
   const s = Math.sin(a / 2) / a;
   return out.set(v.x * s, v.y * s, v.z * s, Math.cos(a / 2));
+}
+
+// --- allocation-free scalar plumbing ------------------------------------------
+// V8 boxes a double (a 16-byte heap number) every time one crosses a call it
+// does not inline, as an argument or a return value, and the per-frame
+// functions here are far bigger than its inlining budget. So the per-frame
+// code hands scalars to the helpers below through N (a Float64Array) and the
+// helpers call nothing but Math builtins: they allocate nothing whether or
+// not V8 inlines them. Each does exactly the arithmetic of the three.js
+// method it replaces, in the same order (bit-identical results).
+export const N = new Float64Array(4);
+
+// q.setFromAxisAngle(axis, N[0])
+export function qAxisAngle(q, axis) {
+  const halfAngle = N[0] / 2;
+  const s = Math.sin(halfAngle);
+  q._x = axis.x * s;
+  q._y = axis.y * s;
+  q._z = axis.z * s;
+  q._w = Math.cos(halfAngle);
+  q._onChangeCallback();
+  return q;
+}
+
+// q.slerp(qb, N[0])
+export function qSlerp(q, qb) {
+  let t = N[0];
+  let x = qb._x;
+  let y = qb._y;
+  let z = qb._z;
+  let w = qb._w;
+  let dot = q._x * qb._x + q._y * qb._y + q._z * qb._z + q._w * qb._w;
+  if (dot < 0) {
+    x = -x;
+    y = -y;
+    z = -z;
+    w = -w;
+    dot = -dot;
+  }
+  let s = 1 - t;
+  if (dot < 0.9995) {
+    const theta = Math.acos(dot);
+    const sin = Math.sin(theta);
+    s = Math.sin(s * theta) / sin;
+    t = Math.sin(t * theta) / sin;
+    q._x = q._x * s + x * t;
+    q._y = q._y * s + y * t;
+    q._z = q._z * s + z * t;
+    q._w = q._w * s + w * t;
+    q._onChangeCallback();
+  } else {
+    q._x = q._x * s + x * t;
+    q._y = q._y * s + y * t;
+    q._z = q._z * s + z * t;
+    q._w = q._w * s + w * t;
+    // q.normalize()
+    let l = Math.sqrt(q._x * q._x + q._y * q._y + q._z * q._z + q._w * q._w);
+    if (l === 0) {
+      q._x = 0;
+      q._y = 0;
+      q._z = 0;
+      q._w = 1;
+    } else {
+      l = 1 / l;
+      q._x = q._x * l;
+      q._y = q._y * l;
+      q._z = q._z * l;
+      q._w = q._w * l;
+    }
+    q._onChangeCallback();
+  }
+  return q;
+}
+
+// q.setFromUnitVectors(a, b)
+export function qFromUnitVectors(q, vFrom, vTo) {
+  let r = vFrom.x * vTo.x + vFrom.y * vTo.y + vFrom.z * vTo.z + 1;
+  if (r < 1e-8) {
+    r = 0;
+    if (Math.abs(vFrom.x) > Math.abs(vFrom.z)) {
+      q._x = -vFrom.y;
+      q._y = vFrom.x;
+      q._z = 0;
+      q._w = r;
+    } else {
+      q._x = 0;
+      q._y = -vFrom.z;
+      q._z = vFrom.y;
+      q._w = r;
+    }
+  } else {
+    q._x = vFrom.y * vTo.z - vFrom.z * vTo.y;
+    q._y = vFrom.z * vTo.x - vFrom.x * vTo.z;
+    q._z = vFrom.x * vTo.y - vFrom.y * vTo.x;
+    q._w = r;
+  }
+  // q.normalize()
+  let l = Math.sqrt(q._x * q._x + q._y * q._y + q._z * q._z + q._w * q._w);
+  if (l === 0) {
+    q._x = 0;
+    q._y = 0;
+    q._z = 0;
+    q._w = 1;
+  } else {
+    l = 1 / l;
+    q._x = q._x * l;
+    q._y = q._y * l;
+    q._z = q._z * l;
+    q._w = q._w * l;
+  }
+  q._onChangeCallback();
+  return q;
+}
+
+// N[3] = a.distanceTo(b)
+export function vDistance(a, b) {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const dz = a.z - b.z;
+  N[3] = Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// N[3] = hypot2(N[0], N[1]): physics/hypot.js's hypot2 (V8's Math.hypot
+// algorithm, bit-identical), with the numbers in and out through N
+const MAX_DOUBLE = 1.7976931348623157e308;
+export function hypot2N() {
+  const a = Math.abs(N[0]);
+  const b = Math.abs(N[1]);
+  if (a > MAX_DOUBLE || b > MAX_DOUBLE) {
+    N[3] = 1 / 0;
+    return;
+  }
+  if (a !== a || b !== b) {
+    N[3] = 0 / 0;
+    return;
+  }
+  const max = a > b ? a : b;
+  if (max === 0) {
+    N[3] = 0;
+    return;
+  }
+  const n0 = a / max;
+  const n1 = b / max;
+  N[3] = Math.sqrt(n0 * n0 + n1 * n1) * max;
+}
+
+// v.normalize()
+export function vNormalize(v) {
+  const s = 1 / (Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1);
+  v.x *= s;
+  v.y *= s;
+  v.z *= s;
+  return v;
+}
+
+// v.lerp(b, N[0])
+export function vLerp(v, b) {
+  const a = N[0];
+  v.x += (b.x - v.x) * a;
+  v.y += (b.y - v.y) * a;
+  v.z += (b.z - v.z) * a;
+  return v;
+}
+
+// v.lerpVectors(a, b, N[0])
+export function vLerpVectors(v, a, b) {
+  const t = N[0];
+  v.x = a.x + (b.x - a.x) * t;
+  v.y = a.y + (b.y - a.y) * t;
+  v.z = a.z + (b.z - a.z) * t;
+  return v;
+}
+
+// v.addScaledVector(b, N[0])
+export function vAddScaled(v, b) {
+  const s = N[0];
+  v.x += b.x * s;
+  v.y += b.y * s;
+  v.z += b.z * s;
+  return v;
 }
 
 // Frame-rate independent exponential approach: fraction to move this frame.

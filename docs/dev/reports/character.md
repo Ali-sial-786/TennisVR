@@ -103,4 +103,25 @@ error at contact; determinism and no feedback into the game; an allocation regre
 
 Known weaknesses after the pass: some overhead leaps still step 1.9-2.0 cm a frame; legs still touch in ~0.15 % of frames (mostly both
 feet in the air at once in fast direction changes); hips turned 180 deg on planted feet still look stiff for a step; the body speed
-(AI arriving at 5 m/s) still decides most of the look of a running shot; update() still allocates ~2.3 KB per call.
+(AI arriving at 5 m/s) still decides most of the look of a running shot; update() still allocates ~2.3 KB per call (fixed in the
+allocation pass below).
+
+## Allocation pass (PlayerBody.update garbage)
+Poses unchanged bit for bit: every bone's world matrix, the racket mount, shadow, racketHead / tossHand / racketFace, head angles and
+hand weights compared every frame against the code before the pass, both bodies, over two full seeded matches (seed 7 pro-legend hard
+90 Hz, seed 11 club-pro grass 72 Hz) and 15 min of seed 2 legend-legend grass (all seven strokes): 292 M values, 0 differ.
+- Garbage was ~130 boxed doubles (16 B each) per call: doubles crossing calls V8 does not inline (the per-frame functions are far over
+  its inlining budget; even tiny helpers are skipped on cold branches), as arguments or return values - clamp / lerp / smooth01 / ramp /
+  window4 / wrapAngle / hypot2, Vector3 length / dot / distanceTo / set / lerp / addScaledVector / multiplyScalar, setFromAxisAngle /
+  slerp, Track.eval(time), solve(headYaw, headPitch), the layers' update(dt, ...), armIK's return - plus a few phis that went tagged
+  (a polymorphic `def.jump` load, bare constants as clamp bounds, searchShaft's loop result). By function (sampling heap profile,
+  per call): armIK / elbowPole / handFor and the three.js calls in them ~770 B, BaseLayer.update + blendRequests + the poses ~345 B
+  (poses ~130), solve's legs (distanceTo, solveTwoBone) ~265 B, the stroke layer (searchShaft, solveContact, trunkAt) ~250 B,
+  Stepper.update ~190 B, PlayerBody.update ~85 B, writeHands ~75 B (re-pushing its update range).
+- Fix, same arithmetic in the same order: scalars go through Float64Array scratch (ik.js `N`, `_P`, `_ph`, `_T`, STEP_ARGS...), the
+  helpers that take them call nothing but Math builtins (ik.js qAxisAngle / qSlerp / qFromUnitVectors / vNormalize / vLerp /
+  vLerpVectors / vDistance / hypot2N, Track.evalBuf), the layers read dt from a field the owner sets (like SkeletonSolver.dt), the
+  small maths is written out, and def.rise / face / droop (per-stroke closures) are evaluated only when their input changes.
+- Now ~8-11 B per call (the guard replays seed 5 plus 150 s of seed 2: < 48 B), from ~2.0-2.3 KB; what is left is rare code still
+  running unoptimised (a knee lift in a deep lunge, scripted steps, a stroke's curves when the contact moves). 23.7 us per update vs
+  25.0 before (same replay, medians of 4 alternating runs).

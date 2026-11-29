@@ -322,7 +322,7 @@ const ids = (menu) => menu.items.map((it) => it.id);
 
 test('pause menu: pages, legible row counts, back navigation', () => {
   const { menu, pause } = menuSetup();
-  assert.deepEqual(ids(menu), ['resume', 'restart', 'page:game', 'page:comfort', 'page:racket', 'session', 'exit']);
+  assert.deepEqual(ids(menu), ['resume', 'page:game', 'page:comfort', 'page:racket', 'session', 'restart', 'exit']);
   for (const page of ['game', 'comfort', 'racket']) {
     pause.go(page);
     assert.ok(menu.items.length <= 8, `${page}: ${menu.items.length} rows`);
@@ -532,7 +532,7 @@ test('match summary: per-player stats card at match point, kept on the scoreboar
   assert.deepEqual(row('Aces').slice(1, 3), [1, 0]);
   assert.deepEqual(row('Winners').slice(1, 3), [1, 1]);
   assert.deepEqual(row('Double faults').slice(1, 3), [1, 0]);
-  assert.deepEqual(row('Fastest serve km/h').slice(1, 3), [151, 120]);
+  assert.deepEqual(row('Fastest serve (km/h)').slice(1, 3), [151, 120]);
   assert.equal(row('Longest rally')[1], 12);
   assert.equal(presenter.callout.current.card, card, 'shown as a card');
   assert.ok(presenter.callout.current.seconds >= 8);

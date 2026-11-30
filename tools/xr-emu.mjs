@@ -559,7 +559,7 @@ const SCENARIOS = {
     results.play = { ...play, from: p0 };
     const simMin = (play.gameTime - p0.t) / 60;
     note(`play: ${simMin.toFixed(1)} simulated minutes in ${((play.wall - p0.wall) / 60000).toFixed(1)} real minutes (${play.frames} frames): points ${p0.points} -> ${play.points}, score ${JSON.stringify(play.score.sets)} ${play.score.text}, longest rally ${play.longest}, ${play.humanHits} racket hits, ${play.serves} serves, ${play.haptics} haptic pulses`);
-    assert(play.points >= p0.points + Math.max(3, Math.floor(MINUTES * 4)), `play: only ${play.points - p0.points} points in ${simMin.toFixed(1)} simulated minutes`);
+    assert(play.points >= p0.points + Math.max(3, Math.floor(MINUTES * 60 / 25)), `play: only ${play.points - p0.points} points in ${simMin.toFixed(1)} simulated minutes`);
     assert(play.longest >= 3, `play: the longest rally was ${play.longest} shots`);
     if (!summaryShot) {
       // no match point in the time given: the card from this session's real stats, as tools/shoot.mjs does

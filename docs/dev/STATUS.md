@@ -411,3 +411,43 @@ headset). Fixed, in order of how amateur they looked:
   self-lit, merged-venue budget); `NO_SSL=1 npx vite build` passes;
   `tools/shoot.mjs` landing, exhibition, robot, firstPerson, fakexr pass;
   `xr-emu --only prologue,serve` passes (no upload or compile in play).
+
+## Animation pass: serve, follow-through release, joint ranges
+
+Judged from frames (headless Chromium; not seen in a headset) and measured
+over seeded matches (`test/characterMotion.test.js`, `MOTION_STATS=1`).
+`src/character/*` only.
+
+- **Serve** (`strokes.js`): the trophy position had a straight arm held out
+  behind (elbow ~145 deg, hand 0.55 m from the shoulder); now the elbow is
+  bent ~90 deg with the racket up behind the head, then the racket drops
+  behind the back (head 0.3-0.4 m below the hand, elbow < 70 deg) before it
+  comes up to the ball. After contact the arm used to fold back to the
+  shoulder (elbow ~12 deg); it now sweeps long and pronated across the body.
+- **Release** (`playerBody.js`, `strokes.js`): the last 0.14 s of every
+  stroke whipped the racket from the finish back to the ready position at
+  30-35 m/s (faster than the hitting swing). Finishes are now held, and past
+  `follow` the clip plays on by itself (keys bringing the racket round the
+  off side to ready) while the base layer takes over over 0.4 s, with a
+  slerp that keeps the short way round unless it would flip.
+- **Joint ranges**: elbow flexion limited to 148 deg in the arm IK (was down
+  to 11-13 deg interior); hip-shoulder separation capped at 58 deg in the
+  stroke trunk (running strokes reached 84-87 deg); between points the body
+  turns at <= 4.5 rad/s, eased, instead of the brain's 8 rad/s.
+- **Look**: a flatter trapezius line and smaller sleeve caps (shoulders no
+  longer read as balls), a deeper ready stance; windups compressed at most
+  1.5x when a stroke starts late (was 1.8x).
+- Measured over the four seeded matches, before -> after: racket head
+  outside the swing 32-34 -> 14-25 m/s; hands 15-30 -> 11-16 m/s; frames
+  with a hand > 7 m/s 161-400 -> 40-114; min elbow 11-27 -> 32 deg; max
+  hip-shoulder separation 84-87 -> 65 deg. Unchanged: racket-to-ball at
+  contact 6e-8 m, planted-foot frames sliding > 0.25 m/s ~0.05 %, stance
+  <= 1.1 m, no pelvis pops, `update()` 7.7 B per call, 19 bones, same draw
+  calls; body 8,000 -> 8,048 triangles.
+- Tests: `characterMotion` now also checks speeds outside the swing, foot
+  creep p99, elbow / spine / neck ranges; `character.test.js` checks the
+  trophy and racket drop, and the pace back to ready after every stroke
+  (both fail on the previous code).
+- Still weakest: a lunge at a ball beyond reach can still pop the racket
+  (excluded from the speed check); rushed windups are just faster, not more
+  compact; the neck reaches ~89 deg on the chest when walking.

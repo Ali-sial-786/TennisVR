@@ -240,6 +240,36 @@ const SCENARIOS = {
     await page.close();
   },
 
+  // the first-session warm-up (src/ui/tutorial.js) through main.js's XR
+  // handler: it stands on the practice court with the game held, the fake
+  // walk ticks off "move", its panel shows, and ending it hands the match back
+  async warmup(browser) {
+    const { page, problems } = await open(browser, '/?nopanel&debug&fakexr=1&seed=4&warmup=1');
+    const s0 = await page.evaluate(() => {
+      const t = window.__tvr;
+      const w = t.warmup;
+      const r = { active: w.active, step: w.step, mode: t.game.mode, holding: w.holding, visible: w.object3D.visible };
+      w.skipStep(); // past the welcome (nobody pulls a trigger here)
+      return r;
+    });
+    await waitFor(page, `(t) => t.warmup.completed.includes('move')`, 60000);
+    await waitFor(page, `(t) => t.warmup._shown.phase === 'success'`, 30000);
+    await page.evaluate(() => window.__tvr.freeze());
+    await page.waitForTimeout(250);
+    await shot(page, 'warmup-move-done');
+    const s1 = await page.evaluate(() => {
+      const t = window.__tvr;
+      t.resume();
+      t.warmup.stop('skipped');
+      return { mode: t.game.mode, active: t.warmup.active, stored: localStorage.getItem('tennisvr.warmup'), paints: t.warmup.paints };
+    });
+    if (!s0.active || s0.step !== 'welcome' || s0.mode !== 'rally' || !s0.holding || !s0.visible) failures.push(`warmup: start ${JSON.stringify(s0)}`);
+    if (s1.mode !== 'match' || s1.active || s1.stored !== 'skipped') failures.push(`warmup: end ${JSON.stringify(s1)}`);
+    notes.push(`warmup: start ${JSON.stringify(s0)}; the fake walk ticked off "move"; end ${JSON.stringify(s1)}`);
+    await check('warmup', page, problems);
+    await page.close();
+  },
+
   // a whole match through the robot, fast-forwarded: the summary card and
   // the scoreboard's summary line appear at match point
   async summary(browser) {

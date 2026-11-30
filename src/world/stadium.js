@@ -45,14 +45,22 @@ const COL = {
   concreteDark: 0x6b6862,
   aisle: 0xa39f97,
   backWall: 0x2a3440,
-  canopy: 0x59606a,
-  lamp: 0xe9edf2,
+  canopy: 0x7c838c,
+  lamp: 0xfff3dc,
+  lampHousing: 0x3a4048,
+  canopyBack: 0x4c535c,
+  purlin: 0x5d646d,
   cap: 0x2c3136,
   metal: 0x9aa0a4,
   steel: 0x7d848b,
   white: 0xecebe6,
   board: 0x111418,
 };
+// Self-lit parts of the venue: an aSun above 1 adds (aSun - 1) x albedo as
+// emission in the venue material (createVenueMaterial), and such a part
+// takes no direct sun (all of them are under the roof or are the lamps). canopy / structure: the light bounced up from the
+// sunlit court and stands onto the roof's underside; lamp: the floodlights.
+export const BOUNCE = Object.freeze({ canopy: 1.42, structure: 1.3, lamp: 2.6 });
 // accent multipliers (vertex colour × per-surface accent)
 const ACC = { seat: 0xd2d2d2, seatBack: 0xb0b0b0, chair: 0x9a9a9a, panel: 0x8a8a8a, fascia: 0x9c9c9c, planter: 0x7a7a7a, housing: 0x5a5a5a };
 const acc = { uv: ACCENT_UV };
@@ -440,8 +448,20 @@ function addRoof(b, s, si, rng) {
     const yC1 = yAt(aC1, dC);
     // back wall (stand top to roof top)
     b.quad(P(s, aB0, dB, STAND_TOP), P(s, aB1, dB, STAND_TOP), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), 0x1a2028, COL.backWall);
-    // canopy underside (faces down): darker toward the back
-    b.quad(P(s, aC0, dC, yC0), P(s, aB0, dB, yB0 + 0.25), P(s, aB1, dB, yB1 + 0.25), P(s, aC1, dC, yC1), COL.canopy, 0x3c424a);
+    // canopy underside (faces down): darker toward the back. Under a
+    // bright sun a real roof's underside is lit by the court and the stands
+    // below it and reads mid-grey, not black: a bounce term (aSun > 1 is
+    // emission in the venue material) stands in for that light.
+    b.quad(P(s, aC0, dC, yC0), P(s, aB0, dB, yB0 + 0.25), P(s, aB1, dB, yB1 + 0.25), P(s, aC1, dC, yC1), COL.canopy, COL.canopyBack, { sun: BOUNCE.canopy });
+    // purlins across the ribs: the roof's structure, in bounce light too
+    for (const t of [0.3, 0.62]) {
+      const d = dC + (dB - dC) * t;
+      const y0 = yAt(f0 * e(d), d) + 0.25 * t - 0.1;
+      const y1 = yAt(f1 * e(d), d) + 0.25 * t - 0.1;
+      const p0 = P(s, f0 * e(d), d, y0);
+      const p1 = P(s, f1 * e(d), d, y1);
+      b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.12, COL.purlin, { sun: BOUNCE.structure });
+    }
     // fascia: alternate logotype / plain accent bays
     const logo = k % 2 === 1;
     const fA = P(s, aC0, dC, yC0);
@@ -474,15 +494,21 @@ function addRoof(b, s, si, rng) {
     if (Math.abs(am) < s.H + 1) {
       const r0 = P(s, am, dB - 0.05, STAND_TOP + 1.2);
       const r1 = P(s, am, dC + 0.25, yAt(am, dC) - 0.02);
-      b.beam(r0.x, r0.y, r0.z, r1.x, r1.y, r1.z, 0.14, 0x3d434b);
+      b.beam(r0.x, r0.y, r0.z, r1.x, r1.y, r1.z, 0.14, COL.purlin, { sun: BOUNCE.structure });
     }
   }
-  // floodlight housings along the fascia foot
+  // floodlight housings along the fascia foot, their lenses lit (the match
+  // lights are on for the late-afternoon session): a dark housing and a
+  // self-lit panel on its underside, angled toward the court
   const nl = Math.floor((2 * s.H) / 4.2);
   for (let k = 0; k <= nl; k++) {
     const a = -s.H + (k / nl) * 2 * s.H;
-    const p = P(s, a, dC - 0.12, yAt(a, dC) - 0.12);
-    b.box(p.x, p.y, p.z, 0.7, 0.22, 0.18, COL.lamp, { rotY: rot });
+    const y = yAt(a, dC) - 0.12;
+    const p = P(s, a, dC - 0.12, y);
+    b.box(p.x, p.y, p.z, 0.7, 0.22, 0.18, COL.lampHousing, { rotY: rot, skip: [3] });
+    const hw = 0.3;
+    const lo = y - 0.115;
+    b.quad(P(s, a - hw, dC - 0.04, lo + 0.02), P(s, a + hw, dC - 0.04, lo + 0.02), P(s, a + hw, dC - 0.22, lo), P(s, a - hw, dC - 0.22, lo), COL.lamp, null, { sun: BOUNCE.lamp });
   }
   // truss along the roof edge: bottom chord on the fascia top, top chord
   // behind and above it, zigzag diagonals; visible against the sky
@@ -1065,10 +1091,11 @@ vSun = aSun;`,
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\n' + FACE_GLSL)
       .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }\nif (vFace > 0.5) diffuseColor.rgb *= facePaint(normalize(vFaceP));')
-      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vSun;\n#include <aomap_fragment>')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * max(vSun - 1.0, 0.0);')
+      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vSun > 1.0 ? 0.0 : vSun;\n#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-venue-v3';
+  mat.customProgramCacheKey = () => 'tennis-venue-v4';
   mat.userData.textures = [atlas];
   return { material: mat, uniforms };
 }
@@ -1081,6 +1108,7 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
     build(b, seats) {
       sectionNo = 0;
       b.sunFn = sunFactor;
+      b.figureLod = quality === 'low' ? 'low' : 'high'; // figures.js: lighter people on the light venue
       addStands(b, seats, rng);
       addUmpireChair(b);
       for (const bench of BENCHES) addBench(b, bench);

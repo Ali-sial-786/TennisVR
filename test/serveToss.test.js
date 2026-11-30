@@ -15,6 +15,10 @@ function drive(toss, rate, seconds, path, buttons = () => ({ trigger: 0, squeeze
   const dt = 1 / rate;
   const pose = { position: new THREE.Vector3(), quaternion: palmUpLeft.clone() };
   const n = Math.round(seconds * rate);
+  // the ball arrives in an open hand (a hold from before the ball arrived
+  // does not toss: see the guard test below)
+  path(0, pose.position);
+  toss.update(dt, pose, { trigger: 0, squeeze: 0 }, opts);
   for (let i = 1; i <= n; i++) {
     const t = i * dt;
     path(t, pose.position);

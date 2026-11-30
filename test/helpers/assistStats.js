@@ -70,11 +70,12 @@ function incoming(state, surface, head, side, serve) {
   return r;
 }
 
-// opts: {assist, difficulty, points, seed, hand, surface, dt, player: 'sloppy' | 'robot', sloppy, mode}
+// opts: {assist, difficulty, points, seed, hand, surface, dt, player: 'sloppy' | 'robot', sloppy, mode,
+//        shell: HumanShell settings (moveDir, recover, stance)}
 export function playCell(opts = {}) {
   const { assist = 'off', difficulty = 'rookie', points = 100, seed = 1, hand = 'right', surface = 'hard', dt = 1 / 72, player = 'sloppy', mode = 'match', maxMinutes = 400 } = opts;
   const game = new TennisGame({ seed, sets: 3, difficulty, assist, hand, surface, mode });
-  const shell = new HumanShell(new THREE.Group(), { settings: { hand } });
+  const shell = new HumanShell(new THREE.Group(), { settings: { hand, ...(opts.shell || {}) } });
   const human = player === 'robot' ? new RobotHuman({ seed: seed + 1000, hand }) : new SloppyHuman({ seed: seed + 1000, hand, sloppy: opts.sloppy });
   const side = hand === 'left' ? -1 : 1;
   const surf = SURFACES[surface];
@@ -88,6 +89,8 @@ export function playCell(opts = {}) {
     reasons: {},
     stepMs: { hit: [], other: [] },
     frames: 0,
+    windowHits: 0, // contacts made through the contact-time window (racketPhysics TIME_WINDOW)
+    windowJumps: [], // how far the ball was moved to the strings for them (m)
   };
   let lastFar = null; // the CPU's last rally hit: {time}
   let svPoint = null;
@@ -96,6 +99,7 @@ export function playCell(opts = {}) {
     const xr = human.update(dt, game, shell);
     const inp = shell.update(dt, xr, game);
     const from = game.events.length;
+    const vIn = game.ball.state.velocity.length();
     const t0 = performance.now();
     game.step(dt, inp);
     const ms = performance.now() - t0;
@@ -118,6 +122,11 @@ export function playCell(opts = {}) {
           lastFar = { time: game.time };
         } else if (e.human) {
           humanHit = true;
+          const la = e.assist;
+          if (la && la.shift) {
+            S.windowHits++;
+            S.windowJumps.push(Math.abs(la.shift) * vIn);
+          }
           if (lastFar) S.contactDelay.push(game.time - lastFar.time);
           lastFar = null;
           S.humanHitKmh.push(kmh(e.speed));

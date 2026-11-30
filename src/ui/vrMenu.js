@@ -26,6 +26,10 @@
 // Picking is analytic (ray vs the panel plane), no Raycaster, no per-frame
 // allocations. The canvas only repaints when the hovered button (or stepper
 // part) or the items change.
+//
+// The title block: the logo, the page title under it and, on the right, a
+// status of up to two lines (the session so far: "Aces 2–0 · winners 5–3 ·
+// top serve 131 km/h"), so the buttons keep every row of the page.
 import * as THREE from 'three';
 import { roundRect } from './scoreboard.js';
 
@@ -46,6 +50,8 @@ const TEXT_FONT = 34; // px, 'text' rows
 const TEXT_LINE = 44;
 const STEP_BTN = 84; // px, width of a stepper's − / + button
 const STEP_VALUE = 200; // px, the value between them
+export const STATUS_FONT = 30; // px, the title block's status lines (about 1.25 deg at 1.2 m)
+const STATUS_W = 430; // px, the status column's width
 
 const _fwd = new THREE.Vector3();
 const _o = new THREE.Vector3();
@@ -106,6 +112,8 @@ export class VRMenu {
 
     this.title = title;
     this.footer = footer;
+    this.status = '';
+    this.statusLines = [];
     this.items = [];
     this.rects = []; // px rects per item: {x, y, w, h}
     this._gap = GAP; // px between rows (the layout's)
@@ -129,9 +137,15 @@ export class VRMenu {
     if (this.isOpen) this._paint();
   }
 
-  setTitle(title, footer) {
+  // status: up to two lines at the right of the title block ('' for none)
+  setTitle(title, footer, status) {
     this.title = title;
     if (footer !== undefined) this.footer = footer;
+    if (status !== undefined && status !== this.status) {
+      this.status = status || '';
+      this.ctx.font = `600 ${STATUS_FONT}px ${FONT}`;
+      this.statusLines = this.status ? wrap(this.ctx, this.status, STATUS_W).slice(0, 2) : [];
+    }
     this.dirty = true;
     if (this.isOpen) this._paint();
   }
@@ -363,7 +377,17 @@ export class VRMenu {
     g.fillText('VR', SIDE + 88 + tw, 80);
     g.font = `600 40px ${FONT}`;
     g.fillStyle = '#b4c0cf';
-    g.fillText(this.title, SIDE + 90, 140);
+    g.fillText(this.title, SIDE + 90, 140, PX - 2 * SIDE - 90 - (this.statusLines.length ? STATUS_W + 24 : 0));
+    if (this.statusLines.length) {
+      // the session so far, right-aligned, level with the title block
+      g.textAlign = 'right';
+      g.font = `600 ${STATUS_FONT}px ${FONT}`;
+      g.fillStyle = '#d5dde8';
+      const n = this.statusLines.length;
+      const y0 = 112 - ((n - 1) * 40) / 2;
+      for (let k = 0; k < n; k++) g.fillText(this.statusLines[k], PX - SIDE - 8, y0 + k * 40, STATUS_W);
+      g.textAlign = 'left';
+    }
     g.fillStyle = 'rgba(255,255,255,0.08)';
     g.fillRect(SIDE, TOP - 26, PX - SIDE * 2, 3);
 

@@ -80,6 +80,9 @@ export const ASSIST = deepFreeze({
       frame: 'centre', // frame / throat touches become strings hits toward the centre
       pull: 0.55, // every head contact moves to this fraction of its distance from the sweet spot
       maxR: 0.7, // and at most this far out on the bed (1 = the frame)
+      lookBack: 0.03, // contact-time window (racketPhysics TIME_WINDOW): a swing up to
+      lookAhead: 0.02, // this late / early still meets the ball (s), ...
+      maxJump: 0.3, // ... moving the ball at most this far (m) to the strings
     },
     aim: {
       strength: 0.8, // blend: 0 = the physical launch, 1 = the assisted one
@@ -119,7 +122,7 @@ export const ASSIST = deepFreeze({
     zone: true, // the ball glows in reach
   },
   light: {
-    contact: { ballScale: 1.8, grow: 0.07, growAcross: 0.07, plane: 0.08, minSpeed: 1.5, frame: 'rim', pull: 1, maxR: 0.92 }, // frame touches and near misses: a hit near the rim
+    contact: { ballScale: 1.8, grow: 0.07, growAcross: 0.07, plane: 0.08, minSpeed: 1.5, frame: 'rim', pull: 1, maxR: 0.92, lookBack: 0.02, lookAhead: 0.01, maxJump: 0.18 }, // frame touches and near misses: a hit near the rim
     aim: {
       strength: 0.4,
       margin: 0.6,
@@ -162,6 +165,9 @@ export function sweepOptions(cfg, out = {}) {
   out.growAcross = c.growAcross;
   out.plane = c.plane;
   out.minSpeed = c.minSpeed;
+  out.lookBack = c.lookBack || 0;
+  out.lookAhead = c.lookAhead || 0;
+  out.maxJump = c.maxJump || 0;
   return out;
 }
 

@@ -20,19 +20,24 @@
 //   - capitals: calls are all caps on both lines (names, "8 CM OUT"); notes
 //     (instructions, hints) keep sentence case under an all-caps title.
 //
-// Uploads: one 512 x 320 canvas (no mipmaps: it is shown at ~1:1, 640 KB
-// per paint against 1.7 MB before), painted only when a caption starts,
-// which only happens while the caller says it is safe; the serve hint has
-// its own canvas, painted once at construction (warmGPU uploads it with
-// everything else), so showing it while you hold the ball uploads nothing.
-// The per-frame update moves, scales and fades it (no allocations).
+// Uploads: a caption is one 512 x 128 canvas (no mipmaps: it is shown at
+// ~1:1, 256 KB per paint), a card its own 512 x 424 canvas (850 KB, only at
+// a match's start and end or a practice's end); each is painted only when it
+// starts, which only happens while the caller says it is safe. The serve
+// hint has its own canvas, painted once at construction (warmGPU uploads it
+// with everything else), so showing it while you hold the ball uploads
+// nothing. The per-frame update moves, scales and fades it (no allocations).
+//
+// A card may carry a footer (card.footer: the actions it is waiting for,
+// "A / X  Play again  ·  B / Y  Menu"), drawn on a strip along its bottom.
 import * as THREE from 'three';
 import { roundRect } from './scoreboard.js';
 
 const W = 512;
-const H = 320;
-const LABEL_H = 128; // the caption is the top LABEL_H px of the canvas
+const H = 424; // a card's canvas (8 stat rows and a footer)
+const LABEL_H = 128; // a caption's canvas
 const HINT_H = 168; // the serve hint's own canvas: up to four lines
+const FOOTER_H = 50; // a card's action strip
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
 export const CALLOUT = Object.freeze({
@@ -42,7 +47,7 @@ export const CALLOUT = Object.freeze({
   labelW: 0.62, // m
   cardW: 0.96,
   canvas: { w: W, h: H, labelH: LABEL_H },
-  font: { main: 54, sub: 30, noteTitle: 34, note: 28, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24 },
+  font: { main: 54, sub: 30, noteTitle: 34, note: 28, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24, cardFooter: 24 },
 });
 export const CAP_RATIO = 0.71;
 const IN_T = 0.18;
@@ -57,9 +62,15 @@ export class Callout {
   constructor({ canvas = null, hintText = '' } = {}) {
     this.canvas = canvas || document.createElement('canvas');
     this.canvas.width = W;
-    this.canvas.height = H;
+    this.canvas.height = LABEL_H;
     this.ctx = this.canvas.getContext('2d');
     this.texture = noMips(new THREE.CanvasTexture(this.canvas));
+    // cards (match intro, match summary, practice bests)
+    this.cardCanvas = document.createElement('canvas');
+    this.cardCanvas.width = W;
+    this.cardCanvas.height = H;
+    this.cardCtx = this.cardCanvas.getContext('2d');
+    this.cardTexture = noMips(new THREE.CanvasTexture(this.cardCanvas));
     // the serve hint, painted once
     this.hintText = hintText;
     this.hintCanvas = document.createElement('canvas');
@@ -75,7 +86,7 @@ export class Callout {
       toneMapped: false,
       opacity: 0,
     });
-    this.material.userData.textures = [this.texture, this.hintTexture]; // warmGPU uploads both
+    this.material.userData.textures = [this.texture, this.hintTexture, this.cardTexture]; // warmGPU uploads all three
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.material);
     this.mesh.renderOrder = 900; // after the opaque world, depth-tested
     this.mesh.frustumCulled = false;
@@ -153,23 +164,26 @@ export class Callout {
   _start(item) {
     this.current = item;
     this.age = 0;
+    const card = !!item.card;
     if (item.hint) {
       this.material.map = this.hintTexture;
+    } else if (card) {
+      this.material.map = this.cardTexture;
+      paintCard(this.cardCtx, item.card, item.color);
+      this.cardTexture.needsUpdate = true;
+      this.paints++;
+      // the mesh shows the drawn part (the top of the canvas)
+      const frac = cardHeight(item.card) / H;
+      this.cardTexture.repeat.set(1, frac);
+      this.cardTexture.offset.set(0, 1 - frac);
     } else {
       this.material.map = this.texture;
-      if (item.card) paintCard(this.ctx, item.card, item.color);
-      else paintLabel(this.ctx, item, LABEL_H);
+      paintLabel(this.ctx, item, LABEL_H);
       this.texture.needsUpdate = true;
       this.paints++;
     }
-    const tex = this.material.map;
-    const card = !!item.card;
-    // the caption shows the top LABEL_H px of the canvas, a card all of it
-    const frac = card || item.hint ? 1 : LABEL_H / H;
-    tex.repeat.set(1, frac);
-    tex.offset.set(0, 1 - frac);
     const w = card ? CALLOUT.cardW : CALLOUT.labelW;
-    this.mesh.scale.set(w, (w * (card ? H : item.hint ? HINT_H : LABEL_H)) / W, 1);
+    this.mesh.scale.set(w, (w * (card ? cardHeight(item.card) : item.hint ? HINT_H : LABEL_H)) / W, 1);
     this.object3D.visible = true;
   }
 
@@ -259,6 +273,7 @@ export class Callout {
   dispose() {
     this.texture.dispose();
     this.hintTexture.dispose();
+    this.cardTexture.dispose();
     this.material.dispose();
     this.mesh.geometry.dispose();
   }
@@ -353,19 +368,22 @@ function paintLabel(g, item, h, maxLines = 3) {
 // column per player (names over them), the better number of a pair in the
 // accent; rows with one value (Longest rally, practice bests) run the full
 // width with the value at the right edge.
-// card: {title, sub, cols: [nameA, nameB], rows: [[label, a, b?, better?]]}
-// where better is 'high' (default) | 'low' | 'none'.
-export const CARD_GRID = Object.freeze({ x: 24, colA: 372, colB: 488, rowY: 122, rowH: 31, headY: 94 });
+// card: {title, sub, cols: [nameA, nameB], rows: [[label, a, b?, better?]],
+// footer?} where better is 'high' (default) | 'low' | 'none'. The card's
+// height follows its rows (the mesh shows the whole canvas, so the unused
+// part below is transparent), the footer sits under the last row.
+export const CARD_GRID = Object.freeze({ x: 24, colA: 372, colB: 488, rowY: 122, rowH: 31, headY: 94, factX: 196 });
 function paintCard(g, card, color = '#d9f23e') {
   const F = CALLOUT.font;
   const G = CARD_GRID;
+  const ch = cardHeight(card);
   g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
-  g.fillStyle = 'rgba(6, 10, 18, 0.74)';
-  roundRect(g, 0, 0, W, H, 16);
+  g.fillStyle = 'rgba(6, 10, 18, 0.8)';
+  roundRect(g, 0, 0, W, ch, 16);
   g.fill();
   g.fillStyle = color;
-  roundRect(g, 0, 0, 10, H, 5);
+  roundRect(g, 0, 0, 10, ch, 5);
   g.fill();
 
   g.fillStyle = '#9aa7b8';
@@ -387,7 +405,7 @@ function paintCard(g, card, color = '#d9f23e') {
     fitDraw(g, String(cols[0]).toUpperCase(), G.colA, G.headY, colW, 'right');
     fitDraw(g, String(cols[1]).toUpperCase(), G.colB, G.headY, colW, 'right');
   }
-  let y = G.rowY;
+  let y = paired ? G.rowY : G.headY + 4;
   for (let i = 0; i < rows.length; i++) {
     const [label, a, b, better = 'high'] = rows[i];
     const single = b === undefined || b === null;
@@ -398,7 +416,16 @@ function paintCard(g, card, color = '#d9f23e') {
       y += 6;
     }
     g.font = `600 ${F.cardRow}px ${FONT}`;
-    g.fillStyle = '#dce4ee';
+    g.fillStyle = paired ? '#dce4ee' : '#9fb0c4';
+    if (!paired) {
+      // a card of facts (the match intro): labels in a narrow column, values left-aligned after them
+      fitDraw(g, String(label), G.x, y, G.factX - G.x - 12);
+      g.font = `800 ${F.cardRow}px ${FONT}`;
+      g.fillStyle = '#ffffff';
+      fitDraw(g, String(a), G.factX, y, W - G.factX - 20);
+      y += G.rowH;
+      continue;
+    }
     fitDraw(g, String(label), G.x, y, (single ? G.colB - 90 : G.colA - colW - 12) - G.x);
     g.font = `800 ${F.cardRow}px ${FONT}`;
     if (single) {
@@ -415,4 +442,21 @@ function paintCard(g, card, color = '#d9f23e') {
     }
     y += G.rowH;
   }
+  if (card.footer) {
+    const fy = ch - FOOTER_H;
+    g.fillStyle = 'rgba(255,255,255,0.07)';
+    g.fillRect(10, fy, W - 10, FOOTER_H - 6);
+    g.font = `700 ${F.cardFooter}px ${FONT}`;
+    g.fillStyle = '#e6ecf3';
+    fitDraw(g, String(card.footer), (W + 10) / 2, fy + (FOOTER_H - 6) / 2, W - 40, 'center');
+  }
+}
+
+// The card's drawn height for its rows (and footer), at most the canvas.
+export function cardHeight(card) {
+  const rows = card.rows || [];
+  const paired = rows.some((r) => r.length > 2 && r[2] !== undefined && r[2] !== null);
+  const singlesAfterPairs = paired ? rows.filter((r) => r[2] === undefined || r[2] === null).length : 0;
+  const body = (paired ? CARD_GRID.rowY : CARD_GRID.headY + 4) + Math.max(0, rows.length - 0.5) * CARD_GRID.rowH + singlesAfterPairs * 6 + 12;
+  return Math.min(H, Math.ceil(body + (card.footer ? FOOTER_H : 0)));
 }

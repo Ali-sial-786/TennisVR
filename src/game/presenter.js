@@ -51,10 +51,12 @@ import { SCOREBOARD, SIDE_BOARD } from '../world/layout.js';
 import { BallView, SHADOW_DIR, SHADOW_PER_M } from '../world/ballView.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
+import { HitFlash, flashKind } from '../racket/hitFlash.js';
 import { createHandMesh, setHandTone, disposeHandMesh, gripHandMount, DEFAULT_HAND_TONE } from '../player/hands.js';
 import { Scoreboard } from '../ui/scoreboard.js';
 import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT } from '../ui/speedBoard.js';
 import { Callout } from '../ui/callout.js';
+import { formatSetting } from '../ui/settings.js';
 
 export const TONES = Object.freeze({
   good: '#d9f23e',
@@ -107,7 +109,13 @@ const HAND_LOCAL = new THREE.Vector3(0, 0.1, 0); // the grip on the racket (RACK
 export const PLAYER_SHADOW_LEN = 1.75 * SHADOW_PER_M;
 const PLAYER_SHADOW_YAW = Math.atan2(SHADOW_DIR.x, SHADOW_DIR.z);
 
-const freshSide = () => ({ points: 0, aces: 0, doubleFaults: 0, winners: 0, fastest: 0 });
+const freshSide = () => ({ points: 0, aces: 0, doubleFaults: 0, winners: 0, errors: 0, fastest: 0, firstServes: 0, firstFaults: 0 });
+// first serves in, as a percentage ('–' before any)
+const firstInPct = (s) => (s.firstServes > 0 ? `${Math.round((100 * Math.max(0, s.firstServes - s.firstFaults)) / s.firstServes)}%` : '–');
+// What a card waiting for you says you can do (the headset's buttons).
+export const CARD_FOOTERS = Object.freeze({ matchOver: 'A / X  Play again   ·   B / Y  Menu' });
+// Point reasons that are not the loser's own error.
+const NOT_ERRORS = new Set(['ace', 'winner', 'service-winner', 'double-fault']);
 
 export class Presenter {
   // opts: {scene, world, audio, pulse(hand, intensity, ms), settings, quality}
@@ -130,6 +138,10 @@ export class Presenter {
     this.racket.matrixAutoUpdate = false;
     this.racket.visible = false;
     scene.add(this.racket);
+    // the impact puff on your strings (src/racket/hitFlash.js): hidden, in
+    // the scene from the start so warmGPU() prepares it
+    this.hitFlash = new HitFlash();
+    scene.add(this.hitFlash.mesh);
     this._handName = null;
     this.offHand = null;
     this.gripHand = null;
@@ -214,6 +226,7 @@ export class Presenter {
     this.match = { near: freshSide(), far: freshSide(), longestRally: 0, mode: 'match' };
     this.summaryLine = ''; // the scoreboard's info strip after match point
     this.lastCard = null; // the last summary card shown (for tests / debug)
+    this.introEnabled = true; // a match card at the start of each headset match (main.js turns it off during the warm-up)
     this.session = { rallies: 0, bestRally: 0, serves: 0, servesIn: 0, bestServeKmh: 0, aces: 0 };
     this._prac = { mode: '', rallies: 0, bestRally: 0, serves: 0, servesIn: 0, bestKmh: 0, aces: 0 };
   }
@@ -227,6 +240,7 @@ export class Presenter {
     this.ballView.setGlow?.(0);
     this.nearBody.group.visible = !game.nearIsHuman;
     this.racket.visible = false;
+    this.hitFlash.reset();
     if (this.offHand) this.offHand.visible = false;
     if (this.gripHand) this.gripHand.visible = false;
     this._boardVersion = -1;
@@ -297,6 +311,7 @@ export class Presenter {
     const game = this.game;
     if (!game) return;
     this.time += dt;
+    this.hitFlash.update(dt);
     this._events(game);
     this._practiceSnapshot(game);
     this._haptics();
@@ -547,11 +562,12 @@ export class Presenter {
           // your groundstrokes and volleys on the speed display (serves come
           // from 'serveSpeed', for either player)
           if (e.human && !e.serve && !e.dead && game.nearIsHuman) this.speedBoard.set(shotReadout(kmh(e.speed), e.topspin));
+          if (e.human && game.nearIsHuman) this.hitFlash.fire(e.position, e.speed, flashKind(e));
           this.audio?.hit(e);
           break;
         case 'haptic':
           this.counters.haptics++;
-          this._pulse(this._handName, e.intensity, e.duration);
+          this._pulse(this._handName, e.intensity, e.duration, e.pulses || null);
           break;
         case 'toss':
           // the ball leaves your off hand: a faint tick in it
@@ -567,6 +583,7 @@ export class Presenter {
         case 'serveSpeed':
           if (e.by === NEAR || e.by === FAR) {
             this.match[e.by].fastest = Math.max(this.match[e.by].fastest, e.kmh);
+            if (e.serveNumber === 1) this.match[e.by].firstServes++;
             const you = e.by === NEAR && game.nearIsHuman;
             this.speedBoard.set(serveReadout(e.kmh, e.serveNumber, boardName(game.names && game.names[e.by], you)));
           }
@@ -578,7 +595,7 @@ export class Presenter {
           this._matchCard(game, e);
           break;
         case 'restart':
-          this._onRestart(e);
+          this._onRestart(e, game);
           break;
         case 'bounce':
           this.counters.bounces++;
@@ -615,10 +632,10 @@ export class Presenter {
     ev.length = 0;
   }
 
-  _pulse(hand, intensity, ms) {
+  _pulse(hand, intensity, ms, pulses = null) {
     if (!this.pulse) return;
     this.counters.ticks++;
-    this.pulse(hand, intensity, ms);
+    this.pulse(hand, intensity, ms, pulses);
   }
 
   _haptics() {
@@ -647,12 +664,16 @@ export class Presenter {
       this._prac.rallies++;
       return;
     }
+    const srv = e.server === FAR ? FAR : NEAR;
+    if (e.serveNumber === 1 && d.type === 'fault') m[srv].firstFaults++;
+    if (e.serveNumber === 1 && d.type === 'let' && m[srv].firstServes > 0) m[srv].firstServes--; // replayed
     if (d.type !== 'point') return;
     const w = d.winner === FAR ? FAR : NEAR;
     m[w].points++;
     if (d.reason === 'ace') m[w].aces++;
     else if (d.reason === 'winner') m[w].winners++;
-    else if (d.reason === 'double-fault') m[e.server === FAR ? FAR : NEAR].doubleFaults++;
+    else if (d.reason === 'double-fault') m[srv].doubleFaults++;
+    if (!NOT_ERRORS.has(d.reason)) m[w === NEAR ? FAR : NEAR].errors++;
     if (w === NEAR && game.nearIsHuman) {
       // you won the point: a double tick in the racket hand
       this._pulse(this._handName, 0.5, 22);
@@ -680,9 +701,11 @@ export class Presenter {
     if (game.mode === 'serve') s.bestServeKmh = Math.max(s.bestServeKmh, p.bestKmh);
   }
 
-  _onRestart(e) {
+  _onRestart(e, game = this.game) {
     const p = this._prac;
     const s = this.session;
+    // a summary card still waiting for "play again" goes with the old match
+    if (this.callout.current && this.callout.current.card && this.callout.current.card.footer) this.callout.dismiss();
     // fold the practice that just ended into the session, and show its card
     if (p.mode === 'rally' && p.rallies > 0) {
       s.rallies += p.rallies;
@@ -705,6 +728,41 @@ export class Presenter {
     p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
     this.match = { near: freshSide(), far: freshSide(), longestRally: 0, mode: e.mode };
     this.summaryLine = '';
+    if (e.mode === 'match' && game && game.nearIsHuman && this.vr && this.introEnabled) this.showIntro(game);
+  }
+
+  // The menu is opening over a card that waits for you (the match summary):
+  // keep it for when the menu closes.
+  keepCardForLater() {
+    const cur = this.callout.current;
+    if (cur && cur.card && cur.card.footer) this._pendingCard = cur.card;
+  }
+
+  // A practice that is being left without its card (the warm-up switching
+  // modes): forget its numbers so the restart shows nothing.
+  forgetPractice() {
+    const p = this._prac;
+    p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+  }
+
+  // The match card before the first point: who, where, what format.
+  showIntro(game) {
+    const names = game.names || { near: 'YOU', far: 'CPU' };
+    const sets = game.sets === 3 ? 'Best of 3 sets' : 'One set';
+    const first = game.server === NEAR ? 'You serve first' : `${capitalise(names.far)} serves first`;
+    this._showCard({
+      title: `${names.near}  vs  ${names.far}`,
+      sub: 'TENNISVR OPEN · MATCH',
+      rows: [
+        ['Opponent', formatSetting('difficulty', game.difficulty)],
+        ['Surface', `${formatSetting('surface', game.surfaceId)} court`],
+        ['Format', `${sets} · tiebreak at 6–6`],
+        ['Play style', formatSetting('assist', game.assist)],
+        ['Serve', first],
+      ],
+      seconds: 5.5,
+      color: TONES.info,
+    });
   }
 
   _matchCard(game, e) {
@@ -717,6 +775,9 @@ export class Presenter {
     const human = game.nearIsHuman;
     const title = human ? (w === NEAR ? `YOU WIN ${sets}` : `${names.far} WINS ${sets}`) : `${names[w]} WINS ${sets}`;
     const kmh = (v) => (v > 0 ? Math.round(v) : '–');
+    // in the headset the card waits for you (A / X plays again); the
+    // exhibition's goes after 8 s
+    const waits = human && this.vr;
     this._showCard({
       title,
       sub: 'MATCH SUMMARY',
@@ -724,13 +785,16 @@ export class Presenter {
       rows: [
         ['Points won', n.points, f.points],
         ['Winners', n.winners, f.winners],
+        ['Errors', n.errors, f.errors, 'low'],
         ['Aces', n.aces, f.aces],
         ['Double faults', n.doubleFaults, f.doubleFaults, 'low'],
+        ['1st serve in', firstInPct(n), firstInPct(f), 'none'],
         ['Fastest serve (km/h)', kmh(n.fastest), kmh(f.fastest)],
         ['Longest rally', m.longestRally],
       ],
-      seconds: 8,
+      seconds: waits ? 600 : 8,
       color: human && w !== NEAR ? TONES.bad : TONES.good,
+      footer: waits ? CARD_FOOTERS.matchOver : '',
     });
     // the side board's strip keeps it (it shows the first parts that fit)
     this.summaryLine = `Aces ${n.aces}–${f.aces} · Winners ${n.winners}–${f.winners} · Fastest ${kmh(Math.max(n.fastest, f.fastest))} km/h · Rally ${m.longestRally}`;
@@ -763,6 +827,7 @@ export class Presenter {
     }
     const m = this.match;
     if (m.near.points + m.far.points === 0) return '';
+    if (g.state === 'matchOver' && this.lastCard) return this.lastCard.title; // "YOU WIN 6–4"
     // one line on the menu's first page (8 rows: a wrapped line would squeeze them)
     return `Aces ${m.near.aces}–${m.far.aces} · winners ${m.near.winners}–${m.far.winners} · top serve ${Math.round(m.near.fastest)} km/h`;
   }
@@ -802,3 +867,4 @@ export class Presenter {
   }
 }
 
+const capitalise = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1).toLowerCase();

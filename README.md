@@ -7,8 +7,12 @@ thumbstick against a CPU opponent who plays like a real player. Plain
 three.js ES modules, no other runtime dependencies, and no asset files:
 the court, crowd, players, textures and sounds are all generated in code.
 
-On a desktop browser the same page plays an AI-vs-AI exhibition match
-behind the landing panel, with a TV-style camera.
+On a desktop browser (or any browser without a headset) the landing page
+says how to open the game on a Quest, with the page's address to copy, and
+plays an AI-vs-AI exhibition match behind its panel with a TV-style camera.
+The panel leads with **Enter VR**, a controller map that follows your
+racket hand, the Play style, and the match; everything else (comfort,
+racket alignment, sound, graphics) is folded under *More settings*.
 
 ## How the physics is real
 
@@ -61,7 +65,7 @@ see [Play style](#play-style).
 | Serve | The ball sits in your off hand. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. For your first three serves a quiet hint shows how, and where the racket alignment is. |
 | B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play |
-| A / X | Re-centre to your spot, or skip the wait after a point |
+| A / X | Re-centre to your spot, or skip the wait after a point; in the warm-up, skip the step; after match point, play again |
 | Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 
@@ -109,22 +113,48 @@ never into the handle. Each hand is one draw call and under 3k triangles
 (GPU-skinned: a finger movement or a tone change is a uniform update, no
 upload). No controller model is drawn.
 
+### The warm-up
+
+The first time you enter VR a one-minute lesson runs before your match, one
+thing at a time on a panel to your off-hand side, each step ticked off (a
+green tick, a pulse and a little applause) when you have really done it:
+
+1. **Move**: walk about a metre with the off-hand stick.
+2. **Turn**: snap (or smooth) turn with the racket-hand stick.
+3. **Serve**: toss and hit a serve (the panel says how for your Play style;
+   it shows the serve's speed when you do).
+4. **Forehand**: your practice partner feeds a ball to your racket side.
+5. **Backhand**: then to the other side; only a ball hit on that side counts.
+
+Nothing comes at you while you read: the game stands still for the first
+two steps, and for a moment at the start of each stroke step. A step you keep
+missing (two dropped tosses, two fed balls missed) shows a tip, with where
+Racket setup › *Align to my hand* is. **A / X** skips a step and the pause
+menu has **End warm-up**; either way it is remembered and won't start by
+itself again (the landing page's *More settings* can bring it back). It is on
+the pause menu's first page as **Warm-up lesson** at any time. Then the
+match starts with a card: who you play, the surface, the format, your Play
+style and who serves first.
+
 **The pause menu** is split into pages so its text stays large enough to
-read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away):
+read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away: row labels
+are about 1.6° of type, the status line 1.25°):
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Play style (Assisted / Light / Simulation) · Game › · Comfort & controls › · Racket setup › · your session line · Restart match (or practice) · Exit VR |
-| Game | Mode · Opponent · Surface · Match length · Racket hand · Hands (skin tone) · Graphics |
-| Comfort & controls | Turn (Snap 45° / Snap 30° / Smooth) · Comfort vignette · Move speed · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Volume · Umpire voice |
+| Paused | Resume · Play style (Assisted / Light / Simulation) · Match › · Controls & comfort › · Sound & display › · Racket setup › · Warm-up lesson · Exit VR; the session so far ("Aces 2–0 · winners 5–3 · top serve 131 km/h") at the top right |
+| Paused, after match point | Play again · Next opponent (one level up) · Play style · the four pages · Exit VR |
+| Match | Mode · Opponent · Surface · Match length · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Restart match (or practice) |
+| Controls & comfort | Racket hand · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Move speed · Play (standing / seated) · Recover to centre · Comfort vignette |
+| Sound & display | Volume · Umpire voice · Hands (skin tone) · Graphics |
 | Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
 
 Choices step forward on a click and back on the left chevron; the racket
 setup values have explicit − and + buttons and stop at the ends. Nothing
 destructive happens on one pull: Restart, Exit VR and the racket Reset turn
 into "Restart? Press again to confirm" (and so on) for 4 seconds, and only a
-second pull in that time acts; Restart sits at the bottom next to Exit, away
-from Resume.
+second pull in that time acts; Restart is on the Match page, so no pull on
+the first page can restart a match.
 
 **Racket setup** is live: the racket keeps following your hand while the
 menu is open (nothing can be hit), and the laser moves to the off hand so
@@ -169,6 +199,10 @@ tests, a scripted fake-XR mode and an emulated WebXR session (see
 looks and feels on a real Quest. These are the things to check, most
 important first:
 
+0. **The warm-up** runs by itself on your first entry (pause menu › Warm-up
+   lesson brings it back). Check that each step ticks off when you do it,
+   that the panel is easy to read and never in the way of the ball, and that
+   the backhand step's feeds really come to your backhand.
 1. **Play style: start on Assisted** (the default; first row of the pause
    menu). It helps you touch the ball, keeps your direction and pace but puts
    the ball over the net and in, serves any swing that touches the ball into
@@ -262,10 +296,14 @@ important first:
   while a ball comes at you or during your toss). The side scoreboard's info
   strip catches up when the point ends.
   The umpire's and line judges' calls appear as a small broadcast-style
-  caption low in front of you (see "The venue"). At match point a **match
-  summary** card shows points won, winners, aces, double faults, the
-  fastest serve and the longest rally for both players, and the side
-  scoreboard's strip keeps a short version until the restart.
+  caption low in front of you (see "The venue"). Each match starts with an
+  **intro card** (you vs the opponent, their level, the surface, the format,
+  your Play style, who serves first). At match point a **match summary**
+  card shows points won, winners, errors, aces, double faults, first serves
+  in, the fastest serve and the longest rally for both players; in the
+  headset it stays until you act on it: **A / X plays again**, B / Y opens
+  the menu with *Play again* and *Next opponent* (one level up) on top. The
+  side scoreboard's strip keeps a short version until the restart.
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best; the speed display shows every
   shot's speed and spin as you play.

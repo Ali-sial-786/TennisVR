@@ -48,6 +48,7 @@ export const DEFAULT_LOCOMOTION = Object.freeze({
   snapThreshold: 0.6, // stick |x| to fire a snap
   snapRearm: 0.3, // stick |x| must fall below this before the next snap
   smoothTurnDegPerSec: 120,
+  driftAccel: 5, // m/s^2: the recovery drift's gentle start (see update: input.drift)
 });
 
 export const forwardOfYaw = (yaw, out = new THREE.Vector3()) => out.set(-Math.sin(yaw), 0, -Math.cos(yaw));
@@ -94,6 +95,7 @@ export class Locomotion {
     this.speed = 0;
     this.isTurning = false; // smooth turn in progress this frame
     this.snapped = 0; // signed radians of a snap turn made this frame (0 if none)
+    this.drifting = false; // input.drift moved you this frame (the stick was idle)
     this.jumped = false; // rig moved discontinuously (snap or teleport) since the last update
     this.headLocal = new THREE.Vector3(0, 1.6, 0);
     this.headYaw = 0;
@@ -105,7 +107,12 @@ export class Locomotion {
     return this.rig.rotation.y;
   }
 
-  // input: { move:{x,y} (xr-standard, y<0 forward), turn:{x}, headYaw, headLocal }
+  // input: { move:{x,y} (xr-standard, y<0 forward), turn:{x}, headYaw, headLocal,
+  //          moveYaw (optional world yaw the stick's "forward" points along;
+  //          default: where the head looks),
+  //          drift (optional {x, z}: a world velocity to glide at while the
+  //          stick is idle, e.g. the recovery to the ready position; reached
+  //          with driftAccel, and any stick input overrides it at once) }
   // opts:  { locked (serve motion: no stick movement, turning allowed), bounds }
   update(dt, input = {}, opts = {}) {
     const s = this.settings;
@@ -113,6 +120,7 @@ export class Locomotion {
     this._jumpPending = false;
     this.snapped = 0;
     this.isTurning = false;
+    this.drifting = false;
     if (input.headLocal) this.headLocal.copy(input.headLocal);
     if (Number.isFinite(input.headYaw)) this.headYaw = input.headYaw;
     if (!(dt > 0)) return;
@@ -139,6 +147,7 @@ export class Locomotion {
     // ---- target velocity from the stick, relative to where the head looks
     let tvx = 0;
     let tvz = 0;
+    let drifting = false;
     const mv = input.move;
     if (!opts.locked && mv) {
       let mx = mv.x || 0;
@@ -149,11 +158,16 @@ export class Locomotion {
         const sp = s.maxSpeed * s.moveSpeed * Math.pow(mag, s.stickCurve);
         mx /= m;
         my /= m;
-        const yaw = this.headYawWorld();
+        const yaw = Number.isFinite(input.moveYaw) ? input.moveYaw : this.headYawWorld();
         forwardOfYaw(yaw, _f);
         rightOfYaw(yaw, _r);
         tvx = (_r.x * mx + _f.x * my) * sp;
         tvz = (_r.z * mx + _f.z * my) * sp;
+      } else if (input.drift) {
+        tvx = input.drift.x;
+        tvz = input.drift.z;
+        drifting = true;
+        this.drifting = true;
       }
     }
 
@@ -164,7 +178,7 @@ export class Locomotion {
     const dv = Math.sqrt(dvx * dvx + dvz * dvz);
     if (dv > 0) {
       const slowing = tvx * tvx + tvz * tvz < v.x * v.x + v.z * v.z;
-      const step = (slowing ? s.brake : s.accel) * dt;
+      const step = (slowing ? s.brake : drifting ? s.driftAccel : s.accel) * dt;
       const k = dv <= step ? 1 : step / dv;
       v.x += dvx * k;
       v.z += dvz * k;

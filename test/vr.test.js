@@ -322,10 +322,12 @@ const ids = (menu) => menu.items.map((it) => it.id);
 
 test('pause menu: pages, legible row counts, back navigation', () => {
   const { menu, pause } = menuSetup();
-  assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:racket', 'session', 'restart', 'exit']);
+  assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'warmup', 'exit']);
   assert.equal(menu.items[1].value, 'Assisted', 'the Play style is on the first page, Assisted by default');
+  assert.equal(menu.status, 'Session best rally 7 · 3 rallies', 'the session so far is in the title block');
+  assert.ok(menu.statusLines.length >= 1 && menu.statusLines.length <= 2);
   assert.ok(menu.items.length <= 8);
-  for (const page of ['game', 'comfort', 'racket']) {
+  for (const page of ['game', 'comfort', 'av', 'racket']) {
     pause.go(page);
     assert.ok(menu.items.length <= 8, `${page}: ${menu.items.length} rows`);
     assert.equal(menu.items[menu.items.length - 1].id, 'back');
@@ -333,9 +335,13 @@ test('pause menu: pages, legible row counts, back navigation', () => {
     for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 84, `${page} row ${menu.items[i].id}: ${menu.rects[i].h} px`);
   }
   pause.go('game');
-  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'sets', 'hand', 'handTone', 'graphics', 'back']);
+  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'restart', 'back']);
+  assert.equal(menu.title, 'Match');
   pause.go('comfort');
-  assert.deepEqual(ids(menu), ['turn', 'vignette', 'moveSpeed', 'tossAssist', 'volume', 'voice', 'back']);
+  assert.deepEqual(ids(menu).slice(0, 2), ['hand', 'turn']);
+  assert.ok(ids(menu).includes('vignette') && ids(menu).includes('moveSpeed'));
+  pause.go('av');
+  assert.deepEqual(ids(menu), ['volume', 'voice', 'handTone', 'graphics', 'back']);
   pause.go('racket');
   assert.deepEqual(ids(menu), ['align', 'gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale', 'resetRacket', 'back']);
   assert.equal(menu.items.find((it) => it.id === 'difficulty'), undefined);
@@ -385,15 +391,53 @@ test('pause menu: steppers click only on − / +, step 5°, stop at the ends; ch
   settings.snapDeg = 30;
   assert.deepEqual(pause.handle('turn', 1), { type: 'turn', turnMode: 'smooth', snapDeg: null });
   // text rows are never picked
-  pause.go('main');
-  const i = menu.items.findIndex((it) => it.id === 'session');
+  pause.go('align');
+  const i = menu.items.findIndex((it) => it.kind === 'text');
   const rr = menu.rects[i];
   assert.equal(menu.update(aimAt(menu, { x: rr.x + rr.w / 2, y: rr.y + rr.h / 2 }), true), null);
 });
 
+test('pause menu: the warm-up row, the warm-up and match-over versions of the first page', () => {
+  let warm = false;
+  let over = false;
+  const settings = { ...DEFAULT_SETTINGS };
+  const menu = new VRMenu({ canvas: fakeCanvas() });
+  const pause = new PauseMenu(menu, {
+    settings,
+    sessionLine: () => (over ? 'YOU WIN 6–4' : ''),
+    warmupActive: () => warm,
+    matchOver: () => over,
+    nextOpponent: () => (settings.difficulty === 'legend' ? null : { value: 'club', label: 'Club · Adeyemi' }),
+  });
+  pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
+  assert.deepEqual(pause.handle('warmup'), { type: 'action', id: 'warmup' });
+  assert.equal(menu.status, '', 'no status before a point is played');
+  warm = true;
+  pause.refresh();
+  assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'endWarmup', 'exit']);
+  pause.go('game');
+  assert.ok(!ids(menu).includes('restart'), 'no restart in the middle of the lesson');
+  pause.go('main');
+  assert.equal(menu.title, 'Warm-up');
+  assert.deepEqual(pause.handle('endWarmup'), { type: 'action', id: 'endWarmup' });
+  warm = false;
+  over = true;
+  pause.refresh();
+  assert.deepEqual(ids(menu), ['playAgain', 'nextOpponent', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'exit']);
+  assert.equal(menu.title, 'Match over');
+  assert.equal(menu.status, 'YOU WIN 6–4');
+  assert.equal(menu.items[1].value, 'Club · Adeyemi');
+  assert.deepEqual(pause.handle('playAgain'), { type: 'action', id: 'playAgain' }, 'nothing to confirm: the match is over');
+  assert.deepEqual(pause.handle('nextOpponent'), { type: 'action', id: 'nextOpponent', value: 'club' });
+  for (let i = 0; i < menu.items.length; i++) assert.ok(menu.rects[i].h >= 84, `${menu.items[i].id}: ${menu.rects[i].h} px`);
+  settings.difficulty = 'legend';
+  pause.refresh();
+  assert.ok(!ids(menu).includes('nextOpponent'), 'no level above Legend');
+});
+
 // -------------------------------------------------------------- presenter --
 
-function presenterSetup(gameOpts = {}) {
+function presenterSetup(gameOpts = {}, { intro = false } = {}) {
   const scoreboard = new THREE.Object3D();
   scoreboard.userData.size = { width: 4, height: 2 };
   const world = { scoreboard, update() {}, addBounceMark() {}, cheer() {} };
@@ -403,6 +447,7 @@ function presenterSetup(gameOpts = {}) {
   const game = new TennisGame({ seed: 4, nearPlayer: 'human', difficulty: 'rookie', firstServer: NEAR, ...gameOpts });
   presenter.setGame(game);
   presenter.vr = true;
+  presenter.introEnabled = intro; // the match card at the start (its own test below)
   const camera = new THREE.PerspectiveCamera(90, 1, 0.02, 250);
   camera.position.set(0, 1.7, 12.3);
   camera.updateMatrixWorld();
@@ -524,7 +569,10 @@ test('match summary: per-player stats card at match point, kept on the scoreboar
   const { presenter, game, camera } = presenterSetup();
   presenter.update(1 / 72, camera, null);
   const point = (winner, reason, server, rallyLength = 1) => game.events.push({ type: 'decision', decision: { type: 'point', winner, reason }, server, rallyLength });
-  game.events.push({ type: 'serveSpeed', by: NEAR, kmh: 151.2 }, { type: 'serveSpeed', by: FAR, kmh: 120 });
+  game.events.push({ type: 'serveSpeed', by: NEAR, kmh: 151.2, serveNumber: 1 }, { type: 'serveSpeed', by: FAR, kmh: 120, serveNumber: 1 });
+  // three more first serves of yours: one a fault, one a let (replayed)
+  game.events.push({ type: 'serveSpeed', by: NEAR, kmh: 140, serveNumber: 1 }, { type: 'decision', decision: { type: 'fault', reason: 'long' }, server: NEAR, serveNumber: 1 });
+  game.events.push({ type: 'serveSpeed', by: NEAR, kmh: 140, serveNumber: 1 }, { type: 'decision', decision: { type: 'let', reason: 'net-cord' }, server: NEAR, serveNumber: 1 });
   point(NEAR, 'ace', NEAR);
   point(NEAR, 'winner', NEAR, 7);
   point(FAR, 'double-fault', NEAR);
@@ -541,18 +589,63 @@ test('match summary: per-player stats card at match point, kept on the scoreboar
   assert.deepEqual(row('Double faults').slice(1, 3), [1, 0]);
   assert.deepEqual(row('Fastest serve (km/h)').slice(1, 3), [151, 120]);
   assert.equal(row('Longest rally')[1], 12);
+  // errors: the 'out' point was your opponent's error; 1st serves: 1 of 2 in (the let replayed)
+  assert.deepEqual(row('Errors').slice(1, 3), [0, 1]);
+  assert.deepEqual(row('1st serve in').slice(1, 3), ['50%', '100%']);
+  assert.equal(card.rows.length, 8);
   assert.equal(presenter.callout.current.card, card, 'shown as a card');
-  assert.ok(presenter.callout.current.seconds >= 8);
+  assert.ok(presenter.callout.current.seconds >= 60, 'in the headset it waits for you');
+  assert.match(card.footer, /A \/ X\s+Play again/);
+  // the menu opening over it keeps it for later
+  presenter.keepCardForLater();
+  presenter.callout.clear();
+  presenter.menuOpen = true;
+  presenter.update(1 / 72, camera, null);
+  assert.equal(presenter.callout.current, null);
+  presenter.menuOpen = false;
+  presenter.update(1 / 72, camera, null);
+  assert.equal(presenter.callout.current && presenter.callout.current.card, card, 'back when the menu closes');
   assert.ok(/Aces 1–0/.test(presenter.summaryLine));
   // on the scoreboard while the match is over
   game.state = 'matchOver';
   game.board.version++;
   presenter.update(1 / 72, camera, null);
   assert.equal(presenter.scoreboard.extras.info, presenter.summaryLine);
-  // a restart clears it
+  // a restart clears it, and the waiting card goes
   game.restart();
   presenter.update(1 / 72, camera, null);
   assert.equal(presenter.summaryLine, '');
+  for (let i = 0; i < 40; i++) presenter.update(1 / 72, camera, null);
+  assert.ok(!presenter.callout.current || presenter.callout.current.card !== card, 'the summary card left with its match');
+});
+
+test('match intro: a card with the opponent, surface, format and Play style before the first point, headset only', () => {
+  const { presenter, game, camera } = presenterSetup({ surface: 'clay', sets: 3, assist: 'full' }, { intro: true });
+  presenter.update(1 / 72, camera, null);
+  const card = presenter.lastCard;
+  assert.ok(card && /YOU\s+vs\s+PEMBERTON/.test(card.title), card && card.title);
+  const row = (label) => card.rows.find((r) => r[0] === label);
+  assert.equal(row('Opponent')[1], 'Beginner · Pemberton');
+  assert.equal(row('Surface')[1], 'Clay court');
+  assert.match(row('Format')[1], /Best of 3/);
+  assert.equal(row('Play style')[1], 'Assisted');
+  assert.equal(row('Serve')[1], 'You serve first');
+  assert.equal(presenter.callout.current.card, card);
+  // again at "play again"; not in practice, not with intro off (the warm-up), not on the desktop
+  presenter.callout.clear();
+  presenter.lastCard = null;
+  game.restart();
+  presenter.update(1 / 72, camera, null);
+  assert.ok(presenter.lastCard && presenter.lastCard.rows.length === 5);
+  presenter.lastCard = null;
+  presenter.introEnabled = false;
+  game.restart();
+  presenter.update(1 / 72, camera, null);
+  assert.equal(presenter.lastCard, null);
+  const d = presenterSetup({}, { intro: true });
+  d.presenter.vr = false;
+  d.presenter.update(1 / 72, d.camera, null);
+  assert.equal(d.presenter.lastCard, null);
 });
 
 test('practice: session bests on a card when the practice restarts, and on the pause menu', () => {

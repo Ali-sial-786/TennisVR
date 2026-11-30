@@ -348,12 +348,12 @@ test('the "Hands" skin-tone setting: validated, saved and loaded, cycled in the 
   }
   data[STORAGE_KEY] = JSON.stringify({ v: 2, handTone: 'purple' });
   assert.equal(loadSettings({ storage, search: '' }).handTone, DEFAULT_HAND_TONE, 'a bad stored value falls back');
-  // the VR menu (Game page, beside Racket hand) cycles through all of them and wraps
+  // the VR menu (Sound & display page) cycles through all of them and wraps
   const settings = { ...DEFAULT_SETTINGS };
   const pause = new PauseMenu(new VRMenu({ canvas: fakeCanvas() }), { settings });
-  pause.go('game');
+  pause.go('av');
   const ids = pause.menu.items.map((it) => it.id);
-  assert.equal(ids.indexOf('handTone'), ids.indexOf('hand') + 1);
+  assert.ok(ids.includes('handTone'));
   assert.equal(pause.menu.items.find((it) => it.id === 'handTone').value, 'Medium');
   const seen = new Set();
   let v = settings.handTone;

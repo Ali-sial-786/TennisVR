@@ -229,9 +229,12 @@ test('pause menu: Restart, Exit and Reset ask twice, time out, and Restart sits 
   const menu = new VRMenu({ canvas: fakeCanvas() });
   const pause = new PauseMenu(menu, { settings: { ...DEFAULT_SETTINGS }, now: () => now });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
-  const ids = menu.items.map((i) => i.id);
-  assert.ok(ids.indexOf('restart') - ids.indexOf('resume') >= 3, ids.join(' '));
-  assert.equal(ids.indexOf('restart'), ids.length - 2, 'next to Exit');
+  let ids = menu.items.map((i) => i.id);
+  assert.ok(!ids.includes('restart'), 'no Restart on the first page at all');
+  assert.equal(ids.indexOf('exit'), ids.length - 1, 'Exit at the bottom, away from Resume');
+  pause.go('game');
+  ids = menu.items.map((i) => i.id);
+  assert.equal(ids.indexOf('restart'), ids.length - 2, 'Restart on the Match page, above Back');
   // first pull arms it
   assert.deepEqual(pause.handle('restart'), { type: 'confirm', id: 'restart' });
   const row = () => menu.items.find((i) => i.id === 'restart');

@@ -48,6 +48,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   snapDeg: 45,
   vignette: true,
   moveSpeed: 1.0,
+  // Movement and comfort (src/game/humanShell.js): the stick moves you where
+  // your head looks or where the off-hand controller points; on Assisted you
+  // glide back toward the middle after your shot while the stick is idle;
+  // seated play lifts the floor to a standing eye height at each spawn.
+  moveDir: 'head',
+  recover: true,
+  stance: 'standing',
   gripRollDeg: 0,
   gripPitchDeg: -25,
   gripOffsetMm: 30,
@@ -69,9 +76,9 @@ export const SETTING_OPTIONS = Object.freeze({
     type: 'choice',
     label: 'Play style',
     choices: [
-      { value: 'full', label: 'Assisted' },
-      { value: 'light', label: 'Light' },
-      { value: 'off', label: 'Simulation' },
+      { value: 'full', label: 'Assisted', blurb: 'Start here. The racket finds the ball even when you are a little off, your shot keeps your direction and pace but clears the net and lands in, a trigger click tosses your serve, and the court shows where the ball will bounce.' },
+      { value: 'light', label: 'Light', blurb: 'Half the help: a slightly bigger sweet spot and a gentler nudge over the net. For when Assisted feels too easy.' },
+      { value: 'off', label: 'Simulation', blurb: 'The strict physics: a true-size racket and ball, your exact swing, nothing added. Hard, and honest.' },
     ],
   },
   mode: {
@@ -150,6 +157,23 @@ export const SETTING_OPTIONS = Object.freeze({
   },
   vignette: { type: 'bool', label: 'Comfort vignette' },
   moveSpeed: { type: 'range', label: 'Move speed', min: 0.6, max: 1.3, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
+  moveDir: {
+    type: 'choice',
+    label: 'Move toward',
+    choices: [
+      { value: 'head', label: 'Where I look' },
+      { value: 'hand', label: 'Where my hand points' },
+    ],
+  },
+  recover: { type: 'bool', label: 'Recover to centre (Assisted)' },
+  stance: {
+    type: 'choice',
+    label: 'Play',
+    choices: [
+      { value: 'standing', label: 'Standing' },
+      { value: 'seated', label: 'Seated' },
+    ],
+  },
   gripRollDeg: { type: 'range', label: 'Grip roll', min: -45, max: 45, step: 1, format: (v) => signed(v, '°') },
   gripPitchDeg: { type: 'range', label: 'Racket tilt', min: -30, max: 30, step: 1, format: (v) => signed(v, '°') },
   gripOffsetMm: { type: 'range', label: 'Slide along handle', min: -60, max: 60, step: 2, format: (v) => signed(v, ' mm') },
@@ -347,10 +371,18 @@ export function bindSettingsPanel(root, settings, onChange = () => {}) {
   const show = (key) => {
     const out = find(`${key}-out`);
     if (out) out.textContent = formatSetting(key, settings[key]);
+    // a choice's description (the Play style's), when the page has a place for it
+    const desc = find(`${key}-desc`);
+    const c = SETTING_OPTIONS[key] && SETTING_OPTIONS[key].choices && SETTING_OPTIONS[key].choices.find((x) => x.value === settings[key]);
+    if (desc && c && c.blurb) desc.textContent = c.blurb;
   };
+  // a radio group (a segmented control): the element holding the radios
+  const radios = (el) => (el.tagName !== 'INPUT' && el.tagName !== 'SELECT' && el.querySelectorAll ? [...el.querySelectorAll('input[type=radio]')] : null);
   const sync = (key, el) => {
     const v = settings[key];
-    if (el.type === 'checkbox') el.checked = !!v;
+    const group = radios(el);
+    if (group) for (const r of group) r.checked = r.value === String(v);
+    else if (el.type === 'checkbox') el.checked = !!v;
     else el.value = String(v);
     if (el.type === 'range') paintRange(el);
     show(key);
@@ -381,6 +413,18 @@ export function bindSettingsPanel(root, settings, onChange = () => {}) {
       el.step = String(spec.step);
     }
     sync(key, el);
+    const group = radios(el);
+    if (group) {
+      for (const r of group) {
+        r.addEventListener('change', () => {
+          if (!r.checked) return;
+          commit(key, r.value);
+          sync(key, el);
+        });
+      }
+      controls.push([key, el]);
+      continue;
+    }
     const handler = () => {
       commit(key, el.type === 'checkbox' ? el.checked : el.value);
       sync(key, el); // snap the control back to the validated value

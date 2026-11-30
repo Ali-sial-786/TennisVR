@@ -26,7 +26,7 @@ const L = WALL.z;
 // map, and the back-scatter brightening around the antisolar point (your
 // own shadow's direction) that rough clay and grass show.
 export const SURFACE_LOOK = Object.freeze({
-  hard: { detailScale: 1.7, detail: 0.1, detail2: 0.05, lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04] },
+  hard: { detailScale: 2.6, detail: 0.07, detail2: 0.022, lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04] },
   clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12] },
   grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14] },
 });
@@ -170,6 +170,20 @@ function paintApron(g, s) {
 function paintHard(g, s, rng) {
   fillCourt(g, s);
   tonal(g, rng, 60, 0.8, 3.5, 0.012);
+  // squeegee passes: an acrylic court is laid in long overlapping strokes
+  // down its length, each a touch lighter or darker, with a faint ridge
+  // where two meet. Reads as a flat, even, factory-made surface with a
+  // little life in it, instead of cloudy noise.
+  for (let x = -W; x < W; ) {
+    const w = 0.9 + rng() * 0.5;
+    const light = rng() < 0.5;
+    const a = 0.012 + rng() * 0.014;
+    g.fillStyle = light ? `rgba(255,255,255,${a})` : `rgba(0,10,30,${a})`;
+    g.fillRect(x, -L, w, 2 * L);
+    g.fillStyle = `rgba(255,255,255,${0.02 + rng() * 0.015})`;
+    g.fillRect(x + w - 0.02, -L, 0.03, 2 * L);
+    x += w - 0.05;
+  }
   paintApron(g, s);
   // worn acrylic behind the baselines (lighter, slightly grey), a polished
   // band right along the baseline where the players push off
@@ -231,7 +245,7 @@ function paintHard(g, s, rng) {
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = grainPattern(g, 128, rng, 0.08);
+  g.fillStyle = grainPattern(g, 128, rng, 0.035);
   g.fillRect(0, 0, g.canvas.width, g.canvas.height);
   g.restore();
 }

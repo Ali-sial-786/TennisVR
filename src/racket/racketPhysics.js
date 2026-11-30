@@ -419,10 +419,24 @@ function makeContact(tau, radius) {
 // (0, 0, side). The ball itself is never moved: the game launches it from
 // where it really is. src/game/assist.js decides what each kind becomes.
 // sweepBall above is untouched: the 'off' Play style stays bit-identical.
+//
+// TIME_WINDOW: the contact-time window (A.lookBack, A.lookAhead, seconds).
+// When the frame's sweep finds nothing and the head is swinging, the same
+// racket motion is swept again against the ball as it was lookBack earlier
+// (the swing came late) and then as it will be lookAhead later (early). A
+// person sees the ball and the racket through tracking, prediction and the
+// compositor, and judges a ball's depth worst of all in a headset; a swing
+// that looks on time to them can be a frame or two off. The shifted ball is
+// ballistic (this frame's acceleration) and must stay in the air: no window
+// across a bounce. A window contact carries assist.shift (s) and its
+// ballCenter is the shifted ball, so the game launches the ball from the
+// strings where the player saw them meet it (a jump of at most a frame or
+// two of the ball's flight).
 
 // the call in progress: ball radius on the head, rescue plane, grown hoop
 // semi-axes (a Float64Array: no boxed module-level doubles)
 const _AS = new Float64Array(4);
+const TIME_TRIES = new Float64Array(2);
 let _asRescue = false;
 let _asKind = 0; // 0 head (enlarged ball), 1 rest (real ball), 2 rescue
 
@@ -545,8 +559,8 @@ function sdfRestE() {
 // (scalar maths in one place: passing doubles to three.js methods per sample
 // boxes them, ~20 B a sample): screw p0, q0, axis, x, axis x x, along, angle;
 // ball p0, v0, a; dt. Filled by sweepBallAssisted.
-const _M = new Float64Array(32);
-const M_P0 = 0, M_Q0 = 3, M_AX = 7, M_X = 10, M_AXX = 13, M_ALONG = 16, M_ANG = 17, M_LIN = 18, M_DP = 19, M_BP = 22, M_BV = 25, M_BA = 28, M_DT = 31;
+const _M = new Float64Array(34);
+const M_P0 = 0, M_Q0 = 3, M_AX = 7, M_X = 10, M_AXX = 13, M_ALONG = 16, M_ANG = 17, M_LIN = 18, M_DP = 19, M_BP = 22, M_BV = 25, M_BA = 28, M_DT = 31, M_TOFF = 32, M_ROFF = 33;
 
 function loadMotion(ball) {
   const m = _M;
@@ -592,8 +606,10 @@ function gapAssistE(pose) {
   const m = _M;
   const E = _E;
   const tau = E[13];
-  // racket pose at tau: q = (axis, tau angle) * q0; p as screwPoseAt
-  const phi = tau * m[M_ANG];
+  // racket pose at tau (+ M_ROFF: the same motion carried on, for the
+  // window's look at the next frame): q = (axis, tau angle) * q0; p as screwPoseAt
+  const tr = tau + m[M_ROFF];
+  const phi = tr * m[M_ANG];
   const h = 0.5 * phi;
   const sh = Math.sin(h);
   const ax = m[M_AX] * sh;
@@ -612,19 +628,19 @@ function gapAssistE(pose) {
   let py;
   let pz;
   if (m[M_LIN] > 0.5) {
-    px = m[M_P0] + m[M_DP] * tau;
-    py = m[M_P0 + 1] + m[M_DP + 1] * tau;
-    pz = m[M_P0 + 2] + m[M_DP + 2] * tau;
+    px = m[M_P0] + m[M_DP] * tr;
+    py = m[M_P0 + 1] + m[M_DP + 1] * tr;
+    pz = m[M_P0 + 2] + m[M_DP + 2] * tr;
   } else {
     const c1 = Math.cos(phi) - 1;
     const s1 = Math.sin(phi);
-    const al = tau * m[M_ALONG];
+    const al = tr * m[M_ALONG];
     px = m[M_P0] + m[M_X] * c1 + m[M_AXX] * s1 + m[M_AX] * al;
     py = m[M_P0 + 1] + m[M_X + 1] * c1 + m[M_AXX + 1] * s1 + m[M_AX + 1] * al;
     pz = m[M_P0 + 2] + m[M_X + 2] * c1 + m[M_AXX + 2] * s1 + m[M_AX + 2] * al;
   }
-  // ball at t = tau dt
-  const t = tau * m[M_DT];
+  // ball at t = tau dt (+ the contact-time window's shift, see sweepBallAssisted)
+  const t = tau * m[M_DT] + m[M_TOFF];
   const t2 = 0.5 * t * t;
   const wx = m[M_BP] + m[M_BV] * t + m[M_BA] * t2;
   const wy = m[M_BP + 1] + m[M_BV + 1] * t + m[M_BA + 1] * t2;
@@ -700,8 +716,13 @@ const _hc = new THREE.Vector3();
 //   A: {radius (m, the ball's radius against the head), grow, growAcross
 //       (m, rescue hoop growth along / across the racket; growAcross
 //       defaults to grow), plane (m, rescue distance from the string plane),
-//       minSpeed (m/s of head speed for a rescue; Infinity: no rescue)}
-// Returns null or sweepBall's contact plus `assist: {kind, side, headSpeed}`.
+//       minSpeed (m/s of head speed for a rescue; Infinity: no rescue),
+//       lookBack, lookAhead (s, the contact-time window; 0 / absent: none),
+//       maxJump (m, the most the window may move the ball: a faster ball
+//       gets a shorter window)}
+// Returns null or sweepBall's contact plus `assist: {kind, side, headSpeed,
+// shift}` (shift: the window's time shift of the ball, s; 0 for a contact
+// in the frame itself).
 export function sweepBallAssisted(ball, prevPose, curPose, dt, accel, A) {
   computeScrew(prevPose, curPose, _S);
   _sweepP0 = ball.position;
@@ -712,30 +733,109 @@ export function sweepBallAssisted(ball, prevPose, curPose, dt, accel, A) {
   _AS[1] = A.plane;
   _AS[2] = HOOP_A + A.grow;
   _AS[3] = HOOP_B + (A.growAcross ?? A.grow);
-
-  // quick reject against a bounding sphere at mid-frame (the largest zone)
+  const W = _W;
+  // the bounding-sphere reach (see scanAssist), the head speed (computed once
+  // a pass gets past that test), the near-miss threshold
   const racketReach = _S.dp.length() + 2 * Math.sin(Math.min(Math.PI, _S.angle) / 2) * (RACKET.length + 0.01);
   const ballTravel = ball.velocity.length() * dt + 0.5 * _sweepA.length() * dt * dt;
-  screwPoseAt(_S, 0.5, _rp, _rq);
-  _mid.copy(RACKET_MID).applyQuaternion(_rq).add(_rp);
-  ballAt(0.5 * dt, _bc);
   const growMax = Math.max(A.grow, A.growAcross ?? A.grow);
-  if (_bc.distanceTo(_mid) > RACKET_BOUND + Math.max(A.radius, growMax + A.plane) + 0.5 * (racketReach + ballTravel) + 0.01) return null;
-
-  // head speed this frame (string-bed centre): the near miss needs a swing
-  screwTwist(_S, dt, _vb, _vEnd);
-  _t2.set(0, YC, 0).applyQuaternion(curPose.quaternion).add(curPose.position);
-  _t1.subVectors(_t2, _S.p1);
-  _hc.crossVectors(_vb, _t1).add(_vEnd);
-  const headSpeed = _hc.length();
-  _asRescue = headSpeed >= A.minSpeed;
+  W[W_TRAVEL] = racketReach + ballTravel;
+  W[W_BOUND] = RACKET_BOUND + Math.max(A.radius, growMax + A.plane) + 0.5 * (racketReach + ballTravel) + 0.01;
+  W[W_HEAD] = -1;
+  W[W_MIN] = A.minSpeed;
+  W[W_DT] = dt;
   loadMotion(ball);
+  _M[M_TOFF] = 0;
+  _M[M_ROFF] = 0;
+  const c = scanAssist(ball, curPose);
+  if (c || !(A.lookBack > 0 || A.lookAhead > 0)) return c;
+  // The contact-time window (see TIME_WINDOW above): the racket of this
+  // frame against the ball a moment earlier (a late swing) or later (an
+  // early one). Only for a swing (no window for a racket held still in the
+  // ball's path), and never across a bounce (the shifted ball must be in
+  // the air on the same side of the ground).
+  const R = BALL.radius;
+  const tries = TIME_TRIES;
+  // a fast ball gets a shorter window: the jump to the strings stays <= maxJump
+  const vb = ball.velocity.length();
+  const lim = A.maxJump > 0 && vb > 0 ? A.maxJump / vb : Infinity;
+  tries[0] = -Math.min(A.lookBack || 0, lim);
+  tries[1] = Math.min(A.lookAhead || 0, lim);
+  for (let i = 0; i < 2; i++) {
+    const off = tries[i];
+    if (off === 0) continue;
+    const y0 = ball.position.y + ball.velocity.y * off + 0.5 * _sweepA.y * off * off;
+    const y1 = y0 + (ball.velocity.y + _sweepA.y * off) * dt + 0.5 * _sweepA.y * dt * dt;
+    if (y0 < R || y1 < R) continue;
+    _M[M_TOFF] = off;
+    let w = scanAssist(ball, curPose);
+    if (w && off > 0) {
+      // Early? Only if the swing, carried on as it goes, would not meet the
+      // ball in the next frame anyway (else the window would just take the
+      // ordinary contact a frame early and jump the ball to the strings).
+      _M[M_TOFF] = dt;
+      _M[M_ROFF] = 1;
+      if (scanAssist(ball, curPose)) w = null;
+      _M[M_ROFF] = 0;
+      if (w) {
+        // the contact itself again (the look at the next frame overwrote the scratch)
+        _M[M_TOFF] = off;
+        w = scanAssist(ball, curPose);
+      }
+    }
+    if (w) {
+      w.assist.shift = off;
+      _M[M_TOFF] = 0;
+      return w;
+    }
+  }
+  _M[M_TOFF] = 0;
+  _M[M_ROFF] = 0;
+  return null;
+}
+
+// sweepBallAssisted's scratch: W_TRAVEL racket reach + ball travel (m),
+// W_BOUND the bounding-sphere test, W_HEAD head speed (-1: not yet),
+// W_MIN the rescue's head speed, W_DT the frame.
+const _W = new Float64Array(5);
+const W_TRAVEL = 0, W_BOUND = 1, W_HEAD = 2, W_MIN = 3, W_DT = 4;
+
+// One pass of the assisted sweep over the frame, the ball's time shifted by
+// _M[M_TOFF] and the racket's by _M[M_ROFF] frames (both 0: the frame as it
+// is). No double crosses a call here (see _E): it reads _W, _M, _S.
+function scanAssist(ball, curPose) {
+  const W = _W;
+  const m = _M;
+  const off = m[M_TOFF];
+  const dt = W[W_DT];
+  // quick reject against a bounding sphere at mid-frame (the largest zone):
+  // the ball's distance from the racket's middle, in the racket's frame
+  const E = _E;
+  _asRescue = false;
+  E[13] = 0.5;
+  gapAssistE(false);
+  const bx = E[8];
+  const by = E[9] - RACKET_MID.y;
+  const bz = E[10];
+  if (bx * bx + by * by + bz * bz > W[W_BOUND] * W[W_BOUND]) return null;
+
+  if (W[W_HEAD] < 0) {
+    // head speed this frame (string-bed centre): the near miss needs a swing
+    screwTwist(_S, dt, _vb, _vEnd);
+    _t2.set(0, YC, 0).applyQuaternion(curPose.quaternion).add(curPose.position);
+    _t1.subVectors(_t2, _S.p1);
+    _hc.crossVectors(_vb, _t1).add(_vEnd);
+    W[W_HEAD] = _hc.length();
+  }
+  _asRescue = W[W_HEAD] >= W[W_MIN];
+  if (off !== 0 && !_asRescue) return null; // the time window is for a swing only
 
   const stepLen = 0.6 * (BALL.radius + BED_H);
-  const steps = Math.min(400, Math.max(4, Math.ceil((racketReach + ballTravel) / stepLen)));
+  const steps = Math.min(400, Math.max(4, Math.ceil(W[W_TRAVEL] / stepLen)));
 
-  let g = gapAssistAt(0, true);
-  if (g <= 0) {
+  E[13] = 0;
+  gapAssistE(true);
+  if (E[14] <= 0) {
     // already in the zone: a contact only if the ball is still closing on
     // the face it is on (or on the surface it touches)
     const side = _loc.z >= 0 ? 1 : -1;
@@ -745,11 +845,10 @@ export function sweepBallAssisted(ball, prevPose, curPose, dt, accel, A) {
     } else _w.set(0, 0, side).applyQuaternion(_rq);
     _t1.subVectors(_bc, _S.p1);
     const vr = _t2.crossVectors(_vb, _t1).add(_vEnd);
-    const closing = _t1.subVectors(ball.velocity, vr).dot(_w);
-    return closing < 0 ? makeAssistContact(0, side, headSpeed) : null;
+    const closing = (off === 0 ? _t1.subVectors(ball.velocity, vr) : _t1.copy(ball.velocity).addScaledVector(_sweepA, off).sub(vr)).dot(_w);
+    return closing < 0 ? makeAssistContact(0, side, W[W_HEAD]) : null;
   }
   // the samples: doubles through _E only (see there)
-  const E = _E;
   let zPrev = E[10];
   let lo = 0;
   for (let k = 1; k <= steps; k++) {
@@ -758,7 +857,7 @@ export function sweepBallAssisted(ball, prevPose, curPose, dt, accel, A) {
     gapAssistE(false);
     if (E[14] <= 0) {
       const side = zPrev >= 0 ? 1 : -1;
-      return makeAssistContact(bisectAssist(lo, tau), side, headSpeed);
+      return makeAssistContact(bisectAssist(lo, tau), side, W[W_HEAD]);
     }
     const z = E[10];
     if (zPrev * z < 0) {
@@ -766,7 +865,7 @@ export function sweepBallAssisted(ball, prevPose, curPose, dt, accel, A) {
       for (let j = 1; j <= sub; j++) {
         E[13] = lo + ((tau - lo) * j) / sub;
         gapAssistE(false);
-        if (E[14] <= 0) return makeAssistContact(bisectAssist(lo + ((tau - lo) * (j - 1)) / sub, lo + ((tau - lo) * j) / sub), zPrev >= 0 ? 1 : -1, headSpeed);
+        if (E[14] <= 0) return makeAssistContact(bisectAssist(lo + ((tau - lo) * (j - 1)) / sub, lo + ((tau - lo) * j) / sub), zPrev >= 0 ? 1 : -1, W[W_HEAD]);
       }
       E[13] = tau;
       gapAssistE(false);
@@ -829,7 +928,7 @@ function makeAssistContact(tau, sideIn, headSpeed) {
     racketQuaternion: _rq.clone(),
     part,
     onBed: kind !== 'throat' && kind !== 'handle',
-    assist: { kind, side: normalLocal.z >= 0 ? 1 : -1, headSpeed },
+    assist: { kind, side: normalLocal.z >= 0 ? 1 : -1, headSpeed, shift: 0 },
   };
 }
 
@@ -1046,18 +1145,45 @@ export function resolveImpact({ ballVelocity, ballSpin = null, racketPointVeloci
   };
 }
 
-// Controller pulse for an impact: a clean hit is a short crisp tap that gets
-// stronger with impact speed; off-centre buzzes longer; the frame jars.
-export function impactHaptics(result) {
-  if (!result || result.separating) return { intensity: 0, duration: 0 };
-  const power = Math.min(1, Math.max(0.1, result.normalSpeed / 40));
+// Controller feel of an impact, as a short pattern of pulses (what a
+// GamepadHapticActuator can play: one intensity for a duration at a time).
+//   - strings: a crisp tap (12-22 ms) that gets stronger with the impact
+//     speed; away from the vibration node (sting) a weaker, longer buzz
+//     follows it, so an off-centre hit rings on in the hand;
+//   - frame: a hard jolt and a second, rattling buzz (two pulses with a gap
+//     you can feel: unlike any strings hit);
+//   - throat / handle: a dead knock and a short buzz;
+//   - assist (sweepBallAssisted's contact.assist): a near miss or a frame /
+//     throat touch the Play style turned into a strings hit is a soft, dull
+//     thud: still a hit, but nothing like the crisp tap of a clean one, so
+//     the hand learns which swings were really on the strings.
+// Returns {intensity (the peak), duration (ms to the end of the last
+// pulse), pulses: [delay ms, intensity 0..1, duration ms, ...]} (the first
+// pulse has delay 0). intensity / duration alone are the old single pulse.
+export function impactHaptics(result, assist = null) {
+  if (!result || result.separating) return { intensity: 0, duration: 0, pulses: [] };
+  const p = Math.min(1, Math.max(0.1, result.normalSpeed / 40));
   const s = result.sting;
   const region = result.quality.region;
-  if (region === 'frame' || region === 'throat' || region === 'handle') {
-    return { intensity: Math.min(1, 0.6 + 0.4 * power), duration: Math.round(90 + 70 * power) };
+  let pulses;
+  if (assist && (assist.kind === 'rescue' || assist.converted)) {
+    pulses = [0, 0.18 + 0.3 * p, 34];
+  } else if (region === 'frame') {
+    const a = Math.round(36 + 10 * p);
+    pulses = [0, Math.min(1, 0.75 + 0.25 * p), a, a + 22, 0.5 + 0.3 * p, Math.round(50 + 40 * p)];
+  } else if (region === 'throat' || region === 'handle') {
+    pulses = [0, Math.min(1, 0.6 + 0.3 * p), 55, 75, 0.35 + 0.15 * p, 40];
+  } else {
+    const tap = Math.round(12 + 10 * p);
+    pulses = [0, Math.min(1, 0.22 + 0.6 * p + 0.15 * s * p), tap];
+    if (s > 0.3) pulses.push(tap + 8, (0.25 + 0.35 * s) * (0.5 + 0.5 * p), Math.round(20 + 60 * s));
   }
-  return {
-    intensity: Math.min(1, 0.18 + 0.55 * power + 0.3 * s * power),
-    duration: Math.round(14 + 75 * s),
-  };
+  let peak = 0;
+  let end = 0;
+  for (let i = 0; i < pulses.length; i += 3) {
+    pulses[i + 1] = Math.min(1, pulses[i + 1]);
+    peak = Math.max(peak, pulses[i + 1]);
+    end = Math.max(end, pulses[i] + pulses[i + 2]);
+  }
+  return { intensity: peak, duration: end, pulses };
 }

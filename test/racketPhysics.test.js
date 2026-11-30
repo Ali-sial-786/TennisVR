@@ -349,7 +349,7 @@ test('frame hit: slow, nearly spinless, harsh; separating input is returned unch
   const s = resolveImpact({ ...args, ballVelocity: V(30, 0, 0) });
   assert.equal(s.separating, true);
   assert.ok(s.velocity.equals(V(30, 0, 0)) && s.spin.equals(V(0, 200, 0)));
-  assert.deepEqual(impactHaptics(s), { intensity: 0, duration: 0 });
+  assert.deepEqual(impactHaptics(s), { intensity: 0, duration: 0, pulses: [] });
 });
 
 test('swingScale scales the racket speed', () => {

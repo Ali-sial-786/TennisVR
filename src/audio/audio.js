@@ -290,18 +290,31 @@ export class GameAudio {
     const r = this._rng;
     const n0 = this.stats.nodes;
     const out = this._voice(e.position);
-    const gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym());
+    // the Play style turned a near miss or a frame touch into this hit: a
+    // duller, softer pop than a clean one (the hand feels a dull thud too)
+    const a = e.assist;
+    const rescued = !!(a && (a.kind === 'rescue' || a.converted));
+    let gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym()) * (rescued ? 0.85 : 1);
     let rate = 1 + 0.025 * r.sym() + 0.03 * (energy - 0.5);
     if (e.quality === 'handle') rate *= 0.86;
     else if (e.quality === 'throat') rate *= 0.93;
+    // off the centre of the strings: lower and less clean, with a little of
+    // the frame's ring under it (offCentre: m from the sweet spot)
+    const off = qual === 'frame' ? 0 : clamp((num(e.offCentre, 0) - 0.03) / 0.08, 0, 1);
+    rate *= (1 - 0.06 * off) * (rescued ? 0.94 : 1);
+    gain *= 1 - 0.12 * off;
     // a brushed contact (heavy topspin or slice): a hiss that leads the pop
     const spin = Math.abs(num(e.topspin, 0));
-    const brush = qual === 'frame' ? 0 : clamp((spin - 110) / 260, 0, 1);
+    const brush = qual === 'frame' || rescued ? 0 : clamp((spin - 110) / 260, 0, 1);
     const lead = brush > 0.05 ? 0.003 + 0.005 * brush : 0;
     this._play(buf, t + lead, gain * (1 - 0.18 * brush), rate, out);
     if (lead) {
       const b = this._pick('brush');
       if (b) this._play(b, t, gain * (0.22 + 0.3 * brush), 1 + 0.04 * r.sym(), out);
+    }
+    if (off > 0.25) {
+      const f = this._pick('hit.frame.0');
+      if (f) this._play(f, t + lead, gain * 0.3 * off, 1.08 + 0.03 * r.sym(), out);
     }
     this.stats.lastEventNodes = this.stats.nodes - n0;
   }

@@ -406,7 +406,7 @@ test('a toss nobody hits is back in your hand within a second of landing, no fau
   let bounceAt = -1;
   let backAt = -1;
   for (let i = 0; i < 72 * 6 && backAt < 0; i++) {
-    inp.off.trigger = i < 20 ? 1 : 0;
+    inp.off.trigger = i > 0 && i < 20 ? 1 : 0; // the ball arrives in an open hand, then a hold and a let-go
     game.step(DT, inp);
     for (const e of game.events) {
       if (e.type === 'toss' && e.by === NEAR) tossAt = game.time;

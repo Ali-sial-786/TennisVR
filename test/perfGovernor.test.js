@@ -379,7 +379,7 @@ test('the pause menu shows the tier Auto is on, and cycles the graphics choice',
   const menu = new VRMenu({ canvas: fakeCanvas() });
   const pause = new PauseMenu(menu, { settings, autoTier: () => tier });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
-  pause.go('game');
+  pause.go('av');
   const item = () => menu.items.find((it) => it.id === 'graphics');
   assert.equal(item().value, 'Auto · Balanced');
   tier = 'Performance';

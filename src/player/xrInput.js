@@ -17,8 +17,9 @@
 // The objects in `hands` are allocated once and reused every frame.
 // `hands.left` / `hands.right` are null while that controller isn't connected;
 // a connected controller whose pose is missing this frame has tracked=false
-// and keeps its last known pose. Hand-tracking sources (src.hand) are ignored,
-// and so are sources without a 'left'/'right' handedness. The input source
+// and keeps its last known pose. Hand-tracking sources (src.hand, or any
+// source without a gamepad: bare hands) are ignored but counted
+// (handSources), and so are sources without a 'left'/'right' handedness. The input source
 // list is re-read every frame, so controllers that connect, disconnect or
 // swap mid-session are picked up on the next frame.
 //
@@ -95,18 +96,28 @@ export class XRInput {
     this.head = { position: new THREE.Vector3(0, 1.6, 0), quaternion: new THREE.Quaternion(), yaw: 0, tracked: false };
     this._seen = { left: false, right: false };
     this._next = flags();
+    this._hq = { left: hapticQueue(), right: hapticQueue() }; // pulse patterns in progress
+    this.handSources = 0; // bare-hand input sources this frame (ignored, but worth telling the player)
   }
 
   // Call once per XR frame (inside setAnimationLoop when `frame` is set).
   // refSpace: renderer.xr.getReferenceSpace().
   update(frame, refSpace) {
     this._seen.left = this._seen.right = false;
+    this.handSources = 0;
     if (frame && refSpace) {
       // indexed loop: for..of would allocate an iterator every frame
       const sources = frame.session.inputSources;
       for (let i = 0; i < sources.length; i++) {
         const src = sources[i];
-        if (src.hand) continue; // hand tracking: not a controller
+        if (src.hand || !src.gamepad) {
+          // hand tracking (with the 'hand-tracking' feature src.hand is set;
+          // without it Quest still lists bare hands, as gamepad-less
+          // 'generic-hand' pointers): not a controller, but counted so
+          // ControllerWatch can tell the player to pick the controllers up
+          this.handSources++;
+          continue;
+        }
         const side = src.handedness;
         if (side !== 'left' && side !== 'right') continue;
         this._seen[side] = true;
@@ -129,8 +140,10 @@ export class XRInput {
       } else {
         if (this.hands[side]) this._clear(h);
         this.hands[side] = null;
+        this._hq[side].n = 0;
       }
     }
+    this._tickHaptics();
   }
 
   _readSource(frame, refSpace, src, h) {
@@ -198,8 +211,61 @@ export class XRInput {
   }
 
   // Haptic pulse on one controller. intensity 0..1, ms milliseconds.
-  // Returns true if an actuator accepted it; silently does nothing otherwise.
-  pulse(hand, intensity, ms) {
+  // pulses (optional): a pattern [delay ms, intensity, duration ms, ...]
+  // (racketPhysics.impactHaptics); its first pulse plays now when its delay
+  // is 0 and the rest from update(), frame-locked (a later pulse replaces
+  // whatever that controller still plays, as the actuators do themselves; a
+  // new pattern on a hand replaces the old one). Returns true if an actuator
+  // accepted the first pulse; silently does nothing otherwise.
+  pulse(hand, intensity, ms, pulses = null) {
+    if (pulses && pulses.length >= 3) {
+      const q = this._hq[hand];
+      if (!q) return false;
+      const t0 = now();
+      const n = Math.min(HQ, Math.floor(pulses.length / 3));
+      q.n = 0;
+      let first = false;
+      for (let k = 0; k < n; k++) {
+        const delay = pulses[k * 3];
+        if (k === 0 && delay <= 0) {
+          first = this._fire(hand, pulses[1], pulses[2]);
+          continue;
+        }
+        q.at[q.n] = t0 + delay;
+        q.i[q.n] = pulses[k * 3 + 1];
+        q.ms[q.n] = pulses[k * 3 + 2];
+        q.n++;
+      }
+      return first;
+    }
+    return this._fire(hand, intensity, ms);
+  }
+
+  // Play the due pulses of the haptic patterns (called by update()).
+  _tickHaptics() {
+    let t = -1;
+    for (let s = 0; s < 2; s++) {
+      const q = this._hq[SIDES[s]];
+      if (q.n === 0) continue;
+      if (t < 0) t = now();
+      let w = 0;
+      for (let k = 0; k < q.n; k++) {
+        if (q.at[k] <= t + 4) this._fire(SIDES[s], q.i[k], q.ms[k]);
+        else {
+          q.at[w] = q.at[k];
+          q.i[w] = q.i[k];
+          q.ms[w] = q.ms[k];
+          w++;
+        }
+      }
+      q.n = w;
+    }
+  }
+
+  // One pulse on one actuator: the WebXR gamepad's hapticActuators[0].pulse
+  // (Quest Browser), else the Gamepad's vibrationActuator (pulse() where the
+  // browser has it, else a 'dual-rumble' effect).
+  _fire(hand, intensity, ms) {
     const gp = this._all[hand]?.gamepad;
     if (!gp) return false;
     const i = Math.min(1, Math.max(0, intensity || 0));
@@ -209,13 +275,18 @@ export class XRInput {
       const act = gp.hapticActuators && gp.hapticActuators[0];
       if (act && typeof act.pulse === 'function') {
         const p = act.pulse(i, d);
-        if (p && typeof p.catch === 'function') p.catch(() => {});
+        if (p && typeof p.catch === 'function') p.catch(noop);
         return true;
       }
       const va = gp.vibrationActuator;
+      if (va && typeof va.pulse === 'function') {
+        const p = va.pulse(i, d);
+        if (p && typeof p.catch === 'function') p.catch(noop);
+        return true;
+      }
       if (va && typeof va.playEffect === 'function') {
         const p = va.playEffect('dual-rumble', { startDelay: 0, duration: d, strongMagnitude: i, weakMagnitude: i });
-        if (p && typeof p.catch === 'function') p.catch(() => {});
+        if (p && typeof p.catch === 'function') p.catch(noop);
         return true;
       }
     } catch {
@@ -224,3 +295,8 @@ export class XRInput {
     return false;
   }
 }
+
+const noop = () => {};
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const HQ = 4; // queued pulses per hand
+const hapticQueue = () => ({ n: 0, at: new Float64Array(HQ), i: new Float64Array(HQ), ms: new Float64Array(HQ) });

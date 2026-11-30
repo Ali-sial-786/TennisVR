@@ -424,7 +424,8 @@ export class RobotHuman {
         const need = ROBOT.reaction + dist / ROBOT.runSpeed + 0.25 + ROBOT.takeback * 0.3;
         const margin = t - need;
         if (margin < 0) continue;
-        const score = -Math.abs(_p.y - ROBOT.idealY) * 2 + Math.min(margin, 0.5) * 2 + (_v.y < 0 ? 0.3 : 0) + (fh ? 0.4 : 0);
+        // it prefers forehands; opts.backhands (the warm-up test) the other side
+        const score = -Math.abs(_p.y - ROBOT.idealY) * 2 + Math.min(margin, 0.5) * 2 + (_v.y < 0 ? 0.3 : 0) + (fh === !this.opts.backhands ? 0.4 : 0);
         if (!best || score > best.score) best = { score, t, fh, margin, y: _p.y };
       }
     }

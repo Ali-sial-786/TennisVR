@@ -7,6 +7,8 @@
 //   node tools/assist-stats.mjs --points 120    # quicker
 //   node tools/assist-stats.mjs --cells full:rookie,off:rookie --seed 3
 //   node tools/assist-stats.mjs --robot         # the competent RobotHuman on full (heading error, pace)
+//   node tools/assist-stats.mjs --shell recover=false   # HumanShell settings (recover, moveDir, stance)
+//   node tools/assist-stats.mjs --stays         # the sloppy player stays where it hit (no walk back to the middle)
 import { playCell, summarizeCell, incomingSummary, pearson, stats } from '../test/helpers/assistStats.js';
 
 const args = process.argv.slice(2);
@@ -16,6 +18,11 @@ const arg = (k, d) => {
 };
 const POINTS = Number(arg('points', 300));
 const SEED = Number(arg('seed', 7));
+// --shell recover=false,moveDir=hand: HumanShell settings for the player
+const SHELL = Object.fromEntries((arg('shell', '') || '').split(',').filter(Boolean).map((kv) => {
+  const [k, v] = kv.split('=');
+  return [k, v === 'false' ? false : v === 'true' ? true : v];
+}));
 const cells = (arg('cells', 'off:rookie,light:rookie,full:rookie,full:club') || '').split(',').map((c) => {
   const [assist, difficulty] = c.split(':');
   return { assist, difficulty };
@@ -35,7 +42,7 @@ if (args.includes('--robot')) {
 const rows = [];
 for (const c of cells) {
   const t0 = performance.now();
-  const S = playCell({ ...c, points: POINTS, seed: SEED });
+  const S = playCell({ ...c, points: POINTS, seed: SEED, shell: SHELL, sloppy: args.includes('--stays') ? { recovers: false } : undefined });
   const m = summarizeCell(S);
   const inc = incomingSummary(S);
   const sec = (performance.now() - t0) / 1000;
@@ -47,6 +54,7 @@ for (const c of cells) {
     `    CPU sends: ${inc.n} balls, launch ${f1(inc.launchKmh)} km/h, bounce ${inc.bounceKmh.map(f1).join('/')} km/h (p10/mean/p90), height ${inc.height.map(f2).join('/')} m (${pct(inc.kneeToChest)} knee to chest), off your forehand ${f2(inc.lateralAbs[0])} m (p90 ${f2(inc.lateralAbs[1])}, ${pct(inc.within1m)} within 1 m), to your plane ${inc.tPlane.map(f2).join('/')} s, to your contact ${inc.contactDelay.map(f2).join('/')} s (p10/mean)`,
   );
   console.log(`    CPU serves: ${inc.serveKmh.map(f1).join('/')} km/h, bounce ${f2(inc.serveFromCentre)} m from the box centre, ${inc.serveToLine.map(f2).join('/')} m inside the nearest line (p10/mean); your ball ${f1(stats.mean(S.humanHitKmh))} km/h, serves ${f1(stats.mean(S.serveKmh))} km/h; pace~swing r ${f2(pearson(S.swingSpeeds, S.hitSpeeds))}; reasons ${JSON.stringify(S.reasons)}`);
+  if (S.windowHits) console.log(`    contact-time window: ${S.windowHits} of ${S.humanHitKmh.length} contacts (${pct(S.windowHits / S.humanHitKmh.length)}), ball moved to the strings ${f2(stats.pctl(S.windowJumps, 0.5))} / ${f2(stats.pctl(S.windowJumps, 0.9))} / ${f2(stats.pctl(S.windowJumps, 1))} m (median / p90 / max)`);
   const hit = S.stepMs.hit;
   console.log(`    step ms on your contact frames: median ${f2(stats.pctl(hit, 0.5))}, p90 ${f2(stats.pctl(hit, 0.9))}, max ${f2(stats.pctl(hit, 1))}; other frames median ${(1000 * stats.pctl(S.stepMs.other, 0.5)).toFixed(1)} us, p99.9 ${f2(stats.pctl(S.stepMs.other, 0.999))} ms`);
 }

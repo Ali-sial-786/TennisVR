@@ -150,6 +150,8 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   await page.addInitScript({ content: INIT_SCRIPT });
   if (howtoSeen) await page.addInitScript(() => localStorage.setItem('tennisvr.howto', '1'));
+  // the robot plays matches: the first-session warm-up lesson (src/ui/tutorial.js) has its own tests
+  await page.addInitScript(() => localStorage.setItem('tennisvr.warmup', 'done'));
   await page.goto(`${BASE}${url}`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0, null, { timeout: 30000 });
 

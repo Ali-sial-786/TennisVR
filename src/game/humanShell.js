@@ -27,11 +27,37 @@
 // divides the racket's world motion by the game's dt, would read the extra
 // rig jump as racket speed (+13 m/s on a 100 ms hitch at a sprint). Found
 // running in an emulated WebXR session, where frames are that long.
+//
+// Comfort and control options (settings):
+//   moveDir 'head' | 'hand': the off-hand stick moves you relative to where
+//     your head looks (default) or where the off-hand controller points, so
+//     you can watch the ball over your shoulder and still run straight;
+//   recover (default on; only on the Assisted Play style): after your shot,
+//     while it travels to the opponent and your stick is idle, you glide
+//     gently (<= RECOVER.speed, RECOVER.accel) back toward the ready position
+//     a beginner forgets to return to, and the glide ends the moment you
+//     touch the stick or the opponent hits. The vignette covers it like any
+//     stick motion;
+//   stance 'standing' | 'seated': seated lifts the world's floor so your eyes
+//     sit at a standing player's height (SEATED_EYE) at every spawn, so a
+//     seated player reaches the same balls (and the controllers ride up with
+//     the head: the offset is the rig's, not a per-pose fudge).
 import * as THREE from 'three';
-import { Locomotion, wrapAngle } from '../player/locomotion.js';
+import { Locomotion, wrapAngle, yawFromQuaternion } from '../player/locomotion.js';
 import { GAME } from './game.js';
+import { NEAR, COURT } from '../core/constants.js';
 
 export const SPAWN_YAW_TOLERANCE = THREE.MathUtils.degToRad(25);
+
+// The recovery drift (Assisted): where to, how fast.
+export const RECOVER = Object.freeze({
+  speed: 2.2, // m/s at most (a brisk walk)
+  accel: 5, // m/s^2
+  depth: 0.8, // m behind the baseline
+  minDist: 0.5, // m: closer than this to the ready spot is ready
+  netZ: 9, // a player inside this (at the net) only recovers sideways
+});
+export const SEATED_EYE = 1.62; // m: the eye height a seated player is lifted to
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
@@ -50,6 +76,11 @@ export class HumanShell {
     });
     this.fade = fade;
     this.hand = settings.hand === 'left' ? 'left' : 'right';
+    this.moveDir = settings.moveDir === 'hand' ? 'hand' : 'head';
+    this.recover = settings.recover !== false;
+    this.seated = settings.stance === 'seated';
+    this.recovering = false; // the recovery drift is on this frame
+    this._drift = { x: 0, z: 0 };
     this.menuOpen = false;
     this.spawnPhase = 'idle'; // 'idle' | 'out' | 'in'
     this.spawns = 0;
@@ -66,7 +97,7 @@ export class HumanShell {
     this._offW = makePose();
     // Locomotion's per-frame arguments, reused (an object literal per frame
     // is garbage the Quest's GC has to collect mid-rally)
-    this._locoIn = { move: null, turn: null, headYaw: 0, headLocal: null };
+    this._locoIn = { move: null, turn: null, headYaw: 0, headLocal: null, moveYaw: NaN, drift: null };
     this._locoOpts = { locked: false, bounds: null };
   }
 
@@ -80,6 +111,12 @@ export class HumanShell {
     if (s.moveSpeed !== undefined) L.moveSpeed = s.moveSpeed;
     if (s.turnMode !== undefined) L.turnMode = s.turnMode;
     if (s.snapDeg !== undefined) L.snapDeg = s.snapDeg;
+    if (s.moveDir !== undefined) this.moveDir = s.moveDir === 'hand' ? 'hand' : 'head';
+    if (s.recover !== undefined) this.recover = s.recover !== false;
+    if (s.stance !== undefined) {
+      this.seated = s.stance === 'seated';
+      if (!this.seated) this.rig.position.y = 0;
+    }
   }
 
   // Forget any spawn in progress and stop moving (XR session start / end: a
@@ -110,10 +147,15 @@ export class HumanShell {
     li.turn = this.menuOpen || !moving || !racket ? null : racket.stick;
     li.headYaw = xr.head.yaw;
     li.headLocal = xr.head.position;
+    // the stick's forward: the head's look, or the off-hand controller's point
+    li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
+    li.drift = !locked && this._recoverDrift(game) ? this._drift : null;
+    this.loco.settings.driftAccel = RECOVER.accel;
     const lo = this._locoOpts;
     lo.locked = locked;
     lo.bounds = game.playerBounds;
     this.loco.update(dt, li, lo);
+    this.recovering = this.loco.drifting;
     if (this.loco.jumped) game.rigJumped();
 
     const inp = this.input;
@@ -129,6 +171,25 @@ export class HumanShell {
     inp.racketButtons.squeeze = racket ? racket.squeeze || 0 : 0;
     inp.canAct = !this.menuOpen && this.spawnPhase === 'idle';
     return inp;
+  }
+
+  // The recovery drift (see the header): sets this._drift and returns true
+  // while it applies.
+  _recoverDrift(game) {
+    if (!this.recover || game.assist !== 'full' || !game.nearIsHuman || game.state !== 'live' || game.lastHitBy !== NEAR) return false;
+    const b = game.ball;
+    if (!b || !b.active || !(b.state.velocity.z < 0)) return false; // your shot, on its way to the opponent
+    const h = this.loco.headWorld(_h);
+    const tz = h.z < RECOVER.netZ ? h.z : COURT.halfLength + RECOVER.depth;
+    const dx = -h.x;
+    const dz = tz - h.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d < RECOVER.minDist) return false;
+    // as fast as a stop at the spot allows: v = sqrt(2 a d), at most speed
+    const v = Math.min(RECOVER.speed, Math.sqrt(2 * RECOVER.accel * (d - 0.5 * RECOVER.minDist)));
+    this._drift.x = (dx / d) * v;
+    this._drift.z = (dz / d) * v;
+    return true;
   }
 
   // Move the head to the game's spawn spot (behind a fade when there is one).
@@ -160,6 +221,9 @@ export class HumanShell {
     const yaw = this.spawnYaw(req.yaw, !!req.recentre);
     this.lastSpawnTurn = wrapAngle(yaw - this.loco.headYawWorld());
     this.loco.teleport(req.position, yaw);
+    // seated: lift the floor so the eyes are at a standing player's height
+    // (re-measured at every spawn, so sitting up or slouching is followed)
+    this.rig.position.y = this.seated ? Math.max(0, SEATED_EYE - this.loco.headLocal.y) : 0;
     this.spawns++;
     game.spawnDone();
   }

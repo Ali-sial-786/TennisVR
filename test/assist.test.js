@@ -275,7 +275,7 @@ test('Assisted toss: a trigger click with the hand still sends the ball to the i
     t.arm();
     const pose = { position: head.clone().add(V(-0.24 * side, -0.62, -0.32)), quaternion: new THREE.Quaternion() };
     let ev = null;
-    for (let i = 0; i < 40 && !ev; i++) ev = t.update(1 / 72, pose, { trigger: i < 20 ? 1 : 0, squeeze: 0 }, { assist: true, ideal: true, racketSide: side, headWorld: head, forwardDir: V(0, 0, -1) });
+    for (let i = 0; i < 40 && !ev; i++) ev = t.update(1 / 72, pose, { trigger: i > 0 && i < 20 ? 1 : 0, squeeze: 0 }, { assist: true, ideal: true, racketSide: side, headWorld: head, forwardDir: V(0, 0, -1) });
     assert.ok(ev, 'released on letting go');
     assert.equal(ev.drop, false, 'not a drop');
     assert.ok(ev.ideal && ev.assisted);
@@ -303,7 +303,7 @@ test('Assisted toss: a trigger click with the hand still sends the ball to the i
   t.arm();
   const pose = { position: V(0.8, 1.1, 12), quaternion: new THREE.Quaternion() };
   let ev = null;
-  for (let i = 0; i < 40 && !ev; i++) ev = t.update(1 / 72, pose, { trigger: i < 20 ? 1 : 0, squeeze: 0 }, { assist: true });
+  for (let i = 0; i < 40 && !ev; i++) ev = t.update(1 / 72, pose, { trigger: i > 0 && i < 20 ? 1 : 0, squeeze: 0 }, { assist: true });
   assert.ok(ev && ev.drop && !ev.ideal);
   assert.ok(idealToss(V(0, 1, 0), V(0, 1.7, 0.2), V(0, 0, -1), 1).y > 4);
 });
@@ -379,7 +379,7 @@ test('the pause menu: the Play style on the first page, every row still legible'
   assert.deepEqual(pause.handle('assist', 1), { type: 'setting', key: 'assist', value: 'light' });
   assert.deepEqual(pause.handle('assist', -1), { type: 'setting', key: 'assist', value: 'off' });
   // the toss row says who sets the toss
-  pause.go('comfort');
+  pause.go('game');
   assert.equal(menu.items.find((it) => it.id === 'tossAssist').value, 'Ideal (Assisted)');
   settings.assist = 'off';
   pause.refresh();

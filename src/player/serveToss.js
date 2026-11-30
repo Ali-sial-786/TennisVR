@@ -31,6 +31,11 @@
 // (racketSide: +1 when the racket hand is to the right of forwardDir), about
 // a second before it falls through the contact height.
 //
+// No accidental toss from a ball put into a hand that is already squeezing:
+// if the trigger or grip is held when the ball arrives (arm()), that hold
+// does not count; they must both be let go first (and nothing tosses
+// meanwhile), then a new squeeze and release, or a lift, tosses.
+//
 // Pure maths (three.js Vector3/Quaternion only): runs in Node.
 import * as THREE from 'three';
 import { GRAVITY } from '../core/constants.js';
@@ -76,6 +81,7 @@ export class ServeToss {
     this._head = 0; // next write index
     this._count = 0;
     this._held = false; // trigger/squeeze holding state
+    this._guard = false; // a hold from before the ball arrived is still on
     this._hasPose = false;
     this._pos = new THREE.Vector3(); // ball position while held
     this.velocity = new THREE.Vector3(); // current smoothed ball-point velocity
@@ -100,6 +106,7 @@ export class ServeToss {
     this.holding = true;
     this._hasPose = false;
     this._held = false;
+    this._guard = true; // until the buttons are seen let go (see the header)
     this.resetTracking();
   }
 
@@ -151,6 +158,14 @@ export class ServeToss {
 
     const trig = buttons ? buttons.trigger || 0 : 0;
     const sq = buttons ? buttons.squeeze || 0 : 0;
+    if (this._guard) {
+      // the hold the ball arrived into is not a toss
+      if (trig > cfg.holdOff || sq > cfg.holdOff) {
+        this._peak = 0;
+        return null;
+      }
+      this._guard = false;
+    }
     const wasHeld = this._held;
     if (!wasHeld && (trig > cfg.holdOn || sq > cfg.holdOn)) {
       this._held = true;

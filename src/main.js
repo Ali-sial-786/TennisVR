@@ -46,11 +46,13 @@ import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { NEAR, FAR } from './core/constants.js';
 import { createWorld } from './world/world.js';
 import { XRInput } from './player/xrInput.js';
+import { ControllerWatch } from './player/controllerWatch.js';
 import { Vignette, FadeScreen } from './player/comfort.js';
 import { alignTrims } from './player/racketSetup.js';
-import { DEFAULT_SETTINGS, loadSettings, saveSettings, bindSettingsPanel, formatSetting } from './ui/settings.js';
+import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu } from './ui/pauseMenu.js';
+import { Warmup, WARMUP_STORAGE } from './ui/tutorial.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { HumanShell } from './game/humanShell.js';
@@ -150,6 +152,7 @@ let venueQuality = currentXrTier().venue;
 let world = createWorld(scene, { surface: settings.surface, quality: venueQuality });
 const audio = new GameAudio({ volume: settings.volume, voice: settings.voice });
 const input = new XRInput();
+const padWatch = new ControllerWatch(); // a controller gone mid-session: pause and say so
 const vignette = new Vignette(camera);
 vignette.setEnabled(settings.vignette);
 const fade = new FadeScreen(camera);
@@ -157,7 +160,7 @@ const fade = new FadeScreen(camera);
 const menu = new VRMenu({ items: [] });
 scene.add(menu.object3D);
 
-const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms) => input.pulse(hand, i, ms), settings });
+const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
 const broadcast = new BroadcastCamera(camera, { rng: mulberry(SEED + 7) });
 const headCam = new HeadCamera(camera);
 // On a monitor the callout toast is placed as if the head were 4 m in front
@@ -241,10 +244,85 @@ const pause = new PauseMenu(menu, {
   restartLabel: () => (game && game.mode !== 'match' ? 'Restart practice' : 'Restart match'),
   sessionLine: () => presenter.sessionLine(),
   autoTier: () => xrGov.tier.label,
+  warmupActive: () => warmup.active,
+  matchOver: () => !!game && game.mode === 'match' && game.state === 'matchOver',
+  nextOpponent: () => {
+    const levels = SETTING_OPTIONS.difficulty.choices;
+    const i = levels.findIndex((c) => c.value === settings.difficulty);
+    return i >= 0 && i < levels.length - 1 ? { value: levels[i + 1].value, label: levels[i + 1].label } : null;
+  },
 });
+
+// ------------------------------------------------------------- warm-up --
+// The guided first session (src/ui/tutorial.js): it switches the game
+// between its practice modes, aims the partner's feed, and hands the game
+// back when it ends.
+const warmup = new Warmup({
+  actions: {
+    setMode(m) {
+      if (!game || game.mode === m) return;
+      presenter.forgetPractice(); // no practice card when the lesson moves on
+      game.configure({ mode: m });
+    },
+    feedSide(side) {
+      if (game && game.far && 'opponentHanded' in game.far) game.far.opponentHanded = side < 0 ? (settings.hand === 'left' ? 'right' : 'left') : settings.hand;
+    },
+    cheer() {
+      input.pulse(settings.hand, 0.5, 22);
+      setTimeout(() => input.pulse(settings.hand, 0.5, 22), 120);
+      audio.crowd('applause', 0.35);
+    },
+    finish: (reason) => onWarmupEnd(reason),
+  },
+});
+scene.add(warmup.object3D);
+const _wf = { game: null, head: null, rigYaw: 0, spawning: false, trigger: false, camera };
+
+// Start the lesson (the first session, or the menu's Warm-up lesson).
+function startWarmup() {
+  closeMenu();
+  presenter.introEnabled = false;
+  presenter.callout.clear();
+  presenter.hintsLeft = 0; // the lesson teaches the serve
+  const next = settings.mode === 'match' ? `your match against ${formatSetting('difficulty', settings.difficulty)}` : formatSetting('mode', settings.mode);
+  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next });
+}
+
+// The lesson ended: 'done' (all the way), 'skipped' (End warm-up) or
+// 'exit' (the session ended). The game goes back to your mode.
+function onWarmupEnd(reason) {
+  presenter.introEnabled = true;
+  if (reason === 'done' || reason === 'skipped') {
+    try {
+      localStorage.setItem(WARMUP_STORAGE, reason);
+    } catch {
+      /* storage blocked: it will offer itself again */
+    }
+  }
+  if (reason === 'exit' || !game) return;
+  presenter.forgetPractice();
+  presenter.callout.clear();
+  if (game.mode !== settings.mode) game.configure({ mode: settings.mode });
+  else game.restart();
+}
+
+// The lesson starts by itself the first time (?warmup=1 forces it, ?warmup=0
+// never; the fake-XR mode only with ?warmup=1).
+function shouldWarmup() {
+  const p = params.get('warmup');
+  if (p === '0') return false;
+  if (p === '1') return true;
+  if (FAKE_XR) return false;
+  try {
+    return !localStorage.getItem(WARMUP_STORAGE);
+  } catch {
+    return false;
+  }
+}
 
 function openMenu() {
   if (menu.isOpen) return;
+  presenter.keepCardForLater(); // the match summary comes back when the menu closes
   presenter.callout.clear(); // the toast would draw over the panel
   pause.open(xrShell.input.head);
 }
@@ -280,6 +358,18 @@ function onMenuAction(id, dir = 1) {
       // the canvas. Browsers fire 'end' later anyway, so this costs nothing.
       const s = renderer.xr.getSession();
       if (s) setTimeout(() => s.end().catch(() => {}), 0);
+    } else if (r.id === 'warmup') {
+      startWarmup();
+    } else if (r.id === 'endWarmup') {
+      closeMenu();
+      warmup.stop('skipped');
+    } else if (r.id === 'playAgain') {
+      closeMenu();
+      game.restart();
+    } else if (r.id === 'nextOpponent') {
+      changeSetting('difficulty', r.value);
+      closeMenu();
+      game.restart();
     } else if (r.id === 'resetRacket') {
       for (const k of ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale']) changeSetting(k, DEFAULT_SETTINGS[k]);
       pause.setNote('Racket alignment back to the defaults', 'info');
@@ -293,6 +383,7 @@ function changeSetting(key, value) {
   applySetting(key, value);
   saveSettings(settings);
   panel?.refresh();
+  if (key === 'hand' && typeof window.tennisRoles === 'function') window.tennisRoles();
 }
 
 // "Align to my hand": the racket-hand trigger on the align page.
@@ -357,7 +448,7 @@ function applySetting(key, value) {
   else if (key === 'vignette') vignette.setEnabled(value);
   else if (key === 'volume') audio.setVolume(value);
   else if (key === 'voice') audio.setVoiceEnabled(value);
-  else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed') {
+  else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed' || key === 'moveDir' || key === 'recover' || key === 'stance') {
     xrShell.applySettings({ [key]: value });
     robotShell.applySettings({ [key]: value });
   } else if (mode !== 'exhibition') {
@@ -369,6 +460,7 @@ function applySetting(key, value) {
 let panel = null;
 try {
   panel = bindSettingsPanel(document.getElementById('panel'), settings, (key, value) => applySetting(key, value));
+  if (typeof window.tennisRoles === 'function') window.tennisRoles(); // the controls card follows the saved racket hand
 } catch (err) {
   reportError(err);
 }
@@ -632,6 +724,16 @@ function xrFrame(dt, frame, refSpace) {
   const racketHand = settings.hand === 'left' ? L : R;
   const offHand = settings.hand === 'left' ? R : L;
 
+  // A controller gone (battery, asleep, put down for bare hands): pause on
+  // the menu with what to do; the note says when they are back.
+  padWatch.update(dt, input, settings.hand);
+  if (padWatch.changed) {
+    if (padWatch.problem) {
+      openMenu();
+      pause.setNote(padWatch.message, 'danger');
+    } else if (menu.isOpen) pause.setNote('Controllers connected. Resume when you are ready.', 'good');
+  }
+
   // Pause menu: B / Y (xr-standard buttons[5]) on either controller; a
   // thumbstick click with the stick centred works too, but not while a ball
   // is in play (a hard squeeze mid-swing can click the stick). Quest keeps
@@ -662,7 +764,10 @@ function xrFrame(dt, frame, refSpace) {
   } else {
     // A / X: re-centre to the current spot, skip the wait after a point
     const aPressed = (L && L.pressed.a) || (R && R.pressed.a);
-    if (aPressed) game.skip();
+    if (aPressed) {
+      if (warmup.active) warmup.skipStep();
+      else game.skip();
+    }
   }
   // the headset was recentred (see onReferenceReset): re-centre like A / X,
   // between points only (a spawn never happens with a ball in play)
@@ -673,11 +778,12 @@ function xrFrame(dt, frame, refSpace) {
   xrShell.menuOpen = menu.isOpen;
   presenter.menuOpen = menu.isOpen;
   const inp = xrShell.update(dt, input, game);
-  game.paused = menu.isOpen || xrHidden;
+  game.paused = menu.isOpen || xrHidden || warmup.holding;
   const t0 = performance.now();
   game.step(Math.min(dt, 1 / 30), inp);
   stepMs = performance.now() - t0;
   if (fake && robot) robot.observe(game.events);
+  if (warmup.active) warmup.observe(game.events, inp.head);
 
   // this frame's head pose on the camera (see the header)
   if (input.head.tracked) {
@@ -687,6 +793,15 @@ function xrFrame(dt, frame, refSpace) {
   }
   vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning);
   fade.update(dt);
+  if (warmup.active) {
+    const w = _wf;
+    w.game = game;
+    w.head = inp.head;
+    w.rigYaw = rig.rotation.y;
+    w.spawning = xrShell.spawnPhase !== 'idle';
+    w.trigger = !menu.isOpen && !!((L && L.pressed.trigger) || (R && R.pressed.trigger));
+    warmup.update(menu.isOpen || xrHidden ? 0 : dt, w);
+  }
   presenter.update(game.paused ? 0 : dt, camera, inp, camera, dt); // the fingers follow the buttons in the menu too
   if (PROF) {
     const i = PROF.n % PROF.size;
@@ -927,6 +1042,7 @@ function reportError(err) {
 // ------------------------------------------------------------ sessions --
 // Shared by session start and end: nothing from the previous mode leaks in.
 function resetXRState() {
+  padWatch.reset();
   closeMenu();
   xrHidden = false;
   recenterPending = false;
@@ -987,11 +1103,13 @@ function onSessionStart() {
     if (ref && typeof ref.addEventListener === 'function') ref.addEventListener('reset', onReferenceReset);
   }
   presenter.resetSession();
+  presenter.introEnabled = true;
   startGame('xr');
-  showHowTo();
+  if (shouldWarmup()) startWarmup();
 }
 
 function onSessionEnd() {
+  warmup.stop('exit');
   storePerf();
   xrSession = null;
   xrPrepared = null;
@@ -1010,25 +1128,6 @@ function onSessionEnd() {
   startGame(ROBOT ? 'robot' : 'exhibition');
 }
 
-// First time in the headset: how to move, swing and serve.
-function showHowTo() {
-  let seen = false;
-  try {
-    seen = localStorage.getItem('tennisvr.howto') === '1';
-    localStorage.setItem('tennisvr.howto', '1');
-  } catch {
-    /* storage blocked: show it every time */
-  }
-  if (seen && !FAKE_XR) return;
-  const off = settings.hand === 'left' ? 'right' : 'left';
-  const c = presenter.callout;
-  c.show('Move', { sub: `${cap(off)} stick runs · ${settings.hand} stick turns`, note: true, seconds: 3.4 });
-  c.show('Swing', { sub: 'Your controller is the racket', note: true, seconds: 3.0 });
-  c.show('Serve', { sub: settings.assist === 'full' ? `Click the ${off} trigger to toss, then swing` : `Lift the ball in your ${off} hand, let go, hit it`, note: true, seconds: 3.6 });
-  c.show('Play style', { sub: `${formatSetting('assist', settings.assist)} · change it on the first page of the menu`, note: true, seconds: 3.4 });
-  c.show('Pause', { sub: 'B or Y opens the menu · A or X re-centres', note: true, seconds: 3.0 });
-}
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 renderer.xr.addEventListener('sessionstart', () => {
   try {
@@ -1085,7 +1184,7 @@ if (DEBUG) {
       window.__tvr.pausedOn = reason;
     },
     prof: PROF,
-    game: null, world, settings, stats, presenter, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment,
+    game: null, world, settings, stats, presenter, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
     // the frame-rate governors (perf is a fresh snapshot on each read)
     perfGov: { xr: xrGov, desktop: deskGov },
     xrPerfFrame,
@@ -1134,7 +1233,7 @@ if (FAKE_XR) {
     window.__tvr.robot = robot;
     window.__tvr.fake = fake;
   }
-  showHowTo();
+  if (shouldWarmup()) startWarmup();
 } else startGame(ROBOT ? 'robot' : 'exhibition');
 
 // Enter VR button (three's VRButton, restyled by index.html). VRButton asks
@@ -1151,16 +1250,27 @@ if (slot) {
   // the click is a user gesture: start the audio while we have it
   button.addEventListener('click', () => audio.resume(), { capture: true });
 }
-if (!('xr' in navigator) && statusEl) statusEl.textContent = 'WebXR isn’t available in this browser. Watching an exhibition match instead.';
-else if (navigator.xr && navigator.xr.isSessionSupported) {
+// The landing page's state (index.html shows the Enter VR button, or the
+// "Play it on your Quest" card instead): body[data-xr] = 'checking' | 'ok' |
+// 'unsupported' (WebXR, no headset) | 'none' (no WebXR) | 'insecure' (WebXR
+// needs HTTPS).
+function setXrState(state, why = '') {
+  document.body.dataset.xr = state;
+  const w = document.getElementById('notice-why');
+  if (w && why) w.textContent = why;
+}
+if (!('xr' in navigator)) {
+  if (window.isSecureContext === false) setXrState('insecure', 'WebXR needs a secure (https) page: open the https address, or the published game, on your headset.');
+  else setXrState('none', 'This browser has no WebXR, so a CPU match plays behind this panel instead.');
+} else if (navigator.xr && navigator.xr.isSessionSupported) {
   navigator.xr
     .isSessionSupported('immersive-vr')
     .then((ok) => {
-      if (ok) return;
-      if (vrButton && vrButton.tagName === 'BUTTON') vrButton.disabled = true; // index.html greys out a disabled button
-      if (statusEl && !statusEl.textContent) statusEl.textContent = 'No VR headset found. Watching an exhibition match. Open this page in the Meta Quest Browser to play.';
+      if (ok) return setXrState('ok');
+      if (vrButton && vrButton.tagName === 'BUTTON') vrButton.disabled = true;
+      setXrState('unsupported', 'No VR headset is connected to this browser, so a CPU match plays behind this panel instead.');
     })
-    .catch(() => {});
+    .catch(() => setXrState('unsupported'));
 }
 
 // desktop sound starts on the first click or key (browsers require a gesture)

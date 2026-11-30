@@ -49,6 +49,7 @@ export const SLOPPY = Object.freeze({
   minLead: 0.62, // s from reading the ball to contact it needs for a swing
   pressToss: 0.5, // share of tosses that are just a trigger click
   serveKinds: [0.6, 0.25, 0.15], // overhead, sidearm, underarm
+  recovers: true, // walks back to the middle after its shot (a real beginner often doesn't)
 });
 
 const pick = (rng, w) => {
@@ -102,6 +103,8 @@ export class SloppyHuman extends RobotHuman {
       if (game.state === 'live') this._wantPlan = true;
     }
     if (game.state !== 'live' && game.state !== 'toss') this._planAt = -1;
+    // after its shot RobotHuman walks back to the middle; `recovers: false` stays put
+    this._noRecover = !this.sl.recovers && game.state === 'live' && game.lastHitBy === NEAR && (!this.swing || this.swing.hit);
     return super.update(dt, game, shell);
   }
 
@@ -109,7 +112,7 @@ export class SloppyHuman extends RobotHuman {
   _drive(dt, shell, goal, head) {
     const stick = this.xr.hands[this.offHand].stick;
     stick.x = stick.y = 0;
-    if (!goal) return;
+    if (!goal || this._noRecover) return;
     const dx = goal.x - head.x;
     const dz = goal.z - head.z;
     const dist = Math.hypot(dx, dz);

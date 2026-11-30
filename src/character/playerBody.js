@@ -151,6 +151,7 @@ function strokeWindow(L, w) {
   const sm = u * u * (3 - 2 * u);
   N[3] = t < L.tA + w[1] ? sm : 1 - sm;
 }
+const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
 const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 
 export class PlayerBody {
@@ -201,6 +202,22 @@ export class PlayerBody {
     this.headPitch = 0;
     this.lookTarget = new THREE.Vector3();
     this.dt = 0; // this frame's (clamped) time step
+    // stroke release (see update): s into it, -1 none; the last stroke's
+    // inputs, played on by the body alone
+    this.relT = -1;
+    this.relStroke = { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(0, 0, 1), topspin: 0, power: 0 };
+    this.relParams = new PoseParams();
+  }
+
+  // Remembers the stroke's inputs (for the release after it).
+  keepStroke(s) {
+    const r = this.relStroke;
+    r.type = s.type;
+    r.contactPoint.copy(s.contactPoint);
+    r.t = s.t;
+    if (s.swingDir) r.swingDir.copy(s.swingDir);
+    r.topspin = s.topspin ?? 0.5;
+    r.power = s.power ?? 0.7;
   }
 
   // --- public API --------------------------------------------------------------
@@ -249,10 +266,26 @@ export class PlayerBody {
         L.begin(s);
         this.strokeOn = true;
       }
+      if (fresh || this.relT >= 0) this.relT = -1;
+      this.keepStroke(s);
     } else if (this.strokeOn) {
       this.strokeOn = false;
+      if (L.lastT >= 0 && !jumped) {
+        // Release: past contact the clip plays on by itself (its keys after
+        // the follow-through bring the racket back round to the ready
+        // position) while the base layer takes over over STROKE_RELEASE.
+        // A snapshot fade instead would slerp the racket straight from the
+        // held finish to the ready pose, nearly half a turn apart: the
+        // short way round flips as the base pose moves.
+        this.relT = 0;
+      } else {
+        L.active = false;
+        this.startFade(STROKE_RELEASE);
+      }
+    }
+    if (jumped && this.relT >= 0) {
+      this.relT = -1;
       L.active = false;
-      this.startFade(0.3);
     }
 
     // --- layers
@@ -274,7 +307,27 @@ export class PlayerBody {
       L.update(s, f, this.stepper);
       target = L.params;
       this.strokeW = Math.min(1, this.strokeW + dt / 0.15);
-    } else this.strokeW = Math.max(0, this.strokeW - dt / 0.3);
+    } else {
+      this.strokeW = Math.max(0, this.strokeW - dt / 0.3);
+      if (this.relT >= 0) {
+        this.relT += dt;
+        const u = this.relT / STROKE_RELEASE;
+        if (u >= 1) {
+          this.relT = -1;
+          L.active = false;
+        } else {
+          const rs = this.relStroke;
+          rs.t += dt;
+          L.dt = dt;
+          L.update(rs, f, this.stepper);
+          // base -> the playing-out clip, weight 1 - smooth01(u)
+          this.relParams.copy(B.params);
+          N[2] = 1 - u * u * (3 - 2 * u);
+          this.relParams.blendN(L.params);
+          target = this.relParams;
+        }
+      }
+    }
     if (this.strokeW > 0 && L.def) {
       // The stroke's stance and locked feet only while the body has (nearly)
       // stopped. Still running into the ball (the brain may arrive at 5 m/s),

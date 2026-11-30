@@ -530,12 +530,12 @@ export class TennisGame {
       spin = assisted.spin;
       this.stats.assistedHits++;
       if (a && (a.kind === 'rescue' || a.converted)) this.stats.rescuedHits++;
-      this.lastAssist = { kind: a ? a.kind : 'strings', converted: !!(a && a.converted), physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve };
+      this.lastAssist = { kind: a ? a.kind : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve };
     }
     this.ball.launch(from, vel, spin);
     this._cooldown = GAME.hitCooldown;
-    const h = impactHaptics(res);
-    this._emit({ type: 'haptic', hand: 'racket', intensity: h.intensity, duration: h.duration });
+    const h = impactHaptics(res, cfg ? contact.assist : null);
+    this._emit({ type: 'haptic', hand: 'racket', intensity: h.intensity, duration: h.duration, pulses: h.pulses });
     this.stats.humanHits++;
     this._onHit(NEAR, from, this.ball.state.velocity, this.ball.state.spin, {
       quality: res.quality.region,

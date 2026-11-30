@@ -1,15 +1,84 @@
-// Posed low-poly people for the static venue mesh: the chair umpire, line
-// judges, ball kids, photographers, camera operators, an official and a few
-// spectators walking the aisles. Each figure is ~130 triangles of boxes
-// (tapered torso, 2-bone limbs solved by a tiny IK from hand/foot targets)
-// merged into the venue's single draw call; they don't animate, the people
+// Posed people for the static venue mesh: the chair umpire, line judges,
+// ball kids, photographers, camera operators, an official and a few
+// spectators walking the aisles. Each figure is built from smooth-shaded
+// tapered limbs (6-sided frustums with smooth normals, capped), a shaped
+// torso with rounded shoulders, round joints at the elbows and knees, small
+// rounded hands and a round head, posed by a tiny 2-bone IK from hand/foot
+// targets, and merged into the venue's single draw call (about 490
+// triangles a figure up close, 270 far away and on the light venue).
+// They don't animate (their heads turn in the venue shader); the people
 // that do (the crowd) are instanced.
 import * as THREE from 'three';
-import { unitBox } from './builder.js';
+import { READ_EYE } from './layout.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const _m = new THREE.Matrix4();
 const _basis = new THREE.Matrix4();
+const _q0 = new THREE.Quaternion();
+// people at least this far (m, on the ground) from the near baseline's eye get the light figure
+export const FAR_LOD_M = 20;
+
+// Unit limb along +y (y -0.5 .. 0.5), radius 0.5 in x and z at the bottom
+// and `taper` x 0.5 at the top (so scaling by (w, len, d) gives a limb w
+// wide and d deep at its root, like the unit box it replaces), smooth side
+// normals, end caps on request. Cached per shape.
+const _limbs = {};
+export function limbGeo(sides = 6, taper = 1, caps = true) {
+  const key = `${sides},${taper},${caps}`;
+  if (_limbs[key]) return _limbs[key];
+  const pos = [];
+  const nor = [];
+  const idx = [];
+  const r0 = 0.5;
+  const r1 = 0.5 * taper;
+  const slope = r0 - r1; // over a height of 1
+  for (let i = 0; i < sides; i++) {
+    const a = (i / sides) * Math.PI * 2;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    const nl = Math.hypot(1, slope);
+    pos.push(c * r0, -0.5, sn * r0, c * r1, 0.5, sn * r1);
+    nor.push(c / nl, slope / nl, sn / nl, c / nl, slope / nl, sn / nl);
+  }
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides;
+    const a0 = 2 * i;
+    const a1 = 2 * i + 1;
+    const b0 = 2 * j;
+    const b1 = 2 * j + 1;
+    idx.push(a0, a1, b1, a0, b1, b0);
+  }
+  if (caps) {
+    for (const [y, r, ny] of [[-0.5, r0, -1], [0.5, r1, 1]]) {
+      const base = pos.length / 3;
+      for (let i = 0; i < sides; i++) {
+        const a = (i / sides) * Math.PI * 2;
+        pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+        nor.push(0, ny, 0);
+      }
+      for (let i = 1; i < sides - 1; i++) {
+        if (ny > 0) idx.push(base, base + i + 1, base + i);
+        else idx.push(base, base + i, base + i + 1);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  _limbs[key] = g;
+  return g;
+}
+
+// smooth-shaded unit-diameter ball (normals from the centre): joints, hands
+const ballGeo = (() => {
+  const g = new THREE.IcosahedronGeometry(0.5, 0);
+  g.setAttribute('normal', g.attributes.position.clone());
+  g.attributes.normal.array.forEach((v, i, a) => (a[i] = v * 2));
+  g.computeBoundingSphere();
+  return g;
+})();
 
 // Joint position of a 2-bone chain from root a to target c (lengths l1, l2),
 // bending toward `pole`. Returns [joint, reachedEnd].
@@ -32,32 +101,69 @@ function ik(a, c, l1, l2, pole) {
   return [a.clone().addScaledVector(dir, x).addScaledVector(p, h), end];
 }
 
-// Tapered torso: unit-high box, bottom half-width bw, top half-width tw,
-// depth dd. Built once per (bw, tw) pair.
+// Torso: unit high (hips at y = 0, shoulder line at 1), an elliptical
+// 8-sided (or `sides`) loft: hips (half-width bw), waist, chest (tw), then rounded
+// shoulders curving in to the neck, smooth normals, a cap over the top.
+// dd is the depth at the hips. Built once per (bw, tw, dd).
 const _torsos = {};
-function torsoGeo(bw, tw, dd) {
-  const key = `${bw},${tw},${dd}`;
+export function torsoGeo(bw, tw, dd, sides = 8) {
+  const key = `${bw},${tw},${dd},${sides}`;
   if (_torsos[key]) return _torsos[key];
-  const g = unitBox([3]).clone();
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const top = p.getY(i) > 0;
-    p.setX(i, p.getX(i) * 2 * (top ? tw : bw));
-    p.setZ(i, p.getZ(i) * dd * (top ? 0.9 : 1));
-    p.setY(i, top ? 1 : 0);
+  // [y, half-width, half-depth]
+  const rings = [
+    [0, bw, dd * 0.5],
+    [0.78, tw, dd * 0.5],
+    [0.93, tw * 0.93, dd * 0.44],
+    [1.0, tw * 0.55, dd * 0.33],
+  ];
+  const pos = [];
+  for (const [y, rx, rz] of rings) {
+    for (let i = 0; i < sides; i++) {
+      const a = ((i + 0.5) / sides) * Math.PI * 2;
+      pos.push(Math.cos(a) * rx, y, Math.sin(a) * rz);
+    }
   }
+  const idx = [];
+  for (let r = 0; r < rings.length - 1; r++) {
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      const a0 = r * sides + i;
+      const b0 = r * sides + j;
+      const a1 = a0 + sides;
+      const b1 = b0 + sides;
+      idx.push(a0, a1, b1, a0, b1, b0);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
   g.computeVertexNormals();
-  g.computeBoundingSphere();
-  _torsos[key] = g;
-  return g;
+  // top cap (under the neck) with its own upward normals
+  const top = rings.length - 1;
+  const p = Array.from(g.attributes.position.array);
+  const n = Array.from(g.attributes.normal.array);
+  const base = p.length / 3;
+  for (let i = 0; i < sides; i++) {
+    const k = (top * sides + i) * 3;
+    p.push(p[k], p[k + 1], p[k + 2]);
+    n.push(0, 1, 0);
+  }
+  for (let i = 1; i < sides - 1; i++) idx.push(base, base + i + 1, base + i);
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
+  out.setIndex(idx);
+  out.computeBoundingSphere();
+  _torsos[key] = out;
+  return out;
 }
 // smooth-shaded (normals from the centre): a round head, not a faceted one
-const headGeo = (() => {
-  const g = new THREE.IcosahedronGeometry(1, 0);
+const headGeos = [0, 1].map((detail) => {
+  const g = new THREE.IcosahedronGeometry(1, detail);
   g.attributes.normal.copy(g.attributes.position);
   g.computeBoundingSphere();
   return g;
-})();
+});
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // default palette pieces
@@ -92,19 +198,43 @@ export function addFigure(b, f) {
     ...f.colors,
   };
   const opt = f.sun != null ? { sun: f.sun } : {};
-  // segment box from p to q (world), cross-section w × d
-  const seg = (p, q, w, d, color, skip = [2, 3]) => {
+  // people standing on the court get the ground's occlusion up their legs
+  // (as the chairs and benches do): darker shoes and shins, grounded
+  if (oy < 0.5) Object.assign(opt, { aoBottom: 0.32, aoHeight: oy + 0.75 });
+  // Detail: 'high' has 6-sided open limbs whose ends sit inside round
+  // joints (shoulders, elbows, knees), the pelvis, the hands and the shoes,
+  // and an 80-triangle head; 'low' (the light venue, b.figureLod, and
+  // anyone 20 m or more from where you play, f.lod) has 5-sided capped
+  // limbs, no joint balls, 4-sided hands, shoes and brim, a 6-sided torso
+  // and a 20-triangle head.
+  const lod = f.lod || (Math.hypot(ox - READ_EYE.x, oz - READ_EYE.z) >= FAR_LOD_M ? 'low' : 'high');
+  const low = b.figureLod === 'low' || lod === 'low';
+  const sides = low ? 5 : 6;
+  const small = low ? 4 : 6; // hands, shoes, brim
+  // a part along p -> q (world): geometry geo (unit, along +y, centred),
+  // cross-section w x d, extended by ext (x its width) past both ends so
+  // neighbouring limbs overlap at the joints
+  const part = (p, q, w, d, color, geo, ext = 0) => {
     const dir = q.clone().sub(p);
-    const len = dir.length();
+    let len = dir.length();
     if (len < 1e-4) return;
     const y = dir.divideScalar(len);
     const x = sideW.clone().sub(y.clone().multiplyScalar(sideW.dot(y)));
     if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
     x.normalize();
     const z = new THREE.Vector3().crossVectors(x, y);
+    const mid = p.clone().add(q).multiplyScalar(0.5);
+    len += 2 * ext * w * s;
     _basis.makeBasis(x.multiplyScalar(w * s), y.multiplyScalar(len), z.multiplyScalar(d * s));
-    _basis.setPosition(p.clone().add(q).multiplyScalar(0.5));
-    b.addGeometry(unitBox(skip), _basis, color, opt);
+    _basis.setPosition(mid);
+    b.addGeometry(geo, _basis, color, opt);
+  };
+  // a limb: smooth tapered frustum (taper = end width / root width)
+  const limb = (p, q, w, d, color, taper = 1, ext = 0.22) => part(p, q, w * 1.08, d * 1.08, color, limbGeo(sides, taper, low), ext);
+  // a round joint of diameter r at world point c
+  const joint = (cw, r, color) => {
+    _m.compose(cw, _q0, V(r * s, r * s, r * s));
+    b.addGeometry(ballGeo, _m, color, opt);
   };
 
   // ---- skeleton (local)
@@ -123,16 +253,16 @@ export function addFigure(b, f) {
   const kneePole = f.kneePole || V(0, 0, 1);
   const elbowPoles = f.elbowPoles || [V(-0.3, -0.2, -1), V(0.3, -0.2, -1)];
 
-  // torso (tapered, leaning about the hip)
+  // torso (hips to rounded shoulders, leaning about the hip)
   {
-    const g = torsoGeo(0.16, 0.2, 0.22);
+    const g = torsoGeo(0.165, 0.205, 0.23, low ? 6 : 8);
     const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), up);
     const yawQ = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), f.yaw || 0);
-    _m.compose(toWorld(hip.clone().add(V(0, -0.04, 0))), yawQ.multiply(q), V(s, torsoLen * s + 0.03, s));
+    _m.compose(toWorld(hip.clone().add(V(0, -0.04, 0))), yawQ.multiply(q), V(s, torsoLen * s + 0.04, s));
     b.addGeometry(g, _m, c.shirt, opt);
   }
-  // pelvis / shorts block
-  seg(toWorld(hip.clone().add(V(0, 0.05, 0))), toWorld(hip.clone().add(V(0, -0.11, 0))), 0.33, 0.21, c.legs, [2]);
+  // pelvis / shorts: a rounded 8-sided block
+  part(toWorld(hip.clone().add(V(0, 0.05, 0))), toWorld(hip.clone().add(V(0, -0.12, 0))), 0.34, 0.23, c.legs, limbGeo(low ? 6 : 8, 0.92, true));
   // head with hair cap (face toward +z stays skin). Unless f.look is false
   // (photographers and camera operators keep their eye on the viewfinder)
   // the head turns toward the play in the venue shader: aMove carries the
@@ -145,42 +275,47 @@ export function addFigure(b, f) {
     _m.compose(hc, yawQ.multiply(tilt), V(0.095 * s, 0.112 * s, 0.105 * s));
     const hat = c.hat;
     const ho = f.look === false ? opt : { ...opt, move: () => [hc.x, hc.y, hc.z, -2 - (wrapAngle(headYaw) + Math.PI)] };
-    b.addFaceColored(headGeo, _m, (p) => {
-      const crown = p.y > 0.55 || (p.y > 0.2 && p.z < 0.1);
+    b.addFaceColored(headGeos[low ? 0 : 1], _m, (p) => {
+      const crown = p.y > 0.5 || (p.y > 0.15 && p.z < 0.05);
       if (crown) return hat != null ? hat : c.hair;
-      return p.z < -0.42 ? c.hair : c.skin;
+      return p.z < -0.4 ? c.hair : c.skin;
     }, ho);
     if (hat != null && f.brim !== false) {
-      // cap brim, forward
-      const brim = new THREE.Matrix4().compose(V(0, 0.32, 0.95), new THREE.Quaternion(), V(1.9, 0.08, 1.2));
-      b.addGeometry(unitBox([0, 1]), _m.clone().multiply(brim), hat, ho);
+      // cap brim, forward: a thin rounded peak
+      const brim = new THREE.Matrix4().compose(V(0, 0.36, 0.86), _q0, V(1.75, 0.07, 1.05));
+      b.addGeometry(limbGeo(small, 1, true), _m.clone().multiply(brim), hat, ho);
     }
   }
   // neck
-  seg(toWorld(neck.clone().add(V(0, -0.03, 0))), toWorld(headC.clone().add(V(0, -0.07, 0))), 0.08, 0.08, c.skin);
-  // arms
+  part(toWorld(neck.clone().add(V(0, -0.05, 0))), toWorld(headC.clone().add(V(0, -0.06, 0))), 0.09, 0.09, c.skin, limbGeo(sides, 0.92, false));
+  // arms: shoulder ball, upper arm (sleeve), elbow, forearm, a rounded hand
   for (let i = 0; i < 2; i++) {
     const sh = i ? shoulderR : shoulderL;
     const [elbow, wrist] = ik(sh, hands[i], 0.29, 0.27, elbowPoles[i]);
     const sw = toWorld(sh);
     const ew = toWorld(elbow);
     const ww = toWorld(wrist);
-    seg(sw, ew, 0.095, 0.1, c.shirt);
-    seg(ew, ww, 0.075, 0.08, f.longSleeves ? c.shirt : c.skin);
-    // hand
+    const fore = f.longSleeves ? c.shirt : c.skin;
+    if (!low) joint(sw, 0.115, c.shirt);
+    limb(sw, ew, 0.1, 0.105, c.shirt, 0.82);
+    if (!low) joint(ew, 0.078, fore);
+    limb(ew, ww, 0.078, 0.082, fore, 0.72);
     const hdir = wrist.clone().sub(elbow).normalize();
-    seg(ww, toWorld(wrist.clone().addScaledVector(hdir, 0.09)), 0.07, 0.035, c.skin, []);
+    part(toWorld(wrist.clone().addScaledVector(hdir, -0.005)), toWorld(wrist.clone().addScaledVector(hdir, 0.1)), 0.075, 0.042, c.skin, low ? limbGeo(small, 0.8, true) : ballGeo);
   }
-  // legs
+  // legs: thigh, knee, shin (calf taper), shoe
   for (let i = 0; i < 2; i++) {
     const hp = i ? hipR : hipL;
     const [knee, ankle] = ik(hp, feet[i], 0.44, 0.43, kneePole);
-    seg(toWorld(hp), toWorld(knee), 0.135, 0.15, c.legs);
-    seg(toWorld(knee), toWorld(ankle), 0.105, 0.11, f.bareShins ? c.skin : c.legs);
-    // shoe: from ankle forward along the figure's facing (or f.toe)
+    const shin = f.bareShins ? c.skin : c.legs;
+    limb(toWorld(hp), toWorld(knee), 0.145, 0.155, c.legs, 0.74);
+    if (!low) joint(toWorld(knee), 0.11, shin);
+    limb(toWorld(knee), toWorld(ankle), 0.11, 0.115, shin, 0.66);
+    // shoe: from ankle forward along the figure's facing (or f.toe), a
+    // rounded 6-sided last with a flat sole
     const toe = (f.toes && f.toes[i]) || V(0, 0, 1);
     const a = ankle.clone().add(V(0, -0.045, 0)).addScaledVector(toe, -0.05);
-    seg(toWorld(a), toWorld(a.clone().addScaledVector(toe, 0.25)), 0.1, 0.085, c.shoes, []);
+    part(toWorld(a), toWorld(a.clone().addScaledVector(toe, 0.25)), 0.1, 0.085, c.shoes, limbGeo(small, 0.85, true));
   }
 }
 

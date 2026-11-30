@@ -324,3 +324,90 @@ racket-impact and net-cord constants rest on weaker sources.
 - `docs/dev/reports/` — each worker's API summary, findings and measurements
   (`vr.md` and `perf.md` are the most useful for further tuning).
   Paths inside these files that point at a scratchpad refer to copies in this folder.
+
+## Feel in the hands (controls, comfort, tracking, hit feedback)
+
+Judged from WebXR facts, measured in Node (sloppy beginner, 300 points a
+cell, seed 7) and in the emulated session; nothing felt on a headset.
+
+- **Tracking checked, unchanged.** The racket is the grip space read in the
+  XR frame (the runtime's predicted display time), so racket and ball are
+  shown and collided for the same instant. A synthetic forehand (22 m/s head
+  speed, 72/90 Hz, 1.5 mm / 0.3 deg tracking noise) through RacketRig: the
+  One-Euro filter lags the head by <= 3 mm and the swing-speed reading is
+  within 2 % (one-frame screw: the exact derivative of the swept motion, no
+  spike from noise). Default trims checked against Meta's Touch Plus grip
+  offset (iwer): controller pointing ahead, the racket leans 20 deg up from
+  the ray (a hammer hold would be 45), face square, left hand the exact
+  mirror (`test/feel.test.js`).
+- **Contact-time window** (`racketPhysics` TIME_WINDOW, `ASSIST.*.contact`
+  lookBack / lookAhead / maxJump; Assisted 30 / 20 ms, <= 0.30 m; Light 20 /
+  10 ms, <= 0.18 m; Simulation none): when a swing misses in its frame, the
+  same racket motion is swept against the ball as it was a moment earlier
+  (late) or will be (early, only if the next frame would not meet it anyway:
+  without that guard 60 % of all contacts were taken a frame early). The
+  ball is launched from the strings; never across a bounce; swing only.
+  Allocation-free when the ball is away; 6 % of Assisted contacts use it.
+- **Hit feedback, same frame as the contact:** haptic patterns
+  (`impactHaptics`: a crisp 12-22 ms tap scaled by impact speed; off-centre a
+  ringing buzz after it; frame a double jolt with a felt gap; a rescued near
+  miss or converted frame touch a soft dull thud), played frame-locked by
+  `XRInput.pulse(hand, i, ms, pulses)` on `hapticActuators[0]`, else
+  `vibrationActuator.pulse`, else `'dual-rumble'`. Hit sound: off-centre
+  lower and less clean with a little frame ring, rescued hits duller. A
+  110 ms impact puff on your strings (`src/racket/hitFlash.js`: one quad,
+  one draw call only while it shows, uniforms only, in the scene from the
+  start so `warmGPU()` prepares it).
+- **Movement:** `moveDir` (stick relative to head or off-hand controller),
+  `recover` (Assisted: after your shot, stick idle, a <= 2.2 m/s glide back
+  toward the middle that ends on any stick input or the opponent's hit),
+  `stance` (seated lifts the floor so the eyes are at 1.62 m at each spawn).
+  New settings in `src/ui/settings.js` (defaults head / on / standing), not
+  yet placed in the menus.
+- **Serve:** a trigger or grip already held when the ball arrives no longer
+  tosses on release (a grip-squeezer got surprise tosses); a new squeeze and
+  let-go does.
+- **Controllers:** `ControllerWatch` pauses on the menu with a note when a
+  controller is gone for 0.6 s (which one, battery / wake), or when only bare
+  hands are tracked ("played with the Touch controllers"), and says when they
+  are back. Gamepad-less sources (bare hands) are no longer taken for a
+  controller.
+- **Measured** (Assisted vs Beginner, before -> after): contact 91 -> 95 %,
+  landed in 96 -> 96 %, serve in 100 -> 100 % (serve swings that touch the
+  toss 78 -> 86 %, re-tosses per service point 0.28 -> 0.16), rally 5.60 ->
+  6.70, points won 62 -> 69 %. Light 78 -> 83 % contact, 55 -> 61 % in, won
+  12 -> 15 %. Assisted vs Club 90 -> 93 % contact, won 26 -> 27 %.
+  Simulation identical (fingerprints pinned). A beginner who never walks
+  back after a shot: rally 5.75 -> 6.41 with `recover` on.
+- Checks: `npm test` (+ `test/feel.test.js`), `NO_SSL=1 npx vite build`,
+  `npm run xr-emu -- --only serve,lefty` pass (run against a dev server with
+  HMR off: other people's edits reloaded the page mid-scenario).
+
+## Graphics pass: people, hard court, roof
+
+Judged from screenshots (headless Chromium, software GL; not seen in a
+headset). Fixed, in order of how amateur they looked:
+
+- **People on court** (`src/world/figures.js`): the umpire, line judges,
+  ball kids, media and aisle walkers were faceted boxes. Now smooth-shaded
+  tapered 6-sided limbs, round shoulders / elbows / knees, an 8-sided torso
+  loft with rounded shoulders, rounded hands, shoes and cap peaks, an
+  80-triangle head, and ground occlusion up the legs. Anyone 20 m or more
+  from the near baseline, and everyone on the light venue, gets a lighter
+  figure (5-sided capped limbs, no joint balls, 20-triangle head).
+- **Hard court** (`src/world/court.js`): the cloudy 2-5 cm "denim" mottling
+  is gone (canvas grain 0.08 -> 0.035, detail 0.1 / 0.05 -> 0.07 / 0.022 at
+  a finer scale); long squeegee passes down the court instead.
+- **Roof underside** (`src/world/stadium.js`): the black void over every
+  stand now has bounce light (aSun > 1 is emission in the venue material,
+  with no direct sun), purlins across the ribs and lit floodlight lenses.
+- Cost: no new draw call, texture or full-screen pass; the venue program's
+  cache key changed (`tennis-venue-v4`, still compiled in `warmGPU()`).
+  Merged venue 20.1k -> 27.6k triangles (light venue 20.1k -> 24.1k); whole
+  frames: exhibition 25 draws, 105.1k -> 112.6k; first person 24 draws,
+  100.1k -> 107.6k; fake XR 20 draws, 96.6k -> 104.1k.
+- Checks: `npm test` 356 pass (`test/venueLook.test.js` is new: outward,
+  smooth limbs and torsos, per-figure budgets and LOD, only roof parts
+  self-lit, merged-venue budget); `NO_SSL=1 npx vite build` passes;
+  `tools/shoot.mjs` landing, exhibition, robot, firstPerson, fakexr pass;
+  `xr-emu --only prologue,serve` passes (no upload or compile in play).

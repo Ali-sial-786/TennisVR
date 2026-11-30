@@ -217,10 +217,11 @@ const SCENARIOS = {
     // the match summary card, from this run's real stats (a whole set is too long to wait for here)
     await page.evaluate(() => {
       const t = window.__tvr;
-      t.game.paused = true;
+      t.freeze(); // hold the frame logic: a point in play would hold the card back
       t.fake.headPitch = 0;
       t.presenter.callout.clear();
       t.presenter._matchCard(t.game, { winner: 'near', sets: [[6, 4]] });
+      t.presenter.callout.update(0.5, t.camera, false); // fade it in (the held frames don't)
     });
     await page.waitForTimeout(500);
     await shot(page, 'fakexr-summary-card');

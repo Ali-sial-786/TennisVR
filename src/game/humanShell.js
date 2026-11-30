@@ -184,9 +184,9 @@ export class HumanShell {
     const dx = -h.x;
     const dz = tz - h.z;
     const d = Math.sqrt(dx * dx + dz * dz);
-    if (d < RECOVER.minDist) return false;
-    // as fast as a stop at the spot allows: v = sqrt(2 a d), at most speed
-    const v = Math.min(RECOVER.speed, Math.sqrt(2 * RECOVER.accel * (d - 0.5 * RECOVER.minDist)));
+    if (d < RECOVER.minDist + 0.02) return false;
+    // easing to a stop at minDist from the spot: v = sqrt(2 a (d - minDist)), at most speed
+    const v = Math.min(RECOVER.speed, Math.sqrt(2 * RECOVER.accel * (d - RECOVER.minDist)));
     this._drift.x = (dx / d) * v;
     this._drift.z = (dz / d) * v;
     return true;

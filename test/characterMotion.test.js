@@ -5,14 +5,19 @@
 // its reach, still smooth, at most LEAP_VMAX), never sits lower than a full
 // lunge, the knees never touch the court, planted feet are never wider than
 // 1.15 m apart and do not slide, the legs do not pass through each other,
-// and the racket meets the ball at every contact. Also: update() allocates
-// nothing in steady state, and the body never feeds back into the game.
+// and the racket meets the ball at every contact. Outside the forward swing
+// nothing moves faster than a person can move it (no snap back from the
+// finish, no pop on a cut-off stroke or a fast turn), and the joints stay in
+// human range (elbow, hip-shoulder separation, neck). Also: update()
+// allocates nothing in steady state, and the body never feeds back into the
+// game.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { TennisGame } from '../src/game/game.js';
 import { PlayerBody } from '../src/character/playerBody.js';
 import { BONE, DIM } from '../src/character/skeleton.js';
+import { STROKE_DEFS } from '../src/character/strokes.js';
 import { FAR, NEAR } from '../src/core/constants.js';
 
 const V = () => new THREE.Vector3();
@@ -55,8 +60,20 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
   const ball = [V(), V()];
   const prevBall = [V(), V()];
   const wasPlanted = [false, false];
-  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, plantedFrames: 0, slideMax: 0, legsThrough: 0, contacts: 0, contactErr: 0, pops: 0 };
+  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, plantedFrames: 0, slideMax: 0, slideP99: 0, legsThrough: 0, contacts: 0, contactErr: 0, pops: 0, rhMax: 0, rhCtx: '', wristMax: 0, wristCtx: '', fastWrist: 0, elbowMin: 9, twistMax: 0, neckMax: 0 };
   let py = null;
+  // speeds outside the forward swing (world, relative to the root's own motion)
+  const prevW = [V(), V()];
+  const prevRH = V();
+  const prevRoot = V();
+  const rh = V();
+  const wr = [V(), V()];
+  const sh = V();
+  const el = V();
+  const qa = new THREE.Quaternion();
+  const eu = new THREE.Euler();
+  const slides = [];
+  let calm = 0; // frames since the root last jumped (a new point's placement)
   while (game.time < minutes * 60 && game.state !== 'matchOver') {
     game.step(dt, null);
     const pose = poseOf();
@@ -74,6 +91,55 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
     }
     m.minPelvis = Math.min(m.minPelvis, pel.y);
     const s = pose.stroke;
+    // continuity: hands and racket head, outside the forward swing
+    const def = s && STROKE_DEFS[s.type];
+    const swing = def && s.t > def.tA - 0.06 && s.t < def.tB + 0.08;
+    const rootStep = pose.position.distanceTo(prevRoot);
+    prevRoot.copy(pose.position);
+    // (also not while the racket is sent at a ball beyond the arm's reach:
+    // a lunge at a ball that cannot be hit)
+    calm = rootStep > 0.2 || body.solver.hitReach > 1.0 ? 0 : calm + 1;
+    body.racketHead(rh);
+    B[BONE.handHit].getWorldPosition(wr[0]);
+    B[BONE.handOff].getWorldPosition(wr[1]);
+    if (calm > 2 && !swing) {
+      const vr = rootStep / dt;
+      const vh = rh.distanceTo(prevRH) / dt - vr;
+      if (vh > m.rhMax) {
+        m.rhMax = vh;
+        m.rhCtx = `t=${game.time.toFixed(2)} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
+      }
+      for (let i = 0; i < 2; i++) {
+        const vw = wr[i].distanceTo(prevW[i]) / dt - vr;
+        if (vw > m.wristMax) {
+          m.wristMax = vw;
+          m.wristCtx = `${i ? 'off' : 'hitting'} t=${game.time.toFixed(2)} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
+        }
+        if (vw > 7) m.fastWrist++;
+      }
+    }
+    prevRH.copy(rh);
+    prevW[0].copy(wr[0]);
+    prevW[1].copy(wr[1]);
+    // joint ranges: elbow, hip-shoulder separation, neck
+    B[BONE.upperArmHit].getWorldPosition(sh);
+    B[BONE.forearmHit].getWorldPosition(el);
+    const elbow = Math.PI - V().subVectors(el, sh).angleTo(V().subVectors(wr[0], el));
+    if (elbow < m.elbowMin) {
+      m.elbowMin = elbow;
+      m.elbowCtx = `t=${game.time.toFixed(2)} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'} reach ${body.solver.hitReach.toFixed(2)}`;
+    }
+    const Q = body.solver.quat;
+    eu.setFromQuaternion(qa.copy(Q[BONE.pelvis]).invert().multiply(Q[BONE.chest]), 'YXZ');
+    if (Math.abs(eu.y) > m.twistMax) {
+      m.twistMax = Math.abs(eu.y);
+      m.twistCtx = `t=${game.time.toFixed(2)} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
+    }
+    eu.setFromQuaternion(qa.copy(Q[BONE.chest]).invert().multiply(Q[BONE.head]), 'YXZ');
+    if (Math.abs(eu.y) > m.neckMax) {
+      m.neckMax = Math.abs(eu.y);
+      m.neckCtx = `t=${game.time.toFixed(2)} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
+    }
     const jumping = s && (s.type === 'overhead' || s.type === 'serve');
     if (py !== null) {
       const dy = Math.abs(pel.y - py);
@@ -95,6 +161,7 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
         m.plantedFrames++;
         const v = Math.hypot(ball[i].x - prevBall[i].x, ball[i].z - prevBall[i].z) / dt;
         m.slideMax = Math.max(m.slideMax, v);
+        slides.push(v);
         if (v > 0.25) m.slideFrames++;
       }
       prevBall[i].copy(ball[i]);
@@ -114,6 +181,8 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
     game.events.length = 0;
   }
   body.dispose();
+  slides.sort((a, b) => a - b);
+  m.slideP99 = slides[Math.floor(slides.length * 0.99)] ?? 0;
   return m;
 }
 
@@ -133,6 +202,19 @@ function check(label, m, hz) {
   assert.ok(m.slideFrames <= m.plantedFrames * 0.004, msg(`${m.slideFrames} / ${m.plantedFrames} planted-foot frames slide > 0.25 m/s`));
   assert.ok(m.legsThrough <= m.frames * 0.004, msg(`legs through each other in ${m.legsThrough} / ${m.frames} frames`));
   assert.ok(m.contactErr < 0.01, msg(`racket ${(m.contactErr * 100).toFixed(1)} cm from the ball at contact`));
+  // 99 % of planted-foot frames: no visible creep (< 3 cm/s)
+  assert.ok(m.slideP99 < 0.03, msg(`planted feet creep: p99 ${(m.slideP99 * 100).toFixed(1)} cm/s`));
+  // outside the forward swing: no snaps. (Before the stroke release the
+  // racket head whipped from the finish back to the ready position at
+  // 30-35 m/s, faster than the swing that hit the ball.)
+  assert.ok(m.rhMax < 26, msg(`racket head at ${m.rhMax.toFixed(1)} m/s outside the swing (${m.rhCtx})`));
+  assert.ok(m.wristMax < 18, msg(`a hand at ${m.wristMax.toFixed(1)} m/s outside the swing (${m.wristCtx})`));
+  assert.ok(m.fastWrist <= m.frames * 0.004, msg(`hands faster than 7 m/s outside the swing in ${m.fastWrist} / ${m.frames} frames`));
+  // joints in human range
+  const deg = (r) => (r * 180) / Math.PI;
+  assert.ok(deg(m.elbowMin) > 30, msg(`elbow folded to ${deg(m.elbowMin).toFixed(0)} deg`));
+  assert.ok(deg(m.twistMax) < 70, msg(`hip-shoulder separation ${deg(m.twistMax).toFixed(0)} deg`));
+  assert.ok(deg(m.neckMax) < 90, msg(`head turned ${deg(m.neckMax).toFixed(0)} deg on the chest`));
 }
 
 const RUNS = [

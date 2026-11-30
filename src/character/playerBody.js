@@ -151,6 +151,56 @@ function strokeWindow(L, w) {
   const sm = u * u * (3 - 2 * u);
   N[3] = t < L.tA + w[1] ? sm : 1 - sm;
 }
+// out = slerp(a, b, W1[0]) the short way round, unless that lands far from
+// `ref` (last frame) and the long way does not (written out, no
+// allocation; see N in ik.js)
+const W1 = new Float64Array(1);
+function slerpNear(out, a, b, ref) {
+  const t = W1[0];
+  const d = a._x * b._x + a._y * b._y + a._z * b._z + a._w * b._w;
+  let bestX = 0;
+  let bestY = 0;
+  let bestZ = 0;
+  let bestW = 1;
+  let best = -1;
+  for (let k = 0; k < 2; k++) {
+    const sg = k === 0 ? (d < 0 ? -1 : 1) : d < 0 ? 1 : -1;
+    const c = d * sg;
+    let s0 = 1 - t;
+    let s1 = t;
+    if (c < 0.9995) {
+      if (c < -0.9995) continue; // a full turn apart: no unique path that way
+      const th = Math.acos(c);
+      const si = Math.sin(th);
+      s0 = Math.sin((1 - t) * th) / si;
+      s1 = Math.sin(t * th) / si;
+    }
+    let x = a._x * s0 + b._x * sg * s1;
+    let y = a._y * s0 + b._y * sg * s1;
+    let z = a._z * s0 + b._z * sg * s1;
+    let w = a._w * s0 + b._w * sg * s1;
+    const l = Math.sqrt(x * x + y * y + z * z + w * w) || 1;
+    x /= l;
+    y /= l;
+    z /= l;
+    w /= l;
+    const near = Math.abs(x * ref._x + y * ref._y + z * ref._z + w * ref._w);
+    if (near > best) {
+      best = near;
+      bestX = x;
+      bestY = y;
+      bestZ = z;
+      bestW = w;
+    }
+    // the short way unless it jumps (> ~11 deg from last frame: the flip)
+    if (k === 0 && near > 0.995) break;
+  }
+  out._x = bestX;
+  out._y = bestY;
+  out._z = bestZ;
+  out._w = bestW;
+  out._onChangeCallback();
+}
 const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
 const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 
@@ -243,9 +293,16 @@ export class PlayerBody {
     else {
       const ya = (pose.yaw || 0) - f.yaw;
       const dy = Math.atan2(Math.sin(ya), Math.cos(ya)); // wrapAngle
-      const rate = this.strokeOn ? 10 : 14;
+      // between points (walking, standing, reactions, the pre-serve routine)
+      // the body turns like a person does, easing into a ~4.5 rad/s turn
+      // rather than snapping round at the brain's 8 rad/s; in play it keeps
+      // up with the brain
+      const act = pose.action;
+      const relaxed = !this.strokeOn && (act === 'walk' || act === 'idle' || act === 'celebrate' || act === 'dejected' || act === 'serve');
+      const rate = this.strokeOn ? 10 : relaxed ? 4.5 : 14;
       const lim = rate * dt;
-      N[0] = f.yaw + (dy < -lim ? -lim : dy > lim ? lim : dy);
+      const step = relaxed ? dy * (1 - Math.exp(-9 * dt)) : dy;
+      N[0] = f.yaw + (step < -lim ? -lim : step > lim ? lim : step);
     }
     f.setYawN();
     if (pose.velocity) f.velocity.copy(pose.velocity);
@@ -321,10 +378,19 @@ export class PlayerBody {
           L.dt = dt;
           L.update(rs, f, this.stepper);
           // base -> the playing-out clip, weight 1 - smooth01(u)
-          this.relParams.copy(B.params);
-          N[2] = 1 - u * u * (3 - 2 * u);
-          this.relParams.blendN(L.params);
-          target = this.relParams;
+          const R = this.relParams;
+          R.copy(B.params);
+          const w = 1 - u * u * (3 - 2 * u);
+          N[2] = w;
+          R.blendN(L.params);
+          // the orientations: whichever way round stays continuous with
+          // last frame (base and clip can be ~half a turn apart while the
+          // base pose moves: the short way round would flip)
+          W1[0] = w;
+          slerpNear(R.racketQuat, B.params.racketQuat, L.params.racketQuat, this.out.racketQuat);
+          slerpNear(R.gripQuat, B.params.gripQuat, L.params.gripQuat, this.out.gripQuat);
+          slerpNear(R.offHandQuat, B.params.offHandQuat, L.params.offHandQuat, this.out.offHandQuat);
+          target = R;
         }
       }
     }

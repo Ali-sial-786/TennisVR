@@ -49,6 +49,18 @@ void main() {
   gl_FragColor = vec4(uColor * a, a);
 }`;
 
+// A float uniform of its own class, created holding a non-integer: V8 then
+// keeps `value` as an unboxed double field and a write per frame allocates
+// nothing (a plain { value: 0 } shares its hidden class with every uniform
+// that holds a Vector3 or a texture, so each float written to it is a new
+// 16 B heap number).
+class FloatUniform {
+  constructor(v) {
+    this.value = 0.5;
+    this.value = v;
+  }
+}
+
 const COLORS = {
   clean: new THREE.Color(1.0, 0.95, 0.78),
   frame: new THREE.Color(0.75, 0.62, 0.48),
@@ -63,9 +75,9 @@ export class HitFlash {
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         uCenter: { value: new THREE.Vector3() },
-        uSize: { value: 0.08 },
-        uAge: { value: 0 },
-        uGain: { value: 0 },
+        uSize: new FloatUniform(0.08),
+        uAge: new FloatUniform(0),
+        uGain: new FloatUniform(0),
         uColor: { value: COLORS.clean.clone() },
       },
       vertexShader: vert,
@@ -82,6 +94,7 @@ export class HitFlash {
     this.mesh.frustumCulled = false; // placed in the shader
     this.mesh.renderOrder = 5; // after the opaque racket, before the interface
     this.mesh.visible = false;
+    this.age = 0.5; // (a double field from the start: see FloatUniform)
     this.age = -1; // s since the flash fired (-1: none)
     this.fired = 0;
   }

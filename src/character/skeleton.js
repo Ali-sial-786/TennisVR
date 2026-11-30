@@ -99,6 +99,7 @@ function wristExcessInto(forearmDir, qHand) {
 // Two-bone IK like ik.solveTwoBone (same result, the vector maths written
 // out), writing the reach ratio to _num[1] instead of returning it. limb: 0
 // an arm (upper arm, forearm), 1 a leg (thigh, shin).
+const ARM_MIN_R = Math.sqrt(DIM.upperArm ** 2 + DIM.forearm ** 2 - 2 * DIM.upperArm * DIM.forearm * Math.cos(32 * (Math.PI / 180)));
 function twoBone(root, target, limb, pole, outMid, outEnd) {
   const l1 = limb === 0 ? DIM.upperArm : DIM.thigh;
   const l2 = limb === 0 ? DIM.forearm : DIM.shin;
@@ -121,7 +122,10 @@ function twoBone(root, target, limb, pole, outMid, outEnd) {
     tz *= k;
   }
   const maxR = (l1 + l2) * 0.9995;
-  const minR = Math.abs(l1 - l2) + 0.02;
+  // (an elbow flexes to ~148 deg at most: the wrist stays ARM_MIN_R from the
+  // shoulder; the racket rides in the hand, so a too-close target just
+  // leaves it a little further out)
+  const minR = limb === 0 ? ARM_MIN_R : Math.abs(l1 - l2) + 0.02;
   const d = Math.min(maxR, Math.max(minR, dist));
   const x = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
   const h = Math.sqrt(Math.max(0, l1 * l1 - x * x));

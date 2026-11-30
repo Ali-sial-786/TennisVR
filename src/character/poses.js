@@ -155,14 +155,15 @@ function trunkA(p) {
 export function athleticPose(p, ctx) {
   const run = ctx.runBlend;
   const idle = (ctx.idle || 0) * (1 - run);
-  const height = DIM.pelvisHeight - (0.105 + (0.065 - 0.105) * run) - ctx.crouch + ctx.bob;
+  // (ready: knees well bent, weight forward over the balls of the feet)
+  const height = DIM.pelvisHeight - (0.125 + (0.065 - 0.125) * run) - ctx.crouch + ctx.bob;
   // waiting: the weight goes from leg to leg (the hip drops on the free
   // side, the trunk stays upright) and every few seconds a few small
   // bounces on the toes
   const sway = ctx.sway * idle;
   const bounce = 0.004 * Math.sin(ctx.time * 7.5) * (1 - run) * (1 - ctx.shuffleBlend) * (1 - idle) + 0.016 * ctx.bounce * idle;
   ARGS[0] = height + bounce - 0.006 * Math.abs(sway);
-  ARGS[1] = (17 + (11 - 17) * run) * DEG + ctx.leanPitch;
+  ARGS[1] = (20 + (11 - 20) * run) * DEG + ctx.leanPitch;
   ARGS[2] = ctx.hipYaw + 0.05 * sway;
   ARGS[3] = -0.65 * ctx.hipYaw - 0.03 * sway;
   trunkA(p);

@@ -101,6 +101,7 @@ export class Locomotion {
     this.headYaw = 0;
     this._snapArmed = true;
     this._jumpPending = false;
+    this._coast = false; // still carrying a drift's speed with the stick idle: ease out of it
   }
 
   get rigYaw() {
@@ -154,6 +155,7 @@ export class Locomotion {
       let my = -(mv.y || 0); // forward positive
       const m = Math.sqrt(mx * mx + my * my);
       if (m > 1e-4) {
+        this._coast = false;
         const mag = Math.min(1, m);
         const sp = s.maxSpeed * s.moveSpeed * Math.pow(mag, s.stickCurve);
         mx /= m;
@@ -168,8 +170,9 @@ export class Locomotion {
         tvz = input.drift.z;
         drifting = true;
         this.drifting = true;
+        this._coast = true;
       }
-    }
+    } else this._coast = false;
 
     // ---- chase the target velocity with finite acceleration
     const v = this.velocity;
@@ -178,7 +181,9 @@ export class Locomotion {
     const dv = Math.sqrt(dvx * dvx + dvz * dvz);
     if (dv > 0) {
       const slowing = tvx * tvx + tvz * tvz < v.x * v.x + v.z * v.z;
-      const step = (slowing ? s.brake : drifting ? s.driftAccel : s.accel) * dt;
+      // a drift that ends (the opponent hit, you are there) eases out at
+      // 2 x driftAccel instead of the stick's hard brake
+      const step = (slowing ? (this._coast ? 2 * s.driftAccel : s.brake) : drifting ? s.driftAccel : s.accel) * dt;
       const k = dv <= step ? 1 : step / dv;
       v.x += dvx * k;
       v.z += dvz * k;
@@ -192,6 +197,7 @@ export class Locomotion {
     this.rig.position.z += v.z * dt;
     this._blockStick(bounds, x0, z0);
     this.speed = Math.sqrt(v.x * v.x + v.z * v.z);
+    if (this.speed === 0) this._coast = false;
   }
 
   // The stick moved the head from (x0, z0) to where it is now. Any part of

@@ -159,8 +159,8 @@ test('impact flash: one hidden mesh, fired on the contact, gone after its life, 
   assert.equal(flashKind({ quality: 'strings', offCentre: 0.09 }), 'off');
   assert.equal(flashKind({ quality: 'sweet', offCentre: 0.01 }), 'clean');
   // allocation: idle frames are free (update returns at once); a live
-  // flash writes one float uniform a frame (the same 16 B HeapNumber every
-  // three.js uniform write costs), for at most HIT_FLASH.life
+  // flash writes its float uniforms in place (FloatUniform); firing it (once
+  // a contact) costs a few heap numbers
   const { spawnSync } = await import('node:child_process');
   const script = `
     import * as THREE from 'three';
@@ -170,7 +170,7 @@ test('impact flash: one hidden mesh, fired on the contact, gone after its life, 
     const f = new HitFlash();
     const p = new THREE.Vector3(0, 1, 11);
     const idle = () => { for (let i = 0; i < 100000; i++) f.update(1 / 72); };
-    const live = () => { for (let i = 0; i < 100000; i++) { if (i % 8 === 0) f.fire(p, 30, 'clean'); f.update(1 / 720); } };
+    const live = () => { for (let i = 0; i < 100000; i++) { if (i % 16 === 0) f.fire(p, 30, 'clean'); f.update(1 / 720); } };
     const per = (fn) => { for (let k = 0; k < 3; k++) fn(); gc(); upd(); M[0] = buf[I]; fn(); upd(); M[1] = buf[I]; return (M[1] - M[0]) / 100000; };
     f.reset();
     const a = per(idle);
@@ -180,7 +180,8 @@ test('impact flash: one hidden mesh, fired on the contact, gone after its life, 
   assert.equal(out.status, 0, out.stderr);
   const r = JSON.parse(out.stdout.trim().split('\n').pop());
   assert.ok(r.idle < 1, `idle: ${r.idle} B a frame`);
-  assert.ok(r.live < 48, `live: ${r.live} B a frame`);
+  console.log(`flash alloc: idle ${r.idle.toFixed(1)} B, live ${r.live.toFixed(1)} B a frame`);
+  assert.ok(r.live < 32, `live (a fire every 16 frames): ${r.live} B a frame`);
 });
 
 // ------------------------------------------------------------- locomotion
@@ -328,4 +329,34 @@ test('XRInput: bare-hand sources (no gamepad) are counted, never used as a contr
   assert.equal(input.handSources, 1);
   assert.equal(input.hands.right, null);
   assert.ok(input.hands.left);
+});
+
+// ------------------------------------------------------ the default grip
+
+// Meta's own emulator (iwer 2.9.0, configs/controller/meta.js) places the
+// Touch Plus grip space relative to the target ray with these matrices
+// (column-major): grip -Z is the handle, 45 deg above the pointing ray.
+const IWER_GRIP = {
+  right: [0.9925461411476135, -2.6238110351073374e-8, 0.12186934053897858, 0, -0.0861746147274971, 0.7071067690849304, 0.7018360495567322, 0, -0.08617465943098068, -0.7071067094802856, 0.701836109161377, 0, 0, 0, 0, 1],
+  left: [0.9925461411476135, 1.0736208366779465e-8, -0.12186933308839798, 0, 0.08617459982633591, 0.70710688829422, 0.7018360495567322, 0, 0.08617466688156128, -0.7071067094802856, 0.7018362283706665, 0, 0, 0, 0, 1],
+};
+
+test('default grip on a Touch Plus pointing ahead: the racket leans 20 deg up from the ray, face square, mirrored for the left hand', async () => {
+  const { mountPose } = await import('../src/racket/racketRig.js');
+  const { DEFAULT_SETTINGS } = await import('../src/ui/settings.js');
+  const trims = { rollDeg: DEFAULT_SETTINGS.gripRollDeg, pitchDeg: DEFAULT_SETTINGS.gripPitchDeg, offsetMm: DEFAULT_SETTINGS.gripOffsetMm };
+  const out = {};
+  for (const hand of ['right', 'left']) {
+    const qGrip = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().fromArray(IWER_GRIP[hand]));
+    const q = qGrip.multiply(mountPose(hand, trims).quaternion); // the ray points along -z, up +y
+    const shaft = V(0, 1, 0).applyQuaternion(q);
+    const face = V(0, 0, hand === 'left' ? 1 : -1).applyQuaternion(q); // the forehand (palm) face
+    out[hand] = { elev: Math.asin(shaft.y) * (180 / Math.PI), yaw: Math.atan2(shaft.x, -shaft.z) * (180 / Math.PI), face };
+    assert.ok(shaft.z < -0.9, `${hand}: the racket points ahead with the hand`);
+    assert.ok(out[hand].elev > 10 && out[hand].elev < 35, `${hand}: ${out[hand].elev.toFixed(1)} deg above the ray (a handshake grip, not a hammer's 45)`);
+    assert.ok(Math.abs(face.y) < 0.02, `${hand}: the face is square (vertical), ${face.y.toFixed(3)}`);
+    assert.ok(Math.abs(face.x) > 0.95, `${hand}: the forehand face is the palm side`);
+  }
+  assert.ok(Math.abs(out.right.elev - out.left.elev) < 1e-3 && Math.abs(out.right.yaw + out.left.yaw) < 1e-3, 'left-handed parity');
+  assert.ok(Math.sign(out.right.face.x) === -Math.sign(out.left.face.x));
 });

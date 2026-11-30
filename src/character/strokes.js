@@ -102,15 +102,15 @@ const forehand = {
     R(-0.22, 'body', [0.38, 0.97, -0.13], [0.15, -0.62, -0.77], [0.1, -0.78, 0.62], [0.35, -0.9, -0.45], [0.3, 0.35, 0.2]),
   ],
   post: [
-    R(0.14, 'body', [0.02, 1.36, 0.5], [-0.75, 0.55, -0.35], [-0.1, -0.6, 0.6], [0.6, -0.3, 0.1], [0.2, 0.4, 0.2]),
-    R(0.26, 'body', [-0.16, 1.5, 0.28], [-0.35, -0.15, -0.92], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.3], [0.1, 0.2, 0]),
-    R(0.36, 'body', [-0.18, 1.48, 0.24], [-0.3, -0.25, -0.92], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.2]),
+    R(0.14, 'body', [-0.03, 1.35, 0.56], [-0.75, 0.55, -0.35], [-0.1, -0.6, 0.6], [0.6, -0.3, 0.1], [0.2, 0.4, 0.2]),
+    R(0.26, 'body', [-0.26, 1.49, 0.3], [-0.35, -0.15, -0.92], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.3], [0.1, 0.2, 0]),
+    R(0.36, 'body', [-0.28, 1.47, 0.27], [-0.3, -0.25, -0.92], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.2]),
     // the finish is held; past `follow` the body plays the keys on by itself
     // (PlayerBody's release) while the base layer takes over: the racket
     // comes down round the off side, caught at the throat, to the ready
     // position at a human pace (not snapped back in 0.14 s)
-    R(0.5, 'body', [-0.16, 1.43, 0.27], [-0.3, -0.3, -0.9], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.2]),
-    R(0.66, 'body', [-0.1, 1.18, 0.36], [-0.95, 0.05, 0.12], [-0.09, -0.3, 0.92], [0.5, -1, -0.2]),
+    R(0.5, 'body', [-0.26, 1.42, 0.3], [-0.3, -0.3, -0.9], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.2]),
+    R(0.66, 'body', [-0.16, 1.18, 0.38], [-0.95, 0.05, 0.12], [-0.09, -0.3, 0.92], [0.5, -1, -0.2]),
     R(0.84, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
@@ -177,7 +177,8 @@ const backhand = {
     R(0.38, 'body', [0.18, 1.52, 0.14], [0.28, 0.0, -0.96], [0.9, -0.3, 0.2], [-0.6, -0.4, 0.4]),
     R(0.5, 'body', [0.16, 1.47, 0.17], [0.28, -0.06, -0.96], [0.9, -0.3, 0.2], [-0.6, -0.4, 0.4]),
     R(0.66, 'body', [0.1, 1.2, 0.36], [1.0, 0.05, -0.03], [0.09, -0.3, 0.92], [0.3, -1, 0.1]),
-    R(0.84, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
+    R(0.75, 'body', [0.08, 1.16, 0.4], [0.3, 0.8, 0.5], [0.7, -0.45, 0.3], [0.4, -1, -0.1]),
+    R(0.86, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [O(-1, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3]), O(0.6, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3])],
   offGripYs: [[-0.77, OFF_GRIP_Y.throat], [-0.55, OFF_GRIP_Y.twoHand], [0.5, OFF_GRIP_Y.twoHand], [0.84, OFF_GRIP_Y.throat]],
@@ -401,7 +402,8 @@ const overhead = {
   post: [
     R(0.16, 'body', [0.06, 1.42, 0.62], [0.0, -0.6, 0.8], [-0.9, -0.3, 0.2], [0.6, -0.8, 0.2], [0.3, 0.4, 0.3]),
     R(0.32, 'body', [-0.24, 0.98, 0.32], [-0.55, -0.6, -0.55], [-0.6, 0.2, 0.75], [0.3, -1, 0.3], [0.1, 0.1, 0.1]),
-    R(0.5, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
+    R(0.5, 'body', [-0.2, 1.02, 0.34], [-0.75, -0.25, -0.1], [-0.25, 0.25, 0.93], [0.3, -1, 0.2]),
+    R(0.75, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
     O(-0.9, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
@@ -496,7 +498,10 @@ const serve = {
     R(-0.12, 'body', [0.13, 1.8, -0.05], [0.05, -0.85, -0.5], [0.95, 0.0, 0.2], [0.2, 0.75, 0.62], [0.3, 0.3, 0.2]),
   ],
   post: [
-    R(0.17, 'body', [0.08, 1.68, 0.78], [0.25, -0.55, 0.8], [-0.95, -0.2, 0.15], [0.6, -0.6, 0.3], [0.3, 0.3, 0.3]),
+    // past contact the arm stays long, pronated, sweeping forward and down
+    // across the body (the hand ~0.55 m from the shoulder; it used to fold
+    // back to the shoulder, elbow ~12 deg)
+    R(0.17, 'body', [0.03, 1.3, 1.14], [-0.2, -0.7, 0.68], [-0.95, -0.2, 0.15], [0.6, -0.6, 0.3], [0.3, 0.3, 0.3]),
     R(0.36, 'body', [-0.3, 0.92, 0.6], [-0.55, -0.7, -0.4], [-0.6, 0.4, 0.7], [0.3, -1, 0.3], [0.1, 0.1, 0.1]),
     R(0.7, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
@@ -551,6 +556,8 @@ const LUNGE_X = 0.32;
 const STANCE_FOLLOW_X = 0.45;
 const STANCE_FOLLOW_Z = 0.4;
 const DROP_RANGE = DIM.pelvisHeight - 0.52 - DROP_SOFT;
+// Most the chest turns on the pelvis (rad), whatever the stroke adds.
+const SEP_MAX = 58 * DEG;
 
 // Trunk channels (radians / metres) -> PoseParams trunk fields
 function applyTrunk(p, ch) {
@@ -841,6 +848,15 @@ export class StrokeLayer {
       const dy = re * 0.5 * hy;
       _tr[TR.pYaw] += dy;
       _tr[TR.cYaw] -= dy;
+    }
+    // hip-shoulder separation stays in a spine's range (a running stroke's
+    // open hips used to wring the waist to ~86 deg): the excess turns the
+    // hips instead, so the chest - and the racket keys riding on it - stay
+    const cy = _tr[TR.cYaw];
+    if (cy > SEP_MAX || cy < -SEP_MAX) {
+      const ex = cy > 0 ? cy - SEP_MAX : cy + SEP_MAX;
+      _tr[TR.cYaw] -= ex;
+      _tr[TR.pYaw] += ex;
     }
     // the knees bend at most to a full lunge (pelvis ~0.52 m), reached softly
     const d = _tr[TR.drop];

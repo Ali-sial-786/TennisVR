@@ -517,3 +517,89 @@ test('mesh budget with the built-in racket: <= 6 draw calls, <= 9.5k triangles; 
   }
   body.dispose();
 });
+
+// Biomechanics of the key positions, measured on the solved skeleton (body
+// space), for both hands: the serve's trophy position has the elbow bent
+// about a right angle with the racket up and the knees loaded (a straight
+// arm held out to the side reads as a wave), the racket then drops behind
+// the back before it comes up to the ball, and after the follow-through the
+// racket goes back to the ready position at a human pace.
+function strokeFrames(handed, type, times, { afterFollow = 0 } = {}) {
+  const body = new PlayerBody({ handed });
+  const p = makePose(handed, new THREE.Vector3(0, 0, -11.5), Math.PI);
+  for (let i = 0; i < 60; i++) body.update(DT, p);
+  const C = contactPointFor(type, p.position, p.yaw, handed, BODY.contact[type].idealY);
+  if (type === 'serve') {
+    p.action = 'serve';
+    p.ballInHand = true;
+    for (let i = 0; i < 120; i++) body.update(DT, p);
+  } else p.action = 'stroke';
+  const stroke = { type, contactPoint: C, t: strokeStart(type), swingDir: forwardOf(p.yaw).add(new THREE.Vector3(0, type === 'serve' ? -0.1 : 0.1, 0)).normalize(), topspin: type === 'serve' ? 0.3 : 0.5, power: 0.8 };
+  p.stroke = stroke;
+  const S = body.solver;
+  const B = { sh: 5, el: 6, wr: 7, hipH: 11, kneeH: 12, ankH: 13, hipO: 14, kneeO: 15, ankO: 16 };
+  const angle = (a, b, c) => 180 - new THREE.Vector3().subVectors(S.pos[b], S.pos[a]).angleTo(new THREE.Vector3().subVectors(S.pos[c], S.pos[b])) * DEG;
+  const out = [];
+  const end = STROKES[type].follow + afterFollow;
+  const prevHead = new THREE.Vector3();
+  let k = 0;
+  for (let t = strokeStart(type); t <= end + 1e-9; t += DT) {
+    stroke.t = t;
+    if (t >= STROKES[type].follow) p.stroke = null;
+    body.update(DT, p);
+    const head = body.racketHead(new THREE.Vector3());
+    const speed = k++ ? head.distanceTo(prevHead) / DT : 0;
+    prevHead.copy(head);
+    const near = times.find((x) => Math.abs(x - t) < DT / 2);
+    out.push({
+      t,
+      at: near,
+      speed,
+      elbow: angle(B.sh, B.el, B.wr),
+      kneeH: 180 - angle(B.hipH, B.kneeH, B.ankH),
+      kneeO: 180 - angle(B.hipO, B.kneeO, B.ankO),
+      wristAboveShoulder: S.pos[B.wr].y - S.pos[B.sh].y,
+      handToShoulder: S.pos[B.wr].distanceTo(S.pos[B.sh]),
+      headBelowHand: S.pos[B.wr].y - S.racketHead.y,
+    });
+  }
+  body.dispose();
+  return out;
+}
+
+test('serve: a real trophy position (bent elbow, racket up, knees loaded), then the racket drops behind the back', () => {
+  for (const handed of ['right', 'left']) {
+    const f = strokeFrames(handed, 'serve', []);
+    const at = (t) => f.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+    for (const t of [-0.5, -0.42, -0.36]) {
+      const x = at(t);
+      // elbow interior angle about a right angle (it was ~145 deg: a straight arm)
+      assert.ok(x.elbow > 70 && x.elbow < 120, `${handed} t=${t}: trophy elbow ${x.elbow.toFixed(0)} deg`);
+      assert.ok(x.handToShoulder < 0.48, `${handed} t=${t}: hand ${x.handToShoulder.toFixed(2)} m from the shoulder`);
+      assert.ok(x.wristAboveShoulder > 0.15, `${handed} t=${t}: hand only ${x.wristAboveShoulder.toFixed(2)} m above the shoulder`);
+      assert.ok(x.headBelowHand < -0.25, `${handed} t=${t}: racket head not up (${x.headBelowHand.toFixed(2)})`);
+    }
+    // knees loaded into the trophy (the back knee bent > 55 deg)
+    const knee = Math.max(...f.filter((x) => x.t > -0.7 && x.t < -0.35).map((x) => Math.max(x.kneeH, x.kneeO)));
+    assert.ok(knee > 55, `${handed}: knees only bent ${knee.toFixed(0)} deg into the trophy`);
+    // racket drop: head well below the hand, elbow deeply bent, hand by the head
+    const drop = f.filter((x) => x.t > -0.16 && x.t < -0.03);
+    const deepest = drop.reduce((a, b) => (b.headBelowHand > a.headBelowHand ? b : a));
+    assert.ok(deepest.headBelowHand > 0.3, `${handed}: racket drop only ${deepest.headBelowHand.toFixed(2)} m below the hand`);
+    assert.ok(Math.min(...drop.map((x) => x.elbow)) < 90, `${handed}: elbow never bends past 90 deg in the drop`);
+    assert.ok(Math.max(...drop.map((x) => x.handToShoulder)) < 0.42, `${handed}: hand away from the head in the drop`);
+  }
+});
+
+test('after the follow-through the racket goes back to ready at a human pace (no snap)', () => {
+  for (const type of ['forehand', 'backhand', 'slice', 'forehandVolley', 'backhandVolley', 'overhead', 'serve']) {
+    for (const handed of ['right', 'left']) {
+      const f = strokeFrames(handed, type, [], { afterFollow: 0.6 });
+      const D = { forehand: 0.2, backhand: 0.2, slice: 0.22, forehandVolley: 0.16, backhandVolley: 0.16, overhead: 0.22, serve: 0.3 }[type];
+      const after = f.filter((x) => x.t > D);
+      const vmax = Math.max(...after.map((x) => x.speed));
+      // (the swing itself reaches 18-50 m/s; recovering it was 30+ m/s)
+      assert.ok(vmax < 12, `${type} ${handed}: racket head at ${vmax.toFixed(1)} m/s after the follow-through`);
+    }
+  }
+});

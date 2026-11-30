@@ -210,10 +210,14 @@ function torso(B, colors) {
     [1.3, 0.178, 0.123, 0.016],
     [1.38, 0.19, 0.126, 0.014],
     [1.44, 0.196, 0.12, 0.004],
-    [1.49, 0.186, 0.105, -0.008],
-    [1.525, 0.15, 0.088, -0.016],
-    [1.555, 0.1, 0.07, -0.022],
-    [1.575, 0.062, 0.054, -0.026],
+    // shoulder line: the trapezius runs nearly flat from the neck out to the
+    // shoulder caps (inside the upper arm's cap sphere at any arm angle), so
+    // shoulders and sleeves read as one mass, not balls on a bottle neck
+    [1.49, 0.194, 0.112, -0.007],
+    [1.525, 0.188, 0.1, -0.014],
+    [1.546, 0.168, 0.086, -0.019],
+    [1.561, 0.122, 0.07, -0.023],
+    [1.575, 0.07, 0.056, -0.026],
     [1.585, 0, 0, -0.026],
   ];
   const rings = prof.map(([y, a, b, zc, c]) => ({ y: y * k, rx: a * k, rz: b * k, zc: zc * k, color: c ?? shirt }));
@@ -241,12 +245,12 @@ function torso(B, colors) {
   };
   lathe(B, rings, 24, (p) => p, sk, 2.3, colorFn);
   // collar: a rolled rib round the base of the neck, lower at the front
-  const yC = restChest + 0.252 * k;
+  const yC = restChest + 0.256 * k;
   const collar = [];
   for (let i = 0; i <= 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const r = 0.009 * k;
-    collar.push({ y: r * Math.sin(a), rx: 0.072 * k + r * Math.cos(a), rz: 0.061 * k + r * Math.cos(a), zc: 0, color: colors.trim });
+    collar.push({ y: r * Math.sin(a), rx: 0.078 * k + r * Math.cos(a), rz: 0.058 * k + r * Math.cos(a), zc: 0, color: colors.trim });
   }
   const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.1);
   lathe(B, collar, 18, (p) => p.applyQuaternion(tilt).add(new THREE.Vector3(0, yC, -0.024 * k)), () => [[BONE.chest], [1]], 2);
@@ -334,11 +338,11 @@ function arm(B, side, colors) {
     B,
     up,
     L1,
-    S(0.055),
+    S(0.05),
     S(0.038),
     [
-      [S(0.02), S(0.058), shirt],
-      [S(0.1), S(0.055), shirt],
+      [S(0.02), S(0.054), shirt],
+      [S(0.1), S(0.054), shirt],
       [S(0.118), S(0.0555), shirt],
       [S(0.119), S(0.0555), colors.trim],
       [S(0.128), S(0.055), colors.trim],

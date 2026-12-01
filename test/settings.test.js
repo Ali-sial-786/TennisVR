@@ -43,7 +43,7 @@ test('defaults match the contract', () => {
     vignette: true,
     moveSpeed: 1.0,
     moveDir: 'head',
-    recover: true,
+    recover: false,
     stance: 'standing',
     gripRollDeg: 0,
     gripPitchDeg: -25,
@@ -223,6 +223,13 @@ test('graphics: auto by default, four tiers, validated, URL preset, saved', () =
   // settings saved before the key existed get the default
   const old = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: SETTINGS_VERSION, surface: 'clay' }) });
   assert.equal(loadSettings({ storage: old, search: '' }).graphics, 'auto');
+  // the recovery drift is off by default; a v3 install's stored (never chosen) true is dropped, a v4 choice kept
+  assert.equal(DEFAULT_SETTINGS.recover, false);
+  const v3 = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 3, recover: true, surface: 'grass' }) });
+  assert.equal(loadSettings({ storage: v3, search: '' }).recover, false);
+  assert.equal(loadSettings({ storage: v3, search: '' }).surface, 'grass');
+  const v4 = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: SETTINGS_VERSION, recover: true }) });
+  assert.equal(loadSettings({ storage: v4, search: '' }).recover, true);
   // the governor's own record is kept under a different key
   assert.ok(!('tennisvr.perf' in storage.data));
 });
@@ -249,7 +256,7 @@ test('Play style: Assisted by default, three levels, validated, URL preset, and 
   // from version 3 on, a choice of Simulation sticks
   const v3 = memoryStorage();
   saveSettings({ ...DEFAULT_SETTINGS, assist: 'off' }, { storage: v3 });
-  assert.equal(JSON.parse(v3.data[STORAGE_KEY]).v, 3);
+  assert.equal(JSON.parse(v3.data[STORAGE_KEY]).v, SETTINGS_VERSION);
   assert.equal(loadSettings({ storage: v3, search: '' }).assist, 'off');
   assert.equal(loadSettings({ storage: v3, search: '?assist=light' }).assist, 'light');
 });

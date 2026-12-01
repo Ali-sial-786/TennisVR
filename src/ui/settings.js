@@ -12,8 +12,10 @@ export const STORAGE_KEY = 'tennisvr.settings';
 // and pick up the new default instead (see MIGRATE_V1). Version 3 added the
 // Play style: an install from before it gets 'full' (Assisted), whatever it
 // stored, because the strict simulation it played was the one reported as
-// unplayable (see migrate()).
-export const SETTINGS_VERSION = 3;
+// unplayable (see migrate()). Version 4 turned the recovery drift (`recover`)
+// off by default: every save writes every key, so a v3 install stored the
+// old default `true` without anyone choosing it, and it is dropped.
+export const SETTINGS_VERSION = 4;
 
 // First-time defaults.
 //   difficulty 'rookie' (shown as "Beginner"): a first VR session against
@@ -53,7 +55,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // glide back toward the middle after your shot while the stick is idle;
   // seated play lifts the floor to a standing eye height at each spawn.
   moveDir: 'head',
-  recover: true,
+  recover: false, // off: motion you didn't ask for is a comfort risk nobody has felt in a headset yet
   stance: 'standing',
   gripRollDeg: 0,
   gripPitchDeg: -25,
@@ -300,6 +302,7 @@ function migrate(stored) {
   const v = Number.isFinite(stored.v) ? stored.v : 1;
   if (v < 2) for (const [k, old] of Object.entries(MIGRATE_V1)) if (out[k] === old) delete out[k];
   if (v < 3) delete out.assist;
+  if (v < 4) delete out.recover;
   return out;
 }
 

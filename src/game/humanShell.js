@@ -32,7 +32,7 @@
 //   moveDir 'head' | 'hand': the off-hand stick moves you relative to where
 //     your head looks (default) or where the off-hand controller points, so
 //     you can watch the ball over your shoulder and still run straight;
-//   recover (default on; only on the Assisted Play style): after your shot,
+//   recover (default off; only on the Assisted Play style): after your shot,
 //     while it travels to the opponent and your stick is idle, you glide
 //     gently (<= RECOVER.speed, RECOVER.accel) back toward the ready position
 //     a beginner forgets to return to, and the glide ends the moment you
@@ -77,7 +77,7 @@ export class HumanShell {
     this.fade = fade;
     this.hand = settings.hand === 'left' ? 'left' : 'right';
     this.moveDir = settings.moveDir === 'hand' ? 'hand' : 'head';
-    this.recover = settings.recover !== false;
+    this.recover = settings.recover === true;
     this.seated = settings.stance === 'seated';
     this.recovering = false; // the recovery drift is on this frame
     this._drift = { x: 0, z: 0 };
@@ -112,7 +112,7 @@ export class HumanShell {
     if (s.turnMode !== undefined) L.turnMode = s.turnMode;
     if (s.snapDeg !== undefined) L.snapDeg = s.snapDeg;
     if (s.moveDir !== undefined) this.moveDir = s.moveDir === 'hand' ? 'hand' : 'head';
-    if (s.recover !== undefined) this.recover = s.recover !== false;
+    if (s.recover !== undefined) this.recover = s.recover === true;
     if (s.stance !== undefined) {
       this.seated = s.stance === 'seated';
       if (!this.seated) this.rig.position.y = 0;

@@ -238,15 +238,17 @@ test('recovery (Assisted): after your shot you glide back toward the middle, nev
     }
     return { x: shell.headWorld(V(0, 0, 0)).x, frames, speed: shell.loco.speed };
   };
-  const on = run(mockGame());
+  assert.equal(run(mockGame()).frames, 0, 'off by default');
+  const on = run(mockGame(), { recover: true });
   assert.ok(on.frames > 30 && on.x < 2.0, `glided toward the middle: x ${on.x.toFixed(2)}`);
   assert.ok(on.x > 0, 'not past it');
-  assert.equal(run(mockGame({ assist: 'off' })).x, 3.5, 'Simulation: nothing');
-  assert.equal(run(mockGame({ assist: 'light' })).x, 3.5, 'Light: nothing');
+  const R = { recover: true };
+  assert.equal(run(mockGame({ assist: 'off' }), R).x, 3.5, 'Simulation: nothing');
+  assert.equal(run(mockGame({ assist: 'light' }), R).x, 3.5, 'Light: nothing');
   assert.equal(run(mockGame(), { recover: false }).x, 3.5, 'the setting off');
-  assert.equal(run(mockGame({ lastHitBy: FAR })).x, 3.5, 'not once the opponent has hit');
-  assert.equal(run(mockGame({ vz: 12 })).frames, 0, 'not with the ball coming at you');
-  const stick = run(mockGame(), {}, 0.8);
+  assert.equal(run(mockGame({ lastHitBy: FAR }), R).x, 3.5, 'not once the opponent has hit');
+  assert.equal(run(mockGame({ vz: 12 }), R).frames, 0, 'not with the ball coming at you');
+  const stick = run(mockGame(), R, 0.8);
   assert.ok(stick.frames === 0 && stick.x > 3.5, 'the stick wins');
   assert.ok(RECOVER.speed <= 2.5, 'a walk, not a sprint');
 });

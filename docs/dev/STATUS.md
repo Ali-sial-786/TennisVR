@@ -362,8 +362,8 @@ cell, seed 7) and in the emulated session; nothing felt on a headset.
   `recover` (Assisted: after your shot, stick idle, a <= 2.2 m/s glide back
   toward the middle that ends on any stick input or the opponent's hit),
   `stance` (seated lifts the floor so the eyes are at 1.62 m at each spawn).
-  New settings in `src/ui/settings.js` (defaults head / on / standing), not
-  yet placed in the menus.
+  New settings in `src/ui/settings.js` (defaults head / off / standing;
+  `recover` was on until the interface pass, see below).
 - **Serve:** a trigger or grip already held when the ball arrives no longer
   tosses on release (a grip-squeezer got surprise tosses); a new squeeze and
   let-go does.
@@ -488,7 +488,14 @@ read as amateur or confusing to a newcomer, and what changed:
   Match (Mode, Opponent, Surface, Length, Toss assist, Restart), Controls &
   comfort (Racket hand, Turn, Move toward, Move speed, Play standing/seated,
   Recover, Vignette: the movement worker's new settings fit here), Sound &
-  display (Volume, Voice, Hands, Graphics). The session line moved out of
+  display (Volume, Voice, Hands, Graphics). The three movement settings are
+  on the landing page's *More settings* too. `recover` now defaults to **off**
+  (motion you didn't ask for is a comfort risk nobody has felt in a headset);
+  settings version 4 drops the `true` every v3 save wrote without anyone
+  choosing it. `node tools/assist-stats.mjs` with it off gives the same
+  Assisted vs Beginner row as above (contact 95 %, in 96 %, rally 6.70, won
+  69 %: the scripted beginner walks back by itself; `--stays` measures one
+  that doesn't). The session line moved out of
   the rows into the title block's status (two lines, 30 px), so the first
   page keeps 8 full-height buttons.
 - **Captions and cards.** Captions are now a 512 x 128 canvas (256 KB per
@@ -506,7 +513,7 @@ read as amateur or confusing to a newcomer, and what changed:
   settings*; hint text raised to 5:1 contrast; visible focus rings; works at
   390 px. The developer-only URL-parameter note is gone from the footer.
 
-Checks: `npm test` 356 pass (new `test/warmup.test.js`: the whole lesson
+Checks: `npm test` 359 pass (new `test/warmup.test.js`: the whole lesson
 played by RobotHuman through the real pipeline, side detection, skip / stop
 / tips, legibility, no paint in a rally, allocation; menu, intro and summary
 tests extended in `test/vr.test.js`, `venueUi.test.js`). `NO_SSL=1 npx vite

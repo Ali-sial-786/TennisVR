@@ -7,7 +7,7 @@
 //   node tools/assist-stats.mjs --points 120    # quicker
 //   node tools/assist-stats.mjs --cells full:rookie,off:rookie --seed 3
 //   node tools/assist-stats.mjs --robot         # the competent RobotHuman on full (heading error, pace)
-//   node tools/assist-stats.mjs --shell recover=false   # HumanShell settings (recover, moveDir, stance)
+//   node tools/assist-stats.mjs --shell recover=true    # HumanShell settings (recover, moveDir, stance)
 //   node tools/assist-stats.mjs --stays         # the sloppy player stays where it hit (no walk back to the middle)
 import { playCell, summarizeCell, incomingSummary, pearson, stats } from '../test/helpers/assistStats.js';
 
@@ -18,7 +18,7 @@ const arg = (k, d) => {
 };
 const POINTS = Number(arg('points', 300));
 const SEED = Number(arg('seed', 7));
-// --shell recover=false,moveDir=hand: HumanShell settings for the player
+// --shell recover=true,moveDir=hand: HumanShell settings for the player
 const SHELL = Object.fromEntries((arg('shell', '') || '').split(',').filter(Boolean).map((kv) => {
   const [k, v] = kv.split('=');
   return [k, v === 'false' ? false : v === 'true' ? true : v];

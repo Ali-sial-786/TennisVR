@@ -760,6 +760,11 @@ const SCENARIOS = {
     const back = await P.ev(() => ({ sources: window.__tvr.renderer.xr.getSession().inputSources.length, t: window.__tvr.game.time, err: window.__tvr.lastError }));
     note(`controller: the right controller disconnected -> ${lost.sources} input source, racket hidden (game ${lost.state}); reconnected -> ${back.sources} sources, racket back, ${(back.t - lost.t).toFixed(1)} s of play later`);
     assert(lost.sources === 1 && back.sources === 2 && !back.err, `controller: disconnect/reconnect ${JSON.stringify({ lost, back })}`);
+    // a missing controller now pauses on the menu; the player resumes when it is back
+    if (await P.ev(() => window.__tvr.menu.isOpen)) {
+      await P.ev(() => window.__xremu.pressMenu());
+      await P.waitFor(`(t) => !t.menu.isOpen && !t.game.paused`, 30000);
+    }
 
     // ---- the system recenter (Quest: hold the Meta button) fires 'reset' on the reference space:
     // the game re-centres you at your spot facing the net, like A / X (between points)

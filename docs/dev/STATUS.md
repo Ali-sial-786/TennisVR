@@ -451,3 +451,67 @@ over seeded matches (`test/characterMotion.test.js`, `MOTION_STATS=1`).
 - Still weakest: a lunge at a ball beyond reach can still pop the racket
   (excluded from the speed check); rushed windups are just faster, not more
   compact; the neck reaches ~89 deg on the chest when walking.
+
+## Interface and first-session pass
+
+Judged from screenshots of every screen (landing page at desktop and phone
+width, every VR menu page, captions, cards) before changing anything. What
+read as amateur or confusing to a newcomer, and what changed:
+
+- **No real onboarding.** A first session was five 3-second captions in a
+  row (16 deg wide, ~0.7 deg text, gone before you could act on them), then a
+  match. Now a **warm-up lesson** (`src/ui/tutorial.js`) runs on the first
+  entry and from the pause menu: move, turn, serve, forehand, backhand, each
+  ticked off from what the game really reports (a 0.8 m walk, a 25 deg turn,
+  a `serveSpeed` event, a human rally hit on the racket side, then one on the
+  other side), with a tick, a pulse and applause; tips after two misses; A / X
+  skips a step, End warm-up ends it; remembered in `tennisvr.warmup`
+  (`?warmup=1|0` forces it; the fake-XR mode only with `?warmup=1`;
+  `tools/xr-emu.mjs` marks it done). No game-logic change: it uses the
+  practice modes (`game.configure({mode})`), holds the game still while you
+  read (main.js ORs `warmup.holding` into `game.paused`), and aims the rally
+  partner's feed at your backhand through the AI's existing public
+  `opponentHanded`. Its panel is one 768 x 384 canvas on a 1.0 m plane at
+  1.9 m (body text ~1.0 deg), repainted only between balls (never while a
+  ball is live or you toss), a ghost while a ball is in play; one draw call
+  while it runs, none after. RobotHuman got an opt-in `backhands` preference
+  so a test can play the backhand step for real.
+- **Match flow.** A match **intro card** (you vs the opponent, level,
+  surface, format, Play style, who serves first) at every headset match
+  start; the **summary** gained errors and first serves in, waits for you in
+  the headset with an action strip ("A / X Play again · B / Y Menu"), comes
+  back after the menu closes, and leaves with its match. The first menu page
+  after match point is **Play again · Next opponent (one level up)**.
+- **Pause menu** regrouped so nothing is crowded and Restart can't be hit
+  from the first page: Paused (Resume · Play style · Match › · Controls &
+  comfort › · Sound & display › · Racket setup › · Warm-up lesson · Exit),
+  Match (Mode, Opponent, Surface, Length, Toss assist, Restart), Controls &
+  comfort (Racket hand, Turn, Move toward, Move speed, Play standing/seated,
+  Recover, Vignette: the movement worker's new settings fit here), Sound &
+  display (Volume, Voice, Hands, Graphics). The session line moved out of
+  the rows into the title block's status (two lines, 30 px), so the first
+  page keeps 8 full-height buttons.
+- **Captions and cards.** Captions are now a 512 x 128 canvas (256 KB per
+  paint, was 640 KB); cards have their own 512 x 424 canvas, cropped to what
+  they draw; fact cards (intro, practice bests) use a label column instead
+  of squeezing values into 120 px. All three textures are warmed up front.
+- **Landing page** (`index.html`): a headline and a two-sentence pitch
+  instead of a paragraph; one obvious action: Enter VR when a headset is
+  there, otherwise a "Play it on your Quest" card with the address to copy
+  and *Watch the exhibition* (a disabled "VR NOT SUPPORTED" button was the
+  page's main element on every desktop); a controller map (both Touch
+  controllers, roles that swap with the racket hand); a three-step "what
+  happens" list; the Play style as a segmented control with a live
+  description; the match settings; everything else folded under *More
+  settings*; hint text raised to 5:1 contrast; visible focus rings; works at
+  390 px. The developer-only URL-parameter note is gone from the footer.
+
+Checks: `npm test` 356 pass (new `test/warmup.test.js`: the whole lesson
+played by RobotHuman through the real pipeline, side detection, skip / stop
+/ tips, legibility, no paint in a rally, allocation; menu, intro and summary
+tests extended in `test/vr.test.js`, `venueUi.test.js`). `NO_SSL=1 npx vite
+build` passes. `tools/shoot.mjs` (new `warmup` scenario) passes every
+scenario against a dev server without HMR; against the shared HMR server
+other workers' edits reload the pages mid-scenario. Not seen on a headset:
+whether the panel's place (20 deg to the off-hand side, 3 deg up) is right,
+and whether a beginner's backhand really lands on the other side of the head.

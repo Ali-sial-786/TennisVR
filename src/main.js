@@ -420,6 +420,10 @@ function uploadHint() {
 // ------------------------------------------------------------ settings --
 function applySetting(key, value) {
   settings[key] = value;
+  if (key === 'mode' && warmup.active) {
+    warmup.stop('skipped'); // a new mode ends the lesson, which hands the game over in that mode
+    return;
+  }
   if (key === 'assist') {
     // the Play style: live, mid-point included (the next contact uses it)
     if (mode !== 'exhibition') {

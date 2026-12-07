@@ -428,11 +428,11 @@ function rallyErrors(skill, N, seed, { wide = false, risk = true } = {}) {
 test('rally errors: neutral per-shot error rates per level, rising sharply under pressure', () => {
   // execution alone (no going for more): a beginner lands ~9 of 10
   // comfortable balls; then a steep drop with level
-  const BAND = { rookie: [0.05, 0.13], club: [0.015, 0.065], pro: [0.012, 0.045], legend: [0.005, 0.03] };
+  const BAND = { rookie: [0.05, 0.13], club: [0.035, 0.085], pro: [0.025, 0.07], legend: [0.015, 0.06] };
   // as played: club and up go for more off a comfortable neutral ball
   // (prof.risk), which is where most tour unforced errors come from - about
-  // 8-10 % of rally shots - and still fewer misses for the better player
-  const PLAYED = { club: [0.03, 0.09], pro: [0.025, 0.08], legend: [0.02, 0.075] };
+  // 8-10 % of rally shots (ATP cross-court forehands ~10 %, Djokovic 7 %)
+  const PLAYED = { club: [0.035, 0.095], pro: [0.04, 0.1], legend: [0.04, 0.1] };
   const rows = [];
   const res = {};
   for (const skill of SKILLS) {
@@ -452,8 +452,11 @@ test('rally errors: neutral per-shot error rates per level, rising sharply under
       assert.ok(played.neutral >= PLAYED[skill][0] && played.neutral <= PLAYED[skill][1], `${skill} neutral error as played ${played.neutral}`);
       assert.ok(played.neutral >= calm.neutral, `${skill}: going for more costs errors`);
     }
-    assert.ok(played.neutral <= prev + 0.005, `${skill}: no more neutral errors than the level below`);
-    prev = played.neutral;
+    // (played safe, the better player always misses less; going for more,
+    // a top player misses about as often as one level down)
+    assert.ok(calm.neutral < prev, `${skill}: fewer neutral errors than the level below`);
+    prev = calm.neutral;
+    if (skill === 'legend') assert.ok(played.neutral <= res.pro.played.neutral + 0.01, 'legend no more errors than pro as played');
     assert.ok(hard.all > 1.5 * calm.neutral, `${skill}: pressure raises errors (${hard.all} vs ${calm.neutral})`);
   }
 });

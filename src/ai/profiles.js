@@ -20,6 +20,17 @@
 //     9-9.5): elite players cover 5 m in about 1.0-1.1 s from a standing
 //     start, and with the old 5.6-5.9 m/s^2 a pro reached only ~63% of rally
 //     balls landing 3-4 m to its side (docs/dev/reports/physics-realism.md).
+//     Round 3: a longer explosive first two steps (burstTime 0.45 s) and
+//     peak speeds of 5.4 / 5.9 m/s put pro / legend at ~1.2 / ~1.1 s for
+//     5 m (they were ~1.3 s), the time the elite figure above asks for.
+//   - reach: a lunge meets a ball up to BODY.maxStretch beyond the
+//     comfortable contact point; club and up also play one at full stretch
+//     (`reach`, up to BODY.maxReach), once they had time to get the legs
+//     out (intercept FULL_T0/T1), at a pressure cost that makes the reply a
+//     defensive one or a forced error. `anticipation` reads the percentage
+//     reply off the striker's position (a corner: cross-court) and gets
+//     moving a little earlier; `angle` shades the recovery toward the wider
+//     cross-court reply (tactics.recoveryPosition).
 //   - shots: tour FH 117-121 km/h at ~2700 rpm, BH 106-109 km/h ~1800-1950 rpm,
 //     club FH 80-100 km/h 1200-1800 rpm; slice 80-110 (pro) / 60-80 (club);
 //     serves: ATP 1st 180-220, 2nd 140-170, club 1st 130-160, 2nd 100-125;
@@ -35,12 +46,16 @@
 //     classic error. Rally bases (baseDepth) are 1-1.6 m behind the baseline
 //     at club level and above, deeper on clay; a short ball is stepped in to
 //     (stepIn) and attacked; a player pushed wide and deep now and then
-//     throws up a high defensive lob (defLob).
+//     throws up a high defensive lob (defLob). Defensive balls and
+//     first-serve returns go mostly cross-court (defendDirs, returnDirs:
+//     the long diagonal over the low middle of the net). Off a comfortable
+//     neutral ball club and up go for more (`risk`: pace and depth): most
+//     tour unforced errors come from there, not from bad execution.
 //   - execution error standard deviations (err, serve.*.err) were calibrated by
 //     Monte-Carlo (test/aiPlayer.test.js) to neutralErr / inPct: comfortable
-//     neutral rally ball rookie ~8.5%, club ~3.5-4%, pro ~2.8%, legend ~2%
-//     per shot (in matches, with real pressure: about 7-11%, 5-8%, 3-6%,
-//     2-4%); first/second serves in 57.5/95, 59/95, 61.5/94, 63/95%. Pressure
+//     neutral rally ball rookie ~8.5%, club ~6%, pro ~5%, legend ~4% per
+//     shot played safe (round 3; going for more, `risk`, adds 2-4 points);
+//     first/second serves in 57.5/95, 59/95, 61.5/94, 63/95%. Pressure
 //     (lunging, running, late preparation, awkward height, incoming pace above
 //     paceComfort - measured at contact - and going for too much) multiplies
 //     them by 1 + pressureGain * pressure, and adds frame mishits. Round 2
@@ -49,6 +64,8 @@
 //     1.2-1.6 m, Delgado-Garcia et al. 2019) and 82-87% of their points ended
 //     in winners against ~33% on the tour (Match Charting Project); the ATP
 //     cross-court forehand unforced-error rate is ~10% (Djokovic 7%).
+//     Round 3 raised club / pro / legend again (with tour-like coverage
+//     the rallies ran long: 9+ shots in ~24% of points, tour ~10%).
 //   - the levels are a ladder a player can climb, not real-world NTRP gaps:
 //     a beginner is a friendly hitting partner (slow, central, lands ~9 of 10
 //     comfortable balls, loses by being slow and predictable), club is
@@ -99,6 +116,7 @@ const BASE = {
     bhPenalty: 0.12, // s-equivalent dislike of the backhand
     sliceRate: 0.12, // neutral backhands sliced
     sliceCost: 0.45, // s-equivalent dislike of a slice when nothing calls for one (low or stretched ball)
+    lowRunSlice: 0, // ... less for a ball below 0.5 m played on the run (planner cost; 0: none)
     // --- strokes [mean, sd]: speed km/h, spin rpm (negative = backspin)
     shots: {
       forehand: { speed: [76, 7], spin: [1150, 250] },
@@ -200,6 +218,7 @@ const BASE = {
     bhPenalty: 0.09,
     sliceRate: 0.12,
     sliceCost: 0.45,
+    lowRunSlice: 0.3,
     shots: {
       forehand: { speed: [98, 8], spin: [1700, 300] },
       backhand: { speed: [88, 8], spin: [1350, 250] },
@@ -218,7 +237,7 @@ const BASE = {
     awayPressure: 0.3,
     attackDepth: 5.2,
     sitterRate: 0.2,
-    risk: 0.4,
+    risk: 0.25,
     stepIn: 0.2,
     attackSpeed: 1.12,
     attackMargin: [0.9, 1.5],
@@ -232,8 +251,8 @@ const BASE = {
     lobRate: 0.3,
     defLob: 0.07,
     paceComfort: 56,
-    err: { dir: 2.0, elev: 0.95, speed: 0.048, spin: 0.11 },
-    neutralErr: 0.035,
+    err: { dir: 2.2, elev: 1.05, speed: 0.048, spin: 0.11 },
+    neutralErr: 0.055,
     pressureGain: 0.9,
     mishit: 0.02,
     serve: {
@@ -269,7 +288,7 @@ const BASE = {
     label: 'Pro',
     reaction: [0.26, 0.035],
     noSplitPenalty: 0.08,
-    maxSpeed: 5.2,
+    maxSpeed: 5.4,
     accel: 7.0,
     decel: 9.5,
     burst: 9.5,
@@ -287,7 +306,7 @@ const BASE = {
     setTime: 0.35,
     runHit: 99,
     runCost: 1.5,
-    reach: 0.78,
+    reach: 0.82,
     anticipation: 0.6,
     judgeSd: 0.07,
     leaveMargin: 0.05,
@@ -296,9 +315,10 @@ const BASE = {
     bhPenalty: 0.05,
     sliceRate: 0.1,
     sliceCost: 0.6,
+    lowRunSlice: 0.3,
     shots: {
-      forehand: { speed: [119, 9], spin: [2350, 350] },
-      backhand: { speed: [106, 8], spin: [1700, 300] },
+      forehand: { speed: [123, 9], spin: [2350, 350] },
+      backhand: { speed: [109, 8], spin: [1700, 300] },
       slice: { speed: [84, 8], spin: [-1300, 300] },
       volley: { speed: [82, 9], spin: [-800, 250] },
       overhead: { speed: [128, 12], spin: [550, 200] },
@@ -310,8 +330,8 @@ const BASE = {
     dirs: [0.8, 0.14, 0.06],
     defendDirs: [0.68, 0.04, 0.28],
     returnDirs: [0.55, 0.1, 0.35],
-    attackDirs: [0.5, 0.4, 0.1],
-    awayRate: 0.3,
+    attackDirs: [0.6, 0.3, 0.1],
+    awayRate: 0.15,
     awayPressure: 0.3,
     attackDepth: 5.0,
     sitterRate: 0.2,
@@ -319,7 +339,7 @@ const BASE = {
     stepIn: 0.4,
     attackSpeed: 1.15,
     attackMargin: [0.95, 1.6],
-    approachDepth: 5.0,
+    approachDepth: 5.4,
     approachSpeed: 1.05,
     netDepth: 2.9,
     netRush: 0.14,
@@ -329,8 +349,8 @@ const BASE = {
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 64,
-    err: { dir: 1.85, elev: 0.92, speed: 0.035, spin: 0.09 },
-    neutralErr: 0.025,
+    err: { dir: 2.1, elev: 1.05, speed: 0.035, spin: 0.09 },
+    neutralErr: 0.05,
     pressureGain: 0.8,
     mishit: 0.008,
     serve: {
@@ -366,10 +386,10 @@ const BASE = {
     label: 'Legend',
     reaction: [0.24, 0.03],
     noSplitPenalty: 0.07,
-    maxSpeed: 5.5,
+    maxSpeed: 5.9,
     accel: 7.4,
-    decel: 10,
-    burst: 10,
+    decel: 10.5,
+    burst: 10.5,
     burstTime: 0.45,
     walkSpeed: 1.3,
     recoverDelay: 0.18,
@@ -384,7 +404,7 @@ const BASE = {
     setTime: 0.37,
     runHit: 99,
     runCost: 1.5,
-    reach: 0.85,
+    reach: 0.88,
     anticipation: 0.8,
     judgeSd: 0.04,
     leaveMargin: 0.03,
@@ -393,9 +413,10 @@ const BASE = {
     bhPenalty: 0.03,
     sliceRate: 0.08,
     sliceCost: 0.62,
+    lowRunSlice: 0.3,
     shots: {
-      forehand: { speed: [128, 9], spin: [2650, 400] },
-      backhand: { speed: [114, 9], spin: [1900, 300] },
+      forehand: { speed: [132, 9], spin: [2650, 400] },
+      backhand: { speed: [117, 9], spin: [1900, 300] },
       slice: { speed: [90, 8], spin: [-1500, 300] },
       volley: { speed: [90, 10], spin: [-900, 250] },
       overhead: { speed: [140, 12], spin: [650, 200] },
@@ -407,12 +428,12 @@ const BASE = {
     dirs: [0.78, 0.16, 0.06],
     defendDirs: [0.68, 0.04, 0.28],
     returnDirs: [0.55, 0.1, 0.35],
-    attackDirs: [0.5, 0.4, 0.1],
-    awayRate: 0.35,
+    attackDirs: [0.6, 0.3, 0.1],
+    awayRate: 0.2,
     awayPressure: 0.3,
     attackDepth: 4.8,
     sitterRate: 0.2,
-    risk: 0.55,
+    risk: 0.7,
     stepIn: 0.45,
     attackSpeed: 1.18,
     attackMargin: [0.85, 1.45],
@@ -426,8 +447,8 @@ const BASE = {
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 70,
-    err: { dir: 1.6, elev: 0.8, speed: 0.031, spin: 0.08 },
-    neutralErr: 0.02,
+    err: { dir: 1.85, elev: 0.92, speed: 0.031, spin: 0.08 },
+    neutralErr: 0.04,
     pressureGain: 0.75,
     mishit: 0.005,
     serve: {

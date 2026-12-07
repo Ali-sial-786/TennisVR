@@ -20,17 +20,20 @@
 //     by distance, and arrive after the time sound takes to travel: the
 //     opponent's hit 24 m away is heard ~70 ms after it is seen.
 //   - The crowd (reactions and the murmur bed) is four stand sections around
-//     you (left, right, ahead, behind; equal-power panners without distance
-//     loss, kept beside / ahead of / behind the listener as you move), fed
-//     from the stereo crowd buffers so the left stand claps on your left
-//     however you turn.
+//     you (left, right, ahead, behind; HRTF panners without distance loss,
+//     kept beside / ahead of / behind the listener as you move). The left
+//     and right channels of the crowd buffers feed the side stands, and the
+//     same channels 0.21 s later the end stands, so four independent
+//     signals surround you and the left stand claps on your left however
+//     you turn.
 //   - The umpire's cues come from the chair.
 //
 // Graph (built once in resume()):
 //   voice pool (12): lowpass (air) -> HRTF panner -> sfx ──────────┐
 //                        └-> send (by distance) -> sfx room -> room ┤
-//   crowd reactions (or the L/R-swapped input) -> crowd -> duck ─┬─> 4 stand panners ┤
-//   murmur bed (2 layers) -> ambient (hush / unhush) -> crowd    └─> room
+//   crowd reactions (or the L/R-swapped input) -> crowd -> duck ─┬─> L/R -> side stands ─┐
+//   murmur bed (2 layers) -> ambient (hush / unhush) -> crowd    ├─> 0.21 s -> L/R -> end stands ┤
+//                                         (4 HRTF panners -> HRTF EQ -> master)  └─> room
 //   umpire cues -> umpire -> chair panner ─────────(+ room)────────┤
 //   room: ConvolverNode (1.3 s stadium IR) ────────────────────────┤
 //   master (volume) -> limiter (compressor, makeup compensated) -> ceiling

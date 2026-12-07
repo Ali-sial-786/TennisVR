@@ -86,7 +86,8 @@ test('integrity: no hung points, no NaN, limits respected, every hit within reac
     assert.equal(st.nan, 0, `${p.key} NaN in a pose`);
     assert.equal(st.violations, 0, `${p.key} speed/acceleration/turn limit violations`);
     assert.equal(st.badTosses, 0, `${p.key} dropped tosses`);
-    assert.ok(st.maxReach <= BODY.maxStretch + 1e-9, `${p.key} a hit ${st.maxReach} m from the racket`);
+    // (a lunge reaches BODY.maxStretch; club and up also play a ball at full stretch, up to BODY.maxReach)
+    assert.ok(st.maxReach <= BODY.maxReach + 1e-9, `${p.key} a hit ${st.maxReach} m from the racket`);
     assert.ok(st.maxHitOffset < 1e-9, `${p.key} a hit away from the real ball`);
   }
 });

@@ -10,8 +10,189 @@ crowd, room, headroom, umpire voice, naming).
 |---|---|
 | `src/audio/synth.js` | Pure DSP. It returns Float32Array PCM at 48 kHz from a seeded random source, so the same seed gives the same samples. It never touches WebAudio. The long jobs are generators that yield every few ms of work. |
 | `src/audio/audio.js` | `GameAudio`: the job list, idle-time synthesis, the WebAudio graph, and the event methods the presenter calls. |
-| `src/audio/speech.js` | `UmpireVoice` (speechSynthesis: voice choice, priming, cancelling) and `callKind()`, which tells line calls from score calls. |
+| `src/audio/speech.js` | `UmpireVoice` (speechSynthesis: voice choice, priming, cancelling, an end callback) and `callKind()`, which tells line calls from score calls. |
+| `src/audio/crowdCues.js` | `pointReaction()`: the crowd's "ooh" at a near miss or a huge ace and "aww" when a long rally ends on an error (round 3). |
 | `test/audio.test.js`, `test/naming.test.js` | Headless tests: determinism, clean buffers, levels by event, node counts, the master chain, voice choice, the fallback cues, and the wording. |
+
+## Round 3: sound in the world, calls, crowd, mix
+
+### Audit (before this round)
+Rendered offline through `GameAudio` in headless Chromium (OfflineAudioContext,
+48 kHz, volume 1, 0.3 s pre-roll trimmed), listener at the near baseline.
+The same scene was rendered with the head turned, and sources were mirrored
+front / back. Harness: `render.cjs` and `analyse.py` in the scratch folder
+`r3audio/`.
+
+| Check | Before | What real tennis / VR needs |
+|---|---|---|
+| Crowd with the head facing the far end, turned 90° right, turned round | Bit-identical renders. A signal on the left stand stayed in the left ear at every yaw. | The stands stay put in the world when you turn. |
+| Umpire cue facing ahead vs turned right | Identical: head-locked, centre | Comes from the chair. |
+| Hit 4 m front-left vs 4 m back-left | Identical: equal-power has no front/back cue | HRTF: behind is duller. |
+| Opponent's hit 24 m away | Onset as for your own hit (0 ms added) | Sound arrives ~70 ms after the contact is seen. |
+| Murmur bed, 20 s | Self-similarity 1.000 at an 8.0 s lag: one exact loop | No obvious loop. |
+| Polite applause twice | One buffer. Clap-pattern correlation (5 ms log envelope minus its 200 ms swell, best of ±7 % stretch) 0.84 | Different every time. |
+| Applause under a score call | +0.4 dB (the cue just adds on top) | Crowd ducks under the umpire. |
+| Score call timing | A fixed 1.0 s after the point, over the applause peak | A chair umpire waits for the crowd to settle. |
+| Volley, opponent effort | Same as a groundstroke; no breath | A drier block; a breath on big shots. |
+| Mix controls | Master volume and a voice on/off | Effects, crowd and voice levels. |
+
+Two Chromium measurements drove the design (`col_*` renders, 12 azimuths at 6 m):
+- The HRTF panner is about **6.0–6.3 ms late** at every azimuth.
+- Against equal-power it tilts the sound: about **+4 dB at 125–500 Hz** and
+  **−3 dB at 8–16 kHz** on average. With it, a hard bounce lost 5 dB above 4 kHz.
+
+### What changed
+
+**Spatial sound (`audio.js`).**
+- The 12 pooled ball voices use **HRTF** panners (`hrtf: false` falls back to
+  equal-power).
+- Their output passes through a fixed EQ that undoes the HRTF's average tilt:
+  a low shelf at 420 Hz, −4 dB, and a high shelf at 5.5 kHz, +3.5 dB. The
+  direction cues stay; the average colour is flat.
+- A voice is chosen as the free voice that last played nearest the new
+  position, so the HRTF's 43 ms kernel cross-fade happens between nearby
+  directions. The opponent keeps "their" voice, and so do you.
+- Every positioned sound starts after its **travel time** (d / 343 m/s), less
+  the 6 ms the HRTF panner already adds:
+  - the opponent's hit: 70 ms;
+  - a bounce at the net: 35 ms;
+  - your racket: nothing added. Its 2 ms is covered by the HRTF's 6 ms,
+    which is unavoidable with HRTF.
+- **The crowd is four stand sections**: HRTF panners with no distance loss.
+  - The side stands stay level with you and the end stands in line with you
+    as you move. They are updated in `setListener`.
+  - The left and right channels of each crowd buffer feed the left and right
+    stands. The same channels, 0.21 s later, feed the far and near stands.
+  - That gives four independent signals, so the crowd stays wide at every head
+    yaw. Feeding two signals to four stands left one yaw nearly mono (ear
+    correlation 0.95).
+  - The end stands join a reaction a beat after the sides.
+- **The umpire's cues** come from the chair, (−7.35, 2.95, 0), through an
+  equal-power panner with no distance loss: the PA carries it.
+  - speechSynthesis is mixed by the OS and cannot be placed. The spoken voice
+    is still centred.
+- **Reaction variety:**
+  - Half of the reactions play mirrored, through an L/R-swapped input, so the
+    other stand leads.
+  - The polite applause now has two variants.
+  - The murmur bed is two layers of the 8 s loop. One is played backwards and
+    mirrored (its syllables are symmetric, so it sounds the same), at rates
+    0.98 and 1.02 from random offsets.
+
+**Calls (`audio.js`, `speech.js`).**
+- A line call (Out, Fault, Let) goes at once.
+- A score call waits until the crowd's latest reaction has fallen 9 dB under
+  its peak:
+  - The settle time is measured per buffer when it is built.
+  - It waits at most `HOLD_MAX` = 1.3 s, so the call comes at most 2.3 s after
+    the point, inside the 2.6 s change-over.
+  - The next serve's `hush()` speaks a waiting call at once.
+  - A line call drops a stale waiting call.
+- Every call **ducks the crowd 6 dB** (time constant 70 ms).
+  - With speech, the duck lifts when the utterance's `onend` fires.
+    `UmpireVoice.speak(text, volume, onEnd)` ignores the end of a call that a
+    newer one cancelled.
+  - Otherwise it lifts after an estimate of 0.3 + 0.062 s per character.
+- The wording and the naming scheme are unchanged ("Fifteen–love", "Deuce",
+  "Advantage, Moretti", "Game, Moretti", "Game, set and match to you").
+
+**Crowd reactions (`crowdCues.js`, wired in `presenter.js` on 'decision').**
+On top of the game's applause, which already scales with rally length, the
+shot and the moment:
+- "ooh" for a ball out by ≤ 12 cm. The closer, the louder (level 0.5–0.9).
+- A quieter "ooh" for a first serve out by ≤ 5 cm.
+- "ooh" at an ace of 195 km/h or more.
+- "aww" (the groan) when a rally of 9 or more shots ends in the net or out.
+- Vowel reactions now scale with their level.
+
+**Shots (`audio.js`, `synth.js`).**
+- **Volleys:** a hit with no bounce since the last one, or a stroke named
+  `*Volley`, plays 3.5 % lower and never gets the topspin / slice brush.
+- **The opponent's breath:** `synthExhale` is an unvoiced "hhuh". There is
+  no voice source, so it cannot be a grunt.
+  - Aspiration noise through a whispered vowel's three formants, relaxing
+    over 0.2–0.32 s, plus mouth hiss.
+  - A 24 dB/octave high-pass at 300 Hz.
+  - 5 variants.
+  - It plays for CPU players only (never you):
+    - on 85 % of serves;
+    - on up to 60 % of groundstrokes, for those above 27 m/s;
+    - never on a frame hit.
+  - It starts with the delayed contact.
+  - Level: 15 dB under the hit's 50 ms RMS from the far baseline (−47 against
+    −32 dBFS), centroid 770 Hz there.
+  - Off with the *Opponent breathing* setting.
+
+**Mix (`settings.js`, `pauseMenu.js`, `index.html`, `main.js`).**
+- New settings, 0–100 %, default 100 %:
+  - `sfxVolume` (*Ball & racket*);
+  - `crowdVolume` (*Crowd*);
+  - `voiceVolume` (*Umpire*: the cue bus and the TTS utterance volume).
+- And `effort` (*Opponent breathing*, default on).
+- Each level is a bus gain. The effects' room sends follow the effects level.
+- In VR: *Sound & display › Sound mix* (4 rows + Back; Back returns to *Sound
+  & display*).
+- On the landing page: under *Sound & looks*.
+- The master chain (limiter and ceiling) is unchanged.
+
+### Measurements, before → after (volume 1)
+
+| Check | Before | After |
+|---|---|---|
+| Left-stand-only signal, ear level difference L − R, facing N / NE / E / S / W | stuck in the left ear (R silent) | +3.9 / +8.6 / +4.0 / −3.0 / −2.7 dB: follows the head |
+| Full applause, ear correlation over 6 yaws | 0.71 at every yaw (head-locked) | 0.44–0.81 |
+| Applause loudness facing N / E / S | −20.6 LUFS (identical) | −20.5 / −20.6 / −20.5 (level kept) |
+| Umpire cue, L − R facing N / facing E | +0.6 / +0.6 dB | +2.9 / +4.4 dB (chair front-left, then behind-left) |
+| Hit 4 m left, front vs back: energy > 4 kHz | −7.7 / −7.7 dB | −8.0 / −8.9 dB, and the far ear −14 / −15 dB (head shadow) |
+| Own sweet hit 35 m/s: centroid, > 4 kHz | 3227 Hz, −5.8 dB | 3109 Hz, −5.6 dB (the EQ restores it); interaural 6 dB above 4 kHz |
+| Onset after the event: own hit / bounce at 6 m / opponent at 24 m | 6.1 / 6.2 / 6.2 ms | 12.2 / 24.4 / 76.9 ms (the HRTF's 6 ms, plus travel 18 / 70 ms) |
+| Murmur self-similarity (best lag) | 1.000 at 8.00 s | 0.547 at 8.16 s |
+| Polite applause twice: clap-pattern correlation | 0.84 | 0.23 |
+| Good applause ×4: worst pair | 0.90 | 0.68 |
+| Applause in the 0.6 s under a score call | +0.4 dB | −4.2 dB (ducked) |
+| Whole point (murmur, hush, rally, applause, call): integrated / max momentary / true peak | −21.7 LUFS / −17.9 / −5.6 dBTP | −21.8 / −18.4 / −4.9 |
+| Worst case (58 m/s serve, set/match applause, chime, gasp) true peak | −4.1 dBTP | −3.9 dBTP |
+| Stress (six full serves, two applauses, post, chime) true peak | −2.9 dBTP | −2.9 dBTP |
+
+The loudness target was not changed. A whole point sits at −21.8 LUFS at volume
+1, and at −23.7 at the default 0.8. That is the console reference (about −23
+to −24), with ≥ 2.9 dB of true-peak headroom in the worst pile-up. A rally on
+its own measures −34 LUFS integrated, but that is gaps between transients:
+the hits peak at −5 to −7 dBFS. Raising it further would mean limiting the
+hits, which is what makes them read as hits.
+
+### Cost
+- **Static graph:** 51 → 73 nodes.
+  - 4 stand panners;
+  - 6 gains, 3 splitters, 1 merger and 1 delay for the stands;
+  - 2 × 2 EQ shelves;
+  - the chair panner;
+  - a duck and an effects room send;
+  - one probe panner that is never connected.
+  Nothing is added per frame.
+- **Per event:** still 2 nodes per sound (a breath adds one sound). There is
+  no closure per event: one shared `onended` handler releases the gain.
+- **Main thread**, live AudioContext in headless Chromium (100 µs timer):
+  - hit + bounce: median 0.1 ms before and after. The p99 / max are GC noise
+    in both (0.4–2.7 / 3–8 ms, run to run).
+  - `setListener`: ~18 → ~27 µs (the four stand positions).
+- **The audio thread:** 16 HRTF panners. Chromium does one 256-point FFT
+  convolution per ear per 128-frame block for each, and silent voices skip
+  processing. This is not measured on a Quest.
+- **Buffers:** 18.2 → 22.8 MB as float32 (the reversed murmur 3 MB, a second
+  polite applause, the breath). Two jobs were added to idle-time synthesis:
+  the breath bank, 19 ms, and the second polite applause, about 12 ms.
+- **Live app check:** the context runs, 16 HRTF panners and the chair are in
+  use, the listener follows the camera, and there are no audio console errors.
+
+### Still to hear on a headset
+- The HRTF voice and its EQ on Quest speakers. Chromium's HRTF set is generic,
+  and front/back may be weak for some heads.
+- Whether 0.21 s of lag on the end stands reads as one crowd or as a slap.
+- Whether the opponent's breath (−15 dB under the hit) is audible, and tasteful.
+- The duck depth.
+- Whether score calls feel naturally timed (TTS start-up latency on the Quest
+  adds to the hold).
 
 ## How it works
 
@@ -111,7 +292,7 @@ The panner's inverse law (ref 3 m, rolloff 0.6) puts the far baseline about
 - A lowpass for air absorption: 19 kHz·e^(−d/20), which is 5.6 kHz at 24 m.
 - A room send that rises with distance: 0.13 at 1 m, 0.39 at 24 m.
 
-The game does not model sound travel time, so none is added.
+Since round 3 the travel time is modelled too (343 m/s, see below).
 
 ### Gain staging and the master
 The master chain is: volume → DynamicsCompressor → makeup trim → WaveShaper
@@ -335,9 +516,9 @@ Code:
 - A difficulty change updates both `names` and `voiceNames`. Before this
   change, the umpire kept saying "Opponent" after a level change.
 
-## Call sites that should change (optional; the old calls still work)
+## Call sites (done: the presenter passes the whole events)
 
-| File | Now | Better |
+| File | Was | Now |
 |---|---|---|
 | `presenter.js` 'hit' | `hit({ speed, quality, position })` | `hit(e)`: passes `serve`, `topspin` and `offCentre`, so serves are sharper and spin shots brushed |
 | `presenter.js` 'bounce' | `bounce({ speed: e.speedIn, surface, position })` | `bounce(e)`: passes `velocity`, for the clay slide |

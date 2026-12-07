@@ -744,3 +744,129 @@ Full tables and sources: `docs/dev/reports/physics-realism.md`.
   - groundstroke pace about 12–15 % below tour averages;
   - figures come from search extracts, because web pages could not be
     opened.
+
+## Round 3 — crowd, court-side people, surfaces, materials (graphics)
+
+- **Judged wrong:**
+  - crowd torsos were boxes, and the Performance tier had diamond heads;
+  - every spectator had the same build and shirt, and nobody stood or clapped;
+  - the hard court showed ~3 m blotches from high views (sun sheen times
+    a repeating wear tile at ±55 %);
+  - the windscreens and apron were flat;
+  - metal, plastic and vinyl props were all matte Lambert.
+- **Crowd** (`src/world/crowd.js`, 62→64 tris full, 28→30 lite, one draw call):
+  - hexagonal torso with shoulder slopes and a neck plateau, rounded
+    normals; the lite head is a hexagonal octahedron;
+  - per-instance `iVar`: build, head size, traits (stands, claps, phone,
+    flag, sunglasses, wide brim) and shirt pattern (stripes, print, V-neck,
+    open, raglan), painted in the fragment shader;
+  - big points (cheer ≥ 0.8) stand part of the crowd up for 3.2 s;
+    clapping forearms; a few phones and flags (none in the dark rows).
+- **Figures** (`figures.js`): 8-sided near limbs; ball kids get socks.
+  The TV camera and photographers' kit are rounded.
+- **Surfaces:**
+  - `court.js`: wear blends two incommensurate scales at ±24 %; the lines
+    get more sheen; apron wordmarks, the changeover path and out-ball marks
+    are added to the existing canvas.
+  - `stadium.js`: windscreens get grommet wrinkles, stitching, a per-panel
+    tone and tone-on-tone side emblems.
+- **Gloss** (`builder.js` `GLOSS`, `stadium.js` venue shader): the venue
+  shader gains Blinn-Phong plus a Fresnel hemisphere tint, read from a spare
+  aMove channel. Metal, chrome, coated, plastic, glossy and vinyl are tagged
+  in `furniture.js` / `net.js` / `stadium.js`. It fades out past 30 m.
+- **Cost:**
+  - venue triangles 30.9k→32.3k (high), 24.8k→24.8k (low);
+  - crowd 60.5k→62.4k (high), 27.3k→29.3k (low);
+  - totals +3.4k (high), +2.0k (low);
+  - draw calls unchanged (8 high / 7 low venue-only), no new textures;
+  - program keys are bumped (crowd v5, venue v5, ground v4, windscreen v4)
+    with no new programs.
+- **Tests:** `test/venueCrowd.test.js` covers the per-tier triangle budgets,
+  instance variety, standing, shader patches, gloss classes and the material
+  count per file (no new programs). Budgets in `venueLook.test.js`: figure
+  ≤ 540, venue high ≤ 32.5k.
+- **Still weakest:**
+  - spectators are low-poly up close, and raised or filming arms are thin;
+  - the photographers and far officials use 5-sided limbs;
+  - the apron is still mostly flat green;
+  - the gloss is subtle and has not been checked in a headset.
+
+## Round 3: opponent realism (coverage, shot selection, pace)
+
+Details and before/after tables: `docs/dev/reports/physics-realism.md`,
+section "Round 3".
+
+- **Coverage:** club and up play a ball at full stretch (`reach`, up to
+  `BODY.maxReach` 0.9 m, `intercept.js`), read the percentage reply off the
+  striker (`anticipation`), recover on the bisector of the real reply angle
+  (`angle`), and Pro / Legend move faster (5 m in ~1.2 / 1.1 s).
+- **Choices:** `risk` (more pace and depth off a comfortable ball),
+  cross-court defence, returns and attacks, fewer balls to the middle, less
+  net rushing, faster groundstrokes and first serves; rally execution error
+  re-calibrated (Club 6 %, Pro 5 %, Legend 4 % per comfortable ball).
+- **Animation:** a full-stretch lunge (`strokes.js` `STRETCH_*`): pelvis
+  further out and lower over a wider front foot; contact error stays ~0 up
+  to 0.9 m beyond the nominal contact.
+- **Hard, round 2 → 3:** winners Pro 50 → 32 %, Legend 57 → 31 % (tour
+  ~33); unforced errors 25 → 35 %, 21 → 35 % (tour 33–46); FH 104 → 109,
+  109 → 116 km/h; cross-court from a corner 52 → 54 %, 49 → 54 % (tour 69);
+  net points won 58 → 63 %, 60 → 64 %; contact 0.16 → 0.38 m, 0.01 → 0.37 m
+  behind the baseline. Ladder 70 / 76 / 62 %. Beginner bit-identical.
+- **Tests:** `aiRealism` bands moved toward the tour; `aiPlayer` calibration
+  checks execution error and the risk separately; `assist.test.js`
+  `robotClub` / `aiPro` re-pinned (`robotRookie` unchanged).
+- **Still weakest:** rallies a bit long (9+ ~18 % vs 10 %), cross-court
+  54 % vs 69 %, no sliding on clay, contact still nearer the baseline than
+  on the tour, Pro beats Club 76–77 %.
+
+## Sound and atmosphere (round 3)
+
+Full audit, method and tables: `docs/dev/reports/audio.md` ("Round 3").
+
+- **Sound in the world, not in your head.** Before this round, turning your
+  head changed nothing in the crowd or umpire renders, and a hit behind you
+  sounded the same as one in front.
+  - **Ball sounds:** 12 pooled HRTF voices, equalised for Chromium's
+    measured HRTF tilt (+4 dB low, −3 dB high). Each sound starts after its
+    travel time: the opponent's hit arrives 70 ms after the contact, a bounce
+    at the net 35 ms.
+  - **The crowd:** four stand sections, HRTF, kept around you as you move. A
+    left-stand signal now swings from +8.6 to −3 dB across head yaws, and the
+    crowd stays wide at every yaw (ear correlation 0.44–0.81).
+  - **The umpire's cues** come from the chair.
+- **Umpire timing:** line calls go at once. A score call waits (≤ 1.3 s) for
+  the crowd's reaction to settle, and the next serve's hush flushes it. The
+  crowd ducks 6 dB under every call; with speech, the duck lifts when the
+  utterance ends.
+- **Crowd:**
+  - "ooh" on a ball out by ≤ 12 cm, on a first serve just out, and on an ace
+    of 195 km/h or more;
+  - "aww" when a rally of 9+ shots ends on an error (`src/audio/crowdCues.js`);
+  - half of the reactions are led by the other stand;
+  - two polite applause variants (clap-pattern repeat 0.84 → 0.23);
+  - the murmur is two de-correlated layers (loop self-similarity 1.00 → 0.55).
+- **Shots:** volleys are drier, with no brush. The CPU players breathe out on
+  big shots: an unvoiced breath with no grunt, 15 dB under the hit.
+- **New settings** (VR *Sound & display › Sound mix*, and on the landing
+  page): *Ball & racket*, *Crowd*, *Umpire* levels, and *Opponent breathing*.
+- **Mix:** whole-point loudness −21.8 LUFS at volume 1 (unchanged). The worst
+  pile-up is −3.9 dBTP.
+- **Cost:** per event, still 2 nodes per sound, now with no closure. Static
+  graph 51 → 73 nodes, buffers 18 → 23 MB, `setListener` ~27 µs.
+- **Checks:** `test/audio.test.js` has 12 new tests:
+  - spatial positions follow the head pose;
+  - travel delays;
+  - voice choice;
+  - stand routing;
+  - the murmur layers;
+  - held calls and ducking;
+  - the breath;
+  - crowd cues;
+  - the bus levels;
+  - the per-event node count and the shared handler.
+  `settings.test.js` and `vr.test.js` were updated for the new settings and page.
+- **Still weakest:**
+  - the spoken umpire (speechSynthesis) cannot be placed or ducked
+    sample-accurately;
+  - none of this has been heard on a Quest: HRTF timbre, the stand lag, the
+    breath level.

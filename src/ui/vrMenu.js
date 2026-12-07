@@ -34,8 +34,8 @@
 // Every button row has an icon (src/ui/icons.js: ICON_FOR by item id, or
 // item.icon) in one line weight, left of its label.
 //
-// Feedback: the hovered row lights up (a repaint, only when the hover
-// changes, of the two rows whose look changed: see ROW_HALO), the caller adds a haptic tick on a hover change and a click
+// Feedback: the hovered row lights up (a repaint when the hover changes,
+// uploading only the two rows whose look changed: see ROW_HALO), the caller adds a haptic tick on a hover change and a click
 // sound and a firmer tick on a press (main.js). A press "depresses" the
 // button: for PRESS.s the panel's shader shrinks the pressed rect's content
 // by PRESS.shrink about its centre and darkens it (two uniforms, no
@@ -65,14 +65,16 @@ const STEP_BTN = 84; // px, width of a stepper's − / + button
 const STEP_VALUE = 200; // px, the value between them
 export const STATUS_FONT = 30; // px, the title block's status lines (about 1.25 deg at 1.2 m)
 const STATUS_W = 430; // px, the status column's width
-// A hover change repaints only the bands of the rows whose look changed (the
-// old and the new hovered row, each with this many px above and below for
-// the lit row's glow, shadowBlur 28 = a Gaussian of sigma 14, so 64 px is
-// beyond 4.5 sigma), clipped, with the same painting sequence as a full
-// paint, so the pixels are the same as a full repaint; and only those bands
-// go up to the GPU (copyTextureToTexture from a band-sized canvas, through
-// the renderer given to the menu). It was the whole 1024 x 1024 canvas
-// (4 MB plus mipmaps) on every hover change.
+// A hover change repaints the canvas as usual but uploads only the bands of
+// the rows whose look changed (the old and the new hovered row, each with
+// this many px above and below for the lit row's glow, shadowBlur 28 = a
+// Gaussian of sigma 14, so 64 px is beyond 4.5 sigma; nothing else on the
+// panel depends on the hover, so the rows outside the bands are already
+// right on the GPU): copyTextureToTexture from a band-sized canvas, through
+// the renderer given to the menu. It was the whole 1024 x 1024 canvas (4 MB
+// plus mipmaps) on every hover change. (The repaint is not clipped to the
+// bands: Chrome blurs a shadow from the clipped shape, so the rows' shadows
+// came out lighter near a clip edge.)
 const ROW_HALO = 64;
 const MAX_BANDS = 4; // more pending bands than this: one full upload instead
 
@@ -96,7 +98,7 @@ export class VRMenu {
     // band uploads (see ROW_HALO): set `renderer` (main.js does) to enable;
     // without one a band repaint uploads the whole canvas as before
     this.renderer = null;
-    this._bands = []; // [y0, y1, ...] canvas rows painted but not uploaded
+    this._bands = []; // [y0, y1, ...] canvas rows repainted but not uploaded
     this._bandCanvas = null;
     this._bandTex = null;
     this.bandUploads = 0;
@@ -365,16 +367,25 @@ export class VRMenu {
     this.hoverPart = part;
     this.hoveredId = idx >= 0 ? this.items[idx].id : null;
     this.hoverChanged = true;
-    // only the rows whose look changed (see ROW_HALO)
-    this._paintRow(prev);
-    if (idx !== prev) this._paintRow(idx);
+    // upload only the rows whose look changed (see ROW_HALO)
+    if (this._paint(true)) {
+      this._uploadRow(prev);
+      if (idx !== prev) this._uploadRow(idx);
+    }
   }
 
-  // Repaint the band of row i (its rect and ROW_HALO px round it).
-  _paintRow(i) {
+  // Queue the band of row i (its rect and ROW_HALO px round it) for upload.
+  _uploadRow(i) {
     if (i < 0 || i >= this.rects.length) return;
+    if (this._bands.length >= MAX_BANDS * 2) {
+      // too many waiting: the whole canvas instead
+      this._bands.length = 0;
+      this.texture.needsUpdate = true;
+      this.fullUploads++;
+      return;
+    }
     const r = this.rects[i];
-    this._paint(Math.max(0, Math.floor(r.y - ROW_HALO)), Math.min(PX, Math.ceil(r.y + r.h + ROW_HALO)));
+    this._bands.push(Math.max(0, Math.floor(r.y - ROW_HALO)), Math.min(PX, Math.ceil(r.y + r.h + ROW_HALO)));
   }
 
   // Upload the painted bands: each through a band-sized canvas into its
@@ -479,21 +490,15 @@ export class VRMenu {
     });
   }
 
-  // The whole canvas, or (y0, y1) only the rows y0..y1: the same painting
-  // sequence clipped to them, so those pixels come out as in a full paint.
-  _paint(y0 = 0, y1 = PX) {
-    const band = y0 > 0 || y1 < PX;
+  // Paint the whole panel. hoverOnly: only the hover changed since the last
+  // paint; then (with a renderer to upload bands through) it returns true
+  // and the caller queues the rows it changed (_uploadRow). Otherwise the
+  // whole canvas goes up.
+  _paint(hoverOnly = false) {
     const g = this.ctx;
-    if (band) {
-      g.save();
-      g.beginPath();
-      g.rect(0, y0, PX, y1 - y0);
-      g.clip();
-      g.clearRect(0, y0, PX, y1 - y0);
-    } else {
-      this.dirty = false;
-      g.clearRect(0, 0, PX, PX);
-    }
+    const bands = hoverOnly && this.renderer !== null && !this.dirty;
+    this.dirty = false;
+    g.clearRect(0, 0, PX, PX);
     g.textBaseline = 'middle';
 
     // panel
@@ -546,19 +551,12 @@ export class VRMenu {
     g.fillStyle = '#8492a6';
     g.fillText(this.footer, PX / 2, PX - BOTTOM / 2 - 6, PX - 2 * SIDE);
 
-    if (!band) {
+    if (!bands) {
       this._bands.length = 0;
       this.texture.needsUpdate = true;
       this.fullUploads++;
-      return;
     }
-    g.restore();
-    if (!this.renderer || this._bands.length >= MAX_BANDS * 2) {
-      // no way to upload a band (or too many waiting): the whole canvas
-      this._bands.length = 0;
-      this.texture.needsUpdate = true;
-      this.fullUploads++;
-    } else this._bands.push(y0, y1);
+    return bands;
   }
 
   _paintText(g, it, r, lines) {

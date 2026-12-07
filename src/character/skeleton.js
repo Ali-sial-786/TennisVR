@@ -485,7 +485,7 @@ const HEEL_MAX = 1.15; // rad: most a planted foot rolls up onto its toes
 const HEEL_REACH = 0.85; // rad: toe-off a trailing foot may use instead of the hips dropping
 const HEEL_RATE = 9; // rad/s: fastest the drawn heel lift changes
 const FOOT_DROP = 1.2; // m/s: fastest a foot held up out of reach comes back down
-const FOOT_RISE = 3.5; // m/s: ... and goes up (the stepper picks it up by then)
+const FOOT_RISE = 3.0; // m/s: ... and goes up (the stepper picks it up by then; with the heel rolling up on top, under 4 m/s)
 // heel lift every supporting foot may use (the owner sets JUMP_HEEL[0]
 // through a jump's leg drive: up onto the toes before take-off)
 export const JUMP_HEEL = new Float64Array(1);

@@ -327,7 +327,7 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.equal(menu.status, 'Session best rally 7 · 3 rallies', 'the session so far is in the title block');
   assert.ok(menu.statusLines.length >= 1 && menu.statusLines.length <= 2);
   assert.ok(menu.items.length <= 8);
-  for (const page of ['game', 'comfort', 'av', 'racket']) {
+  for (const page of ['game', 'comfort', 'av', 'mix', 'racket']) {
     pause.go(page);
     assert.ok(menu.items.length <= 8, `${page}: ${menu.items.length} rows`);
     assert.equal(menu.items[menu.items.length - 1].id, 'back');
@@ -341,7 +341,14 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.deepEqual(ids(menu).slice(0, 2), ['hand', 'turn']);
   assert.ok(ids(menu).includes('vignette') && ids(menu).includes('moveSpeed'));
   pause.go('av');
-  assert.deepEqual(ids(menu), ['volume', 'voice', 'handTone', 'graphics', 'back']);
+  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'graphics', 'back']);
+  // the Sound mix: one level per bus and the opponent's breathing; Back returns to Sound & display
+  assert.deepEqual(pause.handle('page:mix'), { type: 'page' });
+  assert.equal(menu.title, 'Sound mix');
+  assert.deepEqual(ids(menu), ['sfxVolume', 'crowdVolume', 'voiceVolume', 'effort', 'back']);
+  assert.deepEqual(pause.handle('crowdVolume', -1), { type: 'setting', key: 'crowdVolume', value: 0.9 });
+  assert.equal(pause.back(), false);
+  assert.equal(pause.page, 'av');
   pause.go('racket');
   assert.deepEqual(ids(menu), ['align', 'gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale', 'resetRacket', 'back']);
   assert.equal(menu.items.find((it) => it.id === 'difficulty'), undefined);

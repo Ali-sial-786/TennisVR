@@ -109,11 +109,11 @@ function targetX(dir, cx, margin, s) {
 }
 
 // Going for more off a comfortable neutral ball (profile risk 0..1, scaled
-// down to nothing as the pressure reaches RISK_CALM): pace x (1 + speed r),
-// depth and side margin `depth` / `margin` m nearer the lines (no nearer
-// than minDepth / minMargin).
+// down to nothing as the pressure reaches RISK_CALM): pace x (1 + speed r)
+// and the target `depth` m deeper (no nearer the baseline than minDepth).
+// (Nearer the sidelines too was tried: far more winners than errors.)
 const RISK_CALM = 0.8;
-const RISK = { speed: 0.06, depth: 0.9, margin: 0, minDepth: 1.0, minMargin: 0.9 };
+const RISK = { speed: 0.06, depth: 0.9, minDepth: 1.0 };
 
 const DIRS_ATTACK = [0.42, 0.45, 0.13];
 // a passing shot against a net player: a dipping ball through a narrow gap
@@ -284,7 +284,6 @@ export function chooseIntent(s, intent) {
     const r = prof.risk * (1 - pressure / RISK_CALM);
     speedK *= 1 + RISK.speed * r;
     depth = Math.max(RISK.minDepth, depth - RISK.depth * r);
-    margin = Math.max(RISK.minMargin, margin - RISK.margin * r);
   }
   // stretched / on the run / late: less pace, more margin, safer direction
   const hurt = Math.min(1, 0.8 * s.stretchFrac + 0.6 * s.runFrac + 0.5 * s.lateFrac);

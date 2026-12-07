@@ -52,6 +52,10 @@ test('defaults match the contract', () => {
     tossAssist: true,
     volume: 0.8,
     voice: true,
+    sfxVolume: 1,
+    crowdVolume: 1,
+    voiceVolume: 1,
+    effort: true,
     graphics: 'auto',
   });
   // every key is described for the VR menu / panel, and nothing extra

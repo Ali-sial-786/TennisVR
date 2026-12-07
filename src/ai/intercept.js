@@ -359,6 +359,9 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
           let sb = prof.sliceCost - (opts.sliceBias || 0);
           if (_B.y < 0.6) sb -= 0.15;
           if (stretch > 0.15 || runFrac > 0.5) sb -= 0.18;
+          // a low ball on the run: slice it (a topspin swing at a ball
+          // below the knee needs set feet)
+          if (runFrac > 0.2 && _B.y < 0.5) sb -= prof.lowRunSlice || 0;
           cost += sb;
         }
         if (cost < _best.cost) {

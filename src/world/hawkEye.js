@@ -251,6 +251,7 @@ const _k2 = new THREE.Vector3();
 const _l0 = new THREE.Vector3();
 const _l1 = new THREE.Vector3();
 const _up = new THREE.Vector3();
+const _mid = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const Y = new THREE.Vector3(0, 1, 0);
 const _c = new THREE.Color();
@@ -521,7 +522,14 @@ export class HawkEye {
     _k0.y = Math.max(5.5, this._p0.y + 3.5);
     _k1.copy(B).addScaledVector(dir, -2.4).addScaledVector(_w, 1.0);
     _k1.y = 1.05;
-    _k2.copy(B).addScaledVector(this._out, -0.12);
+    // the close-up frames the mark and the line between them when both fit
+    // (up to 12 cm apart; else the mark), a little high so the verdict box
+    // below covers neither
+    const E = this.uniforms.uEdge.value;
+    const along = E.y - (E.x < 0.5 ? B.x : B.z);
+    const half = Math.abs(along) <= 0.12 ? 0.5 * along : 0;
+    _mid.set(E.x < 0.5 ? half : 0, 0, E.x < 0.5 ? 0 : half).addScaledVector(this._out, -0.035);
+    _k2.copy(B).add(_mid).addScaledVector(this._out, -0.12);
     _k2.y = 0.62;
     const a = smooth(H.flight[0], H.flight[1], t);
     const z = smooth(H.zoom[0], H.zoom[1], t);
@@ -530,7 +538,7 @@ export class HawkEye {
     _v.copy(_k0).lerp(_k1, a).lerp(_k2, z);
     // look: from the middle of the flight to the bounce
     _l0.copy(this._p0).lerp(B, 0.6);
-    _l1.copy(B);
+    _l1.copy(B).addScaledVector(_mid, z);
     const look = smooth(H.flight[0], H.flight[1] * 0.8, t);
     _l0.lerp(_l1, look);
     // up: the world's, turning to "out is up" as the view looks straight down

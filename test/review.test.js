@@ -390,13 +390,13 @@ test('with challenges on and nobody challenging, the same shots and the same sco
   // An offer holds the point (the umpire waits for a challenge), so the
   // players stand a little longer before the next serve; up to then play is
   // bit-identical and the held point is scored as it was called.
-  const run = (challenges) => {
-    const game = new TennisGame({ seed: 3, sets: 1, nearPlayer: 'ai', difficulty: 'pro', challenges });
+  const run = (challenges, seed) => {
+    const game = new TennisGame({ seed, sets: 1, nearPlayer: 'ai', difficulty: 'pro', challenges });
     game.review.rng = () => 0.999;
     const shots = [];
     const scores = [];
     let firstOffer = -1;
-    for (let i = 0; i < 72 * 240 && (firstOffer < 0 || scores.length <= firstOffer); i++) {
+    for (let i = 0; i < 72 * 400 && (firstOffer < 0 || scores.length <= firstOffer); i++) {
       game.step(1 / 72);
       for (const e of game.events) {
         if (e.type === 'decision') shots.push(`${e.decision.type}|${e.decision.reason}|${e.decision.winner}|${e.rallyLength}`);
@@ -408,9 +408,16 @@ test('with challenges on and nobody challenging, the same shots and the same sco
     }
     return { shots, scores, firstOffer };
   };
-  const on = run(true);
+  // the first of a few seeds with a call close enough to challenge (the
+  // opponents' play changes as they are tuned; any such run shows it)
+  let on = null;
+  let seed = 0;
+  for (seed of [3, 1, 6, 8, 2, 5]) {
+    on = run(true, seed);
+    if (on.firstOffer >= 0) break;
+  }
   assert.ok(on.firstOffer >= 0, 'a call close enough to challenge');
-  const off = run(false);
+  const off = run(false, seed);
   assert.deepEqual(on.shots, off.shots.slice(0, on.shots.length), 'every shot and decision up to the held point');
   assert.ok(on.shots.length > 20);
   assert.deepEqual(on.scores, off.scores.slice(0, on.scores.length), 'the held point scored as called');

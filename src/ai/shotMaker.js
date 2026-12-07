@@ -690,6 +690,7 @@ const SERVE_SPIN = {
 // receiver stands (for body serves). feeding (optional): {oppHanded} for the
 // Beginner's friendly serve (profiles.js FEEDING.serve).
 export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent, feeding = null) {
+  intent.build = '';
   if (feeding) return feedServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent, feeding);
   const sp = serveNumber >= 2 ? prof.serve.second : prof.serve.first;
   const typeNames = Object.keys(sp.types);

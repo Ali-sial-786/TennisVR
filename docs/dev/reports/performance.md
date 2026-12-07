@@ -408,3 +408,264 @@ adb) is the measurement still missing.
 NO_SSL=1 npx vite --port 5281 &
 node tools/xr-emu.mjs --base http://localhost:5281 --only play --out shots/xr-emu
 ```
+
+# Round 4: performance II
+
+Scope: the five leads the round-3 pass left (the AI's resync after your
+hits, 6 more stereo draws, the bodies' cost in the presenter, `warmGPU` at
+startup, GC). Visual output is unchanged (pixel diffs below), and so is
+gameplay apart from the AI reacting from your true contact time. There is
+no texture upload or shader link in play (xr-emu).
+
+How it was measured: as in round 3, on the same shared 4-core container
+(other workers' tests and browsers ran alongside). Every A/B compares the
+round-3 tree (HEAD `36e8103`) with that tree plus only this pass's patches,
+served side by side (two dev servers), so other workers' changes are not in
+either figure. Scratch tools are in the session scratchpad `r4perf/tools/`
+(`resync.mjs`, `steptime.mjs`, `pixdiff.mjs`, `bodyab.mjs`, `startup.mjs`,
+`earlyvr.mjs`, `heapsample.mjs`, `probe.mjs --heap`).
+
+## Before / after: xr-emu `play` (round 4)
+
+The round-3 tree against the same tree with this pass's patches only,
+`tools/xr-emu.mjs --only play`, p50 / p99 in ms (live-rally frames):
+
+| | 1x before | 1x after | 4x before | 4x after | 6x before | 6x after |
+|---|---|---|---|---|---|---|
+| logic | 0.4 / 1.7 | 0.3 / 2.0 | 1.6 / 11.0 | 1.2 / 9.1 | 2.3 / 9.4 | 1.8 / 11.0 |
+| game.step | 0.1 / 1.0 | 0.1 / 0.7 | 0.1 / 3.9 | 0.1 / 7.1 | 0.1 / 4.9 | 0.1 / 5.4 |
+| game.step max | 4.6 | 2.8 | 20.8 | 21.7 | 28.3 | 13.0 |
+| presenter | 0.3 / 0.8 | 0.2 / 0.6 | 1.1 / 6.0 | 0.9 / 5.6 | 1.5 / 5.4 | 1.3 / 7.8 |
+| render() | 0.7 / 3.1 | 0.6 / 6.2 | 3.8 / 21.1 | 3.2 / 18.0 | 5.3 / 18.6 | 4.8 / 26.1 |
+
+Counts: stereo draws 36 (range 32-42) → 30 (range 24-36), programs
+23 → 21, geometries 34 → 31, triangles unchanged (223.7 k → 223.5 k).
+Shader links in play: 0 and 0. Uploads in play: the same list (the
+speed display with the ball going away, the 12 x 12 bone texture, the
+scoreboard and cards between points). The governor stepped quality →
+balanced at 72 Hz in both runs, as in round 3.
+
+Every p50 went down 8-33 %. The p99s and maxima move both ways: with the
+1/30 s clamp, software GL and a load of 2-4 from other workers, single
+slow frames are noise here (round 3's note). The direct measures below
+are the ones to judge the changes by.
+
+## 1. The AI's resync after your hits (`src/game/game.js`)
+
+A racket sweep meets the ball inside the frame, but `game.js` handed the
+AIs the ball state at the contact with the time at the end of the frame
+(`this.time`). The AI flew its prediction from the wrong instant, found the
+live ball off it by more than its 0.05 m tolerance on the next frame, and
+re-predicted and re-planned from scratch (`AIPlayer._sync` → `_settle`),
+synchronously.
+
+Fix: `_stepBall` passes the contact's own time (`this.time - rest`, rest
+being the part of the frame after the contact) through `_humanContact` to
+`_onHit` (`info.at`), which gives it to `far.onBallHit` / `nearAI.onBallHit`.
+An AI's own launch still happens at the end of the frame (unchanged).
+No time-slicing was needed.
+
+Resyncs in 4 minutes of RobotHuman play (Node, 1/72 s, `resync.mjs`):
+
+| | Beginner | Club | Pro |
+|---|---|---|---|
+| before | 40 per 48 human hits | 54 per 62 | 54 per 64 |
+| after | 0 per 48 | 0 per 55 | 0 per 52 |
+| after, today's whole tree | 0 per 48 | 0 per 59 | 0 per 70 |
+
+`game.step` in Node (Beginner, 3-4 min, after warm-up, `steptime.mjs`):
+
+| | before | after |
+|---|---|---|
+| frames over 0.5 ms | 61 | 21 |
+| frames over 1 ms | 11 | 6 |
+| p99.9 | 0.94 ms | 0.55 ms |
+| max | 7.9 ms | 4.5 ms |
+
+What is left in the slow frames: GC scavenges, the AI's solve slices
+(about 1 ms), a re-plan at the bounce (1-1.5 ms) and serve planning
+between points (about 3 ms at 1x).
+
+Fingerprints (`test/assist.test.js`, 150 s each). The fix changes when the
+AI decides after your hit, and the resync no longer re-rolls
+`_judgeIncoming`'s random draw, so the AI's random stream shifts:
+
+| run | round 3 pin | this fix alone | other round-4 changes alone | today's tree |
+|---|---|---|---|---|
+| robotRookie | `ac1318a3…` | `9808408d…` | `ac1318a3…` (unchanged) | `9808408d…` |
+| robotClub | `3623b888…` | `05c1bd3a…` | `e07a046b…` | `f94a31ca…` |
+| aiPro (AI vs AI) | `41d61223…` | `41d61223…` (unchanged) | `199fa52c…` | `199fa52c…` |
+
+The three are re-pinned to the last column in `test/assist.test.js`.
+AI vs AI is untouched by this fix: `ai-stats.mjs` (4 levels, 150 points)
+prints the same table before and after, apart from the seconds it took.
+The aiPro change is the opponent worker's (`src/ai/profiles.js`,
+`shotMaker.js`; `52bd6e3b…` at the checkpoint `904e51c`, `199fa52c…` with
+their edits in progress when this was pinned). If those edits go on,
+robotClub and aiPro need pinning again; robotRookie does not depend on
+them.
+
+Assisted play (`assist-stats.mjs`, seeds 1-4, 300 points per cell, mean):
+
+| cell | contact | landed in | serve in | rally | won |
+|---|---|---|---|---|---|
+| off vs Beginner | 71.0 → 70.5 % | 5.8 → 6.2 % | 2.2 → 1.8 % | 0.55 → 0.55 | 1.8 → 2.5 % |
+| Light vs Beginner | 82.8 → 83.0 % | 58.0 → 58.8 % | 84.8 → 84.5 % | 2.64 → 2.67 | 14.0 → 13.8 % |
+| Assisted vs Beginner | 95.2 → 95.0 % | 95.2 → 95.8 % | 100 → 100 % | 6.19 → 6.35 | 69.5 → 69.0 % |
+| Assisted vs Club | 94.8 → 94.8 % | 90.8 → 89.5 % | 100 → 100 % | 3.31 → 3.21 | 25.5 → 23.0 % |
+
+Every difference is inside the seed-to-seed spread (Assisted vs Club won
+22-28 % across seeds, before and after).
+
+## 2. Draw calls: 36 → 30 stereo
+
+| what | before (per eye) | after |
+|---|---|---|
+| far player's racket (`src/character/bodyMesh.js`) | frame (Lambert) + strings (Basic, DoubleSide) | 1 |
+| scoreboard + side panel (`src/game/presenter.js`) | 2 | 1 |
+| bounce marks + landing ring, and clay dust (`src/world/marks.js`) | 2, always drawn | 1, and 0 while nothing is on the court |
+
+- **Far racket.** The string disc is appended to the frame's geometry
+  (both faces, so no DoubleSide), with uv and a per-vertex `aStr` flag.
+  The material stays `MeshLambertMaterial` with vertex colours; an
+  `onBeforeCompile` patch samples the string texture and skips the lighting
+  only where `aStr` is 1, which is exactly what the `MeshBasicMaterial`
+  did (`alphaTest` 0.35 as before).
+- **Side panel.** The panel's geometry is baked into the scoreboard's, in
+  the board's local space (`bakeSideBoard`). Both used the same canvas
+  texture and material.
+- **Marks and dust.** One instanced draw: instances 0-23 are the marks,
+  24 the ring, the rest the dust puffs (`gl_InstanceID` selects). The
+  mesh hides itself when no mark, ring or puff is alive. It is drawn once
+  before that (programs and buffers up at the warm-up).
+- Programs: 23 → 21. Triangles about the same (the strings' back face
+  is now real geometry: +40 per far racket).
+
+Pixel diffs against the round-3 tree (same page on two servers): the far
+player's racket in `tools/character-preview.html`, 9 views: 0 pixels differ
+outside the triangle count in the HUD. Scoreboard and side panel, 5 views:
+0, 45 pixels at 1/255, 0, 4 pixels at 1/255, 0. Marks, ring and dust on
+clay, hard, grass and the low venue, 6 views: 0.
+
+## 3. The presenter: the bodies
+
+The 6x profile put 69 % of the presenter in `PlayerBody.update`. Two pieces
+of it were three.js overhead, not animation:
+
+- **Two matrix passes over the skeleton.** `PlayerBody.update` ended with
+  `group.updateMatrixWorld(true)`, and the render updates the scene's
+  matrices again (10.6 % of the presenter). The presenter now sets
+  `updateWorld = false` on its two bodies (`src/character/playerBody.js`;
+  default true, so tests and tools that read bones right after `update`
+  are unchanged). Nothing in the presenter reads a bone's `matrixWorld`
+  (the held ball uses `tossHand`, body-frame maths).
+- **The bones' Euler angles.** `bone.quaternion.copy()` also re-derives
+  `bone.rotation` (a matrix and atan2s per bone, 3.8 %). `writeRig` writes
+  the quaternion's components directly; nothing reads a bone's `rotation`.
+
+Result, both trees in one Node process, same poses, alternating order each
+frame (`bodyab.mjs`, two bodies + the scene matrix update, 3 x 3 min):
+mean 0.090 / 0.077 / 0.080 ms → 0.079 / 0.066 / 0.072 ms, 10-15 % less.
+Bone world matrices are bit-identical, and 5 presenter frames rendered
+from a seeded AI-vs-AI match (`r4-body` page) differ by 0 pixels.
+`test/character.test.js` passes. In `test/characterMotion.test.js` two
+seeded-match guarantees (pro seed 5 clay, club seed 11 grass) fail on
+today's tree, the same way with this pass's `game.js` and `playerBody.js`
+changes reverted: they come from the opponent work in progress in `src/ai`.
+The suite passes on the round-3 tree with this pass's patches.
+
+The rest of the body's cost is the animation itself (locomotion, arm IK,
+the skeleton solve, stroke contact), in character code being changed this
+round; not touched.
+
+## 4. Startup: `warmGPU` spread over the 2D page's frames (`src/main.js`)
+
+At startup `warmGPU(true)` now compiles the programs as before, but queues
+the texture uploads: `pumpWarm()` uploads for up to 6 ms per 2D frame (at
+least one texture), then draws everything once (`primeBuffers`). The
+desktop governor ignores those frames. Every other caller (hand change,
+venue rebuild) still warms everything at once, which also completes a
+spread warm-up still going.
+
+Nothing reaches a session's play: `finishWarm()` runs in `sessionstart`,
+before the session's first frame, and finishes whatever is left (the
+uploads, then the draw of everything into the hidden 2D canvas with XR
+disabled for that one call; the programs are the same, so nothing links).
+This covers the browser's own prompt too: three's VRButton also offers the
+session (`navigator.xr.offerSession`), so gating the Enter VR button alone
+would not have been a guarantee. A first version did gate the button; it
+made Enter VR ready 1.6 s later than before, so it was dropped.
+
+Checked: a session forced at the very first frame (`earlyvr.mjs`) did 6
+texture uploads and 0 links inside `sessionstart`, and afterwards exactly
+what the round-3 tree does at the same moment (2 scoreboard / card
+repaints, 1 link at the session's second frame, in 'ready'; programs
+21 → 21).
+
+Built `dist`, 1x, Chromium 1280 x 700, 4 runs each, alternating:
+
+| | before | after |
+|---|---|---|
+| first frame | 2.9-3.8 s, median 3.3 s | 2.4-3.0 s, median 2.6 s |
+| Enter VR ready | 1.7-2.0 s, median 1.75 s | 1.4-1.8 s, median 1.6 s |
+| long tasks before the first frame (sum) | 3.0-3.7 s | 1.6-2.1 s |
+| longest task before the first frame | 1.6-1.8 s | 0.9-1.3 s |
+
+## 5. GC: where the garbage comes from
+
+Allocation per frame, sampled with the heap profiler including objects
+already collected (round 3's sampling left those out):
+
+- **Node** (RobotHuman + `game.step` + the far body + scene matrices, club,
+  2 min): 17.0 KB per frame. Character code 10.9 KB, physics 1.5, V8
+  builtins 1.2, AI 0.9, game and the test harness 0.9, racket 0.8,
+  three 0.6.
+- **Chromium, emulated session** (`probe.mjs --heap 1`, 1x, 40 s, 236
+  and 356 frames): 36.4 KB per frame before, 37.5 KB after, the same within
+  the sampling noise.
+  - The emulated XR runtime (iwer's `getPose`, `getViewerPose`, `XRFrame`):
+    about 21 KB. 11.7 KB of it is under `XRInput`'s own calls: a `getPose`
+    per controller space and a second `getViewerPose` (three already makes
+    one each frame). A Quest's native runtime allocates less, but still
+    new pose objects per call.
+  - three's render path: 8.4 → 7.8 KB (fewer draws). Most of it is the
+    uniform setters (`setValueV3f`, `setValueM4`): doubles are boxed at the
+    WebGL call.
+  - The app: 7-9 KB, spread over about 50 functions. The largest are
+    `strokes.solveContact` (about 0.8 KB), `racketPhysics.sweepBallAssisted`
+    (0.7 KB) and `intercept.planIntercept` (0.4 KB).
+
+The app's per-frame code is already written allocation-free (scratch
+vectors, typed arrays, "no double crosses a call"). What is left is most
+likely V8 boxing doubles where optimised code still passes or loads them
+tagged, and it differs between Node and Chromium: the character's 10.9 KB
+in Node is 2.4-4.3 KB in Chromium. No single site is worth more than about 2 % of the
+total, so nothing was changed for it this round. In Node most scavenges
+take 0.2-0.9 ms. Single ones take 1.6-3.4 ms in the same run, with the same
+garbage, and up to 7.6 ms while other workers load the machine: their
+length follows the load more than the amount of garbage.
+
+Next steps, if a headset trace shows GC pauses: read the head pose from
+three's per-frame viewer pose instead of a second `getViewerPose`
+(`src/player/xrInput.js`), and look at `solveContact` and the assisted
+sweep in Chromium's own heap profile.
+
+## Remaining biggest costs (round 4)
+
+- **render()**: three's per-draw path, once per eye (no multiview).
+  30 stereo draws now. What else could merge is small: the two player
+  shadows, the ball and its shadow.
+- **The bodies' animation itself** (locomotion, arm IK, the skeleton
+  solve, stroke contact): most of the presenter, in character code.
+- **game.step**: the AI's solve slices (about 1 ms at 1x), its re-plan at
+  the bounce and its serve planning between points; point-end frames.
+- **GC**: the XR pose objects, three's uniform calls, then the app's
+  diffuse boxing (above).
+- Still not measured: a headset trace. The emulator cannot say whether a
+  Quest 3 holds logic p99 < 6 ms and render p99 < 11 ms.
+
+Files changed this pass: `src/game/game.js`, `src/character/bodyMesh.js`,
+`src/character/playerBody.js`, `src/game/presenter.js`,
+`src/world/marks.js`, `src/world/world.js` (a comment),
+`src/main.js`, `test/venueCrowd.test.js` (marks.js makes 1 material),
+`test/assist.test.js` (fingerprints).

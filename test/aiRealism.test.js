@@ -2,7 +2,7 @@
 // same level, seeded, on the headless runner; test/helpers/aiStats.js counts
 // what a stats sheet would). Measured and discussed in
 // docs/dev/reports/physics-realism.md; the bands below hold the round-3
-// numbers with room for the sample (250 points per level).
+// and round-4 numbers with room for the sample (250 points per level).
 //
 // Reference figures (tour men unless said; sources in the report):
 //   - how points end: Match Charting Project ~33% winners (aces included),
@@ -20,9 +20,12 @@
 //   - in-play bounces: incidence 18.9 +- 8.5 deg, rebound ~4 deg steeper
 //     (Lane et al. 2016), incident speed ~21.6 m/s (Cross 2019)
 //
-// Known gaps (documented in the report): rallies run a little long (9+
-// shots ~17-19% of points against ~10%), and from a corner ~54% of
-// groundstrokes go cross-court against ~69%.
+// Known gaps (documented in the report; round 4, eight-seed means): 9+
+// shot rallies are ~13-14% of pro / legend points against ~10% (round 3:
+// 18-19%); from a corner ~60-62% of groundstrokes go cross-court and ~18%
+// land in the middle against 69 / 12 (round 3: 54-55 / 25-26); errors are
+// more often forced than on the tour (pro unforced 26%, forced 35% of
+// points).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { StatsMatch, realism } from './helpers/aiStats.js';
@@ -57,7 +60,8 @@ test('how points end: errors decide most points; winners grow with level', () =>
   inBand(R.club.winners, 0.15, 0.4, 'club winners');
   assert.ok(R.club.unforced + R.club.forced >= 0.55, 'club: errors end most points');
   // (round 2: pro / legend 50 / 56 % winners, 25 / 17 % unforced errors;
-  // round 3, six-seed means: 32 / 31 % and 35 / 35 %)
+  // round 3, six-seed means: 32 / 31 % and 35 / 35 %; round 4, eight
+  // seeds: 37 / 37 % and 26 / 27 %, forced 35 / 34 %)
   for (const k of ['pro', 'legend', 'proClay']) {
     const r = R[k];
     inBand(r.winners, 0.2, 0.45, `${k} winners (tour ~0.33)`);

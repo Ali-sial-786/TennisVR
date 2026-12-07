@@ -43,7 +43,7 @@
 //     spin and depth through the real flight model). A neutral rally ball goes
 //     to the open court (awayRate) only from a comfortable ball (pressure <
 //     awayPressure): changing direction off a ball that pressed you is the
-//     classic error. Rally bases (baseDepth) are 1-1.6 m behind the baseline
+//     classic error. Rally bases (baseDepth) are 1-2 m behind the baseline
 //     at club level and above, deeper on clay; a short ball is stepped in to
 //     (stepIn) and attacked; a player pushed wide and deep now and then
 //     throws up a high defensive lob (defLob). Defensive balls and
@@ -66,6 +66,28 @@
 //     cross-court forehand unforced-error rate is ~10% (Djokovic 7%).
 //     Round 3 raised club / pro / legend again (with tour-like coverage
 //     the rallies ran long: 9+ shots in ~24% of points, tour ~10%).
+//   - round 4 (docs/dev/reports/physics-realism.md, "Round 4: opponent"):
+//     * clay slides (`slide`): braking on clay is a slide, the slide is
+//       part of the shot (a ball met sliding is played from a low, balanced
+//       base) and of the reach; the body draws it (src/character).
+//     * points are built (`construct`, shotMaker): off a comfortable ball a
+//       pro / legend hits a short cross-court angle now and then, goes to
+//       the open court when the opponent is pulled wide, and treats a slow
+//       ball landing near the service line as a short one (stepped in to and
+//       attacked; on clay only a really slow one: SURFACE_STYLE.weak).
+//     * where a shot is MEANT to go is separate from how it scatters: the
+//       direction tables (dirs, defendDirs, returnDirs) and the narrower
+//       sideMargin are the intention; `errSplit` makes pressure grow the
+//       depth and pace errors (long, net) much more than the direction
+//       error, so a stretched ball misses long or into the net rather than
+//       drifting to the middle (the cross-court share from a corner was
+//       ~55% with ~25% landing in the middle; tour 69 / 12).
+//     * rally positions: deeper bases (pro / legend 2.0 / 1.9 m) and a
+//       planner that dislikes taking a rally ball on the rise (`riseCost`)
+//       more than letting it take it back (`holdBase`): rally contact moved
+//       back (it was ~0.4 m behind the baseline; tour 1-2 m).
+//     * pace a notch up (pro / legend forehand 130 / 135, backhand 112 / 120
+//       in the tables; attacks a little less above them, attackSpeed).
 //   - the levels are a ladder a player can climb, not real-world NTRP gaps:
 //     a beginner is a friendly hitting partner (slow, central, lands ~9 of 10
 //     comfortable balls, loses by being slow and predictable), club is
@@ -325,7 +347,7 @@ const BASE = {
     recoverSpeed: 0.92,
     positioning: 0.95,
     angle: 6.4,
-    baseDepth: 1.6,
+    baseDepth: 2.0,
     maxBehind: 3.0,
     returnDepth: [1.6, 0.6],
     split: { prob: 0.95, sd: 0.04, bias: 0.01 },
@@ -362,9 +384,9 @@ const BASE = {
     awayPressure: 0.3,
     attackDepth: 5.0,
     sitterRate: 0.2,
-    risk: 0.85,
+    risk: 0.75,
     stepIn: 0.4,
-    riseCost: 0.5,
+    riseCost: 0.7,
     holdBase: 0.04,
     construct: { press: 0.55, angle: 0.3, angleIn: 0.45, angleShort: 1.0, openX: 2.4, openBehind: 2.0, open: 0.3, weakKmh: 0.8, weakDepth: 1.2, defendMargin: 1.9 },
     attackSpeed: 1.09,
@@ -382,11 +404,11 @@ const BASE = {
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 64,
-    err: { dir: 1.6, elev: 0.97, speed: 0.035, spin: 0.09 },
+    err: { dir: 1.6, elev: 0.98, speed: 0.035, spin: 0.09 },
     neutralErr: 0.05,
     pressureGain: 0.8,
     errSplit: { dir: 0.4, elev: 1.4, speed: 1.4 },
-    mishit: 0.008,
+    mishit: 0.012,
     serve: {
       contactY: 2.72,
       stanceX: 0.6,
@@ -431,7 +453,7 @@ const BASE = {
     recoverSpeed: 0.95,
     positioning: 1.0,
     angle: 6.4,
-    baseDepth: 1.5,
+    baseDepth: 1.9,
     maxBehind: 3.0,
     returnDepth: [1.8, 0.5],
     split: { prob: 1, sd: 0.025, bias: 0 },
@@ -470,9 +492,9 @@ const BASE = {
     sitterRate: 0.2,
     risk: 0.75,
     stepIn: 0.45,
-    riseCost: 0.5,
+    riseCost: 0.7,
     holdBase: 0.04,
-    construct: { press: 0.6, angle: 0.32, angleIn: 0.5, angleShort: 1.0, openX: 2.3, openBehind: 2.2, open: 0.4, weakKmh: 0.8, weakDepth: 1.4, defendMargin: 1.9 },
+    construct: { press: 0.6, angle: 0.32, angleIn: 0.5, angleShort: 1.0, openX: 2.3, openBehind: 2.2, open: 0.3, weakKmh: 0.8, weakDepth: 1.4, defendMargin: 1.9 },
     attackSpeed: 1.11,
     attackMargin: [0.85, 1.45],
     attackLand: [1.2, 2.8],
@@ -488,10 +510,10 @@ const BASE = {
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 70,
-    err: { dir: 1.35, elev: 0.9, speed: 0.031, spin: 0.08 },
+    err: { dir: 1.35, elev: 0.85, speed: 0.031, spin: 0.08 },
     neutralErr: 0.04,
     pressureGain: 0.75,
-    errSplit: { dir: 0.4, elev: 1.4, speed: 1.4 },
+    errSplit: { dir: 0.4, elev: 1.6, speed: 1.6 },
     mishit: 0.005,
     serve: {
       contactY: 2.8,
@@ -525,11 +547,16 @@ const BASE = {
 
 // How each court changes the way people play (on top of the ball physics,
 // which the simulator already handles): deeper positions and more margin on
-// slow, high-bouncing clay; flatter, lower, more net play on grass.
+// slow, high-bouncing clay; flatter, lower, more net play on grass. `slide`:
+// whether players slide into the ball (prof.slide); `weak` scales the pace
+// below which a reply counts as weak (prof.construct.weakKmh): every ball
+// sits up slow off clay, so only a really slow one there is a weak ball (with
+// the hard-court threshold, clay points turned into attack-the-slow-ball
+// exchanges and played faster than grass).
 export const SURFACE_STYLE = Object.freeze({
-  hard: Object.freeze({ baseDepth: 0, returnDepth: 0, maxBehind: 0, speed: 1, spin: 1, sliceRate: 1, netRush: 1, serveVolley: 1, dropRate: 1, slide: 0 }),
-  clay: Object.freeze({ baseDepth: 0.9, returnDepth: 0.7, maxBehind: 1.2, speed: 0.97, spin: 1.1, sliceRate: 0.9, netRush: 0.6, serveVolley: 0.3, dropRate: 1.8, slide: 1 }),
-  grass: Object.freeze({ baseDepth: -0.3, returnDepth: -0.4, maxBehind: -0.4, speed: 1.0, spin: 0.9, sliceRate: 1.7, netRush: 1.4, serveVolley: 3, dropRate: 0.7, slide: 0 }),
+  hard: Object.freeze({ baseDepth: 0, returnDepth: 0, maxBehind: 0, speed: 1, spin: 1, sliceRate: 1, netRush: 1, serveVolley: 1, dropRate: 1, slide: 0, weak: 1 }),
+  clay: Object.freeze({ baseDepth: 0.9, returnDepth: 0.7, maxBehind: 1.2, speed: 0.97, spin: 1.1, sliceRate: 0.9, netRush: 0.6, serveVolley: 0.3, dropRate: 1.8, slide: 1, weak: 0.6 }),
+  grass: Object.freeze({ baseDepth: -0.3, returnDepth: -0.4, maxBehind: -0.4, speed: 1.0, spin: 0.9, sliceRate: 1.7, netRush: 1.4, serveVolley: 3, dropRate: 0.7, slide: 0, weak: 1 }),
 });
 
 // The rally-practice partner: same legs, but feeds a steady, friendly ball.
@@ -606,6 +633,7 @@ export function resolveProfile(skill = 'club', surface = 'hard') {
   p.netRush = Math.min(0.8, p.netRush * st.netRush);
   p.serveVolley = Math.min(0.5, p.serveVolley * st.serveVolley);
   p.dropRate = Math.min(0.4, p.dropRate * st.dropRate);
+  if (p.construct) p.construct.weakKmh *= st.weak;
   // clay: braking is a slide (the profile's slide.decel is all the grip
   // there is), and a full stretch is a slide too (a little further out);
   // elsewhere nobody slides

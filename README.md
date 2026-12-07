@@ -65,7 +65,7 @@ see [Play style](#play-style).
 | Serve | The ball sits in your off hand. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. For your first three serves a quiet hint shows how, and where the racket alignment is. |
 | B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play |
-| A / X | Re-centre to your spot, or skip the wait after a point; in the warm-up, skip the step; after match point, play again |
+| A / X | Re-centre to your spot, or skip the wait after a point; in the warm-up, skip the step; after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it; during the replay, it skips to the verdict |
 | Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 | Off hand on the racket handle (*Backhand: Two-handed*) | A two-handed backhand: put the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
@@ -347,6 +347,40 @@ important first:
   until the restart. Between sets (when you play) the changeover lasts 8 s
   and a set card shows the set score and five numbers (aces, first serves,
   winners, unforced errors, break points).
+
+  **Line-call challenges** (Match vs CPU; *Challenges* on the Match page of
+  the pause menu, on by default). When a line call goes against you on a
+  close ball (its centre within 10 cm of the line: your shot called out,
+  your serve called a fault, or the CPU's ace or winner called in when you
+  never touched it), **CHALLENGE?** shows for about 3 s with a nudge in
+  both hands: press **A / X** to challenge. The score waits, as an umpire
+  does. A replay panel then plays the ball's recorded flight as a tube
+  from a broadcast angle, slows into the bounce and zooms down to its mark.
+  The mark is the ball's real footprint, worked out from how hard it landed
+  (the compressed contact patch, about 4-5 cm wide) and how far it skidded
+  (9-13 cm long). The panel then gives the verdict: **OUT · 7 MM** or
+  **IN**, with *CALL STANDS* or *OVERTURNED*. The umpire says it and the
+  crowd reacts. A ball whose mark touches any part of the line is in.
+  - You get **3 incorrect challenges per set, plus 1 in a tiebreak**. A
+    correct one costs nothing, and unused ones don't carry over. The score
+    bug shows each player's remaining challenges as small pips, and the
+    pause menu's Match page shows them in its title.
+  - **Overturned OUT (or FAULT) call:** the point is **replayed** from a
+    first serve. If the shot was a clear winner (the receiver could not
+    have reached it), the point goes to the hitter instead, as an ace for a
+    serve.
+  - **Overturned IN call:** the right call is applied. The hitter loses
+    the point, and a return counts as a service winner. A first serve
+    becomes a fault, so the second serve follows; on a second serve it is
+    a double fault.
+  - These follow the tours' electronic-review procedure as we understand
+    it. We wrote them from memory and could not check them against the ITF
+    text.
+  - The CPU challenges now and then too, only on very close calls, and more
+    often when it is right. *Replay close calls* (Sound & display page, off
+    by default) shows an unchallenged call within 3 cm anyway, and that
+    call stands. The end screen counts *Challenges won* for each player
+    once anyone has challenged. The replay only ever plays between points.
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best; the speed display shows every
   shot's speed and spin as you play.

@@ -975,3 +975,90 @@ gameplay or physics, and the `test/assist.test.js` fingerprints pass.
 - **Risk on a headset:** the two-handed grip with real controllers. Two
   controllers stacked on one handle can occlude each other's rings, and the
   10 cm engage spot is a guess at where hands really sit.
+
+## Performance II (round 4)
+
+Full report: `docs/dev/reports/performance.md` (round 4 section). Visual
+output is unchanged (pixel diffs); no texture upload or shader link in play.
+
+- **The AI no longer re-plans after nearly every hit of yours**
+  (`src/game/game.js`). The AIs get the ball at your contact with the
+  contact's own time, not the end of the frame.
+  - Resyncs in 4 min of RobotHuman play: 40 / 54 / 54 → 0 / 0 / 0
+    (Beginner / Club / Pro).
+  - `game.step` frames over 1 ms: 11 → 6; p99.9 0.94 → 0.55 ms (Node, 1x).
+  - Fingerprints: robotRookie and robotClub change (the AI reacts from your
+    true contact time, and the resync no longer draws from its random
+    stream). AI vs AI is unchanged by this. Re-pinned with the other
+    round-4 changes; see the report's table.
+  - assist-stats (4 seeds) and ai-stats: unchanged within noise.
+- **Stereo draws 36 → 30, programs 23 → 21**, pixel-identical:
+  - the far player's racket is one draw (`src/character/bodyMesh.js`);
+  - the side score panel is baked into the scoreboard
+    (`src/game/presenter.js`);
+  - bounce marks, the landing ring and clay dust are one instanced draw,
+    hidden while nothing is on the court (`src/world/marks.js`).
+- **Bodies 10-15 % cheaper** (`src/character/playerBody.js`): one skeleton
+  matrix pass instead of two, and no Euler angles re-derived per bone.
+  Bit-identical bone matrices.
+- **Startup** (`src/main.js`): `warmGPU`'s texture uploads and the draw of
+  everything are spread over the 2D page's first frames. A session that
+  starts first finishes them in `sessionstart`, before its first frame.
+  - Built dist at 1x: first frame 3.3 → 2.6 s (median of 4); long tasks
+    before it 3.0-3.7 → 1.6-2.1 s.
+- **GC:** measured, not changed: 36-38 KB per emulated frame, before and
+  after. About 21 KB is the emulated XR runtime, 8 KB three's render path,
+  7-9 KB the app, spread over about 50 functions (none over about 2 %).
+- **Still the biggest costs:** render() per draw (no multiview); the
+  bodies' animation itself; GC from the XR pose objects and three's
+  uniform calls.
+
+## Round 4: line-call challenges and the Hawk-Eye replay
+
+- **Rules** (`src/game/review.js`, pure; hooks in `game.js`: `noteBounce`,
+  `onDecision`, `update`, `challenge`, `_scorePoint`).
+  - A close call (centre within 10 cm of the judged edge) against a player
+    is offered for 3.2 s. The score waits.
+  - 3 incorrect challenges per set, +1 in a tiebreak; correct ones are free.
+  - Overturned OUT or FAULT: the point is replayed from a first serve. A
+    clear winner (`clearWinner`) is awarded instead.
+  - Overturned IN: the correct call is applied (out, service winner, fault
+    then second serve, or double fault).
+  - The CPU challenges only calls within 5 cm, on its own RNG.
+  - These rules were written from memory; the ITF site was unreachable.
+- **Footprint:**
+  - compression patch, b = sqrt(2Rd − d²) with d = v_n · 1.3 ms;
+  - skid envelope over a 4.5 ms contact;
+  - IN if any part touches the line.
+  - It disagrees with the line judge's centre + 3 cm call as real reviews
+    do: long baseline and service-line marks overturn OUT calls; narrow
+    sideline marks overturn IN calls.
+- **Replay** (`src/world/hawkEye.js`):
+  - One 512×288 MSAA-4 render target, rendered only while shown.
+  - Its own scene: one mesh and program for the court lines, the
+    footprint, the edge hairline, a tube placed from 64 uniform nodes, and
+    the ball.
+  - One panel quad: the view plus atlas words.
+  - Draw calls: +1 per view for the panel and +1 for the RT pass; 0 when
+    hidden. Measured in the page: 16 → 17, plus 1.
+  - `warmGPU` links both programs and makes the RT; no link during a
+    review (shoot.mjs `hawkeye`).
+  - Memory: about 5.3 MB for the RT (MSAA colour and depth plus resolve)
+    and 2 MB for the atlas.
+  - CPU per frame: `update` takes about 1.5 µs in Node, plus one
+    `render()`. Start costs about 0.12 ms. GPU time on Quest is not
+    measured.
+  - The trail is a 256-sample Float32 ring and allocates nothing.
+- **UI:**
+  - Score bug pips; the Match page title ("Challenges left: you 3 ·
+    Pemberton 3").
+  - Settings: *Challenges* (on), *Replay close calls* (off).
+  - End screen: *Challenges won* row; Net points drops first when there
+    would be more than 11 rows.
+- **Tests:** test/review.test.js (18).
+- **Weak spots:**
+  - The rule text is unverified.
+  - On a headset the panel's size (1.3 m at 2.3 m) and the 512×288 view's
+    sharpness are unjudged.
+  - At low frame rates the recorded trail is coarse; Catmull-Rom smooths
+    it.

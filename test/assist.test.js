@@ -54,10 +54,23 @@ test("'off' (Simulation) is bit-identical to the game before the Play style", ()
   // directions, pace, execution error; Club and Pro profiles and the AI's
   // reach / pressure code): robotClub was 486d8d75c87bc186deb05798, aiPro
   // f2974a80754ad6b764fea663. robotRookie is still the original hash.
+  // Re-pinned in round 4 (docs/dev/reports/performance.md, round 4, item 1):
+  // game.js now hands the AIs the ball at your contact with the contact's
+  // own time (it was the end of the frame, so the AI re-predicted after
+  // nearly every hit of yours, and that resync drew from its random
+  // stream). That alone moves robotRookie (was ac1318a34347c296d1848af5,
+  // the original hash) and robotClub (was 3623b8886be31d84193a786d); AI vs
+  // AI is untouched by it. robotClub and aiPro (was
+  // 41d61223c777180a60c40a91) also include round 4's opponent changes in
+  // src/ai (clay slides, rally patterns: point construction, direction vs
+  // depth error, deeper rally positions, pace); with round 3's src/ai on
+  // today's tree robotClub is 05c1bd3acda9e0c3df4e1ccd and aiPro
+  // 41d61223c777180a60c40a91, and robotRookie is the same either way (the
+  // round-4 opponent changes leave the Beginner alone).
   const BEFORE = {
-    robotClub: '3623b8886be31d84193a786d',
-    robotRookie: 'ac1318a34347c296d1848af5',
-    aiPro: '41d61223c777180a60c40a91',
+    robotClub: 'f94a31ca2d210b2e193b7295',
+    robotRookie: '9808408d29463adaea476d6e',
+    aiPro: '199fa52c0aebc8a834b3bb28',
   };
   const runs = {
     robotClub: { player: 'robot', difficulty: 'club', seed: 21, frames: 72 * 150 },

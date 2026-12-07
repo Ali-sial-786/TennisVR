@@ -136,7 +136,9 @@ test('profiles: every level resolves on every surface with sane, ordered numbers
     let prev = null;
     for (const k of SKILLS) {
       const p = resolveProfile(k, s);
-      assert.ok(p.decel >= p.accel && p.decel >= p.burst, `${k} braking is the hardest acceleration`);
+      // (on clay the braking is a slide: sliding friction, below the grip
+      // a push-off gets, so a burst may out-accelerate it there)
+      assert.ok(p.decel >= p.accel && (p.slide ? p.decel >= 0.7 * p.burst : p.decel >= p.burst), `${k} braking is the hardest acceleration`);
       if (prev) {
         assert.ok(p.maxSpeed > prev.maxSpeed && p.reaction[0] < prev.reaction[0], `${k} faster than the level below`);
         assert.ok(p.shots.forehand.speed[0] > prev.shots.forehand.speed[0], `${k} hits harder`);

@@ -35,7 +35,7 @@
 // item.icon) in one line weight, left of its label.
 //
 // Feedback: the hovered row lights up (a repaint, only when the hover
-// changes), the caller adds a haptic tick on a hover change and a click
+// changes, of the two rows whose look changed: see ROW_HALO), the caller adds a haptic tick on a hover change and a click
 // sound and a firmer tick on a press (main.js). A press "depresses" the
 // button: for PRESS.s the panel's shader shrinks the pressed rect's content
 // by PRESS.shrink about its centre and darkens it (two uniforms, no
@@ -65,6 +65,16 @@ const STEP_BTN = 84; // px, width of a stepper's − / + button
 const STEP_VALUE = 200; // px, the value between them
 export const STATUS_FONT = 30; // px, the title block's status lines (about 1.25 deg at 1.2 m)
 const STATUS_W = 430; // px, the status column's width
+// A hover change repaints only the bands of the rows whose look changed (the
+// old and the new hovered row, each with this many px above and below for
+// the lit row's glow, shadowBlur 28 = a Gaussian of sigma 14, so 64 px is
+// beyond 4.5 sigma), clipped, with the same painting sequence as a full
+// paint, so the pixels are the same as a full repaint; and only those bands
+// go up to the GPU (copyTextureToTexture from a band-sized canvas, through
+// the renderer given to the menu). It was the whole 1024 x 1024 canvas
+// (4 MB plus mipmaps) on every hover change.
+const ROW_HALO = 64;
+const MAX_BANDS = 4; // more pending bands than this: one full upload instead
 
 const _fwd = new THREE.Vector3();
 const _o = new THREE.Vector3();
@@ -83,6 +93,14 @@ export class VRMenu {
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 4;
+    // band uploads (see ROW_HALO): set `renderer` (main.js does) to enable;
+    // without one a band repaint uploads the whole canvas as before
+    this.renderer = null;
+    this._bands = []; // [y0, y1, ...] canvas rows painted but not uploaded
+    this._bandCanvas = null;
+    this._bandTex = null;
+    this.bandUploads = 0;
+    this.fullUploads = 0;
 
     // the press: a rect (canvas uv) whose content shrinks and darkens
     this.pressUniforms = { uPress: { value: 0 }, uPressRect: { value: new THREE.Vector4(0, 0, 0, 0) } };
@@ -95,6 +113,10 @@ export class VRMenu {
     panelMat.customProgramCacheKey = () => 'tennis-vrmenu-press-v1';
     this.panel = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), panelMat);
     this.panel.renderOrder = 990;
+    // pending band uploads go up just before the panel is drawn
+    this.panel.onBeforeRender = () => {
+      if (this._bands.length) this._flushBands();
+    };
 
     // laser: a thin box spanning z in [-1, 0], scaled along z to the hit distance
     const beam = new THREE.BoxGeometry(0.0035, 0.0035, 1);
@@ -327,6 +349,7 @@ export class VRMenu {
 
   dispose() {
     this.texture.dispose();
+    if (this._bandTex) this._bandTex.dispose();
     for (const m of [this.panel, this.laser, this.cursor, this.cursor.children[0]]) {
       m.geometry.dispose();
       m.material.dispose();
@@ -337,11 +360,54 @@ export class VRMenu {
 
   _setHover(idx, part) {
     if (idx === this.hover && part === this.hoverPart) return;
+    const prev = this.hover;
     this.hover = idx;
     this.hoverPart = part;
     this.hoveredId = idx >= 0 ? this.items[idx].id : null;
     this.hoverChanged = true;
-    this._paint();
+    // only the rows whose look changed (see ROW_HALO)
+    this._paintRow(prev);
+    if (idx !== prev) this._paintRow(idx);
+  }
+
+  // Repaint the band of row i (its rect and ROW_HALO px round it).
+  _paintRow(i) {
+    if (i < 0 || i >= this.rects.length) return;
+    const r = this.rects[i];
+    this._paint(Math.max(0, Math.floor(r.y - ROW_HALO)), Math.min(PX, Math.ceil(r.y + r.h + ROW_HALO)));
+  }
+
+  // Upload the painted bands: each through a band-sized canvas into its
+  // rows of the panel's texture. Before the texture's first upload, or with
+  // a full upload pending (it includes the bands), there is nothing to do.
+  _flushBands() {
+    const bands = this._bands;
+    const r = this.renderer;
+    const tex = this.texture;
+    const props = r && r.properties.get(tex);
+    if (!props || !props.__webglTexture || props.__version !== tex.version) {
+      bands.length = 0;
+      return;
+    }
+    if (!this._bandCanvas) {
+      this._bandCanvas = document.createElement('canvas');
+      this._bandCanvas.width = PX;
+      this._bandTex = new THREE.Texture(this._bandCanvas); // only a source for copyTextureToTexture: never drawn, never uploaded itself
+      this._bandAt = new THREE.Vector2();
+    }
+    const c = this._bandCanvas;
+    const bg = c.getContext('2d');
+    for (let k = 0; k < bands.length; k += 2) {
+      const y0 = bands[k];
+      const h = bands[k + 1] - y0;
+      if (c.height !== h) c.height = h; // (a resize clears it)
+      else bg.clearRect(0, 0, PX, h);
+      bg.drawImage(this.canvas, 0, y0, PX, h, 0, 0, PX, h);
+      // flipY: canvas rows y0..y1 are texture rows PX - y1 .. PX - y0
+      r.copyTextureToTexture(this._bandTex, tex, null, this._bandAt.set(0, PX - y0 - h));
+      this.bandUploads++;
+    }
+    bands.length = 0;
   }
 
   _pick(px, py) {
@@ -413,10 +479,21 @@ export class VRMenu {
     });
   }
 
-  _paint() {
-    this.dirty = false;
+  // The whole canvas, or (y0, y1) only the rows y0..y1: the same painting
+  // sequence clipped to them, so those pixels come out as in a full paint.
+  _paint(y0 = 0, y1 = PX) {
+    const band = y0 > 0 || y1 < PX;
     const g = this.ctx;
-    g.clearRect(0, 0, PX, PX);
+    if (band) {
+      g.save();
+      g.beginPath();
+      g.rect(0, y0, PX, y1 - y0);
+      g.clip();
+      g.clearRect(0, y0, PX, y1 - y0);
+    } else {
+      this.dirty = false;
+      g.clearRect(0, 0, PX, PX);
+    }
     g.textBaseline = 'middle';
 
     // panel
@@ -469,7 +546,19 @@ export class VRMenu {
     g.fillStyle = '#8492a6';
     g.fillText(this.footer, PX / 2, PX - BOTTOM / 2 - 6, PX - 2 * SIDE);
 
-    this.texture.needsUpdate = true;
+    if (!band) {
+      this._bands.length = 0;
+      this.texture.needsUpdate = true;
+      this.fullUploads++;
+      return;
+    }
+    g.restore();
+    if (!this.renderer || this._bands.length >= MAX_BANDS * 2) {
+      // no way to upload a band (or too many waiting): the whole canvas
+      this._bands.length = 0;
+      this.texture.needsUpdate = true;
+      this.fullUploads++;
+    } else this._bands.push(y0, y1);
   }
 
   _paintText(g, it, r, lines) {

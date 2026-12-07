@@ -1,10 +1,10 @@
 // Posed people for the static venue mesh: the chair umpire, line judges,
 // ball kids, photographers, camera operators, an official and a few
 // spectators walking the aisles. Each figure is built from smooth-shaded
-// tapered limbs (6-sided frustums with smooth normals, capped), a shaped
+// tapered limbs (8-sided frustums with smooth normals near you, 5-sided far away), a shaped
 // torso with rounded shoulders, round joints at the elbows and knees, small
 // rounded hands and a round head, posed by a tiny 2-bone IK from hand/foot
-// targets, and merged into the venue's single draw call (about 490
+// targets, and merged into the venue's single draw call (about 530
 // triangles a figure up close, 270 far away and on the light venue).
 // They don't animate (their heads turn in the venue shader); the people
 // that do (the crowd) are instanced.
@@ -169,7 +169,7 @@ const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // default palette pieces
 export const KIT = {
   official: { shirt: 0x1c2740, legs: 0x2a2d33, shoes: 0x16181b },
-  ballkid: { shirt: 0x1f6f86, legs: 0x1b2438, shoes: 0xeeeeea, hat: 0xf2f2ee },
+  ballkid: { shirt: 0x1f6f86, legs: 0x1b2438, shoes: 0xeeeeea, hat: 0xf2f2ee, socks: 0xf2f2ee },
   media: { shirt: 0x3a3d42, legs: 0x2b2a28, shoes: 0x1a1a1a },
 };
 
@@ -201,7 +201,7 @@ export function addFigure(b, f) {
   // people standing on the court get the ground's occlusion up their legs
   // (as the chairs and benches do): darker shoes and shins, grounded
   if (oy < 0.5) Object.assign(opt, { aoBottom: 0.32, aoHeight: oy + 0.75 });
-  // Detail: 'high' has 6-sided open limbs whose ends sit inside round
+  // Detail: 'high' has 8-sided open limbs whose ends sit inside round
   // joints (shoulders, elbows, knees), the pelvis, the hands and the shoes,
   // and an 80-triangle head; 'low' (the light venue, b.figureLod, and
   // anyone 20 m or more from where you play, f.lod) has 5-sided capped
@@ -209,7 +209,7 @@ export function addFigure(b, f) {
   // and a 20-triangle head.
   const lod = f.lod || (Math.hypot(ox - READ_EYE.x, oz - READ_EYE.z) >= FAR_LOD_M ? 'low' : 'high');
   const low = b.figureLod === 'low' || lod === 'low';
-  const sides = low ? 5 : 6;
+  const sides = low ? 5 : 8;
   const small = low ? 4 : 6; // hands, shoes, brim
   // a part along p -> q (world): geometry geo (unit, along +y, centred),
   // cross-section w x d, extended by ext (x its width) past both ends so
@@ -311,6 +311,11 @@ export function addFigure(b, f) {
     limb(toWorld(hp), toWorld(knee), 0.145, 0.155, c.legs, 0.74);
     if (!low) joint(toWorld(knee), 0.11, shin);
     limb(toWorld(knee), toWorld(ankle), 0.11, 0.115, shin, 0.66);
+    // socks (ball kids' white crew socks): a short sleeve over the ankle
+    if (c.socks != null && f.bareShins && !low) {
+      const kd = knee.clone().sub(ankle).normalize();
+      part(toWorld(ankle.clone().addScaledVector(kd, -0.02)), toWorld(ankle.clone().addScaledVector(kd, 0.13)), 0.084, 0.088, c.socks, limbGeo(sides, 1.2, false));
+    }
     // shoe: from ankle forward along the figure's facing (or f.toe), a
     // rounded 6-sided last with a flat sole
     const toe = (f.toes && f.toes[i]) || V(0, 0, 1);

@@ -108,6 +108,13 @@ function targetX(dir, cx, margin, s) {
   return Math.max(-1.6, Math.min(1.6, 0.8 * gauss(s.rng)));
 }
 
+// Going for more off a comfortable neutral ball (profile risk 0..1, scaled
+// down to nothing as the pressure reaches RISK_CALM): pace x (1 + speed r),
+// depth and side margin `depth` / `margin` m nearer the lines (no nearer
+// than minDepth / minMargin).
+const RISK_CALM = 0.8;
+const RISK = { speed: 0.06, depth: 0.9, margin: 0, minDepth: 1.0, minMargin: 0.9 };
+
 const DIRS_ATTACK = [0.42, 0.45, 0.13];
 // a passing shot against a net player: a dipping ball through a narrow gap
 // with someone crowding it - harder to execute than a rally ball
@@ -162,7 +169,7 @@ export function chooseIntent(s, intent) {
     // against an opponent pinned well back, now and then a drop shot from
     // inside the court
     const short = s.incomingDepth >= prof.attackDepth && myDepth < COURT.halfLength + 0.4;
-    const sitter = pressure < 0.3 && myDepth < COURT.halfLength + 1.2 && rng() < 0.35 * prof.aggression;
+    const sitter = pressure < 0.3 && myDepth < COURT.halfLength + 1.2 && rng() < (prof.sitterRate ?? 0.35) * prof.aggression;
     const dropOk = oppDepth > COURT.halfLength + prof.dropBehind && myDepth < COURT.halfLength - 0.6 && pressure < 0.45 && C.y > 0.5;
     if (dropOk && rng() < prof.dropRate) kind = 'drop';
     else if (C.y > 0.6 && pressure < 0.65 && (short || sitter)) kind = 'attack';
@@ -196,7 +203,7 @@ export function chooseIntent(s, intent) {
       maxClear = 1.6;
       break;
     case 'attack':
-      dirs = DIRS_ATTACK;
+      dirs = prof.attackDirs || DIRS_ATTACK;
       depth = uniformPair(rng, [0.7, 2.4]);
       margin = uniformPair(rng, prof.attackMargin);
       speedK *= prof.attackSpeed;
@@ -205,7 +212,7 @@ export function chooseIntent(s, intent) {
       maxClear = 1.4;
       break;
     case 'defend':
-      dirs = DIRS_DEFEND;
+      dirs = prof.defendDirs || DIRS_DEFEND;
       depth = uniformPair(rng, [Math.max(1.6, prof.depth[0]), prof.depth[1] + 0.8]);
       margin += 0.5;
       speedK *= 0.8 - 0.1 * Math.min(1, s.stretchFrac);
@@ -217,7 +224,7 @@ export function chooseIntent(s, intent) {
       if (s.serveNumber >= 2) {
         speedK *= 1.0;
       } else {
-        dirs = DIRS_RETURN1;
+        dirs = prof.returnDirs || DIRS_RETURN1;
         depth += 0.6;
         margin += 0.3;
         speedK *= 0.9;
@@ -241,7 +248,7 @@ export function chooseIntent(s, intent) {
         intent.clearance = uniformPair(rng, [2.6, 4.2]);
       } else {
         // defensive: very high, deep and central (the moonball that resets a rally)
-        dirs = DIRS_DEFEND;
+        dirs = prof.defendDirs || DIRS_DEFEND;
         depth = uniformPair(rng, [1.2, 3.5]);
         margin = uniformPair(rng, [1.4, 2.2]);
         intent.clearance = uniformPair(rng, [4.0, 6.0]);
@@ -269,6 +276,15 @@ export function chooseIntent(s, intent) {
       break;
     default:
       break;
+  }
+  // a comfortable neutral ball: go for more (a heavier, deeper ball nearer
+  // the lines - the pressure a tour rally is played under, and where its
+  // unforced errors come from); prof.risk, 0 = never
+  if (kind === 'neutral' && prof.risk > 0 && pressure < RISK_CALM) {
+    const r = prof.risk * (1 - pressure / RISK_CALM);
+    speedK *= 1 + RISK.speed * r;
+    depth = Math.max(RISK.minDepth, depth - RISK.depth * r);
+    margin = Math.max(RISK.minMargin, margin - RISK.margin * r);
   }
   // stretched / on the run / late: less pace, more margin, safer direction
   const hurt = Math.min(1, 0.8 * s.stretchFrac + 0.6 * s.runFrac + 0.5 * s.lateFrac);
@@ -558,15 +574,25 @@ function* solveFeedSteps(intent, from, surface, c) {
 
 // Pressure on a shot from the situation at contact. Each term is ~0..1.
 export function pressureOf(prof, p) {
-  const stretch = 1.6 * p.stretchFrac;
+  // a lunge (stretchFrac up to 1), then a full stretch beyond it
+  const sf = p.stretchFrac;
+  const stretch = sf > 1 ? 1.6 + STRETCH_PRESSURE * (sf - 1) : 1.6 * sf;
   const run = 0.9 * p.runFrac;
   const late = 1.0 * p.lateFrac;
   const height = 0.8 * p.heightN * p.heightN;
   // (a volley blocks the pace back: half the pressure of a drive)
   const pace = Math.max(0, (p.incomingKmh - prof.paceComfort) / 35) * (p.volley ? 0.5 : 1);
-  const ambition = 1.6 * Math.max(0, p.speed / p.meanSpeed - 1) + 0.4 * Math.max(0, 1 - p.margin / 1.1);
-  return stretch + run + late + height + pace + ambition;
+  return stretch + run + late + height + pace + ambitionOf(p);
 }
+
+// The share of pressureOf a player puts on itself by going for more pace or
+// a line than its normal ball (an error that comes from it is unforced).
+export function ambitionOf(p) {
+  return 1.6 * Math.max(0, p.speed / p.meanSpeed - 1) + 0.4 * Math.max(0, 1 - p.margin / 1.1);
+}
+
+// pressure per maxStretch of reach beyond a full lunge (a full stretch)
+const STRETCH_PRESSURE = 1.1;
 
 export const qualityOf = (pressure) => Math.max(0, Math.min(1, 1 - pressure / 3));
 

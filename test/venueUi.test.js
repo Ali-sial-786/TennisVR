@@ -218,7 +218,8 @@ test('crowd: every seat tier fills the same seats; the Performance venue draws t
   const tris = (c) => (c.mesh.geometry.attributes.position.count / 3) * c.count;
   assert.equal(hi.mesh.geometry.attributes.position.count / 3, CROWD_TRIS.full);
   assert.equal(lo.mesh.geometry.attributes.position.count / 3, CROWD_TRIS.lite);
-  // the previous budgets: 975 x 64 (high) and 550 x 64 (low, 30 % fill)
+  // the previous budgets: 975 x 64 (high) and 550 x 64 (low, 30 % fill);
+  // the sloped-shoulder figure (round 3) is exactly 64 / 30
   assert.ok(tris(hi) <= 62400, `high ${tris(hi)}`);
   assert.ok(tris(lo) <= 35200, `low ${tris(lo)}`);
   // one uniform turns every head toward the play: nothing per instance changes

@@ -816,6 +816,76 @@ export function* synthVocal(rng, { kind = 'ooh', seconds = 0, groups = 9 } = {})
   return out;
 }
 
+// A player's breath on a big shot, mono: a short, unvoiced "hhuh" (no
+// grunt). Aspiration noise through a whispered vowel's formants that relax
+// as the breath runs out (F1 falls, the bandwidths widen), a little mouth
+// turbulence above 3 kHz, and a slow flutter in the airflow. Envelope: a
+// 20-40 ms rise, a short hold, a 60-110 ms decay. Pitchless by construction
+// (there is no voice source), so it cannot read as a voice or a grunt.
+const BREATH_VOWELS = [
+  [620, 1220, 2550], // ʌ
+  [700, 1100, 2480], // ɑ
+  [540, 1700, 2560], // ɛ
+  [500, 1400, 2450], // ə
+];
+export function synthExhale(rng) {
+  const dur = rng.range(0.2, 0.32);
+  const n = Math.round((dur + 0.04) * SR);
+  const out = new Float32Array(n);
+  const V = BREATH_VOWELS[rng.int(BREATH_VOWELS.length)];
+  const fs = rng.range(0.92, 1.1); // vocal-tract size
+  const att = rng.range(0.02, 0.04);
+  const hold = rng.range(0.02, 0.06);
+  const tau = rng.range(0.06, 0.11);
+  const block = 48;
+  const st = new Float64Array(6);
+  const co = new Float64Array(9);
+  let flutter = 0;
+  for (let b0 = 0; b0 < n; b0 += block) {
+    const t = b0 / SR;
+    const u = Math.min(1, t / dur);
+    for (let f = 0; f < 3; f++) {
+      const F = V[f] * fs * (f === 0 ? 1 - 0.22 * u : 1 - 0.06 * u);
+      const bw = (f === 0 ? 220 : f === 1 ? 260 : 340) * (1 + 0.6 * u);
+      const r = Math.exp((-Math.PI * bw) / SR);
+      co[f * 3] = -2 * r * Math.cos((TAU * F) / SR);
+      co[f * 3 + 1] = r * r;
+      co[f * 3 + 2] = (1 - r * r) * (f === 0 ? 1 : f === 1 ? 1.1 : 0.8);
+    }
+    const env0 = t < att ? 0.5 - 0.5 * Math.cos((Math.PI * t) / att) : t < att + hold ? 1 : Math.exp(-(t - att - hold) / tau);
+    flutter = 0.85 * flutter + 0.15 * rng.sym();
+    const env = env0 * (1 + 0.18 * flutter);
+    const end = Math.min(n, b0 + block);
+    for (let i = b0; i < end; i++) {
+      const x = rng.sym() * env;
+      let y = 0;
+      for (let f = 0; f < 3; f++) {
+        const v = co[f * 3 + 2] * x - co[f * 3] * st[f * 2] - co[f * 3 + 1] * st[f * 2 + 1];
+        st[f * 2 + 1] = st[f * 2];
+        st[f * 2] = v;
+        y += v;
+      }
+      out[i] = y;
+    }
+  }
+  // mouth turbulence: a little high hiss on the same envelope
+  const hiss = new Float32Array(n);
+  for (let i = 0; i < n; i++) hiss[i] = rng.sym();
+  biquad(hiss, 'bandpass', rng.range(3400, 4600), 0.8);
+  const ksum = rmsOf(out) / (rmsOf(hiss) || 1);
+  for (let i = 0; i < n; i++) {
+    const t = i / SR;
+    const e = t < att ? t / att : t < att + hold ? 1 : Math.exp(-(t - att - hold) / (tau * 0.7));
+    out[i] += hiss[i] * e * ksum * 0.5;
+  }
+  // nothing below the breath: a 24 dB/octave high-pass (no chest, no grunt)
+  biquad(out, 'highpass', 300, 0.7);
+  biquad(out, 'highpass', 300, 0.7);
+  dcBlock(out);
+  tailFade(out, 20);
+  return normPeak([out], 0.9)[0];
+}
+
 // One person chatting in the stand, into [L, R] (see synthMurmur).
 function talker(rng, k, sr, vowels, L, R) {
   const total = L.length;

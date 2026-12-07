@@ -84,6 +84,11 @@ function overlayMaterial(opts) {
     depthTest: false,
     depthWrite: false,
     side: THREE.DoubleSide,
+    // one pass: three draws a transparent DoubleSide material twice (back,
+    // then front faces) and flags it for an update before each draw, which
+    // rebuilds its program parameters every frame. These are flat,
+    // non-overlapping shapes in screen space: one pass, the same pixels.
+    forceSinglePass: true,
     toneMapped: false,
     fog: false,
     ...opts,

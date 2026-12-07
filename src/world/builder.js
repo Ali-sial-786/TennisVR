@@ -9,8 +9,15 @@
 //            exactly: the plain WHITE texel, or the transparent ACCENT texel
 //            whose colour is the per-surface accent uniform (seats, chairs...).
 //   aSun   — baked sun visibility (0 shadowed .. 1 lit) scaling direct light
-//   aMove  — (dirX, dirZ, phase, freq): a vertex-shader sway (flags), 0 = static
+//   aMove  — (dirX, dirZ, phase, freq): a vertex-shader sway (flags), 0 = static;
+//            on a static part (x, y, w all 0) z is its gloss (o.gloss, GLOSS):
+//            0 matt, (0, 1) a dielectric's white highlight of that strength
+//            (paint, plastic, vinyl), 1 + k a metal's tinted highlight and
+//            sky reflection of strength k (stadium.js createVenueMaterial)
 import * as THREE from 'three';
+
+// Gloss classes for o.gloss (see aMove above).
+export const GLOSS = Object.freeze({ vinyl: 0.18, coated: 0.3, plastic: 0.42, glossy: 0.6, metal: 1.5, chrome: 1.75 });
 
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -156,6 +163,7 @@ export class MeshBuilder {
     const fixed = colorFn ? null : _c.set(color).clone();
     const uvFn = typeof o.uv === 'function' ? o.uv : null;
     const uvc = o.uv && !uvFn ? o.uv : this.plainUv;
+    const gloss = o.gloss ? [0, 0, o.gloss, 0] : null;
     // a sun value per object is enough for small parts: sample at the centre
     let sunConst = null;
     if (o.sunPerVertex !== true) {
@@ -177,7 +185,7 @@ export class MeshBuilder {
       }
       const uv = uvFn ? uvFn(_lp, _ln) : uvc;
       const sun = sunConst != null ? sunConst : this._sunAt(o, _v.x, _v.y, _v.z);
-      const mv = o.move ? o.move(_lp, _v) : null;
+      const mv = o.move ? o.move(_lp, _v) : gloss;
       this._push(_v.x, _v.y, _v.z, _n.x, _n.y, _n.z, c.r * k, c.g * k, c.b * k, uv[0], uv[1], sun, mv);
     }
     if (geo.index) {
@@ -303,6 +311,7 @@ export class MeshBuilder {
       b1 = c1.b;
     }
     const pts = [a, b, c, d];
+    const gloss = o.gloss ? [0, 0, o.gloss, 0] : null;
     const r = o.uvRect;
     const uvs = r
       ? [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]]
@@ -311,7 +320,7 @@ export class MeshBuilder {
       const p = pts[i];
       const top = i >= 2;
       const sun = this._sunAt(o, p.x, p.y, p.z);
-      const mv = o.move ? o.move(i, p) : null;
+      const mv = o.move ? o.move(i, p) : gloss;
       this._push(p.x, p.y, p.z, nx, ny, nz, top ? r1 : r0, top ? g1 : g0, top ? b1 : b0, uvs[i][0], uvs[i][1], sun, mv);
     }
     this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);

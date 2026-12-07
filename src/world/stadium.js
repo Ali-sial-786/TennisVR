@@ -37,7 +37,7 @@ import {
 import { SIDES, sunFactor, underRoof } from './sunlight.js';
 import { REGION, uvRect, uvSub, ACCENT_UV, DARK_UV } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
-import { unitBox } from './builder.js';
+import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
 import { addUmpireChair, addBench, addLineChair } from './furniture.js';
 
@@ -125,7 +125,29 @@ function windscreenTexture(quality) {
     g.beginPath();
     g.arc(x, hem * 0.5, Math.max(1.5, 0.012 * ppm), 0, Math.PI * 2);
     g.fill();
+    // tension wrinkles fanning down from each tie: a shaded crease with a
+    // lit edge beside it, fading out over 15-30 cm
+    for (const sgn of [-1, 1]) {
+      const len = (0.15 + rng() * 0.15) * ppm;
+      const ang = sgn * (0.35 + rng() * 0.25);
+      const x1 = x + Math.sin(ang) * len;
+      const y1 = hem + Math.cos(ang) * len;
+      for (const [dx, col] of [[0, '0,0,0'], [1.5, '255,255,255']]) {
+        const gr = g.createLinearGradient(x, hem, x1, y1);
+        gr.addColorStop(0, `rgba(${col},${dx ? 0.07 : 0.12})`);
+        gr.addColorStop(1, `rgba(${col},0)`);
+        g.strokeStyle = gr;
+        g.lineWidth = Math.max(1, 0.01 * ppm);
+        g.beginPath();
+        g.moveTo(x + dx, hem);
+        g.lineTo(x1 + dx, y1);
+        g.stroke();
+      }
+    }
   }
+  // stitching beside the seam: a dashed light thread
+  g.fillStyle = 'rgba(255,255,255,0.16)';
+  for (let y = hem + 2; y < N - 0.12 * ppm; y += Math.max(3, 0.025 * ppm)) g.fillRect(Math.max(4, 0.03 * ppm), y, 1, Math.max(1.5, 0.012 * ppm));
   g.fillStyle = 'rgba(0,0,0,0.18)';
   g.fillRect(0, N - 0.1 * ppm, N, 0.1 * ppm);
   g.fillStyle = 'rgba(0,0,0,0.25)';
@@ -141,11 +163,16 @@ function windscreenTexture(quality) {
 // (tint < 0: the fabric colour x (1 - tint)), never light lettering behind
 // the opponent's contact. Side screens: light lettering (white x tint),
 // level with the baselines, where no ball you track sits in front of them.
-export const LOGO_TINT = Object.freeze({ side: 0.74, back: -0.9 });
+// Side screens also carry the emblem tone-on-tone (panel: the fabric x 1.5)
+// either side of the chair, between the benches and the line judges, as
+// the repeated sponsor panels of a real windscreen.
+export const LOGO_TINT = Object.freeze({ side: 0.74, back: -0.9, panel: -0.5 });
 export function screenLogos(si) {
   const s = SIDES[si];
   if (!s.long) return [{ a0: -3.5, a1: 3.5, y0: 0.4, y1: 0.4 + 7 / 6.4, tint: LOGO_TINT.back }];
-  return [-11.3, 11.3].map((c) => ({ a0: c - 1.9, a1: c + 1.9, y0: 1.2, y1: 1.2 + 3.8 / 6.4, tint: LOGO_TINT.side }));
+  const words = [-11.3, 11.3].map((c) => ({ a0: c - 1.9, a1: c + 1.9, y0: 1.2, y1: 1.2 + 3.8 / 6.4, tint: LOGO_TINT.side }));
+  const marks = [-4.8, 4.8].map((c) => ({ a0: c - 0.55, a1: c + 0.55, y0: 1.05, y1: 2.15, tint: LOGO_TINT.panel, emblem: true }));
+  return words.concat(marks);
 }
 // tunnel gap on the left side (side 1: along = -z)
 const TUNNEL_ALONG = -TUNNEL.z;
@@ -161,6 +188,7 @@ function createWindscreens(quality, atlas) {
   const idx = [];
   const H = WALL.height;
   const word = uvRect(REGION.word, 2);
+  const mark = uvRect(REGION.emblem, 3);
   const none = ACCENT_UV;
   const push = (s, along, y, k, lu, t) => {
     const p = P(s, along, 0, y);
@@ -193,7 +221,8 @@ function createWindscreens(quality, atlas) {
         const y0 = ys[r];
         const y1 = ys[r + 1];
         const isLogo = logo && y0 === logo.y0;
-        const lu = (al, y) => (isLogo ? [word[0] + ((al - logo.a0) / (logo.a1 - logo.a0)) * (word[2] - word[0]), word[1] + ((y - logo.y0) / (logo.y1 - logo.y0)) * (word[3] - word[1])] : none);
+        const rc = logo && logo.emblem ? mark : word;
+        const lu = (al, y) => (isLogo ? [rc[0] + ((al - logo.a0) / (logo.a1 - logo.a0)) * (rc[2] - rc[0]), rc[1] + ((y - logo.y0) / (logo.y1 - logo.y0)) * (rc[3] - rc[1])] : none);
         const base = pos.length / 3;
         const t = isLogo ? logo.tint : 0;
         push(s, a, y0, ao(y0), lu(a, y0), t);
@@ -228,6 +257,8 @@ function createWindscreens(quality, atlas) {
         '#include <map_fragment>',
         `#include <map_fragment>
         {
+          // each 3.2 m panel its own dye lot: +-3 % (no texture, no repeat)
+          diffuseColor.rgb *= 0.97 + 0.06 * fract(sin(floor(vMapUv.x + 1e-3) * 12.9898) * 43758.5453);
           vec4 lg = texture2D(uAtlas, vLogoUv);
           // tint >= 0: light lettering (white x tint); < 0: tone-on-tone
           vec3 ink = vLogoTint >= 0.0 ? lg.rgb * vLogoTint : diffuseColor.rgb * (1.0 - vLogoTint);
@@ -235,7 +266,7 @@ function createWindscreens(quality, atlas) {
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'tennis-windscreen-v3';
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v4';
   mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
@@ -412,10 +443,10 @@ function addAisleRails(b, s) {
       if (r1 <= r0) continue;
       const p0 = P(s, a, rowFront(r0) + 0.2, rowFloor(r0) + 0.9);
       const p1 = P(s, a, rowFront(r1) + 0.6, rowFloor(r1) + 0.9 + STANDS.riser * 0.5);
-      b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.04, COL.metal);
+      b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.04, COL.metal, { gloss: GLOSS.metal });
       for (let r = r0; r <= r1; r += 2) {
         const q = P(s, a, rowFront(r) + 0.3, rowFloor(r));
-        b.box(q.x, q.y + 0.47, q.z, 0.035, 0.94, 0.035, COL.metal, { skip: [2, 3] });
+        b.box(q.x, q.y + 0.47, q.z, 0.035, 0.94, 0.035, COL.metal, { skip: [2, 3], gloss: GLOSS.metal });
       }
     }
   }
@@ -800,13 +831,15 @@ function addTvCamera(b, c, { lens = 0.42 } = {}) {
     b.beam(head.x, head.y, head.z, f.x, f.y, f.z, 0.03, 0x2a2c30);
   }
   const body = L(0, 1.46, 0.02);
-  b.box(body.x, body.y, body.z, 0.22, 0.28, 0.46, 0x1d1f23, { rotY: c.yaw });
-  const ln = L(0, 1.44, 0.25 + lens / 2);
-  b.box(ln.x, ln.y, ln.z, 0.16, 0.16, lens, 0x2b2e33, { rotY: c.yaw });
-  const hood = L(0, 1.44, 0.27 + lens);
-  b.box(hood.x, hood.y, hood.z, 0.2, 0.2, 0.06, 0x111214, { rotY: c.yaw });
+  b.roundBox(body.x, body.y, body.z, 0.22, 0.28, 0.46, 0.03, 0x1d1f23, { rotY: c.yaw, gloss: GLOSS.plastic });
+  // lens barrel and hood: round, glossy black
+  const l0 = L(0, 1.44, 0.25);
+  const l1 = L(0, 1.44, 0.25 + lens);
+  b.tube(l0.x, l0.y, l0.z, l1.x, l1.y, l1.z, 0.08, 0x2b2e33, { gloss: GLOSS.glossy });
+  const h1 = L(0, 1.44, 0.3 + lens);
+  b.tube(l1.x, l1.y, l1.z, h1.x, h1.y, h1.z, 0.1, 0x111214, { caps: true, gloss: GLOSS.plastic });
   const vf = L(-0.16, 1.58, -0.05);
-  b.box(vf.x, vf.y, vf.z, 0.12, 0.1, 0.16, 0x16171a, { rotY: c.yaw });
+  b.roundBox(vf.x, vf.y, vf.z, 0.12, 0.1, 0.16, 0.02, 0x16171a, { rotY: c.yaw, gloss: GLOSS.plastic });
   for (const sx of [-1, 1]) {
     const p0 = L(sx * 0.1, 1.36, -0.2);
     const p1 = L(sx * 0.2, 1.22, -0.5);
@@ -885,7 +918,7 @@ function addPeople(b, rng, casters) {
     const h = 0.32;
     const cos = Math.cos(p.yaw);
     const sin = Math.sin(p.yaw);
-    b.box(p.x - sin * 0.05, h / 2, p.z - cos * 0.05, 0.3, h, 0.3, 0x2b2d31, { rotY: p.yaw, skip: [3] });
+    b.roundBox(p.x - sin * 0.05, h / 2, p.z - cos * 0.05, 0.3, h, 0.3, 0.025, 0x2b2d31, { rotY: p.yaw, gloss: GLOSS.plastic });
     const lean = 0.22;
     const sp = seatedPose(h, { lean });
     const headY = h + 0.1 + 0.52 * Math.cos(lean) + 0.13;
@@ -905,9 +938,18 @@ function addPeople(b, rng, casters) {
     // camera body at the eye and a long lens toward the court
     const L = (lx, ly, lz) => V3(p.x + lx * cos + lz * sin, ly, p.z - lx * sin + lz * cos);
     const body = L(0.02, headY - 0.02, headZ + 0.14);
-    b.box(body.x, body.y, body.z, 0.15, 0.12, 0.1, 0x111214, { rotY: p.yaw });
-    const lens = L(0.02, headY - 0.05, headZ + 0.38);
-    b.box(lens.x, lens.y, lens.z, 0.11, 0.11, 0.4, i === 2 ? 0x1b1c1f : 0xdedcd4, { rotY: p.yaw });
+    b.roundBox(body.x, body.y, body.z, 0.15, 0.12, 0.1, 0.02, 0x111214, { rotY: p.yaw, gloss: GLOSS.plastic });
+    // the long lens: a round barrel (white telephoto, or black), a darker
+    // focus ring and a hood
+    const lensCol = i === 2 ? 0x1b1c1f : 0xdedcd4;
+    const la = L(0.02, headY - 0.05, headZ + 0.18);
+    const lb = L(0.02, headY - 0.05, headZ + 0.5);
+    const lr = L(0.02, headY - 0.05, headZ + 0.3);
+    const lr2 = L(0.02, headY - 0.05, headZ + 0.36);
+    const lh = L(0.02, headY - 0.05, headZ + 0.6);
+    b.tube(la.x, la.y, la.z, lb.x, lb.y, lb.z, 0.052, lensCol, { gloss: GLOSS.glossy });
+    b.tube(lr.x, lr.y, lr.z, lr2.x, lr2.y, lr2.z, 0.056, 0x202124, { gloss: GLOSS.plastic });
+    b.tube(lb.x, lb.y, lb.z, lh.x, lh.y, lh.z, 0.062, 0x141518, { caps: true, gloss: GLOSS.plastic });
     caster(p.x, p.z, 1.0, 0.25);
   });
   // court-level TV camera in the far-left corner
@@ -948,6 +990,40 @@ function addPeople(b, rng, casters) {
 
 // ------------------------------------------------------------------ venue material
 
+// Gloss on the props (builder.js GLOSS, per vertex in aMove.z): paint,
+// plastic and vinyl get a white Blinn-Phong highlight from the sun (where
+// the baked sun reaches) and a faint Fresnel sky sheen; metal (gloss >= 1)
+// gets a sharper highlight tinted by its own colour, a sky / ground
+// reflection by the hemisphere's colours and a third less diffuse, so a
+// steel rail and a plastic cooler of the same grey no longer read alike.
+// Both fade out past 30 m (thin rails would sparkle at a distance). Inside
+// the venue's existing program: no new shader, no new texture.
+const VENUE_GLOSS = /* glsl */ `
+#if NUM_DIR_LIGHTS > 0 && NUM_HEMI_LIGHTS > 0
+if (vGloss > 0.0) {
+  float metal = step(1.0, vGloss);
+  float k = (vGloss - metal) * smoothstep(30.0, 14.0, length(vViewPosition));
+  vec3 V = normalize(vViewPosition);
+  vec3 N = normal;
+  float nv = max(dot(N, V), 0.0);
+  vec3 H = normalize(directionalLights[0].direction + V);
+  float shin = mix(36.0, 80.0, metal);
+  float spec = pow(max(dot(N, H), 0.0), shin) * (shin + 8.0) / 25.13;
+  vec3 tint = mix(vec3(1.0), diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 0.05)), 0.5 * metal);
+  float f0 = mix(0.04, 0.55, metal);
+  float fres = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
+  vec3 R = inverseTransformDirection(reflect(-V, N), viewMatrix);
+  vec3 env = mix(hemisphereLights[0].groundColor, hemisphereLights[0].skyColor, smoothstep(-0.25, 0.45, R.y));
+  float sunVis = vSun > 1.0 ? 0.0 : vSun;
+  reflectedLight.directDiffuse *= 1.0 - 0.35 * metal * k;
+  reflectedLight.indirectDiffuse *= 1.0 - 0.35 * metal * k;
+  reflectedLight.directDiffuse += directionalLights[0].color * spec * sunVis * k * mix(0.5, 1.0, metal) * tint;
+  reflectedLight.indirectDiffuse += env * fres * k * mix(0.35, 0.8, metal) * tint * (1.0 / 3.14159);
+}
+#endif
+`;
+
+
 // Lambert + vertex colours + the branding atlas; alpha 0 in the atlas means
 // "accent colour" (per surface). Baked sun visibility scales direct light,
 // flags sway in the vertex shader, and far stands pick up a little haze.
@@ -981,6 +1057,7 @@ varying float vSun;
 varying float vHaze;
 varying vec3 vFaceP;
 varying float vFace;
+varying float vGloss;
 vec3 rotYv(vec3 r, float a) { float c = cos(a), s = sin(a); return vec3(r.x * c + r.z * s, r.y, -r.x * s + r.z * c); }
 float headRest() { return -aMove.w - 2.0 - 3.14159265; }
 float headTurn() {
@@ -1001,17 +1078,19 @@ if (aMove.w < -1.5) {
   vFace = 1.0;
   transformed = aMove.xyz + rotYv(rel, headTurn());
 } else transformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);
+// a static part (no sway, no head) carries its gloss in aMove.z (builder.js GLOSS)
+vGloss = aMove.x == 0.0 && aMove.y == 0.0 && aMove.w == 0.0 ? aMove.z : 0.0;
 vSun = aSun;`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\n' + FACE_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying float vGloss;\n' + FACE_GLSL)
       .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }\nif (vFace > 0.5) diffuseColor.rgb *= facePaint(normalize(vFaceP));')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * max(vSun - 1.0, 0.0);')
-      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vSun > 1.0 ? 0.0 : vSun;\n#include <aomap_fragment>')
+      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vSun > 1.0 ? 0.0 : vSun;\n' + VENUE_GLOSS + '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-venue-v4';
+  mat.customProgramCacheKey = () => 'tennis-venue-v5';
   mat.userData.textures = [atlas];
   return { material: mat, uniforms };
 }

@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { UMPIRE, BENCHES, LINE_CHAIRS } from './layout.js';
 import { REGION, uvRect, ACCENT_UV } from './branding.js';
+import { GLOSS } from './builder.js';
 
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const acc = { uv: ACCENT_UV };
@@ -81,17 +82,17 @@ export function addUmpireChair(b) {
   const lz0 = z0 + 0.03;
   const lz1 = z1 - 0.03;
   for (const [x, z] of [[lx0, lz0], [lx1, lz0], [lx0, lz1], [lx1, lz1]]) {
-    b.tube(x, 0.02, z, x, deckY, z, 0.03, COL.frame, ao);
+    b.tube(x, 0.02, z, x, deckY, z, 0.03, COL.frame, { ...ao, gloss: GLOSS.coated });
     b.box(x, 0.012, z, 0.09, 0.024, 0.09, COL.rubber, { skip: [3] });
   }
   for (const y of [0.5]) {
-    b.tube(lx0, y, lz0, lx1, y, lz0, 0.018, COL.frame);
-    b.tube(lx0, y, lz1, lx1, y, lz1, 0.018, COL.frame);
-    b.tube(lx0, y, lz0, lx0, y, lz1, 0.018, COL.frame);
-    b.tube(lx1, y, lz0, lx1, y, lz1, 0.018, COL.frame);
+    b.tube(lx0, y, lz0, lx1, y, lz0, 0.018, COL.frame, { gloss: GLOSS.coated });
+    b.tube(lx0, y, lz1, lx1, y, lz1, 0.018, COL.frame, { gloss: GLOSS.coated });
+    b.tube(lx0, y, lz0, lx0, y, lz1, 0.018, COL.frame, { gloss: GLOSS.coated });
+    b.tube(lx1, y, lz0, lx1, y, lz1, 0.018, COL.frame, { gloss: GLOSS.coated });
   }
-  b.tube(lx0, 0.12, lz0, lx0, 1.4, lz1, 0.015, COL.frame);
-  b.tube(lx0, 0.12, lz1, lx0, 1.4, lz0, 0.015, COL.frame);
+  b.tube(lx0, 0.12, lz0, lx0, 1.4, lz1, 0.015, COL.frame, { gloss: GLOSS.coated });
+  b.tube(lx0, 0.12, lz1, lx0, 1.4, lz0, 0.015, COL.frame, { gloss: GLOSS.coated });
   // deck the umpire's feet rest on
   b.roundBox(U.x + 0.05, deckY, U.z, U.width + 0.12, 0.05, U.depth + 0.06, 0.018, COL.deck);
   // branded skirt: the court-side panel with the emblem and the two sides
@@ -105,23 +106,23 @@ export function addUmpireChair(b) {
     b.quad(V3(px, yc - r, U.z + r), V3(px, yc - r, U.z - r), V3(px, yc + r, U.z - r), V3(px, yc + r, U.z + r), 0xffffff, null, { uvRect: em });
   }
   // white capping rail round the top of the skirt
-  b.tube(x1 + 0.03, 1.71, z0 - 0.04, x1 + 0.03, 1.71, z1 + 0.04, 0.022, COL.white, { seg: 6 });
+  b.tube(x1 + 0.03, 1.71, z0 - 0.04, x1 + 0.03, 1.71, z1 + 0.04, 0.022, COL.white, { seg: 6, gloss: GLOSS.coated });
   for (const z of [z0 - 0.012, z1 + 0.012]) b.tube(x0 + 0.02, 1.71, z, x1 + 0.03, 1.71, z, 0.02, COL.white, { seg: 6 });
   // the seat: a pedestal, a padded seat and a reclined padded back, padded
   // armrests on posts
   const sx = U.x - 0.05;
-  b.tube(sx, deckY + 0.02, U.z, sx, U.seatY - 0.04, U.z, 0.035, COL.frame);
+  b.tube(sx, deckY + 0.02, U.z, sx, U.seatY - 0.04, U.z, 0.035, COL.frame, { gloss: GLOSS.coated });
   b.roundBox(sx, deckY + 0.03, U.z, 0.36, 0.03, 0.36, 0.012, COL.frame); // pedestal foot
-  b.roundBox(sx, U.seatY, U.z, 0.52, 0.09, 0.54, 0.035, COL.seat);
-  b.roundBox(x0 + 0.06, U.seatY + 0.4, U.z, 0.08, 0.68, 0.52, 0.035, ACC.upholstery, { ...acc, rotZ: 0.1 });
+  b.roundBox(sx, U.seatY, U.z, 0.52, 0.09, 0.54, 0.035, COL.seat, { gloss: GLOSS.vinyl });
+  b.roundBox(x0 + 0.06, U.seatY + 0.4, U.z, 0.08, 0.68, 0.52, 0.035, ACC.upholstery, { ...acc, rotZ: 0.1, gloss: GLOSS.vinyl });
   for (const z of [z0 + 0.06, z1 - 0.06]) {
-    b.roundBox(sx + 0.02, U.seatY + 0.25, z, 0.44, 0.05, 0.07, 0.022, COL.seat);
-    b.tube(sx + 0.16, U.seatY + 0.04, z, sx + 0.16, U.seatY + 0.23, z, 0.013, COL.metal, { seg: 6 });
+    b.roundBox(sx + 0.02, U.seatY + 0.25, z, 0.44, 0.05, 0.07, 0.022, COL.seat, { gloss: GLOSS.vinyl });
+    b.tube(sx + 0.16, U.seatY + 0.04, z, sx + 0.16, U.seatY + 0.23, z, 0.013, COL.metal, { seg: 6, gloss: GLOSS.metal });
   }
   // desk with the scoring tablet, and a microphone on a gooseneck
-  b.roundBox(x1 - 0.02, U.seatY + 0.36, U.z, 0.26, 0.03, 0.56, 0.01, 0x2e3236, { rotZ: -0.35 });
-  b.box(x1 - 0.04, U.seatY + 0.4, U.z + 0.08, 0.16, 0.012, 0.22, 0x0e0f11, { rotZ: -0.35 });
-  b.polyTube([[x1 - 0.06, U.seatY + 0.4, U.z - 0.18], [x1 - 0.1, U.seatY + 0.58, U.z - 0.16], [x1 - 0.2, U.seatY + 0.72, U.z - 0.12]], 0.007, 0x1a1a1a, { seg: 5 });
+  b.roundBox(x1 - 0.02, U.seatY + 0.36, U.z, 0.26, 0.03, 0.56, 0.01, 0x2e3236, { rotZ: -0.35, gloss: GLOSS.plastic });
+  b.box(x1 - 0.04, U.seatY + 0.4, U.z + 0.08, 0.16, 0.012, 0.22, 0x0e0f11, { rotZ: -0.35, gloss: GLOSS.glossy });
+  b.polyTube([[x1 - 0.06, U.seatY + 0.4, U.z - 0.18], [x1 - 0.1, U.seatY + 0.58, U.z - 0.16], [x1 - 0.2, U.seatY + 0.72, U.z - 0.12]], 0.007, 0x1a1a1a, { seg: 5, gloss: GLOSS.plastic });
   b.box(x1 - 0.22, U.seatY + 0.74, U.z - 0.115, 0.045, 0.03, 0.03, 0x111111);
   // ladder at the back: two rails, round rungs, and a handrail loop each
   // side from the deck down along the ladder
@@ -130,22 +131,22 @@ export function addUmpireChair(b) {
   const lz = 0.22;
   for (const s of [-1, 1]) {
     const z = U.z + s * lz;
-    b.tube(lb, 0, z, lt, deckY, z, 0.022, COL.metal);
+    b.tube(lb, 0, z, lt, deckY, z, 0.022, COL.metal, { gloss: GLOSS.metal });
     b.box(lb + 0.01, 0.01, z, 0.08, 0.02, 0.05, COL.rubber, { skip: [3] });
     const zh = U.z + s * (lz + 0.05);
-    b.polyTube([[lb + 0.17, 0.45, zh], [lt - 0.06, deckY + 0.8, zh], [lt + 0.02, deckY + 0.86, zh], [lt + 0.06, deckY + 0.02, zh]], 0.016, COL.metal, { seg: 6 });
+    b.polyTube([[lb + 0.17, 0.45, zh], [lt - 0.06, deckY + 0.8, zh], [lt + 0.02, deckY + 0.86, zh], [lt + 0.06, deckY + 0.02, zh]], 0.016, COL.metal, { seg: 6, gloss: GLOSS.metal });
   }
   for (let k = 1; k <= 5; k++) {
     const t = k / 6;
     const x = lb + (lt - lb) * t;
-    b.tube(x, deckY * t, U.z - lz, x, deckY * t, U.z + lz, 0.016, COL.metal, { seg: 6 });
+    b.tube(x, deckY * t, U.z - lz, x, deckY * t, U.z + lz, 0.016, COL.metal, { seg: 6, gloss: GLOSS.metal });
   }
   // sunshade: two masts from the back of the deck, a fabric canopy on them
   const cy = U.seatY + 1.45;
   for (const z of [z0 + 0.04, z1 - 0.04]) {
-    b.tube(x0 + 0.03, deckY, z, x0 + 0.03, cy, z, 0.022, COL.frame);
+    b.tube(x0 + 0.03, deckY, z, x0 + 0.03, cy, z, 0.022, COL.frame, { gloss: GLOSS.coated });
     // a stay from the mast to the canopy's front
-    b.tube(x0 + 0.03, cy - 0.45, z, x1 - 0.1, cy - 0.03, z, 0.012, COL.frame, { seg: 6 });
+    b.tube(x0 + 0.03, cy - 0.45, z, x1 - 0.1, cy - 0.03, z, 0.012, COL.frame, { seg: 6, gloss: GLOSS.coated });
   }
   canopy(b, x0 - 0.18, x1 + 0.2, cy, z0 - 0.17, z1 + 0.17, { rise: 0.08, drop: 0.12, valance: 0.14 });
 }
@@ -164,21 +165,21 @@ export function addBench(b, bench) {
   const rxAt = (y) => rx - 0.08 * (y / 0.98);
   for (const dz of [-L / 2 + 0.05, 0, L / 2 - 0.05]) {
     const zz = z + dz;
-    b.tube(fx, 0.01, zz, fx, 0.42, zz, 0.018, COL.frame, ao);
-    b.tube(rx, 0.01, zz, rxAt(0.98), 0.98, zz, 0.018, COL.frame, ao);
-    b.tube(fx, 0.08, zz, rxAt(0.08), 0.08, zz, 0.012, COL.frame, { seg: 6 });
+    b.tube(fx, 0.01, zz, fx, 0.42, zz, 0.018, COL.frame, { ...ao, gloss: GLOSS.coated });
+    b.tube(rx, 0.01, zz, rxAt(0.98), 0.98, zz, 0.018, COL.frame, { ...ao, gloss: GLOSS.coated });
+    b.tube(fx, 0.08, zz, rxAt(0.08), 0.08, zz, 0.012, COL.frame, { seg: 6, gloss: GLOSS.coated });
     if (dz !== 0) {
-      b.tube(fx, 0.42, zz, fx, 0.66, zz, 0.016, COL.frame, { seg: 6 });
-      b.roundBox(x - 0.01, 0.67, zz, 0.46, 0.04, 0.065, 0.018, COL.seat);
+      b.tube(fx, 0.42, zz, fx, 0.66, zz, 0.016, COL.frame, { seg: 6, gloss: GLOSS.coated });
+      b.roundBox(x - 0.01, 0.67, zz, 0.46, 0.04, 0.065, 0.018, COL.seat, { gloss: GLOSS.vinyl });
     }
   }
-  b.tube(fx, 0.4, zA + 0.05, fx, 0.4, zB - 0.05, 0.015, COL.frame, { seg: 6 });
-  b.tube(rxAt(0.4), 0.4, zA + 0.05, rxAt(0.4), 0.4, zB - 0.05, 0.015, COL.frame, { seg: 6 });
+  b.tube(fx, 0.4, zA + 0.05, fx, 0.4, zB - 0.05, 0.015, COL.frame, { seg: 6, gloss: GLOSS.coated });
+  b.tube(rxAt(0.4), 0.4, zA + 0.05, rxAt(0.4), 0.4, zB - 0.05, 0.015, COL.frame, { seg: 6, gloss: GLOSS.coated });
   // padded seat and reclined padded back (the accent colour)
-  b.roundBox(x - 0.005, 0.46, z, 0.46, 0.075, L - 0.14, 0.03, ACC.upholstery, acc);
+  b.roundBox(x - 0.005, 0.46, z, 0.46, 0.075, L - 0.14, 0.03, ACC.upholstery, { ...acc, gloss: GLOSS.vinyl });
   const th = 0.13; // recline (rad)
   const bc = { x: x - 0.235, y: 0.76 };
-  b.roundBox(bc.x, bc.y, z, 0.07, 0.44, L - 0.14, 0.03, ACC.upholstery, { ...acc, rotZ: th });
+  b.roundBox(bc.x, bc.y, z, 0.07, 0.44, L - 0.14, 0.03, ACC.upholstery, { ...acc, rotZ: th, gloss: GLOSS.vinyl });
   // logotype on the backrest's front face, in its plane
   {
     const nx = Math.cos(th);
@@ -198,39 +199,39 @@ export function addBench(b, bench) {
   // sunshade: two posts behind, a stay each to the canopy's front
   const py = 2.12;
   for (const zz of [zA - 0.12, zB + 0.12]) {
-    b.tube(x - 0.36, 0, zz, x - 0.36, py, zz, 0.022, COL.frame, ao);
-    b.box(x - 0.36, 0.01, zz, 0.16, 0.02, 0.16, COL.frame, { skip: [3] });
-    b.tube(x - 0.36, py - 0.5, zz, x + 0.25, py - 0.06, zz, 0.012, COL.frame, { seg: 6 });
+    b.tube(x - 0.36, 0, zz, x - 0.36, py, zz, 0.022, COL.frame, { ...ao, gloss: GLOSS.coated });
+    b.box(x - 0.36, 0.01, zz, 0.16, 0.02, 0.16, COL.frame, { skip: [3], gloss: GLOSS.coated });
+    b.tube(x - 0.36, py - 0.5, zz, x + 0.25, py - 0.06, zz, 0.012, COL.frame, { seg: 6, gloss: GLOSS.coated });
   }
   canopy(b, x - 0.48, x + 0.5, py, zA - 0.2, zB + 0.2, { rise: 0.06, drop: 0.1, valance: 0.13 });
   // drinks cooler: rounded body with the emblem, a lid in the event colour,
   // a carry handle, and bottles on top
   const cz = zB + 0.42;
   const cx = x + 0.05;
-  b.roundBox(cx, 0.205, cz, 0.4, 0.39, 0.34, 0.04, COL.cooler, ao);
-  b.roundBox(cx, 0.425, cz, 0.43, 0.06, 0.37, 0.025, ACC.panel, acc);
+  b.roundBox(cx, 0.205, cz, 0.4, 0.39, 0.34, 0.04, COL.cooler, { ...ao, gloss: GLOSS.plastic });
+  b.roundBox(cx, 0.425, cz, 0.43, 0.06, 0.37, 0.025, ACC.panel, { ...acc, gloss: GLOSS.plastic });
   b.quad(V3(cx + 0.2015, 0.08, cz + 0.11), V3(cx + 0.2015, 0.08, cz - 0.11), V3(cx + 0.2015, 0.3, cz - 0.11), V3(cx + 0.2015, 0.3, cz + 0.11), 0xffffff, null, { uvRect: uvRect(REGION.emblem, 4) });
   b.polyTube([[cx - 0.08, 0.455, cz - 0.15], [cx - 0.08, 0.49, cz - 0.11], [cx - 0.08, 0.49, cz + 0.11], [cx - 0.08, 0.455, cz + 0.15]], 0.009, COL.rubber, { seg: 5 });
   if (b.lod !== 'low') {
     const bottles = [[0.07, -0.1, 0x9cc4dd], [0.08, 0.0, 0xf08a24], [0.02, 0.1, 0x9cc4dd]];
     for (const [dx, dz, c] of bottles) {
-      b.tube(cx + dx, 0.455, cz + dz, cx + dx, 0.66, cz + dz, 0.032, c, { seg: 8, caps: true });
+      b.tube(cx + dx, 0.455, cz + dz, cx + dx, 0.66, cz + dz, 0.032, c, { seg: 8, caps: true, gloss: GLOSS.glossy });
       b.tube(cx + dx, 0.66, cz + dz, cx + dx, 0.69, cz + dz, 0.016, 0xf4f4f0, { seg: 6, caps: true });
     }
   }
   // a bin behind the cooler
-  b.tube(cx - 0.02, 0, cz + 0.42, cx - 0.02, 0.46, cz + 0.42, 0.13, 0x50565c, { seg: 10, caps: true, ...ao });
-  b.tube(cx - 0.02, 0.44, cz + 0.42, cx - 0.02, 0.47, cz + 0.42, 0.14, 0x3a3f44, { seg: 10, caps: true });
+  b.tube(cx - 0.02, 0, cz + 0.42, cx - 0.02, 0.46, cz + 0.42, 0.13, 0x50565c, { seg: 10, caps: true, ...ao, gloss: GLOSS.plastic });
+  b.tube(cx - 0.02, 0.44, cz + 0.42, cx - 0.02, 0.47, cz + 0.42, 0.14, 0x3a3f44, { seg: 10, caps: true, gloss: GLOSS.plastic });
   // towel rack at the other end: two uprights on feet, a top bar, towels
   // hung over it (white, and one in the event colour)
   const tz = zA - 0.42;
   const tx = x + 0.02;
   for (const s of [-1, 1]) {
     const zz = tz + s * 0.24;
-    b.tube(tx, 0, zz, tx, 0.95, zz, 0.014, COL.metal, { seg: 6 });
-    b.tube(tx - 0.16, 0.015, zz, tx + 0.16, 0.015, zz, 0.014, COL.metal, { seg: 6 });
+    b.tube(tx, 0, zz, tx, 0.95, zz, 0.014, COL.metal, { seg: 6, gloss: GLOSS.metal });
+    b.tube(tx - 0.16, 0.015, zz, tx + 0.16, 0.015, zz, 0.014, COL.metal, { seg: 6, gloss: GLOSS.metal });
   }
-  b.tube(tx, 0.95, tz - 0.27, tx, 0.95, tz + 0.27, 0.014, COL.metal, { seg: 6 });
+  b.tube(tx, 0.95, tz - 0.27, tx, 0.95, tz + 0.27, 0.014, COL.metal, { seg: 6, gloss: GLOSS.metal });
   for (const [dz, c] of [[-0.11, COL.towel], [0.11, COL.towel2]]) {
     b.box(tx + 0.025, 0.7, tz + dz, 0.014, 0.5, 0.2, c, { rotZ: -0.06, skip: [3] });
     b.box(tx - 0.025, 0.74, tz + dz, 0.014, 0.42, 0.2, c, { rotZ: 0.06, skip: [3] });
@@ -247,18 +248,18 @@ export function addLineChair(b, c) {
   const ao = { aoBottom: 0.3, aoHeight: 0.45 };
   for (const [lx, lz] of [[-0.19, 0.17], [0.19, 0.17]]) {
     const [x, z] = at(lx, lz);
-    b.tube(x, 0, z, x, 0.44, z, 0.013, COL.metal, { ...ao, seg: 6 });
+    b.tube(x, 0, z, x, 0.44, z, 0.013, COL.metal, { ...ao, seg: 6, gloss: GLOSS.metal });
   }
   // back legs run on up as the back's uprights, leaning back a little
   for (const lx of [-0.19, 0.19]) {
     const [xa, za] = at(lx, -0.17);
     const [xb, zb] = at(lx, -0.23);
-    b.tube(xa, 0, za, xb, 0.9, zb, 0.013, COL.metal, { ...ao, seg: 6 });
+    b.tube(xa, 0, za, xb, 0.9, zb, 0.013, COL.metal, { ...ao, seg: 6, gloss: GLOSS.metal });
   }
   const [sx, sz] = at(0, 0);
-  b.roundBox(sx, 0.465, sz, 0.44, 0.045, 0.42, 0.018, ACC.upholstery, { rotY: c.yaw, ...acc });
+  b.roundBox(sx, 0.465, sz, 0.44, 0.045, 0.42, 0.018, ACC.upholstery, { rotY: c.yaw, ...acc, gloss: GLOSS.vinyl });
   const [bx, bz] = at(0, -0.215);
-  b.roundBox(bx, 0.76, bz, 0.42, 0.24, 0.035, 0.015, ACC.upholstery, { rotY: c.yaw, rotX: -0.1, ...acc });
+  b.roundBox(bx, 0.76, bz, 0.42, 0.24, 0.035, 0.015, ACC.upholstery, { rotY: c.yaw, rotX: -0.1, ...acc, gloss: GLOSS.vinyl });
 }
 
 // ------------------------------------------------ baked ground shadows (court.js)

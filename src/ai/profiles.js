@@ -80,6 +80,7 @@ const BASE = {
     followSpeed: 0.35, // speed cap during the follow-through (fraction of maxSpeed)
     recoverSpeed: 0.75, // recovery speed cap (fraction of maxSpeed)
     positioning: 0.65, // 0 = drifts to the centre mark, 1 = recovers to the bisector
+    angle: 0, // m from the net where the sharpest cross-court reply crosses the sideline (0: the corners; tactics.recoveryPosition)
     baseDepth: 0.5, // rally base, m behind the baseline
     maxBehind: 2.2, // retreating further behind the baseline for a ball is avoided
     returnDepth: [0.6, 0.2], // first / second serve
@@ -87,6 +88,8 @@ const BASE = {
     setTime: 0.3, // s: arrive this long before contact to be balanced
     runHit: 2.8, // m/s: never plays a ball it would reach only faster than this (brakes in, usually too late)
     runCost: 1, // weight of the planner's dislike of hitting on the run
+    reach: 0.45, // m beyond the comfortable contact point it still meets a ball (BODY.maxStretch: a lunge, no full stretch)
+    anticipation: 0, // 0..1: reads the percentage reply off the striker before the ball (aiPlayer ANTICIPATION)
     // --- judgement
     judgeSd: 0.2, // m, misjudging where the ball lands
     leaveMargin: 0.25, // m: plays anything judged less than this out
@@ -110,9 +113,14 @@ const BASE = {
     depth: [4.0, 7.0], // neutral target, m inside the opponent's baseline
     sideMargin: [1.9, 2.8], // wide targets, m inside the sideline
     dirs: [0.32, 0.05, 0.63], // neutral [cross, down the line, middle]
+    defendDirs: null, // ... of a defensive ball / defensive lob (null: shotMaker's DIRS_DEFEND)
+    returnDirs: null, // ... of a first-serve return (null: DIRS_RETURN1)
+    attackDirs: null, // ... of an attacking ball (null: DIRS_ATTACK)
     awayRate: 0.05, // hits to the open court when the opponent is off-centre
     awayPressure: 99, // ... in a neutral rally only from a ball under less pressure than this (99: any ball)
+    risk: 0, // 0..1: goes for more pace and depth off a comfortable neutral ball (shotMaker RISK)
     attackDepth: 5.6, // incoming bounce this far inside the baseline = a short ball to attack
+    sitterRate: 0.35, // x aggression: chance of attacking a comfortable ball inside the court that is not short
     stepIn: 0, // s per m: how much the planner dislikes letting a short ball come back behind the baseline
     attackSpeed: 1.08,
     attackMargin: [1.2, 1.9],
@@ -175,6 +183,7 @@ const BASE = {
     followSpeed: 0.38,
     recoverSpeed: 0.85,
     positioning: 0.78,
+    angle: 7.5,
     baseDepth: 1.1,
     maxBehind: 2.6,
     returnDepth: [1.0, 0.35],
@@ -182,6 +191,8 @@ const BASE = {
     setTime: 0.33,
     runHit: 99,
     runCost: 1.5,
+    reach: 0.62,
+    anticipation: 0.3,
     judgeSd: 0.12,
     leaveMargin: 0.1,
     aggression: 0.28,
@@ -200,10 +211,14 @@ const BASE = {
     },
     depth: [3.0, 5.6],
     sideMargin: [1.6, 2.4],
-    dirs: [0.62, 0.12, 0.26],
+    dirs: [0.66, 0.12, 0.22],
+    defendDirs: [0.68, 0.04, 0.28],
+    returnDirs: [0.55, 0.1, 0.35],
     awayRate: 0.25,
     awayPressure: 0.3,
-    attackDepth: 4.8,
+    attackDepth: 5.2,
+    sitterRate: 0.2,
+    risk: 0.4,
     stepIn: 0.2,
     attackSpeed: 1.12,
     attackMargin: [0.9, 1.5],
@@ -254,16 +269,17 @@ const BASE = {
     label: 'Pro',
     reaction: [0.26, 0.035],
     noSplitPenalty: 0.08,
-    maxSpeed: 4.8,
+    maxSpeed: 5.2,
     accel: 7.0,
-    decel: 9.0,
-    burst: 9.0,
-    burstTime: 0.3,
+    decel: 9.5,
+    burst: 9.5,
+    burstTime: 0.45,
     walkSpeed: 1.3,
     recoverDelay: 0.2,
     followSpeed: 0.4,
     recoverSpeed: 0.92,
     positioning: 0.95,
+    angle: 6.4,
     baseDepth: 1.6,
     maxBehind: 3.0,
     returnDepth: [1.6, 0.6],
@@ -271,6 +287,8 @@ const BASE = {
     setTime: 0.35,
     runHit: 99,
     runCost: 1.5,
+    reach: 0.78,
+    anticipation: 0.6,
     judgeSd: 0.07,
     leaveMargin: 0.05,
     aggression: 0.5,
@@ -279,8 +297,8 @@ const BASE = {
     sliceRate: 0.1,
     sliceCost: 0.6,
     shots: {
-      forehand: { speed: [114, 9], spin: [2300, 350] },
-      backhand: { speed: [102, 8], spin: [1650, 300] },
+      forehand: { speed: [119, 9], spin: [2350, 350] },
+      backhand: { speed: [106, 8], spin: [1700, 300] },
       slice: { speed: [84, 8], spin: [-1300, 300] },
       volley: { speed: [82, 9], spin: [-800, 250] },
       overhead: { speed: [128, 12], spin: [550, 200] },
@@ -289,17 +307,22 @@ const BASE = {
     },
     depth: [2.4, 4.8],
     sideMargin: [1.4, 2.3],
-    dirs: [0.74, 0.14, 0.12],
+    dirs: [0.8, 0.14, 0.06],
+    defendDirs: [0.68, 0.04, 0.28],
+    returnDirs: [0.55, 0.1, 0.35],
+    attackDirs: [0.5, 0.4, 0.1],
     awayRate: 0.3,
     awayPressure: 0.3,
-    attackDepth: 4.2,
+    attackDepth: 5.0,
+    sitterRate: 0.2,
+    risk: 0.5,
     stepIn: 0.4,
     attackSpeed: 1.15,
-    attackMargin: [0.8, 1.4],
-    approachDepth: 4.6,
+    attackMargin: [0.95, 1.6],
+    approachDepth: 5.0,
     approachSpeed: 1.05,
     netDepth: 2.9,
-    netRush: 0.2,
+    netRush: 0.14,
     serveVolley: 0.05,
     dropRate: 0.12,
     dropBehind: 0.7,
@@ -317,13 +340,13 @@ const BASE = {
       first: {
         inPct: 0.615,
         types: { flat: 0.6, slice: 0.4 },
-        speed: { flat: [178, 6], slice: [162, 6] },
+        speed: { flat: [190, 6], slice: [174, 6] },
         spin: { flat: 1200, slice: 2200 },
         depth: [0.45, 1.3],
         side: [0.35, 0.85],
         dirs: [0.45, 0.15, 0.4],
         minClear: 0.06,
-        err: { dir: 1.55, elev: 0.81, speed: 0.033, spin: 0.1 },
+        err: { dir: 1.32, elev: 0.69, speed: 0.033, spin: 0.1 },
       },
       second: {
         inPct: 0.94,
@@ -343,16 +366,17 @@ const BASE = {
     label: 'Legend',
     reaction: [0.24, 0.03],
     noSplitPenalty: 0.07,
-    maxSpeed: 5.1,
+    maxSpeed: 5.5,
     accel: 7.4,
-    decel: 9.5,
-    burst: 9.5,
-    burstTime: 0.3,
+    decel: 10,
+    burst: 10,
+    burstTime: 0.45,
     walkSpeed: 1.3,
     recoverDelay: 0.18,
     followSpeed: 0.42,
     recoverSpeed: 0.95,
     positioning: 1.0,
+    angle: 6.4,
     baseDepth: 1.5,
     maxBehind: 3.0,
     returnDepth: [1.8, 0.5],
@@ -360,6 +384,8 @@ const BASE = {
     setTime: 0.37,
     runHit: 99,
     runCost: 1.5,
+    reach: 0.85,
+    anticipation: 0.8,
     judgeSd: 0.04,
     leaveMargin: 0.03,
     aggression: 0.65,
@@ -368,8 +394,8 @@ const BASE = {
     sliceRate: 0.08,
     sliceCost: 0.62,
     shots: {
-      forehand: { speed: [121, 9], spin: [2600, 400] },
-      backhand: { speed: [108, 9], spin: [1850, 300] },
+      forehand: { speed: [128, 9], spin: [2650, 400] },
+      backhand: { speed: [114, 9], spin: [1900, 300] },
       slice: { speed: [90, 8], spin: [-1500, 300] },
       volley: { speed: [90, 10], spin: [-900, 250] },
       overhead: { speed: [140, 12], spin: [650, 200] },
@@ -378,17 +404,22 @@ const BASE = {
     },
     depth: [2.0, 4.2],
     sideMargin: [1.3, 2.1],
-    dirs: [0.72, 0.16, 0.12],
+    dirs: [0.78, 0.16, 0.06],
+    defendDirs: [0.68, 0.04, 0.28],
+    returnDirs: [0.55, 0.1, 0.35],
+    attackDirs: [0.5, 0.4, 0.1],
     awayRate: 0.35,
     awayPressure: 0.3,
-    attackDepth: 3.9,
+    attackDepth: 4.8,
+    sitterRate: 0.2,
+    risk: 0.55,
     stepIn: 0.45,
     attackSpeed: 1.18,
-    attackMargin: [0.7, 1.25],
-    approachDepth: 4.3,
+    attackMargin: [0.85, 1.45],
+    approachDepth: 4.8,
     approachSpeed: 1.05,
     netDepth: 2.8,
-    netRush: 0.34,
+    netRush: 0.2,
     serveVolley: 0.07,
     dropRate: 0.14,
     dropBehind: 0.6,
@@ -406,13 +437,13 @@ const BASE = {
       first: {
         inPct: 0.63,
         types: { flat: 0.6, slice: 0.4 },
-        speed: { flat: [189, 6], slice: [173, 6] },
+        speed: { flat: [203, 6], slice: [186, 6] },
         spin: { flat: 1300, slice: 2400 },
         depth: [0.4, 1.2],
         side: [0.4, 0.85],
         dirs: [0.48, 0.12, 0.4],
         minClear: 0.06,
-        err: { dir: 1.5, elev: 0.79, speed: 0.032, spin: 0.08 },
+        err: { dir: 1.4, elev: 0.73, speed: 0.032, spin: 0.08 },
       },
       second: {
         inPct: 0.95,

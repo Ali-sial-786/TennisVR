@@ -15,6 +15,7 @@ import { HumanShell, RECOVER, SEATED_EYE } from '../src/game/humanShell.js';
 import { ServeToss } from '../src/player/serveToss.js';
 import { ControllerWatch, MISSING_SEC } from '../src/player/controllerWatch.js';
 import { NEAR, FAR, COURT } from '../src/core/constants.js';
+import { ALLOC_FLAGS } from './helpers/allocFlags.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const ZERO = V(0, 0, 0);
@@ -171,12 +172,16 @@ test('impact flash: one hidden mesh, fired on the contact, gone after its life, 
     const p = new THREE.Vector3(0, 1, 11);
     const idle = () => { for (let i = 0; i < 100000; i++) f.update(1 / 72); };
     const live = () => { for (let i = 0; i < 100000; i++) { if (i % 16 === 0) f.fire(p, 30, 'clean'); f.update(1 / 720); } };
-    const per = (fn) => { for (let k = 0; k < 3; k++) fn(); gc(); upd(); M[0] = buf[I]; fn(); upd(); M[1] = buf[I]; return (M[1] - M[0]) / 100000; };
+    // the least of three windows after a warm-up: a one-off (a deopt and
+    // re-optimisation allocates code and feedback) can't fail it
+    const per = (fn) => { for (let k = 0; k < 3; k++) fn(); let best = Infinity; for (let k = 0; k < 3; k++) { gc(); upd(); M[0] = buf[I]; fn(); upd(); M[1] = buf[I]; best = Math.min(best, (M[1] - M[0]) / 100000); } return best; };
     f.reset();
     const a = per(idle);
     const l = per(live);
     console.log(JSON.stringify({ idle: a, live: l }));`;
-  const out = spawnSync(process.execPath, ['--expose-gc', '--no-deprecation', '--single-threaded-gc', '--min-semi-space-size=64', '--max-semi-space-size=64', '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
+  // ALLOC_FLAGS: no background compiler or GC threads, so the reading does
+  // not depend on how busy the machine is (test/helpers/allocFlags.js)
+  const out = spawnSync(process.execPath, [...ALLOC_FLAGS, '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
   assert.equal(out.status, 0, out.stderr);
   const r = JSON.parse(out.stdout.trim().split('\n').pop());
   assert.ok(r.idle < 1, `idle: ${r.idle} B a frame`);

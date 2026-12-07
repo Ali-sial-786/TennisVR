@@ -67,6 +67,7 @@ export class StatsMatch extends HeadlessMatch {
       stroke: act.stroke,
       kind: ai.lastHit.kind,
       pressure: ai.lastHit.pressure,
+      forcing: ai.lastHit.forcing,
       mishit: ai.lastHit.mishit,
       from: { x: act.position.x, y: act.position.y, z: act.position.z },
       behind: zs * act.position.z - COURT.halfLength, // m behind own baseline at contact (< 0 inside)
@@ -98,7 +99,8 @@ export class StatsMatch extends HeadlessMatch {
     else if (reason === 'double-fault') ender = { type: 'df', by: other(r.decision.winner) };
     else if (errorEnd && last) {
       const returnOfFirst = shots.length === 2 && shots[0].serve && cur.serveNumber === 1;
-      const forced = reason === 'service-winner' || returnOfFirst || last.pressure >= UNFORCED_P;
+      // (forced by the opponent's ball: not by what the hitter went for)
+      const forced = reason === 'service-winner' || returnOfFirst || last.forcing >= UNFORCED_P;
       ender = { type: forced ? 'forced' : 'unforced', shot: last, by: last.side };
     } else ender = { type: reason, by: r.decision.winner };
     this.x.points.push({ server: r.server, winner: r.decision.winner, reason, serveNumber: cur.serveNumber, shotsIn, ender, nShots: shots.length });

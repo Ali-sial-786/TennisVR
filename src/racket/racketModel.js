@@ -10,9 +10,10 @@
 // sharp up close and MSAA keeps them steady further away; an alpha-tested
 // texture would blur at this distance and break up into shimmer at 2 m.
 //
-// Five draw calls (frame, bumper/grommets, strings, grip, butt cap + collar),
-// about 4.6k triangles. The paint and the grip wrap are canvas textures,
-// created only in a browser so the module imports cleanly in Node.
+// One draw call: five parts (frame, bumper/grommets, strings, grip, butt cap
+// + collar) merged into one mesh, about 5.6k triangles. The paint and the
+// grip wrap are canvas textures, created only in a browser so the module
+// imports cleanly in Node.
 import * as THREE from 'three';
 import { RACKET, HEAD_CENTER_Y } from './racketSpec.js';
 
@@ -553,32 +554,125 @@ function gripTexture(colors) {
   return tex;
 }
 
-// Returns a THREE.Group in the racket frame (5 meshes, 5 draw calls).
+// The parts differ only in colour, roughness, metalness and which texture
+// they wear, so those ride on the vertices of one merged geometry and one
+// MeshStandardMaterial draws them all: one draw per eye instead of five, each
+// of which re-bound the standard program's lights and environment.
+//   color : the part's colour (linear; white under a texture)
+//   aPart : (roughness, metalness, texture: 0 none, 1 frame paint, 2 grip wrap)
+// The fragment shader samples both textures for every fragment (no branch,
+// so the mipmap derivatives are those of a plain textured mesh) and keeps
+// the part's own; the product colour x texture is the same as the five
+// materials' (each part's values are constant over its triangles).
+const RACKET_FRAG_PARS = /* glsl */ `
+uniform sampler2D gripMap;
+varying vec3 vPart;`;
+const RACKET_FRAG_MAP = /* glsl */ `
+#ifdef USE_MAP
+  vec4 paintTexel = texture2D( map, vMapUv );
+  vec4 wrapTexel = texture2D( gripMap, vMapUv );
+  diffuseColor *= vPart.z < 0.5 ? vec4( 1.0 ) : vPart.z < 1.5 ? paintTexel : wrapTexel;
+#endif`;
+
+function racketMaterial(frameMap, gripMap) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, map: frameMap });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.gripMap = { value: gripMap };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aPart;\nvarying vec3 vPart;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = aPart;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + RACKET_FRAG_PARS)
+      .replace('#include <map_fragment>', RACKET_FRAG_MAP)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPart.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPart.y;');
+  };
+  mat.customProgramCacheKey = () => 'tennis-racket-v1';
+  mat.userData.textures = gripMap ? [gripMap] : []; // warmGPU uploads it (it is not a material slot)
+  return mat;
+}
+
+// Concatenate the parts, adding each part's colour and (roughness, metalness,
+// texture) to its vertices.
+function mergeParts(parts) {
+  let nv = 0;
+  let ni = 0;
+  for (const { geometry: g } of parts) {
+    nv += g.attributes.position.count;
+    ni += g.index.count;
+  }
+  const pos = new Float32Array(nv * 3);
+  const nor = new Float32Array(nv * 3);
+  const uv = new Float32Array(nv * 2);
+  const color = new Float32Array(nv * 3);
+  const part = new Float32Array(nv * 3);
+  const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+  const c = new THREE.Color();
+  let v0 = 0;
+  let i0 = 0;
+  for (const { geometry: g, color: hex, roughness, metalness, texture } of parts) {
+    const n = g.attributes.position.count;
+    pos.set(g.attributes.position.array, v0 * 3);
+    nor.set(g.attributes.normal.array, v0 * 3);
+    uv.set(g.attributes.uv.array, v0 * 2);
+    c.set(hex); // sRGB hex -> working (linear) colour, as Material.color does
+    for (let k = v0; k < v0 + n; k++) {
+      color[3 * k] = c.r;
+      color[3 * k + 1] = c.g;
+      color[3 * k + 2] = c.b;
+      part[3 * k] = roughness;
+      part[3 * k + 1] = metalness;
+      part[3 * k + 2] = texture;
+    }
+    const gi = g.index.array;
+    for (let k = 0; k < gi.length; k++) idx[i0 + k] = gi[k] + v0;
+    v0 += n;
+    i0 += gi.length;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  out.setAttribute('aPart', new THREE.BufferAttribute(part, 3));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeBoundingSphere();
+  return out;
+}
+
+// The paint and the grip wrap, painted once per colour scheme and shared:
+// the match builds two rackets in the same colours (yours and the near
+// body's), and each set is a 2048 x 512 + 256 x 1024 canvas to paint and
+// about 6 MB of GPU memory with mipmaps. (Nothing disposes a racket's
+// textures; a disposed texture would simply upload again on its next use.)
+const MAPS = new Map();
+function racketMaps(col) {
+  const key = JSON.stringify(col);
+  let maps = MAPS.get(key);
+  if (!maps) {
+    maps = { frameMap: frameTexture(col), gripMap: gripTexture(col) };
+    MAPS.set(key, maps);
+  }
+  return maps;
+}
+
+// Returns a THREE.Group in the racket frame (one mesh, one draw call).
 // colors: any of DEFAULT_COLORS' keys.
 export function createRacketMesh({ colors = {} } = {}) {
   const col = { ...DEFAULT_COLORS, ...colors };
   const group = new THREE.Group();
   group.name = 'racket';
-  const frameMap = frameTexture(col);
-  const gripMap = gripTexture(col);
-  const std = (opts) => new THREE.MeshStandardMaterial(opts);
-
-  const frame = new THREE.Mesh(
-    buildFrameGeometry(),
-    std({ color: frameMap ? 0xffffff : col.frame, map: frameMap, roughness: 0.3, metalness: 0.1 }),
-  );
-  frame.name = 'frame';
-  const bumper = new THREE.Mesh(buildBumperGeometry(), std({ color: col.bumper, roughness: 0.75, metalness: 0 }));
-  bumper.name = 'bumper';
-  const strings = new THREE.Mesh(buildStringGeometry(), std({ color: col.strings, roughness: 0.5, metalness: 0 }));
-  strings.name = 'strings';
-  const grip = new THREE.Mesh(
-    buildGripGeometry(),
-    std({ color: gripMap ? 0xffffff : col.grip, map: gripMap, roughness: 0.85, metalness: 0 }),
-  );
-  grip.name = 'grip';
-  const cap = new THREE.Mesh(buildCapGeometry(), std({ color: col.cap, roughness: 0.45, metalness: 0.05 }));
-  cap.name = 'cap';
-  group.add(frame, bumper, strings, grip, cap);
+  const { frameMap, gripMap } = racketMaps(col);
+  const geometry = mergeParts([
+    { geometry: buildFrameGeometry(), color: frameMap ? 0xffffff : col.frame, roughness: 0.3, metalness: 0.1, texture: frameMap ? 1 : 0 },
+    { geometry: buildBumperGeometry(), color: col.bumper, roughness: 0.75, metalness: 0, texture: 0 },
+    { geometry: buildStringGeometry(), color: col.strings, roughness: 0.5, metalness: 0, texture: 0 },
+    { geometry: buildGripGeometry(), color: gripMap ? 0xffffff : col.grip, roughness: 0.85, metalness: 0, texture: gripMap ? 2 : 0 },
+    { geometry: buildCapGeometry(), color: col.cap, roughness: 0.45, metalness: 0.05, texture: 0 },
+  ]);
+  const mesh = new THREE.Mesh(geometry, racketMaterial(frameMap, gripMap));
+  mesh.name = 'racket-parts';
+  group.add(mesh);
   return group;
 }

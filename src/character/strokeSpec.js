@@ -46,6 +46,12 @@ export const BODY = Object.freeze({
     serve: Object.freeze({ side: 0.18, forward: 0.42, minY: 2.6, idealY: 2.72, maxY: 2.85 }),
   }),
   maxStretch: 0.45, // extra reach (m) available when lunging; costs accuracy
+  // Full stretch: the most a contact point can lie beyond the comfortable one
+  // (a long last step - an open-stance lunge or a slide - with the pelvis
+  // over the outside foot, the trunk leaning out and the arm long). Only a
+  // defensive "get" is played from out there; how much of it a player uses
+  // is footwork skill (the AI profiles' `reach`).
+  maxReach: 0.9,
 });
 
 // Body facing. yaw is the rotation about +y of a body whose own forward is +z:

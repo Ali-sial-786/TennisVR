@@ -170,8 +170,13 @@ export class BallView {
     };
     this.streak = new THREE.Mesh(
       sg,
-      new THREE.ShaderMaterial({ uniforms: this.streakUniforms, vertexShader: streakVert, fragmentShader: streakFrag, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+      new THREE.ShaderMaterial({ uniforms: this.streakUniforms, vertexShader: streakVert, fragmentShader: streakFrag, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
     );
+    // forceSinglePass: three draws a transparent DoubleSide material twice
+    // (back faces, then front faces), flagging the material for an update
+    // before each draw, so every frame it rebuilt the program parameters
+    // and cache key four times (two eyes). The streak is one flat ribbon
+    // whose triangles never overlap, so one pass draws the same pixels.
     this.streak.frustumCulled = false;
     this.streak.renderOrder = 4;
     this.streak.name = 'ball-streak';

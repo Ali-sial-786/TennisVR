@@ -158,7 +158,9 @@ export class UmpireVoice {
   }
 
   // Speak now, cancelling anything older. Returns false if nothing was said.
-  speak(text, volume = this.volume) {
+  // onEnd (optional): called once when this call ends or fails (not when a
+  // newer call cancels it): GameAudio lifts the crowd's duck with it.
+  speak(text, volume = this.volume, onEnd = null) {
     if (!this.synth || this.state === 'none' || !text) return false;
     try {
       if (!this.voice) this._refreshVoice();
@@ -171,6 +173,14 @@ export class UmpireVoice {
       u.rate = this.rate;
       u.pitch = this.pitch;
       u.volume = Math.max(0, Math.min(1, volume));
+      if (onEnd) {
+        let done = false;
+        u.onend = u.onerror = () => {
+          if (done || this.current !== u) return;
+          done = true;
+          onEnd();
+        };
+      }
       this.current = u;
       const go = () => {
         if (this.current === u) this.synth.speak(u);

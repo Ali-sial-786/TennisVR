@@ -16,9 +16,11 @@
 //   Controls & comfort  Racket hand · Turn · Move toward · Move speed · Play
 //                       (standing / seated) · Recover to centre · Comfort
 //                       vignette · Back
-//   Sound & display     Volume · Umpire voice · Hands (skin tone) · Graphics
-//                       · Back (Graphics shows the tier Auto is on: "Auto ·
-//                       Balanced")
+//   Sound & display     Volume · Sound mix… · Umpire voice · Hands (skin
+//                       tone) · Graphics · Back (Graphics shows the tier Auto
+//                       is on: "Auto · Balanced")
+//   Sound mix           Ball & racket · Crowd · Umpire (levels) · Opponent
+//                       breathing · Back (to Sound & display)
 //   Racket setup        Align to my hand… · Grip roll · Racket tilt · Slide ·
 //                       Swing power · Reset · Back (· result line)
 //   Align to my hand    the instruction · Cancel (the racket-hand trigger captures)
@@ -47,7 +49,7 @@
 // while the menu is open).
 import { SETTING_OPTIONS, formatSetting, cycleSetting, stepSetting } from './settings.js';
 
-export const PAGES = Object.freeze({ main: 'Paused', game: 'Match', comfort: 'Controls & comfort', av: 'Sound & display', racket: 'Racket setup', align: 'Align to my hand' });
+export const PAGES = Object.freeze({ main: 'Paused', game: 'Match', comfort: 'Controls & comfort', av: 'Sound & display', mix: 'Sound mix', racket: 'Racket setup', align: 'Align to my hand' });
 export const MAIN_TITLES = Object.freeze({ paused: 'Paused', warmup: 'Warm-up', matchOver: 'Match over' });
 
 export const ALIGN_TEXT = 'Hold the racket so the strings face the far wall, edge up — then pull the trigger';
@@ -57,13 +59,14 @@ export const ALIGN_TEXT = 'Hold the racket so the strings face the far wall, edg
 export const CONFIRM_S = 4;
 export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm' });
 
-export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1 });
+export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1, sfxVolume: 0.1, crowdVolume: 0.1, voiceVolume: 0.1 });
 
 // (a key the settings table doesn't have is left out)
 const PAGE_KEYS = Object.freeze({
   game: ['mode', 'difficulty', 'surface', 'sets', 'tossAssist'],
   comfort: ['hand', 'turn', 'moveDir', 'moveSpeed', 'stance', 'recover', 'vignette'],
   av: ['volume', 'voice', 'handTone', 'graphics'],
+  mix: ['sfxVolume', 'crowdVolume', 'voiceVolume', 'effort'],
   racket: ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale'],
 });
 const NAV = Object.freeze([
@@ -135,7 +138,7 @@ export class PauseMenu {
       this.close();
       return true;
     }
-    this.go(this.page === 'align' ? 'racket' : 'main');
+    this.go(this.page === 'align' ? 'racket' : this.page === 'mix' ? 'av' : 'main');
     return false;
   }
 
@@ -236,7 +239,10 @@ export class PauseMenu {
       m.setTitle(PAGES.align, 'Racket-hand trigger to set  ·  B / Y to cancel', '');
     } else {
       if (this.page === 'racket') items.push({ id: 'align', label: 'Align to my hand', nav: true });
-      for (const k of PAGE_KEYS[this.page] || []) if (k === 'turn' || k in SETTING_OPTIONS) items.push(this._item(k));
+      for (const k of PAGE_KEYS[this.page] || []) {
+        if (k === 'turn' || k in SETTING_OPTIONS) items.push(this._item(k));
+        if (this.page === 'av' && k === 'volume') items.push({ id: 'page:mix', label: 'Sound mix', nav: true });
+      }
       if (this.page === 'game' && !this.warmupActive()) items.push(this._destructive('restart', this.restartLabel()));
       if (this.page === 'racket') {
         items.push(this._destructive('resetRacket', 'Reset'));

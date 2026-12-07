@@ -358,13 +358,18 @@ the far court is now at least about 0.7 everywhere (it was 0.10 against the
 white lettering); see `docs/dev/STATUS.md`.
 
 **People.** The crowd is the same 975 people on every graphics tier: the
-Performance venue draws them as 28-triangle figures (only the faces the
-court sees), the others as 62-triangle figures with sloped shoulders, a
-neck, bent arms and a smooth round head. Spectators and officials have a
+Performance venue draws them as 30-triangle figures (only the faces the
+court sees), the others as 64-triangle figures with sloped shoulders up to
+the neck, bent arms and a smooth round head. Spectators and officials have a
 face at a distance (eyes, brows, mouth and the hairline painted by the
 shader), and every head in the stadium, crowd and officials, turns toward
-the ball, each person a little differently and some a little late. It is one
-uniform the venue updates each frame: nothing is re-uploaded.
+the ball, each person a little differently and some a little late. Each
+spectator also has a build, a head size and a shirt (plain, striped, a chest
+print, a V-neck, an open shirt, raglan sleeves); some wear sunglasses or a sun
+hat, a few film the match on a phone; when they applaud some clap and some
+wave, and on a big point some stand up and a few wave a flag (no prop is ever
+in the dark rows behind the baselines). It is a few uniforms the venue updates each frame: nothing is
+re-uploaded.
 
 **The boards** are laid out for the headset's resolution: everything you are
 meant to read from the near baseline is at least 0.6° tall (a test computes

@@ -66,6 +66,7 @@ import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK
 import { Callout } from '../ui/callout.js';
 import { formatSetting } from '../ui/settings.js';
 import { MatchStats } from '../ui/matchStats.js';
+import { pointReaction } from '../audio/crowdCues.js';
 
 export const TONES = Object.freeze({
   good: '#d9f23e',
@@ -186,6 +187,7 @@ export class Presenter {
     scene.add(this.sideBoard);
     this._boardVersion = -1;
     this._lastHitAt = -10;
+    this._lastServeKmh = 0; // the serve that started the point (the crowd's "ooh" at a huge ace)
     this.boardRepaints = 0;
 
     // the courtside speed display (its own small texture: it may update
@@ -594,14 +596,20 @@ export class Presenter {
           if (e.server === NEAR && game.nearIsHuman && game.mode !== 'rally') this._hintArmed = true;
           break;
         case 'serveSpeed':
+          this._lastServeKmh = e.kmh || 0;
           if (e.by === NEAR || e.by === FAR) {
             const you = e.by === NEAR && game.nearIsHuman;
             this.speedBoard.set(serveReadout(e.kmh, e.serveNumber, boardName(game.names && game.names[e.by], you)));
           }
           break;
-        case 'decision':
+        case 'decision': {
           this._onDecision(game, e);
+          // a near miss, a huge ace, a long rally lost to an error: the
+          // crowd's "ooh" / "aww" ahead of the game's applause
+          const cue = this.audio && pointReaction(e, this._lastServeKmh);
+          if (cue) this.audio.crowd(cue.kind, cue.level);
           break;
+        }
         case 'matchOver':
           this._matchCard(game, e);
           break;

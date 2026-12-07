@@ -566,15 +566,25 @@ const SCENARIOS = {
     if (!summaryShot) {
       // no match point in the time given: the card from this session's real stats, as tools/shoot.mjs does.
       // Wait for a gap between points: in a real match the card is only painted after match point, never mid-rally.
-      await P.waitFor(`(t) => t.game.state !== 'live' && t.game.state !== 'toss'`, 120000);
-      await P.ev(() => {
-        const t = window.__tvr;
-        t.freeze('summary');
-        t.presenter.callout.clear();
-        const s = t.game.score.snapshot();
-        t.presenter._matchCard(t.game, { winner: 'near', sets: s.sets && s.sets.length ? s.sets : [[6, 3]] });
-        t.presenter.callout.update(0.7, t.camera);
-      });
+      // The check and the freeze are one evaluation: frames run between two
+      // of them, and a serve that started in between put this card's upload
+      // in a live rally (a false "large upload while a ball was in play").
+      const t0 = Date.now();
+      for (;;) {
+        const frozen = await P.ev(() => {
+          const t = window.__tvr;
+          if (t.game.state === 'live' || t.game.state === 'toss') return false;
+          t.freeze('summary');
+          t.presenter.callout.clear();
+          const s = t.game.score.snapshot();
+          t.presenter._matchCard(t.game, { winner: 'near', sets: s.sets && s.sets.length ? s.sets : [[6, 3]] });
+          t.presenter.callout.update(0.7, t.camera);
+          return true;
+        });
+        if (frozen) break;
+        if (Date.now() - t0 > 120000) throw new Error('no gap between points to show the summary card in');
+        await P.sleep(100);
+      }
       await P.sleep(600);
       await P.shot('13-match-summary', "the match summary card (from this session's real stats; the set had not finished)");
       await P.resume();

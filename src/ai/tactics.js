@@ -76,14 +76,26 @@ export function returnPosition(side, serveSide, serveNumber, prof, out) {
 // Rally recovery base for `side` given where the opponent will strike the
 // ball (ox, oz): on the bisector of their down-the-line and cross-court
 // extremes, `depth` m behind the baseline. `positioning` blends from the
-// centre mark (0) to the bisector (1).
-export function recoveryPosition(side, ox, oz, depth, positioning, out) {
+// centre mark (0) to the bisector (1). The extremes are the two corners of
+// this player's court; with `angle` (m from the net, optional) the sharpest
+// reply away from the striker's side is the short angle instead - a ball
+// crossing the sideline that far from the net (it keeps going wider) - for
+// a striker out in a corner (blended in over the first 2.5 m from the
+// centre): the angle of possible replies really is wider on the cross-court
+// side, and a good player shades that way.
+export function recoveryPosition(side, ox, oz, depth, positioning, out, angle = 0) {
   const zs = zSign(side);
   const zBase = zs * (COURT.halfLength + depth);
   // extremes: the two corners of this player's court (a little inside)
   const cz = zs * (COURT.halfLength - 0.3);
   const ex = COURT.singlesHalf - 0.2;
-  let x = bisectorX(ox, oz, -ex, cz, ex, cz, zBase);
+  let x;
+  if (angle > 0) {
+    const k = Math.min(1, Math.abs(ox) / 2.5);
+    const az = zs * (COURT.halfLength - 0.3 + (angle - COURT.halfLength + 0.3) * k);
+    // (the cross extreme on the side away from the striker)
+    x = ox >= 0 ? bisectorX(ox, oz, -ex, az, ex, cz, zBase) : bisectorX(ox, oz, -ex, cz, ex, az, zBase);
+  } else x = bisectorX(ox, oz, -ex, cz, ex, cz, zBase);
   if (!Number.isFinite(x)) x = 0;
   x = Math.max(-COURT.singlesHalf, Math.min(COURT.singlesHalf, x));
   return out.set(x * positioning, 0, zBase);

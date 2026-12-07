@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { NET, netHeightAt } from '../core/constants.js';
 import { REGION, uvRect, ACCENT_UV } from './branding.js';
+import { GLOSS } from './builder.js';
 
 const CELL = 0.042; // mesh square (m)
 const CORD = 0.0032; // cord thickness (m)
@@ -146,8 +147,8 @@ export function addNetHardware(b) {
   // posts with caps, a winder on the right post, and base plates
   for (const sx of [-1, 1]) {
     const x = sx * NET.postX;
-    b.cylinder(x, (NET.postHeight + 0.03) / 2, 0, NET.postRadius, NET.postHeight + 0.03, post, 12, { aoBottom: 0.45, aoHeight: 0.6 });
-    b.cylinder(x, NET.postHeight + 0.04, 0, NET.postRadius * 1.15, 0.025, 0x16271d, 12);
+    b.cylinder(x, (NET.postHeight + 0.03) / 2, 0, NET.postRadius, NET.postHeight + 0.03, post, 12, { aoBottom: 0.45, aoHeight: 0.6, gloss: GLOSS.coated });
+    b.cylinder(x, NET.postHeight + 0.04, 0, NET.postRadius * 1.15, 0.025, 0x16271d, 12, { gloss: GLOSS.coated });
     b.box(x, 0.006, 0, 0.16, 0.012, 0.16, 0x3a3f3c);
     // cord tie from the tape to the post
     b.box(x - sx * 0.03, netHeightAt(x) - 0.01, 0, 0.04, 0.012, 0.012, 0xe8e8e4);
@@ -170,7 +171,7 @@ export function addNetHardware(b) {
   }
   // winder (crank housing + handle) on the right post, facing the near side
   b.box(NET.postX, 0.55, 0.06, 0.06, 0.12, 0.05, 0x101a14);
-  b.box(NET.postX + 0.04, 0.52, 0.1, 0.1, 0.018, 0.018, 0xbfc3c0);
+  b.box(NET.postX + 0.04, 0.52, 0.1, 0.1, 0.018, 0.018, 0xbfc3c0, { gloss: GLOSS.chrome });
   // net side bindings at the posts (vertical white cord)
   for (const sx of [-1, 1]) {
     const x = sx * (NET.postX - 0.02);

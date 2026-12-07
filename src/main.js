@@ -57,10 +57,8 @@ import { Warmup, WARMUP_STORAGE } from './ui/tutorial.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { HumanShell } from './game/humanShell.js';
-import { RobotHuman } from './game/robotHuman.js';
 import { Presenter } from './game/presenter.js';
 import { BroadcastCamera, HeadCamera } from './game/broadcastCamera.js';
-import { FakeXR } from './app/fakeXR.js';
 import { ScoreBug } from './app/scoreBug.js';
 import { disposeObject3D } from './app/dispose.js';
 import {
@@ -83,6 +81,11 @@ const DEBUG = params.has('debug');
 const ROBOT = params.get('robot') === '1' || params.has('fakexr');
 const FIRST_PERSON = params.get('fp') === '1';
 const FAKE_XR = params.has('fakexr');
+// The scripted player and the fake headset are for development and the
+// tools (?robot=1, ?fakexr): their own chunk, fetched only in those modes.
+const DEV_MODULES = ROBOT ? await Promise.all([import('./game/robotHuman.js'), import('./app/fakeXR.js')]) : null;
+const RobotHuman = DEV_MODULES && DEV_MODULES[0].RobotHuman;
+const FakeXR = DEV_MODULES && DEV_MODULES[1].FakeXR;
 const SEED = params.has('seed') ? Number(params.get('seed')) || 1 : (Math.random() * 2 ** 31) | 0;
 const SPEED = Math.max(1, Math.min(16, Number(params.get('speed')) || 1));
 const numParam = (k, lo, hi) => {
@@ -150,7 +153,7 @@ scene.add(rig);
 
 let venueQuality = currentXrTier().venue;
 let world = createWorld(scene, { surface: settings.surface, quality: venueQuality });
-const audio = new GameAudio({ volume: settings.volume, voice: settings.voice });
+const audio = new GameAudio({ volume: settings.volume, voice: settings.voice, sfxVolume: settings.sfxVolume, crowdVolume: settings.crowdVolume, voiceVolume: settings.voiceVolume, effort: settings.effort });
 const input = new XRInput();
 const padWatch = new ControllerWatch(); // a controller gone mid-session: pause and say so
 const vignette = new Vignette(camera);
@@ -158,6 +161,7 @@ vignette.setEnabled(settings.vignette);
 const fade = new FadeScreen(camera);
 
 const menu = new VRMenu({ items: [] });
+menu.renderer = renderer; // a hover change uploads only the rows it repainted
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
@@ -452,6 +456,8 @@ function applySetting(key, value) {
   else if (key === 'vignette') vignette.setEnabled(value);
   else if (key === 'volume') audio.setVolume(value);
   else if (key === 'voice') audio.setVoiceEnabled(value);
+  else if (key === 'sfxVolume' || key === 'crowdVolume' || key === 'voiceVolume') audio.setBusVolume(key, value);
+  else if (key === 'effort') audio.setEffort(value);
   else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed' || key === 'moveDir' || key === 'recover' || key === 'stance') {
     xrShell.applySettings({ [key]: value });
     robotShell.applySettings({ [key]: value });

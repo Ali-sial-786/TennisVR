@@ -1,34 +1,54 @@
 // All game sound, synthesised (no sample files, no network).
 //
 // Every sound is rendered once into PCM by synth.js: banks of a few random
-// variants per kind and intensity tier for hits, bounces, net, wall and
-// steps; long stereo buffers for three sizes of applause, the crowd's
-// vowels (ooh / gasp / groan), the murmur bed; a generated stadium impulse
-// response. That work starts in idle slices as soon as the page loads (it
-// needs no AudioContext), at most a few ms per slice, so nothing long runs
-// once the session has started. At play time an event is one or two buffer
-// sources and a gain into shared, pre-built buses; per-event variety comes
-// from the variant drawn, a small playback-rate and level spread, and the
-// impact's speed, contact, spin, surface and distance.
+// variants per kind and intensity tier for hits, bounces, net, wall, steps
+// and the players' breath on big shots; long stereo buffers for three sizes
+// of applause, the crowd's vowels (ooh / gasp / groan), the murmur bed; a
+// generated stadium impulse response. That work starts in idle slices as
+// soon as the page loads (it needs no AudioContext), at most a few ms per
+// slice, so nothing long runs once the session has started. At play time an
+// event is one or two buffer sources and a gain into shared, pre-built
+// buses; per-event variety comes from the variant drawn, a small
+// playback-rate and level spread, and the impact's speed, contact, spin,
+// surface and distance.
+//
+// Everything you hear is placed in the world, not in your head: the listener
+// is the headset's pose (setListener, each frame the head moved), so turning
+// your head turns the court and the stands with it.
+//   - Ball sounds (hits, bounces, net, wall, breath) go through a pool of 12
+//     HRTF panners with distance attenuation, air absorption and a room send
+//     by distance, and arrive after the time sound takes to travel: the
+//     opponent's hit 24 m away is heard ~70 ms after it is seen.
+//   - The crowd (reactions and the murmur bed) is four stand sections around
+//     you (left, right, ahead, behind; equal-power panners without distance
+//     loss, kept beside / ahead of / behind the listener as you move), fed
+//     from the stereo crowd buffers so the left stand claps on your left
+//     however you turn.
+//   - The umpire's cues come from the chair.
 //
 // Graph (built once in resume()):
-//   voice pool (12): lowpass (air, by distance) -> panner -> sfx ─┐
-//                         └-> send (by distance) -> room ────────┤
-//   crowd reactions -> crowd ──────────(+ a little room)─────────┤
-//   murmur bed -> ambient (hush / unhush) -> crowd               │
-//   umpire cues -> umpire ─────────────(+ room)──────────────────┤
-//   room: ConvolverNode (1.3 s stadium IR) ──────────────────────┤
+//   voice pool (12): lowpass (air) -> HRTF panner -> sfx ──────────┐
+//                        └-> send (by distance) -> sfx room -> room ┤
+//   crowd reactions (or the L/R-swapped input) -> crowd -> duck ─┬─> 4 stand panners ┤
+//   murmur bed (2 layers) -> ambient (hush / unhush) -> crowd    └─> room
+//   umpire cues -> umpire -> chair panner ─────────(+ room)────────┤
+//   room: ConvolverNode (1.3 s stadium IR) ────────────────────────┤
 //   master (volume) -> limiter (compressor, makeup compensated) -> ceiling
 //   (soft clip, never above -1.4 dBFS) -> destination
+// Effects, crowd and umpire each have a level (the Sound mix settings).
 //
-// The umpire speaks through speechSynthesis (speech.js). Where no usable
-// voice exists the calls become non-speech cues: the line-calling beep for
-// Out / Fault, the net-cord sensor's for a Let, the umpire's microphone
-// click for a score, and a PA chime for a game, set or match; the visual
-// callouts carry the words.
+// The umpire speaks through speechSynthesis (speech.js). A line call is
+// immediate; a score call waits (at most HOLD_MAX) for the crowd's reaction
+// to die down, the way a chair umpire waits, and the crowd ducks 6 dB under
+// every call. Where no usable voice exists the calls become non-speech cues:
+// the line-calling beep for Out / Fault, the net-cord sensor's for a Let, the
+// umpire's microphone click for a score, and a PA chime for a game, set or
+// match; the visual callouts carry the words.
 //
 // Nothing touches WebAudio until resume() (call it from a user gesture or the
 // XR session start). Every method is a silent no-op when audio is missing.
+// No per-event closures: a finished source disconnects its gain through one
+// shared handler.
 
 import {
   SR,
@@ -41,6 +61,7 @@ import {
   synthNet,
   synthWall,
   synthStep,
+  synthExhale,
   synthClick,
   synthMicClick,
   synthChime,
@@ -61,6 +82,33 @@ const VOICES = 12; // pooled spatial chains
 const REF_DISTANCE = 3; // m: full level inside this
 const ROLLOFF = 0.6; // inverse law: 24 m -> 3 / (3 + 0.6 * 21) = 0.19 (-14 dB)
 const SLICE_MS = 6; // idle synthesis budget per slice
+const SOUND_SPEED = 343; // m/s: the far baseline's hit arrives ~70 ms after it is seen
+const VOICE_BUSY = 0.4; // s a pooled voice stays reserved after an event starts
+export const HOLD_MAX = 1.3; // s a score call may wait for the crowd to settle
+const SETTLE_DB = -9; // a reaction has settled once its level is this far below its peak
+const DUCK = 0.5; // the crowd under an umpire call (-6 dB)
+// Where the umpire's cues come from: the chair (world/layout.js UMPIRE, at
+// seat-and-head height; copied, so this module needs nothing but WebAudio;
+// test/audio.test.js keeps the two in step).
+export const UMPIRE_AT = Object.freeze({ x: -7.35, y: 2.95, z: 0 });
+// The crowd's four sections: how far out (about the middle of the stands
+// behind the 9.1 x 18.3 m fences) and how high above the listener.
+export const STAND_OUT = Object.freeze({ x: 16, z: 25, up: 4 });
+// stereo crowd -> sections: the left channel is the left stand, the right
+// channel the right stand; the far and near stands get the left and right
+// channels CROWD_LAG later. Four mutually independent signals, so the crowd
+// stays wide whichever way you face (two signals over four stands left one
+// head yaw nearly mono: ear correlation 0.95), and the end stands join a
+// reaction a beat after the sides, as a big crowd does. Level set from
+// offline renders: a reaction keeps its old loudness.
+const SECTION_GAIN = 0.6;
+const CROWD_LAG = 0.21; // s
+// Chromium's HRTF panner (measured against equal-power, 12 azimuths at 6 m):
+// +4 dB at 125-500 Hz, -3 dB at 8-16 kHz on average, and 6.0-6.3 ms of
+// latency. The voices' output is equalised back to flat on average (the
+// direction cues are what is left), and the latency comes off the travel time.
+const HRTF_EQ = { lowHz: 420, lowDb: -4, highHz: 5500, highDb: 3.5 };
+export const HRTF_LATENCY = 0.006;
 
 // Bus levels, set from offline renders at volume 1 (docs/dev/reports/audio.md):
 // a 55 m/s serve at the racket peaks near -5 dBFS, a 35 m/s drive -8, the
@@ -99,6 +147,57 @@ export function airCutoff(d) {
 }
 export function roomSend(d) {
   return clamp(0.12 + 0.011 * d, 0.12, 0.45);
+}
+
+// Linear gain of a player's breath on a big shot: about 14 dB under the
+// hit's loudness (50 ms RMS, measured offline), so it is heard in the
+// hushed stadium but never competes with the ball.
+export function effortGain(speed, serve = false) {
+  return (serve ? 0.05 : 0.04) * (0.75 + 0.25 * clamp((num(speed, 30) - 25) / 25, 0, 1));
+}
+
+// How long the umpire takes to say `text` at rate 0.9 (the duck's length
+// when the engine never reports the end).
+export function speechSeconds(text) {
+  return 0.3 + 0.062 * String(text || '').length;
+}
+
+// Seconds from the start of a crowd reaction ([L, R] PCM) until it has died
+// down: its 50 ms level falls SETTLE_DB under its peak after the peak.
+export function settleSeconds(chans, sr = SR) {
+  const blk = Math.round(0.05 * sr);
+  const n = chans[0].length;
+  const lv = [];
+  let pk = 0;
+  for (let i = 0; i < n; i += blk) {
+    let e = 0;
+    const end = Math.min(n, i + blk);
+    for (const d of chans) for (let q = i; q < end; q++) e += d[q] * d[q];
+    lv.push(e);
+    if (e > lv[pk]) pk = lv.length - 1;
+  }
+  const thr = lv[pk] * Math.pow(10, SETTLE_DB / 10);
+  for (let k = pk; k < lv.length; k++) if (lv[k] < thr) return (k * blk) / sr;
+  return n / sr;
+}
+
+const unit = (v) => clamp(Number.isFinite(Number(v)) ? Number(v) : 1, 0, 1);
+
+function setPos(p, x, y, z) {
+  if (p.positionX) {
+    p.positionX.value = x;
+    p.positionY.value = y;
+    p.positionZ.value = z;
+  } else if (p.setPosition) p.setPosition(x, y, z);
+}
+
+// A finished one-shot lets go of its gain (one handler for every source: no
+// closure per event). `this` is the source node.
+function releaseSource() {
+  const g = this._g;
+  this._g = null;
+  this.onended = null;
+  if (g) g.disconnect();
 }
 
 function audioContextClass() {
@@ -159,9 +258,13 @@ function jobList(seed) {
   });
   add('vocal.gasp', (r) => synthVocal(r, { kind: 'gasp' }));
   add('vocal.groan', (r) => synthVocal(r, { kind: 'groan' }));
-  add('applause.polite', (r, store) => synthApplause(r, store.grains, 'polite'));
+  // two polite applauses: the commonest reaction must not be one recording
+  add('applause.polite', function* (r, store) {
+    return [yield* synthApplause(r, store.grains, 'polite'), yield* synthApplause(r, store.grains, 'polite')];
+  });
   add('applause.big', (r, store) => synthApplause(r, store.grains, 'big'));
   add('vocal.ooh', (r) => synthVocal(r, { kind: 'ooh' }));
+  add('effort', variants(5, (r) => synthExhale(r)));
   return jobs;
 }
 
@@ -171,11 +274,22 @@ const isGen = (x) => x && typeof x.next === 'function' && typeof x[Symbol.iterat
 export class GameAudio {
   // opts: {volume = 0.8, voice = true, context: an existing (Offline)AudioContext
   // (tests, offline renders), seed (buffer synthesis), speech: an UmpireVoice
-  // (tests), prepare: start synthesising in idle time now (default: in a browser)}
-  constructor({ volume = 0.8, voice = true, context = null, seed = 20261, speech = null, prepare } = {}) {
+  // (tests), prepare: start synthesising in idle time now (default: in a browser),
+  // sfxVolume / crowdVolume / voiceVolume (0..1, the Sound mix), effort (the
+  // opponent's breath on big shots), hrtf (false: equal-power ball panning)}
+  constructor({ volume = 0.8, voice = true, context = null, seed = 20261, speech = null, prepare, sfxVolume = 1, crowdVolume = 1, voiceVolume = 1, effort = true, hrtf = true } = {}) {
     this.ctx = null;
     this.volume = clamp(Number.isFinite(volume) ? volume : 0.8, 0, 1);
     this.voiceEnabled = !!voice;
+    this.mix = { sfx: unit(sfxVolume), crowd: unit(crowdVolume), voice: unit(voiceVolume) };
+    this.effort = effort !== false;
+    this.hrtf = hrtf !== false;
+    this._delay = 0; // propagation delay of the voice _voice() just placed (s)
+    this._bounced = true; // a bounce since the last hit (else the next hit is a volley)
+    this._crowdSettleAt = 0; // context time the latest crowd reaction has died down
+    this._settle = new WeakMap(); // crowd buffer -> s from its start to settled
+    this._held = null; // a score call waiting for the crowd {text, kind, timer}
+    this._sayGen = 0;
     this._external = context;
     this._offline = !!(context && typeof context.startRendering === 'function');
     this._rng = makeRng((seed ^ 0x5bd1e995) >>> 0);
@@ -237,7 +351,30 @@ export class GameAudio {
 
   setVoiceEnabled(on) {
     this.voiceEnabled = !!on;
-    if (!on) this.speech.cancel();
+    if (!on) {
+      this._dropHeld();
+      this.speech.cancel();
+    }
+  }
+
+  // One bus of the Sound mix: 'sfx' | 'crowd' | 'voice' (or the setting keys
+  // sfxVolume / crowdVolume / voiceVolume), 0..1.
+  setBusVolume(bus, v) {
+    const k = bus === 'sfxVolume' ? 'sfx' : bus === 'crowdVolume' ? 'crowd' : bus === 'voiceVolume' ? 'voice' : bus;
+    if (!(k in this.mix)) return;
+    this.mix[k] = unit(v);
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (k === 'sfx') {
+      this.sfx.gain.setTargetAtTime(LEVEL.sfx * this.mix.sfx, t, 0.03);
+      this.sfxRoom.gain.setTargetAtTime(this.mix.sfx, t, 0.03);
+    } else if (k === 'crowd') this.crowdBus.gain.setTargetAtTime(LEVEL.crowd * this.mix.crowd, t, 0.03);
+    else this.umpire.gain.setTargetAtTime(LEVEL.umpire * this.mix.voice, t, 0.03);
+  }
+
+  // The players' breath on big shots (the opponent; both players in the exhibition).
+  setEffort(on) {
+    this.effort = !!on;
   }
 
   // Once per frame (or when the head moved). forward / up: unit vectors (world).
@@ -266,6 +403,15 @@ export class GameAudio {
       L.setPosition(px, py, pz);
       L.setOrientation(fx, fy, fz, ux, uy, uz);
     }
+    // the stands stay beside, ahead of and behind you as you move about
+    const S = this.sections;
+    if (S) {
+      const y = py + STAND_OUT.up;
+      setPos(S[0], -STAND_OUT.x, y, pz);
+      setPos(S[1], STAND_OUT.x, y, pz);
+      setPos(S[2], px, y, -STAND_OUT.z);
+      setPos(S[3], px, y, STAND_OUT.z);
+    }
   }
 
   // ------------------------------------------------------------ one-shots --
@@ -273,10 +419,14 @@ export class GameAudio {
   // Racket on ball. Takes the game's 'hit' event as it is, or the old
   // {speed, quality, position}. speed: exit speed (m/s); quality 'sweet' |
   // 'strings' | 'frame' | 'throat' | 'handle'; serve; topspin (rad/s, +top /
-  // -slice); offCentre (m).
+  // -slice); offCentre (m); human (false: a CPU player, who breathes out on
+  // a big shot); stroke ('...Volley', 'overhead'). A hit with no bounce since
+  // the last one is a volley: a punchier block, no brush.
   hit(e = {}) {
-    const t = this._now();
-    if (t < 0) return;
+    const t0 = this._now();
+    if (t0 < 0) return;
+    const volley = !e.serve && (!this._bounced || /volley/i.test(String(e.stroke || '')));
+    this._bounced = false;
     const speed = num(e.speed, 20);
     const qual = e.quality === 'throat' || e.quality === 'handle' ? 'frame' : e.quality === 'strings' || e.quality === 'frame' ? e.quality : 'sweet';
     const serve = !!e.serve;
@@ -290,12 +440,14 @@ export class GameAudio {
     const r = this._rng;
     const n0 = this.stats.nodes;
     const out = this._voice(e.position);
+    const t = t0 + this._delay;
     // the Play style turned a near miss or a frame touch into this hit: a
     // duller, softer pop than a clean one (the hand feels a dull thud too)
     const a = e.assist;
     const rescued = !!(a && (a.kind === 'rescue' || a.converted));
     let gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym()) * (rescued ? 0.85 : 1);
     let rate = 1 + 0.025 * r.sym() + 0.03 * (energy - 0.5);
+    if (volley) rate *= 0.965; // a blocked ball: shorter dwell, a lower, drier "pock"
     if (e.quality === 'handle') rate *= 0.86;
     else if (e.quality === 'throat') rate *= 0.93;
     // off the centre of the strings: lower and less clean, with a little of
@@ -305,7 +457,7 @@ export class GameAudio {
     gain *= 1 - 0.12 * off;
     // a brushed contact (heavy topspin or slice): a hiss that leads the pop
     const spin = Math.abs(num(e.topspin, 0));
-    const brush = qual === 'frame' || rescued ? 0 : clamp((spin - 110) / 260, 0, 1);
+    const brush = qual === 'frame' || rescued || volley ? 0 : clamp((spin - 110) / 260, 0, 1);
     const lead = brush > 0.05 ? 0.003 + 0.005 * brush : 0;
     this._play(buf, t + lead, gain * (1 - 0.18 * brush), rate, out);
     if (lead) {
@@ -315,6 +467,13 @@ export class GameAudio {
     if (off > 0.25) {
       const f = this._pick('hit.frame.0');
       if (f) this._play(f, t + lead, gain * 0.3 * off, 1.08 + 0.03 * r.sym(), out);
+    }
+    // the CPU player's breath on a big shot: an unvoiced "hhuh" from the
+    // contact, starting just as the ball leaves (no grunt)
+    if (this.effort && e.human === false && qual !== 'frame') {
+      const big = serve ? 0.85 : clamp((speed - 27) / 12, 0, 1) * 0.6;
+      const x = big > 0 && r() < big && this._pick('effort');
+      if (x) this._play(x, Math.max(t0, t - 0.015), effortGain(speed, serve) * (1 + 0.1 * r.sym()), 1 + 0.05 * r.sym(), out);
     }
     this.stats.lastEventNodes = this.stats.nodes - n0;
   }
@@ -328,21 +487,23 @@ export class GameAudio {
     if (t < 0 || speed < 0.25) return;
     if (t - this._lastBounce < 0.02) return; // a rolling ball can report many tiny bounces
     this._lastBounce = t;
+    this._bounced = true;
     const surface = e.surface === 'clay' || e.surface === 'grass' ? e.surface : 'hard';
     const buf = this._pick(`bounce.${surface}.${speed < 4.5 ? 0 : 1}`);
     if (!buf) return;
     const n0 = this.stats.nodes;
     const r = this._rng;
     const out = this._voice(e.position);
+    const td = t + this._delay;
     const gain = bounceGain(speed, surface) * (1 + 0.1 * r.sym());
-    this._play(buf, t, gain, 1 + 0.04 * r.sym() + 0.02 * (clamp(speed / 10, 0, 1) - 0.5), out);
+    this._play(buf, td, gain, 1 + 0.04 * r.sym() + 0.02 * (clamp(speed / 10, 0, 1) - 0.5), out);
     // clay: a fast, flat ball skids and the grit hisses
     const v = e.velocity;
     if (surface === 'clay' && v && Number.isFinite(v.x) && Number.isFinite(v.z)) {
       const h = Math.hypot(v.x, v.z);
       const slide = clamp((h - 10) / 16, 0, 1) * clamp(h / Math.max(1, speed) / 2.5 - 0.5, 0, 1);
       const s = slide > 0.05 && this._pick('slide');
-      if (s) this._play(s, t + 0.002, gain * 0.55 * slide, 1 + 0.05 * r.sym(), out);
+      if (s) this._play(s, td + 0.002, gain * 0.55 * slide, 1 + 0.05 * r.sym(), out);
     }
     this.stats.lastEventNodes = this.stats.nodes - n0;
   }
@@ -358,7 +519,8 @@ export class GameAudio {
     if (!buf) return;
     const loud = 0.2 + 0.8 * clamp(num(speed, 15) / 30, 0, 1);
     const n0 = this.stats.nodes;
-    this._play(buf, t, (k === 'post' ? 0.45 : k === 'tape' ? 0.55 : 0.6) * loud * (1 + 0.08 * this._rng.sym()), 1 + 0.03 * this._rng.sym(), this._voice(position));
+    const out = this._voice(position);
+    this._play(buf, t + this._delay, (k === 'post' ? 0.45 : k === 'tape' ? 0.55 : 0.6) * loud * (1 + 0.08 * this._rng.sym()), 1 + 0.03 * this._rng.sym(), out);
     this.stats.lastEventNodes = this.stats.nodes - n0;
   }
 
@@ -372,7 +534,8 @@ export class GameAudio {
     const buf = this._pick('wall');
     if (!buf) return;
     const n0 = this.stats.nodes;
-    this._play(buf, t, (0.12 + 0.5 * clamp(speed / 25, 0, 1)) * (1 + 0.1 * this._rng.sym()), 1 + 0.04 * this._rng.sym(), this._voice(e.position));
+    const out = this._voice(e.position);
+    this._play(buf, t + this._delay, (0.12 + 0.5 * clamp(speed / 25, 0, 1)) * (1 + 0.1 * this._rng.sym()), 1 + 0.04 * this._rng.sym(), out);
     this.stats.lastEventNodes = this.stats.nodes - n0;
   }
 
@@ -385,11 +548,12 @@ export class GameAudio {
     const k = clamp(num(intensity, 0.5), 0, 1);
     const s = surface === 'clay' || surface === 'grass' ? surface : 'hard';
     const out = this._voice(position);
+    const td = t + this._delay;
     const buf = this._pick(`step.${s}`);
-    if (buf) this._play(buf, t, 0.12 * k, 1 + 0.05 * this._rng.sym(), out);
+    if (buf) this._play(buf, td, 0.12 * k, 1 + 0.05 * this._rng.sym(), out);
     if (s === 'hard' && k > 0.6) {
       const q = this._pick('step.squeak');
-      if (q) this._play(q, t, 0.05 * k, 1 + 0.06 * this._rng.sym(), out);
+      if (q) this._play(q, td, 0.05 * k, 1 + 0.06 * this._rng.sym(), out);
     }
   }
 
@@ -422,23 +586,30 @@ export class GameAudio {
       gain = size === 'big' ? 0.85 + 0.15 * lv : size === 'good' ? 0.75 + 0.4 * lv : 0.8 + 0.5 * lv;
     } else if (kind === 'gasp' || kind === 'ooh' || kind === 'groan') {
       buf = this._pick(`vocal.${kind}`);
-      gain = kind === 'groan' ? 0.34 : kind === 'ooh' ? 0.36 : 0.3;
+      gain = (kind === 'groan' ? 0.34 : kind === 'ooh' ? 0.36 : 0.3) * (0.55 + 0.6 * lv);
     } else return;
     this.unhush(t + 0.05); // reactions bring the murmur back
     if (!buf) return; // still being synthesised
     const n0 = this.stats.nodes;
-    this._play(buf, t, gain, 1 + 0.03 * r.sym(), this.crowdBus);
+    const rate = 1 + 0.03 * r.sym();
+    // half the time the mirror image: the other stand leads the reaction
+    this._play(buf, t, gain, rate, r() < 0.5 ? this.crowdBus : this.crowdSwap);
+    const settle = this._settle.get(buf);
+    if (settle !== undefined) this._crowdSettleAt = Math.max(this._crowdSettleAt, t + settle / rate);
     this.stats.lastEventNodes = this.stats.nodes - n0;
   }
 
   // Hush the murmur before a serve. It comes back with the next reaction,
   // unhush(), or after `seconds`.
+  // A held score call is spoken now: the next point is about to start.
   hush(seconds = 12) {
+    this.flushHeld();
     const t = this._now();
     if (t < 0) return;
-    const g = this.ambientDuck.gain;
-    g.cancelScheduledValues(t);
-    g.setTargetAtTime(0.25, t, 0.6);
+    for (const n of [this.ambientDuck, this.ambientSwap]) {
+      n.gain.cancelScheduledValues(t);
+      n.gain.setTargetAtTime(0.25, t, 0.6);
+    }
     clearTimeout(this._hushTimer);
     if (!this._offline && seconds > 0) this._hushTimer = setTimeout(() => this.unhush(), seconds * 1000);
   }
@@ -447,29 +618,96 @@ export class GameAudio {
     if (!this.ctx) return;
     const t = at ?? this.ctx.currentTime;
     clearTimeout(this._hushTimer);
-    const g = this.ambientDuck.gain;
-    g.cancelScheduledValues(t);
-    g.setTargetAtTime(1, t, 0.5);
+    for (const n of [this.ambientDuck, this.ambientSwap]) {
+      n.gain.cancelScheduledValues(t);
+      n.gain.setTargetAtTime(1, t, 0.5);
+    }
   }
 
   // ---------------------------------------------------------------- voice --
 
   // Umpire call. Spoken by speechSynthesis when a voice exists (each call
-  // cancels any older one still speaking); otherwise a non-speech cue.
+  // cancels any older one still speaking); otherwise a non-speech cue. A line
+  // call (Out, Fault, Let) goes at once. A score call waits, at most
+  // HOLD_MAX, until the crowd's latest reaction has died down (SETTLE_DB
+  // under its peak), as a chair umpire does; the next serve's hush()
+  // speaks it at once if it is still waiting. The crowd ducks under the call.
   say(text) {
-    if (!this.voiceEnabled || !text || this.volume <= 0) return;
-    try {
-      if (this.speech.available && this.speech.speak(text, clamp(this.volume, 0, 1))) return;
-    } catch {
-      /* fall through to the cue */
+    if (!this.voiceEnabled || !text || this.volume <= 0 || this.mix.voice <= 0) return;
+    const kind = callKind(text);
+    this._dropHeld();
+    const wait = kind === 'line' || !this.ctx ? 0 : Math.min(HOLD_MAX, this._crowdSettleAt - this.ctx.currentTime);
+    if (wait > 0.08) {
+      if (this._offline) return this._sayNow(text, kind, wait); // offline: the cue is scheduled ahead
+      const held = { text, kind, timer: null };
+      held.timer = setTimeout(() => {
+        if (this._held !== held) return;
+        this._held = null;
+        this._sayNow(text, kind, 0);
+      }, wait * 1000);
+      this._held = held;
+      return;
     }
-    this.cue(callKind(text), text);
+    this._sayNow(text, kind, 0);
+  }
+
+  // Speak a held score call now (the next point is starting).
+  flushHeld() {
+    const h = this._held;
+    if (!h) return;
+    this._dropHeld();
+    this._sayNow(h.text, h.kind, 0);
+  }
+
+  // The call waiting for the crowd, if any (tests, the presenter).
+  get heldCall() {
+    return this._held ? this._held.text : null;
+  }
+
+  _dropHeld() {
+    if (!this._held) return;
+    clearTimeout(this._held.timer);
+    this._held = null;
+  }
+
+  _sayNow(text, kind, after) {
+    let spoken = false;
+    if (after <= 0) {
+      try {
+        const gen = ++this._sayGen;
+        spoken = !!(this.speech.available && this.speech.speak(text, clamp(this.volume * this.mix.voice, 0, 1), () => gen === this._sayGen && this._unduck()));
+      } catch {
+        spoken = false; // fall through to the cue
+      }
+    }
+    if (!spoken) this.cue(kind, text, after);
+    this._duck(after, spoken ? speechSeconds(text) : kind === 'line' ? 0.35 : kind === 'score' ? 0.5 : 1.1);
+  }
+
+  // The crowd under the umpire: down 6 dB for the call, back over ~1 s.
+  _duck(after, seconds) {
+    if (!this.ctx || !this.crowdDuck) return;
+    const t = this.ctx.currentTime + Math.max(0, after);
+    const g = this.crowdDuck.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(DUCK, t, 0.07);
+    g.setTargetAtTime(1, t + seconds, 0.35);
+  }
+
+  _unduck() {
+    if (!this.ctx || !this.crowdDuck) return;
+    const t = this.ctx.currentTime;
+    const g = this.crowdDuck.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(1, t, 0.3);
   }
 
   // The non-speech umpire: kind 'line' | 'score' | 'game' | 'set' | 'match'.
-  cue(kind, text = '') {
-    const t = this._now();
-    if (t < 0) return;
+  // after: seconds from now.
+  cue(kind, text = '', after = 0) {
+    const t0 = this._now();
+    if (t0 < 0) return;
+    const t = t0 + Math.max(0, num(after, 0));
     if (kind === 'line') {
       const short = /^let\b/i.test(String(text));
       const b = this.buffers[short ? 'beepShort' : 'beep'];
@@ -550,9 +788,15 @@ export class GameAudio {
     let out;
     if (v instanceof Float32Array) out = make([v]);
     else if (name === 'grains') out = null; // only used by the applause synthesis
-    else if (name === 'room' || name === 'murmur' || /^applause\.(polite|big)$|^vocal\./.test(name)) out = make(v); // one stereo buffer
-    else if (name === 'applause.good') out = v.map((st) => make(st)); // stereo variants
+    else if (name === 'room' || name === 'murmur' || name === 'applause.big' || /^vocal\./.test(name)) out = make(v); // one stereo buffer
+    else if (name === 'applause.good' || name === 'applause.polite') out = v.map((st) => make(st)); // stereo variants
     else out = v.map((m) => make([m])); // mono variants
+    if (name === 'murmur') this.buffers['murmur.rev'] = make(v.map((d) => d.slice().reverse()));
+    if (out && /^applause\.|^vocal\./.test(name)) {
+      // how long each crowd reaction takes to die down (held score calls)
+      if (Array.isArray(out)) out.forEach((b, i) => this._settle.set(b, settleSeconds(v[i])));
+      else this._settle.set(out, settleSeconds(v));
+    }
     if (name !== 'grains') delete this.pcm[name];
     if (out) this.buffers[name] = out;
     if (name === 'room' && this.convolver) this.convolver.buffer = out;
@@ -599,24 +843,109 @@ export class GameAudio {
     this.limiter = limiter;
 
     this.sfx = c.createGain();
-    this.sfx.gain.value = LEVEL.sfx;
+    this.sfx.gain.value = LEVEL.sfx * this.mix.sfx;
     this.sfx.connect(this.master);
     this.roomIn = c.createGain();
     this.roomIn.gain.value = LEVEL.room;
     this.convolver = c.createConvolver();
     this.convolver.normalize = false;
     this.roomIn.connect(this.convolver).connect(this.master);
+    // the effects' sends to the room follow the effects level
+    this.sfxRoom = c.createGain();
+    this.sfxRoom.gain.value = this.mix.sfx;
+    this.sfxRoom.connect(this.roomIn);
+
+    // HRTF where the browser has it (Chromium: one 256-point FFT convolution
+    // per 128-frame block and panner, cheap), equalised back to flat
+    this.hrtfActive = false;
+    if (this.hrtf) {
+      try {
+        const probe = c.createPanner();
+        probe.panningModel = 'HRTF';
+        this.hrtfActive = probe.panningModel === 'HRTF';
+      } catch {
+        this.hrtfActive = false;
+      }
+    }
+    const hrtfEq = (into) => {
+      const lo = c.createBiquadFilter();
+      lo.type = 'lowshelf';
+      lo.frequency.value = HRTF_EQ.lowHz;
+      lo.gain.value = HRTF_EQ.lowDb;
+      const hi = c.createBiquadFilter();
+      hi.type = 'highshelf';
+      hi.frequency.value = HRTF_EQ.highHz;
+      hi.gain.value = HRTF_EQ.highDb;
+      lo.connect(hi).connect(into);
+      return lo;
+    };
+
+    // crowd: reactions -> crowd (level) -> duck (under the umpire) -> four
+    // stand sections around the listener (HRTF: ahead and behind stay
+    // apart, so the crowd is as wide whichever way you face), and a little room
     this.crowdBus = c.createGain();
-    this.crowdBus.gain.value = LEVEL.crowd;
-    this.crowdBus.connect(this.master);
+    this.crowdBus.gain.value = LEVEL.crowd * this.mix.crowd;
+    this.crowdDuck = c.createGain();
+    this.crowdBus.connect(this.crowdDuck);
     const cs = c.createGain();
     cs.gain.value = LEVEL.crowdSend;
-    this.crowdBus.connect(cs).connect(this.roomIn);
+    this.crowdDuck.connect(cs).connect(this.roomIn);
+    this.sections = null;
+    this.crowdSwap = this.crowdBus;
+    if (c.createChannelSplitter && c.createChannelMerger) {
+      const split = c.createChannelSplitter(2);
+      this.crowdDuck.connect(split);
+      const sec = [];
+      const secOut = this.hrtfActive ? hrtfEq(this.master) : this.master;
+      for (let i = 0; i < 4; i++) {
+        const p = c.createPanner();
+        p.panningModel = this.hrtfActive ? 'HRTF' : 'equalpower';
+        p.distanceModel = 'linear';
+        p.refDistance = 1;
+        p.maxDistance = 10000;
+        p.rolloffFactor = 0; // direction only: a stand is as loud wherever you stand
+        p.connect(secOut);
+        sec.push(p);
+      }
+      // left -> left stand, right -> right stand; both, later, -> far and near stands
+      const late = c.createDelay(1);
+      late.delayTime.value = CROWD_LAG;
+      const splitLate = c.createChannelSplitter(2);
+      this.crowdDuck.connect(late).connect(splitLate);
+      const feed = (sp, out, p) => {
+        const g = c.createGain();
+        g.gain.value = SECTION_GAIN;
+        sp.connect(g, out);
+        g.connect(p);
+      };
+      feed(split, 0, sec[0]);
+      feed(split, 1, sec[1]);
+      feed(splitLate, 0, sec[2]);
+      feed(splitLate, 1, sec[3]);
+      this.sections = sec;
+      // the mirror input: a reaction (or murmur layer) led by the other stand
+      const sw = c.createChannelSplitter(2);
+      const mg = c.createChannelMerger(2);
+      sw.connect(mg, 0, 1);
+      sw.connect(mg, 1, 0);
+      mg.connect(this.crowdBus);
+      this.crowdSwap = sw;
+    } else this.crowdDuck.connect(this.master);
     this.ambientDuck = c.createGain();
     this.ambientDuck.connect(this.crowdBus);
+    this.ambientSwap = c.createGain();
+    this.ambientSwap.connect(this.crowdSwap);
+
+    // umpire: from the chair, and the room
     this.umpire = c.createGain();
-    this.umpire.gain.value = LEVEL.umpire;
-    this.umpire.connect(this.master);
+    this.umpire.gain.value = LEVEL.umpire * this.mix.voice;
+    const chair = c.createPanner();
+    chair.panningModel = 'equalpower';
+    chair.distanceModel = 'linear';
+    chair.rolloffFactor = 0; // the PA carries it: level as set, direction from the chair
+    setPos(chair, UMPIRE_AT.x, UMPIRE_AT.y, UMPIRE_AT.z);
+    this.umpire.connect(chair).connect(this.master);
+    this.chair = chair;
     const us = c.createGain();
     us.gain.value = LEVEL.umpireSend;
     this.umpire.connect(us).connect(this.roomIn);
@@ -624,7 +953,9 @@ export class GameAudio {
     this.ui.gain.value = 0.5;
     this.ui.connect(this.master);
 
-    // spatial voice pool: air (lowpass) -> panner -> sfx, and a room send
+    // spatial voice pool: air (lowpass) -> HRTF panner -> (HRTF EQ) -> sfx, and a room send
+    const spatialOut = this.hrtfActive ? hrtfEq(this.sfx) : this.sfx;
+    this.hrtfEq = this.hrtfActive ? spatialOut : null;
     this.voices = [];
     for (let i = 0; i < VOICES; i++) {
       const f = c.createBiquadFilter();
@@ -632,24 +963,27 @@ export class GameAudio {
       f.frequency.value = 19000;
       f.Q.value = 0.5;
       const p = c.createPanner();
-      p.panningModel = 'equalpower';
+      p.panningModel = this.hrtfActive ? 'HRTF' : 'equalpower';
       p.distanceModel = 'inverse';
       p.refDistance = REF_DISTANCE;
       p.rolloffFactor = ROLLOFF;
       p.maxDistance = 80;
       const s = c.createGain();
       s.gain.value = roomSend(0);
-      f.connect(p).connect(this.sfx);
-      f.connect(s).connect(this.roomIn);
-      this.voices.push({ input: f, filter: f, panner: p, send: s });
+      f.connect(p).connect(spatialOut);
+      f.connect(s).connect(this.sfxRoom);
+      // x, y, z: where it last played (the next event takes the free voice
+      // nearest its position, so an HRTF panner barely has to cross-fade)
+      this.voices.push({ input: f, filter: f, panner: p, send: s, busy: -1, x: 0, y: 1, z: 12 });
     }
     // non-spatial one-shots
     const df = c.createGain();
     const ds = c.createGain();
     ds.gain.value = roomSend(1);
     df.connect(this.sfx);
-    df.connect(ds).connect(this.roomIn);
+    df.connect(ds).connect(this.sfxRoom);
     this.dry = df;
+    this.setListener({ x: this._lx, y: this._ly, z: this._lz }, { x: 0, y: 0, z: -1 }, { x: 0, y: 1, z: 0 });
 
     // whatever is already synthesised becomes buffers now; the rest as it lands
     for (const name of Object.keys(this.pcm)) this._toBuffer(name);
@@ -680,42 +1014,76 @@ export class GameAudio {
     g.gain.value = gain;
     src.connect(g).connect(out);
     src.start(t);
-    src.onended = () => g.disconnect();
+    src._g = g;
+    src.onended = releaseSource;
     this.stats.nodes += 2;
     return src;
   }
 
-  // Input node for a one-shot at `position` (null -> not spatial).
+  // Input node for a one-shot at `position` (null -> not spatial). Takes the
+  // free pooled voice that last played nearest `position` (else the one
+  // freed soonest), places it, and sets this._delay to the sound's travel
+  // time (less what the HRTF panner already delays it).
   _voice(position) {
+    this._delay = 0;
     if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) return this.dry;
-    const v = this.voices[this._voiceIdx];
-    this._voiceIdx = (this._voiceIdx + 1) % VOICES;
-    const p = v.panner;
-    if (p.positionX) {
-      p.positionX.value = position.x;
-      p.positionY.value = position.y;
-      p.positionZ.value = position.z;
-    } else p.setPosition(position.x, position.y, position.z);
-    const dx = position.x - this._lx, dy = position.y - this._ly, dz = position.z - this._lz;
+    const px = position.x, py = position.y, pz = position.z;
+    const now = this.ctx.currentTime;
+    const V = this.voices;
+    let best = -1;
+    let bestD = Infinity;
+    let soonest = 0;
+    for (let i = 0; i < V.length; i++) {
+      const w = V[i];
+      if (w.busy > now) {
+        if (w.busy < V[soonest].busy || V[soonest].busy <= now) soonest = i;
+        continue;
+      }
+      const ex = w.x - px, ey = w.y - py, ez = w.z - pz;
+      const d2 = ex * ex + ey * ey + ez * ez;
+      if (d2 < bestD) {
+        bestD = d2;
+        best = i;
+      }
+    }
+    const v = V[best >= 0 ? best : soonest];
+    this._voiceIdx = best >= 0 ? best : soonest;
+    setPos(v.panner, px, py, pz);
+    v.x = px;
+    v.y = py;
+    v.z = pz;
+    const dx = px - this._lx, dy = py - this._ly, dz = pz - this._lz;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     v.filter.frequency.value = airCutoff(d);
     v.send.gain.value = roomSend(d);
+    // the HRTF panner is already 6 ms late: that much of the travel time is spent
+    this._delay = Math.max(0, d / SOUND_SPEED - (this.hrtfActive ? HRTF_LATENCY : 0));
+    v.busy = now + this._delay + VOICE_BUSY;
     return v.input;
   }
 
+  // The murmur bed: two layers of the 8 s loop, one played backwards (its
+  // syllables are symmetric, so it sounds the same) and mirrored, at rates
+  // 4 % apart from random points, so the bed never repeats as one loop.
   _startAmbient(t) {
     this._wantAmbient = true;
     const buf = this.buffers.murmur;
+    const rev = this.buffers['murmur.rev'];
     if (this._ambient || !buf) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(LEVEL.murmur, t + 2);
-    src.connect(g).connect(this.ambientDuck);
-    src.start(t, this._rng() * 4);
-    this._ambient = { src, g };
+    const layer = (b, rate, into) => {
+      const src = this.ctx.createBufferSource();
+      src.buffer = b;
+      src.loop = true;
+      src.playbackRate.value = rate;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(LEVEL.murmur * (rev ? Math.SQRT1_2 : 1), t + 2);
+      src.connect(g).connect(into);
+      src.start(t, this._rng() * b.duration);
+      return { src, g };
+    };
+    this._ambient = [layer(buf, 0.98, this.ambientDuck)];
+    if (rev) this._ambient.push(layer(rev, 1.02, this.ambientSwap));
   }
 
   _stopAmbient(t) {
@@ -723,9 +1091,11 @@ export class GameAudio {
     const a = this._ambient;
     if (!a) return;
     this._ambient = null;
-    a.g.gain.cancelScheduledValues(t);
-    a.g.gain.setTargetAtTime(0, t, 0.4);
-    a.src.stop(t + 2.5);
+    for (const l of a) {
+      l.g.gain.cancelScheduledValues(t);
+      l.g.gain.setTargetAtTime(0, t, 0.4);
+      l.src.stop(t + 2.5);
+    }
   }
 }
 

@@ -64,6 +64,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   tossAssist: true,
   volume: 0.8,
   voice: true,
+  // The Sound mix (src/audio/audio.js): each bus's level under the master
+  // volume, 100 % = the mix as designed; and the CPU player's breath on big
+  // shots (an unvoiced exhale, never a grunt).
+  sfxVolume: 1,
+  crowdVolume: 1,
+  voiceVolume: 1,
+  effort: true,
   graphics: 'auto',
 });
 
@@ -183,6 +190,10 @@ export const SETTING_OPTIONS = Object.freeze({
   tossAssist: { type: 'bool', label: 'Toss assist' },
   volume: { type: 'range', label: 'Volume', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   voice: { type: 'bool', label: 'Umpire voice' },
+  sfxVolume: { type: 'range', label: 'Ball & racket', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
+  crowdVolume: { type: 'range', label: 'Crowd', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
+  voiceVolume: { type: 'range', label: 'Umpire', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
+  effort: { type: 'bool', label: 'Opponent breathing' },
   // The headset's frame rate, sharpness and venue detail (tiers in
   // src/app/perfGovernor.js). 'auto' starts from what this device held last
   // time and steps down by itself if the frame rate can't be held.

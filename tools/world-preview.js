@@ -85,6 +85,11 @@ const views = {
   bench: { pos: [-5.2, 1.6, 5.6], look: [-8.1, 0.8, 1.6], fov: 55 }, // players' bench, cooler, towel rack
   overhead: { pos: [-7.2, 7.5, 0.01], look: [-7.2, 0, 0], fov: 55 }, // the chair and benches from above (baked contact shadows)
   umpire: { pos: [-4.6, 1.7, -2.8], look: [-7.4, 1.7, 0.2], fov: 55 }, // the umpire chair from the far court
+  front: { pos: [-2, 1.7, 7], look: [-11.5, 4.3, 4.2], fov: 24 }, // the side stand's front rows, zoomed (about headset density at 10 m)
+  kid: { pos: [5.0, 1.45, 2.3], look: [6.95, 0.55, 0.6], fov: 42 }, // a kneeling ball kid by the net post
+  photog: { pos: [4.3, 1.5, -14.6], look: [6.6, 0.6, -17.7], fov: 45 }, // the photographers' pit
+  screen: { pos: [-3.5, 1.7, -12], look: [-9.1, 1.4, -12], fov: 60 }, // a side windscreen and the apron, close
+  high: { pos: [0, 14, 19], look: [0, 0, -2], fov: 55 }, // high view down the court (surface blotches)
 };
 const v = views[view] || views.baseline;
 camera.position.fromArray(v.pos);
@@ -94,7 +99,6 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.fromArray(v.look);
 controls.update();
 
-if (q.get('cheer')) world.cheer(1);
 let puffT = 0;
 
 let last = performance.now();
@@ -116,6 +120,7 @@ function frame() {
     puffT = 0.5;
     world.addBounceMark(new THREE.Vector3(3.2, 0, 10.9), 26, new THREE.Vector3(0.5, -4, 20));
   }
+  if (q.get('cheer')) world.cheer(+q.get('cheer') || 1); // ?cheer=1 holds a big point's ovation (0.5: applause)
   world.update(dt, time);
   if (view === 'side') {
     // fast ball frozen mid-flight: fake the previous position so the streak shows

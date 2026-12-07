@@ -1,0 +1,215 @@
+// Graphics round 3, checked without a GPU: the crowd's sloped-shoulder
+// figure within its per-tier triangle budget, the variety each person gets
+// (build, traits, shirt patterns, props) and where props may appear (never
+// in the dark rows behind the baselines), the big-point stand-up, the
+// shader patches landing in three's real chunks, the props' gloss classes,
+// and no new shader program anywhere in the venue.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as THREE from 'three';
+import { installFakeDom } from './helpers/fakeDom.js';
+import { MeshBuilder, GLOSS } from '../src/world/builder.js';
+import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL } from '../src/world/crowd.js';
+import { createStadium, createVenueMaterial, screenLogos, LOGO_TINT } from '../src/world/stadium.js';
+import { addUmpireChair, addBench } from '../src/world/furniture.js';
+import { addNetHardware } from '../src/world/net.js';
+import { BENCHES, inSightBlock } from '../src/world/layout.js';
+
+installFakeDom();
+
+const seats = [];
+createStadium({ quality: 'high', atlas: null }).build(new MeshBuilder(), seats);
+const hi = createCrowd(seats, { quality: 'high' });
+const lo = createCrowd(seats, { quality: 'low' });
+const attr = (c, name) => c.mesh.geometry.attributes[name];
+
+test('crowd: 64 / 30 triangles a person, within +6k of the 62 / 28 it was, the Performance tier still under half', () => {
+  const tris = (c) => (c.mesh.geometry.attributes.position.count / 3) * c.count;
+  assert.equal(attr(hi, 'position').count / 3, CROWD_TRIS.full);
+  assert.equal(attr(lo, 'position').count / 3, CROWD_TRIS.lite);
+  assert.equal(hi.count, 975);
+  assert.ok(tris(hi) - hi.count * 62 <= 6000, `high +${tris(hi) - hi.count * 62}`);
+  assert.ok(tris(lo) - lo.count * 28 <= 6000, `low +${tris(lo) - lo.count * 28}`);
+  assert.ok(tris(lo) < tris(hi) * 0.5, `low ${tris(lo)} vs high ${tris(hi)}`);
+  // one instanced draw either way
+  assert.ok(hi.mesh.isInstancedMesh && lo.mesh.isInstancedMesh);
+});
+
+test('crowd: the torso is a sloped-shoulder prism wound outward, the shoulders below the neck', () => {
+  const p = attr(hi, 'position');
+  const n = attr(hi, 'normal');
+  const info = attr(hi, 'cInfo');
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  let torso = 0;
+  let topW = 0;
+  let neckW = Infinity;
+  for (let i = 0; i < p.count; i += 3) {
+    // torso: shirt part (0), no arm, body group 1
+    if (info.getX(i) !== 0 || info.getY(i) !== 0 || info.getZ(i) !== 1) continue;
+    torso++;
+    a.fromBufferAttribute(p, i);
+    b.fromBufferAttribute(p, i + 1);
+    c.fromBufferAttribute(p, i + 2);
+    const fn = b.clone().sub(a).cross(c.clone().sub(a));
+    const vn = new THREE.Vector3();
+    for (let k = 0; k < 3; k++) vn.add(new THREE.Vector3().fromBufferAttribute(n, i + k));
+    assert.ok(fn.dot(vn) > 0, `torso triangle ${i / 3} faces inward`);
+    for (const v of [a, b, c]) {
+      if (v.y > 0.98) neckW = Math.min(neckW, Math.abs(v.x) || Infinity);
+      if (v.y > 0.8 && v.y < 0.95) topW = Math.max(topW, Math.abs(v.x));
+    }
+  }
+  assert.equal(torso, 14, 'front 4, sides 4, shoulder slopes 4, neck 2');
+  assert.ok(neckW < topW * 0.5, `neck base ${neckW} against shoulders ${topW}`);
+});
+
+test('crowd: everyone different (build, head, traits, patterns), props never in the dark rows', () => {
+  const v = attr(hi, 'iVar');
+  const pose = attr(hi, 'iPose');
+  const builds = new Set();
+  const heads = new Set();
+  const patterns = new Map();
+  const traitCount = {};
+  for (const k of Object.keys(TRAIT)) traitCount[k] = 0;
+  for (let i = 0; i < hi.count; i++) {
+    builds.add(v.getX(i).toFixed(3));
+    heads.add(v.getY(i).toFixed(3));
+    patterns.set(v.getW(i), (patterns.get(v.getW(i)) || 0) + 1);
+    const t = v.getZ(i);
+    for (const [k, bit] of Object.entries(TRAIT)) if (t & bit) traitCount[k]++;
+    const flags = pose.getW(i);
+    if (t & TRAIT.phone) assert.equal(flags & 1, 0, 'a phone in a hand, never under a hat (the brim is the phone)');
+    if (t & TRAIT.flag) assert.equal(flags & 2, 0, 'a flag only on someone without long hair (it is that quad)');
+    if (t & TRAIT.wideBrim) assert.equal(flags & 1, 1, 'a sun hat is a hat');
+  }
+  assert.ok(builds.size > 200 && heads.size > 100, `${builds.size} builds, ${heads.size} head sizes`);
+  for (const p of Object.values(PATTERN)) assert.ok(patterns.get(p) > 10, `pattern ${p}: ${patterns.get(p) || 0}`);
+  assert.ok(patterns.get(PATTERN.plain) > hi.count * 0.4, 'plain shirts stay the majority');
+  const share = (k) => traitCount[k] / hi.count;
+  assert.ok(share('stands') > 0.3 && share('stands') < 0.6, `standers ${share('stands')}`);
+  assert.ok(share('claps') > 0.4 && share('claps') < 0.7, `clappers ${share('claps')}`);
+  assert.ok(traitCount.phone >= 10 && share('phone') < 0.05, `phones ${traitCount.phone}`);
+  assert.ok(traitCount.flag >= 5 && share('flag') < 0.04, `flags ${traitCount.flag}`);
+  assert.ok(share('sunglasses') > 0.08 && share('sunglasses') < 0.35, `sunglasses ${share('sunglasses')}`);
+  assert.ok(traitCount.wideBrim > 10, `sun hats ${traitCount.wideBrim}`);
+  // the people behind the baselines (the ball's backdrop): no props, no
+  // patterns but a plain or open shirt. Their seats come first in instance
+  // order (seats, then extras); match them by position.
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const byPos = new Map(seats.map((s) => [`${s.x.toFixed(3)},${s.z.toFixed(3)}`, s]));
+  let dark = 0;
+  for (let i = 0; i < hi.count; i++) {
+    hi.mesh.getMatrixAt(i, m);
+    pos.setFromMatrixPosition(m);
+    const s = byPos.get(`${pos.x.toFixed(3)},${pos.z.toFixed(3)}`);
+    if (!s) continue;
+    const t = v.getZ(i);
+    if (inSightBlock(s.long, s.row)) {
+      dark++;
+      assert.equal(t & (TRAIT.phone | TRAIT.flag), 0, 'no phone or flag in the sight-screen rows');
+      assert.ok(v.getW(i) === PATTERN.plain || v.getW(i) === PATTERN.open, 'dark rows: plain or open shirts');
+    }
+    if (t & TRAIT.flag) assert.ok(s.long, 'flags only on the side stands');
+  }
+  assert.ok(dark > 50, `${dark} people in the dark rows`);
+});
+
+test('crowd: a big point brings the standers up and back down; a normal one does not', () => {
+  const c = createCrowd(seats, { quality: 'high' });
+  const step = (n) => {
+    for (let i = 0; i < n; i++) c.update(1 / 72, i / 72);
+  };
+  c.cheer(0.5);
+  step(72);
+  assert.equal(c.uniforms.uStand.value, 0, 'applause: everyone stays seated');
+  c.cheer(STAND_LEVEL);
+  step(60);
+  assert.equal(c.uniforms.uStand.value, 1, 'up within a second');
+  step(72 * 4);
+  assert.equal(c.uniforms.uStand.value, 0, 'seated again a few seconds later');
+  assert.ok(c.uniforms.uCheer.value >= 0);
+});
+
+// Run a material's onBeforeCompile on three's real Lambert source: every
+// patch must find its anchor (a missed .replace() fails silently on a GPU)
+function patched(mat) {
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: THREE.ShaderLib.lambert.fragmentShader };
+  mat.onBeforeCompile(shader);
+  return shader;
+}
+
+test('crowd and venue shaders: every patch lands, the gloss lives in the venue program', () => {
+  const cs = patched(hi.mesh.material);
+  for (const s of ['crowdStand()', 'clapW', 'filming', 'iVar', 'uStand']) assert.ok(cs.vertexShader.includes(s), `crowd vertex: ${s}`);
+  for (const s of ['vPaint', 'facePaint(fp)', 'fract(tp.y * 13.0)']) assert.ok(cs.fragmentShader.includes(s), `crowd fragment: ${s}`);
+  assert.ok(!/\$\{/.test(cs.vertexShader + cs.fragmentShader), 'no unexpanded template');
+  assert.ok(cs.uniforms.uStand && cs.uniforms.uLook && cs.uniforms.uLookSlow);
+  const { material } = createVenueMaterial(null);
+  const vs = patched(material);
+  assert.ok(vs.vertexShader.includes('vGloss = aMove.x == 0.0'), 'venue vertex: gloss from aMove');
+  assert.ok(vs.fragmentShader.includes('directionalLights[0].direction') && vs.fragmentShader.includes('hemisphereLights[0].skyColor'), 'venue fragment: gloss lighting');
+  assert.ok(/#if NUM_DIR_LIGHTS > 0 && NUM_HEMI_LIGHTS > 0/.test(vs.fragmentShader), 'compiles without the lights too');
+});
+
+test('gloss: metal, paint and plastic props carry their class; flags and heads keep their motion', () => {
+  const b = new MeshBuilder();
+  addUmpireChair(b);
+  addBench(b, BENCHES[0]);
+  addNetHardware(b);
+  const classes = new Map();
+  for (let i = 0; i < b.move.length; i += 4) {
+    const [x, y, z, w] = b.move.slice(i, i + 4);
+    if (x === 0 && y === 0 && w === 0 && z > 0) classes.set(z, (classes.get(z) || 0) + 1);
+  }
+  for (const k of ['metal', 'coated', 'plastic', 'vinyl', 'glossy']) assert.ok(classes.get(GLOSS[k]) > 0, `${k} parts`);
+  assert.ok(GLOSS.metal >= 1 && GLOSS.chrome >= 1 && GLOSS.plastic < 1 && GLOSS.vinyl < GLOSS.plastic);
+  // the whole venue: heads still turn (w < -1.5), flags still sway (w > 0)
+  const v = new MeshBuilder();
+  const seatsV = [];
+  createStadium({ quality: 'high', atlas: null }).build(v, seatsV);
+  let heads = 0;
+  let sway = 0;
+  let gloss = 0;
+  for (let i = 0; i < v.move.length; i += 4) {
+    const w = v.move[i + 3];
+    if (w < -1.5) heads++;
+    else if (w > 0) sway++;
+    else if (v.move[i + 2] > 0) gloss++;
+  }
+  assert.ok(heads > 1000 && sway > 50 && gloss > 1000, `heads ${heads}, flags ${sway}, glossy ${gloss}`);
+});
+
+test('windscreens: the side panels\' emblems are tone-on-tone; the back walls unchanged', () => {
+  assert.ok(LOGO_TINT.panel < 0 && LOGO_TINT.panel > LOGO_TINT.back, 'panel emblems: fainter than the back-wall branding');
+  for (const si of [0, 1]) {
+    const marks = screenLogos(si).filter((l) => l.emblem);
+    assert.equal(marks.length, 2);
+    for (const m of marks) {
+      assert.equal(m.tint, LOGO_TINT.panel);
+      assert.ok(Math.abs(m.y1 - m.y0 - (m.a1 - m.a0)) < 1e-9, 'a square emblem');
+    }
+  }
+  for (const si of [2, 3]) assert.equal(screenLogos(si).length, 1);
+});
+
+test('no new shader program: the venue still makes the same materials, each patched one keyed', () => {
+  const dir = path.resolve('src/world');
+  const made = {};
+  let keyed = 0;
+  let patchedMats = 0;
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith('.js')) continue;
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    const n = (src.match(/new THREE\.[A-Za-z]*Material\(/g) || []).length;
+    if (n) made[f] = n;
+    patchedMats += (src.match(/\.onBeforeCompile = /g) || []).length;
+    keyed += (src.match(/\.customProgramCacheKey = /g) || []).length;
+  }
+  assert.deepEqual(made, { 'ballView.js': 3, 'court.js': 1, 'crowd.js': 1, 'marks.js': 2, 'net.js': 1, 'sky.js': 1, 'stadium.js': 2 });
+  assert.equal(patchedMats, keyed, 'every onBeforeCompile material has its own program key');
+});

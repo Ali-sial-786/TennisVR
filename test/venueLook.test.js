@@ -69,7 +69,8 @@ test('figures: within budget near you, lighter far away and on the light venue',
   const high = count(near);
   const lowVenue = count(near, 'low');
   assert.ok(Math.hypot(near.x - READ_EYE.x, near.z - READ_EYE.z) < FAR_LOD_M);
-  assert.ok(high <= 520, `near figure ${high} triangles`);
+  // 490 with 6-sided limbs; 526 with 8-sided ones near you (round 3)
+  assert.ok(high <= 540, `near figure ${high} triangles`);
   assert.ok(lowVenue <= 300, `light-venue figure ${lowVenue} triangles`);
   assert.ok(lowVenue < high * 0.65);
   // the same person at the far end gets the light figure by itself
@@ -108,8 +109,10 @@ test('venue: the whole merged venue within its budget; only roof parts are self-
   // the merged venue (stands, roof, furniture, people): 20.1k triangles on
   // both tiers before the smooth people and the roof structure, 27.6k /
   // 24.1k after; 30.9k / 24.8k with the shaped furniture (furniture.js,
-  // venueGrade.test.js). The crowd is instanced separately (venueUi.test.js).
-  assert.ok(counts.high <= 31500, `high ${counts.high}`);
+  // venueGrade.test.js); 32.3k / 24.8k with 8-sided limbs on the people
+  // near you, ball kids' socks and round camera lenses (round 3). The crowd
+  // is instanced separately (venueUi.test.js, venueCrowd.test.js).
+  assert.ok(counts.high <= 32500, `high ${counts.high}`);
   assert.ok(counts.low <= 25000, `low ${counts.low}`);
   assert.ok(counts.low < counts.high);
   assert.ok(ROOF.inner > 0);

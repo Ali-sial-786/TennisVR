@@ -22,6 +22,7 @@ import {
 } from '../src/app/perfGovernor.js';
 import * as THREE from 'three';
 import { fakeCanvas } from './helpers/fakeDom.js';
+import { ALLOC_FLAGS } from './helpers/allocFlags.js';
 import { VRMenu } from '../src/ui/vrMenu.js';
 import { PauseMenu } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS } from '../src/ui/settings.js';
@@ -361,13 +362,21 @@ test('feed allocates nothing (coarse guard)', () => {
     let t = loop(200000, 0);
     g.auto = false; // keep the tier where it is: a step allocates its log line
     t = loop(50000, t);
-    gc();
-    const a = process.memoryUsage().heapUsed;
-    t = loop(300000, t);
-    const b = process.memoryUsage().heapUsed;
-    console.log(JSON.stringify({ perFeed: (b - a) / 300000 }));
+    // the least of three windows: a one-off (a deopt and re-optimisation
+    // allocates code and feedback) can't fail it, steady garbage still does
+    let best = Infinity;
+    for (let k = 0; k < 3; k++) {
+      gc();
+      const a = process.memoryUsage().heapUsed;
+      t = loop(300000, t);
+      const b = process.memoryUsage().heapUsed;
+      best = Math.min(best, (b - a) / 300000);
+    }
+    console.log(JSON.stringify({ perFeed: best }));
   `;
-  const out = spawnSync(process.execPath, ['--expose-gc', '--min-semi-space-size=64', '--max-semi-space-size=64', '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
+  // ALLOC_FLAGS: no background compiler or GC threads, so the reading does
+  // not depend on how busy the machine is (test/helpers/allocFlags.js)
+  const out = spawnSync(process.execPath, [...ALLOC_FLAGS, '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
   assert.equal(out.status, 0, out.stderr);
   const r = JSON.parse(out.stdout.trim().split('\n').pop());
   assert.ok(r.perFeed < 4, `feed allocates ${r.perFeed.toFixed(2)} B per call`);

@@ -49,8 +49,8 @@ import { spinComponents } from '../physics/flight.js';
 import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
 import { resolveProfile, surfaceId, COOPERATIVE, FEEDING } from './profiles.js';
 import { steer, makeSteer, clampTarget, timeToReachInto, BRAKE_USE } from './movement.js';
-import { planIntercept, makePlan, judgeLanding, heightNorm } from './intercept.js';
-import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, pressureOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
+import { planIntercept, makePlan, judgeLanding, heightNorm, stretchLimit } from './intercept.js';
+import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, pressureOf, ambitionOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
 import { servePosition, returnPosition, recoveryPosition, estimateOpponentContact, netYaw, wrapAngle, yawToward } from './tactics.js';
 import { gauss, drawPair, uniformPair } from './random.js';
 import { hypot2 } from '../physics/hypot.js';
@@ -75,6 +75,12 @@ export const AI_TUNING = {
   predictSlice: 40, // 1/60 s intervals of ball prediction (~1.7 us each here)
   solveSlice: 1500, // RK4 steps of shot solving (~0.17 us each here)
 };
+
+// Anticipation (profile `anticipation` 0..1 scales these): s sooner on a
+// read reply, s later on a wrong-footing one; replies bouncing more than
+// maxDepth m inside the baseline are not read; a striker beyond `corner` m
+// from the centre line is in a corner.
+export const ANTICIPATION = { read: 0.1, wrong: 0.05, maxDepth: 6.5, corner: 1.2, wide: 1.4 };
 
 const DEG = Math.PI / 180;
 const _p = new THREE.Vector3();
@@ -226,7 +232,9 @@ export class AIPlayer {
     this._overAction = 'walk';
 
     // read-outs for tests, HUD and the integrator
-    this.lastHit = { time: 0, stroke: '', kind: '', pressure: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, mishit: false, intendedTarget: new THREE.Vector3() };
+    // (forcing: the pressure the opponent's ball put on this shot - the
+    // stretch, the run, the pace - without what the player chose to go for)
+    this.lastHit = { time: 0, stroke: '', kind: '', pressure: 0, forcing: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, mishit: false, intendedTarget: new THREE.Vector3() };
     this.lastMiss = null;
     // planWork counts the calls that did planning work (prediction, solving,
     // re-planning): for profiling (tools/bench.mjs)
@@ -241,6 +249,9 @@ export class AIPlayer {
     if (this._me) this._me.prof = this.prof;
     // the legs' limits as the steering brakes (for "can it still stop there?")
     this._limBrake = { maxSpeed: this.prof.maxSpeed, accel: this.prof.accel, decel: BRAKE_USE * this.prof.decel };
+    // the furthest beyond the comfortable contact point this player meets a
+    // ball (a full stretch; a beginner only lunges)
+    this._reachMax = Math.max(BODY.maxStretch, Math.min(BODY.maxReach, this.prof.reach || 0));
   }
 
   setSurface(surface) {
@@ -352,6 +363,7 @@ export class AIPlayer {
     this._settle(); // the previous ball's pending work
     const t0 = Number.isFinite(time) ? time : this.time;
     this._predictFrom(state, t0);
+    this._hitX = state.position.x; // where the striker made contact (for the read)
     this._predBy = by;
     this._predServe = !!serve;
     if (by === this.side) this._onOwnShot(t0);
@@ -883,7 +895,7 @@ export class AIPlayer {
     const p = this.prof;
     if (this._netRush) recoveryPosition(this.side, o.x, o.z, -(COURT.halfLength - p.netDepth), 1, this._base);
     else {
-      recoveryPosition(this.side, o.x, o.z, p.baseDepth, p.positioning, this._base);
+      recoveryPosition(this.side, o.x, o.z, p.baseDepth, p.positioning, this._base, p.angle || 0);
       this._base.x += 0.15 * (1 - p.positioning) * g;
     }
     clampTarget(this._base, this.side);
@@ -922,11 +934,45 @@ export class AIPlayer {
     const P = this._predictor;
     while (!P.done && P.sim.bounces === 0) P.advance(1);
     this._judgeIncoming(serve);
+    if (p.anticipation > 0 && !serve) this._read();
     this._sliceBias = this.rng() < p.sliceRate ? 0.45 : 0;
     this._fhBias = this.rng() < p.runAround ? 0.3 : 0;
     this._approachRoll = this.rng();
     this._approach = false;
     this._approachDecided = false;
+  }
+
+  // Anticipation: a good player reads the reply from the striker's body,
+  // racket and court position before the ball itself says where it goes
+  // (experts start moving ~0.1 s earlier than novices; Williams et al.). The
+  // read is the percentage reply: the open court when this player has been
+  // pulled out wide, else cross-court from a corner and back through the
+  // middle from the middle. A ball that goes there is picked up
+  // ANTICIPATION.read x anticipation s sooner; one that goes the other way
+  // (down the line from a corner) wrong-foots the player who leaned on the
+  // read. A short ball (a drop shot, a mishit) is not read early. Pure
+  // geometry of the real ball, no random draw: the rng stream is unchanged.
+  _read() {
+    const j = this._judge;
+    if (!j.lands || !j.position || this._leave) return;
+    const p = this.prof;
+    const zs = zSign(this.side);
+    if (COURT.halfLength - zs * j.position.z > ANTICIPATION.maxDepth) return;
+    const hx = this._hitX;
+    const lx = j.position.x;
+    const mx = this.pose.position.x;
+    let k = 0;
+    if (Math.abs(mx) > ANTICIPATION.wide) {
+      // pulled out wide: the open court is where it will go
+      if (Math.sign(lx) !== Math.sign(mx) || Math.abs(lx) < 1.0) k = -ANTICIPATION.read;
+    } else if (Math.abs(hx) > ANTICIPATION.corner) {
+      if (Math.sign(lx) !== Math.sign(hx) && Math.abs(lx) > 0.6) k = -ANTICIPATION.read;
+      else if (Math.abs(lx) > 1.2) k = ANTICIPATION.wrong;
+    } else if (Math.abs(lx) < 1.5) k = -ANTICIPATION.read;
+    if (k === 0) return;
+    const dt = k * p.anticipation;
+    this._reactAt = Math.max(this.time, this._reactAt + dt);
+    if (this._burstUntil > -Infinity) this._burstUntil += dt;
   }
 
   // Come in behind this ball? A short rally ball (judged to bounce at least
@@ -1192,7 +1238,9 @@ export class AIPlayer {
     if (off > AI_TUNING.hitTolerance) return this._miss('off-plan');
     contactPointFor(s.type, pose.position, pose.yaw, this.handed, B.y, _r);
     const reach = hypot2(_r.x - B.x, _r.z - B.z);
-    if (reach > BODY.maxStretch) return this._miss('out-of-reach');
+    // (a full stretch needs time to move: intercept.stretchLimit)
+    const rMax = this._reachMax > BODY.maxStretch ? stretchLimit(this.prof.reach, this._contactT - this._reactAt) : BODY.maxStretch;
+    if (reach > rMax) return this._miss('out-of-reach');
     const c = BODY.contact[s.type];
     if (B.y < c.minY - 0.1 || B.y > c.maxY + 0.15) return this._miss('height');
 
@@ -1204,7 +1252,8 @@ export class AIPlayer {
       this.counters.planWork++;
     }
     const pr = this._pr;
-    pr.stretchFrac = Math.min(1, reach / BODY.maxStretch);
+    // (beyond 1: a full stretch, see pressureOf)
+    pr.stretchFrac = reach / BODY.maxStretch;
     // moving at contact: adjustment steps are free, real running costs
     pr.runFrac = Math.max(0, Math.min(1, (pose.velocity.length() - 1.2) / (0.7 * p.maxSpeed - 1.2)));
     pr.lateFrac = this._strokeLate;
@@ -1235,6 +1284,7 @@ export class AIPlayer {
     if (mis) mishit(a.velocity, a.spin, this.rng);
     this._fillHit(a, B, s.type, false, pressure + (mis ? 1.5 : 0), nom);
     this.lastHit.mishit = mis;
+    this.lastHit.forcing = pressure - ambitionOf(pr);
     this.lastHit.reachError = reach;
     this.lastHit.contactError = off;
     this._incoming = false;
@@ -1259,6 +1309,7 @@ export class AIPlayer {
     h.stroke = stroke;
     h.kind = this._intent.kind;
     h.pressure = pressure;
+    h.forcing = pressure;
     h.quality = a.quality;
     h.speedKmh = kmh(a.speed);
     spinComponents(a.velocity, a.spin, _sc);

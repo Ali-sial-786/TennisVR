@@ -390,13 +390,18 @@ test('serve: Monte-Carlo first/second serve percentages and speeds per level (40
 // are out of reach altogether)
 const WIDE = { rookie: [3.1, 1.2], club: [3.0, 1.1], pro: [2.9, 1.0], legend: [2.9, 1.0] };
 
-function rallyErrors(skill, N, seed, { wide = false } = {}) {
+function rallyErrors(skill, N, seed, { wide = false, risk = true } = {}) {
   const rng = mulberry32(seed);
   let errors = 0;
   let neutralN = 0;
   let neutralE = 0;
   let hits = 0;
   const sc = new Scene({ skill, seed: seed + 1 });
+  if (!risk) {
+    // the execution error alone: never going for more off a comfortable ball
+    sc.ai.prof = Object.freeze({ ...sc.ai.prof, risk: 0 });
+    sc.ai._me.prof = sc.ai.prof;
+  }
   const [k, r, depth] = FEED[skill];
   for (let n = 0; n < N; n++) {
     sc.ready(0);
@@ -421,18 +426,36 @@ function rallyErrors(skill, N, seed, { wide = false } = {}) {
 }
 
 test('rally errors: neutral per-shot error rates per level, rising sharply under pressure', () => {
-  // a beginner lands ~9 of 10 comfortable balls; then a steep drop with level
+  // execution alone (no going for more): a beginner lands ~9 of 10
+  // comfortable balls; then a steep drop with level
   const BAND = { rookie: [0.05, 0.13], club: [0.015, 0.065], pro: [0.012, 0.045], legend: [0.005, 0.03] };
+  // as played: club and up go for more off a comfortable neutral ball
+  // (prof.risk), which is where most tour unforced errors come from - about
+  // 8-10 % of rally shots - and still fewer misses for the better player
+  const PLAYED = { club: [0.03, 0.09], pro: [0.025, 0.08], legend: [0.02, 0.075] };
   const rows = [];
+  const res = {};
   for (const skill of SKILLS) {
-    const calm = rallyErrors(skill, 500, 31);
+    const calm = rallyErrors(skill, 500, 31, { risk: false });
+    const played = PROFILES[skill].risk > 0 ? rallyErrors(skill, 500, 31) : calm;
     const hard = rallyErrors(skill, 200, 57, { wide: true });
-    rows.push(`${skill.padEnd(7)} neutral ${(100 * calm.neutral).toFixed(1)}% (target ${(100 * PROFILES[skill].neutralErr).toFixed(0)}%), all ${(100 * calm.all).toFixed(1)}%, running wide balls ${(100 * hard.all).toFixed(1)}% (${hard.hits}/200 reached)`);
-    assert.ok(hard.hits > 60, `${skill} reaches most wide balls`);
-    assert.ok(calm.neutral >= BAND[skill][0] && calm.neutral <= BAND[skill][1], `${skill} neutral error ${calm.neutral}`);
-    assert.ok(hard.all > 1.5 * calm.neutral, `${skill}: pressure raises errors (${hard.all} vs ${calm.neutral})`);
+    res[skill] = { calm, played, hard };
+    rows.push(`${skill.padEnd(7)} neutral ${(100 * calm.neutral).toFixed(1)}% (target ${(100 * PROFILES[skill].neutralErr).toFixed(0)}%), as played ${(100 * played.neutral).toFixed(1)}%, all ${(100 * played.all).toFixed(1)}%, running wide balls ${(100 * hard.all).toFixed(1)}% (${hard.hits}/200 reached)`);
   }
   console.log('rally error calibration:\n  ' + rows.join('\n  '));
+  let prev = 1;
+  for (const skill of SKILLS) {
+    const { calm, played, hard } = res[skill];
+    assert.ok(hard.hits > 60, `${skill} reaches most wide balls`);
+    assert.ok(calm.neutral >= BAND[skill][0] && calm.neutral <= BAND[skill][1], `${skill} neutral error ${calm.neutral}`);
+    if (PLAYED[skill]) {
+      assert.ok(played.neutral >= PLAYED[skill][0] && played.neutral <= PLAYED[skill][1], `${skill} neutral error as played ${played.neutral}`);
+      assert.ok(played.neutral >= calm.neutral, `${skill}: going for more costs errors`);
+    }
+    assert.ok(played.neutral <= prev + 0.005, `${skill}: no more neutral errors than the level below`);
+    prev = played.neutral;
+    assert.ok(hard.all > 1.5 * calm.neutral, `${skill}: pressure raises errors (${hard.all} vs ${calm.neutral})`);
+  }
 });
 
 // net play, cooperative partner, determinism, cost ---------------------------------------------

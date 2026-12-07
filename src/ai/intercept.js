@@ -33,6 +33,23 @@ const LUNGE = 0.67;
 // s-equivalent discomfort of hitting with the feet still moving at v m/s
 const runCost = (v, w) => w * (0.35 * v + 0.3 * v * v);
 const MIN_WINDUP = 0.12; // s of preparation the shortest stroke still needs
+// s-equivalent extra discomfort of a ball met at the full stretch (profile
+// reach) on top of a full lunge's: a get, chosen only when nothing else is
+const STRETCH_FULL = 2.6;
+// ... and it takes time: the long last step needs the player already moving
+// (none of it with less than FULL_T0 s to move, all of it from FULL_T1 s)
+export const FULL_T0 = 0.4;
+export const FULL_T1 = 0.8;
+
+// Most a player with profile reach `reach` can stretch (m beyond the
+// comfortable contact point) with `move` s to get there.
+export function stretchLimit(reach, move) {
+  const ms = BODY.maxStretch;
+  const r = Math.max(ms, Math.min(BODY.maxReach, reach || 0));
+  if (r <= ms) return ms;
+  const u = (move - FULL_T0) / (FULL_T1 - FULL_T0);
+  return ms + (r - ms) * (u < 0 ? 0 : u > 1 ? 1 : u);
+}
 
 const GROUND = ['forehand', 'backhand', 'slice'];
 const VOLLEYS = ['forehandVolley', 'backhandVolley'];
@@ -150,6 +167,10 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
   const runW = prof.runCost ?? 1;
   const prev = opts.prevFeet || null;
   const maxStretch = BODY.maxStretch;
+  // the furthest this player stretches for a ball (a long last step or a
+  // slide, the arm long): beyond maxStretch only as a defensive get
+  const reachMax = Math.max(maxStretch, Math.min(BODY.maxReach, prof.reach || 0));
+  const fullW = reachMax > maxStretch + 1e-6 ? STRETCH_FULL / (reachMax - maxStretch) : 0;
 
   // first and second bounce
   let tb1 = Infinity;
@@ -202,6 +223,12 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
       const avail = Math.max(0, t - tMoveStart); // time to move
       A = prof.accel + (prof.burst - prof.accel) * Math.min(1, burstLeft / Math.max(0.05, avail));
       _lim.accel = A;
+      // how far it can stretch with this much time to move
+      let rNow = maxStretch;
+      if (fullW > 0) {
+        const u = (avail - FULL_T0) / (FULL_T1 - FULL_T0);
+        rNow += (reachMax - maxStretch) * (u < 0 ? 0 : u > 1 ? 1 : u);
+      }
       const list = volley ? VOLLEYS : GROUND;
       const nTypes = list.length + 1; // + overhead
       for (let k = 0; k < nTypes; k++) {
@@ -220,10 +247,10 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         const dist = hypot2(dx, dz);
         timeToReachInto(P, Vp, _T.set(fx, 0, fz), _lim, true, _ttr);
         const tBal = _ttr[0];
-        // run without stopping, to within a full lunge of the spot
+        // run without stopping, to within a full stretch of the spot
         let tReach = 0;
-        if (dist > maxStretch) {
-          const r = (dist - maxStretch) / dist;
+        if (dist > rNow) {
+          const r = (dist - rNow) / dist;
           timeToReachInto(P, Vp, _T.set(P.x + dx * r, 0, P.z + dz * r), _lim, false, _ttr);
           tReach = _ttr[0];
         }
@@ -245,7 +272,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
             _chase.valid = true;
             _chase.feasible = false;
             _chase.deficit = deficit;
-            _chase.stretch = maxStretch;
+            _chase.stretch = rNow;
             _chase.runFrac = 1;
             _chase.vArr = V;
             _chase.gated = false;
@@ -258,7 +285,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         const vToward = dist > 1e-6 ? (Vp.x * dx + Vp.z * dz) / dist : 0;
         if (dist > 0) {
           const cov = coverable(vToward, avail, V, A);
-          stretch = Math.min(maxStretch, Math.max(0, dist - cov));
+          stretch = Math.min(rNow, Math.max(0, dist - cov));
         }
         // feet speed at contact (0 when it can stop there in time): the legs
         // brake as late as they can (movement.steer), so this is the least
@@ -318,7 +345,9 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         // hitting on the run is a last resort; arriving without time to set
         // the feet costs a little; waiting for a later, deeper ball is better
         cost += runCost(vArr, runW) + (late > 0 && vArr === 0 ? (0.6 * late) / setTime : 0);
-        cost += (2.4 * stretch) / maxStretch + 0.1 * dist;
+        cost += (2.4 * Math.min(stretch, maxStretch)) / maxStretch + 0.1 * dist;
+        // beyond a lunge: a full stretch, the last resort
+        if (stretch > maxStretch) cost += fullW * (stretch - maxStretch);
         // a re-plan once committed: keep to the spot the legs are already
         // heading for unless another one is clearly better
         if (prev) cost += 1.2 * hypot2(_cand.feet.x - prev.x, _cand.feet.z - prev.z);

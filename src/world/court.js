@@ -91,16 +91,22 @@ float courtLines(vec2 p) {
 const groundFragMap = /* glsl */ `
 #include <map_fragment>
 float courtWear = 0.5;
+float courtLineCov = 0.0;
 {
   vec2 cp = vCourt;
   float d1 = texture2D(uDetail, cp * uDetailScale).r;
   float d2 = texture2D(uDetail, cp * (uDetailScale * 0.137) + vec2(0.31, 0.77)).g;
-  courtWear = d2;
+  // the sheen's wear: the 2.8 m tile of d2 blended with a 7.6 m one at an
+  // unrelated scale and angle, so no tile repeat or 3 m blotch shows from
+  // up high (it read as cloudy patches in the broadcast view)
+  float d3 = texture2D(uDetail, mat2(0.8, -0.6, 0.6, 0.8) * cp * (uDetailScale * 0.051) + vec2(0.63, 0.12)).g;
+  courtWear = 0.5 + (d2 - 0.5) * 0.45 + (d3 - 0.5) * 0.35;
   diffuseColor.rgb *= 1.0 + (d1 - 0.5) * uDetailAmt.x + (d2 - 0.5) * uDetailAmt.y;
   // a soft gradient across the whole surface: a touch brighter toward the
   // sun's side (+x, +z), the far shaded corner a touch deeper (+-4 %)
   diffuseColor.rgb *= 1.0 + 0.04 * clamp(cp.x / 9.1 * 0.55 + cp.y / 18.3 * 0.45, -1.0, 1.0);
   float cov = courtLines(cp);
+  courtLineCov = cov;
   float dust = uDetailAmt.z * smoothstep(0.3, 0.8, d2 * 0.7 + d1 * 0.5);
   vec3 lc = mix(uLineColor, diffuseColor.rgb * 1.6, dust);
   diffuseColor.rgb = mix(diffuseColor.rgb, lc, cov);
@@ -119,7 +125,10 @@ const groundFragLight = /* glsl */ `
   vec3 Lv = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
   vec3 Vv = normalize(vViewPosition);
   vec3 Hv = normalize(Lv + Vv);
-  float spec = pow(max(dot(normal, Hv), 0.0), uSheen.y) * uSheen.x * (0.45 + 1.1 * courtWear);
+  // the painted lines are smoother than the textured surface: a tighter,
+  // stronger satin highlight on them (the court paint's sheen)
+  float shin = uSheen.y * (1.0 + 1.5 * courtLineCov);
+  float spec = pow(max(dot(normal, Hv), 0.0), shin) * uSheen.x * (0.7 + 0.6 * courtWear) * (1.0 + 1.6 * courtLineCov);
   float opp = uSheen.z * pow(max(dot(Vv, Lv), 0.0), 16.0);
   reflectedLight.directDiffuse += uSunCol * sh.r * (spec + opp * diffuseColor.rgb);
 }
@@ -175,6 +184,42 @@ function paintApron(g, s) {
   g.restore();
 }
 
+// The hard court's surround: the logotype again on each side run-off by
+// the net (court colour, reading from the court: the long run-offs are the
+// biggest plain areas you see), a faintly worn path where the players walk
+// from the baselines to their chairs at the changeovers, and the odd fuzz
+// mark of a ball that landed out. Painted into the same texture: no cost.
+function paintSurround(g, s, rng) {
+  const col = hex(s.court);
+  const x = COURT.doublesHalf + COURT.runSide / 2;
+  for (const sx of [-1, 1]) {
+    for (const zc of [-7.2, 7.2]) {
+      g.save();
+      g.translate(sx * x, zc);
+      g.rotate(sx * Math.PI / 2); // the letters' foot toward the court
+      g.globalAlpha = 0.75;
+      paintWordmark(g, -2.3, -0.38, 4.6, 0.76, col, { emblem: true });
+      g.restore();
+    }
+  }
+  // the changeover walk: baseline corners on the chair side to the benches
+  for (const end of [-1, 1]) {
+    for (let i = 0; i < 9; i++) {
+      const t = i / 8;
+      const xz = -COURT.doublesHalf - 0.6 - 0.9 * Math.sin(t * Math.PI * 0.5);
+      const z = end * (COURT.halfLength - 1 - t * 7.5);
+      blob(g, xz, z, 0.55, 1.1, 'rgba(225,235,230,A)', 0.022 + rng() * 0.012, (rng() - 0.5) * 0.3);
+    }
+  }
+  // balls that landed out: behind the baselines and wide of the sidelines
+  for (let i = 0; i < 70; i++) {
+    const back = rng() < 0.6;
+    const x = back ? (rng() * 2 - 1) * COURT.doublesHalf : (rng() < 0.5 ? -1 : 1) * (COURT.doublesHalf + 0.2 + rng() * 1.6);
+    const z = back ? (rng() < 0.5 ? -1 : 1) * (COURT.halfLength + 0.15 + Math.pow(rng(), 1.5) * 3) : (rng() * 2 - 1) * 10;
+    blob(g, x, z, 0.035 + rng() * 0.03, 0.08 + rng() * 0.08, 'rgba(225,230,190,A)', 0.035 + rng() * 0.05, (rng() - 0.5) * 0.6);
+  }
+}
+
 function paintHard(g, s, rng) {
   fillCourt(g, s);
   tonal(g, rng, 60, 0.8, 3.5, 0.012);
@@ -193,6 +238,7 @@ function paintHard(g, s, rng) {
     x += w - 0.05;
   }
   paintApron(g, s);
+  paintSurround(g, s, makeRng(29)); // its own stream: the wear below stays where it was
   // worn acrylic behind the baselines (lighter, slightly grey), a polished
   // band right along the baseline where the players push off
   for (const end of [-1, 1]) {
@@ -726,7 +772,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       .replace('#include <map_fragment>', groundFragMap)
       .replace('#include <aomap_fragment>', groundFragLight);
   };
-  mat.customProgramCacheKey = () => 'tennis-ground-v3';
+  mat.customProgramCacheKey = () => 'tennis-ground-v4';
   mat.userData.textures = [uniforms.uShadow.value];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'court';

@@ -564,7 +564,9 @@ const SCENARIOS = {
     assert(play.points >= p0.points + Math.max(3, Math.floor(MINUTES * 60 / 25)), `play: only ${play.points - p0.points} points in ${simMin.toFixed(1)} simulated minutes`);
     assert(play.longest >= 3, `play: the longest rally was ${play.longest} shots`);
     if (!summaryShot) {
-      // no match point in the time given: the card from this session's real stats, as tools/shoot.mjs does
+      // no match point in the time given: the card from this session's real stats, as tools/shoot.mjs does.
+      // Wait for a gap between points: in a real match the card is only painted after match point, never mid-rally.
+      await P.waitFor(`(t) => t.game.state !== 'live' && t.game.state !== 'toss'`, 120000);
       await P.ev(() => {
         const t = window.__tvr;
         t.freeze('summary');

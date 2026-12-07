@@ -50,6 +50,7 @@ export function makeIntent() {
     serve: false,
     netRush: false,
     press: 0, // extra execution pressure of this kind of shot (a pass threads a narrow gap)
+    build: '', // constructing the point (prof.construct): 'angle', 'open' or ''
     zone: new THREE.Vector3(), // cooperative: where the partner should meet the ball
     serveType: 'flat',
     serveDir: 0,
@@ -133,7 +134,7 @@ const DIRS_RETURN1 = [0.42, 0.08, 0.5];
 // the profile's paceComfort at contact, `weakDepth` m short of a short ball -
 // is attacked like a short one. (The intention only: the execution error
 // still scatters where the ball lands.)
-const ANGLE_MARGIN_MIN = 0.55;
+const ANGLE_MARGIN_MIN = 0.8;
 
 // s (situation) = {side, handed, prof, rng, stroke, contact (Vector3),
 //   incomingKmh, incomingDepth (m inside this player's baseline where the
@@ -153,6 +154,7 @@ export function chooseIntent(s, intent) {
   intent.gyro = 0;
   intent.netRush = false;
   intent.press = 0;
+  intent.build = '';
   if (s.cooperative) return coopIntent(s, intent);
   if (s.feeding) return feedIntent(s, intent);
 
@@ -236,8 +238,10 @@ export function chooseIntent(s, intent) {
     case 'defend':
       dirs = prof.defendDirs || DIRS_DEFEND;
       depth = uniformPair(rng, [Math.max(1.6, prof.depth[0]), prof.depth[1] + 0.8]);
+      // (a ball reached at a stretch lands shorter: prof.defendShort m at a full lunge)
+      depth += (prof.defendShort || 0) * Math.min(1, s.stretchFrac);
       margin += 0.5;
-      speedK *= 0.8 - 0.1 * Math.min(1, s.stretchFrac);
+      speedK *= (prof.defendSpeed ?? 0.8) - 0.1 * Math.min(1, s.stretchFrac);
       spinR *= stroke === 'slice' ? 1.1 : 1.1;
       minClear = stroke === 'slice' ? 0.35 : 0.9;
       maxClear = 3.5;
@@ -322,6 +326,7 @@ export function chooseIntent(s, intent) {
   let dir = pickIndex(rng, dirs);
   if (kind !== 'defend' && Math.abs(s.opp.x) > 1.0 && rng() < prof.awayRate && (kind !== 'neutral' || pressure < prof.awayPressure)) dir = 3;
   if (dirs.length === 4 && dir === 3 && Math.abs(s.opp.x) <= 0.3) dir = 0;
+  intent.build = open ? 'open' : angled ? 'angle' : '';
   if (open) dir = 3;
   else if (angled) {
     dir = 0;

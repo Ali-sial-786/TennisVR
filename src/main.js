@@ -676,7 +676,9 @@ function rebuildWorld(quality) {
 // session's upload log). Programs compiled on the 2D page are reused in the
 // session: the XR render target keeps the canvas's colour space and tone
 // mapping, so their cache keys match.
-function warmGPU() {
+// spread (at startup): the programs now, the textures and the buffers over
+// the next 2D frames (pumpWarm; a session that starts first finishes them).
+function warmGPU(spread = false) {
   // the line-call replay's render target and program (nothing compiles or uploads when a review starts)
   if (presenter) presenter.hawkEye.warm(renderer);
   // the hands are hidden on the 2D page and three only compiles (and
@@ -685,10 +687,11 @@ function warmGPU() {
   const hidden = presenter ? [presenter.offHand, presenter.gripHand, presenter.offGripHand].filter((h) => h && !h.visible) : [];
   for (const h of hidden) h.visible = true;
   const seen = new Set();
+  const list = [];
   const add = (t) => {
     if (!t || !t.isTexture || seen.has(t)) return;
     seen.add(t);
-    renderer.initTexture(t);
+    list.push(t);
   };
   scene.traverse((o) => {
     const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : null;
@@ -701,6 +704,13 @@ function warmGPU() {
     }
   });
   renderer.compile(scene, camera);
+  if (spread && !renderer.xr.isPresenting) {
+    for (const h of hidden) h.visible = false;
+    warmQueue = { list, i: 0 };
+    return;
+  }
+  for (let i = 0; i < list.length; i++) renderer.initTexture(list[i]);
+  warmQueue = null; // (a spread warm-up still going: this did all of it)
   // and draw everything once, so every vertex buffer is on the GPU too
   // (three uploads a geometry the first time it is drawn; compile does
   // not): the hands, and whatever is hidden or out of view until play
@@ -711,6 +721,42 @@ function warmGPU() {
   // the menu's hand change shows the hands at once, in the menu).
   if (!renderer.xr.isPresenting) primeBuffers();
   for (const h of hidden) h.visible = false;
+}
+
+// The startup warm-up's textures (warmGPU(true)), a few ms of uploads per 2D
+// frame (at least one texture: the court's 2048 x 1024 is one upload), then
+// the draw of everything (primeBuffers): the first frame comes sooner, and
+// the page is not frozen meanwhile. Nothing of it may reach a session's
+// play: a session that starts before it is done (Enter VR, or the browser's
+// own prompt: VRButton also offers the session) finishes it at once, in
+// 'sessionstart', before the session's first frame (finishWarm).
+let warmQueue = null; // { list, i } textures still to upload, or null
+const WARM_MS = 6; // upload budget per 2D frame
+function pumpWarm() {
+  const q = warmQueue;
+  if (!q) return;
+  deskGov.hold(1); // these frames are not the page's frame rate
+  const t0 = performance.now();
+  while (q.i < q.list.length) {
+    renderer.initTexture(q.list[q.i++]);
+    if (performance.now() - t0 > WARM_MS) return;
+  }
+  finishWarm();
+}
+function finishWarm() {
+  const q = warmQueue;
+  if (!q) return;
+  warmQueue = null;
+  while (q.i < q.list.length) renderer.initTexture(q.list[q.i++]);
+  // the buffers: in a session too, drawn to the hidden 2D canvas (the same
+  // programs, see warmGPU)
+  const xrOn = renderer.xr.enabled;
+  renderer.xr.enabled = false;
+  try {
+    primeBuffers();
+  } finally {
+    renderer.xr.enabled = xrOn;
+  }
 }
 function primeBuffers() {
   const saved = [];
@@ -1042,6 +1088,7 @@ function onFrame(timeMs, frame) {
       if (!held) xrFrame(dt, frame, renderer.xr.getReferenceSpace());
       xrPerfFrame(timeMs);
     } else {
+      pumpWarm();
       desktopPerfFrame(timeMs);
       if (FAKE_XR) {
         if (!held) {
@@ -1176,6 +1223,7 @@ function onSessionEnd() {
 
 renderer.xr.addEventListener('sessionstart', () => {
   try {
+    finishWarm(); // the startup warm-up's rest, if any: before the first XR frame
     onSessionStart();
   } catch (err) {
     reportError(err);
@@ -1411,5 +1459,5 @@ document.addEventListener('visibilitychange', () => {
   deskGov.hold(1);
 });
 
-warmGPU();
+warmGPU(true);
 renderer.setAnimationLoop(onFrame);

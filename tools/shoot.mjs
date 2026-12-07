@@ -383,6 +383,130 @@ const SCENARIOS = {
     await page.close();
   },
 
+  // the line-call review (src/game/review.js, src/world/hawkEye.js).
+  // 2D page (?speed=4: no two bounces in one frame): a real close call on
+  // offer is challenged and the game's review runs end to end. Fake headset
+  // (software GL runs it at ~1/5 real time, too slow to wait for a close
+  // call): the game's real last line-judged bounce is replayed from the
+  // presenter's real trail, the challenge built in the page. The replay's
+  // clock is held at set moments for the shots (the flight, the slowed
+  // bounce, the close-up, the verdict). Checks: a recorded clip (not the
+  // fallback), the draw calls with the panel shown and hidden (and the one
+  // render-target pass), no render-target pass once it is gone, nothing
+  // linked while it runs.
+  async hawkeye(browser) {
+    const runs = [
+      { name: 'flat', url: '/?nopanel&debug&seed=6&speed=4', xr: false },
+      { name: 'xr', url: '/?nopanel&debug&fakexr=1&seed=4', xr: true },
+    ];
+    for (const run of runs) {
+      const { page, problems } = await open(browser, run.url);
+      const tag = `hawkeye-${run.name}`;
+      let info;
+      if (run.xr) {
+        await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen`, 120000);
+        await waitFor(page, `(t) => t.game.state === 'live'`, 120000);
+        await waitFor(page, `(t) => t.game.state === 'pointOver' && t.game.review.noted.valid`, 600000);
+      } else await freezeOn(page, `(e, g) => e.type === 'challengeOffer' && Math.abs(g.review.held.margin) < 0.06`, 400000);
+      const before = await page.evaluate(() => ({ links: window.__tvr.prof.links, uploads: window.__tvr.prof.events.filter((e) => e.bytes >= 16384).length }));
+      if (run.xr) {
+        info = await page.evaluate(async () => {
+          const t = window.__tvr;
+          const g = t.game;
+          const p = t.presenter;
+          const R = await import('/src/game/review.js');
+          const n = g.review.noted;
+          g._overTime = 1e9; // stay between points while the shots are taken
+          const region = n.serve ? R.callRegion({ service: { server: n.server, serveSide: n.serveSide } }) : R.callRegion({ side: n.hitter === 'near' ? 'far' : 'near' });
+          const rv = R.reviewBounce({ x: n.x, z: n.z, vin: n.vin, vout: n.vout }, region);
+          // the presenter's own clip round that bounce, from its trail
+          Object.assign(p._clipAt, { t: n.time, x: n.x, y: n.y, z: n.z });
+          p._clipDue = 0;
+          const ev = { type: 'challenge', by: 'near', auto: false, human: true, called: rv.called, serve: n.serve, line: rv.line.name, bounce: { x: n.x, y: n.y, z: n.z, vin: { ...n.vin }, vout: { ...n.vout }, time: n.time }, footprint: { ...rv.fp }, region, lineEdge: { ...rv.line }, in: rv.in, gap: rv.gap, reveal: 4.6, surface: g.surfaceId, left: 3 };
+          p._startReplay(g, ev);
+          p.hawkEye.hold = true;
+          t._hawkReview = { type: 'review', by: 'near', auto: false, human: true, in: rv.in, gap: rv.gap, mm: Math.max(1, Math.round(Math.abs(rv.gap) * 1000)), called: rv.called, overturned: rv.overturned, outcome: rv.overturned ? 'replay' : 'stands' };
+          return { ok: true, by: 'near', human: true, called: rv.called, margin: R.judgedMargin(n.x, n.z, region), line: rv.line.name };
+        });
+      } else {
+        info = await page.evaluate(() => {
+          const t = window.__tvr;
+          const g = t.game;
+          const h = g.review.held;
+          const r = { by: h.challenger, human: h.human, called: h.called, margin: h.margin, line: h.review.line.name };
+          r.ok = g.challenge(h.challenger);
+          t.presenter.hawkEye.hold = true;
+          return r;
+        });
+      }
+      await waitFor(page, `(t) => t.presenter.hawkEye.active`, 20000);
+      const clip = await page.evaluate(() => {
+        const p = window.__tvr.presenter;
+        // the fallback (syntheticClip) starts at t = -HAWK.before; a recorded one at the game's clock
+        return { n: p.clip.n, valid: p.clip.valid, recorded: Math.abs(p.clip.data[0] + 1.15) > 1e-3 };
+      });
+      const moments = [
+        ['flight', 1.0],
+        ['bounce', 2.55],
+        ['zoom', 3.7],
+      ];
+      for (const [what, t] of moments) {
+        await page.evaluate((s) => window.__tvr.presenter.hawkEye.seek(s), t);
+        await page.waitForTimeout(run.xr ? 1500 : 400);
+        await shot(page, `r4-hawk-${run.name}-${what}`);
+      }
+      // the draw calls of one view with the panel shown and hidden, and of one render-target pass
+      const draws = await page.evaluate(() => {
+        const t = window.__tvr;
+        const h = t.presenter.hawkEye;
+        const r = t.renderer;
+        const count = (vis) => {
+          const v = h.object3D.visible;
+          h.object3D.visible = vis;
+          r.render(t.scene, t.camera);
+          h.object3D.visible = v;
+          return r.info.render.calls;
+        };
+        const shown = count(true);
+        const hidden = count(false);
+        h._render(r);
+        const pass = r.info.render.calls;
+        h.renders--;
+        return { shown, hidden, pass, renders: h.renders };
+      });
+      // the verdict
+      if (run.xr) await page.evaluate(() => window.__tvr.presenter._onReview(window.__tvr.game, window.__tvr._hawkReview));
+      else {
+        await resume(page);
+        await page.evaluate(() => (window.__tvr.game.review.t = 4.6)); // skip to the verdict (as a second A / X press does)
+      }
+      await waitFor(page, `(t) => t.presenter.hawkEye.info && t.presenter.hawkEye.info.revealed`, 20000);
+      if (!run.xr) await page.evaluate(() => window.__tvr.freeze('hawkeye'));
+      await page.evaluate(() => window.__tvr.presenter.hawkEye.seek(window.__tvr.presenter.hawkEye.revealAt + 0.9));
+      await page.waitForTimeout(run.xr ? 1500 : 400);
+      await shot(page, `r4-hawk-${run.name}-verdict`);
+      const verdict = await page.evaluate(() => ({ ...window.__tvr.presenter.hawkEye.info, calls: window.__tvr.calls.slice(-4) }));
+      const after = await page.evaluate(() => ({ links: window.__tvr.prof.links, uploads: window.__tvr.prof.events.filter((e) => e.bytes >= 16384).length }));
+      // let it finish: hidden, and no more render-target passes
+      await page.evaluate(() => (window.__tvr.presenter.hawkEye.hold = false));
+      if (!run.xr) await resume(page);
+      await waitFor(page, `(t) => !t.presenter.hawkEye.active`, 90000);
+      const r0 = await page.evaluate(() => window.__tvr.presenter.hawkEye.renders);
+      await page.waitForTimeout(1500);
+      const end = await page.evaluate(() => ({ renders: window.__tvr.presenter.hawkEye.renders, visible: window.__tvr.presenter.hawkEye.object3D.visible }));
+      if (run.xr) await page.evaluate(() => (window.__tvr.game._overTime = 0));
+      if (!info.ok) failures.push(`${tag}: the challenge was refused ${JSON.stringify(info)}`);
+      if (!clip.valid || !clip.recorded) failures.push(`${tag}: the replay used no recorded flight ${JSON.stringify(clip)}`);
+      if (draws.shown - draws.hidden !== 1 || draws.pass !== 1) failures.push(`${tag}: draw calls ${JSON.stringify(draws)} (wanted +1 for the panel, 1 for the pass)`);
+      if (!(draws.renders > 10)) failures.push(`${tag}: only ${draws.renders} render-target passes while it showed`);
+      if (end.renders !== r0 || end.visible) failures.push(`${tag}: still rendering once hidden (${r0} -> ${end.renders}, visible ${end.visible})`);
+      if (after.links !== before.links) failures.push(`${tag}: ${after.links - before.links} shader programs linked during the review`);
+      notes.push(`${tag}: ${info.by}${info.human ? ' (you)' : ''} challenged a ${info.called} call on the ${info.line} (judged margin ${(info.margin * 100).toFixed(1)} cm); review ${verdict.in ? 'IN' : 'OUT'} ${verdict.mm} mm${verdict.overturned ? ', overturned' : ''}; clip ${clip.n} samples (recorded ${clip.recorded}); calls ${JSON.stringify(verdict.calls)}; draw calls per view ${draws.hidden} -> ${draws.shown} with the panel, + ${draws.pass} for the render-target pass; RT passes while shown ${draws.renders}; programs linked ${after.links - before.links}; texture uploads >= 16 kB during it ${after.uploads - before.uploads}`);
+      await check(tag, page, problems);
+      await page.close();
+    }
+  },
+
   // minutes of fast-forwarded play: no errors, points keep coming, score advances
   async soak(browser) {
     for (const url of ['/?nopanel&debug&seed=9&speed=8', '/?nopanel&debug&robot=1&seed=9&speed=8&mode=match']) {

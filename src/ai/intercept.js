@@ -351,10 +351,10 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         if (sk > 0) runFrac *= 1 - (1 - slide.press) * sk;
         // --- cost (seconds of discomfort)
         let cost = 1.1 * _cand.heightN * _cand.heightN;
-        if (_cand.rising) cost += 0.3 * (1 - aggr) + (_B.y < 0.55 ? 0.35 : 0);
+        if (_cand.rising) cost += prof.riseCost * (1 - aggr) + (_B.y < 0.55 ? 0.35 : 0);
         const behind = zs * fz - COURT.halfLength;
         if (behind > prof.maxBehind) cost += 0.9 * (behind - prof.maxBehind);
-        if (behind > 0) cost += 0.12 * aggr * behind; // aggressive players hold the baseline
+        if (behind > 0) cost += prof.holdBase * aggr * behind; // aggressive players hold the baseline
         // a short ball to attack: move in and take it around the baseline
         // or inside, not from where the rally was played
         if (opts.stepIn > 0) cost += opts.stepIn * Math.max(0, behind + 0.3);

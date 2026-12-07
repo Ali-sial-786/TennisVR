@@ -1021,9 +1021,11 @@ export class Presenter {
 
   // ------------------------------------------------- challenges, replay --
 
-  // The ball's position this frame into the trail (game time).
+  // The ball's position this frame into the trail (game time): in play, and
+  // for a moment after a call ended the point (an OUT call stops play at the
+  // bounce; the replay shows the ball going on past its mark).
   _record(game) {
-    if (game.ballHeld === null && game.ballInPlay && game.ball.active) {
+    if (game.ballHeld === null && game.ball.active && (game.ballInPlay || (game.state === 'pointOver' && game.stateTime < 0.5))) {
       const p = game.ball.state.position;
       this.trail.push(game.time, p.x, p.y, p.z);
     }

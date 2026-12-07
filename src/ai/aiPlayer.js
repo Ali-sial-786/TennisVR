@@ -1016,7 +1016,19 @@ export class AIPlayer {
   _shortBall() {
     const j = this._judge;
     if (this.prof.stepIn <= 0 || this._predServe || this.cooperative || this.feeding || !j.lands || !j.position) return false;
-    return COURT.halfLength - zSign(this.side) * j.position.z >= this.prof.attackDepth;
+    const depth = COURT.halfLength - zSign(this.side) * j.position.z;
+    if (depth >= this.prof.attackDepth) return true;
+    // a weak ball (prof.construct: slow, a little short of a short one) is
+    // stepped in to as well (chooseIntent attacks it); ~15 % of its speed
+    // off the bounce is gone by the contact
+    const cs = this.prof.construct;
+    if (!cs || depth < this.prof.attackDepth - cs.weakDepth) return false;
+    const ev = this._pred.events;
+    for (let i = 0; i < ev.length; i++) {
+      if (ev[i].type !== 'bounce') continue;
+      return 0.85 * kmh(ev[i].speedOut) < cs.weakKmh * this.prof.paceComfort;
+    }
+    return false;
   }
 
   _decideApproach() {

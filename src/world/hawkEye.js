@@ -35,7 +35,7 @@ export const HAWK = Object.freeze({
   tube: { segments: 160, sides: 8 },
   before: 1.15, // s of flight shown before the bounce
   after: 0.16, // ... and after it
-  panel: { width: 1.0, dist: 2.3, dropDeg: 5 }, // in the headset
+  panel: { width: 1.3, dist: 2.3, dropDeg: 5 }, // in the headset: 1.3 m at 2.3 m (~32 degrees wide)
   desk: { dist: 2.0, widthFrac: 0.42, upFrac: 0.16 }, // on a monitor: share of the view's width, raised from the centre
   // the replay's script (s from the challenge)
   fadeIn: 0.35,
@@ -235,6 +235,13 @@ const smooth = (a, b, x) => {
   return t * t * t * (t * (t * 6 - 15) + 10);
 };
 const lerp = (a, b, t) => a + (b - a) * t;
+const GRAVITY = 9.81;
+const _cr = [0, 0, 0, 0];
+// uniform Catmull-Rom between p1 and p2
+const catmullRom = (p0, p1, p2, p3, t) => {
+  const t2 = t * t;
+  return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - p2 + 3 * p3) * t2 * t);
+};
 
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
@@ -426,20 +433,21 @@ export class HawkEye {
     this.renders++;
   }
 
-  // Resample the clip into the node array, the bounce an exact node.
+  // Resample the clip into the node array, the bounce an exact node. Between
+  // recorded samples a Catmull-Rom curve (never blended across the bounce,
+  // so its corner stays sharp); before the first sample and after the last
+  // one the flight is rebuilt from the bounce's own velocities (an OUT call
+  // ends the point at the bounce: the recording may stop there).
   _buildNodes(clip, b) {
     const N = HAWK.nodes;
     const d = clip && clip.valid ? clip.data : null;
     const n = clip && clip.valid ? clip.n : 0;
     const tb = clip && clip.valid ? clip.bounceT : 0;
     let t0 = tb - HAWK.before;
-    let t1 = tb + HAWK.after;
-    if (n >= 2) {
-      t0 = Math.max(t0, d[0]);
-      t1 = Math.min(t1, d[(n - 1) * 4]);
-    }
-    if (t1 <= tb) t1 = tb + 1e-3;
-    if (t0 >= tb) t0 = tb - 1e-3;
+    const t1 = tb + HAWK.after;
+    if (n >= 2) t0 = Math.max(t0, Math.min(d[0], tb - 0.25));
+    const first = n >= 2 ? d[0] : Infinity;
+    const last = n >= 2 ? d[(n - 1) * 4] : -Infinity;
     const kb = Math.max(1, Math.min(N - 2, Math.round(((N - 1) * (tb - t0)) / (t1 - t0))));
     this._kb = kb;
     this._tStart = t0;
@@ -449,15 +457,34 @@ export class HawkEye {
     for (let i = 0; i < N; i++) {
       const t = i <= kb ? lerp(t0, tb, i / kb) : lerp(tb, t1, (i - kb) / (N - 1 - kb));
       const v = this.nodes[i];
-      if (i === kb || n < 2) {
-        v.set(b.x, BALL.radius, b.z, t); // the bounce exactly (and a dot if nothing was recorded)
+      if (i === kb) {
+        v.set(b.x, BALL.radius, b.z, t); // the bounce exactly
+        continue;
+      }
+      if (t < first || t > last) {
+        // no samples here: a drag-free arc from the bounce
+        const vel = t < tb ? b.vin : b.vout;
+        const dt = t - tb;
+        if (vel) v.set(b.x + vel.x * dt, Math.max(BALL.radius, BALL.radius + vel.y * dt - 0.5 * GRAVITY * dt * dt), b.z + vel.z * dt, t);
+        else v.set(b.x, BALL.radius, b.z, t);
         continue;
       }
       while (j < n - 2 && d[(j + 1) * 4] < t) j++;
       const ta = d[j * 4];
-      const tbb = d[(j + 1) * 4];
-      const f = tbb > ta ? Math.min(1, Math.max(0, (t - ta) / (tbb - ta))) : 0;
-      v.set(lerp(d[j * 4 + 1], d[(j + 1) * 4 + 1], f), Math.max(BALL.radius, lerp(d[j * 4 + 2], d[(j + 1) * 4 + 2], f)), lerp(d[j * 4 + 3], d[(j + 1) * 4 + 3], f), t);
+      const tc = d[(j + 1) * 4];
+      const f = tc > ta ? Math.min(1, Math.max(0, (t - ta) / (tc - ta))) : 0;
+      // neighbours on the same side of the bounce, else mirrored (a straight end)
+      const side = (k) => (k >= 0 && k < n && (d[k * 4] <= tb + 2e-3) === (t <= tb) ? k : -1); // 2 ms: the float32 clock of a long match
+      const kp = side(j - 1);
+      const kn = side(j + 2);
+      for (let c = 1; c <= 3; c++) {
+        const p1 = d[j * 4 + c];
+        const p2 = d[(j + 1) * 4 + c];
+        const p0 = kp >= 0 ? d[kp * 4 + c] : 2 * p1 - p2;
+        const p3 = kn >= 0 ? d[kn * 4 + c] : 2 * p2 - p1;
+        _cr[c] = catmullRom(p0, p1, p2, p3, f);
+      }
+      v.set(_cr[1], Math.max(BALL.radius, _cr[2]), _cr[3], t);
     }
     this.uniforms.uCount.value = N;
     this._p0.set(this.nodes[0].x, this.nodes[0].y, this.nodes[0].z);
@@ -498,6 +525,8 @@ export class HawkEye {
     _k2.y = 0.62;
     const a = smooth(H.flight[0], H.flight[1], t);
     const z = smooth(H.zoom[0], H.zoom[1], t);
+    // the trail thins for the close-up, so the mark under it shows
+    this.uniforms.uRadius.value = BALL.radius * (1 - 0.65 * z);
     _v.copy(_k0).lerp(_k1, a).lerp(_k2, z);
     // look: from the middle of the flight to the bounce
     _l0.copy(this._p0).lerp(B, 0.6);

@@ -648,3 +648,99 @@ software GL; not seen in a headset. `src/world/*` plus one line in
   coloured areas; the props have no specular, so metal and plastic read
   alike; the hard court's 3 m tonal blotches show from high views
   (broadcast, overhead); the crowd's silhouettes are still boxes up close.
+
+## Interface pass 2: end screen, menu feedback, landing QR, backhand step
+
+- **End of match**: a broadcast-style end screen (1.3 m wide, 1.9 m away)
+  replaces the plain stats grid: a winner banner (accent, or slate when you
+  lose) with a trophy, the score set by set with tiebreak points, longest
+  rally / surface / level / minutes, then the two players side by side with
+  bars: total points, aces, double faults, 1st serve in, won on 1st / 2nd
+  serve, winners, unforced errors, break points and net points (only when
+  there were any), fastest serve. Two action chips: A / X Play again, B / Y
+  Next opponent · Menu. Its own 1024 x 1152 canvas, painted once at match
+  point, warmed in `warmGPU()`. Stats come from `src/ui/matchStats.js`
+  (pure, fed every game event by the presenter, no per-event allocation;
+  unforced = an out or net error off an incoming ball under 85 km/h).
+- **Set break**: after a set that is not the last, with a person playing,
+  the changeover is 8 s (`GAME.setBreak`, was 4) and a transient card shows
+  the set score and five numbers; it waits for the calls to clear and is
+  dropped if the next point starts. Practice session cards are now one big
+  number and three tiles.
+- **VR menu**: an icon on every row (`src/ui/icons.js`, 32 canvas-stroke
+  icons), the pointed row lit, and a pulled row (or a stepper's − / +)
+  presses in through a shader uniform (no repaint), with a soft click and a
+  0.24 / 14 ms haptic tick. Shared type and colours in `src/ui/theme.js`.
+- **Warm-up backhand**: counts by the racket face the ball met (game hit
+  events carry `face`), so a backhand reached across the body counts; a
+  forehand run round the ball gets a "That was a forehand!" tip and after
+  three the step passes ("Good hitting!"). The panel moves to the racket
+  side during that step; progress pills are brighter.
+- **Landing page**: a QR code of the page's own address on the "Play it on
+  your Quest" card (`src/ui/qr.js`: byte mode, versions 1–10, L/M, real
+  mask penalty; hidden on touch phones), and a one-off still of the
+  headset's view rendered from the near baseline a few seconds in (scaled
+  for narrow screens).
+- Checks: new `test/matchStats.test.js` (events add up over a whole AI
+  match, tiebreaks, allocation) and `test/qr.test.js` (Reed-Solomon vector
+  from the standard, a whole symbol module for module against python-qrcode,
+  structure / format bits); `venueUi.test.js` checks the end screen's size
+  (stat lines >= 1° em at 1.9 m) and that the longest names and every row
+  fit, and the set-break card; `warmup.test.js` the face-based backhand
+  and the forehand fallback; `vr.test.js` the end-screen content. During
+  development every QR version 1–10 at L and M decoded with ZXing, and the
+  built page's QR decodes to its address.
+- Still weakest: none of it seen in a headset (the end screen's size and
+  distance, the press feel, the click level); "unforced" is a speed
+  heuristic; the landing preview is a still, not live.
+
+## Physics and opponent realism (round 2)
+
+Full tables and sources: `docs/dev/reports/physics-realism.md`.
+
+- **Physics audit** (`tools/physics-audit.mjs`, `test/physicsReference.test.js`):
+  - Shots flown through the game's own solver and BallSim: flat, slice and
+    kick serves; pro forehand and backhand; club forehand; flat drive;
+    slice; two lobs; a drop shot. They are compared with Hawk-Eye, ITF and
+    published lab data.
+  - Lift matches the Stepanek fit within 0.003.
+  - The flat serve keeps 0.70 of its speed to the bounce (published 0.69).
+  - Rally balls land at 18° and 21.6 m/s (published 18.9° and 21.6 m/s).
+  - Court Pace Rating: hard 41.9, clay 22.9, grass 46.9, in the ITF classes.
+- **One fix: clay** (`src/physics/bounce.js`). Finding 13 is settled.
+  - Clay's high vertical bounce at an oblique incidence is real (Cross 2003,
+    2008) and is kept.
+  - A ball dropped straight down rebounded 1.51 m from 2.54 m, above the
+    rigid-floor reference. It now rebounds 1.32 m, through a clay-only loss
+    near normal incidence.
+  - The Court Pace Rating, serves and rally balls are unchanged.
+- **Opponent** (`src/ai/*`, `test/aiRealism.test.js`, `tools/ai-stats.mjs`):
+  - Pro and Legend ended 78–89 % of points with winners (tour about 33 %),
+    and their landings scattered half as much as advanced players'.
+  - Changes:
+    - tour-like scatter and neutral errors;
+    - faster acceleration;
+    - deeper base positions;
+    - cross-court weighting;
+    - "away" placement only off comfortable balls;
+    - stepping in to short balls;
+    - defensive lobs when stretched;
+    - per-level slice cost;
+    - more drop shots and net rushes at the top;
+    - faster first serves.
+  - Now: winners 50 % (Pro) and 56 % (Legend); unforced errors 25 / 17 %;
+    0–4-shot rallies 64 / 65 %.
+  - The Beginner, and its feeding, are bit-identical.
+- **Fingerprints.** `robotClub` and `aiPro` in `test/assist.test.js` are
+  re-pinned because the Club and Pro play differently, not because of the
+  physics. `robotRookie` is unchanged.
+- **Assisted vs Beginner:** contact 95 %, in 96 %, won 73 %. This is the
+  same as the round-1 AI on today's tree; the move from 69 % comes from
+  changes outside `src/ai`.
+- **Still weakest:**
+  - top-level winners are still about 1.5× the tour's (players reach fewer
+    wide balls);
+  - too few cross-court balls (50 % against about 69 %);
+  - groundstroke pace about 12–15 % below tour averages;
+  - figures come from search extracts, because web pages could not be
+    opened.

@@ -806,18 +806,21 @@ section "Round 3".
   re-calibrated (Club 6 %, Pro 5 %, Legend 4 % per comfortable ball).
 - **Animation:** a full-stretch lunge (`strokes.js` `STRETCH_*`): pelvis
   further out and lower over a wider front foot; contact error stays ~0 up
-  to 0.9 m beyond the nominal contact.
-- **Hard, round 2 → 3:** winners Pro 50 → 32 %, Legend 57 → 31 % (tour
-  ~33); unforced errors 25 → 35 %, 21 → 35 % (tour 33–46); FH 104 → 109,
-  109 → 116 km/h; cross-court from a corner 52 → 54 %, 49 → 54 % (tour 69);
-  net points won 58 → 63 %, 60 → 64 %; contact 0.16 → 0.38 m, 0.01 → 0.37 m
-  behind the baseline. Ladder 70 / 76 / 62 %. Beginner bit-identical.
+  to 0.9 m beyond the nominal contact. An unreachable planted foot rises at
+  most 3.0 m/s (`skeleton.js` `FOOT_RISE`, was 3.5).
+- **Hard, round 2 → 3:** winners Pro 50 → 34 %, Legend 57 → 35 % (tour
+  ~33); unforced errors 25 → 33 %, 21 → 33 % (tour 33–46); FH 104 → 110,
+  109 → 116 km/h; cross-court from a corner 52 → 56 %, 49 → 53 % (tour 69);
+  net points won 58 → 62 %, 60 → 67 %; contact 0.16 → 0.39 m, 0.01 → 0.36 m
+  behind the baseline. Ladder 75 / 75 / 62 %. Beginner bit-identical.
 - **Tests:** `aiRealism` bands moved toward the tour; `aiPlayer` calibration
-  checks execution error and the risk separately; `assist.test.js`
-  `robotClub` / `aiPro` re-pinned (`robotRookie` unchanged).
+  checks execution error and the risk separately; error orderings in
+  `aiMatch` / `aiBehaviour` relaxed for pros going for more; the
+  `robotHuman` left-hander plays 3 minutes; `assist.test.js` `robotClub` /
+  `aiPro` re-pinned (`robotRookie` unchanged).
 - **Still weakest:** rallies a bit long (9+ ~18 % vs 10 %), cross-court
   54 % vs 69 %, no sliding on clay, contact still nearer the baseline than
-  on the tour, Pro beats Club 76–77 %.
+  on the tour, Pro beats Club 75–78 %, Legend beats Pro only 62–63 %.
 
 ## Sound and atmosphere (round 3)
 
@@ -870,3 +873,48 @@ Full audit, method and tables: `docs/dev/reports/audio.md` ("Round 3").
     sample-accurately;
   - none of this has been heard on a Quest: HRTF timbre, the stand lag, the
     breath level.
+
+## Performance (round 3)
+
+Full report: `docs/dev/reports/performance.md`. Nothing here changes
+gameplay or physics, and the `test/assist.test.js` fingerprints pass.
+
+- **Racket, one draw instead of five** (`src/racket/racketModel.js`).
+  - The five parts are merged into one mesh. Colour, roughness, metalness
+    and texture choice are per vertex, under one `MeshStandardMaterial`.
+  - Pixel check against the five meshes: 3 of 4 views identical; 17 pixels
+    off by 1/255 in the fourth.
+  - Stereo draws in play: 40 → 36. render() at 6x, frames alternating in
+    one session: mean −0.5 to −3.4 ms.
+- **Racket textures painted once and shared** by the two rackets of a
+  match: 2 fewer textures, 7 MB less GPU memory, 137 → 84 ms at startup
+  (1x).
+- **One pass** (`forceSinglePass`) for the ball streak and the comfort
+  vignette and fade. three drew these transparent DoubleSide materials
+  twice per eye and re-resolved their programs each time.
+- **The VR menu uploads only the rows a hover changes** (`src/ui/vrMenu.js`;
+  `main.js` passes the renderer).
+  - The upload goes through `copyTextureToTexture`. The canvas and the GPU
+    texture are byte-identical to a full repaint.
+  - A hover change plus the next render: 1x 31 → 4.6 ms, 6x 174 → 31 ms
+    (software GL).
+- **The flaky allocation tests are fixed** (`test/perfGovernor.test.js`,
+  `test/feel.test.js`, `test/helpers/allocFlags.js`).
+  - Cause: concurrent JIT under load left the loop unoptimised.
+  - Fix: the children run with `--single-threaded`, and each test takes the
+    least of 3 windows after `gc()`. Thresholds are unchanged.
+- **`tools/xr-emu.mjs`**: the summary-card paint no longer races a new
+  point, so there is no false "upload during a rally".
+- **Governor:** it steps quality → balanced at 72 Hz under load in the
+  emulator, after about 5 s of late frames. It recovers across sessions, as
+  designed and tested; unchanged.
+- **Still the biggest costs at 6x** (emulator, software GL):
+  - render(): p50 10 ms for 36 stereo draws; there is no multiview.
+  - the two bodies' animation: about 65 % of the presenter.
+  - the far AI re-predicting synchronously after nearly every human hit:
+    40 resyncs per 48 hits, 3-9 ms at 6x. It is left to `src/ai` /
+    `game.js`, because fixing it changes the fingerprints.
+  - startup: `warmGPU`'s texture uploads, 22 % of the time to the first
+    frame.
+- **Not reached:** logic p99 < 6 ms and render p99 < 11 ms at 6x cannot be
+  shown in the emulator under this load. This needs a headset trace.

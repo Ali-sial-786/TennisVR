@@ -143,7 +143,11 @@ test('serving: first-serve %, double faults, aces, hold rate', () => {
 
 test('levels: the stronger player dominates a mismatch; errors fall with level', () => {
   assert.ok(S('mismatch').nearWon >= 0.75, `legend vs club: legend won ${S('mismatch').nearWon}`);
-  assert.ok(S('rookie').rallyErr > S('club').rallyErr && S('club').rallyErr > S('legend').rallyErr, 'rally error rate falls with level');
+  // (round 3: pro / legend go for more - attacks, passes, risk off a
+  // comfortable ball - so their rally balls miss about as often as a club
+  // player's steadier ones, 12-16 %; a beginner's most)
+  assert.ok(S('rookie').rallyErr > S('club').rallyErr && S('rookie').rallyErr > S('pro').rallyErr && S('rookie').rallyErr > S('legend').rallyErr, 'rally error rate falls with level');
+  assert.ok(S('legend').rallyErr <= S('pro').rallyErr + 0.02, 'a legend misses no more than a pro');
   for (const k of ['pro', 'legend']) inBand(S(k).nearWon, 0.38, 0.62, `${k} even pairing is even`);
 });
 

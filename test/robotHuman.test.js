@@ -150,7 +150,9 @@ test('controller tracking loss hides the racket and never breaks the game', () =
 
 test('a left-hander plays through the same pipeline', () => {
   const { game, robot, run } = setup({ hand: 'left', firstServer: NEAR });
-  run(90 * 60 * 2);
+  // (three minutes: since round 3 the Club opponent retrieves more of the
+  // robot's steady balls, ~18 shots a point against ~8)
+  run(90 * 60 * 3);
   assert.equal(game.racket.hand, 'left');
   assert.equal(game.toss.hand, 'right');
   const s = robot.summary();

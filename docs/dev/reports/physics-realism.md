@@ -495,10 +495,13 @@ groundstrokes, contact on the baseline and too much net play on grass. Round
    side margin.
 5. **Execution error.** With the better coverage the rallies ran long (9+
    shots in 24 % of points), so the comfortable-ball error was raised again
-   (`neutralErr` targets Club 3.5 → 6 %, Pro 2.5 → 5 %, Legend 2 → 4 %
-   played safe; measured 6.0 / 4.8 / 3.8 %, and 6.4 / 7.4 / 7.3 % with the
-   risk; Monte-Carlo in `test/aiPlayer.test.js`). The order Beginner > Club
-   > Pro > Legend still holds for the ball played safe.
+   (`neutralErr` targets Club 3.5 → 5.5 %, Pro 2.5 → 5 %, Legend 2 → 4 %
+   played safe; measured 5.6 / 4.8 / 3.8 %, and 5.6 / 8.4 / 7.3 % with the
+   risk (`risk` Club 0.25, Pro 0.8, Legend 0.7); Monte-Carlo in `test/aiPlayer.test.js`). The order Beginner > Club
+   > Pro > Legend still holds for the ball played safe. A low ball (under
+   0.5 m) reached on the run is now sliced more often (`lowRunSlice`): a
+   topspin swing there needs set feet, and the body could not quite get the
+   racket to it.
 6. **Pace.** Neutral forehand / backhand tables Pro 114/102 → 123/109 km/h,
    Legend 121/108 → 132/117 km/h; first serves Pro 178/162 → 190/174 km/h
    (flat/slice), Legend 189/173 → 203/186 km/h, with the serve error
@@ -511,30 +514,34 @@ groundstrokes, contact on the baseline and too much net play on grass. Round
    0.22 m further out (stance up to 1.04 m, test limit 1.15 m). The body
    now meets a ball 0.9 m beyond the nominal contact with the racket head on
    it (it was ~0.65 m, then 3–11 cm short); 1 cm short at most on a ball at
-   0.5 m height. Running strokes, serves and smashes are unchanged.
+   0.5 m height. Running strokes, serves and smashes are unchanged. A
+   planted foot the leg cannot reach rises at most 3.0 m/s (`skeleton.js`
+   `FOOT_RISE`, was 3.5): in the new matches a trailing foot left behind by
+   a rushed lunge came up at 4.1 m/s with the heel rolling up on top (the
+   motion test allows < 4).
 
 **Hard court, round 2 → round 3** (round 2: four seeds × 250 points on the
 round-2 tree; round 3: six seeds × 250 points)
 
 | Metric | Tour norm | Club | Pro | Legend |
 | --- | --- | --- | --- | --- |
-| Winners, incl. aces | ~33 % | 38 → 25 % | **50 → 32 %** | **57 → 31 %** |
-| Unforced errors (opponent's forcing) | ~33–46 % | 41 → 49 % | **25 → 35 %** | **21 → 35 %** |
-| Unforced errors (hitter's whole pressure, the round-2 measure) | | 31 → 38 % | 22 → 30 % | 18 → 31 % |
-| Forced errors | ~22–33 % | 29 → 25 % | 26 → 31 % | 23 → 31 % |
-| Unforced errors per rally shot | ~8 % | 6 → 9 % | 5 → 8 % | 4 → 7 % |
-| Aces per point | ~8–10 % | 3 → 2 % | 11 → 11 % | 11 → 10 % |
-| Rally 0–4 / 5–8 / 9+ | 70/20/10; 59 % within 4 | 49/30/21 → 55/27/18 | 61/25/14 → 62/21/17 | 63/25/13 → 59/22/19 |
-| First serves in | ~60–65 % | 56 → 55 % | 60 → 63 % | 62 → 62 % |
-| Points won behind 1st / 2nd serve | ~70–75 / ~51 % | 56/47 → 55/50 | 70/52 → 70/54 | 68/52 → 71/56 |
-| 1st serve speed (mean) | ~185–200 km/h | 136 → 136 | 172 → 184 | 183 → 196 |
-| Forehand / backhand speed (all rally shots) | 117–122 / 106–109 km/h | 92/86 → 92/86 | 104/95 → 109/102 | 109/98 → 116/108 |
-| From a corner: cross / line / middle | 69 / 19 / 12 | 46/19/35 → 47/20/33 | 52/20/28 → 54/20/26 | 49/23/28 → 54/21/24 |
-| Points with a net approach (won) | ~10–15 % (65–70 %) | 6 (54) → 5 (57) | 16 (58) → 15 (63) | 23 (60) → 17 (64) |
-| Short balls attacked or approached | Attack them | 61 → 59 % | 65 → 66 % | 63 → 73 % |
-| Stretched balls played defensively | Defend | 80 → 77 % | 86 → 89 % | 88 → 90 % |
-| Recovery: m behind the baseline at the opponent's strike | Behind it | 0.81 → 0.82 | 0.91 → 0.98 | 0.80 → 0.91 |
-| Contact: m behind the baseline | 1–2 m common | 0.16 → 0.25 | 0.16 → 0.38 | 0.01 → 0.37 |
+| Winners, incl. aces | ~33 % | 38 → 27 % | **50 → 34 %** | **57 → 35 %** |
+| Unforced errors (opponent's forcing) | ~33–46 % | 41 → 48 % | **25 → 33 %** | **21 → 33 %** |
+| Unforced errors (hitter's whole pressure, the round-2 measure) | | 31 → 36 % | 22 → 30 % | 18 → 31 % |
+| Forced errors | ~22–33 % | 29 → 23 % | 26 → 31 % | 23 → 29 % |
+| Unforced errors per rally shot | ~8 % | 6 → 8 % | 5 → 7 % | 4 → 7 % |
+| Aces per point | ~8–10 % | 3 → 2 % | 11 → 12 % | 11 → 10 % |
+| Rally 0–4 / 5–8 / 9+ | 70/20/10; 59 % within 4 | 49/30/21 → 51/28/22 | 61/25/14 → 63/19/18 | 63/25/13 → 59/22/19 |
+| First serves in | ~60–65 % | 56 → 54 % | 60 → 65 % | 62 → 64 % |
+| Points won behind 1st / 2nd serve | ~70–75 / ~51 % | 56/47 → 55/51 | 70/52 → 68/51 | 68/52 → 69/57 |
+| 1st serve speed (mean) | ~185–200 km/h | 136 → 136 | 172 → 183 | 183 → 197 |
+| Forehand / backhand speed (all rally shots) | 117–122 / 106–109 km/h | 92/86 → 92/86 | 104/95 → 110/103 | 109/98 → 116/108 |
+| From a corner: cross / line / middle | 69 / 19 / 12 | 46/19/35 → 49/19/32 | 52/20/28 → 56/19/26 | 49/23/28 → 53/22/24 |
+| Points with a net approach (won) | ~10–15 % (65–70 %) | 6 (54) → 5 (51) | 16 (58) → 14 (62) | 23 (60) → 17 (67) |
+| Short balls attacked or approached | Attack them | 61 → 59 % | 65 → 70 % | 63 → 74 % |
+| Stretched balls played defensively | Defend | 80 → 79 % | 86 → 88 % | 88 → 91 % |
+| Recovery: m behind the baseline at the opponent's strike | Behind it | 0.81 → 0.82 | 0.91 → 0.97 | 0.80 → 0.91 |
+| Contact: m behind the baseline | 1–2 m common | 0.16 → 0.24 | 0.16 → 0.39 | 0.01 → 0.36 |
 
 The Beginner is bit-identical, seed for seed (15 % winners, 44 % unforced
 errors by the round-2 measure, rally 4.4; 61 % unforced by the round-3
@@ -544,28 +551,28 @@ measure, which counts its frame mishits as unforced).
 
 | Metric | Pro clay | Legend clay | Pro grass | Legend grass |
 | --- | --- | --- | --- | --- |
-| Winners | 41 → 24 % | 51 → 25 % | 51 → 32 % | 56 → 36 % |
-| Unforced errors (forcing) | 36 → 44 % | 28 → 42 % | 27 → 34 % | 21 → 32 % |
-| Aces | 7 → 6 % | 7 → 5 % | 12 → 13 % | 13 → 12 % |
-| Rally 9+ | 28 → 27 % | 27 → 25 % | 13 → 15 % | 12 → 18 % |
-| Net points (won) | 9 (55) → 11 (65) % | 15 (56) → 14 (61) % | 22 (60) → 21 (65) % | 37 (60) → 28 (66) % |
-| Contact: m behind the baseline | 0.76 → 0.91 | 0.61 → 0.73 | 0.03 → 0.17 | -0.09 → 0.23 |
+| Winners | 41 → 25 % | 51 → 28 % | 51 → 36 % | 56 → 37 % |
+| Unforced errors (forcing) | 36 → 42 % | 28 → 39 % | 27 → 32 % | 21 → 32 % |
+| Aces | 7 → 5 % | 7 → 5 % | 12 → 16 % | 13 → 12 % |
+| Rally 9+ | 28 → 23 % | 27 → 24 % | 13 → 16 % | 12 → 15 % |
+| Net points (won) | 9 (55) → 12 (69) % | 15 (56) → 16 (55) % | 22 (60) → 23 (63) % | 37 (60) → 29 (69) % |
+| Contact: m behind the baseline | 0.76 → 0.82 | 0.61 → 0.71 | 0.03 → 0.25 | -0.09 → 0.18 |
 
 **Level ladder** (`HeadlessMatch`, seeds 51–54 × 200 points, share of points
 won by the higher level)
 
 | Pairing | Round 2 (hard) | Round 3 hard | clay | grass |
 | --- | --- | --- | --- | --- |
-| Club vs Beginner | 74.8 % | 69.6 % | 70.0 % | 71.3 % |
-| Pro vs Club | 75.0 % | 76.1 % | 76.5 % | 77.3 % |
-| Legend vs Pro | 66.3 % | 61.7 % | 62.9 % | 61.5 % |
+| Club vs Beginner | 74.8 % | 75.3 % | 71.9 % | 75.9 % |
+| Pro vs Club | 75.0 % | 75.4 % | 77.5 % | 76.3 % |
+| Legend vs Pro | 66.3 % | 61.9 % | 62.5 % | 63.0 % |
 
 **Assisted (`tools/assist-stats.mjs`, sloppy human on full, 300 points)**
 
 | Cell | Contact | Landed in | Won |
 | --- | --- | --- | --- |
 | vs Beginner, seed 1 | 96 → 96 % | 94 → 94 % | 66 → 66 % (identical) |
-| vs Club, seeds 1–4 (mean) | 93.5 → 94.3 % | 88.5 → 89.8 % | 24.3 → 24.8 % |
+| vs Club, seeds 1–4 (mean) | 93.5 → 94.8 % | 88.5 → 90.8 % | 24.3 → 25.5 % |
 
 **Fingerprints.** `robotClub` and `aiPro` in `test/assist.test.js` were
 re-pinned (Club and Pro play differently: reach, anticipation, recovery
@@ -576,21 +583,38 @@ hash.
 full-stretch limit); there is no new search and nothing allocates per
 frame. The budgets in `test/aiMatch.test.js` hold.
 
+**Tests.** `test/aiRealism.test.js` bands moved toward the tour (winners
+20–45 %, unforced 22–50 %, forced 18–38 %, unforced per rally shot 4–12 %,
+cross-court ≥ 48 % and > 2 × down the line, middle ≤ 30 %, forehand /
+backhand pace floors, contact ≥ 0.15 m behind the baseline, a new net-play
+test: 5–25 % of points, 50–85 % won). `test/aiPlayer.test.js` calibrates
+the execution error with the risk off and checks the risk separately.
+`test/aiMatch.test.js` allows hits up to `BODY.maxReach`; there and in
+`test/aiBehaviour.test.js` the error orderings now say "a beginner misses
+the most, a legend no more than a pro" (a Pro going for more misses about
+as many rally balls as a steadier Club player, 12–16 %), and the neutral
+error bands are 2–11 %. `test/robotHuman.test.js` plays its left-hander
+for three minutes, not two (the Club opponent now retrieves ~18 of the
+robot's steady balls a point, not ~8). `test/assist.test.js` re-pins
+`robotClub` and `aiPro`.
+
 ## What is still least realistic
 
 After round 3:
 
 1. **Rallies run a little long:** 9+ shots in 17–19 % of Pro and Legend
-   points against ~10 % (59 % within four shots is matched). Better
+   points against ~10 % (59–64 % within four shots matches the 2024 Slam
+   figure). Better
    coverage made the points longer; more error per shot shortened them
    again, but not all the way without breaking the Club < Pro < Legend
    order of comfortable-ball errors.
 2. **Not enough cross-court.** From a corner 54 % cross / 20 % line /
-   24–26 % middle, against 69 / 19 / 12. The profiles aim 78–80 % of
+   24–26 % middle (Pro 56 / 19 / 26, Legend 53 / 22 / 24), against
+   69 / 19 / 12. The profiles aim 78–80 % of
    neutral balls cross-court, but the landing scatter that makes tour-like
    error rates also spreads balls into the middle band.
-3. **Groundstroke pace still a notch low** on match averages: Pro 109 /
-   102 km/h, Legend 116 / 108 km/h, against 117–122 / 106–109. The neutral
+3. **Groundstroke pace still a notch low** on match averages: Pro 110 /
+   103 km/h, Legend 116 / 108 km/h, against 117–122 / 106–109. The neutral
    tables are at tour pace; defence, returns and stretched balls bring the
    mean down, more than on the tour.
 4. **Contact depth on hard** is 0.4 m behind the baseline on average; tour
@@ -598,7 +622,8 @@ After round 3:
 5. **No sliding.** Clay players do not slide into the ball, and there is
    no open-stance slide on hard: a full stretch is a lunge, and the foot
    stays planted.
-6. **Pro beats Club 76–77 % of points**, a little above the 60–75 % band.
+6. **Pro beats Club 75–78 % of points**, a little above the 60–75 % band;
+   Legend beats Pro only 62–63 % (round 2: 66 %).
 7. **The kick serve crosses at 1.28 m**, at the bottom of the published
    band, and the **forehand passes the baseline at 0.76 m**, at the low edge
    of the band (unchanged, see Part A).

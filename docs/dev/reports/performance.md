@@ -45,7 +45,25 @@ Scratch tools (not in the repo; in the session scratchpad `r3perf/`):
 
 Each cell is p50 / p90 / p99 / max in ms, live-rally frames only.
 
-AFTER_TABLE
+| phase | rate | before | after |
+|---|---|---|---|
+| logic (input + step + presenter) | 1x | 0.40 / 0.80 / 3.30 / 11.2 | 0.40 / 0.90 / 6.60 / 9.7 |
+| | 4x | 1.80 / 5.60 / 15.2 / 33.0 | 2.00 / 8.00 / 19.7 / 38.2 |
+| | 6x | 2.90 / 11.9 / 26.2 / 69.2 | 2.70 / 8.70 / 25.4 / 38.7 |
+| game.step | 1x | 0.10 / 0.40 / 1.50 / 4.5 | 0.10 / 0.40 / 1.90 / 7.3 |
+| | 4x | 0.10 / 1.80 / 9.00 / 28.9 | 0.10 / 2.50 / 10.1 / 15.2 |
+| | 6x | 0.10 / 3.40 / 14.7 / 54.6 | 0.10 / 3.40 / 17.5 / 34.6 |
+| presenter | 1x | 0.30 / 0.40 / 2.30 / 6.3 | 0.30 / 0.50 / 4.30 / 9.6 |
+| | 4x | 1.10 / 2.80 / 9.20 / 15.9 | 1.20 / 5.40 / 12.5 / 36.3 |
+| | 6x | 1.70 / 7.50 / 16.7 / 31.2 | 1.60 / 5.20 / 14.3 / 21.1 |
+| input | 6x | 0.10 / 1.50 / 10.1 / 15.7 | 0.10 / 1.40 / 6.90 / 12.2 |
+| render() | 1x | 0.80 / 2.10 / 9.50 / 13.4 | 1.70 / 8.10 / 14.8 / 20.4 |
+| | 4x | 5.90 / 15.6 / 27.8 / 43.2 | 8.50 / 22.5 / 43.5 / 88.9 |
+| | 6x | 12.6 / 29.5 / 49.5 / 71.5 | 10.4 / 24.9 / 49.0 / 70.9 |
+
+The machine's load average was 2-8 during the "before" run and 10-16
+during the "after" run. That is why the 1x and 4x rows got worse while the
+6x rows improved: these two columns cannot be compared change by change.
 
 GL counts (stereo, both eyes, one frame of play):
 
@@ -246,14 +264,58 @@ is dead.
 
 ## Startup
 
-STARTUP_TABLE
+Time to the first frame and to "Enter VR ready". The built `dist` is
+served statically, with iwer as `navigator.xr`, in Chromium at 1280 x 700.
+Runs alternate before / after:
+
+| | before | after |
+|---|---|---|
+| 1x first frame (4 runs) | 5.7-7.3 s, median 6.2 s | 4.3-6.0 s, median 5.7 s |
+| 1x Enter VR ready | 2.7-3.7 s, median 3.1 s | 2.3-3.4 s, median 2.9 s |
+| 6x first frame (2 runs) | 20.7, 23.8 s | 23.4, 22.0 s |
+| 6x Enter VR ready | 16.4, 18.9 s | 19.2, 17.6 s |
+| both rackets built and their textures uploaded (1x, median of 8) | 137 ms | 84 ms |
+
+Under this load the run-to-run spread is 1-1.5 s, larger than any change
+here. The direct measure (the last row) is the change this pass made to
+startup.
+
+Where startup goes. This is a CPU profile from navigation to the first
+frame on the dev server at 1x: 6.4 s, of which 2.3 s is the app's
+JavaScript.
+
+- **`warmGPU`, 1.80 s (29 %).** Of this, 1.37 s (22 %) is texture uploads:
+  23 textures, 44.5 MB with mipmaps. The largest are:
+  - the court surface, 1024 x 2048, 10.7 MB;
+  - the venue atlas and the menu canvas, 1024 x 1024 each;
+  - the racket paint, 2048 x 512;
+  - the callout card, 1024 x 1152;
+  - the scoreboard, 1024 x 512.
+- **The first draws (`primeBuffers`), 0.40 s.** Of this, 0.33 s is each
+  program's first use: reading its uniforms and waiting for the link.
+- **`createWorld`, 0.33 s.**
+  - stadium, 0.16 s: the stands 0.12 s, sun-visibility rays 0.09 s;
+  - sky clouds, 0.06 s;
+  - court, 0.04 s.
+- **`Presenter`, 0.16 s.** The bodies, the hands and the ball's felt.
+- **Native work outside JavaScript, 3.5 s.** The GPU process (software GL
+  here), parsing and compiling.
+
+The obvious next step is to spread `warmGPU`'s uploads over the desktop
+frames before Enter VR. That would show the first frame about 1.4 s sooner
+at 1x. It was not done: it moves uploads to frames where a session may
+already be starting, in `main.js`, a file other workers are editing, and
+it needs a headset to judge.
 
 Bundle (one file; `vite build`):
 
 | | raw | gzip |
 |---|---|---|
 | before | 1,170,204 B | 353,978 B |
-| after (this pass's files only) | 1,173,560 B | 360,740 B (vite's own figure; about 3 kB is the racket merge and the band uploads) |
+| after, this pass's files only | 1,173,560 B | 355,116 B: +3.4 kB raw, the racket merge and the band uploads |
+| today's whole tree (every worker) | 1,198,423 B | 363,981 B |
+
+Both gzip figures are `gzip -9`.
 
 ## Logic spikes (game.step and the presenter)
 
@@ -281,15 +343,16 @@ quieter machine earlier this round, attributed them as follows:
 - **GC pauses.** Up to 2.8-5.7 ms, 22 pauses over 4 minutes.
 - **Human contact and assist.** 0.3-0.9 ms.
 
-The presenter has a p99 of 9-17 ms at 4-6x. It is the two bodies' skeleton
-solve and locomotion (character code) plus the scoreboard and callout
-repaints when they change. Spike frames cluster on `pointOver` and `ready`,
-not in rallies.
+The presenter has a p99 of 9-17 ms at 4-6x. In the 6x profile, about 65 %
+of it is the two bodies' `PlayerBody.update` (skeleton solve, arm IK,
+locomotion: character code). The rest is the ball view, the hands, and the
+scoreboard and callout repaints when they change. Its slow frames
+(12-14 ms at 6x) fall in rallies as well as at point ends.
 
 ## The governor (`src/app/perfGovernor.js`)
 
 This round it reacted as designed. In the emulator at software-GL speed
-(about 210 ms per frame), the 'auto' governor stepped from quality at 90 Hz
+(180-210 ms per frame), the 'auto' governor stepped from quality at 90 Hz
 to balanced. The session's frame rate really changed to 72 Hz, through
 `updateTargetFrameRate`, and foveation went to 1.
 
@@ -312,7 +375,32 @@ policy is unchanged.
 
 ## Remaining biggest costs at 6x (the floor)
 
-FLOOR
+This is a CPU profile of 312 live frames at 6x on this pass's tree, with
+the per-phase p50 / p99:
+
+- **`render()`, 10.1 / 40.9 ms.** 36 stereo draws. The time is three's
+  per-draw path (`renderBufferDirect` → `setProgram` → uniform uploads)
+  plus the GL calls into software GL. three's WebGLRenderer has no
+  multiview, so every draw is issued once per eye. Draw count is the lever
+  left; the items under "Looked at, not changed" are about 6 more stereo
+  draws.
+- **Presenter, 2.6 / 17.0 ms.** About 65 % is the two bodies'
+  `PlayerBody.update`: skeleton solve, arm IK and locomotion, in character
+  code.
+- **`game.step`, 1.0 / 10.9 ms.** The spikes are:
+  - the AI's resync after your hits and its serve planning (above);
+  - point-end frames. One `pointOver` frame (with bounce, decision, score,
+    call and crowd events) took 47 ms at 6x.
+- **Not app cost.** iwer's emulated runtime is 17 % of the profile; its
+  `getParameter` calls alone are 7 %. Every emulated frame also carries
+  2-2.5x a real frame's logic (the 1/30 s clamp).
+
+The targets were logic p99 well under 6 ms and render p99 under 11 ms at 6x.
+They are not reached in the emulator: logic p99 is 25 ms and render p99
+49 ms in the "after" run, under a load of 10-16. With software GL, iwer and
+this load, the emulator cannot show whether a Quest 3 meets them. A
+headset trace (`ovrgpuprofiler`, or the browser's performance panel over
+adb) is the measurement still missing.
 
 ## Re-measure
 

@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { STROKES } from './strokeSpec.js';
 import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, JUMP_HEEL, chestFrame, shoulderOf } from './skeleton.js';
-import { Stepper, BaseLayer, FootRequest } from './locomotion.js';
+import { Stepper, BaseLayer, FootRequest, slideRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
 import { quatPelvis, DEG, N, qAxisAngle, vNormalize, vLerp, vDistance, hypot2N } from './ik.js';
@@ -211,6 +211,13 @@ const TORSO_MAX = 30 * DEG;
 const GLANCE_LEN = 0.9;
 const TORSO_SEP = 50 * DEG;
 const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
+// A clay slide (the brain's pose.slide >= 0) fades the slide stance and the
+// low hips in over SLIDE_IN s and out over SLIDE_OUT s; the body is sliding
+// only while it moves faster than SLIDE_MIN m/s (and never in a jump: a
+// serve or a smash keeps its own footwork).
+const SLIDE_IN = 0.12;
+const SLIDE_OUT = 0.25;
+const SLIDE_MIN = 0.3;
 const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 
 export class PlayerBody {
@@ -270,6 +277,14 @@ export class PlayerBody {
     this.relT = -1;
     this.relStroke = { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(0, 0, 1), topspin: 0, power: 0 };
     this.relParams = new PoseParams();
+    // clay slide: on, weight of its stance (0..1), travel direction (body
+    // space, unit), the stance request; onSlide(position) is called when the
+    // front foot lands sliding fast (a puff of clay; set by the presenter)
+    this.slideOn = false;
+    this.slideW = 0;
+    this.slideDir = new THREE.Vector3(1, 0, 0);
+    this.slideReq = new FootRequest();
+    this.onSlide = null;
   }
 
   // Remembers the stroke's inputs (for the release after it).
@@ -360,9 +375,14 @@ export class PlayerBody {
       L.active = false;
     }
 
+    // --- clay slide (the brain says when; the body decides which foot)
+    this.updateSlide(pose, jumped);
+
     // --- layers
     const B = this.base;
     B.strokeOn = this.strokeOn;
+    B.slideW = this.slideW;
+    B.slideOn = this.slideOn;
     B.ballInHand = !!pose.ballInHand;
     B.time = this.time;
     if (jumped) {
@@ -374,6 +394,7 @@ export class PlayerBody {
     B.update(pose, f, this.stepper);
     this.req.copyFrom(B.req);
     let target = B.params;
+    L.slide = this.slideW;
     if (this.strokeOn) {
       L.dt = dt;
       L.update(s, f, this.stepper);
@@ -423,6 +444,14 @@ export class PlayerBody {
         this.req.auto = ra + (Math.min(ra, L.req.auto) - ra) * own; // lerp
       }
     }
+    if (this.slideW > 0) {
+      // the slide stance on top of everything (the feet slide in it)
+      const d = this.slideDir;
+      slideRequest(this.slideReq, d.x, d.z, this.stepper.slideLead);
+      N[2] = this.slideW;
+      this.req.blendN(this.slideReq);
+      if (this.slideW > 0.5) this.req.auto = 0;
+    }
 
     this.fade = Math.min(1, this.fade + dt / this.fadeDur);
     if (this.fade < 1) {
@@ -454,7 +483,12 @@ export class PlayerBody {
     hip.y = 0;
     hip.z = this.out.pelvis.z;
     this.stepper.dt = dt;
+    this.stepper.slideOn = this.slideOn;
     this.stepper.update(f, this.req);
+    if (this.stepper.puff) {
+      this.stepper.puff = false;
+      if (this.onSlide) this.onSlide(this.stepper.puffAt);
+    }
     // --- pelvis height: legs reach the supporting feet, floor, rate limit
     const S = this.solver;
     const jumpStroke = this.strokeOn && L.def && L.def.isJump;
@@ -643,6 +677,49 @@ export class PlayerBody {
   // Safety net around contact: if the legs held the pelvis lower than the
   // stroke planned (or the ball is just out of reach), lean the spine toward
   // the racket target until the arm reaches it.
+  // The clay slide this frame: on while the brain reports one (pose.slide
+  // >= 0) and the body still moves; at its start the front foot is the one
+  // on the side of the travel (sideways), else for a stroke the stroke's
+  // front foot (a forehand's off foot, a backhand's hitting-side foot) and
+  // otherwise the foot further along the travel. Its weight fades in and
+  // out; the travel direction (body space) follows the body's.
+  updateSlide(pose, jumped) {
+    const f = this.frame;
+    const dt = this.dt;
+    const L = this.stroke;
+    const sl = pose.slide;
+    f.dirWorldToBody(f.velocity, _v);
+    _v.y = 0;
+    const sp = Math.sqrt(_v.x * _v.x + _v.z * _v.z);
+    const jump = this.strokeOn && L.def && (L.def.isJump || L.type === 'serve');
+    const on = !jumped && typeof sl === 'number' && sl >= 0 && sp > SLIDE_MIN && !jump;
+    if (on) {
+      _v.x /= sp;
+      _v.z /= sp;
+      if (!this.slideOn) {
+        const st = this.stepper;
+        let lead;
+        if (Math.abs(_v.x) >= 0.35) lead = _v.x > 0 ? 0 : 1;
+        else if (this.strokeOn && L.type) lead = L.type === 'forehand' || L.type === 'forehandVolley' ? 1 : 0;
+        else {
+          // the foot further along the travel (body space)
+          const a0 = st.out[0].ball.x * _v.x + st.out[0].ball.z * _v.z;
+          const a1 = st.out[1].ball.x * _v.x + st.out[1].ball.z * _v.z;
+          lead = a0 >= a1 ? 0 : 1;
+        }
+        st.slideLead = lead;
+        this.slideDir.copy(_v);
+      } else {
+        // (turning with the body's travel, smoothly)
+        N[0] = 1 - Math.exp(-8 * dt);
+        vNormalize(vLerp(this.slideDir, _v));
+      }
+    }
+    this.slideOn = on;
+    const w = this.slideW + (on ? dt / SLIDE_IN : -dt / SLIDE_OUT);
+    this.slideW = jumped ? 0 : w < 0 ? 0 : w > 1 ? 1 : w;
+  }
+
   reachFixup() {
     const L = this.stroke;
     strokeWindow(L, W_FIX);

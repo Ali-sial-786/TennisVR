@@ -86,3 +86,23 @@ function clampRound(v, lim) {
   const r = Math.round(Math.min(lim, Math.max(-lim, v)));
   return r === 0 ? 0 : r; // no -0
 }
+
+// "Measure me" (Controls & comfort › Body & movement): standing tall with the
+// racket arm straight up, one pull of the racket-hand trigger measures your
+// standing eye height (the headset above the floor) and your overhead reach
+// (the racket hand's grip above your eyes). headY, gripY: heights above the
+// floor (XR local-floor space, m). The eye height lifts a seated player to
+// their own standing height; the reach sets the Assisted toss's contact
+// height (assist.contactAboveEyes). Refuses what can't be a person standing
+// with an arm up rather than store nonsense.
+export const MEASURE_LIMITS = Object.freeze({ eye: [1.2, 2.05], reach: [0.3, 0.95] });
+export function measurePlayer(headY, gripY) {
+  const L = MEASURE_LIMITS;
+  if (!Number.isFinite(headY) || !Number.isFinite(gripY)) return { ok: false, reason: 'Couldn’t see the headset or your racket hand. Try again.' };
+  const reach = gripY - headY;
+  if (headY < L.eye[0]) return { ok: false, reason: 'Stand up straight to measure (or your floor height is off: recentre in the Quest menu).' };
+  if (headY > L.eye[1]) return { ok: false, reason: 'That headset height looks wrong. Check your floor level in the Quest menu.' };
+  if (reach < L.reach[0]) return { ok: false, reason: 'Raise your racket arm straight up above your head, then pull the trigger.' };
+  if (reach > L.reach[1]) return { ok: false, reason: 'That reach looks wrong. Hold the controller normally, arm straight up.' };
+  return { ok: true, eyeHeight: Math.round(headY * 100) / 100, reach: Math.round(reach * 100) / 100 };
+}

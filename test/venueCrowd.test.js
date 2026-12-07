@@ -210,6 +210,7 @@ test('no new shader program: the venue still makes the same materials, each patc
     patchedMats += (src.match(/\.onBeforeCompile = /g) || []).length;
     keyed += (src.match(/\.customProgramCacheKey = /g) || []).length;
   }
-  assert.deepEqual(made, { 'ballView.js': 3, 'court.js': 1, 'crowd.js': 1, 'marks.js': 2, 'net.js': 1, 'sky.js': 1, 'stadium.js': 2 });
+  // marks.js: 1 since round 4 (the marks, the landing ring and the dust are one draw)
+  assert.deepEqual(made, { 'ballView.js': 3, 'court.js': 1, 'crowd.js': 1, 'marks.js': 1, 'net.js': 1, 'sky.js': 1, 'stadium.js': 2 });
   assert.equal(patchedMats, keyed, 'every onBeforeCompile material has its own program key');
 });

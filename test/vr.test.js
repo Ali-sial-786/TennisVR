@@ -327,7 +327,7 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.equal(menu.status, 'Session best rally 7 · 3 rallies', 'the session so far is in the title block');
   assert.ok(menu.statusLines.length >= 1 && menu.statusLines.length <= 2);
   assert.ok(menu.items.length <= 8);
-  for (const page of ['game', 'comfort', 'av', 'mix', 'racket']) {
+  for (const page of ['game', 'comfort', 'body', 'av', 'mix', 'racket']) {
     pause.go(page);
     assert.ok(menu.items.length <= 8, `${page}: ${menu.items.length} rows`);
     assert.equal(menu.items[menu.items.length - 1].id, 'back');
@@ -338,8 +338,22 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'restart', 'back']);
   assert.equal(menu.title, 'Match');
   pause.go('comfort');
-  assert.deepEqual(ids(menu).slice(0, 2), ['hand', 'turn']);
+  assert.deepEqual(ids(menu).slice(0, 3), ['hand', 'backhand', 'turn']);
   assert.ok(ids(menu).includes('vignette') && ids(menu).includes('moveSpeed'));
+  assert.equal(ids(menu)[ids(menu).length - 2], 'page:body');
+  // Body & movement: Measure me, the stance and the movement helpers; Back returns to Controls & comfort
+  pause.go('body');
+  assert.deepEqual(ids(menu), ['measure', 'stance', 'recover', 'sidestep', 'splitCue', 'back']);
+  assert.equal(menu.items[0].value, 'Not measured');
+  pause.setNote('Measured: eyes 168 cm, reach 52 cm above them');
+  assert.ok(menu.items.length <= 8 && ids(menu).includes('note'));
+  pause.back();
+  assert.equal(pause.page, 'comfort');
+  pause.go('body');
+  assert.deepEqual(pause.handle('measure'), { type: 'measure' });
+  assert.equal(pause.page, 'measure');
+  pause.back();
+  assert.equal(pause.page, 'body');
   pause.go('av');
   assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'graphics', 'back']);
   // the Sound mix: one level per bus and the opponent's breathing; Back returns to Sound & display

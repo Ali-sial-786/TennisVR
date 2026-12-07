@@ -90,6 +90,7 @@ export function playCell(opts = {}) {
     stepMs: { hit: [], other: [] },
     frames: 0,
     windowHits: 0, // contacts made through the contact-time window (racketPhysics TIME_WINDOW)
+    shotKinds: {}, // the Play style's shot kinds (assist.assistShot: ground / volley / smash / serve) and serve kinds
     windowJumps: [], // how far the ball was moved to the strings for them (m)
   };
   let lastFar = null; // the CPU's last rally hit: {time}
@@ -123,6 +124,10 @@ export function playCell(opts = {}) {
         } else if (e.human) {
           humanHit = true;
           const la = e.assist;
+          if (la) {
+            const k = la.serveKind ? `serve:${la.serveKind}` : la.shot;
+            S.shotKinds[k] = (S.shotKinds[k] || 0) + 1;
+          }
           if (la && la.shift) {
             S.windowHits++;
             S.windowJumps.push(Math.abs(la.shift) * vIn);
@@ -180,6 +185,7 @@ export function playCell(opts = {}) {
   const contacts = ground.filter((s) => s.hit);
   const known = contacts.filter((s) => s.result);
   S.swings = ground.length;
+  S.outOfReach = human.shots.filter((s) => s.kind === 'ground' && s.outOfReach).length; // stick-shy: planned, but not within reach at the contact
   S.contacts = contacts.length;
   S.contactsIn = known.filter((s) => s.result === 'in').length;
   S.contactsKnown = known.length;

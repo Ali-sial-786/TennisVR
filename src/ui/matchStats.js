@@ -14,6 +14,10 @@
 //   receiver, and how many you took), net points (points in which you hit a
 //   shot from within NET_ZONE m of the net, and how many of those you won).
 // For the match: the longest rally, the tiebreak scores by set.
+// Challenges (src/game/review.js): made and won per player; a call the review
+// overturns takes back what its decision counted (a snapshot is kept at each
+// decision, allocation-free) and the corrected decision, if any, is counted
+// instead; a replayed point's first serve is not counted twice.
 //
 // Break points are known before the point: on 'serveReady' the caller passes
 // the game (whose score still stands before the point); a decision then
@@ -62,6 +66,33 @@ export class MatchStats {
     this._netFar = false;
     this._paceNear = 0; // m/s of each player's last shot this point
     this._paceFar = 0;
+    this.challenges = { near: { made: 0, won: 0 }, far: { made: 0, won: 0 } };
+    // the counts as they were before the last decision (an overturned call goes back to them)
+    this._prev = { near: freshSide(), far: freshSide(), longestRally: 0, bp: false, netNear: false, netFar: false, paceNear: 0, paceFar: 0 };
+  }
+
+  _save() {
+    const p = this._prev;
+    Object.assign(p.near, this.near);
+    Object.assign(p.far, this.far);
+    p.longestRally = this.longestRally;
+    p.bp = this._bp;
+    p.netNear = this._netNear;
+    p.netFar = this._netFar;
+    p.paceNear = this._paceNear;
+    p.paceFar = this._paceFar;
+  }
+
+  _restore() {
+    const p = this._prev;
+    Object.assign(this.near, p.near);
+    Object.assign(this.far, p.far);
+    this.longestRally = p.longestRally;
+    this._bp = p.bp;
+    this._netNear = p.netNear;
+    this._netFar = p.netFar;
+    this._paceNear = p.paceNear;
+    this._paceFar = p.paceFar;
   }
 
   reset(mode = this.mode) {
@@ -69,6 +100,7 @@ export class MatchStats {
     Object.assign(this.far, freshSide());
     this.longestRally = 0;
     this.tiebreaks.length = 0;
+    this.challenges.near.made = this.challenges.near.won = this.challenges.far.made = this.challenges.far.won = 0;
     this.mode = mode;
     this._bp = false;
     this._newPoint();
@@ -103,7 +135,18 @@ export class MatchStats {
         }
         break;
       case 'decision':
+        if (!e.corrected) this._save();
         this._decision(e, game);
+        break;
+      case 'challenge':
+        if (!e.auto && (e.by === NEAR || e.by === FAR)) this.challenges[e.by].made++;
+        break;
+      case 'review':
+        if (e.auto || !e.overturned) break;
+        if (e.by === NEAR || e.by === FAR) this.challenges[e.by].won++;
+        this._restore(); // the call's decision is taken back; a corrected one follows as its own event
+        // a replayed point starts with a first serve again: that first serve is not counted twice
+        if (e.outcome === 'replay' && e.serveNumber === 1 && (e.server === NEAR || e.server === FAR) && this[e.server].firstServes > 0) this[e.server].firstServes--;
         break;
       case 'score': {
         const evs = e.events || [];
@@ -200,6 +243,8 @@ export class MatchStats {
     ratio('Break points won', 'bpWon', 'bpChances', false);
     if (full) {
       ratio('Net points won', 'netWon', 'netPts', false);
+      const c = this.challenges;
+      if (c.near.made + c.far.made > 0) out.push(['Challenges won', ratioText(c.near.won, c.near.made), ratioText(c.far.won, c.far.made), 'high', pct(c.near.won, c.near.made) ?? 0, pct(c.far.won, c.far.made) ?? 0]);
       const k = (v) => (v > 0 ? Math.round(v) : '–');
       out.push(['Fastest serve (km/h)', k(n.fastest), k(f.fastest), 'high', n.fastest, f.fastest]);
     }

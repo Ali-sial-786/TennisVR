@@ -62,7 +62,13 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
   const ball = [V(), V()];
   const prevBall = [V(), V()];
   const wasPlanted = [false, false];
-  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, slideCtx: '', plantedFrames: 0, slideMax: 0, slideP99: 0, liftMax: 0, liftCtx: '', legsThrough: 0, contacts: 0, contactErr: 0, pops: 0, rhMax: 0, rhCtx: '', wristMax: 0, wristCtx: '', fastWrist: 0, elbowMin: 9, twistMax: 0, neckMax: 0, outOfReach: 0, oorMax: 0, oorCtx: '' };
+  // clay slides: a foot sliding on purpose (the stepper's flag), its speed last frame
+  const wasSliding = [false, false];
+  const slideVel = [V(), V()];
+  const fv = V();
+  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, slideCtx: '', plantedFrames: 0, slideMax: 0, slideP99: 0, liftMax: 0, liftCtx: '', legsThrough: 0, contacts: 0, contactErr: 0, pops: 0, rhMax: 0, rhCtx: '', wristMax: 0, wristCtx: '', fastWrist: 0, elbowMin: 9, twistMax: 0, neckMax: 0, outOfReach: 0, oorMax: 0, oorCtx: '', slides: 0, slidingFrames: 0, slideAccMax: 0, slideAccCtx: '', slideAccP99: 0, slideOverMax: 0, slideLiftMax: 0, slideContacts: 0, slideContactErr: 0, slidePelvisMin: 9 };
+  const slideAcc = [];
+  let bodySliding = false;
   let py = null;
   // speeds outside the forward swing (world, relative to the root's own motion)
   const prevW = [V(), V()];
@@ -167,10 +173,37 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
     // planted feet: stance width and slide
     const st = body.stepper;
     let both = true;
+    if (body.slideOn && !bodySliding) m.slides++;
+    bodySliding = body.slideOn;
     for (let i = 0; i < 2; i++) {
       const planted = !st.feet[i].swinging;
+      const sliding = planted && st.feet[i].sliding;
       if (!planted) both = false;
-      if (planted && wasPlanted[i] && m.frames > 2) {
+      if (sliding && m.frames > 2) {
+        // a foot sliding on the clay on purpose: with the body (never
+        // faster than it plus the drift into the slide stance), along the
+        // court, its speed changing smoothly (no pop as it lands, slides
+        // or stops)
+        m.slidingFrames++;
+        m.slidePelvisMin = Math.min(m.slidePelvisMin, pel.y);
+        fv.set((ball[i].x - prevBall[i].x) / dt, 0, (ball[i].z - prevBall[i].z) / dt);
+        const vr = Math.hypot(pose.velocity.x, pose.velocity.z);
+        m.slideOverMax = Math.max(m.slideOverMax, Math.hypot(fv.x, fv.z) - vr);
+        m.slideLiftMax = Math.max(m.slideLiftMax, Math.abs(ball[i].y - prevBall[i].y) / dt);
+        // (from the landing frame on: the step brings the foot down moving with the body)
+        if (wasSliding[i] || !wasPlanted[i]) {
+          const a = fv.distanceTo(slideVel[i]) / dt;
+          slideAcc.push(a);
+          if (a > m.slideAccMax) {
+            m.slideAccMax = a;
+            m.slideAccCtx = `t=${game.time.toFixed(2)} ${wasSliding[i] ? 'sliding' : 'landing'} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
+          }
+        }
+      }
+      // (the foot's velocity this frame, for the next)
+      slideVel[i].set((ball[i].x - prevBall[i].x) / dt, 0, (ball[i].z - prevBall[i].z) / dt);
+      wasSliding[i] = sliding;
+      if (planted && !sliding && wasPlanted[i] && m.frames > 2) {
         m.plantedFrames++;
         const v = Math.hypot(ball[i].x - prevBall[i].x, ball[i].z - prevBall[i].z) / dt;
         m.slideMax = Math.max(m.slideMax, v);
@@ -198,7 +231,12 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
     for (const e of game.events) {
       if (e.type === 'hit' && e.by === side) {
         m.contacts++;
-        m.contactErr = Math.max(m.contactErr, body.racketHead(V()).distanceTo(e.position));
+        const err = body.racketHead(V()).distanceTo(e.position);
+        m.contactErr = Math.max(m.contactErr, err);
+        if (body.slideOn) {
+          m.slideContacts++;
+          m.slideContactErr = Math.max(m.slideContactErr, err);
+        }
       }
     }
     game.events.length = 0;
@@ -206,6 +244,8 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
   body.dispose();
   slides.sort((a, b) => a - b);
   m.slideP99 = slides[Math.floor(slides.length * 0.99)] ?? 0;
+  slideAcc.sort((a, b) => a - b);
+  m.slideAccP99 = slideAcc[Math.floor(slideAcc.length * 0.99)] ?? 0;
   return m;
 }
 

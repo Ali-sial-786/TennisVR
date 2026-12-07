@@ -26,7 +26,7 @@
 import * as THREE from 'three';
 import { STROKES, BODY, strokeStart, serveReleasePoint } from './strokeSpec.js';
 import { DIM, PoseParams, FootState, SkeletonSolver, PELVIS_FLOOR, LEG_DROP, chestFrame, shoulderOf, RACKET_GRIP_Y, RACKET_HEAD_Y } from './skeleton.js';
-import { FootRequest, STEP_ARGS } from './locomotion.js';
+import { FootRequest, STEP_ARGS, SLIDE_FOOT } from './locomotion.js';
 import { GRIP, OFF_GRIP_Y } from './poses.js';
 import { Track } from './tracks.js';
 import { quatFromYZ, quatPelvis, clamp, lerp, DEG, N, qAxisAngle, qSlerp, vNormalize, vLerp, vLerpVectors, vDistance } from './ik.js';
@@ -766,6 +766,10 @@ export class StrokeLayer {
     this.runPitch = 0;
     this.ankles = [new THREE.Vector3(), new THREE.Vector3()];
     this._footTmp = [new FootState(1), new FootState(-1)];
+    // clay slide (0..1, set by the owner each frame): the stroke is played
+    // from the slide's low, wide base - no running stroke, no scripted
+    // steps, the hips SLIDE_FOOT.drop lower
+    this.slide = 0;
     this.dt = 0; // frame time, set by the owner before update()
     // def.rise / face / droop at the last inputs (see updateCurves)
     this.curveDef = null;
@@ -897,7 +901,7 @@ export class StrokeLayer {
     const lw = r * (1 - u * u * (3 - 2 * u));
     _tr[TR.sx] += lw * this.lunge.x;
     _tr[TR.sz] += lw * this.lunge.z;
-    _tr[TR.drop] += lw * this.lungeDrop;
+    _tr[TR.drop] += lw * this.lungeDrop + SLIDE_FOOT.drop * this.slide;
     if (run > 0) {
       // lean into the run (side bend toward it, a little forward), hips
       // opened toward the travel with the shoulders kept where the stroke
@@ -948,7 +952,7 @@ export class StrokeLayer {
     // (ramp(this.runSpeed, 1.3, 2.8), ramp(this.tau, 0.28, 0.42))
     let u = (this.runSpeed - 1.3) / (2.8 - 1.3);
     u = u < 0 ? 0 : u > 1 ? 1 : u;
-    this.run = u * u * (3 - 2 * u);
+    this.run = u * u * (3 - 2 * u) * (1 - this.slide);
     if (this.def.isJump) {
       u = (this.tau - 0.28) / (0.42 - 0.28);
       u = u < 0 ? 0 : u > 1 ? 1 : u;
@@ -1654,7 +1658,7 @@ export class StrokeLayer {
     r.stepHeight = 0.07;
     // scripted steps whose time has come (running into the ball, the gait
     // keeps stepping instead)
-    const scripted = this.run < 0.5;
+    const scripted = this.run < 0.5 && this.slide < 0.3;
     for (let k = 0; k < def.events.length; k++) {
       const ev = def.events[k];
       if (ev.t > this.firedUpTo && ev.t <= tau) {

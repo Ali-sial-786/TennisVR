@@ -1010,31 +1010,72 @@ export function buildRacket(colorsIn) {
   }
   // bridge across the throat
   tube([new THREE.Vector3(-th.x1 * 0.62, th.y0 + (th.y1 - th.y0) * 0.62, 0), new THREE.Vector3(th.x1 * 0.62, th.y0 + (th.y1 - th.y0) * 0.62, 0)], false);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(B.nrm, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(B.col, 3));
-  g.setIndex(B.idx);
-  const frame = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true }));
-  frame.name = 'racketFrame';
-  group.add(frame);
-  // string bed: alpha-tested grid on an ellipse
+  // string bed: an alpha-tested grid on an ellipse, unlit. It is part of the
+  // frame's mesh (one draw instead of two): aStr = 1 marks its vertices, which
+  // take the grid texture and skip the lighting (racketMaterial), so they
+  // draw exactly as the old MeshBasicMaterial({color: 0xeeeeee}) did. Both
+  // faces are in the geometry (the old string mesh was DoubleSide).
+  const nFrame = B.count;
   const ia = R?.head?.innerA ?? 0.1625;
   const ib = R?.head?.innerB ?? 0.125;
   const sg = new THREE.CircleGeometry(1, 40);
   sg.scale(ib, ia, 1);
   sg.translate(0, cy, 0);
-  const strings = new THREE.Mesh(
-    sg,
-    new THREE.MeshBasicMaterial({ color: 0xeeeeee, map: stringTexture(), alphaTest: 0.35, transparent: false, side: THREE.DoubleSide }),
-  );
-  // UVs from position so the grid is regular
-  const uv = sg.getAttribute('uv');
   const pa = sg.getAttribute('position');
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, (pa.getX(i) / ib) * 0.5 + 0.5, ((pa.getY(i) - cy) / ia) * 0.5 + 0.5);
-  strings.name = 'racketStrings';
-  group.add(strings);
+  const si = sg.index.array;
+  const strCol = new THREE.Color(0xeeeeee);
+  const sp = new THREE.Vector3();
+  for (const nz of [1, -1]) {
+    const v0 = B.count;
+    for (let i = 0; i < pa.count; i++) {
+      B.vertex(sp.fromBufferAttribute(pa, i), strCol, [0], [1]);
+      B.nrm[B.nrm.length - 1] = nz;
+    }
+    for (let k = 0; k < si.length; k += 3) {
+      if (nz > 0) B.tri(v0 + si[k], v0 + si[k + 1], v0 + si[k + 2]);
+      else B.tri(v0 + si[k], v0 + si[k + 2], v0 + si[k + 1]);
+    }
+  }
+  sg.dispose();
+  const n = B.count;
+  const uv = new Float32Array(n * 2);
+  const str = new Float32Array(n);
+  for (let v = nFrame; v < n; v++) {
+    // UVs from position so the grid is regular
+    uv[v * 2] = (B.pos[v * 3] / ib) * 0.5 + 0.5;
+    uv[v * 2 + 1] = ((B.pos[v * 3 + 1] - cy) / ia) * 0.5 + 0.5;
+    str[v] = 1;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(B.nrm, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(B.col, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('aStr', new THREE.BufferAttribute(str, 1));
+  g.setIndex(B.idx);
+  const mesh = new THREE.Mesh(g, racketMaterial());
+  mesh.name = 'racketParts';
+  group.add(mesh);
   return group;
+}
+
+// The far racket's one material: Lambert with vertex colours for the frame;
+// the string vertices (aStr = 1) multiply in the grid texture, are cut by its
+// alpha (alphaTest 0.35) and are not lit (the frame samples the texture too
+// but keeps its colour: no branch around the sample, plain derivatives).
+function racketMaterial() {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: stringTexture(), alphaTest: 0.35 });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', 'attribute float aStr;\nvarying float vStr;\n#include <common>')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvStr = aStr;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', 'varying float vStr;\n#include <common>')
+      .replace('#include <map_fragment>', 'vec4 sampledDiffuseColor = texture2D( map, vMapUv );\n\tif ( vStr > 0.5 ) diffuseColor *= sampledDiffuseColor;')
+      .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) outgoingLight = diffuseColor.rgb;\n\t#include <opaque_fragment>');
+  };
+  mat.customProgramCacheKey = () => 'far-racket-v1';
+  return mat;
 }
 
 let _stringTex = null;

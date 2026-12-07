@@ -10,14 +10,19 @@
 //                       style · Match… · Controls… · Sound… · Racket setup… ·
 //                       Exit VR (nothing destructive left to confirm)
 //   Match (page 'game') Mode · Opponent · Surface · Match length · Toss
-//                       assist · Restart match · Back (Toss assist is the
-//                       Simulation toss; Assisted and Light set the toss
-//                       themselves, and the row says so)
-//   Controls & comfort  Racket hand · Turn · Move toward · Move speed · Play
-//                       (standing / seated) · Recover to centre · Comfort
-//                       vignette · Back
+//                       assist · Challenges · Restart match · Back (Toss
+//                       assist is the Simulation toss; Assisted and Light set
+//                       the toss themselves, and the row says so; the status
+//                       line has the challenges left in a match)
+//   Controls & comfort  Racket hand · Backhand (one / two-handed) · Turn ·
+//                       Move toward · Move speed · Comfort vignette · Body &
+//                       movement… · Back
+//   Body & movement     Measure me… · Play (standing / seated) · Recover to
+//                       centre · Auto side-step · Split-step tick · Back
+//                       (· result line)
+//   Measure me          the instruction · Cancel (the racket-hand trigger measures)
 //   Sound & display     Volume · Sound mix… · Umpire voice · Hands (skin
-//                       tone) · Graphics · Back (Graphics shows the tier Auto
+//                       tone) · Graphics · Replay close calls · Back (Graphics shows the tier Auto
 //                       is on: "Auto · Balanced")
 //   Sound mix           Ball & racket · Crowd · Umpire (levels) · Opponent
 //                       breathing · Back (to Sound & display)
@@ -44,15 +49,17 @@
 //                                    'nextOpponent' (with value: the new difficulty)
 //   {type:'confirm', id}          -> a destructive row is armed (nothing to do)
 //   {type:'align'}                -> the align page is waiting for the racket trigger
+//   {type:'measure'}              -> the measure page is waiting for the racket trigger
 //   {type:'page'}                 -> navigation only (already done)
 // tick(now) reverts an armed row when its time is up (call it each frame
 // while the menu is open).
 import { SETTING_OPTIONS, formatSetting, cycleSetting, stepSetting } from './settings.js';
 
-export const PAGES = Object.freeze({ main: 'Paused', game: 'Match', comfort: 'Controls & comfort', av: 'Sound & display', mix: 'Sound mix', racket: 'Racket setup', align: 'Align to my hand' });
+export const PAGES = Object.freeze({ main: 'Paused', game: 'Match', comfort: 'Controls & comfort', body: 'Body & movement', av: 'Sound & display', mix: 'Sound mix', racket: 'Racket setup', align: 'Align to my hand', measure: 'Measure me' });
 export const MAIN_TITLES = Object.freeze({ paused: 'Paused', warmup: 'Warm-up', matchOver: 'Match over' });
 
 export const ALIGN_TEXT = 'Hold the racket so the strings face the far wall, edge up — then pull the trigger';
+export const MEASURE_TEXT = 'Stand tall and raise your racket arm straight up — then pull the trigger';
 
 // The VR menu's step for each range setting (the landing panel keeps the
 // finer step of SETTING_OPTIONS).
@@ -63,9 +70,10 @@ export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOff
 
 // (a key the settings table doesn't have is left out)
 const PAGE_KEYS = Object.freeze({
-  game: ['mode', 'difficulty', 'surface', 'sets', 'tossAssist'],
-  comfort: ['hand', 'turn', 'moveDir', 'moveSpeed', 'stance', 'recover', 'vignette'],
-  av: ['volume', 'voice', 'handTone', 'graphics'],
+  game: ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'challenges'],
+  comfort: ['hand', 'backhand', 'turn', 'moveDir', 'moveSpeed', 'vignette'],
+  body: ['stance', 'recover', 'sidestep', 'splitCue'],
+  av: ['volume', 'voice', 'handTone', 'graphics', 'autoReplay'],
   mix: ['sfxVolume', 'crowdVolume', 'voiceVolume', 'effort'],
   racket: ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale'],
 });
@@ -76,6 +84,9 @@ const NAV = Object.freeze([
   { id: 'page:racket', label: 'Racket setup', nav: true },
 ]);
 const LABELS = Object.freeze({ gripOffsetMm: 'Slide', turn: 'Turn' });
+
+// The Measure me row's value: what is stored ("Eyes 168 · reach 52 cm")
+const measured = (s) => (s.eyeHeight > 0 && s.reach > 0 ? `Eyes ${Math.round(s.eyeHeight * 100)} · reach ${Math.round(s.reach * 100)} cm` : 'Not measured');
 
 // "Turn" combines turnMode and snapDeg into one choice
 const TURNS = [
@@ -91,7 +102,7 @@ export class PauseMenu {
   // more opts: warmupActive() (the warm-up lesson is running), matchOver()
   //   (the match is over: the first page offers the next one),
   //   nextOpponent() ({value, label} one level up, or null)
-  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, nextOpponent = () => null, now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
+  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', challengeLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, nextOpponent = () => null, now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
     this.menu = menu;
     this.warmupActive = warmupActive;
     this.matchOver = matchOver;
@@ -104,6 +115,7 @@ export class PauseMenu {
     this.exitLabel = exitLabel;
     this.restartLabel = restartLabel;
     this.sessionLine = sessionLine;
+    this.challengeLine = challengeLine; // the Match page's status: challenges left ("Challenges left: You 3 · Moretti 2")
     this.page = 'main';
     this.note = ''; // a result line on the racket page ("Aligned: roll +10°, tilt −20°")
     this.noteTone = 'good';
@@ -128,7 +140,7 @@ export class PauseMenu {
   go(page) {
     this.page = page;
     this.armed = null;
-    if (page !== 'racket') this.note = '';
+    if (page !== 'racket' && page !== 'body') this.note = '';
     this._build();
   }
 
@@ -138,7 +150,7 @@ export class PauseMenu {
       this.close();
       return true;
     }
-    this.go(this.page === 'align' ? 'racket' : this.page === 'mix' ? 'av' : 'main');
+    this.go(this.page === 'align' ? 'racket' : this.page === 'mix' ? 'av' : this.page === 'measure' ? 'body' : this.page === 'body' ? 'comfort' : 'main');
     return false;
   }
 
@@ -195,6 +207,14 @@ export class PauseMenu {
       this.go('racket');
       return { type: 'page' };
     }
+    if (id === 'measure') {
+      this.go('measure');
+      return { type: 'measure' };
+    }
+    if (id === 'measureCancel') {
+      this.go('body');
+      return { type: 'page' };
+    }
     if (id === 'nextOpponent') {
       const n = this.nextOpponent();
       return n ? { type: 'action', id, value: n.value } : { type: 'page' };
@@ -237,19 +257,24 @@ export class PauseMenu {
       items.push({ id: 'alignHint', kind: 'text', label: 'Like holding it up to wave at your opponent: palm toward the net, tip to the sky.' });
       items.push({ id: 'alignCancel', label: 'Cancel' });
       m.setTitle(PAGES.align, 'Racket-hand trigger to set  ·  B / Y to cancel', '');
+    } else if (this.page === 'measure') {
+      items.push({ id: 'measureText', kind: 'text', label: MEASURE_TEXT });
+      items.push({ id: 'measureHint', kind: 'text', label: 'It sets how high the Assisted toss goes, and how high a seated player is lifted.' });
+      items.push({ id: 'measureCancel', label: 'Cancel' });
+      m.setTitle(PAGES.measure, 'Racket-hand trigger to measure  ·  B / Y to cancel', '');
     } else {
       if (this.page === 'racket') items.push({ id: 'align', label: 'Align to my hand', nav: true });
+      if (this.page === 'body') items.push({ id: 'measure', label: 'Measure me', value: measured(s) });
       for (const k of PAGE_KEYS[this.page] || []) {
         if (k === 'turn' || k in SETTING_OPTIONS) items.push(this._item(k));
         if (this.page === 'av' && k === 'volume') items.push({ id: 'page:mix', label: 'Sound mix', nav: true });
       }
+      if (this.page === 'comfort') items.push({ id: 'page:body', label: 'Body & movement', nav: true });
       if (this.page === 'game' && !this.warmupActive()) items.push(this._destructive('restart', this.restartLabel()));
-      if (this.page === 'racket') {
-        items.push(this._destructive('resetRacket', 'Reset'));
-        if (this.note) items.push({ id: 'note', kind: 'text', label: this.note, tone: this.noteTone });
-      }
+      if (this.page === 'racket') items.push(this._destructive('resetRacket', 'Reset'));
+      if ((this.page === 'racket' || this.page === 'body') && this.note) items.push({ id: 'note', kind: 'text', label: this.note, tone: this.noteTone });
       items.push(back);
-      m.setTitle(PAGES[this.page] || '', this.page === 'racket' ? 'The racket stays live: watch it change  ·  B / Y back' : 'Point and pull the trigger  ·  B / Y back', '');
+      m.setTitle(PAGES[this.page] || '', this.page === 'racket' ? 'The racket stays live: watch it change  ·  B / Y back' : 'Point and pull the trigger  ·  B / Y back', this.page === 'game' ? this.challengeLine() : '');
     }
     m.setItems(items);
   }

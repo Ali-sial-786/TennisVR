@@ -49,7 +49,7 @@ import { applyGrade } from './world/grade.js';
 import { XRInput } from './player/xrInput.js';
 import { ControllerWatch } from './player/controllerWatch.js';
 import { Vignette, FadeScreen } from './player/comfort.js';
-import { alignTrims } from './player/racketSetup.js';
+import { alignTrims, measurePlayer } from './player/racketSetup.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu } from './ui/pauseMenu.js';
@@ -162,6 +162,7 @@ menu.renderer = renderer; // a hover change uploads only the rows whose look cha
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
+presenter.renderer = renderer; // the line-call replay renders its view into its own small target
 const broadcast = new BroadcastCamera(camera, { rng: mulberry(SEED + 7) });
 const headCam = new HeadCamera(camera);
 // On a monitor the callout toast is placed as if the head were 4 m in front
@@ -212,6 +213,9 @@ function makeGame(kind) {
     gripRollDeg: settings.gripRollDeg,
     gripPitchDeg: settings.gripPitchDeg,
     gripOffsetMm: settings.gripOffsetMm,
+    challenges: settings.challenges, // line-call challenges and their replay (src/game/review.js); the exhibition's players challenge too
+    autoReplay: settings.autoReplay,
+    reach: settings.reach, // your measured overhead reach: the toss's contact height
     seed: SEED,
     firstServer: FAKE_XR || params.get('server') === 'near' ? NEAR : params.get('server') === 'far' ? FAR : undefined,
   });
@@ -244,6 +248,11 @@ const pause = new PauseMenu(menu, {
   exitLabel: FAKE_XR ? 'Exit (fake)' : 'Exit VR',
   restartLabel: () => (game && game.mode !== 'match' ? 'Restart practice' : 'Restart match'),
   sessionLine: () => presenter.sessionLine(),
+  challengeLine: () => {
+    const n = game ? game.challengesLeft(NEAR) : null;
+    const far = String((game && game.names && game.names.far) || 'Opponent');
+    return n === null ? '' : `Challenges left: you ${n} · ${far.charAt(0) + far.slice(1).toLowerCase()} ${game.challengesLeft(FAR)}`;
+  },
   autoTier: () => xrGov.tier.label,
   warmupActive: () => warmup.active,
   matchOver: () => !!game && game.mode === 'match' && game.state === 'matchOver',
@@ -387,6 +396,24 @@ function changeSetting(key, value) {
   if (key === 'hand' && typeof window.tennisRoles === 'function') window.tennisRoles();
 }
 
+// "Measure me": the racket-hand trigger on the measure page, standing tall
+// with the racket arm straight up (src/player/racketSetup.js measurePlayer).
+// Heights are the XR space's own (local-floor: above your real floor),
+// whatever the seated lift does to the rig.
+function captureMeasure(racketHand) {
+  pause.go('body');
+  const r = racketHand && racketHand.tracked && input.head.tracked ? measurePlayer(input.head.position.y, racketHand.grip.position.y) : measurePlayer(NaN, NaN);
+  if (!r.ok) {
+    pause.setNote(r.reason, 'danger');
+    return;
+  }
+  changeSetting('eyeHeight', r.eyeHeight);
+  changeSetting('reach', r.reach);
+  pause.refresh();
+  pause.setNote(`Measured: eyes ${Math.round(r.eyeHeight * 100)} cm, reach ${Math.round(r.reach * 100)} cm above them`, 'good');
+  input.pulse(settings.hand, 0.6, 40);
+}
+
 // "Align to my hand": the racket-hand trigger on the align page.
 function captureAlignment(racketHand) {
   if (!racketHand || !racketHand.tracked) {
@@ -455,7 +482,9 @@ function applySetting(key, value) {
   else if (key === 'voice') audio.setVoiceEnabled(value);
   else if (key === 'sfxVolume' || key === 'crowdVolume' || key === 'voiceVolume') audio.setBusVolume(key, value);
   else if (key === 'effort') audio.setEffort(value);
-  else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed' || key === 'moveDir' || key === 'recover' || key === 'stance') {
+  else if (key === 'splitCue') presenter.splitCue = !!value;
+  else if (key === 'challenges' || key === 'autoReplay') game.configure({ [key]: value }); // the exhibition's too
+  else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed' || key === 'moveDir' || key === 'recover' || key === 'stance' || key === 'sidestep' || key === 'backhand' || key === 'eyeHeight') {
     xrShell.applySettings({ [key]: value });
     robotShell.applySettings({ [key]: value });
   } else if (mode !== 'exhibition') {
@@ -648,10 +677,12 @@ function rebuildWorld(quality) {
 // session: the XR render target keeps the canvas's colour space and tone
 // mapping, so their cache keys match.
 function warmGPU() {
+  // the line-call replay's render target and program (nothing compiles or uploads when a review starts)
+  if (presenter) presenter.hawkEye.warm(renderer);
   // the hands are hidden on the 2D page and three only compiles (and
   // uploads the buffers of) what it draws: show them for the compile so a
   // session's first frame links nothing
-  const hidden = presenter ? [presenter.offHand, presenter.gripHand].filter((h) => h && !h.visible) : [];
+  const hidden = presenter ? [presenter.offHand, presenter.gripHand, presenter.offGripHand].filter((h) => h && !h.visible) : [];
   for (const h of hidden) h.visible = true;
   const seen = new Set();
   const add = (t) => {
@@ -758,7 +789,7 @@ function xrFrame(dt, frame, refSpace) {
     // The laser is on the racket hand; on the racket pages it moves to the
     // off hand so the racket stays free to look at (the other hand stands in
     // if one is missing).
-    const racketPage = pause.page === 'racket' || pause.page === 'align';
+    const racketPage = pause.page === 'racket' || pause.page === 'align' || pause.page === 'measure';
     const first = racketPage ? offHand : racketHand;
     const second = racketPage ? racketHand : offHand;
     const pointer = first && first.tracked && first.aim.valid ? first : second && second.tracked && second.aim.valid ? second : null;
@@ -773,6 +804,7 @@ function xrFrame(dt, frame, refSpace) {
       onMenuAction(id, menu.clickDir);
     }
     else if (pause.page === 'align' && racketHand && racketHand.pressed.trigger && (pointer !== racketHand || !menu.hoveredId)) captureAlignment(racketHand);
+    else if (pause.page === 'measure' && racketHand && racketHand.pressed.trigger && (pointer !== racketHand || !menu.hoveredId)) captureMeasure(racketHand);
   } else {
     // A / X: re-centre to the current spot, skip the wait after a point
     const aPressed = (L && L.pressed.a) || (R && R.pressed.a);

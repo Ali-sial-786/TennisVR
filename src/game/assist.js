@@ -298,11 +298,12 @@ function heading(from, Vp, Wp, Hv, clean, zo, out) {
 // frame cheap. null if nothing works.
 // quick: only the fixed-pace solves (no pace raise, no by-clearance): null
 // when the pace can't be kept.
-export function solveAssisted(from, target, speed, top, minClear, maxClear, quick = false) {
+// side: sidespin (rad/s, a slice serve's), 0 for everything else.
+export function solveAssisted(from, target, speed, top, minClear, maxClear, quick = false, side = 0) {
   let v = speed;
   let last = null;
   for (let k = 0; k < (quick ? 2 : 3); k++) {
-    const r = solveShot({ from, target, speed: v, topspin: top, loft: 'low', fine: false });
+    const r = solveShot({ from, target, speed: v, topspin: top, sidespin: side, loft: 'low', fine: false });
     if (!r) {
       if (quick) return null;
       if (k === 0) {
@@ -310,7 +311,7 @@ export function solveAssisted(from, target, speed, top, minClear, maxClear, quic
         continue;
       }
       // still out of range: loop it over by clearance
-      const loop = solveShotByClearance({ from, target, clearance: Math.max(minClear, Math.min(1.8, maxClear - 0.4)), topspin: top, fine: false });
+      const loop = solveShotByClearance({ from, target, clearance: Math.max(minClear, Math.min(1.8, maxClear - 0.4)), topspin: top, sidespin: side, fine: false });
       if (loop) return loop;
       break;
     }
@@ -329,7 +330,7 @@ export function solveAssisted(from, target, speed, top, minClear, maxClear, quic
   if (last && last.netClearance >= minClear && last.netClearance <= maxClear + 1) return last;
   if (quick) return null;
   return (
-    solveShotByClearance({ from, target, clearance: Math.max(minClear, 0.4) + 0.2, topspin: top, fine: false }) ||
+    solveShotByClearance({ from, target, clearance: Math.max(minClear, 0.4) + 0.2, topspin: top, sidespin: side, fine: false }) ||
     solveShotByClearance({ from, target, clearance: 1.2, topspin: 0, fine: false })
   );
 }
@@ -341,49 +342,118 @@ function landsIn(x, z, zo, box, margin) {
   return Math.abs(x) <= COURT.singlesHalf - margin && z * zo >= 0.3 && z * zo <= COURT.halfLength - margin;
 }
 
+// The serve's spin from your swing (Assisted and Light). The ball leaves
+// your toss with no spin, so the spin of the real impact is exactly what the
+// racket's brush across the ball gave it: up the back of the ball (the face
+// travelling up as it meets it) is topspin, a kick serve; across it, sidespin,
+// a slice; straight through, flat. The kind is read from that spin, and the
+// assisted serve is solved with a realistic amount of it (a kick clears the
+// net higher and comes off slower, a slice curves and skids). rpm.
+export const SERVE_SPIN = Object.freeze({
+  flatMax: 1100, // less total spin than this: a flat serve (the level's `topspin`)
+  kickRatio: 0.9, // topspin at least this x |sidespin|: a kick, else a slice
+  kick: Object.freeze({ top: [2200, 3400], side: 0.35, pace: 0.82, minClear: 0.45 }), // side: share of your sidespin kept
+  slice: Object.freeze({ side: [1400, 2600], top: 500, pace: 0.9, minClear: 0.3 }),
+});
+
+// 'flat' | 'kick' | 'slice' from a serve's spin components (rpm).
+export function serveKind(topRpm, sideRpm) {
+  if (Math.sqrt(topRpm * topRpm + sideRpm * sideRpm) < SERVE_SPIN.flatMax) return 'flat';
+  if (topRpm > 0 && topRpm >= SERVE_SPIN.kickRatio * Math.abs(sideRpm)) return 'kick';
+  return Math.abs(sideRpm) > 300 ? 'slice' : 'flat';
+}
+
 // The assisted launch for a human contact.
 //   cfg: assistConfig(level); o: {from (ball centre at contact), velocity,
 //   spin (the physical result), head (racket velocity at the contact point,
 //   world, swing power included), clean (a strings hit where it really
-//   was: not a near miss, not converted), serve: null | {server, serveSide}}
+//   was: not a near miss, not converted), serve: null | {server, serveSide,
+//   second (the second serve)}, volley (your contact before the bounce,
+//   near the net), inSpeed (the ball's speed before the contact, m/s)}
 // Writes and returns out = {velocity, spin, target, physicalSpeed,
 // speed, headSpeed, strength, solved (false: kept the physical launch),
-// checked (re-solved after the blend), heading ('shot' | 'racket' | 'none')}.
+// checked (re-solved after the blend), heading ('shot' | 'racket' | 'none'),
+// shot ('ground' | 'volley' | 'smash' | 'serve'), serveKind ('flat' |
+// 'kick' | 'slice' for a serve, else '')}.
 export function assistShot(cfg, o, out = makeAssistOut()) {
-  const A = o.serve ? cfg.serve : cfg.aim;
+  const serve = !!o.serve;
+  const S = cfg.smash;
+  const Hv = o.head;
+  const hs = Hv.length();
   const from = o.from;
+  // which shot: a serve, an overhead (high, swinging level or down), a volley, a groundstroke
+  const shot = serve ? 'serve' : S && from.y >= S.minY && hs >= S.minSwing && Hv.y <= 0.25 * hs ? 'smash' : o.volley && cfg.volley ? 'volley' : 'ground';
+  const A = serve ? cfg.serve : cfg.aim;
+  const sec = serve && o.serve.second && cfg.second ? cfg.second : null; // the second serve's safety (Light)
+  const strength = sec ? sec.strength : A.strength;
   const Vp = o.velocity;
   const Wp = o.spin;
-  const Hv = o.head;
   const zo = from.z > 0 ? -1 : 1; // toward the other half
-  const hs = Hv.length();
   out.physicalSpeed = Vp.length();
   out.headSpeed = hs;
-  out.strength = A.strength;
+  out.strength = strength;
   out.checked = false;
+  out.shot = shot;
+  out.serveKind = '';
   heading(from, Vp, Wp, Hv, o.clean, zo, _dir);
   out.heading = _dir.from;
 
   // where: the player's heading, as deep as the swing, inside the lines
   const f = clamp01((hs - A.swing[0]) / (A.swing[1] - A.swing[0]));
-  const depthIn = lerp(A.depth[0], A.depth[1], f);
-  const box = o.serve ? serviceBox(o.serve.server, o.serve.serveSide) : null;
+  // how hard: the swing, between a floor and a cap
+  let speed = clamp(A.paceBase + A.paceGain * hs, A.pace[0], A.pace[1]);
+  let depthIn = lerp(A.depth[0], A.depth[1], f);
+  let minClear = A.minClear;
+  let maxClear = A.maxClear;
+  const margin = sec ? sec.margin : A.margin;
+  if (shot === 'volley') {
+    // a block keeps some of the incoming pace, and every volley goes deep
+    const V = cfg.volley;
+    speed = clamp(Math.max(A.paceBase + A.paceGain * hs, V.keep * (o.inSpeed || 0)), V.pace[0], V.pace[1]);
+    depthIn = lerp(V.depth[0], V.depth[1], Math.max(f, clamp01((speed - V.pace[0]) / (V.pace[1] - V.pace[0]))));
+    minClear = V.minClear;
+    maxClear = V.maxClear;
+  } else if (shot === 'smash') {
+    speed = clamp(S.paceBase + S.paceGain * hs, S.pace[0], S.pace[1]);
+    depthIn = lerp(S.depth[0], S.depth[1], clamp01((speed - S.pace[0]) / (S.pace[1] - S.pace[0])));
+    minClear = S.minClear;
+    maxClear = S.maxClear;
+  }
+  const box = serve ? serviceBox(o.serve.server, o.serve.serveSide) : null;
   const zT = zo * ((box ? COURT.serviceLine : COURT.halfLength) - depthIn);
   const t = (zT - from.z) / _dir.z;
   let xT = from.x + _dir.x * (t > 0 ? t : 0);
-  if (box) xT = clamp(xT, box.xMin + A.margin, box.xMax - A.margin);
-  else xT = clamp(xT, -COURT.singlesHalf + A.margin, COURT.singlesHalf - A.margin);
+  if (box) xT = clamp(xT, box.xMin + margin, box.xMax - margin);
+  else xT = clamp(xT, -COURT.singlesHalf + margin, COURT.singlesHalf - margin);
   _target.set(xT, 0, zT);
   out.target.copy(_target);
 
-  // how hard: the swing, between a floor and a cap
-  const speed = clamp(A.paceBase + A.paceGain * hs, A.pace[0], A.pace[1]);
-
   // which spin: the sense the swing gave (low-to-high topspin, high-to-low slice)
   let top;
-  if (o.serve) top = A.topspin;
+  let side = 0;
+  spinComponents(Vp, Wp, _sc);
+  if (serve) {
+    // flat, kick or slice: the brush of your swing (SERVE_SPIN)
+    const topP = rpm(_sc.topspin);
+    const sideP = rpm(_sc.sidespin);
+    const kind = serveKind(topP, sideP);
+    out.serveKind = kind;
+    top = A.topspin;
+    if (kind === 'kick') {
+      const K = SERVE_SPIN.kick;
+      top = clamp(topP, K.top[0], K.top[1]);
+      side = clamp(sideP * K.side, -1200, 1200);
+      speed = Math.max(A.pace[0], speed * K.pace);
+      minClear = Math.max(minClear, K.minClear);
+    } else if (kind === 'slice') {
+      const L = SERVE_SPIN.slice;
+      side = Math.sign(sideP) * clamp(Math.abs(sideP), L.side[0], L.side[1]);
+      top = L.top;
+      speed = Math.max(A.pace[0], speed * L.pace);
+      minClear = Math.max(minClear, L.minClear);
+    }
+  } else if (shot === 'smash') top = S.topspin;
   else {
-    spinComponents(Vp, Wp, _sc);
     const topP = rpm(_sc.topspin);
     const rise = hs > 1e-6 ? Hv.y / hs : 0;
     let sense = 0;
@@ -392,9 +462,10 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     if (sense > 0) top = clamp(o.clean ? Math.abs(topP) : 900 + 1500 * Math.min(1, rise), A.topspin[0], A.topspin[1]);
     else if (sense < 0) top = clamp(o.clean ? topP : -600 + 1000 * Math.max(-1, rise), A.slice[0], A.slice[1]);
     else top = A.flat;
+    if (shot === 'volley') top = clamp(top, cfg.volley.spin[0], cfg.volley.spin[1]);
   }
 
-  const sol = solveAssisted(from, _target, speed, radPerSec(top), A.minClear, A.maxClear);
+  const sol = solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, radPerSec(side));
   if (!sol) {
     out.velocity.copy(Vp);
     out.spin.copy(Wp);
@@ -404,15 +475,17 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   }
   out.solved = true;
   // blend: V = Va + (1 - s)(Vp - Va), the spin likewise
-  out.velocity.copy(sol.velocity).lerp(Vp, 1 - A.strength);
-  out.spin.copy(sol.spin).lerp(Wp, 1 - A.strength);
-  if (A.strength < 1 && (hs <= A.check || A.wild)) {
+  out.velocity.copy(sol.velocity).lerp(Vp, 1 - strength);
+  out.spin.copy(sol.spin).lerp(Wp, 1 - strength);
+  const check = sec ? sec.check : A.check;
+  const wild = sec ? sec.wild : A.wild;
+  if (strength < 1 && (hs <= check || wild)) {
     let fl = flyFirstBounce(from, out.velocity, out.spin, _fl);
     let ok = fl.landed && fl.netClearance > 0.1 && landsIn(fl.x, fl.z, zo, box, 0.2);
-    if (!ok && hs > A.check) {
+    if (!ok && hs > check) {
       // a wild swipe: one tighter blend, then it is what it is
-      out.velocity.copy(sol.velocity).lerp(Vp, 1 - A.wild);
-      out.spin.copy(sol.spin).lerp(Wp, 1 - A.wild);
+      out.velocity.copy(sol.velocity).lerp(Vp, 1 - wild);
+      out.spin.copy(sol.spin).lerp(Wp, 1 - wild);
       out.checked = true;
       ok = true;
     }
@@ -420,8 +493,9 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
       // the physical part would still cost the point: the same shot at the
       // blended pace (a mishit stays a little slower, but goes over)
       // (no slower than 90 % of the first solution: a slower one may not reach)
-      const v2 = clamp(out.velocity.length(), Math.max(A.pace[0], 0.9 * sol.speed), A.pace[1]);
-      const sol2 = (Math.abs(v2 - sol.speed) > 0.3 && solveAssisted(from, _target, v2, radPerSec(top), A.minClear, A.maxClear, true)) || sol;
+      const pace = shot === 'volley' ? cfg.volley.pace : shot === 'smash' ? S.pace : A.pace;
+      const v2 = clamp(out.velocity.length(), Math.max(pace[0], 0.9 * sol.speed), pace[1]);
+      const sol2 = (Math.abs(v2 - sol.speed) > 0.3 && solveAssisted(from, _target, v2, radPerSec(top), minClear, maxClear, true, radPerSec(side))) || sol;
       out.velocity.copy(sol2.velocity);
       out.spin.copy(sol2.spin);
       out.checked = true;
@@ -432,7 +506,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
 }
 
 export function makeAssistOut() {
-  return { velocity: new THREE.Vector3(), spin: new THREE.Vector3(), target: new THREE.Vector3(), physicalSpeed: 0, speed: 0, headSpeed: 0, strength: 0, solved: false, checked: false, heading: 'none' };
+  return { velocity: new THREE.Vector3(), spin: new THREE.Vector3(), target: new THREE.Vector3(), physicalSpeed: 0, speed: 0, headSpeed: 0, strength: 0, solved: false, checked: false, heading: 'none', shot: 'ground', serveKind: '' };
 }
 
 // --------------------------------------------------------------------- toss
@@ -452,11 +526,23 @@ export const IDEAL_TOSS = Object.freeze({
 
 const _ct = new THREE.Vector3();
 
+// Your serve's contact height above your eyes from your measured overhead
+// reach (the racket hand's grip above your eyes with the arm straight up,
+// Body & movement › Measure me): at the contact the racket leans forward,
+// so the strings are ~0.35 m above the hand. 0 (not measured): the default
+// (IDEAL_TOSS.contactAboveHead, a 0.5 m reach).
+export const REACH_TO_CONTACT = 0.35;
+export function contactAboveEyes(reach) {
+  return reach > 0 ? clamp(reach + REACH_TO_CONTACT, 0.6, 1.15) : IDEAL_TOSS.contactAboveHead;
+}
+
 // from: release point (world); head: head position (world); forward:
 // horizontal facing (toward the opponent); racketSide: +1 when the racket
-// hand is on the right of `forward`, -1 on the left. Writes out (velocity).
-export function idealToss(from, head, forward, racketSide, out = new THREE.Vector3()) {
+// hand is on the right of `forward`, -1 on the left; contactAboveHead: your
+// own (contactAboveEyes), else the default. Writes out (velocity).
+export function idealToss(from, head, forward, racketSide, out = new THREE.Vector3(), contactAboveHead = 0) {
   const T = IDEAL_TOSS;
+  const cah = contactAboveHead > 0 ? contactAboveHead : T.contactAboveHead;
   let fx = forward ? forward.x : 0;
   let fz = forward ? forward.z : -1;
   const l = Math.sqrt(fx * fx + fz * fz) || 1;
@@ -465,7 +551,7 @@ export function idealToss(from, head, forward, racketSide, out = new THREE.Vecto
   // right of forward: (-fz, 0, fx)
   const out2 = racketSide * (T.shoulderOut + T.outward);
   const base = head || from;
-  _ct.set(base.x - fz * out2 + fx * T.inFront, (head ? head.y : from.y + 0.5) + T.contactAboveHead, base.z + fx * out2 + fz * T.inFront);
+  _ct.set(base.x - fz * out2 + fx * T.inFront, (head ? head.y : from.y + 0.5) + cah, base.z + fx * out2 + fz * T.inFront);
   const rise = Math.max(T.minRise, _ct.y + T.apexAboveContact - from.y);
   const time = Math.sqrt((2 * rise) / GRAVITY) + Math.sqrt((2 * T.apexAboveContact) / GRAVITY);
   return out.copy(solveToss({ from, to: _ct, time }));

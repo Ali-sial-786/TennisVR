@@ -6,8 +6,8 @@
 // Draw-call budget (Quest 3): sky 1, ground 1, windscreens 1, everything
 // static (stands, roof, truss, flags, furniture, signage, officials, ball
 // kids, media) merged into 1 atlas-textured mesh, net 1, crowd 1 (instanced),
-// marks 1, dust 1 — 8 draws for the whole venue, so characters and UI keep
-// almost the entire budget. No shadow maps: sun and shade are baked (ground
+// marks and dust 1 (none while nothing is on the court) — 7 draws for the
+// whole venue, so characters and UI keep almost the entire budget. No shadow maps: sun and shade are baked (ground
 // texture, per-vertex on the venue, per-instance on the crowd) from one set
 // of occluders (sunlight.js), so they agree.
 import * as THREE from 'three';

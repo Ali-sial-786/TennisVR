@@ -9,6 +9,7 @@
 //   node tools/assist-stats.mjs --robot         # the competent RobotHuman on full (heading error, pace)
 //   node tools/assist-stats.mjs --shell recover=true    # HumanShell settings (recover, moveDir, stance)
 //   node tools/assist-stats.mjs --stays         # the sloppy player stays where it hit (no walk back to the middle)
+//   node tools/assist-stats.mjs --stick-shy --shell sidestep=true   # a player who never moves the stick, with the Assisted side-step
 import { playCell, summarizeCell, incomingSummary, pearson, stats } from '../test/helpers/assistStats.js';
 
 const args = process.argv.slice(2);
@@ -42,7 +43,8 @@ if (args.includes('--robot')) {
 const rows = [];
 for (const c of cells) {
   const t0 = performance.now();
-  const S = playCell({ ...c, points: POINTS, seed: SEED, shell: SHELL, sloppy: args.includes('--stays') ? { recovers: false } : undefined });
+  const sloppy = args.includes('--stays') ? { recovers: false } : args.includes('--stick-shy') ? { stickShy: true } : undefined;
+  const S = playCell({ ...c, points: POINTS, seed: SEED, shell: SHELL, sloppy });
   const m = summarizeCell(S);
   const inc = incomingSummary(S);
   const sec = (performance.now() - t0) / 1000;
@@ -54,6 +56,7 @@ for (const c of cells) {
     `    CPU sends: ${inc.n} balls, launch ${f1(inc.launchKmh)} km/h, bounce ${inc.bounceKmh.map(f1).join('/')} km/h (p10/mean/p90), height ${inc.height.map(f2).join('/')} m (${pct(inc.kneeToChest)} knee to chest), off your forehand ${f2(inc.lateralAbs[0])} m (p90 ${f2(inc.lateralAbs[1])}, ${pct(inc.within1m)} within 1 m), to your plane ${inc.tPlane.map(f2).join('/')} s, to your contact ${inc.contactDelay.map(f2).join('/')} s (p10/mean)`,
   );
   console.log(`    CPU serves: ${inc.serveKmh.map(f1).join('/')} km/h, bounce ${f2(inc.serveFromCentre)} m from the box centre, ${inc.serveToLine.map(f2).join('/')} m inside the nearest line (p10/mean); your ball ${f1(stats.mean(S.humanHitKmh))} km/h, serves ${f1(stats.mean(S.serveKmh))} km/h; pace~swing r ${f2(pearson(S.swingSpeeds, S.hitSpeeds))}; reasons ${JSON.stringify(S.reasons)}`);
+  console.log(`    your shots: ${JSON.stringify(S.shotKinds)}${S.outOfReach ? `; out of reach at the contact (stick-shy): ${S.outOfReach}` : ''}`);
   if (S.windowHits) console.log(`    contact-time window: ${S.windowHits} of ${S.humanHitKmh.length} contacts (${pct(S.windowHits / S.humanHitKmh.length)}), ball moved to the strings ${f2(stats.pctl(S.windowJumps, 0.5))} / ${f2(stats.pctl(S.windowJumps, 0.9))} / ${f2(stats.pctl(S.windowJumps, 1))} m (median / p90 / max)`);
   const hit = S.stepMs.hit;
   console.log(`    step ms on your contact frames: median ${f2(stats.pctl(hit, 0.5))}, p90 ${f2(stats.pctl(hit, 0.9))}, max ${f2(stats.pctl(hit, 1))}; other frames median ${(1000 * stats.pctl(S.stepMs.other, 0.5)).toFixed(1)} us, p99.9 ${f2(stats.pctl(S.stepMs.other, 0.999))} ms`);

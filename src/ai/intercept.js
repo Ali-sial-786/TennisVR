@@ -32,6 +32,18 @@ export const PLAN_STEP = 1 / 60; // s between candidate contact times
 const LUNGE = 0.67;
 // s-equivalent discomfort of hitting with the feet still moving at v m/s
 const runCost = (v, w) => w * (0.35 * v + 0.3 * v * v);
+// On clay (profile slide): how much of a slide a ball met with the feet
+// still moving at v m/s is - 1 up to slide.hitV (a balanced slide into the
+// ball, played from a low, wide base), fading out over the next SLIDE_FADE
+// m/s (a run that only ends in a slide) - and so the share of the run cost
+// and of the run's pressure that is left.
+export const SLIDE_FADE = 1.0;
+export function slideShare(slide, v) {
+  if (!slide || !(v > 0)) return 0;
+  if (v <= slide.hitV) return 1;
+  const u = (v - slide.hitV) / SLIDE_FADE;
+  return u >= 1 ? 0 : 1 - u;
+}
 const MIN_WINDUP = 0.12; // s of preparation the shortest stroke still needs
 // s-equivalent extra discomfort of a ball met at the full stretch (profile
 // reach) on top of a full lunge's: a get, chosen only when nothing else is
@@ -165,6 +177,9 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
   const aggr = prof.aggression;
   const runLimit = prof.runHit ?? Infinity; // m/s: fastest it will hit on the run
   const runW = prof.runCost ?? 1;
+  // clay: a slide into the ball (null elsewhere, see slideShare)
+  const slide = prof.slide || null;
+  const slideRun = slide ? slide.run : 1;
   const prev = opts.prevFeet || null;
   const maxStretch = BODY.maxStretch;
   // the furthest this player stretches for a ball (a long last step or a
@@ -295,11 +310,11 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         // stretched, but the feet stop): whichever costs less
         let lunge = 0;
         if (vArr > 0 && stretch === 0) {
-          let best = runCost(vArr, runW);
+          let best = runCost(vArr, runW) * (1 - (1 - slideRun) * slideShare(slide, vArr));
           for (let j = 1; j <= 2; j++) {
             const L = Math.min(dist, 0.5 * j * LUNGE * maxStretch);
             const vL = Math.min(V, arrivalSpeed(dist - L, avail, Math.max(0, vToward), A, D, V));
-            const cL = runCost(vL, runW) + (2.4 * L) / maxStretch;
+            const cL = runCost(vL, runW) * (1 - (1 - slideRun) * slideShare(slide, vL)) + (2.4 * L) / maxStretch;
             if (cL < best) {
               best = cL;
               lunge = L;
@@ -330,7 +345,10 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
           continue;
         }
         const late = tBal + setTime - avail; // > 0: not balanced (set) in time
-        const runFrac = vArr > 0 ? Math.min(1, 0.4 + vArr / (0.7 * V)) : late > 0 ? Math.min(0.4, late / setTime * 0.4) : 0;
+        // (clay: a ball met sliding is played from a balanced base)
+        const sk = slideShare(slide, vArr);
+        let runFrac = vArr > 0 ? Math.min(1, 0.4 + vArr / (0.7 * V)) : late > 0 ? Math.min(0.4, late / setTime * 0.4) : 0;
+        if (sk > 0) runFrac *= 1 - (1 - slide.press) * sk;
         // --- cost (seconds of discomfort)
         let cost = 1.1 * _cand.heightN * _cand.heightN;
         if (_cand.rising) cost += 0.3 * (1 - aggr) + (_B.y < 0.55 ? 0.35 : 0);
@@ -344,7 +362,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         if (opts.approach) cost += 1.2 * Math.max(0, behind + 0.8) - 0.25 * Math.min(2.5, Math.max(0, -behind - 0.8)) - (_cand.rising ? 0.2 : 0);
         // hitting on the run is a last resort; arriving without time to set
         // the feet costs a little; waiting for a later, deeper ball is better
-        cost += runCost(vArr, runW) + (late > 0 && vArr === 0 ? (0.6 * late) / setTime : 0);
+        cost += runCost(vArr, runW) * (1 - (1 - slideRun) * sk) + (late > 0 && vArr === 0 ? (0.6 * late) / setTime : 0);
         cost += (2.4 * Math.min(stretch, maxStretch)) / maxStretch + 0.1 * dist;
         // beyond a lunge: a full stretch, the last resort
         if (stretch > maxStretch) cost += fullW * (stretch - maxStretch);

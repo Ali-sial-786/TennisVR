@@ -1,16 +1,18 @@
-// Ball marks and clay dust. A ring buffer of 24 skid decals in ONE
-// instanced draw, plus a small pool of dust puffs as camera-facing instanced
-// quads animated entirely in the vertex shader. Both read their per-mark /
-// per-puff data from uniform arrays and fade from a time uniform: update()
-// writes two floats, a bounce writes a few uniform values, and no vertex
-// buffer is ever re-uploaded after the first draw.
+// Ball marks and clay dust in ONE instanced draw: a ring buffer of 24 skid
+// decals, the Play style's landing ring, and a small pool of dust puffs as
+// camera-facing quads animated entirely in the vertex shader (the instance id
+// says which is which). They read their per-mark / per-puff data from uniform
+// arrays and fade from a time uniform: update() writes two floats, a bounce
+// writes a few uniform values, and no vertex buffer is ever re-uploaded after
+// the first draw. While nothing is alive (no mark, ring or puff: between
+// points on a hard court, before the first bounce) the mesh is not drawn at
+// all.
 //
-// The same draw has one more instance: the Play style's landing ring
-// (src/game/assist.js), a soft ring on the court where the opponent's ball
-// will bounce. ring(x, z, seconds) shows it (it fades in, tightens as the
-// ball comes, and fades out at the bounce), ringOff() fades it now. Like the
-// marks it is a few uniform values: no extra draw call, no buffer upload, no
-// allocation, and warmGPU() compiles it with the marks.
+// The landing ring (src/game/assist.js) is a soft ring on the court where the
+// opponent's ball will bounce. ring(x, z, seconds) shows it (it fades in,
+// tightens as the ball comes, and fades out at the bounce), ringOff() fades it
+// now. Like the marks it is a few uniform values: no extra draw call, no
+// buffer upload, no allocation, and warmGPU() compiles it with the marks.
 import * as THREE from 'three';
 import { makeCanvas, canvasTexture, makeRng } from './textures.js';
 
@@ -76,21 +78,44 @@ export const MARK_LOOKS = MARK_LOOK;
 // uniform. Adding a mark writes 8 floats of uniform data; nothing is ever
 // re-uploaded as a buffer, neither per frame nor per bounce (the clay fade
 // used to re-upload its fade attribute every frame for the 45 s a mark lives).
+// Instances: 0..MAX_MARKS-1 the marks, MAX_MARKS the landing ring, then the
+// dust puffs' quads (vKind 0 / 1 / 2). The dust quad is the flat plane's
+// corners (x, -z) turned to face the camera.
 const markVert = /* glsl */ `
+attribute vec4 aSeed; // dust quads: dir xz, rise, size (zero for marks and ring)
 uniform vec4 uMarkA[${MAX_MARKS}]; // x, z, yaw, birth time
 uniform vec4 uMarkB[${MAX_MARKS}]; // width, length, strength, 0
 uniform vec4 uRing; // landing ring: x, z, shown at, bounce at (marks clock)
 uniform vec4 uRingB; // radius at first, radius at the bounce, strength, off at
+uniform vec4 uPuff[${PUFFS}]; // dust: x, y, z, birth time
 uniform float uTime;
 uniform float uLife;
 varying vec2 vUv;
 varying float vFade;
-varying float vRing;
+varying float vKind;
 void main() {
   vUv = uv;
-  if (gl_InstanceID >= ${MAX_MARKS}) {
-    // the landing ring (the last instance)
-    vRing = 1.0;
+  if (gl_InstanceID > ${MAX_MARKS}) {
+    // a dust quad: its puff is (id / PER_PUFF)
+    vKind = 2.0;
+    int id = gl_InstanceID - ${MAX_MARKS + 1};
+    vec4 o = uPuff[id / ${PER_PUFF}];
+    float age = uTime - (o.w + float(id % ${PER_PUFF}) * 0.012);
+    float life = 1.1;
+    float k = clamp(age / life, 0.0, 1.0);
+    float alive = step(0.0, age) * step(age, life);
+    vec3 c = o.xyz + vec3(aSeed.x, 0.0, aSeed.y) * 0.22 * (1.0 - exp(-age * 5.0)) * aSeed.z
+           + vec3(0.0, 0.04 + 0.22 * aSeed.z * (1.0 - exp(-age * 3.0)), 0.0);
+    vec4 mv = modelViewMatrix * vec4(c, 1.0);
+    float size = (0.05 + 0.22 * sqrt(k)) * aSeed.w * alive;
+    mv.xy += vec2(position.x, -position.z) * size;
+    vFade = (1.0 - k) * (1.0 - k) * 0.55 * alive;
+    gl_Position = projectionMatrix * mv;
+    return;
+  }
+  if (gl_InstanceID == ${MAX_MARKS}) {
+    // the landing ring
+    vKind = 1.0;
     float t0 = uRing.z;
     float tb = uRing.w;
     float tOff = min(tb, uRingB.w);
@@ -102,7 +127,7 @@ void main() {
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
     return;
   }
-  vRing = 0.0;
+  vKind = 0.0;
   vec4 a = uMarkA[gl_InstanceID];
   vec4 b = uMarkB[gl_InstanceID];
   float k = 1.0 - (uTime - a.w) / uLife;
@@ -116,22 +141,35 @@ void main() {
 }`;
 const markFrag = /* glsl */ `
 uniform sampler2D uMap;
+uniform sampler2D uPuffMap;
 uniform vec3 uColor;
 uniform vec3 uRingColor;
+uniform vec3 uDustColor;
 varying vec2 vUv;
 varying float vFade;
-varying float vRing;
+varying float vKind;
 void main() {
   float a;
   vec3 col = uColor;
-  if (vRing > 0.5) {
+  // both maps sampled outside the branches (plain derivatives)
+  float mapA = texture2D(uMap, vUv).a;
+  float puffA = texture2D(uPuffMap, vUv).a;
+  if (vKind > 1.5) {
+    // a dust puff
+    a = puffA * vFade;
+    if (a < 0.004) discard;
+    col = uDustColor;
+  } else if (vKind > 0.5) {
     // the landing ring: a soft band, a faint fill inside it
     float r = length(vUv - 0.5) * 2.0;
     float band = smoothstep(0.66, 0.8, r) * (1.0 - smoothstep(0.88, 1.0, r));
     a = (band + 0.12 * (1.0 - smoothstep(0.0, 0.8, r))) * vFade;
     col = uRingColor;
-  } else a = texture2D(uMap, vUv).a * vFade;
-  if (a < 0.003) discard;
+    if (a < 0.003) discard;
+  } else {
+    a = mapA * vFade;
+    if (a < 0.003) discard;
+  }
   gl_FragColor = vec4(col, a);
   #include <colorspace_fragment>
 }`;
@@ -140,20 +178,36 @@ export function createMarks({ quality = 'high' } = {}) {
   const group = new THREE.Group();
   group.name = 'bounce-marks';
 
-  // ---------- skid decals
+  // dust puffs on clay (6 puffs of 7 quads; not on the light venue)
+  const dustOn = quality !== 'low';
+  const nDust = dustOn ? PUFFS * PER_PUFF : 0;
   const geo = new THREE.InstancedBufferGeometry();
   const plane = new THREE.PlaneGeometry(1, 1);
   plane.rotateX(-Math.PI / 2); // flat; local z = length direction
   geo.index = plane.index;
   geo.setAttribute('position', plane.attributes.position);
   geo.setAttribute('uv', plane.attributes.uv);
-  geo.instanceCount = MAX_MARKS + 1; // + the landing ring
+  // the dust quads' seeds (the marks' and the ring's entries stay zero)
+  const seed = new Float32Array((MAX_MARKS + 1 + nDust) * 4);
+  const rng = makeRng(31);
+  for (let i = 0; i < nDust; i++) {
+    const a = rng() * Math.PI * 2;
+    const o = (MAX_MARKS + 1 + i) * 4;
+    seed[o] = Math.cos(a);
+    seed[o + 1] = Math.sin(a);
+    seed[o + 2] = 0.3 + rng() * 0.7;
+    seed[o + 3] = 0.6 + rng() * 0.8;
+  }
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
+  geo.instanceCount = MAX_MARKS + 1 + nDust; // + the landing ring + the dust
   const markA = [];
   const markB = [];
   for (let i = 0; i < MAX_MARKS; i++) {
     markA.push(new THREE.Vector4(0, 0, 0, -1e9));
     markB.push(new THREE.Vector4(0, 0, 0, 0));
   }
+  const puffs = [];
+  for (let i = 0; i < PUFFS; i++) puffs.push(new THREE.Vector4(0, 0, 0, -1e6));
   const uniforms = {
     uMarkA: { value: markA },
     uMarkB: { value: markB },
@@ -164,6 +218,9 @@ export function createMarks({ quality = 'high' } = {}) {
     uRing: { value: new THREE.Vector4(0, 0, -1e9, -1e9) },
     uRingB: { value: new THREE.Vector4(0.55, 0.3, RING.strength, -1e9) },
     uRingColor: { value: new THREE.Color(RING.color) },
+    uPuff: { value: puffs },
+    uPuffMap: { value: puffTexture() },
+    uDustColor: { value: new THREE.Color(0xe9b38c) },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -184,76 +241,20 @@ export function createMarks({ quality = 'high' } = {}) {
   let look = MARK_LOOK.clay;
   let surface = 'clay';
   let clock = 0;
-
-  // ---------- dust puffs (clay only): origins and birth times in a uniform
-  // array too (6 puffs of 7 quads; the instance id picks its puff)
-  const dustOn = quality !== 'low';
-  let dust = null;
-  let dustUniforms = null;
   let nextPuff = 0;
-  if (dustOn) {
-    const n = PUFFS * PER_PUFF;
-    const q = new THREE.InstancedBufferGeometry();
-    q.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
-    q.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-    q.setIndex([0, 1, 2, 0, 2, 3]);
-    const seed = new Float32Array(n * 4); // dir xz, rise, size
-    const rng = makeRng(31);
-    for (let i = 0; i < n; i++) {
-      const a = rng() * Math.PI * 2;
-      seed[i * 4] = Math.cos(a);
-      seed[i * 4 + 1] = Math.sin(a);
-      seed[i * 4 + 2] = 0.3 + rng() * 0.7;
-      seed[i * 4 + 3] = 0.6 + rng() * 0.8;
-    }
-    q.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
-    q.instanceCount = n;
-    const puffs = [];
-    for (let i = 0; i < PUFFS; i++) puffs.push(new THREE.Vector4(0, 0, 0, -1e6));
-    dustUniforms = { uTime: { value: 0 }, uPuff: { value: puffs }, uMap: { value: puffTexture() }, uColor: { value: new THREE.Color(0xe9b38c) } };
-    const dm = new THREE.ShaderMaterial({
-      uniforms: dustUniforms,
-      transparent: true,
-      depthWrite: false,
-      vertexShader: /* glsl */ `
-        attribute vec4 aSeed;
-        uniform float uTime;
-        uniform vec4 uPuff[${PUFFS}]; // x, y, z, birth time
-        varying vec2 vUv;
-        varying float vAlpha;
-        void main() {
-          vec4 o = uPuff[gl_InstanceID / ${PER_PUFF}];
-          float age = uTime - (o.w + float(gl_InstanceID % ${PER_PUFF}) * 0.012);
-          float life = 1.1;
-          float k = clamp(age / life, 0.0, 1.0);
-          float alive = step(0.0, age) * step(age, life);
-          vec3 c = o.xyz + vec3(aSeed.x, 0.0, aSeed.y) * 0.22 * (1.0 - exp(-age * 5.0)) * aSeed.z
-                 + vec3(0.0, 0.04 + 0.22 * aSeed.z * (1.0 - exp(-age * 3.0)), 0.0);
-          vec4 mv = modelViewMatrix * vec4(c, 1.0);
-          float size = (0.05 + 0.22 * sqrt(k)) * aSeed.w * alive;
-          mv.xy += position.xy * size;
-          vUv = uv;
-          vAlpha = (1.0 - k) * (1.0 - k) * 0.55 * alive;
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D uMap;
-        uniform vec3 uColor;
-        varying vec2 vUv;
-        varying float vAlpha;
-        void main() {
-          float a = texture2D(uMap, vUv).a * vAlpha;
-          if (a < 0.004) discard;
-          gl_FragColor = vec4(uColor, a);
-          #include <colorspace_fragment>
-        }`,
-    });
-    dust = new THREE.Mesh(q, dm);
-    dust.name = 'dust';
-    dust.frustumCulled = false;
-    dust.renderOrder = 2;
-    group.add(dust);
-  }
+  // Until when (marks clock) something may still show: the newest mark's
+  // life, the ring's fade-out, the newest puff's 1.1 s (+ the 7 x 12 ms
+  // stagger). update() hides the mesh after that, but only once it has been
+  // drawn: warmGPU() compiles it and its first draw uploads its buffers,
+  // behind the landing page or the menu, never at a bounce in play.
+  let marksUntil = -Infinity;
+  let ringUntil = -Infinity;
+  let dustUntil = -Infinity;
+  let drawn = false;
+  marks.onBeforeRender = () => {
+    drawn = true;
+  };
+  const SLACK = 0.1; // s: float32 time in the shader, and a frame of margin
 
   function setSurface(id) {
     surface = MARK_LOOK[id] ? id : 'hard';
@@ -262,6 +263,7 @@ export function createMarks({ quality = 'high' } = {}) {
     uniforms.uLife.value = look.life;
     // existing marks belong to the old surface
     for (let i = 0; i < MAX_MARKS; i++) markA[i].w = -1e9;
+    marksUntil = -Infinity;
   }
 
   // position: Vector3 on the court; speed: impact speed (m/s);
@@ -275,17 +277,20 @@ export function createMarks({ quality = 'high' } = {}) {
     const width = surface === 'clay' ? 0.068 : 0.06;
     markA[i].set(position.x, position.z, yaw, clock);
     markB[i].set(width, len, look.alpha * THREE.MathUtils.clamp(0.45 + speed / 40, 0.45, 1), 0);
-    if (dust && surface === 'clay') {
+    marksUntil = clock + look.life;
+    if (dustOn && surface === 'clay') {
       const k = nextPuff;
       nextPuff = (nextPuff + 1) % PUFFS;
-      dustUniforms.uPuff.value[k].set(position.x, 0.02, position.z, clock);
+      puffs[k].set(position.x, 0.02, position.z, clock);
+      dustUntil = clock + 1.1 + PER_PUFF * 0.012;
     }
+    marks.visible = true;
   }
 
   function update(dt) {
     clock += dt;
     uniforms.uTime.value = clock;
-    if (dustUniforms) dustUniforms.uTime.value = clock;
+    marks.visible = !drawn || clock <= Math.max(marksUntil, ringUntil, dustUntil) + SLACK;
   }
 
   // The landing ring at (x, z), the ball bouncing there in `seconds`. Called
@@ -297,12 +302,15 @@ export function createMarks({ quality = 'high' } = {}) {
     const showing = b.w > clock && r.z <= clock;
     r.set(x, z, showing ? r.z : clock, clock + Math.max(0.05, seconds));
     b.set(RING.from, RING.to, RING.strength, 1e9);
+    ringUntil = r.w + 0.35; // fades out over 0.35 s from the bounce
+    marks.visible = true;
   }
 
   // Fade the ring out now (the ball bounced, or the point is over).
   function ringOff() {
     const b = uniforms.uRingB.value;
     if (b.w > clock) b.w = clock;
+    ringUntil = Math.min(ringUntil, Math.min(uniforms.uRing.value.w, b.w) + 0.35);
   }
 
   return { group, add, update, setSurface, ring, ringOff, uniforms };

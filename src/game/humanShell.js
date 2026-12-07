@@ -39,13 +39,25 @@
 //     touch the stick or the opponent hits. The vignette covers it like any
 //     stick motion;
 //   stance 'standing' | 'seated': seated lifts the world's floor so your eyes
-//     sit at a standing player's height (SEATED_EYE) at every spawn, so a
-//     seated player reaches the same balls (and the controllers ride up with
-//     the head: the offset is the rig's, not a per-pose fudge).
+//     sit at a standing player's height (SEATED_EYE, or your own measured
+//     standing eye height, eyeHeight) at every spawn, so a seated player
+//     reaches the same balls (and the controllers ride up with the head: the
+//     offset is the rig's, not a per-pose fudge);
+//   sidestep (default off; only on the Assisted Play style): while the
+//     opponent's ball comes toward you and your stick is idle, small
+//     automatic steps sideways (<= SIDESTEP.speed, lateral only, easing to a
+//     stop) put the ball's line at your forehand (or your backhand, if that
+//     is nearer) contact point; any stick input ends it at once, and it stops
+//     when the ball gets close. The vignette covers it like any stick motion;
+//   backhand 'one' | 'two': Two-handed lets the off hand join the racket hand
+//     on the handle (src/player/twoHand.js): the racket pose handed to the
+//     game is then the two hands' fused pose, and input.twoHand (0..1) tells
+//     the presenter to draw the off hand on the handle.
 import * as THREE from 'three';
 import { Locomotion, wrapAngle, yawFromQuaternion } from '../player/locomotion.js';
 import { GAME } from './game.js';
-import { NEAR, COURT } from '../core/constants.js';
+import { NEAR, FAR, COURT } from '../core/constants.js';
+import { TwoHandGrip } from '../player/twoHand.js';
 
 export const SPAWN_YAW_TOLERANCE = THREE.MathUtils.degToRad(25);
 
@@ -57,7 +69,19 @@ export const RECOVER = Object.freeze({
   minDist: 0.5, // m: closer than this to the ready spot is ready
   netZ: 9, // a player inside this (at the net) only recovers sideways
 });
-export const SEATED_EYE = 1.62; // m: the eye height a seated player is lifted to
+export const SEATED_EYE = 1.62; // m: the eye height a seated player is lifted to (unless measured)
+
+// The automatic side-step (Assisted, opt-in): how fast, and where to.
+export const SIDESTEP = Object.freeze({
+  speed: 1.6, // m/s at most, sideways only (a shuffle, slower than the recovery glide)
+  accel: 4, // m/s^2
+  contactAhead: 0.45, // the ball's line is read this far in front of your head ...
+  side: 0.8, // ... and put this far to your side (where a forehand / backhand meets it)
+  minErr: 0.15, // closer than this: in place
+  stopAhead: 1.2, // m: the ball this close in front of you (or past you): no more steps
+  prep: 0.3, // m: the racket hand this far to one side of your head picks that side ...
+  forehandBias: 0.8, // ... else the forehand, unless the backhand is this much nearer
+});
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
@@ -79,7 +103,13 @@ export class HumanShell {
     this.moveDir = settings.moveDir === 'hand' ? 'hand' : 'head';
     this.recover = settings.recover === true;
     this.seated = settings.stance === 'seated';
+    this.eyeHeight = settings.eyeHeight > 0 ? settings.eyeHeight : 0; // measured standing eye height (0: SEATED_EYE)
+    this.sidestep = settings.sidestep === true;
+    this.backhand = settings.backhand === 'two' ? 'two' : 'one';
+    this.twoHand = new TwoHandGrip();
+    this._fusedW = makePose();
     this.recovering = false; // the recovery drift is on this frame
+    this.sidestepping = false; // the side-step drift is on this frame
     this._drift = { x: 0, z: 0 };
     this.menuOpen = false;
     this.spawnPhase = 'idle'; // 'idle' | 'out' | 'in'
@@ -92,6 +122,7 @@ export class HumanShell {
       off: { trigger: 0, squeeze: 0, thumb: false },
       racketButtons: { trigger: 0, squeeze: 0 }, // for the hands only (the racket never needs a button)
       canAct: true,
+      twoHand: 0, // 0..1: the off hand is on the handle (Two-handed backhand)
     };
     this._racketW = makePose();
     this._offW = makePose();
@@ -117,6 +148,17 @@ export class HumanShell {
       this.seated = s.stance === 'seated';
       if (!this.seated) this.rig.position.y = 0;
     }
+    if (s.eyeHeight !== undefined) this.eyeHeight = s.eyeHeight > 0 ? s.eyeHeight : 0;
+    if (s.sidestep !== undefined) this.sidestep = s.sidestep === true;
+    if (s.backhand !== undefined) {
+      this.backhand = s.backhand === 'two' ? 'two' : 'one';
+      if (this.backhand === 'one') this.twoHand.reset();
+    }
+  }
+
+  // The eye height a seated player is lifted to.
+  get seatedEye() {
+    return this.eyeHeight > 0 ? this.eyeHeight : SEATED_EYE;
   }
 
   // Forget any spawn in progress and stop moving (XR session start / end: a
@@ -127,6 +169,7 @@ export class HumanShell {
     this.menuOpen = false;
     this.loco.velocity.set(0, 0, 0);
     this.loco.speed = 0;
+    this.twoHand.reset();
   }
 
   // xr: {head:{position, quaternion, yaw, tracked}, hands:{left, right}} in
@@ -149,13 +192,22 @@ export class HumanShell {
     li.headLocal = xr.head.position;
     // the stick's forward: the head's look, or the off-hand controller's point
     li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
-    li.drift = !locked && this._recoverDrift(game) ? this._drift : null;
-    this.loco.settings.driftAccel = RECOVER.accel;
+    // a glide while the stick is idle: the recovery after your shot, or the
+    // side-step toward the opponent's ball (never both: one is your ball, the other theirs)
+    let drift = false;
+    let side = false;
+    if (!locked) {
+      drift = this._recoverDrift(game);
+      if (!drift) drift = side = this._sidestepDrift(game);
+    }
+    li.drift = drift ? this._drift : null;
+    this.loco.settings.driftAccel = side ? SIDESTEP.accel : RECOVER.accel;
     const lo = this._locoOpts;
     lo.locked = locked;
     lo.bounds = game.playerBounds;
     this.loco.update(dt, li, lo);
-    this.recovering = this.loco.drifting;
+    this.recovering = this.loco.drifting && !side;
+    this.sidestepping = this.loco.drifting && side;
     if (this.loco.jumped) game.rigJumped();
 
     const inp = this.input;
@@ -164,6 +216,13 @@ export class HumanShell {
     inp.head.quaternion.multiplyQuaternions(_q, xr.head.quaternion);
     inp.racketGrip = racket && racket.tracked ? this.loco.poseToWorld(racket.grip, this._racketW) : null;
     inp.offGrip = off && off.tracked ? this.loco.poseToWorld(off.grip, this._offW) : null;
+    // Two-handed backhand: the off hand on the handle guides the racket too
+    const th = this.twoHand;
+    const rk = game.racket;
+    const allowed = this.backhand === 'two' && !this.menuOpen && this.spawnPhase === 'idle' && !!rk && !(game.ballHeld === NEAR && game.toss && game.toss.holding);
+    th.update(dt, inp.racketGrip, inp.offGrip, rk ? rk.mountQuaternion : null, allowed);
+    if (th.w > 0 && inp.racketGrip) inp.racketGrip = th.fuse(inp.racketGrip, inp.offGrip, this._fusedW);
+    inp.twoHand = inp.racketGrip ? th.w : 0;
     inp.off.trigger = off ? off.trigger : 0;
     inp.off.squeeze = off ? off.squeeze : 0;
     inp.off.thumb = !!(off && off.thumb);
@@ -189,6 +248,42 @@ export class HumanShell {
     const v = Math.min(RECOVER.speed, Math.sqrt(2 * RECOVER.accel * (d - RECOVER.minDist)));
     this._drift.x = (dx / d) * v;
     this._drift.z = (dz / d) * v;
+    return true;
+  }
+
+  // The automatic side-step (see the header): sets this._drift (sideways
+  // only) and returns true while it applies.
+  _sidestepDrift(game) {
+    if (!this.sidestep || game.assist !== 'full' || !game.nearIsHuman || game.state !== 'live' || game.lastHitBy !== FAR) return false;
+    const b = game.ball;
+    if (!b || !b.active) return false;
+    const v = b.state.velocity;
+    const p = b.state.position;
+    if (!(v.z > 1)) return false; // not coming toward you
+    const h = this.loco.headWorld(_h);
+    const zc = h.z - SIDESTEP.contactAhead;
+    if (zc - p.z < SIDESTEP.stopAhead) return false; // close: your own feet now
+    // where its line crosses your contact plane (straight on in x / z: drag
+    // slows both components alike; the curve and the bounce move it a little)
+    const xc = p.x + (v.x * (zc - p.z)) / v.z;
+    const hs = this.hand === 'left' ? -1 : 1;
+    const fx = xc - SIDESTEP.side * hs; // the head for a forehand ...
+    const bx = xc + SIDESTEP.side * hs; // ... and for a backhand
+    // which: the side your racket hand is getting ready on (a unit turn takes
+    // it across), else the forehand unless the backhand is clearly nearer
+    const rk = game.racket;
+    const prep = rk && rk.valid ? (rk.pose.position.x - h.x) * hs : 0;
+    const dF = fx > h.x ? fx - h.x : h.x - fx;
+    const dB = bx > h.x ? bx - h.x : h.x - bx;
+    const tx = prep > SIDESTEP.prep ? fx : prep < -SIDESTEP.prep ? bx : dB < dF - SIDESTEP.forehandBias ? bx : fx;
+    const b0 = game.playerBounds;
+    const goal = b0 ? Math.min(b0.maxX, Math.max(b0.minX, tx)) : tx;
+    const e = goal - h.x;
+    const ae = e < 0 ? -e : e;
+    if (ae < SIDESTEP.minErr) return false;
+    const sp = Math.min(SIDESTEP.speed, Math.sqrt(2 * SIDESTEP.accel * (ae - SIDESTEP.minErr * 0.5)));
+    this._drift.x = e > 0 ? sp : -sp;
+    this._drift.z = 0;
     return true;
   }
 
@@ -223,7 +318,7 @@ export class HumanShell {
     this.loco.teleport(req.position, yaw);
     // seated: lift the floor so the eyes are at a standing player's height
     // (re-measured at every spawn, so sitting up or slouching is followed)
-    this.rig.position.y = this.seated ? Math.max(0, SEATED_EYE - this.loco.headLocal.y) : 0;
+    this.rig.position.y = this.seated ? Math.max(0, this.seatedEye - this.loco.headLocal.y) : 0;
     this.spawns++;
     game.spawnDone();
   }

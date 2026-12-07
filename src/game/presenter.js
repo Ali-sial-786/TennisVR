@@ -61,12 +61,15 @@ import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
 import { HitFlash, flashKind } from '../racket/hitFlash.js';
 import { createHandMesh, setHandTone, disposeHandMesh, gripHandMount, DEFAULT_HAND_TONE } from '../player/hands.js';
+import { twoHandViewMatrix } from '../player/twoHand.js';
 import { Scoreboard } from '../ui/scoreboard.js';
 import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT } from '../ui/speedBoard.js';
 import { Callout } from '../ui/callout.js';
 import { formatSetting } from '../ui/settings.js';
 import { MatchStats } from '../ui/matchStats.js';
 import { pointReaction } from '../audio/crowdCues.js';
+import { HawkEye, HAWK } from '../world/hawkEye.js';
+import { BallTrail, makeClip, syntheticClip } from './review.js';
 
 export const TONES = Object.freeze({
   good: '#d9f23e',
@@ -127,6 +130,51 @@ export const FINAL_ACTIONS = Object.freeze([
   ['B / Y', 'Next opponent · Menu'],
 ]);
 
+// the two-handed off hand's view (scratch, and its trims: the racket hand's
+// slide, no roll: the roll trim is the racket hand's grip, not the top hand's)
+const _hm = new THREE.Matrix4();
+const _hp = new THREE.Vector3();
+const _hq = new THREE.Quaternion();
+const _hs = new THREE.Vector3();
+const _ot = { rollDeg: 0, offsetMm: 0 };
+// the split-step tick: fainter and shorter than the toss tick (0.16, 14 ms), nothing like a hit
+export const SPLIT_CUE = Object.freeze({ intensity: 0.1, ms: 10 });
+const _offTrims = (t) => {
+  _ot.offsetMm = t.offsetMm || 0;
+  return _ot;
+};
+
+// The side scoreboard as part of the big board's mesh (one draw for both):
+// its plane, placed by `side` (a world-space placement), in the big board's
+// frame. The big board is drawn first in the draw, as before (farthest
+// first). Both boards are static, and main.js's rebuildWorld moves the big
+// board to an anchor at the same place.
+function bakeSideBoard(board, side) {
+  board.updateWorldMatrix(true, false);
+  const m = new THREE.Matrix4().copy(board.matrixWorld).invert().multiply(side.matrix);
+  const a = board.geometry;
+  const b = side.geometry.clone().applyMatrix4(m);
+  const g = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'uv']) {
+    const A = a.getAttribute(k);
+    const B = b.getAttribute(k);
+    const arr = new Float32Array(A.array.length + B.array.length);
+    arr.set(A.array);
+    arr.set(B.array, A.array.length);
+    g.setAttribute(k, new THREE.BufferAttribute(arr, A.itemSize));
+  }
+  const n = a.getAttribute('position').count;
+  const ia = a.index.array;
+  const ib = b.index.array;
+  const idx = new Uint16Array(ia.length + ib.length);
+  idx.set(ia);
+  for (let i = 0; i < ib.length; i++) idx[ia.length + i] = ib[i] + n;
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  a.dispose();
+  b.dispose();
+  board.geometry = g;
+}
+
 export class Presenter {
   // opts: {scene, world, audio, pulse(hand, intensity, ms), settings, quality}
   constructor({ scene, world, audio = null, pulse = null, settings = {} }) {
@@ -159,6 +207,9 @@ export class Presenter {
     this._mountRoll = NaN;
     this._mountOffset = NaN;
     this._gripMount = new THREE.Matrix4();
+    this._offGripMount = new THREE.Matrix4(); // the off hand on the handle (Two-handed backhand, src/player/twoHand.js)
+    this.offGripHand = null;
+    this.splitCue = !!settings.splitCue; // a faint tick in the off hand at the opponent's contact
     this.handTone = settings.handTone || DEFAULT_HAND_TONE;
     this.setHand(settings.hand || 'right');
 
@@ -171,8 +222,10 @@ export class Presenter {
     scene.add(this.nearBody.group);
 
     // the big board at the far end shows the score rows of the canvas; the
-    // side board (the same texture: one more draw call, no more painting)
-    // shows rows and info strip, 16 m from where you play (layout.js)
+    // side board (the same texture, no more painting) shows rows and info
+    // strip, 16 m from where you play (layout.js). Both are one mesh and one
+    // draw: the side board's plane is baked into the big board's geometry
+    // (bakeSideBoard); this.sideBoard only holds its placement.
     const size = world.scoreboard.userData?.size;
     this.scoreboard = new Scoreboard({ width: size ? size.width : SCOREBOARD.width });
     world.scoreboard.add(this.scoreboard.mesh);
@@ -184,7 +237,7 @@ export class Presenter {
     this.sideBoard.scale.setScalar(SIDE_BOARD.width);
     this.sideBoard.updateMatrix();
     this.sideBoard.matrixAutoUpdate = false;
-    scene.add(this.sideBoard);
+    bakeSideBoard(this.scoreboard.mesh, this.sideBoard);
     this._boardVersion = -1;
     this._lastHitAt = -10;
     this._lastServeKmh = 0; // the serve that started the point (the crowd's "ooh" at a huge ace)
@@ -220,6 +273,18 @@ export class Presenter {
     this._ringT = 0;
 
     this.lastClose = null; // {position, margin, time}: the broadcast camera reads it
+
+    // Line-call challenges: the replay (src/world/hawkEye.js: a panel and its
+    // own little render target, drawn only while a review shows) and the
+    // ball's last seconds it plays from (a ring buffer filled each frame, a
+    // clip cut from it round every close bounce: no allocation).
+    this.trail = new BallTrail(256);
+    this.clip = makeClip(256);
+    this._clipDue = -1; // game time at which the clip round the last close bounce is cut
+    this._clipAt = { t: 0, x: 0, y: 0, z: 0 };
+    this.hawkEye = new HawkEye();
+    scene.add(this.hawkEye.object3D);
+    this.renderer = null; // main.js: the replay renders its view with it (none in Node tests)
     // Desktop views only: keep the ball at least this many pixels in radius
     // (a 67 mm ball is under a pixel from a TV camera 40 m away). The headset
     // uses the distance law above instead.
@@ -266,6 +331,10 @@ export class Presenter {
     p.rallies = p.bestRally = p.totalRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
     this.match.reset(game.mode);
     this._matchStartedAt = this.time;
+    this.hawkEye.stop();
+    this.trail.clear();
+    this.clip.valid = false;
+    this._clipDue = -1;
   }
 
   // The Play style changed (or a new game): the serve hint follows it.
@@ -288,7 +357,7 @@ export class Presenter {
     const racketHand = hand === 'left' ? 'left' : 'right';
     if (racketHand === this._handName) return;
     const off = racketHand === 'left' ? 'right' : 'left';
-    for (const g of [this.offHand, this.gripHand]) {
+    for (const g of [this.offHand, this.gripHand, this.offGripHand]) {
       if (!g) continue;
       g.removeFromParent();
       disposeHandMesh(g);
@@ -306,6 +375,13 @@ export class Presenter {
     this.gripHand.matrixAutoUpdate = false;
     this.gripHand.visible = false;
     this.scene.add(this.gripHand);
+    // the off hand wrapped round the handle above the racket hand, shown
+    // instead of the off hand while you hold a two-handed backhand
+    this.offGripHand = createHandMesh(off, { pose: 'grip', tone: this.handTone });
+    this.offGripHand.name = 'off-hand-on-grip';
+    this.offGripHand.matrixAutoUpdate = false;
+    this.offGripHand.visible = false;
+    this.scene.add(this.offGripHand);
     this._mountKey = '';
   }
 
@@ -314,6 +390,7 @@ export class Presenter {
     this.handTone = tone || DEFAULT_HAND_TONE;
     setHandTone(this.offHand, this.handTone);
     setHandTone(this.gripHand, this.handTone);
+    setHandTone(this.offGripHand, this.handTone);
   }
 
   // dt: frame time (s, 0 while paused). camera: the viewing camera (XR camera
@@ -358,10 +435,27 @@ export class Presenter {
         rig.update(handDt);
       }
       const og = humanInput && humanInput.offGrip;
-      this.offHand.visible = !!og;
-      if (og) {
+      // Two-handed backhand: the off hand slides onto the handle, then is
+      // drawn wrapped round it (humanInput.twoHand: 0..1)
+      const tw = rr.valid && humanInput ? humanInput.twoHand || 0 : 0;
+      const onGrip = tw >= 0.5;
+      this.offGripHand.visible = onGrip;
+      if (onGrip) {
+        this.offGripHand.matrix.multiplyMatrices(rr.pose.matrix, this._offGripMount);
+        this.offGripHand.matrixWorldNeedsUpdate = true;
+        const rig = this.offGripHand.userData.rig;
+        rig.readInput(humanInput.off);
+        rig.update(handDt);
+      }
+      this.offHand.visible = !!og && !onGrip;
+      if (og && !onGrip) {
         this.offHand.position.copy(og.position);
         this.offHand.quaternion.copy(og.quaternion);
+        if (tw > 0) {
+          _hm.multiplyMatrices(rr.pose.matrix, this._offGripMount).decompose(_hp, _hq, _hs);
+          this.offHand.position.lerp(_hp, 2 * tw);
+          this.offHand.quaternion.slerp(_hq, 2 * tw);
+        }
         // the fingers follow the buttons; cupped while the ball is drawn in
         // it (ServeToss holds it), blending in and out
         const rig = this.offHand.userData.rig;
@@ -388,6 +482,7 @@ export class Presenter {
       else if (game.nearAI.pose.ballInHand) pos = this.nearBody.tossHand(_bp);
     } else if (game.ballHeld === FAR && game.far.pose.ballInHand) pos = this.farBody.tossHand(_bp);
     this.ballView.update(pos, spin, dt, !!pos);
+    this._record(game);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
     this._zoneCue(dt, game, pos);
     this._ring(game);
@@ -411,6 +506,7 @@ export class Presenter {
 
     this._updateRing(dt);
     this.callout.update(dt, calloutEye, this._calloutHold(game, calloutEye));
+    this._replay(dt, game, camera);
     this.world.update(dt, this.time);
     this._listener(camera);
   }
@@ -465,6 +561,8 @@ export class Presenter {
       this._mountOffset = t.offsetMm;
       this._mountKey = this._handName;
       gripHandMount(this._handName, t, this._gripMount);
+      gripHandMount(this._handName === 'left' ? 'right' : 'left', _offTrims(t), this._offGripMount);
+      twoHandViewMatrix(this._offGripMount, this._offGripMount);
     }
     this.gripHand.matrix.multiplyMatrices(rr.pose.matrix, this._gripMount);
     this.gripHand.matrixWorldNeedsUpdate = true;
@@ -578,6 +676,8 @@ export class Presenter {
           // from 'serveSpeed', for either player)
           if (e.human && !e.serve && !e.dead && game.nearIsHuman) this.speedBoard.set(shotReadout(kmh(e.speed), e.topspin));
           if (e.human && game.nearIsHuman) this.hitFlash.fire(e.position, e.speed, flashKind(e));
+          // the split-step cue (setting splitCue): a faint tick in your off hand as the opponent hits
+          else if (this.splitCue && e.by === FAR && !e.dead && game.nearIsHuman) this._pulse(this._handName === 'left' ? 'right' : 'left', SPLIT_CUE.intensity, SPLIT_CUE.ms);
           this.audio?.hit(e);
           break;
         case 'haptic':
@@ -610,6 +710,20 @@ export class Presenter {
           if (cue) this.audio.crowd(cue.kind, cue.level);
           break;
         }
+        case 'challengeOffer':
+          // yours: a clear prompt (and a nudge in both hands); the CPU's: nothing until it decides
+          if (e.human && game.nearIsHuman) {
+            this.callout.show('CHALLENGE?', { sub: `PRESS A / X  ·  ${e.left} LEFT`, color: TONES.let, seconds: Math.max(1, e.seconds - 0.2) });
+            this._pulse(this._handName, 0.22, 16);
+            this._pulse(this._handName === 'left' ? 'right' : 'left', 0.22, 16);
+          }
+          break;
+        case 'challenge':
+          this._startReplay(game, e);
+          break;
+        case 'review':
+          this._onReview(game, e);
+          break;
         case 'matchOver':
           this._matchCard(game, e);
           break;
@@ -625,6 +739,7 @@ export class Presenter {
           this.world.addBounceMark(e.position, e.speedIn, e.velocity);
           this.audio?.bounce(e);
           if (e.close) this._closeCall(e);
+          if (e.close && e.live) this._markBounce(e);
           break;
         case 'net':
           this.audio?.net({ kind: e.kind, speed: e.speed, position: e.position });
@@ -822,7 +937,7 @@ export class Presenter {
       tiebreaks: m.tiebreaks.slice(),
       facts,
       longestRally: m.longestRally,
-      rows: m.rows(),
+      rows: finalRows(m.rows()),
       seconds: waits ? 600 : 9,
       color: TONES.good,
       footer: waits ? CARD_FOOTERS.matchOver : '',
@@ -892,6 +1007,81 @@ export class Presenter {
     return `Aces ${m.near.aces}–${m.far.aces} · winners ${m.near.winners}–${m.far.winners} · top serve ${Math.round(m.near.fastest)} km/h`;
   }
 
+  // ------------------------------------------------- challenges, replay --
+
+  // The ball's position this frame into the trail (game time).
+  _record(game) {
+    if (game.ballHeld === null && game.ballInPlay && game.ball.active) {
+      const p = game.ball.state.position;
+      this.trail.push(game.time, p.x, p.y, p.z);
+    }
+    if (this._clipDue >= 0 && game.time >= this._clipDue) this._cutClip();
+  }
+
+  // A close live bounce: its exact point goes into the trail, and the clip
+  // round it is cut a moment later (before the ring forgets its start).
+  _markBounce(e) {
+    const t = Number.isFinite(e.at) ? e.at : this.game ? this.game.time : 0;
+    this.trail.push(t, e.position.x, e.position.y, e.position.z);
+    const c = this._clipAt;
+    c.t = t;
+    c.x = e.position.x;
+    c.y = e.position.y;
+    c.z = e.position.z;
+    this._clipDue = t + HAWK.after + 0.04;
+  }
+
+  _cutClip() {
+    this._clipDue = -1;
+    const c = this._clipAt;
+    const n = this.trail.copyWindow(c.t - HAWK.before - 0.05, c.t + HAWK.after + 0.05, this.clip);
+    this.clip.bounceT = c.t;
+    this.clip.bx = c.x;
+    this.clip.by = c.y;
+    this.clip.bz = c.z;
+    this.clip.valid = n >= 4;
+  }
+
+  // A challenge (or an automatic replay): the replay starts.
+  _startReplay(game, e) {
+    if (this._clipDue >= 0) this._cutClip();
+    const b = e.bounce;
+    const clip = this.clip;
+    // the recorded flight if it is this bounce's, else one rebuilt from its velocities
+    if (!(clip.valid && Math.abs(clip.bx - b.x) < 1e-4 && Math.abs(clip.bz - b.z) < 1e-4)) syntheticClip(clip, b, HAWK.before, HAWK.after);
+    this.hawkEye.start(e, clip);
+    this.counters.replays = (this.counters.replays || 0) + 1;
+    // the crowd leans in
+    if (this.audio) this.audio.crowd('gasp', 0.32);
+  }
+
+  _onReview(game, e) {
+    this.hawkEye.reveal(e);
+    const human = e.human && game.nearIsHuman;
+    if (e.overturned) {
+      this.audio?.crowd('bigApplause', 0.8);
+      this.world.cheer(0.85);
+      if (human) {
+        this._pulse(this._handName, 0.5, 22);
+        this._tickAt = this.time + 0.12;
+      }
+    } else if (!e.auto) {
+      this.audio?.crowd(human ? 'groan' : 'applause', human ? 0.35 : 0.45);
+      this.world.cheer(0.4);
+    } else this.audio?.crowd('ooh', 0.4);
+  }
+
+  // The replay panel: shown between points only; it renders its own view.
+  _replay(dt, game, camera) {
+    const h = this.hawkEye;
+    if (!h.active) return;
+    if (game.state === 'live' || game.state === 'toss' || game.mode !== 'match') {
+      h.stop(); // never over a ball in play
+      return;
+    }
+    h.update(dt, camera, this.vr, this.renderer);
+  }
+
   _closeCall(e) {
     this.ring.position.set(e.position.x, 0.006, e.position.z);
     this.ring.visible = true;
@@ -928,3 +1118,12 @@ export class Presenter {
 }
 
 const capitalise = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1).toLowerCase();
+
+// The end screen has room for 11 rows (callout.js FINAL): with challenges
+// made, their row takes the net points' place if need be.
+export const FINAL_ROWS = 11;
+function finalRows(rows) {
+  if (rows.length <= FINAL_ROWS) return rows;
+  const out = rows.filter((r) => r[0] !== 'Net points won');
+  return out.length <= FINAL_ROWS ? out : out.slice(0, FINAL_ROWS);
+}

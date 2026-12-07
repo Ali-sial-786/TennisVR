@@ -50,6 +50,9 @@ export const SLOPPY = Object.freeze({
   pressToss: 0.5, // share of tosses that are just a trigger click
   serveKinds: [0.6, 0.25, 0.15], // overhead, sidearm, underarm
   recovers: true, // walks back to the middle after its shot (a real beginner often doesn't)
+  stickShy: false, // never touches the move stick: it plans its swings as if it would walk, but only reaches
+  // (a ball that is not within `stretch` + 0.15 m of where it needs to stand, 0.2 s before the contact,
+  // is not swung at: a miss). For the Assisted side-step (HumanShell SIDESTEP).
 });
 
 const pick = (rng, w) => {
@@ -103,6 +106,15 @@ export class SloppyHuman extends RobotHuman {
       if (game.state === 'live') this._wantPlan = true;
     }
     if (game.state !== 'live' && game.state !== 'toss') this._planAt = -1;
+    // stick-shy: a ball it can't reach from where it stands (or was carried to) is let go
+    const sw = this.swing;
+    if (this.sl.stickShy && sw && !sw.hit && !sw.serve && this.goal && sw.tc - game.time < 0.2) {
+      const h = shell.headWorld(_p);
+      if (Math.hypot(this.goal.x - h.x, this.goal.z - h.z) > this.sl.stretch + 0.15) {
+        sw.shot.outOfReach = true;
+        this.swing = null;
+      }
+    }
     // after its shot RobotHuman walks back to the middle; `recovers: false` stays put
     this._noRecover = !this.sl.recovers && game.state === 'live' && game.lastHitBy === NEAR && (!this.swing || this.swing.hit);
     return super.update(dt, game, shell);
@@ -112,7 +124,7 @@ export class SloppyHuman extends RobotHuman {
   _drive(dt, shell, goal, head) {
     const stick = this.xr.hands[this.offHand].stick;
     stick.x = stick.y = 0;
-    if (!goal || this._noRecover) return;
+    if (!goal || this._noRecover || this.sl.stickShy) return;
     const dx = goal.x - head.x;
     const dz = goal.z - head.z;
     const dist = Math.hypot(dx, dz);
@@ -166,6 +178,7 @@ export class SloppyHuman extends RobotHuman {
         const s = fh ? this.side : -this.side;
         const hx = THREE.MathUtils.clamp(_p.x - s * ARM, bounds.minX, bounds.maxX);
         const hz = THREE.MathUtils.clamp(_p.z + 0.2, bounds.minZ, bounds.maxZ);
+        if (sl.stickShy && Math.abs(hz - head.z) > sl.stretch) continue; // it lets the ball come to it
         const dist = Math.hypot(hx - head.x, hz - head.z);
         const can = sl.walk * Math.max(0, t - 0.15) + sl.stretch;
         if (dist > can) continue;

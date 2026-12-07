@@ -40,7 +40,7 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../core/constants.js';
 import { BALL_OFFSET } from './hands.js';
-import { idealToss } from '../game/assist.js';
+import { idealToss, IDEAL_TOSS } from '../game/assist.js';
 
 export const TOSS = Object.freeze({
   windowSec: 0.075, // velocity estimation window
@@ -137,7 +137,8 @@ export class ServeToss {
   // null when untracked (the ball stays where it was). buttons: {trigger,
   // squeeze} 0..1 of the off-hand controller. opts: {assist, ideal,
   // racketSide, headWorld (Vector3, optional), forwardDir (horizontal unit
-  // toward the opponent)}.
+  // toward the opponent), contactAboveHead (optional: your measured contact
+  // height above the eyes; 0 / absent: the default)}.
   // Returns null or {type:'toss', position, velocity, drop, assisted, raw}.
   update(dt, pose, buttons, opts = {}) {
     this.time += dt > 0 ? dt : 0;
@@ -212,7 +213,7 @@ export class ServeToss {
     const raw = velocity.clone();
     const out = raw.clone();
     if (opts.ideal) {
-      idealToss(position, opts.headWorld || null, opts.forwardDir || null, opts.racketSide ?? (this.hand === 'left' ? 1 : -1), out);
+      idealToss(position, opts.headWorld || null, opts.forwardDir || null, opts.racketSide ?? (this.hand === 'left' ? 1 : -1), out, opts.contactAboveHead || 0);
       this.holding = false;
       this.armed = false;
       this._held = false;
@@ -299,14 +300,17 @@ export class ServeToss {
 }
 
 // Blend a raw toss velocity toward the ideal toss (see header). Writes and
-// returns `out` (may alias `raw`). opts: {headWorld?, forwardDir?, contactOffset?}.
+// returns `out` (may alias `raw`). opts: {headWorld?, forwardDir?,
+// contactOffset?, contactAboveHead? (your measured contact height above the
+// eyes, assist.contactAboveEyes: this toss's contact height moves with it)}.
 export function assistToss(position, raw, opts = {}, cfg = TOSS, out = new THREE.Vector3()) {
   const g = GRAVITY;
   const head = opts.headWorld || null;
+  const cah = opts.contactAboveHead > 0 ? cfg.contactAboveHead + (opts.contactAboveHead - IDEAL_TOSS.contactAboveHead) : cfg.contactAboveHead;
   const vyMin = Math.sqrt(2 * g * cfg.minRise);
   const vyMax = Math.sqrt(2 * g * cfg.maxRise);
   const idealRise = head
-    ? clamp(head.y + cfg.contactAboveHead + cfg.apexAboveContact - position.y, cfg.minRise, cfg.maxRise)
+    ? clamp(head.y + cah + cfg.apexAboveContact - position.y, cfg.minRise, cfg.maxRise)
     : 0.5 * (cfg.minRise + cfg.maxRise);
   const vyIdeal = Math.sqrt(2 * g * idealRise);
   const vy = clamp(raw.y + (vyIdeal - raw.y) * cfg.blendVertical, vyMin, vyMax);

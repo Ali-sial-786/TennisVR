@@ -107,6 +107,17 @@ const BASE = {
     runCost: 1, // weight of the planner's dislike of hitting on the run
     reach: 0.45, // m beyond the comfortable contact point it still meets a ball (BODY.maxStretch: a lunge, no full stretch)
     anticipation: 0, // 0..1: reads the percentage reply off the striker before the ball (aiPlayer ANTICIPATION)
+    // clay: how this player slides (null: it stops in small steps instead)
+    //   decel: m/s^2, the most it brakes on clay (the shoe slides: that is
+    //     all the grip there is), replaces `decel` there
+    //   hitV: m/s, a ball met while still sliding this fast is played from a
+    //     balanced, low base (not on the run) ...
+    //   run / press: ... at this share of the planner's run cost / of the
+    //     run's pressure on the shot
+    //   reach: m added to `reach` (the sliding front foot carries the body
+    //     further out at full stretch)
+    //   push: s of explosive first step out of a slide (the loaded leg)
+    slide: null,
     // --- judgement
     judgeSd: 0.2, // m, misjudging where the ball lands
     leaveMargin: 0.25, // m: plays anything judged less than this out
@@ -211,6 +222,7 @@ const BASE = {
     runCost: 1.5,
     reach: 0.62,
     anticipation: 0.3,
+    slide: { decel: 6.6, hitV: 2.0, run: 0.45, press: 0.5, reach: 0.05, push: 0.2 },
     judgeSd: 0.12,
     leaveMargin: 0.1,
     aggression: 0.28,
@@ -308,6 +320,7 @@ const BASE = {
     runCost: 1.5,
     reach: 0.82,
     anticipation: 0.6,
+    slide: { decel: 7.2, hitV: 2.6, run: 0.3, press: 0.35, reach: 0.08, push: 0.25 },
     judgeSd: 0.07,
     leaveMargin: 0.05,
     aggression: 0.5,
@@ -406,6 +419,7 @@ const BASE = {
     runCost: 1.5,
     reach: 0.88,
     anticipation: 0.8,
+    slide: { decel: 7.6, hitV: 2.8, run: 0.25, press: 0.3, reach: 0.08, push: 0.25 },
     judgeSd: 0.04,
     leaveMargin: 0.03,
     aggression: 0.65,
@@ -485,9 +499,9 @@ const BASE = {
 // which the simulator already handles): deeper positions and more margin on
 // slow, high-bouncing clay; flatter, lower, more net play on grass.
 export const SURFACE_STYLE = Object.freeze({
-  hard: Object.freeze({ baseDepth: 0, returnDepth: 0, maxBehind: 0, speed: 1, spin: 1, sliceRate: 1, netRush: 1, serveVolley: 1, dropRate: 1 }),
-  clay: Object.freeze({ baseDepth: 0.9, returnDepth: 0.7, maxBehind: 1.2, speed: 0.97, spin: 1.1, sliceRate: 0.9, netRush: 0.6, serveVolley: 0.3, dropRate: 1.8 }),
-  grass: Object.freeze({ baseDepth: -0.3, returnDepth: -0.4, maxBehind: -0.4, speed: 1.0, spin: 0.9, sliceRate: 1.7, netRush: 1.4, serveVolley: 3, dropRate: 0.7 }),
+  hard: Object.freeze({ baseDepth: 0, returnDepth: 0, maxBehind: 0, speed: 1, spin: 1, sliceRate: 1, netRush: 1, serveVolley: 1, dropRate: 1, slide: 0 }),
+  clay: Object.freeze({ baseDepth: 0.9, returnDepth: 0.7, maxBehind: 1.2, speed: 0.97, spin: 1.1, sliceRate: 0.9, netRush: 0.6, serveVolley: 0.3, dropRate: 1.8, slide: 1 }),
+  grass: Object.freeze({ baseDepth: -0.3, returnDepth: -0.4, maxBehind: -0.4, speed: 1.0, spin: 0.9, sliceRate: 1.7, netRush: 1.4, serveVolley: 3, dropRate: 0.7, slide: 0 }),
 });
 
 // The rally-practice partner: same legs, but feeds a steady, friendly ball.
@@ -564,6 +578,13 @@ export function resolveProfile(skill = 'club', surface = 'hard') {
   p.netRush = Math.min(0.8, p.netRush * st.netRush);
   p.serveVolley = Math.min(0.5, p.serveVolley * st.serveVolley);
   p.dropRate = Math.min(0.4, p.dropRate * st.dropRate);
+  // clay: braking is a slide (the profile's slide.decel is all the grip
+  // there is), and a full stretch is a slide too (a little further out);
+  // elsewhere nobody slides
+  if (st.slide && p.slide) {
+    p.decel = Math.min(p.decel, p.slide.decel);
+    p.reach += p.slide.reach;
+  } else p.slide = null;
   return deepFreeze(p);
 }
 

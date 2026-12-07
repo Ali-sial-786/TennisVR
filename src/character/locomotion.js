@@ -103,6 +103,8 @@ class StepFoot {
     this.kick = 0; // 0 walk/shuffle step .. 1 running heel kick
     this.s0 = 0; // gait phase (0..1 of the swing) at which a phase-driven step lifted
     this.own = false; // phase-driven step running on its own clock (lifted late)
+    this.sliding = false; // planted, and sliding on the clay with the body (Stepper.slideOn)
+    this.slideStep = false; // a step that lands sliding (its spot moves with the body)
   }
 }
 
@@ -130,6 +132,69 @@ const MAX_REACH = 0.66;
 // A planted foot this far (horizontally) from the hip, and getting further,
 // steps now, lock or no lock: a leg reaches only so far.
 const REACH_STEP = 0.56;
+// Clay slides (Stepper.slideOn, driven by PlayerBody from the brain's
+// pose.slide). The front foot - the one on the side the body is travelling
+// to - reaches out in a quick low step (`step` s, `height` m) to `lead` m
+// ahead of the hips along the travel and lands sliding; the back foot drags
+// `trail` m behind, up on its toes (`trailHeel` rad of heel lift); both are
+// `side` m off the travel line toward their own side when the travel is
+// not sideways. A sliding foot goes with the body and eases toward its spot
+// at most `drift` m/s relative to it. The front foot is turned `leadOut` of
+// the way from forward to the travel, the back one `trailTurn`. The hips
+// drop `drop` m (PlayerBody, BaseLayer, StrokeLayer), the stance may be
+// `maxStance` m wide. A front foot that lands sliding faster than `puffV`
+// m/s kicks up a puff of clay (PlayerBody.onSlide).
+export const SLIDE_FOOT = Object.freeze({ lead: 0.42, trail: 0.36, side: 0.1, step: 0.13, height: 0.045, drift: 0.7, leadOut: 0.9, trailTurn: 0.2, trailHeel: 0.55, drop: 0.14, maxStance: 1.05, puffV: 1.2 });
+
+// The slide stance (body space) for a body travelling along the body-space
+// unit direction (dx, dz), the front foot `lead` (0 the hitting side's), in
+// FootRequest r. (Called on the slide's frames only.)
+export function slideRequest(r, dx, dz, lead) {
+  const S = SLIDE_FOOT;
+  const ls = lead === 0 ? 1 : -1;
+  // off the travel line toward each foot's own side when not sideways
+  const off = S.side * (1 - Math.min(1, Math.abs(dx)));
+  const fl = r.rest[lead];
+  fl.x = dx * S.lead + ls * off;
+  fl.y = 0;
+  fl.z = dz * S.lead;
+  const ft = r.rest[1 - lead];
+  ft.x = -dx * S.trail - ls * off;
+  ft.y = 0;
+  ft.z = -dz * S.trail;
+  // toes: the front foot turned out toward the travel, the back one a little
+  let ax = dx * S.leadOut;
+  let az = 1 + (dz - 1) * S.leadOut;
+  let l = Math.sqrt(ax * ax + az * az);
+  if (l < 1e-6) {
+    ax = 0;
+    az = 1;
+    l = 1;
+  }
+  const dl = r.restDir[lead];
+  dl.x = ax / l;
+  dl.y = 0;
+  dl.z = az / l;
+  ax = dx * S.trailTurn;
+  az = 1 + (dz - 1) * S.trailTurn;
+  l = Math.sqrt(ax * ax + az * az) || 1;
+  const dt = r.restDir[1 - lead];
+  dt.x = ax / l;
+  dt.y = 0;
+  dt.z = az / l;
+  r.restPitch[lead] = 0;
+  r.restPitch[1 - lead] = S.trailHeel;
+  r.lat.set(1, 0, 0);
+  r.speed = 0;
+  r.shuffle = 0;
+  r.walk = 0;
+  r.auto = 0;
+  r.stepHeight = S.height;
+  r.tol = 0.12;
+  r.yawTol = 60 * DEG;
+  r.maxStance = S.maxStance;
+  return r;
+}
 
 // Requests from the layers, body space.
 export class FootRequest {
@@ -218,6 +283,16 @@ export class Stepper {
     this.hipW = new THREE.Vector3(); // world position of the hip (req.hip) this frame
     this.dt = 0; // frame time, set by the owner before update()
     this.speed = 0; // body speed this frame (horizontal, m/s)
+    // clay slide: on (set by the owner each frame), which foot leads (set at
+    // its start), the root last frame (the sliding feet go where it went)
+    this.slideOn = false;
+    this.slideLead = 0;
+    this.wasSliding = false;
+    this.prevRoot = new THREE.Vector3();
+    // a puff of clay to show (the owner clears it): where
+    this.puff = false;
+    this.puffAt = new THREE.Vector3();
+    this.slideFrames = 0; // frames with a foot sliding (tests)
   }
 
   reset(root, req) {
@@ -234,8 +309,12 @@ export class Stepper {
       f.curDir.copy(f.dir);
       f.ground = 1;
       f.lift = 0;
+      f.sliding = false;
+      f.slideStep = false;
       this.support[i] = 1;
     }
+    this.prevRoot.copy(root.pos);
+    this.wasSliding = false;
     this.ready = true;
   }
 
@@ -379,10 +458,41 @@ export class Stepper {
     this.maxStance = req.maxStance;
     let bob = 0;
     let stepping = false;
+    // --- clay slide: where the body went this frame (the sliding feet go
+    // with it); at the start the front foot reaches out to land sliding and
+    // the back one drags from where it is (or lands, then drags); at the end
+    // the feet are planted where they are
+    const rdx = root.pos.x - this.prevRoot.x;
+    const rdz = root.pos.z - this.prevRoot.z;
+    this.prevRoot.copy(root.pos);
+    const sliding = this.slideOn;
+    if (sliding && !this.wasSliding) {
+      for (let i = 0; i < 2; i++) {
+        const f = this.feet[i];
+        if (f.swinging) {
+          // (a step under way lands on its slide spot, on its own clock)
+          f.forced = false;
+          f.own = true;
+          f.slideStep = true;
+        } else if (i === this.slideLead) {
+          STEP_ARGS[0] = SLIDE_FOOT.step;
+          this.liftBuf(f, req);
+          f.height = SLIDE_FOOT.height;
+          f.own = true;
+          f.slideStep = true;
+        } else f.sliding = true;
+      }
+    } else if (!sliding && this.wasSliding) {
+      for (let i = 0; i < 2; i++) {
+        this.feet[i].sliding = false;
+        this.feet[i].slideStep = false;
+      }
+    }
+    this.wasSliding = sliding;
     // --- walking / running: a distance-driven gait phase keeps the two feet
     // exactly half a cycle apart; slow adjustments use the step triggers.
     const forced = this.feet[0].forced || this.feet[1].forced;
-    const usePhase = speed > (this.phaseOn ? 0.55 : 0.75) && req.auto >= 0.5 && !forced;
+    const usePhase = !sliding && speed > (this.phaseOn ? 0.55 : 0.75) && req.auto >= 0.5 && !forced;
     if (usePhase && !this.phaseOn) this.syncPhase(root, req);
     this.phaseOn = usePhase;
     if (usePhase) {
@@ -441,7 +551,8 @@ export class Stepper {
         _toPrev.copy(f.to);
         root.bodyToWorld(req.rest[i], f.to);
         // f.to.addScaledVector(vel, remain + lead / speed).setY(0)
-        const ls = remain + (speed > 0.05 ? g.lead / speed : 0);
+        // (a slide step lands where the hips will be, no stride lead)
+        const ls = remain + (speed > 0.05 && !f.slideStep ? g.lead / speed : 0);
         f.to.x += vel.x * ls;
         f.to.z += vel.z * ls;
         f.to.y = 0;
@@ -507,6 +618,15 @@ export class Stepper {
         f.cur.copy(f.plant);
         f.curDir.copy(f.dir);
         f.ground = 0;
+        if (sliding) {
+          // lands sliding (the front foot into the clay: a puff)
+          f.sliding = true;
+          if (f.slideStep && i === this.slideLead && speed > SLIDE_FOOT.puffV) {
+            this.puff = true;
+            this.puffAt.copy(f.plant);
+          }
+        }
+        f.slideStep = false;
       }
     }
     // --- planted feet: heel lift and step triggers (a planted foot never
@@ -524,10 +644,39 @@ export class Stepper {
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     const pushRamp = u * u * (3 - 2 * u);
     const kp = 1 - Math.exp(-14 * dt);
+    let slid = false;
     for (let i = 0; i < 2; i++) {
       const f = this.feet[i];
       if (f.swinging) continue;
       f.ground += dt;
+      if (f.sliding) {
+        // sliding with the body, easing toward its spot in the slide stance
+        // (at most SLIDE_FOOT.drift m/s relative to the body), the toes
+        // turning toward the stance's and the heel to its lift
+        slid = true;
+        f.plant.x += rdx;
+        f.plant.z += rdz;
+        root.bodyToWorld(req.rest[i], _w);
+        let ex = _w.x - f.plant.x;
+        let ez = _w.z - f.plant.z;
+        const e = Math.sqrt(ex * ex + ez * ez);
+        const lim = SLIDE_FOOT.drift * dt;
+        if (e > lim) {
+          ex *= lim / e;
+          ez *= lim / e;
+        }
+        f.plant.x += ex;
+        f.plant.z += ez;
+        root.dirBodyToWorld(req.restDir[i], _v2);
+        N[0] = 1 - Math.exp(-6 * dt);
+        vNormalize(vLerp(f.dir, _v2));
+        f.dir.y = 0;
+        f.pitch = f.pitch + (req.restPitch[i] - f.pitch) * kp;
+        f.cur.copy(f.plant);
+        f.cur.y += f.lift;
+        f.curDir.copy(f.dir);
+        continue;
+      }
       // crossed: on the other foot's side of the hips (the body turned on
       // planted feet) - step it back to its own side
       const o = this.feet[1 - i];
@@ -602,6 +751,7 @@ export class Stepper {
         f.own = usePhase; // outside the gait's beat: its own clock
       }
     }
+    if (slid) this.slideFrames++;
     this.bobPhase = bob;
     this.stepping = stepping;
     // --- body-space output for the solver
@@ -923,6 +1073,8 @@ export class BaseLayer {
     // idle life between points (see updateIdle)
     this.strokeOn = false; // set by the owner each frame
     this.ballInHand = false;
+    this.slideW = 0; // clay slide: weight of its low, braced posture (set by the owner each frame) ...
+    this.slideOn = false; // ... and whether the feet are sliding now
     this.still = 0; // s standing still (no split step, no stroke)
     this.idleW = 0;
     this.twirlT = -1; // racket twirl in progress (s), -1 none
@@ -1039,15 +1191,18 @@ export class BaseLayer {
     const lateralHeading = heading < -100 * DEG ? -100 * DEG : heading > 100 * DEG ? 100 * DEG : heading;
     let yawT = wF * heading * runF + wL * lateralHeading * runL + wB * sideSign * 80 * DEG * runB;
     if (speed < 0.35) yawT *= speed / 0.35;
+    // a slide is no run: the hips stay square, the stance braced
+    const slideW = this.slideW;
+    yawT *= 1 - slideW;
     if (this.weights.serveReady > 0.5) yawT *= 1 - this.weights.serveReady;
     // turn the hips quickly but not instantly
     let dy = yawT - this.hipYaw;
     dy = dy < -9 * dt ? -9 * dt : dy > 9 * dt ? 9 * dt : dy;
     this.hipYaw += dy;
-    const run = wF * runF + wL * runL + wB * runB;
+    const run = (wF * runF + wL * runL + wB * runB) * (1 - slideW);
     u = (speed - 0.15) / (0.5 - 0.15); // ramp(speed, 0.15, 0.5)
     u = u < 0 ? 0 : u > 1 ? 1 : u;
-    const shuffle = (wL * (1 - runL) + wB * (1 - runB) * 0.6) * (u * u * (3 - 2 * u)) * (1 - walkW);
+    const shuffle = (wL * (1 - runL) + wB * (1 - runB) * 0.6) * (u * u * (3 - 2 * u)) * (1 - walkW) * (1 - slideW);
     this.run += (run - this.run) * (1 - Math.exp(-10 * dt));
     this.shuffle += (shuffle - this.shuffle) * (1 - Math.exp(-10 * dt));
     this.walkGait += (walkW - this.walkGait) * (1 - Math.exp(-6 * dt));
@@ -1087,6 +1242,8 @@ export class BaseLayer {
 
     // --- foot requests per mode
     this.blendRequests(root, stepper);
+    // (sliding into the split step: the slide is the check step, no hop)
+    if (this.hopRequested && this.slideOn) this.hopRequested = 0;
     if (this.hopRequested) {
       HOP_ARGS[0] = this.hopRequested;
       HOP_ARGS[1] = 0.07;
@@ -1106,7 +1263,7 @@ export class BaseLayer {
     c.hipYaw = this.hipYaw;
     c.leanPitch = this.leanPitch;
     c.leanBend = this.leanBend;
-    c.crouch = splitDip + this.splitWiden * 0.15;
+    c.crouch = splitDip + this.splitWiden * 0.15 + SLIDE_FOOT.drop * slideW;
     // arm swing from where the feet are: the off foot forward = hitting arm forward
     const f0 = stepper.out[0].ball;
     const f1 = stepper.out[1].ball;

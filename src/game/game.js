@@ -37,11 +37,12 @@ import { Referee, isIn, serviceBox, LINE_TOLERANCE } from './referee.js';
 import { MatchScore } from './score.js';
 import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
-import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut } from './assist.js';
+import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
 import { Predictor, makePrediction } from '../physics/ballSim.js';
 import { ServeToss } from '../player/serveToss.js';
 import { defaultBounds } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
+import { LineReview } from './review.js';
 
 export const GAME = Object.freeze({
   maxDt: 1 / 30, // a longer frame is clamped (slow motion beats tunnelling)
@@ -140,8 +141,9 @@ const _acc = new THREE.Vector3();
 const _rv = new THREE.Vector3();
 const _spinOut = { topspin: 0, sidespin: 0, gyro: 0 };
 const _sweepOpts = {};
-const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null };
-const _serveInfo = { server: NEAR, serveSide: 'deuce' };
+const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0 };
+const _serveInfo = { server: NEAR, serveSide: 'deuce', second: false };
+const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this close to the net is a volley (the Play style's volley)
 const _assistOut = makeAssistOut();
 
 // The landing prediction for the court ring: sample intervals flown per frame
@@ -167,6 +169,7 @@ export class TennisGame {
     this.hand = opts.hand === 'left' ? 'left' : 'right';
     this.tossAssist = opts.tossAssist !== false;
     this.swingScale = opts.swingScale ?? 1;
+    this.reach = opts.reach > 0 ? opts.reach : 0; // your measured overhead reach (m above the eyes; 0: not measured): the toss's contact height
     this.surfaceId = SURFACES[opts.surface] ? opts.surface : 'hard';
     this.assist = assistLevel(opts.assist);
     this.assistCfg = assistConfig(this.assist);
@@ -209,9 +212,12 @@ export class TennisGame {
     this._hitState = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
     this._ctxBall = { position: this.ball.state.position, velocity: this.ball.state.velocity, spin: this.ball.state.spin };
     this._ctx = { time: 0, ball: null, ballLive: false, opponentPosition: new THREE.Vector3(), phase: 'idle', canServe: false };
-    this._tossOpts = { assist: true, ideal: false, racketSide: 1, headWorld: this.headWorld, forwardDir: FORWARD };
+    this._tossOpts = { assist: true, ideal: false, racketSide: 1, headWorld: this.headWorld, forwardDir: FORWARD, contactAboveHead: 0 };
     this.board = { version: 0, snapshot: null, names: this.names, info: '', sub: '', mode: this.mode };
     this.stats = this._freshStats();
+    // line-call challenges and their review (src/game/review.js): off unless
+    // asked for; the CPU's choices use their own generator, never this.rng
+    this.review = new LineReview(this, { enabled: !!opts.challenges, autoReplay: !!opts.autoReplay, rng: makeRng(((opts.seed ?? 7) ^ 0x5bd1e995) >>> 0) });
     this.restart();
   }
 
@@ -249,7 +255,10 @@ export class TennisGame {
   configure(s = {}) {
     let restart = false;
     if (s.swingScale !== undefined) this.swingScale = s.swingScale;
+    if (s.reach !== undefined) this.reach = s.reach > 0 ? s.reach : 0;
     if (s.tossAssist !== undefined) this.tossAssist = !!s.tossAssist;
+    if (s.challenges !== undefined) this.review.enabled = !!s.challenges;
+    if (s.autoReplay !== undefined) this.review.autoReplay = !!s.autoReplay;
     if (s.assist !== undefined && assistLevel(s.assist) !== this.assist) {
       this.assist = assistLevel(s.assist);
       this.assistCfg = assistConfig(this.assist);
@@ -317,6 +326,7 @@ export class TennisGame {
     this.rally = { count: 0, best: this.rally?.best ?? 0 };
     this.practice = { serveSide: 'deuce', last: 0, best: 0, total: 0, inCount: 0 };
     this.stats = this._freshStats();
+    this.review.reset();
     this.matchNumber = (this.matchNumber || 0) + 1;
     this._lastServeKmh = 0;
     this._pendingSay = null;
@@ -381,6 +391,17 @@ export class TennisGame {
     }
   }
 
+  // Challenge the line call on offer (A / X for you; the CPU challenges by
+  // itself). During a replay, skips to the verdict. True if it did something.
+  challenge(side = NEAR) {
+    return this.state === 'pointOver' && this.review.challenge(side);
+  }
+
+  // Challenges `side` has left in this set (null when challenges are off).
+  challengesLeft(side) {
+    return this.review.enabled && this.mode === 'match' ? this.review.left(side) : null;
+  }
+
   // The rig jumped (snap turn / teleport): racket and toss velocities restart.
   rigJumped() {
     this.racket.reset();
@@ -389,6 +410,10 @@ export class TennisGame {
 
   // A/X: re-centre to the current spot and/or skip the wait after a point.
   skip() {
+    if (this.state === 'pointOver' && this.review.busy) {
+      this.review.challenge(NEAR); // a challenge on offer, or skip the replay to the verdict
+      return;
+    }
     if (this.state === 'pointOver') this.stateTime = Math.max(this.stateTime, this._overTime);
     else if (this.state === 'matchOver') this.restart();
     else if (this.state === 'ready' && this.nearIsHuman) this._requestSpawn(this._spotFor(), true);
@@ -439,6 +464,7 @@ export class TennisGame {
     this._tossOpts.assist = this.assist === 'light' ? true : this.tossAssist;
     this._tossOpts.ideal = !!(this.assistCfg && this.assistCfg.toss === 'ideal');
     this._tossOpts.racketSide = this.hand === 'right' ? 1 : -1;
+    this._tossOpts.contactAboveHead = this.reach > 0 ? contactAboveEyes(this.reach) : 0;
     const ev = this.toss.update(dt, human.offGrip || null, human.off || NO_BUTTONS, this._tossOpts);
     if (!ev) return;
     this.ball.launch(ev.position, ev.velocity, ZERO);
@@ -527,14 +553,19 @@ export class TennisGame {
       if (this.state === 'toss') {
         _serveInfo.server = NEAR;
         _serveInfo.serveSide = this.serveSide;
+        _serveInfo.second = this.serveNumber === 2;
         ai.serve = _serveInfo;
       } else ai.serve = null;
+      // a volley: your contact before the ball bounced on your side, near the net
+      const r = this.referee;
+      ai.volley = !ai.serve && !bounced && !!r && r.lastHitter === FAR && r.bounces === 0 && Math.abs(from.z) < VOLLEY_Z;
+      ai.inSpeed = st.velocity.length();
       assisted = assistShot(cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
       this.stats.assistedHits++;
       if (a && (a.kind === 'rescue' || a.converted)) this.stats.rescuedHits++;
-      this.lastAssist = { kind: a ? a.kind : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve };
+      this.lastAssist = { kind: a ? a.kind : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve, shot: assisted.shot, serveKind: assisted.serveKind };
     }
     this.ball.launch(from, vel, spin);
     this._cooldown = GAME.hitCooldown;
@@ -612,8 +643,11 @@ export class TennisGame {
     });
     if (serve && this.mode === 'serve') this._refreshBoard(); // practice: the stats line, with this serve's speed
     else if (serve) {
-      const who = by === NEAR && this.nearIsHuman ? 'Your serve' : `${capitalise(this.names[by])} serve`;
-      this._board({ info: `${who} ${Math.round(kmh(speed))} km/h`, sub: this.serveNumber === 2 ? '2ND SERVE' : '' });
+      const mine = by === NEAR && this.nearIsHuman;
+      const who = mine ? 'Your serve' : `${capitalise(this.names[by])} serve`;
+      // yours says which serve your swing made (flat / kick / slice: assist.serveKind, from the spin)
+      const kind = mine ? serveKind(rpm(_spinOut.topspin), rpm(_spinOut.sidespin)) : '';
+      this._board({ info: `${who} ${Math.round(kmh(speed))} km/h${kind ? ` · ${kind}` : ''}`, sub: this.serveNumber === 2 ? '2ND SERVE' : '' });
     } else if (this.mode !== 'serve' && this.referee) {
       const rally = this.mode === 'rally' ? `RALLY ${this.rally.count + 1}` : `RALLY ${this.referee.rallyLength}`;
       if (info.human) this._board({ info: `${Math.round(kmh(speed))} km/h · ${spinText(_spinOut.topspin)}`, sub: rally });
@@ -714,7 +748,7 @@ export class TennisGame {
       inCourt = margin >= 0;
     }
     const close = live && this.referee.bounces === 0 && Math.abs(margin) < GAME.closeCall;
-    this._emit({ type: 'bounce', position: p, speedIn: e.speedIn, velocity: e.velocity, inCourt, margin, close, count: e.count, surface: this.surfaceId, live: !!live });
+    this._emit({ type: 'bounce', position: p, speedIn: e.speedIn, velocity: e.velocity, inCourt, margin, close, count: e.count, surface: this.surfaceId, live: !!live, at: this.time - Math.max(0, this.ball.time - e.time) });
     if (this.landing.active && p.z > 0) this._landingOff(); // the ring fades as the ball lands
     this.far.onBounce?.({ position: p });
     this.nearAI?.onBounce?.({ position: p });
@@ -724,6 +758,7 @@ export class TennisGame {
     }
     if (!live) return;
     const r = this.referee;
+    this.review.noteBounce(e, r); // the line judge's bounce, kept for a challenge
     const wasServe = r.phase === 'serveFlight';
     const d = r.onBounce(p);
     if (d) {
@@ -970,6 +1005,7 @@ export class TennisGame {
       this._next = 'second';
       this._emit({ type: 'call', text: 'FAULT', sub: closeSub || (d.reason === 'net' ? 'Net' : ''), tone: 'fault', seconds: 1.3 });
       this._emit({ type: 'say', text: 'Fault' });
+      if (this.mode === 'match') this.review.onDecision(d, rallyLength, closeSub); // a challenge may hold the second serve
       return;
     }
     if (d.type === 'let') {
@@ -981,22 +1017,22 @@ export class TennisGame {
       return;
     }
 
-    // a point
-    this.stats.points++;
-    if (rallyLength > this.stats.longestRally) this.stats.longestRally = rallyLength;
-    if (d.reason === 'ace') this.stats.aces++;
-    if (d.reason === 'double-fault') {
-      this.stats.doubleFaults++;
-      this.stats.faults++;
+    // a point: scored now, or once a challenge has had its chance (review.js)
+    if (this.mode === 'match' && this.review.onDecision(d, rallyLength, closeSub)) {
+      const c = this._pointCall(d);
+      if (d.call === 'OUT' || d.reason === 'double-fault') this._emit({ type: 'say', text: d.reason === 'double-fault' ? 'Double fault' : 'Out' });
+      if (c.text) this._emit({ type: 'call', text: c.text, sub: closeSub, tone: c.tone, seconds: 1.6 });
+      return;
     }
-    const winner = d.winner;
-    const humanWon = this.nearIsHuman && winner === NEAR;
+    this._scorePoint(d, rallyLength, closeSub);
+  }
+
+  // The caption for a point's ending ({text, tone}).
+  _pointCall(d) {
     let text = '';
-    let tone = winner === NEAR || !this.nearIsHuman ? 'good' : 'bad';
-    let sub = closeSub;
-    if (d.reason === 'ace') {
-      text = `ACE · ${Math.round(this._lastServeKmh)} km/h`;
-    } else if (d.reason === 'double-fault') {
+    let tone = d.winner === NEAR || !this.nearIsHuman ? 'good' : 'bad';
+    if (d.reason === 'ace') text = `ACE · ${Math.round(this._lastServeKmh)} km/h`;
+    else if (d.reason === 'double-fault') {
       text = 'DOUBLE FAULT';
       tone = 'fault';
     } else if (d.call === 'OUT') {
@@ -1009,7 +1045,24 @@ export class TennisGame {
     else if (d.reason === 'winner') text = 'WINNER';
     else if (d.reason === 'double-hit') text = 'DOUBLE HIT';
     else if (d.reason === 'volleyed-serve') text = 'POINT';
-    if (d.call === 'OUT' || d.reason === 'double-fault') this._emit({ type: 'say', text: d.reason === 'double-fault' ? 'Double fault' : 'Out' });
+    return { text, tone };
+  }
+
+  // Score a point (called: its line call and caption were already made,
+  // while a challenge had its chance).
+  _scorePoint(d, rallyLength, closeSub, called = false) {
+    this.stats.points++;
+    if (rallyLength > this.stats.longestRally) this.stats.longestRally = rallyLength;
+    if (d.reason === 'ace') this.stats.aces++;
+    if (d.reason === 'double-fault') {
+      this.stats.doubleFaults++;
+      this.stats.faults++;
+    }
+    const winner = d.winner;
+    const humanWon = this.nearIsHuman && winner === NEAR;
+    const { text, tone } = this._pointCall(d);
+    const sub = closeSub;
+    if (!called && (d.call === 'OUT' || d.reason === 'double-fault')) this._emit({ type: 'say', text: d.reason === 'double-fault' ? 'Double fault' : 'Out' });
 
     let scoreEvents = [];
     let excitement = 0.25 + Math.min(0.45, rallyLength * 0.045);
@@ -1024,7 +1077,7 @@ export class TennisGame {
       const set = scoreEvents.find((x) => x.type === 'set');
       const match = scoreEvents.find((x) => x.type === 'match');
       this._emit({ type: 'score', snapshot: this.score.snapshot(), events: scoreEvents, winner });
-      if (text) this._emit({ type: 'call', text, sub, tone, seconds: 1.6 });
+      if (text && !called) this._emit({ type: 'call', text, sub, tone, seconds: 1.6 });
       if (match) {
         const w = match.winner;
         const sets = this.score.completedSets.map((s) => (w === NEAR ? `${s[0]}–${s[1]}` : `${s[1]}–${s[0]}`)).join('  ');
@@ -1058,7 +1111,7 @@ export class TennisGame {
     this._refreshBoard();
   }
 
-  _tick() {
+  _tick(dt) {
     if (this._pendingSay && this.state === 'pointOver' && this.stateTime >= this._pendingSayAt) {
       this._emit({ type: 'say', text: this._pendingSay });
       this._pendingSay = null;
@@ -1086,6 +1139,7 @@ export class TennisGame {
         }
         break;
       case 'pointOver':
+        if (this.review.busy && this.review.update(dt)) break; // a challenge's offer or its review holds the point
         if (this.stateTime >= this._overTime) this._afterPoint();
         break;
       case 'matchOver':
@@ -1150,6 +1204,10 @@ export class TennisGame {
     if (this.mode === 'match') {
       const s = this.score;
       const fields = { snapshot: s.snapshot(), names: this.names, mode: 'match' };
+      if (this.review.enabled) {
+        fields.chNear = this.review.left(NEAR);
+        fields.chFar = this.review.left(FAR);
+      }
       if (this.state === 'matchOver') fields.sub = 'FINAL';
       else if (this.state === 'ready') fields.sub = this.serveNumber === 2 ? '2ND SERVE' : '';
       this._board(fields);

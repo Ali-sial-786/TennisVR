@@ -49,7 +49,7 @@ import { spinComponents } from '../physics/flight.js';
 import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
 import { resolveProfile, surfaceId, COOPERATIVE, FEEDING } from './profiles.js';
 import { steer, makeSteer, clampTarget, timeToReachInto, BRAKE_USE } from './movement.js';
-import { planIntercept, makePlan, judgeLanding, heightNorm, stretchLimit } from './intercept.js';
+import { planIntercept, makePlan, judgeLanding, heightNorm, stretchLimit, slideShare } from './intercept.js';
 import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, pressureOf, ambitionOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
 import { servePosition, returnPosition, recoveryPosition, estimateOpponentContact, netYaw, wrapAngle, yawToward } from './tactics.js';
 import { gauss, drawPair, uniformPair } from './random.js';
@@ -81,6 +81,15 @@ export const AI_TUNING = {
 // maxDepth m inside the baseline are not read; a striker beyond `corner` m
 // from the centre line is in a corner.
 export const ANTICIPATION = { read: 0.1, wrong: 0.05, maxDepth: 6.5, corner: 1.2, wide: 1.4 };
+
+// Clay slides (profile slide; see profiles.js): braking from faster than
+// `from` m/s at more than `brake` m/s^2 is a slide; it lasts until the feet
+// are down to `stop` m/s, the player speeds up again (`release` m/s^2 along
+// the way it was going) or `maxT` s. The pose reports it (pose.slide: s into
+// the slide, -1 none) for the body, which slides its front foot and drags
+// the back one; one that lasted `minPush` s ends in an explosive push-off
+// (slide.push s of burst).
+export const SLIDE = { from: 2.2, brake: 2.5, stop: 0.45, release: 1.0, maxT: 1.6, minPush: 0.15 };
 
 const DEG = Math.PI / 180;
 const _p = new THREE.Vector3();
@@ -128,6 +137,7 @@ export class AIPlayer {
       stroke: null,
       splitStep: null,
       ballInHand: false,
+      slide: -1, // clay: s into a slide (-1: not sliding), see SLIDE
     };
 
     // --- reusable Actions (the game must use or copy them before the next update)
@@ -208,6 +218,11 @@ export class AIPlayer {
     this._landing = new THREE.Vector3();
     this._landingUntil = -Infinity;
     this._burstUntil = -Infinity;
+    // clay slide (SLIDE): s into it (-1 none), and the velocity before this frame's step
+    this._slideT = -1;
+    this._pvx = 0;
+    this._pvz = 0;
+    this.slides = 0; // slides started (tests, tools)
 
     // split step
     this._splitStart = null;
@@ -252,6 +267,9 @@ export class AIPlayer {
     // the furthest beyond the comfortable contact point this player meets a
     // ball (a full stretch; a beginner only lunges)
     this._reachMax = Math.max(BODY.maxStretch, Math.min(BODY.maxReach, this.prof.reach || 0));
+    // (a surface without slides ends one)
+    this._slideT = -1;
+    if (this.pose) this.pose.slide = -1;
   }
 
   setSurface(surface) {
@@ -463,7 +481,10 @@ export class AIPlayer {
     st.dt = dt;
     st.eager = this._eager;
     st.brake = this._brake;
+    this._pvx = pose.velocity.x;
+    this._pvz = pose.velocity.z;
     steer(pose, st);
+    if (p.slide) this._updateSlide();
 
     this._turn(ctx);
     // rally strokes: freeze / contact, with the body where it is at `now`
@@ -1255,7 +1276,10 @@ export class AIPlayer {
     // (beyond 1: a full stretch, see pressureOf)
     pr.stretchFrac = reach / BODY.maxStretch;
     // moving at contact: adjustment steps are free, real running costs
-    pr.runFrac = Math.max(0, Math.min(1, (pose.velocity.length() - 1.2) / (0.7 * p.maxSpeed - 1.2)));
+    const vNow = pose.velocity.length();
+    pr.runFrac = Math.max(0, Math.min(1, (vNow - 1.2) / (0.7 * p.maxSpeed - 1.2)));
+    // (clay: met sliding, from a balanced low base)
+    if (this._slideT >= 0) pr.runFrac *= 1 - (1 - p.slide.press) * slideShare(p.slide, vNow);
     pr.lateFrac = this._strokeLate;
     pr.heightN = heightNorm(s.type, B.y);
     pr.incomingKmh = kmh(ctx.ball.velocity.length());
@@ -1417,6 +1441,37 @@ export class AIPlayer {
     this._tossed = false;
     this._oppContactT = Infinity;
     this._landingUntil = -Infinity;
+    this._slideT = -1;
+    this.pose.slide = -1;
+  }
+
+  // Clay: is the player sliding? (SLIDE; after steer(), with the velocity
+  // before it in _pvx / _pvz). Only in a rally: a slide is the brake of a
+  // run to the ball or of a recovery.
+  _updateSlide() {
+    const pose = this.pose;
+    const v = pose.velocity;
+    const dt = this.dt;
+    const vx0 = this._pvx;
+    const vz0 = this._pvz;
+    const s0 = Math.sqrt(vx0 * vx0 + vz0 * vz0);
+    // acceleration along the way it was going (< 0: braking)
+    const aPar = s0 > 1e-3 ? ((v.x - vx0) * vx0 + (v.z - vz0) * vz0) / (s0 * dt) : 0;
+    if (this._slideT < 0) {
+      if (this.mode === 'rally' && s0 > SLIDE.from && aPar < -SLIDE.brake) {
+        this._slideT = 0;
+        this.slides++;
+      }
+    } else {
+      this._slideT += dt;
+      const sp = Math.sqrt(v.x * v.x + v.z * v.z);
+      if (sp < SLIDE.stop || aPar > SLIDE.release || this.mode !== 'rally' || this._slideT > SLIDE.maxT) {
+        // out of the slide: the loaded leg pushes off
+        if (this._slideT >= SLIDE.minPush && this.mode === 'rally') this._burstUntil = Math.max(this._burstUntil, this.time + this.prof.slide.push);
+        this._slideT = -1;
+      }
+    }
+    pose.slide = this._slideT;
   }
 
   // --- facing and pose --------------------------------------------------------------------

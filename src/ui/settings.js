@@ -57,11 +57,29 @@ export const DEFAULT_SETTINGS = Object.freeze({
   moveDir: 'head',
   recover: false, // off: motion you didn't ask for is a comfort risk nobody has felt in a headset yet
   stance: 'standing',
+  // Your own game (round 4, docs/dev/STATUS.md "VR controls and your own
+  // game"): a two-handed backhand when the off hand joins the racket hand on
+  // the handle (src/player/twoHand.js); on Assisted, small automatic side
+  // steps toward the incoming ball's line while your stick is idle (off: the
+  // same comfort caution as `recover`); a faint tick in the off hand as the
+  // opponent hits (your split-step cue); and your measured standing eye
+  // height and overhead reach (0: not measured; Body & movement › Measure
+  // me), which set the Assisted toss's contact height and the seated lift.
+  backhand: 'one',
+  sidestep: false,
+  splitCue: false,
+  eyeHeight: 0,
+  reach: 0,
   gripRollDeg: 0,
   gripPitchDeg: -25,
   gripOffsetMm: 30,
   swingScale: 1.0,
   tossAssist: true,
+  // Line-call challenges (src/game/review.js): A / X after a close call
+  // against you, three wrong ones per set; and an automatic replay of very
+  // close calls nobody challenged (off: it holds the game ~5 s each time).
+  challenges: true,
+  autoReplay: false,
   volume: 0.8,
   voice: true,
   // The Sound mix (src/audio/audio.js): each bus's level under the master
@@ -175,6 +193,19 @@ export const SETTING_OPTIONS = Object.freeze({
     ],
   },
   recover: { type: 'bool', label: 'Recover to centre (Assisted)' },
+  backhand: {
+    type: 'choice',
+    label: 'Backhand',
+    choices: [
+      { value: 'one', label: 'One-handed' },
+      { value: 'two', label: 'Two-handed' },
+    ],
+  },
+  sidestep: { type: 'bool', label: 'Auto side-step (Assisted)' },
+  splitCue: { type: 'bool', label: 'Split-step tick' },
+  // measured, not chosen (0 = not measured): metres
+  eyeHeight: { type: 'range', label: 'Eye height', min: 0, max: 2.1, step: 0.01, format: (v) => (v > 0 ? `${Math.round(v * 100)} cm` : 'Not measured') },
+  reach: { type: 'range', label: 'Overhead reach', min: 0, max: 1, step: 0.01, format: (v) => (v > 0 ? `${Math.round(v * 100)} cm` : 'Not measured') },
   stance: {
     type: 'choice',
     label: 'Play',
@@ -188,6 +219,8 @@ export const SETTING_OPTIONS = Object.freeze({
   gripOffsetMm: { type: 'range', label: 'Slide along handle', min: -60, max: 60, step: 2, format: (v) => signed(v, ' mm') },
   swingScale: { type: 'range', label: 'Swing power', min: 0.6, max: 1.2, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   tossAssist: { type: 'bool', label: 'Toss assist' },
+  challenges: { type: 'bool', label: 'Challenges' },
+  autoReplay: { type: 'bool', label: 'Replay close calls' },
   volume: { type: 'range', label: 'Volume', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   voice: { type: 'bool', label: 'Umpire voice' },
   sfxVolume: { type: 'range', label: 'Ball & racket', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },

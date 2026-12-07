@@ -132,6 +132,7 @@ const _dd = new THREE.Vector3();
 const _ax = new THREE.Vector3();
 const _Y = new THREE.Vector3(0, 1, 0);
 const _tb = new THREE.Vector3();
+const _qo = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
 const V_PALM = new THREE.Vector3(DIM.palm[0], DIM.palm[1], DIM.palm[2]);
 const V_SPINE = new THREE.Vector3(0, DIM.pelvisToSpine, 0);
 const JUMP_STEP = 0.0148; // m: most the pelvis rises or falls in one frame in a jump
@@ -201,6 +202,14 @@ function slerpNear(out, a, b, ref) {
   out._w = bestW;
   out._onChangeCallback();
 }
+// Head on the chest: at most NECK_YAW; out of a stroke a look further round
+// than TORSO_FROM turns the trunk too, at most TORSO_MAX. A glance back
+// while walking lasts GLANCE_LEN.
+const NECK_YAW = 70 * DEG;
+const TORSO_FROM = 45 * DEG;
+const TORSO_MAX = 30 * DEG;
+const GLANCE_LEN = 0.9;
+const TORSO_SEP = 50 * DEG;
 const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
 const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 
@@ -250,6 +259,10 @@ export class PlayerBody {
     this.started = false;
     this.headYaw = 0;
     this.headPitch = 0;
+    this.torsoYaw = 0; // trunk turned toward a look target far to the side (rad)
+    this.lookAway = 0; // 0..1 walking, eyes ahead instead of over the shoulder
+    this.glanceT = 2.5; // s to the next glance back while walking (< 0: glancing)
+    this.glanceN = 0;
     this.lookTarget = new THREE.Vector3();
     this.dt = 0; // this frame's (clamped) time step
     // stroke release (see update): s into it, -1 none; the last stroke's
@@ -317,7 +330,9 @@ export class PlayerBody {
       const fresh = !L.active || s.type !== L.type || s.t < L.lastT - 0.06;
       if (fresh) {
         // fade in from the current pose; always complete well before contact
-        const fd = 0.5 * (-0.04 - s.t);
+        // (a rushed start fades over most of the time it has: a short fade
+        // to a target that is itself moving fast whips the racket round)
+        const fd = 0.85 * (-0.04 - s.t);
         N[0] = fd < 0.05 ? 0.05 : fd > 0.22 ? 0.22 : fd;
         this.startFadeN();
         L.begin(s);
@@ -413,8 +428,24 @@ export class PlayerBody {
     if (this.fade < 1) {
       const u = this.fade; // smooth01(fade)
       const x = u < 0 ? 0 : u > 1 ? 1 : u;
-      N[2] = x * x * (3 - 2 * x);
-      this.out.copy(this.from).blendN(target);
+      const w = x * x * (3 - 2 * x);
+      // (last frame's orientations, for the slerps below)
+      const O = this.out;
+      _qo[0].copy(O.racketQuat);
+      _qo[1].copy(O.gripQuat);
+      _qo[2].copy(O.offHandQuat);
+      N[2] = w;
+      O.copy(this.from).blendN(target);
+      // the snapshot and a stroke's take-back can be ~half a turn apart
+      // while the target still moves: the short way round flips there (the
+      // racket head jumped ~0.7 m in a frame on a late-started forehand).
+      // Whichever way stays continuous with last frame instead.
+      if (this.started) {
+        W1[0] = w;
+        slerpNear(O.racketQuat, this.from.racketQuat, target.racketQuat, _qo[0]);
+        slerpNear(O.gripQuat, this.from.gripQuat, target.gripQuat, _qo[1]);
+        slerpNear(O.offHandQuat, this.from.offHandQuat, target.offHandQuat, _qo[2]);
+      }
     } else this.out.copy(target);
 
     // --- feet (landing spots stay within reach of where the pelvis is)
@@ -695,14 +726,54 @@ export class PlayerBody {
     N[1] = _v.z;
     hypot2N();
     let pitch = Math.atan2(-_v.y, N[3]);
-    yaw = yaw < -75 * DEG ? -75 * DEG : yaw > 75 * DEG ? 75 * DEG : yaw;
+    const ay = yaw < 0 ? -yaw : yaw;
+    // Out of a stroke, a target far round to the side turns the trunk too
+    // (up to TORSO_MAX, eased), so the neck is not wrung to its stop; in a
+    // stroke the trunk is the stroke's, and the assist hands back quickly.
+    // Walking between points with the target behind (the ball or the
+    // opponent over the shoulder), the eyes go ahead and down, with a glance
+    // back every few seconds, instead of a head held at its limit.
+    const act = pose.action;
+    const free = !this.strokeOn && this.relT < 0;
+    let tw = 0;
+    if (free && ay > TORSO_FROM) {
+      const ex = ay - TORSO_FROM;
+      tw = (ex > TORSO_MAX ? TORSO_MAX : ex) * (yaw < 0 ? -1 : 1);
+    }
+    this.torsoYaw += (tw - this.torsoYaw) * (1 - Math.exp(-(free ? 5 : 16) * dt));
+    const walking = free && act === 'walk';
+    this.glanceT -= dt;
+    if (this.glanceT < -GLANCE_LEN) {
+      // next glance in 2.2-4.2 s (a fixed sequence: the body stays deterministic)
+      this.glanceN = (this.glanceN + 1) % 7;
+      this.glanceT = 2.2 + 0.33 * ((this.glanceN * 3) % 7);
+    }
+    const glancing = this.glanceT < 0;
+    const away = walking && ay > 70 * DEG && !glancing ? 1 : 0;
+    this.lookAway += (away - this.lookAway) * (1 - Math.exp(-4 * dt));
+    yaw -= this.torsoYaw;
+    yaw = yaw < -NECK_YAW ? -NECK_YAW : yaw > NECK_YAW ? NECK_YAW : yaw;
     pitch = pitch < -45 * DEG ? -45 * DEG : pitch > 55 * DEG ? 55 * DEG : pitch;
-    const w = this.out.lookWeight;
+    const w = this.out.lookWeight * (1 - 0.85 * this.lookAway);
     yaw *= w;
-    pitch = pitch * w + this.out.headPitch;
+    pitch = pitch * w + this.out.headPitch + 12 * DEG * this.lookAway;
     const k = 1 - Math.exp(-(lock > 0.5 ? 22 : 10) * dt); // approach
     this.headYaw += (yaw - this.headYaw) * k;
     this.headPitch += (pitch - this.headPitch) * k;
+    // the trunk's share of the look: the hips take 40 %, the waist the rest
+    // within its range (hip-shoulder separation at most TORSO_SEP)
+    const ty = this.torsoYaw;
+    if (ty > 1e-4 || ty < -1e-4) {
+      const o = this.out;
+      const sep = o.spineYaw + o.chestYaw;
+      let add = 0.6 * ty;
+      const hi = TORSO_SEP - sep;
+      const lo = -TORSO_SEP - sep;
+      add = add > hi ? (hi > 0 ? hi : 0) : add < lo ? (lo < 0 ? lo : 0) : add;
+      o.pelvisYaw += ty - add;
+      o.spineYaw += 0.45 * add;
+      o.chestYaw += 0.55 * add;
+    }
   }
 
   writeRig() {

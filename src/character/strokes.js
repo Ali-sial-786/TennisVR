@@ -479,8 +479,8 @@ const serve = {
     [0.7, -6, -4, 16, 0, 0, 0.1, 0.0, 0.5],
   ],
   pre: [
-    R(-2.0, 'body', [0.02, 1.02, 0.32], [-0.05, 0.42, 0.9], [-1, 0.1, 0], [0.6, -1, -0.2]),
-    R(-1.6, 'body', [0.16, 0.86, 0.12], [-0.05, -0.2, 0.98], [-1, 0.0, 0], [0.6, -1, -0.2]),
+    R(-2.0, 'body', [0.02, 1.06, 0.25], [-0.05, 0.42, 0.9], [-1, 0.1, 0], [0.6, -1, -0.2]),
+    R(-1.6, 'body', [0.14, 0.94, 0.06], [-0.05, -0.2, 0.98], [-1, 0.0, 0], [0.6, -1, -0.2]),
     R(-1.25, 'body', [0.4, 0.96, -0.18], [0.1, -0.6, -0.8], [0.0, 0.8, -0.6], [0.7, -0.6, -0.4]),
     // the racket never parks: up into the trophy (tip rising through
     // vertical), on over the head, then falling behind the back into the drop
@@ -508,7 +508,7 @@ const serve = {
   // toss: down together, up together, release at serveReleasePoint, arm stays up
   // pointing at the ball through the trophy, then tucks in.
   off: [
-    O(-2.0, 0, 'body', [-0.06, 1.13, 0.6], [0.2, 0.3, 0.9], [0.1, 1, -0.3], [-0.6, -1, -0.3], 1),
+    O(-2.0, 0, 'body', [-0.06, 1.17, 0.53], [0.2, 0.3, 0.9], [0.1, 1, -0.3], [-0.6, -1, -0.3], 1),
     O(-1.6, 0, 'body', [-0.08, 0.94, 0.42], [0.1, -0.4, 0.9], [0.1, 1, 0.3], [-0.5, -1, -0.5], 1),
     O(-1.3, 0, 'body', [-0.1, 1.24, 0.44], [0.1, 0.7, 0.7], [0.2, -0.2, 1], [-0.6, -1, -0.4], 1),
     O(-SR - 0.12, 0, 'body', [-0.09, 1.58, 0.41], [0.1, 0.9, 0.4], [0.2, -0.2, 1], [-0.6, -1, -0.3], 1),
@@ -550,6 +550,29 @@ const DROP_SOFT = 0.33;
 // Widest stroke stance (m between the balls of the feet).
 const STANCE_MAX = 0.92;
 const LUNGE_X = 0.32;
+// Most the wrist target lies beyond the stroke's reach window when the ball
+// is out of reach (m, approached softly): the arm at full stretch and the
+// trunk leaning toward the ball.
+const REACH_STRETCH = 0.16;
+// Compact take-back of a late-started stroke (StrokeLayer.compact): it starts
+// with COMPACT_FROM of the windup's time missing and is full from
+// COMPACT_FULL; at full, the trunk turns COMPACT_TURN less and the hand is
+// pulled COMPACT_HAND of the way back to the ready position (chest space).
+const COMPACT_FROM = 0.25;
+const COMPACT_FULL = 1.0;
+const COMPACT_TURN = 0.3;
+const COMPACT_HAND = 0.35;
+// ... and a block (started after the windup should have ended): up to
+// BLOCK_TURN less turn and BLOCK_HAND more of the hand pulled back, the
+// racket turned BLOCK_FACE of the way to its contact orientation.
+const BLOCK_TURN = 0.3;
+const BLOCK_HAND = 0.35;
+const BLOCK_FACE = 0.8;
+const BLOCK_SPEED = 0.35;
+// The racket keys follow the contact's offset from the nominal contact up to
+// KEY_FOLLOW (m), then saturate KEY_FOLLOW_SOFT further out.
+const KEY_FOLLOW = 0.45;
+const KEY_FOLLOW_SOFT = 0.2;
 // How far (m) the stroke stance follows the contact point away from its
 // nominal spot. The brain may still be metres from the ball when the stroke
 // starts; the stance is taken where the body is.
@@ -679,10 +702,14 @@ export class StrokeLayer {
     this.tau = 0;
     this.tA = -0.2;
     this.firedUpTo = -Infinity;
+    this.compact = 0; // 0..1 compact take-back (a late start), see begin()
+    this.block = 0; // 0..1 a block (a very late start), see begin()
     this.look = new THREE.Vector3();
     this.lookWeightContact = 0;
     // contact solution (body space)
-    this.C = new THREE.Vector3();
+    this.C = new THREE.Vector3(); // contact point the racket meets (within reach)
+    this.Cball = new THREE.Vector3(); // the brain's contact point (the ball)
+    this.reachCut = 0; // m the contact point was pulled in toward the shoulder
     this.V = new THREE.Vector3();
     this.Vh = new THREE.Vector3();
     this.VhDir = new THREE.Vector3();
@@ -738,7 +765,8 @@ export class StrokeLayer {
 
   // Starts a new stroke instance from the PlayerPose stroke.
   begin(stroke) {
-    const def = STROKE_DEFS[stroke.type];
+    const type = stroke.type;
+    const def = STROKE_DEFS[type];
     this.active = true;
     this.def = def;
     this.type = stroke.type;
@@ -750,6 +778,26 @@ export class StrokeLayer {
     // swing needs, the analytic swing itself is shortened (real time).
     const late = stroke.t > def.tA - 0.1;
     this.tA = late ? Math.max(def.tA, Math.min(-0.06, stroke.t + 0.08)) : def.tA;
+    // ... and, like a player who picks the ball up late, a compact
+    // take-back: less shoulder turn and the hand kept nearer the body (a
+    // block / abbreviated swing), not the full windup at double speed.
+    // compact: 0 on time .. 1 with ~a quarter of the windup's time or less
+    // (missing: the share of the windup the stroke started without). Not
+    // the serve (its timing is the toss) nor the overhead.
+    // block: started after the windup should have ended (0..1), the racket
+    // is barely taken back and its face set early (a block / chip return)
+    if (type === 'serve' || def.isJump) {
+      this.compact = 0;
+      this.block = 0;
+    } else {
+      const missing = (stroke.t - def.start) / (def.tA - def.start);
+      let u = (missing - COMPACT_FROM) / (COMPACT_FULL - COMPACT_FROM);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      this.compact = u * u * (3 - 2 * u);
+      u = (missing - 1) / 0.3;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      this.block = u * u * (3 - 2 * u);
+    }
   }
 
   // PlayerPose time -> authored clip time (this.tau). From this.tA on the
@@ -780,7 +828,8 @@ export class StrokeLayer {
     }
     // compress the windup at most 1.5x; with less time than that, play only
     // its last part (a compact take-back) and let the fade-in cover the rest
-    const ws = Math.max(def.start, def.tA - (this.tA - t0c) * 1.5);
+    // (a compact take-back covers less ground: it may be played faster)
+    const ws = Math.max(def.start, def.tA - (this.tA - t0c) * (1.5 + 0.9 * this.compact));
     let u = (t - t0c) / (this.tA - t0c);
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     this.tau = ws + u * (def.tA - ws);
@@ -790,6 +839,16 @@ export class StrokeLayer {
     const tau = _T[0];
     const def = this.def;
     def.trunkTrack.evalBuf(_T, _tr);
+    if (this.compact > 0) {
+      // compact take-back: less turn and side bend through the windup, back
+      // to the authored trunk by just after contact
+      let v = (tau - def.tA) / (0.06 - def.tA);
+      v = v < 0 ? 0 : v > 1 ? 1 : v;
+      const k = 1 - (COMPACT_TURN * this.compact + BLOCK_TURN * this.block) * (1 - v * v * (3 - 2 * v));
+      _tr[TR.pYaw] *= k;
+      _tr[TR.cYaw] *= k;
+      _tr[TR.bend] *= k;
+    }
     // adaptEnvelope(tau)
     let a = def.start;
     let b = def.start + 0.35;
@@ -927,9 +986,27 @@ export class StrokeLayer {
     outH.x = _pre[0];
     outH.y = _pre[1];
     outH.z = _pre[2];
+    if (this.compact > 0 && track === this.def.preTrack) {
+      // compact take-back: the hand stays nearer the ready position (chest
+      // space), so the lag slot - where the forward swing starts - is closer
+      // to the contact too: a shorter swing to the same contact
+      const k = COMPACT_HAND * this.compact + BLOCK_HAND * this.block;
+      outH.x += (READY_RACKET.h[0] - outH.x) * k;
+      outH.y += (READY_RACKET.h[1] - outH.y) * k;
+      outH.z += (READY_RACKET.h[2] - outH.z) * k;
+    }
     outH.applyQuaternion(_cq).add(_cp);
-    // follow part of the contact offset from the nominal contact
+    // follow part of the contact offset from the nominal contact (an offset
+    // beyond KEY_FOLLOW is followed less and less: a ball on the far side
+    // of the body would carry the take-back and the finish out of reach)
     _d.subVectors(this.C, this.def.nominal);
+    const dl = Math.sqrt(_d.x * _d.x + _d.y * _d.y + _d.z * _d.z);
+    if (dl > KEY_FOLLOW) {
+      const k = (KEY_FOLLOW + KEY_FOLLOW_SOFT * Math.tanh((dl - KEY_FOLLOW) / KEY_FOLLOW_SOFT)) / dl;
+      _d.x *= k;
+      _d.y *= k;
+      _d.z *= k;
+    }
     outH.x += _d.x * _pre[12];
     outH.y += _d.y * _pre[13];
     outH.z += _d.z * _pre[14];
@@ -942,6 +1019,11 @@ export class StrokeLayer {
     _b.z = _pre[8];
     _b.applyQuaternion(_cq);
     quatFromYZ(_a, _b, outQ);
+    if (this.block > 0 && track === this.def.preTrack) {
+      // a block: the face is set toward the contact orientation early
+      N[0] = BLOCK_FACE * this.block;
+      qSlerp(outQ, this.Qc);
+    }
     if (outPole) {
       outPole.x = _pre[9];
       outPole.y = _pre[10];
@@ -968,6 +1050,7 @@ export class StrokeLayer {
   solveContact(stroke, root, stepper) {
     const def = this.def;
     root.worldToBody(stroke.contactPoint, this.C);
+    this.Cball.copy(this.C); // (this.C may be pulled into reach below)
     // outgoing direction in body space
     root.dirWorldToBody(stroke.swingDir, _d);
     if (_d.x * _d.x + _d.y * _d.y + _d.z * _d.z < 1e-8) _d.set(0, 0, 1);
@@ -985,7 +1068,8 @@ export class StrokeLayer {
     const beta = elev + this.curveRise * DEG;
     const gamma = elev + this.curveFace * DEG;
     const pw = stroke.power ?? 0.7;
-    const speed = def.speed[0] + (def.speed[1] - def.speed[0]) * (pw < 0 ? 0 : pw > 1 ? 1 : pw);
+    // (a block is a shorter, slower swing: the ball's pace is the game's)
+    const speed = (def.speed[0] + (def.speed[1] - def.speed[0]) * (pw < 0 ? 0 : pw > 1 ? 1 : pw)) * (1 - BLOCK_SPEED * this.block);
     const vs = Math.cos(beta) * speed;
     this.V.x = _e.x * vs;
     this.V.y = _e.y * vs;
@@ -1079,6 +1163,30 @@ export class StrokeLayer {
     }
     this.phiPrev = best;
     this.phiValid = true;
+    // A ball beyond what the lunge and the arm can reach (the brain swings
+    // at it anyway: it will miss) is met at the reachable point on the way
+    // to it: the wrist target is pulled back toward the shoulder, softly
+    // saturating REACH_STRETCH beyond the stroke's reach window (the trunk
+    // leans the rest of the way, see PlayerBody.reachFixup). The arm used to
+    // be aimed at a point metres away: the hand pinned at full stretch, the
+    // swing reduced to the racket turning, and the take-back keys pushed out
+    // of reach. A ball the brain does hit is within reach (a few mm of
+    // excess at most): the shift there is ~1e-5 m.
+    this.reachCut = 0;
+    if (this.reachErr > 0) {
+      _ph[0] = best;
+      this._wristDistBuf(_a, _b); // wrist in _e, distance from the shoulder _sh in _ph[1]
+      const d = _ph[1];
+      const ex = d - def.reach[1];
+      if (ex > 0 && d > 1e-6) {
+        const cut = ex - REACH_STRETCH * Math.tanh(ex / REACH_STRETCH);
+        this.reachCut = cut;
+        const k = cut / d;
+        this.C.x -= (_e.x - _sh.x) * k;
+        this.C.y -= (_e.y - _sh.y) * k;
+        this.C.z -= (_e.z - _sh.z) * k;
+      }
+    }
     _ph[0] = best;
     this.contactShaftBuf(_a, _b, this.aC);
     _T[0] = 0;
@@ -1459,7 +1567,7 @@ export class StrokeLayer {
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     const lw = r * (1 - u * u * (3 - 2 * u));
     this.lookWeightContact = lw;
-    root.bodyToWorld(this.C, this.look);
+    root.bodyToWorld(this.Cball, this.look); // eyes on the ball itself
     if (this.type === 'serve' || this.type === 'overhead') {
       // watch the ball fall onto the contact point
       let k = -tau / 0.6;

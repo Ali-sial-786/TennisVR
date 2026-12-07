@@ -30,16 +30,30 @@ const ALPHA = BALL.inertiaFactor;
 
 // Tuning knobs for the effective vertical COR and the twist loss.
 //   e_y_eff = clamp(cor - speedSlope (|v_n| - refSpeed), cor - minDrop, cor + maxGain)
-//             - normalLoss sin^4(theta)
+//             - normalLoss sin^4(theta)      (normalLoss by surface, see below)
 // normalLoss is 0.035, not the reference's 0.06: the reference calibrated it
 // without air drag, and with drag the 2.54 m ITF drop then rebounds only
 // 1.32 m (spec 1.35-1.47). 0.035 gives 1.40 m with drag included.
+//
+// Clay has its own, larger normalLoss (normalLossBySurface). Its high vertical
+// COR is an OBLIQUE-bounce effect: the ball digs into the loose top layer and
+// the front of the dent deflects it upward (Cross 2008, Physics Today), which
+// is how a slow court can show e_y up to 0.9 on an oblique bounce (Cross 2003,
+// Sports Eng 6:95) and why clay's CPR is slow. Dropped straight down there is
+// nothing to deflect it, and a clay court absorbs at least as much as the
+// rigid floor of the ITF rebound test (the ITF rates courts' vertical rebound
+// relative to that rigid reference). With one normalLoss for all courts the
+// 2.54 m drop rebounded 1.51 m on clay, higher than the rigid floor (1.40 m)
+// and above the ITF ball's own 1.35-1.47 m range. 0.09 gives 1.32 m (94 % of
+// the hard court's) and leaves every oblique bounce, and the CPR (22.9), as
+// it was: sin^4 of a 16-30 deg incidence is 0.006-0.06.
 export const BOUNCE_TUNING = {
   speedSlope: 0.008,
   refSpeed: 8,
   minDrop: 0.12,
   maxGain: 0.03,
   normalLoss: 0.035,
+  normalLossBySurface: { clay: 0.09 },
   twistKeep: 0.9, // fraction of spin about the court normal kept per bounce
 };
 
@@ -65,7 +79,8 @@ export function effectiveCorBuffered(surface) {
   if (e < ey - T.minDrop) e = ey - T.minDrop;
   if (e > ey + T.maxGain) e = ey + T.maxGain;
   const s2 = sinIncidence * sinIncidence;
-  e -= T.normalLoss * s2 * s2;
+  const nl = T.normalLossBySurface[surface.id];
+  e -= (nl === undefined ? T.normalLoss : nl) * s2 * s2;
   CI[2] = e < 0 ? 0 : e > 1 ? 1 : e;
 }
 

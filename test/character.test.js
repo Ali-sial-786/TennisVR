@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { PlayerBody } from '../src/character/playerBody.js';
 import { STROKES, BODY, strokeStart, contactPointFor, forwardOf, hittingSideOf, serveReleasePoint } from '../src/character/strokeSpec.js';
+import { STROKE_DEFS } from '../src/character/strokes.js';
 
 const DT = 1 / 120;
 const DEG = 180 / Math.PI;
@@ -232,9 +233,71 @@ test('serve: tossHand() is at serveReleasePoint when the ball is released', () =
   }
 });
 
+
+// A stroke started late: on time vs with 60 % / 85 % of its time gone.
+// Returns the windup's (start to the forward swing) largest hand and racket
+// head excursion from the ready position (body space), its largest trunk
+// turn (deg), its fastest racket head, and the racket's miss at contact.
+function takeBack(type, lateBy) {
+  const body = new PlayerBody({ handed: 'right' });
+  const p = makePose('right');
+  for (let i = 0; i < 60; i++) body.update(DT, p);
+  const S = body.solver;
+  const toBody = (w) => body.frame.worldToBody(w, new THREE.Vector3());
+  const readyHead = toBody(body.racketHead(new THREE.Vector3()));
+  const readyHand = S.racketOrigin.clone();
+  const C = contactPointFor(type, p.position, p.yaw, 'right', BODY.contact[type].idealY);
+  const st = strokeStart(type);
+  const t0 = Math.min(-0.08, st + lateBy * -st);
+  p.action = 'stroke';
+  p.stroke = { type, contactPoint: C, t: t0, swingDir: forwardOf(p.yaw).add(new THREE.Vector3(0, 0.1, 0)).normalize(), topspin: 0.5, power: 0.7 };
+  const r = { hand: 0, head: 0, turn: 0, v: 0, err: 0 };
+  const n = Math.round(-t0 / DT);
+  const prev = new THREE.Vector3();
+  for (let i = 0; i <= n; i++) {
+    p.stroke.t = i === n ? 0 : t0 + i * DT;
+    body.update(DT, p);
+    const head = toBody(body.racketHead(new THREE.Vector3()));
+    if (p.stroke.t <= body.stroke.tA + 1e-9) {
+      r.head = Math.max(r.head, head.distanceTo(readyHead));
+      r.hand = Math.max(r.hand, S.racketOrigin.distanceTo(readyHand));
+      r.turn = Math.max(r.turn, Math.abs(body.out.pelvisYaw + body.out.spineYaw + body.out.chestYaw) * DEG);
+      if (i > 0) r.v = Math.max(r.v, head.distanceTo(prev) / DT);
+    }
+    prev.copy(head);
+  }
+  r.err = body.racketHead(new THREE.Vector3()).distanceTo(C);
+  body.dispose();
+  return r;
+}
+
+test('a late-started stroke takes a compact take-back (less turn, hand nearer the body), not the full windup sped up', () => {
+  // (round 1 played the whole windup up to 1.5x faster, then cut into it:
+  // with 60 % of the time gone a backhand still turned 87 deg, its racket
+  // head whipping round at 67 m/s; with 85 % gone, the full 118 deg turn)
+  for (const type of ['forehand', 'backhand', 'slice']) {
+    const full = takeBack(type, 0);
+    const late = takeBack(type, 0.6);
+    const block = takeBack(type, 0.85);
+    const f = (r) => `hand ${r.hand.toFixed(2)} m, head ${r.head.toFixed(2)} m, turn ${r.turn.toFixed(0)} deg, ${r.v.toFixed(1)} m/s`;
+    const msg = `${type}: on time ${f(full)}; 60 % late ${f(late)}; 85 % late ${f(block)}`;
+    assert.ok(late.hand < 0.5 * full.hand && block.hand < 0.7 * full.hand, `hand not kept nearer the body. ${msg}`);
+    assert.ok(late.turn < 0.5 * full.turn && block.turn < 0.6 * full.turn, `trunk turn not shortened. ${msg}`);
+    assert.ok(late.head < 0.6 * full.head, `racket head travels as far. ${msg}`);
+    assert.ok(late.v < 22 && block.v < 36, `windup too fast. ${msg}`);
+    for (const r of [full, late, block]) assert.ok(r.err < 0.01, `${type}: racket ${(r.err * 100).toFixed(1)} cm from the ball at contact`);
+  }
+});
+
 test('out-of-reach contact: arm reaches toward it, nothing explodes', () => {
   for (const type of Object.keys(STROKES)) {
-    for (const offset of [new THREE.Vector3(3, 0, 0), new THREE.Vector3(0, 3, 0), new THREE.Vector3(0, -2, 0), new THREE.Vector3(-1.5, 0, 2.5)]) {
+    let ref = 0; // the same stroke's fastest racket head with the ball in reach
+    for (const offset of [new THREE.Vector3(0, 0, 0), new THREE.Vector3(3, 0, 0), new THREE.Vector3(0, 3, 0), new THREE.Vector3(0, -2, 0), new THREE.Vector3(-1.5, 0, 2.5)]) {
+      const inReach = offset.lengthSq() === 0;
+      // a ball 3 m above a jump stroke's contact is past what the leap can
+      // rise to in time: still no pop, but the hand ends at full stretch
+      // short of the planned point
+      const leapLimited = STROKE_DEFS[type].jump > 0.1 && offset.y > 0;
       const body = new PlayerBody({ handed: 'right' });
       const p = makePose('right');
       for (let i = 0; i < 20; i++) body.update(DT, p);
@@ -242,17 +305,33 @@ test('out-of-reach contact: arm reaches toward it, nothing explodes', () => {
       p.action = 'stroke';
       p.stroke = { type, contactPoint: C, t: strokeStart(type), swingDir: new THREE.Vector3(0, 0.1, 1).normalize(), topspin: 0.5, power: 1 };
       const h = new THREE.Vector3();
+      const prev = new THREE.Vector3();
+      let vmax = 0;
+      let first = true;
       for (let t = strokeStart(type); t < STROKES[type].follow; t += DT) {
         p.stroke.t = Math.abs(t) < DT / 2 ? 0 : t;
         body.update(DT, p);
         body.racketHead(h);
         assert.ok(Number.isFinite(h.x + h.y + h.z), `${type}: NaN`);
+        if (!first) vmax = Math.max(vmax, h.distanceTo(prev) / DT);
+        first = false;
+        prev.copy(h);
         if (p.stroke.t === 0) {
           // head ends up nearer the far ball than where the arm starts
           const shoulder = body.frame.bodyToWorld(body.solver.shoulderHit, new THREE.Vector3());
-          assert.ok(h.distanceTo(C) < shoulder.distanceTo(C), `${type}: racket should reach toward ${offset.toArray()}`);
+          if (!inReach) assert.ok(h.distanceTo(C) < shoulder.distanceTo(C), `${type}: racket should reach toward ${offset.toArray()}`);
+          // ... met at the reachable point on the way to it: the arm near
+          // full stretch, not aimed at a point metres beyond the hand (it
+          // was 2.2-5.5 arm lengths; the rest is the trunk not getting
+          // quite as far as the plan assumed)
+          if (!leapLimited) assert.ok(body.solver.hitReach < 1.3, `${type} ${offset.toArray()}: wrist target ${body.solver.hitReach.toFixed(2)} arm lengths from the shoulder at contact`);
         }
       }
+      // no pop anywhere in the swing: no faster than the same swing at a
+      // ball in reach (in a match the far-ball forward swing flipped the
+      // racket at up to 64 m/s)
+      if (inReach) ref = vmax;
+      else assert.ok(vmax < Math.max(1.2 * ref, ref + 8), `${type} ${offset.toArray()}: racket head at ${vmax.toFixed(1)} m/s (${ref.toFixed(1)} with the ball in reach)`);
       for (const v of body.solver.pos) assert.ok(Number.isFinite(v.x + v.y + v.z));
       body.dispose();
     }

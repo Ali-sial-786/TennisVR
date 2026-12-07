@@ -157,6 +157,20 @@
       .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
       .btn.primary:hover { background: #e6ff5c; }
       .notice .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+      /* the address as a QR code beside the instruction (src/ui/qr.js draws it) */
+      .quest { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: start; }
+      .qr { margin: 0; width: 108px; text-align: center; }
+      .qr svg { display: block; width: 108px; height: 108px; border-radius: 10px; background: #fff; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+      .qr figcaption { margin-top: 6px; font-size: 11px; line-height: 1.35; color: var(--faint); }
+      /* a still of the headset's view, rendered from the live scene */
+      .preview { position: relative; margin: 14px 0 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #0b1220; }
+      .preview canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+      .preview::after { content: ''; position: absolute; inset: 0 0 auto 0; aspect-ratio: 16 / 9; pointer-events: none; background: radial-gradient(120% 95% at 50% 55%, transparent 62%, rgba(4, 8, 14, 0.55) 100%); }
+      .preview figcaption { padding: 8px 12px 9px; font-size: 12.5px; color: var(--body); }
+      .preview .live { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 6px; font: 800 10.5px/17px var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-ink); background: var(--accent); }
+      @media (max-width: 360px) { .quest { grid-template-columns: 1fr; } .qr { width: 96px; } .qr svg { width: 96px; height: 96px; } }
+      /* on a phone the code would point at itself */
+      @media (pointer: coarse) and (max-width: 600px) { .quest { grid-template-columns: 1fr; } .qr { display: none; } }
 
       /* ---- sections ---- */
       h2 {
@@ -360,8 +374,18 @@
             <p class="ready">Put your headset on and clear about 2&nbsp;×&nbsp;2&nbsp;m around you.</p>
             <div class="notice" role="note">
               <h3 id="notice-title">Play it on your Quest</h3>
-              <p>Open this page in the <b>Meta Quest Browser</b> and press <b>Enter VR</b>. Nothing to install.</p>
+              <div class="quest">
+                <p>Open this page in the <b>Meta Quest Browser</b> and press <b>Enter VR</b>. Nothing to install.</p>
+                <figure class="qr" aria-label="QR code of this page's address">
+                  <svg id="page-qr" viewBox="0 0 37 37" role="img" aria-labelledby="page-qr-title"><title id="page-qr-title">QR code of this page's address</title></svg>
+                  <figcaption>Scan to open this address on your phone</figcaption>
+                </figure>
+              </div>
               <div class="url"><code id="page-url">tennisvr</code><button class="btn" type="button" id="copy-url">Copy link</button></div>
+              <figure class="preview" id="vr-preview-fig" hidden>
+                <canvas id="vr-preview" width="480" height="270" aria-label="What you see in the headset: the court from your baseline, racket in hand"></canvas>
+                <figcaption><span class="live">In the headset</span> You at the baseline, racket in hand, the CPU across the net.</figcaption>
+              </figure>
               <div class="row"><button class="btn primary" type="button" id="watch">Watch the exhibition</button></div>
               <p class="why" id="notice-why">This browser has no VR headset connected, so a CPU match plays behind this panel.</p>
             </div>
@@ -641,6 +665,25 @@
           e.currentTarget.textContent = 'The warm-up will show next time';
         });
       })();
+    </script>
+    <script type="module">
+      // the page's address as a QR code on the "Play it on your Quest" card
+      import { encodeQR, qrPath } from '/src/ui/qr.js';
+      const svg = document.getElementById('page-qr');
+      if (svg) {
+        try {
+          const qr = encodeQR(location.origin + location.pathname, { ecl: 'M' });
+          const n = qr.size + 8;
+          svg.setAttribute('viewBox', `0 0 ${n} ${n}`);
+          svg.setAttribute('shape-rendering', 'crispEdges');
+          const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d', qrPath(qr, 4));
+          p.setAttribute('fill', '#0a111c');
+          svg.appendChild(p);
+        } catch (err) {
+          svg.closest('figure').hidden = true; // an address too long for a small code
+        }
+      }
     </script>
     <script type="module" src="/src/main.js"></script>
   </body>

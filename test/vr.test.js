@@ -582,20 +582,28 @@ test('match summary: per-player stats card at match point, kept on the scoreboar
   presenter.update(1 / 72, camera, null);
   const card = presenter.lastCard;
   assert.ok(card && card.title === 'YOU WIN 6–3', card && card.title);
+  assert.equal(card.kind, 'final', 'the end screen');
+  assert.equal(card.banner, 'YOU WIN');
+  assert.deepEqual(card.sets, [[6, 3]]);
   const row = (label) => card.rows.find((r) => r[0] === label);
-  assert.deepEqual(row('Points won').slice(1, 3), [3, 2]);
+  assert.deepEqual(row('Total points won').slice(1, 3), [3, 2]);
   assert.deepEqual(row('Aces').slice(1, 3), [1, 0]);
   assert.deepEqual(row('Winners').slice(1, 3), [1, 1]);
   assert.deepEqual(row('Double faults').slice(1, 3), [1, 0]);
   assert.deepEqual(row('Fastest serve (km/h)').slice(1, 3), [151, 120]);
-  assert.equal(row('Longest rally')[1], 12);
-  // errors: the 'out' point was your opponent's error; 1st serves: 1 of 2 in (the let replayed)
-  assert.deepEqual(row('Errors').slice(1, 3), [0, 1]);
+  assert.equal(card.longestRally, 12);
+  assert.match(card.facts, /Longest rally 12/);
+  // errors: the 'out' point was your opponent's (no pace recorded: unforced); 1st serves: 1 of 2 in (the let replayed)
+  assert.deepEqual(row('Unforced errors').slice(1, 3), [0, 1]);
   assert.deepEqual(row('1st serve in').slice(1, 3), ['50%', '100%']);
-  assert.equal(card.rows.length, 8);
+  // (these decisions carry no serve number: they count as first-serve points)
+  assert.deepEqual(row('Won on 1st serve').slice(1, 3), ['67%', '50%']);
+  assert.equal(row('Net points won'), undefined, 'no net points: no row');
+  assert.equal(row('Break points won'), undefined, 'no break points: no row');
   assert.equal(presenter.callout.current.card, card, 'shown as a card');
   assert.ok(presenter.callout.current.seconds >= 60, 'in the headset it waits for you');
   assert.match(card.footer, /A \/ X\s+Play again/);
+  assert.deepEqual(card.actions.map((x) => x[1]), ['Play again', 'Next opponent · Menu']);
   // the menu opening over it keeps it for later
   presenter.keepCardForLater();
   presenter.callout.clear();

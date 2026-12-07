@@ -14,7 +14,7 @@
 // relaxed walk) and blends the base upper-body poses from poses.js.
 import * as THREE from 'three';
 import { PoseParams, FootState } from './skeleton.js';
-import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, SERVE_STANCE } from './poses.js';
+import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, twirl, SERVE_STANCE } from './poses.js';
 import { DEG, N, vNormalize, vLerp, vLerpVectors, hypot2N } from './ik.js';
 
 const _v = new THREE.Vector3();
@@ -590,8 +590,10 @@ export class Stepper {
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       const runK = u * u * (3 - 2 * u);
       // (a foot out of reach goes as soon as the other is well on its way:
-      // a short flight, and the other foot is hurried down)
-      const fly = o.swinging && (urgent ? o.t > 0.3 : speed > 2 && o.t > 0.8 + (0.5 - 0.8) * runK);
+      // a short flight, and the other foot is hurried down; one the leg
+      // already cannot reach goes now: both feet off the court for a moment
+      // rather than one dragged)
+      const fly = o.swinging && (urgent ? o.t > 0.3 || this.reachErr[want] > 0.04 : speed > 2 && o.t > 0.8 + (0.5 - 0.8) * runK);
       if (urgent && o.swinging && !fly) o.dur = Math.max(0.16, o.dur * 0.92);
       if ((!o.swinging && o.ground > 0.05 + (0 - 0.05) * runK) || fly) {
         const sw = g.swing;
@@ -892,6 +894,7 @@ const ACTION_MODE = {
 
 const _vb = new THREE.Vector3();
 const _tmpReq = new FootRequest();
+const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
 
 export class BaseLayer {
   constructor() {
@@ -945,7 +948,12 @@ export class BaseLayer {
       leanBend: 0,
       crouch: 0,
       actionTime: 0,
+      celebrateVar: 0, // which point-won reaction (poses.celebratePose)
+      dejectedVar: 0, // which point-lost reaction (poses.dejectedPose)
+      celebrateTime: 0, // s since it started
+      dejectedTime: 0,
     };
+    this.reactN = 0;
     this.idleClock = 0;
     this.dt = 0; // frame time and clock, set by the owner before update()
     this.time = 0;
@@ -964,7 +972,20 @@ export class BaseLayer {
     if (action !== this.action) {
       this.action = action;
       this.actionTime = 0;
+      // a different reaction each point won / lost (a fixed, uneven
+      // sequence: the body stays deterministic)
+      if (action === 'celebrate') {
+        this.ctx.celebrateVar = REACT_SEQ[this.reactN++ % REACT_SEQ.length];
+        this.ctx.celebrateTime = 0;
+      } else if (action === 'dejected') {
+        this.ctx.dejectedVar = REACT_SEQ[(this.reactN++ + 2) % REACT_SEQ.length];
+        this.ctx.dejectedTime = 0;
+      }
     } else this.actionTime += dt;
+    // (each reaction keeps its own clock while it fades out: on actionTime,
+    // which restarts with the next action, it jumped back to its start)
+    this.ctx.celebrateTime += dt;
+    this.ctx.dejectedTime += dt;
     const mode = ACTION_MODE[action];
     const kw = (1 - Math.exp(-5 * dt));
     // (a typed array: keyed stores of doubles into an object box them)
@@ -1116,6 +1137,7 @@ export class BaseLayer {
       }
       total += w;
     }
+    if (c.twirl !== 0) twirl(this.params, c);
   }
 
   // Between points the body is never a statue: weight shifts from leg to

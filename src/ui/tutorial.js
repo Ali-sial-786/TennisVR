@@ -28,6 +28,14 @@
 // comes. If a step keeps failing (two dropped tosses, two fed balls missed)
 // its tip appears: the most likely fix, then where Racket setup is.
 //
+// The backhand is told from a forehand by the racket face that met the ball
+// (the game's hit event says which; the palm side is the forehand face,
+// whatever side of the body the ball was on) or, for a hit on the frame's
+// edge, by the side of the body. A beginner may run round the ball and hit
+// forehands: the first one shows a "that was a forehand" tip at once, and
+// after BACKHAND_TRIES forehands the step is passed with a note instead of
+// holding the lesson up (shown as passed, not as a backhand).
+//
 // The panel: one canvas (768 x 384, no mipmaps, 1.2 MB per paint) on a 1.0 m
 // plane 1.9 m away, a little above eye level and 20 deg to your off-hand
 // side (the feeds come to the racket side and below the eyes), lazily
@@ -42,11 +50,12 @@
 import * as THREE from 'three';
 import { NEAR } from '../core/constants.js';
 import { roundRect } from './scoreboard.js';
+import { FONT, COLORS } from './theme.js';
 
 export const WARMUP_STORAGE = 'tennisvr.warmup';
 export const WARMUP = Object.freeze({
   dist: 1.9, // m from the head
-  yawDeg: 20, // toward the off-hand side
+  yawDeg: 20, // toward the off-hand side (the racket side on the backhand step: the ball comes to the other)
   liftDeg: 3, // the centre above eye level
   width: 1.0, // m
   canvas: { w: 768, h: 384 },
@@ -56,6 +65,7 @@ export const WARMUP = Object.freeze({
   moveM: 0.8, // m to walk
   turnDeg: 25, // deg to turn
   tipAfter: 2, // failed tries before the tip shows
+  backhandTries: 3, // forehands on the backhand step before it lets you go on
   ghost: 0.18, // opacity while a ball is live
 });
 export const WARMUP_STEPS = Object.freeze(['welcome', 'move', 'turn', 'serve', 'forehand', 'backhand', 'done']);
@@ -65,10 +75,9 @@ const MODE_OF = Object.freeze({ welcome: 'rally', move: 'rally', turn: 'rally', 
 // steps the game stands still for (nothing fed, no toss)
 const HELD = Object.freeze({ welcome: true, move: true, turn: true, done: true });
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
-const ACCENT = '#d9f23e';
-const GOOD = '#7ee08a';
-const TIP = '#ffd54a';
+const ACCENT = COLORS.accent;
+const GOOD = COLORS.good;
+const TIP = COLORS.warn;
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // The words of each step for a player: ctx {hand, assist, turnMode, next}
@@ -117,6 +126,7 @@ export function stepText(id, ctx = {}) {
         title: 'Backhand',
         body: `Now one to your ${off} side. Turn your shoulders, reach across and swing through.`,
         tip: `Let the ball come to your ${off} side and swing across your body.`,
+        forehandTip: `That was a forehand! Stay put, let the ball come to your ${off} side, and hit it with the back of the racket.`,
       };
     case 'done':
       return {
@@ -142,11 +152,14 @@ export function successText(id, detail = '') {
       return { title: 'Good forehand!', body: detail ? `${detail}. Next: the backhand.` : 'Next: the backhand.' };
     case 'backhand':
       return { title: 'Good backhand!', body: detail ? `${detail}. That’s the lot.` : 'That’s the lot.' };
+    case 'backhand-passed':
+      return { title: 'Good hitting!', body: 'Those were forehands: try a backhand in a rally when the ball comes to your other side.' };
     default:
       return { title: 'Nice!', body: '' };
   }
 }
 
+const DEG = Math.PI / 180;
 const _head = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -182,17 +195,21 @@ export class Warmup {
     this.phaseTime = 0;
     this.stepTime = 0;
     this.fails = 0;
+    this.forehands = 0; // forehands hit on the backhand step
+    this.passed = false; // the backhand step let you go on without a backhand
     this.detail = '';
     this.ctxText = { hand: 'right', assist: 'full', turnMode: 'snap', next: '' };
     this.paints = 0;
     this.dirty = false;
     this.completed = []; // ids ticked off this run
+    this.passedSteps = []; // ...of them, the ones let go without the real thing (a backhand step of forehands)
     this.skipped = [];
     this._startPos = new THREE.Vector3();
     this._startYaw = 0;
     this._anchored = false;
     this._hitThisBall = false;
     this._yaw = 0;
+    this._sideYaw = null; // the panel's offset from your heading (rad), eased between steps
     this._placed = false;
     this._vis = 0;
     this._lastTrigger = false;
@@ -220,9 +237,11 @@ export class Warmup {
     Object.assign(this.ctxText, ctx);
     this.active = true;
     this.completed.length = 0;
+    this.passedSteps.length = 0;
     this.skipped.length = 0;
     this.object3D.visible = true;
     this._placed = false;
+    this._sideYaw = null;
     this._vis = 0;
     this._go(0);
   }
@@ -259,11 +278,11 @@ export class Warmup {
         if (e.type === 'feed') this._hitThisBall = false;
         else if (e.type === 'hit' && e.human && !e.serve && !e.dead) {
           this._hitThisBall = true;
-          const side = head ? this._side(e.position, head) : 1;
+          const kmh = `${Math.round(e.speed * 3.6)} km/h`;
           // the forehand step takes any contact (the feed goes to the
-          // forehand); the backhand wants the ball on the other side
-          if (id === 'forehand' || side < 0) this._success(`${Math.round(e.speed * 3.6)} km/h`);
-          else this._fail();
+          // forehand); the backhand wants a backhand
+          if (id === 'forehand' || this.stroke(e, head) < 0) this._success(kmh);
+          else this._forehandOnBackhandStep();
         } else if (e.type === 'decision' && !this._hitThisBall) this._fail();
       }
       if (this.phase !== 'try') return;
@@ -320,6 +339,8 @@ export class Warmup {
     this.phaseTime = 0;
     this.stepTime = 0;
     this.fails = 0;
+    this.forehands = 0;
+    this.passed = false;
     this.detail = '';
     this._tipTime = 0;
     this._anchored = false;
@@ -350,6 +371,7 @@ export class Warmup {
     this.phaseTime = 0;
     this.detail = detail;
     this.completed.push(this.step);
+    if (this.passed) this.passedSteps.push(this.step);
     this.dirty = true;
     this.actions.cheer?.(this.step);
   }
@@ -357,6 +379,26 @@ export class Warmup {
   _fail() {
     this.fails++;
     if (this.fails >= WARMUP.tipAfter && !this._tipTime) this._tip();
+  }
+
+  // A forehand on the backhand step: say so at once; after a few, move on.
+  _forehandOnBackhandStep() {
+    this.forehands++;
+    if (this.forehands >= WARMUP.backhandTries) {
+      this.passed = true;
+      this._success('');
+      return;
+    }
+    this._tip();
+  }
+
+  // Which stroke a hit was: +1 forehand, -1 backhand. The racket face that
+  // met the ball (e.face, from the game) decides; a hit on the frame's edge
+  // (face 0) or an event without it goes by the side of the body.
+  stroke(e, head) {
+    const fh = this.ctxText.hand === 'left' ? 1 : -1; // forehandSign: the palm-side face
+    if (e.face) return e.face === fh ? 1 : -1;
+    return head ? this._side(e.position, head) : 1;
   }
 
   _tip() {
@@ -396,9 +438,16 @@ export class Warmup {
       const rate = Math.abs(d) > 0.7 ? 4 : Math.abs(d) > 0.3 ? 1.5 : 0;
       this._yaw += d * (1 - Math.exp(-rate * dt));
     }
-    // to the off-hand side: left for a right-hander (yaw grows to the left)
-    const side = this.ctxText.hand === 'left' ? -1 : 1;
-    const yaw = this._yaw + (side * WARMUP.yawDeg * Math.PI) / 180;
+    // to the off-hand side: left for a right-hander (yaw grows to the left);
+    // on the backhand step to the racket side, where the ball isn't coming
+    const off = this.ctxText.hand === 'left' ? -1 : 1;
+    const sideYaw = (this.step === 'backhand' ? -off : off) * WARMUP.yawDeg * DEG;
+    if (this._sideYaw === null) this._sideYaw = sideYaw;
+    else if (this._sideYaw !== sideYaw) {
+      const v = this._sideYaw + (sideYaw - this._sideYaw) * (1 - Math.exp(-dt * 4));
+      this._sideYaw = Math.abs(v - sideYaw) < 1e-3 ? sideYaw : v;
+    }
+    const yaw = this._yaw + this._sideYaw;
     const lift = (WARMUP.liftDeg * Math.PI) / 180;
     const horiz = WARMUP.dist * Math.cos(lift);
     const o = this.object3D;
@@ -428,7 +477,7 @@ export class Warmup {
     const { w: W, h: H } = WARMUP.canvas;
     const F = WARMUP.font;
     const success = this.phase === 'success';
-    const t = success ? successText(id, this.detail) : stepText(id, this.ctxText);
+    const t = success ? successText(this.passed ? 'backhand-passed' : id, this.detail) : stepText(id, this.ctxText);
     g.clearRect(0, 0, W, H);
     g.textBaseline = 'middle';
     // panel
@@ -451,7 +500,8 @@ export class Warmup {
       const skipped = this.skipped.includes(COUNTED[k]);
       const cur = COUNTED[k] === id;
       const px = W - 40 - (COUNTED.length - k) * 46 + 6;
-      g.fillStyle = done ? GOOD : cur ? ACCENT : skipped ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.16)';
+      const passed = done && this.passedSteps.includes(COUNTED[k]);
+      g.fillStyle = passed ? 'rgba(126, 224, 138, 0.5)' : done ? GOOD : cur ? ACCENT : skipped ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.24)';
       roundRect(g, px, 33, 38, 12, 6);
       g.fill();
     }
@@ -490,10 +540,12 @@ export class Warmup {
       y += F.body + 9;
     }
     if (tip) {
-      const tipText = stepText(id, this.ctxText).tip || '';
+      const st = stepText(id, this.ctxText);
+      const fhTip = this.forehands > 0 && st.forehandTip;
+      const tipText = fhTip ? st.forehandTip : `Tip: ${st.tip || ''}`;
       g.font = `700 ${F.body - 4}px ${FONT}`;
       g.fillStyle = TIP;
-      const tl = wrap(g, `Tip: ${tipText}`, W - 2 * x, 3);
+      const tl = wrap(g, tipText, W - 2 * x, 3);
       for (const l of tl) {
         g.fillText(l, x, y, W - 2 * x);
         y += F.body + 1;

@@ -5,7 +5,7 @@
 // PoseParams in body space (see skeleton.js) and is blended by the base layer.
 import * as THREE from 'three';
 import { DIM, chestFrame, shoulderOf } from './skeleton.js';
-import { quatFromYZ, DEG, N, qAxisAngle } from './ik.js';
+import { quatFromYZ, DEG, N, qAxisAngle, qSlerp, vLerp } from './ik.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const _a = new THREE.Vector3();
@@ -109,10 +109,15 @@ export function poleInChest(p, out, x, y, z) {
   return out.set(x, y, z).applyQuaternion(_cq);
 }
 
-// A racket spun in a loose grip: turned about its own shaft by `angle`, the
-// grip turned with it, so the hand does not move (hand = racket * grip^-1).
+// A racket spun in a loose grip: turned about its own shaft by ctx.twirl
+// (rad), the grip turned with it, so the hand does not move (hand = racket *
+// grip^-1).
 const _tw = new THREE.Quaternion();
-function twirl(p, ctx) {
+// Applied to
+// the blended base pose (BaseLayer), not per mode pose: a pose twirled half
+// a turn blended with one that is not (the pre-serve stance fading in) took
+// the short way round and flipped the racket ~100 deg in a frame.
+export function twirl(p, ctx) {
   N[0] = ctx.twirl;
   qAxisAngle(_tw, Y);
   p.racketQuat.multiply(_tw);
@@ -186,7 +191,6 @@ export function athleticPose(p, ctx) {
   ARGS[8] = 0.3 + (-0.2 - 0.3) * run;
   racketInChestA(p);
   p.gripQuat.copy(GRIP.eastern);
-  if (ctx.twirl !== 0) twirl(p, ctx);
   ARGS[0] = 0.5 + (0.35 - 0.5) * run;
   ARGS[1] = -1;
   ARGS[2] = -0.25 + (-0.6 - -0.25) * run;
@@ -241,7 +245,6 @@ export function relaxedPose(p, ctx, walking) {
   _b.set(1, 0, 0).applyQuaternion(_cq);
   quatFromYZ(_a, _b, p.racketQuat);
   p.gripQuat.copy(GRIP.eastern);
-  if (ctx.twirl !== 0) twirl(p, ctx); // spun in the hand while walking back
   p.hitPole.set(0.2, -0.3, -1);
   p.offOnRacket = 0;
   shoulderOf(p, -1, _sh);
@@ -282,11 +285,12 @@ export function serveReadyPose(p, ctx) {
   p.pelvis.x = -0.02;
   p.pelvis.z = -0.06;
   // racket pointing at the target, ball held against the strings below the head
-  // (lerp(a, b, dm) = a + (b - a) * dm, written out)
+  // (lerp(a, b, dm) = a + (b - a) * dm, written out) (the arms a little
+  // bent: held out straight it was ~5 % beyond the arm's reach)
   const rp = p.racketPos;
-  rp.x = 0.02 + (0.24 - 0.02) * dm;
-  rp.y = 1.02 + (0.86 - 1.02) * dm;
-  rp.z = 0.32 + (0.12 - 0.32) * dm;
+  rp.x = 0.02 + (0.22 - 0.02) * dm;
+  rp.y = 1.06 + (0.9 - 1.06) * dm;
+  rp.z = 0.25 + (0.1 - 0.25) * dm;
   _a.x = -0.05 + (0.12 - -0.05) * dm;
   _a.y = 0.42 + (-0.35 - 0.42) * dm;
   _a.z = 0.9 + (0.93 - 0.9) * dm;
@@ -302,8 +306,8 @@ export function serveReadyPose(p, ctx) {
   p.offOnRacket = 0;
   const oh = p.offHandPos;
   oh.x = -0.06 + (-0.1 - -0.06) * dm;
-  oh.y = 1.13 + (1.0 - 1.13) * dm + (ctx.dribHand || 0) * dm;
-  oh.z = 0.6 + (0.46 - 0.6) * dm;
+  oh.y = 1.17 + (1.0 - 1.17) * dm + (ctx.dribHand || 0) * dm;
+  oh.z = 0.53 + (0.46 - 0.53) * dm;
   _a.set(0.2, 0.3, 0.9);
   _b.set(0.1, 1, -0.3);
   quatFromYZ(_a, _b, p.offHandQuat);
@@ -312,9 +316,265 @@ export function serveReadyPose(p, ctx) {
   p.offGripQuat.copy(GRIP.throat);
 }
 
-// Fist pump with the off hand: two pumps then a clenched hold, repeating.
+// Point won / lost: a few different reactions (ctx.celebrate / ctx.dejected
+// pick one per point, see BaseLayer), so the same point does not always end
+// the same way.
 export function celebratePose(p, ctx) {
-  const t = ctx.actionTime % 2.6;
+  const v = ctx.celebrateVar | 0;
+  if (v === 1) return racketUpPose(p, ctx);
+  if (v === 2) return quietFistPose(p, ctx);
+  return fistPumpPose(p, ctx);
+}
+export function dejectedPose(p, ctx) {
+  const v = ctx.dejectedVar | 0;
+  if (v === 1) return lookUpPose(p, ctx);
+  if (v === 2) return stringsPose(p, ctx);
+  return slumpPose(p, ctx);
+}
+
+// Racket hanging from the hitting hand beside the thigh (chest frame in
+// _cq, the hitting shoulder in _sh).
+function racketHanging(p) {
+  const rp = p.racketPos;
+  rp.x = 0.08;
+  rp.y = -0.56;
+  rp.z = 0.06;
+  rp.applyQuaternion(_cq).add(_sh);
+  _a.x = 0.15;
+  _a.y = -0.6;
+  _a.z = 0.8;
+  _a.applyQuaternion(_cq);
+  _b.x = 1;
+  _b.y = 0;
+  _b.z = 0;
+  _b.applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.racketQuat);
+  p.gripQuat.copy(GRIP.eastern);
+  p.hitPole.x = 0.3;
+  p.hitPole.y = -0.3;
+  p.hitPole.z = -1;
+}
+function offHandDefaults(p) {
+  p.offOnRacket = 0;
+  p.offGripY = OFF_GRIP_Y.throat;
+  p.offGripQuat.copy(GRIP.throat);
+}
+// smooth01((t - a) / (b - a)) written out
+function sm(t, a, b) {
+  let u = (t - a) / (b - a);
+  u = u < 0 ? 0 : u > 1 ? 1 : u;
+  return u * u * (3 - 2 * u);
+}
+
+// "Come on!": the racket thrust up high in the hitting hand and held, the
+// other fist clenched low, chin up.
+function racketUpPose(p, ctx) {
+  const t = ctx.celebrateTime;
+  const up = sm(t, 0.1, 0.42) * (1 - sm(t, 1.7, 2.3));
+  const shake = 0.025 * Math.sin(t * 17) * sm(t, 0.45, 0.6) * (1 - sm(t, 1.1, 1.4));
+  ARGS[0] = DIM.pelvisHeight - 0.04 - 0.03 * up;
+  ARGS[1] = (4 - 6 * up) * DEG;
+  ARGS[2] = 0.18 * up;
+  ARGS[3] = -10 * DEG * up;
+  trunkA(p);
+  p.chestPitch -= 5 * DEG * up;
+  p.headPitch = -16 * DEG * up;
+  p.lookWeight = 0.2;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  if (up > 0) {
+    // the fist above the shoulder, the racket pointing at the sky
+    const rp = _c;
+    rp.x = 0.12;
+    rp.y = 0.36 + shake;
+    rp.z = 0.16;
+    rp.applyQuaternion(_cq).add(_sh);
+    N[0] = up;
+    vLerp(p.racketPos, rp);
+    _a.x = 0.12;
+    _a.y = 0.97;
+    _a.z = 0.2;
+    _a.applyQuaternion(_cq);
+    _b.x = 0;
+    _b.y = -0.2;
+    _b.z = 1;
+    _b.applyQuaternion(_cq);
+    quatFromYZ(_a, _b, _q);
+    N[0] = up;
+    qSlerp(p.racketQuat, _q);
+    p.hitPole.x = 1;
+    p.hitPole.y = -0.6 * up - 0.3 * (1 - up);
+    p.hitPole.z = -0.2 - 0.8 * (1 - up);
+  }
+  offHandDefaults(p);
+  shoulderOf(p, -1, _sh);
+  const oh = p.offHandPos;
+  oh.x = -0.02;
+  oh.y = -0.42 + 0.06 * up;
+  oh.z = 0.16;
+  oh.applyQuaternion(_cq).add(_sh);
+  _a.x = 0.2;
+  _a.y = -0.5;
+  _a.z = 0.6;
+  _a.applyQuaternion(_cq);
+  _b.x = 0.9;
+  _b.y = 0;
+  _b.z = -0.3;
+  _b.applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.offHandQuat);
+  p.offPole.x = -0.6;
+  p.offPole.y = -1;
+  p.offPole.z = -0.3;
+}
+
+// Quiet: one short, low clench of the off fist by the hip, a nod, eyes down
+// (already thinking about the next point).
+function quietFistPose(p, ctx) {
+  const t = ctx.celebrateTime;
+  const k = Math.exp(-(((t - 0.45) / 0.16) ** 2));
+  const nod = sm(t, 0.2, 0.6) * (1 - sm(t, 1.4, 2.2));
+  ARGS[0] = DIM.pelvisHeight - 0.03 - 0.03 * k;
+  ARGS[1] = (5 + 8 * k) * DEG;
+  ARGS[2] = 0.05 * Math.sin(ctx.time * 0.8);
+  ARGS[3] = -6 * DEG * k;
+  trunkA(p);
+  p.headPitch = (8 + 14 * nod + 6 * k) * DEG;
+  p.lookWeight = 0.15;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  offHandDefaults(p);
+  shoulderOf(p, -1, _sh);
+  const oh = p.offHandPos;
+  oh.x = 0.02;
+  oh.y = -0.26 - 0.16 * k;
+  oh.z = 0.2 - 0.02 * k;
+  oh.applyQuaternion(_cq).add(_sh);
+  _a.x = 0.2;
+  _a.y = 0.2 - 0.6 * k;
+  _a.z = 0.8;
+  _a.applyQuaternion(_cq);
+  _b.x = 0.9;
+  _b.y = 0;
+  _b.z = -0.3;
+  _b.applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.offHandQuat);
+  p.offPole.x = -0.4;
+  p.offPole.y = -1;
+  p.offPole.z = -0.4;
+}
+
+// Lost: head tipped back at the sky, the off hand on the back of the cap,
+// then the chin comes down.
+function lookUpPose(p, ctx) {
+  const t = ctx.dejectedTime;
+  const up = sm(t, 0.15, 0.7) * (1 - 0.6 * sm(t, 1.8, 2.6));
+  const hand = sm(t, 0.05, 0.5) * (1 - sm(t, 2.2, 2.8));
+  ARGS[0] = DIM.pelvisHeight - 0.02;
+  ARGS[1] = (3 - 4 * up) * DEG;
+  ARGS[2] = 0.03 * Math.sin(ctx.time * 0.7);
+  ARGS[3] = 6 * DEG * hand;
+  trunkA(p);
+  p.chestPitch -= 6 * DEG * up;
+  p.headPitch = -30 * DEG * up + 10 * DEG * (1 - up);
+  p.lookWeight = 0.1;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  offHandDefaults(p);
+  // the hand from beside the thigh up onto the back of the head
+  shoulderOf(p, -1, _sh);
+  const oh = p.offHandPos;
+  oh.x = -0.04 + (0.19 - -0.04) * hand;
+  oh.y = -0.56 + (0.27 - -0.56) * hand;
+  oh.z = 0.06 + (-0.05 - 0.06) * hand;
+  oh.applyQuaternion(_cq).add(_sh);
+  _a.x = 0.6 * hand;
+  _a.y = -1 + (0.25 - -1) * hand;
+  _a.z = 0.1 + (0.65 - 0.1) * hand;
+  _a.applyQuaternion(_cq);
+  _b.x = 1 - 0.9 * hand;
+  _b.y = -0.75 * hand;
+  _b.z = 0.1 + 0.4 * hand;
+  _b.applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.offHandQuat);
+  p.offPole.x = -1;
+  p.offPole.y = -0.3 + 0.8 * hand;
+  p.offPole.z = -0.5 + 0.6 * hand;
+}
+
+// Lost: eyes down on the strings, straightening them with the off hand
+// (the classic reset between points).
+function stringsPose(p, ctx) {
+  const t = ctx.dejectedTime;
+  const r = sm(t, 0.1, 0.6);
+  ARGS[0] = DIM.pelvisHeight - 0.025;
+  ARGS[1] = (4 + 4 * r) * DEG;
+  ARGS[2] = 0.03 * Math.sin(ctx.time * 0.6);
+  ARGS[3] = 4 * DEG * r;
+  trunkA(p);
+  p.headPitch = (14 + 20 * r) * DEG;
+  p.lookWeight = 0.1;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  if (r > 0) {
+    // racket up in front, face toward the eyes (chest space)
+    const rp = _c;
+    rp.x = 0.08;
+    rp.y = -0.18;
+    rp.z = 0.22;
+    rp.applyQuaternion(_cq).add(_cp);
+    N[0] = r;
+    vLerp(p.racketPos, rp);
+    _a.x = -0.35;
+    _a.y = 0.45;
+    _a.z = 0.82;
+    _a.applyQuaternion(_cq);
+    _b.x = 0.1;
+    _b.y = 0.85;
+    _b.z = -0.5;
+    _b.applyQuaternion(_cq);
+    quatFromYZ(_a, _b, _q);
+    N[0] = r;
+    qSlerp(p.racketQuat, _q);
+    p.hitPole.x = 0.6;
+    p.hitPole.y = -1;
+    p.hitPole.z = -0.3 - 0.7 * (1 - r);
+  }
+  offHandDefaults(p);
+  // the fingers on the strings, straightening them (a small to and fro)
+  const strum = 0.018 * Math.sin(t * 6.5) * sm(t, 0.7, 0.9);
+  const oh = p.offHandPos;
+  shoulderOf(p, -1, _sh);
+  oh.x = -0.02;
+  oh.y = -0.55;
+  oh.z = 0.08;
+  oh.applyQuaternion(_cq).add(_sh);
+  _c.x = -0.08 + strum;
+  _c.y = 0.07 + 0.5 * strum;
+  _c.z = 0.5;
+  _c.applyQuaternion(_cq).add(_cp);
+  N[0] = r;
+  vLerp(oh, _c);
+  _a.x = -0.35 * r;
+  _a.y = -1 + 1.45 * r;
+  _a.z = 0.1 + 0.72 * r;
+  _a.applyQuaternion(_cq);
+  _b.x = 1 - 1.1 * r;
+  _b.y = -0.85 * r;
+  _b.z = 0.5 * r;
+  _b.applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.offHandQuat);
+  p.offPole.x = -1;
+  p.offPole.y = -0.6;
+  p.offPole.z = -0.2;
+}
+
+// Fist pump with the off hand: two pumps then a clenched hold, repeating.
+function fistPumpPose(p, ctx) {
+  const t = ctx.celebrateTime % 2.6;
   // two sharp pumps (fist driven down to the hip), then a held fist
   // (pump(x) = exp(-((t - x) / 0.11)^2), written out)
   const k = Math.max(Math.exp(-(((t - 0.4) / 0.11) ** 2)), Math.exp(-(((t - 0.85) / 0.11) ** 2))) * (t < 1.3 ? 1 : 0);
@@ -359,7 +619,7 @@ export function celebratePose(p, ctx) {
 }
 
 // Dejected: head down, shoulders rounded, racket hanging, off hand on the hip.
-export function dejectedPose(p, ctx) {
+function slumpPose(p, ctx) {
   const sway = Math.sin(ctx.time * 0.7);
   ARGS[0] = DIM.pelvisHeight - 0.02;
   ARGS[1] = 4 * DEG;

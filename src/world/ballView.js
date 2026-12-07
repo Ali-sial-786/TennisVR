@@ -142,7 +142,7 @@ export class BallView {
     if (scene) scene.add(this.group);
 
     const map = feltTexture();
-    this.material = new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.32 });
+    this.material = new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.32, toneMapped: false }); // display-space colour: the ball's readability is tuned, the grade never touches it
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(BALL.radius, 24, 16), this.material);
     this.mesh.name = 'ball';
     this.group.add(this.mesh);

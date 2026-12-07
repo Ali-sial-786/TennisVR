@@ -266,7 +266,7 @@ export function chooseIntent(s, intent) {
   }
   // direction: profile weights, then "away from the opponent" if they are off-centre
   let dir = pickIndex(rng, dirs);
-  if (kind !== 'defend' && Math.abs(s.opp.x) > 1.0 && rng() < prof.awayRate) dir = 3;
+  if (kind !== 'defend' && Math.abs(s.opp.x) > 1.0 && rng() < prof.awayRate && (kind !== 'neutral' || pressure < prof.awayPressure)) dir = 3;
   if (dirs.length === 4 && dir === 3 && Math.abs(s.opp.x) <= 0.3) dir = 0;
   const tx = targetX(dir, C.x, margin, s);
   const tz = zo * (COURT.halfLength - depth);

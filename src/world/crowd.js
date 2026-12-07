@@ -1,4 +1,4 @@
-// The crowd: one InstancedMesh of 64-triangle seated spectators. Shirt
+// The crowd: one InstancedMesh of 62-triangle seated spectators. Shirt
 // colour comes from instanceColor; skin, hair, hat and trouser colours from
 // per-instance attributes picked per vertex by a "part" id. Per instance the
 // vertex shader also poses the figure (lean, head turned toward the play,
@@ -58,8 +58,14 @@ function personGeometry({ lite = false } = {}) {
   const n = new THREE.Vector3();
   const nm = new THREE.Matrix3();
   const c0 = new THREE.Vector3();
-  // smooth: per-vertex normals from the shape's centre (a round head)
-  function add(geo, matrix, partFn, arm, body, smooth = false) {
+  // smooth: per-vertex normals from the shape's centre (a round head).
+  // round: [axis, k] bends a box's flat face normals out from its local
+  // axis ('x' | 'y' | 'z') by k, so a limb or a torso shades round across its
+  // faces instead of in flat steps (the same triangles; it stops the front
+  // rows reading as stacked boxes up close)
+  const ln = new THREE.Vector3();
+  const rd = new THREE.Vector3();
+  function add(geo, matrix, partFn, arm, body, smooth = false, round = null) {
     const g = geo.index ? geo.toNonIndexed() : geo;
     const p = g.attributes.position;
     const no = g.attributes.normal;
@@ -73,7 +79,15 @@ function personGeometry({ lite = false } = {}) {
       for (let k = 0; k < 3; k++) {
         v.fromBufferAttribute(p, i + k).applyMatrix4(matrix);
         if (smooth) n.subVectors(v, c0).normalize();
-        else n.fromBufferAttribute(no, i + k).applyMatrix3(nm).normalize();
+        else if (round) {
+          ln.fromBufferAttribute(no, i + k);
+          rd.fromBufferAttribute(p, i + k);
+          if (round[2]) rd.sub(round[2]); // the axis' offset in local space
+          rd[round[0]] = 0;
+          if (round[3]) rd.divide(round[3]); // cross-section half-sizes
+          if (rd.lengthSq() > 1e-10) ln.addScaledVector(rd.normalize(), round[1]);
+          n.copy(ln.normalize()).applyMatrix3(nm).normalize();
+        } else n.fromBufferAttribute(no, i + k).applyMatrix3(nm).normalize();
         pos.push(v.x, v.y, v.z);
         nor.push(n.x, n.y, n.z);
         info.push(pt, arm, body);
@@ -99,7 +113,7 @@ function personGeometry({ lite = false } = {}) {
     m.makeBasis(bx.clone().multiplyScalar(w), by.clone().multiplyScalar(len), bz.clone().multiplyScalar(d));
     m.setPosition(a.clone().add(b).multiplyScalar(0.5));
     const outer = bx.x * arm > 0 ? 0 : 1; // the +x or -x face points away from the body
-    add(unitBox([2, 3, 5, 1 - outer]), m, part, arm, body);
+    add(unitBox([2, 3, 5, 1 - outer]), m, part, arm, body, false, ['y', 0.75]);
   };
   // torso: tapered box, narrow at the top so the upper arms make the
   // shoulders; no back or bottom (lite: no top either: the head and the
@@ -113,7 +127,7 @@ function personGeometry({ lite = false } = {}) {
     tp.setZ(i, tp.getZ(i) * (top ? 0.17 : 0.22) + (top ? -0.22 : -0.19));
   }
   torso.computeVertexNormals();
-  add(torso, m.identity(), 0, 0, 1);
+  add(torso, m.identity(), 0, 0, 1, false, ['y', 0.7, new THREE.Vector3(0, 0, -0.205), new THREE.Vector3(0.3, 1, 0.19)]);
   const [hx, hy, hz] = HEAD_PIVOT;
   // head: smooth-shaded; top faces are the crown (hat or hair), the back
   // is hair, the front is the face. Full: icosahedron (20); lite: octahedron (8).
@@ -159,9 +173,9 @@ function personGeometry({ lite = false } = {}) {
   }
   // thighs (both legs as one block): top and front; shins: front
   m.compose(t.set(0, 0.52, 0.06), q.identity(), s.set(0.3, 0.13, 0.46));
-  add(unitBox([0, 1, 3, 5]), m, 3, 0, 0);
+  add(unitBox([0, 1, 3, 5]), m, 3, 0, 0, false, ['z', 0.5]);
   m.compose(t.set(0, 0.26, 0.27), q.identity(), s.set(0.27, 0.48, 0.11));
-  add(unitBox([0, 1, 2, 3, 5]), m, 3, 0, 0);
+  add(unitBox([0, 1, 2, 3, 5]), m, 3, 0, 0, false, ['y', 0.5]);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
@@ -183,6 +197,7 @@ uniform vec3 uHazeRange;
 uniform vec3 uLook; // where the play is (the ball), smoothed on the CPU
 uniform vec3 uLookSlow; // the same, slower: some people lag a little
 varying vec2 vLight;
+varying float vOpen;
 varying float vHaze;
 varying vec3 vFaceP;
 varying float vFace;
@@ -215,9 +230,15 @@ float crowdHeadYaw() {
   return yaw * (1.0 - uCheer * iAnim.y * 0.6);
 }
 `;
+// The sky and bounce light a seated person gets comes from the open bowl in
+// front of and above them (behind is the stand and the roof), so the
+// ambient is stronger on the faces toward the court: front 1.1, sides 0.8,
+// back 0.5. The bodies then model round in the shade instead of reading as
+// flat-lit boxes (the hemisphere alone only tells up from down).
 const crowdVertNormal = /* glsl */ `
 #include <beginnormal_vertex>
 if (cInfo.z > 1.5) objectNormal = rotY(objectNormal, crowdHeadYaw());
+vOpen = 0.8 + 0.3 * objectNormal.z + 0.1 * objectNormal.y;
 `;
 const crowdVertMotion = /* glsl */ `
 #include <begin_vertex>
@@ -353,7 +374,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       .replace('#include <color_vertex>', crowdVertColor)
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uHaze;\nvarying vec2 vLight;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying vec3 vCrown;\n' + FACE_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform vec3 uHaze;\nvarying vec2 vLight;\nvarying float vOpen;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying vec3 vCrown;\n' + FACE_GLSL)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -365,10 +386,10 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
           diffuseColor.rgb = mix(diffuseColor.rgb, vCrown, hl);
         }`,
       )
-      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vLight.x;\nreflectedLight.indirectDiffuse *= vLight.y;\n#include <aomap_fragment>')
+      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vLight.x;\nreflectedLight.indirectDiffuse *= vLight.y * vOpen;\n#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-crowd-v3';
+  mat.customProgramCacheKey = () => 'tennis-crowd-v4';
 
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.name = 'crowd';

@@ -47,7 +47,8 @@ export const GAME = Object.freeze({
   maxDt: 1 / 30, // a longer frame is clamped (slow motion beats tunnelling)
   hitCooldown: 0.1, // s between two racket contacts
   pointOver: 2.6, // s from the decision to the next point
-  gameOver: 4.0, // ... after a game / set
+  gameOver: 4.0, // ... after a game
+  setBreak: 8.0, // ... after a set that is not the last, with a person playing (the set-break card; A / X skips it)
   faultPause: 1.5, // s before the second serve
   letPause: 1.5,
   exhibitionRestart: 10, // s after match point before the exhibition starts again
@@ -544,6 +545,7 @@ export class TennisGame {
       racketSpeed: racketV.length() * this.swingScale,
       stroke: null,
       human: true,
+      face: Math.abs(contact.normalLocal.z) > 0.3 ? Math.sign(contact.normalLocal.z) : 0, // the racket face the ball met (+1: +Z, -1: -Z, 0: the frame's edge); forehandSign() says which is the palm side
       assist: assisted ? this.lastAssist : null,
     });
   }
@@ -596,6 +598,7 @@ export class TennisGame {
       quality: info.quality,
       sting: info.sting ?? 0,
       offCentre: info.offCentre ?? 0,
+      face: info.face ?? 0,
       racketSpeed: info.racketSpeed ?? 0,
       serve,
       stroke: info.stroke,
@@ -1025,7 +1028,7 @@ export class TennisGame {
       } else if (set) {
         this._emit({ type: 'call', text: 'SET', sub: `${this.names[set.winner]} ${set.games[set.winner === NEAR ? 0 : 1]}–${set.games[set.winner === NEAR ? 1 : 0]}`, tone: 'good', seconds: 2.4 });
         excitement = Math.max(excitement, 0.9);
-        this._overTime = GAME.gameOver;
+        this._overTime = this.nearIsHuman ? GAME.setBreak : GAME.gameOver;
       } else if (game) {
         const g = game.games;
         this._emit({ type: 'call', text: game.broken ? 'BREAK' : 'GAME', sub: `${this.names[game.winner]} · ${g[0]}–${g[1]}`, tone: 'good', seconds: 2.0 });

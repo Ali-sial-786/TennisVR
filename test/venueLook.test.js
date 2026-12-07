@@ -107,8 +107,9 @@ test('venue: the whole merged venue within its budget; only roof parts are self-
   }
   // the merged venue (stands, roof, furniture, people): 20.1k triangles on
   // both tiers before the smooth people and the roof structure, 27.6k /
-  // 24.1k after. The crowd is instanced separately (venueUi.test.js).
-  assert.ok(counts.high <= 29000, `high ${counts.high}`);
+  // 24.1k after; 30.9k / 24.8k with the shaped furniture (furniture.js,
+  // venueGrade.test.js). The crowd is instanced separately (venueUi.test.js).
+  assert.ok(counts.high <= 31500, `high ${counts.high}`);
   assert.ok(counts.low <= 25000, `low ${counts.low}`);
   assert.ok(counts.low < counts.high);
   assert.ok(ROOF.inner > 0);

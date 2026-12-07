@@ -10,7 +10,8 @@
 import * as THREE from 'three';
 import { COURT, NET, SURFACES, netHeightAt } from '../core/constants.js';
 import { makeRng, makeCanvas, canvasTexture, blob, grainPattern, hex, fbmTile } from './textures.js';
-import { WALL, shadowOffset, UMPIRE, BENCHES, LINE_CHAIRS, SPEED_BOARD, SPEED_BOARD_YAW } from './layout.js';
+import { WALL, shadowOffset, SPEED_BOARD, SPEED_BOARD_YAW } from './layout.js';
+import { furnitureShadows } from './furniture.js';
 import { occluders, projectToGround, SHADOW_LEVEL } from './sunlight.js';
 import { paintWordmark } from './branding.js';
 
@@ -25,9 +26,15 @@ const L = WALL.z;
 // broad satin highlight (acrylic most, clay least) broken up by the wear
 // map, and the back-scatter brightening around the antisolar point (your
 // own shadow's direction) that rough clay and grass show.
+// Contact occlusion baked in the shadow texture's B channel: `wall` at the
+// foot of every windscreen fading out over `band` metres, and the share of
+// the sun it also takes (`sun`), so the court reads as meeting the walls and
+// the furniture standing on it, in sun as well as in shade.
+export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
+
 export const SURFACE_LOOK = Object.freeze({
   hard: { detailScale: 2.6, detail: 0.07, detail2: 0.022, lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04] },
-  clay: { detailScale: 1.4, detail: 0.22, detail2: 0.1, lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12] },
+  clay: { detailScale: 1.4, detail: 0.15, detail2: 0.08, lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12] },
   grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14] },
 });
 
@@ -103,8 +110,9 @@ const groundFragLight = /* glsl */ `
 {
   vec2 suv = vec2((vCourt.x + uHalf.x) / (2.0 * uHalf.x), 1.0 - (vCourt.y + uHalf.y) / (2.0 * uHalf.y));
   vec3 sh = texture2D(uShadow, suv).rgb;
-  reflectedLight.directDiffuse *= sh.r;
-  reflectedLight.indirectDiffuse *= sh.g;
+  // B: contact occlusion, all of the sky and part of the sun
+  reflectedLight.directDiffuse *= sh.r * mix(1.0, sh.b, ${CONTACT.sun.toFixed(2)});
+  reflectedLight.indirectDiffuse *= sh.g * sh.b;
   // the sun on the surface: a broad satin highlight, uneven with wear, and
   // the back-scatter glow around the antisolar point; only where the baked
   // sun reaches (sh.r), so both agree with the painted shadows
@@ -322,7 +330,7 @@ function paintClay(g, s, rng) {
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = grainPattern(g, 128, rng, 0.14);
+  g.fillStyle = grainPattern(g, 128, rng, 0.07); // was 0.14: 2 cm blotches up close
   g.fillRect(0, 0, g.canvas.width, g.canvas.height);
   g.restore();
 }
@@ -416,7 +424,7 @@ function paintDetail(id) {
       }
     }
     for (let i = 0; i < N * N; i++) fine[i] = 0.5 + (t[i] - 0.5) * 2.2;
-    for (let k = 0; k < 900; k++) {
+    for (let k = 0; k < 600; k++) {
       const x = Math.floor(rng() * N);
       const y = Math.floor(rng() * N);
       const v = rng() < 0.5 ? 0.95 : 0.1;
@@ -565,21 +573,9 @@ function paintShadows(quality, casters = []) {
     g.closePath();
     g.fill();
   };
-  const U = UMPIRE;
-  const ux0 = U.x - U.width / 2;
-  const ux1 = U.x + U.width / 2;
-  const uz0 = U.z - U.depth / 2;
-  const uz1 = U.z + U.depth / 2;
-  for (const [lx, lz] of [[ux0, uz0], [ux1, uz0], [ux0, uz1], [ux1, uz1]]) box(lx - 0.03, lx + 0.03, lz - 0.03, lz + 0.03, 0, U.seatY, 0.25);
-  box(ux0, ux1, uz0, uz1, 1.0, 1.8, 0.3); // front panel + platform
-  box(ux0 - 0.05, ux0 + 0.15, uz0, uz1, U.seatY, U.seatY + 0.9, 0.2); // back + umpire
-  box(ux0 - 0.15, ux1 + 0.1, uz0 - 0.15, uz1 + 0.15, U.seatY + 1.3, U.seatY + 1.4, 0.2); // shade
-  for (const b of BENCHES) {
-    box(b.x - 0.25, b.x + 0.25, b.z - b.length / 2, b.z + b.length / 2, 0.0, 0.48, 0.3);
-    box(b.x - 0.3, b.x - 0.22, b.z - b.length / 2, b.z + b.length / 2, 0.45, 1.0, 0.35);
-    box(b.x - 0.45, b.x + 0.45, b.z - b.length / 2 - 0.2, b.z + b.length / 2 + 0.2, 2.1, 2.15, 0.35); // canopy
-  }
-  for (const lc of LINE_CHAIRS) box(lc.x - 0.25, lc.x + 0.25, lc.z - 0.25, lc.z + 0.25, 0, 0.95, 0.4);
+  // the umpire chair, benches, coolers, racks and line chairs (furniture.js)
+  const furn = furnitureShadows();
+  for (const [x0, x1, z0, z1, h0, h1, v] of furn.boxes) box(x0, x1, z0, z1, h0, h1, v);
   {
     // the speed display: a turned panel on a post
     const S = SPEED_BOARD;
@@ -646,11 +642,37 @@ function paintShadows(quality, casters = []) {
     blob(g, sx * NET.postX, 0, 0.18, 0.18, 'rgba(255,128,255,A)', 0.9);
   }
   blur(0.2);
-  g.fillStyle = ao(0.55);
-  g.fillRect(ux0 - 0.05, uz0 - 0.05, U.width + 0.1, U.depth + 0.1);
-  for (const b of BENCHES) g.fillRect(b.x - 0.32, b.z - b.length / 2 - 0.05, 0.62, b.length + 0.1);
-  for (const lc of LINE_CHAIRS) g.fillRect(lc.x - 0.25, lc.z - 0.25, 0.5, 0.5);
+  for (const [x, z, rx, rz, v] of furn.contact) {
+    g.fillStyle = ao(Math.min(0.8, v + 0.05));
+    g.fillRect(x - rx - 0.05, z - rz - 0.05, 2 * rx + 0.1, 2 * rz + 0.1);
+  }
   for (const c of casters) blob(g, c.x, c.z, c.r * 1.6, c.r * 1.6, 'rgba(255,150,255,A)', 0.8);
+
+  // --- contact occlusion (B): the tight darkening where things meet the
+  // ground, which dims the sun as well as the sky (groundFragLight): a band
+  // along the foot of every wall, and soft patches under the furniture, the
+  // net posts and the people on court
+  const contact = (v, a = 1) => `rgba(255,255,${Math.round(v * 255)},${a})`;
+  blur(0);
+  const cd = CONTACT.band;
+  for (const [x0, z0, x1, z1, w, h] of [
+    [-W, 0, -W + cd, 0, -W - 0.1, -L - 0.1],
+    [W, 0, W - cd, 0, W - cd, -L - 0.1],
+    [0, -L, 0, -L + cd, -W - 0.1, -L - 0.1],
+    [0, L, 0, L - cd, -W - 0.1, L - cd],
+  ]) {
+    gr = g.createLinearGradient(x0, z0, x1, z1);
+    gr.addColorStop(0, contact(CONTACT.wall));
+    gr.addColorStop(0.45, contact((1 + CONTACT.wall) / 2 + 0.12));
+    gr.addColorStop(1, contact(1));
+    g.fillStyle = gr;
+    if (x0 !== x1) g.fillRect(w, h, cd + 0.1, 2 * L + 0.2);
+    else g.fillRect(w, h, 2 * W + 0.2, cd + 0.1);
+  }
+  blur(0.12);
+  for (const [x, z, rx, rz, v] of furn.contact) blob(g, x, z, rx * 1.15, rz * 1.15, `rgba(255,255,${Math.round(v * 255)},A)`, 1);
+  for (const sx of [-1, 1]) blob(g, sx * NET.postX, 0, 0.13, 0.13, 'rgba(255,255,150,A)', 1);
+  for (const c of casters) blob(g, c.x, c.z, c.r * 1.1, c.r * 1.1, 'rgba(255,255,175,A)', 1);
   if (hasFilter) g.filter = 'none';
   g.globalCompositeOperation = 'source-over';
   return canvasTexture(c, { srgb: false, anisotropy: 4 });
@@ -704,7 +726,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       .replace('#include <map_fragment>', groundFragMap)
       .replace('#include <aomap_fragment>', groundFragLight);
   };
-  mat.customProgramCacheKey = () => 'tennis-ground-v2';
+  mat.customProgramCacheKey = () => 'tennis-ground-v3';
   mat.userData.textures = [uniforms.uShadow.value];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'court';

@@ -45,6 +45,7 @@ import * as THREE from 'three';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { NEAR, FAR } from './core/constants.js';
 import { createWorld } from './world/world.js';
+import { applyGrade } from './world/grade.js';
 import { XRInput } from './player/xrInput.js';
 import { ControllerWatch } from './player/controllerWatch.js';
 import { Vignette, FadeScreen } from './player/comfort.js';
@@ -130,8 +131,7 @@ let pixelRatio = deskGov.tier.pixelRatio;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('capture') });
 renderer.setPixelRatio(pixelRatio); // the device's ratio capped at 2 (or lower, see the desktop governor)
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NoToneMapping;
+applyGrade(renderer); // sRGB output + the venue's highlight roll-off, in-shader (also in XR); UI materials opt out
 renderer.shadowMap.enabled = false;
 renderer.xr.enabled = true;
 // all three are read by WebXRManager.setSession, so they must be set before
@@ -761,9 +761,14 @@ function xrFrame(dt, frame, refSpace) {
     const pointer = first && first.tracked && first.aim.valid ? first : second && second.tracked && second.aim.valid ? second : null;
     const aim = pointer ? xrShell.loco.poseToWorld(pointer.aim, _aim) : null;
     pause.tick();
-    const id = menu.update(aim, !!(pointer && pointer.pressed.trigger));
+    const id = menu.update(aim, !!(pointer && pointer.pressed.trigger), dt);
     if (menu.hoverChanged && menu.hoveredId && pointer) input.pulse(pointer.handedness, 0.12, 10);
-    if (id) onMenuAction(id, menu.clickDir);
+    if (id) {
+      // a press: a click and a firmer tick (the button depresses on the panel)
+      audio.click(true);
+      if (pointer) input.pulse(pointer.handedness, 0.24, 14);
+      onMenuAction(id, menu.clickDir);
+    }
     else if (pause.page === 'align' && racketHand && racketHand.pressed.trigger && (pointer !== racketHand || !menu.hoveredId)) captureAlignment(racketHand);
   } else {
     // A / X: re-centre to the current spot, skip the wait after a point
@@ -1010,6 +1015,7 @@ function onFrame(timeMs, frame) {
         }
       } else desktopFrame(dt);
     }
+    if (!frame && previewDue > 0 && --previewDue === 0) snapVrPreview();
     r0 = performance.now();
     renderer.render(scene, camera);
   } catch (err) {
@@ -1275,6 +1281,63 @@ if (!('xr' in navigator)) {
       setXrState('unsupported', 'No VR headset is connected to this browser, so a CPU match plays behind this panel instead.');
     })
     .catch(() => setXrState('unsupported'));
+}
+
+// The "Play it on your Quest" card's still of the headset's view: once, a
+// few seconds in, the scene drawn from a player's eyes at the near baseline
+// (the exhibition's near player hidden, your racket in front of you) into a
+// corner of the canvas, copied to the card's own 2D canvas, and drawn over
+// by the frame's own render straight after. One extra render, once.
+let previewDue = FAKE_XR ? 0 : 150; // frames until the still is taken
+const _pvM = new THREE.Matrix4();
+const _pvQ = new THREE.Quaternion();
+const _pvE = new THREE.Euler();
+function snapVrPreview() {
+  const el = document.getElementById('vr-preview');
+  const fig = document.getElementById('vr-preview-fig');
+  const xr = document.body.dataset.xr;
+  if (!el || !fig || mode !== 'exhibition' || renderer.xr.isPresenting || xr === 'ok' || xr === 'checking') return;
+  const cv = renderer.domElement;
+  const w = el.width;
+  const h = el.height;
+  // a narrow (phone) canvas takes the still smaller and scales it up
+  const k = Math.min(1, cv.width / w, cv.height / h);
+  const rw = Math.floor(w * k);
+  const rh = Math.floor(h * k);
+  if (rw < 160) return;
+  const cam = new THREE.PerspectiveCamera(62, w / h, 0.03, 250);
+  cam.position.set(0.3, 1.66, 12.6);
+  cam.lookAt(-0.2, 0.95, -2);
+  cam.updateMatrixWorld();
+  const pr = renderer.getPixelRatio();
+  const near = presenter.nearBody.group.visible;
+  const racket = presenter.racket;
+  const racketShown = racket.visible;
+  presenter.nearBody.group.visible = false;
+  // the racket in your right hand, low and to the right, head up and forward
+  _pvQ.setFromEuler(_pvE.set(-0.55, -0.35, -0.5));
+  _pvM.compose(cam.position.clone().add(new THREE.Vector3(0.3, -0.62, -0.42).applyQuaternion(cam.quaternion)), cam.quaternion.clone().multiply(_pvQ), new THREE.Vector3(1, 1, 1));
+  const saved = racket.matrix.clone();
+  racket.matrix.copy(_pvM);
+  racket.matrixWorldNeedsUpdate = true;
+  racket.visible = true;
+  try {
+    renderer.setScissorTest(true);
+    renderer.setScissor(0, 0, rw / pr, rh / pr);
+    renderer.setViewport(0, 0, rw / pr, rh / pr);
+    renderer.render(scene, cam);
+    const g = el.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(cv, 0, cv.height - rh, rw, rh, 0, 0, w, h);
+    fig.hidden = false;
+  } finally {
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, cv.width / pr, cv.height / pr);
+    presenter.nearBody.group.visible = near;
+    racket.matrix.copy(saved);
+    racket.matrixWorldNeedsUpdate = true;
+    racket.visible = racketShown;
+  }
 }
 
 // desktop sound starts on the first click or key (browsers require a gesture)

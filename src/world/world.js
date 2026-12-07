@@ -21,15 +21,17 @@ import { createSky } from './sky.js';
 import { createMarks } from './marks.js';
 import { createAtlas, PLAIN_UV } from './branding.js';
 import { SUN_DIR } from './layout.js';
+import { LIGHT, bounceColor } from './grade.js';
 
 export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) {
   const group = new THREE.Group();
   group.name = 'world';
   if (scene) scene.add(group);
 
-  // ---- light: sky/ground hemisphere + one sun, no shadows
-  const hemi = new THREE.HemisphereLight(0xd7e6f7, 0x5d6b52, 1.2);
-  const sun = new THREE.DirectionalLight(0xfff2de, 2.75);
+  // ---- light: sky/ground hemisphere (its ground colour is the court's
+  // bounce, per surface) + one sun, no shadows; the tone curve is grade.js
+  const hemi = new THREE.HemisphereLight(LIGHT.sky, LIGHT.ground, LIGHT.skyIntensity);
+  const sun = new THREE.DirectionalLight(LIGHT.sun, LIGHT.sunIntensity);
   sun.position.set(SUN_DIR.x * 50, SUN_DIR.y * 50, SUN_DIR.z * 50);
   sun.castShadow = false;
   group.add(hemi, sun, sun.target);
@@ -83,6 +85,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
     court.setSurface(id);
     const look = SURFACE_LOOK[id];
     stadium.windscreens.material.color.set(look.windscreen);
+    bounceColor(id, hemi.groundColor);
     venueMat.uniforms.uAccent.value.set(look.accent);
     marks.setSurface(id);
   }

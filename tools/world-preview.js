@@ -2,11 +2,13 @@
 // &quality=high|low &view=baseline|broadcast|net|lines|crowd|ball|chair
 // &cheer=1 &clean=1 (hide stats) &ball=x,y,z (pin the ball). Orbit with the mouse.
 // views also: wall (back-wall branding), people (corner officials/media),
-// tunnel, roof, stand (crowd close-up), vr (headset-wide from the baseline).
+// tunnel, roof, stand (crowd close-up), vr (headset-wide from the baseline),
+// bench (players' bench), umpire (umpire chair from the court).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createWorld } from '../src/world/world.js';
 import { BallView } from '../src/world/ballView.js';
+import { applyGrade } from '../src/world/grade.js';
 
 const q = new URLSearchParams(location.search);
 const surface = q.get('surface') || 'hard';
@@ -16,6 +18,7 @@ if (q.get('clean')) document.body.classList.add('clean');
 
 const renderer = new THREE.WebGLRenderer({ antialias: q.get('aa') !== '0' });
 renderer.setPixelRatio(1);
+if (q.get('grade') !== '0') applyGrade(renderer); // ?grade=0: the old untone-mapped look
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -46,7 +49,7 @@ if (q.get('sun')) world.lights.sun.intensity = +q.get('sun');
   g.fillText('Serve 187 km/h', 40, 440);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  const board = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map: t }));
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map: t, toneMapped: false }));
   world.scoreboard.add(board);
 }
 
@@ -79,6 +82,9 @@ const views = {
   far: { pos: [0, 1.7, -12.6], look: [0, 0.8, 0], fov: 75 },
   top: { pos: [0, 45, 0.01], look: [0, 0, 0], fov: 60 },
   side: { pos: [3.2, 1.3, -1.2], look: [1.2, 0.7, -2.4], fov: 55 },
+  bench: { pos: [-5.2, 1.6, 5.6], look: [-8.1, 0.8, 1.6], fov: 55 }, // players' bench, cooler, towel rack
+  overhead: { pos: [-7.2, 7.5, 0.01], look: [-7.2, 0, 0], fov: 55 }, // the chair and benches from above (baked contact shadows)
+  umpire: { pos: [-4.6, 1.7, -2.8], look: [-7.4, 1.7, 0.2], fov: 55 }, // the umpire chair from the far court
 };
 const v = views[view] || views.baseline;
 camera.position.fromArray(v.pos);

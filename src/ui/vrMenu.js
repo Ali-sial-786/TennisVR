@@ -30,16 +30,29 @@
 // The title block: the logo, the page title under it and, on the right, a
 // status of up to two lines (the session so far: "Aces 2–0 · winners 5–3 ·
 // top serve 131 km/h"), so the buttons keep every row of the page.
+//
+// Every button row has an icon (src/ui/icons.js: ICON_FOR by item id, or
+// item.icon) in one line weight, left of its label.
+//
+// Feedback: the hovered row lights up (a repaint, only when the hover
+// changes), the caller adds a haptic tick on a hover change and a click
+// sound and a firmer tick on a press (main.js). A press "depresses" the
+// button: for PRESS.s the panel's shader shrinks the pressed rect's content
+// by PRESS.shrink about its centre and darkens it (two uniforms, no
+// repaint, no upload), then lets it spring back.
 import * as THREE from 'three';
 import { roundRect } from './scoreboard.js';
+import { FONT, COLORS } from './theme.js';
+import { drawIcon, ICON_FOR } from './icons.js';
 
 export const MENU_PX = 1024;
 export const MENU_SIZE = 0.9; // m, square panel
 const PX = MENU_PX;
 const SIZE = MENU_SIZE;
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
-const ACCENT = '#d9f23e';
-const ACCENT_INK = '#10160a';
+const ACCENT = COLORS.accent;
+const ACCENT_INK = COLORS.accentInk;
+export const PRESS = Object.freeze({ down: 0.05, up: 0.17, shrink: 0.045, darken: 0.24 });
+const ICON_GAP = 58; // px the label moves right for its icon
 
 const TOP = 196; // px reserved for the title block
 const BOTTOM = 92; // px reserved for the footer hint
@@ -71,10 +84,16 @@ export class VRMenu {
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 4;
 
-    this.panel = new THREE.Mesh(
-      new THREE.PlaneGeometry(SIZE, SIZE),
-      new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, toneMapped: false, depthWrite: false }),
-    );
+    // the press: a rect (canvas uv) whose content shrinks and darkens
+    this.pressUniforms = { uPress: { value: 0 }, uPressRect: { value: new THREE.Vector4(0, 0, 0, 0) } };
+    const panelMat = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, toneMapped: false, depthWrite: false });
+    panelMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uPress = this.pressUniforms.uPress;
+      shader.uniforms.uPressRect = this.pressUniforms.uPressRect;
+      shader.fragmentShader = 'uniform float uPress;\nuniform vec4 uPressRect;\n' + shader.fragmentShader.replace('#include <map_fragment>', PRESS_MAP_FRAGMENT);
+    };
+    panelMat.customProgramCacheKey = () => 'tennis-vrmenu-press-v1';
+    this.panel = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), panelMat);
     this.panel.renderOrder = 990;
 
     // laser: a thin box spanning z in [-1, 0], scaled along z to the hit distance
@@ -123,6 +142,8 @@ export class VRMenu {
     this.hoveredId = null;
     this.hoverChanged = false; // true on the frame the hovered item (or part) changed (for a haptic tick)
     this.clickDir = 0; // direction of the last click: -1 / +1 (choices and steppers)
+    this.pressT = -1; // s since the last press (-1: none animating)
+    this.presses = 0;
     this.isOpen = false;
     this.dirty = true;
     this.setItems(items);
@@ -180,6 +201,8 @@ export class VRMenu {
   close() {
     this.isOpen = false;
     this.object3D.visible = false;
+    this.pressT = -1;
+    this.pressUniforms.uPress.value = 0;
     this.hover = -1;
     this.hoverPart = 0;
     this.hoveredId = null;
@@ -187,10 +210,12 @@ export class VRMenu {
 
   // aimPoseWorld: {position, quaternion} of the pointing controller's aim
   // space (world) or null. Returns the id of the item clicked this frame
-  // (and sets clickDir for choices and steppers).
-  update(aimPoseWorld, triggerPressed = false) {
+  // (and sets clickDir for choices and steppers). dt: the frame time (the
+  // press animation).
+  update(aimPoseWorld, triggerPressed = false, dt = 1 / 72) {
     this.hoverChanged = false;
     if (!this.isOpen) return null;
+    this._animatePress(dt);
     if (!aimPoseWorld) {
       this.laser.visible = false;
       this.cursor.visible = false;
@@ -241,7 +266,47 @@ export class VRMenu {
       if (part === 0) return null;
       this.clickDir = part;
     } else this.clickDir = it.kind === 'choice' ? (part < 0 ? -1 : 1) : 0;
+    this._press(idx, it.kind === 'stepper' ? part : 0);
     return it.id;
+  }
+
+  // Start the press animation on item i (a stepper's − / + button: part).
+  _press(i, part) {
+    const r = this.rects[i];
+    let x = r.x;
+    let y = r.y;
+    let w = r.w;
+    let h = r.h;
+    if (part !== 0) {
+      const g = stepperGeometry(r);
+      const bh = Math.min(r.h - 14, 84);
+      x = part < 0 ? g.minusX : g.plusX;
+      y = r.y + (r.h - bh) / 2;
+      w = STEP_BTN;
+      h = bh;
+    }
+    // canvas px -> texture uv (the canvas is flipped: v = 1 at its top)
+    this.pressUniforms.uPressRect.value.set(x / PX, 1 - (y + h) / PX, (x + w) / PX, 1 - y / PX);
+    this.pressT = 0;
+    this.presses++;
+    this.pressUniforms.uPress.value = 0;
+  }
+
+  _animatePress(dt) {
+    if (this.pressT < 0) return;
+    this.pressT += Math.max(0, dt);
+    const t = this.pressT;
+    let v;
+    if (t < PRESS.down) v = t / PRESS.down;
+    else {
+      const k = Math.min(1, (t - PRESS.down) / PRESS.up);
+      v = 1 - k * k * (3 - 2 * k);
+    }
+    if (t >= PRESS.down + PRESS.up) {
+      v = 0;
+      this.pressT = -1;
+    }
+    this.pressUniforms.uPress.value = v;
   }
 
   // Canvas px of an item's centre, or of its − (part -1) / + (part +1)
@@ -410,7 +475,7 @@ export class VRMenu {
   _paintText(g, it, r, lines) {
     g.textAlign = 'left';
     g.font = `600 ${TEXT_FONT}px ${FONT}`;
-    g.fillStyle = it.tone === 'good' ? ACCENT : it.tone === 'danger' ? '#ff8a80' : '#c9d3e0';
+    g.fillStyle = it.tone === 'good' ? ACCENT : it.tone === 'danger' ? COLORS.dangerInk : COLORS.other;
     for (let k = 0; k < lines.length; k++) g.fillText(lines[k], r.x + 12, r.y + 4 + TEXT_LINE / 2 + k * TEXT_LINE);
   }
 
@@ -421,21 +486,21 @@ export class VRMenu {
     // a stepper highlights only the − / + under the cursor; its row gets a soft glow
     const rowHot = hot && !stepper;
     if (rowHot) {
-      g.shadowColor = danger ? 'rgba(255, 92, 80, 0.55)' : 'rgba(217, 242, 62, 0.5)';
+      g.shadowColor = danger ? 'rgba(255, 122, 92, 0.55)' : 'rgba(217, 242, 62, 0.5)';
       g.shadowBlur = 28;
     }
-    g.fillStyle = rowHot ? (danger ? '#ff5c50' : ACCENT) : hot ? 'rgba(255,255,255,0.11)' : primary ? 'rgba(217, 242, 62, 0.14)' : 'rgba(255,255,255,0.065)';
+    g.fillStyle = rowHot ? (danger ? COLORS.danger : ACCENT) : hot ? 'rgba(255,255,255,0.11)' : primary ? 'rgba(217, 242, 62, 0.14)' : 'rgba(255,255,255,0.065)';
     roundRect(g, r.x, r.y, r.w, r.h, 24);
     g.fill();
     g.shadowBlur = 0;
     g.shadowColor = 'transparent';
     if (!rowHot) {
       g.lineWidth = 3;
-      g.strokeStyle = danger ? 'rgba(255, 92, 80, 0.55)' : primary || hot ? 'rgba(217, 242, 62, 0.5)' : 'rgba(255,255,255,0.1)';
+      g.strokeStyle = danger ? 'rgba(255, 122, 92, 0.55)' : primary || hot ? 'rgba(217, 242, 62, 0.5)' : 'rgba(255,255,255,0.1)';
       roundRect(g, r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3, 23);
       g.stroke();
     }
-    const ink = rowHot ? (danger ? '#ffffff' : ACCENT_INK) : danger ? '#ff8a80' : '#ffffff';
+    const ink = rowHot ? (danger ? '#ffffff' : ACCENT_INK) : danger ? COLORS.dangerInk : '#ffffff';
     const cy = r.y + r.h / 2 + 2;
     const fs = this._fontSize(r);
     g.textAlign = 'left';
@@ -450,8 +515,13 @@ export class VRMenu {
       valueW = Math.min(g.measureText(String(it.value)).width, r.w * 0.6) + (it.kind === 'choice' ? 44 + 30 + 24 : 24);
       g.font = `700 ${fs}px ${FONT}`;
     }
-    const labelMax = stepper ? r.w - 80 - (STEP_BTN * 2 + STEP_VALUE + 16) : r.w - 80 - valueW;
-    g.fillText(it.label, r.x + 40, cy, labelMax);
+    // the icon, then the label
+    const icon = it.icon || ICON_FOR[it.id] || 'dot';
+    const iconInk = rowHot ? ink : danger ? COLORS.dangerInk : primary ? ACCENT : 'rgba(217, 242, 62, 0.9)';
+    drawIcon(g, icon, r.x + 30 + fs * 0.44, cy - 1, fs * 0.44, iconInk);
+    const lx = r.x + 40 + ICON_GAP - 12;
+    const labelMax = stepper ? r.w - (lx - r.x) - 40 - (STEP_BTN * 2 + STEP_VALUE + 16) : r.w - (lx - r.x) - 40 - valueW;
+    g.fillText(it.label, lx, cy, labelMax);
 
     if (it.nav) {
       // a page link: one chevron on the right
@@ -499,6 +569,20 @@ export class VRMenu {
     drawChevron(g, rx - 44 - vw - 30, cy, fs * (back ? 0.42 : 0.32), rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)', true);
   }
 }
+
+// The panel's map lookup with the press: inside the pressed rect the
+// content is sampled from a slightly larger area (it shrinks toward the
+// rect's centre) and darkened, by uPress (0..1).
+const PRESS_MAP_FRAGMENT = /* glsl */ `
+#ifdef USE_MAP
+  float inR = step(uPressRect.x, vMapUv.x) * step(vMapUv.x, uPressRect.z) * step(uPressRect.y, vMapUv.y) * step(vMapUv.y, uPressRect.w) * step(0.001, uPress);
+  vec2 pc = 0.5 * (uPressRect.xy + uPressRect.zw);
+  vec2 pUv = mix(vMapUv, pc + (vMapUv - pc) * (1.0 + ${PRESS.shrink.toFixed(3)} * uPress), inR);
+  vec4 sampledDiffuseColor = texture2D( map, pUv );
+  sampledDiffuseColor.rgb *= 1.0 - ${PRESS.darken.toFixed(3)} * uPress * inR;
+  diffuseColor *= sampledDiffuseColor;
+#endif
+`;
 
 // x of a stepper row's − and + buttons
 function stepperGeometry(r) {

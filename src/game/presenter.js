@@ -39,12 +39,20 @@
 // glows warmer as it comes within reach of your racket hand (the ball
 // material's emissive uniforms: nothing drawn, nothing uploaded).
 //
-// Match summary: per-player stats (points won, winners, aces, double
-// faults, fastest serve, longest rally) are counted from the events; at
-// match point a card shows them for 8 s and the scoreboard's info strip
-// keeps a one-line version until the restart. Rally / serve practice keep
-// session bests instead, shown as a card when that practice is restarted or
-// left, and as a line on the pause menu (sessionLine()).
+// Match summary: per-player stats are counted from the events by
+// MatchStats (src/ui/matchStats.js: points, aces, double faults, winners,
+// unforced errors, first serves in, points won on the first and second
+// serve, break points, net points, the fastest serve, the longest rally).
+// At match point the end screen shows them (a winner banner, the score by
+// set, the two players compared with bars, the actions waiting for you; in
+// the headset it stays until you act, the exhibition's goes after 9 s) and
+// the scoreboard's info strip keeps a one-line version until the restart.
+// At the end of a set that is not the last, a smaller set-break card shows
+// the score in sets and five of the numbers (dropped if the next point
+// starts before it could be read). Rally / serve practice keep session
+// bests instead, shown as a card (one big number and its tiles) when that
+// practice is restarted or left, and as a line on the pause menu
+// (sessionLine()).
 import * as THREE from 'three';
 import { NEAR, FAR, BALL, kmh } from '../core/constants.js';
 import { SCOREBOARD, SIDE_BOARD } from '../world/layout.js';
@@ -57,6 +65,7 @@ import { Scoreboard } from '../ui/scoreboard.js';
 import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT } from '../ui/speedBoard.js';
 import { Callout } from '../ui/callout.js';
 import { formatSetting } from '../ui/settings.js';
+import { MatchStats } from '../ui/matchStats.js';
 
 export const TONES = Object.freeze({
   good: '#d9f23e',
@@ -109,13 +118,13 @@ const HAND_LOCAL = new THREE.Vector3(0, 0.1, 0); // the grip on the racket (RACK
 export const PLAYER_SHADOW_LEN = 1.75 * SHADOW_PER_M;
 const PLAYER_SHADOW_YAW = Math.atan2(SHADOW_DIR.x, SHADOW_DIR.z);
 
-const freshSide = () => ({ points: 0, aces: 0, doubleFaults: 0, winners: 0, errors: 0, fastest: 0, firstServes: 0, firstFaults: 0 });
-// first serves in, as a percentage ('–' before any)
-const firstInPct = (s) => (s.firstServes > 0 ? `${Math.round((100 * Math.max(0, s.firstServes - s.firstFaults)) / s.firstServes)}%` : '–');
-// What a card waiting for you says you can do (the headset's buttons).
-export const CARD_FOOTERS = Object.freeze({ matchOver: 'A / X  Play again   ·   B / Y  Menu' });
-// Point reasons that are not the loser's own error.
-const NOT_ERRORS = new Set(['ace', 'winner', 'service-winner', 'double-fault']);
+// What a card waiting for you says you can do (the headset's buttons): the
+// menu that B / Y opens at match point has Play again and Next opponent on top.
+export const CARD_FOOTERS = Object.freeze({ matchOver: 'A / X  Play again   ·   B / Y  Next opponent · Menu' });
+export const FINAL_ACTIONS = Object.freeze([
+  ['A / X', 'Play again'],
+  ['B / Y', 'Next opponent · Menu'],
+]);
 
 export class Presenter {
   // opts: {scene, world, audio, pulse(hand, intensity, ms), settings, quality}
@@ -223,12 +232,13 @@ export class Presenter {
     this.hintsLeft = SERVE_HINTS_PER_SESSION;
     this._hintArmed = false;
     // stats
-    this.match = { near: freshSide(), far: freshSide(), longestRally: 0, mode: 'match' };
+    this.match = new MatchStats();
+    this._matchStartedAt = 0;
     this.summaryLine = ''; // the scoreboard's info strip after match point
     this.lastCard = null; // the last summary card shown (for tests / debug)
     this.introEnabled = true; // a match card at the start of each headset match (main.js turns it off during the warm-up)
     this.session = { rallies: 0, bestRally: 0, serves: 0, servesIn: 0, bestServeKmh: 0, aces: 0 };
-    this._prac = { mode: '', rallies: 0, bestRally: 0, serves: 0, servesIn: 0, bestKmh: 0, aces: 0 };
+    this._prac = { mode: '', rallies: 0, bestRally: 0, totalRally: 0, serves: 0, servesIn: 0, bestKmh: 0, aces: 0 };
   }
 
   setGame(game) {
@@ -251,7 +261,9 @@ export class Presenter {
     // a new game object (session start / end): what came before isn't "left"
     const p = this._prac;
     p.mode = '';
-    p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+    p.rallies = p.bestRally = p.totalRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+    this.match.reset(game.mode);
+    this._matchStartedAt = this.time;
   }
 
   // The Play style changed (or a new game): the serve hint follows it.
@@ -555,6 +567,7 @@ export class Presenter {
     for (let i = 0; i < ev.length; i++) {
       const e = ev[i];
       if (this.onEvent) this.onEvent(e);
+      if (e.type !== 'restart') this.match.onEvent(e, game);
       switch (e.type) {
         case 'hit':
           this.counters.hits++;
@@ -582,8 +595,6 @@ export class Presenter {
           break;
         case 'serveSpeed':
           if (e.by === NEAR || e.by === FAR) {
-            this.match[e.by].fastest = Math.max(this.match[e.by].fastest, e.kmh);
-            if (e.serveNumber === 1) this.match[e.by].firstServes++;
             const you = e.by === NEAR && game.nearIsHuman;
             this.speedBoard.set(serveReadout(e.kmh, e.serveNumber, boardName(game.names && game.names[e.by], you)));
           }
@@ -593,6 +604,9 @@ export class Presenter {
           break;
         case 'matchOver':
           this._matchCard(game, e);
+          break;
+        case 'score':
+          this._setBreak(game, e);
           break;
         case 'restart':
           this._onRestart(e, game);
@@ -656,24 +670,16 @@ export class Presenter {
     this.callout.show(this.callout.hintText, { small: true, color: '#e8f5a8', seconds: 5.5 });
   }
 
+  // (the match stats count the decision themselves, in _events)
   _onDecision(game, e) {
     const d = e.decision;
-    const m = this.match;
-    if (e.rallyLength > m.longestRally) m.longestRally = e.rallyLength;
     if (game.mode === 'rally') {
       this._prac.rallies++;
+      this._prac.totalRally += game.rally ? game.rally.count : 0;
       return;
     }
-    const srv = e.server === FAR ? FAR : NEAR;
-    if (e.serveNumber === 1 && d.type === 'fault') m[srv].firstFaults++;
-    if (e.serveNumber === 1 && d.type === 'let' && m[srv].firstServes > 0) m[srv].firstServes--; // replayed
     if (d.type !== 'point') return;
     const w = d.winner === FAR ? FAR : NEAR;
-    m[w].points++;
-    if (d.reason === 'ace') m[w].aces++;
-    else if (d.reason === 'winner') m[w].winners++;
-    else if (d.reason === 'double-fault') m[srv].doubleFaults++;
-    if (!NOT_ERRORS.has(d.reason)) m[w === NEAR ? FAR : NEAR].errors++;
     if (w === NEAR && game.nearIsHuman) {
       // you won the point: a double tick in the racket hand
       this._pulse(this._handName, 0.5, 22);
@@ -687,7 +693,7 @@ export class Presenter {
     const p = this._prac;
     if (p.mode !== game.mode) {
       p.mode = game.mode;
-      p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+      p.rallies = p.bestRally = p.totalRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
     }
     if (game.mode === 'rally') p.bestRally = Math.max(p.bestRally, game.rally.count, game.stats.longestRally);
     else if (game.mode === 'serve') {
@@ -706,13 +712,21 @@ export class Presenter {
     const s = this.session;
     // a summary card still waiting for "play again" goes with the old match
     if (this.callout.current && this.callout.current.card && this.callout.current.card.footer) this.callout.dismiss();
+    this._pendingCard = null; // and one waiting for its moment (the summary behind the menu, a set break)
     // fold the practice that just ended into the session, and show its card
+    // (the first row is the card's big number, the others its tiles)
     if (p.mode === 'rally' && p.rallies > 0) {
       s.rallies += p.rallies;
       this._showCard({
         title: 'RALLY PRACTICE',
-        sub: 'SESSION BESTS',
-        rows: [['Best rally', p.bestRally], ['Rallies played', p.rallies], ['Session best', s.bestRally]],
+        sub: 'Your session',
+        hero: true,
+        rows: [
+          ['Best rally', p.bestRally],
+          ['Rallies played', p.rallies],
+          ['Average rally', (p.totalRally / p.rallies).toFixed(1)],
+          ['Session best', s.bestRally],
+        ],
       });
     } else if (p.mode === 'serve' && p.serves > 0) {
       s.serves += p.serves;
@@ -720,13 +734,20 @@ export class Presenter {
       s.aces += p.aces;
       this._showCard({
         title: 'SERVE PRACTICE',
-        sub: 'SESSION BESTS',
-        rows: [['Serves in', `${p.servesIn}/${p.serves}`], ['Fastest serve', `${Math.round(p.bestKmh)} km/h`], ['Aces', p.aces]],
+        sub: 'Your session',
+        hero: true,
+        rows: [
+          ['Serves in', `${Math.round((100 * p.servesIn) / p.serves)}%`],
+          ['Landed', `${p.servesIn} of ${p.serves}`],
+          ['Fastest', `${Math.round(p.bestKmh)} km/h`],
+          ['Aces', p.aces],
+        ],
       });
     }
     p.mode = e.mode;
-    p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
-    this.match = { near: freshSide(), far: freshSide(), longestRally: 0, mode: e.mode };
+    p.rallies = p.bestRally = p.totalRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+    this.match.reset(e.mode);
+    this._matchStartedAt = this.time;
     this.summaryLine = '';
     if (e.mode === 'match' && game && game.nearIsHuman && this.vr && this.introEnabled) this.showIntro(game);
   }
@@ -742,7 +763,7 @@ export class Presenter {
   // modes): forget its numbers so the restart shows nothing.
   forgetPractice() {
     const p = this._prac;
-    p.rallies = p.bestRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
+    p.rallies = p.bestRally = p.totalRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
   }
 
   // The match card before the first point: who, where, what format.
@@ -765,6 +786,7 @@ export class Presenter {
     });
   }
 
+  // The end screen (Callout's 'final' card), from this match's stats.
   _matchCard(game, e) {
     const m = this.match;
     const n = m.near;
@@ -773,37 +795,67 @@ export class Presenter {
     const w = e.winner === FAR ? FAR : NEAR;
     const sets = (e.sets || []).map((s) => (w === NEAR ? `${s[0]}–${s[1]}` : `${s[1]}–${s[0]}`)).join('  ');
     const human = game.nearIsHuman;
-    const title = human ? (w === NEAR ? `YOU WIN ${sets}` : `${names.far} WINS ${sets}`) : `${names[w]} WINS ${sets}`;
+    const banner = human ? (w === NEAR ? 'YOU WIN' : `${names.far} WINS`) : `${names[w]} WINS`;
     const kmh = (v) => (v > 0 ? Math.round(v) : '–');
-    // in the headset the card waits for you (A / X plays again); the
-    // exhibition's goes after 8 s
+    const mins = Math.max(1, Math.round((this.time - this._matchStartedAt) / 60));
+    const facts = [`Longest rally ${m.longestRally}`, `${formatSetting('surface', game.surfaceId)} court`, human ? formatSetting('difficulty', game.difficulty) : '', `${mins} min`].filter(Boolean).join('   ·   ');
+    // in the headset the screen waits for you (A / X plays again); the
+    // exhibition's goes after 9 s
     const waits = human && this.vr;
     this._showCard({
-      title,
-      sub: 'MATCH SUMMARY',
+      kind: 'final',
+      title: `${banner} ${sets}`,
+      banner,
+      kicker: 'TennisVR Open  ·  Final',
+      winner: w,
+      lost: human && w !== NEAR,
       cols: [String(names.near), String(names.far)],
-      rows: [
-        ['Points won', n.points, f.points],
-        ['Winners', n.winners, f.winners],
-        ['Errors', n.errors, f.errors, 'low'],
-        ['Aces', n.aces, f.aces],
-        ['Double faults', n.doubleFaults, f.doubleFaults, 'low'],
-        ['1st serve in', firstInPct(n), firstInPct(f), 'none'],
-        ['Fastest serve (km/h)', kmh(n.fastest), kmh(f.fastest)],
-        ['Longest rally', m.longestRally],
-      ],
-      seconds: waits ? 600 : 8,
-      color: human && w !== NEAR ? TONES.bad : TONES.good,
+      sets: (e.sets || []).map((s) => s.slice()),
+      tiebreaks: m.tiebreaks.slice(),
+      facts,
+      longestRally: m.longestRally,
+      rows: m.rows(),
+      seconds: waits ? 600 : 9,
+      color: TONES.good,
       footer: waits ? CARD_FOOTERS.matchOver : '',
+      actions: waits ? FINAL_ACTIONS : [],
     });
     // the side board's strip keeps it (it shows the first parts that fit)
     this.summaryLine = `Aces ${n.aces}–${f.aces} · Winners ${n.winners}–${f.winners} · Fastest ${kmh(Math.max(n.fastest, f.fastest))} km/h · Rally ${m.longestRally}`;
   }
 
-  _showCard(card) {
+  // The end of a set that is not the last: the score in sets and five
+  // numbers, between the points (a transient card: it is dropped if the
+  // next point starts before it could be read).
+  _setBreak(game, e) {
+    if (game.mode !== 'match' || !game.nearIsHuman || !this.vr) return;
+    const evs = e.events || [];
+    const set = evs.find((x) => x.type === 'set');
+    if (!set || evs.some((x) => x.type === 'match')) return;
+    const names = game.names || { near: 'YOU', far: 'CPU' };
+    const g = set.games;
+    const won = set.winner === NEAR ? `${g[0]}–${g[1]}` : `${g[1]}–${g[0]}`;
+    const who = set.winner === NEAR ? 'YOU TAKE' : `${names.far} TAKES`;
+    const sw = game.score ? game.score.setsWon : { near: 0, far: 0 };
+    const m = this.match;
+    // after the point's calls ("WINNER", "SET"): it waits for the caption to clear
+    const card = {
+      title: `${who} SET ${set.setIndex + 1}  ${won}`,
+      sub: `End of set ${set.setIndex + 1}  ·  Sets ${sw.near}–${sw.far}`,
+      cols: [String(names.near), String(names.far)],
+      rows: m.rows({ full: false }),
+      seconds: 7,
+      transient: true,
+      color: set.winner === NEAR ? TONES.good : TONES.info,
+    };
+    this._showCard(card, true);
+  }
+
+  // later: wait until the caption is clear (the set break, after its calls)
+  _showCard(card, later = false) {
     this.lastCard = card;
     if (!this.calloutsEnabled) return;
-    if (this.menuOpen) {
+    if (this.menuOpen || later) {
       this._pendingCard = card; // after the menu closes
       return;
     }

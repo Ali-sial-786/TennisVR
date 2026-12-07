@@ -23,6 +23,9 @@ const _nm = new THREE.Matrix3();
 const _c = new THREE.Color();
 const _lp = new THREE.Vector3();
 const _ln = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _rounded = {};
+const _tubes = {};
 
 // Unit box with some faces left out (hidden end caps cost triangles for
 // nothing). Faces: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z.
@@ -40,6 +43,66 @@ export function unitBox(skip = []) {
   return src;
 }
 
+// Box (sx, sy, sz) with every edge bevelled by r: 24 vertices (each corner
+// three times, once per face, with that face's normal), 6 face quads, 12
+// bevel quads and 8 corner triangles = 44 triangles. The bevels interpolate
+// between the two faces' normals, so the edges shade round, at 40 % of the
+// cost of a rounded box.
+export function bevelBox(sx, sy, sz, r) {
+  const h = [sx / 2, sy / 2, sz / 2];
+  r = Math.min(r, h[0] * 0.9, h[1] * 0.9, h[2] * 0.9);
+  const pos = [];
+  const nor = [];
+  const vid = (corner, axis) => corner * 3 + axis; // corner bits: x 1, y 2, z 4 (set = +)
+  for (let c = 0; c < 8; c++) {
+    const sg = [c & 1 ? 1 : -1, c & 2 ? 1 : -1, c & 4 ? 1 : -1];
+    for (let a = 0; a < 3; a++) {
+      for (let k = 0; k < 3; k++) pos.push(sg[k] * (k === a ? h[k] : h[k] - r));
+      for (let k = 0; k < 3; k++) nor.push(k === a ? sg[k] : 0);
+    }
+  }
+  const idx = [];
+  const P = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+  const tri = (i, j, k) => {
+    // wind outward: the box is convex and centred on the origin
+    const a = P(i);
+    const b = P(j);
+    const c = P(k);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const d = n[0] * (a[0] + b[0] + c[0]) + n[1] * (a[1] + b[1] + c[1]) + n[2] * (a[2] + b[2] + c[2]);
+    if (d >= 0) idx.push(i, j, k);
+    else idx.push(i, k, j);
+  };
+  const quad = (a, b, c, d) => {
+    tri(a, b, c);
+    tri(a, c, d);
+  };
+  for (let a = 0; a < 3; a++) {
+    const b = (a + 1) % 3;
+    const c = (a + 2) % 3;
+    const bit = (ax, on) => (on ? 1 << ax : 0);
+    for (const s of [0, 1]) {
+      // face a at sign s: its four corners in order around the face
+      const cs = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([p, q]) => bit(a, s) | bit(b, p) | bit(c, q));
+      quad(vid(cs[0], a), vid(cs[1], a), vid(cs[2], a), vid(cs[3], a));
+      // bevel along axis c between faces a (sign s) and b (sign t)
+      for (const t of [0, 1]) {
+        const c0 = bit(a, s) | bit(b, t);
+        const c1 = c0 | bit(c, 1);
+        quad(vid(c0, a), vid(c1, a), vid(c1, b), vid(c0, b));
+      }
+    }
+  }
+  for (let c = 0; c < 8; c++) tri(vid(c, 0), vid(c, 1), vid(c, 2));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+}
+
 export class MeshBuilder {
   constructor({ plainUv = [0, 0] } = {}) {
     this.pos = [];
@@ -53,6 +116,9 @@ export class MeshBuilder {
     // defaults applied when an add call gives none (set by the caller for a
     // block of parts, e.g. "everything from here on is in the accent colour")
     this.sunFn = null; // (worldPos) -> 0..1
+    // 'low' (the Performance venue): roundBox() is a plain box and tube()
+    // has 4 sides, so the light venue keeps its smaller budget
+    this.lod = 'high';
   }
 
   get vertexCount() {
@@ -160,6 +226,45 @@ export class MeshBuilder {
     _q.setFromUnitVectors(_n.set(0, 1, 0), _v);
     _m.compose(_p.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2), _q, _s.set(t, len, t));
     return this.addGeometry(g, _m, color, o);
+  }
+
+  // Box with bevelled, smooth-shaded edges (bevel r): upholstery, lids,
+  // panels. 44 triangles (bevelBox); a plain box on the light venue. Same
+  // rotation options as box(); `skip` is not supported.
+  roundBox(cx, cy, cz, sx, sy, sz, r, color, o = {}) {
+    if (this.lod === 'low') return this.box(cx, cy, cz, sx, sy, sz, color, o);
+    const key = `${sx.toFixed(4)},${sy.toFixed(4)},${sz.toFixed(4)},${r.toFixed(4)}`;
+    const g = _rounded[key] || (_rounded[key] = bevelBox(sx, sy, sz, r));
+    const { rotY = 0, rotX = 0, rotZ = 0 } = o;
+    _q.setFromEuler(_e.set(rotX, rotY, rotZ, 'YXZ'));
+    _m.compose(_p.set(cx, cy, cz), _q, _s.set(1, 1, 1));
+    return this.addGeometry(g, _m, color, o);
+  }
+
+  // Round tube (open ends) of radius r from a to b: frames, legs, rails.
+  // o.seg sides (8 by default; 4 on the light venue), o.caps closes the ends.
+  tube(ax, ay, az, bx, by, bz, r, color, o = {}) {
+    const seg = this.lod === 'low' ? Math.min(4, o.seg || 8) : o.seg || 8;
+    const caps = !!o.caps;
+    const key = `${seg}${caps ? 'c' : ''}`;
+    const g = _tubes[key] || (_tubes[key] = new THREE.CylinderGeometry(1, 1, 1, seg, 1, !caps));
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const len = Math.hypot(dx, dy, dz);
+    _q.setFromUnitVectors(_up, _v.set(dx / len, dy / len, dz / len));
+    _m.compose(_p.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2), _q, _s.set(r, len, r));
+    return this.addGeometry(g, _m, color, o);
+  }
+
+  // A tube through several points ([x, y, z] each): a bent rail.
+  polyTube(points, r, color, o = {}) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const c = points[i];
+      this.tube(a[0], a[1], a[2], c[0], c[1], c[2], r, color, o);
+    }
+    return this;
   }
 
   cylinder(cx, cy, cz, r, h, color, segments = 10, o) {

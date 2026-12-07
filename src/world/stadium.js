@@ -39,6 +39,7 @@ import { REGION, uvRect, uvSub, ACCENT_UV, DARK_UV } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
 import { unitBox } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
+import { addUmpireChair, addBench, addLineChair } from './furniture.js';
 
 const COL = {
   concrete: 0x8e8a83,
@@ -170,7 +171,10 @@ function createWindscreens(quality, atlas) {
     luv.push(lu[0], lu[1]);
     tint.push(t);
   };
-  const ao = (y) => (y <= 0 ? 0.55 : y >= 0.35 ? 1 : 0.55 + 0.45 * (y / 0.35));
+  // sky occlusion up the wall: dark in the corner with the court (contact),
+  // then the fabric sees more of the sky the higher it is (0.84 -> 1 over the
+  // screen), so a 3.2 m wall of one navy shades like a wall, not a flat card
+  const ao = (y) => (y <= 0 ? 0.5 : y < 0.35 ? 0.5 + 0.34 * (y / 0.35) : 0.84 + 0.16 * Math.min(1, (y - 0.35) / (H - 0.35)));
   SIDES.forEach((s, si) => {
     const logos = screenLogos(si);
     const gap = tunnelGap(si);
@@ -616,95 +620,7 @@ function addWall(b, s, si) {
 
 // ----------------------------------------------------------- court furniture
 
-function addUmpireChair(b) {
-  const U = UMPIRE;
-  const x0 = U.x - U.width / 2;
-  const x1 = U.x + U.width / 2;
-  const z0 = U.z - U.depth / 2;
-  const z1 = U.z + U.depth / 2;
-  const ao = { aoBottom: 0.35, aoHeight: 0.8, ...acc };
-  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) b.box(x, (U.seatY - 0.05) / 2, z, 0.05, U.seatY - 0.05, 0.05, ACC.chair, { ...ao, skip: [2, 3] });
-  for (const y of [0.55, 1.05]) {
-    b.box(U.x, y, z0, U.width, 0.035, 0.035, ACC.chair, acc);
-    b.box(U.x, y, z1, U.width, 0.035, 0.035, ACC.chair, acc);
-    b.box(x0, y, U.z, 0.035, 0.035, U.depth, ACC.chair, acc);
-  }
-  b.box(U.x + 0.05, 1.47, U.z, U.width + 0.1, 0.04, U.depth, 0x2b2f2d); // footrest platform
-  // court-side skirt panel with the emblem, and side skirts
-  const em = uvRect(REGION.emblem, 4);
-  b.box(x1 + 0.01, 1.15, U.z, 0.03, 1.1, U.depth + 0.04, ACC.panel, acc);
-  const px = x1 + 0.033;
-  {
-    // emblem: a square on the panel, facing +x (a,b along -z so the face points +x)
-    const zc = U.z;
-    const yc = 1.2;
-    const r = 0.33;
-    b.quad(V3(px, yc - r, zc + r), V3(px, yc - r, zc - r), V3(px, yc + r, zc - r), V3(px, yc + r, zc + r), 0xffffff, null, { uvRect: em });
-  }
-  for (const z of [z0 - 0.01, z1 + 0.01]) b.box(U.x, 1.15, z, U.width, 1.1, 0.025, ACC.panel, acc);
-  b.box(x1 + 0.03, 1.66, U.z, 0.03, 0.06, U.depth + 0.04, COL.white); // panel trim
-  b.box(U.x - 0.05, U.seatY, U.z, 0.6, 0.08, 0.6, 0x23262a); // seat
-  b.box(x0 + 0.05, U.seatY + 0.38, U.z, 0.06, 0.72, 0.58, ACC.chair, acc); // backrest
-  for (const z of [z0 + 0.04, z1 - 0.04]) b.box(U.x - 0.05, U.seatY + 0.24, z, 0.5, 0.04, 0.04, ACC.chair, acc); // armrests
-  b.box(x1 - 0.02, U.seatY + 0.36, U.z, 0.25, 0.03, 0.55, 0x2e3236, { rotZ: -0.35 }); // desk / tablet shelf
-  b.box(x1 - 0.04, U.seatY + 0.4, U.z + 0.08, 0.16, 0.012, 0.22, 0x0e0f11, { rotZ: -0.35 }); // tablet
-  // microphone on a gooseneck
-  b.beam(x1 - 0.06, U.seatY + 0.4, U.z - 0.18, x1 - 0.2, U.seatY + 0.72, U.z - 0.12, 0.012, 0x1a1a1a);
-  // ladder at the back
-  for (const z of [U.z - 0.22, U.z + 0.22]) b.beam(x0 - 0.55, 0, z, x0 - 0.02, 1.47, z, 0.04, COL.metal);
-  for (let k = 1; k <= 5; k++) {
-    const t = k / 6;
-    b.box(x0 - 0.55 + 0.53 * t, 1.47 * t, U.z, 0.05, 0.025, 0.44, COL.metal);
-  }
-  // sun shade
-  for (const z of [z0 + 0.03, z1 - 0.03]) b.box(x0 + 0.03, U.seatY + 0.85, z, 0.03, 1.3, 0.03, COL.metal, { skip: [2, 3] });
-  b.box(U.x, U.seatY + 1.5, U.z, U.width + 0.3, 0.06, U.depth + 0.3, COL.white);
-  b.box(U.x, U.seatY + 1.45, U.z, U.width + 0.32, 0.05, U.depth + 0.32, ACC.chair, acc);
-}
-
-function addBench(b, bench) {
-  const { x, z, length } = bench;
-  const ao = { aoBottom: 0.3, aoHeight: 0.45 };
-  b.box(x, 0.45, z, 0.46, 0.06, length, ACC.chair, acc); // seat
-  b.box(x - 0.23, 0.74, z, 0.05, 0.5, length, ACC.chair, acc); // backrest
-  // logotype on the backrest, facing the court (+x)
-  const fx = x - 0.23 + 0.031;
-  const lw = Math.min(length * 0.92, 0.3 * 6.4);
-  const lh = lw / 6.4;
-  b.quad(V3(fx, 0.76 - lh / 2, z + lw / 2), V3(fx, 0.76 - lh / 2, z - lw / 2), V3(fx, 0.76 + lh / 2, z - lw / 2), V3(fx, 0.76 + lh / 2, z + lw / 2), 0xffffff, null, { uvRect: uvRect(REGION.word, 2) });
-  for (const dz of [-length / 2 + 0.08, length / 2 - 0.08]) {
-    b.box(x + 0.15, 0.21, z + dz, 0.04, 0.42, 0.04, COL.metal, { ...ao, skip: [2, 3] });
-    b.box(x - 0.2, 0.36, z + dz, 0.04, 0.72, 0.04, COL.metal, { ...ao, skip: [2, 3] });
-  }
-  // sunshade canopy on two poles
-  for (const dz of [-length / 2 - 0.1, length / 2 + 0.1]) b.box(x - 0.35, 1.05, z + dz, 0.04, 2.1, 0.04, COL.metal, { ...ao, skip: [2, 3] });
-  b.box(x, 2.12, z, 0.95, 0.04, length + 0.4, COL.white);
-  b.box(x + 0.47, 2.07, z, 0.02, 0.12, length + 0.4, ACC.panel, acc); // valance
-  // cooler box (white, with the emblem) and towel bin beside the bench
-  const cz = z + length / 2 + 0.42;
-  b.box(x + 0.05, 0.22, cz, 0.4, 0.44, 0.34, 0xe9e9e4, ao);
-  b.box(x + 0.05, 0.45, cz, 0.42, 0.03, 0.36, ACC.chair, acc);
-  b.quad(V3(x + 0.257, 0.1, cz + 0.12), V3(x + 0.257, 0.1, cz - 0.12), V3(x + 0.257, 0.34, cz - 0.12), V3(x + 0.257, 0.34, cz + 0.12), 0xffffff, null, { uvRect: uvRect(REGION.emblem, 4) });
-  b.box(x + 0.05, 0.3, z - length / 2 - 0.4, 0.34, 0.6, 0.34, 0x3a3d40, ao);
-  // towels folded on the bench
-  b.box(x + 0.02, 0.5, z - 0.35, 0.3, 0.04, 0.4, 0xf2f2ee);
-  b.box(x + 0.02, 0.5, z + 0.4, 0.3, 0.04, 0.4, 0xf2f2ee);
-}
-
-function addLineChair(b, c) {
-  const s = Math.sin(c.yaw);
-  const co = Math.cos(c.yaw);
-  const at = (lx, lz) => [c.x + lx * co + lz * s, c.z - lx * s + lz * co];
-  const ao = { aoBottom: 0.3, aoHeight: 0.45, skip: [2, 3] };
-  for (const [lx, lz] of [[-0.2, -0.18], [0.2, -0.18], [-0.2, 0.18], [0.2, 0.18]]) {
-    const [x, z] = at(lx, lz);
-    b.box(x, 0.22, z, 0.035, 0.44, 0.035, COL.metal, ao);
-  }
-  const [sx, sz] = at(0, 0);
-  b.box(sx, 0.46, sz, 0.46, 0.05, 0.42, ACC.chair, { rotY: c.yaw, ...acc });
-  const [bx, bz] = at(0, -0.2);
-  b.box(bx, 0.72, bz, 0.46, 0.42, 0.04, ACC.chair, { rotY: c.yaw, ...acc });
-}
+// The umpire chair, benches and line chairs are in furniture.js.
 
 // Scoreboard tower: housing, a logotype header and the clock / serve-speed
 // readout on top. Built in the anchor's frame (+z faces the near baseline).
@@ -1109,6 +1025,7 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
       sectionNo = 0;
       b.sunFn = sunFactor;
       b.figureLod = quality === 'low' ? 'low' : 'high'; // figures.js: lighter people on the light venue
+      b.lod = quality === 'low' ? 'low' : 'high'; // furniture.js: plain boxes and 4-sided tubes on the light venue
       addStands(b, seats, rng);
       addUmpireChair(b);
       for (const bench of BENCHES) addBench(b, bench);

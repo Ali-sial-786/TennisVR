@@ -7,8 +7,10 @@
 // 1.15 m apart and do not slide, the legs do not pass through each other,
 // and the racket meets the ball at every contact. Outside the forward swing
 // nothing moves faster than a person can move it (no snap back from the
-// finish, no pop on a cut-off stroke or a fast turn), and the joints stay in
-// human range (elbow, hip-shoulder separation, neck). Also: update()
+// finish, no pop on a cut-off stroke, a fast turn or a lunge at a ball out
+// of reach), a swing at a ball out of reach is no faster than a hit, and
+// the joints stay in human range (elbow, hip-shoulder separation, neck).
+// Also: update()
 // allocates nothing in steady state, and the body never feeds back into the
 // game.
 import { test } from 'node:test';
@@ -60,7 +62,7 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
   const ball = [V(), V()];
   const prevBall = [V(), V()];
   const wasPlanted = [false, false];
-  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, plantedFrames: 0, slideMax: 0, slideP99: 0, legsThrough: 0, contacts: 0, contactErr: 0, pops: 0, rhMax: 0, rhCtx: '', wristMax: 0, wristCtx: '', fastWrist: 0, elbowMin: 9, twistMax: 0, neckMax: 0 };
+  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, slideCtx: '', plantedFrames: 0, slideMax: 0, slideP99: 0, liftMax: 0, liftCtx: '', legsThrough: 0, contacts: 0, contactErr: 0, pops: 0, rhMax: 0, rhCtx: '', wristMax: 0, wristCtx: '', fastWrist: 0, elbowMin: 9, twistMax: 0, neckMax: 0, outOfReach: 0, oorMax: 0, oorCtx: '' };
   let py = null;
   // speeds outside the forward swing (world, relative to the root's own motion)
   const prevW = [V(), V()];
@@ -96,12 +98,23 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
     const swing = def && s.t > def.tA - 0.06 && s.t < def.tB + 0.08;
     const rootStep = pose.position.distanceTo(prevRoot);
     prevRoot.copy(pose.position);
-    // (also not while the racket is sent at a ball beyond the arm's reach:
-    // a lunge at a ball that cannot be hit)
-    calm = rootStep > 0.2 || body.solver.hitReach > 1.0 ? 0 : calm + 1;
+    // (a stroke at a ball beyond the arm's reach - a lunge at a ball that
+    // cannot be hit - counts too: round 1 left those frames out, where the
+    // racket popped at up to 64 m/s)
+    calm = rootStep > 0.2 ? 0 : calm + 1;
     body.racketHead(rh);
     B[BONE.handHit].getWorldPosition(wr[0]);
     B[BONE.handOff].getWorldPosition(wr[1]);
+    if (calm > 2 && s && body.stroke.reachCut > 0.02) {
+      // swinging at a ball out of reach (the contact pulled into reach):
+      // the racket swings no faster than a hit, and no frame jumps
+      m.outOfReach++;
+      const vh = rh.distanceTo(prevRH) / dt - rootStep / dt;
+      if (vh > m.oorMax) {
+        m.oorMax = vh;
+        m.oorCtx = `t=${game.time.toFixed(2)} ${s.type}@${s.t.toFixed(2)} pulled in ${body.stroke.reachCut.toFixed(2)} m`;
+      }
+    }
     if (calm > 2 && !swing) {
       const vr = rootStep / dt;
       const vh = rh.distanceTo(prevRH) / dt - vr;
@@ -162,7 +175,17 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
         const v = Math.hypot(ball[i].x - prevBall[i].x, ball[i].z - prevBall[i].z) / dt;
         m.slideMax = Math.max(m.slideMax, v);
         slides.push(v);
-        if (v > 0.25) m.slideFrames++;
+        if (v > 0.25) {
+          m.slideFrames++;
+          m.slideCtx = `t=${game.time.toFixed(2)} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'} ${v.toFixed(2)} m/s`;
+        }
+        // (a foot the leg cannot reach comes up off the court instead of
+        // sliding: never quickly, and it comes down as a landing)
+        const vy = Math.abs(ball[i].y - prevBall[i].y) / dt;
+        if (vy > m.liftMax) {
+          m.liftMax = vy;
+          m.liftCtx = `t=${game.time.toFixed(2)} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
+        }
       }
       prevBall[i].copy(ball[i]);
       wasPlanted[i] = planted;
@@ -198,8 +221,12 @@ function check(label, m, hz) {
   assert.ok(m.minPelvis >= 0.45, msg(`pelvis down to ${m.minPelvis.toFixed(2)} m`));
   assert.ok(m.minKnee >= 0.15, msg(`a knee came down to ${m.minKnee.toFixed(2)} m`));
   assert.ok(m.maxStance <= 1.15, msg(`feet planted ${m.maxStance.toFixed(2)} m apart`));
-  // planted feet stay put: well under 1% of planted frames move at all
-  assert.ok(m.slideFrames <= m.plantedFrames * 0.004, msg(`${m.slideFrames} / ${m.plantedFrames} planted-foot frames slide > 0.25 m/s`));
+  // planted feet stay put. (Round 1 allowed 0.4 % of planted frames: 15-19
+  // a match slid at 0.3-2.3 m/s, nearly all a foot landing - or left behind
+  // - out of the leg's reach, the ankle catching up along the court; such a
+  // foot now lifts off it instead, and comes down at a landing's pace.)
+  assert.ok(m.slideFrames <= m.plantedFrames * 0.0002, msg(`${m.slideFrames} / ${m.plantedFrames} planted-foot frames slide > 0.25 m/s (last ${m.slideCtx})`));
+  assert.ok(m.liftMax < 4, msg(`a planted foot rose or fell at ${m.liftMax.toFixed(2)} m/s (${m.liftCtx})`));
   assert.ok(m.legsThrough <= m.frames * 0.004, msg(`legs through each other in ${m.legsThrough} / ${m.frames} frames`));
   assert.ok(m.contactErr < 0.01, msg(`racket ${(m.contactErr * 100).toFixed(1)} cm from the ball at contact`));
   // 99 % of planted-foot frames: no visible creep (< 3 cm/s)
@@ -214,7 +241,13 @@ function check(label, m, hz) {
   const deg = (r) => (r * 180) / Math.PI;
   assert.ok(deg(m.elbowMin) > 30, msg(`elbow folded to ${deg(m.elbowMin).toFixed(0)} deg`));
   assert.ok(deg(m.twistMax) < 70, msg(`hip-shoulder separation ${deg(m.twistMax).toFixed(0)} deg`));
-  assert.ok(deg(m.neckMax) < 90, msg(`head turned ${deg(m.neckMax).toFixed(0)} deg on the chest`));
+  // (the head was turned ~89 deg on the chest walking between points: a
+  // 75 deg look composed as yaw, pitch, yaw, pitch; now it is 70 at most,
+  // the trunk turns for the rest out of a stroke)
+  assert.ok(deg(m.neckMax) < 76, msg(`head turned ${deg(m.neckMax).toFixed(0)} deg on the chest (${m.neckCtx})`));
+  // a swing at a ball out of reach: met at the reachable point, at a
+  // hitting speed, no pop (a forehand's racket head jumped at 64 m/s)
+  assert.ok(m.oorMax < 40, msg(`racket head at ${m.oorMax.toFixed(1)} m/s swinging at a ball out of reach (${m.oorCtx})`));
 }
 
 const RUNS = [

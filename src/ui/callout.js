@@ -28,17 +28,23 @@
 // with everything else), so showing it while you hold the ball uploads
 // nothing. The per-frame update moves, scales and fades it (no allocations).
 //
-// A card may carry a footer (card.footer: the actions it is waiting for,
-// "A / X  Play again  ·  B / Y  Menu"), drawn on a strip along its bottom.
+// A card may carry a footer (card.footer: the actions it is waiting for),
+// drawn on a strip along its bottom.
+//
+// The end-of-match screen (a card with kind 'final', see paintFinal) is
+// bigger and closer: its own 1024 x 1152 canvas (4.7 MB, painted and
+// uploaded once, at match point) on a 1.3 m plane 1.9 m away, 6 deg below
+// eye level; its stats rows are ~1 deg tall. It is pre-rendered blank and
+// uploaded by warmGPU with the others, so its first show only re-uploads.
 import * as THREE from 'three';
 import { roundRect } from './scoreboard.js';
+import { FONT, COLORS } from './theme.js';
 
 const W = 512;
 const H = 424; // a card's canvas (8 stat rows and a footer)
 const LABEL_H = 128; // a caption's canvas
 const HINT_H = 168; // the serve hint's own canvas: up to four lines
 const FOOTER_H = 50; // a card's action strip
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
 export const CALLOUT = Object.freeze({
   dist: 2.2, // m in front of the head
@@ -47,7 +53,7 @@ export const CALLOUT = Object.freeze({
   labelW: 0.62, // m
   cardW: 0.96,
   canvas: { w: W, h: H, labelH: LABEL_H },
-  font: { main: 54, sub: 30, noteTitle: 34, note: 28, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24, cardFooter: 24 },
+  font: { main: 54, sub: 30, noteTitle: 34, note: 28, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24, cardFooter: 22 },
 });
 export const CAP_RATIO = 0.71;
 const IN_T = 0.18;
@@ -71,6 +77,12 @@ export class Callout {
     this.cardCanvas.height = H;
     this.cardCtx = this.cardCanvas.getContext('2d');
     this.cardTexture = noMips(new THREE.CanvasTexture(this.cardCanvas));
+    // the end-of-match screen
+    this.finalCanvas = document.createElement('canvas');
+    this.finalCanvas.width = FINAL.w;
+    this.finalCanvas.height = FINAL.h;
+    this.finalCtx = this.finalCanvas.getContext('2d');
+    this.finalTexture = noMips(new THREE.CanvasTexture(this.finalCanvas));
     // the serve hint, painted once
     this.hintText = hintText;
     this.hintCanvas = document.createElement('canvas');
@@ -86,7 +98,7 @@ export class Callout {
       toneMapped: false,
       opacity: 0,
     });
-    this.material.userData.textures = [this.texture, this.hintTexture, this.cardTexture]; // warmGPU uploads all three
+    this.material.userData.textures = [this.texture, this.hintTexture, this.cardTexture, this.finalTexture]; // warmGPU uploads all four
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.material);
     this.mesh.renderOrder = 900; // after the opaque world, depth-tested
     this.mesh.frustumCulled = false;
@@ -110,7 +122,7 @@ export class Callout {
   //   seconds = 1.6, small / note (an instruction: sentence case, quieter),
   //   card ({title, sub, cols:[a, b], rows:[[label, a, b?, better?]]})}
   show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null } = {}) {
-    const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds), note: !!(small || note), card, hint: this.hintText && String(text) === this.hintText, waited: 0 };
+    const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds), note: !!(small || note), card, waits: !!(card && !card.transient), hint: this.hintText && String(text) === this.hintText, waited: 0 };
     if (!this.current) {
       // nothing up: start now unless the last frame said to hold (then the
       // next safe update starts it)
@@ -165,8 +177,20 @@ export class Callout {
     this.current = item;
     this.age = 0;
     const card = !!item.card;
+    const final = card && item.card.kind === 'final';
     if (item.hint) {
       this.material.map = this.hintTexture;
+    } else if (final) {
+      this.material.map = this.finalTexture;
+      paintFinal(this.finalCtx, item.card);
+      this.finalTexture.needsUpdate = true;
+      this.paints++;
+      const frac = finalHeight(item.card) / FINAL.h;
+      this.finalTexture.repeat.set(1, frac);
+      this.finalTexture.offset.set(0, 1 - frac);
+      this.mesh.scale.set(FINAL.width, (FINAL.width * finalHeight(item.card)) / FINAL.w, 1);
+      this.object3D.visible = true;
+      return;
     } else if (card) {
       this.material.map = this.cardTexture;
       paintCard(this.cardCtx, item.card, item.color);
@@ -196,7 +220,7 @@ export class Callout {
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const q = this.queue[i];
       if (hold) q.waited += dt;
-      if (!q.card && !q.note && q.waited > WAIT_MAX) this.queue.splice(i, 1);
+      if (!q.waits && !q.note && q.waited > WAIT_MAX) this.queue.splice(i, 1);
     }
     if (!this.current) {
       if (hold || !this.queue.length) {
@@ -209,7 +233,7 @@ export class Callout {
     this.vis = hold ? Math.max(0, this.vis - dt * 8) : Math.min(1, this.vis + dt * 6);
     if (hold) {
       cur.waited += dt;
-      if (!cur.card && !cur.note && cur.waited > WAIT_MAX) this.age = cur.seconds; // stale: drop it
+      if (!cur.waits && !cur.note && cur.waited > WAIT_MAX) this.age = cur.seconds; // stale: drop it
     } else this.age += dt;
 
     // a waiting caption cuts the current one short (but never before MIN_HOLD)
@@ -261,10 +285,12 @@ export class Callout {
       opacity = 1 - k * k;
       lift = 0.02 * k;
     }
-    const drop = ((item.card ? CALLOUT.cardDropDeg : CALLOUT.dropDeg) * Math.PI) / 180;
+    const final = item.card && item.card.kind === 'final';
+    const drop = ((final ? FINAL.dropDeg : item.card ? CALLOUT.cardDropDeg : CALLOUT.dropDeg) * Math.PI) / 180;
+    const dist = final ? FINAL.dist : CALLOUT.dist;
     const o = this.object3D;
-    const horiz = CALLOUT.dist * Math.cos(drop);
-    o.position.set(_head.x + Math.sin(this.yaw) * horiz, _head.y - CALLOUT.dist * Math.sin(drop) + lift, _head.z + Math.cos(this.yaw) * horiz);
+    const horiz = dist * Math.cos(drop);
+    o.position.set(_head.x + Math.sin(this.yaw) * horiz, _head.y - dist * Math.sin(drop) + lift, _head.z + Math.cos(this.yaw) * horiz);
     o.lookAt(_head); // Object3D.lookAt uses three's internal scratch, no allocation
     this.material.opacity = opacity * this.vis;
     o.visible = this.material.opacity > 0.002;
@@ -274,6 +300,7 @@ export class Callout {
     this.texture.dispose();
     this.hintTexture.dispose();
     this.cardTexture.dispose();
+    this.finalTexture.dispose();
     this.material.dispose();
     this.mesh.geometry.dispose();
   }
@@ -345,7 +372,7 @@ function paintLabel(g, item, h, maxLines = 3) {
       fitDraw(g, title, x, 30, maxW);
     }
     g.font = `600 ${F.note}px ${FONT}`;
-    g.fillStyle = '#e6ecf3';
+    g.fillStyle = COLORS.body;
     const lines = wrapLines(g, body, maxW, title ? 2 : maxLines);
     const lh = F.note + 6;
     y = title ? 72 : h / 2 - ((lines.length - 1) * lh) / 2;
@@ -358,105 +385,475 @@ function paintLabel(g, item, h, maxLines = 3) {
   fitDraw(g, main, x, sub ? 46 : h / 2 + 2, maxW);
   if (sub) {
     g.font = `700 ${F.sub}px ${FONT}`;
-    g.fillStyle = '#dce4ee';
+    g.fillStyle = COLORS.body;
     fitDraw(g, sub, x, 98, maxW);
   }
 }
 
-// A stats card on the whole canvas: a small all-caps kicker (sub) and the
-// title, then rows on a fixed grid: the label left, one right-aligned value
-// column per player (names over them), the better number of a pair in the
-// accent; rows with one value (Longest rally, practice bests) run the full
-// width with the value at the right edge.
-// card: {title, sub, cols: [nameA, nameB], rows: [[label, a, b?, better?]],
-// footer?} where better is 'high' (default) | 'low' | 'none'. The card's
-// height follows its rows (the mesh shows the whole canvas, so the unused
-// part below is transparent), the footer sits under the last row.
+// ------------------------------------------------------------------ cards --
+//
+// A card is drawn on the card canvas (512 px wide, 0.96 m at 2.2 m) in one
+// of three layouts, all on the same dark backing with the accent bar on the
+// left, a capitals kicker (sub) and the title:
+//   facts    (the match intro) a label column and a value after it;
+//   compare  (the set break: rows with two values) the two names over the
+//            columns, each row's label in the middle, the values at the
+//            edges and a pair of bars under it, growing out from the
+//            centre, the better value of the pair in full white;
+//   hero     (practice: card.hero) the first row as one big number, the
+//            others as tiles beside it.
+// card: {title, sub, cols: [nameA, nameB], rows: [[label, a, b?, better?,
+// barA?, barB?]], footer?, hero?, transient?} where better is 'high'
+// (default) | 'low' | 'none'. A transient card (the set break) is dropped
+// like a call if a point starts before it could be read; the others wait.
+// The card's height follows its rows (the mesh shows the drawn part only).
+//
+// The end-of-match screen (card.kind 'final') has its own 1024 px canvas
+// on a 1.3 m plane 1.9 m away (FINAL): a winner banner, the final score by
+// set (tiebreak points small), a line of facts, the two players' comparison
+// rows with bars, and the actions waiting for you as key chips.
 export const CARD_GRID = Object.freeze({ x: 24, colA: 372, colB: 488, rowY: 122, rowH: 31, headY: 94, factX: 196 });
-function paintCard(g, card, color = '#d9f23e') {
-  const F = CALLOUT.font;
-  const G = CARD_GRID;
-  const ch = cardHeight(card);
+export const COMPARE = Object.freeze({ headY: 100, rowY: 136, rowH: 46, label: 22, value: 26, bar: 5, barMax: 150 });
+export const FINAL = Object.freeze({
+  w: 1024,
+  h: 1152, // the canvas; the mesh shows the drawn part
+  width: 1.3, // m
+  dist: 1.9, // m from the head
+  dropDeg: 6, // its centre below eye level
+  banner: 140,
+  scoreRow: 60,
+  rowH: 57,
+  font: { kicker: 26, banner: 72, name: 40, games: 46, tiebreak: 24, facts: 28, head: 30, label: 39, value: 42, key: 28, action: 36 },
+  actionsH: 76,
+});
+// the two players' colours on the end screen's bars and score
+export const SIDE_COLORS = Object.freeze({ near: COLORS.accent, far: '#9ec5ff' });
+
+function cardBacking(g, ch, color) {
   g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
-  g.fillStyle = 'rgba(6, 10, 18, 0.8)';
+  g.fillStyle = 'rgba(6, 10, 18, 0.84)';
   roundRect(g, 0, 0, W, ch, 16);
   g.fill();
+  g.lineWidth = 2;
+  g.strokeStyle = COLORS.panelEdge;
+  roundRect(g, 1, 1, W - 2, ch - 2, 15);
+  g.stroke();
   g.fillStyle = color;
   roundRect(g, 0, 0, 10, ch, 5);
   g.fill();
+}
 
-  g.fillStyle = '#9aa7b8';
-  g.font = `700 ${F.cardSub}px ${FONT}`;
-  if (card.sub) fitDraw(g, String(card.sub).toUpperCase(), G.x, 22, W - G.x - 20);
+function cardHead(g, card, color) {
+  const F = CALLOUT.font;
+  const G = CARD_GRID;
+  g.textAlign = 'left';
+  g.fillStyle = COLORS.muted;
+  g.font = `800 ${F.cardSub}px ${FONT}`;
+  if (card.sub) fitDraw(g, String(card.sub).toUpperCase(), G.x, 24, W - G.x - 20);
   g.fillStyle = color;
   g.font = `900 ${F.cardTitle}px ${FONT}`;
-  fitDraw(g, String(card.title || '').toUpperCase(), G.x, 54, W - G.x - 20);
-  g.fillStyle = 'rgba(255,255,255,0.14)';
-  g.fillRect(G.x, 76, W - G.x - 20, 2);
+  fitDraw(g, String(card.title || '').toUpperCase(), G.x, 56, W - G.x - 20);
+  g.fillStyle = COLORS.rule;
+  g.fillRect(G.x, 78, W - G.x - 20, 2);
+}
 
-  const rows = card.rows || [];
-  const cols = card.cols || [];
-  const paired = rows.some((r) => r.length > 2 && r[2] !== undefined && r[2] !== null);
-  const colW = G.colB - G.colA - 12;
-  if (paired && cols.length === 2) {
-    g.fillStyle = '#9aa7b8';
-    g.font = `800 ${F.cardHead}px ${FONT}`;
-    fitDraw(g, String(cols[0]).toUpperCase(), G.colA, G.headY, colW, 'right');
-    fitDraw(g, String(cols[1]).toUpperCase(), G.colB, G.headY, colW, 'right');
-  }
-  let y = paired ? G.rowY : G.headY + 4;
-  for (let i = 0; i < rows.length; i++) {
-    const [label, a, b, better = 'high'] = rows[i];
-    const single = b === undefined || b === null;
-    if (single && paired) {
-      // a full-width row below the pairs, set off by a rule
-      g.fillStyle = 'rgba(255,255,255,0.1)';
-      g.fillRect(G.x, y - G.rowH / 2 + 2, W - G.x - 20, 2);
-      y += 6;
-    }
+function cardFooter(g, card, ch) {
+  if (!card.footer) return;
+  const fy = ch - FOOTER_H;
+  g.fillStyle = 'rgba(255,255,255,0.07)';
+  g.fillRect(10, fy, W - 10, FOOTER_H - 6);
+  g.font = `800 ${CALLOUT.font.cardFooter}px ${FONT}`;
+  g.fillStyle = COLORS.body;
+  fitDraw(g, String(card.footer), (W + 10) / 2, fy + (FOOTER_H - 6) / 2, W - 40, 'center');
+}
+
+// Which of a pair is better: > 0 a, < 0 b, 0 neither.
+export function better(a, b, rule = 'high') {
+  const na = typeof a === 'number' ? a : parseFloat(a);
+  const nb = typeof b === 'number' ? b : parseFloat(b);
+  if (rule === 'none' || !Number.isFinite(na) || !Number.isFinite(nb) || na === nb) return 0;
+  return rule === 'low' ? nb - na : na - nb;
+}
+
+const isPaired = (rows) => rows.some((r) => r.length > 2 && r[2] !== undefined && r[2] !== null);
+const cardLayout = (card) => (card.kind === 'final' ? 'final' : card.hero ? 'hero' : isPaired(card.rows || []) ? 'compare' : 'facts');
+
+function paintCard(g, card, color = COLORS.accent) {
+  const layout = cardLayout(card);
+  const ch = cardHeight(card);
+  cardBacking(g, ch, color);
+  cardHead(g, card, color);
+  if (layout === 'hero') paintHero(g, card, color);
+  else if (layout === 'compare') paintCompareCard(g, card);
+  else paintFacts(g, card);
+  cardFooter(g, card, ch);
+}
+
+// the match intro: labels in a narrow column, values left-aligned after them
+function paintFacts(g, card) {
+  const F = CALLOUT.font;
+  const G = CARD_GRID;
+  let y = G.headY + 4;
+  for (const [label, a] of card.rows || []) {
+    g.textAlign = 'left';
     g.font = `600 ${F.cardRow}px ${FONT}`;
-    g.fillStyle = paired ? '#dce4ee' : '#9fb0c4';
-    if (!paired) {
-      // a card of facts (the match intro): labels in a narrow column, values left-aligned after them
-      fitDraw(g, String(label), G.x, y, G.factX - G.x - 12);
-      g.font = `800 ${F.cardRow}px ${FONT}`;
-      g.fillStyle = '#ffffff';
-      fitDraw(g, String(a), G.factX, y, W - G.factX - 20);
-      y += G.rowH;
-      continue;
-    }
-    fitDraw(g, String(label), G.x, y, (single ? G.colB - 90 : G.colA - colW - 12) - G.x);
+    g.fillStyle = COLORS.muted;
+    fitDraw(g, String(label), G.x, y, G.factX - G.x - 12);
     g.font = `800 ${F.cardRow}px ${FONT}`;
-    if (single) {
-      g.fillStyle = '#ffffff';
-      fitDraw(g, String(a), G.colB, y, 120, 'right');
-    } else {
-      const na = Number(a);
-      const nb = Number(b);
-      const cmp = better === 'none' || !Number.isFinite(na) || !Number.isFinite(nb) || na === nb ? 0 : better === 'low' ? nb - na : na - nb;
-      g.fillStyle = cmp > 0 ? color : '#ffffff';
-      fitDraw(g, String(a), G.colA, y, colW, 'right');
-      g.fillStyle = cmp < 0 ? color : '#ffffff';
-      fitDraw(g, String(b), G.colB, y, colW, 'right');
-    }
+    g.fillStyle = COLORS.ink;
+    fitDraw(g, String(a), G.factX, y, W - G.factX - 20);
     y += G.rowH;
   }
-  if (card.footer) {
-    const fy = ch - FOOTER_H;
-    g.fillStyle = 'rgba(255,255,255,0.07)';
-    g.fillRect(10, fy, W - 10, FOOTER_H - 6);
-    g.font = `700 ${F.cardFooter}px ${FONT}`;
-    g.fillStyle = '#e6ecf3';
-    fitDraw(g, String(card.footer), (W + 10) / 2, fy + (FOOTER_H - 6) / 2, W - 40, 'center');
+}
+
+// Two players' rows, broadcast style: values at the edges, the label in the
+// middle, twin bars growing out from the centre under it.
+// L: {x0, x1 (the drawable span), y (first row's centre), rowH, label, value,
+// bar, barMax, gap (between the two bars)}
+function paintCompareRows(g, rows, L, colors = SIDE_COLORS) {
+  const cx = (L.x0 + L.x1) / 2;
+  let y = L.y;
+  for (const r of rows) {
+    const [label, a, b, rule = 'high'] = r;
+    const ba = Number(r[4] ?? (typeof a === 'number' ? a : parseFloat(a))) || 0;
+    const bb = Number(r[5] ?? (typeof b === 'number' ? b : parseFloat(b))) || 0;
+    const cmp = better(r[4] ?? a, r[5] ?? b, rule);
+    const ty = y - L.rowH * 0.13;
+    g.font = `800 ${L.label}px ${FONT}`;
+    g.fillStyle = COLORS.body;
+    fitDraw(g, String(label), cx, ty, (L.x1 - L.x0) * 0.58, 'center');
+    g.font = `900 ${L.value}px ${FONT}`;
+    g.fillStyle = cmp >= 0 ? COLORS.ink : COLORS.muted;
+    fitDraw(g, String(a), L.x0, ty, (L.x1 - L.x0) * 0.2, 'left');
+    g.fillStyle = cmp <= 0 ? COLORS.ink : COLORS.muted;
+    fitDraw(g, String(b), L.x1, ty, (L.x1 - L.x0) * 0.2, 'right');
+    // the bars: each side's share of the larger value
+    const by = y + L.rowH * 0.34 - L.bar / 2;
+    const max = Math.max(ba, bb, 1e-9);
+    g.fillStyle = COLORS.track;
+    g.fillRect(cx - L.gap / 2 - L.barMax, by, L.barMax, L.bar);
+    g.fillRect(cx + L.gap / 2, by, L.barMax, L.bar);
+    const wa = ba > 0 ? Math.max(L.bar, (L.barMax * ba) / max) : 0;
+    const wb = bb > 0 ? Math.max(L.bar, (L.barMax * bb) / max) : 0;
+    g.globalAlpha = cmp >= 0 ? 1 : 0.55;
+    g.fillStyle = colors.near;
+    g.fillRect(cx - L.gap / 2 - wa, by, wa, L.bar);
+    g.globalAlpha = cmp <= 0 ? 1 : 0.55;
+    g.fillStyle = colors.far;
+    g.fillRect(cx + L.gap / 2, by, wb, L.bar);
+    g.globalAlpha = 1;
+    y += L.rowH;
+  }
+  return y;
+}
+
+function paintCompareCard(g, card) {
+  const C = COMPARE;
+  const G = CARD_GRID;
+  const cols = card.cols || ['', ''];
+  const x0 = G.x + 4;
+  const x1 = W - 22;
+  // the names over the columns, each with its colour's dot
+  g.font = `800 ${C.value - 4}px ${FONT}`;
+  g.fillStyle = SIDE_COLORS.near;
+  g.beginPath();
+  g.arc(x0 + 6, C.headY, 6, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = COLORS.ink;
+  fitDraw(g, String(cols[0]).toUpperCase(), x0 + 20, C.headY, (x1 - x0) / 2 - 40, 'left');
+  g.fillStyle = SIDE_COLORS.far;
+  g.beginPath();
+  g.arc(x1 - 6, C.headY, 6, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = COLORS.ink;
+  fitDraw(g, String(cols[1]).toUpperCase(), x1 - 20, C.headY, (x1 - x0) / 2 - 40, 'right');
+  const rows = (card.rows || []).filter((r) => r[2] !== undefined && r[2] !== null);
+  const y = paintCompareRows(g, rows, { x0, x1, y: C.rowY, rowH: C.rowH, label: C.label, value: C.value, bar: C.bar, barMax: C.barMax, gap: 12 });
+  // a single-value row (e.g. the longest rally) as a line under the pairs
+  const singles = (card.rows || []).filter((r) => r[2] === undefined || r[2] === null);
+  let sy = y - C.rowH / 2 + 18;
+  for (const [label, a] of singles) {
+    g.font = `600 ${C.label}px ${FONT}`;
+    g.fillStyle = COLORS.muted;
+    fitDraw(g, `${label}  `, x0, sy, 260, 'left');
+    g.font = `900 ${C.value}px ${FONT}`;
+    g.fillStyle = COLORS.ink;
+    fitDraw(g, String(a), x1, sy, 120, 'right');
+    sy += 34;
+  }
+}
+
+// Practice: the first row as a big number, the others as tiles.
+export const HERO = Object.freeze({ top: 96, h: 150, value: 92, label: 22, tileValue: 34, tileLabel: 20 });
+function paintHero(g, card, color) {
+  const R = card.rows || [];
+  const G = CARD_GRID;
+  const top = HERO.top;
+  if (!R.length) return;
+  const [label, value] = R[0];
+  // the hero tile
+  const hw = 196;
+  g.fillStyle = 'rgba(255,255,255,0.06)';
+  roundRect(g, G.x, top, hw, HERO.h, 14);
+  g.fill();
+  g.textAlign = 'center';
+  g.font = `900 ${HERO.value}px ${FONT}`;
+  g.fillStyle = color;
+  fitDraw(g, String(value), G.x + hw / 2, top + 64, hw - 24, 'center');
+  g.font = `800 ${HERO.label}px ${FONT}`;
+  g.fillStyle = COLORS.muted;
+  fitDraw(g, String(label).toUpperCase(), G.x + hw / 2, top + HERO.h - 26, hw - 20, 'center');
+  // the other numbers, stacked beside it
+  const tx = G.x + hw + 14;
+  const tw = W - 20 - tx;
+  const n = Math.max(1, R.length - 1);
+  const th = (HERO.h - (n - 1) * 8) / n;
+  for (let i = 1; i < R.length; i++) {
+    const y = top + (i - 1) * (th + 8);
+    g.fillStyle = 'rgba(255,255,255,0.045)';
+    roundRect(g, tx, y, tw, th, 12);
+    g.fill();
+    // the value first: the label gets what is left
+    g.font = `900 ${HERO.tileValue}px ${FONT}`;
+    const vw = Math.min(150, g.measureText(String(R[i][1])).width);
+    g.fillStyle = COLORS.ink;
+    fitDraw(g, String(R[i][1]), tx + tw - 14, y + th / 2 + 1, 150, 'right');
+    g.font = `600 ${HERO.tileLabel + 2}px ${FONT}`;
+    g.fillStyle = COLORS.muted;
+    fitDraw(g, String(R[i][0]), tx + 14, y + th / 2, tw - 14 - vw - 14 - 12, 'left');
   }
 }
 
 // The card's drawn height for its rows (and footer), at most the canvas.
 export function cardHeight(card) {
+  const layout = cardLayout(card);
+  if (layout === 'final') return finalHeight(card);
   const rows = card.rows || [];
-  const paired = rows.some((r) => r.length > 2 && r[2] !== undefined && r[2] !== null);
-  const singlesAfterPairs = paired ? rows.filter((r) => r[2] === undefined || r[2] === null).length : 0;
-  const body = (paired ? CARD_GRID.rowY : CARD_GRID.headY + 4) + Math.max(0, rows.length - 0.5) * CARD_GRID.rowH + singlesAfterPairs * 6 + 12;
+  let body;
+  if (layout === 'hero') body = HERO.top + HERO.h + 18;
+  else if (layout === 'compare') {
+    const singles = rows.filter((r) => r[2] === undefined || r[2] === null).length;
+    body = COMPARE.rowY + (rows.length - singles - 0.5) * COMPARE.rowH + singles * 34 + 14;
+  } else body = CARD_GRID.headY + 4 + Math.max(0, rows.length - 0.5) * CARD_GRID.rowH + 12;
   return Math.min(H, Math.ceil(body + (card.footer ? FOOTER_H : 0)));
+}
+
+// ------------------------------------------------------------ end screen --
+
+// card: {kind: 'final', banner ('YOU WIN'), kicker, winner ('near' | 'far'),
+// cols: [nameNear, nameFar], sets: [[near, far]...], tiebreaks: [[near,
+// far] | undefined...], facts (one line), rows (as compare), actions:
+// [[key, label]...], color, lost (you lost: a quieter banner)}
+function finalLayout(card) {
+  const F = FINAL;
+  const scoreY = F.banner + 16; // the first score row's top
+  const factsY = scoreY + 2 * F.scoreRow + 30;
+  const headY = factsY + 50;
+  const rowsY = headY + 46; // the first row's centre
+  const n = (card.rows || []).length;
+  const actionsY = rowsY - F.rowH / 2 + n * F.rowH + 14;
+  const h = actionsY + (card.actions && card.actions.length ? F.actionsH + 18 : 0);
+  return { scoreY, factsY, headY, rowsY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
+}
+export const finalHeight = (card) => finalLayout(card).h;
+
+function paintFinal(g, card) {
+  const F = FINAL;
+  const FS = F.font;
+  const Wf = F.w;
+  const L = finalLayout(card);
+  const color = card.color || COLORS.accent;
+  const lost = !!card.lost;
+  g.clearRect(0, 0, Wf, F.h);
+  g.textBaseline = 'middle';
+  // the backing
+  g.fillStyle = 'rgba(6, 10, 18, 0.92)';
+  roundRect(g, 0, 0, Wf, L.h, 32);
+  g.fill();
+  g.lineWidth = 3;
+  g.strokeStyle = COLORS.panelEdge;
+  roundRect(g, 1.5, 1.5, Wf - 3, L.h - 3, 31);
+  g.stroke();
+  // the banner: the winner in the tone colour (yours) or a deep slate
+  g.save();
+  roundRect(g, 0, 0, Wf, L.h, 32);
+  g.clip();
+  const band = g.createLinearGradient(0, 0, Wf, F.banner);
+  if (lost) {
+    band.addColorStop(0, '#2a3548');
+    band.addColorStop(1, '#1a2232');
+  } else {
+    band.addColorStop(0, color);
+    band.addColorStop(1, mix(color, '#7fa01a', 0.35));
+  }
+  g.fillStyle = band;
+  g.fillRect(0, 0, Wf, F.banner);
+  g.restore();
+  const ink = lost ? COLORS.ink : COLORS.accentInk;
+  const iconX = 92;
+  drawTrophy(g, iconX, F.banner / 2 + 4, 46, ink, lost);
+  g.textAlign = 'left';
+  g.font = `800 ${FS.kicker}px ${FONT}`;
+  g.fillStyle = lost ? COLORS.muted : 'rgba(16, 22, 10, 0.72)';
+  fitDraw(g, String(card.kicker || '').toUpperCase(), 160, 40, Wf - 200);
+  g.font = `900 ${FS.banner}px ${FONT}`;
+  g.fillStyle = ink;
+  fitDraw(g, String(card.banner || card.title || '').toUpperCase(), 158, 94, Wf - 200);
+
+  // the final score, one row per player
+  const sets = card.sets || [];
+  const tbs = card.tiebreaks || [];
+  const colW = 78;
+  const setsX = Wf - 56 - sets.length * colW; // the first set column's left edge
+  const names = card.cols || ['', ''];
+  for (let p = 0; p < 2; p++) {
+    const side = p === 0 ? 'near' : 'far';
+    const y = L.scoreY + p * F.scoreRow;
+    const cy = y + F.scoreRow / 2;
+    g.fillStyle = p === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.025)';
+    g.fillRect(40, y + 3, Wf - 80, F.scoreRow - 6);
+    // the player's colour, and a tick for the winner
+    g.fillStyle = SIDE_COLORS[side];
+    g.fillRect(40, y + 3, 8, F.scoreRow - 6);
+    const won = card.winner === side;
+    g.textAlign = 'left';
+    g.font = `${won ? 900 : 700} ${FS.name}px ${FONT}`;
+    g.fillStyle = won ? COLORS.ink : COLORS.muted;
+    const nameMax = setsX - 70 - 64 - 20;
+    const k = fitDraw(g, String(names[p]).toUpperCase(), 70, cy + 1, nameMax);
+    if (won) {
+      const nw = Math.min(nameMax, g.measureText(String(names[p]).toUpperCase()).width * k);
+      drawTick(g, 70 + nw + 30, cy, 15, COLORS.good);
+    }
+    for (let s = 0; s < sets.length; s++) {
+      const mine = sets[s][p];
+      const theirs = sets[s][1 - p];
+      const x = setsX + s * colW + colW / 2;
+      g.textAlign = 'center';
+      g.font = `900 ${FS.games}px ${FONT}`;
+      g.fillStyle = mine > theirs ? COLORS.ink : COLORS.faint;
+      g.fillText(String(mine), x - 6, cy + 2);
+      const tb = tbs[s];
+      if (tb && mine < theirs) {
+        // the loser's tiebreak points, small and raised (7–6 with 5 → 6⁵)
+        g.font = `800 ${FS.tiebreak}px ${FONT}`;
+        g.fillStyle = COLORS.muted;
+        g.textAlign = 'left';
+        g.fillText(String(tb[p]), x + 12, cy - 14);
+      }
+    }
+  }
+  // facts: the longest rally, where, who
+  g.textAlign = 'center';
+  g.font = `600 ${FS.facts}px ${FONT}`;
+  g.fillStyle = COLORS.muted;
+  if (card.facts) fitDraw(g, String(card.facts), Wf / 2, L.factsY, Wf - 120, 'center');
+  g.fillStyle = COLORS.rule;
+  g.fillRect(40, L.factsY + 26, Wf - 80, 2);
+
+  // the comparison
+  const x0 = 56;
+  const x1 = Wf - 56;
+  g.font = `800 ${FS.head}px ${FONT}`;
+  for (let p = 0; p < 2; p++) {
+    const side = p === 0 ? 'near' : 'far';
+    const x = p === 0 ? x0 : x1;
+    g.fillStyle = SIDE_COLORS[side];
+    g.beginPath();
+    g.arc(p === 0 ? x + 8 : x - 8, L.headY, 8, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = COLORS.ink;
+    fitDraw(g, String(names[p]).toUpperCase(), p === 0 ? x + 28 : x - 28, L.headY, 300, p === 0 ? 'left' : 'right');
+  }
+  g.font = `800 ${FS.kicker}px ${FONT}`;
+  g.fillStyle = COLORS.faint;
+  fitDraw(g, 'MATCH STATS', Wf / 2, L.headY, 260, 'center');
+  paintCompareRows(g, card.rows || [], { x0, x1, y: L.rowsY, rowH: F.rowH, label: FS.label, value: FS.value, bar: 7, barMax: 300, gap: 16 });
+
+  // the actions waiting for you
+  const acts = card.actions || [];
+  if (acts.length) {
+    const gap = 20;
+    const aw = (Wf - 80 - gap * (acts.length - 1)) / acts.length;
+    for (let i = 0; i < acts.length; i++) {
+      const [key, label] = acts[i];
+      const ax = 40 + i * (aw + gap);
+      const ay = L.actionsY;
+      g.fillStyle = i === 0 ? COLORS.accentSoft : 'rgba(255,255,255,0.07)';
+      roundRect(g, ax, ay, aw, F.actionsH, 18);
+      g.fill();
+      g.lineWidth = 2;
+      g.strokeStyle = i === 0 ? 'rgba(217, 242, 62, 0.55)' : COLORS.panelEdge;
+      roundRect(g, ax + 1, ay + 1, aw - 2, F.actionsH - 2, 17);
+      g.stroke();
+      // the key, as a chip
+      g.font = `900 ${FS.key}px ${FONT}`;
+      const kw = g.measureText(key).width + 28;
+      g.fillStyle = i === 0 ? COLORS.accent : 'rgba(255,255,255,0.18)';
+      roundRect(g, ax + 16, ay + 16, kw, F.actionsH - 32, 10);
+      g.fill();
+      g.fillStyle = i === 0 ? COLORS.accentInk : COLORS.ink;
+      g.textAlign = 'center';
+      g.fillText(key, ax + 16 + kw / 2, ay + F.actionsH / 2 + 1);
+      g.font = `800 ${FS.action}px ${FONT}`;
+      g.fillStyle = COLORS.ink;
+      fitDraw(g, String(label), ax + 16 + kw + 16, ay + F.actionsH / 2 + 1, aw - kw - 48, 'left');
+    }
+  }
+}
+
+// a #rrggbb colour mixed toward another
+function mix(a, b, t) {
+  const p = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`;
+}
+
+// Icons drawn with canvas strokes (no assets): a trophy, a tick.
+export function drawTrophy(g, x, y, s, color, outline = false) {
+  g.save();
+  g.translate(x, y);
+  g.lineWidth = s * 0.11;
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  // the cup
+  g.beginPath();
+  g.moveTo(-s * 0.55, -s * 0.7);
+  g.lineTo(s * 0.55, -s * 0.7);
+  g.quadraticCurveTo(s * 0.55, s * 0.12, 0, s * 0.22);
+  g.quadraticCurveTo(-s * 0.55, s * 0.12, -s * 0.55, -s * 0.7);
+  g.closePath();
+  if (outline) g.stroke();
+  else g.fill();
+  // the handles
+  g.beginPath();
+  g.arc(-s * 0.58, -s * 0.38, s * 0.26, Math.PI * 0.5, Math.PI * 1.5);
+  g.moveTo(s * 0.58, -s * 0.64);
+  g.arc(s * 0.58, -s * 0.38, s * 0.26, -Math.PI * 0.5, Math.PI * 0.5);
+  g.stroke();
+  // stem and base
+  g.fillRect(-s * 0.07, s * 0.2, s * 0.14, s * 0.32);
+  g.fillRect(-s * 0.38, s * 0.52, s * 0.76, s * 0.16);
+  g.restore();
+}
+
+export function drawTick(g, x, y, s, color) {
+  g.save();
+  g.fillStyle = color;
+  g.beginPath();
+  g.arc(x, y, s, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = '#0b1a0e';
+  g.lineWidth = s * 0.27;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.beginPath();
+  g.moveTo(x - s * 0.46, y + s * 0.04);
+  g.lineTo(x - s * 0.12, y + s * 0.38);
+  g.lineTo(x + s * 0.5, y - s * 0.35);
+  g.stroke();
+  g.restore();
 }

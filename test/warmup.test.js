@@ -115,6 +115,7 @@ test('warm-up: welcome, move, turn, serve, forehand, backhand, done, ticked off 
     t += 1 / 72;
   }
   assert.ok(log.cheers.includes('backhand'), `the backhand step ended by a backhand (after ${t.toFixed(1)} s, ${w.fails} forehands or misses)`);
+  assert.ok(!w.passedSteps.includes('backhand'), `a real backhand ticked it off (${w.forehands} forehands)`);
   assert.equal(w.step, 'done');
   for (let i = 0; i < 72; i++) frame();
   frame(true);
@@ -140,6 +141,61 @@ test('warm-up: a backhand is told from a forehand by the side of the body', () =
   const turned = { position: head.position, quaternion: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 90 * DEG) }; // facing -x
   s.w.ctxText.hand = 'right';
   assert.equal(s.w._side(new THREE.Vector3(-1, 1, 12.9 - 0.6), turned), 1, 'right of a player facing -x is -z');
+});
+
+test('warm-up: the backhand is told by the racket face; forehands on that step get a tip, then let you go on', () => {
+  const s = setup();
+  const { w, log, frame } = s;
+  w.start({ hand: 'right' });
+  for (let i = 0; i < 5; i++) w.skipStep(); // to the backhand step
+  assert.equal(w.step, 'backhand');
+  const head = { position: new THREE.Vector3(0, 1.7, 12.9), quaternion: new THREE.Quaternion() };
+  const hit = (x, face) => ({ type: 'hit', human: true, serve: false, dead: false, speed: 15, position: new THREE.Vector3(x, 1, 12.3), face });
+  // the right hand's palm (forehand) face is racket -Z: a backhand meets the ball on +Z,
+  // whichever side of the body it was on (a beginner's backhand is often in front)
+  assert.equal(w.stroke(hit(0.3, 1), head), -1, 'back of the racket, on the racket side: a backhand');
+  assert.equal(w.stroke(hit(-0.5, -1), head), 1, 'palm face, across the body: a forehand');
+  assert.equal(w.stroke(hit(-0.5, 0), head), -1, 'a frame-edge hit goes by the side of the body');
+  w.ctxText.hand = 'left';
+  assert.equal(w.stroke(hit(-0.3, -1), head), -1, 'left hand: the palm face is +Z');
+  w.ctxText.hand = 'right';
+  // running round it: a forehand shows the "that was a forehand" tip at once
+  w.observe([hit(0.6, -1)], head);
+  assert.equal(w.phase, 'try');
+  assert.equal(w.forehands, 1);
+  assert.ok(w._tipTime > 0, 'the tip shows after one forehand');
+  frame();
+  assert.ok(w._shown.tip);
+  w.observe([{ type: 'feed' }, hit(0.6, -1)], head);
+  assert.equal(w.phase, 'try');
+  // the third forehand lets you go on, marked as passed (not as a backhand)
+  w.observe([{ type: 'feed' }, hit(0.6, -1)], head);
+  assert.equal(w.phase, 'success');
+  assert.deepEqual(w.passedSteps, ['backhand']);
+  assert.ok(log.cheers.includes('backhand'));
+  // a real backhand on a fresh step is a plain success
+  w.start({ hand: 'right' });
+  for (let i = 0; i < 5; i++) w.skipStep();
+  w.observe([hit(0.2, 1)], head);
+  assert.equal(w.phase, 'success');
+  assert.deepEqual(w.passedSteps, []);
+});
+
+test('warm-up panel: beside you on the off-hand side, on the racket side for the backhand step', () => {
+  const s = setup();
+  const { w, f } = s;
+  w.start({ hand: 'right' });
+  f.head = { position: new THREE.Vector3(0, 1.7, 12.9), quaternion: new THREE.Quaternion() };
+  s.camera.position.copy(f.head.position);
+  s.camera.quaternion.identity();
+  s.camera.updateMatrixWorld();
+  const side = () => Math.sign(w.object3D.position.x - f.head.position.x); // facing -z: +x is your right
+  w.update(1 / 72, f);
+  assert.equal(side(), -1, 'a right-hander reads it on the left');
+  for (let i = 0; i < 5; i++) w.skipStep();
+  assert.equal(w.step, 'backhand');
+  for (let i = 0; i < 72 * 2; i++) w.update(1 / 72, f);
+  assert.equal(side(), 1, 'the backhand step: on the right, away from the ball');
 });
 
 test('warm-up: A / X skips a step, End warm-up stops it, a failing step shows its tip', () => {

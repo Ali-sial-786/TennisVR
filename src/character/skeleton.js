@@ -408,6 +408,8 @@ const _hq2 = new THREE.Quaternion();
 const _hv = new THREE.Vector3();
 const _qc = new THREE.Quaternion();
 const _tc = new THREE.Vector3();
+const _qh2 = new THREE.Quaternion();
+const _at = new THREE.Vector3();
 const _swOut = [0, 0];
 const SWIVEL_STEP = 12 * (Math.PI / 180);
 const SWIVEL_STEPS = 11; // search +-132 deg of elbow swivel
@@ -482,6 +484,8 @@ export const KNEE_FLOOR = 0.2;
 const HEEL_MAX = 1.15; // rad: most a planted foot rolls up onto its toes
 const HEEL_REACH = 0.85; // rad: toe-off a trailing foot may use instead of the hips dropping
 const HEEL_RATE = 9; // rad/s: fastest the drawn heel lift changes
+const FOOT_DROP = 1.2; // m/s: fastest a foot held up out of reach comes back down
+const FOOT_RISE = 3.5; // m/s: ... and goes up (the stepper picks it up by then)
 // heel lift every supporting foot may use (the owner sets JUMP_HEEL[0]
 // through a jump's leg drive: up onto the toes before take-off)
 export const JUMP_HEEL = new Float64Array(1);
@@ -551,6 +555,7 @@ export class SkeletonSolver {
     this.prepared = false; // preparePelvis ran for this solve
     this.footPitch = [0, 0]; // foot pitch as drawn (heel lifted to reach)
     this.heelExtra = [0, 0]; // the heel lift added to the stepper's pitch
+    this.footLift = [0, 0]; // m a foot is drawn above its target (out of the leg's reach)
     this.support = null; // the feet's support weights (preparePelvis)
     this.knees = [new THREE.Vector3(), new THREE.Vector3()];
     this.hips = [new THREE.Vector3(), new THREE.Vector3()];
@@ -721,17 +726,23 @@ export class SkeletonSolver {
     quat[BONE.waist].copy(QP).slerp(quat[BONE.spine], 0.5);
     pos[BONE.belly].copy(C);
     quat[BONE.belly].copy(quat[BONE.spine]).slerp(QC, 0.5);
-    // neck takes 40% of the look, head the rest
+    // neck takes 40% of the look, head the rest; the head ends up turned
+    // exactly headYaw, then pitched headPitch on the chest (the neck's
+    // pitch is undone before the head's yaw: yaw, pitch, yaw, pitch would
+    // add up to more turn than asked - ~89 deg for 75 with the chin down)
     YPR[0] = this.headYaw * 0.4;
     YPR[1] = this.headPitch * 0.4;
     YPR[2] = 0;
     quatYPRBuffered(_q);
     quat[BONE.neck].copy(QC).multiply(_q);
     pos[BONE.neck].copy(V_NECK).applyQuaternion(QC).add(C);
-    YPR[0] = this.headYaw * 0.6;
-    YPR[1] = this.headPitch * 0.6;
-    YPR[2] = 0;
+    YPR[0] = 0;
+    YPR[1] = -this.headPitch * 0.4;
     quatYPRBuffered(_q);
+    YPR[0] = this.headYaw * 0.6;
+    YPR[1] = this.headPitch;
+    quatYPRBuffered(_qh2);
+    _q.multiply(_qh2);
     quat[BONE.head].copy(quat[BONE.neck]).multiply(_q);
     pos[BONE.head].copy(V_HEAD).applyQuaternion(quat[BONE.neck]).add(pos[BONE.neck]);
 
@@ -792,7 +803,10 @@ export class SkeletonSolver {
       let need = foot.pitch;
       const sup = this.support ? this.support[i] : 1;
       vDistance(_hip, a);
-      if (sup > 0.5 && N[3] > LEG_FULL && need < HEEL_MAX) {
+      // (also a foot about to land: its heel comes up before it touches
+      // down, so it lands on its toes instead of the ankle catching up -
+      // sliding - after it is planted)
+      if (sup > 0.05 && N[3] > LEG_FULL && need < HEEL_MAX) {
         _fp.ball.copy(foot.ball);
         _fp.dir.copy(foot.dir);
         _fp.pitch = HEEL_MAX;
@@ -846,7 +860,36 @@ export class SkeletonSolver {
       // knee points along the foot, a little outward
       _pole.addVectors(_hip, a).multiplyScalar(0.5).addScaledVector(foot.dir, 0.6);
       _pole.x += side * 0.08;
-      twoBone(_hip, a, 1, _pole, _mid, _end);
+      // still out of the leg's reach (the hips are carried away faster than
+      // the foot can step, or held up while it lands): the foot comes up off
+      // the court above where it is planted rather than being dragged along
+      // it toward the hip (a slide); the stepper sees the miss (ankleErr,
+      // measured to the planted ankle) and steps it
+      // (it comes back down at most FOOT_DROP, a landing, and goes up at
+      // most FOOT_RISE: not a pop)
+      _at.copy(a);
+      let lift = 0;
+      vDistance(_hip, a);
+      if (N[3] > LEG_FULL) {
+        const hx = _hip.x - a.x;
+        const hz = _hip.z - a.z;
+        const h2 = hx * hx + hz * hz;
+        const r2 = LEG_FULL * LEG_FULL * 0.9999;
+        if (h2 < r2) {
+          const y = _hip.y - Math.sqrt(r2 - h2) - a.y;
+          if (y > 0) lift = y;
+        }
+      }
+      if (this.dt < 0.5) {
+        const down = this.footLift[i] - FOOT_DROP * this.dt;
+        if (down > lift) lift = down;
+        const up = this.footLift[i] + FOOT_RISE * this.dt;
+        if (up < lift) lift = up;
+      }
+      lift = lift > 0.3 ? 0.3 : lift;
+      this.footLift[i] = lift;
+      _at.y += lift;
+      twoBone(_hip, _at, 1, _pole, _mid, _end);
       vDistance(_end, a);
       this.ankleErr[i] = N[3];
       if (_mid.y < KNEE_FLOOR) this.liftKnee(side, _hip, _end, _mid, _pole);

@@ -285,7 +285,7 @@ const SCENARIOS = {
     await shot(page, 'summary-board');
     if (!r.title || !r.rows) failures.push('summary: no match summary card at match point');
     else {
-      const pts = r.rows.find((x) => x[0] === 'Points won');
+      const pts = r.rows.find((x) => x[0] === 'Total points won');
       if (!pts || pts[1] + pts[2] < 24) failures.push(`summary: implausible points won ${JSON.stringify(pts)}`);
     }
     if (!r.line || r.board !== r.line) failures.push(`summary: scoreboard info "${r.board}" is not the summary "${r.line}"`);

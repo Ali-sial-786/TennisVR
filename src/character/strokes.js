@@ -550,6 +550,18 @@ const DROP_SOFT = 0.33;
 // Widest stroke stance (m between the balls of the feet).
 const STANCE_MAX = 0.92;
 const LUNGE_X = 0.32;
+// A full stretch (a ball out beyond a plain lunge, which reaches about
+// STRETCH_FROM m past the nominal contact; the brain plays one up to
+// BODY.maxReach out): blended in over the next STRETCH_SPAN m, the pelvis
+// goes up to STRETCH_LUNGE further out and STRETCH_DROP lower over a front
+// foot planted STRETCH_FOOT further out (the stance up to STRETCH_STANCE
+// wider); the arm and the trunk lean (PlayerBody.reachFixup) do the rest.
+const STRETCH_FROM = 0.5;
+const STRETCH_SPAN = 0.4;
+const STRETCH_LUNGE = 0.16;
+const STRETCH_DROP = 0.08;
+const STRETCH_FOOT = 0.22;
+const STRETCH_STANCE = 0.12;
 // Most the wrist target lies beyond the stroke's reach window when the ball
 // is out of reach (m, approached softly): the arm at full stretch and the
 // trunk leaning toward the ball.
@@ -721,6 +733,7 @@ export class StrokeLayer {
     this.omega = 0;
     this.lunge = new THREE.Vector3();
     this.lungeDrop = 0;
+    this.stretch = 0; // 0..1: how much of a full stretch this contact takes (STRETCH_*)
     // forward swing
     this.Hlag = new THREE.Vector3();
     this.Qlag = new THREE.Quaternion();
@@ -1095,6 +1108,13 @@ export class StrokeLayer {
     this.lunge.set(0, 0, 0);
     this.lungeDrop = 0;
     const maxRise = def.jumpOr005;
+    // (the contact's offset out to the stroke's side past the nominal one)
+    let st = ((this.C.x - def.nominal.x) * (def.nominal.x < 0 ? -1 : 1) - STRETCH_FROM) / STRETCH_SPAN;
+    st = st < 0 ? 0 : st > 1 ? 1 : st;
+    // (groundstrokes and volleys: a serve or a smash is reached by the leap)
+    this.stretch = def.jumpOr0 < 0.1 ? st * (1 - this.run) : 0;
+    const lungeX = LUNGE_X + STRETCH_LUNGE * this.stretch;
+    const dropMax = 0.15 + STRETCH_DROP * this.stretch;
     let best = phi0;
     _T[0] = 0;
     this.girdleAt(_P.girdleHit);
@@ -1133,11 +1153,11 @@ export class StrokeLayer {
       // at most over the front foot: beyond that the trunk leans out (the
       // reach fix-up) and the feet stay under the body
       let lx = this.lunge.x + _w.x;
-      this.lunge.x = Math.min(Math.max(lx, -LUNGE_X), LUNGE_X);
+      this.lunge.x = lx < -lungeX ? -lungeX : lx > lungeX ? lungeX : lx;
       lx = this.lunge.z + _w.z;
       this.lunge.z = lx < -0.25 ? -0.25 : lx > 0.42 ? 0.42 : lx;
       lx = this.lungeDrop - _w.y;
-      this.lungeDrop = lx < -maxRise ? -maxRise : lx > 0.15 ? 0.15 : lx;
+      this.lungeDrop = lx < -maxRise ? -maxRise : lx > dropMax ? dropMax : lx;
     }
     // Through the forward swing the shaft solution stays where it was (the
     // search may otherwise jump to the other side of a reach limit as the
@@ -1588,8 +1608,9 @@ export class StrokeLayer {
     _d.subVectors(this.C, def.nominal);
     const fk = 1 - this.run;
     const dx = _d.x;
-    // clamp(dx, -F, F) as min / max: a bare constant as a phi input is boxed
-    _d.x = Math.min(Math.max(dx, -STANCE_FOLLOW_X), STANCE_FOLLOW_X) * fk;
+    // (a full stretch plants the front foot further out)
+    const fx = STANCE_FOLLOW_X + STRETCH_FOOT * this.stretch;
+    _d.x = (dx < -fx ? -fx : dx > fx ? fx : dx) * fk;
     const dz = _d.z;
     _d.z = Math.min(Math.max(dz, -STANCE_FOLLOW_Z), STANCE_FOLLOW_Z) * fk;
     for (let i = 0; i < 2; i++) {
@@ -1611,9 +1632,10 @@ export class StrokeLayer {
     // planting the feet wider: the stance stays within STANCE_MAX
     vDistance(r.rest[0], r.rest[1]);
     const w = N[3];
-    if (w > STANCE_MAX) {
+    const wMax = STANCE_MAX + STRETCH_STANCE * this.stretch;
+    if (w > wMax) {
       _a.addVectors(r.rest[0], r.rest[1]).multiplyScalar(0.5);
-      const k = STANCE_MAX / w;
+      const k = wMax / w;
       for (let i = 0; i < 2; i++) {
         const rest = r.rest[i].sub(_a);
         rest.x *= k;
@@ -1622,7 +1644,7 @@ export class StrokeLayer {
         rest.add(_a);
       }
     }
-    r.maxStance = STANCE_MAX + 0.08;
+    r.maxStance = wMax + 0.08;
     r.lat.set(1, 0, 0);
     r.shuffle = 0;
     r.walk = 0;

@@ -476,8 +476,10 @@ export class TennisGame {
     for (let i = 0; i < ev.length; i++) if (ev[i].type !== 'net') bounced = true;
     this._ballEventsToGame(ev);
     ev.length = 0;
-    if (ball.active && this._racketCanHit()) this._humanContact(contact, bounced);
+    // the contact happened rest s before the end of this frame (this.time):
+    // the AIs must fly their prediction from there
     const rest = dt - contact.time;
+    if (ball.active && this._racketCanHit()) this._humanContact(contact, bounced, this.time - rest);
     if (rest > 0 && ball.active) {
       ball.step(rest, ev);
       this._ballEventsToGame(ev);
@@ -501,7 +503,8 @@ export class TennisGame {
     return this.stateTime > 0.25 || this.racket.headSpeed > 3;
   }
 
-  _humanContact(contact, bounced) {
+  // at = the game time of the contact (inside this frame's step)
+  _humanContact(contact, bounced, at) {
     const st = this.ball.state;
     const cfg = this._assistBall() ? this.assistCfg : null;
     if (cfg && contact.assist) adjustContact(contact, cfg);
@@ -547,6 +550,7 @@ export class TennisGame {
       human: true,
       face: Math.abs(contact.normalLocal.z) > 0.3 ? Math.sign(contact.normalLocal.z) : 0, // the racket face the ball met (+1: +Z, -1: -Z, 0: the frame's edge); forehandSign() says which is the palm side
       assist: assisted ? this.lastAssist : null,
+      at,
     });
   }
 
@@ -620,8 +624,11 @@ export class TennisGame {
     hs.position.copy(this.ball.state.position);
     hs.velocity.copy(this.ball.state.velocity);
     hs.spin.copy(this.ball.state.spin);
-    this.far.onBallHit({ by, state: hs, serve, time: this.time });
-    if (this.nearAI) this.nearAI.onBallHit({ by, state: hs, serve, time: this.time });
+    // hs is the ball at the contact: a racket sweep meets it inside the frame
+    // (info.at), an AI's launch is at the end of the frame
+    const at = Number.isFinite(info.at) ? info.at : this.time;
+    this.far.onBallHit({ by, state: hs, serve, time: at });
+    if (this.nearAI) this.nearAI.onBallHit({ by, state: hs, serve, time: at });
     if (by === FAR && this.nearIsHuman && this.assistCfg && this.assistCfg.ring) this._landingBegin(hs);
     else this._landingOff();
     if (decision) this._decide(decision, null);

@@ -102,6 +102,31 @@ export const ASSIST = deepFreeze({
       wild: 0.9, // ... a faster swipe gets one more try blended this strongly, and if that
       // still misses it goes out: a hard swing lands in most of the time, not always
     },
+    // A volley (your contact before the bounce, inside VOLLEY_Z of the net):
+    // a block or a punch keeps some of the incoming pace and goes back deep,
+    // low over the net, with a little underspin at most (a volley that lands
+    // in the service boxes sits up for the opponent).
+    volley: {
+      depth: [3.2, 2.0], // m inside the far baseline, block .. full punch
+      keep: 0.7, // at least this share of the incoming ball's speed
+      pace: [15, 30],
+      minClear: 0.3,
+      maxClear: 1.3,
+      spin: [-900, 500], // rpm: flat to a little slice; no loopy topspin
+    },
+    // An overhead (contact at least minY high, swinging down or level at
+    // minSwing or faster): flat and fast, steeply down into the court.
+    smash: {
+      minY: 1.95,
+      minSwing: 7,
+      depth: [4.0, 2.0],
+      pace: [20, 42], // up to ~150 km/h
+      paceBase: 6,
+      paceGain: 1.7,
+      minClear: 0.15,
+      maxClear: 1.0,
+      topspin: 300,
+    },
     serve: {
       strength: 1, // the serve is the solved serve
       margin: 0.45, // inside the box's lines
@@ -112,7 +137,7 @@ export const ASSIST = deepFreeze({
       paceGain: 1.5,
       minClear: 0.22,
       maxClear: 2.6,
-      topspin: 900,
+      topspin: 900, // a flat serve's
       check: Infinity, // (strength 1: nothing to check)
       wild: 0,
     },
@@ -139,7 +164,11 @@ export const ASSIST = deepFreeze({
       check: 8, // a block or a push is solved again if it would miss ...
       wild: 0.65, // ... a faster swing gets one blend this strong, then it is what it is
     },
+    volley: { depth: [3.6, 2.2], keep: 0.6, pace: [13, 32], minClear: 0.25, maxClear: 1.5, spin: [-1100, 700] },
+    smash: { minY: 1.95, minSwing: 7, depth: [4.0, 2.0], pace: [18, 42], paceBase: 6, paceGain: 1.7, minClear: 0.12, maxClear: 1.2, topspin: 300 },
     serve: { strength: 0.5, margin: 0.35, depth: [2.0, 0.8], swing: [3, 24], pace: [15, 41.7], paceBase: 5, paceGain: 1.6, minClear: 0.15, maxClear: 2.6, topspin: 700, check: 10, wild: 0.8 },
+    // the second serve: a safer blend (a real second serve trades pace for spin and margin)
+    second: { strength: 0.8, margin: 0.5, check: 24, wild: 0.95 },
     toss: 'assist', // serveToss.assistToss
     feed: true,
     ring: true,

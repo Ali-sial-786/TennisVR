@@ -1,0 +1,134 @@
+// The computer player against real tennis norms, per level (AI vs AI of the
+// same level, seeded, on the headless runner; test/helpers/aiStats.js counts
+// what a stats sheet would). Measured and discussed in
+// docs/dev/reports/physics-realism.md; the bands below hold the round-2
+// numbers with room for the sample (250 points per level).
+//
+// Reference figures (tour men unless said; sources in the report):
+//   - how points end: Match Charting Project ~33% winners (aces included),
+//     ~46% unforced and ~22% forced errors (Roland Garros / US Open 2015:
+//     34 / 33 / 33); club players lose most points by errors
+//   - rally length: Australian Open 2015 men 70% of points 0-4 shots, 20%
+//     5-8, 10% 9+ (a 2024 Grand Slam study: 59% within four shots)
+//   - serve: ~60-65% first serves in, ~51% of second-serve points won;
+//     placement T ~45% / body ~15-20% / wide ~35-40%; aces ~8-10% of points
+//   - shot mix: from a corner ~60-70% cross-court, ~15-20% down the line;
+//     slices a minority of groundstrokes; lobs and drop shots 1-3%
+//   - position: elite players rally from behind the baseline (on clay ~90%
+//     of backhands from behind it, 43% from more than 2 m) and attack short
+//     balls; a stretched player defends (slice, high ball, lob)
+//   - in-play bounces: incidence 18.9 +- 8.5 deg, rebound ~4 deg steeper
+//     (Lane et al. 2016), incident speed ~21.6 m/s (Cross 2019)
+//
+// Known gap (documented in the report): pro / legend points still end in
+// winners more often than on the tour (~45-60% against ~33%): the game's
+// players reach fewer wide balls than real ones do.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { StatsMatch, realism } from './helpers/aiStats.js';
+
+const inBand = (x, lo, hi, msg) => assert.ok(x >= lo && x <= hi, `${msg}: ${typeof x === 'number' ? x.toFixed(3) : x} not in [${lo}, ${hi}]`);
+
+const RUNS = [
+  { key: 'rookie', skill: 'rookie', surface: 'hard', points: 250 },
+  { key: 'club', skill: 'club', surface: 'hard', points: 250 },
+  { key: 'pro', skill: 'pro', surface: 'hard', points: 250 },
+  { key: 'legend', skill: 'legend', surface: 'hard', points: 250 },
+  { key: 'proClay', skill: 'pro', surface: 'clay', points: 160 },
+];
+const R = {};
+for (const r of RUNS) {
+  const m = new StatsMatch({ near: { skill: r.skill }, far: { skill: r.skill }, surface: r.surface, seed: 1 });
+  m.play(r.points);
+  R[r.key] = realism(m);
+}
+{
+  const p = (x) => `${(100 * x).toFixed(0)}%`;
+  const rows = RUNS.map(({ key }) => {
+    const r = R[key];
+    return `${key.padEnd(8)} winners ${p(r.winners)} unforced ${p(r.unforced)} forced ${p(r.forced)} aces ${p(r.aces)} | rally 0-4 ${p(r.r04)} 9+ ${p(r.r9)} | cross ${p(r.cross)} line ${p(r.line)} slice ${p(r.slice)} | short attacked ${p(r.shortAttack)} | recovery ${r.recoverBehind.toFixed(2)} m behind`;
+  });
+  console.log('\nAI realism (same-level AI vs AI):\n  ' + rows.join('\n  ') + '\n');
+}
+
+test('how points end: errors decide most points; winners grow with level', () => {
+  const rk = R.rookie;
+  assert.ok(rk.winners <= 0.25 && rk.unforced + rk.forced >= 0.7, `rookie: winners ${rk.winners}, errors ${rk.unforced + rk.forced}`);
+  inBand(R.club.winners, 0.25, 0.5, 'club winners');
+  assert.ok(R.club.unforced + R.club.forced >= 0.45, 'club: errors end most points');
+  for (const k of ['pro', 'legend', 'proClay']) {
+    const r = R[k];
+    inBand(r.winners, 0.3, 0.65, `${k} winners (tour ~0.33)`);
+    inBand(r.unforced, 0.1, 0.4, `${k} unforced errors`);
+    inBand(r.forced, 0.15, 0.35, `${k} forced errors`);
+    assert.ok(r.unforced + r.forced >= 0.33, `${k}: errors ${r.unforced + r.forced}`);
+    inBand(r.doubleFaults, 0, 0.06, `${k} double faults`);
+  }
+  inBand(R.pro.aces, 0.05, 0.15, 'pro aces per point');
+  // (seeds 1-4: 17 / 7 / 10 / 10%; a 250-point sample spreads about +-3%)
+  inBand(R.legend.aces, 0.05, 0.19, 'legend aces per point');
+  assert.ok(R.proClay.aces < R.pro.aces, 'fewer aces on clay');
+  assert.ok(R.rookie.ufePerShot > R.club.ufePerShot && R.club.ufePerShot > R.legend.ufePerShot, 'unforced errors per shot fall with level');
+  assert.ok(R.rookie.winners < R.club.winners && R.club.winners < R.pro.winners, 'winners grow with level');
+});
+
+test('rally length: mostly short points with a tail, longer on clay', () => {
+  for (const k of ['rookie', 'club', 'pro', 'legend']) inBand(R[k].r04, 0.45, 0.78, `${k} share of 0-4 shot points`);
+  for (const k of ['pro', 'legend']) inBand(R[k].r9, 0.04, 0.2, `${k} share of 9+ shot points`);
+  assert.ok(R.proClay.rallyMean > R.pro.rallyMean, 'clay rallies are longer');
+});
+
+test('serve: first serves in, second-serve points, placement variety', () => {
+  for (const k of ['club', 'pro', 'legend']) {
+    const r = R[k];
+    inBand(r.firstIn, 0.5, 0.7, `${k} first serves in`);
+    inBand(r.secondWon, 0.38, 0.62, `${k} points won behind the second serve`);
+    assert.ok(r.firstWon > r.secondWon, `${k}: the first serve is worth more`);
+  }
+  for (const k of ['pro', 'legend']) {
+    const r = R[k];
+    assert.ok(r.serveT >= 0.3 && r.serveWide >= 0.25 && r.serveBody <= 0.3, `${k} T ${r.serveT} body ${r.serveBody} wide ${r.serveWide}`);
+  }
+  // a beginner mostly serves at the middle of the box
+  assert.ok(R.rookie.serveBody > R.rookie.serveT && R.rookie.serveBody > R.rookie.serveWide, 'rookie serves at the body');
+});
+
+test('shot mix: cross-court rallies, few slices, some lobs and drop shots at the top', () => {
+  for (const k of ['club', 'pro', 'legend']) {
+    const r = R[k];
+    assert.ok(r.cross >= 0.4 && r.cross > 1.8 * r.line, `${k}: cross ${r.cross} vs line ${r.line}`);
+    inBand(r.slice, 0.05, 0.2, `${k} slices of groundstrokes`);
+  }
+  for (const k of ['pro', 'legend']) {
+    const r = R[k];
+    inBand(r.drop, 0.002, 0.03, `${k} drop shots`);
+    inBand(r.lob, 0.003, 0.045, `${k} lobs`);
+  }
+  assert.ok(R.proClay.drop > R.pro.drop, 'more drop shots on clay');
+  assert.equal(R.rookie.drop, 0, 'a beginner never drop-shots');
+  assert.equal(R.rookie.approach, 0, 'a beginner never approaches on purpose');
+});
+
+test('position and choices: rally from behind the baseline, attack short balls, defend when stretched', () => {
+  for (const k of ['pro', 'legend']) {
+    const r = R[k];
+    assert.ok(r.recoverBehind >= 0.65, `${k} recovers ${r.recoverBehind} m behind the baseline`);
+    assert.ok(r.recoverOnOrInside <= 0.42, `${k} on or inside the baseline ${r.recoverOnOrInside}`);
+    assert.ok(r.shortAttack >= 0.5, `${k} attacks ${r.shortAttack} of the short balls`);
+    assert.ok(r.stretchedDefend >= 0.75, `${k} defends ${r.stretchedDefend} of the stretched balls`);
+  }
+  assert.ok(R.club.recoverBehind > R.rookie.recoverBehind, 'a club player stands further back than a beginner');
+  assert.ok(R.proClay.recoverBehind > R.pro.recoverBehind + 0.4, 'deeper on clay');
+  assert.ok(R.proClay.contactBehind > R.pro.contactBehind + 0.3, 'hits from further back on clay');
+});
+
+test('in-play bounces: incidence, rebound and speed as measured on the tour', () => {
+  for (const k of ['pro', 'legend']) {
+    const r = R[k];
+    inBand(r.bounceIn, 16, 24, `${k} incidence deg (LANE16 18.9)`);
+    inBand(r.bounceOut - r.bounceIn, 0.5, 6, `${k} rebound steeper by deg (LANE16 ~4)`);
+    inBand(r.bounceSpeedIn, 19, 24.5, `${k} incident speed m/s (CR19 21.6)`);
+  }
+  // slower, loopier balls land steeper at the lower levels
+  assert.ok(R.rookie.bounceIn > R.club.bounceIn && R.club.bounceIn > R.legend.bounceIn, 'flatter, faster balls higher up');
+});

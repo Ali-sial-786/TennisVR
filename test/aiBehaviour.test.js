@@ -14,7 +14,10 @@
 //     8-15%, legend 10-20%, more on grass than on clay; the net player wins a
 //     believable share (55-70%) of those points
 //   - unforced errors per neutral rally shot: beginner <= 12%, club <= 8%,
-//     pro <= 4%, legend <= 3%
+//     pro and legend 1.5-5.5% (round 2: tour-like, the ATP cross-court
+//     forehand unforced-error rate is ~10%, ~7% for the best; a legend's
+//     rallies carry more pace, so its in-match rate sits near the pro's;
+//     docs/dev/reports/physics-realism.md)
 //   - each level beats the one below it (the brief asks 70-90% of sets; see
 //     docs/dev/reports/ai.md for why this simulation's ladder is steeper)
 import { test } from 'node:test';
@@ -148,8 +151,8 @@ test('errors: unforced errors in neutral rallies fall with level and stay within
   const e = (k) => summarize(R[k]).neutralErr;
   assert.ok(e('rookie') <= 0.13, `rookie ${e('rookie')}`);
   assert.ok(e('club') <= 0.09, `club ${e('club')}`);
-  assert.ok(e('pro') <= 0.045, `pro ${e('pro')}`);
-  assert.ok(e('legend') <= 0.035, `legend ${e('legend')}`);
+  assert.ok(e('pro') >= 0.015 && e('pro') <= 0.055, `pro ${e('pro')}`);
+  assert.ok(e('legend') >= 0.015 && e('legend') <= 0.055, `legend ${e('legend')}`);
   assert.ok(e('rookie') > e('club') && e('club') > e('pro'), 'errors fall with level');
 });
 

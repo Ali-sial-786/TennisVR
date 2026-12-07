@@ -30,6 +30,14 @@
 //             hand, the toss, the serve contact
 //   lefty     a left-hander: toss from the right hand, racket-contact pulse
 //             on the left controller, B (right controller) opens the menu
+//   twohand   Backhand: Two-handed, right- and left-handed: the off controller
+//             put on the racket handle engages the two-handed grip (the off
+//             hand drawn wrapped round the handle above the racket hand), the
+//             robot still makes contact while it is on, and it lets go when
+//             the off hand leaves
+//   measure   Controls & comfort › Body & movement › Measure me by laser,
+//             standing tall with the racket arm up and the racket trigger:
+//             eye height and reach stored, the result line shown
 //   play      a small canvas (software GL is slow) for minutes of play: points,
 //             rallies, the score, the match summary; GL counters; the
 //             per-frame CPU cost at 1x and under CPU throttling; texture
@@ -509,6 +517,80 @@ const SCENARIOS = {
     assert(toss && toss.hand === 'right', `lefty: the toss tick went to ${toss && toss.hand} (wanted right)`);
     assert(hit.last && hit.last.hand === 'left', `lefty: the contact pulse went to ${hit.last && hit.last.hand} (wanted left)`);
     assert(menuBy.open, 'lefty: B did not open the menu');
+    await P.ev(() => window.__xrDevice.activeSession.end());
+    await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
+    await P.check();
+    await P.context.close();
+  },
+
+  // Two-handed backhand: the off controller on the handle, both hands
+  async twohand(browser) {
+    for (const hand of ['right', 'left']) {
+      const name = `twohand-${hand}`;
+      const P = await openPage(browser, name, `/?nopanel&debug&seed=${SEED + 5}&server=far&hand=${hand}&backhand=two&graphics=quality`, { viewport: PLAY_VIEW, howtoSeen: true });
+      await P.ev(() => (window.__xremu.script = false));
+      await P.enterVR();
+      checkSession(`${name} session`, await P.facts());
+      await P.waitFor(`(t) => t.game.state === 'live'`, 300000);
+      const h0 = await P.ev(() => {
+        window.__xremu.offOnHandle = true;
+        return window.__tvr.game.stats.humanHits;
+      });
+      await P.waitFor(`(t) => t.xrShell.twoHand.w === 1 && t.presenter.offGripHand.visible && !t.presenter.offHand.visible`, 120000);
+      await P.waitFor(`(t) => t.game.stats.humanHits > ${h0}`, 900000);
+      const on = await P.ev(() => {
+        const t = window.__tvr;
+        const a = new t.camera.position.constructor().setFromMatrixPosition(t.presenter.offGripHand.matrix);
+        const b = new t.camera.position.constructor().setFromMatrixPosition(t.presenter.gripHand.matrix);
+        return { w: t.xrShell.twoHand.w, engagements: t.xrShell.twoHand.engagements, apart: a.distanceTo(b), hits: t.game.stats.humanHits, onGrip: t.presenter.offGripHand.visible };
+      });
+      if (hand === 'right') {
+        await P.freezeWhen(`(t) => t.xrShell.twoHand.w === 1 && t.game.state === 'live'`);
+        await P.look(-0.75, 0.25);
+        await P.shot('20-two-handed-grip', 'Backhand: Two-handed: the off hand wrapped round the handle above the racket hand');
+        await P.resume();
+      }
+      await P.ev(() => (window.__xremu.offOnHandle = false));
+      await P.waitFor(`(t) => t.xrShell.twoHand.w === 0 && !t.presenter.offGripHand.visible`, 120000);
+      note(`${name}: engaged ${on.engagements}x, off hand drawn ${on.apart.toFixed(3)} m up the handle from the racket hand, ${on.hits} contacts (one or more while two-handed), let go when the hand left`);
+      assert(on.onGrip && Math.abs(on.apart - 0.1) < 0.01, `${name}: the off hand on the grip ${JSON.stringify(on)}`);
+      await P.ev(() => window.__xrDevice.activeSession.end());
+      await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
+      await P.check();
+      await P.context.close();
+    }
+  },
+
+  // Measure me: by laser through Controls & comfort › Body & movement, then the racket trigger with the arm up
+  async measure(browser) {
+    const P = await openPage(browser, 'measure', `/?nopanel&debug&seed=${SEED + 6}&server=far&graphics=quality`, { viewport: SHOT_VIEW, howtoSeen: true });
+    await P.ev(() => (window.__xremu.script = false));
+    await P.enterVR();
+    await P.waitFor(`(t) => t.game.spawned && t.xrShell.spawnPhase === 'idle' && t.game.state !== 'live'`, 300000);
+    await P.ev(() => window.__xremu.pressMenu());
+    await P.waitFor(`(t) => t.menu.isOpen && t.pause.page === 'main'`, 60000);
+    for (const [id, page] of [['page:comfort', 'comfort'], ['page:body', 'body'], ['measure', 'measure']]) {
+      await P.ev((i) => (window.__xremu.aim = { id: i, part: 0 }), id);
+      await P.waitFor(`(t) => t.menu.hoveredId === ${JSON.stringify(id)}`, 60000);
+      await P.ev(() => window.__xremu.click(3));
+      await P.waitFor(`(t) => t.pause.page === ${JSON.stringify(page)}`, 60000);
+      await P.sleep(300);
+    }
+    await P.ev(() => {
+      window.__xremu.aim = null;
+      window.__xremu.armUp = true;
+    });
+    await P.sleep(500);
+    await P.ev(() => (window.__xremu.racketTrigger = 3));
+    await P.waitFor(`(t) => t.settings.eyeHeight > 0 && t.pause.page === 'body'`, 60000);
+    const r = await P.ev(() => ({ eye: window.__tvr.settings.eyeHeight, reach: window.__tvr.settings.reach, note: window.__tvr.pause.note, row: window.__tvr.menu.items[0].value, head: window.__tvr.input.head.position.y, gameReach: window.__tvr.game.reach }));
+    await P.ev(() => (window.__xremu.armUp = false));
+    await P.sleep(600);
+    await P.shot('21-measured', `Body & movement after Measure me: ${r.note}`);
+    note(`measure: eyes ${r.eye} m (headset at ${r.head.toFixed(2)}), reach ${r.reach} m; the row reads "${r.row}"; "${r.note}"`);
+    assert(Math.abs(r.eye - r.head) < 0.02 && Math.abs(r.reach - 0.55) < 0.03 && r.gameReach === r.reach, `measure: ${JSON.stringify(r)}`);
+    assert(/^Measured/.test(r.note), `measure: the note reads ${r.note}`);
+    await P.ev(() => window.__xremu.pressMenu());
     await P.ev(() => window.__xrDevice.activeSession.end());
     await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
     await P.check();

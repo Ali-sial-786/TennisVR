@@ -116,11 +116,24 @@ const RISK_CALM = 0.8;
 const RISK = { speed: 0.06, depth: 0.9, minDepth: 1.0 };
 
 const DIRS_ATTACK = [0.42, 0.45, 0.13];
+const ATTACK_LAND = [0.7, 2.4]; // m inside the baseline (prof.attackLand)
 // a passing shot against a net player: a dipping ball through a narrow gap
 // with someone crowding it - harder to execute than a rally ball
 const PASS_PRESSURE = 0.9;
 const DIRS_DEFEND = [0.55, 0.05, 0.4];
 const DIRS_RETURN1 = [0.42, 0.08, 0.5];
+
+// Constructing the point (prof.construct; null for the Beginner). Off a
+// comfortable neutral ball (pressure < `press`): now and then (`angle`) a
+// sharper, shorter cross-court ball - `angleIn` m nearer the sideline,
+// `angleShort` m shorter - that pulls the opponent off the court; and with
+// the opponent pulled wide (|x| >= `openX` as the shot is chosen, no deeper
+// than `openBehind` m behind this player's own baseline) the ball goes to the
+// open court as an attack (`open`). A weak reply - slower than `weakKmh` x
+// the profile's paceComfort at contact, `weakDepth` m short of a short ball -
+// is attacked like a short one. (The intention only: the execution error
+// still scatters where the ball lands.)
+const ANGLE_MARGIN_MIN = 0.55;
 
 // s (situation) = {side, handed, prof, rng, stroke, contact (Vector3),
 //   incomingKmh, incomingDepth (m inside this player's baseline where the
@@ -151,6 +164,8 @@ export function chooseIntent(s, intent) {
   const pressure = 1.5 * s.stretchFrac + s.runFrac + s.lateFrac + 0.6 * s.heightN * s.heightN + Math.max(0, (s.incomingKmh - prof.paceComfort) / 35);
 
   let kind = 'neutral';
+  let open = false; // to the open court (prof.construct)
+  let angled = false; // a sharper cross-court angle (prof.construct)
   const volley = stroke === 'forehandVolley' || stroke === 'backhandVolley';
   if (stroke === 'overhead') kind = 'overhead';
   else if (volley) kind = 'volley';
@@ -171,8 +186,15 @@ export function chooseIntent(s, intent) {
     const short = s.incomingDepth >= prof.attackDepth && myDepth < COURT.halfLength + 0.4;
     const sitter = pressure < 0.3 && myDepth < COURT.halfLength + 1.2 && rng() < (prof.sitterRate ?? 0.35) * prof.aggression;
     const dropOk = oppDepth > COURT.halfLength + prof.dropBehind && myDepth < COURT.halfLength - 0.6 && pressure < 0.45 && C.y > 0.5;
+    const cs = prof.construct || null;
+    const weak = cs !== null && s.incomingDepth >= prof.attackDepth - cs.weakDepth && s.incomingKmh < cs.weakKmh * prof.paceComfort && myDepth < COURT.halfLength + 0.4;
     if (dropOk && rng() < prof.dropRate) kind = 'drop';
-    else if (C.y > 0.6 && pressure < 0.65 && (short || sitter)) kind = 'attack';
+    else if (C.y > 0.6 && pressure < 0.65 && (short || sitter || weak)) kind = 'attack';
+    // the point built: the opponent pulled wide, the open court
+    if (cs !== null && pressure < cs.press && C.y > 0.5 && myDepth < COURT.halfLength + cs.openBehind && Math.abs(s.opp.x) >= cs.openX && (kind === 'neutral' || kind === 'attack') && rng() < cs.open) {
+      kind = 'attack';
+      open = true;
+    } else if (cs !== null && kind === 'neutral' && pressure < cs.press && rng() < cs.angle) angled = true;
   }
   intent.kind = kind;
   // close to the net after this shot (an approach, a volley, a ball that drew
@@ -204,7 +226,7 @@ export function chooseIntent(s, intent) {
       break;
     case 'attack':
       dirs = prof.attackDirs || DIRS_ATTACK;
-      depth = uniformPair(rng, [0.7, 2.4]);
+      depth = uniformPair(rng, prof.attackLand || ATTACK_LAND);
       margin = uniformPair(rng, prof.attackMargin);
       speedK *= prof.attackSpeed;
       spinR *= stroke === 'slice' ? 1 : 0.85;
@@ -293,10 +315,19 @@ export function chooseIntent(s, intent) {
     maxClear += 0.6 * hurt;
     margin += 0.4 * hurt;
   }
+  // (a defensive ball meant cross-court still goes cross-court: the long
+  // diagonal, not the middle - prof.construct.defendMargin caps its margin)
+  if (kind === 'defend' && prof.construct) margin = Math.min(margin, prof.construct.defendMargin);
   // direction: profile weights, then "away from the opponent" if they are off-centre
   let dir = pickIndex(rng, dirs);
   if (kind !== 'defend' && Math.abs(s.opp.x) > 1.0 && rng() < prof.awayRate && (kind !== 'neutral' || pressure < prof.awayPressure)) dir = 3;
   if (dirs.length === 4 && dir === 3 && Math.abs(s.opp.x) <= 0.3) dir = 0;
+  if (open) dir = 3;
+  else if (angled) {
+    dir = 0;
+    margin = Math.max(ANGLE_MARGIN_MIN, margin - prof.construct.angleIn);
+    depth += prof.construct.angleShort;
+  }
   const tx = targetX(dir, C.x, margin, s);
   const tz = zo * (COURT.halfLength - depth);
   intent.target.set(tx, 0, tz);

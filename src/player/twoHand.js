@@ -61,7 +61,8 @@ const _s = new THREE.Vector3(1, 1, 1);
 // a slerp. The weight goes through _w, not an argument: V8 boxes a double
 // passed to a call it does not inline.
 const _w = new Float64Array(1);
-function nlerp(q, r) {
+export const NLERP_W = _w; // the weight nlerp() reads (set NLERP_W[0], then call it)
+export function nlerp(q, r) {
   const t = _w[0];
   const dot = q.x * r.x + q.y * r.y + q.z * r.z + q.w * r.w;
   const s = dot < 0 ? -1 : 1;

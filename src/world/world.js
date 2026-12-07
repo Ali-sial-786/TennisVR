@@ -115,6 +115,10 @@ export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) 
     addBounceMark(position, speed, velocity) {
       marks.add(position, speed, velocity);
     },
+    // a puff of clay dust (a player sliding; clay only): position Vector3
+    addDust(position) {
+      marks.puff(position);
+    },
     cheer(level = 1) {
       crowd.cheer(level);
     },

@@ -95,6 +95,8 @@ export function installDriver({ seed = 104, script = true } = {}) {
     pulls: 0, // frames left to hold the pointing hand's trigger
     presses: [], // [{side, button, frames}]
     racketTrigger: 0, // frames left to hold the racket-hand trigger
+    offOnHandle: false, // the off-hand controller on the racket handle above the racket hand (two-handed backhand)
+    armUp: false, // the racket arm straight up above the head, controller pointing up (Measure me)
     freezeWhen: null, // (tvr, drv) => bool: checked before each frame; freezes the game on true
     frozeOn: null,
     dtLog: { predicted: 0 }, // the last game step the driver predicted
@@ -270,6 +272,17 @@ export function installDriver({ seed = 104, script = true } = {}) {
     const oh = xr.hands[off];
 
     applyHead(xr);
+    if (drv.armUp) {
+      // stand tall, racket arm straight up: the grip 0.55 m above the eyes, a little to the racket side
+      rh.grip.position.copy(xr.head.position).add(_p.set(hand === 'left' ? -0.18 : 0.18, 0.55, 0));
+      rh.grip.quaternion.setFromAxisAngle(X_AXIS, Math.PI / 2); // the controller's handle (-Z) pointing up
+    }
+    if (drv.offOnHandle) {
+      // the off controller TWO_HAND.above up the racket's handle from the racket hand, as a two-hander holds it
+      _w.set(0, 1, 0).applyQuaternion(game.racket.mountQuaternion).applyQuaternion(rh.grip.quaternion);
+      oh.grip.position.copy(rh.grip.position).addScaledVector(_w, 0.1);
+      oh.grip.quaternion.copy(rh.grip.quaternion);
+    }
     // grips -> target rays (iwer: grip = ray x gripOffset)
     for (const side of ['left', 'right']) {
       const g = xr.hands[side].grip;
@@ -332,7 +345,7 @@ export function installDriver({ seed = 104, script = true } = {}) {
     const aimIt = drv.aim || drv._scriptAim;
     let pointer = null;
     if (aimIt && tvr.menu.isOpen) {
-      const racketPage = tvr.pause.page === 'racket' || tvr.pause.page === 'align';
+      const racketPage = tvr.pause.page === 'racket' || tvr.pause.page === 'align' || tvr.pause.page === 'measure';
       pointer = racketPage ? off : hand;
       if (aimRay(xr.hands[pointer], aimIt)) setController(pointer, _p, _q2);
       else pointer = null;

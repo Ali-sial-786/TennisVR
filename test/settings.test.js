@@ -55,6 +55,8 @@ test('defaults match the contract', () => {
     gripOffsetMm: 30,
     swingScale: 1.0,
     tossAssist: true,
+    challenges: true,
+    autoReplay: false,
     volume: 0.8,
     voice: true,
     sfxVolume: 1,

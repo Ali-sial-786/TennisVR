@@ -151,8 +151,10 @@ const BASE = {
     attackDepth: 5.6, // incoming bounce this far inside the baseline = a short ball to attack
     sitterRate: 0.35, // x aggression: chance of attacking a comfortable ball inside the court that is not short
     stepIn: 0, // s per m: how much the planner dislikes letting a short ball come back behind the baseline
+    construct: null, // building the point off comfortable balls: angles, the open court, weak replies attacked (shotMaker; null: never)
     attackSpeed: 1.08,
     attackMargin: [1.2, 1.9],
+    attackLand: [0.7, 2.4], // attacking ball's target, m inside the opponent's baseline
     approachDepth: 6.5, // an incoming ball bouncing this far inside the baseline can be approached on ...
     approachSpeed: 0.9, // ... (approach shot pace x) ...
     netDepth: 3.2, // ... then the net position, m from the net
@@ -167,6 +169,7 @@ const BASE = {
     err: { dir: 3.25, elev: 1.45, speed: 0.075, spin: 0.14 },
     neutralErr: 0.085, // calibration target: per-shot error on a comfortable neutral ball
     pressureGain: 0.8,
+    errSplit: null, // {dir, elev, speed}: x pressureGain for each (null: all the same)
     mishit: 0.025, // chance of a frame / off-centre hit (x (1 + 1.5 pressure))
     // --- serve
     serve: {
@@ -241,7 +244,7 @@ const BASE = {
       drop: { speed: [44, 4], spin: [-1500, 300] },
     },
     depth: [3.0, 5.6],
-    sideMargin: [1.6, 2.4],
+    sideMargin: [1.4, 2.2],
     dirs: [0.66, 0.12, 0.22],
     defendDirs: [0.68, 0.04, 0.28],
     returnDirs: [0.55, 0.1, 0.35],
@@ -251,8 +254,10 @@ const BASE = {
     sitterRate: 0.2,
     risk: 0.25,
     stepIn: 0.2,
+    construct: { press: 0.45, angle: 0.12, angleIn: 0.5, angleShort: 0.8, openX: 2.6, openBehind: 1.5, open: 0.25, weakKmh: 0.75, weakDepth: 0.8, defendMargin: 2.3 },
     attackSpeed: 1.12,
     attackMargin: [0.9, 1.5],
+    attackLand: [1.2, 3.0],
     approachDepth: 5.0,
     approachSpeed: 1.0,
     netDepth: 3.0,
@@ -263,9 +268,10 @@ const BASE = {
     lobRate: 0.3,
     defLob: 0.07,
     paceComfort: 56,
-    err: { dir: 2.2, elev: 1.05, speed: 0.048, spin: 0.11 },
+    err: { dir: 1.85, elev: 1.2, speed: 0.048, spin: 0.11 },
     neutralErr: 0.055,
     pressureGain: 0.9,
+    errSplit: { dir: 0.4, elev: 1.3, speed: 1.3 },
     mishit: 0.02,
     serve: {
       contactY: 2.65,
@@ -339,10 +345,10 @@ const BASE = {
       drop: { speed: [48, 4], spin: [-2000, 350] },
     },
     depth: [2.4, 4.8],
-    sideMargin: [1.4, 2.3],
+    sideMargin: [1.1, 1.9],
     dirs: [0.8, 0.14, 0.06],
     defendDirs: [0.68, 0.04, 0.28],
-    returnDirs: [0.55, 0.1, 0.35],
+    returnDirs: [0.62, 0.1, 0.28],
     attackDirs: [0.6, 0.3, 0.1],
     awayRate: 0.15,
     awayPressure: 0.3,
@@ -350,8 +356,10 @@ const BASE = {
     sitterRate: 0.2,
     risk: 0.8,
     stepIn: 0.4,
+    construct: { press: 0.55, angle: 0.2, angleIn: 0.6, angleShort: 1.0, openX: 2.4, openBehind: 2.0, open: 0.45, weakKmh: 0.8, weakDepth: 1.2, defendMargin: 2.1 },
     attackSpeed: 1.15,
     attackMargin: [0.95, 1.6],
+    attackLand: [1.4, 3.2],
     approachDepth: 5.0,
     approachSpeed: 1.05,
     netDepth: 2.9,
@@ -362,9 +370,10 @@ const BASE = {
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 64,
-    err: { dir: 2.1, elev: 1.05, speed: 0.035, spin: 0.09 },
+    err: { dir: 1.6, elev: 1.2, speed: 0.035, spin: 0.09 },
     neutralErr: 0.05,
     pressureGain: 0.8,
+    errSplit: { dir: 0.4, elev: 1.3, speed: 1.3 },
     mishit: 0.008,
     serve: {
       contactY: 2.72,
@@ -438,10 +447,10 @@ const BASE = {
       drop: { speed: [50, 4], spin: [-2300, 350] },
     },
     depth: [2.0, 4.2],
-    sideMargin: [1.3, 2.1],
+    sideMargin: [1.0, 1.8],
     dirs: [0.78, 0.16, 0.06],
     defendDirs: [0.68, 0.04, 0.28],
-    returnDirs: [0.55, 0.1, 0.35],
+    returnDirs: [0.62, 0.1, 0.28],
     attackDirs: [0.6, 0.3, 0.1],
     awayRate: 0.2,
     awayPressure: 0.3,
@@ -449,8 +458,10 @@ const BASE = {
     sitterRate: 0.2,
     risk: 0.7,
     stepIn: 0.45,
+    construct: { press: 0.6, angle: 0.25, angleIn: 0.7, angleShort: 1.0, openX: 2.3, openBehind: 2.2, open: 0.55, weakKmh: 0.8, weakDepth: 1.4, defendMargin: 2.1 },
     attackSpeed: 1.18,
     attackMargin: [0.85, 1.45],
+    attackLand: [1.4, 3.0],
     approachDepth: 4.8,
     approachSpeed: 1.05,
     netDepth: 2.8,
@@ -461,9 +472,10 @@ const BASE = {
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 70,
-    err: { dir: 1.85, elev: 0.92, speed: 0.031, spin: 0.08 },
+    err: { dir: 1.4, elev: 1.05, speed: 0.031, spin: 0.08 },
     neutralErr: 0.04,
     pressureGain: 0.75,
+    errSplit: { dir: 0.4, elev: 1.3, speed: 1.3 },
     mishit: 0.005,
     serve: {
       contactY: 2.8,

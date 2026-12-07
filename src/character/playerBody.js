@@ -285,6 +285,10 @@ export class PlayerBody {
     this.slideDir = new THREE.Vector3(1, 0, 0);
     this.slideReq = new FootRequest();
     this.onSlide = null;
+    // update() leaves the group's world matrices up to date (tests and tools
+    // read the bones right after it). The presenter turns this off: three's
+    // render updates the scene's matrices anyway, once a frame.
+    this.updateWorld = true;
   }
 
   // Remembers the stroke's inputs (for the release after it).
@@ -856,8 +860,17 @@ export class PlayerBody {
   writeRig() {
     const S = this.solver;
     for (let i = 0; i < BONE_COUNT; i++) {
-      this.bones[i].position.copy(S.pos[i]);
-      this.bones[i].quaternion.copy(S.quat[i]);
+      const bone = this.bones[i];
+      bone.position.copy(S.pos[i]);
+      // the quaternion written out: Quaternion.copy() would also re-derive
+      // the bone's Euler rotation (a matrix and atan2s per bone; nothing
+      // reads a bone's .rotation, its matrix is built from the quaternion)
+      const q = bone.quaternion;
+      const s = S.quat[i];
+      q._x = s._x;
+      q._y = s._y;
+      q._z = s._z;
+      q._w = s._w;
     }
     this.racket.position.copy(S.racketOrigin);
     this.racket.quaternion.copy(S.racketQuat);
@@ -898,7 +911,7 @@ export class PlayerBody {
     sr._y = spread > 0.02 ? Math.atan2(-_v2.z, _v2.x) : f.yaw;
     sr._onChangeCallback();
     this.shadow.material.opacity = 0.42 * (1 - 0.5 * air);
-    this.group.updateMatrixWorld(true);
+    if (this.updateWorld) this.group.updateMatrixWorld(true);
   }
 }
 

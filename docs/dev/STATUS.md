@@ -918,3 +918,60 @@ gameplay or physics, and the `test/assist.test.js` fingerprints pass.
     frame.
 - **Not reached:** logic p99 < 6 ms and render p99 < 11 ms at 6x cannot be
   shown in the emulator under this load. This needs a headset trace.
+
+## VR controls and your own game (round 4)
+
+- **Volleys and overheads** (`src/game/assist.js` `ASSIST.*.volley` /
+  `.smash`; `game.js` flags a volley: your contact before the bounce,
+  within the service line + 1.5 m). Before, the aim assist treated them as
+  groundstrokes: a block volley on Assisted landed inside the service line
+  95 % of the time.
+  - Block volley, Assisted: short 95 % → 20 %, depth 6.7 → 4.5 m inside the
+    baseline, 40 → 53 km/h, 99 % in. Punch volley: short 57 % → 9 %.
+  - Smash, Assisted: 91 → 116 km/h, 1870 → 620 rpm, 100 % in. Light: 90 →
+    100 km/h, 92 → 86 % in (the scripted face aims low).
+  - (400 scripted contacts each; Simulation unchanged.)
+- **Serve kinds** (`SERVE_SPIN`, `serveKind`): flat / kick / slice from the
+  spin the impact gave (the racket's brush). The assisted serve keeps the
+  kind; the courtside board names it. The sloppy beginner hits 60-70 %
+  flat, 20-35 % kick, 5-10 % slice.
+- **Light second serve** (`ASSIST.light.second`): double faults 14.7 % →
+  0 % (3 seeds). Assisted already served 100 % in.
+- **Two-handed backhand** (`src/player/twoHand.js`, setting *Backhand*).
+  - Engages with the off controller within 10 cm of the spot 10 cm up the
+    handle; lets go beyond 17 cm, or when the hands come apart at 25° or
+    8 cm.
+  - The racket is the average of the two controllers' estimates, with the
+    hands' relative pose re-captured with a 0.3 s time constant.
+  - Face jitter with the 1.5 mm / 0.3° noise model: 0.48° → 0.35°.
+  - The presenter draws the off hand wrapped round the handle.
+- **Auto side-step** (Assisted, off by default; `HumanShell._sidestepDrift`).
+  A sideways glide only, at most 1.6 m/s, toward the forehand (or the
+  prepared backhand). The stick overrides it.
+  - A stick-shy beginner vs Beginner: out-of-reach balls 170 → 121, won
+    13 → 20 %.
+- **Measure me** (`racketSetup.measurePlayer`): eye height and reach set
+  the ideal toss's apex (`contactAboveEyes`) and the seated lift.
+  - Emulator: eyes 1.72 m, reach 0.55 m.
+- **Split-step tick** (off by default): a 10 ms, 0.1 pulse in the off hand
+  at the opponent's contact.
+- **Menus:** Controls & comfort gains *Backhand* and a *Body & movement ›*
+  page: Measure me · Play · Recover · Auto side-step · Split-step tick.
+- **Not done**
+  - Sprint on stick click: a full tilt already sprints, and the click opens
+    the menu.
+  - Practice-serve cones (presenter / world).
+  - The Beginner's feed height by player height (`src/ai`).
+- **Checks**
+  - assist-stats, 3 seeds, before → after:
+    - Assisted vs Beginner: contact 94.7 → 95.3 %, in 95.3 → 95.3 %, won
+      67.0 → 69.0 %, rally 5.9 → 6.5.
+    - Assisted vs Club: won 24 → 23 %.
+  - The robot's heading error is unchanged (3.5°).
+  - Simulation fingerprints are identical to the tree without these
+    changes. The fingerprint test fails from the opponent changes.
+  - No allocation per frame (test/vrControls.test.js).
+  - Emulator: serve, lefty, twohand (both hands), measure.
+- **Risk on a headset:** the two-handed grip with real controllers. Two
+  controllers stacked on one handle can occlude each other's rings, and the
+  10 cm engage spot is a guess at where hands really sit.

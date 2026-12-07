@@ -278,12 +278,18 @@ export function createMarks({ quality = 'high' } = {}) {
     markA[i].set(position.x, position.z, yaw, clock);
     markB[i].set(width, len, look.alpha * THREE.MathUtils.clamp(0.45 + speed / 40, 0.45, 1), 0);
     marksUntil = clock + look.life;
-    if (dustOn && surface === 'clay') {
-      const k = nextPuff;
-      nextPuff = (nextPuff + 1) % PUFFS;
-      puffs[k].set(position.x, 0.02, position.z, clock);
-      dustUntil = clock + 1.1 + PER_PUFF * 0.012;
-    }
+    puff(position);
+    marks.visible = true;
+  }
+
+  // A puff of clay dust at `position` (a bounce, or a player's front foot
+  // sliding into the clay): clay only, none on the light venue.
+  function puff(position) {
+    if (!dustOn || surface !== 'clay') return;
+    const k = nextPuff;
+    nextPuff = (nextPuff + 1) % PUFFS;
+    puffs[k].set(position.x, 0.02, position.z, clock);
+    dustUntil = clock + 1.1 + PER_PUFF * 0.012;
     marks.visible = true;
   }
 
@@ -313,5 +319,5 @@ export function createMarks({ quality = 'high' } = {}) {
     ringUntil = Math.min(ringUntil, Math.min(uniforms.uRing.value.w, b.w) + 0.35);
   }
 
-  return { group, add, update, setSurface, ring, ringOff, uniforms };
+  return { group, add, puff, update, setSurface, ring, ringOff, uniforms };
 }

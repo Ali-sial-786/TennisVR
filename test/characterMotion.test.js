@@ -4,7 +4,8 @@
 // (the only exception: a leap for an overhead or serve at the very top of
 // its reach, still smooth, at most LEAP_VMAX), never sits lower than a full
 // lunge, the knees never touch the court, planted feet are never wider than
-// 1.15 m apart and do not slide, the legs do not pass through each other,
+// 1.15 m apart and do not slide (on clay they slide on purpose, smoothly:
+// see check()), the legs do not pass through each other,
 // and the racket meets the ball at every contact. Outside the forward swing
 // nothing moves faster than a person can move it (no snap back from the
 // finish, no pop on a cut-off stroke, a fast turn or a lunge at a ball out
@@ -63,10 +64,10 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
   const prevBall = [V(), V()];
   const wasPlanted = [false, false];
   // clay slides: a foot sliding on purpose (the stepper's flag), its speed last frame
-  const wasSliding = [false, false];
+  const slideRun = [0, 0];
   const slideVel = [V(), V()];
   const fv = V();
-  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, slideCtx: '', plantedFrames: 0, slideMax: 0, slideP99: 0, liftMax: 0, liftCtx: '', legsThrough: 0, contacts: 0, contactErr: 0, pops: 0, rhMax: 0, rhCtx: '', wristMax: 0, wristCtx: '', fastWrist: 0, elbowMin: 9, twistMax: 0, neckMax: 0, outOfReach: 0, oorMax: 0, oorCtx: '', slides: 0, slidingFrames: 0, slideAccMax: 0, slideAccCtx: '', slideAccP99: 0, slideOverMax: 0, slideLiftMax: 0, slideContacts: 0, slideContactErr: 0, slidePelvisMin: 9 };
+  const m = { frames: 0, maxStep: 0, maxStepCtx: '', maxStepJump: 0, minPelvis: 9, minKnee: 9, maxStance: 0, slideFrames: 0, slideCtx: '', plantedFrames: 0, slideMax: 0, slideP99: 0, liftMax: 0, liftCtx: '', legsThrough: 0, contacts: 0, contactErr: 0, pops: 0, rhMax: 0, rhCtx: '', wristMax: 0, wristCtx: '', fastWrist: 0, elbowMin: 9, twistMax: 0, neckMax: 0, outOfReach: 0, oorMax: 0, oorCtx: '', slides: 0, slidingFrames: 0, slideAccMax: 0, slideAccCtx: '', slideAccP99: 0, slideOverMax: 0, slideLiftMax: 0, slideLandErr: 0, slideLands: 0, slideContacts: 0, slideContactErr: 0, slidePelvisMin: 9 };
   const slideAcc = [];
   let bodySliding = false;
   let py = null;
@@ -182,27 +183,32 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
       if (sliding && m.frames > 2) {
         // a foot sliding on the clay on purpose: with the body (never
         // faster than it plus the drift into the slide stance), along the
-        // court, its speed changing smoothly (no pop as it lands, slides
-        // or stops)
+        // court, its speed changing smoothly (no pop as it slides or comes
+        // to rest); the quick step into the slide touches down moving with
+        // the body (a running step under way lands as any step does, then
+        // is dragged along)
         m.slidingFrames++;
         m.slidePelvisMin = Math.min(m.slidePelvisMin, pel.y);
         fv.set((ball[i].x - prevBall[i].x) / dt, 0, (ball[i].z - prevBall[i].z) / dt);
-        const vr = Math.hypot(pose.velocity.x, pose.velocity.z);
-        m.slideOverMax = Math.max(m.slideOverMax, Math.hypot(fv.x, fv.z) - vr);
-        m.slideLiftMax = Math.max(m.slideLiftMax, Math.abs(ball[i].y - prevBall[i].y) / dt);
-        // (from the landing frame on: the step brings the foot down moving with the body)
-        if (wasSliding[i] || !wasPlanted[i]) {
+        if (slideRun[i] >= 1) {
+          m.slideOverMax = Math.max(m.slideOverMax, Math.hypot(fv.x, fv.z) - Math.hypot(pose.velocity.x, pose.velocity.z));
+          m.slideLiftMax = Math.max(m.slideLiftMax, Math.abs(ball[i].y - prevBall[i].y) / dt);
+        } else if (!wasPlanted[i] && st.feet[i].slideK === 1) {
+          m.slideLands++;
+          m.slideLandErr = Math.max(m.slideLandErr, Math.hypot(fv.x - pose.velocity.x, fv.z - pose.velocity.z));
+        }
+        if (slideRun[i] >= 2) {
           const a = fv.distanceTo(slideVel[i]) / dt;
           slideAcc.push(a);
           if (a > m.slideAccMax) {
             m.slideAccMax = a;
-            m.slideAccCtx = `t=${game.time.toFixed(2)} ${wasSliding[i] ? 'sliding' : 'landing'} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
+            m.slideAccCtx = `t=${game.time.toFixed(2)} ${pose.action} ${s ? s.type + '@' + s.t.toFixed(2) : '-'}`;
           }
         }
-      }
+        slideRun[i]++;
+      } else slideRun[i] = 0;
       // (the foot's velocity this frame, for the next)
       slideVel[i].set((ball[i].x - prevBall[i].x) / dt, 0, (ball[i].z - prevBall[i].z) / dt);
-      wasSliding[i] = sliding;
       if (planted && !sliding && wasPlanted[i] && m.frames > 2) {
         m.plantedFrames++;
         const v = Math.hypot(ball[i].x - prevBall[i].x, ball[i].z - prevBall[i].z) / dt;
@@ -249,7 +255,7 @@ function measure({ seed, skill, surface, hz, minutes, side = FAR, handed = 'righ
   return m;
 }
 
-function check(label, m, hz) {
+function check(label, m, hz, surface) {
   const msg = (s) => `${label}: ${s}`;
   assert.ok(m.contacts > 40, msg(`only ${m.contacts} contacts`));
   // no pops, and no vertical step over 1.5 cm a frame
@@ -288,12 +294,33 @@ function check(label, m, hz) {
   // a swing at a ball out of reach: met at the reachable point, at a
   // hitting speed, no pop (a forehand's racket head jumped at 64 m/s)
   assert.ok(m.oorMax < 40, msg(`racket head at ${m.oorMax.toFixed(1)} m/s swinging at a ball out of reach (${m.oorCtx})`));
+  // clay slides (the brain's pose.slide): never on hard or grass; on clay
+  // they happen, and look continuous - the step into the slide touches down
+  // moving with the body, a sliding foot goes with it (at most the drift
+  // into the slide stance faster), its velocity never jolts, it stays on
+  // the court, the hips stay above a lunge, and the racket meets the ball
+  // at contacts made sliding
+  if (surface !== 'clay') {
+    assert.equal(m.slides, 0, msg(`${m.slides} slides off clay`));
+    assert.equal(m.slidingFrames, 0, msg(`${m.slidingFrames} sliding-foot frames off clay`));
+    return;
+  }
+  assert.ok(m.slides >= 25, msg(`only ${m.slides} slides on clay`));
+  assert.ok(m.slideLands >= 8, msg(`only ${m.slideLands} steps into a slide`));
+  assert.ok(m.slideLandErr < 1, msg(`a step into a slide touched down ${m.slideLandErr.toFixed(2)} m/s off the body's velocity`));
+  assert.ok(m.slideOverMax < 0.8, msg(`a sliding foot ran ${m.slideOverMax.toFixed(2)} m/s faster than the body`));
+  assert.ok(m.slideAccMax < 200 && m.slideAccP99 < 90, msg(`a sliding foot jolted: max ${m.slideAccMax.toFixed(0)} m/s^2 (${m.slideAccCtx}), p99 ${m.slideAccP99.toFixed(0)}`));
+  assert.ok(m.slideLiftMax < 2, msg(`a sliding foot rose or fell at ${m.slideLiftMax.toFixed(2)} m/s`));
+  assert.ok(m.slidePelvisMin >= 0.5, msg(`pelvis down to ${m.slidePelvisMin.toFixed(2)} m sliding`));
+  assert.ok(m.slideContacts >= 3, msg(`only ${m.slideContacts} contacts made sliding`));
+  assert.ok(m.slideContactErr < 0.01, msg(`racket ${(m.slideContactErr * 100).toFixed(1)} cm from the ball at a contact made sliding`));
 }
 
 const RUNS = [
   { seed: 7, skill: 'pro', surface: 'hard', hz: 90, minutes: 7 },
   { seed: 7, skill: 'pro', surface: 'hard', hz: 72, minutes: 7 },
   { seed: 3, skill: 'legend', surface: 'clay', hz: 90, minutes: 6 },
+  { seed: 5, skill: 'pro', surface: 'clay', hz: 72, minutes: 4, side: NEAR, handed: 'left' },
   { seed: 11, skill: 'club', surface: 'grass', hz: 72, minutes: 6, side: NEAR, handed: 'left' },
 ];
 
@@ -302,7 +329,7 @@ for (const run of RUNS) {
   test(`motion guarantees over a seeded match: ${label}`, () => {
     const m = measure(run);
     if (process.env.MOTION_STATS) console.log(label, JSON.stringify(m));
-    check(label, m, run.hz);
+    check(label, m, run.hz, run.surface);
   });
 }
 

@@ -61,7 +61,7 @@ import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
 import { HitFlash, flashKind } from '../racket/hitFlash.js';
 import { createHandMesh, setHandTone, disposeHandMesh, gripHandMount, DEFAULT_HAND_TONE } from '../player/hands.js';
-import { twoHandViewMatrix } from '../player/twoHand.js';
+import { twoHandViewMatrix, nlerp, NLERP_W } from '../player/twoHand.js';
 import { Scoreboard } from '../ui/scoreboard.js';
 import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT } from '../ui/speedBoard.js';
 import { Callout } from '../ui/callout.js';
@@ -220,6 +220,12 @@ export class Presenter {
     this.nearBody.group.name = 'near-player';
     this.nearBody.group.visible = false;
     scene.add(this.nearBody.group);
+    // the bodies' world matrices are left to the render's scene update (no
+    // second pass over the bones in PlayerBody.update)
+    this.farBody.updateWorld = false;
+    this.nearBody.updateWorld = false;
+    // clay: a front foot sliding into the court kicks up a puff of it
+    this.farBody.onSlide = this.nearBody.onSlide = (p) => this.world.addDust?.(p);
 
     // the big board at the far end shows the score rows of the canvas; the
     // side board (the same texture, no more painting) shows rows and info
@@ -452,9 +458,15 @@ export class Presenter {
         this.offHand.position.copy(og.position);
         this.offHand.quaternion.copy(og.quaternion);
         if (tw > 0) {
+          // (blended in place, the weight through NLERP_W: no boxed doubles per frame)
           _hm.multiplyMatrices(rr.pose.matrix, this._offGripMount).decompose(_hp, _hq, _hs);
-          this.offHand.position.lerp(_hp, 2 * tw);
-          this.offHand.quaternion.slerp(_hq, 2 * tw);
+          const k = 2 * tw;
+          const op = this.offHand.position;
+          op.x += (_hp.x - op.x) * k;
+          op.y += (_hp.y - op.y) * k;
+          op.z += (_hp.z - op.z) * k;
+          NLERP_W[0] = k;
+          nlerp(this.offHand.quaternion, _hq);
         }
         // the fingers follow the buttons; cupped while the ball is drawn in
         // it (ServeToss holds it), blending in and out

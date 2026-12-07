@@ -335,7 +335,8 @@ test('pause menu: pages, legible row counts, back navigation', () => {
     for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 84, `${page} row ${menu.items[i].id}: ${menu.rects[i].h} px`);
   }
   pause.go('game');
-  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'restart', 'back']);
+  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'challenges', 'restart', 'back']);
+  assert.equal(menu.items.find((it) => it.id === 'challenges').value, 'On', 'line-call challenges are on by default');
   assert.equal(menu.title, 'Match');
   pause.go('comfort');
   assert.deepEqual(ids(menu).slice(0, 3), ['hand', 'backhand', 'turn']);
@@ -355,7 +356,7 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   pause.back();
   assert.equal(pause.page, 'body');
   pause.go('av');
-  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'graphics', 'back']);
+  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'graphics', 'autoReplay', 'back']);
   // the Sound mix: one level per bus and the opponent's breathing; Back returns to Sound & display
   assert.deepEqual(pause.handle('page:mix'), { type: 'page' });
   assert.equal(menu.title, 'Sound mix');

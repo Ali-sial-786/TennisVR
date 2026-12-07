@@ -14,6 +14,8 @@ const CSS = `
 #scorebug .sv.on{background:#d9f23e;box-shadow:0 0 8px rgba(217,242,62,.7)}
 #scorebug .nm{flex:1;font-weight:800;letter-spacing:.04em}
 #scorebug .nm small{margin-left:6px;font-size:10px;font-weight:700;letter-spacing:.1em;color:#93a1b3}
+#scorebug .ch{display:flex;gap:3px;align-items:center}
+#scorebug .ch i{display:block;width:5px;height:12px;border-radius:2px;background:#9ec5ff}
 #scorebug .st{min-width:16px;text-align:center;color:#c9d3e0;font-variant-numeric:tabular-nums}
 #scorebug .pt{min-width:38px;text-align:center;padding:4px 6px;border-radius:6px;background:#d9f23e;color:#10160a;font-weight:900;font-variant-numeric:tabular-nums}
 #scorebug .in{padding:7px 12px;font-size:12px;color:#c5cfdb;background:rgba(0,0,0,.25);display:flex;justify-content:space-between;gap:12px}
@@ -32,8 +34,8 @@ export class ScoreBug {
     this.el.setAttribute('aria-hidden', 'true');
     this.el.innerHTML =
       '<div class="hd"><span>TENNIS<b>VR</b></span><span class="tag"></span></div>' +
-      '<div class="r"><span class="sv"></span><span class="nm"></span><span class="sets"></span><span class="pt"></span></div>' +
-      '<div class="r"><span class="sv"></span><span class="nm"></span><span class="sets"></span><span class="pt"></span></div>' +
+      '<div class="r"><span class="sv"></span><span class="nm"></span><span class="ch" title="Challenges left"></span><span class="sets"></span><span class="pt"></span></div>' +
+      '<div class="r"><span class="sv"></span><span class="nm"></span><span class="ch" title="Challenges left"></span><span class="sets"></span><span class="pt"></span></div>' +
       '<div class="in"><span></span><span></span></div>';
     doc.body.appendChild(this.el);
     this.rows = [...this.el.querySelectorAll('.r')];
@@ -70,6 +72,9 @@ export class ScoreBug {
         nm.appendChild(tag);
       }
       r.querySelector('.sv').classList.toggle('on', !!snap && !snap.isOver && snap.server === side);
+      // challenges left this set, as pips (line-call challenges on)
+      const ch = i === 0 ? b.chNear : b.chFar;
+      r.querySelector('.ch').innerHTML = Number.isFinite(ch) && snap && !snap.isOver ? '<i></i>'.repeat(Math.max(0, ch)) : '';
       r.querySelector('.sets').innerHTML = snap ? snap.sets.map((s) => `<span class="st">${s[i]}</span>`).join('') : '';
       const pt = r.querySelector('.pt');
       pt.textContent = snap && !snap.isOver ? snap.points[side] : '';

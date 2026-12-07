@@ -68,8 +68,20 @@ see [Play style](#play-style).
 | A / X | Re-centre to your spot, or skip the wait after a point; in the warm-up, skip the step; after match point, play again |
 | Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
+| Off hand on the racket handle (*Backhand: Two-handed*) | A two-handed backhand: put the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
 
-Left-handed players set *Racket hand: Left* and every hand role swaps.
+Left-handed players set *Racket hand: Left* and every hand role swaps (the
+two-handed grip, the side-step and the split-step tick included).
+
+**Serve kinds.** The racket's motion through the ball picks the serve, on
+every Play style: a flat hit is a **flat** serve; brushing up the back of
+the ball (mostly topspin) is a **kick**; brushing round its side is a
+**slice**. On Assisted and Light the serve assist keeps that: a kick goes up
+over the net with heavy topspin (2200-3400 rpm) at about 82 % of the pace, a
+slice curves with 1400-2600 rpm of sidespin at 90 %, a flat serve is the
+fastest. The courtside board says which ("Your serve 142 km/h · kick"). It is
+read from the spin the impact really gave (a weightless controller, so the
+racket's brush, not your forearm's pronation).
 
 ### Play style
 
@@ -83,7 +95,9 @@ controller has no weight and no strings to feel, so **start on Assisted**.
 | --- | --- | --- | --- |
 | Making contact | the strings meet a ball 2.5× its size, and a ball passing within ~12-16 cm of the frame while you swing counts; a frame or throat touch becomes a hit toward the middle of the strings | a ball 1.8× its size, near misses within ~7 cm; a frame touch is a softer hit near the rim | the true racket and the true ball |
 | Your shot | your direction (kept inside the sidelines) and a pace from your swing speed, solved through the real flight model to clear the net and land in; 80 % of the assisted launch and 20 % of your real one. A gentle block or push always goes in (a loopy ball), a wild swipe lands in most of the time | 40 % assisted, 60 % yours; a push still goes in | exactly what the impact gives |
-| Serve | any swing that touches the ball (overhead, sidearm, even underarm) goes into the right box, up to ~150 km/h from a fast swing | half-way | yours |
+| Serve | any swing that touches the ball (overhead, sidearm, even underarm) goes into the right box, up to ~150 km/h from a fast swing; flat, kick or slice from your racket's brush | half-way; the second serve is safer (80 % assisted, further inside the lines) so a double fault is rare | yours |
+| Volley (before the bounce, near the net) | a block keeps 70 % of the incoming pace and every volley goes deep (2-3 m inside the baseline), low over the net, flat to a little slice | the same, 60 % of the pace, a little less deep | yours |
+| Overhead (contact above ~1.95 m, swinging level or down at 7 m/s or more) | a smash: flat (300 rpm) and fast, up to ~150 km/h, steeply into the court | the same, a little less safe | yours |
 | Toss | a trigger click is enough: the ball goes to an ideal height above your racket shoulder | the toss assist evens it out | the *Toss assist* setting |
 | Beginner opponent | feeds you: slow balls (about 45-50 km/h at the bounce) to your forehand, knee to chest high, about two seconds to get there, and 75 km/h serves into the middle of the box; Club and above play properly | the same | its normal game |
 | Cues | a soft ring on the court where the opponent's ball will bounce, and the ball glows warm as it comes into your reach | the ring | none |
@@ -152,7 +166,9 @@ are about 1.6° of type, the status line 1.25°):
 | Paused | Resume · Play style (Assisted / Light / Simulation) · Match › · Controls & comfort › · Sound & display › · Racket setup › · Warm-up lesson · Exit VR; the session so far ("Aces 2–0 · winners 5–3 · top serve 131 km/h") at the top right |
 | Paused, after match point | Play again · Next opponent (one level up) · Play style · the four pages · Exit VR |
 | Match | Mode · Opponent · Surface · Match length · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Restart match (or practice) |
-| Controls & comfort | Racket hand · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Move speed · Play (standing / seated) · Recover to centre · Comfort vignette |
+| Controls & comfort | Racket hand · Backhand (One-handed / Two-handed) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Move speed · Comfort vignette · Body & movement › |
+| Body & movement | Measure me · Play (standing / seated) · Recover to centre (Assisted) · Auto side-step (Assisted) · Split-step tick |
+| Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm") and the toss's apex and the seated lift follow them. Cancel goes back. |
 | Sound & display | Volume · Umpire voice · Hands (skin tone) · Graphics |
 | Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
 
@@ -174,6 +190,18 @@ tilt −25°, slide +30 mm) are worked out from the Quest Touch Plus grip pose
 for a handshake grip; the reasoning is in `src/ui/settings.js`. Every change
 is saved and also shows on the landing page's settings panel, which has the
 same trims as sliders.
+
+**Body & movement** (off by default, all of it). *Auto side-step* (Assisted
+only): if you leave the stick alone while the opponent's ball comes, you
+glide sideways (at most 1.6 m/s, never forward or back, no turn) to put the
+ball at your forehand, or at your backhand if your racket is already
+prepared that side; any stick input takes over at once, and the comfort
+vignette covers the glide like any stick motion. *Split-step tick*: a 10 ms, 0.1 pulse in
+the off hand the moment the opponent hits the ball, the cue to split-step.
+*Measure me* stores your eye height and reach; the ideal toss then peaks
+where your racket meets it (eyes + reach + 35 cm, instead of a fixed 85 cm
+above the head), and *Play: Seated* lifts you to your measured standing
+height.
 
 ## Play on a Quest
 

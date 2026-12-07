@@ -1293,9 +1293,12 @@ export class AIPlayer {
     const gain = coop ? COOPERATIVE.pressureGain : p.pressureGain;
     const mult = (1 + gain * pressure) * (coop ? COOPERATIVE.errScale : this.feeding ? FEEDING.errScale : 1);
     const sd = this._sd;
-    sd.dir = p.err.dir * mult;
-    sd.elev = p.err.elev * mult;
-    sd.speed = p.err.speed * mult;
+    // (club and up, playing to win: pressure spreads the length of the ball
+    // more than its line - prof.errSplit)
+    const es = coop || this.feeding ? null : p.errSplit;
+    sd.dir = p.err.dir * (es ? 1 + gain * es.dir * pressure : mult);
+    sd.elev = p.err.elev * (es ? 1 + gain * es.elev * pressure : mult);
+    sd.speed = p.err.speed * (es ? 1 + gain * es.speed * pressure : mult);
     sd.spin = p.err.spin * mult;
     // a late swing pushes the forehand toward the hitting side, the backhand away
     const bias = (this._strokeLate * 7 + pr.runFrac * 2) * DEG * (isForehandSide(s.type) ? 1 : -1) * (coop ? 0.2 : 1);

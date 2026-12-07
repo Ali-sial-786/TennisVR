@@ -37,7 +37,7 @@
 //          and is deflected upward on clay
 import * as THREE from 'three';
 import { BallSim } from '../../src/physics/ballSim.js';
-import { solveShot } from '../../src/physics/shotSolver.js';
+import { solveShot, solveShotByClearance } from '../../src/physics/shotSolver.js';
 import { spinComponents, liftCoefficient } from '../../src/physics/flight.js';
 import { AIR, BALL, COURT, SURFACES, netHeightAt, kmh, mps, radPerSec, rpm } from '../../src/core/constants.js';
 
@@ -135,23 +135,22 @@ export const SHOTS = [
     ref: {},
   },
   {
+    // lobs are solved the way the AI plays them (shotMaker: by net clearance)
     id: 'topspinLob',
-    label: 'Topspin lob, 72 km/h, 2500 rpm',
+    label: 'Topspin lob over a net player, 2500 rpm, 3.4 m over the net',
     from: V(1.0, 0.9, 12.8),
     target: V(-1.0, 0, -(COURT.halfLength - 1.5)),
-    kmh: 72,
+    clearance: 3.4,
     spin: { topspin: radPerSec(2500), sidespin: 0, gyro: 0 },
-    loft: 'high',
     ref: {},
   },
   {
     id: 'defensiveLob',
-    label: 'Defensive lob, 75 km/h, 600 rpm',
+    label: 'Defensive lob, 600 rpm, 5 m over the net',
     from: V(-1.0, 0.7, 13.5),
     target: V(0.5, 0, -(COURT.halfLength - 2.0)),
-    kmh: 75,
+    clearance: 5.0,
     spin: { topspin: radPerSec(600), sidespin: 0, gyro: 0 },
-    loft: 'high',
     ref: {},
   },
   {
@@ -237,9 +236,13 @@ export function flyLaunch(position, velocity, spin, surface) {
   return r;
 }
 
-// Solve a shot (its speed and spin, onto its target) and fly it on `surface`.
+// Solve a shot (its speed and spin, or its net clearance, onto its target)
+// and fly it on `surface`.
 export function flyShot(shot, surface) {
-  const sol = solveShot({ from: shot.from, target: shot.target, speed: mps(shot.kmh), topspin: shot.spin.topspin, sidespin: shot.spin.sidespin, gyro: shot.spin.gyro, loft: shot.loft || 'low' });
+  const sol =
+    shot.clearance !== undefined
+      ? solveShotByClearance({ from: shot.from, target: shot.target, clearance: shot.clearance, topspin: shot.spin.topspin, sidespin: shot.spin.sidespin, gyro: shot.spin.gyro })
+      : solveShot({ from: shot.from, target: shot.target, speed: mps(shot.kmh), topspin: shot.spin.topspin, sidespin: shot.spin.sidespin, gyro: shot.spin.gyro, loft: shot.loft || 'low' });
   if (!sol) return null;
   const r = flyLaunch(sol.position, sol.velocity, sol.spin, surface);
   r.solvedClear = sol.netClearance;

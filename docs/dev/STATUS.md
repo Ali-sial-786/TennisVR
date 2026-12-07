@@ -576,3 +576,75 @@ and its two tests only.
   far; never happens in a match); a block 80 ms before contact holds the
   racket low by the hip, which reads abrupt; the hair still reads as a dark
   cap from behind; faces are flat-shaded at close range.
+
+## Graphics pass 2: colour pipeline, contact shadows, court furniture
+
+Judged from close-ups (`tools/world-preview.html`, new views `bench`,
+`umpire`, `overhead`) and `tools/shoot.mjs` frames, headless Chromium with
+software GL; not seen in a headset. `src/world/*` plus one line in
+`src/main.js`.
+
+- **Colour pipeline** (`src/world/grade.js`, new): a highlight-only tone
+  curve installed as three's `CustomToneMapping`, so it runs inside every
+  lit shader, also when three renders straight into the XR framebuffer
+  (r187 `WebGLPrograms` tone-maps materials with `toneMapped` true when the
+  target is null or an XR render target); no post pass. Identity below
+  linear 0.74, then a hue-keeping roll-off: sunlit whites (lines, canopies,
+  clouds) keep gradation instead of clipping. Not ACES / AgX / Neutral: they
+  move the yellow ball and Neutral's toe darkens and re-saturates the navy
+  windscreens behind it. Measured in the `vr` view, the dark backdrop and
+  the court are unchanged (wall luminance 0.011 before and after), clouds
+  0.372 -> 0.365. `main.js` calls `applyGrade(renderer)` in place of its two
+  colour lines. Every interface material in `src/ui/*` and the presenter
+  already had `toneMapped: false` (no UI edit needed); the ball now has it
+  too (`ballView.js`), so its tuned colour never moves.
+  `test/venueGrade.test.js` scans `src/ui`, the presenter and the ball for
+  any material without it.
+- **Bounce light**: the hemisphere's ground colour is the court's bounce
+  per surface (blue-green / warm clay / green) at the old brightness, a
+  uniform change on a surface swap. Sun 2.75 -> 2.95, sky 1.2 -> 1.12.
+- **Contact occlusion**: the court's baked shadow texture's B channel (it
+  was unused) darkens a 0.32 m band at the foot of every wall and soft
+  patches under the chair, benches, coolers, racks, bins, line chairs, net
+  posts and people, taking all of the sky light and 55 % of the sun there.
+  The furniture's cast shadows and contact patches now come from
+  `furnitureShadows()` beside the geometry. Windscreens shade up their
+  height (0.84 -> 1 sky occlusion above the 0.35 m contact band).
+- **Court furniture** (`src/world/furniture.js`, moved out of
+  `stadium.js`): umpire chair with round legs on feet, a ring and back X
+  brace, a deck, bevelled branded skirt with a capping rail, a pedestal seat
+  with a reclined padded back and padded arms, a gooseneck mic, a ladder
+  with round rungs and handrail loops, and a fabric canopy (arched, white
+  on top, accent beneath, valance) on masts with stays. Benches: trestle
+  frame, padded seat and reclined back with the logotype in its plane,
+  armrests, towels, a canopy on posts with stays; drinks cooler with a lid,
+  handle and bottles; a round bin; a towel rack with hung towels. Line
+  chairs: tubular legs, padded seat and back. New builder parts:
+  `bevelBox` (44 triangles, bevels that shade round), `roundBox`, `tube`,
+  `polyTube`; on the light venue (`b.lod = 'low'`) they become plain boxes
+  and 4-sided tubes.
+- **Crowd**: no new triangles. Limb and torso normals are bent out from
+  each part's axis, and the ambient on each person is stronger toward the
+  open bowl (front 1.1, sides 0.8, back 0.5), so bodies model round in the
+  shade instead of reading as flat-lit boxes (`tennis-crowd-v4`).
+- **Clay**: the 2 cm canvas grain halved (0.14 -> 0.07), fine detail 0.22 ->
+  0.15, fewer sprinkled grains: close up it reads as fine grit, not blotches.
+- Cost: draw calls unchanged (exhibition 25, first person 24, fake XR 22).
+  Merged venue 27.6k -> 30.9k triangles (light venue 24.1k -> 24.8k); whole
+  frames +3.26k (exhibition 112.7k -> 116.0k, first person 107.6k ->
+  110.9k, fake XR 104.3k -> 107.5k). Program keys changed
+  (`tennis-ground-v3`, `tennis-crowd-v4`); everything still compiles in
+  `warmGPU()`; no new texture.
+- Checks: `test/venueGrade.test.js` (new: curve, chunk patch, UI materials
+  opt out, bounce hue, bevel boxes closed and outward, furniture budgets per
+  tier, shadow patches under every piece); venue budget in
+  `venueLook.test.js` raised to 31.5k. `npm test`: everything in this area
+  passes; two AI / assist fingerprint tests failed while
+  `src/ai/profiles.js` was being edited by another worker.
+  `NO_SSL=1 npx vite build` passes. `tools/shoot.mjs` exhibition,
+  firstPerson, fakexr pass; `xr-emu --only prologue,serve` passes (no
+  upload or shader link in play).
+- Still weakest: the windscreens and the apron are still large flat-
+  coloured areas; the props have no specular, so metal and plastic read
+  alike; the hard court's 3 m tonal blotches show from high views
+  (broadcast, overhead); the crowd's silhouettes are still boxes up close.

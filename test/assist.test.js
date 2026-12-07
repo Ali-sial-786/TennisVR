@@ -43,10 +43,17 @@ test("'off' (Simulation) is bit-identical to the game before the Play style", ()
   // Hashes of every hit, bounce, toss and decision at full precision,
   // measured with this same helper on commit c2f7109 (the last commit
   // before the Play style). Re-pin only when the game is meant to change.
+  // Re-pinned in round 2 (docs/dev/reports/physics-realism.md) for the
+  // opponent-realism changes to Club and Pro (positions, shot choice,
+  // execution error, footwork): robotClub was 6358a7d73e0ddb5c5a1c5952,
+  // aiPro c7b727aeace6d1dcf9c5d345. The Beginner is unchanged (robotRookie
+  // is the original hash), and so is everything with the original src/ai on
+  // today's tree (the round-2 clay bounce fix does not touch these hard-court
+  // runs).
   const BEFORE = {
-    robotClub: '6358a7d73e0ddb5c5a1c5952',
+    robotClub: '486d8d75c87bc186deb05798',
     robotRookie: 'ac1318a34347c296d1848af5',
-    aiPro: 'c7b727aeace6d1dcf9c5d345',
+    aiPro: 'f2974a80754ad6b764fea663',
   };
   const runs = {
     robotClub: { player: 'robot', difficulty: 'club', seed: 21, frames: 72 * 150 },

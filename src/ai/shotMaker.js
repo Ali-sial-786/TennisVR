@@ -150,7 +150,12 @@ export function chooseIntent(s, intent) {
   else if (s.serveReturn) kind = 'return';
   else if (oppAtNet) kind = rng() < prof.lobRate + (pressure > 1 ? 0.25 : 0) - (myDepth < COURT.serviceLine + 1 ? 0.2 : 0) ? 'lob' : 'pass';
   else if (s.approach && pressure < 0.8 && myDepth < COURT.halfLength - 0.2 && C.y > 0.45) kind = 'approach';
-  else if (pressure > 1.05 || myDepth > COURT.halfLength + 3.4) kind = 'defend';
+  else if (pressure > 1.05 || myDepth > COURT.halfLength + 3.4) {
+    kind = 'defend';
+    // pushed wide and deep: now and then a high defensive lob, to buy the
+    // time to get back into the court
+    if (prof.defLob > 0 && pressure > 1.3 && myDepth > COURT.halfLength + 1.0 && rng() < prof.defLob) kind = 'lob';
+  }
   else {
     // a short ball (bounced well inside this player's baseline) that sits up
     // is attacked; a comfortable ball sometimes too, by aggressive players;
@@ -228,10 +233,19 @@ export function chooseIntent(s, intent) {
       maxClear = 0.95;
       break;
     case 'lob':
-      dirs = [0.3, 0.2, 0.2, 0.3];
-      depth = uniformPair(rng, [1.0, 3.0]);
-      margin = uniformPair(rng, [1.0, 1.8]);
-      intent.clearance = uniformPair(rng, [2.6, 4.2]);
+      if (oppAtNet) {
+        // over the net player
+        dirs = [0.3, 0.2, 0.2, 0.3];
+        depth = uniformPair(rng, [1.0, 3.0]);
+        margin = uniformPair(rng, [1.0, 1.8]);
+        intent.clearance = uniformPair(rng, [2.6, 4.2]);
+      } else {
+        // defensive: very high, deep and central (the moonball that resets a rally)
+        dirs = DIRS_DEFEND;
+        depth = uniformPair(rng, [1.2, 3.5]);
+        margin = uniformPair(rng, [1.4, 2.2]);
+        intent.clearance = uniformPair(rng, [4.0, 6.0]);
+      }
       break;
     case 'drop':
       dirs = [0.3, 0.3, 0.1, 0.3];

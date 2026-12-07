@@ -322,7 +322,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         if (type === 'backhand' || type === 'backhandVolley') cost += prof.bhPenalty;
         if (type === 'forehand') cost -= opts.forehandBias || 0;
         if (type === 'slice') {
-          let sb = 0.45 - (opts.sliceBias || 0);
+          let sb = prof.sliceCost - (opts.sliceBias || 0);
           if (_B.y < 0.6) sb -= 0.15;
           if (stretch > 0.15 || runFrac > 0.5) sb -= 0.18;
           cost += sb;

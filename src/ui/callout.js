@@ -423,7 +423,7 @@ export const FINAL = Object.freeze({
   banner: 140,
   scoreRow: 60,
   rowH: 57,
-  font: { kicker: 26, banner: 72, name: 40, games: 46, tiebreak: 24, facts: 28, head: 30, label: 39, value: 42, key: 28, action: 36 },
+  font: { kicker: 26, banner: 72, name: 40, games: 46, tiebreak: 24, facts: 28, head: 30, label: 39, value: 42, key: 28, action: 34 },
   actionsH: 76,
 });
 // the two players' colours on the end screen's bars and score

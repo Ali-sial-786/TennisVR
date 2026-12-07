@@ -14,11 +14,11 @@ import { installFakeDom, fakeCanvas, fakeContext2D } from './helpers/fakeDom.js'
 import { SCOREBOARD, SIDE_BOARD, SPEED_BOARD, READ_EYE, WALL, inSightBlock, SIGHT_ROWS, rowFloor } from '../src/world/layout.js';
 import { BOARD_LAYOUT, CAP_RATIO, MIN_CONDENSE, nameCondense, layoutStrip, stripCandidates, Scoreboard } from '../src/ui/scoreboard.js';
 import { SPEED_LAYOUT, SPEED_BOARD_PX, speedBoardLines, serveReadout, shotReadout } from '../src/ui/speedBoard.js';
-import { Callout, CALLOUT, WAIT_MAX } from '../src/ui/callout.js';
+import { Callout, CALLOUT, WAIT_MAX, FINAL, finalHeight } from '../src/ui/callout.js';
 import { VRMenu } from '../src/ui/vrMenu.js';
 import { PauseMenu, CONFIRM_S, DESTRUCTIVE } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS } from '../src/ui/settings.js';
-import { OPPONENTS, TennisGame } from '../src/game/game.js';
+import { OPPONENTS, TennisGame, playerNames } from '../src/game/game.js';
 import { Presenter } from '../src/game/presenter.js';
 import { NEAR, FAR, BOUNDS } from '../src/core/constants.js';
 import { screenLogos, LOGO_TINT } from '../src/world/stadium.js';
@@ -130,7 +130,8 @@ test('the opponent labels fit the VR menu row and the match card', () => {
   const g = wideContext();
   const labels = SETTING_OPTIONS.difficulty.choices.map((c) => c.label);
   assert.ok(labels.includes('Beginner · Pemberton'));
-  // an 8-row page (the Game page): ~39 px type on an 896 px row
+  // an 8-row page (the Game page): ~39 px type on an 896 px row, the
+  // label starting after its icon (86 px in)
   const fs = 39;
   g.font = `800 ${fs}px sans`;
   const label = (() => {
@@ -140,7 +141,7 @@ test('the opponent labels fit the VR menu row and the match card', () => {
   for (const l of labels) {
     g.font = `800 ${fs}px sans`;
     const v = g.measureText(l).width;
-    assert.ok(40 + label + 24 + v + 44 + 30 + 40 <= 896, `${l}: ${v.toFixed(0)} px`);
+    assert.ok(86 + label + 24 + v + 44 + 30 + 40 <= 896, `${l}: ${v.toFixed(0)} px`);
   }
 });
 
@@ -372,4 +373,77 @@ test('presenter: the far player\'s blob shadow falls along the venue sun, the cr
   assert.ok(dir.x < -0.7 && dir.z < -0.3, `shadow heading ${dir.x.toFixed(2)}, ${dir.z.toFixed(2)}`);
   assert.ok(looks.length > 0, 'the crowd follows the play');
   void FAR;
+});
+
+// A wide context that logs each string drawn and how much fitDraw squeezed it
+// (fitDraw scales x by maxW / width just before its fillText).
+function squeezeLog() {
+  const log = [];
+  let k = 1;
+  const g = wideContext();
+  const p = new Proxy(g, {
+    get(t, key) {
+      if (key === 'scale') return (x) => (k = x);
+      if (key === 'fillText') return (text) => (log.push([String(text), k]), (k = 1));
+      return Reflect.get(t, key);
+    },
+    set(t, key, v) {
+      t[key] = v;
+      return true;
+    },
+  });
+  return { g: p, log };
+}
+
+test('end-of-match screen: readable from where you stand, the longest names fit, nothing runs off the bottom', () => {
+  // size: at 1.3 m wide, 1.9 m away, the stat lines and actions are >= 1 deg (em), every line >= 0.6 deg (caps)
+  const emDeg = (px) => Math.atan((px * FINAL.width) / FINAL.w / FINAL.dist) / DEG;
+  for (const k of ['label', 'value', 'name', 'games', 'action', 'banner']) assert.ok(emDeg(FINAL.font[k]) >= 1, `${k}: ${emDeg(FINAL.font[k]).toFixed(2)} deg`);
+  for (const [k, px] of Object.entries(FINAL.font)) assert.ok(capDeg(px, FINAL.w, FINAL.width, FINAL.dist) >= MIN_DEG, `${k}`);
+  // the longest opponent name, beating you in three tiebreak sets, with every stat row there
+  const ids = SETTING_OPTIONS.difficulty.choices.map((c) => c.value ?? c.id);
+  const id = ids.reduce((a, b) => (playerNames({ difficulty: b }).board.far.length > playerNames({ difficulty: a }).board.far.length ? b : a));
+  const { presenter, camera } = presenterSetup();
+  const game = new TennisGame({ seed: 4, nearPlayer: 'human', difficulty: id, firstServer: NEAR });
+  presenter.setGame(game);
+  const m = presenter.match;
+  for (const s of [m.near, m.far]) Object.assign(s, { points: 128, aces: 14, doubleFaults: 11, firstServes: 96, firstFaults: 31, firstPts: 65, firstWon: 44, secondPts: 31, secondWon: 15, winners: 38, unforced: 29, bpChances: 12, bpWon: 5, netPts: 22, netWon: 14, fastest: 201 });
+  m.longestRally = 38;
+  m.tiebreaks.push([7, 5], [5, 7], [8, 10]);
+  const { g, log } = squeezeLog();
+  presenter.callout.finalCtx = g;
+  presenter._matchCard(game, { winner: FAR, sets: [[7, 6], [6, 7], [6, 7]] });
+  const card = presenter.lastCard;
+  assert.equal(card.rows.length, 11, 'every stat row');
+  assert.ok(finalHeight(card) < FINAL.h, `${finalHeight(card)} px of ${FINAL.h}`);
+  presenter.callout.update(1 / 60, camera, false);
+  assert.equal(presenter.callout.current.card, card);
+  const drawn = log.map((x) => x[0]);
+  for (const want of [card.banner.toUpperCase(), 'MATCH STATS', 'Break points won', 'Fastest serve (km/h)', 'Play again']) assert.ok(drawn.includes(want), want);
+  // condensed a little at most (bold system fonts run narrower than this measure)
+  for (const [text, k] of log) assert.ok(k >= 0.8, `"${text}" squeezed to ${(k * 100).toFixed(0)} %`);
+});
+
+test('set-break card: the longest name and every string fit without squeezing hard', () => {
+  const { presenter, game, camera } = presenterSetup();
+  const ids = SETTING_OPTIONS.difficulty.choices.map((c) => c.value ?? c.id);
+  const id = ids.reduce((a, b) => (playerNames({ difficulty: b }).board.far.length > playerNames({ difficulty: a }).board.far.length ? b : a));
+  game.names = playerNames({ difficulty: id }).board;
+  game.mode = 'match';
+  Object.assign(presenter.match.far, { points: 40, aces: 12, firstServes: 50, firstFaults: 20, winners: 30, unforced: 22, bpChances: 6, bpWon: 3 });
+  const c = presenter.callout;
+  const cards = [];
+  presenter._setBreak(game, { events: [{ type: 'set', setIndex: 1, winner: FAR, games: [6, 7] }] });
+  cards.push(presenter._pendingCard);
+  presenter._pendingCard = null;
+  for (const card of cards) {
+    assert.ok(card && card.rows.length >= 4);
+    c.clear();
+    const { g, log } = squeezeLog();
+    c.cardCtx = g;
+    c.show(card.title, { card });
+    c.update(1 / 60, camera, false);
+    assert.ok(log.length > 10, 'painted');
+    for (const [text, k] of log) assert.ok(k >= 0.8, `"${text}" squeezed to ${(k * 100).toFixed(0)} %`);
+  }
 });

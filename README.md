@@ -124,7 +124,12 @@ green tick, a pulse and a little applause) when you have really done it:
 3. **Serve**: toss and hit a serve (the panel says how for your Play style;
    it shows the serve's speed when you do).
 4. **Forehand**: your practice partner feeds a ball to your racket side.
-5. **Backhand**: then to the other side; only a ball hit on that side counts.
+5. **Backhand**: then to the other side; a ball hit with the back face of
+   the racket counts (the face the ball met, so a backhand reached across
+   the body counts too). A forehand run round the ball gets "That was a
+   forehand! … hit it with the back of the racket"; after three good
+   forehands the step passes anyway ("Good hitting!"). During this step the
+   panel moves to your racket side, out of the feeds' way.
 
 Nothing comes at you while you read: the game stands still for the first
 two steps, and for a moment at the start of each stroke step. A step you keep
@@ -136,7 +141,9 @@ the pause menu's first page as **Warm-up lesson** at any time. Then the
 match starts with a card: who you play, the surface, the format, your Play
 style and who serves first.
 
-**The pause menu** is split into pages so its text stays large enough to
+**The pause menu** has an icon on every row, lights the row you point at,
+and a pulled row presses in (a shader effect, no repaint) with a soft click
+and a light tick in the controller. It is split into pages so its text stays large enough to
 read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away: row labels
 are about 1.6° of type, the status line 1.25°):
 
@@ -172,7 +179,9 @@ same trims as sliders.
 
 The game is published at **https://ali-sial-786.github.io/TennisVR/**. Open
 that address in the Quest Browser and press **Enter VR**; there is nothing to
-install. Every push whose tests pass is built and republished there by
+install. On a computer, the landing page's "Play it on your Quest" card has
+a QR code of its own address (drawn by `src/ui/qr.js`, no library) and,
+a few seconds in, a still of what you will see in the headset. Every push whose tests pass is built and republished there by
 `.github/workflows/pages.yml`.
 
 To run your own copy on your LAN instead:
@@ -298,19 +307,26 @@ important first:
   The umpire's and line judges' calls appear as a small broadcast-style
   caption low in front of you (see "The venue"). Each match starts with an
   **intro card** (you vs the opponent, their level, the surface, the format,
-  your Play style, who serves first). At match point a **match summary**
-  card shows points won, winners, errors, aces, double faults, first serves
-  in, the fastest serve and the longest rally for both players; in the
-  headset it stays until you act on it: **A / X plays again**, B / Y opens
-  the menu with *Play again* and *Next opponent* (one level up) on top. The
-  side scoreboard's strip keeps a short version until the restart.
+  your Play style, who serves first). At match point an **end
+  screen** shows the winner on a banner, the final score set by set (with
+  tiebreak points), the longest rally, surface, level and match length, and
+  the match stats side by side with bars: total points, aces, double
+  faults, first serves in, points won on first and second serve, winners,
+  unforced errors, break points and net points won (when there were any) and
+  the fastest serve; in the headset it stays until you act on it: **A / X
+  plays again**, B / Y opens the menu with *Play again* and *Next opponent*
+  (one level up) on top. The side scoreboard's strip keeps a short version
+  until the restart. Between sets (when you play) the changeover lasts 8 s
+  and a set card shows the set score and five numbers (aces, first serves,
+  winners, unforced errors, break points).
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best; the speed display shows every
   shot's speed and spin as you play.
 - **Serve practice.** You serve every point, alternating deuce and ad. The
   board shows the last speed, how many landed in, and your best.
   Both practice modes keep session bests, shown on the pause menu and as a
-  card when you restart or leave.
+  session card (one big number, three smaller ones) when you restart or
+  leave.
 - **Desktop exhibition** (no headset). Two CPU players play a match, with a
   broadcast camera that follows the play and cuts to other angles between
   points, and a top-down replay of close line calls. Sound starts after the
@@ -519,7 +535,7 @@ which is one reason the governor exists. Re-measure with
 | `src/ai/` | The CPU player's brain: reaction, split step, movement, stroke and shot choice, errors, serve. |
 | `src/character/` | The animated procedural player: locomotion, strokes, serve, IK, head tracking. |
 | `src/world/` | The TENNISVR OPEN show court, net, stands with an instanced crowd, branding, sky, bounce marks, ball view. |
-| `src/ui/`, `src/audio/` | Settings, scoreboard, the courtside speed display (`speedBoard.js`), callouts, VR menu and its pages (`pauseMenu.js`); synthesised sound and the umpire voice. |
+| `src/ui/`, `src/audio/` | Settings, scoreboard, the courtside speed display (`speedBoard.js`), callouts and cards (the end screen in `callout.js`, its numbers from `matchStats.js`), VR menu and its pages (`pauseMenu.js`) with procedural icons (`icons.js`), shared type and colours (`theme.js`), the landing page's QR encoder (`qr.js`); synthesised sound and the umpire voice. |
 | `src/game/game.js` | **TennisGame**: all game logic and the point state machine. No DOM; the same code in VR, on desktop and in tests. |
 | `src/game/humanShell.js` | Turns tracked input into world poses, moves the player and carries out spawns behind a fade. |
 | `src/game/presenter.js` | Game state and events → meshes, scoreboard, speed display, callouts, match summary, sound, haptics, crowd, VR ball size. |

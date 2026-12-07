@@ -567,7 +567,9 @@ test('wrist stays inside a real wrist range (elbow swivel / forearm roll / regri
   assert.ok(mean < 0.15, `wrist beyond 1.25x its range on ${(mean * 100).toFixed(0)}% of stroke frames`);
 });
 
-test('mesh budget with the built-in racket: <= 6 draw calls, <= 9.5k triangles; update() is allocation-free-sized', () => {
+// (9.5k until round 2 added ~0.5k of face and kit detail: eye sockets,
+// cap logo, back yoke seam, shorts hem band, sock stripe)
+test('mesh budget with the built-in racket: <= 6 draw calls, <= 9.75k triangles; update() is allocation-free-sized', () => {
   for (const colors of [{}, { shirt: 0xf4f4f2, shorts: 0x1c2a4a, cap: 0x1c2a4a }, { shirt: 0xc8202a, shorts: 0x18181c }]) {
     const body = new PlayerBody({ handed: 'left', colors });
     let calls = 0;
@@ -580,7 +582,7 @@ test('mesh budget with the built-in racket: <= 6 draw calls, <= 9.5k triangles; 
       if (o.material && o.material.map) assert.ok(o.material.map.image.width <= 512 && o.material.map.image.height <= 512);
     });
     assert.ok(calls <= 6, `${calls} draw calls`);
-    assert.ok(tris <= 9500, `${tris} triangles`);
+    assert.ok(tris <= 9750, `${tris} triangles`);
     body.dispose();
   }
   // hand blending touches only the hand range and keeps a single update range

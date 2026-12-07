@@ -138,7 +138,7 @@ function lathe(B, rings, segs, map, skin, e = 2, colorFn = null) {
 // opts: sx/sz cross-section scale, sx1/sz1 for the far end cap, zc, color0 /
 // color1 for the caps, tone (default 0.12): colour follows the radius a
 // little (bulges lighter, narrow parts darker) so limbs read as muscle, not
-// uniform tubes.
+// uniform tubes; colorFn(ring, theta) paints per vertex (stripes).
 function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings = 4, opts = {}) {
   const rings = [];
   const sx = opts.sx ?? 1;
@@ -164,7 +164,7 @@ function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings = 4, opt
     const rRef = opts.rRef ?? Math.max(...rings.map((R) => R.r));
     for (const R of rings) if (R.color === color) R.color = R.color.clone().multiplyScalar(1 + tone * (Math.min(1.25, R.r / rRef) - 1));
   }
-  lathe(B, rings, segs, (p) => p, () => [[bone], [1]]);
+  lathe(B, rings, segs, (p) => p, () => [[bone], [1]], 2, opts.colorFn ?? null);
 }
 
 // Ellipsoid at centre c with radii, rigid on one bone (local coordinates).
@@ -182,6 +182,7 @@ function ellipsoid(B, bone, c, rx, ry, rz, color, segs = 14, rings = 9, opts = {
   lathe(B, list, segs, (p) => p, () => [[bone], [1]], opts.e ?? 2, opts.colorFn ?? null);
 }
 
+const YOKE = new THREE.Color(); // ring marker (torso colorFn)
 function torso(B, colors) {
   const restPelvis = DIM.pelvisHeight;
   const restSpine = restPelvis + DIM.pelvisToSpine;
@@ -190,6 +191,7 @@ function torso(B, colors) {
   const shirt = colors.shirt;
   const shorts = colors.shorts;
   const under = colors.shirtInner;
+  const panel = colors.shirtPanel;
   // [y, halfWidth, halfDepth, zCentre, colour]: shorts up to the hip, then the
   // untucked shirt's hem as a lip over them (crisp colour edges: ring pairs)
   const prof = [
@@ -209,6 +211,11 @@ function torso(B, colors) {
     [1.22, 0.162, 0.112, 0.012],
     [1.3, 0.178, 0.123, 0.016],
     [1.38, 0.19, 0.126, 0.014],
+    // (yoke seam across the back: a crisp piped line, see colorFn)
+    [1.398, 0.192, 0.124, 0.011, shirt],
+    [1.399, 0.192, 0.124, 0.011, YOKE],
+    [1.409, 0.193, 0.123, 0.009, YOKE],
+    [1.41, 0.193, 0.123, 0.009, shirt],
     [1.44, 0.196, 0.12, 0.004],
     // shoulder line: the trapezius runs nearly flat from the neck out to the
     // shoulder caps (inside the upper arm's cap sphere at any arm angle), so
@@ -222,15 +229,26 @@ function torso(B, colors) {
   ];
   const rings = prof.map(([y, a, b, zc, c]) => ({ y: y * k, rx: a * k, rz: b * k, zc: zc * k, color: c ?? shirt }));
   // shading: shirt a little darker low on the belly and on the flanks, the
-  // shorts darker at the crotch; fabric, not a flat tube
+  // shorts darker at the crotch; fabric, not a flat tube. Kit detail that
+  // reads at 12-24 m: darker side panels down the shirt's flanks, a piped
+  // yoke seam across the back, the shorts' side stripe (continued down the
+  // legs)
   const tmp = new THREE.Color();
   const colorFn = (R, th) => {
     const y = R.y / k;
-    const side = Math.cos(th) ** 2;
+    const c = Math.cos(th);
+    const sn = Math.sin(th);
+    const side = c * c;
     let f = 1 - 0.07 * side;
-    if (R.color === shirt) f *= 0.93 + 0.1 * smoothstep(0.98, 1.4, y);
-    else if (R.color === shorts) f *= 0.9 + 0.1 * smoothstep(0.86, 0.95, y);
-    return tmp.copy(R.color).multiplyScalar(f).clone();
+    let base = R.color === YOKE ? (sn < 0.3 ? colors.trim : shirt) : R.color;
+    if (R.color === shirt || R.color === YOKE) {
+      f *= 0.93 + 0.1 * smoothstep(0.98, 1.4, y);
+      if (side > 0.86 && y > 0.975 && y < 1.37) base = panel;
+    } else if (R.color === shorts) {
+      f *= 0.9 + 0.1 * smoothstep(0.86, 0.95, y);
+      if (side > 0.86 && y > 0.86) base = colors.shortsStripe;
+    }
+    return tmp.copy(base).multiplyScalar(f).clone();
   };
   // pelvis -> waist -> spine and spine -> belly -> chest: each helper carries
   // half of its joint's rotation, which halves the linear-blend shrink at
@@ -309,18 +327,38 @@ function head(B, colors) {
   ellipsoid(B, H, [0, Hs(0.06), Hs(0.105)], Hs(0.015), Hs(0.007), Hs(0.011), skin, 8, 4);
   // mouth
   ellipsoid(B, H, [0, Hs(0.034), Hs(0.104)], Hs(0.019), Hs(0.0034), Hs(0.006), lips, 10, 3);
+  const socket = skin.clone().lerp(new THREE.Color(0x5a3a2c), 0.3).multiplyScalar(0.84);
   for (const sx of [-1, 1]) {
-    // eyes: small, set under the brow; eyebrows; ears; sideburns
+    // eyes: small, set under the brow in a shaded socket (what reads of a
+    // face at 12-24 m: the dark band of brows and sockets); eyebrows; ears
+    ellipsoid(B, H, [sx * Hs(0.03), Hs(0.1), Hs(0.0905)], Hs(0.02), Hs(0.0125), Hs(0.0085), socket, 8, 4);
     ellipsoid(B, H, [sx * Hs(0.029), Hs(0.097), Hs(0.093)], Hs(0.0105), Hs(0.0062), Hs(0.008), sclera, 8, 4);
     ellipsoid(B, H, [sx * Hs(0.029), Hs(0.097), Hs(0.0995)], Hs(0.0056), Hs(0.0058), Hs(0.003), iris, 8, 3);
-    ellipsoid(B, H, [sx * Hs(0.03), Hs(0.114), Hs(0.104)], Hs(0.017), Hs(0.0033), Hs(0.0055), brow, 8, 4);
+    ellipsoid(B, H, [sx * Hs(0.03), Hs(0.1135), Hs(0.1035)], Hs(0.018), Hs(0.0046), Hs(0.006), brow, 8, 4);
     ellipsoid(B, H, [sx * Hs(0.077), Hs(0.087), Hs(0.008)], Hs(0.0095), Hs(0.024), Hs(0.015), skin, 7, 4);
   }
-  // hair at the back and sides, its top hidden inside the cap
-  ellipsoid(B, H, [0, Hs(0.098), Hs(-0.004)], Hs(0.0805), Hs(0.1), Hs(0.093), hair, 14, 7, { yMin: -0.62, yMax: 0.52 });
-  // cap: crown (deep enough to cover the hair line all round) and brim
+  // hair at the back and sides, its top hidden inside the cap: a short cut
+  // that fades into the skin at the nape and thins to sideburns in front of
+  // the ears (not a dark helmet edge), with a little strand variation
+  const hairCol = new THREE.Color();
+  const hairFade = hair.clone().lerp(skin, 0.55);
+  const hy0 = Hs(0.098) - Hs(0.1) * 0.62;
+  ellipsoid(B, H, [0, Hs(0.098), Hs(-0.004)], Hs(0.0805), Hs(0.1), Hs(0.093), hair, 14, 7, {
+    yMin: -0.62,
+    yMax: 0.52,
+    colorFn: (R, th, p) => {
+      const front = Math.sin(th); // +1 toward the face
+      let fade = 1 - smoothstep(hy0, hy0 + Hs(0.035), R.y); // nape
+      fade = Math.max(fade, smoothstep(0.35, 0.75, front) * (1 - smoothstep(Hs(0.11), Hs(0.15), R.y))); // sideburns
+      const strand = 1 + 0.07 * Math.sin(th * 7 + R.y * 260) * Math.cos(th * 3 - R.y * 170);
+      return hairCol.copy(hair).lerp(hairFade, Math.min(1, fade)).multiplyScalar(strand).clone();
+    },
+  });
+  // cap: crown (deep enough to cover the hair line all round), brim, and a
+  // small contrast logo on the front
   ellipsoid(B, H, [0, Hs(0.112), Hs(0.008)], Hs(0.085), Hs(0.1), Hs(0.108), cap, 16, 6, { yMin: 0.2, yMax: 1 });
   ellipsoid(B, H, [0, Hs(0.134), Hs(0.118)], Hs(0.077), Hs(0.008), Hs(0.07), colors.capBrim, 14, 3, {});
+  ellipsoid(B, H, [0, Hs(0.16), Hs(0.1035)], Hs(0.015), Hs(0.009), Hs(0.005), colors.capLogo, 8, 3, {});
 }
 
 function arm(B, side, colors) {
@@ -682,7 +720,8 @@ function leg(B, side, colors) {
     [
       [S(0.03), S(0.108), shorts],
       [S(0.19), S(0.1), shorts],
-      [S(0.212), S(0.101), shorts],
+      [S(0.1905), S(0.1005), colors.shortsBand],
+      [S(0.212), S(0.101), colors.shortsBand],
       [S(0.2125), S(0.094), colors.shortsInner],
       [S(0.218), S(0.082), skin, 1, 1.06],
       [S(0.32), S(0.072), skin, 1, 1.06],
@@ -691,7 +730,12 @@ function leg(B, side, colors) {
     skin,
     14,
     4,
-    { color0: shorts, rRef: S(0.065) },
+    {
+      color0: shorts,
+      rRef: S(0.065),
+      // the side stripe down the outside (and inside) of each leg
+      colorFn: (R, t) => (R.color === shorts && Math.cos(t) ** 2 > 0.86 ? colors.shortsStripe : R.color),
+    },
   );
   // shin: calf bulge at the back, sock at the ankle
   capsule(
@@ -706,7 +750,10 @@ function leg(B, side, colors) {
       [S(0.28), S(0.041), skin],
       [S(0.33), S(0.037), skin],
       [S(0.3305), S(0.0405), sock],
-      [S(0.345), S(0.041), sock],
+      [S(0.3385), S(0.041), sock],
+      [S(0.339), S(0.041), colors.sockStripe],
+      [S(0.3465), S(0.041), colors.sockStripe],
+      [S(0.347), S(0.041), sock],
       [S(0.36), S(0.038), sock],
       [S(0.41), S(0.036), sock],
     ],
@@ -800,10 +847,15 @@ function resolveColors(colors = {}) {
     shortsInner: col(c.shorts).multiplyScalar(0.55),
     shorts: col(c.shorts),
     shortsBand: col(c.shortsBand ?? c.shorts).multiplyScalar(0.82),
+    // side panels / shorts stripe / sock stripe: the shirt and trim colours
+    shirtPanel: shirt.clone().multiplyScalar(lum(shirt) > 0.55 ? 0.8 : 0.72),
+    shortsStripe: col(c.shortsStripe ?? c.shirt).lerp(col(c.shorts), 0.15),
+    sockStripe: col(c.sockStripe ?? c.shirt),
     skin: col(c.skin),
     hair: col(c.hair),
     cap: col(c.cap ?? c.shirt),
     capBrim: col(c.capBrim ?? c.cap ?? c.shirt).multiplyScalar(0.85),
+    capLogo: lum(col(c.cap ?? c.shirt)) > 0.55 ? col(c.cap ?? c.shirt).multiplyScalar(0.4) : col(c.cap ?? c.shirt).lerp(col(0xffffff), 0.7),
     wristband: col(c.wristband ?? c.shirt),
     palm: col(c.skin).lerp(new THREE.Color(0xf3d2bd), 0.28),
     nail: col(c.skin).lerp(new THREE.Color(0xf6e3da), 0.45),

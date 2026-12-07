@@ -173,7 +173,7 @@ export class AIPlayer {
     this._approachDecided = false;
     this._oppVx = 0; // the opponent's smoothed velocity (m/s), from their positions
     this._oppVz = 0;
-    this._me = { side: this.side, handed: this.handed, position: this.pose.position, velocity: this.pose.velocity, prof: this.prof, opts: { allowVolley: true, serveReturn: false, sliceBias: 0, forehandBias: 0, onlyType: null, prepStart: 0, approach: false, rushing: false, prevFeet: null }, burstLeft: 0 };
+    this._me = { side: this.side, handed: this.handed, position: this.pose.position, velocity: this.pose.velocity, prof: this.prof, opts: { allowVolley: true, serveReturn: false, sliceBias: 0, forehandBias: 0, onlyType: null, prepStart: 0, approach: false, rushing: false, prevFeet: null, stepIn: 0 }, burstLeft: 0 };
     this._feedHit = false;
 
     // stroke in progress
@@ -944,6 +944,14 @@ export class AIPlayer {
     return depthIn >= p.approachDepth && oppDepth > COURT.serviceLine + 2 && myDepth > COURT.serviceLine + 1.5;
   }
 
+  // A short rally ball (judged to bounce at least attackDepth inside the
+  // baseline): one to step in to and attack (chooseIntent's 'short').
+  _shortBall() {
+    const j = this._judge;
+    if (this.prof.stepIn <= 0 || this._predServe || this.cooperative || this.feeding || !j.lands || !j.position) return false;
+    return COURT.halfLength - zSign(this.side) * j.position.z >= this.prof.attackDepth;
+  }
+
   _decideApproach() {
     this._approachDecided = true;
     this._approach = this._approachRoll < this.prof.netRush && this._approachTest();
@@ -976,6 +984,7 @@ export class AIPlayer {
     me.opts.forehandBias = this._fhBias;
     if (!this._approachDecided) this._decideApproach();
     me.opts.approach = this._approach;
+    me.opts.stepIn = this._shortBall() ? this.prof.stepIn : 0;
     me.burstLeft = Math.max(0, this._burstUntil - Math.max(now, this._reactAt));
     me.opts.rushing = this._netRush;
     me.opts.prepStart = this._reactAt - this._predT0;

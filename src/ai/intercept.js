@@ -126,7 +126,9 @@ const _cand = makePlan();
 //          keeps the preparation time already spent), approach (about to
 //          come in: prefers a contact well inside the baseline), rushing
 //          (on the way to the net), prevFeet (a re-plan: the feet target the
-//          legs are already heading for, or null)}
+//          legs are already heading for, or null), stepIn (s per m: a short
+//          ball to attack - dislike of letting it come back behind the
+//          baseline; 0 = no preference)}
 // Writes the chosen plan into `out` and returns it (out.valid false if the
 // ball never becomes playable on this side).
 export function planIntercept(pred, nowRel, reactLeft, me, out) {
@@ -308,6 +310,9 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         const behind = zs * fz - COURT.halfLength;
         if (behind > prof.maxBehind) cost += 0.9 * (behind - prof.maxBehind);
         if (behind > 0) cost += 0.12 * aggr * behind; // aggressive players hold the baseline
+        // a short ball to attack: move in and take it around the baseline
+        // or inside, not from where the rally was played
+        if (opts.stepIn > 0) cost += opts.stepIn * Math.max(0, behind + 0.3);
         // coming in behind this ball: take it early, inside the court
         if (opts.approach) cost += 1.2 * Math.max(0, behind + 0.8) - 0.25 * Math.min(2.5, Math.max(0, -behind - 0.8)) - (_cand.rising ? 0.2 : 0);
         // hitting on the run is a last resort; arriving without time to set

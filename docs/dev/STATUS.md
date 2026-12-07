@@ -522,3 +522,57 @@ scenario against a dev server without HMR; against the shared HMR server
 other workers' edits reload the pages mid-scenario. Not seen on a headset:
 whether the panel's place (20 deg to the off-hand side, 3 deg up) is right,
 and whether a beginner's backhand really lands on the other side of the head.
+
+## Animation pass 2: far balls, rushed strokes, neck, feet, kit detail
+
+Judged from frames (headless Chromium, HEAD snapshot vs this tree; not seen
+in a headset) and measured over the four seeded matches. `src/character/*`
+and its two tests only.
+
+- **Ball beyond reach** (`strokes.js`, `playerBody.js`): the wrist target was
+  aimed at the ball itself, up to 2.5-6 arm lengths away, and the stroke
+  fade flipped the racket the long way round (64 m/s in one frame). The
+  contact is now pulled in to the reachable point on the way to the ball
+  (saturating 16 cm past the stroke's reach window, after the lunge), the
+  fade blends the racket with the same flip-safe slerp as the release, and
+  the head looks at the real ball. Racket speed outside the swing with no
+  frames excluded: 64 -> 17-21 m/s; peak acceleration 644 -> 250-320 g;
+  wrist target at contact <= 1.23 arm lengths in a match (was up to 6).
+- **Late strokes** (`strokes.js`): instead of the full windup played 1.5x
+  faster, a stroke that starts with > 25 % of its windup gone takes a
+  compact take-back (less shoulder turn, hand kept nearer the body), and one
+  started after the take-back should have finished blocks (shorter, slower
+  swing, face set early). Forehand 60 % late: windup racket speed 41 ->
+  12 m/s, turn 82 -> 29 deg; backhand 85 % late 75 -> 29 m/s. Contact still
+  exact (the hit comes from the game).
+- **Neck** (`playerBody.js`, `skeleton.js`): looking at the ball walking
+  between points turned the head ~89 deg on the chest. The neck now takes
+  at most 70 deg, the trunk turns for the rest out of a stroke (within the
+  hip-shoulder limit), and a walking player looks back at the court in
+  glances rather than holding the look. Frames > 75 deg: 2000-3100 -> 0.
+- **Feet** (`skeleton.js`, `locomotion.js`): a planted foot the leg could no
+  longer reach was dragged toward the hip (15-19 frames a match > 0.25 m/s).
+  It now comes up off the court (<= 3.5 m/s up, 1.2 m/s down) and the
+  stepper picks it up at once (a short flight). Slide frames: 0 per match;
+  heel lift works on a lightly loaded foot too.
+- **Between points** (`poses.js`, `locomotion.js`): won/lost reactions have
+  three variants each (fist pump, racket raised, quiet fist; slump with
+  hands on hips, hand on the back of the cap, looking at the strings),
+  picked by a fixed sequence (deterministic, no feedback into the game);
+  serve-ready pose no longer has the racket 3-16 % beyond the arm's reach.
+  The server still bounces the ball before every serve.
+- **Kit and face** (`bodyMesh.js`, vertex colours only, same draw calls):
+  shaded eye sockets and thicker brows, hair fading into the nape and
+  thinning to sideburns, a cap logo, darker shirt side panels, a piped yoke
+  seam across the back, shorts side stripe and hem band, a sock stripe.
+  Body 8,052 -> 8,572 triangles (with racket 9,066 -> 9,586; that test's
+  budget 9.5k -> 9.75k).
+- Tests: `characterMotion` no longer excludes the far-ball frames and checks
+  their racket speed, neck <= 76 deg, foot vertical speed; `character.test`
+  adds a compact / block take-back test and a racket-speed bound for balls
+  out of reach. `update()` still ~7.8 B per call, 19 bones, contact error 0.
+- Still weakest: a ball 3 m above a serve / overhead contact leaves the hand
+  at full stretch short of the planned point (the leap cannot rise that
+  far; never happens in a match); a block 80 ms before contact holds the
+  racket low by the hip, which reads abrupt; the hair still reads as a dark
+  cap from behind; faces are flat-shaded at close range.

@@ -422,7 +422,7 @@ function rallyErrors(skill, N, seed, { wide = false } = {}) {
 
 test('rally errors: neutral per-shot error rates per level, rising sharply under pressure', () => {
   // a beginner lands ~9 of 10 comfortable balls; then a steep drop with level
-  const BAND = { rookie: [0.05, 0.13], club: [0.015, 0.065], pro: [0.002, 0.03], legend: [0, 0.02] };
+  const BAND = { rookie: [0.05, 0.13], club: [0.015, 0.065], pro: [0.012, 0.045], legend: [0.005, 0.03] };
   const rows = [];
   for (const skill of SKILLS) {
     const calm = rallyErrors(skill, 500, 31);

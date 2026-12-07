@@ -16,6 +16,10 @@
 //     brief asks ~3.2 m/s rookie .. ~7 m/s legend). `burst` is the explosive
 //     first step out of a well-timed split step (burstTime s), never above
 //     `decel`, which is the hardest acceleration a player ever produces.
+//     Pro / legend accelerate harder since round 2 (7-7.4 m/s^2, burst
+//     9-9.5): elite players cover 5 m in about 1.0-1.1 s from a standing
+//     start, and with the old 5.6-5.9 m/s^2 a pro reached only ~63% of rally
+//     balls landing 3-4 m to its side (docs/dev/reports/physics-realism.md).
 //   - shots: tour FH 117-121 km/h at ~2700 rpm, BH 106-109 km/h ~1800-1950 rpm,
 //     club FH 80-100 km/h 1200-1800 rpm; slice 80-110 (pro) / 60-80 (club);
 //     serves: ATP 1st 180-220, 2nd 140-170, club 1st 130-160, 2nd 100-125;
@@ -25,23 +29,34 @@
 //   - tactics: rally ~60-70% cross-court, 15-25% down the line; targets 1-2 m
 //     inside the sideline and 1.5-4 m inside the baseline at high level
 //     (4-7 m at club level); topspin clearance 0.6-1.5 m (it follows from pace,
-//     spin and depth through the real flight model).
+//     spin and depth through the real flight model). A neutral rally ball goes
+//     to the open court (awayRate) only from a comfortable ball (pressure <
+//     awayPressure): changing direction off a ball that pressed you is the
+//     classic error. Rally bases (baseDepth) are 1-1.6 m behind the baseline
+//     at club level and above, deeper on clay; a short ball is stepped in to
+//     (stepIn) and attacked; a player pushed wide and deep now and then
+//     throws up a high defensive lob (defLob).
 //   - execution error standard deviations (err, serve.*.err) were calibrated by
 //     Monte-Carlo (test/aiPlayer.test.js) to neutralErr / inPct: comfortable
-//     neutral rally ball rookie ~8.5%, club ~3.5%, pro ~1%, legend ~0.5% per
-//     shot (in matches, with real pressure: about 7-11%, 4-7%, 1-3%, 0-2%);
-//     first/second serves in 57.5/95, 59/95, 61.5/94, 63/95%. Pressure
+//     neutral rally ball rookie ~8.5%, club ~3.5-4%, pro ~2.8%, legend ~2%
+//     per shot (in matches, with real pressure: about 7-11%, 5-8%, 3-6%,
+//     2-4%); first/second serves in 57.5/95, 59/95, 61.5/94, 63/95%. Pressure
 //     (lunging, running, late preparation, awkward height, incoming pace above
 //     paceComfort - measured at contact - and going for too much) multiplies
-//     them by 1 + pressureGain * pressure, and adds frame mishits.
+//     them by 1 + pressureGain * pressure, and adds frame mishits. Round 2
+//     raised pro / legend from ~1% / 0.5%: their landings scattered less than
+//     half as much as measured for advanced players (mean distance to target
+//     1.2-1.6 m, Delgado-Garcia et al. 2019) and 82-87% of their points ended
+//     in winners against ~33% on the tour (Match Charting Project); the ATP
+//     cross-court forehand unforced-error rate is ~10% (Djokovic 7%).
 //   - the levels are a ladder a player can climb, not real-world NTRP gaps:
 //     a beginner is a friendly hitting partner (slow, central, lands ~9 of 10
 //     comfortable balls, loses by being slow and predictable), club is
-//     steady at moderate pace, pro has pace, depth and placement and few
-//     unforced errors (it wins points with winners), legend is a step above
-//     pro. Top speeds sit just above the measured ATP sprint figures; the
-//     pace gaps between levels are what decides most points (see
-//     docs/dev/reports/ai.md).
+//     steady at moderate pace, pro has pace, depth and placement and makes
+//     tour-like errors, legend is a step above pro (wins ~60-70% of points
+//     against it). Top speeds sit just above the measured ATP sprint figures;
+//     the pace gaps between levels are what decides most points (see
+//     docs/dev/reports/ai.md, docs/dev/reports/physics-realism.md).
 //   - second serves: the flight model's Magnus lift caps what a kick can do, so
 //     a 150 km/h kick clears the net by only ~0.3 m (real ones 0.6-1 m);
 //     minClear is set to what the physics allows at the profile's pace.
@@ -96,8 +111,9 @@ const BASE = {
     sideMargin: [1.9, 2.8], // wide targets, m inside the sideline
     dirs: [0.32, 0.05, 0.63], // neutral [cross, down the line, middle]
     awayRate: 0.05, // hits to the open court when the opponent is off-centre
-    awayPressure: 99,
+    awayPressure: 99, // ... in a neutral rally only from a ball under less pressure than this (99: any ball)
     attackDepth: 5.6, // incoming bounce this far inside the baseline = a short ball to attack
+    stepIn: 0, // s per m: how much the planner dislikes letting a short ball come back behind the baseline
     attackSpeed: 1.08,
     attackMargin: [1.2, 1.9],
     approachDepth: 6.5, // an incoming ball bouncing this far inside the baseline can be approached on ...
@@ -188,8 +204,9 @@ const BASE = {
     awayRate: 0.25,
     awayPressure: 0.3,
     attackDepth: 4.8,
+    stepIn: 0.2,
     attackSpeed: 1.12,
-    attackMargin: [0.75, 1.35],
+    attackMargin: [0.9, 1.5],
     approachDepth: 5.0,
     approachSpeed: 1.0,
     netDepth: 3.0,
@@ -200,7 +217,7 @@ const BASE = {
     lobRate: 0.3,
     defLob: 0.07,
     paceComfort: 56,
-    err: { dir: 2.35, elev: 1.12, speed: 0.054, spin: 0.11 },
+    err: { dir: 2.0, elev: 0.95, speed: 0.048, spin: 0.11 },
     neutralErr: 0.035,
     pressureGain: 0.9,
     mishit: 0.02,
@@ -276,20 +293,21 @@ const BASE = {
     awayRate: 0.3,
     awayPressure: 0.3,
     attackDepth: 4.2,
+    stepIn: 0.4,
     attackSpeed: 1.15,
-    attackMargin: [0.55, 1.05],
+    attackMargin: [0.8, 1.4],
     approachDepth: 4.6,
     approachSpeed: 1.05,
     netDepth: 2.9,
-    netRush: 0.18,
+    netRush: 0.14,
     serveVolley: 0.05,
     dropRate: 0.12,
     dropBehind: 0.7,
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 64,
-    err: { dir: 1.95, elev: 0.95, speed: 0.036, spin: 0.09 },
-    neutralErr: 0.01,
+    err: { dir: 1.85, elev: 0.92, speed: 0.035, spin: 0.09 },
+    neutralErr: 0.025,
     pressureGain: 0.8,
     mishit: 0.008,
     serve: {
@@ -364,20 +382,21 @@ const BASE = {
     awayRate: 0.35,
     awayPressure: 0.3,
     attackDepth: 3.9,
+    stepIn: 0.45,
     attackSpeed: 1.18,
-    attackMargin: [0.45, 0.9],
+    attackMargin: [0.7, 1.25],
     approachDepth: 4.3,
     approachSpeed: 1.05,
     netDepth: 2.8,
-    netRush: 0.25,
+    netRush: 0.32,
     serveVolley: 0.07,
     dropRate: 0.14,
     dropBehind: 0.6,
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 70,
-    err: { dir: 1.75, elev: 0.85, speed: 0.032, spin: 0.08 },
-    neutralErr: 0.005,
+    err: { dir: 1.6, elev: 0.8, speed: 0.031, spin: 0.08 },
+    neutralErr: 0.02,
     pressureGain: 0.75,
     mishit: 0.005,
     serve: {
@@ -387,7 +406,7 @@ const BASE = {
       first: {
         inPct: 0.63,
         types: { flat: 0.6, slice: 0.4 },
-        speed: { flat: [192, 6], slice: [175, 6] },
+        speed: { flat: [189, 6], slice: [173, 6] },
         spin: { flat: 1300, slice: 2400 },
         depth: [0.4, 1.2],
         side: [0.4, 0.85],

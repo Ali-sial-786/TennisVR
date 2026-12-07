@@ -158,7 +158,7 @@ vignette.setEnabled(settings.vignette);
 const fade = new FadeScreen(camera);
 
 const menu = new VRMenu({ items: [] });
-menu.renderer = renderer; // a hover change uploads only the rows it repainted
+menu.renderer = renderer; // a hover change uploads only the rows whose look changed
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });

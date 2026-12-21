@@ -416,7 +416,7 @@ export const ICON_FOR = Object.freeze({
   mode: 'ball',
   difficulty: 'person',
   surface: 'court',
-  sets: 'list',
+  matchLength: 'stopwatch',
   tossAssist: 'toss',
   hand: 'hand',
   turn: 'turn',

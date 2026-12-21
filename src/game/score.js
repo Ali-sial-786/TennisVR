@@ -17,7 +17,42 @@
 //     (the server's right), then the sides alternate point by point
 //   - players change ends after the 1st, 3rd, 5th... game of a set, at the end
 //     of a set with an odd number of games, and every 6 points of a tiebreak
+//
+// Match formats (round 7, FORMATS; docs/dev/reports/tournament.md). These
+// rules were written from memory, not checked against the ITF rulebook:
+//   'one'      one set as above (the default: new MatchScore() is exactly it)
+//   'three'    best of three such sets (the deciding set is a full set)
+//   'quick'    "Quick", the Fast4 rules: one set, first to 4 games; no-ad
+//              scoring (at 40-40 one deciding point, served to the deuce
+//              court: Fast4 lets the receiver choose, the court the
+//              alternation gives is the deuce court anyway); at 3-3 a
+//              tiebreak to 5 points with a deciding point at 4-4 (no
+//              two-point margin); the tiebreak's serving and change of ends
+//              as a standard one (1, then 2 each; ends every 6 points)
+//   'tiebreak' "Tiebreak only": the match is one tiebreak to 7, win by 2,
+//              from 0-0 (1, then 2 each; ends every 6 points); it counts as a
+//              set won 1-0 (completedSets [[1, 0]], tiebreaks [[7, 5]])
 import { NEAR, FAR, other } from '../core/constants.js';
+
+// Each format's numbers: sets to win, games to win a set (by 2), the games
+// all at which the tiebreak starts (0: the set is a tiebreak from the
+// start), the tiebreak's points to win and margin, no-ad games.
+export const FORMATS = Object.freeze({
+  one: Object.freeze({ id: 'one', setsToWin: 1, setGames: 6, tiebreakAt: 6, tiebreakTo: 7, tiebreakBy: 2, noAd: false }),
+  three: Object.freeze({ id: 'three', setsToWin: 2, setGames: 6, tiebreakAt: 6, tiebreakTo: 7, tiebreakBy: 2, noAd: false }),
+  quick: Object.freeze({ id: 'quick', setsToWin: 1, setGames: 4, tiebreakAt: 3, tiebreakTo: 5, tiebreakBy: 1, noAd: true }),
+  tiebreak: Object.freeze({ id: 'tiebreak', setsToWin: 1, setGames: 1, tiebreakAt: 0, tiebreakTo: 7, tiebreakBy: 2, noAd: false }),
+});
+export const FORMAT_IDS = Object.freeze(['tiebreak', 'quick', 'one', 'three']);
+// What a format is called: the menu's value, the match card's line, the board's tag.
+export const FORMAT_LABEL = Object.freeze({ tiebreak: 'Tiebreak to 7', quick: 'Quick: first to 4', one: 'One set', three: 'Best of 3' });
+export const FORMAT_RULES = Object.freeze({
+  tiebreak: 'One tiebreak to 7 · win by 2',
+  quick: 'First to 4 games · deciding point at deuce · tiebreak to 5 at 3–3',
+  one: 'One set · tiebreak at 6–6',
+  three: 'Best of 3 sets · tiebreak at 6–6',
+});
+export const formatId = (f) => (typeof f === 'string' && FORMATS[f] ? f : f === 3 ? 'three' : f === 1 ? 'one' : 'one');
 
 const POINT_NAMES = ['0', '15', '30', '40'];
 const POINT_WORDS = ['love', 'fifteen', 'thirty', 'forty'];
@@ -43,19 +78,28 @@ function resolveNames(names) {
 }
 
 export class MatchScore {
-  constructor({ setsToWin = 1, tiebreakAt = 6, firstServer = NEAR } = {}) {
-    this.setsToWin = setsToWin;
-    this.tiebreakAt = tiebreakAt;
+  // {format ('one' | 'three' | 'quick' | 'tiebreak', FORMATS), or the older
+  // setsToWin / tiebreakAt (a format's numbers win over them), firstServer}
+  constructor({ format = null, setsToWin = 1, tiebreakAt = 6, firstServer = NEAR } = {}) {
+    const F = format ? FORMATS[formatId(format)] : null;
+    this.format = F ? F.id : setsToWin === 2 && tiebreakAt === 6 ? 'three' : setsToWin === 1 && tiebreakAt === 6 ? 'one' : 'custom';
+    this.setsToWin = F ? F.setsToWin : setsToWin;
+    this.tiebreakAt = F ? F.tiebreakAt : tiebreakAt;
+    this.setGames = F ? F.setGames : tiebreakAt;
+    this.tiebreakTo = F ? F.tiebreakTo : 7;
+    this.tiebreakBy = F ? F.tiebreakBy : 2;
+    this.noAd = F ? F.noAd : false;
     this.firstServer = firstServer;
     this.reset();
   }
 
   reset() {
     this.completedSets = []; // [[near, far], ...]
+    this.tiebreaks = []; // by set index: [near, far] tiebreak points of a set decided by one (else undefined)
     this.setsWon = { near: 0, far: 0 };
     this.games = { near: 0, far: 0 }; // current set
     this.points = { near: 0, far: 0 }; // current game or tiebreak (raw counts)
-    this.isTiebreak = false;
+    this.isTiebreak = this.tiebreakAt === 0; // ('tiebreak': the set is one from 0-0)
     this.isOver = false;
     this.winner = null;
     this.gameServer = this.firstServer; // serves the current game (or opened the tiebreak)
@@ -66,10 +110,16 @@ export class MatchScore {
 
   clone() {
     const c = Object.create(MatchScore.prototype);
+    c.format = this.format;
     c.setsToWin = this.setsToWin;
     c.tiebreakAt = this.tiebreakAt;
+    c.setGames = this.setGames;
+    c.tiebreakTo = this.tiebreakTo;
+    c.tiebreakBy = this.tiebreakBy;
+    c.noAd = this.noAd;
     c.firstServer = this.firstServer;
     c.completedSets = this.completedSets.map((s) => s.slice());
+    c.tiebreaks = this.tiebreaks.map((s) => (s ? s.slice() : s));
     c.setsWon = { ...this.setsWon };
     c.games = { ...this.games };
     c.points = { ...this.points };
@@ -119,15 +169,21 @@ export class MatchScore {
   _winsGameWithPoint(side) {
     const a = this.points[side] + 1;
     const b = this.points[other(side)];
-    const need = this.isTiebreak ? 7 : 4;
-    return a >= need && a - b >= 2;
+    if (this.isTiebreak) return a >= this.tiebreakTo && a - b >= this.tiebreakBy;
+    return a >= 4 && a - b >= (this.noAd ? 1 : 2);
   }
 
   _winsSetWithGame(side) {
     if (this.isTiebreak) return true;
     const a = this.games[side] + 1;
     const b = this.games[other(side)];
-    return a >= this.tiebreakAt && a - b >= 2;
+    return a >= this.setGames && a - b >= 2;
+  }
+
+  // The next point decides the game (or tiebreak) whoever wins it: no-ad's
+  // deciding point at 40-40, the Quick tiebreak's at 4-4.
+  get decidingPoint() {
+    return !this.isOver && this._winsGameWithPoint(NEAR) && this._winsGameWithPoint(FAR);
   }
 
   // Side that holds a game point / break point / set point / match point now, or null.
@@ -138,9 +194,10 @@ export class MatchScore {
     return null;
   }
 
+  // The receiver wins the game with the next point (a no-ad deciding point
+  // is a break point too, as well as the server's game point).
   get isBreakPoint() {
-    const s = this.gamePointFor;
-    return !this.isTiebreak && s !== null && s === this.receiver;
+    return !this.isOver && !this.isTiebreak && this._winsGameWithPoint(this.receiver);
   }
 
   get setPointFor() {
@@ -165,18 +222,19 @@ export class MatchScore {
     const b = this.points[other(side)];
 
     if (this.isTiebreak) {
-      if (a >= 7 && a - b >= 2) {
+      if (a >= this.tiebreakTo && a - b >= this.tiebreakBy) {
         this._winGame(side, servedBy, events);
-      } else if ((a + b) % 6 === 0) {
-        events.push({ type: 'change-ends' });
+      } else {
+        if ((a + b) % 6 === 0) events.push({ type: 'change-ends' });
+        if (this.decidingPoint) events.push({ type: 'deciding-point' }); // (Quick: 4-4)
       }
       return events;
     }
 
-    if (a >= 4 && a - b >= 2) {
+    if (a >= 4 && a - b >= (this.noAd ? 1 : 2)) {
       this._winGame(side, servedBy, events);
     } else if (a >= 3 && a === b) {
-      events.push({ type: 'deuce' });
+      events.push({ type: this.noAd ? 'deciding-point' : 'deuce' });
     } else if (a >= 4 && a - b === 1) {
       events.push({ type: 'advantage', side });
     }
@@ -207,9 +265,10 @@ export class MatchScore {
 
     const g = this.games[side];
     const o = this.games[other(side)];
-    if (wasTiebreak || (g >= this.tiebreakAt && g - o >= 2)) {
-      this.isTiebreak = false;
+    if (wasTiebreak || (g >= this.setGames && g - o >= 2)) {
+      this.isTiebreak = this.tiebreakAt === 0; // (a next set of 'tiebreak' starts as one)
       this.completedSets.push(games.slice());
+      this.tiebreaks[this.completedSets.length - 1] = tiebreakPoints ? tiebreakPoints.slice() : undefined;
       this.setsWon[side]++;
       const setEvent = { type: 'set', winner: side, games: games.slice(), setIndex: this.completedSets.length - 1 };
       if (tiebreakPoints) setEvent.tiebreak = tiebreakPoints;
@@ -224,7 +283,7 @@ export class MatchScore {
         this._lastCall = { kind: 'match', side };
         return;
       }
-    } else if (this.games.near === this.tiebreakAt && this.games.far === this.tiebreakAt) {
+    } else if (this.tiebreakAt > 0 && this.games.near === this.tiebreakAt && this.games.far === this.tiebreakAt) {
       this.isTiebreak = true;
       events.push({ type: 'tiebreak-start' });
     }
@@ -240,7 +299,7 @@ export class MatchScore {
     const b = this.points[other(s)];
     if (this.isTiebreak) return `${a}${DASH}${b}`;
     if (a >= 3 && b >= 3) {
-      if (a === b) return 'Deuce';
+      if (a === b) return this.noAd ? 'Deciding point' : 'Deuce';
       return a > b ? 'Ad In' : 'Ad Out';
     }
     return `${POINT_NAMES[a]}${DASH}${POINT_NAMES[b]}`;
@@ -249,7 +308,8 @@ export class MatchScore {
   // What the chair umpire says after the last point, the way a chair umpire
   // says it: 'Fifteen–love', 'Thirty all', 'Deuce', 'Advantage, Moretti',
   // 'Game, Moretti', 'Game and set, Moretti', 'Game, set and match, Moretti';
-  // tiebreak 'Four–two, Moretti', 'Three all'. The player you are is
+  // tiebreak 'Four–two, Moretti', 'Three all'; no-ad's 40-40 'Deuce, deciding
+  // point', the Quick tiebreak's 4-4 'Four all, deciding point'. The player you are is
   // addressed directly: 'Your advantage', 'Game to you', 'Game and set to
   // you', 'Game, set and match to you', 'Four–two to you'.
   // `names` = {near, far, you} (see resolveNames), or a side string (that side is you).
@@ -267,14 +327,14 @@ export class MatchScore {
     const a = this.points[s];
     const b = this.points[other(s)];
     if (this.isTiebreak) {
-      if (a === b) return `${capitalise(numberWord(a))} all`;
+      if (a === b) return `${capitalise(numberWord(a))} all${this.decidingPoint ? ', deciding point' : ''}`;
       const lead = a > b ? s : other(s);
       const hi = Math.max(a, b);
       const lo = Math.min(a, b);
       return to(`${capitalise(numberWord(hi))}${DASH}${numberWord(lo)}`, lead);
     }
     if (a >= 3 && b >= 3) {
-      if (a === b) return 'Deuce';
+      if (a === b) return this.noAd ? 'Deuce, deciding point' : 'Deuce';
       const lead = a > b ? s : other(s);
       return n.you === lead ? 'Your advantage' : `Advantage, ${n[lead]}`;
     }
@@ -311,6 +371,24 @@ export class MatchScore {
       setsWon: { ...this.setsWon },
       setsToWin: this.setsToWin,
       text: this.pointsText(),
+      format: this.format,
+      tiebreaks: this.tiebreaks.map((t) => (t ? t.slice() : null)),
+      deciding: this.decidingPoint,
     };
+  }
+
+  // The score by set as text, `first` side's games first ('6–4  7–6(5)'; a
+  // tiebreak-only match is its points, '7–5'); the loser's tiebreak points
+  // in brackets after a set decided by one.
+  scoreText(first = NEAR) {
+    const i = first === FAR ? 1 : 0;
+    const out = [];
+    for (let k = 0; k < this.completedSets.length; k++) {
+      const s = this.completedSets[k];
+      const tb = this.tiebreaks[k];
+      if (this.format === 'tiebreak' && tb) out.push(`${tb[i]}${DASH}${tb[1 - i]}`);
+      else out.push(`${s[i]}${DASH}${s[1 - i]}${tb ? `(${Math.min(tb[0], tb[1])})` : ''}`);
+    }
+    return out.join('  ');
   }
 }

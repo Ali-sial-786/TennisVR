@@ -416,8 +416,8 @@ test('the pause menu: the Play style on the first page, every row still legible'
   pause.refresh();
   assert.equal(menu.items[1].value, 'Assisted · more control');
   assert.deepEqual(pause.handle('assist', 1), { type: 'setting', key: 'assist', value: 'light' });
-  // the toss row says who sets the toss
-  pause.go('game');
+  // the toss row says who sets the toss (round 7: on Help & report, next to the coach)
+  pause.go('help');
   assert.equal(menu.items.find((it) => it.id === 'tossAssist').value, 'Ideal (Assisted)');
   settings.assist = 'easy';
   pause.refresh();

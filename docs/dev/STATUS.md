@@ -1443,3 +1443,42 @@ Nothing tried on a headset. A/B against 5a6e73a plus only this pass's changes.
   AudioContext at 44.1 kHz the stadium IR (48 kHz) threw in the convolver and
   every bank after it stayed silent; it is resampled now.
 - **Tests**: `test/round6Fixes.test.js` (22).
+
+## Round 7: match lengths and the TennisVR Open (docs/dev/reports/tournament.md)
+
+Nothing tried on a headset. The tennis rules were written from memory, not
+checked against the ITF rulebook or the Fast4 rules.
+
+- **Match length** (`matchLength`, settings v6; `src/game/score.js` FORMATS):
+  Tiebreak to 7 (the new player's default: ~5 minutes), Quick: first to 4
+  (Fast4: no-ad deciding point, tiebreak to 5 at 3-3, deciding point at
+  4-4), One set, Best of 3. A stored `sets: 1 | 3` migrates to one / three;
+  the exhibition keeps one set; `new MatchScore()` is unchanged (the pinned
+  fingerprints pass untouched). Serving, ends, the umpire ("Deuce, deciding
+  point"), the pressure captions, the board's tag, the end screen (a
+  tiebreak-only match shows 7–5), challenges per set (Quick 2 + 1, Tiebreak
+  only 2) and break points (a deciding point on serve is one) follow it.
+  Toss assist moved to Help & report (the Match page has the Tournament row).
+- **Tournaments** (`src/game/tournament.js`, `src/ui/tournamentCards.js`,
+  `src/ui/tournamentMenu.js`, main.js "tournament"): four 8-player knockouts
+  (Club Open / Beginner / hard, City Championship / Club / clay, National
+  Masters / Pro / grass, Grand Final / Legend / hard), all open from the
+  start with a recommended order; the draw from a seed (fictional names,
+  hand, a style within the level, kit; the level's named opponent is the top
+  seed), the other half simulated at once; QF tiebreak (Club Open) or Quick,
+  SF Quick at golden hour, F one set at night (per-match overrides of court,
+  length and the other worker's `time`). The draw panel (>= 1.25° type), a
+  pre-match card, the round on the side board, a "through" / "well played"
+  end screen with A / X next / again, the trophy moment (crowd, sparks: +1
+  draw while it lasts, the opponent's raised hand), the champion panel, a
+  trophy cabinet and a landing-page line and pick. Record
+  `tennisvr.tournament` (validated, written only from a real headset session).
+- **Styles in band** (`tools/style-stats.mjs`, 6 seeds × 150 points vs the
+  level's own profile): 45.9-51.6 % across 16 cells.
+- **src/ai hooks**: `resolveProfile(skill, surface, style)` (3 lines),
+  `AIPlayer.setStyle`, `AIPlayer.setReaction` (a few lines each).
+- **Tests**: `test/formats.test.js` (11), `test/tournament.test.js` (14);
+  settings / vr menu tests updated; `tools/shoot.mjs --only tournament`.
+- **Weak spots**: unseen in a headset; the big venue screens don't show the
+  round (only the side board); the pre-match card keeps the intro card's
+  0.9° rows.

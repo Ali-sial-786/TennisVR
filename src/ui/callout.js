@@ -207,6 +207,22 @@ export class Callout {
     this.age = 0;
     const card = !!item.card;
     const final = card && item.card.kind === 'final';
+    // a card that paints itself on the end screen's canvas (round 7: the
+    // tournament's draw and champion panels, src/ui/tournamentCards.js):
+    // paint(g, card) returns the drawn height; card.width m wide
+    const custom = card && typeof item.card.paint === 'function';
+    if (custom) {
+      this.material.map = this.finalTexture;
+      const h = Math.min(FINAL.h, item.card.paint(this.finalCtx, item.card) || FINAL.h);
+      this.finalTexture.needsUpdate = true;
+      this.paints++;
+      this.finalTexture.repeat.set(1, h / FINAL.h);
+      this.finalTexture.offset.set(0, 1 - h / FINAL.h);
+      const w = item.card.width || FINAL.width;
+      this.mesh.scale.set(w, (w * h) / FINAL.w, 1);
+      this.object3D.visible = true;
+      return;
+    }
     if (item.hint) {
       this.material.map = this.hintTexture;
     } else if (item.big) {
@@ -321,10 +337,10 @@ export class Callout {
       opacity = 1 - k * k;
       lift = 0.02 * k;
     }
-    const final = item.card && item.card.kind === 'final';
+    const final = item.card && (item.card.kind === 'final' || typeof item.card.paint === 'function');
     const instruction = item.hint || item.big;
     const drop = ((final ? FINAL.dropDeg : item.card ? CALLOUT.cardDropDeg : instruction ? CALLOUT.hint.dropDeg : CALLOUT.dropDeg) * Math.PI) / 180;
-    const dist = final ? FINAL.dist : instruction ? CALLOUT.hint.dist : CALLOUT.dist;
+    const dist = final ? (item.card.dist || FINAL.dist) : instruction ? CALLOUT.hint.dist : CALLOUT.dist;
     const o = this.object3D;
     const horiz = dist * Math.cos(drop);
     o.position.set(_head.x + Math.sin(this.yaw) * horiz, _head.y - dist * Math.sin(drop) + lift, _head.z + Math.cos(this.yaw) * horiz);

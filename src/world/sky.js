@@ -3,6 +3,10 @@
 // texture projected onto a virtual cloud plane (perspective toward the
 // horizon for free). One draw call, one texture fetch per pixel; it is drawn
 // after the opaque venue, so the stands' depth rejects most of its pixels.
+// The time of day (timeOfDay.js) sets its uniforms: the colours, the clouds'
+// shade and lit colours, the sun disc, the stadium's light dome over the
+// horizon at night and a few stars (a hashed cell per 0.36 degrees, about
+// 2 px wide in the headset, still: no twinkle; uStars 0 skips them).
 import * as THREE from 'three';
 import { makeRng, makeCanvas, fbmTile, canvasTexture } from './textures.js';
 
@@ -40,7 +44,28 @@ uniform vec3 uSunDir;
 uniform sampler2D uClouds;
 uniform vec2 uCloudOffset;
 uniform float uCloudCover;
+uniform vec3 uCloudShade;
+uniform vec3 uCloudLit;
+uniform float uCloudSun;
+uniform float uSunDisc;
+uniform vec3 uDome;
+uniform float uStars;
 varying vec3 vDir;
+float starHash(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+// a few still stars: one in about 250 cells, a soft dot at a jittered spot
+float starField(vec3 d) {
+  vec3 q = d * 160.0;
+  vec3 c = floor(q);
+  float h = starHash(c);
+  if (h < 0.996) return 0.0;
+  vec3 o = vec3(starHash(c + 17.0), starHash(c + 41.0), starHash(c + 73.0)) * 0.5 + 0.25;
+  float r = length(fract(q) - o);
+  return smoothstep(0.24, 0.02, r) * (0.35 + 0.65 * starHash(c + 5.0));
+}
 void main() {
   vec3 d = normalize(vDir);
   float h = d.y;
@@ -61,13 +86,15 @@ void main() {
     float vs = texture2D(uClouds, uv + toSun).r * 0.75 + c2 * 0.25;
     float dens = smoothstep(uCloudCover, uCloudCover + 0.3, v) * smoothstep(0.01, 0.25, h);
     float lit = clamp(0.62 + (v - vs) * 3.2, 0.25, 1.0);
-    vec3 cloud = mix(vec3(0.58, 0.63, 0.72), vec3(1.0, 0.99, 0.97), lit * smoothstep(uCloudCover, uCloudCover + 0.5, v + 0.12));
-    cloud += uSunColor * pow(sd, 5.0) * 0.35;
+    vec3 cloud = mix(uCloudShade, uCloudLit, lit * smoothstep(uCloudCover, uCloudCover + 0.5, v + 0.12));
+    cloud += uSunColor * pow(sd, 5.0) * uCloudSun;
     // far clouds melt into the horizon haze
     cloud = mix(cloud, horizon * 1.05, exp(-h * 9.0) * 0.55);
     col = mix(col, cloud, dens * 0.93);
+    if (uStars > 0.0) col += vec3(0.8, 0.85, 1.0) * (uStars * starField(d) * (1.0 - dens) * smoothstep(0.12, 0.45, h));
   }
-  col += uSunColor * smoothstep(0.99955, 0.9998, sd) * 3.0;
+  col += uSunColor * smoothstep(0.99955, 0.9998, sd) * uSunDisc;
+  col += uDome * exp(-max(h, 0.0) * 5.0);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -84,6 +111,12 @@ export function createSky({ quality = 'high', sunDir } = {}) {
     uClouds: { value: cloudTexture(quality === 'low' ? 256 : 512) },
     uCloudOffset: { value: new THREE.Vector2(0.13, 0.41) },
     uCloudCover: { value: 0.47 },
+    uCloudShade: { value: new THREE.Vector3(0.58, 0.63, 0.72) },
+    uCloudLit: { value: new THREE.Vector3(1.0, 0.99, 0.97) },
+    uCloudSun: { value: 0.35 },
+    uSunDisc: { value: 3.0 },
+    uDome: { value: new THREE.Color(0x000000) },
+    uStars: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: vert, fragmentShader: frag, side: THREE.BackSide, depthWrite: false });
   const geo = new THREE.SphereGeometry(150, 32, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
@@ -92,9 +125,26 @@ export function createSky({ quality = 'high', sunDir } = {}) {
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
+  // the night sky's stars only on the full venue (the light venue: none)
+  const starLevel = quality === 'low' ? 0 : 1;
   return {
     mesh,
     uniforms,
+    // a time-of-day session's sky (timeOfDay.js SESSIONS[t].sky) and sun direction: uniform writes only
+    setSession(k, sunDir) {
+      uniforms.uZenith.value.set(k.zenith);
+      uniforms.uHorizon.value.set(k.horizon);
+      uniforms.uGround.value.set(k.ground);
+      uniforms.uSunColor.value.set(k.sunColor);
+      uniforms.uSunDir.value.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
+      uniforms.uCloudCover.value = k.cloudCover;
+      uniforms.uCloudShade.value.fromArray(k.cloudShade);
+      uniforms.uCloudLit.value.fromArray(k.cloudLit);
+      uniforms.uCloudSun.value = k.cloudSun;
+      uniforms.uSunDisc.value = k.sunDisc;
+      uniforms.uDome.value.set(k.dome);
+      uniforms.uStars.value = k.stars * starLevel;
+    },
     update(dt) {
       uniforms.uCloudOffset.value.x += dt * 0.0016;
       uniforms.uCloudOffset.value.y += dt * 0.0006;

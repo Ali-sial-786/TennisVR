@@ -99,6 +99,8 @@ const F_VB = 17; // the ball's speed
 const F_G1 = 18; // _gap's hand / racket part alone (the block)
 const F_LATE = 19; // C.late, and for a coach's late centre more (test)
 const F_SNAP = 20; // C.snap, and for a coach's centre more (test)
+const F_KC = 21; // round 7: _closestIn's sub-step ...
+const F_END = 22; // ... and whether the strings are still closing at the frame's end
 // m: the most a coach's moved window adds to C.late (how far past your body a
 // late swing may take the ball) and to C.snap (how far the drawn ball may ease
 // onto the strings). The snap is kept short (round 6 review): a ball eased
@@ -168,6 +170,13 @@ export class EasyHit {
     this.counts = { zone: 0, late: 0, early: 0, pending: 0, block: 0 }; // contacts by how they were made (tests, stats)
     this.lastGap = Infinity; // the zone's smallest gap this frame with the ball as it is (tests, tuning)
     this._gb = new Float64Array(KMAX + 1); // the block's gap at each sub-step
+    this._dh = new Float64Array(KMAX + 1); // round 7: the ball to the head centre at each sub-step it is in the zone (else Infinity)
+    this._zoneAt = -1; // round 7: the game time the strings' wait began (C.closest; -1: not waiting)
+  }
+
+  // the last swing still counts (its follow-through) until this game time (-1: none; contactFeel.js)
+  get hotUntil() {
+    return this._hotUntil;
   }
 
   // the zone's head end in racket coordinates, from the table
@@ -178,6 +187,7 @@ export class EasyHit {
   // A new ball (any launch): forget its past and any swing waiting for it.
   resetBall() {
     this._hotUntil = -1;
+    this._zoneAt = -1;
     this._hn = 0;
     this._hi = 0;
     this.pending = false;
@@ -292,6 +302,14 @@ export class EasyHit {
     return _bp.y >= C.minY && _bp.y <= f[F_TOP] && (_bp.z - f[F_HX + 2]) * f[F_AWAY] <= (late ? f[F_LATE] : C.behind);
   }
 
+  // Will the ball still be takeable a little after this frame (dt + 0.03 s)?
+  _stillTakeable(game, ball, acc, C) {
+    const f = this._f;
+    f[F_TR] = f[F_DT] + 0.03;
+    this._ballAt(game, ball, acc);
+    return f[F_OK] > 0 && this._takeable(C);
+  }
+
   // Is _bp within C.snap of the head centre at sub-step k (the drawn ball
   // never eases further than that onto the strings)?
   _near(k, C) {
@@ -307,8 +325,52 @@ export class EasyHit {
   // The gap at sub-step k with the ball at time f[F_TR] (Infinity: no ball there to take).
   _gapAt(game, ball, acc, k, C) {
     this._ballAt(game, ball, acc);
-    if (this._f[F_OK] < 1 || !this._takeable(C) || !this._near(k, C)) this._f[F_GAP] = Infinity;
-    else this._gap(k, C);
+    if (this._f[F_OK] < 1 || !this._takeable(C) || !this._near(k, C)) {
+      this._f[F_GAP] = Infinity;
+      this._dh[k] = Infinity;
+      return;
+    }
+    this._gap(k, C);
+    const H = this._H;
+    const i = k * 3;
+    const dx = _bp.x - H[i];
+    const dy = _bp.y - H[i + 1];
+    const dz = _bp.z - H[i + 2];
+    this._dh[k] = this._f[F_GAP] <= 0 ? Math.sqrt(dx * dx + dy * dy + dz * dz) : Infinity;
+  }
+
+  // Round 7 (C.closest): of the sub-steps this frame with the ball in the
+  // zone (from `from` on), the one where the strings are nearest it (the
+  // head centre's distance, _dh) into f[F_KC]; f[F_END] = 1 when that is the
+  // frame's end with the strings still closing (wait on, if it may).
+  _closestIn(K, from) {
+    const f = this._f;
+    const d = this._dh;
+    let best = Infinity;
+    let kb = -1;
+    for (let k = from; k <= K; k++) {
+      if (d[k] < best) {
+        best = d[k];
+        kb = k;
+      }
+    }
+    f[F_KC] = kb;
+    f[F_END] = kb === K && K > 0 && d[K - 1] > d[K] ? 1 : 0;
+  }
+
+  // ... its moment (0..1 of the frame), refined between the neighbours.
+  _closestTau(K) {
+    const d = this._dh;
+    const kb = this._f[F_KC];
+    let tau = kb / K;
+    if (kb > 0 && kb < K) {
+      const a = d[kb - 1];
+      const b = d[kb];
+      const c = d[kb + 1];
+      const den = a - 2 * b + c;
+      if (den > 1e-12 && den < Infinity) tau += (0.5 * (a - c)) / den / K;
+    }
+    return tau >= 0 ? (tau > 1 ? 1 : tau) : 0;
   }
 
   // The swing test for one frame. game: TennisGame (ballFutureBuffered,
@@ -344,7 +406,11 @@ export class EasyHit {
     // early swing still meets a ball that comes to the racket just after);
     // a ball going out: only a deliberate one
     const deliberate = speed >= C.deliberate && -_hv.z * away >= 0.5 * speed;
-    const now = speed >= C.minSwing && _hv.z * away <= C.backward * speed && (!outBound || deliberate);
+    // (round 7, C.tossClosing: your own toss (blockOk false) is only served by a racket head not
+    // moving away from it: the take-back's first twitch, a metre under the float, served it)
+    const p0 = ball.position;
+    const closing = blockOk || C.tossClosing === undefined || (p0.x - _hc.x) * _hv.x + (p0.y - _hc.y) * _hv.y + (p0.z - _hc.z) * _hv.z >= C.tossClosing * speed * Math.sqrt((p0.x - _hc.x) * (p0.x - _hc.x) + (p0.y - _hc.y) * (p0.y - _hc.y) + (p0.z - _hc.z) * (p0.z - _hc.z));
+    const now = speed >= C.minSwing && _hv.z * away <= C.backward * speed && (!outBound || deliberate) && closing;
     if (now) {
       if (game.time > this._hotUntil + dt) this._hotV.copy(_hv); // a new swing
       else if (_hv.lengthSq() > this._hotV.lengthSq()) this._hotV.copy(_hv);
@@ -402,13 +468,45 @@ export class EasyHit {
     // a contact deferred from the last frame (it ended inside the zone, closing)
     if (this.pending) {
       this.pending = false;
-      if (g[0] <= 0 && (!this.swinging || g[1] >= g[0])) {
+      if (C.closest) {
+        // round 7: the strings were still closing on the ball: take it at their closest approach
+        // in this frame, or wait on while they close (at most C.wait after the wait began)
+        if (g[0] <= 0) {
+          this._closestIn(K, 0);
+          if (f[F_KC] >= 0) {
+            if (f[F_END] > 0 && game.time - this._zoneAt < (blockOk ? C.wait : C.tossWait) && this._stillTakeable(game, ball, acc, C)) {
+              this.pending = true;
+              return null;
+            }
+            this._zoneAt = -1;
+            this.counts.pending++;
+            return this._make(ball, acc, racket, this._closestTau(K), 0, this.swinging ? (follow ? _hv : null) : this._pendV, speed);
+          }
+        }
+        this._zoneAt = -1;
+      } else if (g[0] <= 0 && (!this.swinging || g[1] >= g[0])) {
         this.counts.pending++;
         return this._make(ball, acc, racket, 0, 0, this.swinging ? null : this._pendV, speed);
       }
     }
 
     if (this.swinging) {
+      if (gmin <= 0 && C.closest) {
+        // round 7: the ball in the zone is taken where the strings come nearest it (still
+        // closing at the frame's end: wait a frame, at most C.wait, the ball staying takeable)
+        this._closestIn(K, 0);
+        if (f[F_END] > 0 && this._stillTakeable(game, ball, acc, C)) {
+          if (this._zoneAt < 0) this._zoneAt = game.time;
+          if (game.time - this._zoneAt < (blockOk ? C.wait : C.tossWait)) {
+            this.pending = true;
+            this._pendV.copy(_hv);
+            return null;
+          }
+        }
+        this._zoneAt = -1;
+        this.counts.zone++;
+        return this._make(ball, acc, racket, this._closestTau(K), 0, follow ? _hv : null, speed);
+      }
       if (gmin <= 0) {
         if (kmin < K) {
           // the closest approach is inside this frame: refine it between the neighbours

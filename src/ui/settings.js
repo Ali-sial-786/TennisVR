@@ -18,7 +18,12 @@ export const STORAGE_KEY = 'tennisvr.settings';
 // Version 5 (round 5) added Easy, the new default: a stored 'full'
 // (Assisted) becomes 'easy' once, because nobody chose Assisted over a level
 // that did not exist yet (Assisted, Light and Simulation stay selectable).
-export const SETTINGS_VERSION = 5;
+// Version 6 (round 7) replaced `sets` (1 | 3) with `matchLength` ('tiebreak'
+// | 'quick' | 'one' | 'three', src/game/score.js FORMATS): a stored `sets`
+// becomes 'one' / 'three' (what that player was playing), and only a new
+// player starts on 'tiebreak' (about 5 minutes: the first match after the
+// lesson, then whatever they choose).
+export const SETTINGS_VERSION = 6;
 
 // First-time defaults.
 //   difficulty 'rookie' (shown as "Beginner"): a first VR session against
@@ -53,7 +58,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   drillSpeed: 'slow',
   difficulty: 'rookie',
   surface: 'hard',
-  sets: 1,
+  // the time of day (src/world/timeOfDay.js): Day / Golden hour / Night; a
+  // new key with a default (nothing to migrate: an unknown stored value is
+  // Day). ?time=night presets it like ?surface=.
+  time: 'day',
+  // the match's length (src/game/score.js FORMATS): a new player's first
+  // match is a tiebreak to 7 (~5 minutes; a set is 20-40 minutes of exercise)
+  matchLength: 'tiebreak',
   turnMode: 'snap',
   snapDeg: 45,
   vignette: true,
@@ -182,12 +193,25 @@ export const SETTING_OPTIONS = Object.freeze({
       { value: 'grass', label: 'Grass' },
     ],
   },
-  sets: {
+  // The venue's light (src/world/timeOfDay.js): a uniform change, applied at once (behind a short fade in the headset)
+  time: {
+    type: 'choice',
+    label: 'Time of day',
+    choices: [
+      { value: 'day', label: 'Day' },
+      { value: 'golden', label: 'Golden hour' },
+      { value: 'night', label: 'Night' },
+    ],
+  },
+  // (labels: score.js FORMAT_LABEL; the rules in its header)
+  matchLength: {
     type: 'choice',
     label: 'Match length',
     choices: [
-      { value: 1, label: 'One set' },
-      { value: 3, label: 'Best of 3' },
+      { value: 'tiebreak', label: 'Tiebreak to 7', short: '~5 min', blurb: 'One tiebreak, first to 7 points (win by 2). About 5 minutes.' },
+      { value: 'quick', label: 'Quick: first to 4', short: '~15 min', blurb: 'First to 4 games, a deciding point at deuce, a tiebreak to 5 at 3–3. About 15 minutes.' },
+      { value: 'one', label: 'One set', short: '~30 min', blurb: 'One full set, tiebreak at 6–6. 20 to 40 minutes.' },
+      { value: 'three', label: 'Best of 3', short: '~1 hour', blurb: 'Best of three full sets. An hour or more.' },
     ],
   },
   hand: {
@@ -363,6 +387,11 @@ export function queryOverrides(search) {
     const v = validateSetting(key, SETTING_OPTIONS[key].type === 'bool' && raw === '' ? true : raw);
     if (v !== undefined) out[key] = v;
   }
+  // the older ?sets=1 | 3 (before matchLength, version 6)
+  if (!('matchLength' in out) && params.has('sets')) {
+    const n = Number(params.get('sets'));
+    if (n === 1 || n === 3) out.matchLength = n === 3 ? 'three' : 'one';
+  }
   return out;
 }
 
@@ -450,6 +479,13 @@ function migrate(stored) {
   if (v < 3) delete out.assist;
   if (v < 4) delete out.recover;
   if (v < 5 && out.assist === 'full') out.assist = 'easy'; // Easy did not exist when Assisted was stored
+  // the match length as it was played (sets 1 | 3; a stored matchLength wins)
+  if (v < 6 && out.matchLength === undefined && out.sets !== undefined) {
+    const n = Number(out.sets);
+    if (n === 3) out.matchLength = 'three';
+    else if (n === 1) out.matchLength = 'one';
+  }
+  delete out.sets;
   return out;
 }
 

@@ -176,7 +176,7 @@ const SCENARIOS = {
       await page.waitForTimeout(200);
       await shot(page, 'drill-fakexr-menu');
       const rows = await page.evaluate(() => window.__tvr.menu.items.map((i) => i.id));
-      if (rows.join(',') !== 'mode,drillPattern,drillSpeed,surface,restart,back') failures.push(`drill: the Match page in a drill has ${rows.join(', ')}`);
+      if (rows.join(',') !== 'page:tour,mode,drillPattern,drillSpeed,surface,restart,back') failures.push(`drill: the Match page in a drill has ${rows.join(', ')}`);
       await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen`, FAKE_WAIT);
       // round 6 review: the one-line instruction before the first ball (once a session; the
       // prologue's menu may have taken it down: a new round shows it again here)
@@ -906,6 +906,367 @@ const SCENARIOS = {
     if (landing.hidden || !landing.stored || !/SERVE/.test(landing.text)) failures.push(`report: landing copy ${JSON.stringify(landing)}`);
     await check('report-landing', p2.page, p2.problems);
     await p2.page.close();
+  },
+
+  // round 7: the time of day (src/world/timeOfDay.js; ?time=day|golden|night).
+  // For each session: the robot's eyes with an incoming ball on each surface
+  // (as firstPerson), the broadcast view of the exhibition, the fake headset's
+  // Sound & display page with the Time of day row, and one frame on the
+  // Performance tier (the light venue). On one frozen rally frame of the
+  // exhibition, the renderer's own counters at each session: Day draws what
+  // the page drew before any switch, golden hour and night at most +2; at most
+  // 2 programs over Day's start-up set, and none linked by a switch; the
+  // switch's time, uploads and links. Optional: --times night,golden.
+  async time(browser) {
+    const TIMES = opt('times', 'day,golden,night').split(',');
+    const SURF = ['hard', 'clay', 'grass'];
+    // the renderer's counters on the frozen frame, switching through every session
+    const counts = async (page) =>
+      page.evaluate(async (times) => {
+        const t = window.__tvr;
+        const gl = t.renderer.getContext();
+        const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        let links = 0;
+        let uploads = 0;
+        let bytes = 0;
+        const link = gl.linkProgram.bind(gl);
+        gl.linkProgram = (p) => (links++, link(p));
+        const wrap = (name) => {
+          const f = gl[name].bind(gl);
+          gl[name] = (...a) => {
+            uploads++;
+            const w = a.find((x) => x && x.width) || null;
+            bytes += w ? w.width * w.height * 4 : typeof a[5] === 'number' && typeof a[4] === 'number' ? a[3] * a[4] * 4 : 0;
+            return f(...a);
+          };
+        };
+        wrap('texImage2D');
+        wrap('texSubImage2D');
+        const start = t.settings.time;
+        await new Promise((r) => setTimeout(r, 1500)); // the frozen frame settles (the hit's flash, a callout)
+        await frame();
+        const out = { start, programs0: t.renderer.info.programs.length, rows: [] };
+        for (const time of [...times, start]) {
+          const l0 = links;
+          const u0 = uploads;
+          const b0 = bytes;
+          const t0 = performance.now();
+          t.applySetting('time', time);
+          const ms = performance.now() - t0;
+          await frame();
+          const c1 = t.stats.calls;
+          await frame();
+          out.rows.push({ time, calls: Math.max(c1, t.stats.calls), programs: t.renderer.info.programs.length, textures: t.renderer.info.memory.textures, tris: t.stats.triangles, ms: Math.round(ms * 100) / 100, links: links - l0, uploads: uploads - u0, kb: Math.round((bytes - b0) / 1024), glow: t.world.group.getObjectByName('floodlight-glow').visible });
+        }
+        gl.linkProgram = link;
+        return out;
+      }, TIMES);
+    // 1. the robot's eyes, an incoming ball, each surface
+    for (const time of TIMES) {
+      for (const surface of SURF) {
+        const name = `time-${time}-fp-${surface}`;
+        const { page, problems } = await open(browser, `/?nopanel&debug&robot=1&fp=1&seed=5&server=near&surface=${surface}&time=${time}`);
+        await freezeOn(page, `(e, g) => e.type === 'hit' && e.by === 'far' && !e.serve`, 240000);
+        await resume(page);
+        await waitFor(page, `(t) => t.game.ball.state.position.z > 7 && t.game.ball.state.velocity.z > 0`, 30000);
+        await page.evaluate(() => (window.__tvr.game.paused = true));
+        await page.waitForTimeout(250);
+        await shot(page, `${name}-incoming`);
+        const w = await page.evaluate(() => ({ time: window.__tvr.world.time, setting: window.__tvr.settings.time }));
+        if (w.time !== time || w.setting !== time) failures.push(`${name}: ?time=${time} gave world ${w.time}, setting ${w.setting}`);
+        await check(name, page, problems);
+        await page.close();
+      }
+    }
+    // 2. the exhibition's broadcast view, and the counters on its frozen rally frame
+    for (const time of TIMES) {
+      const name = `time-${time}-exh`;
+      const { page, problems } = await open(browser, `/?nopanel&debug&seed=3&surface=hard&time=${time}`);
+      await freezeOn(page, `(e, g) => e.type === 'hit' && !e.serve && g.referee && g.referee.rallyLength >= 2`, 120000);
+      await shot(page, `${name}-rally`);
+      if (time === TIMES[0]) {
+        const c = await counts(page);
+        const row = (x) => c.rows.find((r) => r.time === x);
+        const base = c.rows[c.rows.length - 1]; // back at the start session: what the page drew before
+        const day = row('day') || base;
+        for (const r of c.rows) {
+          const extra = r.time === 'day' ? 0 : 2;
+          if (r.calls - day.calls > extra) failures.push(`time: ${r.time} draws ${r.calls} on the frozen rally frame, Day ${day.calls} (wanted at most +${extra})`);
+          if (r.links) failures.push(`time: switching to ${r.time} linked ${r.links} shader programs`);
+          if (r.kb > 64) failures.push(`time: switching to ${r.time} uploaded ${r.kb} kB`);
+          if (r.time === 'night' ? !r.glow : r.glow) failures.push(`time: the floodlight glow is ${r.glow ? 'drawn' : 'not drawn'} at ${r.time}`);
+        }
+        if (Math.max(...c.rows.map((r) => r.programs)) > c.programs0) failures.push(`time: programs ${c.programs0} at start, ${c.rows.map((r) => r.programs).join(' / ')} after the switches`);
+        notes.push(`time: counters on the frozen rally frame (start ${c.start}, ${c.programs0} programs): ${c.rows.map((r) => `${r.time} ${r.calls} draws, ${r.tris} tris, ${r.programs} programs, ${r.textures} textures, switch ${r.ms} ms / ${r.uploads} uploads ${r.kb} kB / ${r.links} links`).join('; ')}`);
+      }
+      await check(name, page, problems);
+      await page.close();
+    }
+    // 3. the fake headset: the Sound & display page, the Time of day row hovered, and a switch from it
+    for (const time of TIMES) {
+      const name = `time-${time}-fakexr`;
+      const { page, problems } = await open(browser, `/?nopanel&debug&fakexr=1&seed=4&time=${time}`);
+      await page.evaluate(() => (window.__tvr.fake.time = 60)); // past the scripted prologue: this drives the menu itself
+      await waitFor(page, `(t) => t.fake.prologueDone && t.xrShell.headWorld().z > 5`, FAKE_WAIT); // standing at the baseline: the menu opens in front of the head
+      const m = await page.evaluate(async () => {
+        const t = window.__tvr;
+        t.closeMenu();
+        t.openMenu();
+        t.pause.go('av');
+        const i = t.menu.items.findIndex((it) => it.id === 'time');
+        if (i >= 0) t.menu._setHover(i, 0);
+        return { ids: t.menu.items.map((it) => it.id), row: i >= 0 ? t.menu.items[i] : null };
+      });
+      await page.waitForTimeout(600);
+      await shot(page, `${name}-menu`);
+      if (!m.row || m.row.label !== 'Time of day') failures.push(`${name}: no Time of day row on Sound & display (${m.ids.join(', ')})`);
+      // a click on the row steps to the next session, through the menu's own path (behind the fade)
+      const sw = await page.evaluate(async () => {
+        const t = window.__tvr;
+        const before = t.settings.time;
+        t.onMenuAction('time', 1);
+        await new Promise((r) => setTimeout(r, 2500));
+        return { before, after: t.settings.time, world: t.world.time, saved: JSON.parse(localStorage.getItem('tennisvr.settings') || '{}').time, row: t.menu.items.find((it) => it.id === 'time').value };
+      });
+      const next = { day: 'golden', golden: 'night', night: 'day' }[time];
+      if (sw.after !== next || sw.world !== next || sw.saved !== next) failures.push(`${name}: the menu row went ${sw.before} -> ${sw.after} (world ${sw.world}, saved ${sw.saved})`);
+      notes.push(`${name}: row "${m.row && m.row.value}"; a click: ${sw.before} -> ${sw.after} ("${sw.row}")`);
+      await check(name, page, problems);
+      await page.close();
+    }
+    // 4. the Performance tier (the light venue: no stars, every other floodlight halo)
+    for (const time of TIMES) {
+      const name = `time-${time}-performance`;
+      const { page, problems } = await open(browser, `/?nopanel&debug&seed=3&surface=hard&graphics=performance&time=${time}`);
+      await freezeOn(page, `(e, g) => e.type === 'hit' && !e.serve`, 120000);
+      await shot(page, `${name}`);
+      const v = await page.evaluate(() => ({ venue: window.__tvr.perf.venue, calls: window.__tvr.stats.calls, tris: window.__tvr.stats.triangles }));
+      if (v.venue !== 'low') failures.push(`${name}: venue ${v.venue}`);
+      notes.push(`${name}: ${v.calls} draws, ${v.tris} triangles`);
+      await check(name, page, problems);
+      await page.close();
+    }
+  },
+
+  // round 7: the tournament (src/game/tournament.js) through main.js's XR
+  // handler in the fake headset: the Match page's Tournament row, the
+  // Tournament page, the draw, the pre-match card, the side board's round,
+  // a win's card, a loss's card, the trophy moment, the champion panel, the
+  // trophy cabinet; then the landing page's tournament line (a record put in
+  // storage first: fake XR never writes it). Matches are decided by scoring
+  // points through the game (a whole match is too long to play here). Flat
+  // copies of the panels' canvases go next to the views.
+  async tournament(browser) {
+    const { page, problems } = await open(browser, '/?nopanel&debug&fakexr=1&seed=4&assist=easy&matchLength=tiebreak');
+    const flat = async (name, which) => {
+      const url = await page.evaluate((w) => {
+        const t = window.__tvr;
+        const c = w === 'menu' ? t.menu.canvas : t.presenter.callout.finalCanvas;
+        return c.toDataURL('image/png');
+      }, which);
+      const file = path.join(OUT, `${name}.png`);
+      fs.writeFileSync(file, Buffer.from(url.split(',')[1], 'base64'));
+      notes.push(`saved ${file}`);
+    };
+    const shown = (kind) => `(t) => { const c = t.presenter.callout.current; return !!c && !!c.card && (c.card.kind === '${kind}') && t.presenter.callout.material.opacity > 0.95; }`;
+    // a match decided through the game: `side` wins every point, then the end screen
+    const decide = (side) =>
+      page.evaluate((side) => {
+        const t = window.__tvr;
+        const g = t.game;
+        g.paused = false;
+        for (let i = 0; i < 200 && !g.score.isOver; i++) {
+          // (the decision the match stats count, as _decide would emit it)
+          const d = { type: 'point', winner: i % 7 === 3 ? (side === 'near' ? 'far' : 'near') : side, reason: i % 5 === 1 ? 'ace' : 'winner' };
+          g.events.push({ type: 'decision', decision: d, server: g.score.server, serveSide: g.score.serveSide, serveNumber: 1, rallyLength: d.reason === 'ace' ? 1 : 3 + (i % 4), margin: null });
+          g._scorePoint(d, 3 + (i % 4), '');
+          g.events = g.events.filter((e) => e.type === 'score' || e.type === 'decision'); // (the match stats' events; the calls would queue up)
+        }
+        g._setState('pointOver');
+        g._afterPoint();
+        return { over: g.score.isOver, text: g.score.scoreText(g.score.winner), state: g.state };
+      }, side);
+    await page.evaluate(() => {
+      window.__tvr.fake.time = 60; // past the scripted prologue: this scenario drives the menu itself
+    });
+    await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen && t.xrShell.spawnPhase === 'idle'`, FAKE_WAIT);
+    // 1. the Match page with its Tournament row, and the Tournament page
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.openMenu();
+      t.pause.go('game');
+    });
+    await page.waitForTimeout(400);
+    await shot(page, 'tour-1-match-page');
+    await flat('tour-1-match-page-flat', 'menu');
+    const rows = await page.evaluate(() => window.__tvr.menu.items.map((i) => i.id));
+    if (rows[0] !== 'page:tour' || rows.length > 8) failures.push(`tournament: the Match page's rows ${rows.join(', ')}`);
+    await page.evaluate(() => window.__tvr.onMenuAction('page:tour'));
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-2-tournament-page');
+    await flat('tour-2-tournament-page-flat', 'menu');
+    // 2. start the City Championship: the draw, the game held
+    await page.evaluate(() => window.__tvr.onMenuAction('tour:start:city'));
+    await waitFor(page, shown('bracket'), FAKE_WAIT);
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-3-draw');
+    await flat('tour-3-draw-flat', 'final');
+    const s1 = await page.evaluate(() => ({ ...window.__tvr.tourFlow.state(), paused: window.__tvr.game.paused, far: window.__tvr.game.names.far, round: window.__tvr.game.roundTag, fmt: window.__tvr.game.format, surface: window.__tvr.world.surface }));
+    if (!s1.hold || s1.await !== 'play' || !s1.inMatch || s1.fmt !== 'quick' || s1.surface !== 'clay') failures.push(`tournament: after the start ${JSON.stringify(s1)}`);
+    // 3. A / X: the pre-match card
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress());
+    await waitFor(page, `(t) => { const c = t.presenter.callout.current; return !!c && !!c.card && /^Quarter-final/.test(c.card.title) && t.presenter.callout.material.opacity > 0.95; }`, FAKE_WAIT);
+    await page.evaluate(() => window.__tvr.freeze('intro'));
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-4-prematch');
+    // 4. the side board with the round, between points: look right at it
+    await resume(page);
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.presenter.callout.clear();
+      t.game.paused = false;
+      t.fake.headYaw = -0.62;
+      t.fake.headPitch = 0.05;
+    });
+    await waitFor(page, `(t) => t.game.board.sub && t.game.board.sub.includes('QUARTER') && t.presenter.boardRepaints > 0 && !t.presenter.scoreboard.pending`, FAKE_WAIT);
+    await page.evaluate(() => window.__tvr.freeze('board'));
+    await page.waitForTimeout(500);
+    await shot(page, 'tour-5-board-round');
+    const tag = await page.evaluate(() => window.__tvr.game.board.sub);
+    notes.push(`tournament: the side board's tag "${tag}"`);
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.fake.headYaw = 0;
+      t.fake.headPitch = 0;
+    });
+    await resume(page);
+    // the Match page during a tournament match: this match's length and court
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.openMenu();
+      t.pause.go('game');
+    });
+    await page.waitForTimeout(300);
+    await flat('tour-5b-match-page-in-match-flat', 'menu');
+    const rowsIn = await page.evaluate(() => window.__tvr.menu.items.map((i) => i.id).join(','));
+    if (rowsIn !== 'page:tour,mode,matchLength,surface,challenges,restart,back') failures.push(`tournament: the Match page in a tournament match: ${rowsIn}`);
+    await page.evaluate(() => window.__tvr.closeMenu());
+    // 5. a win: through to the semi-final
+    const w1 = await decide('near');
+    await waitFor(page, shown('final'), FAKE_WAIT);
+    await page.evaluate(() => window.__tvr.freeze('win'));
+    await page.waitForTimeout(400);
+    await shot(page, 'tour-6-win-card');
+    await flat('tour-6-win-card-flat', 'final');
+    const after1 = await page.evaluate(() => ({ ...window.__tvr.tourFlow.state(), banner: window.__tvr.presenter.lastCard.banner, round: window.__tvr.tour.current.round }));
+    if (after1.after !== 'through' || after1.round !== 1) failures.push(`tournament: after a win ${JSON.stringify(after1)}`);
+    // 6. A / X: the next match (the draw with the quarter-finals' results, A / X again), then a loss
+    await resume(page);
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress());
+    await waitFor(page, shown('bracket'), FAKE_WAIT);
+    await page.waitForTimeout(300);
+    await flat('tour-7-draw-after-qf-flat', 'final');
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress());
+    await decide('far');
+    await waitFor(page, shown('final'), FAKE_WAIT);
+    await page.evaluate(() => window.__tvr.freeze('loss'));
+    await page.waitForTimeout(400);
+    await shot(page, 'tour-8-loss-card');
+    await flat('tour-8-loss-card-flat', 'final');
+    const after2 = await page.evaluate(() => ({ ...window.__tvr.tourFlow.state(), status: window.__tvr.tour.current.status, time: window.__tvr.world.time }));
+    if (after2.after !== 'out' || after2.status !== 'lost') failures.push(`tournament: after a loss ${JSON.stringify(after2)}`);
+    // 7. A / X: play it again, win it, then the final at night: won, the trophy moment
+    await resume(page);
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress());
+    await page.waitForTimeout(300);
+    await decide('near');
+    await waitFor(page, shown('final'), FAKE_WAIT);
+    await resume(page);
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress()); // the draw
+    await waitFor(page, shown('bracket'), FAKE_WAIT);
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress()); // the final
+    await page.waitForTimeout(600);
+    const fin = await page.evaluate(() => ({ time: window.__tvr.world.time, fmt: window.__tvr.game.format, gracious: window.__tvr.game.opts.gracious }));
+    const calls0 = await page.evaluate(() => window.__tvr.stats.calls);
+    await decide('near');
+    await waitFor(page, `(t) => t.presenter.ceremonyActive && t.presenter._ceremony.n >= 3 && t.presenter.callout.material.opacity > 0.9`, FAKE_WAIT);
+    await page.evaluate(() => window.__tvr.freeze('ceremony'));
+    await page.waitForTimeout(300);
+    // the ceremony's cost on this very frame: the sparks shown vs hidden
+    const dcs = await page.evaluate(async () => {
+      const t = window.__tvr;
+      const s = t.presenter.sparks.mesh;
+      const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await frame();
+      const on = t.stats.calls;
+      s.visible = false;
+      await frame();
+      const off = t.stats.calls;
+      s.visible = true;
+      await frame();
+      return { on, off };
+    });
+    const calls1 = dcs.on;
+    if (dcs.on - dcs.off !== 1) failures.push(`tournament: the sparks cost ${dcs.on - dcs.off} draw calls (wanted 1)`);
+    notes.push(`tournament: draw calls on the ceremony's frame: sparks on ${dcs.on}, off ${dcs.off}`);
+    await shot(page, 'tour-9-trophy-moment');
+    await flat('tour-9-champion-end-flat', 'final');
+    // the sparks without the card in front of them
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.presenter.callout.object3D.visible = false;
+    });
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-9b-sparks');
+    const cer = await page.evaluate(() => ({ sparks: window.__tvr.presenter.sparks.mesh.visible, reaction: window.__tvr.game.far.pose.reaction, trophies: window.__tvr.tour.record.trophies, stored: localStorage.getItem('tennisvr.tournament') }));
+    notes.push(`tournament: the final ${JSON.stringify(fin)}; ceremony ${JSON.stringify({ sparks: cer.sparks, reaction: cer.reaction })}; draw calls before the final point ${calls0}, in the ceremony ${calls1}; trophies ${JSON.stringify(cer.trophies)}`);
+    if (!cer.sparks || cer.reaction !== 'apology' || !(cer.trophies.city && cer.trophies.city.count === 1)) failures.push(`tournament: the trophy moment ${JSON.stringify(cer)}`);
+    if (cer.stored !== null) failures.push('tournament: fake XR wrote the real record');
+    if ('time' in (await page.evaluate(() => window.__tvr.settings)) && fin.time !== 'night') failures.push(`tournament: the final is not at night (${fin.time})`);
+    // 8. A / X: the champion panel
+    await resume(page);
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress());
+    await waitFor(page, shown('champion'), FAKE_WAIT);
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-10-champion');
+    await flat('tour-10-champion-flat', 'final');
+    // 9. the trophy cabinet
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.presenter.callout.clear();
+      t.openMenu();
+      t.pause.go('tour');
+      t.pause.go('trophies');
+    });
+    await page.waitForTimeout(400);
+    await shot(page, 'tour-11-trophies');
+    await flat('tour-11-trophies-flat', 'menu');
+    await page.evaluate(() => window.__tvr.closeMenu());
+    await check('tournament', page, problems);
+    await page.close();
+    // 10. the landing page's line, from a stored record
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+      await ctx.addInitScript(() => {
+        localStorage.setItem('tennisvr.tournament', JSON.stringify({ v: 1, current: { id: 'national', seed: 77, results: [{ won: true, text: '4–2' }], formats: {} }, trophies: { club: { count: 1, best: 3 }, city: { count: 2, best: 3 }, national: { count: 0, best: 1 } } }));
+      });
+      const p2 = await ctx.newPage();
+      const probs = [];
+      p2.on('console', (m) => {
+        if ((m.type() === 'error' || m.type() === 'warning') && !IGNORE.some((r) => r.test(m.text()))) probs.push(`${m.type()}: ${m.text()}`);
+      });
+      p2.on('pageerror', (e) => probs.push(`pageerror: ${e.message}`));
+      await p2.goto(`${BASE}/?debug&seed=3`, { waitUntil: 'load' });
+      await p2.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0, null, { timeout: 60000 });
+      await p2.evaluate(() => document.getElementById('tournament').scrollIntoView({ block: 'center' }));
+      await p2.waitForTimeout(800);
+      await shot(p2, 'tour-12-landing');
+      const line = await p2.evaluate(() => document.querySelector('#tournament [data-tour=line]').textContent + ' | ' + document.querySelector('#tournament [data-tour=continue]').textContent);
+      notes.push(`tournament: the landing page says "${line}"`);
+      if (!/^3 trophies · Club Open ★ · City Championship ★★/.test(line)) failures.push(`tournament: the landing line "${line}"`);
+      if (probs.length) failures.push(`tournament landing: ${probs.join('; ')}`);
+      await ctx.close();
+    }
   },
 
   // minutes of fast-forwarded play: no errors, points keep coming, score advances

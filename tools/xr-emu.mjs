@@ -6,6 +6,7 @@
 //   NO_SSL=1 npx vite --port 5251 &          (the dev server: the driver imports src/)
 //   node tools/xr-emu.mjs [--base http://localhost:5251] [--out shots/xr-emu]
 //                         [--only prologue,serve,lefty,play] [--minutes 3] [--throttle 4,6] [--quick]
+//                         [--query '&time=night'] (appended to every scenario's URL)
 //   (XREMU_WAIT_SCALE=4 in the environment: every wait 4x longer, on a slow machine)
 //
 // What runs for real: the Enter VR button (three's VRButton) ->
@@ -97,6 +98,7 @@ const ONLY = opt('only', '').split(',').filter(Boolean);
 const MINUTES = Number(opt('minutes', QUICK ? '0.5' : '3')); // simulated minutes of play in 'play'
 const THROTTLE = opt('throttle', QUICK ? '4' : '4,6').split(',').filter(Boolean).map(Number);
 const SEED = Number(opt('seed', '7'));
+const QUERY = opt('query', ''); // e.g. '&time=night&surface=clay': every page's URL gets it
 // XREMU_WAIT_SCALE=4: every wait 4x longer, for a slow software-GL machine (a
 // frame of the 1280x700 shot canvas can take 0.35 s; an Easy rally 20-40 s of game time)
 const WAIT_SCALE = Number(process.env.XREMU_WAIT_SCALE) || 1;
@@ -206,7 +208,7 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
   // the robot plays matches: the first-session warm-up lessons (src/ui/tutorial.js) have their own tests.
   // Both lessons' versions are marked seen (round 5b: 'done' alone is the old classic lesson, so the Easy one would start)
   await page.addInitScript(() => localStorage.setItem('tennisvr.warmup', 'classic-1,easy-1'));
-  await page.goto(`${BASE}${url}`, { waitUntil: 'load' });
+  await page.goto(`${BASE}${url}${QUERY}`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0, null, { timeout: 30000 });
 
   const ev = (fn, arg) => page.evaluate(fn, arg);

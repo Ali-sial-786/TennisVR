@@ -255,7 +255,7 @@ are about 1.6° of type, the status line 1.25°):
 | Controls & comfort | Racket hand · Backhand (One-handed / Two-handed) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Move speed · Comfort vignette · Body & movement › |
 | Body & movement | Measure me · Play (standing / seated) · Auto-move (Easy only / Easy & Assisted / Off) · Recover to centre (Assisted) · Auto side-step (Assisted) · Split-step tick |
 | Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm") and the toss's apex and the seated lift follow them. Cancel goes back. |
-| Sound & display | Volume · Umpire voice · Hands (skin tone) · Graphics |
+| Sound & display | Volume · Umpire voice · Hands (skin tone) · Graphics · Time of day (Day / Golden hour / Night) |
 | Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
 
 Choices step forward on a click and back on the left chevron; the racket
@@ -415,8 +415,11 @@ important first:
 
 ## Modes
 
-- **Match vs CPU.** Standard scoring: one set or best of three, a tiebreak at
-  6–6, and correct serve rotation and sides. The opponent is Beginner (the
+- **Match vs CPU.** Four match lengths (round 7, `src/game/score.js`):
+  *Tiebreak to 7* (about 5 minutes: a new player's first match after the
+  lesson), *Quick: first to 4* (the Fast4 rules: no-ad deciding points, a
+  tiebreak to 5 at 3–3), *One set* and *Best of 3* (a tiebreak at 6–6), with
+  correct serve rotation and sides. The opponent is Beginner (the
   default for a first session), Club, Pro or Legend, each a named fictional
   player (Pemberton, Adeyemi, Moretti, Sandoval). Beginner is a friendly
   hitting partner: slow, central, and it lands about nine balls in ten; on
@@ -487,6 +490,24 @@ important first:
     On the Easy play style the prompt is just *CHALLENGE? · PRESS A / X*,
     for 1.5 s inside the usual pause, so it never holds up play. Only you
     challenge there: the CPU doesn't, and there are no automatic replays.
+- **TennisVR Open: tournaments** (round 7, `src/game/tournament.js`;
+  docs/dev/reports/tournament.md). Four 8-player knockouts, one per level:
+  the Club Open (Beginner, hard), the City Championship (Club, clay), the
+  National Masters (Pro, grass) and the TennisVR Grand Final (Legend, hard).
+  Three matches to a trophy: a quarter-final (a tiebreak at the Club Open,
+  Quick elsewhere), a Quick semi-final at golden hour and a one-set final at
+  night; you can change a match's length and court before it starts. The
+  other entrants have names, a racket hand, a playing style (big server,
+  counter-puncher, net-rusher, pusher, all-rounder: each within its level's
+  strength) and their own kit; the other half of the draw is played out at
+  once. A draw panel shows who plays whom and your path; a card before each
+  match, a "through to the semi-final" end screen, a kind one if you lose
+  (play it again, or leave: your best round is kept), and a trophy moment
+  with the crowd, gold sparks and a gracious opponent for the champion. All
+  four can be entered from the start (the menu says which one comes next).
+  Menu › Match › Tournament in the headset, or pick one on the landing page
+  before you enter VR; an unfinished tournament waits for you ("Continue:
+  semi-final vs …"), and practice in between keeps your place.
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best; the speed display shows every
   shot's speed and spin as you play.
@@ -587,6 +608,20 @@ gradient toward the sun's side, a broad satin highlight broken up by wear
 (strongest on the acrylic hard court) and, on clay and grass, the
 back-scatter glow around your own shadow's direction; none of it adds a
 draw call or touches the analytic court lines.
+
+**Time of day.** Every surface can be played in three sessions (Sound &
+display › Time of day, the landing page, or `?time=day|golden|night`): Day
+(the look above); Golden hour, a low warm sun from the same side that
+leaves the far court and the far and left stands in gold light and your
+end in a cool shade, with long shadows; and Night, under floodlights: a
+dark blue sky with a few stars, an evenly lit court that is the brightest
+thing in view, the stands falling off into dimmer light, the floodlight
+banks glowing along the roof edges, the fascia signage lit, the ball's
+shadow straight under it and four faint crossing shadows under each
+player. It is a change of light values only (no new lights, shadow maps or
+post-processing; one extra draw at night for the glow), applied at once
+from the menu behind a short fade. See `docs/dev/reports/world.md`
+(Round 7).
 
 **Ball size at a distance.** A 6.7 cm ball at the far baseline, 24 m away,
 covers about 0.16° of your view: roughly 4 pixels on a Quest 3 display
@@ -710,7 +745,7 @@ which is one reason the governor exists. Re-measure with
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
 | `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
-| `?surface=clay&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `auto`, `on`, `off`). |
+| `?surface=clay&time=night&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `auto`, `on`, `off`; `time`: `day`, `golden`, `night`). |
 | `?nopanel` `?capture` | Hides the landing panel, or keeps the drawing buffer for screenshots. |
 
 ## Project layout
@@ -725,6 +760,7 @@ which is one reason the governor exists. Re-measure with
 | `src/game/assist.js` | The Play style: every tunable in one table per level (`ASSIST`), the contact conversion, the aim and serve assist, the ideal toss. |
 | `src/game/easyHit.js` | Easy's swing-to-hit contact: the zone round the swinging racket arm, swept over the frame, the timing window; the coach's timing probe. |
 | `src/game/coach.js` | The coach: help that adapts to you (timing, zone, pace, serve, suggestions), pure logic. |
+| `src/game/tournament.js` | The tournaments: the draw from a seed, the styles, the simulated results, the state machine and its stored record, pure logic (the panels: `src/ui/tournamentCards.js`, the menu rows: `src/ui/tournamentMenu.js`). |
 | `src/game/drill.js` | The ball machine's feeds and patterns, the practice targets and their scoring, pure logic (the machine, targets and counter: `src/world/ballMachine.js`, `drillTargets.js`, `src/ui/drillCounter.js`). |
 | `src/ai/` | The CPU player's brain: reaction, split step, movement, stroke and shot choice, errors, serve. |
 | `src/character/` | The animated procedural player: locomotion, strokes, serve, IK, head tracking. |

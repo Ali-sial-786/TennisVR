@@ -144,6 +144,16 @@ const INIT_SCRIPT = `${IWER_BUNDLE}
     const o = IWER.XRFrame.prototype[k];
     IWER.XRFrame.prototype[k] = function (a, b) { window.__xremuXR[k]++; return o.call(this, a, b); };
   }
+  // round 8: three's MSAA resolve blits (blitFramebuffer outside the layers polyfill), per frame (the MSAA path)
+  window.__xremuBlits = { three: 0, emulator: 0 };
+  if (window.WebGL2RenderingContext) {
+    const ob = window.WebGL2RenderingContext.prototype.blitFramebuffer;
+    window.WebGL2RenderingContext.prototype.blitFramebuffer = function (...a) {
+      if (String(new Error().stack).includes('ProjectionRenderer')) window.__xremuBlits.emulator++;
+      else window.__xremuBlits.three++;
+      return ob.apply(this, a);
+    };
+  }
   window.__xremuLinks = [];
   for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
     if (!C) continue;
@@ -297,6 +307,13 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
           near: t.camera.near,
           tier: t.perf.tier,
           human: t.game.nearIsHuman,
+          // (round 8) the MSAA path (perfGovernor.js msaaPlan) and the report's GRAPHICS line
+          msaa: t.perf.msaa && { path: t.perf.msaa.path, plan: t.perf.msaa.plan, label: t.perf.msaa.label },
+          resolveDepth: !!(rt && rt.resolveDepthBuffer),
+          rtt: t.renderer.extensions.has('WEBGL_multisampled_render_to_texture'),
+          gfx: t.graphicsLine ? t.graphicsLine() : '',
+          blits: { ...window.__xremuBlits },
+          emuFrames: window.__xremu && window.__xremu.stats ? window.__xremu.stats.frames : 0,
         };
       }),
     async check() {
@@ -313,6 +330,13 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
 
 function checkSession(tag, f) {
   note(`${tag}: ${f.views} views ${JSON.stringify(f.viewports)}; layer ${f.layer}; render target ${JSON.stringify(f.renderTarget)}; frame rate ${f.frameRate} of ${JSON.stringify(f.supportedFrameRates)}; near ${f.near}; tier ${f.tier.id} (x${f.tier.fbScale})`);
+  // (round 8) the polyfill's layer reports ignoreDepthValues false, and headless Chromium has no
+  // WEBGL_multisampled_render_to_texture: three would blit colour + depth every frame; ?msaa=auto drops MSAA instead
+  note(`${tag}: MSAA ${JSON.stringify(f.msaa)}, the target resolves depth: ${f.resolveDepth}, render-to-texture extension: ${f.rtt}; three's resolve blits so far ${f.blits.three} in ${f.emuFrames} emulated frames (the polyfill's own ${f.blits.emulator}); ${f.gfx}`);
+  if (f.msaa && !/[?&]msaa=/.test(QUERY)) {
+    const want = f.msaa.path === 'tile' ? 'tile' : f.rtt ? 'tile-forced' : 'off-forced';
+    assert(f.msaa.plan === want && !f.resolveDepth, `${tag}: MSAA plan ${JSON.stringify(f.msaa)} (wanted ${want}, no depth resolve)`);
+  }
   assert(f.presenting, `${tag}: three is not presenting`);
   assert(f.views === 2, `${tag}: ${f.views} views (wanted 2)`);
   assert(f.visibilityState === 'visible', `${tag}: visibility ${f.visibilityState}`);
@@ -1075,7 +1099,9 @@ const SCENARIOS = {
     results.governor = { before: g0, after: g1 };
     note(`governor ('auto' in the session): ${g0.tier} at ${g0.rate} Hz -> ${g1.perf.tier.id}, session frame rate ${g1.rate} Hz (requested ${g1.perf.requestedHz}), foveation ${g1.perf.foveation}; ${g1.perf.xr.frames} XR timestamps fed, recent mean interval ${g1.perf.xr.recent.meanMs.toFixed(0)} ms, last window ${(g1.perf.xr.lastWindow * 100).toFixed(0)} % late`);
     assert(g1.perf.xr.frames > 100, `governor: only ${g1.perf.xr.frames} XR frames fed`);
-    assert(g1.perf.tier.id === 'balanced' && g1.rate === 72, `governor: expected a step to balanced and the session at 72 Hz (tier ${g1.perf.tier.id}, ${g1.rate} Hz)`);
+    // (round 8: 'auto' with nothing stored starts at balanced, so the step is to performance; a step's lower rate waits for the point's end)
+    const stepTo = g0.tier === 'quality' ? 'balanced' : 'performance';
+    assert(g1.perf.tier.id === stepTo && g1.rate === 72, `governor: expected a step from ${g0.tier} to ${stepTo} and the session at 72 Hz (tier ${g1.perf.tier.id}, ${g1.rate} Hz)`);
     await P.ev(() => window.__tvr.applySetting('graphics', 'quality'));
     await P.ev(() => window.__xrDevice.activeSession.end());
     await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);

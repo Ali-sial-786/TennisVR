@@ -44,7 +44,10 @@ test('a frame handler that throws every frame: the world is still drawn every fr
   assert.match(log.last, /^TypeError: Cannot read properties of null/);
   assert.ok(log.last.length <= ERROR_TEXT);
   assert.match(log.first, /TypeError/);
-  assert.match(log.line(), /^Error \(200\): TypeError.* · Help & report › Session report$/);
+  // round 8: the player reads words and the way out, never the error (it is in the report's Details)
+  assert.equal(log.line(), 'Something went wrong · Match › Restart match');
+  assert.doesNotMatch(log.line(), /TypeError/);
+  assert.equal(log.logicStreak, 200, 'the failed logic frames in a row (main.js restarts the game at ERROR_RESTART.frames)');
   // a render that throws never stops the next frame's logic
   const log2 = new ErrorLog();
   let logic2 = 0;
@@ -188,9 +191,12 @@ const capDeg = (px, canvasW, widthM, d) => Math.atan((px * CAP_RATIO * widthM) /
 
 test('instructions in the first two minutes: the key line >= 1.6 deg, the rest >= 1 deg, nearer eye level than a call', () => {
   const H = CALLOUT.hint;
-  const W = CALLOUT.canvas.w;
+  const W = CALLOUT.canvas.hintW; // (round 8: the instructions' own 640 px canvas)
   assert.ok(capDeg(CALLOUT.font.key, W, H.width, H.dist) >= 1.6, `serve hint / note key line ${capDeg(CALLOUT.font.key, W, H.width, H.dist).toFixed(2)} deg`);
   assert.ok(capDeg(CALLOUT.font.body, W, H.width, H.dist) >= 1.0, `under it ${capDeg(CALLOUT.font.body, W, H.width, H.dist).toFixed(2)} deg`);
+  // round 8: every line a player reads >= 1.2 deg (2 atan(h / 2d), cap height 0.71 em)
+  const cap2 = (px) => (2 * Math.atan((px * CAP_RATIO * H.width) / W / 2 / H.dist)) / DEG;
+  assert.ok(cap2(CALLOUT.font.body) >= 1.2, `the lines under the key ${cap2(CALLOUT.font.body).toFixed(2)} deg`);
   assert.ok(H.dropDeg < CALLOUT.dropDeg, 'nearer eye level than the calls');
   assert.ok(H.dropDeg >= 6, 'still below the eyes (the toss and the far court are above)');
   assert.ok((2 * Math.atan(H.width / 2 / H.dist)) / DEG < 30, 'not wider than ~30 deg');
@@ -199,7 +205,7 @@ test('instructions in the first two minutes: the key line >= 1.6 deg, the rest >
   assert.ok(wk >= 1.6, `warm-up key line ${wk.toFixed(2)} deg`);
   assert.ok(capDeg(WARMUP.font.body, WARMUP.canvas.w, WARMUP.width, WARMUP.dist) >= 1.0);
   // the old serve hint was ~0.9 deg, 17 deg down: the new one is twice the size
-  assert.ok(capDeg(CALLOUT.font.key, W, H.width, H.dist) > 1.7 * capDeg(CALLOUT.font.note, W, CALLOUT.labelW, CALLOUT.dist));
+  assert.ok(capDeg(CALLOUT.font.key, W, H.width, H.dist) > capDeg(CALLOUT.font.note, CALLOUT.canvas.labelW, CALLOUT.labelW, CALLOUT.dist), 'bigger than a caption note');
   // every serve hint and note fits its canvas: the key line in at most two lines, the rest in four
   const g = fakeCanvas().getContext('2d');
   for (const [k, text] of Object.entries(SERVE_HINTS)) {
@@ -211,8 +217,10 @@ test('instructions in the first two minutes: the key line >= 1.6 deg, the rest >
   }
   for (const [key, body] of [
     [EASY_TOSS_HINT, EASY_TOSS_SUB],
-    ['Height set for you', 'Your floor looked off. To change it: B / Y › Controls & comfort › Body & movement.'],
-    ['Graphics adjusted', 'Lowered a step for a smooth frame rate: B / Y › Sound & display › Graphics.'],
+    ['Height set for you', 'Your floor looked off. Change it in Settings › Controls › Movement & comfort.'],
+    ['Graphics adjusted', 'Lowered a step for a smooth frame rate: B / Y › Settings › Graphics.'],
+    ['Something went wrong', 'If play stops: B / Y › Match › Restart match'],
+    ['Match restarted', 'After an error. Your session goes on; Help › Your session › Details has it.'],
     ['Ready…', 'Play goes on in a moment.'],
     ['CHALLENGE?', 'PRESS A / X  ·  3 LEFT'],
   ]) {

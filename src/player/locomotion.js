@@ -14,11 +14,26 @@
 // (yaw 0 faces +z); convert with bodyYaw = headYaw + PI.
 //
 // Movement model: the stick sets a target velocity (analog: a gentle tilt is a
-// walk, full tilt a sprint ~6.5 m/s); the actual velocity chases it with a
-// finite acceleration (22 m/s^2) and a stronger brake (30 m/s^2), so starts
-// and stops are crisp but never instantaneous (a full sprint ramps in 0.3 s,
-// stops in 0.22 s). No vertical motion, roll or pitch ever: the rig only
-// translates in x/z and yaws.
+// walk, full tilt a run of 4 m/s at Move speed 100 %); the actual velocity
+// chases it at 40 m/s^2 either way (round 8: ~0.1 s to full speed or to a
+// stop). Seen from the inner ear a stick move is a short acceleration, then
+// none: a long ramp is a long stretch of visual acceleration the body does
+// not feel, the main trigger of vection sickness, so the ramps are as short as
+// they can be without a visible jolt, and the top speed is about what most VR
+// users tolerate (it was 6.5 m/s with 0.3 s ramps: the Move speed setting
+// still reaches that at its top). SPRINT_LOCOMOTION is the old profile:
+// RobotHuman plans its runs with it. No vertical motion, roll or pitch ever:
+// the rig only translates in x/z and yaws.
+//
+// Which way is "forward" (input.moveYaw, from HumanShell's moveDir): the head's
+// look (the default before round 8), the off-hand controller's point, or the
+// court (round 8's default, courtYaw below): the court axis nearest the
+// rig's own yaw, so after a spawn stick-forward runs at the net and stick-x
+// along the baseline whatever you look at, and after snap turns it follows
+// the room's forward in 90 degree steps.
+//
+// `accel` (m/s^2): how hard the rig's velocity changed this frame (the
+// comfort vignette closes in on it; 0 across a jump).
 // Turning rotates about the HEAD, so the world swings around you instead of
 // moving you sideways.
 //
@@ -38,10 +53,10 @@ export const WALL_MARGIN = 0.4;
 export const NET_MARGIN = 0.35;
 
 export const DEFAULT_LOCOMOTION = Object.freeze({
-  moveSpeed: 1, // multiplier (UI setting 0.6-1.3)
-  maxSpeed: 6.5, // m/s at full tilt and moveSpeed 1
-  accel: 22, // m/s^2 toward a faster target velocity
-  brake: 30, // m/s^2 when slowing down / stopping
+  moveSpeed: 1, // multiplier (UI setting 0.6-1.6: 2.4-6.4 m/s)
+  maxSpeed: 4.0, // m/s at full tilt and moveSpeed 1 (round 8; was 6.5)
+  accel: 40, // m/s^2 toward a faster target velocity (round 8: ~0.1 s to full speed; was 22)
+  brake: 40, // m/s^2 when slowing down / stopping (was 30)
   stickCurve: 1.4, // speed = maxSpeed * tilt^curve (1 = linear)
   turnMode: 'snap', // 'snap' | 'smooth'
   snapDeg: 45,
@@ -50,6 +65,26 @@ export const DEFAULT_LOCOMOTION = Object.freeze({
   smoothTurnDegPerSec: 120,
   driftAccel: 5, // m/s^2: the recovery drift's gentle start (see update: input.drift)
 });
+
+// The stick before round 8 (6.5 m/s, 0.3 s ramps): RobotHuman's legs (its
+// runs are planned at 5.2 m/s, and the pinned fingerprints of its play in
+// test/assist.test.js were measured with them).
+export const SPRINT_LOCOMOTION = Object.freeze({ maxSpeed: 6.5, accel: 22, brake: 30 });
+
+// The court's forward for the stick (moveDir 'court', see the header): the
+// multiple of 90 degrees nearest the rig's yaw, kept until the rig is more
+// than `hyst` past the half-way (so a 45 degree snap does not flip it back
+// and forth). prev: the last result (NaN: none).
+export const COURT_YAW_HYST = (10 * Math.PI) / 180;
+export function courtYaw(rigYaw, prev = NaN) {
+  const q = Math.PI / 2;
+  if (Number.isFinite(prev)) {
+    let d = rigYaw - prev;
+    d = d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
+    if (Math.abs(d) <= q / 2 + COURT_YAW_HYST) return prev;
+  }
+  return wrapAngle(q * Math.round(rigYaw / q));
+}
 
 // Auto-move's speed profile (src/game/humanShell.js, round 5b): a rest-to-rest S-curve (jerk-limited: the
 // acceleration ramps, holds, ramps down; a cruise when there is room; the
@@ -168,6 +203,7 @@ export class Locomotion {
     this.snapped = 0; // signed radians of a snap turn made this frame (0 if none)
     this.drifting = false; // input.drift moved you this frame (the stick was idle)
     this.jumped = false; // rig moved discontinuously (snap or teleport) since the last update
+    this.accel = 0; // m/s^2: the velocity's change this frame (see the header)
     this.headLocal = new THREE.Vector3(0, 1.6, 0);
     this.headYaw = 0;
     this._snapArmed = true;
@@ -197,6 +233,7 @@ export class Locomotion {
     this.snapped = 0;
     this.isTurning = false;
     this.drifting = false;
+    this.accel = 0;
     if (input.headLocal) this.headLocal.copy(input.headLocal);
     if (Number.isFinite(input.headYaw)) this.headYaw = input.headYaw;
     if (!(dt > 0)) return;
@@ -266,6 +303,7 @@ export class Locomotion {
       const k = dv <= step ? 1 : step / dv;
       v.x += dvx * k;
       v.z += dvz * k;
+      this.accel = (dv * k) / dt;
     }
     v.y = 0;
     // ---- move, but the stick can't carry the head out of bounds (see header)

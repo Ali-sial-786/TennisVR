@@ -105,20 +105,18 @@ test('hands: within budget, one mesh, a closed wrist end, the ball held without 
       assert.equal(g.children.length, 1, `${hand} ${pose}: one mesh = one draw call`);
       const geo = g.children[0].geometry;
       const tris = geo.index.count / 3;
-      assert.ok(tris < 3500, `${hand} ${pose}: ${tris} triangles`);
+      assert.ok(tris < 4500, `${hand} ${pose}: ${tris} triangles`); // (3.5k before round 8's finer fingers and forearm)
       for (const a of ['position', 'normal', 'color', 'uv', 'handSkin']) assert.ok(geo.attributes[a], `${hand} ${pose}: ${a}`);
-      // the forearm end of the sweatband is closed: its hem rolls in to a
-      // dish with a vertex on the band's axis a few mm inside the end (no
-      // open tube to look into)
+      // the forearm end is no open tube to look into (round 8: the band's
+      // dish became a forearm cone, faded out to nothing by its elbow end)
       const pos = geo.attributes.position;
+      const col = geo.attributes.color;
       let maxY = -Infinity;
       for (let i = 0; i < pos.count; i++) maxY = Math.max(maxY, pos.getY(i));
       const end = [];
       for (let i = 0; i < pos.count; i++) if (pos.getY(i) > maxY - 0.006) end.push(i);
-      const cx = end.reduce((a, i) => a + pos.getX(i), 0) / end.length;
-      const cz = end.reduce((a, i) => a + pos.getZ(i), 0) / end.length;
-      const capped = end.some((i) => Math.hypot(pos.getX(i) - cx, pos.getZ(i) - cz) < 0.0015);
-      assert.ok(capped, `${hand} ${pose}: the band's end is closed`);
+      assert.ok(end.length > 0 && end.every((i) => col.getW(i) === 0), `${hand} ${pose}: the forearm's end faded out`);
+      assert.ok(maxY > 0.2, `${hand} ${pose}: a forearm beyond the band (${maxY.toFixed(3)} m)`);
       // the ball held in the cupped hand (the hand as shown, skinned)
       if (pose === 'hold') {
         const b = BALL_OFFSET[hand];
@@ -199,10 +197,12 @@ test('"Align to my hand" makes the real RacketRig point up with the strings to t
 });
 
 test('"Align to my hand" clamps to the ranges and refuses a flat palm', () => {
-  const r = alignTrims(gripFor('right', 60, -45), 'right');
+  const r = alignTrims(gripFor('right', 60, -65), 'right');
   assert.ok(r.ok && r.clamped);
   assert.equal(r.rollDeg, ALIGN_LIMITS.rollDeg);
-  assert.equal(r.pitchDeg, -ALIGN_LIMITS.pitchDeg);
+  assert.equal(r.pitchDeg, ALIGN_LIMITS.pitchMin, '(round 8: the tilt reaches -50)');
+  const up = alignTrims(gripFor('right', 0, 40), 'right');
+  assert.equal(up.pitchDeg, ALIGN_LIMITS.pitchDeg);
   // palm facing the floor: the palm plane is horizontal, no pitch makes the shaft vertical
   const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2); // grip +X (palm normal) -> up
   const bad = alignTrims(flat, 'right');
@@ -291,7 +291,7 @@ test('a long frame moves the rig no further than the game step it is clamped to'
   s.xr.hands.left = { tracked: false, stick: { x: 0, y: -1 }, trigger: 0, squeeze: 0 }; // full sprint ahead
   for (let i = 0; i < 60; i++) s.shell.update(1 / 72, s.xr, s.game);
   const v = s.shell.loco.speed;
-  assert.ok(v > 6, `at a sprint (${v})`);
+  assert.ok(v > 3.9, `at a sprint (${v}; round 8: 4 m/s at full tilt)`);
   const z0 = s.rig.position.z;
   s.shell.update(0.1, s.xr, s.game); // a 100 ms hitch
   const moved = z0 - s.rig.position.z;
@@ -321,34 +321,43 @@ function aimAt(menu, pt) {
 const ids = (menu) => menu.items.map((it) => it.id);
 
 test('pause menu: pages, legible row counts, back navigation', () => {
-  const { menu, pause } = menuSetup();
-  assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'page:help', 'exit']);
-  assert.equal(menu.items[1].value, 'Easy · start here', 'the Play style is on the first page, Easy by default, with a few words on what it is');
+  // round 8: at most 7 rows a page (labels >= 42 px: 1.2 deg), what a beginner needs two pulls away
+  const { menu, pause, settings } = menuSetup();
+  assert.deepEqual(ids(menu), ['resume', 'page:style', 'autoMove', 'page:game', 'page:settings', 'page:help', 'exit']);
+  assert.equal(menu.items[1].value, 'Easy', 'the Play style row shows the style you are on, Easy by default');
   assert.equal(menu.status, 'Session best rally 7 · 3 rallies', 'the session so far is in the title block');
   assert.ok(menu.statusLines.length >= 1 && menu.statusLines.length <= 2);
-  assert.ok(menu.items.length <= 8);
-  for (const page of ['game', 'comfort', 'body', 'av', 'mix', 'racket']) {
+  for (const page of ['style', 'game', 'settings', 'comfort', 'body', 'av', 'mix', 'racket', 'help']) {
     pause.go(page);
-    assert.ok(menu.items.length <= 8, `${page}: ${menu.items.length} rows`);
+    assert.ok(menu.items.length <= 7, `${page}: ${menu.items.length} rows`);
     assert.equal(menu.items[menu.items.length - 1].id, 'back');
-    // every button row is tall enough for ~40 px labels
-    for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 84, `${page} row ${menu.items[i].id}: ${menu.rects[i].h} px`);
+    // every button row is tall enough for its >= 42 px label
+    for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 92, `${page} row ${menu.items[i].id}: ${menu.rects[i].h} px`);
   }
   pause.go('game');
-  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'matchLength', 'challenges', 'restart', 'back']); // (no tour provider here: test/tournament.test.js has the Tournament row)
-  assert.equal(menu.items.find((it) => it.id === 'challenges').value, 'On', 'line-call challenges are on by default');
+  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'matchLength', 'restart', 'back']); // (no tour provider here: test/tournament.test.js has the Tournament row)
+  assert.equal(menu.items.find((it) => it.id === 'surface').label, 'Court');
   assert.equal(menu.title, 'Match');
+  // Settings: the three settings pages, the graphics and the line-call challenges (with the close-call replays)
+  pause.go('settings');
+  assert.deepEqual(ids(menu), ['page:comfort', 'page:av', 'page:racket', 'graphics', 'challenges', 'back']);
+  assert.equal(menu.items.find((it) => it.id === 'challenges').value, 'On', 'line-call challenges are on by default');
   pause.go('comfort');
-  assert.deepEqual(ids(menu).slice(0, 3), ['hand', 'backhand', 'turn']);
-  assert.ok(ids(menu).includes('vignette') && ids(menu).includes('moveSpeed'));
-  assert.equal(ids(menu)[ids(menu).length - 2], 'page:body');
-  // Body & movement: Measure me, the stance and the movement helpers; Back returns to Controls & comfort
+  assert.equal(menu.title, 'Controls');
+  assert.deepEqual(ids(menu), ['hand', 'backhand', 'stance', 'turn', 'moveDir', 'page:body', 'back']);
+  assert.deepEqual([menu.items[2].label, menu.items[2].value], ['Seated mode', 'Off']);
+  // Movement & comfort: Measure me and the movement helpers (the Assisted ones only on Assisted); Back returns to Controls
   pause.go('body');
-  assert.deepEqual(ids(menu), ['measure', 'stance', 'autoMove', 'recover', 'sidestep', 'splitCue', 'back']);
-  assert.equal(menu.items.find((it) => it.id === 'autoMove').value, 'Easy only', 'Auto-move: on with Easy by default');
+  assert.deepEqual(ids(menu), ['measure', 'moveSpeed', 'vignette', 'splitCue', 'back']);
+  settings.assist = 'full';
+  pause.refresh();
+  assert.deepEqual(ids(menu), ['measure', 'moveSpeed', 'vignette', 'splitCue', 'recover', 'sidestep', 'back']);
+  assert.equal(menu.items.find((it) => it.id === 'recover').label, 'Recover to centre', 'shown only where it works: no "(Assisted)"');
+  settings.assist = 'easy';
+  pause.refresh();
   assert.equal(menu.items[0].value, 'Not measured');
   pause.setNote('Measured: eyes 168 cm, reach 52 cm above them');
-  assert.ok(menu.items.length <= 8 && ids(menu).includes('note'));
+  assert.ok(menu.items.length <= 7 && ids(menu).includes('note'));
   pause.back();
   assert.equal(pause.page, 'comfort');
   pause.go('body');
@@ -357,7 +366,7 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   pause.back();
   assert.equal(pause.page, 'body');
   pause.go('av');
-  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'graphics', 'time', 'autoReplay', 'back']);
+  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'time', 'back']);
   // the Sound mix: one level per bus and the opponent's breathing; Back returns to Sound & display
   assert.deepEqual(pause.handle('page:mix'), { type: 'page' });
   assert.equal(menu.title, 'Sound mix');
@@ -365,6 +374,8 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.deepEqual(pause.handle('crowdVolume', -1), { type: 'setting', key: 'crowdVolume', value: 0.9 });
   assert.equal(pause.back(), false);
   assert.equal(pause.page, 'av');
+  assert.equal(pause.back(), false);
+  assert.equal(pause.page, 'settings');
   pause.go('racket');
   assert.deepEqual(ids(menu), ['align', 'gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale', 'resetRacket', 'back']);
   assert.equal(menu.items.find((it) => it.id === 'difficulty'), undefined);
@@ -372,6 +383,8 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.equal(menu.items[0].label, ALIGN_TEXT);
   assert.equal(pause.back(), false);
   assert.equal(pause.page, 'racket');
+  assert.equal(pause.back(), false);
+  assert.equal(pause.page, 'settings');
   assert.equal(pause.back(), false);
   assert.equal(pause.page, 'main');
   assert.equal(pause.back(), true, 'B on the first page closes');
@@ -395,7 +408,7 @@ test('pause menu: steppers click only on − / +, step 5°, stop at the ends; ch
   id = menu.update(aimAt(menu, menu.itemPoint('gripPitchDeg', -1)), true);
   assert.equal(id, 'gripPitchDeg');
   assert.equal(menu.clickDir, -1);
-  assert.equal(pause.handle(id, -1).value, -30);
+  assert.equal(pause.handle(id, -1).value, DEFAULT_SETTINGS.gripPitchDeg - 5);
   assert.equal(pause.handle('gripOffsetMm', 1).value, 40, 'slide steps 10 mm');
   assert.equal(pause.handle('swingScale', -1).value, 0.95);
   // a hover that moves between − and + is a new hover (haptic tick)
@@ -434,22 +447,26 @@ test('pause menu: the warm-up row, the warm-up and match-over versions of the fi
   });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
   pause.handle('page:help');
-  assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'tossAssist', 'back'], 'Help & report: the lesson, the coach (round 6) and the report, when there is one');
+  assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'newPlayer', 'back'], 'Help: the lesson, the coach (round 6), the report when there is one, a new player\'s reset (round 8)');
+  assert.equal(menu.items[0].label, 'Lesson');
   assert.deepEqual(pause.handle('warmup'), { type: 'action', id: 'warmup' });
   pause.go('main');
   assert.equal(menu.status, '', 'no status before a point is played');
   warm = true;
   pause.refresh();
-  assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'endWarmup', 'exit']);
+  // the lesson: End lesson in the Match page's place, Help still there
+  assert.deepEqual(ids(menu), ['resume', 'page:style', 'autoMove', 'endWarmup', 'page:settings', 'page:help', 'exit']);
+  assert.equal(menu.items[3].label, 'End lesson');
   pause.go('game');
   assert.ok(!ids(menu).includes('restart'), 'no restart in the middle of the lesson');
   pause.go('main');
-  assert.equal(menu.title, 'Warm-up');
+  assert.equal(menu.title, 'Lesson');
   assert.deepEqual(pause.handle('endWarmup'), { type: 'action', id: 'endWarmup' });
   warm = false;
   over = true;
   pause.refresh();
-  assert.deepEqual(ids(menu), ['playAgain', 'nextOpponent', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'exit']);
+  // match point: the next match's choices first, the Match page and Help kept (round 8)
+  assert.deepEqual(ids(menu), ['playAgain', 'nextOpponent', 'page:style', 'page:game', 'page:settings', 'page:help', 'exit']);
   assert.equal(menu.title, 'Match over');
   assert.equal(menu.status, 'YOU WIN 6–4');
   assert.equal(menu.items[1].value, 'Club · Adeyemi');
@@ -531,7 +548,8 @@ test('haptics: every contact on the racket hand, a tick as the toss leaves, a do
   game.events.push({ type: 'toss', by: NEAR, drop: false });
   presenter.update(1 / 72, camera, null);
   assert.deepEqual(pulses.map((p) => p.hand), ['right', 'left']);
-  assert.ok(pulses[1].intensity < 0.3, 'the toss tick is faint');
+  // (round 8) light, but one Touch Plus shows: at least 0.35 for 30 ms (it was 0.16 for 14 ms)
+  assert.ok(pulses[1].intensity >= 0.35 && pulses[1].ms >= 30 && pulses[1].intensity < 0.7, 'the toss tick: lighter than a hit, but felt');
   pulses.length = 0;
   game.events.push({ type: 'decision', decision: { type: 'point', winner: FAR, reason: 'winner' }, server: NEAR, rallyLength: 3 });
   for (let i = 0; i < 30; i++) presenter.update(1 / 72, camera, null);
@@ -642,7 +660,7 @@ test('match summary: per-player stats card at match point, kept on the scoreboar
   assert.equal(presenter.callout.current.card, card, 'shown as a card');
   assert.ok(presenter.callout.current.seconds >= 60, 'in the headset it waits for you');
   assert.match(card.footer, /A \/ X\s+Play again/);
-  assert.deepEqual(card.actions.map((x) => x[1]), ['Play again', 'Next opponent · Menu']);
+  assert.deepEqual(card.actions.map((x) => x[1]), ['Play again', 'Menu'], 'B / Y: the menu, whose first rows are Play again and Next opponent');
   // the menu opening over it keeps it for later
   presenter.keepCardForLater();
   presenter.callout.clear();
@@ -671,9 +689,10 @@ test('match intro: a card with the opponent, surface, format and Play style befo
   presenter.update(1 / 72, camera, null);
   const card = presenter.lastCard;
   assert.ok(card && /YOU\s+vs\s+PEMBERTON/.test(card.title), card && card.title);
+  assert.equal(card.sub, 'MATCH · Beginner', 'round 8: "Match" and the level, never "exhibition"');
   const row = (label) => card.rows.find((r) => r[0] === label);
   assert.equal(row('Opponent')[1], 'Beginner · Pemberton');
-  assert.equal(row('Surface')[1], 'Clay court');
+  assert.equal(row('Court')[1], 'Clay');
   assert.match(row('Format')[1], /Best of 3/);
   assert.equal(row('Play style')[1], 'Assisted');
   assert.equal(row('Serve')[1], 'You serve first');

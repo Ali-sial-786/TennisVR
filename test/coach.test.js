@@ -140,7 +140,8 @@ test('suggestions: ready for more / want more help after a game, from the last 3
   }
   const s = up.afterGame({ style: 'easy', difficulty: 'rookie' });
   assert.equal(s.dir, 'up');
-  assert.equal(s.key, 'Menu › Play style › Assisted');
+  // round 8: on Easy "more" is the next opponent (Assisted only once Pro is beaten: test/round8FirstTen.test.js)
+  assert.equal(s.key, 'Menu › Match › Opponent › Club');
   assert.equal(up.afterGame({ style: 'easy', difficulty: 'rookie' }), null, 'once a session');
   const a = new Coach();
   for (let i = 0; i < 30; i++) {

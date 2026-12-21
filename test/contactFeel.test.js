@@ -275,12 +275,14 @@ test('Approach + volley with Auto-move: after the approach ball you are carried 
     const kinds = { approach: 0, volley: 0 };
     const moved = [];
     let vz = NaN;
+    const zs = []; // (round 8) your head's z over the last frames: the move up, still going at the feed, stops before the ball
     for (let i = 0; i < 72 * 70; i++) {
       const xr = human.update(dt, game, shell);
       const inp = shell.update(dt, xr, game);
       const from = game.events.length;
       game.step(dt, inp);
       human.observe(game.events, from);
+      zs.push(game.headWorld.z);
       for (let k = from; k < game.events.length; k++) {
         const e = game.events[k];
         if (e.type === 'drillFeed') {
@@ -292,7 +294,8 @@ test('Approach + volley with Auto-move: after the approach ball you are carried 
         }
         if (e.type === 'hit' && !e.human && vz === vz && game.lastHitBy === FAR) continue;
         if (e.type === 'hit' && e.human && vz === vz) {
-          moved.push(Math.abs(game.headWorld.z - vz));
+          // (round 8) still for the last 0.15 s before your volley (a move up still going at the feed eases out first)
+          moved.push(Math.abs(game.headWorld.z - zs[Math.max(0, zs.length - 1 - Math.round(0.15 / dt))]));
           vz = NaN;
         }
       }

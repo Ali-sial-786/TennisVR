@@ -16,6 +16,7 @@
 // imports cleanly in Node.
 import * as THREE from 'three';
 import { RACKET, HEAD_CENTER_Y } from './racketSpec.js';
+import { addCharShade } from '../character/charShade.js';
 
 const FR = RACKET.frame;
 const YC = HEAD_CENTER_Y;
@@ -586,8 +587,9 @@ function racketMaterial(frameMap, gripMap) {
       .replace('#include <map_fragment>', RACKET_FRAG_MAP)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPart.x;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPart.y;');
+    addCharShade(shader); // round 8: the session's shade (src/character/charShade.js)
   };
-  mat.customProgramCacheKey = () => 'tennis-racket-v1';
+  mat.customProgramCacheKey = () => 'tennis-racket-v2';
   mat.userData.textures = gripMap ? [gripMap] : []; // warmGPU uploads it (it is not a material slot)
   return mat;
 }

@@ -285,10 +285,62 @@ export class PlayerBody {
     this.slideDir = new THREE.Vector3(1, 0, 0);
     this.slideReq = new FootRequest();
     this.onSlide = null;
+    // footfalls (round 8): onStep(e) for each foot that lands, a split step's
+    // landing and a clay slide's start (the presenter plays them, see
+    // src/audio/footsteps.js); e is reused: { kind 'step' | 'split' | 'slide',
+    // position (world, the foot), speed (m/s), decel (m/s^2: the body's
+    // horizontal braking, smoothed over ~0.1 s), foot (0 | 1) }
+    this.onStep = null;
+    this.stepEvent = { kind: 'step', position: new THREE.Vector3(), speed: 0, decel: 0, foot: 0 };
+    this._pvx = 0;
+    this._pvz = 0;
+    this.decel = 0;
     // update() leaves the group's world matrices up to date (tests and tools
     // read the bones right after it). The presenter turns this off: three's
     // render updates the scene's matrices anyway, once a frame.
     this.updateWorld = true;
+  }
+
+  // The body's braking (smoothed) and this frame's footfalls to onStep.
+  _footfalls(dt) {
+    const v = this.frame.velocity;
+    if (dt > 0) {
+      const ps = Math.sqrt(this._pvx * this._pvx + this._pvz * this._pvz);
+      // speed lost along the way it was going, per second
+      const along = ps > 1e-6 ? (v.x * this._pvx + v.z * this._pvz) / ps : 0;
+      const d = (ps - along) / dt;
+      this.decel += ((d > 0 ? d : 0) - this.decel) * (1 - Math.exp(-dt / 0.1));
+    }
+    this._pvx = v.x;
+    this._pvz = v.z;
+    const st = this.stepper;
+    if (!this.onStep || !(st.landed || st.slideStarted)) return;
+    const e = this.stepEvent;
+    e.speed = Math.sqrt(v.x * v.x + v.z * v.z);
+    e.decel = this.decel;
+    if (st.slideStarted) {
+      const ft = st.feet[st.slideLead];
+      e.kind = 'slide';
+      e.foot = st.slideLead;
+      e.speed = st.slideEntry;
+      e.position.copy(ft.swinging ? ft.to : ft.plant);
+      this.onStep(e);
+      e.speed = Math.sqrt(v.x * v.x + v.z * v.z);
+    }
+    if (st.landedHop) {
+      e.kind = 'split';
+      e.foot = 0;
+      e.position.copy(st.feet[0].plant).add(st.feet[1].plant).multiplyScalar(0.5);
+      this.onStep(e);
+      return;
+    }
+    for (let i = 0; i < 2; i++) {
+      if (!((st.landed >> i) & 1)) continue;
+      e.kind = 'step';
+      e.foot = i;
+      e.position.copy(st.feet[i].plant);
+      this.onStep(e);
+    }
   }
 
   // Remembers the stroke's inputs (for the release after it).
@@ -495,6 +547,7 @@ export class PlayerBody {
       this.stepper.puff = false;
       if (this.onSlide) this.onSlide(this.stepper.puffAt);
     }
+    this._footfalls(dt);
     // --- pelvis height: legs reach the supporting feet, floor, rate limit
     const S = this.solver;
     const jumpStroke = this.strokeOn && L.def && L.def.isJump;

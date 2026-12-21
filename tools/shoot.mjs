@@ -49,8 +49,9 @@ const notes = [];
 // gets this budget instead.
 const FAKE_WAIT = Number(opt('fakeWait', '180')) * 1000;
 
-async function open(browser, url, { width = 1280, height = 720 } = {}) {
+async function open(browser, url, { width = 1280, height = 720, init = null } = {}) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+  if (init) await page.addInitScript(init);
   const problems = [];
   page.on('console', (m) => {
     const t = m.type();
@@ -103,6 +104,84 @@ async function check(name, page, problems, { minPoints = 0 } = {}) {
   if (st.points < minPoints) failures.push(`${name}: only ${st.points} points played (wanted >= ${minPoints})`);
   notes.push(`${name}: points ${st.points}, serves ${st.serves}, hits ${JSON.stringify(st.hits)}, human hits ${st.humanHits}, draw calls ${st.calls}, triangles ${st.triangles}, score ${st.score ? JSON.stringify(st.score.sets) + ' ' + st.score.text : '-'}`);
   return st;
+}
+
+// Round 8: Easy's "swing now" cue OFF and ON on a ball 6 m in front of the
+// fake headset's eyes (a little to the racket side, at hip height), for a
+// court and a time of day: the game frozen at an opponent's hit, the ball
+// placed by hand, the cue's uniforms written by hand (ballView.js setGlow /
+// setRing). The ball's screen position goes into cue-<tag>.json for the crop
+// (tools: the round 8 report crops and enlarges them and measures the ball's
+// luminance).
+async function cueShots(browser, surface, time) {
+  const tag = `${surface}-${time}`;
+  const { page, problems } = await open(browser, `/?nopanel&debug&fakexr=1&seed=4&warmup=0&assist=easy&surface=${surface}&time=${time}`);
+  await page.evaluate(() => (window.__tvr.fake.time = 60)); // (past the scripted prologue)
+  await freezeOn(page, `(e) => e.type === 'hit' && e.by === 'far' && !e.serve`, 240000);
+  const at = await page.evaluate(() => {
+    const t = window.__tvr;
+    const p = t.presenter;
+    const bv = p.ballView;
+    p._swingCue = () => {}; // (the frame logic is held anyway; nothing else writes the cue)
+    t.fake.headPitch = -0.12;
+    const h = t.camera.getWorldPosition(new t.camera.position.constructor());
+    const side = t.settings.hand === 'left' ? -1 : 1;
+    const pos = h.clone().set(h.x + side * 0.55, 1.1, h.z - 6);
+    bv.update(pos, pos.clone().set(0, 0, 0), 0, true);
+    bv.mesh.scale.setScalar(1);
+    t.presenter.callout.clear();
+    return { x: pos.x, y: pos.y, z: pos.z, eye: [h.x, h.y, h.z] };
+  });
+  const out = { tag, ball: at };
+  for (const on of [false, true]) {
+    await page.evaluate((on) => {
+      const bv = window.__tvr.presenter.ballView;
+      bv.setGlow(0, on ? 1 : 0);
+      bv.setRing(on, 0);
+      if (on) bv.setRing(true, 1); // (the ring closed in: it holds)
+    }, on);
+    await page.waitForTimeout(700);
+    const scr = await page.evaluate(({ x, y, z }) => {
+      const t = window.__tvr;
+      const c = t.renderer.xr.isPresenting ? t.renderer.xr.getCamera() : t.camera;
+      c.updateMatrixWorld();
+      const v = c.position.clone().set(x, y, z).project(c);
+      const el = t.renderer.domElement;
+      const w = el.clientWidth;
+      const hh = el.clientHeight;
+      // the ball's radius on screen (px): its angular size against the vertical field of view
+      const d = c.getWorldPosition(c.position.clone()).distanceTo(c.position.clone().set(x, y, z));
+      const fov = ((c.fov || 90) * Math.PI) / 180;
+      return { px: ((v.x + 1) / 2) * w, py: ((1 - v.y) / 2) * hh, r: (0.0335 / d / Math.tan(fov / 2)) * (hh / 2), w, h: hh };
+    }, at);
+    out[on ? 'on' : 'off'] = scr;
+    await shot(page, `cue-${tag}-${on ? 'on' : 'off'}`);
+    // the same through a long lens aimed at the ball (~13 px radius: the ring and the felt can be judged)
+    const zr = await page.evaluate(({ x, y, z }) => {
+      const t = window.__tvr;
+      const c = t.camera;
+      const fov0 = c.fov;
+      c.fov = 16;
+      c.lookAt(x, y, z);
+      c.updateProjectionMatrix();
+      c.updateMatrixWorld();
+      const el = t.renderer.domElement;
+      const d = c.getWorldPosition(c.position.clone()).distanceTo(c.position.clone().set(x, y, z));
+      return { fov0, px: el.clientWidth / 2, py: el.clientHeight / 2, r: (0.0335 / d / Math.tan((16 * Math.PI) / 360)) * (el.clientHeight / 2), w: el.clientWidth, h: el.clientHeight };
+    }, at);
+    await page.waitForTimeout(700);
+    out[on ? 'onZoom' : 'offZoom'] = zr;
+    await shot(page, `cue-${tag}-${on ? 'on' : 'off'}-zoom`);
+    await page.evaluate((f) => {
+      const c = window.__tvr.camera;
+      c.fov = f;
+      c.updateProjectionMatrix();
+    }, zr.fov0);
+  }
+  fs.writeFileSync(path.join(OUT, `cue-${tag}.json`), JSON.stringify(out));
+  notes.push(`cue ${tag}: ball at ${JSON.stringify(out.off)}`);
+  await check(`cue-${tag}`, page, problems);
+  await page.close();
 }
 
 const SCENARIOS = {
@@ -323,6 +402,245 @@ const SCENARIOS = {
     await shot(page, 'landing-panel');
     await check('landing', page, problems);
     await page.close();
+    // round 8: a returning player (a kept session report, trophies, a tournament on) and a first-time
+    // player, at desktop and phone widths; the details for support opened; Enter VR refused; a start-up
+    // that throws. On a phone (a narrow touch screen) the exhibition waits for "Watch the exhibition".
+    const KEPT = {
+      code: 'ESKA-Z519',
+      status: 'Code ESKA-Z519 · 14 min · points 9–5',
+      rows: ['SERVE  14 tosses (trigger 12, grip 2) · hit 12 · unhit 2 · blocked 0', 'RETURNS  hit 31 of 35 · missed: no swing 1, slow 0, early 1, late 2 (120 ms), far 0', 'AUTO-MOVE  38 carries · arrived 95 % · 1.4 m · brakes 2 · stick 0', 'PADS  L touch-plus · R touch-plus · rest .02/.00 · lost 3 · EYES 1.62 m', 'FRAMES  90 Hz · late 1 % · CPU 9 ms · Q', 'RACKET  40° up when ready · grip/ray 12°', 'ERRORS  none', 'COACH  60 ms late · zone 1.2× · pace 0.9×'],
+      tryLine: 'Try: Looking good! Next: a Club opponent.',
+      gfx: 'GRAPHICS  Q · 90 Hz asked · projection 3456x1920 · MSAA 4 on tile · fov 0.5 · depth out',
+      summary: [['Points won', '9–5'], ['Serves in', '12 of 14'], ['Longest rally', '6 shots'], ['Fastest serve', '96 km/h'], ['Clean hits', '31 of 35'], ['Frame rate', 'Smooth', 'good']],
+      headline: '14 min this session',
+      problems: [],
+      at: '2026-12-20T18:00:00.000Z',
+    };
+    const TOUR = { v: 1, current: { id: 'city', seed: 77, results: [{ won: true, text: '4–2' }], formats: {} }, trophies: { club: { count: 1, best: 3 } } };
+    const variants = [
+      { name: 'landing-returning-desktop', width: 1280, height: 900, returning: true },
+      { name: 'landing-returning-phone', width: 390, height: 844, mobile: true, returning: true },
+      { name: 'landing-first-time-desktop', width: 1280, height: 900 },
+      { name: 'landing-first-time-phone', width: 390, height: 844, mobile: true },
+    ];
+    for (const v of variants) {
+      const ctx = await browser.newContext({ viewport: { width: v.width, height: v.height }, deviceScaleFactor: 1, isMobile: !!v.mobile, hasTouch: !!v.mobile });
+      if (v.returning) await ctx.addInitScript(([kept, tour]) => {
+        localStorage.setItem('tennisvr.lastReport', JSON.stringify(kept));
+        localStorage.setItem('tennisvr.tournament', JSON.stringify(tour));
+        localStorage.setItem('tennisvr.warmup', 'easy-1');
+      }, [KEPT, TOUR]);
+      const p = await ctx.newPage();
+      const probs = [];
+      p.on('console', (m) => {
+        if ((m.type() === 'error' || m.type() === 'warning') && !IGNORE.some((r) => r.test(m.text()))) probs.push(`${m.type()}: ${m.text()}`);
+      });
+      p.on('pageerror', (e) => probs.push(`pageerror: ${e.message}`));
+      await p.goto(`${BASE}/?debug&seed=3`, { waitUntil: 'load' });
+      await p.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0, null, { timeout: 60000 });
+      await p.waitForTimeout(2500);
+      await shot(p, v.name);
+      const st = await p.evaluate(() => ({ t: window.__tvr.game.time, report: !document.getElementById('session-report').hidden, order: [...document.querySelectorAll('#panel h2')].map((h) => h.textContent) }));
+      if (v.mobile) {
+        // dormant: nothing plays behind the panel until "Watch the exhibition"
+        if (st.t > 0.01) failures.push(`landing: the exhibition plays behind a phone's panel (game time ${st.t})`);
+        await p.evaluate(() => document.getElementById('watch') && document.getElementById('watch').click());
+        await p.waitForTimeout(1500);
+        const t2 = await p.evaluate(() => window.__tvr.game.time);
+        if (!(t2 > 0)) failures.push('landing: "Watch the exhibition" did not start it on a phone');
+        await shot(p, `${v.name}-watching`);
+      } else if (!(st.t > 0)) failures.push('landing: the exhibition does not play on a desktop');
+      if (v.returning) {
+        await p.evaluate(() => {
+          document.getElementById('toggle') && document.body.classList.remove('panel-hidden');
+          const box = document.getElementById('session-report');
+          box.querySelector('details').open = true;
+          box.scrollIntoView();
+        });
+        await p.waitForTimeout(400);
+        await p.locator('#panel').screenshot({ path: path.join(OUT, `${v.name}-details.png`) });
+        notes.push(`saved ${path.join(OUT, `${v.name}-details.png`)}`);
+      }
+      if (st.order[0] !== 'Play style') failures.push(`landing: the sections ${st.order.join(', ')} (Play style first)`);
+      if (v.returning && !st.report) failures.push('landing: the kept report is not shown');
+      notes.push(`${v.name}: ${JSON.stringify(st)}`);
+      if (probs.length) failures.push(`${v.name}: ${probs.join('; ')}`);
+      await ctx.close();
+    }
+    // Enter VR refused: a headset browser whose requestSession is denied
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+      await ctx.addInitScript(() => {
+        const xr = {
+          isSessionSupported: () => Promise.resolve(true),
+          requestSession: () => Promise.reject(Object.assign(new Error('The user denied permission to use the device.'), { name: 'NotAllowedError' })),
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        Object.defineProperty(navigator, 'xr', { value: xr, configurable: true });
+      });
+      const p = await ctx.newPage();
+      await p.goto(`${BASE}/?debug&seed=3`, { waitUntil: 'load' });
+      await p.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0 && document.querySelector('#vr-slot > button'), null, { timeout: 60000 });
+      await p.click('#vr-slot > button');
+      await p.waitForTimeout(600);
+      const r = await p.evaluate(() => ({ msg: document.getElementById('vr-error').innerText, hidden: document.getElementById('vr-error').hidden, button: document.querySelector('#vr-slot > button').textContent }));
+      await p.locator('#panel').screenshot({ path: path.join(OUT, 'landing-vr-failed.png') });
+      notes.push(`saved ${path.join(OUT, 'landing-vr-failed.png')}; ${JSON.stringify(r)}`);
+      if (r.hidden || !/Couldn’t start VR/.test(r.msg) || !/ENTER VR/i.test(r.button)) failures.push(`landing: Enter VR refused ${JSON.stringify(r)}`);
+      await ctx.close();
+    }
+    // a start-up that throws: "Couldn't load the game" and a Reload button, not "Getting the court ready" forever
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+      const p = await ctx.newPage();
+      await p.route('**/src/main.js', (route) => route.fulfill({ contentType: 'application/javascript', body: 'await new Promise((r) => setTimeout(r, 300)); throw new Error("a start-up error (shoot.mjs)");' }));
+      await p.goto(`${BASE}/?debug&seed=3`, { waitUntil: 'load' });
+      await p.waitForTimeout(1500);
+      const r = await p.evaluate(() => ({ msg: document.getElementById('vr-error').innerText, hidden: document.getElementById('vr-error').hidden, kept: localStorage.getItem('tennisvr.bootError') }));
+      await p.locator('#panel').screenshot({ path: path.join(OUT, 'landing-boot-failed.png') });
+      notes.push(`saved ${path.join(OUT, 'landing-boot-failed.png')}; ${JSON.stringify(r)}`);
+      if (r.hidden || !/Couldn’t load the game/.test(r.msg) || !r.kept) failures.push(`landing: a failed start-up ${JSON.stringify(r)}`);
+      await ctx.close();
+    }
+  },
+
+  // round 8: every menu page (its flat canvas and the fake-XR view), the Play
+  // style page, an armed confirm mid-match, the score caption before a
+  // serve, the end screen, Your session and its Details, the drill plate.
+  async menus(browser) {
+    const { page, problems } = await open(browser, '/?nopanel&debug&fakexr=1&seed=4&assist=easy&matchLength=one');
+    const flat = async (name, which = 'menu') => {
+      const url = await page.evaluate((w) => {
+        const t = window.__tvr;
+        return (w === 'menu' ? t.menu.canvas : w === 'final' ? t.presenter.callout.finalCanvas : t.presenter.callout.canvas).toDataURL('image/png');
+      }, which);
+      const file = path.join(OUT, `${name}.png`);
+      fs.writeFileSync(file, Buffer.from(url.split(',')[1], 'base64'));
+      notes.push(`saved ${file}`);
+    };
+    await page.evaluate(() => (window.__tvr.fake.time = 60));
+    await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen && t.xrShell.spawnPhase === 'idle'`, FAKE_WAIT);
+    // the score before a serve (not the first point's: the match card says who serves then). The fake
+    // headset runs at a few frames a second on a loaded machine: the score is set and the serve's
+    // moment is played through the presenter's own steps rather than waited for.
+    await waitFor(page, `(t) => t.game.state === 'ready' && t.game.spawned`, FAKE_WAIT);
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      const g = t.game;
+      const P = t.presenter;
+      t.freeze('score');
+      t.flow.trigger(); // (the match card: ready)
+      for (const w of ['near', 'far', 'far', 'near', 'near', 'far']) g.score.pointWonBy(w); // deuce
+      g.score.pointWonBy('far'); // advantage to the receiver: a break point
+      P.callout.clear();
+      P.callout.held = false;
+      P._scoreCall(g, { type: 'serveReady', server: g.score.server, serveNumber: 1 });
+      P._scoreDueFrame(g, t.camera);
+      P.callout.update(0.5, t.camera, false);
+    });
+    await page.waitForTimeout(500);
+    await shot(page, 'menus-score-caption-xr');
+    await flat('menus-score-caption-flat', 'caption');
+    const cap = await page.evaluate(() => ({ text: window.__tvr.presenter.callout.current.text, sub: window.__tvr.presenter.callout.current.sub, state: window.__tvr.game.state, scale: window.__tvr.presenter.callout.mesh.scale.x }));
+    notes.push(`menus: the score caption ${JSON.stringify(cap)}`);
+    if (cap.state !== 'ready' || !/ADVANTAGE|DEUCE|–/i.test(cap.text)) failures.push(`menus: the score caption ${JSON.stringify(cap)}`);
+    await resume(page);
+    // every page of the menu, mid-match (the score in the first page's status)
+    const pages = ['main', 'style', 'game', 'tour', 'settings', 'comfort', 'body', 'av', 'mix', 'racket', 'help', 'report', 'details', 'align', 'measure'];
+    const rows = {};
+    for (const pg of pages) {
+      await page.evaluate((pg) => {
+        const t = window.__tvr;
+        t.freeze(`menu-${pg}`);
+        if (!t.menu.isOpen) t.openMenu();
+        t.pause.go(pg);
+      }, pg);
+      await page.waitForTimeout(350);
+      await shot(page, `menus-${pg}-xr`);
+      await flat(`menus-${pg}-flat`);
+      rows[pg] = await page.evaluate(() => ({ title: window.__tvr.menu.title, status: window.__tvr.menu.status, items: window.__tvr.menu.items.map((x) => x.id) }));
+      const n = rows[pg].items.filter((id) => !/^(stat|report)\d|^note$|Text$|Hint$|^reportTry$/.test(id)).length;
+      if (n > 7) failures.push(`menus: ${pg} has ${n} rows`);
+      await resume(page);
+    }
+    notes.push(`menus: pages ${JSON.stringify(rows)}`);
+    // an armed confirm: Match length mid-match
+    const armed = await page.evaluate(() => {
+      const t = window.__tvr;
+      t.freeze('armed');
+      t.pause.go('game');
+      const inProgress = t.game.score.pointsPlayed;
+      t.onMenuAction('matchLength', 1);
+      const i = t.menu.items.findIndex((it) => it.id === 'matchLength');
+      if (i >= 0) t.menu._setHover(i, 0);
+      const it = t.menu.items[i];
+      return { inProgress, label: it.label, value: it.value, tone: it.tone };
+    });
+    await page.waitForTimeout(350);
+    await shot(page, 'menus-armed-confirm-xr');
+    await flat('menus-armed-confirm-flat');
+    notes.push(`menus: the armed confirm ${JSON.stringify(armed)}`);
+    if (armed.inProgress > 0 && armed.label !== 'Again to restart') failures.push(`menus: Match length mid-match ${JSON.stringify(armed)}`);
+    // the match-over first page and the end screen
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.closeMenu();
+      t.presenter.callout.clear();
+      t.presenter.callout.held = false;
+      t.presenter._matchCard(t.game, { winner: 'near', sets: [[6, 4]] });
+      t.presenter.callout.update(0.5, t.camera, false);
+    });
+    await page.waitForTimeout(500);
+    await shot(page, 'menus-end-screen-xr');
+    await flat('menus-end-screen-flat', 'final');
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.game.state = 'matchOver';
+      t.openMenu();
+    });
+    await page.waitForTimeout(350);
+    await shot(page, 'menus-match-over-xr');
+    await flat('menus-match-over-flat');
+    await check('menus', page, problems);
+    await page.close();
+    // the lesson's first page, and the drill's plate
+    {
+      const { page: p2, problems: pr2 } = await open(browser, '/?nopanel&debug&fakexr=1&seed=5&mode=drill&drillPattern=alternate&drillSpeed=slow&assist=easy');
+      await p2.evaluate(() => (window.__tvr.fake.time = 60));
+      await waitFor(p2, `(t) => t.fake.prologueDone && !t.menu.isOpen && t.xrShell.spawnPhase === 'idle'`, FAKE_WAIT);
+      await freezeOn(p2, `(e) => e.type === 'drillFeed'`, 90000);
+      await p2.evaluate(() => {
+        const t = window.__tvr;
+        t.fake.headYaw = -0.62;
+        t.fake.headPitch = -0.02;
+        t.freeze('plate');
+      });
+      await p2.waitForTimeout(800);
+      await shot(p2, 'menus-drill-plate-xr');
+      const plate = await p2.evaluate(() => {
+        const c = window.__tvr.presenter.counter;
+        const G = 'SCOREBALTDPNGHIWYX0123456789×/★: ';
+        return { visible: c.mesh.visible, text: Array.from(c.glyphs).map((g) => (g < 0 ? '.' : G[g % 100])).join('') };
+      });
+      notes.push(`menus: the drill plate ${JSON.stringify(plate)}`);
+      if (!plate.visible || /SCORE|★/.test(plate.text)) failures.push(`menus: the drill plate ${JSON.stringify(plate)}`);
+      await p2.evaluate(() => {
+        const t = window.__tvr;
+        t.fake.headYaw = 0;
+        t.fake.headPitch = 0;
+        t.resume();
+        t.startWarmup();
+        t.freeze('lesson');
+        t.openMenu();
+      });
+      await p2.waitForTimeout(400);
+      await shot(p2, 'menus-lesson-main-xr');
+      const lp = await p2.evaluate(() => window.__tvr.menu.items.map((x) => x.id));
+      notes.push(`menus: the lesson's first page ${lp.join(', ')}`);
+      await check('menus-drill', p2, pr2);
+      await p2.close();
+    }
   },
 
   // AI vs AI exhibition on each surface: serve toss, rally, hit, callout, scoreboard
@@ -394,6 +712,8 @@ const SCENARIOS = {
       await check(`firstPerson-${surface}`, page, problems);
       await page.close();
     }
+    // (round 8) Easy's "swing now" cue off and on, 6 m out: hard / day, clay / golden hour, hard / night
+    for (const [surface, time] of [['hard', 'day'], ['clay', 'golden'], ['hard', 'night']]) await cueShots(browser, surface, time);
   },
 
   // scripted fake XRFrame through main.js's XR handler: walk, snap turn,
@@ -450,7 +770,7 @@ const SCENARIOS = {
     await page.waitForTimeout(500);
     await shot(page, 'fakexr-summary-card');
     const did = mid.log.map((x) => x.what);
-    const want = ['walk', 'snapRight', 'snapLeft', 'menuOpen', 'aim:page:game', 'click:page:game', 'aim:surface', 'click:surface', 'aim:back', 'click:back', 'aim:page:racket', 'click:page:racket', 'aim:gripRollDeg+', 'click:gripRollDeg', 'menuClose'];
+    const want = ['walk', 'snapRight', 'snapLeft', 'menuOpen', 'aim:page:game', 'click:page:game', 'aim:surface', 'click:surface', 'aim:back', 'click:back', 'aim:page:settings', 'click:page:settings', 'aim:page:racket', 'click:page:racket', 'aim:gripRollDeg+', 'click:gripRollDeg', 'menuClose'];
     for (const w of want) if (!did.includes(w)) failures.push(`fakexr: prologue step ${w} did not run`);
     if (mid.surface === start.surface) failures.push(`fakexr: menu click did not change the surface (${start.surface})`);
     if (setup.roll !== start.roll + 5) failures.push(`fakexr: Grip roll + went ${start.roll} -> ${setup.roll} (wanted +5)`);
@@ -463,6 +783,11 @@ const SCENARIOS = {
     notes.push(`fakexr: surface ${start.surface} -> ${mid.surface}; roll ${start.roll} -> ${setup.roll}; prologue ${did.join(', ')}; haptic pulses ${end.haptics}; human hits ${end.humanHits}; serve hints ${end.hints}; ball scale at a far hit ${far.scale.toFixed(2)} (z ${far.z.toFixed(1)}); hands ${JSON.stringify(hand)}`);
     await check('fakexr', page, problems);
     await page.close();
+  },
+
+  // (round 8) Easy's "swing now" cue alone (firstPerson runs it too)
+  async cue(browser) {
+    for (const [surface, time] of [['hard', 'day'], ['clay', 'golden'], ['hard', 'night']]) await cueShots(browser, surface, time);
   },
 
   // the first-session warm-up (src/ui/tutorial.js) through main.js's XR
@@ -753,44 +1078,98 @@ const SCENARIOS = {
   // of the report after a session). Example numbers are fed into the
   // diagnostics (the brief's example), so the report page shows a full set.
   async report(browser) {
-    const { page, problems } = await open(browser, '/?nopanel&debug&fakexr=1&seed=4&warmup=1&assist=easy');
+    const { page, problems } = await open(browser, '/?nopanel&debug&fakexr=1&seed=4&warmup=1&assist=easy&ready=1');
     const flat = async (name, what) => {
       const url = await page.evaluate((w) => (w === 'menu' ? window.__tvr.menu.canvas : window.__tvr.warmup.canvas).toDataURL('image/png'), what);
       const file = path.join(OUT, `${name}.png`);
       fs.writeFileSync(file, Buffer.from(url.split(',')[1], 'base64'));
       notes.push(`saved ${file}`);
     };
-    const s0 = await page.evaluate(() => {
+    // (round 8) the ready step first: which hand holds the racket, then (eyes under 1.35 m) "Playing seated?";
+    // held at once (the fake headset's robot pulls triggers of its own), each card painted and placed by hand
+    const r0 = await page.evaluate(() => {
       const t = window.__tvr;
+      t.freeze('ready');
       t.fake.time = 60; // past the scripted prologue (walk, turns, menu clicks): this scenario drives the lesson itself
       const w = t.warmup;
-      return { active: w.active, lesson: w.lesson, steps: [...w.steps], step: w.step, mode: t.game.mode, holding: w.holding };
+      const was = { step: w.step, steps: [...w.steps], handsHidden: w.handsHidden };
+      if (w.step !== 'ready') {
+        w.stop('skipped');
+        t.startWarmup({ ready: true });
+      }
+      return was;
     });
-    if (!s0.active || s0.lesson !== 'easy' || s0.step !== 'serve' || s0.mode !== 'serve') failures.push(`report: the Easy lesson did not start ${JSON.stringify(s0)}`);
+    if (r0.step !== 'ready' || r0.steps[0] !== 'ready' || !r0.handsHidden) failures.push(`report: the ready step did not come first ${JSON.stringify(r0)}`);
+    for (const phase of ['hand', 'confirm', 'seated']) {
+      await page.evaluate((phase) => {
+        const t = window.__tvr;
+        const w = t.warmup;
+        const P = t.presenter;
+        w.readyPhase = phase;
+        w.readyHand = 'right';
+        w._paint();
+        w._placed = false;
+        w._place(0, t.camera, t.game);
+        w._vis = 1;
+        w.material.opacity = 1;
+        for (const m of [P.racket, P.gripHand, P.offHand]) m.visible = phase !== 'hand';
+        t.fake.headPitch = phase === 'hand' ? 0 : 0;
+      }, phase);
+      await page.waitForTimeout(600);
+      await shot(page, `ready-${phase}-xr`);
+      await flat(`ready-${phase}-flat`, 'warmup');
+    }
+    const s0 = await page.evaluate(() => {
+      const t = window.__tvr;
+      const w = t.warmup;
+      w.readyPhase = 'seatedConfirm';
+      w._next(); // (the lesson's clocks start now)
+      return { active: w.active, lesson: w.lesson, steps: [...w.steps], step: w.step, mode: t.game.mode, holding: w.holding, stepTime: w.stepTime };
+    });
+    if (!s0.active || s0.lesson !== 'easy' || s0.step !== 'serve' || s0.mode !== 'serve' || s0.stepTime !== 0) failures.push(`report: the Easy lesson did not start after the ready step ${JSON.stringify(s0)}`);
     const cards = [
-      ['serve', 0, 'try'],
-      ['serve', 0, 'hold'],
-      ['serve', 0, 'tip'],
-      ['serve', 0, 'success'],
-      ['rally', 1, 'try'],
-      ['done', 2, 'try'],
+      ['serve', 'try'],
+      ['serve', 'hold'],
+      ['serve', 'tip'],
+      ['serve', 'tips'],
+      ['serve', 'success'],
+      ['rally', 'try'],
+      ['done', 'try'],
+      ['done', 'practise'],
     ];
-    for (const [id, i, variant] of cards) {
+    for (const [id, variant] of cards) {
+      const i = s0.steps.indexOf(id) - 1; // (the card's number in the lesson: the ready step is not one)
       await page.evaluate(
-        ([i, variant]) => {
+        ([id, variant]) => {
           const t = window.__tvr;
           const w = t.warmup;
           t.resume();
-          w._go(i);
+          if (variant === 'practise') w.skipped.push('serve'); // (a step not really done: the end card leads to practice)
+          w._go(w.steps.indexOf(id));
           if (variant === 'tip') w._tip();
-          if (variant === 'success') w._success('84 km/h');
+          if (variant === 'tips') for (let k = 0; k < 5; k++) w._fail(); // (round 8: the second of the tips, and the skip offered)
+          if (variant === 'success') {
+            // (held at once and painted: in play the tick waits for a safe moment, and Easy moves on without it
+            // if the robot's toss or rally never gives one; round 8)
+            t.freeze('report');
+            w._success('84 km/h');
+            w._paint();
+          }
         },
-        [i, variant],
+        [id, variant],
       );
       await waitFor(page, `(t) => t.warmup._shown.step === '${id}' && t.warmup._shown.phase === '${variant === 'success' ? 'success' : 'try'}' && !t.warmup.dirty`, FAKE_WAIT);
+      // (a ball step does not wait in the try phase: the robot may serve it off for real before the shot)
+      await page.evaluate(([variant]) => {
+        const w = window.__tvr.warmup;
+        if (variant !== 'success' && w.phase !== 'try') {
+          w.phase = 'try';
+          w._paint();
+        }
+      }, [variant]);
       // (round 7) a step that switches the practice mode respawns you behind a fade: freezing
       // mid-fade shot a black frame (easy-3-done-xr). Wait for the spawn and the fade to be over.
-      await waitFor(page, `(t) => { const s = t.xrShell; const f = s && s.fade; return (!s || s.spawnPhase === 'idle') && (!f || f.isClear) && !(t.game && t.game.spawnRequest); }`, FAKE_WAIT);
+      if (variant !== 'success') await waitFor(page, `(t) => { const s = t.xrShell; const f = s && s.fade; return (!s || s.spawnPhase === 'idle') && (!f || f.isClear) && !(t.game && t.game.spawnRequest); }`, FAKE_WAIT);
       await page.evaluate((variant) => {
         const t = window.__tvr;
         const w = t.warmup;
@@ -873,15 +1252,32 @@ const SCENARIOS = {
       t.pause.go('help');
       const help = t.menu.items.map((x) => x.id);
       t.pause.go('report');
-      return { help, items: t.menu.items.map((x) => x.label || x.id), status: t.menu.status, rects: t.menu.rects.map((r) => r.h) };
+      return { help, items: t.menu.items.map((x) => (x.kind === 'stat' ? `${x.label}  ${x.value}` : x.label || x.id)), status: t.menu.status, rects: t.menu.rects.map((r) => r.h) };
     });
     await page.waitForTimeout(800);
     await page.evaluate(() => window.__tvr.freeze('report'));
     await page.waitForTimeout(400);
     await shot(page, 'session-report-xr');
     await flat('session-report-flat', 'menu');
-    if (rep.help.join() !== 'warmup,coach,resetCoach,tossAssist,page:report,back') failures.push(`report: Help & report rows ${rep.help}`);
-    if (!/^Code [0-9A-Z]{4}-[0-9A-Z]{4}/.test(rep.status)) failures.push(`report: status "${rep.status}"`);
+    // (round 8) its Details: the diagnostic rows and the code, as many pages as they need
+    const det = [];
+    for (let k = 0; k < 4; k++) {
+      const d = await page.evaluate((k) => {
+        const t = window.__tvr;
+        if (k === 0) t.pause.go('details');
+        else t.onMenuAction('details:more');
+        return { title: t.menu.title, status: t.menu.status, more: t.menu.items.some((x) => x.id === 'details:more'), rows: t.menu.items.filter((x) => x.kind === 'text').map((x) => x.label) };
+      }, k);
+      await page.waitForTimeout(400);
+      await shot(page, `session-details-${k + 1}-xr`);
+      await flat(`session-details-${k + 1}-flat`, 'menu');
+      det.push(d);
+      if (!d.more) break;
+    }
+    notes.push(`report: Details ${JSON.stringify(det)}`);
+    if (rep.help.join() !== 'warmup,coach,resetCoach,page:report,newPlayer,back') failures.push(`report: Help rows ${rep.help}`);
+    if (!/^Code [0-9A-Z]{4}-[0-9A-Z]{4}/.test(det[0].status)) failures.push(`report: the Details' status "${det[0].status}"`);
+    if (/Code/.test(rep.status)) failures.push(`report: the code on the player's page "${rep.status}"`);
     if (rep.rects[rep.rects.length - 1] < 84) failures.push(`report: the Back row is ${rep.rects[rep.rects.length - 1]} px`);
     notes.push(`report: the Easy lesson ${JSON.stringify(s0)}; after it ${JSON.stringify(lesson)}; overlay ${JSON.stringify(ready)}; report rows:\n    ${rep.items.join('\n    ')}\n    status: ${rep.status}; row heights ${rep.rects.join(' ')}`);
     await check('report-xr', page, problems);
@@ -906,9 +1302,29 @@ const SCENARIOS = {
     const pf = path.join(OUT, 'session-report-landing.png');
     await p2.page.locator('#panel').screenshot({ path: pf });
     notes.push(`saved ${pf}`);
-    if (landing.hidden || !landing.stored || !/SERVE/.test(landing.text)) failures.push(`report: landing copy ${JSON.stringify(landing)}`);
+    if (landing.hidden || !landing.stored || !/Clean hits|Serves in|Points won/.test(landing.text) || /SERVE/.test(landing.text)) failures.push(`report: landing copy ${JSON.stringify(landing)}`);
     await check('report-landing', p2.page, p2.problems);
     await p2.page.close();
+    // (round 8) a player whose stored Auto-move was the old default (the glide) is moved to the blink once,
+    // and told at the next session start (settings.js version 7; the fake headset shows it with ?notice=1)
+    const p3 = await open(browser, '/?nopanel&debug&fakexr=1&seed=4&notice=1', {
+      init: () => {
+        if (!sessionStorage.getItem('r8notice')) {
+          sessionStorage.setItem('r8notice', '1');
+          localStorage.setItem('tennisvr.settings', JSON.stringify({ v: 6, autoMove: 'auto', hand: 'right' }));
+        }
+      },
+    });
+    await p3.page.evaluate(() => (window.__tvr.fake.time = 60));
+    await waitFor(p3.page, `(t) => t.presenter.callout.current && /quick blink/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.9`, FAKE_WAIT);
+    await p3.page.evaluate(() => window.__tvr.freeze('notice'));
+    await p3.page.waitForTimeout(500);
+    await shot(p3.page, 'blink-notice-xr');
+    const nt = await p3.page.evaluate(() => ({ autoMove: window.__tvr.settings.autoMove, notice: window.__tvr.settings.blinkNotice, stored: JSON.parse(localStorage.getItem('tennisvr.settings')) }));
+    if (nt.autoMove !== 'autoBlink' || nt.notice !== false || nt.stored.blinkNotice !== false || nt.stored.v !== 7) failures.push(`report: the blink notice ${JSON.stringify(nt)}`);
+    notes.push(`report: the blink notice: ${JSON.stringify({ autoMove: nt.autoMove, notice: nt.notice, storedV: nt.stored.v, storedNotice: nt.stored.blinkNotice })}`);
+    await check('report-blink-notice', p3.page, p3.problems);
+    await p3.page.close();
   },
 
   // round 7: the time of day (src/world/timeOfDay.js; ?time=day|golden|night).

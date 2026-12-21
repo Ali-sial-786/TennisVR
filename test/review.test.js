@@ -675,7 +675,7 @@ test('the line call comes before the challenge prompt, and the prompt goes with 
     presenter.update(1 / 72, camera, null);
   }
   assert.equal(c.current && c.current.text, 'CHALLENGE?', 'the prompt is up for the rest of the offer');
-  for (let t = 0; t < 0.6; t += 1 / 72) {
+  for (let t = 0; t < REVIEW.easyOffer - 1.0 + 0.1; t += 1 / 72) {
     g2.stateTime += 1 / 72;
     g2.review.update(1 / 72);
     presenter.update(1 / 72, camera, null);

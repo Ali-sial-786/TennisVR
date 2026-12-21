@@ -95,6 +95,8 @@ export function installDriver({ seed = 104, script = true } = {}) {
     pulls: 0, // frames left to hold the pointing hand's trigger
     presses: [], // [{side, button, frames}]
     racketTrigger: 0, // frames left to hold the racket-hand trigger
+    readyPresses: 0, // (round 8) the ready step's trigger pulls so far
+    _readyAt: -1,
     offOnHandle: false, // the off-hand controller on the racket handle above the racket hand (two-handed backhand)
     armUp: false, // the racket arm straight up above the head, controller pointing up (Measure me)
     freezeWhen: null, // (tvr, drv) => bool: checked before each frame; freezes the game on true
@@ -155,6 +157,8 @@ export function installDriver({ seed = 104, script = true } = {}) {
     drv.robot = drv.makePlayer ? drv.makePlayer({ seed: drv.seed + drv.sessions, hand: window.__tvr.settings.hand }) : new RobotHuman({ seed: drv.seed + drv.sessions, hand: window.__tvr.settings.hand });
     drv.time = 0;
     drv.frames = 0;
+    drv.readyPresses = 0;
+    drv._readyAt = -1;
     drv._prevStep = '';
     drv.frozeOn = null;
     const tvr = window.__tvr;
@@ -297,6 +301,19 @@ export function installDriver({ seed = 104, script = true } = {}) {
     let sy = oh.stick.y;
     let tx = 0;
     let offTrigger = oh.trigger;
+    // (round 8) the ready step (src/ui/tutorial.js), at a session start while the racket hand was never chosen:
+    // the player answers with the racket hand's trigger, the off hand's stays still (its toss trigger would
+    // choose that hand); "Playing seated?" never comes for the emulator's standing height
+    const W = tvr.warmup;
+    if (W && W.active && W.step === 'ready') {
+      offTrigger = 0;
+      if (W.readyPhase === 'hand' && W.stepTime > 0.5 && drv.readyPresses < 3 && drv.racketTrigger === 0 && W.stepTime - drv._readyAt > 0.5) {
+        drv.racketTrigger = 3;
+        drv.readyPresses++;
+        drv._readyAt = W.stepTime;
+        note('ready');
+      }
+    }
     let pointTrigger = false;
     const pressed = {};
 
@@ -339,7 +356,7 @@ export function installDriver({ seed = 104, script = true } = {}) {
     for (let i = drv.presses.length - 1; i >= 0; i--) {
       const p = drv.presses[i];
       pressed[`${p.side}:${p.button}`] = true;
-      if (--p.frames <= 0) drv.presses.splice(i, 1);
+      if (--p.frames <= 0 && !(p.until > performance.now())) drv.presses.splice(i, 1);
     }
 
     // the laser: aim the hand main.js points with on this page
@@ -372,8 +389,10 @@ export function installDriver({ seed = 104, script = true } = {}) {
   }
 
   // tool helpers
-  drv.press = (side, button, frames = 3) => drv.presses.push({ side, button, frames });
-  drv.pressMenu = () => drv.press(window.__tvr.settings.hand === 'left' ? 'right' : 'left', 'upper');
+  // (ms: held at least this long too, wall clock)
+  drv.press = (side, button, frames = 3, ms = 0) => drv.presses.push({ side, button, frames, until: ms > 0 ? performance.now() + ms : 0 });
+  // B / Y (round 8: mid-rally the menu needs it held 0.3 s, so it is always held 0.5 s; in the menu only the press counts)
+  drv.pressMenu = () => drv.press(window.__tvr.settings.hand === 'left' ? 'right' : 'left', 'upper', 3, 500);
   drv.click = (frames = 3) => {
     drv.pulls = frames;
   };

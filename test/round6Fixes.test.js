@@ -384,10 +384,11 @@ test('9. the counter redraws when the serves grow; Serve practice shows no ball-
   p.update(dt, camera, null);
   assert.equal(p.targets.mesh.visible, true);
   assert.match(game.board.info, /Target/);
-  // the ball machine keeps its star
+  // the ball machine's best: on the big board (round 8: the plate carries only the ball, the streak and the target)
   game.configure({ mode: 'drill' });
   p.update(dt, camera, null);
-  assert.ok(counterText(p.counter).includes('★640'), counterText(p.counter));
+  assert.ok(!counterText(p.counter).includes('★'), counterText(p.counter));
+  assert.match(game.board.names.far, /BEST 640/);
 });
 
 test('10. from Serve practice the ball machine starts with its own targets and names, not the service box', () => {

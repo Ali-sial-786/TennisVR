@@ -219,7 +219,9 @@ export const LANDING_BUDGET = 20;
 // points, the one you need carrying the least to, in time (Auto-move's
 // S-curve carry after `react` s: at most `speed` m/s, `accel` m/s^2, `jerk` m/s^3,
 // stopping `slack` m short; round 5b).
-export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.5, accel: 5.5, jerk: 60, slack: 0.2 /* = humanShell AUTO_MOVE speedMax, accelMax, jerkMax, slack (no import: a cycle) */, react: 0.15 });
+// (round 8) Is a ball state finite (position, velocity, spin)?
+const finiteBall = (st) => Number.isFinite(st.position.x + st.position.y + st.position.z + st.velocity.x + st.velocity.y + st.velocity.z + st.spin.x + st.spin.y + st.spin.z);
+export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.0, accel: 20, jerk: 400, slack: 0.2 /* = humanShell AUTO_MOVE speedMax, accelMax, jerkMax, slack (no import: a cycle; round 8: 3 m/s, short ramps) */, react: 0.15 });
 const _cp = new THREE.Vector3();
 const _cv = new THREE.Vector3();
 const _look = new THREE.Vector3(0, 0, -1);
@@ -330,7 +332,16 @@ export class TennisGame {
     this._serveN = 0; // serve practice: serves set up (the lit box's turn)
     this._aside = new THREE.Vector3(-9.5, 0, -14); // the CPU player during a drill: off the court, out of sight (the machine feeds)
     this.practiceTargets = true; // Serve practice shows its targets (main.js: not while the warm-up teaches the serve)
+    this._firstOnce = opts.firstServerOnce === NEAR || opts.firstServerOnce === FAR ? opts.firstServerOnce : null; // (serveFirstNext)
     this.restart();
+  }
+
+  // The next match's first point is served by `side` (round 8: you serve
+  // first in a format new to you and in the match after the lesson,
+  // main.js; opts.firstServerOnce from the start), once: the match after
+  // that is a coin flip again. opts.firstServer, if given, wins.
+  serveFirstNext(side) {
+    this._firstOnce = side === NEAR || side === FAR ? side : null;
   }
 
   _trims(s) {
@@ -502,7 +513,8 @@ export class TennisGame {
 
   // A fresh match (or practice session) in the current mode.
   restart() {
-    const first = this.opts.firstServer || (this.rng() < 0.5 ? NEAR : FAR);
+    const first = this.opts.firstServer || this._firstOnce || (this.rng() < 0.5 ? NEAR : FAR);
+    if (this.mode === 'match') this._firstOnce = null; // (once: a match has started with it)
     this.score = new MatchScore({ format: this.format, firstServer: this.mode === 'serve' ? NEAR : first });
     this.far.setCooperative?.(this.mode === 'rally');
     this._applyFeeding();
@@ -722,6 +734,21 @@ export class TennisGame {
     return hit;
   }
 
+  // (round 8) The ball's state is not a number (a pose with a NaN in it once
+  // reached a contact): the ball stops and the point is replayed as a let,
+  // whatever the state, instead of a ball that never lands and a point that
+  // never ends. diag 'ball.nonFinite'.
+  _nonFiniteBall() {
+    diag.count('ball.nonFinite');
+    this.ball.stop();
+    this.ball.state.position.set(0, -1, 0);
+    this.ball.state.velocity.set(0, 0, 0);
+    this.ball.state.spin.set(0, 0, 0);
+    this.racket.reset();
+    if (this.state !== 'live') this._setState('live'); // (a toss: _decide handles a ball in play)
+    this._decide({ type: 'let', reason: 'invalid' }, null);
+  }
+
   // The rig jumped (snap turn / teleport): racket and toss velocities restart.
   rigJumped() {
     this.racket.reset();
@@ -764,7 +791,7 @@ export class TennisGame {
         this.headTracked = true;
       }
       // (the rig's motion this frame: Easy's swing test and Auto-move read the racket relative to your body)
-      this.racket.update(human.racketGrip || null, dt, !!human.racketEmulated, human.rigMotion || null);
+      this.racket.update(human.racketGrip || null, dt, !!human.racketEmulated, human.rigMotion || null, human.frameDt || dt); // (round 8: the hand's real frame time)
       this._carried = !!human.carried;
       if (human.autoArrived !== undefined && this.coachActive) this.coach.noteAuto(human.autoArrived, human.autoLate || 0);
       this._humanToss(dt, human);
@@ -772,6 +799,7 @@ export class TennisGame {
     }
 
     this._stepBall(dt, human);
+    if (this.ball.active && !finiteBall(this.ball.state)) this._nonFiniteBall(); // (round 8: a last line, never a hang)
     if (human && this._timing.active && this.racket.valid) this._timingFrame(); // (the ball where it is at the frame's end)
     if (human && this._tossReach.active) this._tossReachFrame();
     if (this.landing.active) this._landingStep();
@@ -1874,6 +1902,9 @@ export class TennisGame {
       this._wasBreakPoint = breakPoint;
       const setPoint = this.score.setPointFor;
       scoreEvents = this.score.pointWonBy(winner);
+      // (round 8) a match you won, against whom and on which Play style: the coach's ladder (coach.js noteMatch)
+      const decided = scoreEvents.find((x) => x.type === 'match');
+      if (decided && this.nearIsHuman) this.coach.noteMatch(decided.winner === NEAR, this.difficulty, this.assist);
       if (this.coachActive) {
         this.coach.notePoint(humanWon);
         // after a game: ready for more, or want more help? (coach.js; once a session each, an instruction card)

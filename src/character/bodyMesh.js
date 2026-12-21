@@ -19,6 +19,7 @@ import * as THREE from 'three';
 import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { hypot3 } from '../physics/hypot.js';
+import { addCharShade } from './charShade.js';
 
 const DEFAULT_COLORS = {
   shirt: 0x2e6fd8,
@@ -879,6 +880,40 @@ function restMatrix(bone) {
   return m;
 }
 
+// Baked occlusion (round 8): the inner faces of the upper arms and the
+// thighs, where they hang next to the torso and each other, darkened to
+// OCCLUSION.inner at the joint, fading out down the limb (by OCCLUSION.arm /
+// OCCLUSION.thigh m from the joint) and round to the outer faces. In the
+// vertex colours (no attribute, no shader). The limbs are authored in their
+// bones' frames: y down the limb, x across the body (the hitting side's
+// inner side is +x, the other's -x, in both hands' meshes).
+export const OCCLUSION = Object.freeze({ inner: 0.8, arm: 0.32, thigh: 0.36 });
+// The factor for a vertex of `bone` at `y` m down it with its normal's x `nx` (bone frame).
+export function limbOcclusionAt(bone, y, nx) {
+  const arm = bone === BONE.upperArmHit || bone === BONE.upperArmOff;
+  const thigh = bone === BONE.thighHit || bone === BONE.thighOff;
+  if (!arm && !thigh) return 1;
+  const side = bone === BONE.upperArmHit || bone === BONE.thighHit ? 1 : -1;
+  const inward = nx * side;
+  if (inward <= 0) return 1;
+  const len = arm ? OCCLUSION.arm : OCCLUSION.thigh;
+  const along = 1 - smoothstep(len * 0.45, len, y);
+  return 1 - (1 - OCCLUSION.inner) * inward * along;
+}
+function limbOcclusion(B) {
+  const P = B.pos;
+  const Nn = B.nrm;
+  const C = B.col;
+  const SI = B.si;
+  for (let v = 0; v < B.count; v++) {
+    const k = limbOcclusionAt(SI[v * 4], P[v * 3 + 1], Nn[v * 3]);
+    if (k === 1) continue;
+    C[v * 3] *= k;
+    C[v * 3 + 1] *= k;
+    C[v * 3 + 2] *= k;
+  }
+}
+
 export function buildBody(colorsIn) {
   const colors = resolveColors(colorsIn);
   const B = new Builder();
@@ -888,6 +923,7 @@ export function buildBody(colorsIn) {
   arm(B, -1, colors);
   leg(B, 1, colors);
   leg(B, -1, colors);
+  limbOcclusion(B);
   // hands last: each a contiguous vertex range, built in every pose
   const hands = [];
   for (const side of [1, -1]) {
@@ -921,7 +957,10 @@ export function buildBody(colorsIn) {
     inverses.push(restMatrix(i).invert());
   }
   const skeleton = new THREE.Skeleton(bones, inverses);
+  // Lambert with the session's shade and the sky rim (round 8, charShade.js)
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => addCharShade(shader, { rim: true });
+  material.customProgramCacheKey = () => 'tvr-body-shade-1';
   const mesh = new THREE.SkinnedMesh(g, material);
   mesh.name = 'playerBody';
   mesh.bindMode = THREE.AttachedBindMode;
@@ -1059,22 +1098,45 @@ export function buildRacket(colorsIn) {
   return group;
 }
 
+// The string bed's alpha (round 8): near, the grid's cut at FAR_STRINGS.cut,
+// antialiased by the coverage (smoothstep over the alpha's own footprint);
+// when the head is under FAR_STRINGS.px[1] pixels across (the bed's uv
+// footprint) it blends toward a FAR_STRINGS.fill opaque fill, all of it under
+// px[0] (24 m from you: ~15 px on a Quest 3): the strings as a racket's head
+// reads at a distance, a faint disc, not a grid that sparkles or vanishes.
+// (Derivatives outside the branch: uniform control flow.)
+export const FAR_STRINGS = Object.freeze({ cut: 0.35, fill: 0.4, px: Object.freeze([10, 22]) });
+const FAR_STRINGS_GLSL = /* glsl */ `
+vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+float strW = max( fwidth( sampledDiffuseColor.a ), 1e-3 );
+vec2 strUv = fwidth( vMapUv );
+float strPx = 1.0 / max( max( strUv.x, strUv.y ), 1e-4 );
+if ( vStr > 0.5 ) {
+  diffuseColor.rgb *= sampledDiffuseColor.rgb;
+  float strCut = smoothstep( ${FAR_STRINGS.cut.toFixed(2)} - strW, ${FAR_STRINGS.cut.toFixed(2)} + strW, sampledDiffuseColor.a );
+  diffuseColor.a = mix( ${FAR_STRINGS.fill.toFixed(2)}, strCut, smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
+}`;
+
 // The far racket's one material: Lambert with vertex colours for the frame;
 // the string vertices (aStr = 1) multiply in the grid texture, are cut by its
-// alpha (alphaTest 0.35) and are not lit (the frame samples the texture too
+// alpha (FAR_STRINGS: alpha-to-coverage since round 8) and are not lit (the frame samples the texture too
 // but keeps its colour: no branch around the sample, plain derivatives).
 function racketMaterial() {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: stringTexture(), alphaTest: 0.35 });
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: stringTexture() });
+  // (round 8) the strings' cut through MSAA coverage, not alphaTest: at 24 m
+  // the alpha-tested grid vanished or sparkled; see FAR_STRINGS
+  mat.alphaToCoverage = true;
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', 'attribute float aStr;\nvarying float vStr;\n#include <common>')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvStr = aStr;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', 'varying float vStr;\n#include <common>')
-      .replace('#include <map_fragment>', 'vec4 sampledDiffuseColor = texture2D( map, vMapUv );\n\tif ( vStr > 0.5 ) diffuseColor *= sampledDiffuseColor;')
+      .replace('#include <map_fragment>', FAR_STRINGS_GLSL)
       .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) outgoingLight = diffuseColor.rgb;\n\t#include <opaque_fragment>');
+    addCharShade(shader); // (round 8: the session's shade)
   };
-  mat.customProgramCacheKey = () => 'far-racket-v1';
+  mat.customProgramCacheKey = () => 'far-racket-v3';
   return mat;
 }
 

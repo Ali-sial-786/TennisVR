@@ -368,7 +368,7 @@ test('8: a new headset session with a tournament on offers it on its draw (A / X
   assert.equal(h.flow.sessionStart(), true);
   const card = h.log.cards.at(-1);
   assert.equal(card.kind, 'bracket');
-  assert.deepEqual(card.actions, [['A / X', 'Continue'], ['B / Y', 'Menu']]);
+  assert.deepEqual(card.actions, [['Trigger or A / X', 'Continue'], ['B / Y', 'Menu']]);
   assert.equal(card.next, 'Next: semi-final · golden hour', 'the line above the chips says which match');
   assert.equal(h.flow.hold, true);
   assert.equal(h.game.opts.tourKey, matchKeyOf(h.tour.current));
@@ -394,7 +394,7 @@ test('9: the draw after a loss has its actions; a held panel stays up (no silent
   h.flow.onAction('tour:draw');
   const card = h.log.cards.at(-1);
   assert.equal(card.kind, 'bracket');
-  assert.deepEqual(card.actions, [['A / X', 'Play it again'], ['B / Y', 'Menu']]);
+  assert.deepEqual(card.actions, [['Trigger or A / X', 'Play it again'], ['B / Y', 'Menu']]);
   assert.ok(card.footer.includes('Play it again'));
   assert.equal(h.flow.hold, true);
   // the card timed out (600 s) or was cleared: shown again while held, never while the menu is open
@@ -424,7 +424,7 @@ test('9: the draw after a loss has its actions; a held panel stays up (no silent
     playOut(k, k.game, NEAR);
   }
   k.flow.onAction('tour:draw');
-  assert.deepEqual(k.log.cards.at(-1).actions, [['A / X', 'Close'], ['B / Y', 'Menu']]);
+  assert.deepEqual(k.log.cards.at(-1).actions, [['Trigger or A / X', 'Close'], ['B / Y', 'Menu']]);
   k.flow.press();
   assert.equal(k.flow.hold, false);
   k.flow.showChampion();
@@ -547,7 +547,11 @@ test('11: the pre-match card at the panel\'s sizes, held until you are ready, th
   const oc = k.flow.introCard(k.game, 'You serve first');
   assert.equal(oc.kind, 'intro');
   assert.deepEqual(oc.explain, [...FORMAT_EXPLAIN.tiebreak]);
-  assert.equal(k.flow.introCard(k.game, 'You serve first'), null, 'then the usual card');
+  // round 8: every ordinary match's card is the panel (>= 1.2 deg), the second time with the rules in a row
+  const again = k.flow.introCard(k.game, 'You serve first');
+  assert.equal(again.kind, 'intro', 'then the same panel');
+  assert.equal(again.explain, null, 'no explanation the second time');
+  assert.ok(again.rows.some((r) => r[0] === 'Rules'), 'its rules in a row');
 });
 
 test('11: the end screen\'s tournament lines (kicker, next match, actions) at the panel\'s sizes, in full', () => {
@@ -582,7 +586,7 @@ test('12: an ordinary match\'s cards say nothing of a tournament final', () => {
   presenter.introCard = null;
   presenter.onMatchCard = null;
   presenter.showIntro(g);
-  assert.equal(presenter.lastCard.sub, 'EXHIBITION MATCH');
+  assert.equal(presenter.lastCard.sub, 'MATCH · Beginner', 'round 8: "Match" and the level (the exhibition is the CPU match behind the landing page)');
   for (let i = 0; i < 7; i++) g._scorePoint({ type: 'point', winner: NEAR, reason: 'winner' }, 3, '');
   presenter._matchCard(g, { winner: NEAR, sets: [[1, 0]], tiebreaks: [[7, 0]], format: 'tiebreak' });
   assert.equal(presenter.lastCard.kicker, 'Match over');

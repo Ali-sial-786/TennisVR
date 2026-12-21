@@ -2,11 +2,13 @@
 // pointer. Big targets matter more than looks here: a tracked controller
 // shakes a little, so every button is a ~6 cm tall slab at arm's length.
 //
-// Legibility at Quest 3's ~25 px/deg: the 0.9 m panel 1.2 m away spans 41°
-// for its 1024 px, i.e. one canvas pixel per display pixel. Pages are kept to
-// at most 8 rows so labels stay >= ~40 px (about 1.7° tall; an 8-row page
-// halves the gaps between rows to keep them 85 px); a long page would shrink
-// the text below what reads comfortably.
+// Legibility at Quest 3's ~25 px/deg: the 0.9 m panel 1.2 m ahead and
+// 0.28 m below the eyes (1.23 m away) spans 41 deg for its 1024 px, about one
+// canvas pixel per display pixel. Round 8: everything the player reads is at
+// least MIN_FONT px (cap height 0.71 em: 1.2 deg from where you stand), the
+// page title MENU_FONTS.title, and a page has at most MAX_ROWS rows (7: a
+// full page's buttons are 96 px tall, their labels 44 px); words are cut to
+// fit, the type never shrinks below MIN_FONT.
 //
 // Item kinds ({id, label, kind?, value?, tone?: 'primary' | 'danger'}):
 //   'action'  (default) a button; a click returns its id
@@ -15,7 +17,10 @@
 //   'stepper' label + [ − ] value [ + ]: only the − and + buttons click
 //             (clickDir -1 / +1); for ranges, where wrapping round is wrong
 //   'text'    wrapped text (instructions, results), not clickable
-// An action with `nav: true` is a page link (drawn with a right chevron).
+//   'stat'    one line, a label on the left and its value on the right (the
+//             "Your session" page's numbers), not clickable
+// An action with `nav: true` is a page link (drawn with a right chevron; its
+// value, if any, left of the chevron: "Play style   Easy ›").
 //
 // Spaces: `object3D` is a Group that holds the panel, the laser and the
 // cursor dot. Add it to the scene ROOT (or any parent with an identity
@@ -27,9 +32,10 @@
 // allocations. The canvas only repaints when the hovered button (or stepper
 // part) or the items change.
 //
-// The title block: the logo, the page title under it and, on the right, a
-// status of up to two lines (the session so far: "Aces 2–0 · winners 5–3 ·
-// top serve 131 km/h"), so the buttons keep every row of the page.
+// The title block: the brand, the page title under it and, on the right, a
+// status of up to two lines (the score: "You 3–2 Pemberton" / "30–15 · your
+// serve"; '\n' splits its lines), as wide as the title leaves it, so the
+// buttons keep every row of the page.
 //
 // Every button row has an icon (src/ui/icons.js: ICON_FOR by item id, or
 // item.icon) in one line weight, left of its label.
@@ -58,15 +64,23 @@ const TOP = 196; // px reserved for the title block
 const BOTTOM = 92; // px reserved for the footer hint
 const SIDE = 64;
 const GAP = 16;
-const GAP_FULL = 6; // between the rows of an 8-row page (the first page with a two-line session line keeps its buttons >= 84 px)
-const TEXT_FONT = 34; // px, 'text' rows
-const TEXT_LINE = 44;
-const DENSE_PAD = 4; // a dense text row's padding (the Session report's rows: the same type, closer together)
+const GAP_FULL = 10; // between the rows of a full page (7 rows: buttons of 96 px, labels of 44 px)
+export const MAX_ROWS = 7; // rows on a page (round 8): more would take the labels under MIN_FONT
+// Round 8 sizes (px on the 1024 px canvas): MIN_FONT is 1.2 deg of cap height
+// from 1.23 m (2 atan(0.71 x 42 x 0.9 / 1024 / 2 / 1.23) = 1.23 deg)
+export const MIN_FONT = 42;
+// (buttonMax: a short page's labels stop at 46 px, so every page's type looks the same and long values fit beside them)
+export const MENU_FONTS = Object.freeze({ brand: 42, title: 52, status: 42, footer: 42, text: 42, buttonMax: 46 });
+const TEXT_FONT = MENU_FONTS.text; // px, 'text' and 'stat' rows
+const DESC_LABEL_FONT = 46; // px, a two-line row's label (its description: MIN_FONT)
+const TEXT_LINE = 52;
+const DENSE_PAD = 4; // a dense text row's padding (the report's rows: the same type, closer together)
 const DENSE_GAP = 2;
 const STEP_BTN = 84; // px, width of a stepper's − / + button
 const STEP_VALUE = 200; // px, the value between them
-export const STATUS_FONT = 30; // px, the title block's status lines (about 1.25 deg at 1.2 m)
-const STATUS_W = 430; // px, the status column's width
+export const STATUS_FONT = MENU_FONTS.status; // px, the title block's status lines
+const STATUS_MAX_W = 640; // px, the status column's widest (it gives way to the page title)
+const BRAND_W = 230; // px the brand line takes (ball and "TennisVR" at 42 px)
 // A hover change repaints the canvas as usual but uploads only the bands of
 // the rows whose look changed (the old and the new hovered row, each with
 // this many px above and below for the lit row's glow, shadowBlur 28 = a
@@ -159,6 +173,7 @@ export class VRMenu {
     this.footer = footer;
     this.status = '';
     this.statusLines = [];
+    this.statusW = STATUS_MAX_W;
     this.items = [];
     this.rects = []; // px rects per item: {x, y, w, h}
     this._gap = GAP; // px between rows (the layout's)
@@ -178,7 +193,7 @@ export class VRMenu {
   setItems(items) {
     this.items = items.map((it) => ({ ...it }));
     this._layout();
-    if (this.hover >= this.items.length || (this.hover >= 0 && this.items[this.hover].kind === 'text')) this.hover = -1;
+    if (this.hover >= this.items.length || (this.hover >= 0 && (this.items[this.hover].kind === 'text' || this.items[this.hover].kind === 'stat'))) this.hover = -1;
     this.hoveredId = this.hover >= 0 ? this.items[this.hover].id : null;
     this.dirty = true;
     if (this.isOpen) this._paint();
@@ -186,12 +201,20 @@ export class VRMenu {
 
   // status: up to two lines at the right of the title block ('' for none)
   setTitle(title, footer, status) {
+    const retitled = title !== this.title;
     this.title = title;
     if (footer !== undefined) this.footer = footer;
-    if (status !== undefined && status !== this.status) {
-      this.status = status || '';
+    if ((status !== undefined && status !== this.status) || retitled) {
+      if (status !== undefined) this.status = status || '';
+      // the status takes what the page title leaves (a short title: a wide status)
+      this.ctx.font = `800 ${MENU_FONTS.title}px ${FONT}`;
+      const tw = this.ctx.measureText(String(this.title || '')).width;
+      this.statusW = Math.max(300, Math.min(STATUS_MAX_W, PX - 2 * SIDE - Math.max(BRAND_W, tw) - 32));
       this.ctx.font = `600 ${STATUS_FONT}px ${FONT}`;
-      this.statusLines = this.status ? wrap(this.ctx, this.status, STATUS_W).slice(0, 2) : [];
+      // lines given ('\n'): one each (condensed a little if it must); else the text wrapped
+      const parts = this.status ? this.status.split('\n') : [];
+      const lines = parts.length > 1 ? parts : parts.length ? wrap(this.ctx, parts[0], this.statusW) : [];
+      this.statusLines = lines.filter(Boolean).slice(0, 2);
     }
     this.dirty = true;
     if (this.isOpen) this._paint();
@@ -425,7 +448,7 @@ export class VRMenu {
 
   _pick(px, py) {
     for (let i = 0; i < this.rects.length; i++) {
-      if (this.items[i].kind === 'text') continue;
+      if (this.items[i].kind === 'text' || this.items[i].kind === 'stat') continue;
       const r = this.rects[i];
       if (px >= r.x && px <= r.x + r.w && py >= r.y - this._gap / 2 && py <= r.y + r.h + this._gap / 2) return i;
     }
@@ -458,7 +481,13 @@ export class VRMenu {
   }
 
   _fontSize(r) {
-    return Math.min(52, Math.round(r.h * 0.46));
+    return Math.min(this._maxFont || MENU_FONTS.buttonMax, Math.round(r.h * 0.46));
+  }
+
+  // The lines a 'text' row with this label takes (pages that split long text: the report's Details).
+  lineCount(text) {
+    this.ctx.font = `600 ${TEXT_FONT}px ${FONT}`;
+    return wrap(this.ctx, String(text || ''), PX - SIDE * 2 - 24).length;
   }
 
   _layout() {
@@ -468,6 +497,10 @@ export class VRMenu {
     let textH = 0;
     let buttons = 0;
     this.lines = this.items.map((it) => {
+      if (it.kind === 'stat') {
+        textH += TEXT_LINE + DENSE_PAD;
+        return [String(it.label || '')];
+      }
       if (it.kind !== 'text') {
         buttons++;
         return null;
@@ -477,9 +510,11 @@ export class VRMenu {
       textH += lines.length * TEXT_LINE + (it.dense ? DENSE_PAD : 8);
       return lines;
     });
+    // a page with two-line rows (a label and its description: the Play style's) keeps every label the same size
+    this._maxFont = this.items.some((it) => it.desc) ? DESC_LABEL_FONT : MENU_FONTS.buttonMax;
     const n = Math.max(1, this.items.length);
-    // a full page (8 rows) closes up the gaps so its rows stay ~85 px tall
-    const gap = n >= 8 ? GAP_FULL : GAP;
+    // a full page (7 rows) closes up the gaps so its rows stay 96 px tall
+    const gap = n >= MAX_ROWS ? GAP_FULL : GAP;
     this._gap = gap;
     // (a dense text row (the Session report's, round 6) sits DENSE_GAP under the row before it when that is dense too)
     let gaps = 0;
@@ -488,7 +523,7 @@ export class VRMenu {
     const total = textH + buttons * h + gaps;
     let y = TOP + Math.max(0, (avail - total) / 2);
     this.rects = this.items.map((it, i) => {
-      const rh = it.kind === 'text' ? this.lines[i].length * TEXT_LINE + (it.dense ? DENSE_PAD : 8) : h;
+      const rh = it.kind === 'stat' ? TEXT_LINE + DENSE_PAD : it.kind === 'text' ? this.lines[i].length * TEXT_LINE + (it.dense ? DENSE_PAD : 8) : h;
       if (i > 0 && it.dense && this.items[i - 1].dense) y += DENSE_GAP - gap;
       const r = { x: SIDE, y, w: PX - SIDE * 2, h: rh };
       y += rh + gap;
@@ -519,26 +554,26 @@ export class VRMenu {
     roundRect(g, 2, 2, PX - 4, PX - 4, 54);
     g.stroke();
 
-    // title block
-    drawBall(g, SIDE + 34, 98, 34);
+    // title block: the brand, the page title under it, the status on the right
+    drawBall(g, SIDE + 22, 64, 22);
     g.textAlign = 'left';
-    g.font = `800 64px ${FONT}`;
-    g.fillStyle = '#ffffff';
-    g.fillText('Tennis', SIDE + 88, 80);
+    g.font = `800 ${MENU_FONTS.brand}px ${FONT}`;
+    g.fillStyle = '#8b98ab';
+    g.fillText('Tennis', SIDE + 56, 66);
     const tw = g.measureText('Tennis').width;
     g.fillStyle = ACCENT;
-    g.fillText('VR', SIDE + 88 + tw, 80);
-    g.font = `600 40px ${FONT}`;
-    g.fillStyle = '#b4c0cf';
-    g.fillText(this.title, SIDE + 90, 140, PX - 2 * SIDE - 90 - (this.statusLines.length ? STATUS_W + 24 : 0));
+    g.fillText('VR', SIDE + 56 + tw, 66);
+    g.font = `800 ${MENU_FONTS.title}px ${FONT}`;
+    g.fillStyle = '#ffffff';
+    g.fillText(this.title, SIDE, 136, PX - 2 * SIDE - (this.statusLines.length ? this.statusW + 32 : 0));
     if (this.statusLines.length) {
-      // the session so far, right-aligned, level with the title block
+      // right-aligned, level with the title block
       g.textAlign = 'right';
       g.font = `600 ${STATUS_FONT}px ${FONT}`;
       g.fillStyle = '#d5dde8';
       const n = this.statusLines.length;
-      const y0 = 112 - ((n - 1) * 40) / 2;
-      for (let k = 0; k < n; k++) g.fillText(this.statusLines[k], PX - SIDE - 8, y0 + k * 40, STATUS_W);
+      const y0 = n > 1 ? 74 : 104;
+      for (let k = 0; k < n; k++) g.fillText(this.statusLines[k], PX - SIDE - 8, y0 + k * 56, this.statusW);
       g.textAlign = 'left';
     }
     g.fillStyle = 'rgba(255,255,255,0.08)';
@@ -548,13 +583,14 @@ export class VRMenu {
       const it = this.items[i];
       const r = this.rects[i];
       if (it.kind === 'text') this._paintText(g, it, r, this.lines[i]);
+      else if (it.kind === 'stat') this._paintStat(g, it, r);
       else this._paintButton(g, it, r, i === this.hover);
     }
 
     // footer
     g.textAlign = 'center';
-    g.font = `500 32px ${FONT}`;
-    g.fillStyle = '#8492a6';
+    g.font = `600 ${MENU_FONTS.footer}px ${FONT}`;
+    g.fillStyle = '#9aa7b8';
     g.fillText(this.footer, PX / 2, PX - BOTTOM / 2 - 6, PX - 2 * SIDE);
 
     if (!bands) {
@@ -570,6 +606,23 @@ export class VRMenu {
     g.font = `600 ${TEXT_FONT}px ${FONT}`;
     g.fillStyle = it.tone === 'good' ? ACCENT : it.tone === 'danger' ? COLORS.dangerInk : COLORS.other;
     for (let k = 0; k < lines.length; k++) g.fillText(lines[k], r.x + 12, r.y + 4 + TEXT_LINE / 2 + k * TEXT_LINE);
+  }
+
+  // a number on the "Your session" page: its label muted on the left, the value on the right
+  _paintStat(g, it, r) {
+    const cy = r.y + 2 + TEXT_LINE / 2;
+    g.font = `800 ${TEXT_FONT}px ${FONT}`;
+    const v = String(it.value ?? '');
+    const vw = Math.min(g.measureText(v).width, r.w * 0.55);
+    g.textAlign = 'right';
+    g.fillStyle = it.tone === 'good' ? ACCENT : it.tone === 'warn' ? COLORS.warn : it.tone === 'danger' ? COLORS.dangerInk : '#ffffff';
+    g.fillText(v, r.x + r.w - 12, cy, r.w * 0.55);
+    g.textAlign = 'left';
+    g.font = `600 ${TEXT_FONT}px ${FONT}`;
+    g.fillStyle = COLORS.muted;
+    g.fillText(String(it.label || ''), r.x + 12, cy, r.w - vw - 48);
+    g.fillStyle = 'rgba(255,255,255,0.07)';
+    g.fillRect(r.x + 12, r.y + r.h - 1, r.w - 24, 2);
   }
 
   _paintButton(g, it, r, hot) {
@@ -603,22 +656,37 @@ export class VRMenu {
     // take what they need first, up to 60 % of the row; both condense
     // sideways rather than overlap)
     let valueW = 0;
-    if (!stepper && !it.nav && it.value !== undefined && it.value !== null && it.value !== '') {
+    if (!stepper && it.value !== undefined && it.value !== null && it.value !== '') {
       g.font = `800 ${fs}px ${FONT}`;
-      valueW = Math.min(g.measureText(String(it.value)).width, r.w * 0.6) + (it.kind === 'choice' ? 44 + 30 + 24 : 24);
+      valueW = Math.min(g.measureText(String(it.value)).width, r.w * 0.6) + (it.kind === 'choice' ? 44 + 30 + 24 : it.nav ? 70 : 24);
       g.font = `700 ${fs}px ${FONT}`;
     }
     // the icon, then the label
     const icon = it.icon || ICON_FOR[it.id] || 'dot';
     const iconInk = rowHot ? ink : danger ? COLORS.dangerInk : primary ? ACCENT : 'rgba(217, 242, 62, 0.9)';
-    drawIcon(g, icon, r.x + 30 + fs * 0.44, cy - 1, fs * 0.44, iconInk);
+    drawIcon(g, icon, r.x + 30 + fs * 0.44, it.desc ? cy - Math.round(r.h * 0.2) - 1 : cy - 1, fs * 0.44, iconInk);
     const lx = r.x + 40 + ICON_GAP - 12;
     const labelMax = stepper ? r.w - (lx - r.x) - 40 - (STEP_BTN * 2 + STEP_VALUE + 16) : r.w - (lx - r.x) - 40 - valueW;
-    g.fillText(it.label, lx, cy, labelMax);
+    if (it.desc) {
+      // two lines: the label, and what it is under it
+      const dy = Math.round(r.h * 0.2);
+      g.fillText(it.label, lx, cy - dy, labelMax);
+      g.font = `600 ${MIN_FONT}px ${FONT}`;
+      g.fillStyle = rowHot ? ACCENT_INK : COLORS.body;
+      g.fillText(String(it.desc), lx, cy + dy + 2, r.w - (lx - r.x) - 40);
+      g.font = `700 ${fs}px ${FONT}`;
+      g.fillStyle = ink;
+    } else g.fillText(it.label, lx, cy, labelMax);
 
     if (it.nav) {
-      // a page link: one chevron on the right
+      // a page link: one chevron on the right (its value, if any, left of it)
       drawChevron(g, r.x + r.w - 46, cy, fs * 0.34, rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.85)');
+      if (it.value !== undefined && it.value !== null && it.value !== '') {
+        g.font = `800 ${fs}px ${FONT}`;
+        g.textAlign = 'right';
+        g.fillStyle = rowHot ? ACCENT_INK : ACCENT;
+        g.fillText(String(it.value), r.x + r.w - 80, cy, r.w * 0.6);
+      }
       return;
     }
     if (it.value === undefined || it.value === null || it.value === '') return;

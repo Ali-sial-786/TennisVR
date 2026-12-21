@@ -46,18 +46,21 @@ test('defaults match the contract', () => {
     snapDeg: 45,
     vignette: true,
     moveSpeed: 1.0,
-    moveDir: 'head',
+    moveDir: 'court', // round 8: stick forward runs at the net
+    moveNotice: false,
     recover: false,
     stance: 'standing',
     backhand: 'one',
     sidestep: false,
-    autoMove: 'auto',
+    autoMove: 'autoBlink', // round 8: the blink by default (settings.js version 7)
+    blinkNotice: false,
+    handChosen: false, // round 8: the ready step asks
     coach: 'on',
     splitCue: false,
     eyeHeight: 0,
     reach: 0,
     gripRollDeg: 0,
-    gripPitchDeg: -25,
+    gripPitchDeg: -30, // round 8 (was -25)
     gripOffsetMm: 30,
     swingScale: 1.0,
     tossAssist: true,
@@ -85,7 +88,7 @@ test('no storage and no query gives the defaults', () => {
 
 test('ranges clamp and snap to their step', () => {
   const s = validateSettings({ moveSpeed: 5, gripRollDeg: -90, gripPitchDeg: 12.4, gripOffsetMm: 61, swingScale: 0.3, volume: 1.7 });
-  assert.equal(s.moveSpeed, 1.3);
+  assert.equal(s.moveSpeed, 1.6); // (round 8: 100 % is 4 m/s, 160 % about the old 6.5)
   assert.equal(s.gripRollDeg, -45);
   assert.equal(s.gripPitchDeg, 12);
   assert.equal(s.gripOffsetMm, 60);
@@ -218,7 +221,7 @@ test('VR steppers land on their step and stop at the ends', () => {
   assert.equal(stepSetting('gripRollDeg', 45, 1, 5), 45, 'no wrap');
   assert.equal(stepSetting('gripRollDeg', -45, -1, 5), -45);
   assert.equal(stepSetting('gripPitchDeg', -25, -1, 5), -30);
-  assert.equal(stepSetting('gripPitchDeg', -30, -1, 5), -30);
+  assert.equal(stepSetting('gripPitchDeg', -50, -1, 5), -50, '(round 8: the tilt reaches -50)');
   assert.equal(stepSetting('gripOffsetMm', 30, 1, 10), 40);
   assert.equal(stepSetting('gripOffsetMm', 60, 1, 10), 60);
   assert.equal(stepSetting('swingScale', 1, 1), 1.05);

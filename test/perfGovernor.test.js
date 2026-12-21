@@ -227,12 +227,12 @@ test('a fixed (non-auto) governor measures but never steps', () => {
   assert.ok(g.snapshot().recent.lateFraction > 0.9);
 });
 
-test('first launch: quality, or balanced when the headset has no 90 Hz', () => {
+test('first launch: balanced (round 8), and balanced when the headset has no 90 Hz', () => {
   const none = loadPerfState(null);
   assert.deepEqual(none, { tier: null, last: null, backoff: 0, notified: false });
-  assert.deepEqual(chooseStartTier(none, [72, 80, 90, 120]), { index: 0, reason: 'default', probe: false });
-  assert.deepEqual(chooseStartTier(none, null), { index: 0, reason: 'default', probe: false }, 'unknown rates: quality');
-  assert.deepEqual(chooseStartTier(none, []), { index: 0, reason: 'default', probe: false });
+  assert.deepEqual(chooseStartTier(none, [72, 80, 90, 120]), { index: 1, reason: 'default', probe: false });
+  assert.deepEqual(chooseStartTier(none, null), { index: 1, reason: 'default', probe: false }, 'unknown rates: balanced');
+  assert.deepEqual(chooseStartTier(none, []), { index: 1, reason: 'default', probe: false });
   assert.deepEqual(chooseStartTier(none, new Float32Array([60, 72])), { index: 1, reason: 'no-90hz', probe: false });
   // a stored quality tier on a headset without 90 Hz is balanced
   assert.equal(chooseStartTier({ tier: 'quality', last: null, backoff: 0 }, [72]).index, 1);
@@ -249,7 +249,7 @@ function session(state, rates, hz, seconds) {
 
 test('the stored tier across sessions: down sticks, a clean long session steps up once', () => {
   const rates = [72, 80, 90, 120];
-  let s = loadPerfState(null);
+  let s = { tier: 'quality', last: null, backoff: 0, notified: false }; // (round 8: a first launch starts at balanced; this one was stored at quality)
   // session 1: the headset can't hold 90 (45 Hz) but holds 72
   let st = session(s, rates, 45, 3 + 5.2);
   assert.equal(st.gov.tier.id, 'balanced');
@@ -409,7 +409,7 @@ test('the pause menu shows the tier Auto is on, and cycles the graphics choice',
   const menu = new VRMenu({ canvas: fakeCanvas() });
   const pause = new PauseMenu(menu, { settings, autoTier: () => tier });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
-  pause.go('av');
+  pause.go('settings'); // (round 8: Settings › Graphics, one pull from the first page)
   const item = () => menu.items.find((it) => it.id === 'graphics');
   assert.equal(item().value, 'Auto · Balanced');
   tier = 'Performance';

@@ -44,6 +44,13 @@
 //           contact >= `up.contact` -> "You're ready for more"; won <
 //           `down.won` with contact < `down.contact` on a harder style ->
 //           the easier one. Once per session each, never automatic.
+//           Round 8: on Easy "more" is the next opponent (Beginner -> Club
+//           -> Pro -> Legend; in a tournament the next event, game.js), not
+//           Assisted: on Assisted a novice wins ~3 % of points and Auto-move
+//           is off, a cliff. Assisted is suggested only once you have beaten
+//           Pro (or Legend) on Easy (noteMatch; remembered across sessions:
+//           save / restore `beaten`), as "Want more control? Try Assisted:
+//           you place the racket, the game still helps aim".
 //
 // Pure logic: no DOM, no three.js, no clock, no randomness (everything moves
 // on game events). Nothing allocates after construction except the
@@ -88,6 +95,9 @@ export const COACH_STYLES = Object.freeze(['easy', 'full']);
 const STYLE_LABEL = Object.freeze({ easy: 'Easy', full: 'Assisted', light: 'Light', off: 'Simulation' });
 const LEVELS = Object.freeze(['rookie', 'club', 'pro', 'legend']);
 const LEVEL_LABEL = Object.freeze({ rookie: 'Beginner', club: 'Club', pro: 'Pro', legend: 'Legend' });
+const PRO = LEVELS.indexOf('pro');
+// (round 8) the suggestion of Assisted, once Pro is beaten on Easy
+export const ASSISTED_SUGGESTION = Object.freeze({ sub: 'Want more control?', key: 'Try Assisted: you place the racket, the game still helps aim' });
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
@@ -107,6 +117,7 @@ export class Coach {
     this._spots = new Float64Array(COACH.toss.n * 3); // where your last serve swings went (the same frame)
     this._sortT = new Float64Array(COACH.toss.n);
     this.suggested = { up: false, down: false };
+    this.beaten = { easy: -1, full: -1 }; // (round 8) per Play style, the hardest opponent beaten (LEVELS index; -1: none)
     // the derived tables, mutated in place (never re-created)
     this._contact = {};
     this._contactBase = null;
@@ -152,7 +163,15 @@ export class Coach {
   // Forget what was learned for every style (the menu's Reset coach).
   resetAll() {
     this._neutral();
+    this.beaten.easy = this.beaten.full = -1;
     this.reset();
+  }
+
+  // A match over (round 8): won against `difficulty` on Play style `style`.
+  noteMatch(won, difficulty, style) {
+    const L = LEVELS.indexOf(difficulty);
+    if (!won || L < 0 || !(style in this.beaten)) return;
+    if (L > this.beaten[style]) this.beaten[style] = L;
   }
 
   _neutral() {
@@ -394,11 +413,12 @@ export class Coach {
     const style = ctx.style;
     if (!this.suggested.up && w >= C.up.won && c >= C.up.contact) {
       const i = COACH_STYLES.indexOf(style);
-      if (style === 'easy') {
-        this.suggested.up = true;
-        return { dir: 'up', style: 'full', key: `Menu › Play style › ${STYLE_LABEL.full}`, sub: "You're ready for more" };
-      }
       const L = LEVELS.indexOf(ctx.difficulty);
+      // (round 8) Easy: Assisted only once Pro is beaten on Easy and you are playing Pro or Legend; else the next opponent
+      if (style === 'easy' && this.beaten.easy >= PRO && (L >= PRO || L < 0)) {
+        this.suggested.up = true;
+        return { dir: 'up', style: 'full', key: ASSISTED_SUGGESTION.key, sub: ASSISTED_SUGGESTION.sub };
+      }
       if (i >= 0 && L >= 0 && L < LEVELS.length - 1) {
         this.suggested.up = true;
         const next = LEVELS[L + 1];
@@ -486,7 +506,7 @@ export class Coach {
 
   // ------------------------------------------------------- persistence --
 
-  // What to store: {v, styles: {easy: {bias, widen, toss: {side, up, fore}}, full: {bias, widen}}}.
+  // What to store: {v, styles: {easy: {bias, widen, toss: {side, up, fore}}, full: {bias, widen}}, beaten?: {easy: 'pro', ...}}.
   save() {
     this._remember();
     const styles = {};
@@ -495,7 +515,14 @@ export class Coach {
       styles[k] = { bias: round3(m.bias), widen: round3(m.widen) };
       if (m.toss) styles[k].toss = { side: round3(m.toss[0]), up: round3(m.toss[1]), fore: round3(m.toss[2]) };
     }
-    return { v: COACH.version, styles };
+    const out = { v: COACH.version, styles };
+    // (round 8) the hardest opponent beaten on each Play style: kept as it is (no decay)
+    for (const k of COACH_STYLES) {
+      if (this.beaten[k] < 0) continue;
+      out.beaten = out.beaten || {};
+      out.beaten[k] = LEVELS[this.beaten[k]];
+    }
+    return out;
   }
 
   // A new session from what was stored (anything: validated, clamped), each
@@ -521,6 +548,9 @@ export class Coach {
         }
       }
     }
+    this.beaten.easy = this.beaten.full = -1;
+    const bt = stored && typeof stored === 'object' && stored.beaten && typeof stored.beaten === 'object' ? stored.beaten : null;
+    if (bt) for (const k of COACH_STYLES) this.beaten[k] = LEVELS.indexOf(bt[k]);
     const style = this.style;
     this.style = '';
     this.setStyle(style);

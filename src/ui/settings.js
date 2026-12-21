@@ -23,7 +23,25 @@ export const STORAGE_KEY = 'tennisvr.settings';
 // becomes 'one' / 'three' (what that player was playing), and only a new
 // player starts on 'tiebreak' (about 5 minutes: the first match after the
 // lesson, then whatever they choose).
-export const SETTINGS_VERSION = 6;
+// Version 7 (round 8, the first ten minutes) made Auto-move's blink the
+// default ('autoBlink': a quick fade, a jump, a fade back, instead of the
+// 2-3 m/s glide, the likeliest moment of motion sickness for a first-timer):
+// a stored 'auto' (the old default, which every save wrote) becomes
+// 'autoBlink' once and `blinkNotice` is set (main.js shows one card at the
+// next session start, then clears it); 'on', 'onBlink' and 'off' were
+// chosen and stay. It also added `handChosen`: the racket hand as the player
+// chose it (the ready step's trigger, the menu or the landing page), apart
+// from the default 'right' every save wrote; a stored 'left' was chosen.
+export const SETTINGS_VERSION = 7;
+// The one-time card for a player moved to the blink (main.js, at the next session start)
+// (round 8, the same version) The stick's direction: 'court' (forward runs at
+// the net whatever you look at) became the default; a stored 'head' was the
+// old default every save wrote, so it cannot tell a choice from a default:
+// it becomes 'court' once and `moveNotice` is set (main.js says so once,
+// between points); 'hand' was chosen and stays. Move speed's 100 % is now
+// 4 m/s (src/player/locomotion.js): its range reaches the old 6.5 at the top.
+export const MOVE_NOTICE = Object.freeze({ key: 'The stick now moves you on the court', sub: 'Forward is always toward the net. Prefer where you look? Menu › Move toward › Head' });
+export const BLINK_NOTICE = Object.freeze({ key: 'Auto-move now jumps you to the ball with a quick blink', sub: 'Easier on the stomach. Prefer gliding? Menu › Auto-move' });
 
 // First-time defaults.
 //   difficulty 'rookie' (shown as "Beginner"): a first VR session against
@@ -73,7 +91,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // your head looks or where the off-hand controller points; on Assisted you
   // glide back toward the middle after your shot while the stick is idle;
   // seated play lifts the floor to a standing eye height at each spawn.
-  moveDir: 'head',
+  moveDir: 'court', // (round 8; was 'head': see MOVE_NOTICE)
+  moveNotice: false, // (round 8) the one-time note about 'court' is due (a migrated 'head')
   recover: false, // off: motion you didn't ask for is a comfort risk nobody has felt in a headset yet
   stance: 'standing',
   // Your own game (round 4, docs/dev/STATUS.md "VR controls and your own
@@ -93,7 +112,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // menu row, no new key, nothing to migrate: 'auto' and 'on' keep their
   // meaning and glide): 'autoBlink' / 'onBlink' are the same with a blink (a
   // short fade to dark, an instant move, a fade back) instead of the glide.
-  autoMove: 'auto',
+  // Round 8: the blink is the default (version 7, above).
+  autoMove: 'autoBlink',
+  // (round 8) the one-time card about the blink is due (a migrated 'auto')
+  blinkNotice: false,
+  // (round 8) the racket hand was chosen by the player (not just the default)
+  handChosen: false,
   // The coach (round 6, src/game/coach.js): on Easy and Assisted the game
   // learns how you swing (early or late, how often you meet the ball) and
   // moves its help toward you within fixed bounds; 'off' keeps the Play
@@ -103,7 +127,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   eyeHeight: 0,
   reach: 0,
   gripRollDeg: 0,
-  gripPitchDeg: -25,
+  gripPitchDeg: -30, // (round 8; was -25: docs/dev/reports/vr.md "Round 8", item 14)
   gripOffsetMm: 30,
   swingScale: 1.0,
   tossAssist: true,
@@ -186,7 +210,7 @@ export const SETTING_OPTIONS = Object.freeze({
   },
   surface: {
     type: 'choice',
-    label: 'Surface',
+    label: 'Court', // (round 8: one name for it everywhere: "Court")
     choices: [
       { value: 'hard', label: 'Hard' },
       { value: 'clay', label: 'Clay' },
@@ -253,15 +277,18 @@ export const SETTING_OPTIONS = Object.freeze({
     ],
   },
   vignette: { type: 'bool', label: 'Comfort vignette' },
-  moveSpeed: { type: 'range', label: 'Move speed', min: 0.6, max: 1.3, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
+  // (round 8) 100 % = 4 m/s at full tilt; 160 % = 6.4 m/s, about the old 100 %
+  moveSpeed: { type: 'range', label: 'Move speed', min: 0.6, max: 1.6, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   moveDir: {
     type: 'choice',
     label: 'Move toward',
     choices: [
-      { value: 'head', label: 'Where I look' },
-      { value: 'hand', label: 'Where my hand points' },
+      { value: 'court', label: 'Court', blurb: 'Stick forward always runs toward the net, sideways along the baseline, wherever you look.' },
+      { value: 'head', label: 'Head', blurb: 'Stick forward runs where you look.' },
+      { value: 'hand', label: 'Hand', blurb: 'Stick forward runs where your stick hand points.' },
     ],
   },
+  moveNotice: { type: 'bool', label: 'Move notice due' }, // (round 8: kept, never shown as a row)
   recover: { type: 'bool', label: 'Recover to centre (Assisted)' },
   backhand: {
     type: 'choice',
@@ -275,15 +302,20 @@ export const SETTING_OPTIONS = Object.freeze({
   autoMove: {
     type: 'choice',
     label: 'Auto-move',
+    // (round 8: the labels say whether it is on, how it moves you and on which Play styles; the VR
+    // menu's row says it for the style you are on: src/ui/pauseMenu.js autoMoveState)
     choices: [
-      { value: 'auto', label: 'Easy only' },
-      { value: 'autoBlink', label: 'Easy only, blink' },
-      { value: 'on', label: 'Easy & Assisted' },
-      { value: 'onBlink', label: 'Easy & Assisted, blink' },
+      { value: 'auto', label: 'On (glide), Easy' },
+      { value: 'autoBlink', label: 'On (blink), Easy' },
+      { value: 'on', label: 'On (glide), Easy & Assisted' },
+      { value: 'onBlink', label: 'On (blink), Easy & Assisted' },
       { value: 'off', label: 'Off' },
     ],
   },
   splitCue: { type: 'bool', label: 'Split-step tick' },
+  // (round 8: kept, never shown as rows)
+  blinkNotice: { type: 'bool', label: 'Blink notice due' },
+  handChosen: { type: 'bool', label: 'Racket hand chosen' },
   coach: {
     type: 'choice',
     label: 'Coach',
@@ -297,14 +329,14 @@ export const SETTING_OPTIONS = Object.freeze({
   reach: { type: 'range', label: 'Overhead reach', min: 0, max: 1, step: 0.01, format: (v) => (v > 0 ? `${Math.round(v * 100)} cm` : 'Not measured') },
   stance: {
     type: 'choice',
-    label: 'Play',
+    label: 'Seated mode', // (round 8: was "Play: Standing / Seated")
     choices: [
-      { value: 'standing', label: 'Standing' },
-      { value: 'seated', label: 'Seated' },
+      { value: 'standing', label: 'Off' },
+      { value: 'seated', label: 'On' },
     ],
   },
   gripRollDeg: { type: 'range', label: 'Grip roll', min: -45, max: 45, step: 1, format: (v) => signed(v, '°') },
-  gripPitchDeg: { type: 'range', label: 'Racket tilt', min: -30, max: 30, step: 1, format: (v) => signed(v, '°') },
+  gripPitchDeg: { type: 'range', label: 'Racket tilt', min: -50, max: 30, step: 1, format: (v) => signed(v, '°') }, // (round 8: to -50; was -30)
   gripOffsetMm: { type: 'range', label: 'Slide along handle', min: -60, max: 60, step: 2, format: (v) => signed(v, ' mm') },
   swingScale: { type: 'range', label: 'Swing power', min: 0.6, max: 1.2, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   tossAssist: { type: 'bool', label: 'Toss assist' },
@@ -486,6 +518,20 @@ function migrate(stored) {
     else if (n === 1) out.matchLength = 'one';
   }
   delete out.sets;
+  // version 7 (round 8): the blink is Auto-move's default; a stored 'auto' was the old default
+  if (v < 7) {
+    const a = out.autoMove === undefined ? undefined : validateSetting('autoMove', out.autoMove);
+    if (a === undefined || a === 'auto') {
+      out.autoMove = 'autoBlink';
+      if (a === 'auto') out.blinkNotice = true; // (it glided before: say so once)
+    }
+    if (validateSetting('hand', out.hand) === 'left') out.handChosen = true; // (nobody gets left by default)
+  }
+  // version 7 (round 8): the stick's 'court' direction is the default; a stored 'head' cannot be told from the old default
+  if (v < 7 && (out.moveDir === undefined || validateSetting('moveDir', out.moveDir) === 'head')) {
+    if (out.moveDir !== undefined) out.moveNotice = true; // (it ran where you looked: say so once)
+    out.moveDir = 'court';
+  }
   return out;
 }
 

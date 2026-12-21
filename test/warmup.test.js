@@ -418,6 +418,8 @@ test('the Easy lesson never holds anyone: nobody doing anything, it is over in <
   assert.ok(t <= 90, `over after ${t.toFixed(0)} s`);
   assert.ok(maxHeld <= WARMUP.easyIdle.done + 0.2, `the game held at most ${maxHeld.toFixed(1)} s at a time`);
   assert.deepEqual(w.passedSteps, ['serve', 'rally'], 'let through ("Let’s move on"), not ticked as done');
+  assert.equal(w.practise, true, 'round 8: the end card then leads to the ball machine');
+  assert.equal(w.choice, 'drill');
 });
 
 test('skip is a held A / X (0.8 s, a bar fills); a tap does nothing; one hold skips one step; a press from before does not count', () => {
@@ -485,7 +487,7 @@ test('every instruction of both lessons fits the panel: the key line in two line
   // the Easy lesson's key lines are short enough for one line each
   for (const id of EASY_STEPS) assert.ok(easyStepText(id).key.length <= 22, id);
   assert.match(easyStepText('serve').key, /either trigger/);
-  assert.match(easyStepText('rally').key, /green/);
+  assert.match(easyStepText('rally').key, /lights up/); // (round 8: not a colour alone)
   assert.match(easyStepText('done').body, /stick click: the menu, with Play style and Auto-move/);
   assert.match(easyStepText('done', { hand: 'right' }).body, /left stick walks/, 'the stick in one line');
 });

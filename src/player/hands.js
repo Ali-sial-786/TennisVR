@@ -43,10 +43,10 @@
 //     index for the thumb of a fist), within real joint limits;
 //   - the sweatband is a slim band round the wrist (5.8 x 4.2 cm, 7.7 cm
 //     long, tapering 5 % toward the elbow), textured with ribbed towelling
-//     and the event emblem; its forearm hem rolls in to a shallow recessed
-//     dish of skin in shadow (the wrist going on into the band), so looking
-//     down your own forearm you see a towelling cuff, then the knuckles and
-//     the handle, not a white disc.
+//     and the event emblem; its forearm hem rolls in onto the forearm
+//     (round 8: a 13.5 cm cone of skin, widening toward the elbow and fading
+//     out in its vertex alpha through alpha-to-coverage, so the band no
+//     longer ends in an open pipe with a dish of skin inside).
 // The hand frame maps to grip space by (x, y, z) -> (z, -y, x) plus a
 // per-hand offset (palm on the handle / ball in the fingers); the left hand
 // is the right one mirrored in grip x.
@@ -77,7 +77,7 @@
 // gripHandMount(), so it stays on the handle whatever the alignment trims
 // are (see there).
 //
-// Budget per hand: 1 draw call, < 3.5k triangles; one shared 256 x 128
+// Budget per hand: 1 draw call, < 4.5k triangles (round 8: finer palm and fingers, the forearm); one shared 256 x 128
 // sweatband texture (skin samples its white corner); vertex colours carry
 // paint WEIGHTS (palm, nail, shade), the tone comes from uniforms;
 // MeshStandardMaterial lit by the scene's hemisphere + sun like the racket.
@@ -86,6 +86,7 @@ import * as THREE from 'three';
 import { BALL } from '../core/constants.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { paintEmblem } from '../world/branding.js';
+import { addCharShade } from '../character/charShade.js';
 
 // Palm normal in grip space: -X for the right hand, +X for the left.
 export const palmSign = (hand) => (hand === 'left' ? 1 : -1);
@@ -174,7 +175,8 @@ const PALMAR = V(0, 0, -1);
 // The palm loft: wrist (inside the band) to just short of the knuckle line.
 const PALM_Y0 = -0.014;
 const PALM_ROWS = 11;
-const PALM_COLS = 18;
+const PALM_COLS = 24; // (18 before round 8: faceted at a hand's length from the eye)
+const FINGER_COLS = 14; // around a finger or the thumb (10 before round 8)
 const knuckleY = (x) => {
   // the knuckle line through the four MCPs, flat beyond the ends
   const k = FINGERS;
@@ -207,15 +209,6 @@ const BAND_PROFILE = [
   [-0.07, 0.765],
 ];
 const BAND_EDGE_Y = 0.0068; // where skin meets the band (a soft contact shadow there)
-// Inside the forearm hem: a shallow dish of skin in shadow (the wrist going
-// on into the band, seen from behind) closing the band. [y, scale, shade]
-const BAND_DISH = [
-  [-0.07, 0.765, 0.44],
-  [-0.0693, 0.68, 0.34],
-  [-0.0681, 0.52, 0.27],
-  [-0.0672, 0.3, 0.23],
-];
-const BAND_DISH_Y = -0.0669;
 
 // Where the hand frame sits in grip space (hand point p maps to
 // (p.z + t.x, -p.y + t.y, p.x + t.z)), and the palm's hollow.
@@ -327,7 +320,7 @@ class Part {
   // paint: {p, n, s}; skin: [boneA, boneB, weightA]
   vert(pos, paint, u, v, skin = ROOT_SKIN) {
     this.p.push(pos.x, pos.y, pos.z);
-    this.c.push(paint.p, paint.n, paint.s);
+    this.c.push(paint.p, paint.n, paint.s, paint.a === undefined ? 1 : paint.a);
     this.uv.push(u, v);
     this.sk.push(skin[0], skin[1], skin[2]);
     return this.p.length / 3 - 1;
@@ -483,20 +476,42 @@ function bandPart() {
   return part.normals();
 }
 
-// The band's forearm end: a shallow dish of skin in shadow inside the hem.
-function dishPart() {
+// The forearm (round 8; it replaced the shallow dish of skin that closed the
+// band's hem, which read as a hollow pipe with a dish inside): a cone of
+// skin from inside the band FOREARM.length toward the elbow, widening as a
+// forearm does, rigid on the wrist (bone 0) and fading out toward the elbow
+// in its vertex alpha (the material's alpha-to-coverage: MSAA is on in the
+// headset). [y, scale of the band's section, alpha, shade]; FOREARM.cols
+// around: ~160 triangles.
+export const FOREARM = Object.freeze({
+  cols: 16,
+  length: 0.135, // m beyond the band's hem
+  profile: Object.freeze([
+    [-0.06, 0.8, 1, 0.7],
+    [-0.072, 0.83, 1, 0.82],
+    [-0.095, 0.9, 1, 0.95],
+    [-0.125, 0.98, 0.85, 1],
+    [-0.165, 1.05, 0.4, 1],
+    [-0.205, 1.1, 0, 1],
+  ]),
+});
+function forearmPart() {
   const part = new Part();
   part.flip = true;
-  const { a, b, cx, cz, n, cols } = BAND;
-  for (const [y, k, sh] of BAND_DISH) {
+  const { a, b, cx, cz, n } = BAND;
+  const cols = FOREARM.cols;
+  for (const [y, k, al, sh] of FOREARM.profile) {
     for (let j = 0; j < cols; j++) {
       const th = (j / cols) * Math.PI * 2;
-      part.vert(V(cx + a * k * seN(Math.cos(th), n), y, cz + b * k * seN(Math.sin(th), n)), paint(0.15, 0, sh), SKIN_UV[0], SKIN_UV[1]);
+      const cs = Math.cos(th);
+      const sn = Math.sin(th);
+      // the inside of the forearm (palm side, -z) a little lighter, like the palm
+      const pt = paint(0.35 * smooth(-sn * 1.2), 0, sh);
+      pt.a = al;
+      part.vert(V(cx + a * k * seN(cs, n), y, cz + b * k * 0.92 * seN(sn, n)), pt, SKIN_UV[0], SKIN_UV[1]);
     }
   }
-  part.grid(0, BAND_DISH.length, cols, true);
-  const apex = part.vert(V(cx, BAND_DISH_Y, cz), paint(0.15, 0, 0.21), SKIN_UV[0], SKIN_UV[1]);
-  part.fan((BAND_DISH.length - 1) * cols, cols, apex);
+  part.grid(0, FOREARM.profile.length, cols, true);
   return part.normals();
 }
 
@@ -1028,9 +1043,9 @@ function rigPose(P) {
 // The mesh in the bind pose, in grip space, with the skin attribute
 // (boneA, boneB, weightA).
 function buildGeometry(hand, kind, bind) {
-  const parts = [palmPart(CUP[kind]), bandPart(), dishPart()];
+  const parts = [palmPart(CUP[kind]), bandPart(), forearmPart()];
   for (const ch of poseChains(bind)) {
-    const opts = ch.web ? { cols: 8, interior: ch.interior, nail: false, depth: ch.depth, web: true } : { cols: 10, interior: ch.interior, thumb: !!ch.thumb };
+    const opts = ch.web ? { cols: 8, interior: ch.interior, nail: false, depth: ch.depth, web: true } : { cols: FINGER_COLS, interior: ch.interior, thumb: !!ch.thumb };
     parts.push(tubePart(ch.J, ch.rad, ch.S, ch.bones, opts));
   }
   let nv = 0;
@@ -1038,7 +1053,7 @@ function buildGeometry(hand, kind, bind) {
   for (const p of parts) (nv += p.p.length / 3), (ni += p.idx.length);
   const pos = new Float32Array(nv * 3);
   const nrm = new Float32Array(nv * 3);
-  const col = new Float32Array(nv * 3);
+  const col = new Float32Array(nv * 4);
   const uv = new Float32Array(nv * 2);
   const sk = new Float32Array(nv * 3);
   const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
@@ -1059,10 +1074,8 @@ function buildGeometry(hand, kind, bind) {
       nrm[(vo + i) * 3] = mx * p.n[i * 3 + 2];
       nrm[(vo + i) * 3 + 1] = -p.n[i * 3 + 1];
       nrm[(vo + i) * 3 + 2] = p.n[i * 3];
-      for (let k = 0; k < 3; k++) {
-        col[(vo + i) * 3 + k] = p.c[i * 3 + k];
-        sk[(vo + i) * 3 + k] = p.sk[i * 3 + k];
-      }
+      for (let k = 0; k < 3; k++) sk[(vo + i) * 3 + k] = p.sk[i * 3 + k];
+      for (let k = 0; k < 4; k++) col[(vo + i) * 4 + k] = p.c[i * 4 + k];
       uv[(vo + i) * 2] = p.uv[i * 2];
       uv[(vo + i) * 2 + 1] = p.uv[i * 2 + 1];
     }
@@ -1080,7 +1093,7 @@ function buildGeometry(hand, kind, bind) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 4)); // (paint weights, and the forearm's fade in alpha)
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setAttribute('handSkin', new THREE.BufferAttribute(sk, 3));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
@@ -1411,6 +1424,9 @@ export class HandRig {
 function handMaterial(rig, tone) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: handTexture(), roughness: 0.64, metalness: 0 });
   mat.name = 'hand';
+  // the forearm's fade (vertex alpha) through MSAA coverage: no blending,
+  // no sorting, the rest of the hand at alpha 1 is fully opaque (round 8)
+  mat.alphaToCoverage = true;
   const cols = toneColors(tone);
   const u = {
     uHandBones: { value: rig.bones },
@@ -1435,10 +1451,11 @@ function handMaterial(rig, tone) {
       .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;')
       .replace(
         '#include <color_fragment>',
-        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;',
+        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\ndiffuseColor.a *= vColor.a;',
       );
+    addCharShade(shader); // round 8: the session's shade on your hands (no rim)
   };
-  mat.customProgramCacheKey = () => 'tvr-hand-skin-1';
+  mat.customProgramCacheKey = () => 'tvr-hand-skin-2';
   return mat;
 }
 

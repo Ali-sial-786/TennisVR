@@ -129,9 +129,11 @@ const SCENARIOS = {
     }
   },
 
+  // (assist=full: on Easy a perfect scripted player rallies ~20 shots a point, too long for these waits;
+  // Easy itself is covered by the firstPerson and fakexr scenarios and tools/xr-emu.mjs --only easy)
   // RobotHuman on the near side through the real human pipeline, broadcast view
   async robot(browser) {
-    const { page, problems } = await open(browser, '/?nopanel&debug&robot=1&seed=5');
+    const { page, problems } = await open(browser, '/?nopanel&debug&robot=1&seed=5&assist=full');
     await freezeOn(page, `(e) => e.type === 'hit' && e.human && !e.serve`, 90000);
     await shot(page, 'robot-hit');
     await resume(page);
@@ -274,7 +276,7 @@ const SCENARIOS = {
   // a whole match through the robot, fast-forwarded: the summary card and
   // the scoreboard's summary line appear at match point
   async summary(browser) {
-    const { page, problems } = await open(browser, '/?nopanel&debug&robot=1&seed=9&speed=16&mode=match');
+    const { page, problems } = await open(browser, '/?nopanel&debug&robot=1&seed=9&speed=16&mode=match&assist=full');
     await freezeOn(page, `(e) => e.type === 'matchOver'`, 240000);
     await page.waitForTimeout(400);
     const r = await page.evaluate(() => {
@@ -509,7 +511,7 @@ const SCENARIOS = {
 
   // minutes of fast-forwarded play: no errors, points keep coming, score advances
   async soak(browser) {
-    for (const url of ['/?nopanel&debug&seed=9&speed=8', '/?nopanel&debug&robot=1&seed=9&speed=8&mode=match']) {
+    for (const url of ['/?nopanel&debug&seed=9&speed=8', '/?nopanel&debug&robot=1&seed=9&speed=8&mode=match&assist=full']) {
       const { page, problems } = await open(browser, url);
       const p0 = await page.evaluate(() => window.__tvr.game.stats.points);
       await page.waitForTimeout(SOAK * 1000);

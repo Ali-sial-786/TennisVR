@@ -500,6 +500,8 @@ test('every round of every event: the right format by default, an opponent of th
   }
   assert.equal(EVENTS[0].formats.qf, 'tiebreak');
   assert.deepEqual(EVENTS.slice(1).map((e) => e.formats.qf), ['quick', 'quick', 'quick']);
-  assert.ok(EVENTS.every((e) => e.formats.sf === 'quick' && e.formats.f === 'one'));
+  // the Club Open is a first-timer's event: two tiebreaks and a Quick final, about 25 minutes to a first trophy
+  assert.deepEqual(EVENTS[0].formats, { qf: 'tiebreak', sf: 'tiebreak', f: 'quick' });
+  assert.ok(EVENTS.slice(1).every((e) => e.formats.sf === 'quick' && e.formats.f === 'one'));
   assert.deepEqual(EVENTS.map((e) => e.surface), ['hard', 'clay', 'grass', 'hard']);
 });

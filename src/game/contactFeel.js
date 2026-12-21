@@ -64,9 +64,10 @@ export const FEEL = {
   alpha: [-150, 400], // ... nor speeds up or slows faster than this (rad/s^2)
   bounceY: 0.06, // m: before the bounce the offset's horizontal part stays within this
   mid: true, // the target: the strings half a frame after the forecast contact (else at the first frame end after it)
-  lateralEnd: 30, // m/s^2: the lateral bound in the last endT[1] s (from FEEL.lateral at endT[0])
+  lateralEnd: 90, // m/s^2: the lateral bound in the last endT[1] s (from FEEL.lateral at endT[0]: see the header)
   endT: [0.12, 0.05],
-  bed: [0.12, 0.09], // m: the hit frame draws the ball on the string bed within this of its centre (along the racket, across)
+  bed: [0.12, 0.09], // m: the hit frame draws the ball on the string bed within this of its centre (along the racket, across) ...
+  jump: 0.3, // m: ... but never further than this from where its approach was taking it (no teleport: a wild miss turns short of the strings)
 };
 
 const BED = RACKET.stringBed.halfThickness + BALL.radius; // the ball's centre off the strings' plane
@@ -105,7 +106,8 @@ const G_VX = 13; // 13..15 the racket's linear velocity now
 const G_PURE = 16; // 1: the racket does not turn (a pure translation)
 const G_OWN = 17; // 1: the ball's future from its own flight (no landing prediction)
 const G_ACC = 18; // 1: with its acceleration (0: the floating toss)
-const N_G = 20;
+const G_HD = 19; // _headDist's result
+const N_G = 22;
 
 const _p = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -176,6 +178,30 @@ export class ContactFeel {
     out.y = HEAD_CENTER_Y + uy * ea;
     out.z = face < 0 ? -BED : BED;
     return out.applyMatrix4(matrix);
+  }
+
+  // The hit frame: the strings' point (bedPoint, into strings: the flash and
+  // the sound) and where the ball is drawn (into drawn): there, or at most
+  // FEEL.jump from where its approach was taking it.
+  hitPoints(matrix, face, strings, drawn) {
+    this.bedPoint(matrix, face, strings);
+    drawn.copy(strings);
+    const d = this.d;
+    const dt = this.f[F_DT];
+    if (d[6] < 2 || !(dt > 0)) return;
+    const ex = d[0] + d[3] * dt;
+    const ey = d[1] + d[4] * dt;
+    const ez = d[2] + d[5] * dt;
+    const jx = strings.x - ex;
+    const jy = strings.y - ey;
+    const jz = strings.z - ez;
+    const j = Math.sqrt(jx * jx + jy * jy + jz * jz);
+    if (j <= FEEL.jump) return;
+    const k = FEEL.jump / j;
+    drawn.x = ex + jx * k;
+    drawn.y = ey + jy * k;
+    drawn.z = ez + jz * k;
+    this.counts.short = (this.counts.short || 0) + 1;
   }
 
   // Forget the offset (a hit, a new ball, nothing in play).
@@ -326,14 +352,14 @@ export class ContactFeel {
     G[G_G1] = g1;
   }
 
-  // The ball (G[G_BX..]) to the carried head centre (m).
+  // The ball (G[G_BX..]) to the carried head centre (m), into G[G_HD].
   _headDist() {
     const G = this.g;
     const Q = this._q;
     const dx = G[G_BX] - Q[6];
     const dy = G[G_BX + 1] - Q[7];
     const dz = G[G_BX + 2] - Q[8];
-    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    G[G_HD] = Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
 
   // Easy's zone test (easyHit.js test: the zone, its window, an early
@@ -453,7 +479,8 @@ export class ContactFeel {
       // an early swing's wait (easyHit: after the zone and its window): the ball's closest approach to the head
       let ew = false;
       if (early >= 0) {
-        const d = this._headDist();
+        this._headDist();
+        const d = G[G_HD];
         if (!takeable || sec > early) early = -1; // (not takeable, or the wait is over: easyHit lets it go)
         else if (d > dPrev && dPrev <= snapLim) ew = true;
         dPrev = d;
@@ -480,7 +507,8 @@ export class ContactFeel {
         prevB = Infinity;
         this._zoneGap(C);
         let g = G[G_GAP];
-        const ddd = this._headDist();
+        this._headDist();
+        const ddd = G[G_HD];
         if (ddd > snapLim) g = Infinity;
         if (C.closest) {
           // (round 7: the ball in the zone is taken where the strings come nearest it, waiting at most C.wait)
@@ -547,7 +575,8 @@ export class ContactFeel {
         // the grown hand / racket part of the zone, or near the head centre however it hangs
         prev = Infinity;
         const held = Q[7] >= head.y - C.hipBelowEyes || head.z - Q[8] >= C.inFront;
-        let gb = this._headDist() - C.blockStrings;
+        this._headDist();
+        let gb = G[G_HD] - C.blockStrings;
         if (held) {
           this._zoneGap(C);
           const g1 = G[G_G1] - C.blockGrow;
@@ -778,7 +807,9 @@ export function feelStep(feel, game, humanInput) {
     game.ballInPlay &&
     game.ballHeld === null &&
     !!game.ball.active &&
-    ((game.state === 'live' && game.lastHitBy !== NEAR) || (game.state === 'toss' && game.server === NEAR && !!game._hang && game._hang.phase === 'float'));
+    ((game.state === 'live' && game.lastHitBy !== NEAR) ||
+      // your own toss once Easy may take it (game.js _easyContact: floating, or near the top of its rise)
+      (game.state === 'toss' && game.server === NEAR && !!game._hang && (game._hang.phase === 'float' || (game._hang.phase === 'rise' && game.stateTime > 0.25 && game.ball.state.velocity.y < 1))));
   let C = null;
   if (coming) {
     const base = game.assistCfg.contact;

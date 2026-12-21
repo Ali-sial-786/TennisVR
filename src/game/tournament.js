@@ -40,7 +40,7 @@ export const BEST_WORDS = Object.freeze(['quarter-final', 'semi-final', 'final',
 // The four events. formats: each round's match length (score.js FORMATS);
 // you can change it before a match (the menu), the simulated matches use these.
 export const EVENTS = Object.freeze([
-  Object.freeze({ id: 'club', name: 'Club Open', level: 'rookie', levelLabel: 'Beginner', surface: 'hard', formats: Object.freeze({ qf: 'tiebreak', sf: 'quick', f: 'one' }) }),
+  Object.freeze({ id: 'club', name: 'Club Open', level: 'rookie', levelLabel: 'Beginner', surface: 'hard', formats: Object.freeze({ qf: 'tiebreak', sf: 'tiebreak', f: 'quick' }) }),
   Object.freeze({ id: 'city', name: 'City Championship', level: 'club', levelLabel: 'Club', surface: 'clay', formats: Object.freeze({ qf: 'quick', sf: 'quick', f: 'one' }) }),
   Object.freeze({ id: 'national', name: 'National Masters', level: 'pro', levelLabel: 'Pro', surface: 'grass', formats: Object.freeze({ qf: 'quick', sf: 'quick', f: 'one' }) }),
   Object.freeze({ id: 'grand', name: 'TennisVR Grand Final', level: 'legend', levelLabel: 'Legend', surface: 'hard', formats: Object.freeze({ qf: 'quick', sf: 'quick', f: 'one' }) }),

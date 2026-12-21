@@ -907,15 +907,30 @@ export class MissTracker {
 // your hitting plane (TIMING.ahead m in front of your head; if you meet it
 // before that, when it would have, from its speed at the contact); your
 // swing's is the middle of its fastest part (the frames within
-// TIMING.peakShare of its peak head speed toward the net, relative to your body, in
+// TIMING.peakShare of its peak head speed relative to your body, in
 // TIMING.before s before the ball's moment to TIMING.after after it). The
 // swing is followed past the contact (TIMING.follow s): a late swing that the
 // zone still caught has its fastest part after the contact. The error is
 // swing - ball (+: late). Not the closest pass of the racket head by the
 // ball's path: a head running toward the net along the path meets it at some
 // time offset wherever it is, so that measure says nothing about timing.
+//
+// Round 7 (docs/dev/reports/easy-mode.md): which motion is the swing. Round 6
+// counted the head's speed TOWARD THE NET, and only while that was over 30 %
+// of it: a sideways chop (across the body, 15-35 deg forward) dropped in and
+// out of it and read ~100 ms early (a 200 ms-late chopper got 19 ms of shift,
+// a late driver 127), and an upward swing counted only its small forward
+// part. Counting the speed in any direction instead picks up the take-back,
+// which a hurried beginner makes as fast as the swing and often sideways or
+// up (measured: the standard novice then read 80 ms early, sd 140 ms). So a
+// frame counts with the head's FULL speed whenever at least TIMING.minFwd of
+// it is toward the net: a drive, a push, a chop across, an upward swing all
+// move somewhat forward through the ball; a take-back moves back or out.
+// Measured (measured - scripted, median / sd): standard -32 / 42 ms, chopper
+// -48 / 101, lobber -28 / 73, 200 ms-late chopper -44 / 36, late lobber -32
+// / 141, late200 -31 / 34 (round 6: -25 / 34; the chopper -109 / 175).
 // Numbers only (typed arrays): nothing allocates.
-export const TIMING = Object.freeze({ ahead: 0.32, before: 0.5, after: 0.45, follow: 0.35, peakShare: 0.85, ring: 200 });
+export const TIMING = Object.freeze({ ahead: 0.32, before: 0.5, after: 0.45, follow: 0.35, peakShare: 0.85, ring: 200, minFwd: 0.2 });
 
 const T_ON = 0;
 const T_TB = 1; // the ball's moment (game time; -1: not yet)
@@ -930,7 +945,7 @@ const T_DT = 8; // ... and its step
 export class TimingProbe {
   constructor() {
     this._m = new Float64Array(9);
-    this._r = new Float64Array(TIMING.ring * 2); // t, forward head speed
+    this._r = new Float64Array(TIMING.ring * 2); // t, the head's speed when it counts (see the header)
     this.now = new Float64Array(1); // the frame's game time, written before frame() (no double crosses the call)
     this.err = NaN; // the last result (s, + late; NaN: no swing at that ball)
     this.peak = 0; // ... its peak head speed (m/s)
@@ -972,8 +987,7 @@ export class TimingProbe {
     const i = m[T_I] * 2;
     const R = this._r;
     R[i] = t;
-    const fwd = -v.z * away;
-    R[i + 1] = fwd > 0.3 * sp ? fwd : 0; // the head's speed toward the net (a take-back, the return to ready or a sideways wave are not the swing)
+    R[i + 1] = -v.z * away >= TIMING.minFwd * sp ? sp : 0; // (round 7: see the header)
     m[T_I] = (m[T_I] + 1) % TIMING.ring;
     if (m[T_N] < TIMING.ring) m[T_N]++;
     if (m[T_END] < 0 && m[T_TB] < 0) {

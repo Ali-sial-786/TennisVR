@@ -85,7 +85,7 @@ covers the migration and the legacy URL value.
 
 | event | level | home court | QF | SF | F |
 | --- | --- | --- | --- | --- | --- |
-| Club Open | Beginner | hard | Tiebreak to 7 | Quick | One set |
+| Club Open | Beginner | hard | Tiebreak to 7 | Tiebreak to 7 | Quick |
 | City Championship | Club | clay | Quick | Quick | One set |
 | National Masters | Pro | grass | Quick | Quick | One set |
 | TennisVR Grand Final | Legend | hard | Quick | Quick | One set |

@@ -142,3 +142,124 @@ to the bit through the session path; night's shadow under the ball, the
 green cue over the floor; golden's shadow under the ball in the shade), the
 setting (validation, storage, `?time=`, an unknown value is Day) and the
 menu row.
+
+### Budget (measured)
+
+`tools/shoot.mjs --only time`, renderer.info on one frozen rally frame of
+the exhibition (hard court, broadcast camera, both players, ball, boards),
+switching through the sessions on the same frame; the Performance tier on
+its own page (`&graphics=performance`: the light venue). Draws and
+triangles are per view (three counts each eye in a headset: double them).
+
+| | Day | Golden hour | Night |
+|---|---|---|---|
+| draws, Quality / Balanced (full venue) | 16 | 16 (+0) | 17 (+1: the glow) |
+| triangles | 120,338 | 120,338 | 120,394 (+56) |
+| draws, Performance (light venue) | 17 | 17 (+0) | 18 (+1) |
+| triangles, Performance | 79,774 | 79,774 | 79,802 (+28: 14 halos) |
+| programs (all sessions, after the warm-up) | 27 | 27 | 27 |
+| scene textures | 31 | 31 | 31 |
+
+- Programs 26 → 27 in every session: the glow's (compiled at the warm-up,
+  hidden until night). The sky, court, venue and crowd keep one program
+  each (their keys moved to `-v5/-v6`: the session code is in the same
+  program, behind a uniform branch). Shader links during a switch: **0**.
+- Textures: +1, the four-lobe player shadow, 64 × 64 RGBA without mipmaps
+  = **16 kB** in every session (uploaded at the warm-up). The stars, the
+  glow, the half-space and the night pool are analytic: no texture.
+- A switch (`applySetting('time')`, 2D page): **0.1-0.3 ms** of script,
+  **0 links, 0 kB uploaded** (the counter saw only three's 12 × 12 bone
+  textures of the frames around it). In the headset it runs behind the
+  0.15 s fade-out and the 0.25 s fade-in a surface change uses.
+- Day's draw calls equal the tree before (the stills: 7 / 7 on the same
+  frozen view; the glow is hidden, so it is not drawn).
+- Per frame: nothing new on the CPU at Day; at golden / night the two player
+  shadows go through playerShadow.js (a few multiplies, no allocation).
+- GPU per pixel: the court and the venue add one uniform branch at Day; at
+  golden hour a dot product and a clamp per pixel; at night the pool and
+  fall-off (two smoothsteps); the crowd's are per vertex; the sky's stars a
+  three-hash cell test on the open sky (skipped where uStars is 0); the glow
+  is 28 additive quads high on the roof edges.
+
+### Ball contrast (measured)
+
+`r7/tools/contrast.mjs` (session scratchpad): per session x surface, the
+game frozen, the players and UI hidden, the ball at its true size, its
+normal glow and no shadow at the far baseline (24 m), seen from the near
+baseline eye (0, 1.7, 12.3) through a 2.2° lens (the shading per pixel is the
+headset's; only the magnification differs), rendered with and without the
+ball. Lit side = 85th percentile of the ball pixels' luminance; background
+= median of an annulus 1.7-3.2 ball radii round it (the crowd band: the
+whole 1.15 m window, and its brightest 10 %: a light shirt right behind the
+ball); luminance from the sRGB pixels, linearised, Rec. 709 weights.
+**Weber contrast** (L_ball − L_bg) / L_bg; Michelson after the slash.
+
+| session | surface | court (through the net) | back wall | crowd band | crowd, its brightest 10 % | sky | worst |
+|---|---|---|---|---|---|---|---|
+| Day | hard | 7.84 / 0.80 | 88.9 / 0.98 | 60.2 / 0.97 | 1.92 | 1.29 / 0.39 | **1.29** (sky) |
+| Day | clay | 3.11 / 0.61 | 70.2 / 0.97 | 58.4 / 0.97 | 1.92 | 1.29 / 0.39 | **1.29** (sky) |
+| Day | grass | 4.33 / 0.68 | 89.6 / 0.98 | 68.1 / 0.97 | 1.92 | 1.30 / 0.39 | **1.30** (sky) |
+| Golden hour | hard | 14.67 / 0.88 | 86.8 / 0.98 | 52.1 / 0.96 | 1.68 | 1.77 / 0.47 | **1.68** (crowd) |
+| Golden hour | clay | 4.54 / 0.69 | 65.1 / 0.97 | 48.2 / 0.96 | 1.68 | 1.76 / 0.47 | **1.68** (crowd) |
+| Golden hour | grass | 8.04 / 0.80 | 85.7 / 0.98 | 54.2 / 0.96 | 1.68 | 1.77 / 0.47 | **1.68** (crowd) |
+| Night | hard | 8.43 / 0.81 | 84.3 / 0.98 | 206.6 / 0.99 | 10.1 | 22.5 / 0.92 | **8.43** (court) |
+| Night | clay | 3.79 / 0.66 | 69.1 / 0.97 | 199.7 / 0.99 | 10.1 | 22.4 / 0.92 | **3.79** (court) |
+| Night | grass | 4.95 / 0.71 | 88.2 / 0.98 | 237.1 / 0.99 | 10.1 | 22.5 / 0.92 | **4.95** (court) |
+
+- Night's worst case (3.79, clay) is 2.9x Day's worst (1.29, the sky), and
+  at night every background is at least Day's for the same surface. Golden
+  hour's worst (1.68, a light shirt behind the ball) is also above Day's.
+- The help (the ball's emissive floor 0.32 → 0.36 golden / 0.42 night),
+  measured by the same tool with Day's floor: night court 7.63 / 3.39 / 4.47
+  → 8.43 / 3.79 / 4.95, night sky 20.0 → 22.5, golden court 14.2 / 4.38 /
+  7.79 → 14.7 / 4.54 / 8.04, golden bright crowd 1.58 → 1.68. The ball's lit
+  side's luminance stays 0.79-0.90 (linear) in every session.
+- The far-ball legibility scaling (presenter, VR only) is unchanged; it
+  multiplies the pixel count, not the contrast.
+
+The ball's colours as rendered (mean of its pixels, against the wall) and
+CIELAB ΔE76: Easy's "swing now" green against the drill's lit target
+(`#d9f23e`, unlit) and against the ball at rest:
+
+| session | ball at rest | "in reach" warm glow | "swing now" green | ΔE now–target | ΔE now–rest |
+|---|---|---|---|---|---|
+| Day | (174, 193, 71) | (228, 238, 79) | (177, 244, 86) | 17-19 | 27-29 |
+| Golden hour | (191, 192, 64) | (230, 237, 71) | (164, 244, 85) | 21-23 | 36 |
+| Night | (178, 200, 77) | (226, 237, 80) | (169, 244, 87) | 20-21 | 26-27 |
+
+(With Day's green at golden hour the warm sun pulled it to ΔE 12-13 from
+the target: hence golden's bluer cue.) The warm "in reach" glow sits at
+ΔE 8-9 from the lit target in every session, Day included, as before.
+
+### Screens and readability
+
+The scoreboard (with the side board baked into it) and the speed display are unlit (`toneMapped:
+false`): at night they read as LED panels against the dark; they run at 0.88
+of their colour there so the 5.6 m board is not the glare in the view.
+The VR menu, the callouts and the cards are unchanged (their dark panels
+already sit well on a night scene; checked in the fake-XR menu shots). At
+golden hour nothing is brighter than the boards, so they are as at Day.
+
+### Screenshots
+
+`tools/shoot.mjs --only time` → `shots/r7-night/` (session scratchpad):
+`time-{day,golden,night}-fp-{hard,clay,grass}-incoming.png` (the robot's
+eyes, an incoming ball), `time-*-exh-rally.png` (the broadcast camera),
+`time-*-fakexr-menu.png` (Sound & display with the Time of day row),
+`time-*-performance.png` (the light venue). Day before / after stills:
+`r7/shots/stills/day-{0..3}-{a,b}.png` (identical).
+
+### What only a headset can settle
+
+- Glare: whether the floodlight halos (soft, below white) and the stars
+  (2 px, dim) cause god rays or ghosting in Quest 3's pancake lenses against
+  the 2.4 % sky, and whether the night sky should be lifted a little more.
+- Whether the night stands are too dim or too bright at the panel's real
+  contrast and brightness (they were tuned on a monitor), and how the far
+  stand's dark top rows read with the head turning.
+- Whether golden hour's shade edge across the court is a pleasant cue or a
+  distraction as the ball crosses it at speed, and whether the opponent,
+  lit by the low sun even when standing in the shade (characters are not
+  shaded per position; only their shadows are), looks wrong.
+- The comfort of the switch: a 0.4 s fade for a day-to-night jump in
+  brightness.

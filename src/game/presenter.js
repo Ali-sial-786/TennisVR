@@ -397,6 +397,7 @@ export class Presenter {
     this._snapDur = SNAP.base; // ... the ease's length (snapEaseTime)
     this._snapAt = new THREE.Vector3(); // the strings at the contact (where the flash and the sound are)
     this._snapDir = new THREE.Vector3(); // the ball's way out (unit; zero: unknown)
+    this._snapFrom = new THREE.Vector3(); // where the hit frame drew the ball (round 7: on the strings, or short of them: contactFeel.js FEEL.jump)
     this._snapAlong = 0; // how far along it the drawn ball was last frame (m past the strings)
     this.feel = new ContactFeel(); // Easy (round 7): the drawn ball comes onto your strings before the hit (contactFeel.js)
     this._feelOff = new THREE.Vector3();
@@ -683,7 +684,7 @@ export class Presenter {
         // never behind the strings along its way out, never back toward you
         // (a ball too slow for the longest ease waits at its last place instead)
         const D = this._snapDir;
-        const along = (pos.x - this._snapAt.x) * D.x + (pos.y - this._snapAt.y) * D.y + (pos.z - this._snapAt.z) * D.z;
+        const along = (pos.x - this._snapFrom.x) * D.x + (pos.y - this._snapFrom.y) * D.y + (pos.z - this._snapFrom.z) * D.z;
         const min = this._snapT > 0 ? Math.max(0, this._snapAlong) : 0;
         if (along < min) pos.addScaledVector(D, min - along);
         this._snapAlong = along < min ? min : along;
@@ -966,11 +967,11 @@ export class Presenter {
           if (onStrings) {
             const rq = game.racket.pose;
             const face = e.face || (_lu.subVectors(e.position, rq.position).dot(_lf.set(0, 0, 1).applyQuaternion(rq.quaternion)) < 0 ? -1 : 1);
-            this.feel.bedPoint(rq.matrix, face, this._snapAt); // (where its drawn approach was taking it, on the bed)
-          }
+            this.feel.hitPoints(rq.matrix, face, this._snapAt, this._snapFrom); // (where its drawn approach was taking it, on the bed)
+          } else this._snapFrom.copy(this._snapAt);
           if (e.human && game.nearIsHuman && (e.snap || onStrings)) {
             // Easy: draw the ball leaving your strings (SNAP)
-            if (onStrings) this._snap.subVectors(this._snapAt, game.ball.state.position);
+            if (onStrings) this._snap.subVectors(this._snapFrom, game.ball.state.position);
             else this._snap.copy(e.snap);
             const v = e.velocity;
             const sp = v ? v.length() : 0;
@@ -1287,6 +1288,8 @@ export class Presenter {
   keepCardForLater() {
     const cur = this.callout.current;
     if (cur && cur.card && cur.card.footer) this._pendingCard = cur.card;
+    // (round 7) the ball machine's first-ball instruction, up or waiting: shown again once the menu closes (_drillIntro)
+    if ((cur && cur.text === DRILL_INTRO.key) || this.callout.queue.some((q) => q.text === DRILL_INTRO.key)) this._drillIntroDue = true;
   }
 
   // A practice that is being left without its card (the warm-up switching

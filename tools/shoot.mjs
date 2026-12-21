@@ -788,6 +788,9 @@ const SCENARIOS = {
         [i, variant],
       );
       await waitFor(page, `(t) => t.warmup._shown.step === '${id}' && t.warmup._shown.phase === '${variant === 'success' ? 'success' : 'try'}' && !t.warmup.dirty`, FAKE_WAIT);
+      // (round 7) a step that switches the practice mode respawns you behind a fade: freezing
+      // mid-fade shot a black frame (easy-3-done-xr). Wait for the spawn and the fade to be over.
+      await waitFor(page, `(t) => { const s = t.xrShell; const f = s && s.fade; return (!s || s.spawnPhase === 'idle') && (!f || f.isClear) && !(t.game && t.game.spawnRequest); }`, FAKE_WAIT);
       await page.evaluate((variant) => {
         const t = window.__tvr;
         const w = t.warmup;
@@ -943,7 +946,7 @@ const SCENARIOS = {
         wrap('texImage2D');
         wrap('texSubImage2D');
         const start = t.settings.time;
-        await new Promise((r) => setTimeout(r, 1500)); // the frozen frame settles (the hit's flash, a callout)
+        await new Promise((r) => setTimeout(r, 7000)); // the frozen frame settles (the hit's flash, a callout, the bounce marks fading on their own clock)
         await frame();
         const out = { start, programs0: t.renderer.info.programs.length, rows: [] };
         for (const time of [...times, start]) {

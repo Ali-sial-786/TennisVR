@@ -125,3 +125,77 @@ hand weights compared every frame against the code before the pass, both bodies,
 - Now ~8-11 B per call (the guard replays seed 5 plus 150 s of seed 2: < 48 B), from ~2.0-2.3 KB; what is left is rare code still
   running unoptimised (a knee lift in a deep lunge, scripted steps, a stroke's curves when the contact moves). 23.7 us per update vs
   25.0 before (same replay, medians of 4 alternating runs).
+
+## Round 8 (art pass: shade, rim, serve, run, hands)
+
+Presentation only: the pinned fingerprints (test/assist.test.js) and the
+motion guarantees (characterMotion, life: racket at the ball 0.0 mm at every
+contact, planted feet, joint limits, hand and racket speeds) pass unchanged.
+Renders in the session scratchpad `shots/r8-art/` (`before*` = tree c70cf0e).
+
+- **The session's shade on the players (item 3)**: `charShade.js`
+  `addCharShade`, in the onBeforeCompile of the body (bodyMesh.js), the far
+  racket, your hands (src/player/hands.js) and your racket
+  (src/racket/racketModel.js): golden hour's half-space (timeOfDay.js
+  TOD_GLSL, the same uniform objects world.setTime writes:
+  src/world/todUniforms.js) multiplies the DIRECT light per fragment from its
+  world position, so a player walking into the stands' shade goes in legs
+  first. Behind `todOn()`: at Day the shaders compute what they did (the
+  shade term is not run). `cmp-near.png` (the near player at golden hour now
+  in the shade the court is in), `cmp-fp-golden.png` (your hand). Programs:
+  the same count, new keys (`tvr-body-shade-1`, `far-racket-v3`,
+  `tvr-hand-skin-2`, `tennis-racket-v2`).
+- **Rim and occlusion (item 4)**: in the body's onBeforeCompile a sky rim,
+  pow(1 − N·V, 3) x 0.35 x the hemisphere's sky colour (three's own
+  `hemisphereLights[0].skyColor`: no uniform), 0.55x from below, x 0.5 at
+  night (a floodlit backlight); additive light, so the dark shorts and hair
+  get it too: at 24 m the far player's shorts and arms now have a light edge
+  against the navy windscreen (`cmp-far24-zoom.png`, `cmp-far24.png`). None on
+  your hands or rackets. Baked occlusion: `limbOcclusion` darkens the inner
+  faces of the upper arms and thighs to x0.8 at the joint, fading out down
+  the limb (in the vertex colours: no attribute, no shader).
+- **Far strings (item 9)**: the built-in racket's string bed lost its
+  alphaTest (it read as a solid white disc or sparkled at 24 m): the grid's
+  cut through a 4 x 4 screen dither, blending to a 40 % fill when the bed is
+  under 10-22 px across (`FAR_STRINGS`, from the uv's screen footprint)
+  (`cmp-strings2.png`). A dither, not alpha-to-coverage: the headset's MSAA
+  is off on some paths (perfGovernor), where coverage is all or nothing.
+- **Serve trophy (item 7)**: strokes.js serve keys -0.7 … -0.17: the hand
+  stays at head height from the trophy into the drop (it used to go straight
+  up beside the toss arm, then drop behind the back and come up again: an
+  up-down-up). Measured (r8c/serveprobe.mjs, right-hander): at t = −0.5 the
+  upper arm is 103° from the trunk (was 134°), the elbow 0.10 m above the
+  shoulder (was 0.23), elbow flexion 96° (was 85°, the arm pointing up); the
+  knees were already ~65° at the trophy with the hips forward, and the jump
+  (leg drive, heels off) unchanged. Contact unchanged (the swing's keys from
+  −0.12 on are the same; the racket at the ball 0.0 mm). Sheets:
+  `before-prev/serve-*.png` vs `s8/serve-side.png`, `s8/serve-front.png` and
+  `s8/serve-recv.png` (the receiver's eye 24 m away at Quest 3 pixels:
+  `tools/character-preview.html?cam=recv`, new).
+- **Run (item 8)**: poses.js `RUN_ARMS`: the off hand lets go of the throat
+  from run blend 0.22 to 0.62 (was 0.25-0.75: it rarely let go at the AI's
+  speeds; 0.3-0.5 as asked made it snap at ~25 m/s when the blend hovered
+  round 0.4, over the motion test's 18 m/s), the arms swing x1.6;
+  locomotion.js `RUN_LEAN`: +8° trunk pitch at 4.5 m/s, in proportion below.
+  Forehand and backhand: ~5 cm more knee drop round the contact (≈17° more
+  knee flexion) (`s8/run-side.png`, `s8/run-recv.png`, `s8/fh-recv.png`).
+- **Footfall events (item 2)**: `Stepper` flags this frame's landings
+  (`landed`, `landedHop` for a split step, `slideStarted` / `slideEntry`);
+  `PlayerBody.onStep(e)` reports them with the body's smoothed braking
+  (`decel`, m/s², τ 0.1 s); nothing moves because of them. The sounds:
+  audio.md "Round 8".
+- **Your hands (item 5)**: hands.js: the band's dish (the "white pipe with a
+  skin dish inside") is replaced by a 13.5 cm forearm cone (16 around, ~160
+  triangles, on the wrist bone), widening toward the elbow and fading out in
+  its vertex alpha (colour is RGBA now) through the same 4 x 4 dither; finger
+  columns 10 → 14, palm 18 → 24: 3,774 triangles per hand (was 2,932; the
+  budget test is now < 4.5k); FrontSide (the grey faces when the camera
+  clipped into the hand were the dish). `cmp-hands-close.png`,
+  `cmp-hands-play.png`.
+- Tests: `test/round8Art.test.js` (trophy angles at −0.5 / −0.42, the run's
+  free off hand, the shade gating and the shared uniforms, the occlusion
+  factor, the far strings, the forearm), character.test.js's trophy test
+  (unchanged, passes), hands.test.js / vr.test.js budgets updated.
+- Weakest still: the serve's drop and swing are still one analytic path
+  (no visible pronation); the run's stride stays short at 24 m; officials
+  are static apart from their heads.

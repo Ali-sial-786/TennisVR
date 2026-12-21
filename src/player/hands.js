@@ -45,7 +45,7 @@
 //     long, tapering 5 % toward the elbow), textured with ribbed towelling
 //     and the event emblem; its forearm hem rolls in onto the forearm
 //     (round 8: a 13.5 cm cone of skin, widening toward the elbow and fading
-//     out in its vertex alpha through alpha-to-coverage, so the band no
+//     out in its vertex alpha through a screen dither, so the band no
 //     longer ends in an open pipe with a dish of skin inside).
 // The hand frame maps to grip space by (x, y, z) -> (z, -y, x) plus a
 // per-hand offset (palm on the handle / ball in the fingers); the left hand
@@ -86,7 +86,7 @@ import * as THREE from 'three';
 import { BALL } from '../core/constants.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { paintEmblem } from '../world/branding.js';
-import { addCharShade } from '../character/charShade.js';
+import { addCharShade, DITHER_GLSL } from '../character/charShade.js';
 
 // Palm normal in grip space: -X for the right hand, +X for the left.
 export const palmSign = (hand) => (hand === 'left' ? 1 : -1);
@@ -480,8 +480,7 @@ function bandPart() {
 // band's hem, which read as a hollow pipe with a dish inside): a cone of
 // skin from inside the band FOREARM.length toward the elbow, widening as a
 // forearm does, rigid on the wrist (bone 0) and fading out toward the elbow
-// in its vertex alpha (the material's alpha-to-coverage: MSAA is on in the
-// headset). [y, scale of the band's section, alpha, shade]; FOREARM.cols
+// in its vertex alpha (a 4 x 4 screen dither: charShade.js DITHER_GLSL). [y, scale of the band's section, alpha, shade]; FOREARM.cols
 // around: ~160 triangles.
 export const FOREARM = Object.freeze({
   cols: 16,
@@ -1424,9 +1423,9 @@ export class HandRig {
 function handMaterial(rig, tone) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: handTexture(), roughness: 0.64, metalness: 0 });
   mat.name = 'hand';
-  // the forearm's fade (vertex alpha) through MSAA coverage: no blending,
-  // no sorting, the rest of the hand at alpha 1 is fully opaque (round 8)
-  mat.alphaToCoverage = true;
+  // (round 8) the forearm's fade: its vertex alpha through a screen dither
+  // (charShade.js DITHER_GLSL; no blending, no sorting: the rest of the hand
+  // at alpha 1 is opaque)
   const cols = toneColors(tone);
   const u = {
     uHandBones: { value: rig.bones },
@@ -1448,10 +1447,10 @@ function handMaterial(rig, tone) {
     // vertex colour = paint weights: palm, nail, shade; the band (texture
     // rows below the white skin texels) takes the band colour
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;')
+      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;' + DITHER_GLSL)
       .replace(
         '#include <color_fragment>',
-        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\ndiffuseColor.a *= vColor.a;',
+        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\nif (vColor.a < 0.999 && vColor.a <= tvrDither(gl_FragCoord.xy)) discard;',
       );
     addCharShade(shader); // round 8: the session's shade on your hands (no rim)
   };

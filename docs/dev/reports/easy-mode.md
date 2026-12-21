@@ -993,13 +993,13 @@ Luminance, cue / normal (relative luminance of the displayed pixels):
 
 | | model: lit side (mean) | model: whole disc | model: sun-facing cap | rendered, 6 m, 14 px radius: disc | lit half | ring zone vs background |
 |---|---|---|---|---|---|---|
-| hard / day | 1.41 | 1.69 | 1.06 | 1.69 | 1.29 | 8.7 |
+| hard / day | 1.41 | 1.69 | 1.06 | 1.69 | 1.29 | 9.2 |
 | clay / day | 1.41 | 1.70 | 1.05 | | | |
 | grass / day | 1.40 | 1.69 | 1.06 | | | |
 | hard / golden | 1.41 | 1.60 | 1.05 | | | |
-| clay / golden | 1.41 | 1.61 | 1.05 | 1.66 | 1.30 | 6.8 |
+| clay / golden | 1.41 | 1.61 | 1.05 | 1.66 | 1.30 | 7.2 |
 | grass / golden | 1.41 | 1.60 | 1.05 | | | |
-| hard / night | 1.40 | 1.60 | 1.09 | 1.56 | 1.25 | 8.0 |
+| hard / night | 1.40 | 1.60 | 1.09 | 1.56 | 1.25 | 8.4 |
 | clay / night | 1.40 | 1.60 | 1.09 | | | |
 | grass / night | 1.40 | 1.59 | 1.09 | | | |
 
@@ -1044,7 +1044,9 @@ it lights up — any swing counts", …), and only then does the footer offer
 it lets you go on. If any step ended without a real success (passed or
 skipped), the end card says "Let's practise a few more first": the trigger
 and its 12 s time-out start the ball machine on slow forehands; "Hold A / X:
-play a match" is the alternative. Scripted players (`scratchpad/r8/
+play a match" is the alternative (a walk or turn let through by time, or a
+backhand step of forehands, does not count: those were real hits).
+Scripted players (`scratchpad/r8/
 lessontime.mjs`, with the ready step answered after 1 s and the end card's
 trigger after 2 s): the novice, Easy lesson, right / left hand 21.8 / 21.2 s
 (ready 2.5, serve 5.6 / 5.1, rally 11.6 / 11.5, done 2.0), all real
@@ -1113,6 +1115,14 @@ no carry; the blink covers any distance in 0.19 s). Lowest: late250 29 %
 run. `lessonDue` (tutorial.js) now treats it as due and main.js keeps the
 lessons finished or skipped this page load in memory, so the first session
 of a page load gets it once.
+
+**Emulator** (`XREMU_WAIT_SCALE=5 node tools/xr-emu.mjs --only
+prologue,easy`, OK): the driver answers the ready step with the racket
+hand's trigger (its off hand's toss trigger held still meanwhile) and the
+prologue then answers the pre-match card the same way (a new format with the
+opponent serving holds the game until you are ready); hand right, chosen;
+the rest of the prologue and the Easy scenario as before (the float lit with
+its ring; 10 blinks, 10 arrived, 0 stick cancels; 0 shader links in play).
 
 **Screens** (`scratchpad/shots/r8-first/`): `ready-hand/confirm/seated`
 (-xr, -flat), `easy-1-serve-tips` (the second tip and the skip offer),

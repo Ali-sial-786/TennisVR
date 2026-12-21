@@ -218,14 +218,16 @@ test('players: the session shade behind todOn() (Day runs what it ran), the rim 
 
 // --- 5. the forearm -------------------------------------------------------------
 
-test('hands: a forearm fading out toward the elbow (vertex alpha, alpha-to-coverage), front faces only, < 4.5k triangles', () => {
+test('hands: a forearm fading out toward the elbow (vertex alpha through a screen dither), front faces only, < 4.5k triangles', () => {
   for (const pose of ['grip', 'open']) {
     const m = createHandMesh('left', { pose }).userData.mesh;
     const g = m.geometry;
     assert.equal(g.getAttribute('color').itemSize, 4);
     assert.ok(g.index.count / 3 < 4500);
-    assert.equal(m.material.alphaToCoverage, true);
     assert.equal(m.material.side, THREE.FrontSide);
+    const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+    m.material.onBeforeCompile(sh);
+    assert.ok(sh.fragmentShader.includes('vColor.a <= tvrDither(gl_FragCoord.xy)) discard;'), 'the fade: a dither (works with MSAA off too)');
     const c = g.getAttribute('color');
     let zero = 0;
     let part = 0;
@@ -309,18 +311,18 @@ test('run: the off hand lets go of the throat, the arms swing wider, the trunk l
 
 // --- 9. the far racket's strings ----------------------------------------------------
 
-test('far racket strings: alpha-to-coverage, a 40 % fill when the head is under ~15 px', () => {
+test('far racket strings: a dithered cut, a 40 % fill when the head is under ~15 px', () => {
   const body = new PlayerBody({ handed: 'right' });
   let mat = null;
   body.group.traverse((o) => {
     if (o.isMesh && o.name === 'racketParts') mat = o.material;
   });
   assert.ok(mat, 'the built-in racket');
-  assert.equal(mat.alphaToCoverage, true);
-  assert.equal(mat.alphaTest, 0);
+  assert.equal(mat.alphaTest, 0, 'no alpha test (it sparkled at 24 m)');
   const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: THREE.ShaderLib.lambert.fragmentShader };
   mat.onBeforeCompile(sh);
   assert.ok(sh.fragmentShader.includes(`mix( ${FAR_STRINGS.fill.toFixed(2)}`));
+  assert.ok(sh.fragmentShader.includes('if ( strA <= tvrDither( gl_FragCoord.xy ) ) discard;'));
   assert.ok(FAR_STRINGS.px[0] < 15 && FAR_STRINGS.px[1] > 15);
 });
 

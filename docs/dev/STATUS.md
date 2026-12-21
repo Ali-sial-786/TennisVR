@@ -5,9 +5,11 @@ it is, how to run it and what to check on a first headset session.
 
 ## Verified
 
-- `npm test`: 334 tests pass (physics, racket, rules, AI, character, VR shell,
-  full headless matches through the real human pipeline, the Play style with
-  a sloppy scripted beginner, performance guards), about 35 s.
+- `npm test`: 694 tests pass (round 8, counted from its own output: physics,
+  racket, rules, AI, character, VR shell, full headless matches through the
+  real human pipeline, the Play style with a sloppy scripted beginner, the
+  menus, performance guards), about 6 minutes on a shared machine (two
+  timing tests can fail only under load: run them alone).
 - `NO_SSL=1 npx vite build` succeeds; the built page loads and plays.
 - `node tools/shoot.mjs` (headless Chromium): exhibition on all three
   surfaces, robot human, first-person, the scripted fake-XR run (move, snap
@@ -1630,3 +1632,5 @@ checked against the ITF rulebook or the Fast4 rules.
 - **Owner's next step**: the ten checks in docs/dev/DEVICE-TEST.md on a Quest 3; only a headset can settle the comfort numbers, the MSAA path Quest takes, the haptics' feel, the racket tilt and swingScale (the report now logs contact speeds and whether runtime pose velocities exist).
 - **Round 8, the first ten minutes** (docs/dev/reports/easy-mode.md "Round 8: the first ten minutes"; `test/round8FirstTen.test.js`): the swing cue is light + a closing green ring + a racket-hand tick + a click from the ball, once a ball, read from the game's forecast and never through a blink ("when it lights up (green)" everywhere); a ready step asks which hand holds the racket (and "Playing seated?" under 1.35 m) before the lesson's clocks start; a step never times out while you try, tips come one at a time after 4 misses, an unfinished lesson ends on slow forehands; the coach's "more" on Easy is the next opponent (Assisted only after beating Pro); you serve first in a new format and after the lesson; the trigger is the OK on every waiting card, Easy's challenge is a 0.5 s hold; Auto-move blinks by default (stored 'auto' migrated once, with a notice); the lesson runs once even when storage throws.
 - **Still open for a real first-timer**: the cue's ring and tick timing, the blink at the opponent's contact (it hides the ball for 0.19 s just as it leaves the racket), and whether 1.5 s of "Right hand — got it" and the seated question read naturally: only a headset can tell.
+- **Round 8, art** (docs/dev/reports/world.md, character.md, audio.md "Round 8"; `test/round8Art.test.js`): your body and racket cast shadows in first person (the racket's is its projection along the session's light), the players, your hands and rackets go into golden hour's shade, a sky rim and baked occlusion separate the far player from the windscreen, a forearm closes the sweatband, night's run-off and walls are darker with the banks' gloss on the court, a real serve trophy, freer arms and more lean in the run, deeper knees at contact, far strings that no longer sparkle, footsteps / squeaks / clay slides, and a gold cup with confetti for the champion.
+- **Round 8, art, open**: the officials' arms and the ball kids are still static (only heads turn); the shadow strength, the night gloss and the dithered fades need a headset to judge.

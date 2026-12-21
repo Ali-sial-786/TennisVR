@@ -68,6 +68,9 @@ export function installDriver({ seed = 104, script = true } = {}) {
   const IWER = window.IWER;
   const device = window.__xrDevice;
   if (!IWER || !device) throw new Error('xr-emu driver: iwer is not installed');
+  // (round 8) the robot's hands move by the game's clamped step a frame, not in real time: the racket's
+  // velocity must not be rescaled to the (long, software-GL) real frame interval (src/player/xrInput.js frameDtCap)
+  if (window.__tvr && window.__tvr.input) window.__tvr.input.frameDtCap = 1 / 30;
   const layout = IWER.metaQuestTouchPlus.layout;
   const gripOffsetInv = {
     left: new THREE.Matrix4().fromArray(layout.left.gripOffsetMatrix).invert(),

@@ -450,7 +450,7 @@ export class PauseMenu {
       const warm = this.warmupActive();
       const over = !warm && this.matchOver();
       if (over && this._tourOver() && this.tour.overItems) {
-        for (const it of this.tour.overItems()) items.push(it.id in DESTRUCTIVE ? this._destructive(it.id, it.label) : it);
+        for (const it of this.tour.overItems()) items.push(it.id in DESTRUCTIVE ? { ...it, ...this._destructive(it.id, it.label) } : it);
       } else if (over) {
         items.push({ id: 'playAgain', label: 'Play again', tone: 'primary' });
         const next = this.nextOpponent();
@@ -500,7 +500,7 @@ export class PauseMenu {
       m.setTitle(PAGES.help, FOOTERS.page, '');
     } else if ((this.page === 'tour' || this.page === 'trophies') && this.tour) {
       const P = this.tour.page(this.page);
-      for (const it of P.items) items.push(it.id in DESTRUCTIVE ? this._destructive(it.id, it.label) : it);
+      for (const it of P.items) items.push(it.id in DESTRUCTIVE ? { ...it, ...this._destructive(it.id, it.label) } : it); // (keeps its icon)
       items.push(back);
       if (this.note) items.push({ id: 'note', kind: 'text', label: this.note, tone: this.noteTone });
       m.setTitle(P.title || PAGES[this.page], P.footer || FOOTERS.page, P.status || '');

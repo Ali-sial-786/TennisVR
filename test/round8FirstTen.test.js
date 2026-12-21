@@ -407,6 +407,21 @@ test('3. a step ended without a real success: the end card leads to slow forehan
   assert.equal(w.practise, false);
   assert.equal(w.choice, 'match');
   assert.deepEqual(doneChoices('your match against x'), ['Trigger: play a match', 'Hold A / X: ball machine practice']);
+  // the classic lesson: a walk or a turn let through by time, or a backhand step of forehands (real hits), is not "not done"
+  const c = lesson();
+  c.w.start({ hand: 'right', assist: 'full', lesson: 'classic' });
+  for (const id of ['move', 'turn']) {
+    c.w._go(c.w.steps.indexOf(id));
+    c.w._pass('time');
+  }
+  c.w._go(c.w.steps.indexOf('backhand'));
+  c.w._pass('forehands');
+  c.w._go(c.w.steps.indexOf('done'));
+  assert.deepEqual([c.w.practise, c.w.choice], [false, 'match']);
+  c.w._go(c.w.steps.indexOf('forehand'));
+  c.w._pass('tries');
+  c.w._go(c.w.steps.indexOf('done'));
+  assert.deepEqual([c.w.practise, c.w.choice], [true, 'drill'], 'a forehand step let through: practise first');
   assert.match(successText('passed').body, /practise/);
 });
 

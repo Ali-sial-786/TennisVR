@@ -20,6 +20,18 @@ import { TOD_UNIFORMS } from '../world/todUniforms.js';
 
 export const RIM = Object.freeze({ gain: 0.35, power: 3, night: 0.5, below: 0.55 });
 
+// A 4 x 4 ordered dither on the screen (round 8: the forearm's fade, the far
+// strings' fill): a fragment is kept when its alpha is over the pixel's
+// threshold. Not alpha-to-coverage: the headset's MSAA is switched off on
+// some paths (perfGovernor's MSAA plan), and coverage without MSAA is all or
+// nothing; a dither fades the same with or without it.
+export const DITHER_GLSL = /* glsl */ `
+const float TVR_BAYER4[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+float tvrDither(vec2 fc) {
+  ivec2 q = ivec2(mod(floor(fc), 4.0));
+  return (TVR_BAYER4[q.y * 4 + q.x] + 0.5) / 16.0;
+}`;
+
 const VERT_PARS = /* glsl */ `
 varying vec3 vTodW;`;
 const VERT_MAIN = /* glsl */ `

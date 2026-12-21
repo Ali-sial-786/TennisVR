@@ -436,6 +436,7 @@ export class Warmup {
     this.seated = null; // the "Playing seated?" answer (null: not asked)
     this.eye = 0; // the eyes' height above the floor (m, smoothed; 0: not seen)
     this.practise = false; // the end card leads to the ball machine first (a step ended without a real success)
+    this.notDone = []; // ... the ball steps that did: let through (tries, time) or skipped
     this.tipIndex = 0; // which of the step's tips shows (Easy: one more at each miss)
     this.offerSkip = false; // the footer offers the skip (Easy: after easyTipAfter misses)
     this._lastActive = -1e9; // stepTime of the last toss or swing
@@ -518,6 +519,7 @@ export class Warmup {
     this.completed.length = 0;
     this.passedSteps.length = 0;
     this.skipped.length = 0;
+    this.notDone.length = 0;
     this.object3D.visible = true;
     this._placed = false;
     this._sideYaw = null;
@@ -568,7 +570,10 @@ export class Warmup {
     if (!this.active) return;
     const id = this.step;
     if (id === 'done') this.choice = this.practise ? 'match' : 'drill';
-    if (id !== 'welcome' && id !== 'done' && id !== READY_STEP && this.phase !== 'success') this.skipped.push(id);
+    if (id !== 'welcome' && id !== 'done' && id !== READY_STEP && this.phase !== 'success') {
+      this.skipped.push(id);
+      if (id !== 'move' && id !== 'turn') this.notDone.push(id); // (a ball step: practise first)
+    }
     this._next();
   }
 
@@ -692,7 +697,7 @@ export class Warmup {
     if (id === READY_STEP) this.readyPhase = 'hand';
     if (id === 'done') {
       // (round 8) any step that ended without a real success: practise first
-      this.practise = this.skipped.length > 0 || this.passedSteps.length > 0;
+      this.practise = this.notDone.length > 0;
       this.ctxText.practise = this.practise;
       this.choice = this.practise ? 'drill' : 'match';
     }
@@ -777,6 +782,7 @@ export class Warmup {
   // 'time'): a lesson must never hold you up.
   _pass(reason) {
     if (this.phase !== 'try') return;
+    if (reason !== 'forehands' && this.step !== 'move' && this.step !== 'turn') this.notDone.push(this.step); // (a ball step; forehands on the backhand step were real hits)
     this.passed = true;
     this.passReason = reason;
     this._success('');

@@ -588,6 +588,7 @@ const SCENARIOS = {
       t.closeMenu();
       t.presenter.callout.clear();
       t.presenter.callout.held = false;
+      t.presenter.menuOpen = false; // (the held frame logic would set it next frame)
       t.presenter._matchCard(t.game, { winner: 'near', sets: [[6, 4]] });
       t.presenter.callout.update(0.5, t.camera, false);
     });
@@ -1144,7 +1145,7 @@ const SCENARIOS = {
           const t = window.__tvr;
           const w = t.warmup;
           t.resume();
-          if (variant === 'practise') w.skipped.push('serve'); // (a step not really done: the end card leads to practice)
+          if (variant === 'practise') w.notDone.push('serve'); // (a step not really done: the end card leads to practice)
           w._go(w.steps.indexOf(id));
           if (variant === 'tip') w._tip();
           if (variant === 'tips') for (let k = 0; k < 5; k++) w._fail(); // (round 8: the second of the tips, and the skip offered)
@@ -1316,7 +1317,8 @@ const SCENARIOS = {
       },
     });
     await p3.page.evaluate(() => (window.__tvr.fake.time = 60));
-    await waitFor(p3.page, `(t) => t.presenter.callout.current && /quick blink/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.9`, FAKE_WAIT);
+    // (it waits for the first point's end: the fake headset's first rally can be long)
+    await waitFor(p3.page, `(t) => t.presenter.callout.current && /quick blink/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.9`, 3 * FAKE_WAIT);
     await p3.page.evaluate(() => window.__tvr.freeze('notice'));
     await p3.page.waitForTimeout(500);
     await shot(p3.page, 'blink-notice-xr');
@@ -1582,7 +1584,7 @@ const SCENARIOS = {
     await page.waitForTimeout(300);
     await flat('tour-5b-match-page-in-match-flat', 'menu');
     const rowsIn = await page.evaluate(() => window.__tvr.menu.items.map((i) => i.id).join(','));
-    if (rowsIn !== 'page:tour,mode,matchLength,surface,challenges,restart,back') failures.push(`tournament: the Match page in a tournament match: ${rowsIn}`);
+    if (rowsIn !== 'page:tour,mode,matchLength,surface,restart,back') failures.push(`tournament: the Match page in a tournament match: ${rowsIn}`);
     // the Tournament page mid-match: Back to the match first; Restart this match asks first
     await page.evaluate(() => window.__tvr.onMenuAction('page:tour'));
     await page.waitForTimeout(300);

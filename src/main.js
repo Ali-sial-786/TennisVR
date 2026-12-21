@@ -2006,17 +2006,18 @@ function roomFrame(frame, refSpace) {
   if (xrShell.floorOff && !floorOffNoted) {
     floorOffNoted = true;
     const cm = Math.round(Math.abs(xrShell.floorOff) * 100);
-    presenter.callout.show('Floor looks off', { big: true, sub: `Your eyes are ${cm} cm ${xrShell.floorOff > 0 ? 'higher' : 'lower'} than when you measured. To measure again: B / Y › Controls & comfort › Body & movement › Measure me.`, color: '#dfe7f0', seconds: 5 });
+    presenter.callout.show('Floor looks off', { big: true, sub: `Your eyes are ${cm} cm ${xrShell.floorOff > 0 ? 'higher' : 'lower'} than when you measured. To measure again: Menu › Settings › Controls › Movement & comfort › Measure me.`, color: '#dfe7f0', seconds: 5 });
     return;
   }
   // the racket's Align step: once ever, after the lesson, if the racket was never aligned
-  if (!alignOffered && game.time > 20 && lessonSeen(loadJSONText(WARMUP_STORAGE), lessonFor(settings.assist))) {
+  if (!alignOffered && game.time > 20 && (++alignChecks & 63) === 0 && lessonSeen(loadJSONText(WARMUP_STORAGE), lessonFor(settings.assist))) {
     markAlignOffered();
     diag.count('racket.alignOffered');
-    presenter.callout.show('Racket looks tilted?', { big: true, sub: 'Menu › Racket setup › Align', color: '#dfe7f0', seconds: 5 });
+    presenter.callout.show('Racket looks tilted?', { big: true, sub: 'Menu › Settings › Racket setup › Align to my hand', color: '#dfe7f0', seconds: 5 });
   }
 }
 let roomShownAt = -1; // the room check whose marker is up (xrShell.room.shown)
+let alignChecks = 0; // (the lesson's storage is read every 64th frame between points, not every frame)
 let alignOffered = (() => {
   try {
     return localStorage.getItem(ALIGN_OFFER_KEY) === '1';
@@ -2221,14 +2222,15 @@ function onSessionStart() {
 
 // Round 8: Auto-move's blink became the default; a player whose stored
 // 'auto' (the glide) was moved to it is told once, at the next session start
-// (settings.js version 7), when no lesson and no ball is up (behind a card that is).
+// (settings.js version 7), after the session's first point (behind its call), never in a lesson.
 let blinkNoticeDue = false;
 function blinkNotice() {
-  if (!blinkNoticeDue || warmup.active || menu.isOpen || !game || game.state === 'live' || game.state === 'toss') return; // (a card up: it queues behind it)
+  // (after the first point: the match card at the start clears what came before it; a call up: it queues behind it)
+  if (!blinkNoticeDue || warmup.active || menu.isOpen || !game || game.state !== 'pointOver') return;
   blinkNoticeDue = false;
   settings.blinkNotice = false;
   saveSettings(sessionMode.toStore());
-  presenter.callout.show(BLINK_NOTICE.key, { big: true, sub: BLINK_NOTICE.sub, color: '#dfe7f0', seconds: 8, force: true });
+  presenter.callout.show(BLINK_NOTICE.key, { big: true, sub: BLINK_NOTICE.sub, color: '#dfe7f0', seconds: 8 });
 }
 
 // What the coach learned this session, for the next one (per Play style; src/game/coach.js save).

@@ -4,7 +4,7 @@ Nobody has tried this build in a headset yet. Please do these ten things in
 order and tell us what you saw. After the session, the landing page shows a
 **Session report** with a code and a **GRAPHICS** line: send us both (a photo
 of the page is fine). In the headset the same report is under
-B / Y › Help & report. "Read out" means: tell us that line or number.
+Menu (B / Y) › Help › Your session. "Read out" means: tell us that line or number.
 
 1. **First start.** Open the game in Quest Browser and press Enter VR. It
    should be smooth from the first second (it now starts at Balanced, 72 Hz).
@@ -17,8 +17,9 @@ B / Y › Help & report. "Read out" means: tell us that line or number.
 3. **Moving with the stick.** Push the left stick (right stick if you play
    left-handed) while watching the ball cross the court: forward should take
    you toward the net and sideways along the baseline. Is the speed fine, too
-   slow, too fast? Any queasiness when you start or stop? (Menu › Move speed
-   goes up to 160 %; Menu › Move toward has Court, Head and Hand.)
+   slow, too fast? Any queasiness when you start or stop? (Menu › Settings ›
+   Controls › Move toward: Court, Head or Hand; › Movement & comfort › Move
+   speed goes up to 160 %.)
 4. **Being carried (Auto-move).** On Easy, Menu › Auto-move: pick the glide
    (not "blink") for five points. The game slides you to the ball: the edges
    of the view darken, with a faint grid in the dark part. Did any of it make
@@ -29,8 +30,9 @@ B / Y › Help & report. "Read out" means: tell us that line or number.
    to the middle of your space": walk onto it. Did it ever come up in the
    middle of a rally (it must not)? Did you meet the Guardian wall?
 6. **Racket angle.** Hold the racket as you would hold a real one. Does it
-   look tilted the wrong way? Try Menu › Racket setup › Align once (hold the
-   racket upright, strings facing the far wall, pull the trigger). Read out:
+   look tilted the wrong way? Try Menu › Settings › Racket setup › Align to
+   my hand once (hold the racket upright, strings facing the far wall, pull
+   the trigger). Read out:
    the tilt and roll it shows, and whether it said "at the limit".
 7. **Feel.** Hit some balls in the middle of the strings and some off the
    frame. Can you feel each hit? Can you tell a clean hit from a frame hit?

@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { hypot3 } from '../physics/hypot.js';
-import { addCharShade } from './charShade.js';
+import { addCharShade, DITHER_GLSL } from './charShade.js';
 
 const DEFAULT_COLORS = {
   shirt: 0x2e6fd8,
@@ -1098,8 +1098,9 @@ export function buildRacket(colorsIn) {
   return group;
 }
 
-// The string bed's alpha (round 8): near, the grid's cut at FAR_STRINGS.cut,
-// antialiased by the coverage (smoothstep over the alpha's own footprint);
+// The string bed's alpha (round 8): near, the grid's cut at FAR_STRINGS.cut
+// (smoothstep over the alpha's own footprint, through the screen dither:
+// charShade.js DITHER_GLSL, so its edge is antialiased a little);
 // when the head is under FAR_STRINGS.px[1] pixels across (the bed's uv
 // footprint) it blends toward a FAR_STRINGS.fill opaque fill, all of it under
 // px[0] (24 m from you: ~15 px on a Quest 3): the strings as a racket's head
@@ -1114,24 +1115,24 @@ float strPx = 1.0 / max( max( strUv.x, strUv.y ), 1e-4 );
 if ( vStr > 0.5 ) {
   diffuseColor.rgb *= sampledDiffuseColor.rgb;
   float strCut = smoothstep( ${FAR_STRINGS.cut.toFixed(2)} - strW, ${FAR_STRINGS.cut.toFixed(2)} + strW, sampledDiffuseColor.a );
-  diffuseColor.a = mix( ${FAR_STRINGS.fill.toFixed(2)}, strCut, smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
+  float strA = mix( ${FAR_STRINGS.fill.toFixed(2)}, strCut, smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
+  if ( strA <= tvrDither( gl_FragCoord.xy ) ) discard;
 }`;
 
 // The far racket's one material: Lambert with vertex colours for the frame;
 // the string vertices (aStr = 1) multiply in the grid texture, are cut by its
-// alpha (FAR_STRINGS: alpha-to-coverage since round 8) and are not lit (the frame samples the texture too
+// alpha (FAR_STRINGS: a dithered cut since round 8) and are not lit (the frame samples the texture too
 // but keeps its colour: no branch around the sample, plain derivatives).
 function racketMaterial() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: stringTexture() });
-  // (round 8) the strings' cut through MSAA coverage, not alphaTest: at 24 m
-  // the alpha-tested grid vanished or sparkled; see FAR_STRINGS
-  mat.alphaToCoverage = true;
+  // (round 8) the strings' cut through a screen dither, not alphaTest: at
+  // 24 m the alpha-tested grid vanished or sparkled; see FAR_STRINGS
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', 'attribute float aStr;\nvarying float vStr;\n#include <common>')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvStr = aStr;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', 'varying float vStr;\n#include <common>')
+      .replace('#include <common>', 'varying float vStr;\n#include <common>\n' + DITHER_GLSL)
       .replace('#include <map_fragment>', FAR_STRINGS_GLSL)
       .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) outgoingLight = diffuseColor.rgb;\n\t#include <opaque_fragment>');
     addCharShade(shader); // (round 8: the session's shade)

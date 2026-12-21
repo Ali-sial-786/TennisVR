@@ -384,6 +384,9 @@ export class XRInput {
     this._hq = { left: hapticQueue(), right: hapticQueue() }; // pulse patterns in progress
     this.hapticScale = 1; // (round 8) every pulse's intensity x this (0: none)
     this.frameDt = 0; // (round 8) s between this frame and the last, as the runtime timed them (see the header)
+    // (round 8) a scripted device whose hands move in the game's time, not in real time (the emulator's
+    // driver, tools/xr-emu-driver.js, steps its robot by the clamped game step) caps frameDt at that step
+    this.frameDtCap = Infinity;
     this._pdt = NaN; // the last frame's predictedDisplayTime (ms)
     this._velSeen = false; // the pose velocities' kind is recorded (once a session: resetSession)
     this.handSources = 0; // bare-hand input sources this frame (ignored, but worth telling the player)
@@ -402,7 +405,7 @@ export class XRInput {
     // (round 8) the real frame interval: the runtime's predicted display times when it has them
     const pdt = frame && Number.isFinite(frame.predictedDisplayTime) ? frame.predictedDisplayTime : NaN;
     const fd = (pdt - this._pdt) / 1000;
-    this.frameDt = fd > 0 && fd < 0.25 ? fd : dt;
+    this.frameDt = Math.min(this.frameDtCap, fd > 0 && fd < 0.25 ? fd : dt);
     this._pdt = pdt;
     this._stamp++;
     this._frame = frame && refSpace ? frame : null;

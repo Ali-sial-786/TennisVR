@@ -415,6 +415,15 @@ test('9. a slow frame: the racket velocity is the hand over the real frame time,
   const S = stickShell();
   const inp = S.shell.update(0.045, S.xr, S.game);
   assert.equal(inp.frameDt, 0.045);
+  // XRInput: the runtime's predicted display times; a scripted device in game time caps it (the emulator's driver)
+  const input = new XRInput();
+  const fr = (pdt) => ({ predictedDisplayTime: pdt, session: { inputSources: [] }, getViewerPose: () => null });
+  input.update(fr(1000), {}, 1 / 72);
+  input.update(fr(1045), {}, 1 / 72);
+  assert.ok(Math.abs(input.frameDt - 0.045) < 1e-9, `from the display times (${input.frameDt})`);
+  input.frameDtCap = 1 / 30;
+  input.update(fr(1090), {}, 1 / 72);
+  assert.equal(input.frameDt, 1 / 30);
 });
 
 test('10. a tracking switch kept mid-swing: the contact velocity is the swing\'s, not the jump\'s', () => {
@@ -543,7 +552,7 @@ test('14. the racket mount: tilt -30 by default (within 10 degrees of -25), the 
   assert.equal(SETTING_OPTIONS.gripPitchDeg.min, -50);
   assert.equal(ALIGN_LIMITS.pitchMin, -50);
   assert.match(MAIN, /Racket looks tilted\?/);
-  assert.match(MAIN, /Menu › Racket setup › Align/);
+  assert.match(MAIN, /Menu › Settings › Racket setup › Align to my hand/);
 });
 
 // ------------------------------------------------------------ 15. audio --

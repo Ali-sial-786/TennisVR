@@ -294,7 +294,7 @@ test('5: the warm-up lesson mid-tournament leaves the tournament game; the tourn
   assert.equal(h.tour.active, true);
   // main.js's own guard: startWarmup leaves the tournament game first
   const src = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const sw = src.slice(src.indexOf('function startWarmup()'), src.indexOf('function onWarmupEnd('));
+  const sw = src.slice(src.indexOf('function startWarmup('), src.indexOf('function onWarmupEnd(')); // (round 8: startWarmup(opts))
   assert.ok(/flow\.ownsGame\(\)\)\s*flow\.leaveGame\(\)/.test(sw), 'startWarmup leaves the tournament game');
 });
 

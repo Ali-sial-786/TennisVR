@@ -561,6 +561,8 @@ export class Presenter {
       this.boardRepaints++;
     }
     this.scoreboard.draw();
+    // its upload: in bands, one a frame, between points only (src/ui/scoreboard.js)
+    if (this.scoreboard.pending && this._boardSafe(game)) this.scoreboard.flush(1);
     // the speed display: small enough to update mid-rally, never near your contact
     if (this.speedBoard.ready(this.time) && speedBoardSafe(game, this.time - this._lastHitAt)) {
       this.speedBoard.draw(this.time);
@@ -643,9 +645,11 @@ export class Presenter {
           const tc = (rx * v.x + rz * v.z) / v2; // s to its closest approach to your hitting spot
           const mx = rx - v.x * tc;
           const mz = rz - v.z * tc;
+          // (the coach moves the cue with its window: a late player sees it game.cueShift s earlier; src/game/coach.js)
+          const lead = CUE.lead + (game.cueShift || 0);
           if (mx * mx + mz * mz <= CUE.miss * CUE.miss && tc > -CUE.after) {
-            if (tc <= CUE.lead) now = 1;
-            else if (tc <= CUE.lead + CUE.warm) warm = 1 - (tc - CUE.lead) / CUE.warm;
+            if (tc <= lead) now = 1;
+            else if (tc <= lead + CUE.warm) warm = 1 - (tc - lead) / CUE.warm;
           }
         }
       }

@@ -76,16 +76,16 @@ test('steady 90 Hz stays at quality', () => {
 
 test('sustained 45 Hz at a 90 Hz target steps down after two windows, and again if 72 Hz still fails', () => {
   const g = xrGov();
-  // the first 3 s are warm-up; then two 2.5 s windows of 45 Hz
-  let r = run(g, 0, 3 + 2.5 + 0.2, 45, tierHz);
+  // the first 4 s are warm-up; then two 1 s windows of 45 Hz
+  let r = run(g, 0, 4 + 1 + 0.5, 45, tierHz);
   assert.equal(r.steps, 0, 'one bad window is not enough');
   assert.equal(g.streak, 1);
-  r = run(g, r.t, 2.6, 45, tierHz);
+  r = run(g, r.t, 0.6, 45, tierHz);
   assert.equal(r.steps, 1);
   assert.equal(g.tier.id, 'balanced');
   assert.ok(g.lastStep.value > 0.9, 'every frame was late');
   // at the 72 Hz target the app now runs at 36 Hz: still failing
-  r = run(g, r.t, 1 + 2 * 2.5 + 0.1, 36, tierHz);
+  r = run(g, r.t, 1 + 2 * 1 + 0.1, 36, tierHz);
   assert.equal(r.steps, 1);
   assert.equal(g.tier.id, 'performance');
   // nothing below performance
@@ -110,8 +110,8 @@ test('just over 10 % late frames for two windows steps; just under does not', ()
     const g = xrGov();
     let t = 0;
     let steps = 0;
-    for (let i = 0; i < 90 * 12; i++) {
-      t += i % every === 0 ? 22.2 : 11.1; // one late frame in `every`
+    for (let i = 0; i < 90 * 12 && !steps; i++) {
+      t += i % every === 0 ? 22.2 : 11.1; // one late frame in `every` (until the first step)
       if (g.feed(t, 90)) steps++;
     }
     return { g, steps };
@@ -151,10 +151,31 @@ test('a paused or blurred period never steps, however slow', () => {
   assert.ok(g.ignored >= 1790);
 });
 
-test('intervals in the warm-up and after a spawn fade are ignored', () => {
-  // the first 3 s of a session are never counted
+test('round 6: a sustained miss steps 2-3 s after it starts, whenever it starts; the first 4 s never count', () => {
+  // from a clean start: smooth 90 Hz, then the app drops to 60 Hz (every frame 1.5x+ late)
+  for (const startS of [10, 10.3, 10.7, 31.9]) {
+    const g = xrGov();
+    let r = run(g, 0, startS, 90, 90);
+    assert.equal(g.badWindows, 0);
+    const t0 = r.t;
+    let stepAt = -1;
+    r = run(g, r.t, 6, 40, tierHz, { each: (t) => { if (stepAt < 0 && g.sessionSteps > 0) stepAt = t; } });
+    assert.ok(stepAt > 0, 'stepped');
+    const after = (stepAt - t0) / 1000;
+    assert.ok(after >= 1 && after <= 3.05, `stepped ${after.toFixed(2)} s after the frames went late`);
+  }
+  // the session's first 4 s at 20 Hz (an entry fade, the first uploads), then smooth: never a bad window
   const g = xrGov();
-  let r = run(g, 0, 2.9, 30, 90);
+  let r = run(g, 0, 3.95, 20, 90);
+  r = run(g, r.t, 60, 90, 90);
+  assert.equal(g.badWindows, 0);
+  assert.equal(g.steps, 0);
+});
+
+test('intervals in the warm-up and after a spawn fade are ignored', () => {
+  // the first 4 s of a session are never counted
+  const g = xrGov();
+  let r = run(g, 0, 3.9, 30, 90);
   assert.equal(g.windows, 0);
   assert.equal(g._wFrames, 0);
   // spawns: a 1.2 s fade every 8 s (the hold runs to 1 s after it). The
@@ -188,7 +209,7 @@ test('intervals in the warm-up and after a spawn fade are ignored', () => {
 
 test('never steps up within a session', () => {
   const g = xrGov();
-  let r = run(g, 0, 3 + 5.2, 45, tierHz);
+  let r = run(g, 0, 4 + 2.2, 45, tierHz);
   assert.equal(g.tier.id, 'balanced');
   // the headset is now running perfectly for minutes: no way back up
   r = run(g, r.t, 300, 72, tierHz);

@@ -105,6 +105,8 @@
         height: 56px; border-radius: 14px;
         border: 1px dashed var(--line); color: var(--faint); font-size: 14px;
       }
+      /* the start-up's progress (main.js bootStep) until the button is in */
+      #vr-slot[data-loading]:empty::before { content: attr(data-loading); }
       /* three.js VRButton sets inline styles; take them over */
       #vr-slot > button, #vr-slot > a {
         position: static !important; left: auto !important; bottom: auto !important; right: auto !important;

@@ -13,7 +13,8 @@
 //                       style · Session report… · Controls… · Sound… ·
 //                       Racket setup… · Exit VR (nothing destructive left
 //                       to confirm)
-//   Help & report       Warm-up lesson · Session report… · Back
+//   Help & report       Warm-up lesson · Coach (on / off) · Reset coach ·
+//                       Session report… · Back (Reset coach asks to confirm)
 //   Session report      ~8 rows of what happened this session (src/ui/
 //                       sessionReport.js, from src/game/diag.js), "Try: …",
 //                       Back; the report code in the title block. Built when
@@ -25,7 +26,9 @@
 //                       assist · Challenges · Restart match · Back (Toss
 //                       assist is the Simulation toss; Assisted and Light set
 //                       the toss themselves, and the row says so; the status
-//                       line has the challenges left in a match)
+//                       line has the challenges left in a match); with the
+//                       ball-machine drill: Mode · Pattern · Speed · Surface
+//                       · Restart practice · Back
 //   Controls & comfort  Racket hand · Backhand (one / two-handed) · Turn ·
 //                       Move toward · Move speed · Comfort vignette · Body &
 //                       movement… · Back
@@ -57,7 +60,7 @@
 // The controller only builds items and turns clicks into intents. main.js
 // does the side effects: handle(id, dir) returns
 //   {type:'setting', key, value}  -> apply, save, refresh the panel, then menu.refresh()
-//   {type:'action', id}           -> 'resume' | 'restart' | 'exit' | 'resetRacket' |
+//   {type:'action', id}           -> 'resume' | 'restart' | 'exit' | 'resetRacket' | 'resetCoach' |
 //                                    'warmup' | 'endWarmup' | 'playAgain' |
 //                                    'nextOpponent' (with value: the new difficulty)
 //   {type:'confirm', id}          -> a destructive row is armed (nothing to do)
@@ -78,13 +81,15 @@ export const MEASURE_TEXT = 'Stand tall and raise your racket arm straight up �
 // The VR menu's step for each range setting (the landing panel keeps the
 // finer step of SETTING_OPTIONS).
 export const CONFIRM_S = 4;
-export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm' });
+export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm', resetCoach: 'Reset coach? Press again to confirm' });
 
 export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1, sfxVolume: 0.1, crowdVolume: 0.1, voiceVolume: 0.1 });
 
 // (a key the settings table doesn't have is left out)
 const PAGE_KEYS = Object.freeze({
   game: ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'challenges'],
+  // the ball-machine drill (round 6): its pattern and speed in the opponent's and the match's place
+  drill: ['mode', 'drillPattern', 'drillSpeed', 'surface'],
   comfort: ['hand', 'backhand', 'turn', 'moveDir', 'moveSpeed', 'vignette'],
   body: ['stance', 'autoMove', 'recover', 'sidestep', 'splitCue'],
   av: ['volume', 'voice', 'handTone', 'graphics', 'autoReplay'],
@@ -283,6 +288,11 @@ export class PauseMenu {
       m.setTitle(warm ? MAIN_TITLES.warmup : over ? MAIN_TITLES.matchOver : MAIN_TITLES.paused, over ? 'Point and pull the trigger  ·  B / Y to close' : 'Point and pull the trigger  ·  B / Y to resume', status);
     } else if (this.page === 'help') {
       items.push({ id: 'warmup', label: 'Warm-up lesson', value: '1 min' });
+      // the coach (round 6, src/game/coach.js): on / off, and forget what it learned
+      if ('coach' in SETTING_OPTIONS) {
+        items.push(this._item('coach'));
+        items.push(this._destructive('resetCoach', 'Reset coach'));
+      }
       if (this.report) items.push({ id: 'page:report', label: 'Session report', nav: true });
       items.push(back);
       m.setTitle(PAGES.help, 'Point and pull the trigger  ·  B / Y back', '');
@@ -294,8 +304,9 @@ export class PauseMenu {
       if (key === this._reportKey) return; // nothing changed: no repaint, no upload
       this._reportKey = key;
       this.reportBuilds++;
-      for (let i = 0; i < rows.length; i++) items.push({ id: `report${i}`, kind: 'text', label: rows[i] });
-      if (r) items.push({ id: 'reportTry', kind: 'text', label: r.tryLine, tone: 'good' });
+      // (dense: the rows sit closer together, the same type: 8 rows and the advice fit above Back)
+      for (let i = 0; i < rows.length; i++) items.push({ id: `report${i}`, kind: 'text', label: rows[i], dense: true });
+      if (r) items.push({ id: 'reportTry', kind: 'text', label: r.tryLine, tone: 'good', dense: true });
       items.push(back);
       m.setTitle(PAGES.report, 'Read it out or take a photo  ·  B / Y back', r ? r.status : '');
     } else if (this.page === 'align') {
@@ -311,7 +322,8 @@ export class PauseMenu {
     } else {
       if (this.page === 'racket') items.push({ id: 'align', label: 'Align to my hand', nav: true });
       if (this.page === 'body') items.push({ id: 'measure', label: 'Measure me', value: measured(s) });
-      for (const k of PAGE_KEYS[this.page] || []) {
+      const keys = this.page === 'game' && s.mode === 'drill' ? PAGE_KEYS.drill : PAGE_KEYS[this.page] || [];
+      for (const k of keys) {
         if (k === 'turn' || k in SETTING_OPTIONS) items.push(this._item(k));
         if (this.page === 'av' && k === 'volume') items.push({ id: 'page:mix', label: 'Sound mix', nav: true });
       }

@@ -114,7 +114,7 @@ function targetX(dir, cx, margin, s) {
 // and the target `depth` m deeper (no nearer the baseline than minDepth).
 // (Nearer the sidelines too was tried: far more winners than errors.)
 const RISK_CALM = 0.8;
-const RISK = { speed: 0.06, depth: 0.9, minDepth: 1.0 };
+const RISK = { speed: 0.09, depth: 0.9, minDepth: 1.0 };
 
 const DIRS_ATTACK = [0.42, 0.45, 0.13];
 const ATTACK_LAND = [0.7, 2.4]; // m inside the baseline (prof.attackLand)
@@ -252,7 +252,7 @@ export function chooseIntent(s, intent) {
       } else {
         dirs = prof.returnDirs || DIRS_RETURN1;
         depth += 0.6;
-        margin += 0.3;
+        margin += 0.15;
         speedK *= 0.9;
         minClear = stroke === 'slice' ? 0.25 : 0.5;
       }
@@ -377,7 +377,7 @@ export function feedIntent(s, intent) {
   const { rng, side } = s;
   const F = FEEDING;
   intent.kind = 'feeding';
-  intent.speed = mps(drawPair(rng, F.speed));
+  intent.speed = mps(drawPair(rng, F.speed)) * (s.feedPace || 1); // (x the coach's pace, src/game/coach.js; 1 without it)
   intent.meanSpeed = intent.speed;
   intent.topspin = radPerSec(drawPair(rng, F.spin));
   intent.sidespin = 0;
@@ -613,18 +613,39 @@ export function pressureOf(prof, p) {
   const sf = p.stretchFrac;
   const stretch = sf > 1 ? 1.6 + STRETCH_PRESSURE * (sf - 1) : 1.6 * sf;
   const run = 0.9 * p.runFrac;
-  const late = 1.0 * p.lateFrac;
+  // (a return is a compact swing by design: being short of the full
+  // take-back costs it less)
+  const late = (p.ret ? RETURN_LATE : 1) * p.lateFrac;
   const height = 0.8 * p.heightN * p.heightN;
-  // (a volley blocks the pace back: half the pressure of a drive)
-  const pace = Math.max(0, (p.incomingKmh - prof.paceComfort) / 35) * (p.volley ? 0.5 : 1);
+  // (a volley blocks the pace back: half the pressure of a drive; a return
+  // of serve is a shortened swing that uses the server's pace: RETURN_PACE)
+  const pace = Math.max(0, (p.incomingKmh - prof.paceComfort) / 35) * (p.volley ? 0.5 : p.ret ? RETURN_PACE : 1);
   return stretch + run + late + height + pace + ambitionOf(p);
 }
 
-// The share of pressureOf a player puts on itself by going for more pace or
-// a line than its normal ball (an error that comes from it is unforced).
+// The share of pressureOf a player puts on itself by what it went for (an
+// error that comes from it is unforced): more pace than its normal ball, a
+// line, and (round 6) a change of direction (p.dirChange: 0 = the ball sent
+// back the way it came, 1 = ~23 deg off that line, e.g. down the line off a
+// cross-court ball), a ball taken on the rise (p.rise 0..1) and an attack
+// off a low ball (p.lowAttack 0..1). Missing fields count as 0.
+export const AMBITION = { pace: 2.0, line: 0.9, lineFrom: 1.5, dirChange: 0.8, rise: 0.35, lowAttack: 0.6 };
 export function ambitionOf(p) {
-  return 1.6 * Math.max(0, p.speed / p.meanSpeed - 1) + 0.4 * Math.max(0, 1 - p.margin / 1.1);
+  const A = AMBITION;
+  return A.pace * Math.max(0, p.speed / p.meanSpeed - 1) + aimOf(p) + A.rise * (p.rise || 0) + A.lowAttack * (p.lowAttack || 0);
 }
+// ... the part of it that is about the line of the ball (a line, a change of
+// direction): it spreads the direction error too (prof.errSplit.aim)
+export function aimOf(p) {
+  const A = AMBITION;
+  return A.line * Math.max(0, 1 - p.margin / A.lineFrom) + A.dirChange * (p.dirChange || 0);
+}
+
+// share of the pace pressure on a return of serve (round 6: a compact,
+// blocked swing; with the full share 31 % of a pro's first serves in came
+// back as errors, ~45 % with the aces unreturned, tour ~30-35 %)
+const RETURN_PACE = 0.6;
+const RETURN_LATE = 0.5;
 
 // pressure per maxStretch of reach beyond a full lunge (a full stretch)
 const STRETCH_PRESSURE = 1.1;
@@ -672,6 +693,18 @@ export function mishit(vel, spin, rng) {
   const ch = Math.cos(el) * s * k;
   vel.set(Math.sin(az) * ch, Math.sin(el) * s * k, Math.cos(az) * ch);
   spin.multiplyScalar(0.5);
+  return vel;
+}
+
+// Tilt a launch velocity up (+) or down (-) by dElev degrees and scale its
+// speed by k (a beginner's netted or sailed ball, aiPlayer._humanError).
+export function tilt(vel, dElev, k) {
+  const s = vel.length();
+  const hv = hypot2(vel.x, vel.z);
+  const az = Math.atan2(vel.x, vel.z);
+  const el = Math.atan2(vel.y, hv) + dElev * DEG;
+  const ch = Math.cos(el) * s * k;
+  vel.set(Math.sin(az) * ch, Math.sin(el) * s * k, Math.cos(az) * ch);
   return vel;
 }
 
@@ -756,7 +789,7 @@ export function feedServe(prof, side, serveSide, serveNumber, handed, receiver, 
   intent.target.set(x, 0, z);
   intent.margin = Math.min(COURT.serviceLine - Math.abs(z), x - box.xMin, box.xMax - x);
   const sp = (E || F).speed[serveNumber >= 2 ? 1 : 0];
-  intent.speed = mps(drawPair(rng, sp));
+  intent.speed = mps(drawPair(rng, sp)) * (E && feeding.pace ? feeding.pace : 1); // (Easy: x the coach's pace, src/game/coach.js)
   intent.meanSpeed = mps(sp[0]);
   const total = radPerSec(F.spin * (1 + 0.1 * gauss(rng)));
   const mirror = handed === 'left' ? -1 : 1;

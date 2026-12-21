@@ -53,12 +53,13 @@ import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
 import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
 import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
-import { EasyHit, FUTURE_T, MissTracker } from './easyHit.js';
+import { EasyHit, FUTURE_T, MissTracker, TimingProbe } from './easyHit.js';
 import { ServeToss } from '../player/serveToss.js';
 import { defaultBounds, sReach } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
 import { LineReview } from './review.js';
 import { diag } from './diag.js';
+import { Coach } from './coach.js';
 
 export const GAME = Object.freeze({
   maxDt: 1 / 30, // a longer frame is clamped (slow motion beats tunnelling)
@@ -299,6 +300,15 @@ export class TennisGame {
     // line-call challenges and their review (src/game/review.js): off unless
     // asked for; the CPU's choices use their own generator, never this.rng
     this.review = new LineReview(this, { enabled: !!opts.challenges, autoReplay: !!opts.autoReplay, rng: makeRng(((opts.seed ?? 7) ^ 0x5bd1e995) >>> 0) });
+    // the coach (src/game/coach.js, round 6): help that adapts to you, on
+    // Easy and Assisted, a human only; off unless asked for (opts.coach 'on'),
+    // so a seeded run without it is the game as before
+    this.coach = new Coach();
+    this.coach.setStyle(this.assist);
+    this.coachOn = opts.coach === 'on' || opts.coach === true;
+    this._coachSweep = { contact: null }; // (Assisted's sweep options with the coach's contact table)
+    this._timing = new TimingProbe(); // your swing's timing at each opponent ball (the coach's)
+    this._feedPace = 1; // the pace the Beginner's feed was last given (coach)
     this.restart();
   }
 
@@ -343,9 +353,11 @@ export class TennisGame {
       this._refreshBoard(); // the score bug's pips go (or come) now
     }
     if (s.autoReplay !== undefined) this.review.autoReplay = !!s.autoReplay;
+    if (s.coach !== undefined) this.coachOn = s.coach === 'on' || s.coach === true;
     if (s.assist !== undefined && assistLevel(s.assist) !== this.assist) {
       this.assist = assistLevel(s.assist);
       this.assistCfg = assistConfig(this.assist);
+      this.coach.setStyle(this.assist);
       if (!this.assistCfg) this._landingOff();
       this.easy.resetBall();
       if (this._hang.phase !== 'off') this._hangEnd(); // a hanging toss falls as a normal ball
@@ -396,6 +408,54 @@ export class TennisGame {
   _applyFeeding() {
     const on = this.nearIsHuman && this.difficulty === 'rookie' && this.mode !== 'rally' && !!(this.assistCfg && this.assistCfg.feed);
     this.far.setFeeding?.(on, on && this.assist === 'easy'); // Easy: its serve slower, into your comfortable zone
+    this._coachPace();
+  }
+
+  // ---------------------------------------------------------------- coach --
+
+  // Is the coach working now? (on, Easy or Assisted, a human playing)
+  get coachActive() {
+    return this.coachOn && this.nearIsHuman && (this.assist === 'easy' || this.assist === 'full');
+  }
+
+  // The swing-now cue's shift (s earlier; the presenter): the coach's, else 0.
+  get cueShift() {
+    return this.coachActive ? this.coach.cueShift : 0;
+  }
+
+  // The coach's pace for the Beginner's feed: Easy against the Beginner only.
+  _coachPace() {
+    const k = this.coachActive && this.assist === 'easy' && this.difficulty === 'rookie' ? this.coach.pace : 1;
+    if (k === this._feedPace) return;
+    this._feedPace = k;
+    this.far.setFeedPace?.(k);
+  }
+
+  // An opponent's ball you could play is over (hit: you returned it): the
+  // coach hears the contact (the swing's timing comes from _coachTiming).
+  _coachBall(hit) {
+    if (!this.coachActive) return;
+    const c = this.coach;
+    const v = c.version;
+    c.noteBall(hit);
+    this._coachPace();
+    if (c.version !== v) this._coachDiag();
+    diag.set('coach.pace', Math.round(c.pace * 100) / 100);
+  }
+
+  _coachDiag() {
+    const c = this.coach;
+    diag.set('coach.shiftMs', Math.round(c.shift * 1000));
+    diag.set('coach.zone', Math.round(c.widen * 100) / 100);
+    diag.set('coach.pace', Math.round(c.pace * 100) / 100);
+    diag.set('coach.serve', c.serveLevel);
+  }
+
+  // Easy's floating toss table (the coach may slow it after unhit tosses).
+  _hangCfg() {
+    const h = this.assistCfg && this.assistCfg.hang;
+    if (!h) return null;
+    return this.coachActive ? this.coach.hangCfg(h) : h;
   }
 
   // A fresh match (or practice session) in the current mode.
@@ -559,7 +619,7 @@ export class TennisGame {
   // (NaN: never): returns that time (or -1), the state into out.
   _tossFly(tMax, y, out) {
     const H = this._hang;
-    const C = this.assistCfg.hang;
+    const C = this._hangCfg();
     const s = this.ball.state;
     const sim = (this._tossSim ||= new BallSim({ surface: this.ball.surface }));
     sim.launch(s.position, s.velocity, ZERO);
@@ -647,11 +707,13 @@ export class TennisGame {
       // (the rig's motion this frame: Easy's swing test and Auto-move read the racket relative to your body)
       this.racket.update(human.racketGrip || null, dt, !!human.racketEmulated, human.rigMotion || null);
       this._carried = !!human.carried;
+      if (human.autoArrived !== undefined && this.coachActive) this.coach.noteAuto(human.autoArrived, human.autoLate || 0);
       this._humanToss(dt, human);
       if (this._miss.active && this.racket.valid) this._missFrame();
     }
 
     this._stepBall(dt, human);
+    if (human && this._timing.active && this.racket.valid) this._timingFrame(); // (the ball where it is at the frame's end)
     if (this.landing.active) this._landingStep();
     this._updateAI(this.far, dt, human);
     if (this.nearAI) this._updateAI(this.nearAI, dt, null);
@@ -690,7 +752,7 @@ export class TennisGame {
     }
     // Play style: Easy = a trigger press, the ball hangs; Assisted = the ideal
     // toss, Light = the toss assist, off = the setting
-    const hang = this.assistCfg && this.assistCfg.toss === 'hang' ? this.assistCfg.hang : null;
+    const hang = this.assistCfg && this.assistCfg.toss === 'hang' ? this._hangCfg() : null;
     const ideal = !!(this.assistCfg && this.assistCfg.toss === 'ideal');
     const anyHand = !!hang || ideal; // Easy and Assisted: either hand's trigger
     const side = this.hand === 'right' ? 1 : -1;
@@ -751,6 +813,24 @@ export class TennisGame {
     this._outBound = m < -C.outMargin;
   }
 
+  // One frame of the coach's timing probe (easyHit.js TimingProbe); a swing
+  // followed far enough past your contact gives its timing to the coach.
+  _timingFrame() {
+    this.racket.bodyHeadVelocity(_mv);
+    this._timing.now[0] = this.time;
+    if (this._timing.frame(_mv, this.ball.state.position, this.headWorld, 1)) this._coachTiming();
+  }
+
+  _coachTiming() {
+    if (!this._timing.active) return;
+    const C = this.assistCfg && this.assistCfg.contact.zone ? this.assistCfg.contact : null;
+    const err = this._timing.finish(C ? C.minSwing : MISS_SWING);
+    if (!this.coachActive || !(err === err)) return;
+    const v = this.coach.version;
+    this.coach.noteSwing(err);
+    if (this.coach.version !== v) this._coachDiag();
+  }
+
   // One frame of the miss tracker (see easyHit.js MissTracker).
   _missFrame() {
     this.racket.bodyHeadVelocity(_mv);
@@ -794,7 +874,7 @@ export class TennisGame {
       if (H.phase === 'rise' && this.ball.active && this.ball.state.velocity.y <= 0) this._hangFloat();
       return;
     }
-    const C = this.assistCfg && this.assistCfg.hang;
+    const C = this._hangCfg();
     if (!C || !this.ball.active) {
       this._hangEnd();
       return;
@@ -830,7 +910,7 @@ export class TennisGame {
       if (easy) {
         if (this._hang.phase === 'float') _acc.set(0, 0, 0); // the floating toss
         contact = this._easyContact(dt, human);
-      } else if (this._assistSweep()) contact = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this.assistCfg, _sweepOpts));
+      } else if (this._assistSweep()) contact = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this._sweepCfg(), _sweepOpts));
       else contact = sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
     }
     if (!contact) {
@@ -855,6 +935,13 @@ export class TennisGame {
     if (easy && ball.active) this.easy.record(this.time, ball.state.position);
   }
 
+  // Assisted's sweep table: the coach's when it is working (a bigger ball, a stretched window).
+  _sweepCfg() {
+    if (!this.coachActive || this.state !== 'live') return this.assistCfg;
+    this._coachSweep.contact = this.coach.contactCfg(this.assistCfg.contact);
+    return this._coachSweep;
+  }
+
   // Easy: the swing-to-hit zone for a ball coming to you (an opponent's
   // ball, a feed, your own serve toss once it has gone up), else a touch of
   // the racket with a bigger ball (the bunt); a dead ball is plain physics.
@@ -865,7 +952,8 @@ export class TennisGame {
     const toss = this.state === 'toss';
     if (!toss && this.lastHitBy === NEAR) return null;
     if (toss && !(this._hang.phase === 'float' || (this.stateTime > 0.25 && ball.state.velocity.y < 1))) return null; // not on its way up out of your hand
-    const C = this.assistCfg.contact;
+    // (the coach's table for an opponent's ball: its centre and widening; your own toss keeps the Play style's)
+    const C = !toss && this.coachActive ? this.coach.contactCfg(this.assistCfg.contact) : this.assistCfg.contact;
     this.easy.setZone(C);
     // where you look (horizontal), for the zone's shoulder
     _look.set(0, 0, -1);
@@ -954,6 +1042,10 @@ export class TennisGame {
       this.lastAssist = { kind: a ? (a.bunt ? 'bunt' : a.kind) : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, snap: a && a.zone ? a.snap : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve, shot: assisted.shot, serveKind: assisted.serveKind };
     }
     if (this.state === 'live') countContact(contact.assist, easy, this._carried);
+    if (this.state === 'live' && this.lastHitBy === FAR) {
+      this._coachBall(true);
+      if (this._timing.active) this._timing.contact(this.time, st.position, st.velocity, this.headWorld, 1); // (the swing is followed on: TimingProbe)
+    }
     this.ball.launch(from, vel, spin);
     this._cooldown = GAME.hitCooldown;
     const h = impactHaptics(res, cfg ? contact.assist : null);
@@ -996,7 +1088,13 @@ export class TennisGame {
       this.referee.onHit(by);
       this._setState('live');
       this.stats.serves++;
-      if (by === NEAR && this.nearIsHuman) diag.count('serve.hit');
+      if (by === NEAR && this.nearIsHuman) {
+        diag.count('serve.hit');
+        if (this.coachActive && this.coach.serveLevel > 0) {
+          this.coach.noteToss(true);
+          this._coachDiag();
+        } else if (this.coachActive) this.coach.noteToss(true);
+      }
       const k = kmh(speed);
       this._lastServeKmh = k;
       this.stats.lastServeKmh = k;
@@ -1014,6 +1112,11 @@ export class TennisGame {
     if (this.nearIsHuman) {
       if (by === FAR) this._miss.begin();
       else this._miss.end();
+      // the coach's timing: a new opponent ball ends the last one's (its swing has had its chance)
+      if (by === FAR && this.coachActive) {
+        this._coachTiming();
+        this._timing.begin();
+      }
     }
     this.stats.hits[by]++;
     this._emit({
@@ -1456,7 +1559,9 @@ export class TennisGame {
     if (this.nearIsHuman && d.type === 'point' && d.winner === FAR && this.lastHitBy === FAR) {
       const C = this.assistCfg && this.assistCfg.contact.zone ? this.assistCfg.contact : null;
       this._miss.classify(diag, C ? C.minSwing : MISS_SWING, C ? C.headR : MISS_HEAD_R);
+      this._coachBall(false);
     } else this._miss.end();
+    this._coachTiming(); // (a missed ball's swing is over; a returned one's was followed on)
     this._landingOff();
     const r = this.referee;
     const rallyLength = r ? r.rallyLength : 0;
@@ -1557,6 +1662,18 @@ export class TennisGame {
       const breakPoint = this.score.isBreakPoint;
       const setPoint = this.score.setPointFor;
       scoreEvents = this.score.pointWonBy(winner);
+      if (this.coachActive) {
+        this.coach.notePoint(humanWon);
+        // after a game: ready for more, or want more help? (coach.js; once a session each, an instruction card)
+        if (scoreEvents.some((x) => x.type === 'game')) {
+          const sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty });
+          if (sug) {
+            diag.count('coach.suggest');
+            this._coachSuggest = sug;
+            this._emit({ type: 'call', text: `${sug.sub}: ${sug.key}`, sub: sug.sub, tone: 'info', seconds: 6, prompt: true, coach: sug });
+          }
+        }
+      }
       if (breakPoint) excitement += 0.12;
       const game = scoreEvents.find((x) => x.type === 'game');
       const set = scoreEvents.find((x) => x.type === 'set');
@@ -1611,7 +1728,13 @@ export class TennisGame {
           }
           // nobody hit the toss: the ball returns to the server's hand, no penalty
           this.stats.tossRetries++;
-          if (this.server === NEAR && this.nearIsHuman) diag.count('toss.unhit');
+          if (this.server === NEAR && this.nearIsHuman) {
+            diag.count('toss.unhit');
+            if (this.coachActive && this._hangCfg()) {
+              this.coach.noteToss(false); // two in a row: the next one floats slower (coach.js)
+              this._coachDiag();
+            }
+          }
           this._emit({ type: 'tossRetry', by: this.server });
           if (this.server !== NEAR || !this.nearIsHuman) {
             this._beginPointAIs();

@@ -50,7 +50,7 @@ import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
 import { resolveProfile, surfaceId, COOPERATIVE, FEEDING } from './profiles.js';
 import { steer, makeSteer, clampTarget, timeToReachInto, BRAKE_USE } from './movement.js';
 import { planIntercept, makePlan, judgeLanding, heightNorm, stretchLimit, slideShare } from './intercept.js';
-import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, pressureOf, ambitionOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
+import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, tilt, pressureOf, ambitionOf, aimOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
 import { servePosition, returnPosition, recoveryPosition, estimateOpponentContact, netYaw, wrapAngle, yawToward } from './tactics.js';
 import { gauss, drawPair, uniformPair } from './random.js';
 import { hypot2 } from '../physics/hypot.js';
@@ -89,7 +89,22 @@ export const ANTICIPATION = { read: 0.1, wrong: 0.05, maxDepth: 6.5, corner: 1.2
 // the slide, -1 none) for the body, which slides its front foot and drags
 // the back one; one that lasted `minPush` s ends in an explosive push-off
 // (slide.push s of burst).
-export const SLIDE = { from: 2.2, brake: 2.5, stop: 0.45, release: 1.0, maxT: 1.6, minPush: 0.15 };
+//
+// Round 6: only the brake of a real sprint to a ball - running to one this
+// player is going for (not a recovery, not the hop of a split step), at more
+// than `from` m/s, for a ball that took it at least `dist` m from where it
+// set off (a wide or a short ball). Every hard stop used to be a slide:
+// about 10 a point on clay, where players mostly stop in small steps.
+export const SLIDE = { from: 2.6, brake: 2.5, dist: 2.0, stop: 0.45, release: 1.0, maxT: 1.6, minPush: 0.15 };
+
+// Ambition at contact (shotMaker AMBITION): a ball sent down the line from
+// more than `wide` m out, more than `from` deg off the line it came on,
+// changes direction (1 at from + span deg); a
+// ball rising at RISE_VY m/s at contact is fully on the rise; an attack met
+// below LOW_ATTACK.y m (fully at y - span) is an attack off a low ball.
+export const DIR_CHANGE = { from: 8, span: 15, wide: 0.8 };
+const RISE_VY = 3.5;
+export const LOW_ATTACK = { y: 0.75, span: 0.35 };
 
 const DEG = Math.PI / 180;
 const _p = new THREE.Vector3();
@@ -206,7 +221,7 @@ export class AIPlayer {
     this._solveFrom = new THREE.Vector3();
     this._sit = makeSituation();
     this._sit.opp = this._oppPos;
-    this._pr = { stretchFrac: 0, runFrac: 0, lateFrac: 0, heightN: 0, incomingKmh: 0, speed: 0, meanSpeed: 1, margin: 2, volley: false };
+    this._pr = { stretchFrac: 0, runFrac: 0, lateFrac: 0, heightN: 0, incomingKmh: 0, speed: 0, meanSpeed: 1, margin: 2, volley: false, ret: false, dirChange: 0, rise: 0, lowAttack: 0 };
     this._sd = { dir: 0, elev: 0, speed: 0, spin: 0 };
 
     // recovery
@@ -220,6 +235,7 @@ export class AIPlayer {
     this._burstUntil = -Infinity;
     // clay slide (SLIDE): s into it (-1 none), and the velocity before this frame's step
     this._slideT = -1;
+    this._runFrom = new THREE.Vector3(); // where the run to the incoming ball set off
     this._pvx = 0;
     this._pvz = 0;
     this.slides = 0; // slides started (tests, tools)
@@ -249,8 +265,9 @@ export class AIPlayer {
     // read-outs for tests, HUD and the integrator
     // (forcing: the pressure the opponent's ball put on this shot - the
     // stretch, the run, the pace - without what the player chose to go for)
-    this.lastHit = { time: 0, stroke: '', kind: '', pressure: 0, forcing: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, mishit: false, intendedTarget: new THREE.Vector3() };
+    this.lastHit = { time: 0, stroke: '', kind: '', human: 0, pressure: 0, forcing: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, mishit: false, intendedTarget: new THREE.Vector3() };
     this.lastMiss = null;
+    this._rallyHits = 0; // own rally hits this point (prof.human's impatience; the body's breathing)
     // planWork counts the calls that did planning work (prediction, solving,
     // re-planning): for profiling (tools/bench.mjs)
     this.counters = { hits: 0, misses: 0, leaves: 0, resyncs: 0, plans: 0, badTosses: 0, planWork: 0 };
@@ -289,6 +306,12 @@ export class AIPlayer {
   setFeeding(on, easy = false) {
     this.feeding = !!on;
     this._feedOpp.easy = !!on && !!easy;
+  }
+
+  // The coach's pace for those rally feeds (src/game/coach.js, round 6): x k, 0.8..1 (1: as FEEDING).
+  setFeedPace(k) {
+    this._feedPace = k;
+    this._feedOpp.pace = k; // (its Easy serve too: feedServe)
   }
 
   // Instant reposition (start of match, teleports between points).
@@ -958,6 +981,18 @@ export class AIPlayer {
     while (!P.done && P.sim.bounces === 0) P.advance(1);
     this._judgeIncoming(serve);
     if (p.anticipation > 0 && !serve) this._read();
+    // a beginner is slow to a short or a wide ball (prof.human.slow): it
+    // waits to see it, then goes
+    const H = p.human;
+    const jp = this._judge.position;
+    if (H && !serve && !this.cooperative && this._judge.lands && jp) {
+      const short = COURT.halfLength - zSign(this.side) * jp.z >= H.slow.depth;
+      const wide = Math.abs(jp.x - this.pose.position.x) >= H.slow.wide;
+      if (short || wide) {
+        this._reactAt += H.slow.delay;
+        this._burstUntil = -Infinity;
+      }
+    }
     this._sliceBias = this.rng() < p.sliceRate ? 0.45 : 0;
     this._fhBias = this.rng() < p.runAround ? 0.3 : 0;
     this._approachRoll = this.rng();
@@ -1086,6 +1121,8 @@ export class AIPlayer {
     }
     // an approach needs a ball taken inside the baseline, in balance
     if (this._approach && (COURT.halfLength - zSign(this.side) * pl.feet.z < 0.3 || pl.vArr > 2.5 || pl.stretch > 0.2 || pl.volley)) this._approach = false;
+    // (where the run to this ball set off: a slide ends only a long one)
+    if (this._planState === 'react') this._runFrom.copy(this.pose.position);
     this._planState = pl.feasible ? 'go' : 'chase';
     this._contactT = this._predT0 + pl.tRel;
     if (this._strokeOn && !this._hitDone) {
@@ -1249,6 +1286,7 @@ export class AIPlayer {
     s.serveNumber = this._serveNumber;
     s.cooperative = this.cooperative;
     s.feeding = this.feeding && !this.cooperative;
+    s.feedPace = this._feedPace || 1; // (the coach's, setFeedPace)
   }
 
   // Show the chosen shot on the stroke (swing direction, spin, power).
@@ -1298,11 +1336,31 @@ export class AIPlayer {
     pr.heightN = heightNorm(s.type, B.y);
     pr.incomingKmh = kmh(ctx.ball.velocity.length());
     pr.volley = s.type === 'forehandVolley' || s.type === 'backhandVolley';
+    pr.ret = this._predServe;
     pr.speed = nom.speed;
     pr.meanSpeed = Math.max(10, it.meanSpeed);
     pr.margin = it.margin;
-    const pressure = pressureOf(p, pr) + it.press;
+    // what the shot goes for beyond the pace and the line (shotMaker
+    // AMBITION; round 6): the change of direction - the angle between the
+    // ball sent back the way it came and this one -, a ball taken on the
+    // rise, an attack off a low ball
+    // (a practice or feeding ball goes for nothing: none of it)
     const coop = this.cooperative || this._feedHit;
+    const plays = !coop && !this.feeding;
+    const vi = ctx.ball.velocity;
+    const vo = nom.velocity;
+    const dot = -(vi.x * vo.x + vi.z * vo.z);
+    const crs = -(vi.x * vo.z - vi.z * vo.x);
+    const turn = Math.abs(Math.atan2(crs, dot)) / DEG;
+    // (only a ball sent down the line - toward the hitter's own side of the
+    // court from out wide - counts: back across the court, the long
+    // diagonal over the low middle of the net, is the safe reply)
+    const dl = Math.abs(B.x) > DIR_CHANGE.wide && vo.x * B.x > 0;
+    pr.dirChange = !plays || !dl || pr.volley || s.type === 'overhead' ? 0 : Math.max(0, Math.min(1.5, (turn - DIR_CHANGE.from) / DIR_CHANGE.span));
+    pr.rise = !plays || pr.volley || s.type === 'overhead' || vi.y <= 0 ? 0 : Math.min(1, vi.y / RISE_VY);
+    const atk = it.kind === 'attack' || it.kind === 'approach' || it.kind === 'pass';
+    pr.lowAttack = atk && B.y < LOW_ATTACK.y ? Math.min(1, (LOW_ATTACK.y - B.y) / LOW_ATTACK.span) : 0;
+    const pressure = pressureOf(p, pr) + it.press;
     this._feedHit = false;
     const gain = coop ? COOPERATIVE.pressureGain : p.pressureGain;
     const mult = (1 + gain * pressure) * (coop ? COOPERATIVE.errScale : this.feeding ? FEEDING.errScale : 1);
@@ -1310,21 +1368,25 @@ export class AIPlayer {
     // (club and up, playing to win: pressure spreads the length of the ball
     // more than its line - prof.errSplit)
     const es = coop || this.feeding ? null : p.errSplit;
-    sd.dir = p.err.dir * (es ? 1 + gain * es.dir * pressure : mult);
+    sd.dir = p.err.dir * (es ? 1 + gain * (es.dir * pressure + (es.aim || 0) * aimOf(pr)) : mult);
     sd.elev = p.err.elev * (es ? 1 + gain * es.elev * pressure : mult);
     sd.speed = p.err.speed * (es ? 1 + gain * es.speed * pressure : mult);
     sd.spin = p.err.spin * mult;
     // a late swing pushes the forehand toward the hitting side, the backhand away
-    const bias = (this._strokeLate * 7 + pr.runFrac * 2) * DEG * (isForehandSide(s.type) ? 1 : -1) * (coop ? 0.2 : 1);
+    const bias = (this._strokeLate * (pr.ret ? 3.5 : 7) + pr.runFrac * 2) * DEG * (isForehandSide(s.type) ? 1 : -1) * (coop ? 0.2 : 1);
     hittingSideOf(pose.yaw, this.handed, _hs);
     const a = this._hitAction;
     executeShot(nom, sd, bias, _hs, this.rng, a.velocity, a.spin);
+    // the Beginner's own errors (prof.human): the balls that undo beginners
+    this._rallyHits++;
+    const hum = p.human && !coop && !this._predServe ? this._humanError(B, pr.incomingKmh, a) : 0;
     // now and then the ball comes off the frame - more often under pressure
     const pMis = coop ? 0 : p.mishit * (1 + 1.5 * pressure);
-    const mis = this.rng() < pMis;
+    const mis = this.rng() < pMis || hum === 2;
     if (mis) mishit(a.velocity, a.spin, this.rng);
-    this._fillHit(a, B, s.type, false, pressure + (mis ? 1.5 : 0), nom);
+    this._fillHit(a, B, s.type, false, pressure + (mis ? 1.5 : 0) + (hum === 1 ? 0.6 : 0), nom);
     this.lastHit.mishit = mis;
+    this.lastHit.human = hum;
     this.lastHit.forcing = pressure - ambitionOf(pr);
     this.lastHit.reachError = reach;
     this.lastHit.contactError = off;
@@ -1336,6 +1398,39 @@ export class AIPlayer {
     // which the net position needs, is normally flown: see the header)
     this._recoverAt = now + (this._netRush ? AI_TUNING.approachGo : p.recoverDelay);
     return a;
+  }
+
+  // A beginner's error on exactly the balls that undo beginners (prof.human;
+  // one draw per hit, in its place in the rng stream): a short, low ball
+  // netted; a slow, high floater sailed long; a sitter - slow, at a
+  // comfortable height, in the court - overhit long or mis-hit off the
+  // frame. Adjusts the launch in `a`. Returns 0 none, 1 netted / long,
+  // 2 a frame mis-hit (the caller applies it).
+  _humanError(B, kmhIn, a) {
+    const H = this.prof.human;
+    const depth = this._sit.incomingDepth;
+    let pE = 0;
+    let kind = 0; // 1 net, 2 long, 3 sitter
+    if (depth >= H.short.depth && B.y < H.short.y) {
+      pE = H.short.p;
+      kind = 1;
+    } else if (kmhIn < H.floater.kmh && B.y > H.floater.y) {
+      pE = H.floater.p;
+      kind = 2;
+    } else if (kmhIn < H.sitter.kmh && depth >= H.sitter.depth && B.y > H.sitter.y[0] && B.y < H.sitter.y[1]) {
+      pE = H.sitter.p;
+      kind = 3;
+    }
+    // (and more of them the longer the rally: impatience against a player
+    // who sends everything back)
+    const n = this._rallyHits - H.impatience.from;
+    if (n > 0) pE *= 1 + H.impatience.per * n;
+    const u = this.rng();
+    if (u >= pE) return 0;
+    // (a sitter: half overhit long, half off the frame)
+    if (kind === 3 && u < 0.5 * pE) return 2;
+    tilt(a.velocity, kind === 1 ? -H.short.elev : H.floater.elev, kind === 1 ? H.short.speed : H.floater.speed);
+    return 1;
   }
 
   _fillHit(a, B, stroke, serve, pressure, nom) {
@@ -1443,6 +1538,7 @@ export class AIPlayer {
 
   _resetRally() {
     this._cancelSolve();
+    this._rallyHits = 0;
     this._incoming = false;
     this._planState = 'none';
     this._leave = false;
@@ -1475,7 +1571,10 @@ export class AIPlayer {
     // acceleration along the way it was going (< 0: braking)
     const aPar = s0 > 1e-3 ? ((v.x - vx0) * vx0 + (v.z - vz0) * vz0) / (s0 * dt) : 0;
     if (this._slideT < 0) {
-      if (this.mode === 'rally' && s0 > SLIDE.from && aPar < -SLIDE.brake) {
+      const run = this._incoming && (this._planState === 'go' || this._planState === 'chase');
+      const p = pose.position;
+      const far = run && (p.x - this._runFrom.x) * (p.x - this._runFrom.x) + (p.z - this._runFrom.z) * (p.z - this._runFrom.z) >= SLIDE.dist * SLIDE.dist;
+      if (this.mode === 'rally' && far && s0 > SLIDE.from && aPar < -SLIDE.brake) {
         this._slideT = 0;
         this.slides++;
       }

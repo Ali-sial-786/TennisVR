@@ -97,6 +97,8 @@ const F_TR = 15; // _ballAt's time after the frame's start
 const F_GAP = 16; // _gap's result
 const F_VB = 17; // the ball's speed
 const F_G1 = 18; // _gap's hand / racket part alone (the block)
+const F_LATE = 19; // C.late, and for a coach's late centre more (test)
+const F_SNAP = 20; // C.snap, and for a coach's centre more (test)
 
 // racketPhysics.screwPoseAt at tau = k / K into _p, _q, without a double
 // crossing a call (k, K are small integers).
@@ -145,7 +147,7 @@ export class EasyHit {
     this._hist = new Float64Array(HN * 4); // t, x, y, z
     this._hn = 0;
     this._hi = 0;
-    this._f = new Float64Array(20);
+    this._f = new Float64Array(24);
     this.pending = false; // the last frame ended inside the zone, still closing
     this._pendV = new THREE.Vector3(); // ... with this head velocity
     this.earlyUntil = -1; // an early swing waits for the ball's closest approach until this game time
@@ -281,18 +283,19 @@ export class EasyHit {
   // racket really there) or, for a late swing's window, C.late?
   _takeable(C, late = false) {
     const f = this._f;
-    return _bp.y >= C.minY && _bp.y <= f[F_TOP] && (_bp.z - f[F_HX + 2]) * f[F_AWAY] <= (late ? C.late : C.behind);
+    return _bp.y >= C.minY && _bp.y <= f[F_TOP] && (_bp.z - f[F_HX + 2]) * f[F_AWAY] <= (late ? f[F_LATE] : C.behind);
   }
 
   // Is _bp within C.snap of the head centre at sub-step k (the drawn ball
   // never eases further than that onto the strings)?
   _near(k, C) {
     const H = this._H;
+    const f = this._f;
     const i = k * 3;
     const dx = _bp.x - H[i];
     const dy = _bp.y - H[i + 1];
     const dz = _bp.z - H[i + 2];
-    return dx * dx + dy * dy + dz * dz <= C.snap * C.snap;
+    return dx * dx + dy * dy + dz * dz <= f[F_SNAP] * f[F_SNAP];
   }
 
   // The gap at sub-step k with the ball at time f[F_TR] (Infinity: no ball there to take).
@@ -352,7 +355,17 @@ export class EasyHit {
     // a ball nowhere near (the window included)
     const bv = ball.velocity;
     const vb = bv.length();
-    const reach = 1.6 + vb * (C.window + dt);
+    // (round 6: the coach may move the window's centre, C.centre s of the
+    // ball's time, and then a late swing may take a ball that much further
+    // past you and an early or late one snap that much further; 0 without it)
+    const c0 = C.centre || 0;
+    f[F_LATE] = C.late;
+    f[F_SNAP] = C.snap;
+    if (c0 !== 0) {
+      f[F_LATE] = C.late + (c0 < 0 ? -c0 * vb : 0);
+      f[F_SNAP] = C.snap + Math.abs(c0) * vb;
+    }
+    const reach = 1.6 + vb * (C.window + Math.abs(c0) + dt);
     if (_hc.distanceToSquared(ball.position) > reach * reach) {
       this.pending = false;
       this.earlyUntil = -1;
@@ -417,9 +430,11 @@ export class EasyHit {
       const step = C.windowStep;
       const n = Math.round(C.window / step);
       const H = this._H;
-      for (let j = 1; j <= n; j++) {
+      for (let j = c0 !== 0 ? 0 : 1; j <= n; j++) {
         for (let sg = -1; sg <= 1; sg += 2) {
-          const s = sg * j * step;
+          if (j === 0 && sg > 0) continue;
+          const s = c0 + sg * j * step;
+          if (s > -1e-9 && s < 1e-9) continue; // (the frame itself: above)
           let best = Infinity;
           let kb = -1;
           for (let k = 0; k <= K; k++) {
@@ -441,7 +456,7 @@ export class EasyHit {
           const dys = _bp.y - H[kb * 3 + 1];
           const dzs = _bp.z - H[kb * 3 + 2];
           const d = Math.sqrt(dxs * dxs + dys * dys + dzs * dzs);
-          if (d > C.snap) continue;
+          if (d > f[F_SNAP]) continue;
           const tau = kb / K;
           if (s < 0) {
             this.counts.late++;
@@ -491,7 +506,7 @@ export class EasyHit {
         this.earlyUntil = -1;
         return null;
       }
-      if ((km < K || dmin > this._lastD) && dmin <= C.snap) {
+      if ((km < K || dmin > this._lastD) && dmin <= f[F_SNAP]) {
         this.earlyUntil = -1;
         this.counts.early++;
         // the swing's own speed (it may be in its follow-through now)
@@ -775,5 +790,138 @@ export class MissTracker {
     diag.count(k);
     this.last = k;
     return k;
+  }
+}
+
+// ------------------------------------------------------------ timing probe
+//
+// The coach's timing (round 6, src/game/coach.js): for each opponent ball,
+// how early or late your swing was. Its moment is when the ball crosses
+// your hitting plane (TIMING.ahead m in front of your head; if you meet it
+// before that, when it would have, from its speed at the contact); your
+// swing's is the middle of its fastest part (the frames within
+// TIMING.peakShare of its peak head speed toward the net, relative to your body, in
+// TIMING.before s before the ball's moment to TIMING.after after it). The
+// swing is followed past the contact (TIMING.follow s): a late swing that the
+// zone still caught has its fastest part after the contact. The error is
+// swing - ball (+: late). Not the closest pass of the racket head by the
+// ball's path: a head running toward the net along the path meets it at some
+// time offset wherever it is, so that measure says nothing about timing.
+// Numbers only (typed arrays): nothing allocates.
+export const TIMING = Object.freeze({ ahead: 0.32, before: 0.5, after: 0.45, follow: 0.35, peakShare: 0.85, ring: 200 });
+
+const T_ON = 0;
+const T_TB = 1; // the ball's moment (game time; -1: not yet)
+const T_END = 2; // follow the swing until this game time (after a contact; -1: no contact)
+const T_N = 3;
+const T_I = 4;
+const T_BZ = 5; // the ball's last z (the plane crossing)
+const T_PZ = 6; // ... and the plane's
+const T_LT = 7; // the last frame's time (the crossing's interpolation)
+const T_DT = 8; // ... and its step
+
+export class TimingProbe {
+  constructor() {
+    this._m = new Float64Array(9);
+    this._r = new Float64Array(TIMING.ring * 2); // t, forward head speed
+    this.now = new Float64Array(1); // the frame's game time, written before frame() (no double crosses the call)
+    this.err = NaN; // the last result (s, + late; NaN: no swing at that ball)
+    this.peak = 0; // ... its peak head speed (m/s)
+  }
+
+  get active() {
+    return this._m[T_ON] > 0;
+  }
+
+  // A new opponent ball.
+  begin() {
+    const m = this._m;
+    m[T_ON] = 1;
+    m[T_TB] = -1;
+    m[T_END] = -1;
+    m[T_N] = 0;
+    m[T_I] = 0;
+    m[T_BZ] = NaN;
+  }
+
+  // One frame at game time this.now[0]: v the head's velocity relative to
+  // your body; ball (position) and head (world); away +1 for the near
+  // player. Returns true when the swing has been followed far enough past a
+  // contact (then call finish()).
+  frame(v, ball, head, away) {
+    const m = this._m;
+    const t = this.now[0];
+    if (m[T_ON] < 1) return false;
+    const sp = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    const i = m[T_I] * 2;
+    const R = this._r;
+    R[i] = t;
+    const fwd = -v.z * away;
+    R[i + 1] = fwd > 0.3 * sp ? fwd : 0; // the head's speed toward the net (a take-back, the return to ready or a sideways wave are not the swing)
+    m[T_I] = (m[T_I] + 1) % TIMING.ring;
+    if (m[T_N] < TIMING.ring) m[T_N]++;
+    if (m[T_END] < 0 && m[T_TB] < 0) {
+      // the ball crossing your hitting plane (it comes toward +z * away)
+      const pz = head.z - away * TIMING.ahead;
+      const bz = ball.z;
+      const z0 = m[T_BZ];
+      if (z0 === z0 && (z0 - m[T_PZ]) * away < 0 && (bz - pz) * away >= 0) {
+        const u = (pz - z0) / (bz - z0 || 1e-9);
+        m[T_TB] = t - (1 - (u < 0 ? 0 : u > 1 ? 1 : u)) * m[T_DT];
+      }
+      m[T_BZ] = bz;
+      m[T_PZ] = pz;
+    }
+    m[T_DT] = m[T_LT] > 0 && t > m[T_LT] ? t - m[T_LT] : 0;
+    m[T_LT] = t;
+    return m[T_END] >= 0 && t >= m[T_END];
+  }
+
+  // Your contact at game time t, the ball at p moving at bv: its moment is
+  // now if it has crossed, else when it would have; follow the swing on.
+  contact(t, p, bv, head, away) {
+    const m = this._m;
+    if (m[T_ON] < 1) return;
+    if (m[T_TB] < 0) {
+      const pz = head.z - away * TIMING.ahead;
+      const vz = bv.z * away;
+      const dz = (pz - p.z) * away;
+      m[T_TB] = t + (vz > 0.5 && dz > 0 ? Math.min(0.6, dz / vz) : 0);
+    }
+    m[T_END] = t + TIMING.follow;
+  }
+
+  // The ball is over (followed past a contact, the point decided, or the
+  // next ball): the swing's timing error into this.err (NaN: none).
+  finish(minSwing) {
+    const m = this._m;
+    this.err = NaN;
+    this.peak = 0;
+    if (m[T_ON] < 1) return NaN;
+    m[T_ON] = 0;
+    const tb = m[T_TB];
+    if (tb < 0) return NaN;
+    const R = this._r;
+    const n = m[T_N];
+    let peak = 0;
+    for (let k = 0; k < n; k++) {
+      const i = ((m[T_I] - 1 - k + TIMING.ring) % TIMING.ring) * 2;
+      const t = R[i];
+      if (t < tb - TIMING.before || t > tb + TIMING.after) continue;
+      if (R[i + 1] > peak) peak = R[i + 1];
+    }
+    if (peak < minSwing) return NaN;
+    let sw = 0;
+    let st = 0;
+    for (let k = 0; k < n; k++) {
+      const i = ((m[T_I] - 1 - k + TIMING.ring) % TIMING.ring) * 2;
+      const t = R[i];
+      if (t < tb - TIMING.before || t > tb + TIMING.after || R[i + 1] < TIMING.peakShare * peak) continue;
+      sw += 1;
+      st += t;
+    }
+    this.peak = peak;
+    this.err = st / sw - tb;
+    return this.err;
   }
 }

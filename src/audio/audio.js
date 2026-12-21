@@ -6,7 +6,10 @@
 // of applause, the crowd's vowels (ooh / gasp / groan), the murmur bed; a
 // generated stadium impulse response. That work starts in idle slices as
 // soon as the page loads (it needs no AudioContext), at most a few ms per
-// slice, so nothing long runs once the session has started. At play time an
+// slice, so nothing long runs once the session has started (round 6: the
+// owner can set idleBudget, a function giving the next slice's budget in ms,
+// 0 for not now: main.js gives none while a ball is in play in a session and
+// 2 ms between points, so synthesis never runs in a rally). At play time an
 // event is one or two buffer sources and a gain into shared, pre-built
 // buses; per-event variety comes from the variant drawn, a small
 // playback-rate and level spread, and the impact's speed, contact, spin,
@@ -313,6 +316,7 @@ export class GameAudio {
     this._jobs = jobList(seed >>> 0);
     this._job = null;
     this._idle = null;
+    this.idleBudget = null; // () => ms for the next idle slice (0: not now); null: SLICE_MS always
     this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0 };
     const auto = prepare ?? (typeof window !== 'undefined' && !this._offline);
     if (auto) this._scheduleIdle();
@@ -764,8 +768,17 @@ export class GameAudio {
     if (this._idle || this.prepared) return;
     const run = () => {
       this._idle = null;
+      const budget = this.idleBudget ? Math.min(SLICE_MS, this.idleBudget()) : SLICE_MS;
+      if (!(budget > 0)) {
+        // not now (a rally): look again in a moment
+        this._idle = setTimeout(() => {
+          this._idle = null;
+          this._scheduleIdle();
+        }, 200);
+        return;
+      }
       try {
-        if (!this.prepare(SLICE_MS)) this._scheduleIdle();
+        if (!this.prepare(budget)) this._scheduleIdle();
       } catch {
         this._jobs.length = 0; // give up: the missing sounds stay silent
         this._job = null;

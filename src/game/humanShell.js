@@ -245,6 +245,8 @@ export class HumanShell {
     this.recovering = false; // the recovery drift is on this frame
     this.sidestepping = false; // the side-step drift is on this frame
     this.autoMoving = false; // Auto-move carried you this frame
+    this._autoArrivedN = 0; // carries that arrived before the ball / late (the coach reads them: inp.autoArrived)
+    this._autoLateN = 0;
     this.blinked = false; // a blink moved you this frame
     this.floorAdjusted = 0; // m the last spawn lifted a standing player whose floor looked wrong (0: none)
     this._drift = { x: 0, z: 0 };
@@ -440,6 +442,9 @@ export class HumanShell {
     inp.canAct = !this.menuOpen && this.spawnPhase === 'idle';
     inp.rigMotion = this.rigMotion;
     inp.carried = this.autoMoving;
+    // Auto-move's running totals for the coach (src/game/coach.js: a pace from how often it gets you there)
+    inp.autoArrived = this._autoArrivedN;
+    inp.autoLate = this._autoLateN;
     return inp;
   }
 
@@ -780,6 +785,8 @@ export class HumanShell {
     if (A.started) {
       A.started = false;
       diag.count(arrived ? 'automove.arrived' : 'automove.late');
+      if (arrived) this._autoArrivedN++;
+      else this._autoLateN++;
       diag.sample('automove.metres', A.metres);
     }
     A.mode = 'none';

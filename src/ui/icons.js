@@ -439,11 +439,6 @@ export const ICON_FOR = Object.freeze({
   gripPitchDeg: 'tilt',
   gripOffsetMm: 'slide',
   swingScale: 'bolt',
-  // round 6: the coach (Help & report) and the ball machine's rows (the Match page in a drill)
-  coach: 'sparkle',
-  resetCoach: 'replay',
-  drillPattern: 'target',
-  drillSpeed: 'gauge',
 });
 
 // Draw icon `name` centred on (x, y), +-s, in `color` (strokes s * 0.2 wide).

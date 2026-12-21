@@ -26,7 +26,7 @@
 //                                               # --consistently-early, --consistently-late, --seated, --short, --left-handed)
 //   --max-minutes 30                            # stop a cell after this much game time (a serve that never comes)
 import { playCell, summarizeCell, incomingSummary, carrySummary, pearson, stats } from '../test/helpers/assistStats.js';
-import { NOVICE_VARIANTS, COACH_VARIANTS } from '../test/helpers/sloppyHuman.js';
+import { NOVICE_VARIANTS } from '../test/helpers/sloppyHuman.js';
 
 const args = process.argv.slice(2);
 const arg = (k, d) => {
@@ -74,58 +74,6 @@ if (VARIANTS) {
       console.log(
         `${v.padEnd(18)} ${(c.assist + ' vs ' + c.difficulty).padEnd(13)} ${pct(m.contact)} ${pct(m.landedIn)}  ${pct(m.serveOk)} (${f1(m.tossWait[0])}/${f1(m.tossWait[2])})${m.stalled ? ` STALLED ${m.stalled.toFixed(0)} s` : ''}  ${f2(m.rally).padStart(5)} ${pct(m.won)} | ${f2(k.meanM)} ${f2(k.p90M)} | ${f2(k.carryPeakV)} ${f1(k.peakA).padStart(5)} ${f1(k.peakJ).padStart(6)} | ${f1(k.brakeMax).padStart(5)} (${k.hardBrakes}) | ${pct(k.arrived)} | ${miss}  [${m.points} pts, ${((performance.now() - t0) / 1000).toFixed(0)} s${k.blinks ? `, ${k.blinks} blinks` : ''}]`,
       );
-    }
-  }
-  if (arg('json', '')) (await import('node:fs')).writeFileSync(arg('json', ''), JSON.stringify(out, null, 1));
-  process.exit(0);
-}
-
-// --coach [a,b]: round 6, the coach (src/game/coach.js) off vs on for the COACH_VARIANTS
-// (or the named ones) on Easy vs Beginner: contact over the balls it swung at
-// 1-10, 11-20, 21-40 and overall, points won; --trace prints the coach's
-// shift / zone / pace every 10 balls. --robot-check: RobotHuman and the
-// sloppy human with the coach off and on (a competent player must not get worse).
-const CI = args.indexOf('--coach');
-if (CI >= 0 || args.includes('--robot-check')) {
-  const list = CI >= 0 && args[CI + 1] && !args[CI + 1].startsWith('--') ? args[CI + 1].split(',') : COACH_VARIANTS;
-  const cell = (arg('cells', 'easy:rookie') || '').split(',')[0].split(':');
-  const range = (a, i, j) => {
-    const x = a.slice(i, j);
-    return x.length ? x.reduce((p, q) => p + q, 0) / x.length : NaN;
-  };
-  const players = args.includes('--robot-check') ? ['robot', 'sloppy'] : list;
-  console.log(`player             coach  contact 1-10  11-20  21-40  41+   all   | won  rally | at the end, each seed: shift ms / zone / pace [pts]`);
-  const out = [];
-  for (const v of players) {
-    for (const coach of ['off', 'on']) {
-      const t0 = performance.now();
-      const isVar = v !== 'robot' && v !== 'sloppy';
-      // --seeds 7,11,3,5: each bucket and the totals over all of them (a 10-ball bucket of one seed is noisy)
-      const seeds = (arg('seeds', String(SEED)) || String(SEED)).split(',').map(Number);
-      const acc = { b: [[0, 0], [0, 0], [0, 0], [0, 0]], won: 0, pts: 0, contacts: 0, swings: 0, rally: 0, ends: [] };
-      let S = null;
-      let m = null;
-      for (const seed of seeds) {
-        S = playCell({ assist: cell[0], difficulty: cell[1], points: POINTS, seed, player: isVar ? 'novice' : v, variant: isVar ? v : undefined, fps: FPS, coach });
-        m = summarizeCell(S);
-        const g = S.groundOrder;
-        [[0, 10], [10, 20], [20, 40], [40, g.length]].forEach(([i, j], k) => {
-          const x = g.slice(i, j);
-          acc.b[k][0] += x.reduce((p, q) => p + q, 0);
-          acc.b[k][1] += x.length;
-        });
-        acc.won += S.won;
-        acc.pts += S.points;
-        acc.contacts += S.contacts;
-        acc.swings += S.swings;
-        acc.rally += m.rally * S.points;
-        acc.ends.push(`${Math.round(S.coach.shift * 1000)}/${S.coach.widen.toFixed(2)}/${S.coach.pace.toFixed(2)}`);
-        out.push({ player: v, coach, seed, m, order: g, trace: S.coachTrace });
-      }
-      const B = acc.b.map(([h, n]) => (n ? h / n : NaN));
-      console.log(`${v.padEnd(18)} ${coach.padEnd(5)}  ${pct(B[0])}  ${pct(B[1])}  ${pct(B[2])}  ${pct(B[3])}  ${pct(acc.contacts / Math.max(1, acc.swings))} | ${pct(acc.won / Math.max(1, acc.pts))} ${f2(acc.rally / Math.max(1, acc.pts)).padStart(5)} | ${acc.ends.join(' ')} [${acc.pts} pts, ${((performance.now() - t0) / 1000).toFixed(0)} s]`);
-      if (args.includes('--misses')) console.log('    ' + Object.entries(S.diag.counts).filter(([k, x]) => (k.startsWith('miss.') || k.startsWith('contact.')) && x > 0).map(([k, x]) => `${k} ${x}`).join(', ') + ` | landed in ${pct(m.landedIn)}, out of reach ${m.outOfReach}, reasons ${JSON.stringify(S.reasons)}`);
-      if (args.includes('--trace') && coach === 'on') console.log('    ' + S.coachTrace.slice(0, 12).map((x) => `${x.balls}:${x.shiftMs >= 0 ? '+' : ''}${x.shiftMs}/${x.widen.toFixed(2)}/${x.pace.toFixed(2)}`).join('  '));
     }
   }
   if (arg('json', '')) (await import('node:fs')).writeFileSync(arg('json', ''), JSON.stringify(out, null, 1));

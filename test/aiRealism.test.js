@@ -90,10 +90,7 @@ test('serve: first serves in, second-serve points, placement variety', () => {
   for (const k of ['club', 'pro', 'legend']) {
     const r = R[k];
     inBand(r.firstIn, 0.5, 0.7, `${k} first serves in`);
-    // (tour ~51 %; one 250-point match holds ~90 second-serve points, a
-    // share good to about +-5 %: round 6's club, seed 1, 38 %; 50 % over
-    // eight seeds)
-    inBand(r.secondWon, 0.35, 0.62, `${k} points won behind the second serve`);
+    inBand(r.secondWon, 0.38, 0.62, `${k} points won behind the second serve`);
     assert.ok(r.firstWon > r.secondWon, `${k}: the first serve is worth more`);
   }
   for (const k of ['pro', 'legend']) {

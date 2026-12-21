@@ -16,28 +16,11 @@
 // height, down to MIN_CONDENSE), the strip drops its secondary parts first
 // (the tag, then " · " segments), so nothing is ever drawn smaller.
 // All caps throughout (it is a sign). Repaints only when `set()` changed
-// something; the presenter keeps every repaint and upload out of play.
-//
-// Uploads (round 6, docs/dev/reports/performance.md): a repaint used to be one
-// 1024 x 512 texImage2D (2 MB, plus mipmaps) in a single frame. With a
-// `renderer` set (the presenter sets it), a repaint after the first upload
-// goes to the GPU in bands of BAND_ROWS canvas rows, one band per flush()
-// (the presenter flushes once a frame, between points only), through
-// copyTextureToTexture from a band-sized canvas (as the VR menu does), and
-// only the part that changed: the player rows (score, names, server) or the
-// info strip, or both. The mipmaps are rebuilt once, with the last band, so
-// the board (which is always seen minified: its mip levels are what shows)
-// switches to the new score at once, never half painted. Without a renderer,
-// before the first upload or with a full upload pending, draw() uploads the
-// whole canvas as before.
+// something (one 1024 x 512 upload, which the presenter keeps out of play).
 import * as THREE from 'three';
 
 const W = 1024;
 const H = 512;
-export const BAND_ROWS = 64; // canvas rows per band upload (256 KB, a caption's size)
-// The canvas rows each part of the board covers (they meet at ROWS_END: the
-// rows end at BOARD_LAYOUT.rowsH = 332, the strip's backing starts at 336)
-const ROWS_END = 336;
 
 // The layout, in canvas px (exported for the legibility test).
 export const BOARD_LAYOUT = Object.freeze({
@@ -102,17 +85,7 @@ export class Scoreboard {
     this.extras = { names: { near: 'YOU', far: 'OPPONENT' }, info: '', sub: '', mode: 'match' };
     this.dirty = true;
     this._key = '';
-    this._rowsKey = ''; // what the player rows were last painted from
-    this._stripKey = ''; // ... and the strip
     this.lastStrip = null; // what the strip drew (tests): {left, right, condense}
-    // band uploads (see the header)
-    this.renderer = null;
-    this._bands = []; // [y0, y1, ...] canvas rows painted but not on the GPU yet
-    this._bandCanvas = null;
-    this._bandTex = null;
-    this._bandAt = null;
-    this.bandUploads = 0;
-    this.fullUploads = 0;
   }
 
   // snapshot: MatchScore.snapshot() or null (practice modes: names + info only)
@@ -131,104 +104,15 @@ export class Scoreboard {
     }
   }
 
-  // Repaint if set() changed something. With band uploads (see the header)
-  // only the changed part is queued for flush(); otherwise the whole canvas
-  // goes up at the next render.
   draw() {
     if (!this.dirty) return false;
     this.dirty = false;
-    const snap = this.snapshot;
-    const x = this.extras;
-    const rowsKey = JSON.stringify([snap, x.names]);
-    const stripKey = JSON.stringify([x.info, x.sub, x.mode, snap ? [snap.isOver, snap.winner, snap.isTiebreak, (snap.sets || []).length] : null]);
-    this.lastStrip = paint(this.ctx, snap, x);
-    const rows = rowsKey !== this._rowsKey;
-    const strip = stripKey !== this._stripKey;
-    this._rowsKey = rowsKey;
-    this._stripKey = stripKey;
-    if (!this._uploaded()) {
-      this._full();
-      return true;
-    }
-    if (rows) this._queue(0, ROWS_END);
-    if (strip) this._queue(ROWS_END, H);
+    this.lastStrip = paint(this.ctx, this.snapshot, this.extras);
+    this.texture.needsUpdate = true;
     return true;
   }
 
-  // Bands still to upload (flush them between points).
-  get pending() {
-    return this._bands.length > 0;
-  }
-
-  // Upload up to `max` queued bands (the presenter calls this once a frame
-  // while it is safe). Returns the number uploaded.
-  flush(max = 1) {
-    const bands = this._bands;
-    if (!bands.length) return 0;
-    const r = this.renderer;
-    const tex = this.texture;
-    if (!r || !this._uploaded()) {
-      // (not on the GPU yet, or a full upload pending: it includes the bands)
-      bands.length = 0;
-      return 0;
-    }
-    if (!this._bandCanvas) {
-      this._bandCanvas = document.createElement('canvas');
-      this._bandCanvas.width = W;
-      this._bandTex = new THREE.Texture(this._bandCanvas); // only a source for copyTextureToTexture: never drawn, never uploaded itself
-      this._bandAt = new THREE.Vector2();
-    }
-    const c = this._bandCanvas;
-    const g = c.getContext('2d');
-    let n = 0;
-    while (bands.length && n < max) {
-      const y0 = bands.shift();
-      const y1 = bands.shift();
-      const h = y1 - y0;
-      if (c.height !== h) c.height = h; // (a resize clears it)
-      else g.clearRect(0, 0, W, h);
-      g.drawImage(this.canvas, 0, y0, W, h, 0, 0, W, h);
-      // the mipmaps once, with the last band (until then the board shows the old score whole)
-      tex.mipmapsAutoUpdate = bands.length === 0;
-      try {
-        // flipY: canvas rows y0..y1 are texture rows H - y1 .. H - y0
-        r.copyTextureToTexture(this._bandTex, tex, null, this._bandAt.set(0, H - y0 - h));
-      } finally {
-        tex.mipmapsAutoUpdate = true;
-      }
-      this.bandUploads++;
-      n++;
-    }
-    return n;
-  }
-
-  // The texture is on the GPU and up to date (nothing to upload whole).
-  _uploaded() {
-    const r = this.renderer;
-    if (!r) return false;
-    const props = r.properties.get(this.texture);
-    return !!(props && props.__webglTexture && props.__version === this.texture.version);
-  }
-
-  _full() {
-    this._bands.length = 0;
-    this.texture.needsUpdate = true;
-    this.fullUploads++;
-  }
-
-  // Queue canvas rows y0..y1 in bands of BAND_ROWS (a band already queued is not queued twice).
-  _queue(y0, y1) {
-    const bands = this._bands;
-    for (let y = y0; y < y1; y += BAND_ROWS) {
-      const e = Math.min(y1, y + BAND_ROWS);
-      let have = false;
-      for (let i = 0; i < bands.length; i += 2) if (bands[i] === y && bands[i + 1] === e) have = true;
-      if (!have) bands.push(y, e);
-    }
-  }
-
   dispose() {
-    if (this._bandTex) this._bandTex.dispose();
     this.texture.dispose();
     this.material.dispose();
     this.mesh.geometry.dispose();

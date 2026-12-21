@@ -55,16 +55,6 @@
 // System overlays (src/app/visibility.js): 'visible-blurred' or 'hidden'
 // pauses the game without opening the menu; when the session is visible
 // again "Ready…" shows for READY_S before the ball moves.
-//
-// Start-up (round 6, docs/dev/reports/performance.md): the heavy steps
-// (the venue, the players and rackets, the menus) run one per task, with
-// the page painted in between and their progress in the Enter VR slot
-// (#vr-slot's data-loading), instead of one long task; each step is a
-// performance mark ('tvr:…'). The startup warm-up compiles the shader
-// programs without blocking (compileAsync, KHR_parallel_shader_compile where
-// the browser has it): the page keeps answering, the textures go up while
-// the programs compile, and the first frame is drawn once they are linked
-// (a session that starts first waits for them in 'sessionstart', as before).
 import * as THREE from 'three';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { NEAR, FAR } from './core/constants.js';
@@ -74,7 +64,7 @@ import { XRInput } from './player/xrInput.js';
 import { ControllerWatch } from './player/controllerWatch.js';
 import { Vignette, FadeScreen } from './player/comfort.js';
 import { alignTrims, measurePlayer } from './player/racketSetup.js';
-import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON } from './ui/settings.js';
+import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu } from './ui/pauseMenu.js';
 import { Warmup, WARMUP_STORAGE, lessonFor, lessonSeen, markLessonSeen } from './ui/tutorial.js';
@@ -83,11 +73,8 @@ import { diag } from './game/diag.js';
 import { SessionStats } from './app/sessionStats.js';
 import { ErrorLog, runFrame } from './app/frameGuard.js';
 import { VisibilityPause, READY_S } from './app/visibility.js';
-import { frameStart, frameEnd, viewerPoseStats } from './app/viewerPoseShare.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
-import { COACH } from './game/coach.js';
-const DRILL_BEST_KEY = 'tennisvr.drillBest'; // the drill's personal bests (main.js keeps them; presenter.onDrillBest)
 import { HumanShell } from './game/humanShell.js';
 import { RobotHuman } from './game/robotHuman.js';
 import { Presenter } from './game/presenter.js';
@@ -133,29 +120,6 @@ const PERF_PINNED = Object.values(PERF_OVERRIDES).some((v) => v !== null);
 const DESKTOP_NEAR = 0.05;
 const XR_NEAR = 0.03; // a racket or ball brought up to the face must not clip (the headset shell keeps a controller > 3 cm from the eyes); 24-bit depth still resolves ~2 mm at 30 m
 const statusEl = document.getElementById('status');
-
-// One start-up step done: its mark, the progress line in the Enter VR slot,
-// and the browser gets to paint and handle input before the next one (a
-// frame, or 50 ms when no frame comes: a hidden tab).
-const bootSlot = document.getElementById('vr-slot');
-function bootStep(label, pct) {
-  try {
-    performance.mark(`tvr:${label}`);
-  } catch {
-    /* no user timing */
-  }
-  if (bootSlot) bootSlot.dataset.loading = `Getting the court ready… ${pct} %`;
-  return new Promise((resolve) => {
-    let done = false;
-    const go = () => {
-      if (done) return;
-      done = true;
-      setTimeout(resolve, 0);
-    };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(go);
-    setTimeout(go, 50);
-  });
-}
 
 const settings = loadSettings();
 
@@ -203,14 +167,9 @@ rig.name = 'xr-rig';
 rig.add(camera);
 scene.add(rig);
 
-await bootStep('renderer', 5);
 let venueQuality = currentXrTier().venue;
 let world = createWorld(scene, { surface: settings.surface, quality: venueQuality });
-await bootStep('world', 55);
 const audio = new GameAudio({ volume: settings.volume, voice: settings.voice, sfxVolume: settings.sfxVolume, crowdVolume: settings.crowdVolume, voiceVolume: settings.voiceVolume, effort: settings.effort });
-// the sound banks still being synthesised (idle slices from the page's load): never in a headset
-// rally, short slices between points (src/audio/audio.js idleBudget)
-audio.idleBudget = () => (!renderer.xr.isPresenting ? 6 : game && (game.state === 'live' || game.state === 'toss') ? 0 : 2);
 const input = new XRInput();
 const padWatch = new ControllerWatch(); // a controller gone mid-session: pause and say so
 const vignette = new Vignette(camera);
@@ -222,10 +181,7 @@ menu.renderer = renderer; // a hover change uploads only the rows whose look cha
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
-presenter.onDrillBest = (best) => saveJSON(DRILL_BEST_KEY, best); // a new personal best at a round's end (src/game/drill.js)
 presenter.renderer = renderer; // the line-call replay renders its view into its own small target
-presenter.scoreboard.renderer = renderer; // a repaint goes up in bands, between points (src/ui/scoreboard.js)
-await bootStep('presenter', 80);
 const broadcast = new BroadcastCamera(camera, { rng: mulberry(SEED + 7) });
 const headCam = new HeadCamera(camera);
 // On a monitor the callout toast is placed as if the head were 4 m in front
@@ -285,9 +241,6 @@ function makeGame(kind) {
     hand: settings.hand,
     tossAssist: settings.tossAssist,
     assist: human ? settings.assist : 'off', // the Play style (src/game/assist.js)
-    coach: human ? settings.coach : 'off', // the coach (src/game/coach.js, round 6): Easy and Assisted, a person playing
-    drillPattern: settings.drillPattern, // the ball machine (mode 'drill', src/game/drill.js)
-    drillSpeed: settings.drillSpeed,
     swingScale: settings.swingScale,
     gripRollDeg: settings.gripRollDeg,
     gripPitchDeg: settings.gripPitchDeg,
@@ -304,11 +257,6 @@ function makeGame(kind) {
 function startGame(kind) {
   mode = kind;
   game = makeGame(kind);
-  // the coach starts each headset session from what it learned before, 30 % of the way back to neutral (coach.js restore)
-  if (kind === 'xr') game.coach.restore(loadJSON(COACH.storageKey));
-  // the drill's personal bests (per pattern; src/game/drill.js), kept across sessions
-  const bests = loadJSON(DRILL_BEST_KEY);
-  if (bests && typeof bests === 'object') for (const k of Object.keys(bests)) if (Number.isFinite(bests[k]) && bests[k] > 0) game.drill.best[k] = Math.min(1e6, Math.round(bests[k]));
   presenter.setGame(game);
   uploadHint();
   presenter.vr = kind === 'xr';
@@ -400,12 +348,6 @@ function onWarmupEnd(reason) {
   if (reason === 'exit' || !game) return;
   presenter.forgetPractice();
   presenter.callout.clear();
-  // the end card's other way on (round 6): hold A / X there for the ball machine
-  if (reason === 'done' && warmup.choice === 'drill' && settings.mode !== 'drill') {
-    settings.mode = 'drill';
-    saveSettings(settings);
-    panel?.refresh();
-  }
   if (game.mode !== settings.mode) game.configure({ mode: settings.mode });
   else game.restart();
 }
@@ -476,12 +418,6 @@ function onMenuAction(id, dir = 1) {
       changeSetting('difficulty', r.value);
       closeMenu();
       game.restart();
-    } else if (r.id === 'resetCoach') {
-      // the coach forgets what it learned, for every Play style (Help & report › Reset coach)
-      game.coach.resetAll();
-      if (game.coachActive) game._coachDiag();
-      storeCoach();
-      pause.refresh();
     } else if (r.id === 'resetRacket') {
       for (const k of ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale']) changeSetting(k, DEFAULT_SETTINGS[k]);
       pause.setNote('Racket alignment back to the defaults', 'info');
@@ -611,8 +547,6 @@ let xrBase = perfState; // the stored state as it was when this session started
 let xrStart = null; // chooseStartTier's verdict for this session ('auto' only)
 let requestedHz = 0;
 let appliedFoveation = currentXrTier().foveation;
-let pendingFoveation = null; // a step's foveation, applied between points (xrPerfFrame)
-let xrLayer = null; // what three built for this session (readXrLayer), read at its first frame
 let perfFrames = 0;
 let perfNotice = false; // a step happened: tell the player once, between points
 
@@ -655,8 +589,6 @@ function prepareSession(session) {
   xrGov.setTier(pick.index);
   xrGov.startSession();
   perfFrames = 0;
-  pendingFoveation = null;
-  xrLayer = null;
   const t = currentXrTier();
   if (!renderer.xr.isPresenting) renderer.xr.setFramebufferScaleFactor(t.fbScale);
   setFoveation(t.foveation);
@@ -692,12 +624,6 @@ function xrPerfFrame(time) {
   if (!fade.isClear) xrGov.hold(1); // spawns, teleports and surface changes happen behind the fade
   const fr = xrSession ? xrSession.frameRate : 0;
   if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || vis.hidden)) onXrStep();
-  // a step's stronger foveation (the edges of the view get coarser: visible) waits for the point's end
-  if (pendingFoveation !== null && (menu.isOpen || !game || (game.state !== 'live' && game.state !== 'toss'))) {
-    setFoveation(pendingFoveation);
-    pendingFoveation = null;
-  }
-  if (!xrLayer && renderer.xr.isPresenting) xrLayer = readXrLayer();
   if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
   if (perfNotice && !menu.isOpen && game && game.state !== 'live' && game.state !== 'toss' && !presenter.callout.active) {
     perfNotice = false;
@@ -708,15 +634,10 @@ function xrPerfFrame(time) {
   }
 }
 
-// A step (round 6): the refresh rate at once (the remedy: 72 Hz gives each
-// frame 13.9 ms instead of 11.1; the compositor switches it), the foveation
-// between points (xrPerfFrame); the framebuffer scale and the venue at the
-// next session.
 function onXrStep() {
   const t = currentXrTier();
   if (PERF_OVERRIDES.hz === null && t.hz < (requestedHz || 1000)) requestRate(t.hz);
-  if (PERF_OVERRIDES.foveation === null && t.foveation > appliedFoveation) pendingFoveation = t.foveation;
-  sessionStats.tier += `>${t.label.charAt(0)}`;
+  if (PERF_OVERRIDES.foveation === null && t.foveation > appliedFoveation) setFoveation(t.foveation);
   console.info(`perf: ${t.id} (late frames ${Math.round(xrGov.lastStep.value * 100)} %)`);
   if (!perfState.notified && !PERF_PINNED) perfNotice = true; // shown between points, the first time only
   storePerf();
@@ -742,9 +663,7 @@ function applyGraphics() {
     xrGov.setTier(pick.index);
     const t = currentXrTier();
     if (PERF_OVERRIDES.hz === null && t.hz !== requestedHz) requestRate(t.hz);
-    pendingFoveation = null;
     if (PERF_OVERRIDES.foveation === null) setFoveation(t.foveation);
-    if (!sessionStats.tier.endsWith(t.label.charAt(0))) sessionStats.tier += `>${t.label.charAt(0)}`;
   } else {
     xrGov.auto = auto;
     xrGov.setTier(pickXrTier(null).index);
@@ -803,8 +722,7 @@ function warmGPU(spread = false) {
   // the hands are hidden on the 2D page and three only compiles (and
   // uploads the buffers of) what it draws: show them for the compile so a
   // session's first frame links nothing
-  // (and the drill's machine, targets and counter: round 6, shown only in a drill or Serve practice)
-  const hidden = presenter ? [presenter.offHand, presenter.gripHand, presenter.offGripHand, ...(presenter.drillObjects || [])].filter((h) => h && !h.visible) : [];
+  const hidden = presenter ? [presenter.offHand, presenter.gripHand, presenter.offGripHand].filter((h) => h && !h.visible) : [];
   for (const h of hidden) h.visible = true;
   const seen = new Set();
   const list = [];
@@ -823,29 +741,6 @@ function warmGPU(spread = false) {
       if (extra) for (let i = 0; i < extra.length; i++) add(extra[i]);
     }
   });
-  if (spread && !renderer.xr.isPresenting && renderer.extensions.has('KHR_parallel_shader_compile')) {
-    // the programs compile in the background and the first draw waits for
-    // them (shadersPending: compileAsync says when they are linked), the
-    // textures go up meanwhile (pumpWarm). Without the extension three
-    // would warn and nothing can ask without blocking: the first frame's
-    // draw waits for the links as before (delaying it behind the uploads
-    // instead was measured: no earlier first frame, docs/dev/reports/performance.md)
-    shadersPending = true;
-    const ready = () => {
-      if (!shadersPending) return;
-      shadersPending = false;
-      try {
-        performance.mark('tvr:shaders');
-      } catch {
-        /* no user timing */
-      }
-    };
-    renderer.compileAsync(scene, camera).catch(() => {}).then(ready);
-    setTimeout(ready, 4000); // at the latest: draw (and wait for the links) as before
-    for (const h of hidden) h.visible = false;
-    warmQueue = { list, i: 0 };
-    return;
-  }
   renderer.compile(scene, camera);
   if (spread && !renderer.xr.isPresenting) {
     for (const h of hidden) h.visible = false;
@@ -874,7 +769,6 @@ function warmGPU(spread = false) {
 // own prompt: VRButton also offers the session) finishes it at once, in
 // 'sessionstart', before the session's first frame (finishWarm).
 let warmQueue = null; // { list, i } textures still to upload, or null
-let shadersPending = false; // the startup warm-up's programs are still compiling (nothing is drawn yet)
 const WARM_MS = 6; // upload budget per 2D frame
 function pumpWarm() {
   const q = warmQueue;
@@ -885,7 +779,7 @@ function pumpWarm() {
     renderer.initTexture(q.list[q.i++]);
     if (performance.now() - t0 > WARM_MS) return;
   }
-  if (!shadersPending) finishWarm(); // (its draw of everything needs the programs)
+  finishWarm();
 }
 function finishWarm() {
   const q = warmQueue;
@@ -1077,7 +971,7 @@ function desktopFrame(dt) {
   }
   stepMs = (performance.now() - t0) / (n * SPEED);
   // nobody presses A/X for the robot: start a new match after match point
-  if (mode === 'robot' && (game.state === 'matchOver' || game.state === 'drillOver') && game.stateTime > 10) game.restart();
+  if (mode === 'robot' && game.state === 'matchOver' && game.stateTime > 10) game.restart();
   fade.update(dt);
   const fp = mode === 'robot' && FIRST_PERSON;
   if (fp) headCam.update(dt * SPEED, robotShell.input.head.position, game);
@@ -1238,10 +1132,6 @@ function frameLogic(timeMs, frame) {
   if (frame) {
     if (!held) xrFrame(dt, frame, renderer.xr.getReferenceSpace());
     xrPerfFrame(timeMs);
-  } else if (shadersPending) {
-    pumpWarm(); // the startup's programs still compiling: textures only, nothing drawn or played yet
-    deskGov.hold(1);
-    return;
   } else {
     pumpWarm();
     desktopPerfFrame(timeMs);
@@ -1257,12 +1147,10 @@ function frameLogic(timeMs, frame) {
 // The frame's render: whatever the logic did, the world is drawn.
 function frameRender() {
   frameR0 = performance.now();
-  if (shadersPending && !renderer.xr.isPresenting) return; // (see frameLogic: the first draw waits for the programs)
   renderer.render(scene, camera);
 }
 
 function onFrame(timeMs, frame) {
-  if (frame) frameStart(frame); // one viewer pose a frame for three and XRInput (src/app/viewerPoseShare.js)
   const raw = lastMs === null ? 1 / 72 : (timeMs - lastMs) / 1000;
   lastMs = timeMs;
   const dt = Math.min(0.1, Math.max(0, raw));
@@ -1274,15 +1162,11 @@ function onFrame(timeMs, frame) {
     PROF.input[i] = PROF.step[i] = PROF.present[i] = -1; // -1: no headset logic ran this frame
   }
   runFrame(frameLogic, frameRender, errors, timeMs, frame);
-  if (frame) {
-    frameEnd();
-    if (!vis.hidden) sessionStats.cpu(performance.now() - f0); // the frame's own CPU time (the report's frame.p95)
-  }
   if (errors.count !== lastErrorCount) noteErrors();
   const r0 = frameR0;
   if (PROF) profFrame(frame, f0, r0);
   const info = renderer.info;
-  stats.calls = shadersPending && !frame ? 0 : info.render.calls; // (nothing drawn yet: the last render() was a warm-up's)
+  stats.calls = info.render.calls;
   stats.triangles = info.render.triangles;
   stats.geometries = info.memory.geometries;
   stats.textures = info.memory.textures;
@@ -1358,42 +1242,6 @@ function onVisibility(state) {
   if (game) game.rigJumped(); // the poses after the system menu start a fresh motion
 }
 
-// What three built for the session (round 6, docs/dev/reports/performance.md):
-// the layer (an XRProjectionLayer on Quest Browser, else an XRWebGLLayer),
-// its eye buffer (both eyes side by side), the MSAA samples and whether they
-// resolve on the tile (WEBGL_multisampled_render_to_texture; three falls back
-// to a multisampled renderbuffer and a blit when the layer wants its depth),
-// whether the compositor takes the depth, and the foveation the layer reports.
-function readXrLayer() {
-  try {
-    const L = renderer.xr.getBaseLayer ? renderer.xr.getBaseLayer() : null;
-    if (!L) return null;
-    const rt = renderer.getRenderTarget();
-    const proj = typeof L.textureWidth === 'number';
-    const msrtt = renderer.extensions.has('WEBGL_multisampled_render_to_texture');
-    const props = rt ? renderer.properties.get(rt) : null;
-    return {
-      kind: proj ? 'projection' : 'webgl',
-      width: proj ? L.textureWidth : L.framebufferWidth,
-      height: proj ? L.textureHeight : L.framebufferHeight,
-      samples: rt ? rt.samples : 0,
-      tileMsaa: !!(rt && rt.samples > 0 && msrtt && !(props && props.__useRenderToTexture === false)),
-      depthToCompositor: L.ignoreDepthValues === false,
-      foveation: typeof L.fixedFoveation === 'number' ? L.fixedFoveation : null,
-    };
-  } catch {
-    return null;
-  }
-}
-// One line for the landing page's copy of the report: the tiers, the rate and
-// what three built (what only a real headset can say).
-function graphicsLine() {
-  const L = xrLayer;
-  const hz = requestedHz ? `${requestedHz} Hz asked` : 'rate not set';
-  const layer = L ? `${L.kind} ${L.width}x${L.height} · MSAA ${L.samples}${L.samples ? (L.tileMsaa ? ' on tile' : ' blit') : ''} · fov ${L.foveation !== null ? L.foveation : appliedFoveation}${L.depthToCompositor ? ' · depth out' : ''}` : 'no layer read';
-  return `GRAPHICS  ${sessionStats.tier || '–'} · ${hz} · ${layer}`;
-}
-
 // The session's end: the Session report on the landing page and in storage
 // (to read on the 2D page, or a phone / PC that opens the same page).
 function keepReport() {
@@ -1405,7 +1253,7 @@ function keepReport() {
     return;
   }
   if (!r || !(r.numbers.tosses + r.numbers.contacts + r.numbers.missed + r.numbers.minutes > 0)) return;
-  const text = { code: r.code, status: r.status, rows: r.rows, tryLine: r.tryLine, gfx: graphicsLine(), at: new Date().toISOString() };
+  const text = { code: r.code, status: r.status, rows: r.rows, tryLine: r.tryLine, at: new Date().toISOString() };
   try {
     localStorage.setItem(REPORT_STORAGE, JSON.stringify(text));
   } catch {
@@ -1420,7 +1268,7 @@ function showLandingReport(r) {
   const rows = box.querySelector('[data-report=rows]');
   const tip = box.querySelector('[data-report=try]');
   if (code) code.textContent = r.code || '';
-  if (rows) rows.textContent = r.rows.join('\n') + (typeof r.gfx === 'string' && r.gfx ? `\n${r.gfx}` : '');
+  if (rows) rows.textContent = r.rows.join('\n');
   if (tip) tip.textContent = r.tryLine || '';
   box.hidden = false;
 }
@@ -1445,7 +1293,6 @@ function onSessionStart() {
   requestedHz = 0;
   perfNotice = false;
   const tier = currentXrTier();
-  sessionStats.tier = tier.label.charAt(0); // the report's tier path ('Q', 'Q>B', ...)
   requestRate(tier.hz); // guarded: only a rate the session offers
   if (session) {
     // a system overlay (a notification, the Meta menu) over the session:
@@ -1463,15 +1310,9 @@ function onSessionStart() {
   if (shouldWarmup()) startWarmup();
 }
 
-// What the coach learned this session, for the next one (per Play style; src/game/coach.js save).
-function storeCoach() {
-  if (game && mode === 'xr') saveJSON(COACH.storageKey, game.coach.save());
-}
-
 function onSessionEnd() {
   warmup.stop('exit');
   keepReport();
-  storeCoach();
   storePerf();
   xrSession = null;
   xrPrepared = null;
@@ -1554,7 +1395,6 @@ if (DEBUG) {
     perfGov: { xr: xrGov, desktop: deskGov },
     xrPerfFrame,
     rebuildWorld,
-    viewerPoseStats,
   };
   Object.defineProperty(window.__tvr, 'perf', {
     enumerable: true,
@@ -1573,8 +1413,6 @@ if (DEBUG) {
         const rt = renderer.xr.isPresenting ? renderer.getRenderTarget() : null;
         return rt ? { width: rt.width, height: rt.height, samples: rt.samples } : null;
       })(),
-      layer: xrLayer,
-      pendingFoveation,
       start: xrStart,
       stored: { ...perfState },
       pinned: PERF_PINNED,
@@ -1612,7 +1450,6 @@ if (FAKE_XR) {
 const slot = document.getElementById('vr-slot');
 let vrButton = null;
 if (slot) {
-  delete slot.dataset.loading;
   const button = VRButton.createButton(renderer);
   vrButton = button;
   slot.appendChild(button);

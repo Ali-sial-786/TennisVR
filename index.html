@@ -105,8 +105,6 @@
         height: 56px; border-radius: 14px;
         border: 1px dashed var(--line); color: var(--faint); font-size: 14px;
       }
-      /* the start-up's progress (main.js bootStep) until the button is in */
-      #vr-slot[data-loading]:empty::before { content: attr(data-loading); }
       /* three.js VRButton sets inline styles; take them over */
       #vr-slot > button, #vr-slot > a {
         position: static !important; left: auto !important; bottom: auto !important; right: auto !important;
@@ -472,16 +470,6 @@
           <label><input type="radio" name="assist" value="off" /><span>Simulation</span><small>No help</small></label>
         </div>
         <p class="blurb" id="assist-desc">Start here: swing at the ball and it goes over, the game walks you to it, and your serve floats down for you.</p>
-        <div class="grid">
-          <div class="field">
-            <label for="coach">Coach</label>
-            <select id="coach">
-              <option value="on" selected>On</option>
-              <option value="off">Off</option>
-            </select>
-          </div>
-        </div>
-        <p class="blurb" id="coach-desc">On Easy and Assisted the game learns your timing and reach and adjusts its help to you.</p>
 
         <h2>Match</h2>
         <fieldset>
@@ -493,16 +481,7 @@
                 <option value="match">Match vs CPU</option>
                 <option value="rally">Rally practice</option>
                 <option value="serve">Serve practice</option>
-                <option value="drill">Ball machine</option>
               </select>
-            </div>
-            <div class="field">
-              <label for="drillPattern">Ball machine pattern</label>
-              <select id="drillPattern"></select>
-            </div>
-            <div class="field">
-              <label for="drillSpeed">Ball machine speed</label>
-              <select id="drillSpeed"></select>
             </div>
             <div class="field">
               <label for="sets">Match length</label>
@@ -536,7 +515,6 @@
               </select>
             </div>
           </div>
-          <p class="blurb" id="drill-blurb">Ball machine: a relaxed way to learn. A steady ball in the pattern you choose, three lit targets on the far court to aim at (deep cross, deep line, short angle), no score to lose. Serve practice has targets too (wide, body, T).</p>
           <label class="switch"><span>Challenges<small>A / X after a close line call against you: an electronic review with a replay (3 wrong ones per set)</small></span><input id="challenges" type="checkbox" checked /></label>
           <label class="switch"><span>Replay close calls<small>Show the review of very close calls even when nobody challenges</small></span><input id="autoReplay" type="checkbox" /></label>
         </fieldset>

@@ -61,19 +61,6 @@
 //
 // update() allocates nothing itself (indexed loops; the XRPose objects the
 // browser returns from getPose are its own).
-//
-// Round 6 (docs/dev/reports/performance.md, "Round 6"): every getPose /
-// getViewerPose call makes the runtime build new pose objects (XRPose,
-// XRRigidTransform, DOMPoints, matrices): garbage every frame. So
-//   - a hand's `aim` (the target-ray pose: the menu's laser, the 'hand'
-//     movement direction, the session report's once-a-second sample) is read
-//     from the frame only when something reads `aim` in that frame (a getter;
-//     the same values as an eager read, as long as it is read inside the XR
-//     frame callback, which every reader does); with the menu closed that is
-//     2 of the 4 getPose calls a frame gone;
-//   - the head pose comes from frame.getViewerPose, which main.js shares with
-//     three's own call of it in the same frame (src/app/viewerPoseShare.js),
-//     so it costs no second viewer pose.
 import * as THREE from 'three';
 import { diag } from '../game/diag.js';
 
@@ -249,15 +236,12 @@ const _euler = new THREE.Euler();
 const flags = () => ({ trigger: false, squeeze: false, a: false, b: false, stick: false });
 const pose = () => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), valid: false, emulated: false });
 
-function makeHand(handedness, input) {
-  const h = {
+function makeHand(handedness) {
+  return {
     handedness,
     tracked: false, // grip pose present this frame
     grip: pose(), // WebXR grip space (where the hand holds the controller)
-    // aim: the WebXR target-ray space (pointer): a getter, read from the frame
-    // on first use in it (see the header and XRInput._readAim)
-    _aim: pose(),
-    _aimAt: -1, // the update (XRInput._stamp) the aim was read in
+    aim: pose(), // WebXR target-ray space (pointer)
     stick: { x: 0, y: 0 }, // dead-zoned, rescaled; y < 0 = pushed forward
     trigger: 0, // 0..1 above where it rests (see the header)
     squeeze: 0,
@@ -276,14 +260,6 @@ function makeHand(handedness, input) {
     source: null, // XRInputSource
     gamepad: null,
   };
-  Object.defineProperty(h, 'aim', {
-    enumerable: true,
-    get() {
-      if (h._aimAt !== input._stamp) input._readAim(h);
-      return h._aim;
-    },
-  });
-  return h;
 }
 
 function copyPose(xrPose, out) {
@@ -314,10 +290,7 @@ export class XRInput {
     this.deadZone = deadZone;
     this._t = -1; // performance.now() of the last update (its dt, when none is given)
     this._dt = 0;
-    this._stamp = 0; // updates so far (a hand's aim is read once per update, on demand)
-    this._frame = null; // this update's XRFrame and reference space (the aim's lazy read)
-    this._ref = null;
-    this._all = { left: makeHand('left', this), right: makeHand('right', this) };
+    this._all = { left: makeHand('left'), right: makeHand('right') };
     this.hands = { left: null, right: null };
     this.head = { position: new THREE.Vector3(0, 1.6, 0), quaternion: new THREE.Quaternion(), yaw: 0, tracked: false };
     this._seen = { left: false, right: false };
@@ -336,9 +309,6 @@ export class XRInput {
       this._t = t;
     }
     this._dt = dt;
-    this._stamp++;
-    this._frame = frame && refSpace ? frame : null;
-    this._ref = frame && refSpace ? refSpace : null;
     this._seen.left = this._seen.right = false;
     this.handSources = 0;
     if (frame && refSpace) {
@@ -391,7 +361,9 @@ export class XRInput {
     const g = src.gripSpace ? frame.getPose(src.gripSpace, refSpace) : null;
     if (g) copyPose(g, h.grip);
     else h.grip.valid = false;
-    h._aimAt = -1; // the aim: read when first wanted this frame (the getter)
+    const a = src.targetRaySpace ? frame.getPose(src.targetRaySpace, refSpace) : null;
+    if (a) copyPose(a, h.aim);
+    else h.aim.valid = false;
     h.tracked = !!g;
 
     let sx = 0;
@@ -463,27 +435,9 @@ export class XRInput {
     }
   }
 
-  // The target-ray pose of hand h, this update (the `aim` getter's first use
-  // in it). Outside the XR frame callback a real frame refuses getPose: the
-  // last values are kept then.
-  _readAim(h) {
-    h._aimAt = this._stamp;
-    const src = h.source;
-    const frame = this._frame;
-    if (!frame || !src) return;
-    try {
-      const a = src.targetRaySpace ? frame.getPose(src.targetRaySpace, this._ref) : null;
-      if (a) copyPose(a, h._aim);
-      else h._aim.valid = false;
-    } catch {
-      /* the frame is over: keep the last pose */
-    }
-  }
-
   _clear(h) {
     h.tracked = false;
-    h.grip.valid = h._aim.valid = false;
-    h._aimAt = this._stamp;
+    h.grip.valid = h.aim.valid = false;
     h.stick.x = h.stick.y = 0;
     h.trigger = h.squeeze = 0;
     h.rawTrigger = h.rawSqueeze = 0;

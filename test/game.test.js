@@ -289,8 +289,7 @@ test('serve practice: the human always serves, sides alternate, no score is kept
 
 test('pause freezes time and the ball', () => {
   const game = new TennisGame({ nearPlayer: 'ai', seed: 2 });
-  // (12 s: the server's routine - walk, 2-5 bounces, settle - comes first)
-  for (let i = 0; i < 72 * 12; i++) {
+  for (let i = 0; i < 72 * 6; i++) {
     game.step(DT, null);
     game.events.length = 0;
     if (game.state === 'live') break;

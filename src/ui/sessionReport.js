@@ -18,20 +18,13 @@
 //            racket.angle, racket.rayDeg
 //   values: toss.blockedWhy, pad.left.rest, pad.right.rest, pad.left.profile,
 //           pad.right.profile, pad.hands, frame.hz, frame.late, body.eye,
-//           body.floorFix, err.count, err.last, session.minutes, points.won, points.lost,
-//           coach.shiftMs, coach.zone, coach.pace (round 6; count coach.suggest),
-//           frame.p95 (the XR frame's CPU time, 95th percentile, ms), gfx.tier
-//           (the graphics tiers the session ran, 'Q', 'Q>B', ...)
-// Round 6: with frame.p95 or gfx.tier present (every session since), the
-// FRAMES row reads "FRAMES  72 Hz · late 1 % · CPU 9 ms · Q>B" (CPU: the
-// p95 frame CPU time) and the eye height moves to the end of the PADS row,
-// so FRAMES stays one menu line; without them both rows read as before.
+//           body.floorFix, err.count, err.last, session.minutes, points.won, points.lost
 
 export const REPORT_VERSION = 1;
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford: no I, L, O, U
-// The menu's page holds its 34 px text rows above a Back button: SERVE,
-// RETURNS, AUTO-MOVE and PADS take up to two lines (ROW_CHARS), FRAMES,
-// RACKET, ERRORS, COACH (round 6) and "Try" one each (LINE_CHARS).
+// The menu's page holds 12 lines of its 34 px text rows above a Back
+// button: SERVE, RETURNS, AUTO-MOVE and PADS take up to two lines
+// (ROW_CHARS), FRAMES, RACKET, ERRORS and "Try" one each (LINE_CHARS).
 export const ROW_CHARS = 84;
 export const LINE_CHARS = 45;
 
@@ -115,8 +108,6 @@ export function reportNumbers(snap) {
     hands: num('pad.hands') || 0,
     hz: num('frame.hz'),
     late: num('frame.late'),
-    cpuP95: num('frame.p95'),
-    tier: typeof v('gfx.tier') === 'string' ? v('gfx.tier') : '',
     eye: num('body.eye'),
     floorFix: num('body.floorFix') || 0,
     racketAngle: med('racket.angle'),
@@ -126,24 +117,7 @@ export function reportNumbers(snap) {
     minutes: num('session.minutes') || 0,
     won: num('points.won') || 0,
     lost: num('points.lost') || 0,
-    // the coach (round 6, src/game/coach.js): null when it never worked this session
-    coachMs: num('coach.shiftMs'),
-    coachZone: num('coach.zone'),
-    coachPace: num('coach.pace'),
-    coachSuggest: c('coach.suggest'),
   };
-}
-
-// "COACH  60 ms late · zone 1.2× · pace 0.9×": the hit window moved 60 ms
-// later for a late swinger, the zone 1.2x the Play style's, the feed 0.9x
-// (one menu line: the longest, "… 150 ms early · zone 1.35× · pace 0.8×",
-// is 44 characters; "off" when it never worked)
-export function coachRow(n) {
-  if (n.coachMs === null && n.coachZone === null && n.coachPace === null) return 'COACH  off, or not needed yet';
-  const ms = Math.round(n.coachMs || 0);
-  const t = ms === 0 ? 'on time' : `${Math.abs(ms)} ms ${ms > 0 ? 'late' : 'early'}`;
-  const x = (v) => `${(Math.round((v ?? 1) * 100) / 100).toString()}×`;
-  return `COACH  ${t} · zone ${x(n.coachZone)} · pace ${x(n.coachPace)}`;
 }
 
 const clip = (s, n = ROW_CHARS) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
@@ -180,14 +154,10 @@ export function buildReport(snap) {
       ? clip(`AUTO-MOVE  ${n.carries} carries · arrived ${pct(n.arrived, n.carries)} % · ${n.metres !== null ? `${n.metres.toFixed(1)} m` : '– m'} · brakes ${n.brakes} · stick ${n.stickCancel}`)
       : 'AUTO-MOVE  no carries (off, or no balls yet)',
   );
-  const eyes = `EYES ${n.eye !== null ? `${n.eye.toFixed(2)} m` : '–'}${n.floorFix ? ` (+${n.floorFix.toFixed(2)})` : ''}`;
-  const late = `${n.hz !== null ? Math.round(n.hz) : '–'} Hz · late ${n.late !== null ? (n.late < 1 && n.late > 0 ? '<1' : Math.round(n.late)) : '–'} %`;
-  const gfx = n.cpuP95 !== null || n.tier; // (round 6 sessions: the frame-time keys; see the header)
-  rows.push(clip(`PADS  L ${pad(n.profileL)} · R ${pad(n.profileR)} · rest ${rest(n.restL)}/${rest(n.restR)} · lost ${n.regains}${n.hands ? ` · hands ${n.hands}` : ''}${gfx ? ` · ${eyes}` : ''}`));
-  rows.push(clip(gfx ? `FRAMES  ${late} · CPU ${n.cpuP95 !== null ? Math.round(n.cpuP95) : '–'} ms${n.tier ? ` · ${n.tier.slice(0, 5)}` : ''}` : `FRAMES  ${late} · ${eyes}`, LINE_CHARS));
+  rows.push(clip(`PADS  L ${pad(n.profileL)} · R ${pad(n.profileR)} · rest ${rest(n.restL)}/${rest(n.restR)} · lost ${n.regains}${n.hands ? ` · hands ${n.hands}` : ''}`));
+  rows.push(clip(`FRAMES  ${n.hz !== null ? Math.round(n.hz) : '–'} Hz · late ${n.late !== null ? (n.late < 1 && n.late > 0 ? '<1' : Math.round(n.late)) : '–'} % · EYES ${n.eye !== null ? `${n.eye.toFixed(2)} m` : '–'}${n.floorFix ? ` (+${n.floorFix.toFixed(2)})` : ''}`, LINE_CHARS));
   rows.push(clip(`RACKET  ${n.racketAngle !== null ? `${Math.round(n.racketAngle)}° up` : '–'} when ready · grip/ray ${n.rayDeg !== null ? `${Math.round(n.rayDeg)}°` : '–'}`, LINE_CHARS));
   rows.push(clip(n.errors > 0 ? `ERRORS  ${n.errors} · ${String(n.errLast).replace(/\s+/g, ' ')}` : 'ERRORS  none', LINE_CHARS));
-  rows.push(clip(coachRow(n), LINE_CHARS));
   const advice = whatToTry(n);
   const code = formatCode(encodeReport(n));
   const status = `Code ${code} · ${Math.round(n.minutes)} min${n.won + n.lost > 0 ? ` · points ${n.won}–${n.lost}` : ''}`;

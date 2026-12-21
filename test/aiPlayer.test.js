@@ -311,9 +311,7 @@ function serveOnce(ai, ball, serveSide, serveNumber, timeRef, opp) {
   let toss = null;
   let hit = null;
   let contactAtToss = null;
-  // (round 6: the serve routine - up to 5 bounces, a settle - takes up to
-  // ~7.5 s before the motion)
-  for (let f = 0; f < 120 * 12; f++) {
+  for (let f = 0; f < 120 * 7; f++) {
     timeRef.t += DT;
     ev.length = 0;
     if (ball.active) ball.step(DT, ev);
@@ -402,11 +400,8 @@ function rallyErrors(skill, N, seed, { wide = false, risk = true } = {}) {
   let hits = 0;
   const sc = new Scene({ skill, seed: seed + 1 });
   if (!risk) {
-    // the execution error alone: never going for more off a comfortable ball,
-    // and (round 6) every level aiming the same distance inside the
-    // sidelines - a pro's own side margins (1.1-1.9 m) are a line it goes
-    // for, which carries its own ambition error (shotMaker AMBITION.line)
-    sc.ai.prof = Object.freeze({ ...sc.ai.prof, risk: 0, sideMargin: [1.6, 2.2] });
+    // the execution error alone: never going for more off a comfortable ball
+    sc.ai.prof = Object.freeze({ ...sc.ai.prof, risk: 0 });
     sc.ai._me.prof = sc.ai.prof;
   }
   const [k, r, depth] = FEED[skill];
@@ -439,9 +434,7 @@ test('rally errors: neutral per-shot error rates per level, rising sharply under
   // as played: club and up go for more off a comfortable neutral ball
   // (prof.risk), which is where most tour unforced errors come from - about
   // 8-10 % of rally shots (ATP cross-court forehands ~10 %, Djokovic 7 %)
-  // (round 6: a pro / legend also goes for lines and changes direction off
-  // a comfortable ball - shotMaker AMBITION - and pays for it: ~10 %)
-  const PLAYED = { club: [0.035, 0.095], pro: [0.04, 0.115], legend: [0.04, 0.115] };
+  const PLAYED = { club: [0.035, 0.095], pro: [0.04, 0.1], legend: [0.04, 0.1] };
   const rows = [];
   const res = {};
   for (const skill of SKILLS) {

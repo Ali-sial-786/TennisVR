@@ -388,8 +388,6 @@ export class PlayerBody {
     B.slideW = this.slideW;
     B.slideOn = this.slideOn;
     B.ballInHand = !!pose.ballInHand;
-    const nb = pose.bounces;
-    B.bounces = typeof nb === 'number' && nb >= 1 ? (nb > 6 ? 6 : nb | 0) : 3;
     B.time = this.time;
     if (jumped) {
       B.dt = 0;
@@ -609,7 +607,7 @@ export class PlayerBody {
       if (L.type === 'serve') cup = s.t < -STROKES.serve.release ? 1 : 0;
     } else {
       cup = pose.ballInHand ? (this.base.drib.free ? 0.35 : 1) : 0;
-      fist = this.base.fist;
+      fist = this.base.weights.celebrate || 0;
     }
     const F = this.offFree;
     const k = this.started ? 1 - Math.exp(-28 * dt) : 1;

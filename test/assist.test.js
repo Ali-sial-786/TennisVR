@@ -67,18 +67,10 @@ test("'off' (Simulation) is bit-identical to the game before the Play style", ()
   // today's tree robotClub is 05c1bd3acda9e0c3df4e1ccd and aiPro
   // 41d61223c777180a60c40a91, and robotRookie is the same either way (the
   // round-4 opponent changes leave the Beginner alone).
-  // Re-pinned in round 6 (docs/dev/reports/physics-realism.md, "Round 6"):
-  // the AI changed for all three - the Beginner's own errors on soft, short
-  // and high balls (one more draw per Beginner hit), the ambition errors,
-  // returns, a stronger Club, slides only at the end of a sprint, and the
-  // serve routine's timing (2-5 bounces before every AI serve). With round
-  // 5's src/ai on today's tree the three are still f94a31ca2d210b2e193b7295,
-  // 9808408d29463adaea476d6e and 199fa52c0aebc8a834b3bb28: nothing outside
-  // src/ai moves them.
   const BEFORE = {
-    robotClub: '5f3ed9eacc50c11317703f43',
-    robotRookie: 'c2df9eccdb15084c0a648b83',
-    aiPro: '1fe352d814b54792612ec686',
+    robotClub: 'f94a31ca2d210b2e193b7295',
+    robotRookie: '9808408d29463adaea476d6e',
+    aiPro: '199fa52c0aebc8a834b3bb28',
   };
   const runs = {
     robotClub: { player: 'robot', difficulty: 'club', seed: 21, frames: 72 * 150 },

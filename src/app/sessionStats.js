@@ -10,21 +10,11 @@
 // seen), and the samples racket.angle (the racket shaft's angle above level
 // while you wait between points, deg) and racket.rayDeg (the angle between
 // the racket hand's grip and pointer rays, deg).
-// Round 6: frame.p95 (the 95th percentile of the XR frame's own CPU time,
-// ms: input, logic, presenter and the render call; main.js measures it with
-// cpu()) and gfx.tier (the graphics tiers this session ran, first letters,
-// e.g. 'Q' or 'Q>B'; main.js sets `tier`). Together with frame.late they
-// tell a GPU-bound headset (late frames, CPU p95 well under the frame
-// budget) from a CPU-bound one (CPU p95 at or over it).
 const SAMPLE_EVERY = 1; // s between body / controller / racket samples
-// the CPU time histogram: CPU_BIN ms bins up to CPU_BINS * CPU_BIN ms (the last bin holds everything above)
-const CPU_BIN = 0.25;
-const CPU_BINS = 256;
 
 export class SessionStats {
   constructor(diag) {
     this.diag = diag;
-    this._cpu = new Uint32Array(CPU_BINS);
     this.reset();
   }
 
@@ -42,31 +32,7 @@ export class SessionStats {
     this.profileL = '';
     this.profileR = '';
     this._sampleIn = 0;
-    this._cpu.fill(0);
-    this.cpuFrames = 0;
-    this.tier = ''; // the graphics tiers of this session (main.js)
     if (this.diag) this.diag.reset();
-  }
-
-  // One XR frame's own CPU time (ms), not under an overlay.
-  cpu(ms) {
-    if (!(ms >= 0)) return;
-    const i = Math.floor(ms / CPU_BIN);
-    this._cpu[i < CPU_BINS ? i : CPU_BINS - 1]++;
-    this.cpuFrames++;
-  }
-
-  // The q-quantile of the CPU times (ms, the top of its bin), or null.
-  cpuQuantile(q) {
-    const n = this.cpuFrames;
-    if (!n) return null;
-    const want = Math.ceil(q * n);
-    let acc = 0;
-    for (let i = 0; i < CPU_BINS; i++) {
-      acc += this._cpu[i];
-      if (acc >= want) return (i + 1) * CPU_BIN;
-    }
-    return CPU_BINS * CPU_BIN;
   }
 
   // One XR frame. dt: its real length (s); hidden: an overlay is up;
@@ -135,8 +101,6 @@ export class SessionStats {
     d.set('pad.left.profile', this.profileL);
     d.set('pad.right.profile', this.profileR);
     d.set('pad.hands', this.hands);
-    d.set('frame.p95', this.cpuQuantile(0.95));
-    d.set('gfx.tier', this.tier || null);
   }
 }
 

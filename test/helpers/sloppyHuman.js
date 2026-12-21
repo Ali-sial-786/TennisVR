@@ -436,16 +436,6 @@ export class SloppyHuman extends RobotHuman {
 //                     average (scatter round it half the novice's)
 //   seated / short    eyes at 1.15 m (sitting, Seated not chosen) / 1.25 m
 //   leftHanded        the racket in the left hand
-// Round 6 (the coach, src/game/coach.js; docs/dev/reports/coach-and-drills.md):
-// players outside what Easy's fixed window forgives, for the coach to adapt to:
-//   late200 / early200 / late250 / early250   timing 200 / 250 ms late or
-//                     early on average (scatter round it half the novice's):
-//                     outside Easy's fixed +-150 ms window
-//   tiny              a worse eye for where the ball is: 45 cm contact error
-//                     (each axis), the novice's 30 cm x 1.5
-//   slowReact         reads the ball only after its bounce (+ `slowReact` s):
-//                     a swing it has no time for starts late (its contact
-//                     time pushed back by what it lacked)
 // A press that tossed nothing is tried again after `retryPress` s.
 export const NOVICE = Object.freeze({
   ...SLOPPY,
@@ -482,16 +472,7 @@ export const NOVICE_VARIANTS = Object.freeze({
   seated: { standHeight: 1.15 },
   short: { standHeight: 1.25 },
   leftHanded: { hand: 'left' },
-  late200: { sloppy: { timingBias: 0.2 } },
-  early200: { sloppy: { timingBias: -0.2 } },
-  late250: { sloppy: { timingBias: 0.25 } },
-  early250: { sloppy: { timingBias: -0.25 } },
-  tiny: { sloppy: { contactSd: 0.45 } },
-  slowReact: { sloppy: { slowReact: 0.25 } },
 });
-
-// The round-6 variants (the coach's measurement; tools/assist-stats.mjs --coach)
-export const COACH_VARIANTS = Object.freeze(['base', 'late200', 'early200', 'late250', 'early250', 'tiny', 'slowReact']);
 
 const _sh = new THREE.Vector3();
 const _hp = new THREE.Vector3();
@@ -662,12 +643,6 @@ export class NoviceHuman extends SloppyHuman {
       }
     }
     this._commit = { at: game.time + tArr - this.sl.maxLead, last: game.time + tArr - this.sl.minLead, rec };
-    if (this.sl.slowReact) {
-      // slowReact: it only reads the ball once it has bounced
-      const after = game.time + b1.t + this.sl.slowReact;
-      this._commit.at = Math.max(this._commit.at, after);
-      this._commit.last = Math.max(this._commit.last, after);
-    }
     if (this.sl.earlyPrep) {
       // it takes the racket back at once, toward the side the ball seems to come
       const fh = (b1.position.x - head.x) * this.side > -0.3;
@@ -742,16 +717,6 @@ export class NoviceHuman extends SloppyHuman {
       shot,
     });
     this._fitTakeback(game);
-    if (sl.slowReact && this.swing) {
-      // no time for the swing it wants: it starts late (the contact time pushed back by what it lacked)
-      const sw = this.swing;
-      const lack = sw.Tp + sw.Tr + 0.15 + 0.03 - (sw.tc - game.time);
-      if (lack > 0) {
-        sw.tc += lack;
-        shot.timingErr += lack;
-        this.novice.lateStarts = (this.novice.lateStarts || 0) + 1;
-      }
-    }
     this.goal = null; // it does not walk (and SloppyHuman's stick-shy check is this class's reach check)
     rec.shot = shot;
   }

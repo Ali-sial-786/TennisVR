@@ -160,9 +160,7 @@ test('errors: unforced errors in neutral rallies stay within the targets; a lege
   // (round 3: pros go for more off a comfortable ball - prof.risk - so
   // their neutral rallies cost about what a club player's do, 5-9 %; the
   // tour's unforced errors run ~8-10 % of rally shots)
-  // (round 6: a pro's lines, changes of direction and pace carry their own
-  // errors - shotMaker AMBITION - 9-12 % in one match, the tour's ~10 %)
-  assert.ok(e('pro') >= 0.02 && e('pro') <= 0.125, `pro ${e('pro')}`);
+  assert.ok(e('pro') >= 0.02 && e('pro') <= 0.11, `pro ${e('pro')}`);
   assert.ok(e('legend') >= 0.02 && e('legend') <= 0.11, `legend ${e('legend')}`);
   // (a beginner's gentle rally balls are far easier than a pro's: going for
   // more off them, a Pro can miss about as many). One 120-point match holds

@@ -58,7 +58,7 @@ function exampleDiag() {
 
 test('the rows: short, the numbers a person can read out, and a plain "What to try"', () => {
   const r = buildReport(exampleDiag().snapshot());
-  assert.equal(r.rows.length, 8);
+  assert.equal(r.rows.length, 7);
   assert.equal(r.rows[0], 'SERVE  12 tosses (trigger 9, grip 3) · hit 10 · unhit 2 · blocked 4 (grip held)');
   assert.equal(r.rows[1], 'RETURNS  hit 31 of 40 · missed: no swing 1, slow 1, early 2, late 5 (90 ms), far 0');
   assert.equal(r.rows[2], 'AUTO-MOVE  38 carries · arrived 95 % · 1.4 m · brakes 2 · stick 0');
@@ -66,13 +66,12 @@ test('the rows: short, the numbers a person can read out, and a plain "What to t
   assert.equal(r.rows[4], 'FRAMES  72 Hz · late 1 % · EYES 1.62 m');
   assert.equal(r.rows[5], 'RACKET  24° up when ready · grip/ray 38°');
   assert.equal(r.rows[6], 'ERRORS  none');
-  assert.equal(r.rows[7], 'COACH  off, or not needed yet', 'round 6: the coach, when it never worked');
   assert.equal(r.tryLine, `Try: ${TRY.late}`, 'mostly late: swing earlier');
   assert.match(r.status, /^Code [0-9A-Z]{4}-[0-9A-Z]{4} · 12 min · points 14–9$/);
   for (const row of r.rows) assert.ok(row.length <= ROW_CHARS, row);
   // nothing yet: every row still reads, the advice says to play first
   const empty = buildReport(new Diagnostics().snapshot());
-  assert.equal(empty.rows.length, 8);
+  assert.equal(empty.rows.length, 7);
   assert.equal(empty.tryLine, `Try: ${TRY.noData}`);
   // huge numbers and a long error stay inside their rows
   const d = exampleDiag();
@@ -83,16 +82,6 @@ test('the rows: short, the numbers a person can read out, and a plain "What to t
   const big = buildReport(d.snapshot());
   for (const row of big.rows) assert.ok(row.length <= ROW_CHARS, `${row.length}: ${row}`);
   assert.match(big.rows[6], /^ERRORS {2}31 · TypeError/);
-  // the coach's row (round 6): what it moved, in one line
-  const c = exampleDiag();
-  c.set('coach.shiftMs', 60);
-  c.set('coach.zone', 1.2);
-  c.set('coach.pace', 0.9);
-  assert.equal(buildReport(c.snapshot()).rows[7], 'COACH  60 ms late · zone 1.2× · pace 0.9×');
-  c.set('coach.shiftMs', -125);
-  c.set('coach.zone', 1.35);
-  c.set('coach.pace', 0.8);
-  assert.equal(buildReport(c.snapshot()).rows[7], 'COACH  125 ms early · zone 1.35× · pace 0.8×');
   assert.equal(big.tryLine, `Try: ${TRY.errors}`);
 });
 
@@ -160,9 +149,6 @@ test('the Session report page: Help & report › Session report, rows that fit t
     const diag = exampleDiag();
     if (heavy) {
       for (const k of ['toss.trigger', 'toss.grip', 'toss.racketHand', 'miss.late', 'miss.backward', 'contact.zone', 'automove.carries', 'track.regains']) diag.count(k, 12345);
-      diag.set('coach.shiftMs', -150);
-      diag.set('coach.zone', 1.35);
-      diag.set('coach.pace', 0.8);
       diag.set('err.count', 7);
       diag.set('err.last', 'RangeError: Maximum call stack size exceeded in somethingLong');
       diag.set('pad.hands', 2);
@@ -171,11 +157,11 @@ test('the Session report page: Help & report › Session report, rows that fit t
     const { menu, pause } = reportMenu(diag);
     pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
     assert.equal(pause.handle('page:help').type, 'page');
-    assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'page:report', 'back']);
+    assert.deepEqual(ids(menu), ['warmup', 'page:report', 'back']);
     pause.handle('page:report');
     assert.equal(menu.title, 'Session report');
     assert.match(menu.status, /^Code /);
-    assert.equal(menu.items.length, 10, '8 rows (COACH since round 6), the advice, Back');
+    assert.equal(menu.items.length, 9, '7 rows, the advice, Back');
     assert.equal(menu.items[menu.items.length - 1].id, 'back');
     let lines = 0;
     for (let i = 0; i < menu.items.length; i++) {

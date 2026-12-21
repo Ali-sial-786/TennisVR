@@ -308,11 +308,8 @@ function check(label, m, hz, surface) {
     assert.equal(m.slidingFrames, 0, msg(`${m.slidingFrames} sliding-foot frames off clay`));
     return;
   }
-  // (round 6: a slide ends only a real sprint to a wide or short ball,
-  // 1.6-3 a point for both players, not every hard stop: ~10 a point; the
-  // clay runs are longer to keep enough of them to judge)
-  assert.ok(m.slides >= 10, msg(`only ${m.slides} slides on clay`));
-  assert.ok(m.slideLands >= 2, msg(`only ${m.slideLands} steps into a slide`));
+  assert.ok(m.slides >= 25, msg(`only ${m.slides} slides on clay`));
+  assert.ok(m.slideLands >= 8, msg(`only ${m.slideLands} steps into a slide`));
   assert.ok(m.slideLandErr < 1, msg(`a step into a slide touched down ${m.slideLandErr.toFixed(2)} m/s off the body's velocity`));
   // (the drift into the slide stance is SLIDE_FOOT.drift, 0.7 m/s, up to 3x
   // that while the leg is at full reach - it keeps the foot under the body;
@@ -321,15 +318,15 @@ function check(label, m, hz, surface) {
   assert.ok(m.slideAccMax < 200 && m.slideAccP99 < 90, msg(`a sliding foot jolted: max ${m.slideAccMax.toFixed(0)} m/s^2 (${m.slideAccCtx}), p99 ${m.slideAccP99.toFixed(0)}`));
   assert.ok(m.slideLiftMax < 2, msg(`a sliding foot rose or fell at ${m.slideLiftMax.toFixed(2)} m/s`));
   assert.ok(m.slidePelvisMin >= 0.5, msg(`pelvis down to ${m.slidePelvisMin.toFixed(2)} m sliding`));
-  assert.ok(m.slideContacts >= 2, msg(`only ${m.slideContacts} contacts made sliding`));
+  assert.ok(m.slideContacts >= 3, msg(`only ${m.slideContacts} contacts made sliding`));
   assert.ok(m.slideContactErr < 0.01, msg(`racket ${(m.slideContactErr * 100).toFixed(1)} cm from the ball at a contact made sliding`));
 }
 
 const RUNS = [
   { seed: 7, skill: 'pro', surface: 'hard', hz: 90, minutes: 7 },
   { seed: 7, skill: 'pro', surface: 'hard', hz: 72, minutes: 7 },
-  { seed: 3, skill: 'legend', surface: 'clay', hz: 90, minutes: 12 },
-  { seed: 5, skill: 'pro', surface: 'clay', hz: 72, minutes: 10, side: NEAR, handed: 'left' },
+  { seed: 3, skill: 'legend', surface: 'clay', hz: 90, minutes: 6 },
+  { seed: 5, skill: 'pro', surface: 'clay', hz: 72, minutes: 4, side: NEAR, handed: 'left' },
   { seed: 11, skill: 'club', surface: 'grass', hz: 72, minutes: 6, side: NEAR, handed: 'left' },
 ];
 
@@ -381,7 +378,7 @@ test('PlayerBody.update allocates (next to) nothing per frame (every stroke, ser
     const b = process.binding('v8'); const buf = b.heapStatisticsBuffer, I = b.kUsedHeapSizeIndex, upd = b.updateHeapStatisticsBuffer;
     const M = new Float64Array(2);
     const mark = (k) => { upd(); M[k] = buf[I]; };
-    const snap = (p) => ({ position: p.position.clone(), velocity: p.velocity.clone(), yaw: p.yaw, lookAt: p.lookAt.clone(), action: p.action, splitStep: p.splitStep, ballInHand: p.ballInHand, slide: p.slide, reaction: p.reaction, exertion: p.exertion, bounces: p.bounces, stroke: p.stroke ? { type: p.stroke.type, contactPoint: p.stroke.contactPoint.clone(), t: p.stroke.t, swingDir: p.stroke.swingDir.clone(), topspin: p.stroke.topspin, power: p.stroke.power } : null });
+    const snap = (p) => ({ position: p.position.clone(), velocity: p.velocity.clone(), yaw: p.yaw, lookAt: p.lookAt.clone(), action: p.action, splitStep: p.splitStep, ballInHand: p.ballInHand, stroke: p.stroke ? { type: p.stroke.type, contactPoint: p.stroke.contactPoint.clone(), t: p.stroke.t, swingDir: p.stroke.swingDir.clone(), topspin: p.stroke.topspin, power: p.stroke.power } : null });
     const frames = [];
     const record = (opts, from, to) => {
       const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', sets: 1, ...opts });
@@ -389,10 +386,9 @@ test('PlayerBody.update allocates (next to) nothing per frame (every stroke, ser
     };
     record({ difficulty: 'pro', nearSkill: 'legend', surface: 'hard', seed: 5 }, 0, 150);
     record({ difficulty: 'legend', nearSkill: 'legend', surface: 'grass', seed: 2 }, 100, 250);
-    record({ difficulty: 'rookie', nearSkill: 'club', surface: 'clay', seed: 4 }, 0, 120); // (round 6: clay slides, the showman's and the calm player's reactions)
-    const mk = () => ({ position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(), action: 'ready', splitStep: null, ballInHand: false, slide: -1, reaction: '', exertion: 0, bounces: 3, stroke: null, s: { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(), topspin: 0, power: 0 } });
+    const mk = () => ({ position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(), action: 'ready', splitStep: null, ballInHand: false, stroke: null, s: { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(), topspin: 0, power: 0 } });
     const load = (o, r) => {
-      o.position.copy(r.position); o.velocity.copy(r.velocity); o.yaw = r.yaw; o.lookAt.copy(r.lookAt); o.action = r.action; o.splitStep = r.splitStep; o.ballInHand = r.ballInHand; o.slide = r.slide; o.reaction = r.reaction; o.exertion = r.exertion; o.bounces = r.bounces;
+      o.position.copy(r.position); o.velocity.copy(r.velocity); o.yaw = r.yaw; o.lookAt.copy(r.lookAt); o.action = r.action; o.splitStep = r.splitStep; o.ballInHand = r.ballInHand;
       if (r.stroke) { const s = o.s; s.type = r.stroke.type; s.contactPoint.copy(r.stroke.contactPoint); s.t = r.stroke.t; s.swingDir.copy(r.stroke.swingDir); s.topspin = r.stroke.topspin; s.power = r.stroke.power; o.stroke = s; } else o.stroke = null;
     };
     const bodies = [new PlayerBody({ handed: 'right' }), new PlayerBody({ handed: 'left' })];

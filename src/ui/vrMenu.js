@@ -61,8 +61,6 @@ const GAP = 16;
 const GAP_FULL = 6; // between the rows of an 8-row page (the first page with a two-line session line keeps its buttons >= 84 px)
 const TEXT_FONT = 34; // px, 'text' rows
 const TEXT_LINE = 44;
-const DENSE_PAD = 4; // a dense text row's padding (the Session report's rows: the same type, closer together)
-const DENSE_GAP = 2;
 const STEP_BTN = 84; // px, width of a stepper's − / + button
 const STEP_VALUE = 200; // px, the value between them
 export const STATUS_FONT = 30; // px, the title block's status lines (about 1.25 deg at 1.2 m)
@@ -474,22 +472,18 @@ export class VRMenu {
       }
       g.font = `600 ${TEXT_FONT}px ${FONT}`;
       const lines = wrap(g, String(it.label || ''), wrapW);
-      textH += lines.length * TEXT_LINE + (it.dense ? DENSE_PAD : 8);
+      textH += lines.length * TEXT_LINE + 8;
       return lines;
     });
     const n = Math.max(1, this.items.length);
     // a full page (8 rows) closes up the gaps so its rows stay ~85 px tall
     const gap = n >= 8 ? GAP_FULL : GAP;
     this._gap = gap;
-    // (a dense text row (the Session report's, round 6) sits DENSE_GAP under the row before it when that is dense too)
-    let gaps = 0;
-    for (let i = 1; i < n; i++) gaps += this.items[i].dense && this.items[i - 1].dense ? DENSE_GAP : gap;
-    const h = buttons ? Math.max(48, Math.min(112, Math.floor((avail - textH - gaps) / buttons))) : 0;
-    const total = textH + buttons * h + gaps;
+    const h = buttons ? Math.max(48, Math.min(112, Math.floor((avail - textH - gap * (n - 1)) / buttons))) : 0;
+    const total = textH + buttons * h + (n - 1) * gap;
     let y = TOP + Math.max(0, (avail - total) / 2);
     this.rects = this.items.map((it, i) => {
-      const rh = it.kind === 'text' ? this.lines[i].length * TEXT_LINE + (it.dense ? DENSE_PAD : 8) : h;
-      if (i > 0 && it.dense && this.items[i - 1].dense) y += DENSE_GAP - gap;
+      const rh = it.kind === 'text' ? this.lines[i].length * TEXT_LINE + 8 : h;
       const r = { x: SIDE, y, w: PX - SIDE * 2, h: rh };
       y += rh + gap;
       return r;

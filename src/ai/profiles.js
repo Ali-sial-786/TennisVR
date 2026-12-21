@@ -603,6 +603,15 @@ export const FEEDING = Object.freeze({
     margin: 0.8, // at least this far inside the box's side lines
     minClear: 0.45,
   },
+  // On the Easy play style (round 5, docs/dev/reports/easy-mode.md): the
+  // serve slower still, and on the line to your comfortable zone (the ball
+  // ~0.55 m to your forehand side, a little in front: where Easy's
+  // Auto-move puts you for it), so a first-timer's return has time.
+  easyServe: {
+    speed: [[62, 3], [60, 3]],
+    toForehand: 0.55,
+    inFront: 0.45,
+  },
 });
 
 export const SKILLS = Object.freeze(['rookie', 'club', 'pro', 'legend']);

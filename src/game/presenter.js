@@ -37,7 +37,13 @@
 // hit and fading at the bounce, drawn as one more instance of the bounce
 // marks (no extra draw call, a few uniforms); and on Assisted the ball
 // glows warmer as it comes within reach of your racket hand (the ball
-// material's emissive uniforms: nothing drawn, nothing uploaded).
+// material's emissive uniforms: nothing drawn, nothing uploaded). On Easy
+// (round 5) the ball warms as it comes and turns green CUE.lead s before it
+// reaches your hitting spot ("swing now", timed so a swing started on it
+// meets the ball; your floating toss is green while it is in reach), the
+// same uniforms; your contact draws the ball leaving your strings and easing
+// onto its true path over SNAP_S (Easy takes it from where it is); and two
+// unhit floating tosses in a row show one line on what to do.
 //
 // Match summary: per-player stats are counted from the events by
 // MatchStats (src/ui/matchStats.js: points, aces, double faults, winners,

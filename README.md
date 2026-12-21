@@ -50,9 +50,10 @@ CPU or the shot planner is asking (`src/physics/`):
   possible speed and spin. It misses because of its execution error, not
   because a script decides it should.
 
-All of this is the **Simulation** play style. The default, **Assisted**, keeps
-the same ball flight and bounce but helps you make contact and shapes the
-launch of your shot (your direction and pace, safely over the net and in):
+All of this is the **Simulation** play style. The default, **Easy**, keeps the
+same ball flight and bounce but makes it a game for anyone on their first day
+in a headset: swing at the ball and it goes over, the game walks you to it,
+and your serve floats down for you. **Assisted** and **Light** sit in between:
 see [Play style](#play-style).
 
 ## Controls (in the headset)
@@ -62,7 +63,7 @@ see [Play style](#play-style).
 | Off-hand thumbstick | Move around the court, relative to where you look (a full tilt is a sprint of about 6.5 m/s) |
 | Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
-| Serve | The ball sits in your off hand. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. For your first three serves a quiet hint shows how, and where the racket alignment is. |
+| Serve | The ball sits in your off hand. On *Easy*, press that hand's trigger (or squeeze and let go of the grip): the ball goes up above your racket shoulder and floats down slowly, green while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. For your first three serves a quiet hint shows how, and where the racket alignment is. |
 | B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play |
 | A / X | Re-centre to your spot, or skip the wait after a point; in the warm-up, skip the step; after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it; during the replay, it skips to the verdict |
@@ -88,10 +89,39 @@ racket's brush, not your forearm's pronation).
 How much the game helps you hit the ball. It is the first row of the pause
 menu and the first block of the landing page's settings, and it changes at
 once, mid-point included. The owner's first session on the strict physics
-was "unplayable, even on easy it's hard to hit a serve or return": a
-controller has no weight and no strings to feel, so **start on Assisted**.
+was "unplayable, even on easy it's hard to hit a serve or return"; Assisted
+was the answer, and the owner, still on a real Quest, then asked again to
+"make the game playable". So **start on Easy** (the default): a controller
+has no weight and no strings to feel, depth is hard to judge in a headset,
+and a first-timer's swing is far rougher than anything we had tested with.
 
-| | Assisted (default) | Light | Simulation |
+**Easy** (`docs/dev/reports/easy-mode.md`):
+
+- *Swing at the ball and it is hit.* A ball that comes within reach of your
+  racket arm (about 0.6 m round the racket head and the arm, on either side,
+  from the shin to above your head) while the racket really swings (2 m/s or
+  more, not the backswing) is hit at the closest moment, from where it is:
+  it is drawn leaving your strings and easing onto its path. A swing up to
+  ~150 ms early or late still connects, and so does your follow-through;
+  holding the racket still in its path bunts it back over the net. Never a
+  frame or a shank.
+- *Your shot* goes where you swing (where you look breaks a tie), 0.9 m
+  inside the lines, past the service line, well over the net, faster the
+  faster you swing (58-112 km/h).
+- *Serve:* press the ball hand's trigger; the ball floats down slowly (1.6 s
+  in the hitting zone); any swing that meets it serves into the box. Not hit,
+  it comes back to your hand: no fault, ever.
+- *Auto-move:* when the opponent hits, the game carries you (eased, at most
+  3.5 m/s, the comfort vignette on) to where the ball will pass ~0.55 m to
+  your racket side between knee and chest, and back to the middle after your
+  shot; the stick always takes over, and you are never moved while you
+  swing. *Body & movement › Auto-move* turns it off (or on for Assisted).
+- *Cues:* the ring where the ball will bounce; the ball warms as it comes
+  and turns **green** when it is time to swing.
+- The Beginner's serve is slower (about 60 km/h) and comes to that
+  comfortable spot.
+
+| | Assisted | Light | Simulation |
 | --- | --- | --- | --- |
 | Making contact | the strings meet a ball 2.5× its size, and a ball passing within ~12-16 cm of the frame while you swing counts; a frame or throat touch becomes a hit toward the middle of the strings | a ball 1.8× its size, near misses within ~7 cm; a frame touch is a softer hit near the rim | the true racket and the true ball |
 | Your shot | your direction (kept inside the sidelines) and a pace from your swing speed, solved through the real flight model to clear the net and land in; 80 % of the assisted launch and 20 % of your real one. A gentle block or push always goes in (a loopy ball), a wild swipe lands in most of the time | 40 % assisted, 60 % yours; a push still goes in | exactly what the impact gives |
@@ -102,14 +132,20 @@ controller has no weight and no strings to feel, so **start on Assisted**.
 | Beginner opponent | feeds you: slow balls (about 45-50 km/h at the bounce) to your forehand, knee to chest high, about two seconds to get there, and 75 km/h serves into the middle of the box; Club and above play properly | the same | its normal game |
 | Cues | a soft ring on the court where the opponent's ball will bounce, and the ball glows warm as it comes into your reach | the ring | none |
 
-Measured with a scripted "sloppy" beginner (10 cm contact error, 50 ms
-timing, 15° face error, a 3-20 m/s swing, walking pace) against the
-Beginner: on Simulation it lands 6 % of its contacts and double-faults almost
-every service point; on Assisted it makes contact on 91 % of the balls it can
-reach, lands 96 % of them, serves in on every point, rallies 5.6 shots and
-wins 62 % of the points; Light sits in between. A good player's shots stay
-its own: on Assisted they go within 4° of where it aimed. Details:
-`docs/dev/reports/assist.md`.
+Measured with a scripted first-timer, the "novice" (30 cm contact error in
+each direction, 150 ms timing error and one swing in ten 300 ms off, the
+face 35° off, a 2-12 m/s swing, never touching the move stick) against the
+Beginner: on **Easy** it touches 93 % of the balls it swings at, lands all of
+them, serves without a fault on every point, rallies 8.8 shots and wins 66 %
+of the points (67-71 % at 45 and 36 fps); against Club 41 %. On Assisted the
+same player touches 27 % and wins 3 %, on Light 1 %. A competent player's
+shots stay its own on Easy: within 7° of where it aimed (mean 2°), and pace
+follows its swing. The earlier, more capable "sloppy" beginner (10 cm, 50 ms,
+15°, walks with the stick): on Simulation it lands 6 % of its contacts and
+double-faults almost every service point; on Assisted it makes contact on
+91 % of the balls it can reach, lands 96 % of them, serves in on every point,
+rallies 5.6 shots and wins 62 % of the points; Light sits in between.
+Details: `docs/dev/reports/easy-mode.md` and `docs/dev/reports/assist.md`.
 
 **Your hands.** Both are bare hands (palm, thumb and four jointed, tapering
 fingers with nails) ending in a white towelling sweatband, in the skin tone
@@ -148,7 +184,12 @@ green tick, a pulse and a little applause) when you have really done it:
 Nothing comes at you while you read: the game stands still for the first
 two steps, and for a moment at the start of each stroke step. A step you keep
 missing (two dropped tosses, two fed balls missed) shows a tip, with where
-Racket setup › *Align to my hand* is. **A / X** skips a step and the pause
+Racket setup › *Align to my hand* is; after four it lets you go on ("Let's
+move on"), and a step that nothing happens in moves on by itself (move and
+turn after 40 s, the first and last cards after 25 and 20 s): it can never
+hold you up. On Easy the words follow Easy (press the trigger, it floats,
+swing when it turns green), and on the backhand step Auto-move takes you to
+a backhand. **A / X** skips a step and the pause
 menu has **End warm-up**; either way it is remembered and won't start by
 itself again (the landing page's *More settings* can bring it back). It is on
 the pause menu's first page as **Warm-up lesson** at any time. Then the
@@ -163,11 +204,11 @@ are about 1.6° of type, the status line 1.25°):
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Play style (Assisted / Light / Simulation) · Match › · Controls & comfort › · Sound & display › · Racket setup › · Warm-up lesson · Exit VR; the session so far ("Aces 2–0 · winners 5–3 · top serve 131 km/h") at the top right |
+| Paused | Resume · Play style (Easy / Assisted / Light / Simulation, with a few words: "Easy · start here") · Match › · Controls & comfort › · Sound & display › · Racket setup › · Warm-up lesson · Exit VR; the session so far ("Aces 2–0 · winners 5–3 · top serve 131 km/h") at the top right |
 | Paused, after match point | Play again · Next opponent (one level up) · Play style · the four pages · Exit VR |
 | Match | Mode · Opponent · Surface · Match length · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Restart match (or practice) |
 | Controls & comfort | Racket hand · Backhand (One-handed / Two-handed) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Move speed · Comfort vignette · Body & movement › |
-| Body & movement | Measure me · Play (standing / seated) · Recover to centre (Assisted) · Auto side-step (Assisted) · Split-step tick |
+| Body & movement | Measure me · Play (standing / seated) · Auto-move (Easy only / Easy & Assisted / Off) · Recover to centre (Assisted) · Auto side-step (Assisted) · Split-step tick |
 | Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm") and the toss's apex and the seated lift follow them. Cancel goes back. |
 | Sound & display | Volume · Umpire voice · Hands (skin tone) · Graphics |
 | Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
@@ -191,8 +232,10 @@ for a handshake grip; the reasoning is in `src/ui/settings.js`. Every change
 is saved and also shows on the landing page's settings panel, which has the
 same trims as sliders.
 
-**Body & movement** (off by default, all of it). *Auto side-step* (Assisted
-only): if you leave the stick alone while the opponent's ball comes, you
+**Body & movement.** *Auto-move* (on with Easy; *Easy & Assisted* turns it
+on for Assisted too, *Off* turns it off): see [Play style](#play-style). The
+rest is off by default. *Auto side-step* (Assisted only, when Auto-move is
+not on): if you leave the stick alone while the opponent's ball comes, you
 glide sideways (at most 1.6 m/s, never forward or back, no turn) to put the
 ball at your forehand, or at your backhand if your racket is already
 prepared that side; any stick input takes over at once, and the comfort
@@ -228,7 +271,8 @@ you can host anywhere over HTTPS.
 ## Your first session on the headset
 
 The owner's first session reported the game "unplayable, even on easy it's
-hard to hit a serve or return"; the Play style is the response, and none of
+hard to hit a serve or return", and after Assisted asked again to "make the
+game playable"; the Play style, and now Easy, is the response, and none of
 it has been tried on a headset by me. Everything below was reasoned from
 three.js's XR code and the Quest controller profile, then exercised through
 tests, a scripted fake-XR mode and an emulated WebXR session (see
@@ -240,16 +284,25 @@ important first:
    lesson brings it back). Check that each step ticks off when you do it,
    that the panel is easy to read and never in the way of the ball, and that
    the backhand step's feeds really come to your backhand.
-1. **Play style: start on Assisted** (the default; first row of the pause
-   menu). It helps you touch the ball, keeps your direction and pace but puts
-   the ball over the net and in, serves any swing that touches the ball into
-   the box, tosses on a trigger click, shows a ring where the opponent's ball
-   will bounce, makes the ball glow as it comes into reach, and has the
-   Beginner feed you. *Light* is half the help. *Simulation* is the strict
-   physics with nothing added (the game as it was). Tell me where Assisted
-   feels too much (the ball "jumps" off a racket that visibly missed, or every
-   shot looks the same) or too little; the numbers are one table in
-   `src/game/assist.js`.
+1. **Play style: start on Easy** (the default; first row of the pause menu).
+   Swing at the ball when it turns green; the game walks you to it; press
+   the ball hand's trigger and swing at the floating serve. Tell me, after
+   one session: (a) do hits look like the ball meets your racket, or like it
+   jumps onto it (and how far)? (b) did being carried feel natural, or
+   queasy, and did it ever put you somewhere wrong? (c) when you missed, was
+   the swing early or late, and did the green cue help? (d) is it too easy?
+   Assisted (you place the racket, it forgives ~15 cm) is one row away,
+   *Light* is half that, *Simulation* the strict physics. The numbers are
+   one table in `src/game/assist.js` (`ASSIST.easy`).
+   A few things were made safer for a real headset that the emulator never
+   shows: a controller that loses tracking for a moment keeps its racket
+   (held, a swing carried on for 60 ms) instead of it vanishing, and its
+   return or a recenter never reads as a swing; a controller has to be gone
+   1.5 s (not counting the system menu) before the game pauses, and hands
+   listed next to the controllers are ignored; a worn trigger that rests
+   half-pressed still counts as let go; a standing player whose floor looks
+   wrong (eyes below 1.15 m or above 2.25 m) is set to a standard height
+   and told so.
 2. **Racket alignment.** This is the biggest unknown, and the most likely
    reason a person still misses: a racket that points somewhere your hand
    does not expect makes you swing past the ball however much help there is.
@@ -589,7 +642,7 @@ which is one reason the governor exists. Re-measure with
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
 | `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
-| `?surface=clay&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off …` | Presets any setting (`assist`: `full` Assisted, `light`, `off` Simulation). |
+| `?surface=clay&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `auto`, `on`, `off`). |
 | `?nopanel` `?capture` | Hides the landing panel, or keeps the drawing buffer for screenshots. |
 
 ## Project layout
@@ -602,6 +655,7 @@ which is one reason the governor exists. Re-measure with
 | `src/player/` | XR input, thumbstick locomotion, comfort vignette and fades, serve toss, the hands (`hands.js`), "Align to my hand" (`racketSetup.js`). |
 | `src/game/score.js`, `referee.js` | Tennis scoring and the umpire and line judges. |
 | `src/game/assist.js` | The Play style: every tunable in one table per level (`ASSIST`), the contact conversion, the aim and serve assist, the ideal toss. |
+| `src/game/easyHit.js` | Easy's swing-to-hit contact: the zone round the swinging racket arm, swept over the frame, the timing window. |
 | `src/ai/` | The CPU player's brain: reaction, split step, movement, stroke and shot choice, errors, serve. |
 | `src/character/` | The animated procedural player: locomotion, strokes, serve, IK, head tracking. |
 | `src/world/` | The TENNISVR OPEN show court, net, stands with an instanced crowd, branding, sky, bounce marks, ball view. |
@@ -662,6 +716,15 @@ ideal toss, the landing prediction, the menu row and the sweep's allocation;
 then a sloppy beginner (`test/helpers/sloppyHuman.js`) against the Beginner on
 each level and against Club, a competent player's heading on Assisted, a
 left-hander, and what the Beginner sends you.
+`easy.test.js` and `easyPlay.test.js` cover Easy: the swing-to-hit zone (hit
+at the closest approach, from where the ball is, never without a swing or on
+the backswing, ±120 ms and the follow-through, no tunnelling at 36 fps or
+through a clamped hitch), the aim (direction from the swing, ≥ 97 % in), the
+floating serve, Auto-move, the "swing now" cue, the real-headset fixes
+(tracking loss, controllers and hands, a resting trigger, a recenter, the
+warm-up never trapping you, a wrong floor), and the novice
+(`test/helpers/sloppyHuman.js` NoviceHuman) against the Beginner and Club,
+at 36 fps, and through the warm-up.
 `perfGovernor.test.js` feeds the governor synthetic frame times: steady
 90 Hz stays put; 45 Hz steps down after two windows and again if 72 Hz
 fails; single hitches, a paused or blurred period and spawn fades never

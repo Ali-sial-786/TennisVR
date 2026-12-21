@@ -151,7 +151,8 @@ export function installDriver({ seed = 104, script = true } = {}) {
 
   function startSession() {
     drv.sessions++;
-    drv.robot = new RobotHuman({ seed: drv.seed + drv.sessions, hand: window.__tvr.settings.hand });
+    // (drv.makePlayer: another scripted player, e.g. the clumsy NoviceHuman of the 'easy' scenario)
+    drv.robot = drv.makePlayer ? drv.makePlayer({ seed: drv.seed + drv.sessions, hand: window.__tvr.settings.hand }) : new RobotHuman({ seed: drv.seed + drv.sessions, hand: window.__tvr.settings.hand });
     drv.time = 0;
     drv.frames = 0;
     drv._prevStep = '';

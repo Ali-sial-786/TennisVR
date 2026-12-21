@@ -35,6 +35,13 @@
 //             hand drawn wrapped round the handle above the racket hand), the
 //             robot still makes contact while it is on, and it lets go when
 //             the off hand leaves
+//   easy      round 5: the Easy play style (the default) played by the
+//             clumsy NoviceHuman of test/helpers/sloppyHuman.js (30 cm, 150 ms,
+//             35 deg, never the stick): a trigger press tosses, the ball
+//             floats down and a clumsy swing serves it into the box; Auto-move
+//             carries it to the Beginner's balls and its swings hit them back;
+//             the "swing now" cue turns the ball green; no shader linked and
+//             no texture uploaded while a ball is in play
 //   measure   Controls & comfort › Body & movement › Measure me by laser,
 //             standing tall with the racket arm up and the racket trigger:
 //             eye height and reach stored, the result line shown
@@ -517,6 +524,74 @@ const SCENARIOS = {
     assert(toss && toss.hand === 'right', `lefty: the toss tick went to ${toss && toss.hand} (wanted right)`);
     assert(hit.last && hit.last.hand === 'left', `lefty: the contact pulse went to ${hit.last && hit.last.hand} (wanted left)`);
     assert(menuBy.open, 'lefty: B did not open the menu');
+    await P.ev(() => window.__xrDevice.activeSession.end());
+    await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
+    await P.check();
+    await P.context.close();
+  },
+
+  // Easy, played by a clumsy first-timer (see the header)
+  async easy(browser) {
+    const P = await openPage(browser, 'easy', `/?nopanel&debug&seed=${SEED + 9}&server=near&assist=easy&difficulty=rookie&graphics=quality`, { viewport: PLAY_VIEW, howtoSeen: true });
+    await P.ev(() => import('/test/helpers/sloppyHuman.js').then((m) => {
+      const d = window.__xremu;
+      d.script = false;
+      d.makePlayer = (o) => new m.NoviceHuman(o);
+    }));
+    await P.enterVR();
+    checkSession('easy session', await P.facts());
+    const style = await P.ev(() => ({ assist: window.__tvr.game.assist, setting: window.__tvr.settings.assist, novice: !!window.__xremu.robot.novice }));
+    assert(style.assist === 'easy' && style.novice, `easy: the session plays ${JSON.stringify(style)}`);
+    // the serve: a trigger press, the toss floats
+    await P.freezeOn(`(e) => e.type === 'toss' && e.by === 'near'`);
+    const toss = await P.ev(() => ({ hang: window.__tvr.game._hang.phase, v: window.__tvr.game.ball.state.velocity.toArray() }));
+    await P.resume();
+    await P.freezeWhen(`(t) => t.game._hang.phase === 'float' && t.game.ball.state.position.y < t.game._hang.contactY + 0.1`);
+    const fl = await P.ev(() => ({ y: window.__tvr.game.ball.state.position.y, vy: window.__tvr.game.ball.state.velocity.y, cue: window.__tvr.presenter.cueNow }));
+    await P.look(0.75, 0.2);
+    await P.shot('30-easy-floating-toss', `Easy: the toss floats down at ${(-fl.vy).toFixed(2)} m/s, ${fl.y.toFixed(2)} m up, green ("swing now": ${fl.cue.toFixed(2)})`);
+    await P.resume();
+    assert(toss.hang === 'rise' && Math.abs(fl.vy) < 1 && fl.cue > 0.5, `easy: the toss ${JSON.stringify(toss)} floated ${JSON.stringify(fl)}`);
+    await P.freezeOn(`(e) => e.type === 'hit' && e.human && e.serve`, 600000);
+    const sv = await P.ev(() => ({ kmh: window.__tvr.game.ball.state.velocity.length() * 3.6, shot: window.__tvr.game.lastAssist && window.__tvr.game.lastAssist.shot }));
+    await P.resume();
+    // rallies: the Beginner's balls, Auto-move, the novice's swings
+    const prof0 = await P.ev(() => ({ links: window.__tvr.prof.links, n: window.__tvr.prof.n }));
+    await P.freezeWhen(`(t) => t.game.state === 'live' && t.game.lastHitBy === 'far' && t.presenter.cueNow > 0.9`, 900000);
+    const cue = await P.ev(() => {
+      const t = window.__tvr;
+      const b = t.game.ball.state.position;
+      const h = t.xrShell.headWorld();
+      return { ball: b.toArray(), head: [h.x, h.y, h.z], auto: t.xrShell.autoMoving, comfort: t.game.comfort.ready };
+    });
+    const dx = cue.ball[0] - cue.head[0];
+    const dy = cue.ball[1] - cue.head[1];
+    const dz = cue.ball[2] - cue.head[2];
+    await P.look(Math.max(-1.0, Math.atan2(dy, Math.hypot(dx, dz))), Math.max(-0.9, Math.min(0.9, Math.atan2(-dx, -dz) * 0.7)));
+    await P.shot('31-easy-swing-now', `Easy: the Beginner's ball turned green ("swing now") at (${v3(cue.ball)}), the player carried to (${v3(cue.head)}) by Auto-move`);
+    await P.resume();
+    await P.waitFor(`(t) => t.game.stats.humanHits - t.game.stats.serves >= 4 && t.game.stats.points >= 3`, 1800000);
+    const end = await P.ev(() => {
+      const t = window.__tvr;
+      const P = t.prof;
+      // shader links and texture uploads while a ball was live (the scoreboard has its own scheduled repaint)
+      let liveUploads = 0;
+      const sizes = {};
+      for (const e of P.events) {
+        if (e.fn === 'linkProgram' || e.state !== 'live' || !(e.frame > 0) || e.bytes < 16384) continue;
+        liveUploads++;
+        const k = `${e.w}x${e.h}`;
+        sizes[k] = (sizes[k] || 0) + 1;
+      }
+      const liveLinks = P.events.filter((e) => e.fn === 'linkProgram' && (e.state === 'live' || e.state === 'toss')).length;
+      return { points: t.game.stats.points, hits: t.game.stats.humanHits, serves: t.game.stats.serves, faults: t.game.stats.faults, score: t.game.score.snapshot().text, easy: t.game.easy.counts, links: P.links, liveLinks, liveUploads, sizes, carried: t.xrShell.autoMoving };
+    });
+    results.easy = { toss, float: fl, serve: sv, cue, end };
+    note(`easy: toss ${JSON.stringify(toss)}; it floated (${JSON.stringify(fl)}); served ${sv.kmh.toFixed(0)} km/h (${sv.shot}); the cue at ${JSON.stringify(cue)}; after ${end.points} points: ${end.hits} racket hits (${end.serves} serves, ${end.faults} faults), Easy contacts ${JSON.stringify(end.easy)}, score ${end.score}; shader links in play ${end.liveLinks}, large uploads in play ${end.liveUploads} ${JSON.stringify(end.sizes)} (the speed display is 256x96 and may update mid-rally)`);
+    assert(end.hits - end.serves >= 4, `easy: only ${end.hits - end.serves} rally hits`);
+    assert(end.faults === 0, `easy: ${end.faults} faults on Easy`);
+    assert(end.liveLinks === 0, `easy: ${end.liveLinks} shader programs linked during play`);
+    void prof0;
     await P.ev(() => window.__xrDevice.activeSession.end());
     await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
     await P.check();

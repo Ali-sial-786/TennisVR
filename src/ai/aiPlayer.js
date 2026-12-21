@@ -108,7 +108,7 @@ export class AIPlayer {
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this.cooperative = !!cooperative;
     this.feeding = false; // the Beginner feeding a human who plays with help (setFeeding)
-    this._feedOpp = { oppHanded: 'right' };
+    this._feedOpp = { oppHanded: 'right', easy: false };
     this.opponentHanded = opponentHanded === 'left' ? 'left' : 'right';
     this.skill = 'club';
     this.surface = SURFACES.hard;
@@ -285,8 +285,10 @@ export class AIPlayer {
   // Feed a human who plays with help (profiles.js FEEDING): rally balls to
   // their forehand at a friendly pace, slow serves into the middle of the box.
   // The game turns it on for the Beginner only; AI-vs-AI never.
-  setFeeding(on) {
+  // easy: the Easy play style's slower serve into your comfortable zone (FEEDING.easyServe).
+  setFeeding(on, easy = false) {
     this.feeding = !!on;
+    this._feedOpp.easy = !!on && !!easy;
   }
 
   // Instant reposition (start of match, teleports between points).

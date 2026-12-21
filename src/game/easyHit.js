@@ -37,18 +37,25 @@
 // (with a bigger ball) then bunts back a ball that meets the racket.
 //
 // The ball's past comes from a ring buffer the game fills after each step
-// (record), its future from game.ballFutureAt (the landing prediction, the
-// hanging toss, else its present acceleration). Nothing here allocates
-// except the contact object on the frame of a hit.
+// (record), its future from game.ballFutureBuffered (the landing prediction,
+// the hanging toss, else its present acceleration; the time in FUTURE_T[0]).
+// Nothing here allocates except the contact object on the frame of a hit:
+// the doubles that cross calls go through Float64Arrays (V8 boxes a double
+// argument or return value of a call it does not inline: 16 B each, and
+// the window samples a few hundred points a frame).
 import * as THREE from 'three';
 import { BALL } from '../core/constants.js';
 import { makeScrew, computeScrew, screwPoseAt } from '../racket/racketPhysics.js';
 import { RACKET, HEAD_CENTER_Y, SWEET_SPOT_Y } from '../racket/racketSpec.js';
 
+
 const KMAX = 24; // sub-steps of a frame at most
 const HN = 48; // ball history entries (0.2 s at 240 Hz)
 const BED_H = RACKET.stringBed.halfThickness;
 const ONE = new THREE.Vector3(1, 1, 1);
+
+// the time (game s) game.ballFutureBuffered(out) is asked for
+export const FUTURE_T = new Float64Array(1);
 
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -57,6 +64,56 @@ const _hc = new THREE.Vector3();
 const _hv = new THREE.Vector3();
 const _bp = new THREE.Vector3();
 const _r = new THREE.Vector3();
+
+// _f slots (doubles that cross calls)
+const F_T0 = 0; // the frame's start (game time)
+const F_DT = 1; // this step
+const F_SX = 2; // 2..4 the racket shoulder
+const F_HX = 5; // 5..7 the head
+const F_AWAY = 8; // +1: away from the net is +z
+const F_K = 10; // sub-steps this frame
+const F_OK = 13; // _ballAt found the ball (1) or not (0)
+const F_TOP = 14; // the zone's top (head + overHead)
+const F_TR = 15; // _ballAt's time after the frame's start
+const F_GAP = 16; // _gap's result
+const F_VB = 17; // the ball's speed
+
+// racketPhysics.screwPoseAt at tau = k / K into _p, _q, without a double
+// crossing a call (k, K are small integers).
+function screwAt(S, k, K) {
+  const tau = k / K;
+  const phi = tau * S.angle;
+  const h = 0.5 * phi;
+  const sh = Math.sin(h);
+  const ax = S.axis.x * sh;
+  const ay = S.axis.y * sh;
+  const az = S.axis.z * sh;
+  const aw = Math.cos(h);
+  const q0 = S.q0;
+  // (field writes: no double crosses a call; _q is only read back through its accessors)
+  _q._x = ax * q0.w + aw * q0.x + ay * q0.z - az * q0.y;
+  _q._y = ay * q0.w + aw * q0.y + az * q0.x - ax * q0.z;
+  _q._z = az * q0.w + aw * q0.z + ax * q0.y - ay * q0.x;
+  _q._w = aw * q0.w - ax * q0.x - ay * q0.y - az * q0.z;
+  if (S.linear) {
+    _p.x = S.p0.x + S.dp.x * tau;
+    _p.y = S.p0.y + S.dp.y * tau;
+    _p.z = S.p0.z + S.dp.z * tau;
+    return;
+  }
+  const c1 = Math.cos(phi) - 1;
+  const s1 = Math.sin(phi);
+  const al = tau * S.along;
+  const A = S.axis;
+  const X = S.x;
+  // (axis x x), as screwPoseAt's _t2
+  const cx = A.y * X.z - A.z * X.y;
+  const cy = A.z * X.x - A.x * X.z;
+  const cz = A.x * X.y - A.y * X.x;
+  _p.x = S.p0.x + X.x * c1 + cx * s1 + A.x * al;
+  _p.y = S.p0.y + X.y * c1 + cy * s1 + A.y * al;
+  _p.z = S.p0.z + X.z * c1 + cz * s1 + A.z * al;
+}
 
 export class EasyHit {
   constructor() {
@@ -68,10 +125,7 @@ export class EasyHit {
     this._hist = new Float64Array(HN * 4); // t, x, y, z
     this._hn = 0;
     this._hi = 0;
-    // doubles that cross calls go through here (no boxing): 0 frame start
-    // (game time), 1 dt, 2..4 shoulder, 5..7 head, 8 away sign, 9 handY,
-    // 10 K, 11 hit gap, 12 hit tau, 13 ball point valid, 14 overhead limit
-    this._f = new Float64Array(16);
+    this._f = new Float64Array(20);
     this.pending = false; // the last frame ended inside the zone, still closing
     this._pendV = new THREE.Vector3(); // ... with this head velocity
     this.earlyUntil = -1; // an early swing waits for the ball's closest approach until this game time
@@ -85,6 +139,11 @@ export class EasyHit {
     this._hotV = new THREE.Vector3(); // ... with its fastest head velocity
     this.counts = { zone: 0, late: 0, early: 0, pending: 0 }; // contacts by how they were made (tests, stats)
     this.lastGap = Infinity; // the zone's smallest gap this frame with the ball as it is (tests, tuning)
+  }
+
+  // the zone's head end in racket coordinates, from the table
+  setZone(C) {
+    this._zoneEnd = HEAD_CENTER_Y + C.tipOut;
   }
 
   // A new ball (any launch): forget its past and any swing waiting for it.
@@ -109,22 +168,27 @@ export class EasyHit {
     if (this._hn < HN) this._hn++;
   }
 
-  // The ball at time tr after the frame's start into _bp; _f[13] = 1 if known.
-  _ballAt(game, ball, acc, tr) {
+  // The ball _f[F_TR] s after the frame's start into _bp; _f[F_OK] = 1 if known.
+  _ballAt(game, ball, acc) {
     const f = this._f;
-    f[13] = 0;
-    const dt = f[1];
+    const tr = f[F_TR];
+    f[F_OK] = 0;
+    const dt = f[F_DT];
     if (tr >= 0 && tr <= dt + 1e-9) {
       const p = ball.position;
       const v = ball.velocity;
       const h = 0.5 * tr * tr;
-      _bp.set(p.x + v.x * tr + acc.x * h, p.y + v.y * tr + acc.y * h, p.z + v.z * tr + acc.z * h);
-      f[13] = 1;
+      // (field writes, not .set(x, y, z): no double crosses a call)
+      _bp.x = p.x + v.x * tr + acc.x * h;
+      _bp.y = p.y + v.y * tr + acc.y * h;
+      _bp.z = p.z + v.z * tr + acc.z * h;
+      f[F_OK] = 1;
       return;
     }
-    const T = f[0] + tr;
+    const T = f[F_T0] + tr;
     if (tr > dt) {
-      if (game.ballFutureAt(T, _bp)) f[13] = 1;
+      FUTURE_T[0] = T;
+      if (game.ballFutureBuffered(_bp)) f[F_OK] = 1;
       return;
     }
     // the past: between two recorded positions
@@ -137,15 +201,17 @@ export class EasyHit {
       const t0 = h[i0];
       if (T <= t1 && T >= t0) {
         const u = t1 > t0 ? (T - t0) / (t1 - t0) : 1;
-        _bp.set(h[i0 + 1] + (h[i1 + 1] - h[i0 + 1]) * u, h[i0 + 2] + (h[i1 + 2] - h[i0 + 2]) * u, h[i0 + 3] + (h[i1 + 3] - h[i0 + 3]) * u);
-        f[13] = 1;
+        _bp.x = h[i0 + 1] + (h[i1 + 1] - h[i0 + 1]) * u;
+        _bp.y = h[i0 + 2] + (h[i1 + 2] - h[i0 + 2]) * u;
+        _bp.z = h[i0 + 3] + (h[i1 + 3] - h[i0 + 3]) * u;
+        f[F_OK] = 1;
         return;
       }
       if (T > t1) return; // (not recorded: between the last record and the frame start)
     }
   }
 
-  // The zone's gap at sub-step k for the ball point _bp (<= 0: inside).
+  // The zone's gap at sub-step k for the ball point _bp (<= 0: inside), into _f[F_GAP].
   _gap(k, C) {
     const A = this._A;
     const B = this._B;
@@ -172,9 +238,9 @@ export class EasyHit {
     let ez = pz - (az + u * dz);
     const g1 = Math.sqrt(ex * ex + ey * ey + ez * ez) - (C.handR + (C.headR - C.handR) * u);
     // shoulder -> hand
-    const sx = f[2];
-    const sy = f[3] * ky;
-    const sz = f[4];
+    const sx = f[F_SX];
+    const sy = f[F_SX + 1] * ky;
+    const sz = f[F_SX + 2];
     dx = ax - sx;
     dy = ay - sy;
     dz = az - sz;
@@ -185,40 +251,55 @@ export class EasyHit {
     ey = py - (sy + u * dy);
     ez = pz - (sz + u * dz);
     const g2 = Math.sqrt(ex * ex + ey * ey + ez * ez) - C.armR;
-    return g1 < g2 ? g1 : g2;
+    f[F_GAP] = g1 < g2 ? g1 : g2;
   }
 
-  // Is _bp a ball the zone may take (height)?
-  _height(C) {
-    return _bp.y >= C.minY && _bp.y <= this._f[14];
-  }
-
-  // Has the point _bp passed your body by more than `late` (away from the net)?
-  _passed(C) {
+  // Is _bp a ball the zone may take: from the shin to above the head, and
+  // not further past your body (away from the net) than C.behind (the
+  // racket really there) or, for a late swing's window, C.late?
+  _takeable(C, late = false) {
     const f = this._f;
-    return (_bp.z - f[7]) * f[8] > C.late;
+    return _bp.y >= C.minY && _bp.y <= f[F_TOP] && (_bp.z - f[F_HX + 2]) * f[F_AWAY] <= (late ? C.late : C.behind);
   }
 
-  // The swing test for one frame. game: TennisGame (ballFutureAt, time);
-  // dt: this step; ball: the ball's state at the frame's start; acc: its
-  // acceleration; racket: RacketRig (prevPose -> pose this frame); head:
+  // Is _bp within C.snap of the head centre at sub-step k (the drawn ball
+  // never eases further than that onto the strings)?
+  _near(k, C) {
+    const H = this._H;
+    const i = k * 3;
+    const dx = _bp.x - H[i];
+    const dy = _bp.y - H[i + 1];
+    const dz = _bp.z - H[i + 2];
+    return dx * dx + dy * dy + dz * dz <= C.snap * C.snap;
+  }
+
+  // The gap at sub-step k with the ball at time f[F_TR] (Infinity: no ball there to take).
+  _gapAt(game, ball, acc, k, C) {
+    this._ballAt(game, ball, acc);
+    if (this._f[F_OK] < 1 || !this._takeable(C) || !this._near(k, C)) this._f[F_GAP] = Infinity;
+    else this._gap(k, C);
+  }
+
+  // The swing test for one frame. game: TennisGame (ballFutureBuffered,
+  // time); dt: this step; ball: the ball's state at the frame's start; acc:
+  // its acceleration; racket: RacketRig (prevPose -> pose this frame); head:
   // head world position; look: horizontal forward (unit); side: +1 with the
   // racket in the right hand; away: +1 when moving away from the net is +z
   // (the near player); C: ASSIST.easy.contact.
-  // Returns null or a contact (see makeContact).
+  // Returns null or a contact (see _make).
   test(game, dt, ball, acc, racket, head, look, side, away, C) {
     const f = this._f;
-    f[0] = game.time - dt;
-    f[1] = dt;
-    f[5] = head.x;
-    f[6] = head.y;
-    f[7] = head.z;
-    f[8] = away;
-    f[14] = head.y + C.overHead;
+    f[F_T0] = game.time - dt;
+    f[F_DT] = dt;
+    f[F_HX] = head.x;
+    f[F_HX + 1] = head.y;
+    f[F_HX + 2] = head.z;
+    f[F_AWAY] = away;
+    f[F_TOP] = head.y + C.overHead;
     // the racket shoulder: a little to the racket side of the head and below it
-    f[2] = head.x - look.z * side * 0.18 - look.x * 0.05;
-    f[3] = head.y - 0.25;
-    f[4] = head.z + look.x * side * 0.18 - look.z * 0.05;
+    f[F_SX] = head.x - look.z * side * 0.18 - look.x * 0.05;
+    f[F_SX + 1] = head.y - 0.25;
+    f[F_SX + 2] = head.z + look.x * side * 0.18 - look.z * 0.05;
     // this frame's head speed and the swing test
     _hc.set(0, HEAD_CENTER_Y, 0).applyMatrix4(racket.pose.matrix);
     racket.pointVelocity(_hc, _hv);
@@ -246,29 +327,31 @@ export class EasyHit {
       this.earlyUntil = -1;
       return null;
     }
-    this._poses(racket, dt, vb);
-    const K = this._f[10];
+    f[F_VB] = vb;
+    this._poses(racket);
+    const K = f[F_K];
 
     // ---- s = 0: the gap over this frame
     const g = this._g;
     let gmin = Infinity;
     let kmin = -1;
     for (let k = 0; k <= K; k++) {
-      this._ballAt(game, ball, acc, (k / K) * dt);
-      g[k] = this._height(C) ? this._gap(k, C) : Infinity;
+      f[F_TR] = (k / K) * dt;
+      this._gapAt(game, ball, acc, k, C);
+      g[k] = f[F_GAP];
       if (g[k] < gmin) {
         gmin = g[k];
         kmin = k;
       }
     }
-
     this.lastGap = gmin; // (tests, tuning)
+
     // a contact deferred from the last frame (it ended inside the zone, closing)
     if (this.pending) {
       this.pending = false;
       if (g[0] <= 0 && (!this.swinging || g[1] >= g[0])) {
         this.counts.pending++;
-        return this._make(game, ball, acc, racket, 0, 0, this.swinging ? null : this._pendV, side, speed);
+        return this._make(ball, acc, racket, 0, 0, this.swinging ? null : this._pendV, speed);
       }
     }
 
@@ -282,17 +365,18 @@ export class EasyHit {
             const b = g[kmin];
             const c = g[kmin + 1];
             const den = a - 2 * b + c;
-            if (den > 1e-12 && den < Infinity) tau += (0.5 * (a - c)) / den / K; // (a neighbour out of the zone's height: Infinity)
+            if (den > 1e-12 && den < Infinity) tau += (0.5 * (a - c)) / den / K; // (a neighbour it may not take: Infinity)
           }
           tau = tau >= 0 ? (tau > 1 ? 1 : tau) : 0;
           this.counts.zone++;
-          return this._make(game, ball, acc, racket, tau, 0, null, side, speed);
+          return this._make(ball, acc, racket, tau, 0, follow ? _hv : null, speed);
         }
-        // still closing at the frame's end: wait one frame (unless the ball is passing your body now)
-        this._ballAt(game, ball, acc, dt);
-        if (this._passed(C)) {
+        // still closing at the frame's end: wait one frame (unless the ball is about to pass the furthest it may)
+        f[F_TR] = dt + 0.03;
+        this._ballAt(game, ball, acc);
+        if (f[F_OK] < 1 || !this._takeable(C)) {
           this.counts.zone++;
-          return this._make(game, ball, acc, racket, 1, 0, null, side, speed);
+          return this._make(ball, acc, racket, 1, 0, follow ? _hv : null, speed);
         }
         this.pending = true;
         this._pendV.copy(_hv);
@@ -301,34 +385,36 @@ export class EasyHit {
       // ---- the window: a swing a little late (the ball's past) or early (its future)
       const step = C.windowStep;
       const n = Math.round(C.window / step);
+      const H = this._H;
       for (let j = 1; j <= n; j++) {
         for (let sg = -1; sg <= 1; sg += 2) {
           const s = sg * j * step;
           let best = Infinity;
           let kb = -1;
           for (let k = 0; k <= K; k++) {
-            this._ballAt(game, ball, acc, (k / K) * dt + s);
-            if (f[13] < 1 || !this._height(C)) continue;
-            const gk = this._gap(k, C);
-            if (gk < best) {
-              best = gk;
+            f[F_TR] = (k / K) * dt + s;
+            this._ballAt(game, ball, acc);
+            if (f[F_OK] < 1 || _bp.y < C.minY || _bp.y > f[F_TOP]) continue;
+            this._gap(k, C);
+            if (f[F_GAP] < best) {
+              best = f[F_GAP];
               kb = k;
             }
           }
           if (best > 0) continue;
-          const tau = kb / K;
-          // the ball where it really is now, and the strings then
-          this._ballAt(game, ball, acc, tau * dt);
-          const H = this._H;
+          // the ball where it really is now (a late swing: it may have gone past you by `late` at most), and the strings then
+          f[F_TR] = (kb / K) * dt;
+          this._ballAt(game, ball, acc);
+          if (!this._takeable(C, s < 0)) continue;
           const dxs = _bp.x - H[kb * 3];
           const dys = _bp.y - H[kb * 3 + 1];
           const dzs = _bp.z - H[kb * 3 + 2];
           const d = Math.sqrt(dxs * dxs + dys * dys + dzs * dzs);
           if (d > C.snap) continue;
+          const tau = kb / K;
           if (s < 0) {
-            if (this._passed(C)) continue; // too late: it has gone past you
             this.counts.late++;
-            return this._make(game, ball, acc, racket, tau, s, null, side, speed);
+            return this._make(ball, acc, racket, tau, s, follow ? _hv : null, speed);
           }
           // early: the racket was where the ball is going. Wait for the ball's
           // closest approach to the racket (the shortest snap), unless they
@@ -336,7 +422,7 @@ export class EasyHit {
           const closing = dxs * (bv.x - _hv.x) + dys * (bv.y - _hv.y) + dzs * (bv.z - _hv.z) < 0;
           if (!closing) {
             this.counts.early++;
-            return this._make(game, ball, acc, racket, tau, s, null, side, speed);
+            return this._make(ball, acc, racket, tau, s, follow ? _hv : null, speed);
           }
           this.earlyUntil = game.time + s + dt;
           this._earlyShift = s;
@@ -357,7 +443,8 @@ export class EasyHit {
       let dmin = Infinity;
       let km = 0;
       for (let k = 0; k <= K; k++) {
-        this._ballAt(game, ball, acc, (k / K) * dt);
+        f[F_TR] = (k / K) * dt;
+        this._ballAt(game, ball, acc);
         const dx = _bp.x - H[k * 3];
         const dy = _bp.y - H[k * 3 + 1];
         const dz = _bp.z - H[k * 3 + 2];
@@ -367,14 +454,17 @@ export class EasyHit {
           km = k;
         }
       }
-      this._ballAt(game, ball, acc, (km / K) * dt);
-      const passing = this._passed(C);
-      if ((km < K || passing || dmin > this._lastD) && dmin <= C.snap) {
+      f[F_TR] = (km / K) * dt;
+      this._ballAt(game, ball, acc);
+      if (!this._takeable(C)) {
+        this.earlyUntil = -1;
+        return null;
+      }
+      if ((km < K || dmin > this._lastD) && dmin <= C.snap) {
         this.earlyUntil = -1;
         this.counts.early++;
         // the swing's own speed (it may be in its follow-through now)
-        const v = this._earlyV.lengthSq() > _hv.lengthSq() ? this._earlyV : null;
-        return this._make(game, ball, acc, racket, km / K, this._earlyShift, v, side, speed);
+        return this._make(ball, acc, racket, km / K, this._earlyShift, this._earlyV.lengthSq() > _hv.lengthSq() ? this._earlyV : null, speed);
       }
       this._lastD = dmin;
     }
@@ -383,29 +473,33 @@ export class EasyHit {
 
   // The racket's hand, zone end and head centre at K + 1 sub-steps of the
   // frame (the screw motion the sweep uses).
-  _poses(racket, dt, vb) {
+  _poses(racket) {
     const S = this._S;
+    const f = this._f;
     computeScrew(racket.prevPose, racket.pose, S);
     const A = this._A;
     const B = this._B;
     const H = this._H;
     const off = racket.trims ? racket.trims.offsetMm || 0 : 0;
     const handY = Math.min(0.19, Math.max(0.02, RACKET.gripOriginY - off / 1000));
-    const C = this._zoneEnd;
+    const zEnd = this._zoneEnd;
     // sub-steps: the relative motion of head and ball under ~8 cm per step
-    screwPoseAt(S, 0, _p, _q);
+    screwAt(S, 0, 1);
     _r.set(0, HEAD_CENTER_Y, 0).applyQuaternion(_q).add(_p);
     const hx = _r.x;
     const hy = _r.y;
     const hz = _r.z;
-    screwPoseAt(S, 1, _p, _q);
+    screwAt(S, 1, 1);
     _r.set(0, HEAD_CENTER_Y, 0).applyQuaternion(_q).add(_p);
-    const travel = Math.sqrt((_r.x - hx) ** 2 + (_r.y - hy) ** 2 + (_r.z - hz) ** 2) + vb * dt;
+    const ex = _r.x - hx;
+    const ey = _r.y - hy;
+    const ez = _r.z - hz;
+    const travel = Math.sqrt(ex * ex + ey * ey + ez * ez) + f[F_VB] * f[F_DT];
     let K = Math.ceil(travel / 0.08);
     K = K < 4 ? 4 : K > KMAX ? KMAX : K;
-    this._f[10] = K;
+    f[F_K] = K;
     for (let k = 0; k <= K; k++) {
-      screwPoseAt(S, k / K, _p, _q);
+      screwAt(S, k, K);
       _y.set(0, 1, 0).applyQuaternion(_q);
       const i = k * 3;
       A[i] = _p.x + _y.x * handY;
@@ -414,17 +508,17 @@ export class EasyHit {
       H[i] = _p.x + _y.x * HEAD_CENTER_Y;
       H[i + 1] = _p.y + _y.y * HEAD_CENTER_Y;
       H[i + 2] = _p.z + _y.z * HEAD_CENTER_Y;
-      B[i] = _p.x + _y.x * C;
-      B[i + 1] = _p.y + _y.y * C;
-      B[i + 2] = _p.z + _y.z * C;
+      B[i] = _p.x + _y.x * zEnd;
+      B[i + 1] = _p.y + _y.y * zEnd;
+      B[i + 2] = _p.z + _y.z * zEnd;
     }
   }
 
   // The contact at sub-step fraction tau: a sweet-spot strings hit on the
   // face leading the swing; ballCenter is where the ball really is then.
   // headV: the head velocity to use (null: the racket's own at that point).
-  _make(game, ball, acc, racket, tau, shift, headV, side, speed) {
-    const dt = this._f[1];
+  _make(ball, acc, racket, tau, shift, headV, speed) {
+    const dt = this._f[F_DT];
     screwPoseAt(this._S, tau, _p, _q);
     const racketQuaternion = _q.clone();
     const racketMatrix = new THREE.Matrix4().compose(_p, _q, ONE);
@@ -462,10 +556,5 @@ export class EasyHit {
       headVelocity: vel, // the swing at the contact (the pace and the direction come from it)
       assist: { kind: 'swing', zone: true, side: face, headSpeed: Math.max(speed, vel.length()), shift, snap: snap.length(), snapVector: snap, converted: false },
     };
-  }
-
-  // the zone's head end in racket coordinates (set by the game from the table)
-  setZone(C) {
-    this._zoneEnd = HEAD_CENTER_Y + C.tipOut;
   }
 }

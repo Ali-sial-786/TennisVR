@@ -323,7 +323,7 @@ test('controller watch: a missing controller, no controllers, bare hands; back a
   assert.equal(w.message, '');
   // left-handed: the left controller is the racket
   const l = new ControllerWatch();
-  for (let i = 0; i < 72; i++) l.update(DT, { hands: { left: null, right: {} }, handSources: 0 }, 'left');
+  for (let i = 0; i < Math.ceil(MISSING_SEC / DT) + 2; i++) l.update(DT, { hands: { left: null, right: {} }, handSources: 0 }, 'left');
   assert.equal(l.problem, 'racket');
   assert.match(l.message, /left controller/);
 });

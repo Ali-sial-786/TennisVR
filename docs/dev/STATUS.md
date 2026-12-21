@@ -1122,3 +1122,50 @@ rally patterns").
   - **Pro pace.** The Pro's forehand averages 112 km/h against the tour's
     117–122.
   - **Slide frequency.** Every hard stop on clay is a slide.
+
+## Round 5: Easy, the playable default, and the headset audit
+
+The owner played Assisted on a real Quest and asked again: "make the game
+playable". Full report: `docs/dev/reports/easy-mode.md`. Nothing tried on a
+headset.
+
+- **Easy** (`assist: 'easy'`, the new default; `SETTINGS_VERSION` 5 turns a
+  stored Assisted into Easy once). One table, `ASSIST.easy`.
+  - Swing-to-hit (`src/game/easyHit.js`): a ball within reach of the
+    swinging racket arm (0.6 m round the head, heights counting a quarter)
+    is hit at the closest approach, from where it is (the drawn ball eases
+    onto the strings, ≤ 1.2 m); ±150 ms window and the follow-through; a
+    touch without a swing is bunted; always a sweet-spot hit.
+  - Aim: strength 1, the swing's direction (look breaks a tie), 0.9 m inside,
+    past the service line, ≥ 0.8 m over the net, 58-112 km/h from the swing.
+  - Serve: a trigger press, the ball floats (1.6 s in the zone), any swing
+    serves into the box, unhit it returns, no fault ever.
+  - Auto-move (setting `autoMove`, 'auto' = Easy only): carried to the
+    comfortable spot (ball 0.55 m to the racket side, knee to chest), ≤ 3.5
+    m/s, stops for a swing, the stick overrides, steps add on; then back.
+  - "Swing now": the ball turns green 0.45 s before your hitting spot.
+  - Beginner on Easy: its serve 60 km/h to your comfortable zone
+    (`FEEDING.easyServe`).
+- **Measured with a far weaker player** (`NoviceHuman`: 30 cm, 150 ms, 35°,
+  2-12 m/s, 10 % swings 300 ms off, no stick), 300 points, seed 7:
+  - Easy vs Beginner: contact 93 %, in 100 %, no fault 100 %, rally 8.8,
+    won 66 % (45 fps 67 %, 36 fps 71 %). Easy vs Club: 94 %, won 41 %.
+  - Same player: Assisted 27 % contact, won 3 %; Light 20 %, won 1 %.
+  - RobotHuman on Easy: heading error mean 2.1°, max 7.0°; pace follows the
+    swing.
+- **Headset robustness** (all Play styles; seeded runs unchanged):
+  ControllerWatch 1.5 s and not while hidden; controllers win over hands
+  (`isController`); tracking loss holds / carries the racket instead of
+  hiding it after 0.25 s, and a regain, a tracked/dead-reckoned switch or a
+  recenter is never a swing; analog triggers read from where they rest; the
+  warm-up passes a step after 4 failures and moves on by itself; a wrong
+  floor is corrected at the spawn. File:line in the report.
+- **Unchanged**: Simulation, Assisted, Light and AI-vs-AI fingerprints
+  (7 hashes identical to 138b69c).
+- **Checks**: `npm test` (+ `easy.test.js` 19, `easyPlay.test.js` 4),
+  `vite build`, `tools/assist-stats.mjs --novice` (72 / 45 / 36 fps),
+  `tools/xr-emu.mjs --only serve,lefty,easy`.
+- **Weak spots**: the snap (a hit 0.5-1 m from the racket) and being carried
+  have never been seen or felt; vs Club 23 % of balls stay out of reach; the
+  novice's errors are symmetric Gaussians, a real person may be
+  consistently early.

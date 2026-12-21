@@ -200,6 +200,9 @@ export function playCell(opts = {}) {
   const contacts = ground.filter((s) => s.hit);
   const known = contacts.filter((s) => s.result);
   S.swings = ground.length;
+  // returns of serve (the novice tags them): swung at, touched, could not reach
+  const rets = human.shots.filter((s) => s.kind === 'ground' && s.ret);
+  S.returns = { n: rets.length, swung: rets.filter((s) => s.reachable && (s.hit || s.missed)).length, hit: rets.filter((s) => s.hit).length, outOfReach: rets.filter((s) => s.outOfReach).length };
   S.serveRetosses = S.tossRetries;
   S.outOfReach = human.shots.filter((s) => s.kind === 'ground' && s.outOfReach).length; // stick-shy: planned, but not within reach at the contact
   S.contacts = contacts.length;

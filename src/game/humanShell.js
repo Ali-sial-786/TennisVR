@@ -32,7 +32,8 @@
 //   moveDir 'head' | 'hand': the off-hand stick moves you relative to where
 //     your head looks (default) or where the off-hand controller points, so
 //     you can watch the ball over your shoulder and still run straight;
-//   recover (default off; only on the Assisted Play style): after your shot,
+//   recover (default off; only on the Assisted Play style; always on with
+//     Auto-move, below): after your shot,
 //     while it travels to the opponent and your stick is idle, you glide
 //     gently (<= RECOVER.speed, RECOVER.accel) back toward the ready position
 //     a beginner forgets to return to, and the glide ends the moment you
@@ -103,11 +104,13 @@ export const SIDESTEP = Object.freeze({
 });
 
 // Auto-move (Easy; setting autoMove): how fast and how gently. The speed is
-// what covering the Club's balls needs (docs/dev/reports/easy-mode.md); the
-// Beginner's need a fraction of it.
+// the knee of what covering the Club's balls needs (the novice vs Club,
+// 4 seeds: reached 75 % of its balls at 3.0 m/s, 78 % at 3.5, 79 % at 4.2,
+// won 36 / 42 / 43 %: docs/dev/reports/easy-mode.md); the Beginner's need
+// less (peaks of ~3.5 m/s, most moves under 2 m).
 export const AUTO_MOVE = Object.freeze({
-  speed: 4.2, // m/s at most
-  accel: 7, // m/s^2: the eased start and stop
+  speed: 3.5, // m/s at most
+  accel: 6, // m/s^2: the eased start and stop
   brake: 14, // m/s^2: the stop for a swing (half of this x 2: Locomotion eases a drift out at 2 x driftAccel)
   holdSwing: 3.5, // m/s of racket head speed: mid-swing, nothing moves you
   arrive: 0.05, // m: there

@@ -195,7 +195,7 @@ export class SloppyHuman extends RobotHuman {
     const style = pick(rng, sl.styles);
     const rise = style === 0 ? uni(rng, [10, 35]) : style === 1 ? uni(rng, [-5, 8]) : uni(rng, [-30, -12]);
     const faceEl = style === 0 ? 3 : style === 1 ? 5 : 14;
-    const shot = { kind: 'ground', comfortable: true, reachable: true, forehand: best.fh, contactY: best.y, hit: false, result: null, style, rec };
+    const shot = { kind: 'ground', comfortable: true, reachable: true, forehand: best.fh, contactY: best.y, hit: false, result: null, style, rec, ret: !!rec.serve };
     this._sloppySwing(game, contact.position, target, {
       rise,
       faceEl,
@@ -468,6 +468,7 @@ export class NoviceHuman extends SloppyHuman {
     }
     const ref = game.referee;
     const serveBall = ref && ref.phase === 'serveFlight';
+    rec.serve = !!serveBall;
     const good = serveBall ? isIn(b1.position, { service: { server: ref.server, serveSide: ref.serveSide } }) : isIn(b1.position, { side: NEAR });
     if (!good) {
       rec.out = true;
@@ -521,7 +522,7 @@ export class NoviceHuman extends SloppyHuman {
     _sh.set(head.x + s * 0.18, head.y - 0.25, head.z);
     if (_p.distanceTo(_sh) > sl.reach) {
       this.novice.outOfReach++;
-      const shot = { kind: 'ground', comfortable: false, reachable: false, outOfReach: true, hit: false, result: null, rec };
+      const shot = { kind: 'ground', comfortable: false, reachable: false, outOfReach: true, hit: false, result: null, rec, ret: !!rec.serve };
       this.shots.push(shot);
       return;
     }
@@ -532,7 +533,7 @@ export class NoviceHuman extends SloppyHuman {
     const style = pick(rng, sl.styles);
     const rise = style === 0 ? uni(rng, [10, 35]) : style === 1 ? uni(rng, [-5, 8]) : uni(rng, [-30, -12]);
     const faceEl = style === 0 ? 3 : style === 1 ? 5 : 14;
-    const shot = { kind: 'ground', comfortable: true, reachable: true, forehand: best.fh, contactY: best.y, hit: false, result: null, style, rec };
+    const shot = { kind: 'ground', comfortable: true, reachable: true, forehand: best.fh, contactY: best.y, hit: false, result: null, style, rec, ret: !!rec.serve };
     this._sloppySwing(game, contact.position, target, {
       rise,
       faceEl,

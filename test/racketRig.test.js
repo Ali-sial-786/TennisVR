@@ -195,18 +195,29 @@ test('the filter does not lag a 30 rad/s swing (< 1.5 cm at the head) and is ste
   assert.ok(rig.headSpeed < 0.1, `still-hand head speed ${rig.headSpeed.toFixed(3)} m/s`);
 });
 
-test('tracking loss: hold the last pose briefly, then invalid; resume without a sweep jump', () => {
+test('tracking loss: a swing carries on a moment, then the racket holds still (drawn, never gone in a serve); resume without a sweep jump', () => {
+  // round 5 (a real headset): a controller behind your back in the trophy
+  // position or out of view in a fast swing reports no pose for a moment
   const rig = new RacketRig({ filter: false });
   const swing = makeSwing({ w: 10, constant: true });
   const dt = 1 / 72;
   for (let k = 0; k < 5; k++) rig.update(gripPoseForRacket(swing.racketAt(k * dt), 'right'), dt);
+  const sp0 = rig.headSpeed;
+  const last = rig.pose.position.clone();
+  rig.update(null, dt); // the first frame without a pose: the swing goes on, slower
+  assert.ok(!rig.pose.position.equals(last), 'it carries on (extrapolated)');
+  assert.ok(rig.headSpeed < sp0 && rig.headSpeed > 0.3 * sp0, `fading: ${rig.headSpeed.toFixed(1)} of ${sp0.toFixed(1)} m/s`);
+  assert.equal(rig.tracking, false);
+  for (let k = 0; k < 9; k++) rig.update(null, dt); // 0.14 s
   const held = rig.pose.position.clone();
-  for (let k = 0; k < 10; k++) rig.update(null, dt); // 0.14 s
-  assert.equal(rig.valid, true, 'still valid inside the hold time');
-  assert.ok(rig.pose.position.equals(held) && rig.prevPose.position.equals(held), 'pose held, no motion');
+  rig.update(null, dt);
+  assert.equal(rig.valid, true, 'still valid: held');
+  assert.ok(rig.pose.position.equals(held) && rig.prevPose.position.equals(held), 'then held, no motion');
   assert.equal(rig.linearVelocity.length() + rig.angularVelocity.length(), 0);
-  for (let k = 0; k < 10; k++) rig.update(null, dt); // 0.28 s total
-  assert.equal(rig.valid, false, 'invalid after ~0.25 s');
+  for (let k = 0; k < 20; k++) rig.update(null, dt); // 0.43 s total: a serve's trophy position
+  assert.equal(rig.valid, true, 'still there after 0.4 s (it used to vanish after 0.25 s)');
+  for (let k = 0; k < 130; k++) rig.update(null, dt); // > 2 s: the controller is really gone
+  assert.equal(rig.valid, false, 'hidden after HOLD_TIME');
   rig.update(gripPoseForRacket(swing.racketAt(1), 'right'), dt);
   assert.equal(rig.valid, true);
   assert.ok(rig.prevPose.position.equals(rig.pose.position), 'no sweep across the dropout');

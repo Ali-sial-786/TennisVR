@@ -49,8 +49,8 @@ import { MatchScore } from './score.js';
 import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
 import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
-import { Predictor, makePrediction, sampleAt } from '../physics/ballSim.js';
-import { EasyHit } from './easyHit.js';
+import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
+import { EasyHit, FUTURE_T } from './easyHit.js';
 import { ServeToss } from '../player/serveToss.js';
 import { defaultBounds } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
@@ -168,7 +168,7 @@ export const LANDING_BUDGET = 20;
 // m to your racket-hand side and `ahead` m in front of your head; of those
 // points, the one you need carrying the least to, in time (at `speed` m/s
 // on average after `react` s).
-export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 4.2, react: 0.15 });
+export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.5 /* = humanShell AUTO_MOVE.speed (no import: a cycle) */, react: 0.15 });
 const _cp = new THREE.Vector3();
 const _cv = new THREE.Vector3();
 const _look = new THREE.Vector3(0, 0, -1);
@@ -343,7 +343,7 @@ export class TennisGame {
   // The Beginner feeds a human who plays with help (src/ai/profiles.js FEEDING).
   _applyFeeding() {
     const on = this.nearIsHuman && this.difficulty === 'rookie' && this.mode !== 'rally' && !!(this.assistCfg && this.assistCfg.feed);
-    this.far.setFeeding?.(on);
+    this.far.setFeeding?.(on, on && this.assist === 'easy'); // Easy: its serve slower, into your comfortable zone
   }
 
   // A fresh match (or practice session) in the current mode.
@@ -447,26 +447,39 @@ export class TennisGame {
     return this._comfortAsk && !!this.assistCfg && this.nearIsHuman;
   }
 
-  // Where the ball in play will be at game time T (> now), into out: Easy's
-  // contact window. The hanging toss floats on; an opponent's ball follows
-  // the landing prediction (exact, bounce included); anything else its
-  // present acceleration (false once that would be under the court).
-  ballFutureAt(T, out) {
+  // Where the ball in play will be at game time FUTURE_T[0] (> now; a
+  // typed array, no boxed argument per call), into out: Easy's contact
+  // window, inside this frame's step (the ball's state is the frame's
+  // start). The hanging toss floats on; an opponent's ball follows the
+  // landing prediction (exact, bounce included); anything else its present
+  // acceleration (false once that would be under the court).
+  ballFutureBuffered(out) {
+    const T = FUTURE_T[0];
     const st = this.ball.state;
     const tr = T - this._frameStart;
-    if (this._hang.phase === 'float') {
-      out.copy(st.position).addScaledVector(st.velocity, tr);
-      return true;
-    }
     const L = this.landing;
     const P = this._landingInto;
-    if (this._futureOk && T - L.hitAt <= P.duration) {
-      sampleAt(P, T - L.hitAt, out, null);
+    if (this._hang.phase !== 'float' && this._futureOk && T - L.hitAt <= P.duration) {
+      SAMPLE_T[0] = T - L.hitAt;
+      sampleAtBuffered(P, out, null);
       return true;
     }
-    this.ball.acceleration(_cv);
-    out.copy(st.position).addScaledVector(st.velocity, tr).addScaledVector(_cv, 0.5 * tr * tr);
-    return out.y >= 0.033;
+    // (field writes: no double crosses a call)
+    const float = this._hang.phase === 'float';
+    if (!float) this.ball.acceleration(_cv);
+    const h = float ? 0 : 0.5 * tr * tr;
+    const p = st.position;
+    const v = st.velocity;
+    out.x = p.x + v.x * tr + (float ? 0 : _cv.x * h);
+    out.y = p.y + v.y * tr + (float ? 0 : _cv.y * h);
+    out.z = p.z + v.z * tr + (float ? 0 : _cv.z * h);
+    return float || out.y >= 0.033;
+  }
+
+  // (the same with T as an argument: tests, tools)
+  ballFutureAt(T, out) {
+    FUTURE_T[0] = T;
+    return this.ballFutureBuffered(out);
   }
 
   // Easy's hanging toss, t s from now (the scripted players, tests): writes

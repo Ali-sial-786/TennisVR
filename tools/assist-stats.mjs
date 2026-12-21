@@ -1,7 +1,7 @@
-// The Play style's numbers: a SloppyHuman (test/helpers/sloppyHuman.js)
-// through the real human pipeline against the CPU, per assist level, and
-// what the CPU sends you. The table in docs/dev/reports/assist.md comes
-// from this.
+// The Play style's numbers: a SloppyHuman or the far weaker NoviceHuman
+// (test/helpers/sloppyHuman.js) through the real human pipeline against the
+// CPU, per assist level, and what the CPU sends you. The tables in
+// docs/dev/reports/assist.md and easy-mode.md come from this.
 //
 //   node tools/assist-stats.mjs                 # off / light / full vs Beginner, full vs Club, 300 points each
 //   node tools/assist-stats.mjs --points 120    # quicker
@@ -10,6 +10,11 @@
 //   node tools/assist-stats.mjs --shell recover=true    # HumanShell settings (recover, moveDir, stance)
 //   node tools/assist-stats.mjs --stays         # the sloppy player stays where it hit (no walk back to the middle)
 //   node tools/assist-stats.mjs --stick-shy --shell sidestep=true   # a player who never moves the stick, with the Assisted side-step
+//   node tools/assist-stats.mjs --novice        # round 5: the far weaker NoviceHuman (30 cm, 150 ms, 35 deg, 2-12 m/s,
+//                                               # one swing in ten 300 ms off, no stick) on easy / full / light vs Beginner
+//                                               # and easy vs Club (docs/dev/reports/easy-mode.md)
+//   node tools/assist-stats.mjs --novice --fps 36   # the same at a low frame rate (45, 36)
+//   node tools/assist-stats.mjs --robot --assist easy   # the competent RobotHuman's direction and pace on Easy
 import { playCell, summarizeCell, incomingSummary, pearson, stats } from '../test/helpers/assistStats.js';
 
 const args = process.argv.slice(2);
@@ -24,7 +29,9 @@ const SHELL = Object.fromEntries((arg('shell', '') || '').split(',').filter(Bool
   const [k, v] = kv.split('=');
   return [k, v === 'false' ? false : v === 'true' ? true : v];
 }));
-const cells = (arg('cells', 'off:rookie,light:rookie,full:rookie,full:club') || '').split(',').map((c) => {
+const NOVICE = args.includes('--novice');
+const FPS = Number(arg('fps', 72));
+const cells = (arg('cells', NOVICE ? 'easy:rookie,full:rookie,light:rookie,easy:club' : 'off:rookie,light:rookie,full:rookie,full:club') || '').split(',').map((c) => {
   const [assist, difficulty] = c.split(':');
   return { assist, difficulty };
 });
@@ -33,10 +40,13 @@ const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1) : '–');
 const f2 = (x) => (Number.isFinite(x) ? x.toFixed(2) : '–');
 
 if (args.includes('--robot')) {
-  const S = playCell({ assist: arg('assist', 'full'), difficulty: arg('difficulty', 'club'), points: Math.min(POINTS, 120), seed: SEED, player: 'robot' });
+  const S = playCell({ assist: arg('assist', 'full'), difficulty: arg('difficulty', 'club'), points: Math.min(POINTS, 120), seed: SEED, player: 'robot', fps: FPS });
   const he = S.headingErr;
   console.log(`RobotHuman on ${S.assist} vs ${S.difficulty}: ${S.points} points, heading error mean ${f1(stats.mean(he))} deg, p90 ${f1(stats.pctl(he, 0.9))} deg, max ${f1(stats.pctl(he, 1))} deg (n=${he.length})`);
-  console.log(`  pace vs swing speed: r = ${f2(pearson(S.swingSpeeds, S.hitSpeeds))}, ball ${f1(stats.mean(S.humanHitKmh))} km/h`);
+  // pace vs swing: all of it, and below the level's pace cap (where the cap does not flatten it)
+  const pairs = S.swingSpeeds.map((x, i) => [x, S.hitSpeeds[i]]);
+  const below = pairs.filter((p) => p[1] < 29);
+  console.log(`  pace vs swing speed: r = ${f2(pearson(S.swingSpeeds, S.hitSpeeds))} (below 104 km/h: r = ${f2(pearson(below.map((p) => p[0]), below.map((p) => p[1])))}, n ${below.length}), ball ${f1(stats.mean(S.humanHitKmh))} km/h`);
   process.exit(0);
 }
 
@@ -44,7 +54,7 @@ const rows = [];
 for (const c of cells) {
   const t0 = performance.now();
   const sloppy = args.includes('--stays') ? { recovers: false } : args.includes('--stick-shy') ? { stickShy: true } : undefined;
-  const S = playCell({ ...c, points: POINTS, seed: SEED, shell: SHELL, sloppy });
+  const S = playCell({ ...c, points: POINTS, seed: SEED, shell: SHELL, sloppy, player: NOVICE ? 'novice' : 'sloppy', fps: FPS });
   const m = summarizeCell(S);
   const inc = incomingSummary(S);
   const sec = (performance.now() - t0) / 1000;
@@ -57,7 +67,9 @@ for (const c of cells) {
   );
   console.log(`    CPU serves: ${inc.serveKmh.map(f1).join('/')} km/h, bounce ${f2(inc.serveFromCentre)} m from the box centre, ${inc.serveToLine.map(f2).join('/')} m inside the nearest line (p10/mean); your ball ${f1(stats.mean(S.humanHitKmh))} km/h, serves ${f1(stats.mean(S.serveKmh))} km/h; pace~swing r ${f2(pearson(S.swingSpeeds, S.hitSpeeds))}; reasons ${JSON.stringify(S.reasons)}`);
   console.log(`    your shots: ${JSON.stringify(S.shotKinds)}${S.outOfReach ? `; out of reach at the contact (stick-shy): ${S.outOfReach}` : ''}`);
-  if (S.windowHits) console.log(`    contact-time window: ${S.windowHits} of ${S.humanHitKmh.length} contacts (${pct(S.windowHits / S.humanHitKmh.length)}), ball moved to the strings ${f2(stats.pctl(S.windowJumps, 0.5))} / ${f2(stats.pctl(S.windowJumps, 0.9))} / ${f2(stats.pctl(S.windowJumps, 1))} m (median / p90 / max)`);
+  if (S.returns) console.log(`    your returns of serve: swung at ${S.returns.swung} of ${S.returns.n} (${S.returns.outOfReach} out of reach), touched ${S.returns.hit} (${pct(S.returns.hit / Math.max(1, S.returns.swung))})`);
+  if (S.snaps.length) console.log(`    Easy contacts: ${JSON.stringify(S.contactKinds)}; the drawn ball eased onto the strings ${f2(stats.pctl(S.snaps, 0.5))} / ${f2(stats.pctl(S.snaps, 0.9))} / ${f2(stats.pctl(S.snaps, 1))} m (median / p90 / max); Auto-move carried you ${f1(S.autoMoveM / Math.max(1, S.points))} m a point, at most ${f1(S.autoMoveMax)} m/s`);
+  if (S.windowHits && c.assist !== 'easy') console.log(`    contact-time window: ${S.windowHits} of ${S.humanHitKmh.length} contacts (${pct(S.windowHits / S.humanHitKmh.length)}), ball moved to the strings ${f2(stats.pctl(S.windowJumps, 0.5))} / ${f2(stats.pctl(S.windowJumps, 0.9))} / ${f2(stats.pctl(S.windowJumps, 1))} m (median / p90 / max)`);
   const hit = S.stepMs.hit;
   console.log(`    step ms on your contact frames: median ${f2(stats.pctl(hit, 0.5))}, p90 ${f2(stats.pctl(hit, 0.9))}, max ${f2(stats.pctl(hit, 1))}; other frames median ${(1000 * stats.pctl(S.stepMs.other, 0.5)).toFixed(1)} us, p99.9 ${f2(stats.pctl(S.stepMs.other, 0.999))} ms`);
 }

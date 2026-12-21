@@ -1,5 +1,10 @@
 # Play style: making the game playable (report)
 
+> Round 5: a new top level, **Easy**, is now the default (swing-to-hit,
+> Auto-move, a floating serve), measured against a far weaker scripted
+> player: `docs/dev/reports/easy-mode.md`. Assisted, Light and Simulation
+> below are unchanged (their seeded runs hash as before).
+
 **Why.** The owner's first session on a real headset: *"The game is unplayable;
 even on easy mode it's hard to hit a serve or return."* The game was built as
 a strict simulation (the controller is a true-size racket, the ball a true

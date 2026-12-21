@@ -205,7 +205,7 @@ export const ASSIST = deepFreeze({
       headR: 0.6, // m: the zone round the racket head ...
       handR: 0.5, // ... narrowing to this at the hand ...
       armR: 0.4, // ... and round the arm, shoulder to hand
-      vertical: 0.35, // a height difference counts this much (a swing at the wrong height still meets it)
+      vertical: 0.25, // a height difference counts this much (a swing at the wrong height still meets it)
       tipOut: 0.12, // the zone's head end this far beyond the head centre, toward the tip
       minSwing: 2.0, // m/s of head speed: a swing ...
       follow: 0.2, // ... and for this long after it slows (the follow-through; its speed is the swing's)
@@ -213,7 +213,8 @@ export const ASSIST = deepFreeze({
       window: 0.15, // s: a swing this early or late still meets the ball ...
       windowStep: 0.025,
       late: 0.5, // ... a ball that has passed your body by up to this much (m) included
-      snap: 1.0, // m: never a contact with the ball further than this from the strings (the drawn ball eases onto them)
+      behind: 1.2, // m: a racket that really meets the ball may do it this far behind you
+      snap: 1.2, // m: never a contact with the ball further than this from the head (the drawn ball eases onto the strings)
       minY: 0.18, // m: the zone reaches down to the shin ...
       overHead: 1.0, // ... and up to this far above the eyes
       // the bunt: no swing, the ball meets the racket (a bigger ball on the head, as Assisted's sweep)

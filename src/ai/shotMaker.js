@@ -734,13 +734,14 @@ export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver
 // bounce well inside the lines. The profile's second-serve error table.
 export function feedServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent, feeding) {
   const F = FEEDING.serve;
+  const E = feeding.easy ? FEEDING.easyServe : null; // the Easy play style: slower, to your comfortable zone
   const box = serviceBox(side, serveSide);
   const zo = -zSign(side);
   const z = zo * (COURT.serviceLine - uniformPair(rng, F.depth));
   // the receiver's forehand, 1 m in front of them
   const fh = hittingSideOf(netYaw(other(side)), feeding.oppHanded || 'right', _hs);
-  const rx = receiver ? receiver.x + fh.x * 0.65 : (box.xMin + box.xMax) / 2;
-  const rz = receiver ? receiver.z - zo * 1.0 : zo * (COURT.halfLength + 1);
+  const rx = receiver ? receiver.x + fh.x * (E ? E.toForehand : 0.65) : (box.xMin + box.xMax) / 2;
+  const rz = receiver ? receiver.z - zo * (E ? E.inFront : 1.0) : zo * (COURT.halfLength + 1);
   // the server is near its own baseline, about 0.5 m from the centre mark
   const sx = -Math.sign(rx || 1) * 0.5;
   const sz = -zo * COURT.halfLength;
@@ -754,7 +755,7 @@ export function feedServe(prof, side, serveSide, serveNumber, handed, receiver, 
   intent.serveDir = 1;
   intent.target.set(x, 0, z);
   intent.margin = Math.min(COURT.serviceLine - Math.abs(z), x - box.xMin, box.xMax - x);
-  const sp = F.speed[serveNumber >= 2 ? 1 : 0];
+  const sp = (E || F).speed[serveNumber >= 2 ? 1 : 0];
   intent.speed = mps(drawPair(rng, sp));
   intent.meanSpeed = mps(sp[0]);
   const total = radPerSec(F.spin * (1 + 0.1 * gauss(rng)));

@@ -1443,3 +1443,74 @@ Nothing tried on a headset. A/B against 5a6e73a plus only this pass's changes.
   AudioContext at 44.1 kHz the stadium IR (48 kHz) threw in the convolver and
   every bank after it stayed silent; it is resampled now.
 - **Tests**: `test/round6Fixes.test.js` (22).
+
+## Round 7: match lengths and the TennisVR Open (docs/dev/reports/tournament.md)
+
+Nothing tried on a headset. The tennis rules were written from memory, not
+checked against the ITF rulebook or the Fast4 rules.
+
+- **Match length** (`matchLength`, settings v6; `src/game/score.js` FORMATS):
+  Tiebreak to 7 (the new player's default: ~5 minutes), Quick: first to 4
+  (Fast4: no-ad deciding point, tiebreak to 5 at 3-3, deciding point at
+  4-4), One set, Best of 3. A stored `sets: 1 | 3` migrates to one / three;
+  the exhibition keeps one set; `new MatchScore()` is unchanged (the pinned
+  fingerprints pass untouched). Serving, ends, the umpire ("Deuce, deciding
+  point"), the pressure captions, the board's tag, the end screen (a
+  tiebreak-only match shows 7–5), challenges per set (Quick 2 + 1, Tiebreak
+  only 2) and break points (a deciding point on serve is one) follow it.
+  Toss assist moved to Help & report (the Match page has the Tournament row).
+- **Tournaments** (`src/game/tournament.js`, `src/ui/tournamentCards.js`,
+  `src/ui/tournamentMenu.js`, main.js "tournament"): four 8-player knockouts
+  (Club Open / Beginner / hard, City Championship / Club / clay, National
+  Masters / Pro / grass, Grand Final / Legend / hard), all open from the
+  start with a recommended order; the draw from a seed (fictional names,
+  hand, a style within the level, kit; the level's named opponent is the top
+  seed), the other half simulated at once; QF tiebreak (Club Open) or Quick,
+  SF Quick at golden hour, F one set at night (per-match overrides of court,
+  length and the other worker's `time`). The draw panel (>= 1.25° type), a
+  pre-match card, the round on the side board, a "through" / "well played"
+  end screen with A / X next / again, the trophy moment (crowd, sparks: +1
+  draw while it lasts, the opponent's raised hand), the champion panel, a
+  trophy cabinet and a landing-page line and pick. Record
+  `tennisvr.tournament` (validated, written only from a real headset session).
+- **Styles in band** (`tools/style-stats.mjs`, 6 seeds × 150 points vs the
+  level's own profile): 45.9-51.6 % across 16 cells.
+- **src/ai hooks**: `resolveProfile(skill, surface, style)` (3 lines),
+  `AIPlayer.setStyle`, `AIPlayer.setReaction` (a few lines each).
+- **Tests**: `test/formats.test.js` (11), `test/tournament.test.js` (14);
+  settings / vr menu tests updated; `tools/shoot.mjs --only tournament`.
+- **Weak spots**: unseen in a headset; the big venue screens don't show the
+  round (only the side board); the pre-match card keeps the intro card's
+  0.9° rows.
+
+## Round 7: time of day (docs/dev/reports/world.md, "Round 7: time of day")
+
+- **Setting** `time`: Day / Golden hour / Night (Sound & display › Time of
+  day, the landing page next to Surface, `?time=day|golden|night`); Day by
+  default, an unknown stored value is Day, no settings version bump. Applied
+  at once from the menu (behind the surface change's short fade in a
+  headset), on the 2D page at once.
+- **Day is unchanged**: the Day stills are pixel-identical to the tree before
+  (4 views × full venue, light venue, clay with the ball: 0 pixels differ).
+- **Golden hour**: a 24° warm sun from your right shoulder; the far court and
+  the far and left stands in gold light, your end in a cool shade (one
+  analytic half-space shared by the court, the venue and the crowd), long
+  player / ball / net shadows that become a soft blob under the ball or the
+  feet in the shade.
+- **Night**: floodlights: the court an even pool and the brightest thing in
+  view, the stands falling off behind the walls, a dark blue sky (2.4 %
+  luminance at the zenith) with a light dome and a few still stars, a soft
+  glow on the 28 lamps along the roof edges, the fascia signage and the clock
+  lit, the ball's shadow straight under it and four faint crossing shadows
+  under each player.
+- **Cost**: uniforms only; Day draws nothing more; golden +0, night +1 draw
+  (the glow); +1 program (the glow, compiled at the warm-up), +16 kB of
+  texture (the four-lobe shadow); a switch: under 0.5 ms, no link, no upload.
+- **Ball**: Weber contrast at the far baseline, worst case per session: Day
+  1.29 (the sky), Golden hour 1.68 (a light shirt in the crowd), Night 3.79
+  (clay court); every background is at least Day's at night.
+- **Tests**: `test/timeOfDay.test.js` (11); `tools/shoot.mjs --only time`;
+  `tools/xr-emu.mjs --query` (any scenario at e.g. `&time=night`).
+- **Only a headset can settle**: glare of the glow and the stars on the
+  pancake lenses, whether the night stands are too dim or too bright at
+  Quest's contrast, and whether the golden shade edge distracts.

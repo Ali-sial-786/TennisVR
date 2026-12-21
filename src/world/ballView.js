@@ -11,10 +11,18 @@
 // 1 / sin(elevation), and it stays dark and fairly tight as the ball rises
 // (a real sun shadow barely blurs), so the gap between ball and shadow
 // reads the height and the two meet exactly at the bounce.
+//
+// The time of day (timeOfDay.js) moves both: setSession(session) takes the
+// session's shadow (golden hour's low sun: longer and further; night's
+// floodlights: straight under the ball, a little lighter) and the ball's
+// emissive floor (a touch more at golden hour and at night, so the ball
+// stays the brightest small thing in view). Day's values are the constants
+// above: nothing changes.
 import * as THREE from 'three';
 import { BALL } from '../core/constants.js';
 import { makeCanvas, makeRng, canvasTexture } from './textures.js';
 import { SUN_DIR } from './layout.js';
+import { planeLit } from './timeOfDay.js';
 
 // the sun's ground direction (where shadows fall), its elevation stretch
 const SUN_GROUND = Math.hypot(SUN_DIR.x, SUN_DIR.z);
@@ -187,6 +195,32 @@ export class BallView {
     this.hasPrev = false;
     this.maxSpinStep = 0.9; // rad per frame: above this the seam would strobe
     this.groundY = 0;
+    // the session's shadow and glow (setSession); Day's are the constants
+    this.shadowDirX = SHADOW_DIR.x;
+    this.shadowDirZ = SHADOW_DIR.z;
+    this.shadowPerM = SHADOW_PER_M;
+    this.shadowStretch = SHADOW_STRETCH;
+    this.shadowDark = 1;
+    this.shadowPlane = null;
+    this.glowBase = 0.32;
+    this.cue = [0.28, 1, 0.55];
+    this._glow = [0, 0];
+  }
+
+  // A time-of-day session (timeOfDay.js SESSIONS[t]): where the shadow falls
+  // and how dark, and the ball's emissive floor. Material values only.
+  setSession(s) {
+    const sh = s.shadow;
+    this.shadowDirX = sh.dir[0];
+    this.shadowDirZ = sh.dir[1];
+    this.shadowPerM = sh.perM;
+    this.shadowStretch = sh.stretch;
+    this.shadowDark = sh.opacity;
+    this.shadowPlane = sh.plane[2] > 0 ? sh.plane : null;
+    this.shadow.rotation.y = Math.atan2(sh.dir[0], sh.dir[1]);
+    this.glowBase = s.ball.emissive;
+    this.cue = s.ball.cue;
+    this.setGlow(this._glow[0], this._glow[1]);
   }
 
   // position: Vector3 (world); spin: angular velocity Vector3 (rad/s, world);
@@ -223,11 +257,23 @@ export class BallView {
     // the sun's shadow: offset along its ground direction, stretched along
     // it, a little softer and lighter with height but always clear
     const h = Math.max(0, position.y - this.groundY - BALL.radius);
-    const off = (position.y - this.groundY) * SHADOW_PER_M;
+    const off = (position.y - this.groundY) * this.shadowPerM;
     const size = BALL.radius * 2.6 * (1 + h * 0.3);
-    this.shadow.position.set(position.x + SHADOW_DIR.x * off, this.groundY + 0.003, position.z + SHADOW_DIR.z * off);
-    this.shadow.scale.set(size, 1, size * SHADOW_STRETCH);
-    this.shadow.material.opacity = 0.62 / (1 + h * 0.3);
+    this.shadow.position.set(position.x + this.shadowDirX * off, this.groundY + 0.003, position.z + this.shadowDirZ * off);
+    this.shadow.scale.set(size, 1, size * this.shadowStretch);
+    this.shadow.material.opacity = this.shadowDark === 1 ? 0.62 / (1 + h * 0.3) : (0.62 * this.shadowDark) / (1 + h * 0.3);
+    // golden hour: inside the stands' shade there is no sun to cast it, only
+    // the sky's soft shadow straight under the ball: it slides back under the
+    // ball, round and a little lighter (the height cue stays where you play)
+    if (this.shadowPlane) {
+      const lit = planeLit(this.shadow.position.x, 0, this.shadow.position.z, this.shadowPlane, 0.5);
+      if (lit < 1) {
+        this.shadow.position.x = position.x + this.shadowDirX * off * lit;
+        this.shadow.position.z = position.z + this.shadowDirZ * off * lit;
+        this.shadow.scale.z = size * (1 + (this.shadowStretch - 1) * lit);
+        this.shadow.material.opacity *= 0.6 + 0.4 * lit;
+      }
+    }
 
     // streak only for fast balls (> ~15 m/s), short and faint
     const speed = this.velocity.length();
@@ -246,12 +292,16 @@ export class BallView {
   // over that. Material uniforms only: no recompile, no upload.
   setGlow(k, now = 0) {
     const m = this.material;
+    this._glow[0] = k;
+    this._glow[1] = now;
     const n = now > 0 ? (now < 1 ? now : 1) : 0;
-    const iw = 0.32 + 0.68 * k;
+    const b = this.glowBase; // the session's floor: 0.32 at Day
+    const iw = b === 0.32 ? 0.32 + 0.68 * k : b + (1 - b) * k; // (Day: the expression it always was, to the bit)
     const gw = 1 - 0.08 * k;
     const bw = 1 - 0.5 * k;
     m.emissiveIntensity = iw + (1.25 - iw) * n;
-    m.emissive.setRGB(1 + (0.28 - 1) * n, gw + (1 - gw) * n, bw + (0.55 - bw) * n);
+    const c = this.cue; // Easy's "swing now" green: (0.28, 1, 0.55) at Day
+    m.emissive.setRGB(1 + (c[0] - 1) * n, gw + (c[1] - gw) * n, bw + (c[2] - bw) * n);
   }
 
   dispose() {

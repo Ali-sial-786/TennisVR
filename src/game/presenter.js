@@ -63,6 +63,8 @@ import * as THREE from 'three';
 import { NEAR, FAR, BALL, kmh } from '../core/constants.js';
 import { SCOREBOARD, SIDE_BOARD } from '../world/layout.js';
 import { BallView, SHADOW_DIR, SHADOW_PER_M } from '../world/ballView.js';
+import { castPlayerShadow, restorePlayerShadow } from '../world/playerShadow.js';
+import { SESSIONS } from '../world/timeOfDay.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { createRacketMesh } from '../racket/racketModel.js';
 import { HitFlash, flashKind } from '../racket/hitFlash.js';
@@ -80,6 +82,32 @@ import { createBallMachine } from '../world/ballMachine.js';
 import { DrillTargets } from '../world/drillTargets.js';
 import { DrillCounter, LINE_AGAIN } from '../ui/drillCounter.js';
 import { DRILL } from './drill.js';
+import { FORMAT_RULES } from './score.js';
+import { ContactFeel, FEEL_SLOTS, feelStep, feelApplies } from './contactFeel.js';
+
+// The trophy moment (startCeremony): a burst every `every` s at these spots
+// (m from your head: x, height above the court, z; in front of you is -z),
+// a second roar after `roarAt` bursts.
+// Each burst lasts `burstS` s with sparks `sparkM` m across (the sparks
+// mesh's own uniforms: bigger and longer than a drill target's), high in
+// front of you, above the end screen.
+export const CEREMONY = Object.freeze({
+  seconds: 7,
+  every: 0.8,
+  burstS: 1.1,
+  sparkM: 0.3,
+  roarAt: 4,
+  spots: Object.freeze([
+    [-1.8, 3.4, -5.0],
+    [2.0, 3.8, -6.0],
+    [0.2, 4.4, -7.5],
+    [-2.8, 3.0, -4.0],
+    [2.6, 3.2, -4.5],
+    [-0.8, 4.0, -8.0],
+    [1.2, 3.6, -5.5],
+    [-1.4, 3.9, -6.5],
+  ]),
+});
 
 export const TONES = Object.freeze({
   good: '#d9f23e',
@@ -314,7 +342,18 @@ export class Presenter {
     scene.add(this.targets.mesh);
     this.counter = new DrillCounter();
     scene.add(this.counter.mesh);
-    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh];
+    // the tournament's trophy moment (round 7): a second targets mesh with no
+    // zones, only its burst of gold sparks, shown while the ceremony lasts
+    // (+1 draw call then, none in a rally); warmGPU compiles it with the others
+    this.sparks = new DrillTargets();
+    this.sparks.mesh.name = 'ceremony-sparks';
+    this.sparks.uniforms.uBurstS.value = CEREMONY.burstS;
+    this.sparks.uniforms.uSparkM.value = CEREMONY.sparkM;
+    scene.add(this.sparks.mesh);
+    this._ceremony = { t: -1, next: 0, n: 0 };
+    this.onMatchCard = null; // main.js (a tournament match): (game, e, stats) => end-screen fields to merge, or null
+    this.introCard = null; // main.js (a tournament match): (game) => the pre-match card, or null
+    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, this.sparks.mesh];
     this.drillRounds = 0;
     this.drillIntroShown = false; // the ball machine's instruction, once a headset session (resetSession)
     this._drillIntroDue = false;
@@ -358,7 +397,10 @@ export class Presenter {
     this._snapDur = SNAP.base; // ... the ease's length (snapEaseTime)
     this._snapAt = new THREE.Vector3(); // the strings at the contact (where the flash and the sound are)
     this._snapDir = new THREE.Vector3(); // the ball's way out (unit; zero: unknown)
+    this._snapFrom = new THREE.Vector3(); // where the hit frame drew the ball (round 7: on the strings, or short of them: contactFeel.js FEEL.jump)
     this._snapAlong = 0; // how far along it the drawn ball was last frame (m past the strings)
+    this.feel = new ContactFeel(); // Easy (round 7): the drawn ball comes onto your strings before the hit (contactFeel.js)
+    this._feelOff = new THREE.Vector3();
     this._missedTosses = 0; // your serves in a row that floated down unhit (Easy's hint)
     this._ringVersion = -1;
     this.callout.object3D.name = 'callout';
@@ -424,6 +466,7 @@ export class Presenter {
     this.zoneGlow = 0;
     this.cueNow = 0;
     this._snapT = -1;
+    this.feel.reset();
     this._missedTosses = 0;
     this.ballView.setGlow?.(0);
     this.nearBody.group.visible = !game.nearIsHuman;
@@ -506,6 +549,27 @@ export class Presenter {
     setHandTone(this.offGripHand, this.handTone);
   }
 
+  // A tournament entrant's racket hand and kit (round 7, src/game/tournament.js):
+  // the far body is rebuilt only when they change (between matches: main.js
+  // warms the GPU after). Returns true if it was rebuilt.
+  setFarPlayer({ handed = 'right', kit = null } = {}) {
+    const h = handed === 'left' ? 'left' : 'right';
+    const key = `${h}|${kit ? `${kit.shirt}:${kit.shorts}` : ''}`;
+    if (key === (this._farKey || 'right|')) return false;
+    this._farKey = key;
+    const old = this.farBody;
+    const body = new PlayerBody({ handed: h, colors: kit ? { ...FAR_KIT, ...kit } : FAR_KIT });
+    body.group.name = 'far-player';
+    body.updateWorld = false;
+    body.onSlide = old.onSlide;
+    body.group.visible = old.group.visible;
+    this.scene.add(body.group);
+    old.dispose();
+    this.farBody = body;
+    this.farRebuilds = (this.farRebuilds || 0) + 1;
+    return true;
+  }
+
   // dt: frame time (s, 0 while paused). camera: the viewing camera (XR camera
   // in a session). humanInput: the frame's world poses (or null).
   // calloutEye: where the callout toast takes the head to be (default: camera).
@@ -515,6 +579,7 @@ export class Presenter {
     const game = this.game;
     if (!game) return;
     this.time += dt;
+    this.feel.f[FEEL_SLOTS.dt] = dt; // (Easy's contact feel: this frame's step, for the hit frame and the drawn ball)
     this.hitFlash.update(dt);
     this._events(game);
     this._practiceSnapshot(game);
@@ -525,10 +590,11 @@ export class Presenter {
     if (!this.menuOpen && this._pendingCard && !this.callout.active) {
       const c = this._pendingCard;
       this._pendingCard = null;
-      this.callout.show(c.title, { card: c, seconds: c.seconds || 8, color: c.color || TONES.good });
+      this.callout.show(c.title, { card: c, seconds: c.seconds || 8, color: c.color || TONES.good, force: !!c.force }); // (force: a card shown while the game is held, on real time)
     }
 
     this._drillView(game);
+    this._ceremonyFrame(dt);
     // bodies first: the held ball sits in their hands
     if (this.farBody.group.visible) {
       this.farBody.update(dt, game.far.pose);
@@ -606,6 +672,10 @@ export class Presenter {
       if (game.nearIsHuman) pos = game.toss.ballPosition(_bp);
       else if (game.nearAI.pose.ballInHand) pos = this.nearBody.tossHand(_bp);
     } else if (game.ballHeld === FAR && game.far.pose.ballInHand) pos = this.farBody.tossHand(_bp);
+    // Easy (round 7): before your contact the drawn ball comes onto your strings (contactFeel.js)
+    if (this._snapT < 0 && (this.feel.active || (pos && feelApplies(game)))) {
+      if (feelStep(this.feel, game, humanInput) && pos && game.ballHeld === null) pos = _bp.copy(pos).add(this.feel.offset(this._feelOff));
+    }
     // Easy: just after your contact the drawn ball eases from your strings onto its path (SNAP)
     if (this._snapT >= 0 && pos && game.ballHeld === null) {
       const w = snapWeight(this._snapT, this._snapDur);
@@ -614,13 +684,14 @@ export class Presenter {
         // never behind the strings along its way out, never back toward you
         // (a ball too slow for the longest ease waits at its last place instead)
         const D = this._snapDir;
-        const along = (pos.x - this._snapAt.x) * D.x + (pos.y - this._snapAt.y) * D.y + (pos.z - this._snapAt.z) * D.z;
+        const along = (pos.x - this._snapFrom.x) * D.x + (pos.y - this._snapFrom.y) * D.y + (pos.z - this._snapFrom.z) * D.z;
         const min = this._snapT > 0 ? Math.max(0, this._snapAlong) : 0;
         if (along < min) pos.addScaledVector(D, min - along);
         this._snapAlong = along < min ? min : along;
         this._snapT += dt;
       } else this._snapT = -1;
     }
+    this.feel.noteDrawn(game.ballHeld === null ? pos : null);
     this.ballView.update(pos, spin, dt, !!pos);
     this._record(game);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
@@ -779,6 +850,10 @@ export class Presenter {
   _sunShadow(body) {
     const sh = body.shadow;
     if (!sh) return;
+    // the time of day (src/world/timeOfDay.js): golden hour's long shadow, night's four crossing ones
+    const cast = this.world.session ? this.world.session.shadow : null;
+    if (cast && cast !== SESSIONS.day.shadow) return castPlayerShadow(sh, cast);
+    if (sh.userData.blobMap) restorePlayerShadow(sh);
     const across = Math.max(0.42, Math.min(sh.scale.x, sh.scale.z) * 0.9);
     sh.position.x += SHADOW_DIR.x * PLAYER_SHADOW_LEN * 0.5;
     sh.position.z += SHADOW_DIR.z * PLAYER_SHADOW_LEN * 0.5;
@@ -886,16 +961,26 @@ export class Presenter {
           // was, up to a metre and more away: the flash and the "pock" come from the racket)
           this._snapAt.copy(e.position);
           if (e.snap) this._snapAt.add(e.snap);
-          if (e.human && game.nearIsHuman && e.snap) {
+          // Easy (round 7): the hit frame draws the ball ON the strings as this frame
+          // draws them (the racket's pose now, the face that met it), whatever brought it there
+          const onStrings = !!(e.human && !e.dead && game.nearIsHuman && feelApplies(game) && game.racket.valid && (e.snap || this.feel.active));
+          if (onStrings) {
+            const rq = game.racket.pose;
+            const face = e.face || (_lu.subVectors(e.position, rq.position).dot(_lf.set(0, 0, 1).applyQuaternion(rq.quaternion)) < 0 ? -1 : 1);
+            this.feel.hitPoints(rq.matrix, face, this._snapAt, this._snapFrom); // (where its drawn approach was taking it, on the bed)
+          } else this._snapFrom.copy(this._snapAt);
+          if (e.human && game.nearIsHuman && (e.snap || onStrings)) {
             // Easy: draw the ball leaving your strings (SNAP)
-            this._snap.copy(e.snap);
+            if (onStrings) this._snap.subVectors(this._snapFrom, game.ball.state.position);
+            else this._snap.copy(e.snap);
             const v = e.velocity;
             const sp = v ? v.length() : 0;
             if (sp > 1e-6) this._snapDir.copy(v).multiplyScalar(1 / sp);
             else this._snapDir.set(0, 0, 0);
-            this._snapDur = snapEaseTime(e.snap.length(), e.snap.dot(this._snapDir), sp);
+            this._snapDur = snapEaseTime(this._snap.length(), this._snap.dot(this._snapDir), sp);
             this._snapT = 0;
           }
+          this.feel.reset(); // (a new ball)
           if (e.human && game.nearIsHuman) this.hitFlash.fire(this._snapAt, e.speed, flashKind(e));
           // the split-step cue (setting splitCue): a faint tick in your off hand as the opponent hits
           else if (this.splitCue && e.by === FAR && !e.dead && game.nearIsHuman) this._pulse(this._handName === 'left' ? 'right' : 'left', SPLIT_CUE.intensity, SPLIT_CUE.ms);
@@ -1105,8 +1190,9 @@ export class Presenter {
     this.clip.valid = false;
     this._clipDue = -1;
     // a summary card still waiting for "play again" goes with the old match
-    if (this.callout.current && this.callout.current.card && this.callout.current.card.footer) this.callout.dismiss();
-    this._pendingCard = null; // and one waiting for its moment (the summary behind the menu, a set break)
+    // (not a tournament's draw for the match that is starting: card.force, main.js)
+    if (this.callout.current && this.callout.current.card && this.callout.current.card.footer && !this.callout.current.card.force) this.callout.dismiss();
+    if (!(this._pendingCard && this._pendingCard.force)) this._pendingCard = null; // and one waiting for its moment (the summary behind the menu, a set break)
     // fold the practice that just ended into the session, and show its card
     // (the first row is the card's big number, the others its tiles)
     if (p.mode === 'rally' && p.rallies > 0) {
@@ -1202,6 +1288,8 @@ export class Presenter {
   keepCardForLater() {
     const cur = this.callout.current;
     if (cur && cur.card && cur.card.footer) this._pendingCard = cur.card;
+    // (round 7) the ball machine's first-ball instruction, up or waiting: shown again once the menu closes (_drillIntro)
+    if ((cur && cur.text === DRILL_INTRO.key) || this.callout.queue.some((q) => q.text === DRILL_INTRO.key)) this._drillIntroDue = true;
   }
 
   // A practice that is being left without its card (the warm-up switching
@@ -1214,15 +1302,18 @@ export class Presenter {
   // The match card before the first point: who, where, what format.
   showIntro(game) {
     const names = game.names || { near: 'YOU', far: 'CPU' };
-    const sets = game.sets === 3 ? 'Best of 3 sets' : 'One set';
     const first = game.server === NEAR ? 'You serve first' : `${capitalise(names.far)} serves first`;
+    // a tournament match: its own card (src/ui/tournamentCards.js preMatchCard)
+    const own = this.introCard ? this.introCard(game, first) : null;
+    if (own === false) return; // (main.js shows it later)
+    if (own) return this._showCard({ color: TONES.info, ...own });
     this._showCard({
       title: `${names.near}  vs  ${names.far}`,
       sub: 'TENNISVR OPEN · MATCH',
       rows: [
         ['Opponent', formatSetting('difficulty', game.difficulty)],
         ['Surface', `${formatSetting('surface', game.surfaceId)} court`],
-        ['Format', `${sets} · tiebreak at 6–6`],
+        ['Format', FORMAT_RULES[game.format] || FORMAT_RULES.one],
         ['Play style', formatSetting('assist', game.assist)],
         ['Serve', first],
       ],
@@ -1238,9 +1329,14 @@ export class Presenter {
     const f = m.far;
     const names = game.names || { near: 'NEAR', far: 'FAR' };
     const w = e.winner === FAR ? FAR : NEAR;
-    const sets = (e.sets || []).map((s) => (w === NEAR ? `${s[0]}–${s[1]}` : `${s[1]}–${s[0]}`)).join('  ');
+    // (a tiebreak-only match is its points, 7–5, not a set won 1–0)
+    const tbOnly = e.format === 'tiebreak' && e.tiebreaks && e.tiebreaks[0];
+    const setsShown = tbOnly ? [e.tiebreaks[0].slice()] : (e.sets || []).map((s) => s.slice());
+    const sets = setsShown.map((s) => (w === NEAR ? `${s[0]}–${s[1]}` : `${s[1]}–${s[0]}`)).join('  ');
     const human = game.nearIsHuman;
     const banner = human ? (w === NEAR ? 'YOU WIN' : `${names.far} WINS`) : `${names[w]} WINS`;
+    // a tournament match: its banner, the next match and its own actions (main.js onMatchCard)
+    const tour = this.onMatchCard ? this.onMatchCard(game, e, m) : null;
     const kmh = (v) => (v > 0 ? Math.round(v) : '–');
     const mins = Math.max(1, Math.round((this.time - this._matchStartedAt) / 60));
     const facts = [`Longest rally ${m.longestRally}`, `${formatSetting('surface', game.surfaceId)} court`, human ? formatSetting('difficulty', game.difficulty) : '', `${mins} min`].filter(Boolean).join('   ·   ');
@@ -1255,8 +1351,8 @@ export class Presenter {
       winner: w,
       lost: human && w !== NEAR,
       cols: [String(names.near), String(names.far)],
-      sets: (e.sets || []).map((s) => s.slice()),
-      tiebreaks: m.tiebreaks.slice(),
+      sets: setsShown,
+      tiebreaks: tbOnly ? [] : m.tiebreaks.slice(),
       facts,
       longestRally: m.longestRally,
       rows: finalRows(m.rows()),
@@ -1264,7 +1360,10 @@ export class Presenter {
       color: TONES.good,
       footer: waits ? CARD_FOOTERS.matchOver : '',
       actions: waits ? FINAL_ACTIONS : [],
+      ...(tour || {}),
+      ...(tour && !waits ? { footer: '', actions: [] } : {}),
     });
+    if (tour && tour.champion) this.startCeremony();
     // the side board's strip keeps it (it shows the first parts that fit)
     this.summaryLine = `Aces ${n.aces}–${f.aces} · Winners ${n.winners}–${f.winners} · Fastest ${kmh(Math.max(n.fastest, f.fastest))} km/h · Rally ${m.longestRally}`;
   }
@@ -1296,6 +1395,52 @@ export class Presenter {
     this._showCard(card, true);
   }
 
+  // The trophy moment (a tournament won): the crowd's roar (its existing
+  // cues), the stands' cheer, and bursts of gold sparks round you for
+  // CEREMONY.seconds (the sparks mesh: +1 draw call while it lasts).
+  startCeremony() {
+    const c = this._ceremony;
+    c.t = 0;
+    c.next = 0;
+    c.n = 0;
+    this.sparks.mesh.visible = true;
+    this.audio?.crowd('bigApplause', 1);
+    this.world.cheer?.(1);
+    this.ceremonies = (this.ceremonies || 0) + 1;
+  }
+
+  get ceremonyActive() {
+    return this._ceremony.t >= 0;
+  }
+
+  _ceremonyFrame(dt) {
+    const c = this._ceremony;
+    if (c.t < 0) return;
+    c.t += dt;
+    const S = this.sparks;
+    S.now[0] = this.time;
+    S.uniforms.uClock.value.x = this.time;
+    if (c.t >= CEREMONY.seconds) {
+      c.t = -1;
+      S.mesh.visible = false;
+      return;
+    }
+    if (c.t >= c.next) {
+      // a burst somewhere in front of you, high: they rise and fall round the court
+      const p = CEREMONY.spots[c.n % CEREMONY.spots.length];
+      const head = this.game && this.game.headWorld;
+      const hx = head ? head.x : 0;
+      const hz = head ? head.z : 12.8;
+      S.uniforms.uBurst.value.set(hx + p[0], p[1], hz + p[2], this.time);
+      c.n++;
+      c.next = c.t + CEREMONY.every;
+      if (c.n === CEREMONY.roarAt) {
+        this.audio?.crowd('bigApplause', 1);
+        this.world.cheer?.(1);
+      }
+    }
+  }
+
   // later: wait until the caption is clear (the set break, after its calls)
   _showCard(card, later = false) {
     this.lastCard = card;
@@ -1304,7 +1449,7 @@ export class Presenter {
       this._pendingCard = card; // after the menu closes
       return;
     }
-    this.callout.show(card.title, { card, seconds: card.seconds || 7, color: card.color || TONES.good });
+    this.callout.show(card.title, { card, seconds: card.seconds || 7, color: card.color || TONES.good, force: !!card.force });
   }
 
   // One line for the pause menu: the session so far.

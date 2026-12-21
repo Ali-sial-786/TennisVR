@@ -390,6 +390,14 @@ const ICONS = {
     g.arc(0, 0, s * 0.22, 0, TAU);
     g.fill();
   },
+  // round 7: the time of day (a crescent moon)
+  moon(g, s) {
+    g.beginPath();
+    g.arc(0, 0, s * 0.82, 0.35 * Math.PI, 1.65 * Math.PI);
+    g.arc(s * 0.38, -s * 0.12, s * 0.62, 1.55 * Math.PI, 0.45 * Math.PI, true);
+    g.closePath();
+    g.fill();
+  },
 };
 export const ICON_NAMES = Object.freeze(Object.keys(ICONS));
 
@@ -416,7 +424,7 @@ export const ICON_FOR = Object.freeze({
   mode: 'ball',
   difficulty: 'person',
   surface: 'court',
-  sets: 'list',
+  matchLength: 'stopwatch',
   tossAssist: 'toss',
   hand: 'hand',
   turn: 'turn',
@@ -435,6 +443,7 @@ export const ICON_FOR = Object.freeze({
   voice: 'mic',
   handTone: 'tone',
   graphics: 'display',
+  time: 'moon', // round 7: the time of day (Sound & display)
   gripRollDeg: 'turn',
   gripPitchDeg: 'tilt',
   gripOffsetMm: 'slide',

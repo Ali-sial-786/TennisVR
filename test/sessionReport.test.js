@@ -171,7 +171,7 @@ test('the Session report page: Help & report › Session report, rows that fit t
     const { menu, pause } = reportMenu(diag);
     pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
     assert.equal(pause.handle('page:help').type, 'page');
-    assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'page:report', 'back']);
+    assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'tossAssist', 'page:report', 'back']); // (Toss assist: round 7)
     pause.handle('page:report');
     assert.equal(menu.title, 'Session report');
     assert.match(menu.status, /^Code /);

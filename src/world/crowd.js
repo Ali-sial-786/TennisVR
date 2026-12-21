@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { makeRng } from './textures.js';
 import { unitBox } from './builder.js';
 import { inSightBlock } from './layout.js';
+import { TOD_GLSL } from './timeOfDay.js';
 
 // A summer crowd: lots of white, light blue and navy, some pastels and a
 // few strong colours. [hex, weight]
@@ -423,6 +424,12 @@ const crowdVertMotion = /* glsl */ `
   float lift = ch * (0.08 + 0.07 * abs(sin(uTime * 7.0 + ph * 2.0))) * (1.0 - st * 0.6);
   transformed.y += step(0.42, transformed.y) * lift;
   vLight = iAnim.zw;
+  if (todOn()) {
+    // the session's light on this person (timeOfDay.js), at the chest: golden
+    // hour's half-space instead of the baked sun, night's spill and fill
+    vec3 todP = (modelMatrix * instanceMatrix * vec4(0.0, 0.95, -0.15, 1.0)).xyz;
+    vLight = vec2(todDirect(iAnim.z, todP), iAnim.w * mix(1.0, todAmb(todP), uTod.x));
+  }
 }
 `;
 // Colours per part from the instance (the shirt is instanceColor). A
@@ -507,7 +514,7 @@ if (vFace > 0.5 && vFace < 1.5) {
 // a cheer at least this loud (a big point: game.js bigApplause) brings the standers up
 export const STAND_LEVEL = 0.8;
 export const CROWD_FILL = 0.82; // every tier: the Performance venue draws cheaper people, not fewer
-export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242, hazeRange = null, look = null } = {}) {
+export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242, hazeRange = null, look = null, tod = null } = {}) {
   const rng = makeRng(seed);
   const lite = quality === 'low';
   const fill = CROWD_FILL;
@@ -562,12 +569,16 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     uHazeRange: { value: hazeRange || new THREE.Vector3(30, 95, 0.13) },
     uLook: { value: look ? look.fast : new THREE.Vector3(0, 1, 0) },
     uLookSlow: { value: look ? look.slow : new THREE.Vector3(0, 1, 0) },
+    // the time of day's session uniforms (world.js shares one set; timeOfDay.js TOD_GLSL)
+    uTod: tod ? tod.uTod : { value: new THREE.Vector4(0, 0, 1, 1) },
+    uTodPlane: tod ? tod.uTodPlane : { value: new THREE.Vector4(0, 0, 0, 0) },
+    uTodLed: tod ? tod.uTodLed : { value: 0 },
   };
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\n' + crowdVertPars)
+      .replace('#include <common>', '#include <common>\n' + TOD_GLSL + crowdVertPars)
       .replace('#include <beginnormal_vertex>', crowdVertNormal)
       .replace('#include <begin_vertex>', crowdVertMotion)
       .replace('#include <color_vertex>', crowdVertColor)
@@ -578,7 +589,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vLight.x;\nreflectedLight.indirectDiffuse *= vLight.y * vOpen;\n#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-crowd-v5';
+  mat.customProgramCacheKey = () => 'tennis-crowd-v6';
 
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.name = 'crowd';

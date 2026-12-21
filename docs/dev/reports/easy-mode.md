@@ -540,3 +540,159 @@ software GL at 0.15-0.7 s a frame on this machine):
    swings 150+ ms early or late, and balls a gentle carry did not reach.
    The Session report's `miss.*` counts are there to tell which, on a
    real headset.
+
+## Round 7: contact feel
+
+**Why.** An independent reviewer: "Easy's contact still doesn't look like a
+hit. The ball jumps up to a metre or more onto the strings." Easy takes the
+ball from where it is when your swing reaches it (the zone, up to `C.snap` =
+1.2 m from the strings, +0.4 m with the coach) and the presenter drew the
+ball jumping onto the strings at the hit frame. Measured through the real
+presenter for the novice (22 variants, 300 points each): the drawn ball's
+hit-frame discontinuity, |D(N) − (D(N−1) + (D(N−1) − D(N−2)))|, was the
+snap itself: **0.55 / 0.98 / 1.72 m** (p50 / p90 / max, groundstrokes;
+serves 0.55 / 1.01 / 1.34), and at that frame the ball was drawn 0.16 / 0.27
+/ 0.57 m from the drawn strings' centre (the racket drawn at the frame's
+end, the ball at the contact sub-step plus its way out). Nothing here has
+been tried on a headset.
+
+### The directions, evaluated
+
+| | What it would remove | Done? |
+| --- | --- | --- |
+| (a) the real ball to the racket: Auto-move to *your* contact point | the systematic part of the miss. For the scripted novice it is small: the snap's mean in your body frame is side −0.12 m, up +0.02, ahead −0.03 against a random sd of 0.32 / 0.42 / 0.22 m per axis: **4.6 % of its mean square** (~2 % of the snap). Learnt from contacts it would chase the zone's own bias for a player who aims at the ball (the spot drifts inward 0.12 m a step) | **no**: measured, not worth a change to the carry nobody has felt. Auto-move's target is unchanged in matches |
+| (a') the real ball to the racket: Easy takes it **where the strings come nearest it** (`C.closest`), not where the zone's capsule does; your own toss only by a racket **not moving away from it** (`C.tossClosing`) and it waits up to 0.25 s for the strings (`C.tossWait`) | the part of the miss that is the zone's timing: groundstroke snap p50 / p90 0.49 / 0.92 → 0.47 / 0.91 m; **serve snap 0.60 / 1.06 → 0.49 / 0.89 m**; the robot's overhead serve 1.18 → 0.04 m (round 6 served the float with the take-back's first twitch, a metre under it) | **yes** (Easy only) |
+| (b) anticipatory convergence of the drawn ball | everything a forecast sees coming | **yes**: the main part |
+| (c) homing of the simulated ball | | **no**: (a') + (b) + (d) meet the targets on groundstrokes; what is left (a swing that starts 0.1 s before it takes the ball) no homing could reach either |
+| (d) the hit frame | the ball drawn where the racket is not | **yes** |
+
+### (b) The drawn ball comes onto the strings (`src/game/contactFeel.js`)
+
+- **Forecast** (each frame while a ball you can hit comes: an opponent's
+  ball, a feed, your floating toss once Easy may take it): the racket is
+  carried on along its screw motion (its present angular velocity, speeding
+  up or slowing at its present rate: the arc of a swing; capped at 45 rad/s)
+  against the ball's own future (the landing prediction, bounces included),
+  and Easy's own test is run on it at 1/120 s: the zone, the strings' closest
+  approach, the timing window (late: taken where it is; early: the wait for
+  the closest approach), the follow-through, a block. Out: when the swing
+  takes the ball and where the drawn strings will be then (half a frame
+  after it: the frame that shows it). Accuracy on the scripted novice (a
+  study before building it, linear vs screw vs screw with acceleration): the
+  miss is known to 0.04 / 0.26 m (p50 / p90) 4 frames ahead, 0.07 / 0.46 m
+  13 frames (0.18 s) ahead, 0.11 / 0.86 m 20 frames ahead; a straight-line
+  forecast is 0.44 / 1.14 m at 13 frames.
+- **Converge**: the drawn ball is the true ball plus an offset; from 0.34 s
+  before the forecast contact the offset is steered to the forecast miss by
+  the minimum-effort intercept (a = 3 ZEM / τ², the end speed free), stepped
+  exactly. With no contact ahead it eases back out (critically damped, 14 /
+  s). The simulation is untouched.
+- **Bounds** (the brief asked for one and why): across the ball's motion
+  **30 m/s²** while it is more than 0.12 s from the contact, rising to **90
+  m/s²** in its last 0.05 s; along its motion 60 m/s². 30 m/s² is about
+  twice a real ball's strongest visible curve (heavy topspin's dip plus
+  gravity, 15-20 m/s²): it bends a 12 m/s ball at most ~0.7 m over 0.22 s, the
+  ball "coming onto the racket". The last 0.1 s is different: the ball is
+  within ~1.5 m and crosses the view at 200-700 °/s, far past smooth pursuit
+  (players lose it 0.1-0.2 s before contact; Bahill & LaRitz 1984): a bend
+  there is not seen as a curve, a jump is. Before the bounce (still to come
+  before the contact) the offset has no vertical part and at most 6 cm
+  horizontally: the drawn ball bounces on its mark, never in the court.
+
+### (d) The hit frame
+
+The ball is drawn **on the drawn strings** (the racket's pose at that frame,
+the face that met it): at the point of the string bed (within 12 × 9 cm of
+its centre) nearest where its drawn approach was taking it, never more than
+**0.3 m** from there (`FEEL.jump`: a wild miss the forecast never saw turns
+short of the strings instead of teleporting). The flash and the "pock" are
+there; then it eases onto its true path as before (`SNAP`). While Easy's
+zone waits for the strings, its "touch" sweep no longer grabs the ball
+(`game.js _easyContact`: 11 % of contacts had become bunts in the first
+version).
+
+### Numbers
+
+Novice variants, Easy vs Beginner, 300 points, seed 7, through the real
+presenter (`scratchpad` script driving `playCell` with a Presenter after
+every step; the round-6 tree, git a32490f, for "before"). Discontinuity at the
+hit frame, m, p50 / p90 / max:
+
+ROUND7_TABLE
+
+**Targets**: ≤ 0.15 m p90 and ≤ 0.35 m max. **Max: met for every variant
+and the serve** (0.30-0.35 m). **p90: met for the standard players**
+(base, earlyPrep, gripHolder, wrongHand, pusher, driftStick, oneController,
+consistentlyEarly, short, leftHanded, early200, tiny, slowReact: 0.09-0.14 m
+coach off), **not for the timing-biased and the new swing shapes**
+(consistentlyLate 0.18, early250 0.17, late200 0.25, late250 / chopperLate /
+lobberLate 0.30, chopper 0.22, lobber 0.18), whose contacts come from the
+timing window or from swings that start ~0.1 s before they take the ball,
+and **not for the serve: p90 0.30 m** (median 0.03-0.09 m): most serve
+contacts are made within ~0.1 s of the racket starting to move, too late for
+a forecast; the step bound turns those short of the strings.
+
+CONTACT_TABLE
+
+The carry (Auto-move's target is unchanged in a match; base, coach off,
+before → after): metres a ball mean / p90 0.86 / 1.83 → 0.90 / 1.96, peak
+3.00 → 2.99 m/s, 4.0 → 4.0 m/s², jerk 50 → 51 m/s³, arrived 94 → 91 %
+(the play differs, the limits do not).
+
+### Smaller items
+
+1. **Approach + volley with Auto-move** (`humanShell.js` `_startMoveUp`,
+   `volleyNext` / `volleyBall`, `AUTO_MOVE.volleyUp`): after your approach
+   shot Auto-move carries you up to 4.8 m from the net (half way to the
+   middle, the gentle carry limits, on through the ball's decision), and for
+   the ball to volley it holds you there (its comfortable spot is after the
+   bounce, behind you). Before: the novice was carried back to ~12 m every
+   time and no ball to volley was ever fed (27 approach balls in 120 s);
+   after: 12 balls to volley in 29, Auto-move moved you 0.00 m during each.
+2. **The drill's first-ball instruction and the menu** (`presenter.js`
+   `keepCardForLater`): the instruction up (or waiting) when the menu opens is
+   shown again when it closes.
+3. **`tools/shoot.mjs` `report`**: each card waits for the spawn and its
+   fade to be over before the freeze (`easy-3-done-xr` was black).
+4. **The coach's timing probe** (`easyHit.js` `TimingProbe`, `TIMING.minFwd`,
+   `TIMING.drive`): see its header. Drives read exactly as in round 6; a
+   sideways chopper's error went −109 ± 175 ms → −48 ± 102 ms (median ±
+   sd), a 200 ms-late chopper's window now moves (55-80 ms by the end of a
+   run, 19 before). New variants `chopper`, `lobber`, `chopperLate`,
+   `lobberLate` (`test/helpers/sloppyHuman.js`).
+
+### Costs
+
+The forecast runs only while a ball you can hit is within reach (~48
+samples a frame), the offset is a few multiplications: **0 B a frame**
+(tested), no draw call, no upload, nothing compiled. The game's contact
+logic: two more sub-step distances a frame on Easy.
+
+### Tests
+
+`test/contactFeel.test.js` (10): the hit-frame discontinuity through the
+real presenter (p90 ≤ 0.15 m, max ≤ 0.35 m, the ball on the drawn strings),
+the presenter changes nothing in the game (a seeded run hashes the same), the
+forecast on an arc, the offset's bounds and its release, the strings'
+closest approach, the toss's take-back, Approach + volley, the drill
+instruction after the menu, the probe on a chopper and a lobber, 0 B a
+frame. Updated: `test/easy.test.js` (the warm-up test's cap: the classic
+lesson waits for the rally a passing hit starts, and this seed's left-hander
+now rallies 31 shots). `tools/xr-emu.mjs` `serve`: on Easy the contact must
+be over the eyes with the strings on the ball (it asserted > 2 m, met in
+round 6 only because the take-back's twitch served the float at its apex).
+
+### What only a headset can settle
+
+1. **Does the bend read as the ball coming onto the racket, or as a
+   magnet?** 30 m/s² most of the way, 90 m/s² in the last 0.05 s; for a
+   0.9 m miss the ball visibly curves in its last 0.2 s. Ask: did any ball
+   seem to swerve? Did hits look like hits?
+2. **The serve.** The float hangs in view; a swing passing it at 0.5-1 m
+   now pulls it at most 0.3 m toward the strings at the hit frame (no
+   teleport), so for ~15 % of serves the ball visibly leaves short of the
+   strings. Ask: does the serve look like you hit it?
+3. **The timing-biased player.** A player 200+ ms late is caught by the
+   timing window, often with nothing to forecast: those hits still step up
+   to 0.3 m. The coach moves the window; whether a real late player looks
+   "on the strings" is for the owner to say.

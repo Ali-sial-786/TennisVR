@@ -184,7 +184,15 @@ export const AUTO_MOVE = Object.freeze({
   track: 30, // m/s^2: Locomotion follows the plan's velocity exactly (its own ease never cuts in)
   blend: 0.8, // s: a glide still going when a new carry starts eases out inside it over this long
   arrive: 0.05, // m: there
+  // Approach + volley in the ball machine (round 7): after your approach shot, up to this far from
+  // the net (inside DRILL.volleyFrom, where the machine feeds the ball to volley), in about `within` s
+  volleyUp: Object.freeze({ z: 4.8, within: 1.6 }),
 });
+
+// The ball machine's Approach + volley (round 7): the next ball is the one to
+// volley / the ball in play is it (src/game/drill.js).
+const volleyNext = (game) => game.mode === 'drill' && !!game.drill && game.drill.pattern === 'volley' && game.drill.volleyNext;
+const volleyBall = (game) => game.mode === 'drill' && !!game.drill && game.drill.pattern === 'volley' && !!game.drill._feed && game.drill._feed.kind === 'volley';
 
 // The turn is ignored (see the header): the racket head faster than `swing`
 // m/s relative to your body, or the ball within `ball` s of you.
@@ -514,12 +522,17 @@ export class HumanShell {
     const c = game.comfort;
     if (live && game.lastHitBy === FAR && c && c.ready && c.version !== A.version) {
       A.version = c.version;
-      A.at = Number.isFinite(c.at) ? c.at : now + 1.5; // (when the ball gets there; unknown: soon)
-      A.sx = c.x;
-      A.sz = c.z;
-      if (A.mode === 'carry') this._autoEnd(false); // (a carry for the last ball, still going)
-      this._dt = dt;
-      this._startCarry(game);
+      if (volleyBall(game)) {
+        // (round 7) the ball machine's ball to volley: you stay up at the net for it (its comfortable
+        // spot is after the bounce, behind you); the move up, if still going, runs on
+      } else {
+        A.at = Number.isFinite(c.at) ? c.at : now + 1.5; // (when the ball gets there; unknown: soon)
+        A.sx = c.x;
+        A.sz = c.z;
+        if (A.mode === 'carry') this._autoEnd(false); // (a carry for the last ball, still going)
+        this._dt = dt;
+        this._startCarry(game);
+      }
     }
     // your shot: part of the way back, a moment later (planned once a shot)
     const shot = game.stats ? game.stats.humanHits : 0;
@@ -529,12 +542,14 @@ export class HumanShell {
       else if (now >= A.recoverAt && b && b.active && b.state.velocity.z < 0 && !this._swinging(game, false)) {
         A.recovered = shot;
         A.recoverAt = -1;
-        this._startRecover(game);
+        // (round 7) Approach + volley: after the approach ball, up to the net for the volley, not back
+        if (volleyNext(game) && this.loco.headWorld(_h3).z > AUTO_MOVE.volleyUp.z + AUTO_MOVE.skip) this._startMoveUp(game);
+        else this._startRecover(game);
       }
     } else if (game.lastHitBy !== NEAR) A.recoverAt = -1;
     // (the point over, or the ball played: a glide runs on to its end, already easing to a stop;
-    // a long one stops, eased; nothing goes on into the next point)
-    if ((A.mode === 'carry' || A.mode === 'recover') && game.state !== 'live' && (game.state !== 'pointOver' || A.t0 + A.T - now > AUTO_MOVE.runOn)) this._brake(now, 'none', false, dt);
+    // a long one stops, eased; nothing goes on into the next point; the move up to the net runs on)
+    if ((A.mode === 'carry' || A.mode === 'recover') && A.kind !== 'moveUp' && game.state !== 'live' && (game.state !== 'pointOver' || A.t0 + A.T - now > AUTO_MOVE.runOn)) this._brake(now, 'none', false, dt);
     if (A.mode === 'recover') {
       // never against you: a swing, or your own steps, end it
       const own = this._headOk && dt > 0 ? Math.sqrt((this.loco.headWorld(_h3).x - this._lastHead.x) ** 2 + (_h3.z - this._lastHead.z) ** 2) / dt : 0;
@@ -726,6 +741,43 @@ export class HumanShell {
     A.t0 = game.time;
     A.mode = 'recover';
     A.then = 'none';
+  }
+
+  // Approach + volley (round 7): after your approach shot, the carry up to
+  // the net (AUTO_MOVE.volleyUp: half way to the middle, volleyUp.z m from
+  // the net), within the carry's gentle limits, and it stays there for the
+  // ball to volley (the machine feeds that ball only once you are inside
+  // DRILL.volleyFrom). A blink style blinks you there.
+  _startMoveUp(game) {
+    const A = this._auto;
+    const now = game.time;
+    const h = this.loco.headWorld(_h3);
+    const dx = 0.5 * -h.x;
+    const dz = AUTO_MOVE.volleyUp.z - h.z;
+    const d0 = Math.sqrt(dx * dx + dz * dz);
+    if (d0 < AUTO_MOVE.skip) return;
+    const d = d0 - AUTO_MOVE.slack;
+    A.ux = dx / d0;
+    A.uz = dz / d0;
+    A.d = d;
+    A.cx = A.cz = 0;
+    A.metres = 0;
+    A.blinks = 0;
+    A.kind = 'moveUp';
+    A.started = true;
+    A.wx = A.wz = A.wax = A.waz = 0;
+    diag.count('automove.volleyUp');
+    if (this.autoMoveStyle === 'blink') {
+      this._startBlink(A.ux * d, A.uz * d, 'carry');
+      A.at = now + AUTO_MOVE.volleyUp.within;
+      return;
+    }
+    A.T = planMove(this._plan, d, AUTO_MOVE.volleyUp.within, AUTO_MOVE.speed, AUTO_MOVE.accel, AUTO_MOVE.jerk);
+    A.at = now + A.T + 0.1;
+    A.t0 = now;
+    A.mode = 'carry';
+    A.then = 'none';
+    A.on = true;
   }
 
   // A smooth stop from the glide's present velocity and acceleration, then `then`.

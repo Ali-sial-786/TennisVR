@@ -446,6 +446,11 @@ export class SloppyHuman extends RobotHuman {
 //   slowReact         reads the ball only after its bounce (+ `slowReact` s):
 //                     a swing it has no time for starts late (its contact
 //                     time pushed back by what it lacked)
+// Round 7 (the coach's timing probe, docs/dev/reports/easy-mode.md "Round 7"):
+//   chopper / lobber  every swing a sideways chop (across the body, a little
+//                     forward and down) / an upward "lob" swing (55-72 deg up),
+//                     not a drive toward the net; chopperLate / lobberLate the
+//                     same 200 ms late on average
 // A press that tossed nothing is tried again after `retryPress` s.
 export const NOVICE = Object.freeze({
   ...SLOPPY,
@@ -488,6 +493,11 @@ export const NOVICE_VARIANTS = Object.freeze({
   early250: { sloppy: { timingBias: -0.25 } },
   tiny: { sloppy: { contactSd: 0.45 } },
   slowReact: { sloppy: { slowReact: 0.25 } },
+  // round 7 (the timing probe): a sideways chopper and an upward "lob" swinger (no timing bias), and the same 200 ms late
+  chopper: { sloppy: { swingShape: 'chop' } },
+  lobber: { sloppy: { swingShape: 'lob' } },
+  chopperLate: { sloppy: { swingShape: 'chop', timingBias: 0.2 } },
+  lobberLate: { sloppy: { swingShape: 'lob', timingBias: 0.2 } },
 });
 
 // The round-6 variants (the coach's measurement; tools/assist-stats.mjs --coach)
@@ -719,8 +729,20 @@ export class NoviceHuman extends SloppyHuman {
     const sx = best.fh ? s : -s;
     const target = new THREE.Vector3((rng() - 0.5) * 6, 0, -(7 + rng() * 3));
     const style = pick(rng, sl.styles);
-    const rise = style === 0 ? uni(rng, [10, 35]) : style === 1 ? uni(rng, [-5, 8]) : uni(rng, [-30, -12]);
-    const faceEl = style === 0 ? 3 : style === 1 ? 5 : 14;
+    let rise = style === 0 ? uni(rng, [10, 35]) : style === 1 ? uni(rng, [-5, 8]) : uni(rng, [-30, -12]);
+    let faceEl = style === 0 ? 3 : style === 1 ? 5 : 14;
+    // round 7 (the coach's timing probe): swings that are not a drive toward the net
+    if (sl.swingShape === 'chop') {
+      // a sideways chop: across the body from the racket side, a little forward and down
+      const a = uni(rng, [15, 35]) * DEG;
+      target.set(contact.position.x - sx * Math.cos(a) * 10, 0, contact.position.z - Math.sin(a) * 10);
+      rise = uni(rng, [-35, -15]);
+      faceEl = 10;
+    } else if (sl.swingShape === 'lob') {
+      // an upward "lob" swing: mostly up
+      rise = uni(rng, [55, 72]);
+      faceEl = 30;
+    }
     const shot = { kind: 'ground', comfortable: true, reachable: true, forehand: best.fh, contactY: best.y, hit: false, result: null, style, rec, ret: !!rec.serve };
     const speed = uni(rng, sl.pusher || sl.swing);
     if (sl.holdOut && rng() < sl.holdOut) {

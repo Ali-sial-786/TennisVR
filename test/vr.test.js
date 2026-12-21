@@ -335,7 +335,7 @@ test('pause menu: pages, legible row counts, back navigation', () => {
     for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 84, `${page} row ${menu.items[i].id}: ${menu.rects[i].h} px`);
   }
   pause.go('game');
-  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'challenges', 'restart', 'back']);
+  assert.deepEqual(ids(menu), ['mode', 'difficulty', 'surface', 'matchLength', 'challenges', 'restart', 'back']); // (no tour provider here: test/tournament.test.js has the Tournament row)
   assert.equal(menu.items.find((it) => it.id === 'challenges').value, 'On', 'line-call challenges are on by default');
   assert.equal(menu.title, 'Match');
   pause.go('comfort');
@@ -357,7 +357,7 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   pause.back();
   assert.equal(pause.page, 'body');
   pause.go('av');
-  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'graphics', 'autoReplay', 'back']);
+  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'graphics', 'time', 'autoReplay', 'back']);
   // the Sound mix: one level per bus and the opponent's breathing; Back returns to Sound & display
   assert.deepEqual(pause.handle('page:mix'), { type: 'page' });
   assert.equal(menu.title, 'Sound mix');
@@ -434,7 +434,7 @@ test('pause menu: the warm-up row, the warm-up and match-over versions of the fi
   });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
   pause.handle('page:help');
-  assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'back'], 'Help & report: the lesson, the coach (round 6) and the report, when there is one');
+  assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'tossAssist', 'back'], 'Help & report: the lesson, the coach (round 6) and the report, when there is one');
   assert.deepEqual(pause.handle('warmup'), { type: 'action', id: 'warmup' });
   pause.go('main');
   assert.equal(menu.status, '', 'no status before a point is played');

@@ -670,10 +670,13 @@ export function surfaceId(surface) {
 }
 
 // Effective (frozen) profile for a level on a surface. Allocates: call on
-// setSkill / setSurface only.
-export function resolveProfile(skill = 'club', surface = 'hard') {
+// setSkill / setSurface only. style: an optional function that edits the
+// level's copy before the surface's changes (a tournament entrant's playing
+// style, src/game/tournament.js STYLES; round 7 hook).
+export function resolveProfile(skill = 'club', surface = 'hard', style = null) {
   const id = BASE[skill] ? skill : 'club';
   const p = deepCopy(BASE[id]);
+  if (typeof style === 'function') style(p);
   const st = SURFACE_STYLE[surfaceId(surface)];
   p.skill = id;
   p.surface = surfaceId(surface);

@@ -1055,7 +1055,12 @@ output is unchanged (pixel diffs); no texture upload or shader link in play.
   - Settings: *Challenges* (on), *Replay close calls* (off).
   - End screen: *Challenges won* row; Net points drops first when there
     would be more than 11 rows.
-- **Tests:** test/review.test.js (18).
+- **Easy play style** (`game.assist === 'easy'`, from the Easy worker):
+  - only your own challenge, a 1.5 s "CHALLENGE? · PRESS A / X" inside the
+    usual pause; the point's pause is exactly as without challenges;
+  - no CPU challenges and no automatic replays;
+  - a replay only plays if you press A / X.
+- **Tests:** test/review.test.js (19).
 - **Weak spots:**
   - The rule text is unverified.
   - On a headset the panel's size (1.3 m at 2.3 m) and the 512×288 view's

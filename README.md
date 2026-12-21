@@ -381,6 +381,9 @@ important first:
     by default) shows an unchallenged call within 3 cm anyway, and that
     call stands. The end screen counts *Challenges won* for each player
     once anyone has challenged. The replay only ever plays between points.
+    On the Easy play style the prompt is just *CHALLENGE? · PRESS A / X*,
+    for 1.5 s inside the usual pause, so it never holds up play. Only you
+    challenge there: the CPU doesn't, and there are no automatic replays.
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best; the speed display shows every
   shot's speed and spin as you play.

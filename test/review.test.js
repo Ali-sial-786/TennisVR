@@ -371,6 +371,40 @@ test("the CPU challenges very close calls on its own generator; you can't take i
   assert.equal(calls, 0, "the game's own generator was never touched");
 });
 
+test('Easy play style: a simple prompt inside the usual pause; no CPU challenges, no automatic replays', () => {
+  // the pause a point has with challenges off
+  const plain = matchGame({ challenges: false });
+  call(plain, { x: 1, z: -HL - 0.035, d: OUT_POINT });
+  const usual = plain._overTime;
+  const game = matchGame({ autoReplay: true });
+  game.assist = 'easy'; // the Easy play style (game.assist), whatever else it changes
+  game.review.rng = () => 0; // the CPU would always challenge
+  let evs = call(game, { x: 1, z: -HL - 0.035, d: OUT_POINT });
+  const offer = of(evs, 'challengeOffer')[0];
+  assert.deepEqual([offer.human, offer.simple, offer.seconds], [true, true, REVIEW.easyOffer]);
+  assert.ok(REVIEW.easyOffer < usual, 'the offer runs inside the usual pause');
+  evs = wait(game, REVIEW.easyOffer + 0.05);
+  assert.equal(game.review.busy, false);
+  assert.deepEqual(pts(game), [0, 1]);
+  assert.equal(game._overTime, usual, 'not one moment longer than without challenges');
+  assert.equal(of(evs, 'challenge').length, 0, 'no automatic replay');
+  // the CPU's close call: no offer, scored at once
+  evs = call(game, { hitter: FAR, x: 1, z: HL + 0.035, vin: { x: 0, y: -7, z: 20 }, vout: { x: 0, y: 5, z: 14 }, d: { type: 'point', winner: NEAR, reason: 'out', call: 'OUT' } });
+  assert.equal(of(evs, 'challengeOffer').length, 0);
+  assert.equal(game.review.busy, false);
+  assert.deepEqual(pts(game), [1, 1]);
+  // a fault on your serve: the second serve comes when it would have
+  const serve = { hitter: NEAR, serve: true, serveNumber: 1, server: NEAR, serveSide: 'deuce', x: -2, z: -COURT.serviceLine - 0.035, vin: { x: 0.5, y: -9, z: -30 }, vout: { x: 0.5, y: 6, z: -21 }, d: { type: 'fault', reason: 'out', call: 'FAULT' }, rally: 1 };
+  call(game, serve);
+  const faultPause = game._overTime;
+  wait(game, REVIEW.easyOffer + 0.05);
+  assert.ok(game._overTime <= Math.max(faultPause, game.stateTime) + 1e-9);
+  // pressing A / X in time still challenges (and then the replay plays)
+  call(game, { x: 1, z: -HL - 0.035, d: OUT_POINT });
+  assert.equal(game.challenge(NEAR), true);
+  assert.equal(of(wait(game, REVIEW.reveal + 0.1), 'review').length, 1);
+});
+
 test('"Replay close calls": an unchallenged very close call is shown, and stands', () => {
   const game = matchGame({ autoReplay: true });
   call(game, { x: 1, z: -HL - 0.035, d: OUT_POINT });

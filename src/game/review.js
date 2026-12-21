@@ -53,6 +53,10 @@
 //   - the opponent (CPU) challenges only very close calls (REVIEW.aiWindow),
 //     more often when the review would prove it right; it never plays
 //     differently because of it.
+//   - on the Easy play style the prompt is simple and never holds play:
+//     only your own challenge, offered for REVIEW.easyOffer s inside the
+//     usual pause after the point (no CPU challenges, no automatic replays);
+//     a replay plays only when you press A / X.
 //   - with "Replay close calls" on, a call within REVIEW.autoWindow that
 //     nobody challenged is shown anyway (the call stands whatever it shows,
 //     as on television).
@@ -69,6 +73,7 @@ export const REVIEW = Object.freeze({
   perSet: 3, // incorrect challenges per player per set
   tiebreakBonus: 1, // ... plus one in a tiebreak
   offer: 3.2, // s the player has to challenge (A / X)
+  easyOffer: 1.5, // ... on the Easy play style: inside the usual pause, so it never holds play
   aiThink: [0.8, 1.4], // s before the CPU decides
   aiWindow: 0.05, // m: the CPU only challenges calls this close
   aiChanceRight: 0.75, // ... how often when the review will prove it right
@@ -391,6 +396,11 @@ export class LineReview {
     return Math.max(0, REVIEW.perSet + (s.isTiebreak ? REVIEW.tiebreakBonus : 0) - this.wrong[side]);
   }
 
+  // The Easy play style: a simple prompt that never holds play.
+  get simple() {
+    return this.game.assist === 'easy';
+  }
+
   // Can `side` challenge right now (an offer is open to it)?
   canChallenge(side) {
     return this.phase === 'offer' && !!this.held && this.held.challenger === side && !this.held.auto;
@@ -453,8 +463,10 @@ export class LineReview {
     if ((called === 'OUT') !== margin < 0 || Math.abs(margin) >= REVIEW.window) return false;
     const challenger = called === 'OUT' ? n.hitter : other(n.hitter);
     const human = g.nearIsHuman && challenger === NEAR;
-    const canChallenge = this.left(challenger) > 0;
-    const auto = this.autoReplay && Math.abs(margin) < REVIEW.autoWindow;
+    // Easy: only yours, offered inside the usual pause; no CPU challenges, no automatic replays
+    const simple = this.simple;
+    const canChallenge = this.left(challenger) > 0 && (human || !simple);
+    const auto = !simple && this.autoReplay && Math.abs(margin) < REVIEW.autoWindow;
     if (!canChallenge && !auto) return false;
     const review = reviewBounce({ x: n.x, z: n.z, vin: n.vin, vout: n.vout }, region, {});
     this.held = {
@@ -478,6 +490,8 @@ export class LineReview {
       canChallenge,
       autoAfter: auto,
       aiAt: 0,
+      simple,
+      offer: simple ? REVIEW.easyOffer : REVIEW.offer,
     };
     this.result = null;
     this.phase = 'offer';
@@ -488,7 +502,7 @@ export class LineReview {
         const [a, b] = REVIEW.aiThink;
         h.aiAt = a + (b - a) * this.rng();
       }
-      g._emit({ type: 'challengeOffer', by: challenger, human, seconds: human ? REVIEW.offer : h.aiAt, left: this.left(challenger), call: called, line: review.line.name });
+      g._emit({ type: 'challengeOffer', by: challenger, human, simple, seconds: human ? h.offer : h.aiAt, left: this.left(challenger), call: called, line: review.line.name });
     }
     return true;
   }
@@ -505,7 +519,7 @@ export class LineReview {
           if (this._aiWants(h)) this._begin(h.challenger, false);
           else this._expire();
         }
-      } else if (!h.canChallenge || this.t >= REVIEW.offer) this._expire();
+      } else if (!h.canChallenge || this.t >= h.offer) this._expire();
       return this.phase !== 'idle';
     }
     if (this.phase === 'review' && this.t >= REVIEW.reveal) this._resolve();
@@ -647,11 +661,17 @@ export class LineReview {
       const base = g.stateTime;
       const before = g._overTime;
       g._scorePoint(h.d, h.rallyLength, h.closeSub, true);
+      if (h.simple && !afterReview) {
+        // Easy, not challenged: the pause it would have had anyway (the offer ran inside it)
+        g._overTime = Math.max(g._overTime, base + 0.3);
+        g._pendingSayAt = Math.max(g._pendingSayAt, base + 0.2);
+        return;
+      }
       const extra = Math.max(0, g._overTime - before);
       g._overTime = base + (afterReview ? REVIEW.after : 1.4) + extra;
       g._pendingSayAt = base + (afterReview ? REVIEW.sayDelay : 0.3);
     } else {
-      g._overTime = Math.max(g._overTime, g.stateTime + (afterReview ? REVIEW.after * 0.75 : 0.3));
+      g._overTime = Math.max(g._overTime, g.stateTime + (afterReview ? REVIEW.after * 0.75 : h.simple ? 0 : 0.3));
     }
   }
 

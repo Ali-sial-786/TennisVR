@@ -725,7 +725,7 @@ export class Presenter {
         case 'challengeOffer':
           // yours: a clear prompt (and a nudge in both hands); the CPU's: nothing until it decides
           if (e.human && game.nearIsHuman) {
-            this.callout.show('CHALLENGE?', { sub: `PRESS A / X  ·  ${e.left} LEFT`, color: TONES.let, seconds: Math.max(1, e.seconds - 0.2) });
+            this.callout.show('CHALLENGE?', { sub: e.simple ? 'PRESS A / X' : `PRESS A / X  ·  ${e.left} LEFT`, color: TONES.let, seconds: Math.max(1, e.seconds - 0.2) });
             this._pulse(this._handName, 0.22, 16);
             this._pulse(this._handName === 'left' ? 'right' : 'left', 0.22, 16);
           }

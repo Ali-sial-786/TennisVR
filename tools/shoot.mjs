@@ -159,7 +159,7 @@ const SCENARIOS = {
       if (surface === 'hard') {
         await freezeOn(page, `(e, g) => e.type === 'toss' && e.by === 'near'`, 90000);
         await resume(page);
-        await waitFor(page, `(t) => t.game.state === 'toss' && t.game.ball.state.velocity.y < 0`, 30000);
+        await waitFor(page, `(t) => t.game.state === 'toss' && t.game.ball.state.velocity.y < 1.5`, 30000);
         await page.evaluate(() => (window.__tvr.game.paused = true));
         await page.waitForTimeout(250);
         await shot(page, 'fp-serve-toss');

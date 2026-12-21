@@ -7,6 +7,10 @@
 // shade and lit colours, the sun disc, the stadium's light dome over the
 // horizon at night and a few stars (a hashed cell per 0.36 degrees, about
 // 2 px wide in the headset, still: no twinkle; uStars 0 skips them).
+// A shallow gradient (night: zenith to horizon only ~14 / 8 / 2 levels of
+// 8 bits) is dithered (uDither 1: +-0.5 of the last bit, interleaved
+// gradient noise from gl_FragCoord, no texture, the same program): no bands.
+// Day and golden hour keep uDither 0 and the very same pixels (SKY_DITHER).
 import * as THREE from 'three';
 import { makeRng, makeCanvas, fbmTile, canvasTexture } from './textures.js';
 
@@ -50,6 +54,7 @@ uniform float uCloudSun;
 uniform float uSunDisc;
 uniform vec3 uDome;
 uniform float uStars;
+uniform float uDither;
 varying vec3 vDir;
 float starHash(vec3 p) {
   p = fract(p * 0.1031);
@@ -98,8 +103,20 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  // a shallow gradient: +-0.5 of the last bit of the output, screen-space noise (Jimenez's interleaved gradient)
+  if (uDither > 0.0) gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
 }
 `;
+
+// The dither is on when the sky's zenith-to-horizon gradient spans fewer
+// than `levels` steps of 8 bits in every channel (sRGB, as the colours are
+// written): night (14 / 8 / 2); never day (159 / 118 / 47) or golden hour.
+export const SKY_DITHER = Object.freeze({ levels: 48 });
+export function skyDither(k) {
+  let d = 0;
+  for (let s = 0; s <= 16; s += 8) d = Math.max(d, Math.abs(((k.zenith >> s) & 255) - ((k.horizon >> s) & 255)));
+  return d < SKY_DITHER.levels ? 1 : 0;
+}
 
 export function createSky({ quality = 'high', sunDir } = {}) {
   const uniforms = {
@@ -117,6 +134,7 @@ export function createSky({ quality = 'high', sunDir } = {}) {
     uSunDisc: { value: 3.0 },
     uDome: { value: new THREE.Color(0x000000) },
     uStars: { value: 0 },
+    uDither: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: vert, fragmentShader: frag, side: THREE.BackSide, depthWrite: false });
   const geo = new THREE.SphereGeometry(150, 32, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
@@ -144,6 +162,7 @@ export function createSky({ quality = 'high', sunDir } = {}) {
       uniforms.uSunDisc.value = k.sunDisc;
       uniforms.uDome.value.set(k.dome);
       uniforms.uStars.value = k.stars * starLevel;
+      uniforms.uDither.value = skyDither(k);
     },
     update(dt) {
       uniforms.uCloudOffset.value.x += dt * 0.0016;

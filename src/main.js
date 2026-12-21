@@ -515,8 +515,14 @@ const setVenue = venueSetter({
   after: () => applyTimeExtras(),
   farChanges: (o) => presenter.farPlayerChanges(o),
   setFar: (o) => {
-    if (presenter.setFarPlayer(o)) warmGPU();
+    const t0 = performance.now();
+    const op = fade.opacity;
+    const l0 = PROF ? PROF.links : 0;
+    const built = presenter.setFarPlayer(o);
+    if (built) warmGPU();
     presenter.releaseOldFar();
+    // (?debug: what it cost and whether the screen was dark: tools/shoot.mjs 'tournament')
+    if (DEBUG) window.__tvr.farLog.push({ built, ms: Math.round((performance.now() - t0) * 10) / 10, opacity: op, links: PROF ? PROF.links - l0 : 0 });
   },
 });
 
@@ -1802,7 +1808,7 @@ if (DEBUG) {
     prof: PROF,
     game: null, world, settings, stats, presenter, audio, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, errorLast: '', lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
     // the tournament (round 7): its state and the flow's steps (tools/shoot.mjs 'tournament')
-    tour, flow, setVenue, onSessionStart, onSessionEnd,
+    tour, flow, setVenue, onSessionStart, onSessionEnd, farLog: [],
     tourFlow: { startTourMatch: (o) => flow.startMatch(o), onTourAction: (id, dir) => flow.onAction(id, dir, cycleSetting), tourPress: () => flow.press(), showDraw: (a, w) => flow.showDraw(a, w), showChampion: () => flow.showChampion(), leaveTourGame: () => flow.leaveGame(), state: () => flow.state() },
     // the Session report (and what feeds it), the overlay pause, a throwing frame for tests (?debug only)
     diag, sessionStats, sessionReport, keepReport, onVisibility, vis, errors, openMenu, closeMenu,

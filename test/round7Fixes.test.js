@@ -368,7 +368,8 @@ test('8: a new headset session with a tournament on offers it on its draw (A / X
   assert.equal(h.flow.sessionStart(), true);
   const card = h.log.cards.at(-1);
   assert.equal(card.kind, 'bracket');
-  assert.deepEqual(card.actions, [['A / X', 'Continue the semi-final'], ['B / Y', 'Menu']]);
+  assert.deepEqual(card.actions, [['A / X', 'Continue'], ['B / Y', 'Menu']]);
+  assert.equal(card.next, 'Next: semi-final · golden hour', 'the line above the chips says which match');
   assert.equal(h.flow.hold, true);
   assert.equal(h.game.opts.tourKey, matchKeyOf(h.tour.current));
   // A / X: the pre-match card
@@ -415,6 +416,8 @@ test('9: the draw after a loss has its actions; a held panel stays up (no silent
   k.tour.start('club', 12);
   k.flow.startMatch({ draw: true });
   for (const c of k.log.cards) assert.ok(c.actions.length === 2 && c.actions[1][0] === 'B / Y', c.kind);
+  // the chips' words fit their room at 46 px (cut words, never condensed much: ~21 px a character)
+  const chips = [...k.log.cards, ...h.log.cards].flatMap((c) => c.actions.map((a) => a[1]));
   // after the trophy, the draw is a look with a way out
   for (let r = 0; r < 3; r++) {
     k.flow.startMatch({ draw: false });
@@ -424,6 +427,9 @@ test('9: the draw after a loss has its actions; a held panel stays up (no silent
   assert.deepEqual(k.log.cards.at(-1).actions, [['A / X', 'Close'], ['B / Y', 'Menu']]);
   k.flow.press();
   assert.equal(k.flow.hold, false);
+  k.flow.showChampion();
+  for (const c of k.log.cards) chips.push(...c.actions.map((a) => a[1]));
+  for (const label of chips) assert.ok(label.length <= 14, `"${label}" is too long for its chip`);
 });
 
 // ----------------------------------------------------------------- 10 --

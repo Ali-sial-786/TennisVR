@@ -514,7 +514,7 @@ const SCENARIOS = {
   // a whole match through the robot, fast-forwarded: the summary card and
   // the scoreboard's summary line appear at match point
   async summary(browser) {
-    const { page, problems } = await open(browser, '/?nopanel&debug&robot=1&seed=9&speed=16&mode=match&assist=full');
+    const { page, problems } = await open(browser, '/?nopanel&debug&robot=1&seed=9&speed=16&mode=match&assist=full&matchLength=one');
     await freezeOn(page, `(e) => e.type === 'matchOver'`, 240000);
     await page.waitForTimeout(400);
     const r = await page.evaluate(() => {
@@ -636,8 +636,8 @@ const SCENARIOS = {
   // linked while it runs.
   async hawkeye(browser) {
     const runs = [
-      { name: 'flat', url: '/?nopanel&debug&seed=6&speed=4', xr: false },
-      { name: 'xr', url: '/?nopanel&debug&fakexr=1&seed=4', xr: true },
+      { name: 'flat', url: '/?nopanel&debug&seed=6&speed=4&matchLength=one', xr: false },
+      { name: 'xr', url: '/?nopanel&debug&fakexr=1&seed=4&matchLength=one', xr: true },
     ];
     for (const run of runs) {
       const { page, problems } = await open(browser, run.url);
@@ -1196,7 +1196,7 @@ const SCENARIOS = {
     await page.waitForTimeout(300);
     await flat('tour-5e-length-confirm-flat', 'menu');
     const lc = await page.evaluate(() => window.__tvr.menu.items.find((it) => it.id === 'matchLength'));
-    if (!/again to confirm/.test(lc.label)) failures.push(`tournament: the Length row mid-match ${JSON.stringify(lc)}`);
+    if (!/^Again to restart$/.test(lc.label) || lc.tone !== 'danger') failures.push(`tournament: the Length row mid-match ${JSON.stringify(lc)}`);
     // Sound & display: Time (this match), the light in use
     await page.evaluate(() => {
       const t = window.__tvr;
@@ -1252,6 +1252,7 @@ const SCENARIOS = {
     // 7. A / X: play it again (the pre-match card: the semi-final at golden hour), win it, then the final at night: won, the trophy moment
     await page.evaluate(() => window.__tvr.tourFlow.tourPress());
     await waitFor(page, `(t) => { const c = t.presenter.callout.current; return !!c && !!c.card && /^Semi-final/.test(c.card.title) && t.presenter.callout.material.opacity > 0.95; }`, FAKE_WAIT);
+    await waitFor(page, `(t) => t.xrShell.spawnPhase === 'idle' && t.camera.getObjectByName('comfort-fade').material.uniforms.uOpacity.value === 0`, FAKE_WAIT);
     await page.evaluate(() => window.__tvr.freeze('intro-sf'));
     await page.waitForTimeout(300);
     await shot(page, 'tour-8c-prematch-semi-final');
@@ -1263,43 +1264,28 @@ const SCENARIOS = {
     // 7b. a new headset session with the tournament on: its draw, "continue the semi-final"
     await page.evaluate(() => window.__tvr.flow.sessionStart());
     await waitFor(page, shown('bracket'), FAKE_WAIT);
+    await waitFor(page, `(t) => t.xrShell.spawnPhase === 'idle' && t.camera.getObjectByName('comfort-fade').material.uniforms.uOpacity.value === 0`, FAKE_WAIT);
     await page.waitForTimeout(300);
     await shot(page, 'tour-8d-session-continue');
     await flat('tour-8d-session-continue-flat', 'final');
     const sc = await page.evaluate(() => ({ actions: window.__tvr.presenter.callout.current.card.actions, next: window.__tvr.presenter.callout.current.card.next, ...window.__tvr.tourFlow.state() }));
-    if (!sc.actions.length || !/^Continue the semi-final$/.test(sc.actions[0][1]) || !sc.hold) failures.push(`tournament: the session's continue panel ${JSON.stringify(sc)}`);
+    if (!sc.actions.length || sc.actions[0][1] !== 'Continue' || !/semi-final/.test(sc.next) || !sc.hold) failures.push(`tournament: the session's continue panel ${JSON.stringify(sc)}`);
     notes.push(`tournament: the session's continue panel ${JSON.stringify(sc)}`);
     // the far player's rebuild at a match start (a new body + warmGPU, behind the venue's fade: src/app/venue.js),
     // timed: ms, the fade's opacity when it ran, uploads, programs linked (two rebuilds)
     const fp = await page.evaluate(async () => {
       const t = window.__tvr;
-      const P = t.prof;
-      const pr = t.presenter;
       const fadeU = t.camera.getObjectByName('comfort-fade').material.uniforms.uOpacity;
-      const runs = [];
-      const set = pr.setFarPlayer.bind(pr);
-      const rel = pr.releaseOldFar.bind(pr);
-      let cur = null;
-      pr.setFarPlayer = (o) => {
-        cur = { t0: performance.now(), opacity: fadeU.value, l0: P.links, e0: P.events.length, b0: P.buffers };
-        return set(o);
-      };
-      pr.releaseOldFar = () => {
-        rel();
-        if (cur) runs.push({ ms: Math.round((performance.now() - cur.t0) * 10) / 10, opacity: cur.opacity, links: P.links - cur.l0, uploads: P.events.slice(cur.e0).filter((e) => e.fn !== 'linkProgram').length, buffers: P.buffers - cur.b0 });
-        cur = null;
-      };
+      const n0 = t.farLog.length;
       for (const kit of [{ shirt: 0x7a4fd0, shorts: 0x23262e }, { shirt: 0x2f9e6e, shorts: 0xf2f2ee }]) {
-        const n = runs.length;
-        t.setVenue(t.world.surface, t.world.time, { handed: n ? 'right' : 'left', kit });
-        for (let i = 0; i < 400 && runs.length === n; i++) await new Promise((r) => setTimeout(r, 25));
-        for (let i = 0; i < 400 && fadeU.value > 0; i++) await new Promise((r) => setTimeout(r, 25));
+        const n = t.farLog.length;
+        t.setVenue(t.world.surface, t.world.time, { handed: n > n0 ? 'right' : 'left', kit });
+        for (let i = 0; i < 2400 && t.farLog.length === n; i++) await new Promise((r) => setTimeout(r, 25));
+        for (let i = 0; i < 2400 && fadeU.value > 0; i++) await new Promise((r) => setTimeout(r, 25));
       }
-      pr.setFarPlayer = set;
-      pr.releaseOldFar = rel;
-      return runs;
+      return t.farLog.slice(n0);
     });
-    if (!fp.length || fp.some((r) => r.opacity < 0.999 || r.links > 0)) failures.push(`tournament: the far player's rebuild ${JSON.stringify(fp)} (wanted: behind a black fade, no program linked)`);
+    if (fp.length !== 2 || fp.some((r) => !r.built || r.opacity < 0.999 || r.links > 0)) failures.push(`tournament: the far player's rebuild ${JSON.stringify(fp)} (wanted: behind a black fade, no program linked)`);
     notes.push(`tournament: the far player's rebuild + warmGPU at a match start ${JSON.stringify(fp)}`);
     await page.evaluate(() => window.__tvr.tourFlow.tourPress()); // the pre-match card
     await page.waitForTimeout(300);
@@ -1402,8 +1388,9 @@ const SCENARIOS = {
   },
 
   // minutes of fast-forwarded play: no errors, points keep coming, score advances
+  // (the long scenarios ask for one set: a new player's default, a tiebreak to 7, is over in a dozen points)
   async soak(browser) {
-    for (const url of ['/?nopanel&debug&seed=9&speed=8', '/?nopanel&debug&robot=1&seed=9&speed=8&mode=match&assist=full']) {
+    for (const url of ['/?nopanel&debug&seed=9&speed=8', '/?nopanel&debug&robot=1&seed=9&speed=8&mode=match&assist=full&matchLength=one']) {
       const { page, problems } = await open(browser, url);
       const p0 = await page.evaluate(() => window.__tvr.game.stats.points);
       await page.waitForTimeout(SOAK * 1000);

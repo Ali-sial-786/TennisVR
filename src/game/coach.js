@@ -29,6 +29,17 @@
 //           one floats slower (x `serve.slow` a level) and lower down
 //           before it drops (`serve.floorDrop` a level), up to
 //           `serve.maxLevel`; a hit resets it.
+//   toss    (Easy, round 7 review) the floating toss comes to where you swing:
+//           after each serve swing, where the strings' path came nearest the
+//           ball (easyHit.js TossReach: strings - ball, in the float's own
+//           frame: to your racket side, up, forward) is where you swung; the
+//           next float moves `toss.gain` of the way to where you swing (the
+//           median of your last `toss.n` swings: one wild swing does not
+//           move it), within `toss.box` of the Play
+//           style's spot (assist.js ASSIST.easy.hang), never nearer the eyes
+//           than `toss.minDist`, never less than `toss.minFore` in front,
+//           and its apex never more than `toss.maxDeg` above the horizon
+//           (in view); a float moved down drops that much lower too.
 //   suggest after a game: won >= `up.won` of the last `points` points with
 //           contact >= `up.contact` -> "You're ready for more"; won <
 //           `down.won` with contact < `down.contact` on a harder style ->
@@ -39,7 +50,8 @@
 // suggestion object (once a session) and save().
 //
 // Persistence (main.js, settings.js loadJSON / saveJSON): per Play style
-// {bias, widen}, versioned, clamped on load, and 30 % of the way back to
+// {bias, widen} (Easy also its toss {side, up, fore}), versioned (version 1,
+// without the toss, still read), clamped on load, and 30 % of the way back to
 // neutral each new session (restore()).
 
 export const COACH = Object.freeze({
@@ -60,11 +72,14 @@ export const COACH = Object.freeze({
   // (|timing bias| - biasFrom) / biasSpan (a bias the window's shift cannot take up: a slower ball is more time to be late in)
   pace: { min: 0.8, from: 0.9, span: 0.3, biasFrom: 0.1, biasSpan: 0.15, rate: 0.02 },
   serve: { after: 2, slow: 0.75, floorDrop: 0.1, maxLevel: 2 },
+  // the float's spot (m from the Play style's: to the racket side, up, forward): see the header
+  // (down to shoulder height, 0.45 m: a sidearm swing's; up as far as the view allows)
+  toss: { gain: 0.5, n: 3, box: [[-0.35, 0.35], [-0.45, 0.35], [-0.25, 0.25]], minDist: 0.45, minFore: 0.15, maxDeg: 29.5, minFloor: 0.45 },
   points: 30,
   up: { won: 0.7, contact: 0.9 },
   down: { won: 0.2, contact: 0.6 },
   decay: 0.3, // of the way back to neutral, each new session
-  version: 1,
+  version: 2,
   storageKey: 'tennisvr.coach',
 });
 
@@ -87,7 +102,10 @@ export class Coach {
     this._ph = new Uint16Array(C.points); // ... of them returned
     this.style = 'easy';
     // per Play style: what is remembered between sessions
-    this.memory = { easy: { bias: 0, widen: 1 }, full: { bias: 0, widen: 1 } };
+    this.memory = { easy: { bias: 0, widen: 1, toss: [0, 0, 0] }, full: { bias: 0, widen: 1 } };
+    this.toss = new Float64Array(3); // the float's spot now (m from the Play style's: racket side, up, forward)
+    this._spots = new Float64Array(COACH.toss.n * 3); // where your last serve swings went (the same frame)
+    this._sortT = new Float64Array(COACH.toss.n);
     this.suggested = { up: false, down: false };
     // the derived tables, mutated in place (never re-created)
     this._contact = {};
@@ -125,13 +143,20 @@ export class Coach {
     this._autoL = -1;
     this._autoArr = 0;
     this._autoN = 0;
+    this.toss.fill(0);
+    this._nSpot = 0;
+    this._iSpot = 0;
     this.version++;
   }
 
   // Forget what was learned for every style (the menu's Reset coach).
   resetAll() {
-    for (const k of COACH_STYLES) this.memory[k] = { bias: 0, widen: 1 };
+    this._neutral();
     this.reset();
+  }
+
+  _neutral() {
+    for (const k of COACH_STYLES) this.memory[k] = k === 'easy' ? { bias: 0, widen: 1, toss: [0, 0, 0] } : { bias: 0, widen: 1 };
   }
 
   // The Play style changed: keep what was learned for the old one, start the new one from its memory.
@@ -147,6 +172,7 @@ export class Coach {
       this.shift = shiftFor(m.bias);
       this.bias = m.bias;
       this.widen = m.widen;
+      if (m.toss) for (let i = 0; i < 3; i++) this.toss[i] = m.toss[i];
     }
     this.version++;
   }
@@ -156,6 +182,7 @@ export class Coach {
     if (!m) return;
     m.bias = this._nErr >= COACH.minSwings ? this.bias : this.prior;
     m.widen = this.widen;
+    if (m.toss) for (let i = 0; i < 3; i++) m.toss[i] = this.toss[i];
   }
 
   // ------------------------------------------------------------ inputs --
@@ -271,6 +298,63 @@ export class Coach {
     if (this.serveLevel !== old) this.version++;
   }
 
+  // Your serve swing at the floating toss (Easy): where the strings' path
+  // came nearest it, strings - ball (m) to your racket side, up and forward;
+  // base: the Play style's float (ASSIST.easy.hang). The next float moves
+  // toss.gain of the way to where you swing (the median of the last toss.n),
+  // within the bounds (see the header).
+  noteServeSwing(side, up, fore, base) {
+    if (!Number.isFinite(side) || !Number.isFinite(up) || !Number.isFinite(fore)) return;
+    const C = COACH.toss;
+    const T = this.toss;
+    const S = this._spots;
+    const i = this._iSpot * 3;
+    S[i] = T[0] + side;
+    S[i + 1] = T[1] + up;
+    S[i + 2] = T[2] + fore;
+    this._iSpot = (this._iSpot + 1) % C.n;
+    if (this._nSpot < C.n) this._nSpot++;
+    const n = this._nSpot;
+    const v = this._sortT;
+    for (let a = 0; a < 3; a++) {
+      // the median of the last n (an insertion sort: nothing allocated)
+      for (let k = 0; k < n; k++) {
+        const x = S[k * 3 + a];
+        let j = k - 1;
+        while (j >= 0 && v[j] > x) {
+          v[j + 1] = v[j];
+          j--;
+        }
+        v[j + 1] = x;
+      }
+      const m = n % 2 ? v[(n - 1) / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+      T[a] += C.gain * (m - T[a]);
+    }
+    this._tossBounds(base);
+    this.version++;
+  }
+
+  // The float's spot within the box, and (with the Play style's table) in view, in front, not too near.
+  _tossBounds(base) {
+    const C = COACH.toss;
+    const T = this.toss;
+    for (let i = 0; i < 3; i++) T[i] = clamp(T[i], C.box[i][0], C.box[i][1]);
+    if (!base || base.inFront === undefined) return;
+    let s = base.side + T[0];
+    let u = base.aboveEyes + T[1];
+    let f = base.inFront + T[2];
+    if (f < C.minFore) f = C.minFore;
+    // never nearer the eyes than minDist (out in front)
+    const r2 = s * s + u * u + f * f;
+    if (r2 < C.minDist * C.minDist) f = Math.sqrt(Math.max(0, C.minDist * C.minDist - s * s - u * u));
+    // its apex (apexAboveContact over it) at most maxDeg above the horizon
+    const top = Math.tan((C.maxDeg * Math.PI) / 180) * Math.sqrt(s * s + f * f) - (base.apexAboveContact || 0);
+    if (u > top) u = top;
+    T[0] = s - base.side;
+    T[1] = u - base.aboveEyes;
+    T[2] = f - base.inFront;
+  }
+
   // The point in progress is abandoned (a restart, a new mode): its balls
   // count for no point.
   clearPoint() {
@@ -376,8 +460,11 @@ export class Coach {
   }
 
   // Easy's floating toss with the coach's serve level (the same object every time).
+  // (and its spot where you swing: toss)
   hangCfg(base) {
-    if (this.serveLevel === 0) return base;
+    const T = this.toss;
+    const moved = T[0] !== 0 || T[1] !== 0 || T[2] !== 0;
+    if (this.serveLevel === 0 && !moved) return base;
     if (this._hangBase === base && this._hangVer === this.version) return this._hang;
     const h = this._hang;
     Object.assign(h, base);
@@ -385,6 +472,13 @@ export class Coach {
     h.speed = base.speed * k;
     h.fast = base.fast * k;
     h.floor = base.floor - COACH.serve.floorDrop * this.serveLevel;
+    if (moved && base.inFront !== undefined) {
+      this._tossBounds(base); // (a spot restored from storage: within this table's view)
+      h.side = base.side + T[0];
+      h.aboveEyes = base.aboveEyes + T[1];
+      h.inFront = base.inFront + T[2];
+      if (T[1] < 0) h.floor = Math.max(COACH.toss.minFloor, h.floor + T[1]); // (a lower float as long a float)
+    }
     this._hangBase = base;
     this._hangVer = this.version;
     return h;
@@ -392,19 +486,24 @@ export class Coach {
 
   // ------------------------------------------------------- persistence --
 
-  // What to store: {v, styles: {easy: {bias, widen}, full: {...}}}.
+  // What to store: {v, styles: {easy: {bias, widen, toss: {side, up, fore}}, full: {bias, widen}}}.
   save() {
     this._remember();
     const styles = {};
-    for (const k of COACH_STYLES) styles[k] = { bias: round3(this.memory[k].bias), widen: round3(this.memory[k].widen) };
+    for (const k of COACH_STYLES) {
+      const m = this.memory[k];
+      styles[k] = { bias: round3(m.bias), widen: round3(m.widen) };
+      if (m.toss) styles[k].toss = { side: round3(m.toss[0]), up: round3(m.toss[1]), fore: round3(m.toss[2]) };
+    }
     return { v: COACH.version, styles };
   }
 
   // A new session from what was stored (anything: validated, clamped), each
   // value COACH.decay of the way back to neutral. Starts the current style from it.
   restore(stored) {
-    for (const k of COACH_STYLES) this.memory[k] = { bias: 0, widen: 1 };
-    if (stored && typeof stored === 'object' && Number(stored.v) === COACH.version && stored.styles && typeof stored.styles === 'object') {
+    this._neutral();
+    const v = stored && typeof stored === 'object' ? Number(stored.v) : NaN;
+    if ((v === COACH.version || v === 1) && stored.styles && typeof stored.styles === 'object') {
       for (const k of COACH_STYLES) {
         const s = stored.styles[k];
         if (!s || typeof s !== 'object') continue;
@@ -413,6 +512,13 @@ export class Coach {
         const keep = 1 - COACH.decay;
         if (Number.isFinite(b)) this.memory[k].bias = round3(clamp(b, -COACH.maxShift, COACH.maxShift) * keep);
         if (Number.isFinite(w)) this.memory[k].widen = round3(1 + (clamp(w, 1, COACH.maxWiden) - 1) * keep);
+        const t = s.toss;
+        const mt = this.memory[k].toss;
+        if (mt && t && typeof t === 'object') {
+          const box = COACH.toss.box;
+          const xs = [Number(t.side), Number(t.up), Number(t.fore)];
+          for (let i = 0; i < 3; i++) if (Number.isFinite(xs[i])) mt[i] = round3(clamp(xs[i], box[i][0], box[i][1]) * keep);
+        }
       }
     }
     const style = this.style;

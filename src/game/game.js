@@ -53,7 +53,8 @@ import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
 import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
 import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
-import { EasyHit, FUTURE_T, MissTracker, TimingProbe } from './easyHit.js';
+import { EasyHit, FUTURE_T, MissTracker, TimingProbe, TossReach } from './easyHit.js';
+import { SWEET_SPOT_Y } from '../racket/racketSpec.js';
 import { ServeToss } from '../player/serveToss.js';
 import { defaultBounds, sReach } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
@@ -277,6 +278,7 @@ export class TennisGame {
     // where the opponent's ball is comfortable to hit (Auto-move)
     this.easy = new EasyHit();
     this._miss = new MissTracker(); // why an opponent's ball got past you (diag 'miss.*', every Play style)
+    this._tossReach = new TossReach(); // Easy with the coach: where your serve swing met the float (coach.js noteServeSwing)
     this._carried = false; // Auto-move is carrying you this frame (diag 'contact.carried')
     this._outBound = false; // Easy: the opponent's ball is going out by more than C.outMargin (its predicted bounce)
     this._hang = { phase: 'off', apex: new THREE.Vector3(), contactY: 0, t: 0 }; // 'off' | 'rise' | 'float'
@@ -488,6 +490,7 @@ export class TennisGame {
     diag.set('coach.zone', Math.round(c.widen * 100) / 100);
     diag.set('coach.pace', Math.round(this._feedPace * 100) / 100);
     diag.set('coach.serve', c.serveLevel);
+    diag.set('coach.tossCm', Math.round(Math.hypot(c.toss[0], c.toss[1], c.toss[2]) * 100)); // the float moved this far toward your swing
   }
 
   // Easy's floating toss table (the coach may slow it after unhit tosses).
@@ -517,6 +520,7 @@ export class TennisGame {
     this._pendingSay = null;
     this._pendingSayAt = 0;
     this._cooldown = 0;
+    this._windDown = -1; // (windDown)
     this._tossDeadAt = -1;
     this._started = false;
     this.toss.disarm();
@@ -769,6 +773,7 @@ export class TennisGame {
 
     this._stepBall(dt, human);
     if (human && this._timing.active && this.racket.valid) this._timingFrame(); // (the ball where it is at the frame's end)
+    if (human && this._tossReach.active) this._tossReachFrame();
     if (this.landing.active) this._landingStep();
     if (this.mode !== 'drill') this._updateAI(this.far, dt, human); // (a drill: the machine feeds, the CPU player stands aside)
     if (this.nearAI) this._updateAI(this.nearAI, dt, null);
@@ -846,6 +851,7 @@ export class TennisGame {
       H.apex.copy(ev.apex);
       H.contactY = ev.apex.y - hang.apexAboveContact;
       H.t = 0;
+      if (this.coachActive) this._tossReach.begin();
     }
     this.ballHeld = null;
     this.ballInPlay = true;
@@ -884,6 +890,27 @@ export class TennisGame {
     const v = this.coach.version;
     this.coach.noteSwing(err);
     if (this.coach.version !== v) this._coachDiag();
+  }
+
+  // One frame of your swing at Easy's floating toss (easyHit.js TossReach).
+  _tossReachFrame() {
+    if (this.state !== 'toss' || this._hang.phase === 'off' || !this.racket.valid) return;
+    this.racket.bodyHeadVelocity(_mv);
+    _mr.set(0, SWEET_SPOT_Y, 0).applyMatrix4(this.racket.pose.matrix);
+    this._tossReach.frame(_mr, this.ball.state.position, _mv.length());
+  }
+
+  // Your serve swing is over: where the strings came nearest the float moves the next one (coach.js
+  // noteServeSwing; in the float's frame: to your racket side, up, forward).
+  _tossReachDone() {
+    if (!this._tossReach.finish(_mr) || !this.coachActive) return;
+    const base = this.assistCfg && this.assistCfg.hang;
+    if (!base) return;
+    const side = this.hand === 'left' ? -1 : 1;
+    const fx = FORWARD.x;
+    const fz = FORWARD.z;
+    this.coach.noteServeSwing((-fz * _mr.x + fx * _mr.z) * side, _mr.y, fx * _mr.x + fz * _mr.z, base);
+    this._coachDiag();
   }
 
   // One frame of the miss tracker (see easyHit.js MissTracker).
@@ -1151,6 +1178,10 @@ export class TennisGame {
           this.coach.noteToss(true);
           this._coachDiag();
         } else if (this.coachActive) this.coach.noteToss(true);
+        if (this._tossReach.active) {
+          this._tossReach.contact(info.snap);
+          this._tossReachDone();
+        }
       }
       const k = kmh(speed);
       this._lastServeKmh = k;
@@ -1480,6 +1511,11 @@ export class TennisGame {
       return;
     }
     if (a.type !== 'hit') return;
+    if (this._windDown >= 0 && this.state === 'live' && side === FAR && this.lastHitBy === NEAR) {
+      // the warm-up lesson winds the rally down (windDown): the partner plays that many more, then lets your ball go
+      if (this._windDown === 0) return;
+      this._windDown--;
+    }
     const servingNow = (this.state === 'toss' || this.state === 'ready') && this.server === side && this.mode !== 'rally';
     const feeding = this.mode === 'rally' && (this.state === 'ready' || this.state === 'toss') && side === FAR;
     if (!(this.state === 'live' || servingNow || feeding)) return;
@@ -1581,6 +1617,7 @@ export class TennisGame {
   }
 
   _enterReady() {
+    this._windDown = -1;
     this._setState('ready');
     this.ball.stop();
     this.ballHeld = this.server;
@@ -1617,7 +1654,19 @@ export class TennisGame {
   }
 
   // Rally practice: the partner feeds a new ball after a short pause.
+  // The warm-up lesson (src/ui/tutorial.js): a step is done, so the
+  // practice partner (rally practice; serve practice's receiver) ends the
+  // rally kindly: it plays `shots` more of your balls, then lets the next one
+  // go (it is yours: the point ends as any other, the next feed or serve
+  // comes). Only in practice, only while a rally is on.
+  windDown(shots = 0) {
+    if ((this.mode !== 'rally' && this.mode !== 'serve') || this.state !== 'live') return false;
+    this._windDown = Math.max(0, shots | 0);
+    return true;
+  }
+
   _enterRallyReady(first = false) {
+    this._windDown = -1;
     this._setState('ready');
     this.server = FAR;
     this.serveSide = 'deuce';
@@ -1924,6 +1973,7 @@ export class TennisGame {
               this.coach.noteToss(false); // two in a row: the next one floats slower (coach.js)
               this._coachDiag();
             }
+            if (this._tossReach.active) this._tossReachDone();
           }
           this._emit({ type: 'tossRetry', by: this.server });
           if (this.server !== NEAR || !this.nearIsHuman) {

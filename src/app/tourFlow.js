@@ -50,7 +50,7 @@
 import { EVENTS, eventById, matchKeyOf, tournamentKeyOf, TOURNAMENT_KEY } from '../game/tournament.js';
 import { NEAR } from '../core/constants.js';
 import { keepsBests } from './sessionChoices.js';
-import { bracketCard, championCard, preMatchCard, formatIntroCard, endCardFields, nextLine, formatSeen } from '../ui/tournamentCards.js';
+import { bracketCard, championCard, preMatchCard, formatIntroCard, endCardFields, nextLine, formatSeen, EVENT_SHORT } from '../ui/tournamentCards.js';
 
 // The record goes to storage only from a real headset session (never the
 // desktop robot, ?fakexr or a test): the guard main.js's storeTour uses.
@@ -135,7 +135,8 @@ export class TourFlow {
     if (draw) {
       this.d.clearCards();
       const m = t.match();
-      this.showDraw(actions || [['A / X', `Play the ${m.roundName.toLowerCase()}`], MENU], 'play');
+      // (the chips' words are few: the line above them names the round and its light)
+      this.showDraw(actions || [['A / X', 'Play'], MENU], 'play');
     }
     return true;
   }
@@ -206,7 +207,7 @@ export class TourFlow {
     const L = this.tour.lastChampion;
     if (!L) return false;
     const next = EVENTS[EVENTS.indexOf(L.event) + 1];
-    const card = championCard(L, { actions: [['A / X', next ? `Next: ${next.name}` : 'Play a match'], MENU] });
+    const card = championCard(L, { actions: [['A / X', next ? `Next: ${EVENT_SHORT[next.id]}` : 'Play a match'], MENU] });
     this.hold = true;
     this.await = 'champion';
     this.panel = card;
@@ -362,7 +363,7 @@ export class TourFlow {
       this.d.closeMenu();
       // mid-match: a look, then back to it; between matches: the draw, then the match;
       // out: the draw with the way back in; no tournament on (the last champion's): a look
-      if (this.live()) this.showDraw([['A / X', 'Back to the match'], MENU], 'resume');
+      if (this.live()) this.showDraw([['A / X', 'Resume'], MENU], 'resume');
       else if (t.active) this.startMatch({ draw: true });
       else if (t.current && t.current.status === 'lost') this.showDraw([['A / X', 'Play it again'], MENU], 'replay');
       else this.showDraw([['A / X', 'Close'], MENU], 'close');
@@ -448,12 +449,11 @@ export class TourFlow {
   }
 
   // A headset session starts (no lesson): the landing page's pick, else a
-  // tournament in progress offered on its draw ("A / X: continue the
-  // semi-final · B / Y: menu") instead of dropping it silently.
+  // tournament in progress offered on its draw ("Next: semi-final · golden
+  // hour", A / X Continue · B / Y Menu) instead of dropping it silently.
   sessionStart() {
     if (this.pending) return this.startPending();
     if (!this.tour.active || this.d.warmupActive()) return false;
-    const m = this.tour.match();
-    return this.startMatch({ draw: true, actions: [['A / X', `Continue the ${m.roundName.toLowerCase()}`], MENU] });
+    return this.startMatch({ draw: true, actions: [['A / X', 'Continue'], MENU] }); // (the line above: "Next: semi-final · golden hour")
   }
 }

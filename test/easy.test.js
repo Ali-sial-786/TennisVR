@@ -519,7 +519,9 @@ test('the hit eases the drawn ball from your strings onto its path; two unhit fl
   game.events.push({ type: 'tossRetry', by: NEAR });
   presenter._events(game);
   assert.equal(shown.length, 1, 'once');
-  // the snap
+  // the snap (the game's ball where the hit left it: since the round 7 review the hit frame draws it
+  // at the strings, e.position + e.snap, and eases from there to the ball's own place)
+  game.ball.state.position.set(0, 1, 11);
   game.events.push({ type: 'hit', by: NEAR, human: true, serve: false, dead: false, position: V(0, 1, 11), speed: 20, topspin: 0, snap: V(0.3, 0, -0.2) });
   presenter._events(game);
   assert.equal(presenter._snapT, 0, 'from the contact on');
@@ -858,9 +860,11 @@ test('the warm-up on Easy: a first-timer (the novice, no stick) passes the serve
     assert.equal(w.step, 'serve');
     for (const id of ['serve', 'forehand', 'backhand']) {
       let t = 0;
-      // (the classic lesson moves on once the rally a passing hit started is over: round 7's
-      // contact rallies this seed's left-hander 31 shots, ~120 s, with the cooperative partner)
-      while (w.step === id && t < 240) {
+      // (the classic lesson moves on once the rally a passing hit started is over; since the round 7
+      // review the partner lets your next ball go once the step is done (game.windDown): no step
+      // waits for a long rally (round 7's contact rallied this seed's left-hander 31 shots, ~120 s;
+      // now every step here is over in 5-12 s))
+      while (w.step === id && t < 90) {
         frame();
         t += 1 / 72;
       }

@@ -1008,11 +1008,9 @@ export class Presenter {
           const held = !onStrings && !e.snap && !!(e.human && !e.dead && !e.serve && game.nearIsHuman && (feelApplies(game) || game.assist === 'full'));
           if (e.human && game.nearIsHuman && (e.snap || onStrings || held)) {
             // Easy: draw the ball leaving your strings (SNAP)
-            if (onStrings || held) this._snap.subVectors(this._snapFrom, game.ball.state.position);
-            else this._snap.copy(e.snap);
-            // (where the hit frame draws the ball: the flash goes there, on the ball you see)
-            this._snapFrom.copy(game.ball.state.position).add(this._snap);
+            // (the hit frame draws the ball at _snapFrom, the flash there too: on the ball you see)
             if (this._snapFrom.y < BALL.radius) this._snapFrom.y = BALL.radius;
+            this._snap.subVectors(this._snapFrom, game.ball.state.position);
             const v = e.velocity;
             const sp = v ? v.length() : 0;
             if (sp > 1e-6) this._snapDir.copy(v).multiplyScalar(1 / sp);

@@ -195,7 +195,7 @@ test('persistence: per Play style, versioned, clamped, 30 % back to neutral each
     assert.ok(Math.abs(j.shift) <= COACH.maxShift && j.widen >= 1 && j.widen <= COACH.maxWiden, JSON.stringify(junk));
   }
   c.resetAll();
-  assert.deepEqual(c.save().styles, { easy: { bias: 0, widen: 1 }, full: { bias: 0, widen: 1 } });
+  assert.deepEqual(c.save().styles, { easy: { bias: 0, widen: 1, toss: { side: 0, up: 0, fore: 0 } }, full: { bias: 0, widen: 1 } }); // (round 7 review: Easy's float spot, coach.js toss)
 });
 
 test('deterministic: the same events give the same coach (no clock, no randomness)', () => {

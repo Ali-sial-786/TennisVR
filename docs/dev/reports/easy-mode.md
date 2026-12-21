@@ -779,11 +779,173 @@ round 6 only because the take-back's twitch served the float at its apex).
    magnet?** 30 m/s² most of the way, 90 m/s² in the last 0.05 s; for a
    0.9 m miss the ball visibly curves in its last 0.2 s. Ask: did any ball
    seem to swerve? Did hits look like hits?
-2. **The serve.** The float hangs in view; a swing passing it at 0.5-1 m
-   now pulls it at most 0.3 m toward the strings at the hit frame (no
-   teleport), so for ~15 % of serves the ball visibly leaves short of the
-   strings. Ask: does the serve look like you hit it?
+2. **The serve.** (Corrected in the review, below.) As first shipped, the
+   floating toss was *not* still before the hit: the forecast steered the
+   drawn float toward the strings for up to 0.34 s, any way it liked, so the
+   ball you stare at slid 0.33-0.49 m (median; p90 0.60-0.66, max 0.83 m) at
+   up to ~6 m/s, sometimes out, back and out again, and the hit frame then
+   stepped it up to another 0.3 m. Now the drawn float moves at most 9 cm,
+   only in the last 0.08 s, only outward; the step onto the strings is at the
+   hit frame (≤ 0.3 m, the flash on it), and with the coach the real float
+   comes to where you swing. Ask: does the float look still? Does the serve
+   look like you hit it, or does the ball pop onto the racket?
 3. **The timing-biased player.** A player 200+ ms late is caught by the
    timing window, often with nothing to forecast: those hits still step up
    to 0.3 m. The coach moves the window; whether a real late player looks
    "on the strings" is for the owner to say.
+
+## Round 7 review: fixes
+
+An independent reviewer measured the contact feel with probe scripts
+(`scratchpad/r7review-a/`); each item was re-measured, fixed at its root and
+has a test that fails on the round-7 tree and passes now
+(`test/contactFeel.test.js`, "review ..."). Numbers below: the novice through
+the real presenter (`playCell` + a Presenter every step), seed 11, 40 points,
+unless said.
+
+**1a. The floating toss slid toward the racket.** `feelStep` treats your toss
+as a ball coming, and a ball moving < 0.5 m/s could be pushed any way at up
+to 30-90 m/s². Now your own toss (and any ball slower than
+`FEEL.floatSpeed` = 0.5 m/s) is steered by its own law (`_floatStep`): at
+most `FEEL.floatMax` = **0.09 m**, only in the last `FEEL.floatT` = **0.08 s**
+before the forecast contact (a smoothstep to the hit frame, within 90 m/s²),
+**only growing** (a forecast that turns does not swing it back); a contact
+that vanishes holds it `floatHold` = 0.06 s, then it eases back once. Peak
+drawn offset of the float per toss (median / p90 / max, m), before → after:
+
+| | 72 Hz | 90 Hz | 120 Hz |
+| --- | --- | --- | --- |
+| base | 0.34 / 0.60 / 0.78 → 0.083 / 0.086 / 0.088 | 0.33 / 0.60 / 0.83 → 0.089 / 0.090 / 0.090 | 0.49 / 0.64 / 0.80 → 0.087 / 0.090 / 0.090 |
+| seated | 0.47 / 0.65 / 0.67 → 0.083 / 0.085 / 0.090 | → 0.084 / 0.088 / 0.090 | → 0.085 / 0.088 / 0.090 |
+
+No out-back-out in any run (a release after a contact that never came: once,
+at 30 Hz). The step onto the strings is now the hit frame's (≤ `FEEL.jump` =
+0.3 m; the serve's hit-frame discontinuity median ≈ 0.3 m for the base
+novice, whose miss is random).
+
+**1b. The float comes to where you swing (the coach, Easy only).** After
+each serve swing `easyHit.js TossReach` measures where the strings' path
+came nearest the float (the closest approach over each frame of a moving
+head, or the contact's own strings − ball), in the float's own frame (to the
+racket side, up, forward). `coach.js noteServeSwing` keeps the last 3 and
+moves the next float **50 %** of the way to their **median** (one wild swing
+does not move it), within ±0.35 m sideways, **−0.45…+0.35 m** in height (down
+to shoulder height: a sidearm swing's; the brief's −0.25 left the sidearm
+server 0.15 m short), ±0.25 m fore-aft, never < 0.15 m in front, never
+nearer the eyes than 0.45 m, its apex never more than 29.5° above the
+horizon; a lowered float drops that much lower too (`floor`, ≥ 0.45 m). Kept
+in the coach's per-style memory (`styles.easy.toss`, version 2, version 1
+still read; clamped on load, 30 % back to neutral each session; Reset coach
+clears it); only with the coach on. Two new novice variants with a habit
+(`test/helpers/sloppyHuman.js`): **sidearmServer** (a sidearm swing at
+shoulder height, 0.5 m to the side, 0.55 m in front: the float is 0.2 m
+further out and 0.4 m lower than its default) and **lowServer** (swings
+0.3 m below the float's default spot); both swing at their own spot (6 cm
+scatter), not at the ball. Serve practice, coach on, 24 seeds; strings to
+ball at the serve's contact (`assist.snap`, m, median / p90) by serve
+number, before (no adaptation) → after, and the share of serve swings that
+connect:
+
+| variant | 1st | 2nd | 3rd | 5th | 10th | connect |
+| --- | --- | --- | --- | --- | --- | --- |
+| base | 0.47/0.83 → 0.47/0.83 | 0.43/0.74 → 0.41/0.72 | 0.41/1.07 → 0.52/0.74 | 0.46/0.69 → 0.42/0.65 | 0.47/0.84 → 0.34/0.57 | 0.981 → 0.997 |
+| seated | 0.54/0.90 → 0.54/0.90 | 0.61/1.01 → 0.51/0.74 | 0.62/1.10 → 0.59/0.81 | 0.60/0.96 → 0.45/0.68 | 0.58/1.07 → 0.47/0.67 | 0.984 → 0.991 |
+| short | 0.60/0.92 → 0.58/0.92 | 0.51/0.86 → 0.51/0.65 | 0.57/1.11 → 0.57/0.72 | 0.59/0.84 → 0.44/0.87 | 0.60/1.11 → 0.49/0.70 | 0.991 → 0.995 |
+| pusher | 0.48/0.88 → 0.48/0.88 | 0.48/0.63 → 0.48/0.67 | 0.45/0.68 → 0.41/0.65 | 0.48/1.00 → 0.38/0.72 | 0.49/0.97 → 0.31/0.60 | 0.876 → 0.940 |
+| leftHanded | 0.50/0.85 → 0.50/0.85 | 0.49/0.93 → 0.40/0.70 | 0.49/0.66 → 0.40/0.73 | 0.54/0.80 → 0.38/0.67 | 0.36/0.98 → 0.36/0.76 | 0.969 → 0.988 |
+| sidearmServer | 0.91/1.14 → 0.91/1.14 | 0.91/1.11 → 0.58/0.92 | 0.88/1.13 → 0.53/0.72 | 0.75/1.03 → 0.33/0.73 | 0.92/1.14 → 0.45/0.77 | 1.000 → 1.000 |
+| lowServer | 0.87/1.10 → 0.87/1.10 | 0.68/1.12 → 0.32/0.95 | 0.40/1.02 → 0.24/0.65 | 0.80/1.07 → 0.33/0.72 | 0.33/0.91 → 0.35/0.67 | 1.000 → 1.000 |
+
+The target (p90 ≤ 0.2 m by the 5th serve) is **not met**. Two reasons,
+measured: (1) the five standard variants aim at the ball with the novice's
+random 0.3 m per-axis error: a float cannot follow a random miss (it gets
+somewhat better anyway, and connection rises); (2) the habitual servers'
+medians come in (0.75 → 0.33, 0.80 → 0.33 m; single seeds settle at
+0.1-0.2 m), but ~30 % of their converged serves are taken **early**: the
+robot's take-back (and the top of the toss's rise, which Easy may take after
+0.25 s) sweeps past the lowered float and `C.tossClosing` = 0 serves it with
+the strings 0.4-0.8 m away. An experiment that stiffens Easy's toss rule for
+everyone (a head moving within 60° of the ball, `tossClosing` 0.5, and no
+take during the rise) brings the sidearm server to 0.12 / 0.27 m by the 5th
+serve and 0.13 / 0.29 m by the 10th, but the base novice's connection drops
+0.98 → 0.97; it changes Easy's rule for every player, so it is left for a
+decision (and a headset).
+
+**2. The drawn ball under the court.** Nothing floored the steering's
+target, the drawn position or the hit frame (lowest −0.23 to −0.75 m:
+seated, pusher). Now the forecast's target strings, the offset (each
+sub-step: ball y + offset y ≥ the ball's radius), the hit frame's ball and
+the presenter's drawn ball all stay ≥ the ball's radius: lowest drawn centre
+0.034 m in every run.
+
+**3. The steered ball bounced off its mark.** The pre-bounce limit applied
+to the plan's target only, while built-up offset and velocity carried on
+(0.17-0.30 m). Now, with a bounce ahead of the contact, the plan's **end is
+the bounce** (no vertical part, its horizontal part within half of
+`FEEL.bounceY`; on to the miss after it), and an offset easing back is kept
+from landing further than `bounceY` by a velocity change within what the
+sub-step left of 90 m/s² (`_bounce`, its critically damped path predicted;
+the landing prediction, or the ball's flight for a later bounce). Drawn vs
+true ball at the frame of each bounce, max (m): **0.049 / 0.042 / 0.041** at
+72 / 90 / 120 Hz base, 0.056 / 0.041 / 0.044 seated, 0.051 pusher (the round-7
+tree on this measure: 0.17 / 0.18 / 0.19 base; the reviewer's script, up to
+0.5 m, also counted the hit of a ball 0.2 m up as a bounce). Left: a big offset easing
+back after a swing that missed, bounced again after the point: 0.80 m once
+at 45 Hz; at a 100 ms hitch the frame after a bounce shows the drawn ball
+31 ms on (0.24 m). A ball hit down into the court during the hit's ease
+(`SNAP`) has the ease shortened just enough (`snapBeforeBounce`).
+
+**4. Dropped frames.** The presenter now clamps the steering's step like the
+game (`FEEL.maxDt` = `GAME.maxDt` = 1/30 s) and integrates it in sub-steps
+of ≤ 1/72 s; a paused frame (dt 0) changes nothing (the drawn history
+included). Steering acceleration away from bounces, the floor and the float
+(m/s², max): 96 / 130 / 97 / 100 / 92 at 30 / 45 / 72 / 90 / 120 Hz (the
+round-7 tree: 89 / 93 / 97 / 100 / 104); a 100 ms hitch every 7th frame of an
+approach at 72 Hz: 122 overall, 62 on the hitch frames (before: 1283 / 771,
+a bounce 0.67 m off). Offset velocity ≤ 11 m/s in all runs. The synthetic
+test steps a 0.6 m miss at 30-120 Hz, with and without a hitch: the
+acceleration within the bounds, the end within 0.07 m between frame rates.
+
+**5. The flash off the drawn ball.** At the hit frame the flash was at the
+strings' bed point while the ball is drawn within `FEEL.jump` of its
+approach: when that 0.3 m bound binds they were apart (0.33-0.77 m, ~1 %).
+The flash (and the drawn ball) now sit at the hit frame's drawn position on
+every path (on the strings, Easy's held touch, a snap without the racket,
+nothing eased): flash to drawn ball 0.000 m in every run. The sound stays at
+the strings.
+
+**6. Night sky banding.** The night sky's zenith-to-horizon gradient spans
+14 / 8 / 2 levels of 8 bits. The sky shader now adds ±0.5 of the last bit
+of interleaved-gradient noise from `gl_FragCoord` after the colour-space
+conversion, behind `uDither` (no texture, the same program); `setSession`
+turns it on when the gradient spans fewer than 48 levels in every channel
+(`SKY_DITHER`: night only; day 159 / 118 / 47 and golden hour stay
+uDither 0, the branch skipped: the same pixels). The floodlight glow
+(`glow.js`) needs none: an additive halo of up to ~0.4 × its near-white
+colour over ~100 px, about a level a pixel.
+
+**7. The warm-up's rally step.** Once a ball step is done (serve, forehand,
+backhand, Easy's rally), the lesson calls `game.windDown(0)`: in rally or
+serve practice the partner lets your next ball go (the point ends as any
+other: "RALLY n", the next feed). The scripted left-hander's steps now take
+5-12 s (were up to ~120 s); the test's cap is back to 90 s. What a player
+sees: the tick, the partner not returning that ball, then the next card.
+
+**Screens** (72 Hz, first person, serve practice, coach on;
+`scratchpad/shots/r7fix-serve/`): the base novice's 1st serve (the float
+still until the last frames, a ~0.26 m step at the hit frame onto the
+strings, the flash there) and 5th (the float 0.45 m lower: a step of ~0.2 m);
+the sidearm server's 1st (the float 0.4 m above its swing: the ball pops
+0.26 m down at the hit frame) and 5th (the float at its swing: strings 0.16 m
+from the ball, the drawn ball moves 3 cm at the hit frame: it looks hit).
+
+**Tests** (`test/contactFeel.test.js`, +6): the presenter run (toss ≤
+floatMax, only growing; never under the court; bounces within bounceY; the
+flash on the drawn ball) at 72 Hz seated and 90 Hz pusher; the steering at
+30-120 Hz and a 100 ms hitch, the paused no-op, the presenter's clamp; the
+coach's float (50 % to the median, bounds, view, storage, reset, per style);
+the sidearm server in play (coach on vs off: serves 4-6's median halves,
+connection not lower); the night sky's dither; `game.windDown`. Updated:
+the hit-frame test's serve bound (≤ `FEEL.jump`), `test/coach.test.js`
+(the stored toss), `test/easy.test.js` (the warm-up cap back to 90 s).
+

@@ -43,13 +43,22 @@ What follows the format, and how:
   break point as well as the server's game point). This feeds the match
   stats' break-point counts and `onPointOver({breakPoint})`, the opponent's
   reactions.
+- **Set and match points** (review fix 3): `setPointFor` / `matchPointFor`
+  test both sides (they asked `gamePointFor`, which names NEAR first at a
+  no-ad 40-40, so the opponent's match point on a deciding point was never
+  called); `setPointBoth` / `matchPointBoth` say when both hold it (Quick's
+  4-4). With advantage only one side can hold game point: the answers there
+  are the older ones exactly.
 - **The umpire**: "Deuce, deciding point"; Quick's tiebreak "Four all,
-  deciding point"; "Game, set and match to you" after a tiebreak-only match
-  (an umpire says that after a match tiebreak too).
+  deciding point, match point both ways"; "Game, set and match to you"
+  after a tiebreak-only match (an umpire says that after a match tiebreak
+  too).
 - **Pressure captions** (game.js `_pressureCall`): DECIDING POINT; a match /
-  set point that is also a deciding point says whose it is and "DECIDING
-  POINT", one that both players hold (Quick's 4-4) says "DECIDING POINT ·
-  NEXT POINT WINS".
+  set point that is also a deciding point says whose it is (yours or the
+  opponent's) and "DECIDING POINT", one that both players hold (Quick's 4-4)
+  says "MATCH POINT" over "BOTH WAYS · DECIDING POINT". The crowd's set-point
+  roar (`_scorePoint`) reads the same getter, so caption, voice and crowd
+  agree.
 - **Scoreboard**: the side board's tag says TIEBREAK TO 7 / FIRST TO 4 /
   TIEBREAK TO 5; a tiebreak-only match has no set column while it is played
   (the points box is the score) and its points as the column at the end.
@@ -113,31 +122,44 @@ covers the migration and the legacy URL value.
 - **Per match**: the round's format and the event's court, both changeable
   in the menu before (or during: it restarts the match) without touching
   your saved settings; the **time of day** (the other worker's `time`
-  setting, present when I integrated) is overridden per match: semi-finals
-  at golden hour, the final at night; the quarter-final keeps yours.
+  setting, present when I integrated) is set per match: semi-finals at
+  golden hour, the final at night; the quarter-final keeps yours. The draw
+  and the pre-match card say so ("Next: final · night session", "Semi-final
+  · golden hour"), and Sound & display › **Time (this match)** shows and
+  changes the light in use; once you change it during a tournament, that
+  light is kept for its later rounds and for Play it again (`current.time`),
+  your saved Time of day untouched (review fix 10).
 - **The opponent in the game**: `TennisGame` options `farHanded`,
   `farStyle`, `names`, `round`; the presenter rebuilds the far body only
   when the hand or kit changes (`setFarPlayer`, between matches, then
-  `warmGPU`).
-- **Flow in the headset** (main.js "tournament"):
+  `warmGPU`), behind the venue's fade (review fix 14, below).
+- **Flow in the headset** (`src/app/tourFlow.js`, main.js gives it its side
+  effects; the round 7 review's changes are in section 3):
   1. Menu › Match › **Tournament** (the row's value: "Semi-final vs Okafor",
      "Replay: …", or "Club Open · win a trophy"), or the landing page's pick
      (starts when you press Enter VR, after the lesson on a first session).
-  2. **The draw** (a panel, below) with "A / X Play the match · B / Y Menu";
+  2. **The draw** (a panel, below) with your next match and its light under
+     it ("Next: semi-final · golden hour") and "A / X Play · B / Y Menu";
      the game is held until A / X.
-  3. **The pre-match card**: "Quarter-final · vs G. Halvorsen", opponent and
-     hand, style, format, its rule in a line, court, who serves (the match
-     intro's card style).
+  3. **The pre-match card** (a panel at the draw's sizes): "Semi-final ·
+     golden hour", the event, the opponent and hand, style, format, court,
+     who serves; the first match you ever play in a format adds "How it
+     works" in two lines ("First to 7 points, win by 2" / "Serves: 1, then 2
+     each"). It stays up until A / X, a trigger or your toss (the game waits
+     for your serve anyway; when the opponent serves first the game is held
+     until then).
   4. The match: the side board's tag says the round ("SEMI-FINAL", "FINAL ·
      SET 2", "QUARTER-FINAL · TIEBREAK"); the far name is the entrant's.
-  5. **After a win**: the end screen as "THROUGH TO THE SEMI-FINAL", its
-     facts line "Next: semi-final vs H. Pereira · pusher · Quick: first to
-     4", "A / X Next match · B / Y Menu". **Changed from the brief**: this is
+  5. **After a win**: the end screen as "THROUGH TO THE SEMI-FINAL" under
+     "QUARTER-FINAL · CITY", its facts line "Next: semi-final vs H. Pereira",
+     "A / X Next match · B / Y Menu" (these lines at the panels' 46 px). **Changed from the brief**: this is
      the end screen itself (with the match's stats), not a second card after
      it: one card to act on. A / X shows the updated draw, then the match.
-  6. **After a loss**: "WELL PLAYED", "H. Pereira goes through · your best
-     here: semi-final", "A / X Play it again · B / Y Menu · leave"; the menu's
-     first page has Play it again / Leave tournament. The best round is kept.
+  6. **After a loss**: "WELL PLAYED", "Your best here: semi-final", "A / X
+     Play it again · B / Y Menu"; the menu's first page has Play it again /
+     Leave tournament, and Tournament › View the draw shows the draw with
+     "Lost the semi-final to H. Pereira" and the same two actions. The best
+     round is kept.
   7. **The final won**: the end screen "CHAMPION!" and the **trophy
      moment**: the crowd's big applause twice (existing `audio.crowd`
      cues), the stands' cheer (`world.cheer`), gold sparks bursting high in
@@ -171,10 +193,12 @@ playing --leave--> idle
 playing --(abandon: practice, restart, session end)--> playing (same match, 0-0)
 ```
 
-main.js adds the flow's waits: `tourHold` (a draw or champion panel up, the
-game paused, the panel on real time), `tourAwait` ('play' | 'resume' |
-'champion': what A / X does then), `tourAfter` (the last match's outcome:
-what A / X does on its end screen).
+`src/app/tourFlow.js` adds the flow's waits: `hold` (a panel up, the game
+paused, the panel on real time and shown again while held), `await`
+('play' | 'resume' | 'replay' | 'close' | 'champion' | 'intro': what A / X
+does then), `after` (the last match's outcome: what A / X does on its end
+screen). A tournament game carries `opts.tourKey` (`event:seed:round`); a
+result counts only when it is the tournament's `matchKey`.
 
 ### The record (`localStorage['tennisvr.tournament']`)
 
@@ -182,7 +206,8 @@ what A / X does on its end screen).
 { v: 1,
   current: null | { id, seed, round: 0..2, status: 'playing' | 'lost',
     results: [{ won, text, opp, points: [won, played], aces, winners, minutes }],
-    formats: { qf?, sf?, f? }, surface: null | 'hard' | 'clay' | 'grass' },
+    formats: { qf?, sf?, f? }, surface: null | 'hard' | 'clay' | 'grass',
+    time: null | 'day' | 'golden' | 'night' },  // (review fix 10: the light you chose)
   trophies: { club?: { count, best }, city?: …, national?: …, grand?: … } }
 // best: 0 quarter-final, 1 semi-final, 2 final, 3 champion; no dates
 ```
@@ -193,9 +218,11 @@ to 32 characters, unknown events / formats / courts / keys dropped; results
 must be wins then at most one loss (else `current` is dropped); round and
 status are derived from the results, never trusted; a champion's results
 are no current tournament. **Writes only from a real headset session**:
-`keepsBests(mode, renderer.xr.isPresenting)` (the drill bests' guard), so
-the desktop robot, `?fakexr` and the tests never write it (the screenshot
-scenario checks storage stays empty).
+`storeTournament(storage, tour, mode, renderer.xr.isPresenting)`
+(`src/app/tourFlow.js`, the only path main.js stores through; it applies
+`keepsBests`, the drill bests' guard), so the desktop robot, `?fakexr` and
+the tests never write it (the screenshot scenario checks storage stays
+empty; `test/round7Fixes.test.js` tests the function main.js calls).
 
 ### Styles (`STYLES`) and their evidence
 
@@ -248,9 +275,20 @@ font px × 0.71 × 1.3 / 1024; angle = 2·atan(h / 2d):
 | the event's name | 60 | 54.1 mm | 1.63° |
 
 The test paints both panels through a context that records every font and
-asserts none is under 46 px. The pre-match card uses the match intro's
-card (26 px rows on 0.96 m at 2.2 m: 0.90°) and the end screen its own
-(stats ~1.06°): the existing styles, not 1.2°.
+asserts none is under 46 px. Since the review (fix 11) the **pre-match
+card** is a panel of its own at these sizes (`paintIntro`: rows 48 px,
+headings and chips 46 px, the title 60 px: 1.25-1.63°; it was the match
+intro's 26 px rows on 0.96 m at 2.2 m, 0.90°), and the **end screen's
+tournament lines** (kicker, the next-match line, the A / X and B / Y chips:
+`card.tourLines`, `TOUR_FINAL` in callout.js) are 46 px on its 1024 px
+canvas, 1.3 m at 1.9 m: 1.25° (they were 26-34 px: 0.71-0.92°), the facts
+line in full white. Words are cut to fit (a short event name in the kicker,
+"Play" / "Continue" / "Resume" on the draw's chips with the round and its
+light on the line above them), never a smaller font. The end screen's
+match stats keep their sizes (~1.06°). An ordinary match's card says
+"EXHIBITION MATCH" and its end screen "MATCH OVER" (they read "TennisVR
+Open · Final" before: fix 12); the first ordinary match in a format also
+gets the panel with its explanation (`formatIntroCard`).
 
 Uploads: a panel is painted and uploaded when it starts (the end screen's
 canvas, already on the GPU from warmGPU); a new far body (a left-hander, a
@@ -276,11 +314,54 @@ presenter's end screen for a tiebreak-only final, the trophy moment (+1
 draw, gone after 7 s, two roars), the far body's rebuild; the gracious
 loser; the coach's suggestion pointing to the next event.
 
+`test/round7Fixes.test.js` (16): one or more tests per review finding,
+below.
+
 `tools/shoot.mjs --only tournament` (fake XR through main.js): the Match
 page and its Tournament row, the Tournament page, the draw, the pre-match
-card, the side board's round, a win, a loss, the trophy moment and its
-sparks, the champion panel, the trophy cabinet, and the landing page's
-line from a stored record; flat copies of every panel's canvas.
+card (the format explained), the side board's round, the Tournament page
+mid-match, the restart's and the length's confirm, Time (this match), a
+win, a loss, the draw after the loss, the semi-final's card at golden
+hour, a new session's continue draw, the far body's rebuild timed, the
+trophy moment and its sparks, the champion panel, the trophy cabinet, the
+landing page's line from a stored record and its confirm before another
+event replaces it; flat copies of every panel's canvas.
+
+### Round 7 review fixes
+
+Two reviewers read the round's diff; each finding was re-checked, fixed at
+its root and tested in `test/round7Fixes.test.js` (the flow that was inline
+in main.js is `src/app/tourFlow.js` now, so it can be). In short:
+
+| # | finding | fix |
+| --- | --- | --- |
+| 1 | "Restart match" (or the lesson) after a won match replayed it and recorded it as the next round; after a loss the replay's result was dropped | a tournament game carries `opts.tourKey` (`event:seed:round`); `Tournament.finish(res, key)` records only the current match's; Restart / Play again in a tournament game start the match the tournament is at (`restartMatch`), replay a lost one, or go to a normal match when none is on |
+| 2 | the Tournament page's first row restarted the match in play at 0-0; Length / Mode mid-match dropped it silently | mid-match the first row is **Back to the match** (closes the menu); **Restart this match** confirms; Length (either page) and Mode ask first ("Again to restart" / "Again to leave match" in red, with the value they would take; the second pull applies it) |
+| 3 | Quick: the opponent's set / match point on a deciding point never called | `setPointFor` / `matchPointFor` test both sides; `matchPointBoth`: "MATCH POINT · BOTH WAYS · DECIDING POINT", the umpire "Four all, deciding point, match point both ways" |
+| 4 | the result was recorded with the end screen, 4 s of play after match point: Exit VR / a menu row in between lost it | recorded at the point that ends the match (`presenter.onMatchDecided`, the 'score' event), once |
+| 5 | the warm-up lesson mid-tournament ran on the tournament's game | `startWarmup` leaves the tournament game first (progress kept) |
+| 6 | a landing-page pick silently replaced an unfinished tournament | the page asks ("You are in the semi-final of the City Championship. Start the Club Open instead?", Keep is the default); without the confirm the session continues the current one |
+| 7 | after the trophy the Length / Court rows did nothing | "a tournament game" (`inMatch`) needs a current tournament; a setting or Play again on the final's game goes to a normal match |
+| 8 | Exit VR and back: the tournament silently dropped | a new session with a tournament on starts on its draw: "Next: semi-final · golden hour", A / X Continue · B / Y Menu |
+| 9 | "View the draw" after a loss: a 600 s panel with no way out; a held panel could time out and leave the game held with nothing on screen | after a loss: A / X Play it again · B / Y Menu; every held panel has both; a held panel is shown again (`tick`) whenever it is gone and the menu is closed |
+| 10 | the semi-final's golden hour and the final's night unexplained; Time of day showed the saved value | named on the draw and the pre-match card; **Time (this match)** on Sound & display shows and changes the light in use, kept for the rest of the tournament (`current.time`), your saved one untouched |
+| 11 | the pre-match card at 0.90°, 7 s, nothing held; the end card's tournament lines 0.71-0.92° | both at the panels' 46 px (1.25°); the pre-match card stays until A / X, a trigger or your toss (held when the opponent serves first); the first match in a format explains it (`FORMAT_EXPLAIN`, `localStorage['tennisvr.formatsSeen']`) |
+| 12 | an ordinary match's cards read "TennisVR Open · Final" | "EXHIBITION MATCH", "MATCH OVER" |
+| 13 | the write guard's test only unit-tested `keepsBests` | `storeTournament(storage, tour, mode, presenting)` is what main.js stores through; the test runs it |
+| 14 | `setFarPlayer` + `warmGPU` in the 0.15 s fade at each match start | measured (below); now behind the venue's fade, fully dark, and the old body is freed after the new one compiled (no program linked again) |
+| 15 | Exit VR inside that fade left the night / golden venue on the desktop page | `venueSetter` (`src/app/venue.js`): the newest call wins, the session's end cancels a pending change |
+| 16 | the big venue screens do not show the round | not changed: the big board draws only the two score rows (scoreboard.js) and the stadium's screens are a baked atlas (src/world): no one-line hook; the side board's tag has it |
+
+**Fix 14, measured** in the fake-XR page (headless Chromium, software GL,
+`?debug` profile): building a new far body took 12-17 ms and `warmGPU`'s
+compile 2-7 ms with one program linked each time (the old body's
+`dispose()` freed the shared program first), 30-40 ms in all with the 2D
+page's buffer draw, 18 vertex buffers and 2 textures uploaded. A headset is
+slower still. Now (`__tvr.farLog`, the scenario fails otherwise): the
+rebuild runs inside the venue's fade when it is fully dark (opacity 1 in
+both measured runs), 34.7 and 19.8 ms, no program linked; a dropped frame
+there is a black one. Spreading the build over frames (as the startup
+warm-up spreads its uploads) was not needed once it is out of sight.
 
 ### Not done / untested in a headset
 
@@ -288,7 +369,10 @@ line from a stored record; flat copies of every panel's canvas.
   night, whether "A / X" on a panel is discovered without being told.
 - The big venue screens (src/world, another worker's) carry no round name:
   the round is on the side board's tag; the big board shows only the two
-  score rows.
+  score rows (review finding 16: no low-risk hook, left).
+- The pre-match card's hold, the "continue" draw on a new session and the
+  landing page's confirm were seen in the fake headset and the 2D page
+  only.
 - The bracket is a draw sheet (one row a match, round by round), not a
   drawn tree: a tree at >= 1.2° type did not fit 1.3 m.
 - Fast4's "receiver chooses the side" and "lets are played" are not

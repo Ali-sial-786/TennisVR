@@ -114,6 +114,7 @@ export const WARMUP = Object.freeze({
   doneHoldAfter: 1.0, // s the end card is up before a hold of A / X counts (one begun earlier is a skip held over: let go first)
   readS: 1.8, // s the game is held at the start of a ball step
   successS: 1.7, // s the tick shows before the next step
+  windDownShots: 0, // a ball step done: the partner plays this many more of your balls, then lets the next go (game.windDown)
   moveM: 0.8, // m to walk
   turnDeg: 25, // deg to turn
   tipAfter: 2, // failed tries before the tip shows
@@ -134,6 +135,8 @@ const COUNTED = Object.freeze(['move', 'turn', 'serve', 'forehand', 'backhand'])
 const MODE_OF = Object.freeze({ welcome: 'rally', move: 'rally', turn: 'rally', serve: 'serve', forehand: 'rally', rally: 'rally', backhand: 'rally', done: 'rally' });
 // steps the game stands still for (nothing fed, no toss)
 const HELD = Object.freeze({ welcome: true, move: true, turn: true, done: true });
+// the steps whose success may start a rally (the partner then ends it: game.windDown)
+const WIND_DOWN = Object.freeze({ serve: true, forehand: true, backhand: true, rally: true });
 
 const ACCENT = COLORS.accent;
 const GOOD = COLORS.good;
@@ -488,6 +491,9 @@ export class Warmup {
     this.phaseTime += dt;
     const id = this.step;
     this._safe = isSafe(game);
+    // a ball step is done: the practice partner ends the rally kindly (it lets your next ball go:
+    // game.windDown), so the next step never waits for a long rally to end (round 7 review)
+    if (this.phase === 'success' && !this._woundDown && WIND_DOWN[id] && game && game.windDown) this._woundDown = game.windDown(WARMUP.windDownShots);
 
     if (this.phase === 'try') {
       if (this.lesson === 'easy') {
@@ -551,6 +557,7 @@ export class Warmup {
     this._tipTime = 0;
     this._anchored = false;
     this._hitThisBall = false;
+    this._woundDown = false;
     const id = this.step;
     this.actions.setMode?.(MODE_OF[id]);
     if (id === 'forehand') this.actions.feedSide?.(1);

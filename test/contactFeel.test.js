@@ -11,7 +11,7 @@ import { installFakeDom } from './helpers/fakeDom.js';
 import { ALLOC_FLAGS } from './helpers/allocFlags.js';
 import { playCell, summarizeCell } from './helpers/assistStats.js';
 import { NoviceHuman, NOVICE_VARIANTS } from './helpers/sloppyHuman.js';
-import { TennisGame } from '../src/game/game.js';
+import { TennisGame, GAME } from '../src/game/game.js';
 import { HumanShell, AUTO_MOVE } from '../src/game/humanShell.js';
 import { ASSIST } from '../src/game/assist.js';
 import { EasyHit } from '../src/game/easyHit.js';
@@ -37,6 +37,11 @@ const pctl = (a, q) => {
 // (D(N-1) - D(N-2)))|, and where the hit frame drew it against the drawn strings.
 function feelRun(opts) {
   const recs = [];
+  // the round 7 review's measures: per toss, the drawn ball's offset frame by frame while it is steered;
+  // the lowest the drawn ball went; at each bounce the drawn ball against the true one; at each of your
+  // hits the flash against the drawn ball
+  const M = { tosses: [], minY: Infinity, bounce: [], flash: [] };
+  let toss = null;
   const camera = new THREE.PerspectiveCamera(90, 1, 0.02, 250);
   const tweak = (game) => {
     const p = new Presenter({ scene: new THREE.Scene(), world: fakeWorld(), audio: null, settings: { hand: game.hand, assist: game.assist } });
@@ -55,6 +60,19 @@ function feelRun(opts) {
       const vis = p.ballView.mesh.visible;
       D.push(vis ? p.ballView.mesh.position.clone() : null);
       if (D.length > 4) D.shift();
+      {
+        const d = D.at(-1);
+        const T = game.ball.state.position;
+        if (d && game.ballHeld === null) {
+          M.minY = Math.min(M.minY, d.y);
+          for (const e of evs) if (e.type === 'bounce') M.bounce.push(d.distanceTo(T));
+          if (evs.some((e) => e.type === 'hit' && e.human && !e.dead)) M.flash.push(p.hitFlash.material.uniforms.uCenter.value.distanceTo(d));
+        }
+        const inToss = game.state === 'toss' && game.server === NEAR;
+        if (inToss && !toss) M.tosses.push((toss = []));
+        if (!inToss) toss = null;
+        if (toss && d && p.feel.active) toss.push(d.distanceTo(T));
+      }
       if (pending) {
         recs.push(pending);
         pending = null;
@@ -71,7 +89,7 @@ function feelRun(opts) {
     };
   };
   const S = playCell({ ...opts, player: 'novice', tweak });
-  return { S, recs };
+  return { S, recs, M };
 }
 
 test('the hit frame: the drawn ball no longer jumps onto the strings (the brief: <= 0.15 m p90, <= 0.35 m max), and it is drawn on them', () => {
@@ -86,9 +104,11 @@ test('the hit frame: the drawn ball no longer jumps onto the strings (the brief:
   assert.ok(pctl(d, 0.9) <= 0.15, `groundstrokes: p90 ${pctl(d, 0.9).toFixed(3)} m`);
   assert.ok(Math.max(...d) <= 0.35, `groundstrokes: max ${Math.max(...d).toFixed(3)} m`);
   assert.ok(pctl(d, 0.5) <= 0.06, `groundstrokes: median ${pctl(d, 0.5).toFixed(3)} m`);
-  // the serve: median small, never a jump over FEEL.jump (a wild miss turns short of the strings)
+  // the serve: never a jump over FEEL.jump (a wild miss turns short of the strings). (Since the round 7
+  // review the floating toss hardly moves before the hit, FEEL.floatMax: the hit frame is where it
+  // comes onto the strings; the coach brings the float itself to where you swing, coach.js toss)
   const ds = sv.map((r) => r.disc);
-  assert.ok(pctl(ds, 0.5) <= 0.1 && Math.max(...ds) <= FEEL.jump + 0.05, `serves: median ${pctl(ds, 0.5).toFixed(3)}, max ${Math.max(...ds).toFixed(3)} m`);
+  assert.ok(pctl(ds, 0.5) <= FEEL.jump + 0.01 && Math.max(...ds) <= FEEL.jump + 0.05, `serves: median ${pctl(ds, 0.5).toFixed(3)}, max ${Math.max(...ds).toFixed(3)} m`);
   // drawn ON the drawn strings at the hit frame (the bed: its centre within the FEEL.bed ellipse, a ball's radius off the face)
   const on = g.filter((r) => r.toStrings <= Math.hypot(FEEL.bed[0], FEEL.bed[1]) + BALL.radius + RACKET.stringBed.halfThickness + 0.01).length;
   assert.ok(on / g.length >= 0.95, `on the strings at the hit frame: ${on} of ${g.length}`);
@@ -391,4 +411,235 @@ test('the contact feel allocates nothing per frame: the forecast, the offset, th
   const r = JSON.parse(out.stdout.trim().split('\n').pop());
   assert.ok(r.found > 0, 'the scenario forecasts contacts');
   assert.ok(r.r < 1, `contact feel: ${r.r} B a frame`);
+});
+
+// ------------------------------------------------- the round 7 review's fixes
+
+test('review 1a, 2, 3, 5 through the real presenter: the toss hardly moves, the drawn ball never under the court, it bounces on its mark, the flash on it', () => {
+  for (const [variant, fps] of [['seated', 72], ['pusher', 90]]) {
+    const { M } = feelRun({ assist: 'easy', difficulty: 'rookie', points: 24, seed: 11, variant, fps });
+    const tag = `${variant} ${fps} Hz`;
+    // 1a: your floating toss: at most FEEL.floatMax off, and only growing (no out-back-out; a contact
+    // that never came eases back once). (Before: median 0.33-0.49, p90 0.60-0.66, max 0.83 m, wobbling)
+    const steered = M.tosses.filter((t) => t.length > 0);
+    assert.ok(steered.length >= 5, `${tag}: ${steered.length} tosses steered`);
+    for (const t of steered) {
+      assert.ok(Math.max(...t) <= FEEL.floatMax + 1e-6, `${tag}: a toss drawn ${Math.max(...t).toFixed(3)} m off`);
+      const peakAt = t.indexOf(Math.max(...t));
+      assert.ok(peakAt / fps <= FEEL.floatT + FEEL.floatHold + 2 / fps, `${tag}: it came out over ${peakAt + 1} frames`);
+      let down = false;
+      for (let i = 1; i < t.length; i++) {
+        if (t[i] < t[i - 1] - 1e-6) down = true;
+        else if (down) assert.ok(t[i] <= t[i - 1] + 1e-6, `${tag}: out, back and out again: ${t.map((x) => x.toFixed(3)).join(' ')}`);
+      }
+    }
+    // 2: the drawn ball's centre never under a ball's radius (before: down to -0.51 / -0.75 m)
+    assert.ok(M.minY >= BALL.radius - 1e-9, `${tag}: drawn as low as ${M.minY.toFixed(3)} m`);
+    // 3: at each bounce the drawn ball within FEEL.bounceY of the true one (before: up to 0.17-0.30 m)
+    assert.ok(M.bounce.length >= 100, `${tag}: ${M.bounce.length} bounces`);
+    assert.ok(Math.max(...M.bounce) <= FEEL.bounceY + 0.005, `${tag}: a bounce drawn ${Math.max(...M.bounce).toFixed(3)} m off`);
+    // 5: the flash is where the hit frame draws the ball (before: ~1 % more than 0.3 m apart, up to 0.77 m)
+    assert.ok(M.flash.length >= 40 && Math.max(...M.flash) < 1e-6, `${tag}: the flash up to ${Math.max(...M.flash).toFixed(3)} m off the drawn ball`);
+  }
+});
+
+// A ball coming straight at 12 m/s, a contact forecast 0.3 s ahead 0.6 m to the side and a little low,
+// through ContactFeel.update at a frame rate (and a frame of `hitch` s at `hitchAt`): the offset each frame.
+function steerRun(fps, { hitch = 0, hitchAt = -1, pause = -1 } = {}) {
+  const feel = new ContactFeel();
+  const st = { position: new THREE.Vector3(0.6, 1.0, 6), velocity: new THREE.Vector3(0, 0, 12) };
+  const game = { time: 0, state: 'live', ball: { state: st }, landing: { ready: false } };
+  const tc = 0.3;
+  // (the forecast itself is the tests above: here it is what it would find)
+  feel._forecast = () => {
+    const sc = tc - game.time;
+    if (sc <= 0) return;
+    const f = feel.f;
+    f[FEEL_SLOTS.found] = 1;
+    f[FEEL_SLOTS.sc] = sc;
+    f[FEEL_SLOTS.td] = sc + 0.5 * f[FEEL_SLOTS.dt];
+    f[FEEL_SLOTS.mx] = 0.6;
+    f[FEEL_SLOTS.mx + 1] = -0.15;
+    f[FEEL_SLOTS.mx + 2] = 0;
+  };
+  const rows = [];
+  let k = 0;
+  while (game.time < tc - 1e-9) {
+    let h = k === hitchAt ? hitch : 1 / fps;
+    if (k === pause) h = 0;
+    const g = Math.min(h, FEEL.maxDt); // (the game's step: game.js clamps it)
+    game.time += g;
+    st.position.z += 12 * g;
+    feel.f[FEEL_SLOTS.dt] = h < FEEL.maxDt ? h : FEEL.maxDt; // (as the presenter writes it)
+    const before = feel.offset(new THREE.Vector3());
+    const vb = new THREE.Vector3(feel.f[FEEL_SLOTS.vx], feel.f[FEEL_SLOTS.vx + 1], feel.f[FEEL_SLOTS.vx + 2]);
+    feel.update(true, game, { valid: true }, {}, null, null, 1);
+    const o = feel.offset(new THREE.Vector3());
+    const v = new THREE.Vector3(feel.f[FEEL_SLOTS.vx], feel.f[FEEL_SLOTS.vx + 1], feel.f[FEEL_SLOTS.vx + 2]);
+    rows.push({ k, h, g, o, v, moved: o.distanceTo(before), dv: v.distanceTo(vb), t: game.time });
+    k++;
+  }
+  return rows;
+}
+
+test('review 4: the steering is the same story at 30-120 Hz and through a 100 ms hitch (the game clamps a step to 1/30 s); a paused frame changes nothing', () => {
+  const amax = Math.hypot(FEEL.lateralEnd, FEEL.along) * 1.02;
+  const ends = [];
+  for (const fps of [30, 45, 72, 90, 120]) {
+    for (const hitch of [0, 0.1]) {
+      const rows = steerRun(fps, hitch ? { hitch, hitchAt: Math.round(0.12 * fps) } : {});
+      const tag = `${fps} Hz${hitch ? ' + a 100 ms hitch' : ''}`;
+      for (const r of rows) {
+        // bounds: the offset never past the miss, its acceleration within the bounds (over the game's step)
+        assert.ok(r.o.length() <= Math.hypot(0.6, 0.15) + 0.06, `${tag}: offset ${r.o.length().toFixed(3)} m`);
+        assert.ok(r.dv / r.g <= amax, `${tag}: ${(r.dv / r.g).toFixed(0)} m/s^2 at frame ${r.k}`);
+        assert.ok(r.v.length() <= 5, `${tag}: ${r.v.length().toFixed(2)} m/s`);
+      }
+      const last = rows.at(-1).o;
+      ends.push(last.x);
+      // it came onto the strings all the same
+      assert.ok(last.x > 0.45, `${tag}: ${last.x.toFixed(3)} of 0.6 m at the contact`);
+    }
+  }
+  assert.ok(Math.max(...ends) - Math.min(...ends) < 0.12, `the frame rate changes little: ${ends.map((x) => x.toFixed(2)).join(' ')}`);
+  // paused (dt 0): a no-op
+  const feel = new ContactFeel();
+  feel.f[FEEL_SLOTS.dt] = 0;
+  feel.f[FEEL_SLOTS.ox] = 0.2;
+  feel.f[FEEL_SLOTS.vx] = 1.5;
+  feel.f[FEEL_SLOTS.on] = 1;
+  const snap = Array.from(feel.f);
+  const st = { position: new THREE.Vector3(0, 1, 6), velocity: new THREE.Vector3(0, 0, 12) };
+  feel.noteDrawn(new THREE.Vector3(0, 1, 6));
+  feel.update(true, { time: 1, state: 'live', ball: { state: st }, landing: { ready: false } }, { valid: true }, {}, null, null, 1);
+  assert.deepEqual(Array.from(feel.f), snap, 'nothing moved');
+  assert.equal(feel.d[6], 0, 'the drawn history kept');
+  // the presenter writes the clamped step
+  const game = new TennisGame({ seed: 2, assist: 'easy' });
+  const p = new Presenter({ scene: new THREE.Scene(), world: fakeWorld(), audio: null, settings: { hand: 'right', assist: 'easy' } });
+  p.setGame(game);
+  p.update(0.1, new THREE.PerspectiveCamera(90, 1, 0.02, 250), null);
+  assert.equal(p.feel.f[FEEL_SLOTS.dt], FEEL.maxDt);
+  assert.equal(FEEL.maxDt, GAME.maxDt);
+});
+
+test('review 1b: the coach brings the float to where you serve (50 % a serve of the way to the median of your last swings), bounded, in view, remembered per Play style', async () => {
+  const { Coach, COACH } = await import('../src/game/coach.js');
+  const H = ASSIST.easy.hang;
+  const c = new Coach();
+  // a swing 0.2 m further out to the side and 0.2 m low: half-way there, then most of the way
+  c.noteServeSwing(0.2, -0.2, 0, H);
+  assert.ok(Math.abs(c.toss[0] - 0.1) < 1e-9 && Math.abs(c.toss[1] + 0.1) < 1e-9, `${[...c.toss]}`);
+  for (let i = 0; i < 4; i++) c.noteServeSwing(0.2 - c.toss[0], -0.2 - c.toss[1], 0, H);
+  assert.ok(Math.abs(c.toss[0] - 0.2) < 0.02 && Math.abs(c.toss[1] + 0.2) < 0.02, `converged: ${[...c.toss].map((x) => x.toFixed(3))}`);
+  // one wild swing among them does not move it (the median of the last 3)
+  const before = [...c.toss];
+  c.noteServeSwing(-0.9, 0.9, 0.5, H);
+  assert.ok(Math.hypot(c.toss[0] - before[0], c.toss[1] - before[1], c.toss[2] - before[2]) < 0.01, 'a wild swing ignored');
+  // the table the game tosses with
+  const h = c.hangCfg(H);
+  assert.ok(h !== H && Math.abs(h.side - (H.side + c.toss[0])) < 1e-9 && Math.abs(h.aboveEyes - (H.aboveEyes + c.toss[1])) < 1e-9);
+  // bounded: way up, out, back, behind: the box, the view (its apex at most toss.maxDeg up), never behind or near the eyes
+  const b = new Coach();
+  for (let i = 0; i < 12; i++) b.noteServeSwing(5, 5, -5, H);
+  const s = H.side + b.toss[0];
+  const u = H.aboveEyes + b.toss[1];
+  const f = H.inFront + b.toss[2];
+  assert.ok(f >= COACH.toss.minFore && Math.hypot(s, u, f) >= COACH.toss.minDist - 1e-9);
+  assert.ok((Math.atan2(u + H.apexAboveContact, Math.hypot(s, f)) * 180) / Math.PI <= COACH.toss.maxDeg + 1e-6, 'its apex in view');
+  for (let i = 0; i < 3; i++) assert.ok(b.toss[i] >= COACH.toss.box[i][0] - 1e-9 && b.toss[i] <= COACH.toss.box[i][1] + 1e-9);
+  // remembered for Easy: stored, clamped, 30 % back toward neutral a session; Reset coach forgets it
+  const saved = JSON.parse(JSON.stringify(c.save()));
+  assert.equal(saved.v, COACH.version);
+  const n = new Coach();
+  n.restore(saved);
+  assert.ok(Math.abs(n.toss[0] - saved.styles.easy.toss.side * 0.7) < 2e-3 && Math.abs(n.toss[1] - saved.styles.easy.toss.up * 0.7) < 2e-3, `${[...n.toss]}`);
+  n.restore({ v: 2, styles: { easy: { bias: 0, widen: 1, toss: { side: 9, up: 'x', fore: -9 } } } });
+  assert.ok(n.toss[0] <= COACH.toss.box[0][1] && n.toss[1] === 0 && n.toss[2] >= COACH.toss.box[2][0]);
+  n.restore({ v: 1, styles: { easy: { bias: 0.1, widen: 1.1 } } }); // (version 1, before the toss: still read)
+  assert.ok(n.memory.easy.bias > 0 && n.toss[0] === 0);
+  c.resetAll();
+  assert.deepEqual([...c.toss], [0, 0, 0]);
+  assert.deepEqual(c.save().styles.easy.toss, { side: 0, up: 0, fore: 0 });
+  // Assisted has no float: the toss stays Easy's
+  c.noteServeSwing(0.2, 0, 0, H);
+  c.setStyle('full');
+  assert.deepEqual([...c.toss], [0, 0, 0]);
+  c.setStyle('easy');
+  assert.ok(c.toss[0] > 0.05, 'Easy\'s comes back');
+});
+
+test('review 1b in play: a sidearm server (habitually 0.2 m further out, 0.4 m lower than the float) with the coach: by the 5th serve the float has come to the swing; without it nothing moves', () => {
+  const run = (coach) => {
+    const snaps = [];
+    let swings = 0;
+    let hits = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const S = playCell({ assist: 'easy', difficulty: 'rookie', points: 1e9, maxMinutes: 3, seed, player: 'novice', variant: 'sidearmServer', mode: 'serve', coach, tweak: (game) => {
+        const step = game.step.bind(game);
+        let n = 0;
+        game.step = (h, inp) => {
+          step(h, inp);
+          for (const e of game.events) if (e.type === 'hit' && e.human && e.serve) (snaps[n++] ||= []).push(e.assist.snap);
+        };
+      } });
+      const sv = S.human.shots.filter((x) => x.kind === 'serve' && (x.hit || x.missed));
+      swings += sv.length;
+      hits += sv.filter((x) => x.hit).length;
+      if (coach === 'off') assert.deepEqual([...S.coach.toss], [0, 0, 0]);
+    }
+    const late = snaps.slice(3, 6).flat();
+    return { first: pctl(snaps[0], 0.5), late: pctl(late, 0.5), n: late.length, connect: hits / swings };
+  };
+  const on = run('on');
+  const off = run('off');
+  assert.ok(on.n >= 12 && off.n >= 12, `${on.n} / ${off.n} serves 4-6`);
+  assert.ok(off.late > 0.6, `without the coach the float stays where it was: the strings ${off.late.toFixed(2)} m off it (median, serves 4-6)`);
+  assert.ok(on.late < 0.5 * off.late, `with it: ${off.late.toFixed(2)} -> ${on.late.toFixed(2)} m (median, serves 4-6)`);
+  assert.ok(on.connect >= off.connect - 0.02, `connection ${off.connect.toFixed(3)} -> ${on.connect.toFixed(3)}`);
+});
+
+test('review 6: the night sky is dithered (+-0.5 of the last bit, from gl_FragCoord, no texture); day and golden hour are not', async () => {
+  const { createSky, skyDither } = await import('../src/world/sky.js');
+  const { SESSIONS } = await import('../src/world/timeOfDay.js');
+  const { SUN_DIR } = await import('../src/world/layout.js');
+  const sky = createSky({ quality: 'high', sunDir: SUN_DIR });
+  assert.equal(sky.uniforms.uDither.value, 0, 'as made (Day)');
+  const want = { day: 0, golden: 0, night: 1 };
+  for (const k of Object.keys(SESSIONS)) {
+    sky.setSession(SESSIONS[k].sky, SESSIONS[k].light.sunDir);
+    assert.equal(sky.uniforms.uDither.value, want[k] ?? skyDither(SESSIONS[k].sky), k);
+  }
+  const fs = sky.mesh.material.fragmentShader;
+  assert.match(fs, /if \(uDither > 0\.0\) gl_FragColor\.rgb \+= \(fract\(52\.9829189 \* fract\(dot\(gl_FragCoord\.xy/);
+  assert.equal((fs.match(/texture2D/g) || []).length, 3, 'no texture fetch added');
+});
+
+test('review 7: the warm-up winds a practice rally down: after windDown(0) the partner lets your next ball go', () => {
+  const game = new TennisGame({ seed: 4, mode: 'match', difficulty: 'rookie', assist: 'easy' });
+  assert.equal(game.windDown(0), false, 'not in a match');
+  const run = (wind) => {
+    const g = new TennisGame({ seed: 7, mode: 'rally', difficulty: 'rookie', assist: 'easy', hand: 'right' });
+    const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right' } });
+    const human = new NoviceHuman({ seed: 77, hand: 'right' });
+    let farAfter = -1;
+    let wound = false;
+    for (let i = 0; i < 72 * 60 && farAfter < 0; i++) {
+      const xr = human.update(dt, g, shell);
+      const inp = shell.update(dt, xr, g);
+      const from = g.events.length;
+      g.step(dt, inp);
+      human.observe(g.events, from);
+      for (let k = from; k < g.events.length; k++) {
+        const e = g.events[k];
+        if (e.type === 'hit' && e.human && !e.dead && !wound) wound = wind ? g.windDown(0) : true;
+        else if (wound && e.type === 'hit' && e.by === FAR) farAfter = 1;
+        else if (wound && e.type === 'decision') farAfter = 0;
+      }
+      g.events.length = 0;
+    }
+    return farAfter;
+  };
+  assert.equal(run(true), 0, 'wound down: the rally ended on your ball');
+  assert.equal(run(false), 1, '(without: the partner plays it back)');
 });

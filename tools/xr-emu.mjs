@@ -766,7 +766,7 @@ const SCENARIOS = {
   async play(browser) {
     // Assisted, not the default Easy: a perfect scripted player never misses on Easy, so its
     // points run to 30+ shots and too few finish in the time given. Easy has its own scenario.
-    const P = await openPage(browser, 'play', `/?nopanel&debug&seed=${SEED + 2}&server=far&assist=full&graphics=quality`, { viewport: PLAY_VIEW, howtoSeen: true });
+    const P = await openPage(browser, 'play', `/?nopanel&debug&seed=${SEED + 2}&server=far&assist=full&matchLength=one&graphics=quality`, { viewport: PLAY_VIEW, howtoSeen: true });
     await P.ev(() => (window.__xremu.script = false));
     await P.enterVR();
     checkSession('play session', await P.facts());

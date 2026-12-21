@@ -282,7 +282,7 @@ export class SloppyHuman extends RobotHuman {
     const el = o.faceEl * DEG + pitchE;
     _n.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
     racketFrame(_n, o.sigma, o.radial, o.uRef, _X, _Y, _Z, _u);
-    const err = new THREE.Vector3(gauss(rng), gauss(rng), gauss(rng)).multiplyScalar(sl.contactSd);
+    const err = new THREE.Vector3(gauss(rng), gauss(rng), gauss(rng)).multiplyScalar(o.contactSd !== undefined ? o.contactSd : sl.contactSd);
     const Pk = Pc.clone().addScaledVector(_n, -R).add(err); // where the string point will pass
     const c = syntheticContact(Pk.clone().addScaledVector(_n, R), _n, o.sigma, _X, _Y, _Z);
     // pivot ~1 m from the strings, perpendicular to the swing
@@ -451,6 +451,14 @@ export class SloppyHuman extends RobotHuman {
 //                     forward and down) / an upward "lob" swing (55-72 deg up),
 //                     not a drive toward the net; chopperLate / lobberLate the
 //                     same 200 ms late on average
+// Round 7 review (the coach moves Easy's float to where you swing: coach.js
+// toss): two servers with a habit, their swing anchored to their body, not
+// to the ball (`serveGroove`: the strings pass this spot, m from the eyes to
+// the racket side / up / forward, as the float comes down to its contact
+// height, with `sd` m of scatter each axis):
+//   sidearmServer     a sidearm swing at shoulder height (0.2 m below the
+//                     eyes), 0.5 m to the side, 0.55 m in front
+//   lowServer         swings 0.3 m below the float's spot (the Play style's)
 // A press that tossed nothing is tried again after `retryPress` s.
 export const NOVICE = Object.freeze({
   ...SLOPPY,
@@ -498,6 +506,9 @@ export const NOVICE_VARIANTS = Object.freeze({
   lobber: { sloppy: { swingShape: 'lob' } },
   chopperLate: { sloppy: { swingShape: 'chop', timingBias: 0.2 } },
   lobberLate: { sloppy: { swingShape: 'lob', timingBias: 0.2 } },
+  // round 7 review: habitual servers (the coach's float placement)
+  sidearmServer: { sloppy: { serveGroove: { kind: 1, side: 0.5, up: -0.2, fore: 0.55, sd: 0.06 } } },
+  lowServer: { sloppy: { serveGroove: { kind: 0, side: 0.3, up: -0.1, fore: 0.75, sd: 0.06 } } },
 });
 
 // The round-6 variants (the coach's measurement; tools/assist-stats.mjs --coach)
@@ -782,12 +793,20 @@ export class NoviceHuman extends SloppyHuman {
   _planServe(game, head) {
     const sl = this.sl;
     const rng = this.rng;
-    const kind = pick(rng, sl.serveShapes);
+    const G = sl.serveGroove;
+    const kind = G ? (pick(rng, sl.serveShapes), G.kind) : pick(rng, sl.serveShapes);
     const want = kind === 0 ? head.y + 0.6 + 0.25 * gauss(rng) : kind === 1 ? 1.45 + 0.2 * gauss(rng) : kind === 2 ? 0.95 + 0.15 * gauss(rng) : 1.25 + 0.2 * gauss(rng);
     let tHit = -1;
     const contact = this._st;
     const hang = game._hang && game._hang.phase !== 'off' && game.tossTimeTo;
-    if (hang) {
+    if (hang && G) {
+      // a habit: as the float comes down to its contact height, through its own spot (not the ball's)
+      tHit = game.tossTimeTo(game._hang.contactY);
+      if (tHit >= 0) {
+        game.tossAfter(tHit, contact);
+        contact.position.set(head.x + this.side * G.side, head.y + G.up, head.z - G.fore);
+      }
+    } else if (hang) {
       tHit = game.tossTimeTo(want);
       if (tHit < 0) tHit = game.tossTimeTo(game._hang.contactY);
       if (tHit >= 0) game.tossAfter(tHit, contact);
@@ -836,6 +855,7 @@ export class NoviceHuman extends SloppyHuman {
       tc: game.time + tHit,
       serve: true,
       shot,
+      contactSd: G ? G.sd : undefined,
     });
     this._fitTakeback(game);
   }

@@ -76,7 +76,8 @@ import { Vignette, FadeScreen } from './player/comfort.js';
 import { alignTrims, measurePlayer } from './player/racketSetup.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
-import { PauseMenu } from './ui/pauseMenu.js';
+import { PauseMenu, COACH_RESET_NOTE } from './ui/pauseMenu.js';
+import { SessionMode, keepsBests } from './app/sessionChoices.js';
 import { Warmup, WARMUP_STORAGE, lessonFor, lessonSeen, markLessonSeen } from './ui/tutorial.js';
 import { buildReport } from './ui/sessionReport.js';
 import { diag } from './game/diag.js';
@@ -158,6 +159,7 @@ function bootStep(label, pct) {
 }
 
 const settings = loadSettings();
+const sessionMode = new SessionMode(settings); // the warm-up's ball machine: this session's mode, not the saved one
 
 // ------------------------------------------------------------- graphics --
 const perfStorage = (() => {
@@ -222,7 +224,10 @@ menu.renderer = renderer; // a hover change uploads only the rows whose look cha
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
-presenter.onDrillBest = (best) => saveJSON(DRILL_BEST_KEY, best); // a new personal best at a round's end (src/game/drill.js)
+// a new personal best at a round's end (src/game/drill.js): kept only from a real headset session (not the robot, not ?fakexr)
+presenter.onDrillBest = (best) => {
+  if (keepsBests(mode, renderer.xr.isPresenting)) saveJSON(DRILL_BEST_KEY, best);
+};
 presenter.renderer = renderer; // the line-call replay renders its view into its own small target
 presenter.scoreboard.renderer = renderer; // a repaint goes up in bands, between points (src/ui/scoreboard.js)
 await bootStep('presenter', 80);
@@ -378,6 +383,7 @@ const _wf = { game: null, head: null, rigYaw: 0, spawning: false, trigger: false
 // Start the lesson (the first session, or the menu's Warm-up lesson).
 function startWarmup() {
   closeMenu();
+  game?.setPracticeTargets(false); // (the serve step's Serve practice: no targets, no counter: one thing at a time)
   presenter.introEnabled = false;
   presenter.callout.clear();
   presenter.hintsEnabled = false; // the lesson teaches the serve
@@ -390,6 +396,7 @@ function startWarmup() {
 function onWarmupEnd(reason) {
   presenter.introEnabled = true;
   presenter.hintsEnabled = true;
+  game?.setPracticeTargets(true);
   if (reason === 'done' || reason === 'skipped') {
     try {
       localStorage.setItem(WARMUP_STORAGE, markLessonSeen(localStorage.getItem(WARMUP_STORAGE), warmup.lesson)); // seen: this lesson, this version
@@ -400,12 +407,9 @@ function onWarmupEnd(reason) {
   if (reason === 'exit' || !game) return;
   presenter.forgetPractice();
   presenter.callout.clear();
-  // the end card's other way on (round 6): hold A / X there for the ball machine
-  if (reason === 'done' && warmup.choice === 'drill' && settings.mode !== 'drill') {
-    settings.mode = 'drill';
-    saveSettings(settings);
-    panel?.refresh();
-  }
+  // the end card's other way on (round 6): hold A / X there for the ball
+  // machine, for this session (the saved mode stays yours: sessionMode)
+  if (reason === 'done' && warmup.choice === 'drill' && sessionMode.useForSession('drill')) panel?.refresh();
   if (game.mode !== settings.mode) game.configure({ mode: settings.mode });
   else game.restart();
 }
@@ -477,11 +481,10 @@ function onMenuAction(id, dir = 1) {
       closeMenu();
       game.restart();
     } else if (r.id === 'resetCoach') {
-      // the coach forgets what it learned, for every Play style (Help & report › Reset coach)
-      game.coach.resetAll();
-      if (game.coachActive) game._coachDiag();
+      // the coach forgets what it learned, for every Play style (Help & report › Reset coach); the feed's pace now too
+      game.resetCoach();
       storeCoach();
-      pause.refresh();
+      pause.setNote(COACH_RESET_NOTE, 'info');
     } else if (r.id === 'resetRacket') {
       for (const k of ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale']) changeSetting(k, DEFAULT_SETTINGS[k]);
       pause.setNote('Racket alignment back to the defaults', 'info');
@@ -492,8 +495,9 @@ function onMenuAction(id, dir = 1) {
 // From the menu: apply, save, re-sync the landing-page panel.
 function changeSetting(key, value) {
   if (value === undefined || value === settings[key]) return;
+  if (key === 'mode') sessionMode.chosen(); // (your own choice: the one to keep)
   applySetting(key, value);
-  saveSettings(settings);
+  saveSettings(sessionMode.toStore());
   panel?.refresh();
   if (key === 'hand' && typeof window.tennisRoles === 'function') window.tennisRoles();
 }
@@ -597,7 +601,10 @@ function applySetting(key, value) {
 
 let panel = null;
 try {
-  panel = bindSettingsPanel(document.getElementById('panel'), settings, (key, value) => applySetting(key, value));
+  panel = bindSettingsPanel(document.getElementById('panel'), settings, (key, value) => {
+    if (key === 'mode') sessionMode.chosen();
+    applySetting(key, value);
+  });
   if (typeof window.tennisRoles === 'function') window.tennisRoles(); // the controls card follows the saved racket hand
 } catch (err) {
   reportError(err);
@@ -1433,6 +1440,7 @@ try {
 
 function onSessionStart() {
   const session = renderer.xr.getSession();
+  audio.prepareEssentials(); // (a session the browser offered before the page was done: the rally's sounds first, now)
   resetXRState();
   sessionStats.reset(); // this session's report starts empty
   camera.near = XR_NEAR;
@@ -1470,6 +1478,7 @@ function storeCoach() {
 
 function onSessionEnd() {
   warmup.stop('exit');
+  if (sessionMode.end()) panel?.refresh(); // (the warm-up's ball machine was this session's: your mode again)
   keepReport();
   storeCoach();
   storePerf();
@@ -1547,7 +1556,7 @@ if (DEBUG) {
       window.__tvr.pausedOn = reason;
     },
     prof: PROF,
-    game: null, world, settings, stats, presenter, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, errorLast: '', lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
+    game: null, world, settings, stats, presenter, audio, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, errorLast: '', lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
     // the Session report (and what feeds it), the overlay pause, a throwing frame for tests (?debug only)
     diag, sessionStats, sessionReport, keepReport, onVisibility, vis, errors, openMenu, closeMenu,
     // the frame-rate governors (perf is a fresh snapshot on each read)
@@ -1609,6 +1618,16 @@ if (FAKE_XR) {
 // itself; three then requests the 'local-floor' space, which Quest Browser
 // always grants for immersive-vr. No hand tracking is requested: hands are
 // ignored by XRInput anyway.
+// The sounds a rally needs (src/audio/audio.js ESSENTIAL: racket, bounces,
+// net, the umpire's cues, the drill's chimes) are made before the Enter VR
+// button exists, in slices with the page painted between (round 6 review: in
+// a session synthesis gets nothing in a rally and 2 ms between points, so a
+// quick Enter VR could start the first rally with banks still missing:
+// silence). ~0.3 s on a desktop; the crowd and the rest follow in idle time.
+for (let i = 0; !audio.essentialsReady && i < 400; i++) {
+  audio.prepareEssentials(24);
+  await bootStep('sounds', 90);
+}
 const slot = document.getElementById('vr-slot');
 let vrButton = null;
 if (slot) {

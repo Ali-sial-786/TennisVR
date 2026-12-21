@@ -99,6 +99,12 @@ const F_VB = 17; // the ball's speed
 const F_G1 = 18; // _gap's hand / racket part alone (the block)
 const F_LATE = 19; // C.late, and for a coach's late centre more (test)
 const F_SNAP = 20; // C.snap, and for a coach's centre more (test)
+// m: the most a coach's moved window adds to C.late (how far past your body a
+// late swing may take the ball) and to C.snap (how far the drawn ball may ease
+// onto the strings). The snap is kept short (round 6 review): a ball eased
+// from more than ~C.snap + 0.4 m away reads as pulled back, not hit; the late
+// player's main help is the earlier cue and the slower feed.
+export const COACH_REACH = Object.freeze({ late: 1.0, snap: 0.4 });
 
 // racketPhysics.screwPoseAt at tau = k / K into _p, _q, without a double
 // crossing a call (k, K are small integers).
@@ -362,8 +368,11 @@ export class EasyHit {
     f[F_LATE] = C.late;
     f[F_SNAP] = C.snap;
     if (c0 !== 0) {
-      f[F_LATE] = C.late + (c0 < 0 ? -c0 * vb : 0);
-      f[F_SNAP] = C.snap + Math.abs(c0) * vb;
+      // ... but never more than COACH_REACH further: a ball brought back
+      // from well behind you stops reading as a hit
+      const extra = Math.abs(c0) * vb;
+      f[F_LATE] = C.late + (c0 < 0 ? Math.min(extra, COACH_REACH.late) : 0);
+      f[F_SNAP] = C.snap + Math.min(extra, COACH_REACH.snap);
     }
     const reach = 1.6 + vb * (C.window + Math.abs(c0) + dt);
     if (_hc.distanceToSquared(ball.position) > reach * reach) {
@@ -831,6 +840,15 @@ export class TimingProbe {
 
   get active() {
     return this._m[T_ON] > 0;
+  }
+
+  // Nothing followed (a restart, a new mode): the last ball is forgotten.
+  reset() {
+    this._m[T_ON] = 0;
+    this._m[T_TB] = -1;
+    this._m[T_END] = -1;
+    this.err = NaN;
+    this.peak = 0;
   }
 
   // A new opponent ball.

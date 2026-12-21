@@ -143,7 +143,8 @@ export class Coach {
     this.reset();
     if (m) {
       this.prior = m.bias;
-      this.shift = clamp(m.bias, -COACH.maxShift, COACH.maxShift);
+      // (the same formula as a session's: the bias less the dead band, bounded)
+      this.shift = shiftFor(m.bias);
       this.bias = m.bias;
       this.widen = m.widen;
     }
@@ -184,7 +185,7 @@ export class Coach {
       this.bias = k % 2 ? v[(k - 1) / 2] : 0.5 * (v[k / 2 - 1] + v[k / 2]);
     }
     const b = this._nErr >= C.minSwings ? this.bias : this.prior;
-    const target = clamp(b > C.dead ? b - C.dead : b < -C.dead ? b + C.dead : 0, -C.maxShift, C.maxShift);
+    const target = shiftFor(b);
     const d = clamp(target - this.shift, -C.shiftRate, C.shiftRate);
     if (d !== 0) {
       this.shift += d;
@@ -194,14 +195,19 @@ export class Coach {
   }
 
   // An opponent's ball you could play is over: returned (hit) or not.
-  noteBall(hit) {
+  // match: it was a match's ball (only those count toward the point's tally
+  // the suggestions read; a warm-up or ball-machine ball still teaches the
+  // zone and the pace).
+  noteBall(hit, match = true) {
     const C = COACH;
     this._hit[this._iBall] = hit ? 1 : 0;
     this._iBall = (this._iBall + 1) % C.contactN;
     if (this._nBall < C.contactN) this._nBall++;
     this.balls++;
-    this._ptBalls++;
-    if (hit) this._ptHits++;
+    if (match) {
+      this._ptBalls++;
+      if (hit) this._ptHits++;
+    }
     this._sinceWiden++;
     if (this._nBall < C.minBalls) return;
     const rate = this.contactRate;
@@ -265,6 +271,13 @@ export class Coach {
     if (this.serveLevel !== old) this.version++;
   }
 
+  // The point in progress is abandoned (a restart, a new mode): its balls
+  // count for no point.
+  clearPoint() {
+    this._ptBalls = 0;
+    this._ptHits = 0;
+  }
+
   // A point is over (won: you won it).
   notePoint(won) {
     const N = COACH.points;
@@ -278,7 +291,9 @@ export class Coach {
   }
 
   // After a game: a suggestion to move up or down, once a session each, or
-  // null. ctx: {style, difficulty}. Returns {dir: 'up' | 'down', key, sub, style?, difficulty?}.
+  // null. ctx: {style, difficulty, matchOver} (matchOver: that game ended the
+  // match, and the menu's first page offers the next opponent; mid-match the
+  // opponent is on the Match page). Returns {dir: 'up' | 'down', key, sub, style?, difficulty?}.
   afterGame(ctx) {
     const C = COACH;
     if (this._nPt < C.points) return null;
@@ -303,7 +318,8 @@ export class Coach {
       if (i >= 0 && L >= 0 && L < LEVELS.length - 1) {
         this.suggested.up = true;
         const next = LEVELS[L + 1];
-        return { dir: 'up', difficulty: next, key: `Menu › Next opponent › ${LEVEL_LABEL[next]}`, sub: "You're ready for more" };
+        const where = ctx.matchOver ? 'Next opponent' : 'Match › Opponent';
+        return { dir: 'up', difficulty: next, key: `Menu › ${where} › ${LEVEL_LABEL[next]}`, sub: "You're ready for more" };
       }
     }
     if (!this.suggested.down && w < C.down.won && c < C.down.contact) {
@@ -406,3 +422,10 @@ export class Coach {
 }
 
 const round3 = (x) => Math.round(x * 1000) / 1000;
+
+// The window's shift for a timing bias b (s): b less the dead band, at most
+// maxShift either way (a session's notes and a restored style alike).
+function shiftFor(b) {
+  const C = COACH;
+  return clamp(b > C.dead ? b - C.dead : b < -C.dead ? b + C.dead : 0, -C.maxShift, C.maxShift);
+}

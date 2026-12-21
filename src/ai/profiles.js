@@ -634,6 +634,11 @@ export const FEEDING = Object.freeze({
   height: 0.95, // ... at this height (between knee and chest)
   margin: 1.1, // the bounce at least this far inside the lines
   minClear: 0.6, // net clearance of a feed
+  // the first `hits` rally balls of a point (the rally's shots 2-5) are the
+  // cooperative feed: none of the Beginner's own errors (BASE.rookie.human)
+  // and its frame mis-hits x `mishit` (round 6 review: 6.1 % of those balls
+  // were errors against the standard novice on Easy, 3.8 % of them off the frame)
+  calm: Object.freeze({ hits: 2, mishit: 0.4 }),
   errScale: 0.45, // of the Beginner's execution error: it aims with care (its misses come under pressure, and on the balls that undo beginners: BASE.rookie.human)
   serve: {
     speed: [[77, 4], [73, 3]], // km/h, first / second serve (the slow end of 70-95: more time to return it)

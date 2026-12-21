@@ -479,16 +479,18 @@ export class AIPlayer {
 
   // The point is decided: react, stop chasing.
   // Situation (all optional): rally = shots in the point, breakPoint = it
-  // was one, netCord = the deciding ball clipped the tape, overturned = a
-  // challenge overturned the call that decided it.
-  onPointOver({ winner, reason, rally = 0, breakPoint = false, netCord = false, overturned = false } = {}) {
+  // was one, netCord = the deciding ball clipped the tape (and won its
+  // hitter the point), overturned = a challenge overturned the call that
+  // decided it, humanError = a person playing with help (Easy, Assisted) lost
+  // it by their own error (the game says; never in AI vs AI).
+  onPointOver({ winner, reason, rally = 0, breakPoint = false, netCord = false, overturned = false, humanError = false } = {}) {
     this._settle();
     this._cancelSolve();
     this.mode = 'over';
     this._overUntil = this.time + uniformPair(this.rng, AI_TUNING.overTime);
     const won = winner === this.side;
     const r = this.rng();
-    this._react(won, reason, rally, breakPoint, netCord, overturned, r);
+    this._react(won, reason, rally, breakPoint, netCord, overturned, r, humanError);
     this._incoming = false;
     this._planState = 'none';
     if (this._strokeOn && !this._hitDone) this._endStroke();
@@ -501,7 +503,9 @@ export class AIPlayer {
   // The point's reaction (pose.action celebrate / dejected / walk and
   // pose.reaction, the body's variant), from the situation and this
   // player's personality (REACT); r: the point's one random draw.
-  _react(won, reason, rally, breakPoint, netCord, overturned, r) {
+  // humanError: a struggling player's own error won it this point: no show
+  // (a winner of its own or a long rally still gets its reaction).
+  _react(won, reason, rally, breakPoint, netCord, overturned, r, humanError = false) {
     const per = this.prof.personality || 'calm';
     const R = REACT[per] || REACT.calm;
     const fiery = per === 'fiery';
@@ -510,7 +514,9 @@ export class AIPlayer {
     const mine = reason === 'ace' ? won : reason === 'double-fault' ? !won : false;
     let act = 'walk';
     let v = '';
-    if (won) {
+    if (won && humanError && rally < REACT.long) {
+      // (nothing: it turns and walks back)
+    } else if (won) {
       if (netCord) {
         act = 'celebrate';
         v = 'apology'; // a hand up: sorry about that one
@@ -960,7 +966,8 @@ export class AIPlayer {
       // until the server's toss goes up
       if (this._settledAt < 0 && d < 0.05 && pose.velocity.length() < 0.1) this._settledAt = now;
       const b = ctx.ball;
-      const tossed = b && b.velocity.y > 1.0 && b.position.y > 1.3;
+      // (a person's toss: still as soon as it is in the air, Easy's slow float too: ctx.humanToss)
+      const tossed = (b && b.velocity.y > 1.0 && b.position.y > 1.3) || !!ctx.humanToss;
       const A = ADJUST;
       const ph = this._settledAt >= 0 && !tossed && !this._tossWatched ? (now - this._settledAt - A.after) / A.period : -1;
       if (ph > 0) {
@@ -1534,9 +1541,13 @@ export class AIPlayer {
     executeShot(nom, sd, bias, _hs, this.rng, a.velocity, a.spin);
     // the Beginner's own errors (prof.human): the balls that undo beginners
     this._rallyHits++;
-    const hum = p.human && !coop && !this._predServe ? this._humanError(B, pr.incomingKmh, a) : 0;
+    // (feeding a person who plays with help: its first two rally balls - the
+    // rally's shots 2-5 - are the cooperative feed, reliable: none of its own
+    // errors and fewer frame hits; the draws stay in their place in the stream)
+    const calm = this.feeding && this._rallyHits <= FEEDING.calm.hits;
+    const hum = p.human && !coop && !this._predServe ? this._humanError(B, pr.incomingKmh, a, calm) : 0;
     // now and then the ball comes off the frame - more often under pressure
-    const pMis = coop ? 0 : p.mishit * (1 + 1.5 * pressure);
+    const pMis = coop ? 0 : p.mishit * (1 + 1.5 * pressure) * (calm ? FEEDING.calm.mishit : 1);
     const mis = this.rng() < pMis || hum === 2;
     if (mis) mishit(a.velocity, a.spin, this.rng);
     this._fillHit(a, B, s.type, false, pressure + (mis ? 1.5 : 0) + (hum === 1 ? 0.6 : 0), nom);
@@ -1561,7 +1572,7 @@ export class AIPlayer {
   // comfortable height, in the court - overhit long or mis-hit off the
   // frame. Adjusts the launch in `a`. Returns 0 none, 1 netted / long,
   // 2 a frame mis-hit (the caller applies it).
-  _humanError(B, kmhIn, a) {
+  _humanError(B, kmhIn, a, calm = false) {
     const H = this.prof.human;
     const depth = this._sit.incomingDepth;
     let pE = 0;
@@ -1580,6 +1591,7 @@ export class AIPlayer {
     // who sends everything back)
     const n = this._rallyHits - H.impatience.from;
     if (n > 0) pE *= 1 + H.impatience.per * n;
+    if (calm) pE = 0;
     const u = this.rng();
     this.lastHit.humanKind = 0;
     if (u >= pE) return 0;

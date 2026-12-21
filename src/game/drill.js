@@ -47,7 +47,16 @@ export const DRILL = Object.freeze({
   every: 3, // balls before the lit target changes
   interval: Object.freeze({ slow: 5.0, medium: 4.0, fast: 3.2 }), // s from one feed to the next ...
   gap: 0.8, // ... and at least this long after the last ball was decided
-  firstFeed: 2.0, // s after you are in place before the first ball
+  firstFeed: 3.0, // s after you are in place before the first ball (the first time a session, the instruction shows meanwhile: presenter DRILL_INTRO)
+  afterRecentre: 1.0, // s after a re-centre (A / X) before the next ball: the fade is over and you are set
+  // Approach + volley: the ball to volley comes only once you have moved up
+  // (your head inside this many m from the net: about the service line, 6.4 m);
+  // from further back the machine feeds another approach ball and the game
+  // says "Move up to the net" (round 6 review)
+  volleyFrom: 7.0,
+  // a feed never aims closer to a sideline or the baseline than this (m): a
+  // ball you could not play that lands out would be nobody's
+  feedInside: 0.4,
   pace: Object.freeze({ slow: 0.85, medium: 1.0, fast: 1.18 }), // x each pattern's speed
   // the machine: at the far baseline, its mouth this high
   machine: Object.freeze({ x: 0, z: -(HL + 0.8), mouthY: 1.0 }),
@@ -152,8 +161,9 @@ export class Drill {
     this.reset();
   }
 
-  // A new round (same pattern and speed).
-  reset() {
+  // A new round (same pattern and speed). serving: Serve practice (the box's
+  // targets), else the ball machine's.
+  reset(serving = false) {
     this.fed = 0; // balls fed this round
     this.done = 0; // ... and decided
     this.score = 0;
@@ -166,12 +176,27 @@ export class Drill {
     this.paceN = 0; // ... and how many
     this.active = 0; // the lit zone's index
     this.side = 1; // the side the current ball is played from (zones follow it)
-    this.lastResult = null; // {kind: 'target' | 'in' | 'out' | 'miss', points, mult, x, z}
+    this.lastResult = null; // {kind: 'target' | 'in' | 'out' | 'net' | 'miss', points, mult, x, z}
     this.pending = false; // a fed ball not yet decided
     this.over = false;
     this.newBest = false;
     this.serveSide = 'deuce';
+    this.moveUp = false; // the last feed was an approach ball in a volley's place: move up to the net (the game says so)
+    // the targets as the first ball will show them (round 6 review: Serve
+    // practice's boxes and names stayed up until the machine's first feed)
+    this.serving = !!serving;
+    this.active = (this.seed & 1) % 3;
+    if (this.serving) serveZones(this.serveSide, this.zones);
+    else {
+      this.side = (this.pattern === 'backhand' ? -1 : 1) * (this.hand === 'left' ? -1 : 1);
+      zonesFor(this.side, this.zones);
+    }
     this.version++;
+  }
+
+  // Is the next ball of the pattern the one to volley?
+  get volleyNext() {
+    return this.pattern === 'volley' && this.fed % 2 === 1;
   }
 
   configure({ pattern, speed, hand } = {}) {
@@ -227,7 +252,8 @@ export class Drill {
         side = r() < 0.5 ? 1 : -1;
         break;
       case 'volley':
-        kind = n % 2 === 0 ? 'approach' : 'volley';
+        // the ball to volley once you have moved up; from further back another approach ball
+        kind = n % 2 === 0 || player.z > DRILL.volleyFrom ? 'approach' : 'volley';
         break;
       case 'lob':
         kind = 'lob';
@@ -251,7 +277,9 @@ export class Drill {
     } else if (kind === 'volley') {
       const V = FEEDS.volley;
       // past you, to your forehand, bouncing behind you: a ball to volley
-      t.set(player.x + hs * V.side + jitter * 0.5, 0, Math.min(HL - 0.5, player.z + V.ahead));
+      // (inside the singles court: with you out wide it would land out)
+      const lim = HS - DRILL.feedInside;
+      t.set(Math.max(-lim, Math.min(lim, player.x + hs * V.side + jitter * 0.5)), 0, Math.min(HL - 0.5, player.z + V.ahead));
       sol = solveShot({ from, target: t, speed: V.speed * pace, topspin: radPerSec(V.topspin), surface, loft: 'low' }) || solveShotByClearance({ from, target: t, clearance: 0.6, topspin: radPerSec(V.topspin), surface });
     } else {
       const L = FEEDS.lob;
@@ -268,6 +296,7 @@ export class Drill {
     F.spin.copy(sol.spin);
     F.kind = kind;
     F.side = courtSide;
+    this.moveUp = this.pattern === 'volley' && n % 2 === 1 && kind === 'approach';
     // the zones follow the side you play this ball from (a volley: your forehand's)
     this.side = kind === 'volley' ? hs : courtSide;
     this.serving = false;
@@ -324,14 +353,25 @@ export class Drill {
     this.returned++;
   }
 
-  // A fed ball is decided (scored by land(), or missed: no return, net, out).
+  // The fed ball went out or into the net without you touching it: it is
+  // nobody's (no score, the streak stands) and the machine feeds another in
+  // its place (it does not count toward the round).
+  voidBall() {
+    if (!this.pending) return;
+    this.pending = false;
+    this.fed = Math.max(this.done, this.fed - 1);
+    this.version++;
+  }
+
+  // A fed ball is decided (scored by land(), or not: kind 'miss' (no return),
+  // 'net' or 'out' (your return never bounced in the far court)).
   // Returns true when that was the round's last ball.
-  decided(scored) {
+  decided(scored, kind = 'miss') {
     if (!this.pending) return this.over;
     this.pending = false;
     if (!scored) {
       this.streak = 0;
-      this.lastResult = { kind: 'miss', points: 0, mult: 1, x: 0, z: 0, zone: this.active };
+      this.lastResult = { kind: kind === 'net' || kind === 'out' ? kind : 'miss', points: 0, mult: 1, x: 0, z: 0, zone: this.active };
     }
     this.done++;
     if (this.done >= DRILL.balls) {

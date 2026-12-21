@@ -78,7 +78,7 @@ import { HawkEye, HAWK } from '../world/hawkEye.js';
 import { BallTrail, makeClip, syntheticClip } from './review.js';
 import { createBallMachine } from '../world/ballMachine.js';
 import { DrillTargets } from '../world/drillTargets.js';
-import { DrillCounter } from '../ui/drillCounter.js';
+import { DrillCounter, LINE_AGAIN } from '../ui/drillCounter.js';
 import { DRILL } from './drill.js';
 
 export const TONES = Object.freeze({
@@ -128,9 +128,45 @@ export const ZONE = Object.freeze({ reach: 0.85, lead: [0.12, 0.45], ease: 0.04 
 export const CUE = Object.freeze({ lead: 0.45, warm: 0.35, after: 0.15, side: 0.55, ahead: 0.32, miss: 1.6 });
 
 // Easy's contact takes the ball from where it is; the drawn ball starts on
-// your strings and eases onto its true path over SNAP_S (presenter: an
-// offset that decays, nothing else moves).
-export const SNAP_S = 0.12;
+// your strings and eases onto its true path (presenter: an offset that
+// decays, nothing else moves). Round 6 review: the ease takes SNAP.base s for
+// a snap up to SNAP.short m and SNAP.perM s more per m beyond (a long snap
+// does not fly), at least SNAP.lead x the snap along the ball's way out / its
+// speed (the drawn ball then never moves back toward you), at most SNAP.max s
+// (it is on its true path well before the net: ~5 m from your racket at 18
+// m/s). The weight is a smoothstep: the drawn ball leaves the strings at the
+// ball's own speed (no jump on the hit frame) and joins its path without a
+// kink. And it is never drawn behind the strings along its way out (a ball
+// too slow for the ease is held at them).
+export const SNAP = Object.freeze({ base: 0.12, short: 0.4, perM: 0.15, lead: 1.5, max: 0.3 });
+export const SNAP_S = SNAP.base;
+// The ease's length (s) for a snap of `len` m, `along` m of it along the
+// ball's way out, the ball leaving at `speed` m/s.
+export function snapEaseTime(len, along = 0, speed = 0) {
+  const byLen = SNAP.base + SNAP.perM * Math.max(0, len - SNAP.short);
+  const byWay = along > 0 && speed > 0 ? (SNAP.lead * along) / speed : 0;
+  return Math.min(SNAP.max, Math.max(SNAP.base, byLen, byWay));
+}
+// The offset's weight t s after the contact (1 then, 0 from T on).
+export function snapWeight(t, T) {
+  if (!(t < T)) return 0;
+  const x = t > 0 ? t / T : 0;
+  return 1 - x * x * (3 - 2 * x);
+}
+
+// The ball machine (round 6 review): what every ball you were fed came to,
+// as a short caption where a match's line call is (never bigger: the same
+// caption), and the one-line instruction before the first ball of a session's
+// first drill; the round's card and the prompt that stays once it has gone.
+export const DRILL_CALLS = Object.freeze({
+  in: (r) => `IN +${r.points}`,
+  out: () => 'OUT',
+  net: () => 'NET',
+  miss: () => 'MISS',
+  target: (r) => `+${r.points}`,
+});
+export const DRILL_INTRO = Object.freeze({ key: 'Hit into the lit zone', sub: 'B / Y for the menu' });
+export const DRILL_CARD_FOOTER = 'A / X  another round   ·   B / Y › Match › Pattern';
 
 // The challenge prompt's caption (dismissed when the offer ends or is taken).
 export const CHALLENGE_PROMPT = 'CHALLENGE?';
@@ -276,6 +312,8 @@ export class Presenter {
     scene.add(this.counter.mesh);
     this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh];
     this.drillRounds = 0;
+    this.drillIntroShown = false; // the ball machine's instruction, once a headset session (resetSession)
+    this._drillIntroDue = false;
 
     // the big board at the far end shows the score rows of the canvas; the
     // side board (the same texture, no more painting) shows rows and info
@@ -311,7 +349,10 @@ export class Presenter {
     this.zoneGlow = 0; // 0..1, the Assisted "in reach" cue
     this.cueNow = 0; // 0..1, Easy's "swing now" (green)
     this._snap = new THREE.Vector3(); // Easy: the drawn ball's offset onto the strings, easing out
-    this._snapT = 0;
+    this._snapT = -1; // s since the contact (-1: no ease)
+    this._snapDur = SNAP.base; // ... the ease's length (snapEaseTime)
+    this._snapAt = new THREE.Vector3(); // the strings at the contact (where the flash and the sound are)
+    this._snapDir = new THREE.Vector3(); // the ball's way out (unit; zero: unknown)
     this._missedTosses = 0; // your serves in a row that floated down unhit (Easy's hint)
     this._ringVersion = -1;
     this.callout.object3D.name = 'callout';
@@ -376,7 +417,7 @@ export class Presenter {
     this.world.hideLandingRing?.();
     this.zoneGlow = 0;
     this.cueNow = 0;
-    this._snapT = 0;
+    this._snapT = -1;
     this._missedTosses = 0;
     this.ballView.setGlow?.(0);
     this.nearBody.group.visible = !game.nearIsHuman;
@@ -413,6 +454,7 @@ export class Presenter {
   resetSession() {
     this.servesHit = 0;
     this._hintArmed = false;
+    this.drillIntroShown = false;
     const s = this.session;
     s.rallies = s.bestRally = s.serves = s.servesIn = s.bestServeKmh = s.aces = 0;
   }
@@ -472,6 +514,7 @@ export class Presenter {
     this._practiceSnapshot(game);
     this._haptics();
     this._hints(game);
+    this._drillIntro(game);
     if (!this.menuOpen && this._pendingCard && !this.callout.active) {
       const c = this._pendingCard;
       this._pendingCard = null;
@@ -556,11 +599,17 @@ export class Presenter {
       if (game.nearIsHuman) pos = game.toss.ballPosition(_bp);
       else if (game.nearAI.pose.ballInHand) pos = this.nearBody.tossHand(_bp);
     } else if (game.ballHeld === FAR && game.far.pose.ballInHand) pos = this.farBody.tossHand(_bp);
-    // Easy: just after your contact the drawn ball eases from your strings onto its path (SNAP_S)
-    if (this._snapT > 0 && pos && game.ballHeld === null) {
-      this._snapT = Math.max(0, this._snapT - dt);
-      const u = this._snapT / SNAP_S;
-      pos = _bp.copy(pos).addScaledVector(this._snap, u * u);
+    // Easy: just after your contact the drawn ball eases from your strings onto its path (SNAP)
+    if (this._snapT >= 0 && pos && game.ballHeld === null) {
+      const w = snapWeight(this._snapT, this._snapDur);
+      if (w > 0) {
+        pos = _bp.copy(pos).addScaledVector(this._snap, w);
+        // never behind the strings along its way out
+        const D = this._snapDir;
+        const back = (pos.x - this._snapAt.x) * D.x + (pos.y - this._snapAt.y) * D.y + (pos.z - this._snapAt.z) * D.z;
+        if (back < 0) pos.addScaledVector(D, -back);
+        this._snapT += dt;
+      } else this._snapT = -1;
     }
     this.ballView.update(pos, spin, dt, !!pos);
     this._record(game);
@@ -702,7 +751,8 @@ export class Presenter {
   // The drill's visuals follow the game (uniform writes and visibility only).
   _drillView(game) {
     const drill = game.mode === 'drill' && game.nearIsHuman;
-    const targets = drill || (game.mode === 'serve' && game.nearIsHuman);
+    // (Serve practice's targets: not while the warm-up teaches the serve, game.practiceTargets)
+    const targets = drill || (game.mode === 'serve' && game.nearIsHuman && game.practiceTargets !== false);
     if (this.machine.visible !== drill) this.machine.visible = drill;
     if (this.targets.mesh.visible !== targets) this.targets.mesh.visible = targets;
     if (this.counter.mesh.visible !== targets) this.counter.mesh.visible = targets;
@@ -711,7 +761,9 @@ export class Presenter {
     const D = game.drill;
     this.targets.now[0] = this.time;
     this.targets.sync(D);
-    this.counter.set(D.score, D.streak > 1 ? D.multiplier : 1, drill ? Math.min(DRILL.balls, D.fed) : D.inCourt, drill ? DRILL.balls : Math.max(D.inCourt, game.stats.serves), D.best[D.pattern] || 0);
+    // (the round over: the prompt for another stays on the board; Serve practice: no ball-machine best)
+    const line = drill ? (game.state === 'drillOver' ? LINE_AGAIN : 1 + D.active) : 4 + D.active;
+    this.counter.set(D.score, D.streak > 1 ? D.multiplier : 1, drill ? Math.min(DRILL.balls, D.fed) : D.inCourt, drill ? DRILL.balls : Math.max(D.inCourt, game.stats.serves), drill ? D.best[D.pattern] || 0 : 0, line, !drill);
   }
 
   _sunShadow(body) {
@@ -820,15 +872,24 @@ export class Presenter {
           // your groundstrokes and volleys on the speed display (serves come
           // from 'serveSpeed', for either player)
           if (e.human && !e.serve && !e.dead && game.nearIsHuman) this.speedBoard.set(shotReadout(kmh(e.speed), e.topspin));
+          // where the racket met it: the strings (Easy takes the ball from where it
+          // was, up to a metre and more away: the flash and the "pock" come from the racket)
+          this._snapAt.copy(e.position);
+          if (e.snap) this._snapAt.add(e.snap);
           if (e.human && game.nearIsHuman && e.snap) {
-            // Easy: the ball was taken from where it was: draw it leaving your strings (SNAP_S)
+            // Easy: draw the ball leaving your strings (SNAP)
             this._snap.copy(e.snap);
-            this._snapT = SNAP_S;
+            const v = e.velocity;
+            const sp = v ? v.length() : 0;
+            if (sp > 1e-6) this._snapDir.copy(v).multiplyScalar(1 / sp);
+            else this._snapDir.set(0, 0, 0);
+            this._snapDur = snapEaseTime(e.snap.length(), e.snap.dot(this._snapDir), sp);
+            this._snapT = 0;
           }
-          if (e.human && game.nearIsHuman) this.hitFlash.fire(e.position, e.speed, flashKind(e));
+          if (e.human && game.nearIsHuman) this.hitFlash.fire(this._snapAt, e.speed, flashKind(e));
           // the split-step cue (setting splitCue): a faint tick in your off hand as the opponent hits
           else if (this.splitCue && e.by === FAR && !e.dead && game.nearIsHuman) this._pulse(this._handName === 'left' ? 'right' : 'left', SPLIT_CUE.intensity, SPLIT_CUE.ms);
-          this.audio?.hit(e);
+          this.audio?.hit(e, e.snap ? this._snapAt : null);
           break;
         case 'haptic':
           this.counters.haptics++;
@@ -904,8 +965,10 @@ export class Presenter {
           if (e.result && e.result.kind === 'target' && e.position) {
             this.targets.hit(e.position.x, e.position.y, e.position.z, this.time, e.result.zone);
             this.audio?.target(e.result.mult);
-            this.counter.set(game.drill.score, game.drill.streak > 1 ? game.drill.multiplier : 1, Math.min(DRILL.balls, game.drill.fed), DRILL.balls, game.drill.best[game.drill.pattern] || 0);
           }
+          if (!e.serve && e.result && game.nearIsHuman) this._drillCall(e.result);
+          break;
+        case 'drillFeed':
           break;
         case 'drillOver':
           this._drillCard(game, e);
@@ -1013,6 +1076,19 @@ export class Presenter {
     if (game.mode === 'serve') s.bestServeKmh = Math.max(s.bestServeKmh, p.bestKmh);
   }
 
+  // What the ball you were fed came to (DRILL_CALLS), as a caption; a soft
+  // sound for one you hit out (the target's chime is the hit's own).
+  _drillCall(r) {
+    const f = DRILL_CALLS[r.kind];
+    if (!f) return;
+    if (r.kind === 'out') this.audio?.drillOut?.();
+    if (!this.calloutsEnabled || this.menuOpen) return;
+    this.counters.calls++;
+    const tone = r.kind === 'target' ? TONES.good : r.kind === 'in' ? TONES.info : r.kind === 'out' ? TONES.out : TONES.bad;
+    const sub = r.kind === 'target' ? (r.mult > 1 ? `TARGET  ×${r.mult}` : 'TARGET') : '';
+    this.callout.show(f(r), { sub, color: tone, seconds: 1.1 });
+  }
+
   _onRestart(e, game = this.game) {
     const p = this._prac;
     const s = this.session;
@@ -1060,6 +1136,23 @@ export class Presenter {
     this._matchStartedAt = this.time;
     this.summaryLine = '';
     if (e.mode === 'match' && game && game.nearIsHuman && this.vr && this.introEnabled) this.showIntro(game);
+    // the ball machine, the first time a session: what to do, before its first ball (_drillIntro)
+    this._drillIntroDue = e.mode === 'drill' && !this.drillIntroShown;
+  }
+
+  // The ball machine's one-line instruction, once a headset session: as the
+  // first round waits for its first ball (DRILL.firstFeed), once the menu has closed.
+  _drillIntro(game) {
+    if (!this._drillIntroDue || this.menuOpen) return;
+    if (game.mode !== 'drill' || !game.nearIsHuman) {
+      this._drillIntroDue = false;
+      return;
+    }
+    if (!this.vr || !this.calloutsEnabled || game.state !== 'ready' || game.paused) return;
+    this._drillIntroDue = false;
+    this.drillIntroShown = true;
+    this.counters.hints++;
+    this.callout.show(DRILL_INTRO.key, { big: true, sub: DRILL_INTRO.sub, color: '#e8f5a8', seconds: 6 });
   }
 
   // The drill's round is over: its summary, waiting for A / X (another round) or B / Y (the menu: another pattern).
@@ -1074,12 +1167,12 @@ export class Presenter {
       rows: [
         ['Score', S.score],
         ['Targets', `${S.targets} of ${S.balls}`],
-        ['Hit %', `${S.hitPct}%`],
+        ['In court', `${S.hitPct}%`],
         ['Best streak', S.bestStreak],
         ['Pace', S.paceKmh > 0 ? `${S.paceKmh} km/h` : '–'],
         ['Personal best', S.best],
       ],
-      footer: this.vr ? 'A / X again  ·  B / Y change pattern' : 'Again in a moment',
+      footer: this.vr ? DRILL_CARD_FOOTER : 'Again in a moment',
       seconds: this.vr ? 60 : 6,
       color: TONES.good,
     });

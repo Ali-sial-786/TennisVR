@@ -529,6 +529,9 @@ const SCENARIOS = {
     await P.resume();
     await P.freezeOn(`(e) => e.type === 'toss' && e.by === 'near'`);
     const toss = await P.ev(() => ({ ball: window.__tvr.game.ball.state.position.toArray(), v: window.__tvr.game.ball.state.velocity.toArray(), haptics: window.__xremu.haptics.slice(-1)[0] }));
+    // (round 6 review) every bank a rally needs exists before the first serve: none left to idle time
+    const banks = await P.ev(() => ({ ready: window.__tvr.audio.essentialsReady, missing: window.__tvr.audio.missingEssentials(), ctx: !!window.__tvr.audio.ctx }));
+    assert(banks.ready && (!banks.ctx || banks.missing.length === 0), `serve: sounds a rally needs missing at the first toss: ${JSON.stringify(banks)}`);
     await P.resume();
     await P.freezeOn(`(e) => e.type === 'hit' && e.human && e.serve`, 120000);
     const sv = await P.ev(() => {
@@ -544,6 +547,10 @@ const SCENARIOS = {
     assert(sv.ball[1] > 2, `serve: contact at height ${sv.ball[1]}`);
     const after = await P.waitFor(`(t) => t.game.stats.points >= 1`, 600000).then(() => P.ev(() => ({ points: window.__tvr.game.stats.points, serves: window.__tvr.game.stats.serves, score: window.__tvr.game.score.snapshot().text })));
     note(`serve: the point finished (${JSON.stringify(after)})`);
+    // no rally sound was asked for before it existed (silence)
+    const heard = await P.ev(() => ({ state: window.__tvr.audio.ctx ? window.__tvr.audio.ctx.state : 'none', missing: window.__tvr.audio.stats.missing, missingEssential: window.__tvr.audio.stats.missingEssential, last: window.__tvr.audio.stats.missingLast }));
+    note(`serve: sounds asked for before they existed: ${heard.missing} (a rally's: ${heard.missingEssential}${heard.last ? `, last ${heard.last}` : ''}; context ${heard.state})`);
+    assert(heard.missingEssential === 0, `serve: a rally sound was missing during play (${JSON.stringify(heard)})`);
     await P.ev(() => window.__xrDevice.activeSession.end());
     await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
     await P.check();

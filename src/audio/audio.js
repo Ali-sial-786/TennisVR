@@ -280,8 +280,20 @@ function jobList(seed) {
   add('applause.big', (r, store) => synthApplause(r, store.grains, 'big'));
   add('vocal.ooh', (r) => synthVocal(r, { kind: 'ooh' }));
   add('effort', variants(5, (r) => synthExhale(r)));
-  return jobs;
+  // the ball machine's "out" (round 6 review): a soft falling third, under the target's chime
+  add('chime.out', (r) => synthChime(r, [587.3, 466.2], 0.11));
+  // (added last, so every other job keeps its seed; the order below is the work's)
+  // what a rally needs first (round 6 review: ESSENTIAL): its banks are made
+  // before the Enter VR button exists (main.js), the rest in idle time
+  for (const j of jobs) j.essential = ESSENTIAL.test(j.name);
+  return jobs.filter((j) => j.essential).concat(jobs.filter((j) => !j.essential));
 }
+
+// The banks a rally can play (racket, bounce, net, wall, the umpire's
+// non-speech cues, the drill's chimes, the menu's click) and the room they
+// ring in. Not essential: the clay slide, steps, the crowd, the breath (a
+// late one is quiet, not wrong).
+export const ESSENTIAL = /^(hit\.|brush$|bounce\.|net\.|wall$|click|mic$|chime\.|beep|room$)/;
 
 // Is x a generator object?
 const isGen = (x) => x && typeof x.next === 'function' && typeof x[Symbol.iterator] === 'function';
@@ -323,10 +335,12 @@ export class GameAudio {
     this.pcm = Object.create(null); // name -> synthesised PCM (dropped once in an AudioBuffer)
     this.buffers = Object.create(null); // name -> AudioBuffer | AudioBuffer[]
     this._jobs = jobList(seed >>> 0);
+    this.essentialNames = this._jobs.filter((j) => j.essential).map((j) => j.name);
     this._job = null;
     this._idle = null;
     this.idleBudget = null; // () => ms for the next idle slice (0: not now); null: SLICE_MS always
-    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0 };
+    // missing: a bank asked for before it existed (silence); missingEssential: one a rally needs (never, once essentialsReady)
+    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '' };
     const auto = prepare ?? (typeof window !== 'undefined' && !this._offline);
     if (auto) this._scheduleIdle();
   }
@@ -338,6 +352,29 @@ export class GameAudio {
   // Every buffer synthesised?
   get prepared() {
     return this._jobs.length === 0 && !this._job;
+  }
+
+  // Every bank a rally needs synthesised (ESSENTIAL; they come first)?
+  get essentialsReady() {
+    if (this._job && this._job.j.essential) return false;
+    return this._jobs.length === 0 || !this._jobs[0].essential;
+  }
+
+  // The essential banks with no buffer yet (once the context exists: tools/xr-emu.mjs checks it at the first serve).
+  missingEssentials() {
+    return this.essentialNames.filter((n) => !this.buffers[n]);
+  }
+
+  // Synthesise what a rally needs, for at most budgetMs (Infinity: all of
+  // it). Returns essentialsReady.
+  prepareEssentials(budgetMs = Infinity) {
+    const t0 = now();
+    while (!this.essentialsReady) {
+      const left = budgetMs - (now() - t0);
+      if (!(left > 0)) break;
+      this.prepare(Math.min(left, 50));
+    }
+    return this.essentialsReady;
   }
 
   // Create (first call) and resume the context. Safe to call repeatedly.
@@ -437,8 +474,9 @@ export class GameAudio {
   // 'strings' | 'frame' | 'throat' | 'handle'; serve; topspin (rad/s, +top /
   // -slice); offCentre (m); human (false: a CPU player, who breathes out on
   // a big shot); stroke ('...Volley', 'overhead'). A hit with no bounce since
-  // the last one is a volley: a punchier block, no brush.
-  hit(e = {}) {
+  // the last one is a volley: a punchier block, no brush. at: where to place
+  // it instead of e.position (Easy's contact: the strings, not the ball).
+  hit(e = {}, at = null) {
     const t0 = this._now();
     if (t0 < 0) return;
     const volley = !e.serve && (!this._bounced || /volley/i.test(String(e.stroke || '')));
@@ -455,7 +493,7 @@ export class GameAudio {
     if (!buf) return;
     const r = this._rng;
     const n0 = this.stats.nodes;
-    const out = this._voice(e.position);
+    const out = this._voice(at || e.position);
     const t = t0 + this._delay;
     // the Play style turned a near miss or a frame touch into this hit: a
     // duller, softer pop than a clean one (the hand feels a dull thud too)
@@ -571,6 +609,17 @@ export class GameAudio {
       const q = this._pick('step.squeak');
       if (q) this._play(q, td, 0.05 * k, 1 + 0.06 * this._rng.sym(), out);
     }
+  }
+
+  // The ball machine: your return landed out (round 6 review). A soft falling
+  // third, not spatial, quieter than the target's chime and far under an
+  // umpire's call (the umpire bus' line-call beep: 0.42 x 0.5 there; this
+  // 0.3 x 0.5 on the UI bus).
+  drillOut() {
+    const t = this._now();
+    if (t < 0) return;
+    const buf = this._pick('chime.out');
+    if (buf) this._play(buf, t, 0.3, 1, this.ui);
   }
 
   // The drill's target hit (round 6): a chime for the streak's multiplier
@@ -1032,7 +1081,12 @@ export class GameAudio {
   // A buffer of a bank, avoiding the variant played last.
   _pick(name) {
     const b = this.buffers[name];
-    if (!b) return null;
+    if (!b) {
+      this.stats.missing++;
+      if (ESSENTIAL.test(name)) this.stats.missingEssential++;
+      this.stats.missingLast = name;
+      return null;
+    }
     if (!Array.isArray(b)) return b;
     if (b.length === 1) return b[0];
     let i = this._rng.int(b.length - 1);

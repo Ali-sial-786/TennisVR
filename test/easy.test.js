@@ -522,7 +522,8 @@ test('the hit eases the drawn ball from your strings onto its path; two unhit fl
   // the snap
   game.events.push({ type: 'hit', by: NEAR, human: true, serve: false, dead: false, position: V(0, 1, 11), speed: 20, topspin: 0, snap: V(0.3, 0, -0.2) });
   presenter._events(game);
-  assert.equal(presenter._snapT, SNAP_S);
+  assert.equal(presenter._snapT, 0, 'from the contact on');
+  assert.equal(presenter._snapDur, SNAP_S, 'a short snap: the base ease');
 });
 
 // ---------------------------------------------------- real-headset robustness

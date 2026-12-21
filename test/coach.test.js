@@ -147,7 +147,11 @@ test('suggestions: ready for more / want more help after a game, from the last 3
     a.noteBall(true);
     a.notePoint(true);
   }
-  assert.equal(a.afterGame({ style: 'full', difficulty: 'rookie' }).key, 'Menu › Next opponent › Club', 'already on Assisted: the next opponent');
+  // already on Assisted: the next opponent, where the menu has it (mid-match the Match page's
+  // Opponent row; once the match is over the first page's Next opponent)
+  assert.equal(a.afterGame({ style: 'full', difficulty: 'rookie' }).key, 'Menu › Match › Opponent › Club', 'mid-match');
+  a.suggested.up = false;
+  assert.equal(a.afterGame({ style: 'full', difficulty: 'rookie', matchOver: true }).key, 'Menu › Next opponent › Club', 'the match over');
   const few = new Coach();
   for (let i = 0; i < 29; i++) few.notePoint(true);
   assert.equal(few.afterGame({ style: 'easy', difficulty: 'rookie' }), null, 'not before 30 points');
@@ -172,12 +176,15 @@ test('persistence: per Play style, versioned, clamped, 30 % back to neutral each
   for (let i = 0; i < 30; i++) c.noteBall(i % 3 === 0);
   const saved = JSON.parse(JSON.stringify(c.save()));
   assert.equal(saved.v, COACH.version);
-  assert.ok(near(saved.styles.easy.bias, 0.3, 1e-3) || saved.styles.easy.bias <= COACH.maxShift + 1e-3);
+  // what is stored is the estimate itself (the median of the last swings: every one 0.3 s late), unclamped
+  assert.equal(saved.styles.easy.bias, 0.3);
   const n = new Coach();
   n.restore(saved);
-  assert.ok(near(n.memory.easy.bias, Math.min(saved.styles.easy.bias, COACH.maxShift) * 0.7, 2e-3), `decayed: ${n.memory.easy.bias}`);
+  // restored: clamped to the shift's bound, then 30 % of the way back to neutral
+  assert.ok(near(n.memory.easy.bias, COACH.maxShift * 0.7, 1e-9), `decayed: ${n.memory.easy.bias}`);
   assert.ok(near(n.widen, 1 + (saved.styles.easy.widen - 1) * 0.7, 2e-3));
-  assert.ok(n.shift > 0.09, 'the next session starts from it');
+  // the next session starts where a session with that bias would be: less the dead band
+  assert.ok(near(n.shift, COACH.maxShift * 0.7 - COACH.dead, 1e-9), `the next session starts from it: ${n.shift}`);
   // the other style is its own
   n.setStyle('full');
   assert.equal(n.shift, 0);

@@ -81,6 +81,8 @@ export const MEASURE_TEXT = 'Stand tall and raise your racket arm straight up â€
 // The VR menu's step for each range setting (the landing panel keeps the
 // finer step of SETTING_OPTIONS).
 export const CONFIRM_S = 4;
+// What the Help page says once Reset coach is confirmed (main.js; as Reset racket's note)
+export const COACH_RESET_NOTE = 'Coach reset: it starts fresh';
 export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm', resetCoach: 'Reset coach? Press again to confirm' });
 
 export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1, sfxVolume: 0.1, crowdVolume: 0.1, voiceVolume: 0.1 });
@@ -168,7 +170,7 @@ export class PauseMenu {
     if (page === 'report' && this.page !== 'report') this._reportFrom = this.page === 'main' ? 'main' : 'help';
     this.page = page;
     this.armed = null;
-    if (page !== 'racket' && page !== 'body') this.note = '';
+    if (page !== 'racket' && page !== 'body' && page !== 'help') this.note = '';
     this._reportKey = '';
     this._build();
   }
@@ -295,6 +297,7 @@ export class PauseMenu {
       }
       if (this.report) items.push({ id: 'page:report', label: 'Session report', nav: true });
       items.push(back);
+      if (this.note) items.push({ id: 'note', kind: 'text', label: this.note, tone: this.noteTone }); // ("Coach reset: it starts fresh")
       m.setTitle(PAGES.help, 'Point and pull the trigger  Â·  B / Y back', '');
     } else if (this.page === 'report') {
       this._reportAt = this.now();

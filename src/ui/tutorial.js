@@ -109,8 +109,9 @@ export const WARMUP = Object.freeze({
   width: 1.0, // m
   canvas: { w: 768, h: 464 },
   // key: the line that says what to do (>= 1.6 deg caps at 1.9 m); body: the rest (~1.06 deg)
-  font: { kicker: 26, title: 42, key: 60, body: 38, action: 34, footer: 30 },
+  font: { kicker: 26, title: 42, key: 60, body: 38, action: 34, footer: 30, choice: 44 },
   skipHoldS: 0.8, // s of holding A / X that skips a step
+  doneHoldAfter: 1.0, // s the end card is up before a hold of A / X counts (one begun earlier is a skip held over: let go first)
   readS: 1.8, // s the game is held at the start of a ball step
   successS: 1.7, // s the tick shows before the next step
   moveM: 0.8, // m to walk
@@ -139,6 +140,16 @@ const GOOD = COLORS.good;
 const TIP = COLORS.warn;
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// The end card's two ways on, in big type on its footer (round 6 review: a
+// hold of A / X there starts the ball machine; it must say so plainly).
+// next: what a trigger starts ("your match against …", "Rally practice", …).
+export function doneChoices(next = '') {
+  const n = String(next || '');
+  if (/^ball machine/i.test(n)) return ['Trigger: ball machine practice'];
+  const play = !n || /^your match/i.test(n) ? 'play a match' : n.toLowerCase();
+  return [`Trigger: ${play}`, 'Hold A / X: ball machine practice'];
+}
+
 // The Easy lesson's words (ctx {hand, next}): a key line each, short.
 export function easyStepText(id, ctx = {}) {
   const off = ctx.hand === 'left' ? 'right' : 'left';
@@ -161,8 +172,8 @@ export function easyStepText(id, ctx = {}) {
       return {
         title: 'That’s it',
         key: 'Ready to play!',
-        body: `B / Y or a stick click: the menu, with Play style and Auto-move. The ${off} stick walks you. Or hold A / X to practise with the ball machine.`,
-        action: 'Pull a trigger to play',
+        body: `B / Y or a stick click: the menu, with Play style and Auto-move. The ${off} stick walks you.`,
+        choices: doneChoices(ctx.next),
         next: ctx.next || '',
       };
     default:
@@ -245,8 +256,8 @@ export function stepText(id, ctx = {}) {
       return {
         title: 'Done',
         key: 'You’re ready',
-        body: `Next: ${ctx.next || 'your match'}. B / Y opens the menu: Play style, Racket setup and this warm-up are there. Or hold A / X: the ball machine.`,
-        action: 'Pull a trigger to play',
+        body: `Next: ${ctx.next || 'your match'}. B / Y opens the menu: Play style, Racket setup and this warm-up are there.`,
+        choices: doneChoices(ctx.next),
       };
     default:
       return { title: '', key: '', body: '' };
@@ -414,6 +425,10 @@ export class Warmup {
     if (!held) {
       this._skipT = 0;
       this._skipArmed = true;
+    } else if (this._skipArmed && this._skipT === 0 && this.step === 'done' && this.stepTime < WARMUP.doneHoldAfter) {
+      // a hold begun before the end card had been up a moment (one held over
+      // from skipping the last step, or a press meant for it): let go first
+      this._skipArmed = false;
     } else if (this._skipArmed) {
       this._skipT += dt;
       if (this._skipT >= WARMUP.skipHoldS) {
@@ -753,7 +768,7 @@ export class Warmup {
         y += F.key + 6;
       }
       y += 62 - (F.key + 6);
-      const room = keys.length > 1 ? 3 : 4; // body lines that fit above the footer
+      const room = t.choices ? 3 : keys.length > 1 ? 3 : 4; // body lines that fit above the footer (the end card's first choice)
       // with a tip, the rest shrinks to its first sentence (read twice already), in the room the tip leaves
       let tipLines = null;
       if (tip) {
@@ -784,7 +799,20 @@ export class Warmup {
     // the action, or the footer
     g.fillStyle = 'rgba(255,255,255,0.06)';
     g.fillRect(3, H - 62, W - 6, 2);
-    if (t.action && !success) {
+    if (t.choices && !success) {
+      // the end card: its ways on in big type (>= 1.2 deg at 1.9 m), the
+      // trigger's above the rule, the hold's on the footer under it, where
+      // the hold bar fills; B / Y is in the text above
+      g.font = `800 ${F.choice}px ${FONT}`;
+      g.fillStyle = ACCENT;
+      const one = t.choices.length === 1;
+      g.fillText(t.choices[0], x, one ? H - 31 : H - 62 - 36, W - 2 * x);
+      if (!one) {
+        bottom = Math.max(bottom, H - 62 - 36 + F.choice / 2);
+        g.fillStyle = '#ffffff';
+        g.fillText(t.choices[1], x, H - 31, W - 2 * x);
+      }
+    } else if (t.action && !success) {
       g.font = `800 ${F.action}px ${FONT}`;
       g.fillStyle = ACCENT;
       g.fillText(t.action, x, H - 31, W - 2 * x - 230);

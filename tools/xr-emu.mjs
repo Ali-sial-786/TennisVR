@@ -539,14 +539,19 @@ const SCENARIOS = {
     const sv = await P.ev(() => {
       const t = window.__tvr;
       const e = t.presenter.racket.matrix.elements;
-      return { ball: t.game.ball.state.position.toArray(), kmh: t.game.ball.state.velocity.length() * 3.6, racket: [e[12], e[13], e[14]] };
+      const la = t.game.lastAssist;
+      return { ball: t.game.ball.state.position.toArray(), kmh: t.game.ball.state.velocity.length() * 3.6, racket: [e[12], e[13], e[14]], assist: t.game.assist, eyes: t.xrShell.headWorld().y, snap: la && la.serve ? la.snap : 0 };
     });
     await P.look(0.9, 0);
     await P.shot('10-serve-contact', `the serve at contact overhead: ball at (${v3(sv.ball)}), ${sv.kmh.toFixed(0)} km/h off the strings`);
     await P.resume();
     note(`serve: the off hand let go at (${v3(toss.ball)}) going up at ${toss.v[1].toFixed(2)} m/s (toss tick ${JSON.stringify(toss.haptics)}); the racket hit it at (${v3(sv.ball)}), ${sv.kmh.toFixed(0)} km/h`);
     assert(toss.v[1] > 2, `serve: the toss left the hand at ${toss.v[1]} m/s upward`);
-    assert(sv.ball[1] > 2, `serve: contact at height ${sv.ball[1]}`);
+    // (round 7) Easy's float hangs ASSIST.easy.hang.aboveEyes (0.2 m) over your eyes, in view: the robot's
+    // overhead meets it there with the strings on it (round 6 passed "> 2 m" only because the take-back's
+    // first twitch served the float from ~1.2 m below, at its apex: snap 1.18 m). Other styles: as before.
+    if (sv.assist === 'easy') assert(sv.ball[1] > sv.eyes + 0.05 && sv.snap < 0.25, `serve (Easy): contact at height ${sv.ball[1]} (eyes ${sv.eyes}), the strings ${sv.snap} m from the ball`);
+    else assert(sv.ball[1] > 2, `serve: contact at height ${sv.ball[1]}`);
     const after = await P.waitFor(`(t) => t.game.stats.points >= 1`, 600000).then(() => P.ev(() => ({ points: window.__tvr.game.stats.points, serves: window.__tvr.game.stats.serves, score: window.__tvr.game.score.snapshot().text })));
     note(`serve: the point finished (${JSON.stringify(after)})`);
     // no rally sound was asked for before it existed (silence)
@@ -1024,7 +1029,9 @@ const SCENARIOS = {
     results.xrCalls = { frames: xf, viewerPose: vpf, getPose: gpf, share: xc1.share };
     note(`XR runtime calls per frame (menu ${xc1.menu ? 'open' : 'closed'}, ${xf} frames): getViewerPose ${vpf.toFixed(2)}, getPose ${gpf.toFixed(2)} (shared viewer pose: ${xc1.share.hits} of ${xc1.share.calls} calls)`);
     assert(xf > 10 && vpf <= 1.01, `XR calls: ${vpf.toFixed(2)} viewer poses a frame (three's own is the only one)`);
-    assert(xc1.menu || gpf <= 2.01, `XR calls: ${gpf.toFixed(2)} getPose a frame with the menu closed (the two grips)`);
+    // (2.1, not 2.01: the session report samples the racket hand's aim on some frames between points,
+    // which is a larger share of the frames on a slow machine; an aim read every frame would give 3 or 4)
+    assert(xc1.menu || gpf <= 2.1, `XR calls: ${gpf.toFixed(2)} getPose a frame with the menu closed (the two grips)`);
     const lk = await P.ev(() => window.__xremuLinks.filter((l) => l.xr));
     note(`shader links since Enter VR: ${lk.filter((l) => !l.emulator).length} by the game, ${lk.filter((l) => l.emulator).length} by the emulator's layers polyfill (its own blit program, not on a headset)`);
     assert(lk.filter((l) => !l.emulator).length === 0, `shaders: the game linked ${lk.filter((l) => !l.emulator).length} programs in the session: ${JSON.stringify(lk.filter((l) => !l.emulator).slice(0, 4))}`);

@@ -53,7 +53,7 @@ import { BALL, NEAR } from '../core/constants.js';
 import { RACKET, HEAD_CENTER_Y, SWEET_SPOT_Y } from '../racket/racketSpec.js';
 import { FUTURE_T, COACH_REACH } from './easyHit.js';
 
-export const FEEL = {
+export const FEEL = Object.freeze({
   horizon: 0.4, // s: the forecast looks this far ahead ...
   step: 1 / 120, // ... in steps of this
   engage: 0.34, // s: the drawn ball starts onto the strings at most this long before the forecast contact
@@ -68,7 +68,7 @@ export const FEEL = {
   endT: [0.12, 0.05],
   bed: [0.12, 0.09], // m: the hit frame draws the ball on the string bed within this of its centre (along the racket, across) ...
   jump: 0.3, // m: ... but never further than this from where its approach was taking it (no teleport: a wild miss turns short of the strings)
-};
+});
 
 const BED = RACKET.stringBed.halfThickness + BALL.radius; // the ball's centre off the strings' plane
 // F slots
@@ -123,6 +123,8 @@ export class ContactFeel {
     // at the forecast's time s
     this._q = new Float64Array(24);
     this.g = new Float64Array(N_G);
+    this._y = new Float64Array([0, 0, HEAD_CENTER_Y, SWEET_SPOT_Y]); // the hand, the zone's end, the head centre, the sweet spot (racket y)
+    this.p = new Float64Array(6); // _apply's step (no double crosses a call)
     this.d = new Float64Array(8); // the drawn ball: 0..2 last frame, 3..5 its velocity, 6: 0 none, 1 position, 2 with velocity
     this.f[F_LAST] = -1;
     this.counts = { forecasts: 0, engaged: 0, released: 0 }; // (tests, stats)
@@ -412,15 +414,17 @@ export class ContactFeel {
     R[15] = _a.x;
     R[16] = _a.y;
     R[17] = _a.z;
-    const off = racket.trims ? racket.trims.offsetMm || 0 : 0;
-    const handY = Math.min(0.19, Math.max(0.02, RACKET.gripOriginY - off / 1000));
-    const zEnd = HEAD_CENTER_Y + C.tipOut;
-    // 0..2 hand, 3..5 zone end, 6..8 head centre, 9..11 sweet spot
+    // 0..2 hand, 3..5 zone end, 6..8 head centre, 9..11 sweet spot (their heights on the racket through
+    // a typed array: a double picked among several in a loop was boxed, 32 B a frame)
+    const Y = this._y;
+    const off = racket.trims && racket.trims.offsetMm ? racket.trims.offsetMm : 0;
+    const hy = RACKET.gripOriginY - off * 0.001;
+    Y[0] = hy < 0.02 ? 0.02 : hy > 0.19 ? 0.19 : hy;
+    Y[1] = HEAD_CENTER_Y + C.tipOut;
     for (let i = 0; i < 4; i++) {
-      const y = i === 0 ? handY : i === 1 ? zEnd : i === 2 ? HEAD_CENTER_Y : SWEET_SPOT_Y;
-      R[i * 3] = O.x + R[12] * y;
-      R[i * 3 + 1] = O.y + R[13] * y;
-      R[i * 3 + 2] = O.z + R[14] * y;
+      R[i * 3] = O.x + R[12] * Y[i];
+      R[i * 3 + 1] = O.y + R[13] * Y[i];
+      R[i * 3 + 2] = O.z + R[14] * Y[i];
     }
     // the racket shoulder, as easyHit.js
     G[G_SH] = head.x - look.z * side * 0.18 - look.x * 0.05;
@@ -435,7 +439,7 @@ export class ContactFeel {
     const out = !!game._outBound;
     const toss = game.state === 'toss';
     // (a swing's follow-through still takes the ball: easyHit's `follow`)
-    let hotEnd = game.easy && game.easy.swinging ? game.easy.hotUntil - now : -1;
+    let hotEnd = game.easy && game.easy.swinging ? game.easy._hotUntil - now : -1; // (the field: a getter returning a double boxes it)
     const speed0 = Math.sqrt(_b.x * _b.x + _b.y * _b.y + _b.z * _b.z);
     const blockable = !toss && !out && !!C.block;
     // a ball nowhere near
@@ -719,7 +723,14 @@ export class ContactFeel {
     const lam = 3 / (tau * tau * tau);
     const kp = lam * (0.5 * tau * dt * dt - (dt * dt * dt) / 6); // the plan's displacement over the step, per unit ZEM
     const kv = lam * (tau * dt - 0.5 * dt * dt); // ... and its velocity change
-    this._apply(st, zx * kp, zy * kp, zz * kp, zx * kv, zy * kv, zz * kv);
+    const P = this.p;
+    P[0] = zx * kp;
+    P[1] = zy * kp;
+    P[2] = zz * kp;
+    P[3] = zx * kv;
+    P[4] = zy * kv;
+    P[5] = zz * kv;
+    this._apply(st);
   }
 
   // No contact ahead: ease the offset back to nothing (critically damped), within the same bounds.
@@ -731,13 +742,27 @@ export class ContactFeel {
     const ay = -k * k * f[F_OX + 1] - 2 * k * f[F_VX + 1];
     const az = -k * k * f[F_OX + 2] - 2 * k * f[F_VX + 2];
     const h = 0.5 * dt * dt;
-    this._apply(st, ax * h, ay * h, az * h, ax * dt, ay * dt, az * dt);
+    const P = this.p;
+    P[0] = ax * h;
+    P[1] = ay * h;
+    P[2] = az * h;
+    P[3] = ax * dt;
+    P[4] = ay * dt;
+    P[5] = az * dt;
+    this._apply(st);
   }
 
-  // Move the offset by the plan's step (dp: its displacement beyond o's own
-  // coasting, dv: its velocity change), the acceleration it means kept
-  // within the bounds across and along the ball's motion.
-  _apply(st, dpx, dpy, dpz, dvx, dvy, dvz) {
+  // Move the offset by the plan's step (this.p: 0..2 its displacement beyond
+  // o's own coasting, 3..5 its velocity change), the acceleration it means
+  // kept within the bounds across and along the ball's motion.
+  _apply(st) {
+    const P = this.p;
+    const dpx = P[0];
+    const dpy = P[1];
+    const dpz = P[2];
+    const dvx = P[3];
+    const dvy = P[4];
+    const dvz = P[5];
     const f = this.f;
     const dt = f[F_DT];
     const v = st.velocity;

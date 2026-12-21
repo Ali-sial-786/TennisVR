@@ -917,20 +917,24 @@ export class MissTracker {
 //
 // Round 7 (docs/dev/reports/easy-mode.md): which motion is the swing. Round 6
 // counted the head's speed TOWARD THE NET, and only while that was over 30 %
-// of it: a sideways chop (across the body, 15-35 deg forward) dropped in and
-// out of it and read ~100 ms early (a 200 ms-late chopper got 19 ms of shift,
-// a late driver 127), and an upward swing counted only its small forward
-// part. Counting the speed in any direction instead picks up the take-back,
-// which a hurried beginner makes as fast as the swing and often sideways or
-// up (measured: the standard novice then read 80 ms early, sd 140 ms). So a
-// frame counts with the head's FULL speed whenever at least TIMING.minFwd of
-// it is toward the net: a drive, a push, a chop across, an upward swing all
-// move somewhat forward through the ball; a take-back moves back or out.
-// Measured (measured - scripted, median / sd): standard -32 / 42 ms, chopper
-// -48 / 101, lobber -28 / 73, 200 ms-late chopper -44 / 36, late lobber -32
-// / 141, late200 -31 / 34 (round 6: -25 / 34; the chopper -109 / 175).
+// of it: right for a drive, but a sideways chop (across the body, 15-35 deg
+// forward) dropped in and out of it and read ~100 ms early (a 200 ms-late
+// chopper got 19 ms of shift, a late driver 127), and an upward swing
+// counted only its small forward part. The speed in any direction picks up
+// the take-back instead (a hurried beginner's is as fast as the swing, often
+// sideways or up: the standard novice then read 80 ms early, sd 140 ms), and
+// the full speed of a drive is noisier than its forward part (sd 42 vs 18
+// ms). So each frame keeps both: the round-6 forward speed, and the full
+// speed whenever at least TIMING.minFwd of it is toward the net (a push, a
+// chop across, an upward swing all move somewhat forward through the ball; a
+// take-back moves back or out). The swing is a DRIVE when, at the full
+// speed's peak, at least TIMING.drive of it is toward the net: then the
+// round-6 measure, unchanged; else the full speed's fastest part.
+// Measured (measured - scripted, median / sd): the standard novice and the
+// late drivers as round 6 (-25 / 28, -25 / 34 ms), the chopper -40 / 101
+// (round 6: -109 / 175), a 200 ms-late chopper -44 / 36 (its window moves).
 // Numbers only (typed arrays): nothing allocates.
-export const TIMING = Object.freeze({ ahead: 0.32, before: 0.5, after: 0.45, follow: 0.35, peakShare: 0.85, ring: 200, minFwd: 0.2 });
+export const TIMING = Object.freeze({ ahead: 0.32, before: 0.5, after: 0.45, follow: 0.35, peakShare: 0.85, ring: 200, minFwd: 0.2, drive: 0.6 });
 
 const T_ON = 0;
 const T_TB = 1; // the ball's moment (game time; -1: not yet)
@@ -945,7 +949,7 @@ const T_DT = 8; // ... and its step
 export class TimingProbe {
   constructor() {
     this._m = new Float64Array(9);
-    this._r = new Float64Array(TIMING.ring * 2); // t, the head's speed when it counts (see the header)
+    this._r = new Float64Array(TIMING.ring * 3); // t, the forward speed (round 6), the full speed when it counts (see the header)
     this.now = new Float64Array(1); // the frame's game time, written before frame() (no double crosses the call)
     this.err = NaN; // the last result (s, + late; NaN: no swing at that ball)
     this.peak = 0; // ... its peak head speed (m/s)
@@ -984,10 +988,12 @@ export class TimingProbe {
     const t = this.now[0];
     if (m[T_ON] < 1) return false;
     const sp = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    const i = m[T_I] * 2;
+    const i = m[T_I] * 3;
     const R = this._r;
     R[i] = t;
-    R[i + 1] = -v.z * away >= TIMING.minFwd * sp ? sp : 0; // (round 7: see the header)
+    const fwd = -v.z * away;
+    R[i + 1] = fwd > 0.3 * sp ? fwd : 0; // the head's speed toward the net (a take-back, the return to ready or a sideways wave are not the swing)
+    R[i + 2] = fwd >= TIMING.minFwd * sp ? sp : 0; // (round 7: see the header)
     m[T_I] = (m[T_I] + 1) % TIMING.ring;
     if (m[T_N] < TIMING.ring) m[T_N]++;
     if (m[T_END] < 0 && m[T_TB] < 0) {
@@ -1033,20 +1039,33 @@ export class TimingProbe {
     if (tb < 0) return NaN;
     const R = this._r;
     const n = m[T_N];
-    let peak = 0;
+    // a drive (round 7, see the header)? the forward share at the full speed's peak
+    let full = 0;
+    let fwdAt = 0;
     for (let k = 0; k < n; k++) {
-      const i = ((m[T_I] - 1 - k + TIMING.ring) % TIMING.ring) * 2;
+      const i = ((m[T_I] - 1 - k + TIMING.ring) % TIMING.ring) * 3;
       const t = R[i];
       if (t < tb - TIMING.before || t > tb + TIMING.after) continue;
-      if (R[i + 1] > peak) peak = R[i + 1];
+      if (R[i + 2] > full) {
+        full = R[i + 2];
+        fwdAt = R[i + 1];
+      }
+    }
+    const c = fwdAt >= TIMING.drive * full ? 1 : 2; // the column: the forward speed (a drive), else the full speed
+    let peak = 0;
+    for (let k = 0; k < n; k++) {
+      const i = ((m[T_I] - 1 - k + TIMING.ring) % TIMING.ring) * 3;
+      const t = R[i];
+      if (t < tb - TIMING.before || t > tb + TIMING.after) continue;
+      if (R[i + c] > peak) peak = R[i + c];
     }
     if (peak < minSwing) return NaN;
     let sw = 0;
     let st = 0;
     for (let k = 0; k < n; k++) {
-      const i = ((m[T_I] - 1 - k + TIMING.ring) % TIMING.ring) * 2;
+      const i = ((m[T_I] - 1 - k + TIMING.ring) % TIMING.ring) * 3;
       const t = R[i];
-      if (t < tb - TIMING.before || t > tb + TIMING.after || R[i + 1] < TIMING.peakShare * peak) continue;
+      if (t < tb - TIMING.before || t > tb + TIMING.after || R[i + c] < TIMING.peakShare * peak) continue;
       sw += 1;
       st += t;
     }

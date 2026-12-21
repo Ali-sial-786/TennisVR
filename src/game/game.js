@@ -164,16 +164,16 @@ const _serveInfo = { server: NEAR, serveSide: 'deuce', second: false };
 const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this close to the net is a volley (the Play style's volley)
 const _assistOut = makeAssistOut();
 
-// Your serve, still waiting (round 5b; _humanToss): after `after` s with the
-// ball in your hand and nothing tossed, one line says what to press, again
-// every `every` s; and with no ball hand the toss starts `fromSide` m to
-// your off side of the eyes, `fromBelow` m below them, `fromFront` m in front.
 // The ball machine's round is over: what the board says until you choose (A / X, or the menu).
 export const DRILL_AGAIN = 'A / X: another round · Menu › Match: pattern';
 
 // Approach + volley with you still back (drill.js volleyFrom): an instruction, then another approach ball.
 export const MOVE_UP = Object.freeze({ text: 'Move up to the net', sub: 'Then volley the next ball before it bounces' });
 
+// Your serve, still waiting (round 5b; _humanToss): after `after` s with the
+// ball in your hand and nothing tossed, one line says what to press, again
+// every `every` s; and with no ball hand the toss starts `fromSide` m to
+// your off side of the eyes, `fromBelow` m below them, `fromFront` m in front.
 export const TOSS_PROMPT = Object.freeze({
   after: 8,
   every: 8,
@@ -2005,7 +2005,7 @@ export class TennisGame {
       const D = this.drill;
       const best = D.best[D.pattern] || 0;
       const rows = this._drillRows || (this._drillRows = { near: '', far: '' });
-      const near = `SCORE ${D.score}${D.streak > 1 ? `  ×${D.multiplier}` : ''}`;
+      const near = `SCORE ${D.score}${D.multiplier > 1 ? `  ×${D.multiplier}` : ''}`; // (a streak of 2 is still ×1: no "×1")
       const far = `STREAK ${D.bestStreak} · BEST ${Math.max(best, D.score)}`;
       if (rows.near !== near || rows.far !== far) this._drillRows = { near, far }; // (a new object only when the text changes: the board compares it)
       // (the round over: the prompt for another stays here and on the counter once the card has gone)

@@ -886,10 +886,41 @@ export class GameAudio {
     }
     if (name !== 'grains') delete this.pcm[name];
     if (out) this.buffers[name] = out;
-    if (name === 'room' && this.convolver) this.convolver.buffer = out;
+    if (name === 'room' && this.convolver) this._setRoom(out);
     if (name === 'murmur' && this._wantAmbient) this._startAmbient(this.ctx.currentTime);
     if (name === 'applause.big') delete this.pcm.grains;
     this.stats.buffersMs += now() - t0;
+  }
+
+  // The stadium's impulse response into the convolver. A ConvolverNode wants
+  // the context's own rate (an AudioContext may run at 44.1 kHz: it threw
+  // there, and the throw stopped every bank after the room from becoming a
+  // buffer: found in an emulated session, round 6 review); so the IR is
+  // resampled (linear, once) when the rates differ.
+  _setRoom(buf) {
+    const rate = this.ctx.sampleRate;
+    let b = buf;
+    if (rate && buf.sampleRate !== rate) {
+      const n = Math.max(1, Math.round((buf.length * rate) / buf.sampleRate));
+      b = this.ctx.createBuffer(buf.numberOfChannels, n, rate);
+      const k = buf.sampleRate / rate;
+      for (let c = 0; c < buf.numberOfChannels; c++) {
+        const src = buf.getChannelData(c);
+        const dst = b.getChannelData(c);
+        for (let i = 0; i < n; i++) {
+          const x = i * k;
+          const i0 = Math.floor(x);
+          const i1 = Math.min(src.length - 1, i0 + 1);
+          const u = x - i0;
+          dst[i] = (src[Math.min(src.length - 1, i0)] || 0) * (1 - u) + (src[i1] || 0) * u;
+        }
+      }
+    }
+    try {
+      this.convolver.buffer = b;
+    } catch {
+      /* no room on this device: the dry sounds still play */
+    }
   }
 
   // ------------------------------------------------------------ internals --
@@ -1073,7 +1104,14 @@ export class GameAudio {
     this.setListener({ x: this._lx, y: this._ly, z: this._lz }, { x: 0, y: 0, z: -1 }, { x: 0, y: 1, z: 0 });
 
     // whatever is already synthesised becomes buffers now; the rest as it lands
-    for (const name of Object.keys(this.pcm)) this._toBuffer(name);
+    // (one bank that fails is that bank only)
+    for (const name of Object.keys(this.pcm)) {
+      try {
+        this._toBuffer(name);
+      } catch {
+        /* that bank stays silent */
+      }
+    }
     if (this._offline || !this._jobs.length) this.prepare(Infinity);
     else this._scheduleIdle();
   }

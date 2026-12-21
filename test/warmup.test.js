@@ -236,7 +236,7 @@ test('warm-up: the words follow the hand, the Play style and the turn mode', () 
   assert.match(stepText('serve', { hand: 'right', assist: 'full' }).body, /Click its trigger/);
   assert.match(stepText('serve', { hand: 'right', assist: 'off' }).body, /Lift it and let go/);
   assert.match(stepText('backhand', { hand: 'left' }).body, /right side/);
-  assert.match(stepText('done', { next: 'Rally practice' }).body, /Next: Rally practice/);
+  assert.equal(stepText('done', { next: 'Rally practice' }).choices[0], 'Trigger: rally practice', 'what a trigger starts: on the end card in big type (round 6 review)');
   assert.match(successText('serve', '112 km/h').body, /112 km\/h/);
   for (const id of WARMUP_STEPS) assert.ok(stepText(id, {}).title, id);
 });

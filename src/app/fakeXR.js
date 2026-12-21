@@ -11,7 +11,8 @@
 // whichever hand main.js points with on that page (the off hand on the
 // racket pages). Haptic pulses are recorded instead of felt.
 // `headPitch` (radians, negative = look down) tilts the fake head, for a
-// screenshot of the racket in your hand.
+// screenshot of the racket in your hand; `headYaw` (radians, + = to the
+// left) turns it, for one of what is beside the court.
 import * as THREE from 'three';
 import { MENU_PX as PX, MENU_SIZE as SIZE } from '../ui/vrMenu.js';
 const UP = new THREE.Vector3(0, 1, 0);
@@ -113,6 +114,7 @@ export class FakeXR {
     };
     this._done = new Set();
     this.headPitch = 0;
+    this.headYaw = 0;
   }
 
   _racketSource() {
@@ -144,7 +146,7 @@ export class FakeXR {
     const rs = this._racketSource();
     const os = this._offSource();
 
-    if (this.headPitch) setPose(this.viewer, xr.head.position, _qp.copy(xr.head.quaternion).multiply(_q.setFromAxisAngle(X_AXIS, this.headPitch)));
+    if (this.headPitch || this.headYaw) setPose(this.viewer, xr.head.position, _qp.setFromAxisAngle(UP, this.headYaw).multiply(xr.head.quaternion).multiply(_q.setFromAxisAngle(X_AXIS, this.headPitch)));
     else setPose(this.viewer, xr.head.position, xr.head.quaternion);
     setPose(rs.gripSpace.pose, rh.grip.position, rh.grip.quaternion);
     setPose(rs.targetRaySpace.pose, rh.aim.position, rh.aim.quaternion);

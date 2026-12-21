@@ -256,7 +256,8 @@ export function stepText(id, ctx = {}) {
       return {
         title: 'Done',
         key: 'You’re ready',
-        body: `Next: ${ctx.next || 'your match'}. B / Y opens the menu: Play style, Racket setup and this warm-up are there.`,
+        // (what a trigger starts is the first choice, under it: round 6 review)
+        body: 'B / Y opens the menu: Play style, Racket setup and this warm-up are there.',
         choices: doneChoices(ctx.next),
       };
     default:

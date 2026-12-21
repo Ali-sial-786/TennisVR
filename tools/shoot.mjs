@@ -178,6 +178,20 @@ const SCENARIOS = {
       const rows = await page.evaluate(() => window.__tvr.menu.items.map((i) => i.id));
       if (rows.join(',') !== 'mode,drillPattern,drillSpeed,surface,restart,back') failures.push(`drill: the Match page in a drill has ${rows.join(', ')}`);
       await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen`, FAKE_WAIT);
+      // round 6 review: the one-line instruction before the first ball (once a session; the
+      // prologue's menu may have taken it down: a new round shows it again here)
+      await page.evaluate(() => {
+        const t = window.__tvr;
+        t.presenter.drillIntroShown = false;
+        t.game.restart();
+      });
+      await waitFor(page, `(t) => t.presenter.callout.current && t.presenter.callout.current.text === 'Hit into the lit zone' && t.presenter.callout.material.opacity > 0.95 && t.xrShell.spawnPhase === 'idle'`, FAKE_WAIT);
+      await page.evaluate(() => window.__tvr.freeze('intro'));
+      await page.waitForTimeout(300);
+      await shot(page, 'drill-fakexr-intro');
+      const intro = await page.evaluate(() => ({ state: window.__tvr.game.state, fed: window.__tvr.game.drill.fed }));
+      if (intro.state !== 'ready' || intro.fed !== 0) failures.push(`drill: the instruction should show before the first ball ${JSON.stringify(intro)}`);
+      await resume(page);
       await freezeOn(page, `(e) => e.type === 'drillFeed'`, FAKE_WAIT);
       await resume(page);
       await waitFor(page, `(t) => t.game.ball.state.position.z > 0`, FAKE_WAIT);
@@ -193,6 +207,55 @@ const SCENARIOS = {
       await page.waitForTimeout(400);
       await shot(page, 'drill-fakexr-burst');
       await resume(page);
+      // every ball says how it went: a return in the court elsewhere ("IN +2"), then one out ("OUT")
+      try {
+        await freezeOn(page, `(e) => e.type === 'drillScore' && e.result.kind === 'in'`, FAKE_WAIT * 2);
+        await resume(page);
+        await waitFor(page, `(t) => t.presenter.callout.current && /^IN /.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.95`, 20000);
+        await page.evaluate(() => window.__tvr.freeze('in'));
+      } catch {
+        notes.push('drill: no return landed in but off the target in time: the IN caption shown from a result');
+        await page.evaluate(() => {
+          const t = window.__tvr;
+          t.freeze('in');
+          t.presenter.callout.clear();
+          t.presenter._drillCall({ kind: 'in', points: 2, mult: 1 });
+          t.presenter.callout.update(0.5, t.camera, false);
+        });
+      }
+      await page.waitForTimeout(400);
+      await shot(page, 'drill-fakexr-in');
+      // (the robot hardly ever hits one out: the caption and its sound from a result, through the presenter's own call)
+      const out = await page.evaluate(() => {
+        const t = window.__tvr;
+        t.presenter.callout.clear();
+        const n = t.audio.stats.slices;
+        t.presenter._drillCall({ kind: 'out', points: 0, mult: 1 });
+        t.presenter.callout.update(0.5, t.camera, false);
+        return { text: t.presenter.callout.current && t.presenter.callout.current.text, missing: t.audio.stats.missingLast, n };
+      });
+      await page.waitForTimeout(400);
+      await shot(page, 'drill-fakexr-out');
+      if (out.text !== 'OUT') failures.push(`drill: the OUT caption ${JSON.stringify(out)}`);
+      // the counter from where you stand: turned to the right, toward the net post
+      // (a held frame does not move the fake head: a few frames run with it turned, then it holds)
+      await page.evaluate(() => {
+        const t = window.__tvr;
+        t.presenter.callout.clear();
+        t.fake.headYaw = -0.6;
+        t.fake.headPitch = 0.02;
+        t.resume();
+      });
+      await page.waitForTimeout(150);
+      await page.evaluate(() => window.__tvr.freeze('counter'));
+      await page.waitForTimeout(400);
+      await shot(page, 'drill-fakexr-counter');
+      await page.evaluate(() => {
+        const t = window.__tvr;
+        t.fake.headYaw = 0;
+        t.fake.headPitch = 0;
+        t.resume();
+      });
       // the round's summary card (a whole round is too long to wait for here): from this run's numbers
       await page.evaluate(() => {
         const t = window.__tvr;
@@ -206,6 +269,47 @@ const SCENARIOS = {
       });
       await page.waitForTimeout(500);
       await shot(page, 'drill-fakexr-summary-card');
+      // the round really over, and its card gone (it waits 60 s): the prompt stays on the counter and the side board
+      const over = await page.evaluate(() => {
+        const t = window.__tvr;
+        const g = t.game;
+        t.presenter.callout.clear();
+        g.ball.stop();
+        g.drill.pending = false;
+        g.drill.fed = g.drill.done = 20;
+        g._next = 'drillOver';
+        g._afterPoint();
+        t.fake.headYaw = -0.62;
+        t.fake.headPitch = 0.12;
+        t.resume();
+        return { state: g.state, info: g.board.info };
+      });
+      await page.waitForTimeout(1200); // (the board repaints between points, in bands)
+      await page.evaluate(() => {
+        const t = window.__tvr;
+        t.freeze('over');
+        t.presenter.callout.clear(); // (as the card times out: it waits 60 s)
+      });
+      await page.waitForTimeout(400);
+      await shot(page, 'drill-fakexr-round-over');
+      if (over.state !== 'drillOver' || !/A \/ X: another round/.test(over.info)) failures.push(`drill: the round-over prompt ${JSON.stringify(over)}`);
+      // ... and, looking ahead again, the instruction that stays until you choose
+      await page.evaluate(() => {
+        const t = window.__tvr;
+        t.fake.headYaw = 0;
+        t.fake.headPitch = 0;
+        t.resume();
+      });
+      await waitFor(page, `(t) => t.presenter.callout.current && t.presenter.callout.current.text === 'A / X: another round' && t.presenter.callout.material.opacity > 0.95`, 20000);
+      await page.evaluate(() => window.__tvr.freeze('again'));
+      await page.waitForTimeout(400);
+      await shot(page, 'drill-fakexr-round-over-note');
+      notes.push(`drill (fake XR): round over, board info "${over.info}"`);
+      await page.evaluate(() => {
+        const t = window.__tvr;
+        t.fake.headYaw = 0;
+        t.fake.headPitch = 0;
+      });
       notes.push(`drill (fake XR): draw calls with the machine and a ball in play ${calls}`);
       await check('drill-fakexr', page, problems);
       await page.close();
@@ -379,6 +483,21 @@ const SCENARIOS = {
     await page.evaluate(() => window.__tvr.freeze());
     await page.waitForTimeout(250);
     await shot(page, 'warmup-move-done');
+    // round 6 review: the end card says both ways on (a trigger: the match; hold A / X: the ball machine)
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.resume();
+      t.warmup._go(t.warmup.steps.indexOf('done'));
+    });
+    await waitFor(page, `(t) => t.warmup._shown.step === 'done' && !t.warmup.dirty`, FAKE_WAIT);
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.freeze('done');
+      t.warmup._vis = 1;
+      t.warmup.material.opacity = 1;
+    });
+    await page.waitForTimeout(400);
+    await shot(page, 'warmup-done-card');
     const s1 = await page.evaluate(() => {
       const t = window.__tvr;
       t.resume();

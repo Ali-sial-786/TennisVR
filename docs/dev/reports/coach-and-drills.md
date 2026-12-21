@@ -51,11 +51,13 @@ the novices' scripted timing: measured − scripted **−0.03 ± 0.04 s**
 
 **How a late swing still connects.** Easy's window searches the ball's past
 (a late swing) and future (an early one) round its centre; with the centre
-moved by c, a late contact may take the ball up to `late + |c| × v` past your
-body and the drawn ball may ease up to `snap + |c| × v` onto the strings (v
-the ball's speed). That is the price: for a 250 ms-late player the drawn
-ball can jump ~2 m onto the racket. Nothing changes when c = 0 (the loop and
-the bounds are identical: the fingerprints prove it).
+moved by c, a late contact may take the ball up to `late + min(|c| × v, 1.0 m)`
+past your body and the drawn ball may ease up to `snap + min(|c| × v, 0.4 m)`
+onto the strings (v the ball's speed; `easyHit.js` `COACH_REACH`, round 6
+review: it was `|c| × v` unbounded, ~2 m for a 250 ms-late player, then 1.0 m
+for both). Nothing changes when c = 0 (the loop and the bounds are identical:
+the fingerprints prove it). The late player's main help is the earlier cue
+and the slower feed.
 
 ### Persistence
 
@@ -200,17 +202,17 @@ A hit flashes the zone, throws a burst of gold sparks from the bounce and
 plays a chime a step higher per multiplier (`audio.js` `target`: four bright
 arpeggios rendered with the rest of the bank at load, played as any one-shot
 is: a buffer source and a gain; nothing synthesised in play). A **round** is
-20 balls; then a summary card (score, targets, hit %, best streak, average
-pace, personal best; "A / X again · B / Y change pattern"). Personal bests
+20 balls; then a summary card (score, targets, in court %, best streak, average
+pace, personal best; "A / X another round · B / Y › Match › Pattern"). Personal bests
 are per pattern, in `localStorage['tennisvr.drillBest']`.
 
 **Where you see it**: the big scoreboard's two rows say `SCORE 120 ×2` and
 `STREAK 4 · BEST 240`, its strip `Target: deep cross` and `BALL 7/20` (the
 board's ordinary names / info / sub: its uploads stay the perf worker's
-between-points schedule); the **compact counter** (`src/ui/drillCounter.js`)
-stands low beside the court at the right net post (x 6.05 m, outside the
-doubles sideline, its top 1.45 m up), turned to the near baseline: in view
-whenever you look at the far court, never in the ball's path. Its text is
+between-points schedule); the **counter** (`src/ui/drillCounter.js`; the
+review fixes below: bigger, with the target's name) stands beside the court
+right of the net post, turned to the drill's spot: in view whenever you look
+at the far court, never in the ball's path. Its text is
 glyph quads from one atlas painted once at load; a new score is a uniform
 write (no repaint, no upload).
 
@@ -252,10 +254,10 @@ says `In 7/9 (78 %) · Target T · 40 pts`.
   for a drill) give way.
 - The landing page: Mode *Ball machine*, *Ball machine pattern*, *Ball
   machine speed*, and a line on what it is.
-- The end of the warm-up: its last card says "Or hold A / X to practise with
-  the ball machine" (the classic lesson's: "Or hold A / X: the ball
-  machine"); holding A / X there (the lesson's skip gesture) starts the
-  drill instead of the match.
+- The end of the warm-up: its last card says "Trigger: play a match" and
+  "Hold A / X: ball machine practice"; holding A / X there (the lesson's
+  skip gesture, begun after the card has been up 1 s) starts the drill
+  instead of the match, for that session.
 
 ## Costs
 
@@ -298,13 +300,113 @@ warmGPU list, persistence), `index.html`, `test/helpers/sloppyHuman.js`,
 (`drill`), and the expectations in `test/settings.test.js`,
 `test/vr.test.js`, `test/sessionReport.test.js`, `test/venueCrowd.test.js`.
 
+## Round 6 review fixes
+
+Two reviewers read this round; what they found, fixed (tests:
+`test/round6Fixes.test.js`, one per item, each failing on the reviewed tree):
+
+- **The snap** (above): the coach adds at most 0.4 m to the drawn ball's
+  ease (1.0 m to how far past you a late swing may take it). The Easy flash
+  and the hit's sound are placed **at the strings** (the event's snap
+  vector), not where the ball was. The drawn ball's ease (presenter `SNAP`)
+  now lasts 0.12 s for a snap up to 0.4 m, 0.15 s more per metre beyond, at
+  least 2.86 × the snap along the ball's way out / its speed, at most 0.4 s;
+  the offset decays as (1 − t/T)², so the ball leaves the strings at ≥ 30 %
+  of its speed and speeds up onto its path; it is never drawn behind the
+  strings or moving back (it was: 0.12 s for any snap sent a 1.2 m snap ball
+  ~20 cm behind the racket first). At 72 Hz and 18 m/s, a 0.3 m snap: the
+  ball 13 cm past the strings on the hit frame, then 31, 50, 70, 91, 113,
+  135, 159, 183 cm (on its path from the 8th frame, 0.12 s); a 1.2 m snap:
+  13, 24, 36, 49, 63, 78, 94, 110, 127 … 318 cm (on its path from the 17th
+  frame, 0.24 s), each frame further than the last.
+- **The coach**: a restart clears its point tally and the timing probe; only
+  a match's balls count toward the points the suggestions read (a drill's
+  still teach the zone and pace); a restored or switched style starts at
+  the bias less the dead band, as a session would; **Reset coach** shows
+  "Coach reset: it starts fresh" and puts the feed back to its pace at once
+  (`game.resetCoach()`); "ready for more" mid-match points to **Menu › Match
+  › Opponent › Club** (Next opponent only once the match is over).
+- **The ball machine**:
+  - the warm-up's end card says both ways on in big type (44 px on the
+    panel: 1.24° caps at 1.9 m): **"Trigger: play a match"** above the rule,
+    **"Hold A / X: ball machine practice"** under it, where the hold bar
+    fills; a hold begun in the card's first second is ignored (let go
+    first); the ball machine chosen there is **this session's mode**, the
+    saved one stays yours (`src/app/sessionChoices.js` `SessionMode`);
+  - every ball says how it went, as a caption the size of a line call:
+    **+10 / +20 "TARGET ×2"** (with the sparks and chime), **IN +2**,
+    **OUT** (and a soft falling third, `audio.drillOut`, 0.3 on the UI bus:
+    under an umpire's beep), **NET**, **MISS**;
+  - the **counter** is a courtside board right of the net post (centre
+    7.6, 1.3, 2.4; 3.3 × 1.5 m, outside every line of sight to the court):
+    `SCORE 120 ×2` / `BALL 7/20 ★400` / the lit target's name (`DEEP
+    CROSS`), the numbers 1.29° from the drill's spot (12.97 m), the name
+    1.20°, the small words 0.78°; still one draw, the atlas painted once;
+  - the first round of a session shows **"Hit into the lit zone · B / Y for
+    the menu"** (the instruction style) while the machine waits (its first
+    ball now 3 s after you are in place); after a round the card's footer
+    says **"A / X another round · B / Y › Match › Pattern"**, and once it has
+    gone (60 s) the counter shows **A/X: AGAIN**, the side board's strip
+    **A / X: ANOTHER ROUND** (its width has no room for the menu's path) and
+    a quiet instruction **"A / X: another round · Pattern or speed:
+    Menu › Match"** stays until you choose; the summary's "Hit %" is **In
+    court**;
+  - the counter redraws when the serves grow (its key had no denominator);
+    Serve practice shows no ball-machine best; the warm-up's serve step
+    shows no targets, counter or "Target" (`game.setPracticeTargets`);
+  - from Serve practice the machine starts with its own targets and names;
+  - the volley feed stays 0.4 m inside the singles sidelines; a fed ball you
+    never touched that lands out or in the net is **void** (no score, the
+    streak stands, another is fed in its place);
+  - **Approach + volley from the baseline**: the ball to volley comes only
+    once your head is within 7 m of the net (about the service line); from
+    further back the machine feeds another approach ball and the game says
+    **"Move up to the net · Then volley the next ball before it bounces"**;
+  - a re-centre (A / X) between balls holds the machine until 1 s after the
+    teleport (it could fire during the fade);
+  - personal bests are written only from a real headset session.
+- **The opponent**: a net cord (the apology) is a ball that clipped the tape,
+  went over and won its hitter the point (one that dropped back, or a second
+  serve that clipped and landed out, gets its own reaction: the double
+  fault's); on Easy and Assisted a point you lost by your own error (out,
+  net, double fault, a failed return, a ball you swung at and missed) gets
+  no show from the CPU unless the rally was long; the receiver goes still as
+  soon as your Easy / Assisted toss is in the air (Light and Simulation: as
+  before; AI vs AI and the pinned fingerprints unchanged); the Beginner's
+  first two rally balls to a person it feeds (the rally's shots 2-5) mis-hit
+  off the frame × 0.4 (`FEEDING.calm`): its errors there were 6.1 % of those
+  balls against the standard novice (3.8 % of them frame hits), now 3.6 %.
+- **Sound**: what a rally needs (`audio.js` `ESSENTIAL`: racket, bounces,
+  net, wall, the umpire's cues, the chimes, the room; ~0.3 s on a desktop)
+  is synthesised first and before the Enter VR button exists (`main.js`, a
+  boot step); `tools/xr-emu.mjs`'s serve checks every essential bank exists at
+  the first toss and none was asked for missing during the point. That
+  check found a real loss: on an AudioContext at 44.1 kHz (the emulator's;
+  a device's may be) the 48 kHz stadium IR threw in the ConvolverNode and
+  every bank converted after it stayed silent; `audio.js` `_setRoom` now
+  resamples the IR to the context's rate and one failing bank no longer
+  stops the others.
+
+**The coach table after the snap bound** (`--coach base,late200,late250,early200,early250 --points 150 --seeds 7,11,3,5`, coach off → on, contact 21-40 / won):
+
+| Variant | reach 1.0 m (before) | snap 0.4 m (now) |
+| --- | --- | --- |
+| base | 89 → 91 % / 72 → 75 % | 89 → 91 % / 72 → 74 % |
+| late200 | 89 → 86 % / 50 → 62 % | 89 → 88 % / 50 → 58 % |
+| late250 | 83 → 88 % / 32 → 56 % | 83 → 81 % / 32 → 55 % |
+| early200 | 94 → 96 % / 72 → 84 % | 94 → 96 % / 72 → 84 % |
+| early250 | 100 → 96 % / 69 → 79 % | 100 → 94 % / 69 → 79 % |
+
+(all balls: late250 77 → 90 %, late200 84 → 90 %.) The late players keep
+most of the gain: late250 wins 55 % (was 56), late200 58 % (was 62).
+
 ## What is weakest
 
-1. **The late snap.** For a 250 ms-late player the coach's window takes a
-   ball that has gone ~1.5-2 m past them and the drawn ball eases that far
-   onto the strings. It connects (that is the point), but nobody has seen
-   whether it looks like a hit or like the ball being pulled back. If it
-   looks wrong, lower `COACH.maxShift` (the zone and pace still help).
+1. **The late snap.** For a 250 ms-late player the drawn ball may still
+   ease up to 1.6 m onto the strings (Easy's own 1.2 m plus the coach's 0.4),
+   now slowly enough that it never flies back. Nobody has seen whether that
+   reads as a hit. If it looks wrong, lower `COACH_REACH.snap` or
+   `COACH.maxShift` (the cue, zone and pace still help).
 2. **The probe's model of a swing.** It reads a swing's moment as the middle
    of its fastest part toward the net. That fits the scripted arcs within
    ~30 ms; a real person's push, chop or a swing that peaks sideways may read

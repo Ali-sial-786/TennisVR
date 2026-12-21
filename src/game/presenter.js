@@ -129,16 +129,17 @@ export const CUE = Object.freeze({ lead: 0.45, warm: 0.35, after: 0.15, side: 0.
 
 // Easy's contact takes the ball from where it is; the drawn ball starts on
 // your strings and eases onto its true path (presenter: an offset that
-// decays, nothing else moves). Round 6 review: the ease takes SNAP.base s for
-// a snap up to SNAP.short m and SNAP.perM s more per m beyond (a long snap
-// does not fly), at least SNAP.lead x the snap along the ball's way out / its
-// speed (the drawn ball then never moves back toward you), at most SNAP.max s
-// (it is on its true path well before the net: ~5 m from your racket at 18
-// m/s). The weight is a smoothstep: the drawn ball leaves the strings at the
-// ball's own speed (no jump on the hit frame) and joins its path without a
-// kink. And it is never drawn behind the strings along its way out (a ball
-// too slow for the ease is held at them).
-export const SNAP = Object.freeze({ base: 0.12, short: 0.4, perM: 0.15, lead: 1.5, max: 0.3 });
+// decays as (1 - t / T)^2, nothing else moves): it leaves the strings a
+// little slower than the ball and speeds up onto its path, joining it
+// without a kink. Round 6 review: T was 0.12 s whatever the snap, so a long
+// (late) snap drew the ball flying back behind you first. Now T is
+// SNAP.base s for a snap up to SNAP.short m and SNAP.perM s more per m
+// beyond, and at least SNAP.lead x the snap along the ball's way out / its
+// speed: it then leaves the strings at >= 30 % of the ball's speed, never
+// backward; at most SNAP.max s (the ball is on its true path within ~4 m of
+// your racket, long before the net). Past that bound it is held at the
+// strings rather than drawn behind them.
+export const SNAP = Object.freeze({ base: 0.12, short: 0.4, perM: 0.15, lead: 2 / 0.7, max: 0.4 });
 export const SNAP_S = SNAP.base;
 // The ease's length (s) for a snap of `len` m, `along` m of it along the
 // ball's way out, the ball leaving at `speed` m/s.
@@ -150,8 +151,8 @@ export function snapEaseTime(len, along = 0, speed = 0) {
 // The offset's weight t s after the contact (1 then, 0 from T on).
 export function snapWeight(t, T) {
   if (!(t < T)) return 0;
-  const x = t > 0 ? t / T : 0;
-  return 1 - x * x * (3 - 2 * x);
+  const u = 1 - (t > 0 ? t / T : 0);
+  return u * u;
 }
 
 // The ball machine (round 6 review): what every ball you were fed came to,
@@ -167,6 +168,9 @@ export const DRILL_CALLS = Object.freeze({
 });
 export const DRILL_INTRO = Object.freeze({ key: 'Hit into the lit zone', sub: 'B / Y for the menu' });
 export const DRILL_CARD_FOOTER = 'A / X  another round   ·   B / Y › Match › Pattern';
+// once the round's card has gone (it waits 60 s): a quiet instruction that stays until you choose
+// (the counter says A/X: AGAIN, the side board's strip A / X: ANOTHER ROUND: no room there for the menu's path)
+export const DRILL_AGAIN_NOTE = Object.freeze({ key: 'A / X: another round', sub: 'Pattern or speed: Menu › Match' });
 
 // The challenge prompt's caption (dismissed when the offer ends or is taken).
 export const CHALLENGE_PROMPT = 'CHALLENGE?';
@@ -314,6 +318,7 @@ export class Presenter {
     this.drillRounds = 0;
     this.drillIntroShown = false; // the ball machine's instruction, once a headset session (resetSession)
     this._drillIntroDue = false;
+    this._drillAgainShown = false; // the round-over prompt is up (_drillAgain)
 
     // the big board at the far end shows the score rows of the canvas; the
     // side board (the same texture, no more painting) shows rows and info
@@ -353,6 +358,7 @@ export class Presenter {
     this._snapDur = SNAP.base; // ... the ease's length (snapEaseTime)
     this._snapAt = new THREE.Vector3(); // the strings at the contact (where the flash and the sound are)
     this._snapDir = new THREE.Vector3(); // the ball's way out (unit; zero: unknown)
+    this._snapAlong = 0; // how far along it the drawn ball was last frame (m past the strings)
     this._missedTosses = 0; // your serves in a row that floated down unhit (Easy's hint)
     this._ringVersion = -1;
     this.callout.object3D.name = 'callout';
@@ -515,6 +521,7 @@ export class Presenter {
     this._haptics();
     this._hints(game);
     this._drillIntro(game);
+    this._drillAgain(game);
     if (!this.menuOpen && this._pendingCard && !this.callout.active) {
       const c = this._pendingCard;
       this._pendingCard = null;
@@ -604,10 +611,13 @@ export class Presenter {
       const w = snapWeight(this._snapT, this._snapDur);
       if (w > 0) {
         pos = _bp.copy(pos).addScaledVector(this._snap, w);
-        // never behind the strings along its way out
+        // never behind the strings along its way out, never back toward you
+        // (a ball too slow for the longest ease waits at its last place instead)
         const D = this._snapDir;
-        const back = (pos.x - this._snapAt.x) * D.x + (pos.y - this._snapAt.y) * D.y + (pos.z - this._snapAt.z) * D.z;
-        if (back < 0) pos.addScaledVector(D, -back);
+        const along = (pos.x - this._snapAt.x) * D.x + (pos.y - this._snapAt.y) * D.y + (pos.z - this._snapAt.z) * D.z;
+        const min = this._snapT > 0 ? Math.max(0, this._snapAlong) : 0;
+        if (along < min) pos.addScaledVector(D, min - along);
+        this._snapAlong = along < min ? min : along;
         this._snapT += dt;
       } else this._snapT = -1;
     }
@@ -968,8 +978,6 @@ export class Presenter {
           }
           if (!e.serve && e.result && game.nearIsHuman) this._drillCall(e.result);
           break;
-        case 'drillFeed':
-          break;
         case 'drillOver':
           this._drillCard(game, e);
           break;
@@ -1138,6 +1146,17 @@ export class Presenter {
     if (e.mode === 'match' && game && game.nearIsHuman && this.vr && this.introEnabled) this.showIntro(game);
     // the ball machine, the first time a session: what to do, before its first ball (_drillIntro)
     this._drillIntroDue = e.mode === 'drill' && !this.drillIntroShown;
+    this.callout.dismiss(DRILL_AGAIN_NOTE.key);
+    this._drillAgainShown = false;
+  }
+
+  // The round over and its card gone: the prompt for another round stays (DRILL_AGAIN_NOTE).
+  _drillAgain(game) {
+    if (game.state !== 'drillOver' || game.mode !== 'drill' || !game.nearIsHuman || !this.vr) return;
+    if (this._drillAgainShown || this.menuOpen || this._pendingCard || this.callout.active || !this.calloutsEnabled) return;
+    this._drillAgainShown = true;
+    this.counters.hints++;
+    this.callout.show(DRILL_AGAIN_NOTE.key, { big: true, sub: DRILL_AGAIN_NOTE.sub, color: '#e8f5a8', seconds: 600 });
   }
 
   // The ball machine's one-line instruction, once a headset session: as the
@@ -1148,7 +1167,7 @@ export class Presenter {
       this._drillIntroDue = false;
       return;
     }
-    if (!this.vr || !this.calloutsEnabled || game.state !== 'ready' || game.paused) return;
+    if (!this.vr || !this.calloutsEnabled || game.state !== 'ready' || game.paused || !game.spawned || game.spawnRequest) return; // (not behind a spawn's fade)
     this._drillIntroDue = false;
     this.drillIntroShown = true;
     this.counters.hints++;

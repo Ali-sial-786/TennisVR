@@ -635,10 +635,12 @@ export const FEEDING = Object.freeze({
   margin: 1.1, // the bounce at least this far inside the lines
   minClear: 0.6, // net clearance of a feed
   // the first `hits` rally balls of a point (the rally's shots 2-5) are the
-  // cooperative feed: none of the Beginner's own errors (BASE.rookie.human)
-  // and its frame mis-hits x `mishit` (round 6 review: 6.1 % of those balls
-  // were errors against the standard novice on Easy, 3.8 % of them off the frame)
-  calm: Object.freeze({ hits: 2, mishit: 0.4 }),
+  // cooperative feed: its frame mis-hits x `mishit`, its own errors on the
+  // balls that undo beginners (BASE.rookie.human) x `human`. Round 6 review:
+  // 6.1 % of those balls were errors against the standard novice on Easy,
+  // 3.8 % of them off the frame and 0.5 % its own; the own errors are what
+  // end a pusher's rallies (its soft floaters), so they stay
+  calm: Object.freeze({ hits: 2, mishit: 0.4, human: 1 }),
   errScale: 0.45, // of the Beginner's execution error: it aims with care (its misses come under pressure, and on the balls that undo beginners: BASE.rookie.human)
   serve: {
     speed: [[77, 4], [73, 3]], // km/h, first / second serve (the slow end of 70-95: more time to return it)

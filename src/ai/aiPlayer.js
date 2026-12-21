@@ -1542,8 +1542,8 @@ export class AIPlayer {
     // the Beginner's own errors (prof.human): the balls that undo beginners
     this._rallyHits++;
     // (feeding a person who plays with help: its first two rally balls - the
-    // rally's shots 2-5 - are the cooperative feed, reliable: none of its own
-    // errors and fewer frame hits; the draws stay in their place in the stream)
+    // rally's shots 2-5 - are the cooperative feed, reliable: fewer frame hits
+    // (FEEDING.calm; the draws stay in their place in the stream)
     const calm = this.feeding && this._rallyHits <= FEEDING.calm.hits;
     const hum = p.human && !coop && !this._predServe ? this._humanError(B, pr.incomingKmh, a, calm) : 0;
     // now and then the ball comes off the frame - more often under pressure
@@ -1591,7 +1591,7 @@ export class AIPlayer {
     // who sends everything back)
     const n = this._rallyHits - H.impatience.from;
     if (n > 0) pE *= 1 + H.impatience.per * n;
-    if (calm) pE = 0;
+    if (calm) pE *= FEEDING.calm.human;
     const u = this.rng();
     this.lastHit.humanKind = 0;
     if (u >= pE) return 0;

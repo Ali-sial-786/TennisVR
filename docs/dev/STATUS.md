@@ -1412,3 +1412,34 @@ Nothing tried on a headset. A/B against 5a6e73a plus only this pass's changes.
   (robotRookie, robotClub, aiPro).
 - **Weak spots**: nothing seen in a headset; the routine adds ~2-3 s per AI
   service point; the reactions' timing and size are unjudged at 24 m.
+
+## Round 6: review fixes (docs/dev/reports/coach-and-drills.md, "Round 6 review fixes")
+
+- **Easy's contact**: the coach adds at most 0.4 m to the drawn ball's ease
+  (1.0 m to a late swing's reach); the flash and the hit's sound come from
+  the strings; the ease scales with the snap (0.12-0.4 s, (1 − t/T)²), never
+  behind the racket or moving back. Coach table (contact 21-40 / won, off →
+  on): late250 83 → 81 % / 32 → 55 % (was 88 % / 56 %), late200 89 → 88 % /
+  50 → 58 % (was 86 % / 62 %).
+- **Ball machine**: the warm-up's end card states both choices (hold A / X
+  after 1 s; that session only); IN +2 / OUT / NET / MISS / +points captions
+  and a soft out sound; a bigger counter (digits 1.29°, the target's name
+  1.20° from the drill's spot) with the lit target and "A/X: AGAIN"; the
+  first-round instruction and a round-over prompt that stays; "In court";
+  void untouched feeds out; the volley feed clamped, and "Move up to the
+  net" with another approach ball while you are back; the machine waits for
+  a re-centre's fade; Serve practice's targets reset and hidden in the
+  warm-up's serve step; bests only from a real headset session.
+- **Coach**: restart clears its point tally and timing probe; a restored
+  style starts at bias − dead band; Reset coach confirms and resets the pace
+  at once; "ready for more" mid-match says Menu › Match › Opponent.
+- **Opponent**: net cord only for a ball that went over and won; no show on
+  a struggling player's own errors (Easy / Assisted); the receiver goes still
+  at your toss; the Beginner's first two rally feeds mis-hit × 0.4 (errors
+  on shots 2-5: 6.1 → 3.6 %). Novice vs Beginner on Easy (seeds 7-10 × 300):
+  standard 70.6 → 70.8 %, pusher 58.1 → 56.3 %. Fingerprints unchanged.
+- **Sound**: a rally's banks are made before the Enter VR button (~0.3 s
+  desktop); xr-emu's serve asserts none was missing. Found doing it: on an
+  AudioContext at 44.1 kHz the stadium IR (48 kHz) threw in the convolver and
+  every bank after it stayed silent; it is resampled now.
+- **Tests**: `test/round6Fixes.test.js` (22).

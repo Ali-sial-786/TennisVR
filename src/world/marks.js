@@ -21,7 +21,7 @@ const MAX_MARKS = 24;
 // strength (alpha), colour (a soft warm white that reads on all three courts).
 export const RING = Object.freeze({ from: 0.6, to: 0.3, strength: 0.6, color: 0xfff3c4 });
 const PUFFS = 6;
-const PER_PUFF = 7;
+const PER_PUFF = 8;
 
 function markTexture() {
   const W = 64;
@@ -51,15 +51,30 @@ function markTexture() {
   return canvasTexture(c, { anisotropy: 4 });
 }
 
+// A soft, lumpy wisp (a few overlapping soft blobs, not one disc): the dust
+// cluster's quads use it at different sizes and turns.
 function puffTexture() {
   const N = 64;
   const c = makeCanvas(N, N);
   const g = c.getContext('2d');
-  const gr = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
-  gr.addColorStop(0, 'rgba(255,255,255,1)');
-  gr.addColorStop(0.5, 'rgba(255,255,255,0.45)');
-  gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr;
+  const rng = makeRng(17);
+  for (let i = 0; i < 6; i++) {
+    const r = N * (0.18 + 0.16 * rng());
+    const x = N / 2 + (rng() - 0.5) * N * 0.36;
+    const y = N / 2 + (rng() - 0.5) * N * 0.36;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(255,255,255,${0.35 + 0.25 * rng()})`);
+    gr.addColorStop(0.6, 'rgba(255,255,255,0.12)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, N, N);
+  }
+  // nothing at the quad's edge (no visible square)
+  g.globalCompositeOperation = 'destination-in';
+  const m = g.createRadialGradient(N / 2, N / 2, N * 0.3, N / 2, N / 2, N / 2);
+  m.addColorStop(0, 'rgba(255,255,255,1)');
+  m.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = m;
   g.fillRect(0, 0, N, N);
   return canvasTexture(c, { anisotropy: 1 });
 }
@@ -80,7 +95,11 @@ export const MARK_LOOKS = MARK_LOOK;
 // used to re-upload its fade attribute every frame for the 45 s a mark lives).
 // Instances: 0..MAX_MARKS-1 the marks, MAX_MARKS the landing ring, then the
 // dust puffs' quads (vKind 0 / 1 / 2). The dust quad is the flat plane's
-// corners (x, -z) turned to face the camera.
+// corners (x, -z) turned to face the camera, each turned about the view
+// axis by its own angle. Round 6: a puff is a small cluster of such
+// billboards that spreads over the court AND rises and stacks in the view
+// plane, so from a player's eye height (looking along the court) it is a
+// soft cloud, not a thin smear on the court; each quad fades in over 50 ms.
 const markVert = /* glsl */ `
 attribute vec4 aSeed; // dust quads: dir xz, rise, size (zero for marks and ring)
 uniform vec4 uMarkA[${MAX_MARKS}]; // x, z, yaw, birth time
@@ -104,12 +123,17 @@ void main() {
     float life = 1.1;
     float k = clamp(age / life, 0.0, 1.0);
     float alive = step(0.0, age) * step(age, life);
-    vec3 c = o.xyz + vec3(aSeed.x, 0.0, aSeed.y) * 0.22 * (1.0 - exp(-age * 5.0)) * aSeed.z
-           + vec3(0.0, 0.04 + 0.22 * aSeed.z * (1.0 - exp(-age * 3.0)), 0.0);
+    float spread = 1.0 - exp(-age * 4.5);
+    vec3 c = o.xyz + vec3(aSeed.x, 0.0, aSeed.y) * (0.06 + 0.24 * aSeed.z) * spread
+           + vec3(0.0, 0.03 + (0.08 + 0.24 * aSeed.z) * (1.0 - exp(-age * 2.6)), 0.0);
     vec4 mv = modelViewMatrix * vec4(c, 1.0);
-    float size = (0.05 + 0.22 * sqrt(k)) * aSeed.w * alive;
-    mv.xy += vec2(position.x, -position.z) * size;
-    vFade = (1.0 - k) * (1.0 - k) * 0.55 * alive;
+    // stacked in the view plane too: a cloud seen side-on, not a smear
+    mv.xy += vec2(aSeed.x * 0.07, 0.03 + 0.08 * aSeed.z) * aSeed.w * spread;
+    float size = (0.06 + 0.24 * sqrt(k)) * aSeed.w * alive;
+    float ang = 6.2831853 * fract(aSeed.x * 3.7 + aSeed.y * 1.9) + age * (aSeed.y > 0.0 ? 0.8 : -0.8);
+    vec2 q = vec2(position.x, -position.z);
+    mv.xy += vec2(q.x * cos(ang) - q.y * sin(ang), q.x * sin(ang) + q.y * cos(ang)) * size;
+    vFade = clamp(age / 0.05, 0.0, 1.0) * (1.0 - k) * (1.0 - k) * 0.5 * alive;
     gl_Position = projectionMatrix * mv;
     return;
   }
@@ -178,7 +202,7 @@ export function createMarks({ quality = 'high' } = {}) {
   const group = new THREE.Group();
   group.name = 'bounce-marks';
 
-  // dust puffs on clay (6 puffs of 7 quads; not on the light venue)
+  // dust puffs on clay (6 puffs of 8 quads; not on the light venue)
   const dustOn = quality !== 'low';
   const nDust = dustOn ? PUFFS * PER_PUFF : 0;
   const geo = new THREE.InstancedBufferGeometry();

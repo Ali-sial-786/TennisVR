@@ -106,6 +106,8 @@ import { SURFACES } from '../core/constants.js';
 const BASE = {
   rookie: {
     label: 'Rookie',
+    personality: 'showman', // between points (aiPlayer REACT): calm | fiery | showman
+    routine: { bounces: 2 }, // the serve routine's ball bounces (aiPlayer ROUTINE: +-1 per point, a second serve 1-2)
     // --- movement
     reaction: [0.3, 0.05], // s after the opponent's contact (with a split step)
     noSplitPenalty: 0.09, // extra reaction when the split step was missed
@@ -122,7 +124,7 @@ const BASE = {
     angle: 0, // m from the net where the sharpest cross-court reply crosses the sideline (0: the corners; tactics.recoveryPosition)
     baseDepth: 0.5, // rally base, m behind the baseline
     maxBehind: 2.2, // retreating further behind the baseline for a ball is avoided
-    returnDepth: [0.6, 0.2], // first / second serve
+    returnDepth: [1.2, 0.3], // first / second serve
     split: { prob: 0.7, sd: 0.08, bias: 0.04 }, // split step: chance, timing scatter, lateness
     setTime: 0.3, // s: arrive this long before contact to be balanced
     runHit: 2.8, // m/s: never plays a ball it would reach only faster than this (brakes in, usually too late)
@@ -190,7 +192,7 @@ const BASE = {
     dropBehind: 2.0, // ... against an opponent this far behind the baseline
     lobRate: 0.35, // against a net player
     defLob: 0, // a defensive lob when pushed wide and deep (chance)
-    paceComfort: 46, // km/h of the ball AT CONTACT before its pace becomes pressure
+    paceComfort: 50, // km/h of the ball AT CONTACT before its pace becomes pressure
     // --- execution error (1 sd in neutral conditions)
     err: { dir: 3.15, elev: 1.4, speed: 0.072, spin: 0.14 },
     neutralErr: 0.085, // calibration target: per-shot error on a comfortable neutral ball
@@ -213,10 +215,10 @@ const BASE = {
     //     patience against a player who sends everything back)
     human: {
       short: { depth: 5.0, y: 0.6, p: 0.05, elev: 5, speed: 0.92 },
-      floater: { kmh: 45, y: 1.3, p: 0.07, elev: 3.5, speed: 1.12 },
-      sitter: { kmh: 40, depth: 3.0, y: [0.75, 1.3], p: 0.03 },
+      floater: { kmh: 45, y: 1.3, p: 0.05, elev: 3.5, speed: 1.12 },
+      sitter: { kmh: 40, depth: 3.0, y: [0.75, 1.3], p: 0.02 },
       slow: { depth: 5.5, wide: 2.6, delay: 0.03 },
-      impatience: { from: 4, per: 0.25 }, // x (1 + per) for each own rally hit beyond `from`
+      impatience: { from: 4, per: 0.4 }, // x (1 + per) for each own rally hit beyond `from`
     },
     // --- serve
     serve: {
@@ -250,9 +252,11 @@ const BASE = {
 
   club: {
     label: 'Club',
+    personality: 'calm',
+    routine: { bounces: 3 },
     reaction: [0.27, 0.04],
     noSplitPenalty: 0.09,
-    maxSpeed: 4.8,
+    maxSpeed: 5.0,
     accel: 5.8,
     decel: 7.5,
     burst: 7.5,
@@ -271,7 +275,7 @@ const BASE = {
     runHit: 99,
     runCost: 1.5,
     reach: 0.68,
-    anticipation: 0.4,
+    anticipation: 0.55,
     slide: { decel: 6.6, hitV: 2.0, run: 0.45, press: 0.5, reach: 0.05, push: 0.2 },
     judgeSd: 0.12,
     leaveMargin: 0.1,
@@ -290,7 +294,7 @@ const BASE = {
       lob: { speed: [62, 6], spin: [1100, 300] },
       drop: { speed: [44, 4], spin: [-1500, 300] },
     },
-    depth: [2.6, 4.8],
+    depth: [2.2, 4.2],
     sideMargin: [1.5, 2.3],
     dirs: [0.72, 0.14, 0.14],
     defendDirs: [0.8, 0.04, 0.16],
@@ -321,15 +325,15 @@ const BASE = {
     paceComfort: 68,
     err: { dir: 2.2, elev: 1.15, speed: 0.048, spin: 0.11 },
     neutralErr: 0.055,
-    pressureGain: 0.8,
-    errSplit: { dir: 0.4, elev: 1.4, speed: 1.4, aim: 1.2 },
+    pressureGain: 0.76,
+    errSplit: { dir: 0.4, elev: 1.3, speed: 1.3, aim: 1.0 },
     mishit: 0.02,
     serve: {
       contactY: 2.65,
       stanceX: 0.6,
       pause: [1.4, 2.6],
       first: {
-        inPct: 0.59,
+        inPct: 0.62,
         types: { flat: 0.65, slice: 0.35 },
         speed: { flat: [156, 7], slice: [142, 6] },
         spin: { flat: 1000, slice: 1800 },
@@ -337,7 +341,7 @@ const BASE = {
         side: [0.4, 0.95],
         dirs: [0.45, 0.17, 0.38],
         minClear: 0.06,
-        err: { dir: 1.93, elev: 0.96, speed: 0.037, spin: 0.12 },
+        err: { dir: 1.84, elev: 0.91, speed: 0.035, spin: 0.12 },
       },
       second: {
         inPct: 0.95,
@@ -355,6 +359,8 @@ const BASE = {
 
   pro: {
     label: 'Pro',
+    personality: 'fiery',
+    routine: { bounces: 4 },
     reaction: [0.26, 0.035],
     noSplitPenalty: 0.08,
     maxSpeed: 5.4,
@@ -387,8 +393,8 @@ const BASE = {
     sliceCost: 0.6,
     lowRunSlice: 0.3,
     shots: {
-      forehand: { speed: [140, 9], spin: [2400, 350] },
-      backhand: { speed: [115, 8], spin: [1700, 300] },
+      forehand: { speed: [141, 9], spin: [2850, 350] },
+      backhand: { speed: [118, 8], spin: [2000, 300] },
       slice: { speed: [84, 8], spin: [-1300, 300] },
       volley: { speed: [82, 9], spin: [-800, 250] },
       overhead: { speed: [128, 12], spin: [550, 200] },
@@ -418,17 +424,17 @@ const BASE = {
     approachDepth: 5.0,
     approachSpeed: 1.05,
     netDepth: 2.9,
-    netRush: 0.14,
+    netRush: 0.16,
     serveVolley: 0.05,
     dropRate: 0.12,
     dropBehind: 0.7,
     lobRate: 0.28,
     defLob: 0.1,
-    paceComfort: 64,
+    paceComfort: 66,
     err: { dir: 1.6, elev: 0.98, speed: 0.035, spin: 0.09 },
     neutralErr: 0.05,
     pressureGain: 0.72,
-    errSplit: { dir: 0.4, elev: 1.4, speed: 1.4, aim: 1.2 },
+    errSplit: { dir: 0.4, elev: 1.4, speed: 1.4, aim: 1.0 },
     mishit: 0.012,
     serve: {
       contactY: 2.72,
@@ -461,6 +467,8 @@ const BASE = {
 
   legend: {
     label: 'Legend',
+    personality: 'calm',
+    routine: { bounces: 3 },
     reaction: [0.24, 0.03],
     noSplitPenalty: 0.07,
     maxSpeed: 5.9,
@@ -493,8 +501,8 @@ const BASE = {
     sliceCost: 0.62,
     lowRunSlice: 0.3,
     shots: {
-      forehand: { speed: [141, 9], spin: [2650, 400] },
-      backhand: { speed: [122, 9], spin: [1900, 300] },
+      forehand: { speed: [143, 9], spin: [3050, 400] },
+      backhand: { speed: [122, 9], spin: [2150, 300] },
       slice: { speed: [90, 8], spin: [-1500, 300] },
       volley: { speed: [90, 10], spin: [-900, 250] },
       overhead: { speed: [140, 12], spin: [650, 200] },
@@ -511,30 +519,30 @@ const BASE = {
     awayPressure: 0.3,
     attackDepth: 4.8,
     sitterRate: 0.2,
-    risk: 0.75,
+    risk: 0.55,
     stepIn: 0.45,
     riseCost: 0.7,
     holdBase: 0.04,
     construct: { press: 0.6, angle: 0.32, angleIn: 0.5, angleShort: 1.0, openX: 2.3, openBehind: 2.2, open: 0.3, weakKmh: 0.8, weakDepth: 1.4, defendMargin: 1.2 },
-    attackSpeed: 1.11,
-    attackMargin: [0.85, 1.45],
+    attackSpeed: 1.08,
+    attackMargin: [1.0, 1.6],
     attackLand: [1.2, 2.8],
     defendSpeed: 1.0,
     defendShort: 1.5,
     approachDepth: 4.8,
     approachSpeed: 1.05,
     netDepth: 2.8,
-    netRush: 0.2,
+    netRush: 0.24,
     serveVolley: 0.07,
     dropRate: 0.14,
     dropBehind: 0.6,
     lobRate: 0.28,
     defLob: 0.1,
-    paceComfort: 70,
+    paceComfort: 73,
     err: { dir: 1.35, elev: 0.85, speed: 0.031, spin: 0.08 },
     neutralErr: 0.04,
     pressureGain: 0.68,
-    errSplit: { dir: 0.4, elev: 1.6, speed: 1.6, aim: 1.2 },
+    errSplit: { dir: 0.4, elev: 1.6, speed: 1.6, aim: 0.7 },
     mishit: 0.005,
     serve: {
       contactY: 2.8,

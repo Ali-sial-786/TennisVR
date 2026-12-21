@@ -56,7 +56,14 @@
 //             rallies, the score, the match summary; GL counters; the
 //             per-frame CPU cost at 1x and under CPU throttling; texture
 //             uploads during play; the 'auto' graphics governor stepping
-//             through the real updateTargetFrameRate
+//             through the real updateTargetFrameRate. Round 6: in a live
+//             rally or a toss the only uploads allowed are the speed
+//             display's (and three's 12 x 12 bone texture); the scoreboard
+//             goes up in bands between points; no program linked by the game
+//             from Enter VR on (the layers polyfill's own blit program is
+//             counted apart); with the menu closed the runtime is asked for
+//             one viewer pose (three's, shared with XRInput) and the two grip
+//             poses a frame
 //
 // It fails (exit 1) on any console error or warning from the app, a page
 // error, __tvr.lastError, or a failed assertion. Screenshots of the stereo
@@ -743,7 +750,9 @@ const SCENARIOS = {
 
   // minutes of play on a small canvas; GL counters; CPU budget; uploads; governor
   async play(browser) {
-    const P = await openPage(browser, 'play', `/?nopanel&debug&seed=${SEED + 2}&server=far&graphics=quality`, { viewport: PLAY_VIEW, howtoSeen: true });
+    // Assisted, not the default Easy: a perfect scripted player never misses on Easy, so its
+    // points run to 30+ shots and too few finish in the time given. Easy has its own scenario.
+    const P = await openPage(browser, 'play', `/?nopanel&debug&seed=${SEED + 2}&server=far&assist=full&graphics=quality`, { viewport: PLAY_VIEW, howtoSeen: true });
     await P.ev(() => (window.__xremu.script = false));
     await P.enterVR();
     checkSession('play session', await P.facts());

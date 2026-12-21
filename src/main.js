@@ -87,6 +87,7 @@ import { frameStart, frameEnd, viewerPoseStats } from './app/viewerPoseShare.js'
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { COACH } from './game/coach.js';
+const DRILL_BEST_KEY = 'tennisvr.drillBest'; // the drill's personal bests (main.js keeps them; presenter.onDrillBest)
 import { HumanShell } from './game/humanShell.js';
 import { RobotHuman } from './game/robotHuman.js';
 import { Presenter } from './game/presenter.js';
@@ -221,6 +222,7 @@ menu.renderer = renderer; // a hover change uploads only the rows whose look cha
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
+presenter.onDrillBest = (best) => saveJSON(DRILL_BEST_KEY, best); // a new personal best at a round's end (src/game/drill.js)
 presenter.renderer = renderer; // the line-call replay renders its view into its own small target
 presenter.scoreboard.renderer = renderer; // a repaint goes up in bands, between points (src/ui/scoreboard.js)
 await bootStep('presenter', 80);
@@ -284,6 +286,8 @@ function makeGame(kind) {
     tossAssist: settings.tossAssist,
     assist: human ? settings.assist : 'off', // the Play style (src/game/assist.js)
     coach: human ? settings.coach : 'off', // the coach (src/game/coach.js, round 6): Easy and Assisted, a person playing
+    drillPattern: settings.drillPattern, // the ball machine (mode 'drill', src/game/drill.js)
+    drillSpeed: settings.drillSpeed,
     swingScale: settings.swingScale,
     gripRollDeg: settings.gripRollDeg,
     gripPitchDeg: settings.gripPitchDeg,
@@ -302,6 +306,9 @@ function startGame(kind) {
   game = makeGame(kind);
   // the coach starts each headset session from what it learned before, 30 % of the way back to neutral (coach.js restore)
   if (kind === 'xr') game.coach.restore(loadJSON(COACH.storageKey));
+  // the drill's personal bests (per pattern; src/game/drill.js), kept across sessions
+  const bests = loadJSON(DRILL_BEST_KEY);
+  if (bests && typeof bests === 'object') for (const k of Object.keys(bests)) if (Number.isFinite(bests[k]) && bests[k] > 0) game.drill.best[k] = Math.min(1e6, Math.round(bests[k]));
   presenter.setGame(game);
   uploadHint();
   presenter.vr = kind === 'xr';
@@ -393,6 +400,12 @@ function onWarmupEnd(reason) {
   if (reason === 'exit' || !game) return;
   presenter.forgetPractice();
   presenter.callout.clear();
+  // the end card's other way on (round 6): hold A / X there for the ball machine
+  if (reason === 'done' && warmup.choice === 'drill' && settings.mode !== 'drill') {
+    settings.mode = 'drill';
+    saveSettings(settings);
+    panel?.refresh();
+  }
   if (game.mode !== settings.mode) game.configure({ mode: settings.mode });
   else game.restart();
 }
@@ -790,7 +803,8 @@ function warmGPU(spread = false) {
   // the hands are hidden on the 2D page and three only compiles (and
   // uploads the buffers of) what it draws: show them for the compile so a
   // session's first frame links nothing
-  const hidden = presenter ? [presenter.offHand, presenter.gripHand, presenter.offGripHand].filter((h) => h && !h.visible) : [];
+  // (and the drill's machine, targets and counter: round 6, shown only in a drill or Serve practice)
+  const hidden = presenter ? [presenter.offHand, presenter.gripHand, presenter.offGripHand, ...(presenter.drillObjects || [])].filter((h) => h && !h.visible) : [];
   for (const h of hidden) h.visible = true;
   const seen = new Set();
   const list = [];
@@ -809,26 +823,35 @@ function warmGPU(spread = false) {
       if (extra) for (let i = 0; i < extra.length; i++) add(extra[i]);
     }
   });
-  if (spread && !renderer.xr.isPresenting) {
-    // the programs compile in the background (the first draw waits for
-    // them: shadersPending), the textures go up meanwhile (pumpWarm)
+  if (spread && !renderer.xr.isPresenting && renderer.extensions.has('KHR_parallel_shader_compile')) {
+    // the programs compile in the background and the first draw waits for
+    // them (shadersPending: compileAsync says when they are linked), the
+    // textures go up meanwhile (pumpWarm). Without the extension three
+    // would warn and nothing can ask without blocking: the first frame's
+    // draw waits for the links as before (delaying it behind the uploads
+    // instead was measured: no earlier first frame, docs/dev/reports/performance.md)
     shadersPending = true;
-    renderer
-      .compileAsync(scene, camera)
-      .catch(() => {})
-      .then(() => {
-        shadersPending = false;
-        try {
-          performance.mark('tvr:shaders');
-        } catch {
-          /* no user timing */
-        }
-      });
+    const ready = () => {
+      if (!shadersPending) return;
+      shadersPending = false;
+      try {
+        performance.mark('tvr:shaders');
+      } catch {
+        /* no user timing */
+      }
+    };
+    renderer.compileAsync(scene, camera).catch(() => {}).then(ready);
+    setTimeout(ready, 4000); // at the latest: draw (and wait for the links) as before
     for (const h of hidden) h.visible = false;
     warmQueue = { list, i: 0 };
     return;
   }
   renderer.compile(scene, camera);
+  if (spread && !renderer.xr.isPresenting) {
+    for (const h of hidden) h.visible = false;
+    warmQueue = { list, i: 0 };
+    return;
+  }
   for (let i = 0; i < list.length; i++) renderer.initTexture(list[i]);
   warmQueue = null; // (a spread warm-up still going: this did all of it)
   // and draw everything once, so every vertex buffer is on the GPU too
@@ -1054,7 +1077,7 @@ function desktopFrame(dt) {
   }
   stepMs = (performance.now() - t0) / (n * SPEED);
   // nobody presses A/X for the robot: start a new match after match point
-  if (mode === 'robot' && game.state === 'matchOver' && game.stateTime > 10) game.restart();
+  if (mode === 'robot' && (game.state === 'matchOver' || game.state === 'drillOver') && game.stateTime > 10) game.restart();
   fade.update(dt);
   const fp = mode === 'robot' && FIRST_PERSON;
   if (fp) headCam.update(dt * SPEED, robotShell.input.head.position, game);
@@ -1259,7 +1282,7 @@ function onFrame(timeMs, frame) {
   const r0 = frameR0;
   if (PROF) profFrame(frame, f0, r0);
   const info = renderer.info;
-  stats.calls = info.render.calls;
+  stats.calls = shadersPending && !frame ? 0 : info.render.calls; // (nothing drawn yet: the last render() was a warm-up's)
   stats.triangles = info.render.triangles;
   stats.geometries = info.memory.geometries;
   stats.textures = info.memory.textures;

@@ -147,6 +147,31 @@ double-faults almost every service point; on Assisted it makes contact on
 rallies 5.6 shots and wins 62 % of the points; Light sits in between.
 Details: `docs/dev/reports/easy-mode.md` and `docs/dev/reports/assist.md`.
 
+**The coach** (round 6; *Help & report › Coach*, on by default; Easy and
+Assisted only). Nobody can test the game on you, so the game learns how you
+play and moves its help toward you, within fixed bounds
+(`src/game/coach.js`, `docs/dev/reports/coach-and-drills.md`):
+
+- *Timing*: if you swing consistently late (or early), Easy's hit window
+  and the green "swing now" cue move toward you, up to 150 ms (from the
+  median of your last 12 swings).
+- *Reach*: if you meet fewer than 3 balls in 4, the zone that counts as a
+  hit grows a step at a time, up to 1.35×; it shrinks back once you meet
+  nearly everything.
+- *Pace*: struggling against the Beginner on Easy, its balls come up to 20 %
+  slower.
+- *Serve*: two floating tosses left unhit in a row and the next floats
+  slower.
+- After a game it may suggest moving up ("You're ready for more: Menu › Play
+  style › Assisted") or down, never on its own. What it learnt is kept per
+  Play style between sessions (fading 30 % toward neutral each time; *Reset
+  coach* forgets it), and the Session report's COACH row says what it moved
+  ("COACH  60 ms late · zone 1.2× · pace 0.9×"). Scripted players 200-250 ms
+  late or early, with a 45 cm contact error or reacting only after the
+  bounce all reach ≥ 88 % contact by their 21st-40th ball and win ≥ 55 % of
+  the points against the Beginner with it (a 250 ms-late one 32 % → 56 %);
+  a competent player plays exactly as without it.
+
 **Your hands.** Both are bare hands (palm, thumb and four jointed, tapering
 fingers with nails) ending in a white towelling sweatband, in the skin tone
 you choose (*Hands*: Light, Fair, Medium, Tan, Brown or Deep). The fingers
@@ -224,9 +249,9 @@ are about 1.6° of type, the status line 1.25°):
 | --- | --- |
 | Paused | Resume · Play style (Easy / Assisted / Light / Simulation, with a few words: "Easy · start here") · Match › · Controls & comfort › · Sound & display › · Racket setup › · Help & report › · Exit VR; the session so far ("Aces 2–0 · winners 5–3 · top serve 131 km/h") at the top right, or a note for you (a controller gone) or the last error |
 | Paused, after match point | Play again · Next opponent (one level up) · Play style · Session report › · Controls › · Sound › · Racket setup › · Exit VR |
-| Help & report | Warm-up lesson · Session report › |
-| Session report | What happened this session, in seven short rows to read out or photograph (serve, returns and their misses, Auto-move, the controllers, frame rate and eye height, the racket's angle, errors), one line of "Try: …", and a report code (`XXXX-XXXX`) in the title block; the same report is on the landing page after the session. See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
-| Match | Mode · Opponent · Surface · Match length · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Restart match (or practice) |
+| Help & report | Warm-up lesson · Coach (On / Off) · Reset coach (press twice) · Session report › |
+| Session report | What happened this session, in eight short rows (round 6 added COACH) to read out or photograph (serve, returns and their misses, Auto-move, the controllers, frame rate and eye height, the racket's angle, errors), one line of "Try: …", and a report code (`XXXX-XXXX`) in the title block; the same report is on the landing page after the session. See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
+| Match | Mode · Opponent · Surface · Match length · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Restart match (or practice); with the Ball machine: Mode · Pattern · Speed · Surface · Restart practice |
 | Controls & comfort | Racket hand · Backhand (One-handed / Two-handed) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Move speed · Comfort vignette · Body & movement › |
 | Body & movement | Measure me · Play (standing / seated) · Auto-move (Easy only / Easy & Assisted / Off) · Recover to centre (Assisted) · Auto side-step (Assisted) · Split-step tick |
 | Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm") and the toss's apex and the seated lift follow them. Cancel goes back. |
@@ -465,8 +490,24 @@ important first:
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best; the speed display shows every
   shot's speed and spin as you play.
+- **Ball machine** (round 6, `src/game/drill.js`). A relaxed way to
+  learn: a machine at the far baseline feeds a steady ball (every 5 / 4 /
+  3.2 s: Slow / Medium / Fast) in the pattern you choose: forehands,
+  backhands, alternating, random, approach + volley, lobs to smash. No
+  score to lose, no faults. Three lit targets on the far court (deep cross,
+  deep line, short angle), one lit at a time, changing every 3 balls: a
+  return that lands in the lit one scores 10 × your streak's multiplier (×1,
+  ×1, ×2, ×2, ×3, ×3, ×4…), the court elsewhere 2; a chime and a burst of
+  sparks on a hit. Score, streak and best on the big board and on a small
+  counter by the right net post; a round is 20 balls, then a summary (score,
+  targets, hit %, best streak, pace, personal best): A / X again, B / Y to
+  change the pattern. On Easy your swing's direction aims, its speed sets
+  the depth (gentle: short, brisk: deep). Start it from the Match page, the
+  landing page, or by holding A / X on the warm-up's last card.
 - **Serve practice.** You serve every point, alternating deuce and ad. The
-  board shows the last speed, how many landed in, and your best.
+  board shows the last speed, how many landed in, and your best; three
+  targets in the box (wide, body, T) score the same way as the ball
+  machine's.
   Both practice modes keep session bests, shown on the pause menu and as a
   session card (one big number, three smaller ones) when you restart or
   leave.
@@ -682,7 +723,9 @@ which is one reason the governor exists. Re-measure with
 | `src/player/` | XR input, thumbstick locomotion, comfort vignette and fades, serve toss, the hands (`hands.js`), "Align to my hand" (`racketSetup.js`). |
 | `src/game/score.js`, `referee.js` | Tennis scoring and the umpire and line judges. |
 | `src/game/assist.js` | The Play style: every tunable in one table per level (`ASSIST`), the contact conversion, the aim and serve assist, the ideal toss. |
-| `src/game/easyHit.js` | Easy's swing-to-hit contact: the zone round the swinging racket arm, swept over the frame, the timing window. |
+| `src/game/easyHit.js` | Easy's swing-to-hit contact: the zone round the swinging racket arm, swept over the frame, the timing window; the coach's timing probe. |
+| `src/game/coach.js` | The coach: help that adapts to you (timing, zone, pace, serve, suggestions), pure logic. |
+| `src/game/drill.js` | The ball machine's feeds and patterns, the practice targets and their scoring, pure logic (the machine, targets and counter: `src/world/ballMachine.js`, `drillTargets.js`, `src/ui/drillCounter.js`). |
 | `src/ai/` | The CPU player's brain: reaction, split step, movement, stroke and shot choice, errors, serve. |
 | `src/character/` | The animated procedural player: locomotion, strokes, serve, IK, head tracking. |
 | `src/world/` | The TENNISVR OPEN show court, net, stands with an instanced crowd, branding, sky, bounce marks, ball view. |
@@ -752,6 +795,13 @@ floating serve, Auto-move, the "swing now" cue, the real-headset fixes
 warm-up never trapping you, a wrong floor), and the novice
 (`test/helpers/sloppyHuman.js` NoviceHuman) against the Beginner and Club,
 at 36 fps, and through the warm-up.
+`coach.test.js` and `drill.test.js` (round 6) cover the coach's rules and
+bounds, its persistence, its timing probe against the scripted timing, that
+it is off by default and never on Light / Simulation / AI vs AI, a late
+player connecting and a competent one untouched; and the drill's zones,
+scoring, every pattern's feeds, a round, Serve practice's targets, that
+aiming matters on Easy (RobotHuman aiming ≥ 95 %, the novice ~20-27 %), and
+the views' cost.
 `perfGovernor.test.js` feeds the governor synthetic frame times: steady
 90 Hz stays put; 45 Hz steps down after two windows and again if 72 Hz
 fails; single hitches, a paused or blurred period and spawn fades never
@@ -766,7 +816,10 @@ node tools/shoot.mjs --base http://localhost:5201 --out shots
 ```
 
 It fails on any console error or warning from the app, a page error, a
-recorded frame error, or a match that stops scoring. Its `graphics` scenario
+recorded frame error, or a match that stops scoring. Its `drill` scenario
+plays the ball machine (flat and fake XR: the machine, a lit target, a hit's
+sparks, the summary card) and checks its draw calls against a match frame.
+Its `graphics` scenario
 drives the governor through main.js with synthetic frame times, checks the
 steps, the notice, the venue rebuilt at session end and the stored tier
 after a reload.

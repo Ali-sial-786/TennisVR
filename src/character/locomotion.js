@@ -14,7 +14,7 @@
 // relaxed walk) and blends the base upper-body poses from poses.js.
 import * as THREE from 'three';
 import { PoseParams, FootState } from './skeleton.js';
-import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, twirl, SERVE_STANCE } from './poses.js';
+import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, twirl, SERVE_STANCE, CELEBRATE_VAR, DEJECTED_VAR, CELEBRATE_FIST } from './poses.js';
 import { DEG, N, vNormalize, vLerp, vLerpVectors, hypot2N } from './ik.js';
 
 const _v = new THREE.Vector3();
@@ -965,7 +965,7 @@ const DRIB_RELEASE = 0.15; // s into the cycle the ball leaves the hand
 const DRIB_FLIGHT0 = 0.5; // s, nominal (the hand's timing)
 const DRIB_CYCLE = 0.92;
 const DRIB_START = 0.45; // s settled before the first bounce
-const DRIB_COUNT = 3;
+const DRIB_COUNT = 3; // bounces when the brain does not say (pose.bounces: 1-5, round 6)
 
 class Dribble {
   constructor() {
@@ -984,6 +984,7 @@ class Dribble {
     this.lookW = 0; // head follows the ball
     this.toHand = 0; // 0..1 the free ball blending into the hand
     this.dt = 0; // frame time, set by the owner before update()
+    this.count = DRIB_COUNT; // bounces this serve (set by the owner)
   }
 
   // handBall: where the hand holds the ball now (body space)
@@ -1008,7 +1009,7 @@ class Dribble {
     if (on) this.clock += dt;
     else if (!this.free) this.clock = 0;
     const c = this.clock;
-    const done = DRIB_START + DRIB_COUNT * DRIB_CYCLE;
+    const done = DRIB_START + this.count * DRIB_CYCLE;
     let target = 0;
     if (on) {
       // c < done ? ramp(c, 0, 0.3) : 1 - ramp(c, done, done + 0.45)
@@ -1079,6 +1080,12 @@ const ACTION_MODE = {
 const _vb = new THREE.Vector3();
 const _tmpReq = new FootRequest();
 const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
+// Breathing (round 6), on top of every base pose: the chest lifts and the
+// shoulders rise with each breath; rate (Hz) and depth grow with the
+// brain's pose.exertion (0..1, a long rally, a lot of running). At rest
+// ~14 breaths a minute, barely visible; spent ~40, the trunk heaving
+// (more so bent over, hands on the knees).
+export const BREATH = { rate: [0.24, 0.68], chest: [0.6 * DEG, 3.2 * DEG], lift: [0.003, 0.014], spine: 2.2 * DEG, follow: 1.5 };
 
 export class BaseLayer {
   constructor() {
@@ -1107,6 +1114,7 @@ export class BaseLayer {
     // idle life between points (see updateIdle)
     this.strokeOn = false; // set by the owner each frame
     this.ballInHand = false;
+    this.bounces = 3; // the serve routine's bounces (set by the owner from pose.bounces)
     this.slideW = 0; // clay slide: weight of its low, braced posture (set by the owner each frame) ...
     this.slideOn = false; // ... and whether the feet are sliding now
     this.still = 0; // s standing still (no split step, no stroke)
@@ -1140,6 +1148,9 @@ export class BaseLayer {
       dejectedTime: 0,
     };
     this.reactN = 0;
+    this.fist = 0; // 0..1 off hand clenched (a won reaction that clenches it)
+    this.breathPh = 0; // breathing phase (rad) and its smoothed load
+    this.breathE = 0;
     this.idleClock = 0;
     this.dt = 0; // frame time and clock, set by the owner before update()
     this.time = 0;
@@ -1160,11 +1171,17 @@ export class BaseLayer {
       this.actionTime = 0;
       // a different reaction each point won / lost (a fixed, uneven
       // sequence: the body stays deterministic)
+      // (the brain's pick when it made one: pose.reaction, src/ai REACT)
+      const rv = pose.reaction;
       if (action === 'celebrate') {
-        this.ctx.celebrateVar = REACT_SEQ[this.reactN++ % REACT_SEQ.length];
+        const v = rv ? CELEBRATE_VAR[rv] : undefined;
+        this.ctx.celebrateVar = v !== undefined ? v : REACT_SEQ[this.reactN % REACT_SEQ.length];
+        this.reactN++;
         this.ctx.celebrateTime = 0;
       } else if (action === 'dejected') {
-        this.ctx.dejectedVar = REACT_SEQ[(this.reactN++ + 2) % REACT_SEQ.length];
+        const v = rv ? DEJECTED_VAR[rv] : undefined;
+        this.ctx.dejectedVar = v !== undefined ? v : REACT_SEQ[(this.reactN + 2) % REACT_SEQ.length];
+        this.reactN++;
         this.ctx.dejectedTime = 0;
       }
     } else this.actionTime += dt;
@@ -1184,6 +1201,7 @@ export class BaseLayer {
     W.serveReady = MW[3];
     W.celebrate = MW[4];
     W.dejected = MW[5];
+    this.fist = this.ctx.celebrateVar < CELEBRATE_FIST ? MW[4] : 0;
 
     // --- velocity in body space
     root.dirWorldToBody(root.velocity, _vb);
@@ -1329,6 +1347,32 @@ export class BaseLayer {
       total += w;
     }
     if (c.twirl !== 0) twirl(this.params, c);
+    this.breathe(pose);
+  }
+
+  // Breathing on the blended pose (BREATH). (this.dt: see update)
+  breathe(pose) {
+    const dt = this.dt;
+    const ex = pose.exertion;
+    const e = typeof ex === 'number' && ex > 0 ? (ex > 1 ? 1 : ex) : 0;
+    // (the load eases: no step in the rate when a new point starts)
+    this.breathE += (e - this.breathE) * (1 - Math.exp(-BREATH.follow * dt));
+    const E = this.breathE;
+    const B = BREATH;
+    this.breathPh += dt * 2 * Math.PI * (B.rate[0] + (B.rate[1] - B.rate[0]) * E);
+    if (this.breathPh > 2 * Math.PI) this.breathPh -= 2 * Math.PI;
+    // in: a quick rise; out: a slower fall (0..1)
+    const sn = Math.sin(this.breathPh);
+    const inhale = 0.5 + 0.5 * sn;
+    const p = this.params;
+    const chest = B.chest[0] + (B.chest[1] - B.chest[0]) * E;
+    const lift = B.lift[0] + (B.lift[1] - B.lift[0]) * E;
+    p.chestPitch -= chest * inhale;
+    p.girdleHit.y += lift * inhale;
+    p.girdleOff.y += lift * inhale;
+    // bent over (the hands on the knees), the whole trunk heaves
+    const knees = this.ctx.dejectedVar === 3 ? this.weights.dejected : 0;
+    if (knees > 0) p.spinePitch += B.spine * E * knees * sn;
   }
 
   // Between points the body is never a statue: weight shifts from leg to
@@ -1382,6 +1426,9 @@ export class BaseLayer {
     // pre-serve ball bounce
     const d = this.drib;
     d.dt = dt;
+    // (the bounces this serve: the brain's pose.bounces, set on arrival at
+    // the line - never changed in the middle of a routine)
+    if (!d.free && d.clock === 0) d.count = this.bounces;
     d.update(this.weights.serveReady > 0.9 && speed < 0.05 && this.ballInHand && !this.strokeOn, this.handBall);
     c.dribMix = d.mix;
     c.dribHand = d.hand;

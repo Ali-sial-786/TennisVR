@@ -319,16 +319,28 @@ export function serveReadyPose(p, ctx) {
 // Point won / lost: a few different reactions (ctx.celebrate / ctx.dejected
 // pick one per point, see BaseLayer), so the same point does not always end
 // the same way.
+// Round 6: the brain picks the reaction from the point and the player's
+// personality (src/ai/aiPlayer.js REACT, pose.reaction); the index of each
+// is CELEBRATE_VAR / DEJECTED_VAR. Only the first three won reactions close
+// the off hand into a fist (CELEBRATE_FIST).
+export const CELEBRATE_VAR = Object.freeze({ fist: 0, racketUp: 1, quiet: 2, apology: 3, crowd: 4 });
+export const DEJECTED_VAR = Object.freeze({ slump: 0, lookUp: 1, strings: 2, knees: 3, armsOut: 4, swipe: 5 });
+export const CELEBRATE_FIST = 3; // variants below this one clench the off hand
 export function celebratePose(p, ctx) {
   const v = ctx.celebrateVar | 0;
   if (v === 1) return racketUpPose(p, ctx);
   if (v === 2) return quietFistPose(p, ctx);
+  if (v === 3) return apologyPose(p, ctx);
+  if (v === 4) return crowdPose(p, ctx);
   return fistPumpPose(p, ctx);
 }
 export function dejectedPose(p, ctx) {
   const v = ctx.dejectedVar | 0;
   if (v === 1) return lookUpPose(p, ctx);
   if (v === 2) return stringsPose(p, ctx);
+  if (v === 3) return kneesPose(p, ctx);
+  if (v === 4) return armsOutPose(p, ctx);
+  if (v === 5) return swipePose(p, ctx);
   return slumpPose(p, ctx);
 }
 
@@ -634,9 +646,11 @@ function slumpPose(p, ctx) {
   p.girdleOff.set(0, -0.025, 0.02);
   shoulderOf(p, 1, _sh);
   chestFrame(p, _cp, _cq);
-  p.racketPos.set(0.06, -0.6, 0.02).applyQuaternion(_cq).add(_sh);
-  _a.set(0.08, -0.97, 0.22);
-  _b.set(1, 0, 0);
+  // (the racket hangs down and a little forward and out: straight down it
+  // lay along the thigh, the frame through the leg - round 6 test)
+  p.racketPos.set(0.09, -0.59, 0.05).applyQuaternion(_cq).add(_sh);
+  _a.set(0.32, -0.85, 0.42);
+  _b.set(0.9, 0.3, 0);
   quatFromYZ(_a, _b, p.racketQuat);
   p.gripQuat.copy(GRIP.eastern);
   p.hitPole.set(0.3, -0.2, -1);
@@ -650,4 +664,284 @@ function slumpPose(p, ctx) {
   p.offPole.set(-1, 0, -0.5);
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
+}
+
+// --- round 6 reactions (aiPlayer REACT picks them) -----------------------------
+
+// The off hand from hanging at the side (u = 0) to raised with the fingers
+// up (u = 1), palm forward: the fingers turn up through the front (a
+// straight blend of "down" and "up" would pass through nothing). Chest
+// frame in _cq; writes p.offHandQuat.
+function offHandRaise(p, u, palmX) {
+  const th = Math.PI * u;
+  _a.x = 0;
+  _a.y = -Math.cos(th);
+  _a.z = 0.15 + 0.85 * Math.sin(th);
+  _a.applyQuaternion(_cq);
+  _b.x = 1 + (palmX - 1) * u;
+  _b.y = 0.1 * u;
+  _b.z = 0.1 + 0.9 * u;
+  _b.applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.offHandQuat);
+}
+// the off hand hanging beside the thigh (chest frame _cq, off shoulder _sh)
+function offHandHanging(p) {
+  const oh = p.offHandPos;
+  oh.x = -0.06;
+  oh.y = -0.58;
+  oh.z = 0.06;
+  oh.applyQuaternion(_cq).add(_sh);
+  _a.set(0, -1, 0.15).applyQuaternion(_cq);
+  _b.set(1, 0, 0.1).applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.offHandQuat);
+  p.offPole.x = -0.6;
+  p.offPole.y = -0.4;
+  p.offPole.z = -1;
+}
+
+// Won on a net cord: the off hand up, palm to the opponent - sorry about
+// that one - and a small nod.
+function apologyPose(p, ctx) {
+  const t = ctx.celebrateTime;
+  const up = sm(t, 0.12, 0.42) * (1 - sm(t, 1.5, 2.0));
+  const nod = Math.exp(-(((t - 0.6) / 0.18) ** 2));
+  ARGS[0] = DIM.pelvisHeight - 0.03;
+  ARGS[1] = 3 * DEG;
+  ARGS[2] = 0.03 * Math.sin(ctx.time * 0.7);
+  ARGS[3] = -4 * DEG * up;
+  trunkA(p);
+  p.headPitch = 9 * DEG * nod;
+  p.lookWeight = 0.8;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  offHandDefaults(p);
+  shoulderOf(p, -1, _sh);
+  const oh = p.offHandPos;
+  oh.x = -0.06 + (-0.1 - -0.06) * up;
+  oh.y = -0.58 + (0.1 - -0.58) * up;
+  oh.z = 0.06 + (0.26 - 0.06) * up;
+  oh.applyQuaternion(_cq).add(_sh);
+  offHandRaise(p, up, 0);
+  p.offPole.x = -1;
+  p.offPole.y = -0.6 * up - 0.4 * (1 - up);
+  p.offPole.z = -0.3 - 0.7 * (1 - up);
+}
+
+// Showman, a big point won: both arms up and wide, the racket at the sky,
+// chin up, turning to one stand and then the other.
+function crowdPose(p, ctx) {
+  const t = ctx.celebrateTime;
+  const up = sm(t, 0.1, 0.6) * (1 - sm(t, 1.9, 2.6));
+  const pump = 0.03 * Math.sin(t * 7) * sm(t, 0.6, 0.75) * (1 - sm(t, 1.4, 1.7));
+  ARGS[0] = DIM.pelvisHeight - 0.03;
+  ARGS[1] = (3 - 7 * up) * DEG;
+  ARGS[2] = 0.22 * Math.sin(t * 1.7) * up;
+  ARGS[3] = 0;
+  trunkA(p);
+  p.headPitch = -16 * DEG * up;
+  p.lookWeight = 0.2;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  if (up > 0) {
+    const rp = _c;
+    rp.x = 0.2;
+    rp.y = 0.4 + pump;
+    rp.z = 0.08;
+    rp.applyQuaternion(_cq).add(_sh);
+    N[0] = up;
+    vLerp(p.racketPos, rp);
+    _a.x = 0.3;
+    _a.y = 0.95;
+    _a.z = 0.05;
+    _a.applyQuaternion(_cq);
+    _b.x = 0;
+    _b.y = -0.1;
+    _b.z = 1;
+    _b.applyQuaternion(_cq);
+    quatFromYZ(_a, _b, _q);
+    N[0] = up;
+    qSlerp(p.racketQuat, _q);
+    p.hitPole.x = 1;
+    p.hitPole.y = -0.6 * up - 0.3 * (1 - up);
+    p.hitPole.z = -0.2 - 0.8 * (1 - up);
+  }
+  offHandDefaults(p);
+  shoulderOf(p, -1, _sh);
+  const oh = p.offHandPos;
+  oh.x = -0.06 + (-0.22 - -0.06) * up;
+  oh.y = -0.58 + (0.4 + pump - -0.58) * up;
+  oh.z = 0.06 + (0.08 - 0.06) * up;
+  oh.applyQuaternion(_cq).add(_sh);
+  offHandRaise(p, up, -0.2);
+  p.offPole.x = -1;
+  p.offPole.y = -0.6 * up - 0.4 * (1 - up);
+  p.offPole.z = -0.3 - 0.7 * (1 - up);
+}
+
+// Lost a long rally: bent over, hands on the thighs above the knees,
+// getting the breath back (the base layer's breathing heaves the trunk),
+// then up again. The racket lies forward and out from the hitting hand,
+// clear of the legs.
+function kneesPose(p, ctx) {
+  const t = ctx.dejectedTime;
+  const k = sm(t, 0.1, 0.65) * (1 - sm(t, 2.7, 3.4));
+  ARGS[0] = DIM.pelvisHeight - 0.02 - 0.17 * k;
+  ARGS[1] = (4 + 50 * k) * DEG;
+  ARGS[2] = 0;
+  ARGS[3] = 0;
+  trunkA(p);
+  p.headPitch = -22 * DEG * k;
+  p.lookWeight = 0.15;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  if (k > 0) {
+    // the hitting hand on the thigh (body space), the racket forward and out
+    _c.x = 0.17;
+    _c.y = 0.6;
+    _c.z = 0.3;
+    N[0] = k;
+    vLerp(p.racketPos, _c);
+    _a.set(0.45, -0.5, 0.74);
+    _b.set(0.85, 0.3, -0.2);
+    quatFromYZ(_a, _b, _q);
+    N[0] = k;
+    qSlerp(p.racketQuat, _q);
+    p.hitPole.x = 1;
+    p.hitPole.y = 0.2 * k - 0.3 * (1 - k);
+    p.hitPole.z = -0.3 - 0.7 * (1 - k);
+  }
+  offHandDefaults(p);
+  shoulderOf(p, -1, _sh);
+  offHandHanging(p);
+  if (k > 0) {
+    // the off hand flat on the other thigh
+    _c.x = -0.15;
+    _c.y = 0.62;
+    _c.z = 0.3;
+    N[0] = k;
+    vLerp(p.offHandPos, _c);
+    _a.set(0.05, -0.55, 1);
+    _b.set(0.2, -1, -0.25);
+    quatFromYZ(_a, _b, _q);
+    N[0] = k;
+    qSlerp(p.offHandQuat, _q);
+    p.offPole.x = -1;
+    p.offPole.y = 0.2 * k - 0.4 * (1 - k);
+    p.offPole.z = -0.3 - 0.7 * (1 - k);
+  }
+}
+
+// Lost on a net cord, or a call overturned: arms out, palms up, a shrug -
+// what can you do.
+function armsOutPose(p, ctx) {
+  const t = ctx.dejectedTime;
+  const u = sm(t, 0.1, 0.4) * (1 - sm(t, 1.5, 2.1));
+  ARGS[0] = DIM.pelvisHeight - 0.02;
+  ARGS[1] = 2 * DEG;
+  ARGS[2] = 0;
+  ARGS[3] = 0;
+  trunkA(p);
+  p.girdleHit.y = 0.035 * u;
+  p.girdleOff.y = 0.035 * u;
+  p.headPitch = -6 * DEG * u;
+  p.chestBend = 4 * DEG * u;
+  p.lookWeight = 0.6;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  if (u > 0) {
+    const rp = _c;
+    rp.x = 0.24;
+    rp.y = -0.36;
+    rp.z = 0.24;
+    rp.applyQuaternion(_cq).add(_sh);
+    N[0] = u;
+    vLerp(p.racketPos, rp);
+    _a.x = 0.5;
+    _a.y = 0.12;
+    _a.z = 0.85;
+    _a.applyQuaternion(_cq);
+    _b.x = 0;
+    _b.y = 1;
+    _b.z = 0;
+    _b.applyQuaternion(_cq);
+    quatFromYZ(_a, _b, _q);
+    N[0] = u;
+    qSlerp(p.racketQuat, _q);
+    p.hitPole.x = 0.5;
+    p.hitPole.y = -1;
+    p.hitPole.z = -0.4;
+  }
+  offHandDefaults(p);
+  shoulderOf(p, -1, _sh);
+  const oh = p.offHandPos;
+  oh.x = -0.06 + (-0.26 - -0.06) * u;
+  oh.y = -0.58 + (-0.34 - -0.58) * u;
+  oh.z = 0.06 + (0.24 - 0.06) * u;
+  oh.applyQuaternion(_cq).add(_sh);
+  _a.x = -0.5 * u;
+  _a.y = -1 + 1.05 * u;
+  _a.z = 0.15 + 0.7 * u;
+  _a.applyQuaternion(_cq);
+  _b.x = 1 - u;
+  _b.y = u;
+  _b.z = 0.1 - 0.1 * u;
+  _b.applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.offHandQuat);
+  p.offPole.x = -0.6;
+  p.offPole.y = -1;
+  p.offPole.z = -0.4;
+}
+
+// Fiery, after a double fault or a break point lost: one short, angry
+// swipe of the racket at the air low beside the body (kept out to the
+// hitting side, clear of the legs), a shake of the head, then it hangs.
+function swipePose(p, ctx) {
+  const t = ctx.dejectedTime;
+  const lift = sm(t, 0.08, 0.5) * (1 - sm(t, 0.55, 1.0));
+  const down = sm(t, 0.55, 1.0) * (1 - sm(t, 1.35, 1.95));
+  const shake = 0.12 * Math.sin(t * 10) * sm(t, 0.6, 0.75) * (1 - sm(t, 1.3, 1.6));
+  ARGS[0] = DIM.pelvisHeight - 0.03 - 0.03 * down;
+  ARGS[1] = (5 + 8 * down) * DEG;
+  ARGS[2] = 0.08 * lift - 0.06 * down;
+  ARGS[3] = 0.1 * lift - 0.12 * down + shake;
+  trunkA(p);
+  p.headPitch = (8 + 16 * down) * DEG;
+  p.lookWeight = 0.15;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  // lifted: the hand at the hip out to the side, the racket up and back;
+  // swiped: the hand low and out, the racket down and out
+  const w = lift + down;
+  if (w > 0) {
+    const rp = _c;
+    rp.x = 0.2 * lift + 0.26 * down;
+    rp.y = -0.32 * lift - 0.5 * down;
+    rp.z = 0.12 * lift + 0.14 * down;
+    rp.x += 0.08 * (1 - w);
+    rp.y += -0.56 * (1 - w);
+    rp.z += 0.06 * (1 - w);
+    rp.applyQuaternion(_cq).add(_sh);
+    N[0] = w > 1 ? 1 : w;
+    vLerp(p.racketPos, rp);
+    _a.x = 0.3 * lift + 0.55 * down;
+    _a.y = 0.55 * lift - 0.75 * down;
+    _a.z = -0.2 * lift + 0.35 * down;
+    _a.applyQuaternion(_cq);
+    // (a face hint across the swipe's plane: never along the shaft)
+    _b.x = 0.2;
+    _b.y = 0.4;
+    _b.z = 1;
+    _b.applyQuaternion(_cq);
+    quatFromYZ(_a, _b, _q);
+    N[0] = w > 1 ? 1 : w;
+    qSlerp(p.racketQuat, _q);
+  }
+  offHandDefaults(p);
+  shoulderOf(p, -1, _sh);
+  offHandHanging(p);
 }

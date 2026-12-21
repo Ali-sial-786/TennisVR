@@ -214,7 +214,9 @@ export function stateAfter(state, surface, t, out) {
 
 export class RobotHuman {
   // opts: {seed | rng, hand ('right'), standHeight, aimScatter (m),
-  //        dropFirstToss (bool), cheatServe (bool: tries to walk in while serving)}
+  //        dropFirstToss (bool), cheatServe (bool: tries to walk in while serving),
+  //        aimAt (game => {x, z} | null: where to aim its groundstrokes, e.g. a drill's lit target),
+  //        shapeSwing (plan, from, target, game: reshape an aimed swing's racket velocity)}
   constructor(opts = {}) {
     this.rng = opts.rng || makeRng(opts.seed ?? 11);
     this.opts = { standHeight: 1.72, aimScatter: 0, dropFirstToss: false, cheatServe: false, ...opts };
@@ -440,6 +442,9 @@ export class RobotHuman {
     const s = best.fh ? this.side : -this.side;
     const target = new THREE.Vector3((this.rng() - 0.5) * 5.0, 0, -(7.4 + this.rng() * 2.0));
     if (this.opts.aimScatter) target.x += (this.rng() - 0.5) * this.opts.aimScatter;
+    // opts.aimAt(game): a point to aim at instead (a drill's lit target, round 6; null: its own choice)
+    const aim = this.opts.aimAt ? this.opts.aimAt(game) : null;
+    if (aim) target.set(aim.x, 0, aim.z);
     const clearance = 0.55 + this.rng() * 0.4;
     const plan = this._solve(game, contact, target, clearance, {
       topspinRpm: 1400,
@@ -455,6 +460,9 @@ export class RobotHuman {
       return;
     }
     shot.plannedSpeed = plan.Vdes.length();
+    // opts.shapeSwing(plan, from, target, game): reshape the planned racket velocity (plan.Vr) before the
+    // swing is built (a drill on Easy: the swing's path at the target, its speed for the depth; test/helpers/drillAim.js)
+    if (aim && this.opts.shapeSwing) this.opts.shapeSwing(plan, contact.position, target, game);
     this.swing = this._makeSwing(plan, tc, false, shot);
     // stand so the pivot is in the body
     this.goal = this._goal.set(this.swing.C.x, 0, this.swing.C.z + 0.15);

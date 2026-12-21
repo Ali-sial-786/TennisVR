@@ -71,9 +71,14 @@ export const AI_TUNING = {
   predictTime: 4.5, // s of flight predicted
   feedToss: 0.55, // s from the feed toss to contact
   overTime: [1.4, 2.4], // s of reaction after a point
-  // planning work per call (deterministic budgets, not wall-clock time):
+  // planning work per call (deterministic budgets, not wall-clock time),
+  // for a 1/72 s frame; a shorter frame gets its share, at least 0.9 (90 Hz:
+  // 36 and 1350, 0.35 ms instead of 0.45 here, and a solve still done by the
+  // contact as often as at 72 Hz), a longer one no more (round 6,
+  // docs/dev/reports/performance.md; at 72 Hz and below every slice, and so
+  // every seeded result, is as before):
   predictSlice: 40, // 1/60 s intervals of ball prediction (~1.7 us each here)
-  solveSlice: 1500, // RK4 steps of shot solving (~0.17 us each here)
+  solveSlice: 1500, // RK4 steps of shot solving (~0.17-0.3 us each here)
 };
 
 // Anticipation (profile `anticipation` 0..1 scales these): s sooner on a
@@ -95,15 +100,40 @@ export const ANTICIPATION = { read: 0.1, wrong: 0.05, maxDepth: 6.5, corner: 1.2
 // than `from` m/s, for a ball that took it at least `dist` m from where it
 // set off (a wide or a short ball). Every hard stop used to be a slide:
 // about 10 a point on clay, where players mostly stop in small steps.
-export const SLIDE = { from: 2.6, brake: 2.5, dist: 2.0, stop: 0.45, release: 1.0, maxT: 1.6, minPush: 0.15 };
+export const SLIDE = { from: 2.5, brake: 2.5, dist: 1.9, stop: 0.45, release: 1.0, maxT: 1.6, minPush: 0.15 };
+
+// Between points (round 6, the body plays it: src/character):
+//   ROUTINE: the serve routine's timing - the ball bounced `bounces` times
+//     (prof.routine.bounces + a per-point variation of -1..+1, clamped 2..5;
+//     a second serve 1-2) at `cycle` s a bounce after `lead` s (the body
+//     settling into the stance), then the drawn pause x `settle` with the
+//     ball and racket together and the eyes on the receiver;
+//   EXERTION: breathing load (pose.exertion 0..1): grows with running
+//     ((v / maxSpeed)^2 x run per s) and with each own stroke (hit), decays
+//     with a `tau` s time constant;
+//   ADJUST: a receiver waiting for the serve shifts its feet now and then:
+//     `amp` m to the side and back every `period` s (a fixed sequence);
+//   REACT: how often a personality reacts to an ordinary point won / lost
+//     (prof.personality: calm, fiery, showman) and what counts as a long
+//     rally (shots in).
+export const ROUTINE = { lead: 1.35, cycle: 0.92, settle: 0.5, second: [1, 2] };
+export const EXERTION = { run: 0.07, hit: 0.035, tau: 11 };
+export const ADJUST = { amp: 0.11, period: 2.3, after: 0.8, speed: 0.28 };
+export const REACT = {
+  calm: { won: 0.25, lost: 0.2 },
+  fiery: { won: 0.55, lost: 0.5 },
+  showman: { won: 0.6, lost: 0.35 },
+  long: 9,
+};
 
 // Ambition at contact (shotMaker AMBITION): a ball sent down the line from
 // more than `wide` m out, more than `from` deg off the line it came on,
 // changes direction (1 at from + span deg); a
-// ball rising at RISE_VY m/s at contact is fully on the rise; an attack met
+// ball still rising faster than RISE_VY[0] m/s at contact is taken on the
+// rise (fully at RISE_VY[1]: just off the bounce); an attack met
 // below LOW_ATTACK.y m (fully at y - span) is an attack off a low ball.
 export const DIR_CHANGE = { from: 8, span: 15, wide: 0.8 };
-const RISE_VY = 3.5;
+const RISE_VY = [1.8, 4.5];
 export const LOW_ATTACK = { y: 0.75, span: 0.35 };
 
 const DEG = Math.PI / 180;
@@ -153,7 +183,14 @@ export class AIPlayer {
       splitStep: null,
       ballInHand: false,
       slide: -1, // clay: s into a slide (-1: not sliding), see SLIDE
+      // between points (round 6; the body plays them)
+      personality: 'calm', // prof.personality: calm | fiery | showman
+      reaction: '', // the point's reaction while action is celebrate / dejected (REACT; '' any)
+      bounces: 3, // the serve routine's ball bounces this serve (ROUTINE)
+      exertion: 0, // 0..1 breathing load (EXERTION)
     };
+
+    this.pose.personality = this.prof.personality || 'calm';
 
     // --- reusable Actions (the game must use or copy them before the next update)
     this._hitAction = { type: 'hit', position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3(), stroke: 'forehand', serve: false, speed: 0, quality: 1, region: 'sweet' };
@@ -261,11 +298,14 @@ export class AIPlayer {
     this._feedTarget = null;
     this._overUntil = 0;
     this._overAction = 'walk';
+    this._pointN = 0; // points begun (the routine's variation; no rng)
+    this._exert = 0;
+    this._settledAt = -1; // receiver: when it came to rest at the return position
 
     // read-outs for tests, HUD and the integrator
     // (forcing: the pressure the opponent's ball put on this shot - the
     // stretch, the run, the pace - without what the player chose to go for)
-    this.lastHit = { time: 0, stroke: '', kind: '', human: 0, pressure: 0, forcing: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, mishit: false, intendedTarget: new THREE.Vector3() };
+    this.lastHit = { time: 0, stroke: '', kind: '', human: 0, humanKind: 0, pressure: 0, forcing: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, mishit: false, intendedTarget: new THREE.Vector3() };
     this.lastMiss = null;
     this._rallyHits = 0; // own rally hits this point (prof.human's impatience; the body's breathing)
     // planWork counts the calls that did planning work (prediction, solving,
@@ -279,6 +319,7 @@ export class AIPlayer {
     this.skill = ['rookie', 'club', 'pro', 'legend'].includes(skill) ? skill : 'club';
     this.prof = resolveProfile(this.skill, surfaceId(this.surface));
     if (this._me) this._me.prof = this.prof;
+    if (this.pose) this.pose.personality = this.prof.personality || 'calm';
     // the legs' limits as the steering brakes (for "can it still stop there?")
     this._limBrake = { maxSpeed: this.prof.maxSpeed, accel: this.prof.accel, decel: BRAKE_USE * this.prof.decel };
     // the furthest beyond the comfortable contact point this player meets a
@@ -359,7 +400,11 @@ export class AIPlayer {
     this._serveSide = serveSide === 'ad' ? 'ad' : 'deuce';
     this._serveNumber = serveNumber >= 2 ? 2 : 1;
     this._tossWatched = false;
+    this._pointN++;
+    this._settledAt = -1;
     const pose = this.pose;
+    pose.reaction = '';
+    pose.personality = this.prof.personality || 'calm';
     if (this._serving) {
       this.mode = 'serve';
       this._serveStage = 'walk';
@@ -427,15 +472,17 @@ export class AIPlayer {
   }
 
   // The point is decided: react, stop chasing.
-  onPointOver({ winner, reason } = {}) {
-    void reason;
+  // Situation (all optional): rally = shots in the point, breakPoint = it
+  // was one, netCord = the deciding ball clipped the tape, overturned = a
+  // challenge overturned the call that decided it.
+  onPointOver({ winner, reason, rally = 0, breakPoint = false, netCord = false, overturned = false } = {}) {
     this._settle();
     this._cancelSolve();
     this.mode = 'over';
     this._overUntil = this.time + uniformPair(this.rng, AI_TUNING.overTime);
     const won = winner === this.side;
     const r = this.rng();
-    this._overAction = won ? (r < 0.45 ? 'celebrate' : 'walk') : r < 0.35 ? 'dejected' : 'walk';
+    this._react(won, reason, rally, breakPoint, netCord, overturned, r);
     this._incoming = false;
     this._planState = 'none';
     if (this._strokeOn && !this._hitDone) this._endStroke();
@@ -443,6 +490,66 @@ export class AIPlayer {
     const zs = zSign(this.side);
     this._base.set(this.pose.position.x * 0.5, 0, zs * (COURT.halfLength + 2.2));
     clampTarget(this._base, this.side);
+  }
+
+  // The point's reaction (pose.action celebrate / dejected / walk and
+  // pose.reaction, the body's variant), from the situation and this
+  // player's personality (REACT); r: the point's one random draw.
+  _react(won, reason, rally, breakPoint, netCord, overturned, r) {
+    const per = this.prof.personality || 'calm';
+    const R = REACT[per] || REACT.calm;
+    const fiery = per === 'fiery';
+    const show = per === 'showman';
+    const big = breakPoint || rally >= REACT.long;
+    const mine = reason === 'ace' ? won : reason === 'double-fault' ? !won : false;
+    let act = 'walk';
+    let v = '';
+    if (won) {
+      if (netCord) {
+        act = 'celebrate';
+        v = 'apology'; // a hand up: sorry about that one
+      } else if (overturned) {
+        act = 'celebrate';
+        v = fiery ? 'fist' : show ? 'crowd' : 'quiet';
+      } else if (big) {
+        act = 'celebrate';
+        v = fiery ? (r < 0.6 ? 'fist' : 'racketUp') : show ? (r < 0.5 ? 'crowd' : 'racketUp') : r < 0.7 ? 'quiet' : 'fist';
+      } else if (reason === 'ace' && mine) {
+        if (r < (fiery ? 0.5 : show ? 0.55 : 0.3)) {
+          act = 'celebrate';
+          v = fiery ? 'fist' : show ? 'racketUp' : 'quiet';
+        }
+      } else if (r < R.won) {
+        act = 'celebrate';
+        v = fiery ? (r < 0.3 ? 'fist' : 'racketUp') : show ? (r < 0.3 ? 'racketUp' : 'crowd') : 'quiet';
+      }
+    } else if (netCord) {
+      act = 'dejected';
+      v = 'armsOut'; // what can you do
+    } else if (overturned) {
+      act = 'dejected';
+      v = fiery ? 'armsOut' : show ? 'lookUp' : 'strings';
+    } else if (reason === 'double-fault' && mine) {
+      act = 'dejected';
+      v = fiery ? 'swipe' : show ? 'lookUp' : 'strings';
+    } else if (rally >= REACT.long && r < 0.75) {
+      act = 'dejected';
+      v = 'knees'; // hands on the knees, getting the breath back
+    } else if (breakPoint) {
+      act = 'dejected';
+      v = fiery ? 'swipe' : show ? 'lookUp' : 'slump';
+    } else if (reason === 'ace') {
+      // aced: a calm player just turns away; the others shake it off
+      if (!(per === 'calm') && r < 0.4) {
+        act = 'dejected';
+        v = fiery ? 'strings' : 'lookUp';
+      }
+    } else if (r < R.lost) {
+      act = 'dejected';
+      v = fiery ? (r < 0.25 ? 'swipe' : 'slump') : show ? 'lookUp' : r < 0.1 ? 'slump' : 'strings';
+    }
+    this._overAction = act;
+    this.pose.reaction = v;
   }
 
   // --- per frame ---------------------------------------------------------------------
@@ -465,9 +572,10 @@ export class AIPlayer {
     }
     const live = ctx.ballLive !== false && ctx.phase !== 'over';
 
-    // planning spread over frames: the prediction's next slice
+    // planning spread over frames: the prediction's next slice (this frame's share, see AI_TUNING)
+    const share = dt * 72 < 0.9 ? 0.9 : dt * 72 < 1 ? dt * 72 : 1;
     if (!this._predictor.done) {
-      this._predictor.advance(AI_TUNING.predictSlice);
+      this._predictor.advance(Math.max(1, Math.round(AI_TUNING.predictSlice * share)));
       if (this._predictor.done) this._settle();
       this.counters.planWork++;
     }
@@ -510,6 +618,15 @@ export class AIPlayer {
     this._pvz = pose.velocity.z;
     steer(pose, st);
     if (p.slide) this._updateSlide();
+    // breathing load (EXERTION; the body breathes harder)
+    {
+      const vx = pose.velocity.x;
+      const vz = pose.velocity.z;
+      const q = (vx * vx + vz * vz) / (p.maxSpeed * p.maxSpeed);
+      const e = this._exert * Math.exp(-dt / EXERTION.tau) + EXERTION.run * q * dt;
+      this._exert = e > 1 ? 1 : e;
+      pose.exertion = this._exert;
+    }
 
     this._turn(ctx);
     // rally strokes: freeze / contact, with the body where it is at `now`
@@ -517,9 +634,9 @@ export class AIPlayer {
       if (this._hitDone) this._advanceStroke();
       else act = this._updateStroke(ctx);
     }
-    // planning spread over frames: the shot solve's next slice
+    // planning spread over frames: the shot solve's next slice (this frame's share)
     if (this._jobPending) {
-      if (this._job.run(AI_TUNING.solveSlice)) this._takeSolve();
+      if (this._job.run(Math.max(1, Math.round(AI_TUNING.solveSlice * share)))) this._takeSolve();
       this.counters.planWork++;
     }
     this._finishPose(ctx);
@@ -564,7 +681,14 @@ export class AIPlayer {
       if (d < 0.05 && pose.velocity.length() < 0.15) {
         this._serveStage = 'pre';
         const pause = uniformPair(this.rng, p.serve.pause) * (this._serveNumber >= 2 ? 0.6 : 1);
-        this._preUntil = now + pause;
+        // the routine: bounce the ball, settle, look up at the receiver
+        // (ROUTINE; the drawn pause as before, the bounces on top of it)
+        const R = ROUTINE;
+        const base = (p.routine && p.routine.bounces) || 3;
+        const k = this._pointN % 3; // -1, 0, +1 in turn
+        const n = this._serveNumber >= 2 ? R.second[(this._pointN + base) % 2] : Math.max(2, Math.min(5, base + k - 1));
+        pose.bounces = n;
+        this._preUntil = now + R.lead + n * R.cycle + R.settle * pause;
       }
       return null;
     }
@@ -578,7 +702,8 @@ export class AIPlayer {
         if (this._strokeOn) this._advanceStroke();
         if (!this._strokeOn) {
           this._serveStage = 'pre';
-          this._preUntil = now + 1.2;
+          pose.bounces = 1;
+          this._preUntil = now + ROUTINE.lead + ROUTINE.cycle + 0.3;
           pose.ballInHand = true;
         }
         return null;
@@ -824,7 +949,23 @@ export class AIPlayer {
       this._targetT = Infinity;
       this._vCap = d > 1.5 ? p.walkSpeed * 1.6 : p.maxSpeed * 0.5;
       this._eager = d > 1.5 ? 1 : 0.4;
-      this._goTo(this._base, true);
+      // settled there: now and then a small adjusting step to the side and
+      // back (ADJUST; still within readyToReceive's 0.3 m and 0.3 m/s),
+      // until the server's toss goes up
+      if (this._settledAt < 0 && d < 0.05 && pose.velocity.length() < 0.1) this._settledAt = now;
+      const b = ctx.ball;
+      const tossed = b && b.velocity.y > 1.0 && b.position.y > 1.3;
+      const A = ADJUST;
+      const ph = this._settledAt >= 0 && !tossed && !this._tossWatched ? (now - this._settledAt - A.after) / A.period : -1;
+      if (ph > 0) {
+        // one step out and back per period, alternating sides
+        const k = Math.floor(ph);
+        _p.copy(this._base);
+        _p.x += ((k & 1) === 0 ? 1 : -1) * A.amp * Math.sin(Math.PI * (ph - k));
+        this._vCap = A.speed;
+        this._eager = 0.3;
+        this._goTo(_p, true);
+      } else this._goTo(this._base, true);
     } else if (live && !this._receiving) {
       // recovering (also while reacting to the opponent's shot: the legs
       // carry on with what they were doing until the brain has read the ball)
@@ -1330,16 +1471,23 @@ export class AIPlayer {
     // moving at contact: adjustment steps are free, real running costs
     const vNow = pose.velocity.length();
     pr.runFrac = Math.max(0, Math.min(1, (vNow - 1.2) / (0.7 * p.maxSpeed - 1.2)));
-    // (clay: met sliding, from a balanced low base)
-    if (this._slideT >= 0) pr.runFrac *= 1 - (1 - p.slide.press) * slideShare(p.slide, vNow);
+    // (clay: braking into the ball - in a slide or, since round 6 made the
+    // slide only the end of a long sprint, in small steps on the loose
+    // surface - is played from a balanced, low base, as the planner counts
+    // it: intercept slideShare)
+    if (p.slide) pr.runFrac *= 1 - (1 - p.slide.press) * slideShare(p.slide, vNow);
     pr.lateFrac = this._strokeLate;
     pr.heightN = heightNorm(s.type, B.y);
     pr.incomingKmh = kmh(ctx.ball.velocity.length());
     pr.volley = s.type === 'forehandVolley' || s.type === 'backhandVolley';
     pr.ret = this._predServe;
-    pr.speed = nom.speed;
+    // (a lob or a drop shot is a touch shot: its pace is whatever carries it
+    // there, not ambition; a volley or a smash is aimed at the open court,
+    // not a line - their pressure is their own)
+    const touch = it.kind === 'lob' || it.kind === 'drop';
+    pr.speed = touch ? 0 : nom.speed;
     pr.meanSpeed = Math.max(10, it.meanSpeed);
-    pr.margin = it.margin;
+    pr.margin = pr.volley || s.type === 'overhead' ? 9 : it.margin;
     // what the shot goes for beyond the pace and the line (shotMaker
     // AMBITION; round 6): the change of direction - the angle between the
     // ball sent back the way it came and this one -, a ball taken on the
@@ -1357,7 +1505,7 @@ export class AIPlayer {
     // diagonal over the low middle of the net, is the safe reply)
     const dl = Math.abs(B.x) > DIR_CHANGE.wide && vo.x * B.x > 0;
     pr.dirChange = !plays || !dl || pr.volley || s.type === 'overhead' ? 0 : Math.max(0, Math.min(1.5, (turn - DIR_CHANGE.from) / DIR_CHANGE.span));
-    pr.rise = !plays || pr.volley || s.type === 'overhead' || vi.y <= 0 ? 0 : Math.min(1, vi.y / RISE_VY);
+    pr.rise = !plays || pr.volley || s.type === 'overhead' || vi.y <= RISE_VY[0] ? 0 : Math.min(1, (vi.y - RISE_VY[0]) / (RISE_VY[1] - RISE_VY[0]));
     const atk = it.kind === 'attack' || it.kind === 'approach' || it.kind === 'pass';
     pr.lowAttack = atk && B.y < LOW_ATTACK.y ? Math.min(1, (LOW_ATTACK.y - B.y) / LOW_ATTACK.span) : 0;
     const pressure = pressureOf(p, pr) + it.press;
@@ -1426,7 +1574,9 @@ export class AIPlayer {
     const n = this._rallyHits - H.impatience.from;
     if (n > 0) pE *= 1 + H.impatience.per * n;
     const u = this.rng();
+    this.lastHit.humanKind = 0;
     if (u >= pE) return 0;
+    this.lastHit.humanKind = kind;
     // (a sitter: half overhit long, half off the frame)
     if (kind === 3 && u < 0.5 * pE) return 2;
     tilt(a.velocity, kind === 1 ? -H.short.elev : H.floater.elev, kind === 1 ? H.short.speed : H.floater.speed);
@@ -1456,6 +1606,7 @@ export class AIPlayer {
     h.reachError = 0;
     h.contactError = 0;
     this.counters.hits++;
+    this._exert = Math.min(1, this._exert + EXERTION.hit);
   }
 
   _miss(reason) {

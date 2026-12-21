@@ -58,7 +58,7 @@ export class ScoreBug {
     this.version = b.version;
     const snap = b.snapshot;
     const sides = ['near', 'far'];
-    this.tag.textContent = snap ? (snap.isOver ? 'FINAL' : snap.isTiebreak ? 'TIEBREAK' : `SET ${snap.sets.length}`) : b.mode === 'rally' ? 'RALLY PRACTICE' : 'SERVE PRACTICE';
+    this.tag.textContent = snap ? (snap.isOver ? 'FINAL' : snap.isTiebreak ? 'TIEBREAK' : `SET ${snap.sets.length}`) : b.mode === 'rally' ? 'RALLY PRACTICE' : b.mode === 'drill' ? 'BALL MACHINE' : 'SERVE PRACTICE';
     for (let i = 0; i < 2; i++) {
       const side = sides[i];
       const r = this.rows[i];

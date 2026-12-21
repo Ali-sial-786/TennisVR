@@ -222,6 +222,13 @@ function audioContextClass() {
 // Each job draws from its own seeded stream so the samples do not depend on
 // how the work was sliced.
 const HIT_TIERS = [0.2, 0.55, 0.85];
+// C6-E6-G6 and up a tone a level (the drill's target chime, GameAudio.target)
+const TARGET_CHIMES = [
+  [1046.5, 1318.5, 1568],
+  [1174.7, 1480, 1760],
+  [1318.5, 1661.2, 1975.5],
+  [1396.9, 1760, 2093, 2637],
+];
 const BOUNCE_TIERS = [0.25, 0.8];
 function jobList(seed) {
   const jobs = [];
@@ -254,6 +261,8 @@ function jobList(seed) {
   add('chime.game', (r) => synthChime(r, [784, 659.3], 0.34)); // G5-E5, the PA "ding-dong"
   add('chime.set', (r) => synthChime(r, [523.3, 659.3, 784], 0.26)); // C5-E5-G5, rising
   add('chime.match', (r) => synthChime(r, [523.3, 659.3, 784, 1046.5], 0.26));
+  // the drill's target (round 6): a quick bright arpeggio, a step higher with each streak level (x1 .. x4)
+  TARGET_CHIMES.forEach((notes, k) => add(`chime.target.${k}`, (r) => synthChime(r, notes, 0.065)));
   add('beep', (r) => synthBeep(r, false));
   add('beepShort', (r) => synthBeep(r, true));
   add('room', (r) => synthRoom(r));
@@ -562,6 +571,19 @@ export class GameAudio {
       const q = this._pick('step.squeak');
       if (q) this._play(q, td, 0.05 * k, 1 + 0.06 * this._rng.sym(), out);
     }
+  }
+
+  // The drill's target hit (round 6): a chime for the streak's multiplier
+  // (1..4), from where the ball landed. Rendered once with the rest (a bank
+  // of buffers, nothing synthesised in play); like every one-shot it is a
+  // buffer source and a gain into a pooled spatial voice.
+  target(mult = 1, position = null) {
+    const t = this._now();
+    if (t < 0) return;
+    const buf = this.buffers[`chime.target.${Math.max(0, Math.min(3, (mult | 0) - 1))}`];
+    if (!buf) return;
+    const out = position ? this._voice(position) : this.ui;
+    this._play(buf, t + (position ? this._delay : 0), position ? 0.9 : 0.35, 1, out);
   }
 
   // Small UI tick (menu hover/select). Not spatial.

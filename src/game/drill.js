@@ -86,13 +86,15 @@ export function drillAssistCfg(cfg) {
 // as you face the net), into out[i] = {x0, z0, x1, z1} (far court, z < 0).
 // Deep cross and deep line split the back of the court; the short angle is
 // the cross side short of them, toward the sideline.
+export const ZONES = Object.freeze({ deepFrom: -(HL - 0.15), deepTo: -7.0, centre: 0.3, edge: HS - 0.15, shortFrom: -8.2, shortTo: -4.4, shortIn: 1.1 });
 export function zonesFor(s, out) {
-  const deepZ0 = -(HL - 0.15);
-  const deepZ1 = -8.3;
-  // cross: the other side of the centre from where you hit
-  setZone(out[0], -s * (HS - 0.15), deepZ0, -s * 0.5, deepZ1);
-  setZone(out[1], s * 0.5, deepZ0, s * (HS - 0.15), deepZ1);
-  setZone(out[2], -s * (HS - 0.15), -8.3, -s * 1.3, -5.2);
+  const Z = ZONES;
+  // cross: the other side of the centre from where you hit; the deep zones
+  // reach just past the service line (a gentle Easy swing lands ~5 m inside
+  // the baseline), the short angle overlaps the cross one's front (only one is lit)
+  setZone(out[0], -s * Z.edge, Z.deepFrom, -s * Z.centre, Z.deepTo);
+  setZone(out[1], s * Z.centre, Z.deepFrom, s * Z.edge, Z.deepTo);
+  setZone(out[2], -s * Z.edge, Z.shortFrom, -s * Z.shortIn, Z.shortTo);
   return out;
 }
 
@@ -160,7 +162,8 @@ export class Drill {
     this.targets = 0; // lit zones hit
     this.inCourt = 0; // returns that landed in (the lit zone included)
     this.returned = 0; // balls you touched
-    this.paceSum = 0; // km/h of your returns
+    this.paceSum = 0; // km/h of your returns that landed (in or out) ...
+    this.paceN = 0; // ... and how many
     this.active = 0; // the lit zone's index
     this.side = 1; // the side the current ball is played from (zones follow it)
     this.lastResult = null; // {kind: 'target' | 'in' | 'out' | 'miss', points, mult, x, z}
@@ -307,7 +310,10 @@ export class Drill {
       }
     } else this.streak = 0;
     this.score += points;
-    if (Number.isFinite(kmh) && kmh > 0) this.paceSum += kmh;
+    if (Number.isFinite(kmh) && kmh > 0) {
+      this.paceSum += kmh;
+      this.paceN++;
+    }
     this.lastResult = { kind, points, mult, x, z, zone: this.active };
     this.version++;
     return this.lastResult;
@@ -349,7 +355,7 @@ export class Drill {
       balls: this.done,
       hitPct: Math.round((100 * this.inCourt) / n),
       bestStreak: this.bestStreak,
-      paceKmh: this.returned > 0 ? Math.round(this.paceSum / Math.max(1, this.inCourt + (this.returned - this.inCourt))) : 0,
+      paceKmh: this.paceN > 0 ? Math.round(this.paceSum / this.paceN) : 0,
       best: this.best[this.pattern] || 0,
       newBest: this.newBest,
     };

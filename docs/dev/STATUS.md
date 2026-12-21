@@ -1279,3 +1279,61 @@ owner had still never seen the Easy lesson. Nothing tried on a headset.
   pusher target is missed; Club is harder on the default glide; the toss
   prompt's and the serve hint's words ("Ball hand: press the trigger")
   should now say either trigger (the presenter's text, other worker).
+
+## Round 6: the coach and the practice drills (docs/dev/reports/coach-and-drills.md)
+
+The owner still found the game too hard and nobody here has a headset, so
+the game now adapts to whoever plays, and has a relaxed way to practise.
+Nothing tried on a headset.
+
+- **Coach** (`src/game/coach.js`, setting `coach` 'on' by default, Easy and
+  Assisted, a person only; off in `TennisGame` without settings, and then
+  every fingerprint is unchanged). Timing: the median of your last 12
+  swings' timing (`easyHit.js` `TimingProbe`: the swing's fastest moment vs
+  the ball crossing your hitting plane, within ~30 ms of the scripted
+  timing) moves Easy's window centre and the green cue, ±150 ms, 40 ms a
+  swing, less a 50 ms dead band. Zone: contact < 75 % over 20 balls widens
+  radii and window a 5 % step every 2 balls, to 1.35×; > 92 % for 20 balls
+  steps back. Pace: Easy vs Beginner feeds (and its serve) 0.8-1.0× (a
+  one-line hook in `src/ai`: `setFeedPace`, × `s.feedPace`). Serve: 2
+  unhit floats → slower, lower. Suggestions after a game, once a session
+  each. Persisted per style (`tennisvr.coach`, v1, clamped, 30 % decay a
+  session); Help & report › Coach / Reset coach; Session report row
+  "COACH  60 ms late · zone 1.2× · pace 0.9×" (dense report rows; the code
+  unchanged: no spare bits).
+- **Measured** (4 seeds × 150 points, Easy vs Beginner, coach off → on,
+  contact balls 21-40 / won): late200 85 → 91 % / 49 → 63 %; early200 98 →
+  99 / 77 → 84; late250 83 → 88 / 32 → 56; early250 91 → 99 / 72 → 82; tiny
+  (45 cm) 86 → 93 / 63 → 66; slowReact 91 → 94 / 72 → 75; base novice 96 →
+  98 / 72 → 79. RobotHuman and the sloppy human: identical with it on.
+  `tools/assist-stats.mjs --coach [--seeds] [--trace]`, `--robot-check`.
+- **Ball machine** (mode 'drill', `src/game/drill.js`): a procedural
+  machine at the far baseline (1 draw call; the CPU player hidden),
+  patterns forehand / backhand / alternating / random / approach + volley /
+  lobs, Slow / Medium / Fast (5 / 4 / 3.2 s); three targets (deep cross,
+  deep line, short angle) with a glowing curtain on the lit one, 10 × a
+  streak multiplier, 2 in the court; chime (pre-rendered bank) and sparks;
+  20-ball rounds with a summary card and a personal best per pattern
+  (`tennisvr.drillBest`); big board rows and a glyph-atlas counter by the
+  right net post (uniforms only). On Easy the drill's depth spans 6.2-1.8 m
+  so the short angle is reachable. Serve practice: wide / body / T targets.
+  Menu Match page (Mode · Pattern · Speed · Surface · Restart · Back),
+  landing page, and the warm-up's last card (hold A / X).
+- **Aiming matters on Easy**: RobotHuman aiming at the lit zone 95-100 %
+  in every pattern; the novice not aiming 18-27 %.
+- **Costs**: +0 draw calls in a match, −1 in a drill (+3 −4; the smoke
+  measured +0 on its frame), +2 in Serve practice; nothing compiled or
+  uploaded in play (warmGPU shows `presenter.drillObjects`); 0 B a frame
+  (TimingProbe, counter, targets), 16 B a ball for the coach.
+- **Checks**: `npm test` (+ `coach.test.js` 12, `drill.test.js` 8); the
+  build; `tools/shoot.mjs --only drill` OK (screenshots in the session
+  scratchpad, `shots/r6-drill`); `tools/xr-emu.mjs --only easy` (see the report).
+- **Shared tree**: the failures `npm test` shows in AI realism, serving,
+  motion, the 'off' fingerprint and `game.test.js` "pause freezes time" /
+  "settings changed mid-match" come from the other worker's src/ai /
+  src/character edits in progress: each passes on 5a6e73a + all the other
+  changes of this round.
+- **Weak spots**: the late snap (a 250 ms-late player's ball eased ~2 m
+  onto the strings) has never been seen; the probe's swing model is the
+  scripted arc's; late250 sits at the 88 % line; the drill's Easy depth
+  differs from a match's.

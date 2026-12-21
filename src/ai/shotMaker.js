@@ -114,7 +114,7 @@ function targetX(dir, cx, margin, s) {
 // and the target `depth` m deeper (no nearer the baseline than minDepth).
 // (Nearer the sidelines too was tried: far more winners than errors.)
 const RISK_CALM = 0.8;
-const RISK = { speed: 0.09, depth: 0.9, minDepth: 1.0 };
+const RISK = { speed: 0.08, depth: 0.7, minDepth: 1.0 };
 
 const DIRS_ATTACK = [0.42, 0.45, 0.13];
 const ATTACK_LAND = [0.7, 2.4]; // m inside the baseline (prof.attackLand)
@@ -629,7 +629,7 @@ export function pressureOf(prof, p) {
 // back the way it came, 1 = ~23 deg off that line, e.g. down the line off a
 // cross-court ball), a ball taken on the rise (p.rise 0..1) and an attack
 // off a low ball (p.lowAttack 0..1). Missing fields count as 0.
-export const AMBITION = { pace: 2.0, line: 0.9, lineFrom: 1.5, dirChange: 0.8, rise: 0.35, lowAttack: 0.6 };
+export const AMBITION = { pace: 1.5, line: 0.6, lineFrom: 1.5, dirChange: 0.8, rise: 0.35, lowAttack: 0.5 };
 export function ambitionOf(p) {
   const A = AMBITION;
   return A.pace * Math.max(0, p.speed / p.meanSpeed - 1) + aimOf(p) + A.rise * (p.rise || 0) + A.lowAttack * (p.lowAttack || 0);

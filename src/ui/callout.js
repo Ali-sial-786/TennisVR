@@ -528,6 +528,12 @@ export const FINAL = Object.freeze({
   font: { kicker: 26, banner: 72, name: 40, games: 46, tiebreak: 24, facts: 28, head: 30, label: 39, value: 42, key: 28, action: 34 },
   actionsH: 76,
 });
+// A tournament match's lines on the end screen (card.tourLines: its kicker,
+// the next-match line and the actions, src/ui/tournamentCards.js
+// endCardFields): at the tournament panels' size, 46 px on this 1024 px
+// canvas, 1.3 m at 1.9 m = 1.25 deg cap height (the brief's >= 1.2 deg), the
+// facts line in full white; the words are cut to fit, the type never shrinks.
+export const TOUR_FINAL = Object.freeze({ kicker: 46, facts: 46, key: 46, action: 46, actionsH: 92 });
 // the two players' colours on the end screen's bars and score
 export const SIDE_COLORS = Object.freeze({ near: COLORS.accent, far: '#9ec5ff' });
 
@@ -755,14 +761,16 @@ function finalLayout(card) {
   const rowsY = headY + 46; // the first row's centre
   const n = (card.rows || []).length;
   const actionsY = rowsY - F.rowH / 2 + n * F.rowH + 14;
-  const h = actionsY + (card.actions && card.actions.length ? F.actionsH + 18 : 0);
+  const h = actionsY + (card.actions && card.actions.length ? (card.tourLines ? TOUR_FINAL.actionsH : F.actionsH) + 18 : 0);
   return { scoreY, factsY, headY, rowsY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
 }
 export const finalHeight = (card) => finalLayout(card).h;
 
 function paintFinal(g, card) {
   const F = FINAL;
-  const FS = F.font;
+  const T = card.tourLines ? TOUR_FINAL : null;
+  const FS = T ? { ...F.font, kicker: T.kicker, facts: T.facts, key: T.key, action: T.action } : F.font;
+  const actionsH = T ? T.actionsH : F.actionsH;
   const Wf = F.w;
   const L = finalLayout(card);
   const color = card.color || COLORS.accent;
@@ -798,10 +806,10 @@ function paintFinal(g, card) {
   g.textAlign = 'left';
   g.font = `800 ${FS.kicker}px ${FONT}`;
   g.fillStyle = lost ? COLORS.muted : 'rgba(16, 22, 10, 0.72)';
-  fitDraw(g, String(card.kicker || '').toUpperCase(), 160, 40, Wf - 200);
+  fitDraw(g, String(card.kicker || '').toUpperCase(), 160, T ? 34 : 40, Wf - 200);
   g.font = `900 ${FS.banner}px ${FONT}`;
   g.fillStyle = ink;
-  fitDraw(g, String(card.banner || card.title || '').toUpperCase(), 158, 94, Wf - 200);
+  fitDraw(g, String(card.banner || card.title || '').toUpperCase(), 158, T ? 98 : 94, Wf - 200);
 
   // the final score, one row per player
   const sets = card.sets || [];
@@ -848,8 +856,8 @@ function paintFinal(g, card) {
   }
   // facts: the longest rally, where, who
   g.textAlign = 'center';
-  g.font = `600 ${FS.facts}px ${FONT}`;
-  g.fillStyle = COLORS.muted;
+  g.font = `${T ? 800 : 600} ${FS.facts}px ${FONT}`;
+  g.fillStyle = T ? COLORS.ink : COLORS.muted;
   if (card.facts) fitDraw(g, String(card.facts), Wf / 2, L.factsY, Wf - 120, 'center');
   g.fillStyle = COLORS.rule;
   g.fillRect(40, L.factsY + 26, Wf - 80, 2);
@@ -868,7 +876,7 @@ function paintFinal(g, card) {
     g.fillStyle = COLORS.ink;
     fitDraw(g, String(names[p]).toUpperCase(), p === 0 ? x + 28 : x - 28, L.headY, 300, p === 0 ? 'left' : 'right');
   }
-  g.font = `800 ${FS.kicker}px ${FONT}`;
+  g.font = `800 ${F.font.kicker}px ${FONT}`;
   g.fillStyle = COLORS.faint;
   fitDraw(g, 'MATCH STATS', Wf / 2, L.headY, 260, 'center');
   paintCompareRows(g, card.rows || [], { x0, x1, y: L.rowsY, rowH: F.rowH, label: FS.label, value: FS.value, bar: 7, barMax: 300, gap: 16 });
@@ -883,24 +891,24 @@ function paintFinal(g, card) {
       const ax = 40 + i * (aw + gap);
       const ay = L.actionsY;
       g.fillStyle = i === 0 ? COLORS.accentSoft : 'rgba(255,255,255,0.07)';
-      roundRect(g, ax, ay, aw, F.actionsH, 18);
+      roundRect(g, ax, ay, aw, actionsH, 18);
       g.fill();
       g.lineWidth = 2;
       g.strokeStyle = i === 0 ? 'rgba(217, 242, 62, 0.55)' : COLORS.panelEdge;
-      roundRect(g, ax + 1, ay + 1, aw - 2, F.actionsH - 2, 17);
+      roundRect(g, ax + 1, ay + 1, aw - 2, actionsH - 2, 17);
       g.stroke();
       // the key, as a chip
       g.font = `900 ${FS.key}px ${FONT}`;
       const kw = g.measureText(key).width + 28;
       g.fillStyle = i === 0 ? COLORS.accent : 'rgba(255,255,255,0.18)';
-      roundRect(g, ax + 16, ay + 16, kw, F.actionsH - 32, 10);
+      roundRect(g, ax + 16, ay + (T ? 12 : 16), kw, actionsH - (T ? 24 : 32), 10);
       g.fill();
       g.fillStyle = i === 0 ? COLORS.accentInk : COLORS.ink;
       g.textAlign = 'center';
-      g.fillText(key, ax + 16 + kw / 2, ay + F.actionsH / 2 + 1);
+      g.fillText(key, ax + 16 + kw / 2, ay + actionsH / 2 + 1);
       g.font = `800 ${FS.action}px ${FONT}`;
       g.fillStyle = COLORS.ink;
-      fitDraw(g, String(label), ax + 16 + kw + 16, ay + F.actionsH / 2 + 1, aw - kw - 48, 'left');
+      fitDraw(g, String(label), ax + 16 + kw + 16, ay + actionsH / 2 + 1, aw - kw - 48, 'left');
     }
   }
 }

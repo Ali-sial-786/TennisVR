@@ -341,8 +341,9 @@ test('the draw and champion panels: every line >= 1.2 deg at their distance', ()
 test('the cards before and after: pre-match facts, through / out / champion fields', () => {
   const t = new Tournament(null);
   t.start('club', 3);
-  const pre = preMatchCard(t.match(), 'You serve first');
-  assert.ok(pre.title.startsWith('Quarter-final · vs '));
+  const pre = preMatchCard(t.match(), 'You serve first', { light: 'day' });
+  assert.equal(pre.title, 'Quarter-final · day session');
+  assert.ok(pre.rows.find((r) => r[0] === 'Opponent')[1].startsWith(t.match().opponent.name));
   assert.equal(pre.rows.find((r) => r[0] === 'Format')[1], 'Tiebreak to 7');
   assert.ok(pre.rows.length <= 8);
   const through = endCardFields(t.finish({ won: true, text: '7–2' }));

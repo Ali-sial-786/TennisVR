@@ -88,9 +88,11 @@ import { frameStart, frameEnd, viewerPoseStats } from './app/viewerPoseShare.js'
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { COACH } from './game/coach.js';
-import { Tournament, TOURNAMENT_KEY, EVENTS, eventById, trophyLine, continueLine } from './game/tournament.js';
-import { bracketCard, championCard, preMatchCard, endCardFields } from './ui/tournamentCards.js';
+import { Tournament, TOURNAMENT_KEY, eventById, trophyLine, continueLine } from './game/tournament.js';
+import { FORMATS_SEEN_KEY, markFormatSeen } from './ui/tournamentCards.js';
 import { tournamentMenu } from './ui/tournamentMenu.js';
+import { TourFlow, storeTournament } from './app/tourFlow.js';
+import { venueSetter } from './app/venue.js';
 const DRILL_BEST_KEY = 'tennisvr.drillBest'; // the drill's personal bests (main.js keeps them; presenter.onDrillBest)
 import { HumanShell } from './game/humanShell.js';
 import { RobotHuman } from './game/robotHuman.js';
@@ -343,6 +345,7 @@ function startGame(kind, extra = null, coach = null) {
     window.__tvr.game = game;
     window.__tvr.robot = robot;
   }
+  return game;
 }
 
 // ---------------------------------------------------------------- menu --
@@ -373,6 +376,8 @@ const pause = new PauseMenu(menu, {
     value: (k) => tourMenu.value(k),
     page: (n) => tourMenu.page(n),
     overItems: () => tourMenu.overItems(),
+    overMatch: () => tourMenu.overMatch(),
+    confirm: (id) => tourMenu.confirm(id),
   },
 });
 
@@ -405,10 +410,11 @@ const _wf = { game: null, head: null, rigYaw: 0, spawning: false, trigger: false
 // Start the lesson (the first session, or the menu's Warm-up lesson).
 function startWarmup() {
   closeMenu();
-  // (a tournament's draw waiting for A / X: the lesson takes over, the match starts again after it)
-  if (tourHold) {
-    tourHold = false;
-    tourAwait = null;
+  // mid-tournament: the lesson is played on a normal game (your opponent, court and light), never
+  // on the tournament's; the tournament waits at the same match (round 7 review)
+  if (flow.ownsGame()) flow.leaveGame();
+  else if (flow.hold || flow.await) {
+    flow.endSession();
     presenter.callout.clear();
   }
   game?.setPracticeTargets(false); // (the serve step's Serve practice: no targets, no counter: one thing at a time)
@@ -440,7 +446,7 @@ function onWarmupEnd(reason) {
   if (reason === 'done' && warmup.choice === 'drill' && sessionMode.useForSession('drill')) panel?.refresh();
   if (game.mode !== settings.mode) game.configure({ mode: settings.mode });
   else game.restart();
-  if (tourPending) queueMicrotask(startPendingTour); // (an event picked on the landing page: after the lesson)
+  if (flow.pending) queueMicrotask(() => flow.startPending()); // (an event picked on the landing page: after the lesson)
 }
 
 // The lesson starts by itself the first time each lesson version is new to
@@ -471,184 +477,112 @@ function closeMenu() {
 
 // ---------------------------------------------------------- tournament --
 // "TennisVR Open" (round 7, src/game/tournament.js, docs/dev/reports/
-// tournament.md). A tournament match is its own TennisGame (the event's
-// level, the entrant's name, hand, style and kit, the round's format and
-// court, the round on the board; the coach carries over), started from the
-// menu's Tournament page, the A / X of a card, or the landing page's pick.
-// Its draw shows first, with the game held until A / X; the end screen
-// carries the round's outcome (through / out / champion) and A / X goes on.
-// The record is written only from a real headset session (keepsBests: never
-// the desktop robot, ?fakexr or a test). Practice mid-tournament is a normal
-// game: the tournament waits at the same match (which starts again at 0-0).
+// tournament.md). The flow (which game is a tournament match, what A / X
+// does on its panels, when a result counts, the menu's rows) is
+// src/app/tourFlow.js; main.js gives it its side effects. A tournament match
+// is its own TennisGame (the event's level, the entrant's name, hand, style
+// and kit, the round's format, court and light, the round on the board; the
+// coach carries over), started from the menu's Tournament page, the A / X
+// of a card, the landing page's pick, or the draw a new session offers.
+// The record is written only from a real headset session (storeTournament:
+// never the desktop robot, ?fakexr or a test). Practice or the warm-up
+// lesson mid-tournament is a normal game: the tournament waits at the same
+// match (which starts again at 0-0).
 const tour = new Tournament(loadJSON(TOURNAMENT_KEY));
-const tourMenu = tournamentMenu(tour, {
-  inMatch: () => tourGame(),
-  fallback: () => ({ matchLength: game ? game.format : settings.matchLength, surface: game ? game.surfaceId : settings.surface }),
-});
-let tourHold = false; // a draw or champion panel is up: the game waits for A / X
-let tourAwait = null; // what A / X does then: 'play' (start the match) | 'resume' (back to it) | 'champion' (the next event)
-let tourAfter = null; // the tournament match just over: 'through' | 'out' | 'champion'
-let tourPending = null; // an event picked on the landing page: it starts with the next headset session
-const tourGame = () => !!(game && game.opts && game.opts.tournament && mode === 'xr');
 const tourSeed = () => (FAKE_XR || params.has('seed') ? SEED : (Math.random() * 2 ** 31) | 0) >>> 0;
+const savedTime = () => ('time' in settings ? settings.time : null);
 
 function storeTour() {
-  if (keepsBests(mode, renderer.xr.isPresenting)) saveJSON(TOURNAMENT_KEY, tour.toJSON());
+  let storage = null;
+  try {
+    storage = typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    /* storage blocked */
+  }
+  storeTournament(storage, tour, mode, renderer.xr.isPresenting);
   updateTourLanding();
 }
 
 // The venue for a match: its court and light, without touching your saved
-// ones (a tournament's semi-final at golden hour, its final at night).
-function setVenue(surface, time) {
-  const change = () => {
-    if (world.surface !== surface) world.setSurface(surface);
-    if (time && world.setTime && world.time !== time) {
-      world.setTime(time);
-      applyTimeExtras();
+// ones (src/app/venue.js: the newest call wins, a session's end cancels a
+// change still waiting for its fade).
+// The far player's new body (a tournament entrant's hand and kit) is built and
+// compiled behind the same fade, then the old one is freed (no program relinked).
+const setVenue = venueSetter({
+  world: () => world,
+  fade,
+  presenting: () => renderer.xr.isPresenting || FAKE_XR,
+  after: () => applyTimeExtras(),
+  farChanges: (o) => presenter.farPlayerChanges(o),
+  setFar: (o) => {
+    if (presenter.setFarPlayer(o)) warmGPU();
+    presenter.releaseOldFar();
+  },
+});
+
+// The formats you have played (the first match in one explains it; tournamentCards.js FORMAT_EXPLAIN)
+function formatsSeen() {
+  try {
+    return localStorage.getItem(FORMATS_SEEN_KEY) || '';
+  } catch {
+    return 'tiebreak,quick,one,three'; // (storage blocked: never ask again and again)
+  }
+}
+
+const flow = new TourFlow(tour, {
+  game: () => game,
+  xr: () => mode === 'xr',
+  startGame: (extra, coach) => {
+    startGame('xr', extra, coach);
+    return game;
+  },
+  setVenue: (surface, time, far) => setVenue(surface, time, far),
+  showCard: (card) => presenter._showCard(card),
+  clearCards: () => presenter.callout.clear(),
+  dismissCard: (card) => {
+    if (presenter._pendingCard === card) presenter._pendingCard = null;
+    const cur = presenter.callout.current;
+    if (cur && cur.card === card) presenter.callout.dismiss();
+    else presenter.callout.queue = presenter.callout.queue.filter((q) => q.card !== card);
+  },
+  cardUp: () => presenter.callout.active || !!presenter._pendingCard,
+  showIntro: (g) => presenter.showIntro(g),
+  closeMenu: () => closeMenu(),
+  menuOpen: () => menu.isOpen,
+  pauseGo: (page) => pause.go(page),
+  pauseRefresh: () => pause.refresh(),
+  warmupActive: () => warmup.active,
+  stopWarmup: (reason) => warmup.stop(reason),
+  store: () => storeTour(),
+  seed: tourSeed,
+  savedTime,
+  savedSurface: () => settings.surface,
+  worldTime: () => world.time,
+  minutes: () => (presenter.time - presenter._matchStartedAt) / 60,
+  formatsSeen,
+  markFormat: (f) => {
+    try {
+      localStorage.setItem(FORMATS_SEEN_KEY, markFormatSeen(formatsSeen(), f));
+    } catch {
+      /* storage blocked */
     }
-  };
-  if (world.surface === surface && (!time || world.time === time)) return;
-  if (renderer.xr.isPresenting || FAKE_XR) fade.fadeOut(0.15).then(() => {
-    change();
-    fade.fadeIn(0.25);
-  });
-  else change();
-}
-// the light for a round: semi-finals at golden hour, the final at night; else yours
-const tourTime = (m) => (!('time' in settings) ? null : m && m.final ? 'night' : m && m.round === 1 ? 'golden' : settings.time);
-
-// Start the tournament's current match (a new game). draw: show the draw
-// first and hold the game until A / X (else straight to the pre-match card).
-function startTourMatch({ draw = true } = {}) {
-  if (!tour.active || mode !== 'xr') return false;
-  if (warmup.active) warmup.stop('skipped');
-  closeMenu();
-  const o = tour.matchOptions();
-  const m = tour.match();
-  tourAfter = null;
-  tourHold = draw;
-  tourAwait = draw ? 'play' : null;
-  startGame('xr', { mode: 'match', difficulty: o.difficulty, surface: o.surface, format: o.format, names: o.names, farHanded: o.farHanded, farStyle: o.farStyle, round: o.round, tournament: o.tournament, nextEvent: o.nextEvent, gracious: o.gracious }, game ? game.coach : null);
-  setVenue(o.surface, tourTime(m));
-  if (presenter.setFarPlayer({ handed: o.farHanded, kit: o.kit })) warmGPU(); // (a new body: built and uploaded here, between matches)
-  presenter.callout.clear();
-  if (draw) showDraw([['A / X', 'Play the match'], ['B / Y', 'Menu']]);
-  return true;
-}
-
-// Back to a normal game (left the tournament, or practice mid-way): your
-// settings, your court and light, the usual opponent's body.
-function leaveTourGame() {
-  tourHold = false;
-  tourAwait = null;
-  tourAfter = null;
-  startGame('xr', null, game ? game.coach : null);
-  setVenue(settings.surface, 'time' in settings ? settings.time : null);
-  if (presenter.setFarPlayer({ handed: 'right', kit: null })) warmGPU();
-}
-
-function showDraw(actions) {
-  const c = tour.current;
-  const m = tour.match();
-  const view = tour.bracket();
-  if (!view) return;
-  presenter.callout.clear();
-  presenter._showCard(bracketCard(view, { actions, formats: c ? { ...view.event.formats, ...c.formats } : null, surface: m ? m.surface : null }));
-}
-
-function showChampion() {
-  const L = tour.lastChampion;
-  if (!L) return;
-  const next = EVENTS[EVENTS.indexOf(L.event) + 1];
-  tourHold = true;
-  tourAwait = 'champion';
-  presenter.callout.clear();
-  presenter._showCard(championCard(L, { actions: [['A / X', next ? `Next: ${next.name}` : 'Play a match'], ['B / Y', 'Menu']] }));
-}
-
-// A / X outside the menu: the tournament's turn first. Returns true if it acted.
-function tourPress() {
-  if (tourAwait) {
-    const a = tourAwait;
-    tourAwait = null;
-    tourHold = false;
-    presenter.callout.clear();
-    if (a === 'play') presenter.showIntro(game); // (the match is set up: its card, then play)
-    else if (a === 'champion') {
-      const L = tour.lastChampion;
-      const next = L ? EVENTS[EVENTS.indexOf(L.event) + 1] : null;
-      if (next) {
-        tour.start(next.id, tourSeed());
-        storeTour();
-        startTourMatch({ draw: true });
-      } else leaveTourGame();
-    }
-    return true;
-  }
-  if (tourGame() && game.state === 'matchOver' && tourAfter) {
-    if (tourAfter === 'through') startTourMatch({ draw: true });
-    else if (tourAfter === 'out') {
-      tour.replay();
-      storeTour();
-      startTourMatch({ draw: false });
-    } else if (tourAfter === 'champion') showChampion();
-    return true;
-  }
-  return false;
-}
-
-// The pause menu's tournament rows (src/ui/tournamentMenu.js ids).
-function onTourAction(id, dir = 1) {
-  if (id.startsWith('tour:start:')) {
-    if (!tour.start(id.slice(11), tourSeed())) return;
-    storeTour();
-    startTourMatch({ draw: true });
-  } else if (id === 'tour:play') startTourMatch({ draw: false });
-  else if (id === 'tour:replay') {
-    tour.replay();
-    storeTour();
-    startTourMatch({ draw: false });
-  } else if (id === 'tour:draw') {
-    closeMenu();
-    // mid-match: a look, then back to it; between matches: the draw, then the match
-    if (tourGame() && game.state !== 'matchOver' && tour.active) {
-      tourHold = true;
-      tourAwait = 'resume';
-      showDraw([['A / X', 'Back to the match'], ['B / Y', 'Menu']]);
-    } else if (tour.active) startTourMatch({ draw: true });
-    else showDraw([]);
-  } else if (id === 'tour:matchLength' || id === 'tour:surface') {
-    const m = tour.match();
-    if (!m) return;
-    const key = id.slice(5);
-    onTourSetting(key, cycleSetting(key, key === 'surface' ? m.surface : m.format, dir));
-  } else if (id === 'tour:leave') {
-    tour.leave();
-    storeTour();
-    if (tourGame()) leaveTourGame();
-    pause.go('game');
-  } else if (id === 'tour:trophy') {
-    closeMenu();
-    showChampion();
-  }
-}
-
-// This tournament match's length or court (yours stay as saved).
-function onTourSetting(key, value) {
-  if (key === 'matchLength') tour.setFormat(value);
-  else tour.setSurface(value);
-  storeTour();
-  const m = tour.match();
-  if (tourGame() && m && game.state !== 'matchOver') {
-    if (key === 'surface') {
-      setVenue(m.surface, tourTime(m));
-      game.configure({ surface: m.surface });
-    } else game.configure({ format: m.format }); // (a new length starts the match again)
-  }
-  pause.refresh();
-}
+  },
+  ordinaryIntro: (g) => {
+    const names = g.names || { near: 'YOU', far: 'CPU' };
+    return { title: `${names.near} vs ${names.far}`, opponent: formatSetting('difficulty', g.difficulty), surface: formatSetting('surface', g.surfaceId), style: formatSetting('assist', g.assist) };
+  },
+});
+const tourGame = () => flow.inMatch();
+const tourMenu = tournamentMenu(tour, {
+  inMatch: () => flow.inMatch(),
+  live: () => flow.live(),
+  light: () => (world && world.time) || flow.light(), // (the light in use: this match's)
+  overMatch: () => flow.overMatch(),
+  fallback: () => ({ matchLength: game ? game.format : settings.matchLength, surface: game ? game.surfaceId : settings.surface, time: savedTime() }),
+});
 
 // The landing page's tournament line and picks (index.html #tournament).
+let tourAsk = null; // the event waiting for its confirm (it would replace the tournament you are in)
 function updateTourLanding() {
   const box = typeof document !== 'undefined' ? document.getElementById('tournament') : null;
   if (!box) return;
@@ -657,7 +591,7 @@ function updateTourLanding() {
   if (line) line.textContent = trophyLine(tour) || 'No trophies yet: four events, three matches each.';
   if (cont) {
     const c = continueLine(tour);
-    cont.textContent = c ? `${tour.event.name} · ${c} (Menu › Match › Tournament)` : '';
+    cont.textContent = c ? `${tour.event.name} · ${c} (it carries on when you enter VR)` : '';
     cont.hidden = !c;
   }
   for (const b of box.querySelectorAll('[data-event]')) {
@@ -665,48 +599,47 @@ function updateTourLanding() {
     const t = tour.record.trophies[id];
     const star = b.querySelector('[data-stars]');
     if (star) star.textContent = t && t.count > 0 ? '★'.repeat(Math.min(5, t.count)) : '';
-    b.setAttribute('aria-pressed', String(tourPending === id));
+    b.setAttribute('aria-pressed', String(flow.pending === id));
+  }
+  const ask = box.querySelector('[data-tour=confirm]');
+  if (ask) {
+    ask.hidden = !tourAsk;
+    const q = ask.querySelector('[data-tour=question]');
+    if (q && tourAsk) q.textContent = tourAsk.confirm;
+    const yes = ask.querySelector('[data-tour=yes]');
+    const no = ask.querySelector('[data-tour=no]');
+    if (yes && tourAsk) yes.textContent = `Start the ${eventById(tourAsk.id).name}`;
+    if (no && tour.current) no.textContent = `Keep the ${tour.event.name}`;
   }
   const pick = box.querySelector('[data-tour=pick]');
-  if (pick) pick.textContent = tourPending ? `${eventById(tourPending).name} starts when you press Enter VR.` : 'Pick one to start it when you enter VR, or choose it in the headset: Menu › Match › Tournament.';
+  if (pick) pick.textContent = flow.pending ? `${eventById(flow.pending).name} ${flow.replace ? 'starts (instead)' : 'starts'} when you press Enter VR.` : 'Pick one to start it when you enter VR, or choose it in the headset: Menu › Match › Tournament.';
 }
 try {
   for (const b of document.querySelectorAll('#tournament [data-event]')) {
     b.addEventListener('click', () => {
-      tourPending = tourPending === b.dataset.event ? null : b.dataset.event;
+      const r = flow.pick(b.dataset.event);
+      tourAsk = r.confirm ? r : null; // (an unfinished tournament: never replaced without its confirm)
       updateTourLanding();
     });
   }
+  const ask = document.querySelector('#tournament [data-tour=confirm]');
+  ask?.querySelector('[data-tour=yes]')?.addEventListener('click', () => {
+    if (tourAsk) flow.confirmPick(tourAsk.id);
+    tourAsk = null;
+    updateTourLanding();
+  });
+  ask?.querySelector('[data-tour=no]')?.addEventListener('click', () => {
+    tourAsk = null;
+    updateTourLanding();
+  });
   updateTourLanding();
 } catch {
   /* no landing page (tests) */
 }
-// the landing page's pick, once the session (and its lesson) is ready
-function startPendingTour() {
-  if (!tourPending || mode !== 'xr' || warmup.active) return;
-  const id = tourPending;
-  tourPending = null;
-  if (!(tour.current && tour.current.id === id)) tour.start(id, tourSeed());
-  if (tour.current && tour.current.status === 'lost') tour.replay();
-  storeTour();
-  startTourMatch({ draw: true });
-}
 
-presenter.onMatchCard = (g, e, stats) => {
-  if (!(g.opts && g.opts.tournament) || g !== game || !tour.active) return null;
-  const won = e.winner === NEAR;
-  const res = tour.finish({ won, text: g.score.scoreText(e.winner), points: [stats.near.points, stats.near.points + stats.far.points], aces: stats.near.aces, winners: stats.near.winners, minutes: Math.max(1, Math.round((presenter.time - presenter._matchStartedAt) / 60)) });
-  if (!res) return null;
-  tourAfter = res.kind;
-  storeTour();
-  return endCardFields(res);
-};
-presenter.introCard = (g, first) => {
-  if (!(g.opts && g.opts.tournament)) return null;
-  if (tourHold) return false; // (the draw is up: the card comes with A / X)
-  const m = tour.match();
-  return m ? preMatchCard(m, first) : null;
-};
+presenter.onMatchDecided = (g, e, stats) => flow.onMatchDecided(g, e, stats);
+presenter.onMatchCard = (g, e, stats) => flow.matchCard(g, e, stats);
+presenter.introCard = (g, first) => flow.introCard(g, first);
 
 // A click on a menu item (dir: -1 / +1 for choices and steppers).
 function onMenuAction(id, dir = 1) {
@@ -721,13 +654,14 @@ function onMenuAction(id, dir = 1) {
   } else if (r.type === 'confirm') {
     input.pulse(settings.hand, 0.3, 18); // armed: press again to confirm
   } else if (r.type === 'tour') {
-    onTourAction(r.id, r.dir);
+    flow.onAction(r.id, r.dir, cycleSetting);
   } else if (r.type === 'tourSetting') {
-    onTourSetting(r.key, r.value);
+    flow.setting(r.key, r.value);
   } else if (r.type === 'action') {
     if (r.id === 'resume') closeMenu();
     else if (r.id === 'restart') {
-      game.restart();
+      // (a tournament game: the match the tournament is at, never a won one again: tourFlow.js)
+      if (!flow.restartMatch()) game.restart();
       closeMenu();
     } else if (r.id === 'exit') {
       closeMenu();
@@ -747,11 +681,12 @@ function onMenuAction(id, dir = 1) {
       warmup.stop('skipped');
     } else if (r.id === 'playAgain') {
       closeMenu();
-      game.restart();
+      if (!flow.restartMatch()) game.restart();
     } else if (r.id === 'nextOpponent') {
       changeSetting('difficulty', r.value);
       closeMenu();
-      game.restart();
+      if (flow.ownsGame()) flow.leaveGame();
+      else game.restart();
     } else if (r.id === 'resetCoach') {
       // the coach forgets what it learned, for every Play style (Help & report › Reset coach); the feed's pace now too
       game.resetCoach();
@@ -840,9 +775,10 @@ function applySetting(key, value) {
     warmup.stop('skipped'); // a new mode ends the lesson, which hands the game over in that mode
     return;
   }
-  // practice mid-tournament: a normal game in that mode; the tournament waits at the same match
-  if (key === 'mode' && tourGame()) {
-    leaveTourGame();
+  // practice mid-tournament: a normal game in that mode; the tournament waits at the same match.
+  // After the trophy (no tournament on) the match's settings are yours again: a normal match with them.
+  if (flow.ownsGame() && (key === 'mode' || (!flow.inMatch() && (key === 'matchLength' || key === 'difficulty' || key === 'surface')))) {
+    flow.leaveGame();
     return;
   }
   if (key === 'assist') {
@@ -1315,8 +1251,10 @@ function xrFrame(dt, frame, refSpace) {
   } else {
     // A / X: re-centre to the current spot, skip the wait after a point
     const aPressed = (L && L.pressed.a) || (R && R.pressed.a);
-    if (aPressed && !tourPress()) game.skip(); // (a tournament's draw or result card first)
+    if (aPressed && !flow.press()) game.skip(); // (a tournament's draw or result card first)
+    else if ((L && L.pressed.trigger) || (R && R.pressed.trigger)) flow.trigger(); // (the pre-match card: you are ready)
   }
+  flow.tick(); // (a panel that holds the game stays up)
   if (menu.isOpen && warmup.active) warmup.holdSkip(dt, false);
   // the headset was recentred (see onReferenceReset): re-centre like A / X,
   // between points only (a spawn never happens with a ball in play)
@@ -1332,7 +1270,7 @@ function xrFrame(dt, frame, refSpace) {
     floorNoted = true;
     presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. To change it: B / Y › Controls & comfort › Body & movement.', color: '#dfe7f0', seconds: 5 });
   }
-  game.paused = menu.isOpen || vis.paused || warmup.holding || tourHold; // (tourHold: the tournament's draw waits for A / X)
+  game.paused = menu.isOpen || vis.paused || warmup.holding || flow.hold; // (flow.hold: a tournament panel waits for A / X)
   const t0 = performance.now();
   game.step(Math.min(dt, 1 / 30), inp);
   stepMs = performance.now() - t0;
@@ -1770,7 +1708,7 @@ function onSessionStart() {
   presenter.introEnabled = true;
   startGame('xr');
   if (shouldWarmup()) startWarmup();
-  else startPendingTour(); // (an event picked on the landing page)
+  else flow.sessionStart(); // (an event picked on the landing page, or the tournament you are in: its draw)
 }
 
 // What the coach learned this session, for the next one (per Play style; src/game/coach.js save).
@@ -1780,14 +1718,10 @@ function storeCoach() {
 
 function onSessionEnd() {
   warmup.stop('exit');
-  // a tournament match ends with the session (the record is already kept: it starts again at 0-0 next time)
-  if (tourGame()) {
-    tourHold = false;
-    tourAwait = null;
-    tourAfter = null;
-    setVenue(settings.surface, 'time' in settings ? settings.time : null);
-    presenter.setFarPlayer({ handed: 'right', kit: null });
-  }
+  // a tournament match ends with the session (the record is already kept: it starts again at 0-0 next time);
+  // a venue change still waiting for its fade is dropped (setVenue: the newest call wins)
+  setVenue.cancel();
+  if (flow.endSession()) setVenue(settings.surface, savedTime(), { handed: 'right', kit: null }); // (on the 2D page: at once)
   if (sessionMode.end()) panel?.refresh(); // (the warm-up's ball machine was this session's: your mode again)
   keepReport();
   storeCoach();
@@ -1868,7 +1802,8 @@ if (DEBUG) {
     prof: PROF,
     game: null, world, settings, stats, presenter, audio, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, errorLast: '', lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
     // the tournament (round 7): its state and the flow's steps (tools/shoot.mjs 'tournament')
-    tour, tourFlow: { startTourMatch, onTourAction, tourPress, showDraw, showChampion, leaveTourGame, state: () => ({ hold: tourHold, await: tourAwait, after: tourAfter, inMatch: tourGame() }) },
+    tour, flow, setVenue, onSessionStart, onSessionEnd,
+    tourFlow: { startTourMatch: (o) => flow.startMatch(o), onTourAction: (id, dir) => flow.onAction(id, dir, cycleSetting), tourPress: () => flow.press(), showDraw: (a, w) => flow.showDraw(a, w), showChampion: () => flow.showChampion(), leaveTourGame: () => flow.leaveGame(), state: () => flow.state() },
     // the Session report (and what feeds it), the overlay pause, a throwing frame for tests (?debug only)
     diag, sessionStats, sessionReport, keepReport, onVisibility, vis, errors, openMenu, closeMenu,
     // the frame-rate governors (perf is a fresh snapshot on each read)

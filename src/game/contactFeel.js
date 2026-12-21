@@ -60,7 +60,7 @@
 // nothing allocates, no double crosses a call (V8 boxes one it does not
 // inline: 16 B).
 import * as THREE from 'three';
-import { BALL, NEAR } from '../core/constants.js';
+import { BALL, NEAR, GRAVITY } from '../core/constants.js';
 import { RACKET, HEAD_CENTER_Y, SWEET_SPOT_Y } from '../racket/racketSpec.js';
 import { FUTURE_T, COACH_REACH } from './easyHit.js';
 
@@ -79,6 +79,18 @@ export const FEEL = Object.freeze({
   endT: [0.12, 0.05],
   bed: [0.12, 0.09], // m: the hit frame draws the ball on the string bed within this of its centre (along the racket, across) ...
   jump: 0.3, // m: ... but never further than this from where its approach was taking it (no teleport: a wild miss turns short of the strings)
+  // round 7 fixes (docs/dev/reports/easy-mode.md "Round 7: contact feel", the review):
+  // your own floating toss (and any ball moving slower than floatSpeed) is the ball you stare at while it hangs
+  // still: its drawn offset is at most floatMax, only in the last floatT s, and it only grows (no out-back-out);
+  // a contact that vanishes holds it floatHold s, then it eases back
+  floatSpeed: 0.5, // m/s
+  floatMax: 0.09, // m
+  floatT: 0.08, // s
+  floatHold: 0.06, // s
+  maxDt: 1 / 30, // s: the presenter's frame step is clamped like the game's (game.js GAME.maxDt: the ball moved no further) ...
+  subStep: 1 / 72, // s: ... and integrated in steps of at most this (a 30 fps frame: 3)
+  bounceStep: 0.02, // m: the most the offset is moved in the sub-step before a bounce (_bounce)
+  bounceAim: 0.5, // steering, the plan ends at the bounce this share of bounceY off (its way on to the miss after it: within bounceY at the frame after)
 });
 
 const BED = RACKET.stringBed.halfThickness + BALL.radius; // the ball's centre off the strings' plane
@@ -95,7 +107,10 @@ const F_MX = 12; // 12..14 the target miss vector m
 const F_ON = 15; // the offset is in use (1)
 const F_LAST = 16; // the last forecast contact's game time (-1: none)
 const F_ALAT = 17; // the lateral bound this step (m/s^2)
-const N_F = 20;
+const F_EL = 18; // the sub-step's end, s after now (update: <= 0)
+const F_FLOAT = 19; // 1: the ball is your floating toss (or hardly moving: FEEL.floatSpeed)
+const F_V0 = 20; // 20..22 the offset's velocity before the sub-step (_bounce: what is left of the bound)
+const N_F = 24;
 // the racket's screw motion (from the present pose and twist), per call
 const S_AX = 0; // 0..2 the axis (unit)
 const S_W = 3; // angular speed now
@@ -138,7 +153,7 @@ export class ContactFeel {
     this.p = new Float64Array(6); // _apply's step (no double crosses a call)
     this.d = new Float64Array(8); // the drawn ball: 0..2 last frame, 3..5 its velocity, 6: 0 none, 1 position, 2 with velocity
     this.f[F_LAST] = -1;
-    this.counts = { forecasts: 0, engaged: 0, released: 0 }; // (tests, stats)
+    this.counts = { forecasts: 0, engaged: 0, released: 0, bounceCuts: 0 }; // (tests, stats)
   }
 
   // the offset in use now (tests, the presenter's contact frame)
@@ -149,12 +164,13 @@ export class ContactFeel {
   // The ball as this frame drew it (null: not drawn); the frame's step in f[F_DT].
   noteDrawn(pos) {
     const d = this.d;
+    const dt = this.f[F_DT];
+    if (!(dt > 0)) return; // (paused: nothing moved, the history stays)
     if (!pos) {
       d[6] = 0;
       return;
     }
-    const dt = this.f[F_DT];
-    if (d[6] > 0 && dt > 0) {
+    if (d[6] > 0) {
       d[3] = (pos.x - d[0]) / dt;
       d[4] = (pos.y - d[1]) / dt;
       d[5] = (pos.z - d[2]) / dt;
@@ -199,6 +215,7 @@ export class ContactFeel {
   hitPoints(matrix, face, strings, drawn) {
     this.bedPoint(matrix, face, strings);
     drawn.copy(strings);
+    if (drawn.y < BALL.radius) drawn.y = BALL.radius; // (never under the court: strings down at the court)
     const d = this.d;
     const dt = this.f[F_DT];
     if (d[6] < 2 || !(dt > 0)) return;
@@ -214,6 +231,7 @@ export class ContactFeel {
     drawn.x = ex + jx * k;
     drawn.y = ey + jy * k;
     drawn.z = ez + jz * k;
+    if (drawn.y < BALL.radius) drawn.y = BALL.radius;
     this.counts.short = (this.counts.short || 0) + 1;
   }
 
@@ -249,23 +267,54 @@ export class ContactFeel {
     const f = this.f;
     const dt = f[F_DT];
     f[F_FOUND] = 0;
-    if (!(dt > 0)) return f[F_ON] > 0;
+    if (!(dt > 0)) return f[F_ON] > 0; // (paused: a no-op)
     if (coming && racket && racket.valid && C) this._forecast(game, racket, C, head, look, side);
     else f[F_WPREV] = -1;
     const st = game.ball.state;
-    if (f[F_FOUND] > 0 && f[F_SC] <= FEEL.engage) {
-      // the lateral bound: FEEL.lateral, up to FEEL.lateralEnd in the last moments (the eye no longer follows the ball)
-      const t = f[F_SC];
-      const t0 = FEEL.endT[0];
-      const t1 = FEEL.endT[1];
-      f[F_ALAT] = t >= t0 ? FEEL.lateral : t <= t1 ? FEEL.lateralEnd : FEEL.lateralEnd + ((FEEL.lateral - FEEL.lateralEnd) * (t - t1)) / (t0 - t1);
-      this._steer(st, game);
+    const v = st.velocity;
+    // your own floating toss (or a ball hardly moving): the ball you stare at (FEEL.float*)
+    f[F_FLOAT] = game.state === 'toss' || v.x * v.x + v.y * v.y + v.z * v.z < FEEL.floatSpeed * FEEL.floatSpeed ? 1 : 0;
+    const float = f[F_FLOAT] > 0;
+    // the frame in sub-steps of at most FEEL.subStep (the presenter clamps the frame to FEEL.maxDt, as the game does)
+    const n = dt > FEEL.subStep ? Math.ceil(dt / FEEL.subStep - 1e-9) : 1;
+    const h = dt / n;
+    f[F_DT] = h;
+    if (f[F_FOUND] > 0 && f[F_SC] <= (float ? FEEL.floatT : FEEL.engage)) {
       if (f[F_ON] < 1) this.counts.engaged++;
       f[F_ON] = 1;
       f[F_LAST] = game.time + f[F_SC];
+      for (let i = 0; i < n; i++) {
+        f[F_EL] = (i + 1) * h - dt; // (the sub-step's end, s after now: <= 0)
+        f[F_V0] = f[F_VX];
+        f[F_V0 + 1] = f[F_VX + 1];
+        f[F_V0 + 2] = f[F_VX + 2];
+        if (float) this._floatStep();
+        else {
+          // the lateral bound: FEEL.lateral, up to FEEL.lateralEnd in the last moments (the eye no longer follows the ball)
+          const t = f[F_SC] - f[F_EL];
+          const t0 = FEEL.endT[0];
+          const t1 = FEEL.endT[1];
+          f[F_ALAT] = t >= t0 ? FEEL.lateral : t <= t1 ? FEEL.lateralEnd : FEEL.lateralEnd + ((FEEL.lateral - FEEL.lateralEnd) * (t - t1)) / (t0 - t1);
+          this._steer(st, game);
+        }
+        this._floor(st);
+      }
     } else if (f[F_ON] > 0) {
       f[F_ALAT] = FEEL.lateral;
-      this._release(st);
+      for (let i = 0; i < n; i++) {
+        f[F_EL] = (i + 1) * h - dt; // (the sub-step's end, s after now: <= 0)
+        f[F_V0] = f[F_VX];
+        f[F_V0 + 1] = f[F_VX + 1];
+        f[F_V0 + 2] = f[F_VX + 2];
+        if (float && game.time + f[F_EL] < f[F_LAST] + FEEL.floatHold) {
+          // the float's contact vanished a moment: it holds (no out-back-out)
+          f[F_VX] = 0;
+          f[F_VX + 1] = 0;
+          f[F_VX + 2] = 0;
+        } else this._release(st);
+        this._bounce(game, st);
+        this._floor(st);
+      }
       const o2 = f[F_OX] * f[F_OX] + f[F_OX + 1] * f[F_OX + 1] + f[F_OX + 2] * f[F_OX + 2];
       const v2 = f[F_VX] * f[F_VX] + f[F_VX + 1] * f[F_VX + 1] + f[F_VX + 2] * f[F_VX + 2];
       if (o2 < 1e-6 && v2 < 1e-4) {
@@ -273,6 +322,8 @@ export class ContactFeel {
         this.counts.released++;
       }
     }
+    f[F_DT] = dt;
+    f[F_EL] = 0;
     return f[F_ON] > 0;
   }
 
@@ -628,7 +679,8 @@ export class ContactFeel {
     const bz = G[G_BX + 2];
     const face = lead > 0 ? 1 : lead < 0 ? -1 : (bx - Q[9]) * Q[15] + (by - Q[10]) * Q[16] + (bz - Q[11]) * Q[17] >= 0 ? 1 : -1;
     f[F_MX] = Q[9] + Q[15] * face * BED - bx;
-    f[F_MX + 1] = Q[10] + Q[16] * face * BED - by;
+    const sy = Q[10] + Q[16] * face * BED; // (the drawn ball never under the court: the strings low at the court, a mis-set floor)
+    f[F_MX + 1] = (sy > BALL.radius ? sy : BALL.radius) - by;
     f[F_MX + 2] = Q[11] + Q[17] * face * BED - bz;
     f[F_SC] = sc;
     f[F_TD] = td;
@@ -712,22 +764,28 @@ export class ContactFeel {
   _steer(st, game) {
     const f = this.f;
     const dt = f[F_DT];
-    const tau = f[F_TD] > dt ? f[F_TD] : dt;
+    const td = f[F_TD] - f[F_EL];
+    let tau = td > dt ? td : dt;
     let mx = f[F_MX];
     let my = f[F_MX + 1];
     let mz = f[F_MX + 2];
-    // before the bounce (still to come before the contact): no vertical part, and little else
+    // Before the bounce (still to come before the contact) the plan's end is
+    // the bounce: there the offset has no vertical part and its horizontal
+    // part is within FEEL.bounceY (toward the miss), whatever offset and
+    // velocity it carries now (round 7 review: a limit on the target alone let
+    // them carry the drawn bounce 0.2-0.3 m off the true one); after it, the
+    // plan goes on to the miss.
     const L = game.landing;
-    const pre = L && L.ready && game.time < L.bounceAt && L.bounceAt < game.time + f[F_SC];
+    const now = game.time + f[F_EL];
+    const pre = L && L.ready && now < L.bounceAt && L.bounceAt < game.time + f[F_SC];
     if (pre) {
       my = 0;
-      const until = L.bounceAt - game.time; // s to the bounce
-      // the horizontal part at the bounce stays within FEEL.bounceY: what the plan reaches by then
-      const r = until / tau;
-      const share = r >= 1 ? 1 : r * r * (3 - r) * 0.5; // (the intercept's own profile)
-      const hz = Math.sqrt(mx * mx + mz * mz) * share;
-      if (hz > FEEL.bounceY) {
-        const k = FEEL.bounceY / hz;
+      const until = L.bounceAt - now; // s to the bounce
+      tau = until > dt ? until : dt;
+      const hz = Math.sqrt(mx * mx + mz * mz);
+      const B = FEEL.bounceY * FEEL.bounceAim;
+      if (hz > B) {
+        const k = B / hz;
         mx *= k;
         mz *= k;
       }
@@ -746,6 +804,155 @@ export class ContactFeel {
     P[4] = zy * kv;
     P[5] = zz * kv;
     this._apply(st);
+  }
+
+  // Your floating toss (FEEL.float*): the offset goes to the miss vector,
+  // at most FEEL.floatMax of it, along a smoothstep over the last FEEL.floatT
+  // s that reaches it at the frame showing the hit; it only grows (a forecast
+  // that turns does not swing it out, back and out again).
+  _floatStep() {
+    const f = this.f;
+    const h = f[F_DT];
+    let mx = f[F_MX];
+    let my = f[F_MX + 1];
+    let mz = f[F_MX + 2];
+    const ml = Math.sqrt(mx * mx + my * my + mz * mz);
+    if (ml > FEEL.floatMax) {
+      const k = FEEL.floatMax / ml;
+      mx *= k;
+      my *= k;
+      mz *= k;
+    }
+    // the progress at the sub-step's end: 0 FEEL.floatT before the frame showing the hit, 1 there
+    const w = FEEL.floatT + 0.5 * h;
+    let u = 1 - (f[F_TD] - f[F_EL]) / w;
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const p = u * u * (3 - 2 * u);
+    let nx = mx * p;
+    let ny = my * p;
+    let nz = mz * p;
+    const ox = f[F_OX];
+    const oy = f[F_OX + 1];
+    const oz = f[F_OX + 2];
+    const o2 = ox * ox + oy * oy + oz * oz;
+    const n2 = nx * nx + ny * ny + nz * nz;
+    if (n2 < o2) {
+      // never back toward the true ball while it comes onto the strings
+      if (n2 > 1e-12) {
+        const k = Math.sqrt(o2 / n2);
+        nx *= k;
+        ny *= k;
+        nz *= k;
+      } else {
+        nx = ox;
+        ny = oy;
+        nz = oz;
+      }
+    }
+    // there within FEEL.lateralEnd m/s^2 (a forecast that turns, the face that leads flipping: no kink)
+    let dx = (nx - ox) / h - f[F_VX];
+    let dy = (ny - oy) / h - f[F_VX + 1];
+    let dz = (nz - oz) / h - f[F_VX + 2];
+    const dl = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const dm = FEEL.lateralEnd * h;
+    if (dl > dm) {
+      dx *= dm / dl;
+      dy *= dm / dl;
+      dz *= dm / dl;
+    }
+    f[F_VX] += dx;
+    f[F_VX + 1] += dy;
+    f[F_VX + 2] += dz;
+    nx = ox + f[F_VX] * h;
+    ny = oy + f[F_VX + 1] * h;
+    nz = oz + f[F_VX + 2] * h;
+    // (and never more than FEEL.floatMax off, never back toward the true ball)
+    const q2 = nx * nx + ny * ny + nz * nz;
+    const q = q2 < o2 ? Math.sqrt(o2) : q2 > FEEL.floatMax * FEEL.floatMax ? FEEL.floatMax : -1;
+    if (q >= 0 && q2 > 1e-12) {
+      const k = q / Math.sqrt(q2);
+      nx *= k;
+      ny *= k;
+      nz *= k;
+      f[F_VX] = (nx - ox) / h;
+      f[F_VX + 1] = (ny - oy) / h;
+      f[F_VX + 2] = (nz - oz) / h;
+    }
+    f[F_OX] = nx;
+    f[F_OX + 1] = ny;
+    f[F_OX + 2] = nz;
+  }
+
+  // Easing back (no contact ahead) while the ball's bounce is still ahead:
+  // the drawn ball lands within FEEL.bounceY of the true one (the bounce
+  // mark, Hawk-Eye, the line call agree with what you watched). Where the
+  // critically damped ease will have it at the bounce is kept within that by
+  // a change of its velocity, within what the sub-step left of
+  // FEEL.lateralEnd (begun as soon as it would land further, the correction
+  // is small); with the bounce before the next sub-step, by moving it at most
+  // FEEL.bounceStep. (Steering, the plan itself ends at the bounce: _steer.)
+  _bounce(game, st) {
+    const f = this.f;
+    const h = f[F_DT];
+    const L = game.landing;
+    const t0 = game.time + f[F_EL]; // (the sub-step's end)
+    let until = L && L.ready ? L.bounceAt - t0 : -1;
+    if (!(until >= 0) && f[F_FLOAT] < 1) {
+      // (no prediction of it: a later bounce, a ball the landing prediction has not reached) its flight, in a vacuum
+      const vy = st.velocity.y;
+      const y = st.position.y - BALL.radius;
+      if (y >= 0) until = (vy + Math.sqrt(vy * vy + 2 * GRAVITY * y)) / GRAVITY - f[F_EL];
+    }
+    if (!(until >= 0) || (f[F_FOUND] > 0 && until >= f[F_SC] - f[F_EL])) return;
+    const B = FEEL.bounceY;
+    // where the ease will have it then: (o + (v + k o) t) e^-kt (g: its sensitivity to a change of velocity)
+    const g = until * Math.exp(-FEEL.release * until);
+    const c0 = until > 1e-9 ? g / until + FEEL.release * g : 1;
+    const px = f[F_OX] * c0 + f[F_VX] * g;
+    const py = f[F_OX + 1] * c0 + f[F_VX + 1] * g;
+    const pz = f[F_OX + 2] * c0 + f[F_VX + 2] * g;
+    const pl = Math.sqrt(px * px + py * py + pz * pz);
+    if (pl <= B) return;
+    const k = 1 - B / pl;
+    this.counts.bounceCuts++;
+    if (until <= h || g < 1e-4) {
+      // the bounce before the next sub-step: the offset itself, a little (never a jump: a big offset
+      // easing back that the correction could not bring in lands further, on its way back)
+      const c = pl * k > FEEL.bounceStep ? FEEL.bounceStep / pl : k;
+      f[F_OX] -= px * c;
+      f[F_OX + 1] -= py * c;
+      f[F_OX + 2] -= pz * c;
+      return;
+    }
+    let dx = (-px * k) / g;
+    let dy = (-py * k) / g;
+    let dz = (-pz * k) / g;
+    const dl = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    // (what the sub-step's own change of velocity left of FEEL.lateralEnd)
+    const ux = f[F_VX] - f[F_V0];
+    const uy = f[F_VX + 1] - f[F_V0 + 1];
+    const uz = f[F_VX + 2] - f[F_V0 + 2];
+    const used = Math.sqrt(ux * ux + uy * uy + uz * uz);
+    const dm = FEEL.lateralEnd * h - used;
+    if (!(dm > 0)) return;
+    if (dl > dm) {
+      dx *= dm / dl;
+      dy *= dm / dl;
+      dz *= dm / dl;
+    }
+    f[F_VX] += dx;
+    f[F_VX + 1] += dy;
+    f[F_VX + 2] += dz;
+  }
+
+  // The drawn ball never under the court: its centre at least a ball's radius up.
+  _floor(st) {
+    const f = this.f;
+    const y = st.position.y + f[F_OX + 1];
+    if (y < BALL.radius) {
+      f[F_OX + 1] = BALL.radius - st.position.y;
+      if (f[F_VX + 1] < 0) f[F_VX + 1] = 0;
+    }
   }
 
   // No contact ahead: ease the offset back to nothing (critically damped), within the same bounds.
@@ -818,7 +1025,7 @@ export class ContactFeel {
   }
 }
 
-export const FEEL_SLOTS = Object.freeze({ dt: F_DT, found: F_FOUND, sc: F_SC, td: F_TD, mx: F_MX, on: F_ON });
+export const FEEL_SLOTS = Object.freeze({ dt: F_DT, found: F_FOUND, sc: F_SC, td: F_TD, mx: F_MX, on: F_ON, ox: F_OX, vx: F_VX, alat: F_ALAT, float: F_FLOAT, last: F_LAST });
 
 // The strings' contact point as the racket at `matrix` draws it: the sweet
 // spot on `face`'s side (+1: +Z), the ball's centre off the strings; into out.

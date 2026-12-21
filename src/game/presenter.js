@@ -60,7 +60,7 @@
 // practice is restarted or left, and as a line on the pause menu
 // (sessionLine()).
 import * as THREE from 'three';
-import { NEAR, FAR, BALL, kmh } from '../core/constants.js';
+import { NEAR, FAR, BALL, GRAVITY, kmh } from '../core/constants.js';
 import { SCOREBOARD, SIDE_BOARD } from '../world/layout.js';
 import { BallView, SHADOW_DIR, SHADOW_PER_M } from '../world/ballView.js';
 import { castPlayerShadow, restorePlayerShadow } from '../world/playerShadow.js';
@@ -83,7 +83,7 @@ import { DrillTargets } from '../world/drillTargets.js';
 import { DrillCounter, LINE_AGAIN } from '../ui/drillCounter.js';
 import { DRILL } from './drill.js';
 import { FORMAT_RULES } from './score.js';
-import { ContactFeel, FEEL_SLOTS, feelStep, feelApplies } from './contactFeel.js';
+import { ContactFeel, FEEL, FEEL_SLOTS, feelStep, feelApplies } from './contactFeel.js';
 
 // The trophy moment (startCeremony): a burst every `every` s at these spots
 // (m from your head: x, height above the court, z; in front of you is -z),
@@ -176,6 +176,19 @@ export function snapEaseTime(len, along = 0, speed = 0) {
   const byWay = along > 0 && speed > 0 ? (SNAP.lead * along) / speed : 0;
   return Math.min(SNAP.max, Math.max(SNAP.base, byLen, byWay));
 }
+// A ball hit down into the court bounces while the ease still carries it
+// (round 7 review): the ease is shortened (no more than needed) so at the
+// bounce it carries the drawn ball at most FEEL.bounceY off the true one (the
+// bounce mark, Hawk-Eye). T: the ease's length, len: the snap (m), st: the
+// ball leaving (its flight in a vacuum).
+export function snapBeforeBounce(T, len, st) {
+  const vy = st.velocity.y;
+  const y = st.position.y - BALL.radius;
+  if (!(y >= 0) || !(len > FEEL.bounceY)) return T;
+  const tb = (vy + Math.sqrt(vy * vy + 2 * GRAVITY * y)) / GRAVITY;
+  if (!(tb < T) || len * snapWeight(tb, T) <= FEEL.bounceY) return T;
+  return tb / (1 - Math.sqrt(FEEL.bounceY / len));
+}
 // The offset's weight t s after the contact (1 then, 0 from T on).
 export function snapWeight(t, T) {
   if (!(t < T)) return 0;
@@ -231,6 +244,8 @@ const PLAYER_SHADOW_YAW = Math.atan2(SHADOW_DIR.x, SHADOW_DIR.z);
 
 // What a card waiting for you says you can do (the headset's buttons): the
 // menu that B / Y opens at match point has Play again and Next opponent on top.
+// the far player's body: its hand and kit (setFarPlayer rebuilds it when this changes)
+const farKey = (handed, kit) => `${handed === 'left' ? 'left' : 'right'}|${kit ? `${kit.shirt}:${kit.shorts}` : ''}`;
 export const CARD_FOOTERS = Object.freeze({ matchOver: 'A / X  Play again   ·   B / Y  Next opponent · Menu' });
 export const FINAL_ACTIONS = Object.freeze([
   ['A / X', 'Play again'],
@@ -353,6 +368,7 @@ export class Presenter {
     this._ceremony = { t: -1, next: 0, n: 0 };
     this.onMatchCard = null; // main.js (a tournament match): (game, e, stats) => end-screen fields to merge, or null
     this.introCard = null; // main.js (a tournament match): (game) => the pre-match card, or null
+    this.onMatchDecided = null; // main.js: (game, scoreEvent, stats) at the point that ends a match (its result is kept then)
     this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, this.sparks.mesh];
     this.drillRounds = 0;
     this.drillIntroShown = false; // the ball machine's instruction, once a headset session (resetSession)
@@ -553,10 +569,10 @@ export class Presenter {
   // the far body is rebuilt only when they change (between matches: main.js
   // warms the GPU after). Returns true if it was rebuilt.
   setFarPlayer({ handed = 'right', kit = null } = {}) {
+    if (!this.farPlayerChanges({ handed, kit })) return false;
     const h = handed === 'left' ? 'left' : 'right';
-    const key = `${h}|${kit ? `${kit.shirt}:${kit.shorts}` : ''}`;
-    if (key === (this._farKey || 'right|')) return false;
-    this._farKey = key;
+    this._farKey = farKey(handed, kit);
+    this.releaseOldFar();
     const old = this.farBody;
     const body = new PlayerBody({ handed: h, colors: kit ? { ...FAR_KIT, ...kit } : FAR_KIT });
     body.group.name = 'far-player';
@@ -564,10 +580,26 @@ export class Presenter {
     body.onSlide = old.onSlide;
     body.group.visible = old.group.visible;
     this.scene.add(body.group);
-    old.dispose();
+    // (the old body leaves the scene now, its materials are freed after the
+    // new one is compiled: releaseOldFar. Freed first, their shader program
+    // went with them and the new body linked it again: round 7 review)
+    old.group.removeFromParent();
+    this._farOld = old;
     this.farBody = body;
     this.farRebuilds = (this.farRebuilds || 0) + 1;
     return true;
+  }
+
+  // Would setFarPlayer build a new body?
+  farPlayerChanges({ handed = 'right', kit = null } = {}) {
+    return farKey(handed, kit) !== (this._farKey || 'right|');
+  }
+
+  // The replaced far body's GPU resources (main.js: after warmGPU compiled the new one).
+  releaseOldFar() {
+    if (!this._farOld) return;
+    this._farOld.dispose();
+    this._farOld = null;
   }
 
   // dt: frame time (s, 0 while paused). camera: the viewing camera (XR camera
@@ -579,7 +611,7 @@ export class Presenter {
     const game = this.game;
     if (!game) return;
     this.time += dt;
-    this.feel.f[FEEL_SLOTS.dt] = dt; // (Easy's contact feel: this frame's step, for the hit frame and the drawn ball)
+    this.feel.f[FEEL_SLOTS.dt] = dt < FEEL.maxDt ? dt : FEEL.maxDt; // (Easy's contact feel: this frame's step, clamped as the game's: the hit frame, the drawn ball)
     this.hitFlash.update(dt);
     this._events(game);
     this._practiceSnapshot(game);
@@ -691,6 +723,8 @@ export class Presenter {
         this._snapT += dt;
       } else this._snapT = -1;
     }
+    // (the drawn ball never under the court, whatever moved it)
+    if (pos && game.ballHeld === null && pos.y < BALL.radius) pos = _bp.set(pos.x, BALL.radius, pos.z);
     this.feel.noteDrawn(game.ballHeld === null ? pos : null);
     this.ballView.update(pos, spin, dt, !!pos);
     this._record(game);
@@ -976,15 +1010,19 @@ export class Presenter {
             // Easy: draw the ball leaving your strings (SNAP)
             if (onStrings || held) this._snap.subVectors(this._snapFrom, game.ball.state.position);
             else this._snap.copy(e.snap);
+            // (where the hit frame draws the ball: the flash goes there, on the ball you see)
+            this._snapFrom.copy(game.ball.state.position).add(this._snap);
+            if (this._snapFrom.y < BALL.radius) this._snapFrom.y = BALL.radius;
             const v = e.velocity;
             const sp = v ? v.length() : 0;
             if (sp > 1e-6) this._snapDir.copy(v).multiplyScalar(1 / sp);
             else this._snapDir.set(0, 0, 0);
             this._snapDur = snapEaseTime(this._snap.length(), this._snap.dot(this._snapDir), sp);
+            this._snapDur = snapBeforeBounce(this._snapDur, this._snap.length(), game.ball.state);
             this._snapT = 0;
-          }
+          } else if (e.human && game.nearIsHuman && feelApplies(game)) this._snapFrom.copy(game.ball.state.position); // (Easy, nothing eased: the ball as drawn)
           this.feel.reset(); // (a new ball)
-          if (e.human && game.nearIsHuman) this.hitFlash.fire(this._snapAt, e.speed, flashKind(e));
+          if (e.human && game.nearIsHuman) this.hitFlash.fire(this._snapFrom, e.speed, flashKind(e)); // (on the drawn ball at the hit frame)
           // the split-step cue (setting splitCue): a faint tick in your off hand as the opponent hits
           else if (this.splitCue && e.by === FAR && !e.dead && game.nearIsHuman) this._pulse(this._handName === 'left' ? 'right' : 'left', SPLIT_CUE.intensity, SPLIT_CUE.ms);
           this.audio?.hit(e, e.snap ? this._snapAt : null);
@@ -1053,6 +1091,9 @@ export class Presenter {
           this._matchCard(game, e);
           break;
         case 'score':
+          // the match is decided: the moment its result counts (main.js, a
+          // tournament match: recorded now, not when the end screen comes 4 s later)
+          if (this.onMatchDecided && e.events && e.events.some((x) => x.type === 'match')) this.onMatchDecided(game, e, this.match);
           this._setBreak(game, e);
           break;
         case 'restart':
@@ -1312,7 +1353,7 @@ export class Presenter {
     if (own) return this._showCard({ color: TONES.info, ...own });
     this._showCard({
       title: `${names.near}  vs  ${names.far}`,
-      sub: 'TENNISVR OPEN · MATCH',
+      sub: 'EXHIBITION MATCH', // (a tournament match has its own card: main.js introCard)
       rows: [
         ['Opponent', formatSetting('difficulty', game.difficulty)],
         ['Surface', `${formatSetting('surface', game.surfaceId)} court`],
@@ -1350,7 +1391,7 @@ export class Presenter {
       kind: 'final',
       title: `${banner} ${sets}`,
       banner,
-      kicker: 'TennisVR Open  ·  Final',
+      kicker: 'Match over', // (a tournament match's own: its round and event, main.js onMatchCard)
       winner: w,
       lost: human && w !== NEAR,
       cols: [String(names.near), String(names.far)],

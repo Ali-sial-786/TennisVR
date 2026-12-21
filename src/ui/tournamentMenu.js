@@ -1,13 +1,19 @@
 // The pause menu's tournament rows (round 7): the `tour` provider PauseMenu
 // takes (src/ui/pauseMenu.js), built over a Tournament (src/game/tournament.js).
-// Pure: no DOM; main.js passes inMatch() (a tournament match is the game on)
-// and fallback() (the game's own length and court, after the final).
+// Pure: no DOM; main.js (src/app/tourFlow.js) passes inMatch() (a game of
+// the current tournament is on), live() (its match is in play: it still
+// counts), light() (the light of this match), overMatch() (the first page's
+// match-point rows apply) and fallback() (the game's own length, court and
+// light outside a tournament match).
 //
 //   Match page   Tournament…  "Semi-final vs Silvestre" | "Replay: QF vs Ueda" | "Club Open · start here"
 //   Tournament   none on: the four events ("Beginner · Hard · ★ 2", "Club ·
 //                Clay · after Club Open": recommended order, never a lock) ·
 //                Trophies…; one on: Play the semi-final (vs …) · View the
-//                draw · Length · Court · Leave tournament (confirms)
+//                draw · Length · Court · Leave tournament (confirms); with
+//                its match in play: Back to the match (closes the menu) ·
+//                View the draw · Length (asks first: "Again to restart")
+//                · Court · Restart this match (confirms) · Leave tournament
 //   Trophies     a line per event: its trophies, or the furthest you got
 //   match point  Next match · View the draw | Play it again · Leave
 //                tournament | Your trophy · Tournament…
@@ -18,7 +24,11 @@ import { formatSetting } from './settings.js';
 const SHORT = Object.freeze({ club: 'Club Open', city: 'City', national: 'National', grand: 'Grand Final' });
 const cap = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 
-export function tournamentMenu(tour, { inMatch = () => false, fallback = () => ({ matchLength: 'one', surface: 'hard' }) } = {}) {
+// (a choice row's confirm: the row keeps its value column, so the words are few)
+export const RESTARTS_MATCH = 'Again to restart';
+export const LEAVES_MATCH = 'Again to leave match';
+
+export function tournamentMenu(tour, { inMatch = () => false, live = () => false, light = () => null, overMatch = null, fallback = () => ({ matchLength: 'one', surface: 'hard', time: 'day' }) } = {}) {
   const eventValue = (ev, i) => {
     const t = tour.record.trophies[ev.id];
     const rec = tour.recommended;
@@ -42,10 +52,20 @@ export function tournamentMenu(tour, { inMatch = () => false, fallback = () => (
       return rec ? `${rec.name} · win a trophy` : '';
     },
     inMatch,
+    live,
+    ...(overMatch ? { overMatch } : {}),
     value(key) {
       const m = tour.match();
       if (!m || !inMatch()) return fallback()[key];
+      if (key === 'time') return light() || fallback().time;
       return key === 'surface' ? m.surface : m.format;
+    },
+    // A change that restarts (the length) or leaves (the mode) the match in play asks first.
+    confirm(id) {
+      if (!live()) return '';
+      if (id === 'matchLength' || id === 'tour:matchLength') return RESTARTS_MATCH;
+      if (id === 'mode') return LEAVES_MATCH;
+      return '';
     },
     page(name) {
       if (name === 'trophies') {
@@ -67,6 +87,16 @@ export function tournamentMenu(tour, { inMatch = () => false, fallback = () => (
       }
       const round = m.roundName.toLowerCase();
       const items = [];
+      if (live()) {
+        // the match is on: the first row takes you back to it; a restart asks first
+        items.push({ id: 'tour:back', label: 'Back to the match', value: `vs ${m.opponent.surname}`, tone: 'primary', icon: 'play' });
+        items.push({ id: 'tour:draw', label: 'View the draw', nav: true, icon: 'list' });
+        items.push({ id: 'tour:matchLength', kind: 'choice', label: 'Length', value: FORMAT_LABEL[m.format] + (m.formatChosen ? '' : ' (event)'), icon: 'stopwatch' });
+        items.push({ id: 'tour:surface', kind: 'choice', label: 'Court', value: formatSetting('surface', m.surface) + (m.surface === m.event.surface ? ' (event)' : ''), icon: 'court' });
+        items.push({ id: 'tour:restart', label: 'Restart this match', icon: 'replay' });
+        items.push({ id: 'tour:leave', label: 'Leave tournament' });
+        return { items, title: m.event.name, status: `${m.event.levelLabel} draw · ${ROUND_NAME[m.roundId]}` };
+      }
       if (c.status === 'lost') items.push({ id: 'tour:replay', label: `Replay the ${round}`, value: `vs ${m.opponent.name}`, tone: 'primary', icon: 'replay' });
       else items.push({ id: 'tour:play', label: `Play the ${round}`, value: `vs ${m.opponent.name}`, tone: 'primary', icon: 'play' });
       items.push({ id: 'tour:draw', label: 'View the draw', nav: true, icon: 'list' });

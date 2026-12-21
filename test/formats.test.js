@@ -163,8 +163,10 @@ test("'quick': a tiebreak to 5 at 3-3 with a deciding point at 4-4; its serving 
   }
   assert.deepEqual(order, [NEAR, FAR, FAR, NEAR, NEAR, FAR, FAR, NEAR]);
   assert.equal(c.decidingPoint, true, '4-4');
-  assert.equal(c.callText(), 'Four all, deciding point');
+  assert.equal(c.callText(), 'Four all, deciding point, match point both ways', 'the spoken call says it (round 7 review)');
   assert.equal(c.matchPointFor, NEAR, '(either player: NEAR is reported first)');
+  assert.equal(c.matchPointBoth, true);
+  assert.equal(c.setPointBoth, true);
   const last = c.pointWonBy(FAR);
   assert.deepEqual(types(last), ['game', 'set', 'match']);
   assert.deepEqual(c.completedSets, [[3, 4]]);
@@ -248,7 +250,59 @@ test('the pressure calls: a deciding point, a shared match point', () => {
   k._pressureCall();
   const kc = k.events.find((e) => e.type === 'call');
   assert.equal(kc.text, 'MATCH POINT');
-  assert.equal(kc.sub, 'DECIDING POINT · NEXT POINT WINS');
+  assert.equal(kc.sub, 'BOTH WAYS · DECIDING POINT');
+});
+
+// (round 7 review) the far player's set / match point on a deciding point:
+// score.js tested NEAR only (gamePointFor names NEAR first at 40-40 no-ad)
+test("'quick': the far player's match point on a deciding point is called (board, voice, crowd agree)", () => {
+  for (const [near, far, mpFor] of [
+    [3, 2, NEAR],
+    [2, 3, FAR],
+    [1, 3, FAR],
+    [3, 1, NEAR],
+    [2, 2, null],
+  ]) {
+    const h = new TennisGame({ seed: 5, format: 'quick', firstServer: NEAR, makeAI: (o) => stubAI(o, []) });
+    const s = h.score;
+    // games alternately so the set is not over: n games each side
+    const order = [];
+    for (let i = 0; i < Math.max(near, far); i++) {
+      if (i < near) order.push(NEAR);
+      if (i < far) order.push(FAR);
+    }
+    for (const side of order) game(s, side);
+    assert.deepEqual([s.games.near, s.games.far], [near, far]);
+    run(s, NEAR, 3);
+    run(s, FAR, 3);
+    assert.equal(s.decidingPoint, true);
+    assert.equal(s.matchPointFor, mpFor, `${near}-${far}`);
+    assert.equal(s.setPointFor, mpFor, `${near}-${far}`);
+    assert.equal(s.matchPointBoth, false, 'only one side can win the set at 40-40 here');
+    h.events.length = 0;
+    h._pressureCall();
+    const c = h.events.find((e) => e.type === 'call');
+    if (mpFor === null) assert.equal(c.text, 'DECIDING POINT');
+    else {
+      assert.equal(c.text, 'MATCH POINT', `${near}-${far}`);
+      assert.ok(c.sub.startsWith(`${h.names[mpFor]} · DECIDING POINT`), c.sub);
+    }
+    // the crowd: the set (and match) point won is the big moment, whoever held it
+    if (mpFor) {
+      h.events.length = 0;
+      h._scorePoint({ type: 'point', winner: mpFor, reason: 'winner' }, 3, '');
+      assert.equal(s.isOver, true);
+      const crowd = h.events.find((e) => e.type === 'crowd');
+      assert.ok(crowd.level >= 0.9, `${near}-${far}: ${crowd.level}`);
+    }
+  }
+  // formats with advantage: one side only, the older answers exactly (NEAR's and FAR's set point)
+  const o = new MatchScore({ format: 'one' });
+  for (let i = 0; i < 5; i++) game(o, FAR);
+  run(o, FAR, 3);
+  assert.equal(o.setPointFor, FAR);
+  assert.equal(o.matchPointFor, FAR);
+  assert.equal(o.matchPointBoth, false);
 });
 
 test('challenges per set by format; a deciding point is a break point for the opponent\'s reaction', () => {

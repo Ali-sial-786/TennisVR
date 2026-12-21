@@ -210,6 +210,12 @@
       .tour-event[aria-pressed='true'] b, .tour-event[aria-pressed='true'] small, .tour-event[aria-pressed='true'] span { color: var(--accent-ink); }
       .tour-event:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       .tour .hint { margin: 8px 2px 0; font-size: 12.5px; color: var(--faint); }
+      .tour-confirm { margin: 8px 0 0; padding: 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--accent); }
+      .tour-confirm p { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
+      .tour-confirm-row { display: flex; flex-wrap: wrap; gap: 6px; }
+      .tour-confirm button { flex: 1 1 140px; padding: 8px 10px; border-radius: 8px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--ink); }
+      .tour-confirm .tour-keep { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+      .tour-confirm button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       .report { margin: 14px 0 0; padding: 14px 16px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--line); }
       .report h3 { margin: 0 0 8px; font-size: 14px; color: var(--ink); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
       .report h3 code { font-size: 15px; letter-spacing: 0.08em; color: var(--accent); }
@@ -438,6 +444,13 @@
             <button type="button" class="tour-event" data-event="city" aria-pressed="false"><b>City Championship</b><small>Club · Clay</small><span data-stars></span></button>
             <button type="button" class="tour-event" data-event="national" aria-pressed="false"><b>National Masters</b><small>Pro · Grass</small><span data-stars></span></button>
             <button type="button" class="tour-event" data-event="grand" aria-pressed="false"><b>TennisVR Grand Final</b><small>Legend · Hard</small><span data-stars></span></button>
+          </div>
+          <div class="tour-confirm" data-tour="confirm" role="alertdialog" aria-label="Start another tournament?" hidden>
+            <p data-tour="question"></p>
+            <div class="tour-confirm-row">
+              <button type="button" class="tour-keep" data-tour="no">Keep it</button>
+              <button type="button" class="tour-replace" data-tour="yes">Start the other one</button>
+            </div>
           </div>
           <p class="hint" data-tour="pick">Pick one to start it when you enter VR, or choose it in the headset: Menu › Match › Tournament.</p>
         </section>

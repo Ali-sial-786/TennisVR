@@ -200,14 +200,35 @@ export class MatchScore {
     return !this.isOver && !this.isTiebreak && this._winsGameWithPoint(this.receiver);
   }
 
+  // Set point / match point: each side is tested (round 7 review). With
+  // advantage scoring only one side can hold game point, so these are the
+  // older answers exactly; on a no-ad deciding point (or the Quick
+  // tiebreak's 4-4) both sides hold game point and either, or both, may be
+  // on set or match point: the getters name NEAR first when both are,
+  // setPointBoth / matchPointBoth say so.
+  _setPointHeld(side) {
+    return !this.isOver && this._winsGameWithPoint(side) && this._winsSetWithGame(side);
+  }
+
+  _matchPointHeld(side) {
+    return this._setPointHeld(side) && this.setsWon[side] + 1 >= this.setsToWin;
+  }
+
   get setPointFor() {
-    const s = this.gamePointFor;
-    return s !== null && this._winsSetWithGame(s) ? s : null;
+    return this._setPointHeld(NEAR) ? NEAR : this._setPointHeld(FAR) ? FAR : null;
   }
 
   get matchPointFor() {
-    const s = this.setPointFor;
-    return s !== null && this.setsWon[s] + 1 >= this.setsToWin ? s : null;
+    return this._matchPointHeld(NEAR) ? NEAR : this._matchPointHeld(FAR) ? FAR : null;
+  }
+
+  // Both players are on set (match) point: the next point decides it either way.
+  get setPointBoth() {
+    return this._setPointHeld(NEAR) && this._setPointHeld(FAR);
+  }
+
+  get matchPointBoth() {
+    return this._matchPointHeld(NEAR) && this._matchPointHeld(FAR);
   }
 
   pointWonBy(side) {
@@ -327,14 +348,16 @@ export class MatchScore {
     const a = this.points[s];
     const b = this.points[other(s)];
     if (this.isTiebreak) {
-      if (a === b) return `${capitalise(numberWord(a))} all${this.decidingPoint ? ', deciding point' : ''}`;
+      // (the Quick tiebreak's 4-4 in the last set: the next point wins the match for either player)
+      const both = this.matchPointBoth ? ', match point both ways' : this.setPointBoth ? ', set point both ways' : '';
+      if (a === b) return `${capitalise(numberWord(a))} all${this.decidingPoint ? `, deciding point${both}` : ''}`;
       const lead = a > b ? s : other(s);
       const hi = Math.max(a, b);
       const lo = Math.min(a, b);
       return to(`${capitalise(numberWord(hi))}${DASH}${numberWord(lo)}`, lead);
     }
     if (a >= 3 && b >= 3) {
-      if (a === b) return this.noAd ? 'Deuce, deciding point' : 'Deuce';
+      if (a === b) return this.noAd ? `Deuce, deciding point${this.matchPointBoth ? ', match point both ways' : this.setPointBoth ? ', set point both ways' : ''}` : 'Deuce';
       const lead = a > b ? s : other(s);
       return n.you === lead ? 'Your advantage' : `Advantage, ${n[lead]}`;
     }

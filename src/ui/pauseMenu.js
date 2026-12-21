@@ -65,7 +65,11 @@
 // Destructive rows (Restart, Exit VR, the racket Reset) never act on one
 // pull: the first turns the row into "Restart? Press again to confirm" for
 // CONFIRM_S seconds and the second pull within that time acts; anything
-// else (another row, a page change, the timeout) cancels it. Restart is on
+// else (another row, a page change, the timeout) cancels it. A choice that
+// would restart or leave the tournament match in play (its Length, the
+// Mode; round 7 review: the `tour` provider's confirm(id) says which) asks
+// the same way: "Again to restart" (or "Again to leave match") in danger
+// red, with the value it would take; the second pull applies that value. Restart is on
 // the Match page, at its bottom above Back, so no pull on the first page can
 // restart a match; Exit sits at the bottom of the first page, away from Resume.
 //
@@ -97,7 +101,7 @@ export const MEASURE_TEXT = 'Stand tall and raise your racket arm straight up 鈥
 export const CONFIRM_S = 4;
 // What the Help page says once Reset coach is confirmed (main.js; as Reset racket's note)
 export const COACH_RESET_NOTE = 'Coach reset: it starts fresh';
-export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm', resetCoach: 'Reset coach? Press again to confirm', 'tour:leave': 'Leave? Press again to confirm' });
+export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm', resetCoach: 'Reset coach? Press again to confirm', 'tour:leave': 'Leave? Press again to confirm', 'tour:restart': 'Restart? Press again to confirm' });
 
 export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1, sfxVolume: 0.1, crowdVolume: 0.1, voiceVolume: 0.1 });
 
@@ -145,7 +149,10 @@ export class PauseMenu {
   //   row() -> the Match page's Tournament row's value; inMatch() -> a
   //   tournament match is on; value(key) -> this match's Match length /
   //   Surface; page(name) -> {items, title, footer, status} for 'tour' /
-  //   'trophies'; overItems() -> the first page's rows at a tournament match point
+  //   'trophies'; overItems() -> the first page's rows at a tournament match point;
+  //   overMatch() -> those rows apply (else inMatch()); confirm(id) -> a
+  //   label when a change of that row would restart or leave the match in
+  //   play ('' when it needs no confirm)
   constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', challengeLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, nextOpponent = () => null, report = null, errorLine = () => '', tour = null, now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
     this.menu = menu;
     this.tour = tour;
@@ -161,6 +168,8 @@ export class PauseMenu {
     this.now = now;
     this.armed = null; // the destructive row waiting for its second pull
     this.armedUntil = 0;
+    this.armedDir = 1; // (a choice that asks first: the direction its second pull applies)
+    this._armedAsk = null; // ... and its row while armed: {label, value}
     this.autoTier = autoTier;
     this.settings = settings;
     this.exitLabel = exitLabel;
@@ -230,6 +239,23 @@ export class PauseMenu {
 
   // A click on item `id` (dir from VRMenu.clickDir). See the header.
   handle(id, dir = 1) {
+    // a change that would restart or leave the tournament match in play: asks first
+    const ask = this.tour && this.tour.confirm ? this.tour.confirm(id) : '';
+    if (ask) {
+      const t = this.now();
+      if (this.armed === id && t < this.armedUntil) {
+        dir = this.armedDir;
+        this.armed = null;
+        this._armedAsk = null;
+      } else {
+        this.armed = id;
+        this.armedDir = dir;
+        this.armedUntil = t + CONFIRM_S;
+        this._armedAsk = { label: ask, value: this._preview(id, dir) };
+        this._build();
+        return { type: 'confirm', id };
+      }
+    }
     if (id in DESTRUCTIVE) {
       const t = this.now();
       if (this.armed === id && t < this.armedUntil) {
@@ -271,8 +297,8 @@ export class PauseMenu {
       return { type: 'page' };
     }
     if (id.startsWith('tour:')) return { type: 'tour', id, dir };
-    // a tournament match's length and court are its own (the saved settings stay yours)
-    if ((id === 'matchLength' || id === 'surface') && this._tourMatch()) return { type: 'tourSetting', key: id, value: cycleSetting(id, this.tour.value(id), dir) };
+    // a tournament match's length, court and light are its own (the saved settings stay yours)
+    if ((id === 'matchLength' || id === 'surface' || id === 'time') && this._tourMatch()) return { type: 'tourSetting', key: id, value: cycleSetting(id, this.tour.value(id), dir) };
     if (id === 'nextOpponent') {
       const n = this.nextOpponent();
       return n ? { type: 'action', id, value: n.value } : { type: 'page' };
@@ -299,8 +325,8 @@ export class PauseMenu {
     if (this.page === 'main') {
       const warm = this.warmupActive();
       const over = !warm && this.matchOver();
-      if (over && this._tourMatch() && this.tour.overItems) {
-        for (const it of this.tour.overItems()) items.push(it.id === 'tour:leave' ? this._destructive(it.id, it.label) : it);
+      if (over && this._tourOver() && this.tour.overItems) {
+        for (const it of this.tour.overItems()) items.push(it.id in DESTRUCTIVE ? this._destructive(it.id, it.label) : it);
       } else if (over) {
         items.push({ id: 'playAgain', label: 'Play again', tone: 'primary' });
         const next = this.nextOpponent();
@@ -329,7 +355,7 @@ export class PauseMenu {
       m.setTitle(PAGES.help, 'Point and pull the trigger  路  B / Y back', '');
     } else if ((this.page === 'tour' || this.page === 'trophies') && this.tour) {
       const P = this.tour.page(this.page);
-      for (const it of P.items) items.push(it.id === 'tour:leave' ? this._destructive(it.id, it.label) : it);
+      for (const it of P.items) items.push(it.id in DESTRUCTIVE ? this._destructive(it.id, it.label) : it);
       items.push(back);
       if (this.note) items.push({ id: 'note', kind: 'text', label: this.note, tone: this.noteTone });
       m.setTitle(P.title || PAGES[this.page], P.footer || 'Point and pull the trigger  路  B / Y back', P.status || '');
@@ -375,7 +401,17 @@ export class PauseMenu {
       items.push(back);
       m.setTitle(PAGES[this.page] || '', this.page === 'racket' ? 'The racket stays live: watch it change  路  B / Y back' : 'Point and pull the trigger  路  B / Y back', this.page === 'game' ? this.challengeLine() : '');
     }
-    m.setItems(items);
+    // a choice waiting for its confirm: the question, and the value it would take
+    const A = this._armedAsk;
+    m.setItems(A && this.armed ? items.map((it) => (it.id === this.armed ? { ...it, label: A.label, value: A.value, tone: 'danger', armed: true } : it)) : items);
+  }
+
+  // The value a choice row would take with one step `dir` (its confirm row shows it).
+  _preview(id, dir) {
+    const key = id.startsWith('tour:') ? id.slice(5) : id;
+    if (!(key in SETTING_OPTIONS)) return '';
+    const from = (key === 'matchLength' || key === 'surface' || key === 'time') && this.tour && (id.startsWith('tour:') || this._tourMatch()) ? this.tour.value(key) : this.settings[key];
+    return formatSetting(key, cycleSetting(key, from, dir));
   }
 
   // A destructive row: its label, or the confirm prompt while armed.
@@ -388,10 +424,17 @@ export class PauseMenu {
     return !!(this.tour && this.tour.inMatch());
   }
 
+  _tourOver() {
+    return !!(this.tour && (this.tour.overMatch ? this.tour.overMatch() : this.tour.inMatch()));
+  }
+
   _item(key) {
-    if ((key === 'matchLength' || key === 'surface') && this.page === 'game' && this._tourMatch()) {
-      // this match's own (the tournament's, or what you chose for it)
-      return { id: key, kind: 'choice', label: key === 'surface' ? 'Court (this match)' : 'Length (this match)', value: formatSetting(key, this.tour.value(key)) };
+    if (((key === 'matchLength' || key === 'surface') && this.page === 'game') || (key === 'time' && this.page === 'av')) {
+      if (this._tourMatch()) {
+        // this match's own (the tournament's, or what you chose for it); the light: the one in use
+        const label = key === 'surface' ? 'Court (this match)' : key === 'time' ? 'Time (this match)' : 'Length (this match)';
+        return { id: key, kind: 'choice', label, value: formatSetting(key, this.tour.value(key)) };
+      }
     }
     if (key === 'turn') {
       const t = TURNS.find((x) => x.value === turnValue(this.settings));

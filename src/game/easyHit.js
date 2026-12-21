@@ -1086,3 +1086,92 @@ export class TimingProbe {
     return this.err;
   }
 }
+
+// ------------------------------------------------------------ toss reach
+
+// Your serve swing at Easy's floating toss (round 7 review, the coach's float
+// placement: coach.js noteServeSwing): where the strings' path came nearest
+// the ball. Every frame of the toss while the racket head moves (relative to
+// your body) at minSpeed or more, the closest approach of the sweet spot to
+// the ball over the frame (their relative motion taken as straight); a hit
+// gives the contact's own (the strings at the ball: Easy takes it where they
+// come nearest). finish(out): the offset strings - ball (m, world) into out,
+// false when nothing came within TOSS_REACH.maxDist (no swing at it).
+export const TOSS_REACH = Object.freeze({ minSpeed: 0.5, maxDist: 1.2 });
+const R_ON = 0;
+const R_BEST = 1; // the nearest so far (squared)
+const R_OX = 2; // 2..4 the offset then
+const R_PREV = 5; // a previous frame (1)
+const R_RX = 6; // 6..8 ball - strings at the previous frame
+export class TossReach {
+  constructor() {
+    this._t = new Float64Array(10);
+  }
+
+  get active() {
+    return this._t[R_ON] > 0;
+  }
+
+  begin() {
+    const t = this._t;
+    t[R_ON] = 1;
+    t[R_BEST] = Infinity;
+    t[R_PREV] = 0;
+  }
+
+  end() {
+    this._t[R_ON] = 0;
+  }
+
+  // One frame: s the sweet spot, ball the ball (world), speed the head's speed relative to your body.
+  frame(s, ball, speed) {
+    const t = this._t;
+    if (t[R_ON] < 1) return;
+    const rx = ball.x - s.x;
+    const ry = ball.y - s.y;
+    const rz = ball.z - s.z;
+    if (t[R_PREV] > 0 && speed >= TOSS_REACH.minSpeed) {
+      // the closest approach over the frame
+      const dx = rx - t[R_RX];
+      const dy = ry - t[R_RX + 1];
+      const dz = rz - t[R_RX + 2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      let u = d2 > 1e-12 ? -(t[R_RX] * dx + t[R_RX + 1] * dy + t[R_RX + 2] * dz) / d2 : 1;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const cx = t[R_RX] + dx * u;
+      const cy = t[R_RX + 1] + dy * u;
+      const cz = t[R_RX + 2] + dz * u;
+      const c2 = cx * cx + cy * cy + cz * cz;
+      if (c2 < t[R_BEST]) {
+        t[R_BEST] = c2;
+        t[R_OX] = -cx;
+        t[R_OX + 1] = -cy;
+        t[R_OX + 2] = -cz;
+      }
+    }
+    t[R_RX] = rx;
+    t[R_RX + 1] = ry;
+    t[R_RX + 2] = rz;
+    t[R_PREV] = 1;
+  }
+
+  // The toss was hit: snap the contact's ball -> strings (null: a touch, the strings at the ball).
+  contact(snap) {
+    const t = this._t;
+    if (t[R_ON] < 1) return;
+    t[R_BEST] = 0;
+    t[R_OX] = snap ? snap.x : 0;
+    t[R_OX + 1] = snap ? snap.y : 0;
+    t[R_OX + 2] = snap ? snap.z : 0;
+  }
+
+  // The serve is over: the offset into out (Vector3); false: no swing came near it. Ends the tracking.
+  finish(out) {
+    const t = this._t;
+    const on = t[R_ON] > 0;
+    t[R_ON] = 0;
+    if (!on || !(t[R_BEST] <= TOSS_REACH.maxDist * TOSS_REACH.maxDist)) return false;
+    out.set(t[R_OX], t[R_OX + 1], t[R_OX + 2]);
+    return true;
+  }
+}

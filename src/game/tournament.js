@@ -22,7 +22,9 @@
 // record is a fresh one; v: STORE_VERSION):
 //   { v, current: null | { id, seed, round 0..2, status 'playing' | 'lost',
 //       results: [{ won, text, opp, points: [won, played], aces, winners, minutes }],
-//       formats: { qf?, sf?, f? } (your choice for a round), surface: null | id },
+//       formats: { qf?, sf?, f? } (your choice for a round), surface: null | id,
+//       time: null | 'day' | 'golden' | 'night' (the light you chose during
+//       this tournament: from then on it is the light of every round) },
 //     trophies: { <event id>: { count, best } } }   best: the furthest you got,
 //       0 out in the quarter-final, 1 the semi-final, 2 the final, 3 champion
 // A champion's `current` is dropped (the trophy is in `trophies`).
@@ -47,6 +49,25 @@ export const EVENTS = Object.freeze([
 ]);
 export const eventById = (id) => EVENTS.find((e) => e.id === id) || null;
 const SURFACES = Object.freeze(['hard', 'clay', 'grass']);
+const LIGHTS = Object.freeze(['day', 'golden', 'night']);
+// what a light is called on the cards ("Semi-final · golden hour")
+export const LIGHT_WORDS = Object.freeze({ day: 'day session', golden: 'golden hour', night: 'night session' });
+
+// The light a round is played in: yours (saved) for a quarter-final, golden
+// hour for a semi-final, night for the final; the light you chose during
+// this tournament (chosen) wins over all of them.
+export function roundLight(round, saved = 'day', chosen = null) {
+  if (LIGHTS.includes(chosen)) return chosen;
+  return round >= 2 ? 'night' : round === 1 ? 'golden' : LIGHTS.includes(saved) ? saved : 'day';
+}
+
+// The key of a tournament match: event, seed and round. A game started for
+// one match carries it (TennisGame opts.tourKey); a result is recorded only
+// for the match the tournament is at (Tournament.finish), so a replayed
+// match that is already won (or lost) never counts as the next one.
+export const matchKeyOf = (c) => (c ? `${c.id}:${c.seed >>> 0}:${c.round}` : null);
+// the event and seed part: the same tournament (any round)
+export const tournamentKeyOf = (key) => (typeof key === 'string' ? key.slice(0, key.lastIndexOf(':')) : null);
 
 // The level's named opponent (game.js OPPONENTS: kept in step by a test).
 const STARS = Object.freeze({ rookie: 'Pemberton', club: 'Adeyemi', pro: 'Moretti', legend: 'Sandoval' });
@@ -358,7 +379,7 @@ export function validateRecord(raw) {
     if (ok && round <= 2) {
       const formats = {};
       if (c.formats && typeof c.formats === 'object') for (const r of ROUNDS) if (FORMAT_IDS.includes(c.formats[r])) formats[r] = c.formats[r];
-      out.current = { id: c.id, seed: c.seed >>> 0, round, status: lost ? 'lost' : 'playing', results, formats, surface: SURFACES.includes(c.surface) ? c.surface : null };
+      out.current = { id: c.id, seed: c.seed >>> 0, round, status: lost ? 'lost' : 'playing', results, formats, surface: SURFACES.includes(c.surface) ? c.surface : null, time: LIGHTS.includes(c.time) ? c.time : null };
     }
   }
   return out;
@@ -418,14 +439,21 @@ export class Tournament {
   start(id, seed) {
     const ev = eventById(id);
     if (!ev) return false;
-    this.record.current = { id: ev.id, seed: seed >>> 0, round: 0, status: 'playing', results: [], formats: {}, surface: null };
+    this.record.current = { id: ev.id, seed: seed >>> 0, round: 0, status: 'playing', results: [], formats: {}, surface: null, time: null };
     this.lastChampion = null;
     this._best(ev.id, 0);
     return true;
   }
 
+  // The key of the match the tournament is at (matchKeyOf), or null when
+  // there is no match to play (none on, or out: replay() first).
+  get matchKey() {
+    return this.active ? matchKeyOf(this.current) : null;
+  }
+
   // The match you play next (or are playing): {event, round, roundId,
-  // roundName, opponent (draw entrant), format, surface, final}.
+  // roundName, opponent (draw entrant), format, surface, final, key,
+  // timeChosen (the light you chose during this tournament, or null)}.
   match() {
     const c = this.current;
     if (!c) return null;
@@ -441,7 +469,15 @@ export class Tournament {
       formatChosen: !!c.formats[roundId],
       surface: c.surface || ev.surface,
       final: c.round === 2,
+      key: matchKeyOf(c),
+      timeChosen: c.time || null,
     };
+  }
+
+  // The light of the match (roundLight): saved is your own Time of day.
+  light(saved = 'day') {
+    const c = this.current;
+    return c ? roundLight(c.round, saved, c.time) : null;
   }
 
   // The match's settings for TennisGame (and the presenter's far player).
@@ -460,6 +496,7 @@ export class Tournament {
       kit: o.kit,
       round: m.roundName,
       tournament: m.event.id,
+      tourKey: m.key,
       nextEvent: next ? next.name : '',
       gracious: m.final,
     };
@@ -482,12 +519,25 @@ export class Tournament {
     return true;
   }
 
+  // The light you chose for this match: kept for the rest of this
+  // tournament (the semi-final's golden hour and the final's night no
+  // longer imposed); your saved Time of day is not touched.
+  setTime(time) {
+    const c = this.current;
+    if (!c || !LIGHTS.includes(time)) return false;
+    c.time = time;
+    return true;
+  }
+
   // The match is over. res: {won, text (your score first), points: [won,
-  // played], aces, winners, minutes}. Returns {kind: 'through' | 'champion'
-  // | 'out', next (the next match) | null, best}.
-  finish(res) {
+  // played], aces, winners, minutes}. key: the match's key (the game's
+  // opts.tourKey); a result for any other match than the one the
+  // tournament is at is not recorded (null). Returns {kind: 'through' |
+  // 'champion' | 'out', next (the next match) | null, best}.
+  finish(res, key = undefined) {
     const c = this.current;
     if (!c || c.status !== 'playing') return null;
+    if (key !== undefined && key !== matchKeyOf(c)) return null;
     const m = this.match();
     const r = validResult({ ...res, opp: m.opponent.name });
     c.results.push(r);

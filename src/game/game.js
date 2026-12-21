@@ -1602,9 +1602,9 @@ export class TennisGame {
     let text = '';
     // a deciding point (no-ad's 40-40, the Quick tiebreak's 4-4): the game for
     // either player; a set / match point for both of them has no name under it
+    // (score.js tests both sides: the far player's match point on a deciding point is called too)
     const both = s.decidingPoint;
-    const setFor = (side) => s._winsGameWithPoint(side) && s._winsSetWithGame(side);
-    const shared = both && setFor(NEAR) && setFor(FAR) && (!mp || s.setsWon.near === s.setsWon.far);
+    const shared = both && (mp ? s.matchPointBoth : sp ? s.setPointBoth : false);
     if (mp) text = 'MATCH POINT';
     else if (sp) text = 'SET POINT';
     else if (both) text = 'DECIDING POINT';
@@ -1612,7 +1612,7 @@ export class TennisGame {
     else if (!s.isTiebreak && pts.near >= 3 && pts.far >= 3) text = pts.near === pts.far ? 'DEUCE' : 'ADVANTAGE';
     if (!text) return;
     const who = shared || text === 'DECIDING POINT' ? null : mp || sp || (text === 'BREAK POINT' ? s.receiver : null) || (text === 'ADVANTAGE' ? (pts.near > pts.far ? NEAR : FAR) : null);
-    const sub = who ? `${this.names[who]}${both ? ' · DECIDING POINT' : ''}` : shared ? 'DECIDING POINT · NEXT POINT WINS' : '';
+    const sub = who ? `${this.names[who]}${both ? ' · DECIDING POINT' : ''}` : shared ? 'BOTH WAYS · DECIDING POINT' : '';
     this._emit({ type: 'call', text, sub, tone: 'info', seconds: 1.8 });
   }
 

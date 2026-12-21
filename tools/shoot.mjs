@@ -1058,7 +1058,13 @@ const SCENARIOS = {
   // trophy cabinet; then the landing page's tournament line (a record put in
   // storage first: fake XR never writes it). Matches are decided by scoring
   // points through the game (a whole match is too long to play here). Flat
-  // copies of the panels' canvases go next to the views.
+  // copies of the panels' canvases go next to the views. Round 7 review
+  // (src/app/tourFlow.js): the pre-match card at the panel's size with the
+  // format explained the first time and the light named, the Tournament page
+  // mid-match (Back to the match), the restart's confirm, Time (this match),
+  // the draw after a loss with its actions, a new session's "continue" draw,
+  // the far player's rebuild timed (warmGPU at a match start), and the
+  // landing page's confirm before another event replaces this one.
   async tournament(browser) {
     const { page, problems } = await open(browser, '/?nopanel&debug&fakexr=1&seed=4&assist=easy&matchLength=tiebreak');
     const flat = async (name, which) => {
@@ -1116,16 +1122,24 @@ const SCENARIOS = {
     await flat('tour-3-draw-flat', 'final');
     const s1 = await page.evaluate(() => ({ ...window.__tvr.tourFlow.state(), paused: window.__tvr.game.paused, far: window.__tvr.game.names.far, round: window.__tvr.game.roundTag, fmt: window.__tvr.game.format, surface: window.__tvr.world.surface }));
     if (!s1.hold || s1.await !== 'play' || !s1.inMatch || s1.fmt !== 'quick' || s1.surface !== 'clay') failures.push(`tournament: after the start ${JSON.stringify(s1)}`);
-    // 3. A / X: the pre-match card
+    // 3. A / X: the pre-match card (the first Quick match: the format explained)
     await page.evaluate(() => window.__tvr.tourFlow.tourPress());
     await waitFor(page, `(t) => { const c = t.presenter.callout.current; return !!c && !!c.card && /^Quarter-final/.test(c.card.title) && t.presenter.callout.material.opacity > 0.95; }`, FAKE_WAIT);
     await page.evaluate(() => window.__tvr.freeze('intro'));
     await page.waitForTimeout(300);
     await shot(page, 'tour-4-prematch');
+    await flat('tour-4-prematch-flat', 'final');
+    const pre = await page.evaluate(() => {
+      const c = window.__tvr.presenter.callout.current.card;
+      return { title: c.title, explain: c.explain, kind: c.kind, await: window.__tvr.flow.await, seen: localStorage.getItem('tennisvr.formatsSeen') };
+    });
+    notes.push(`tournament: pre-match card ${JSON.stringify(pre)}`);
+    if (pre.kind !== 'intro' || !pre.explain || !/·/.test(pre.title) || pre.await !== 'intro') failures.push(`tournament: the pre-match card ${JSON.stringify(pre)}`);
     // 4. the side board with the round, between points: look right at it
     await resume(page);
     await page.evaluate(() => {
       const t = window.__tvr;
+      t.flow.trigger(); // (ready: the pre-match card goes)
       t.presenter.callout.clear();
       t.game.paused = false;
       t.fake.headYaw = -0.62;
@@ -1153,6 +1167,49 @@ const SCENARIOS = {
     await flat('tour-5b-match-page-in-match-flat', 'menu');
     const rowsIn = await page.evaluate(() => window.__tvr.menu.items.map((i) => i.id).join(','));
     if (rowsIn !== 'page:tour,mode,matchLength,surface,challenges,restart,back') failures.push(`tournament: the Match page in a tournament match: ${rowsIn}`);
+    // the Tournament page mid-match: Back to the match first; Restart this match asks first
+    await page.evaluate(() => window.__tvr.onMenuAction('page:tour'));
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-5c-tournament-page-in-match');
+    await flat('tour-5c-tournament-page-in-match-flat', 'menu');
+    const tp = await page.evaluate(() => window.__tvr.menu.items.map((i) => `${i.id}:${i.label}`));
+    if (!/^tour:back:Back to the match$/.test(tp[0])) failures.push(`tournament: the Tournament page mid-match ${tp.join(', ')}`);
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.onMenuAction('tour:restart');
+      const i = t.menu.items.findIndex((it) => it.id === 'tour:restart');
+      if (i >= 0) t.menu._setHover(i, 0);
+    });
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-5d-restart-confirm');
+    await flat('tour-5d-restart-confirm-flat', 'menu');
+    const rc = await page.evaluate(() => ({ row: window.__tvr.menu.items.find((it) => it.id === 'tour:restart').label, same: window.__tvr.game.opts.tourKey }));
+    if (rc.row !== 'Restart? Press again to confirm') failures.push(`tournament: the restart row ${JSON.stringify(rc)}`);
+    // Length (this match) mid-match asks first too
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.pause.go('game');
+      t.onMenuAction('matchLength', 1);
+      const i = t.menu.items.findIndex((it) => it.id === 'matchLength');
+      if (i >= 0) t.menu._setHover(i, 0);
+    });
+    await page.waitForTimeout(300);
+    await flat('tour-5e-length-confirm-flat', 'menu');
+    const lc = await page.evaluate(() => window.__tvr.menu.items.find((it) => it.id === 'matchLength'));
+    if (!/again to confirm/.test(lc.label)) failures.push(`tournament: the Length row mid-match ${JSON.stringify(lc)}`);
+    // Sound & display: Time (this match), the light in use
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.pause.go('av');
+      const i = t.menu.items.findIndex((it) => it.id === 'time');
+      if (i >= 0) t.menu._setHover(i, 0);
+    });
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-5f-time-this-match');
+    await flat('tour-5f-time-this-match-flat', 'menu');
+    const tr = await page.evaluate(() => ({ row: window.__tvr.menu.items.find((it) => it.id === 'time'), world: window.__tvr.world.time }));
+    if ('time' in (await page.evaluate(() => window.__tvr.settings)) && (!tr.row || tr.row.label !== 'Time (this match)')) failures.push(`tournament: the Time row in a tournament match ${JSON.stringify(tr)}`);
+    notes.push(`tournament: Time row ${JSON.stringify(tr.row && { label: tr.row.label, value: tr.row.value })}, world ${tr.world}`);
     await page.evaluate(() => window.__tvr.closeMenu());
     // 5. a win: through to the semi-final
     const w1 = await decide('near');
@@ -1178,10 +1235,75 @@ const SCENARIOS = {
     await flat('tour-8-loss-card-flat', 'final');
     const after2 = await page.evaluate(() => ({ ...window.__tvr.tourFlow.state(), status: window.__tvr.tour.current.status, time: window.__tvr.world.time }));
     if (after2.after !== 'out' || after2.status !== 'lost') failures.push(`tournament: after a loss ${JSON.stringify(after2)}`);
-    // 7. A / X: play it again, win it, then the final at night: won, the trophy moment
+    // 6b. B / Y › Tournament › View the draw after the loss: its way back in and its way out
     await resume(page);
-    await page.evaluate(() => window.__tvr.tourFlow.tourPress());
+    await page.evaluate(() => {
+      const t = window.__tvr;
+      t.openMenu();
+      t.onMenuAction('page:tour');
+      t.onMenuAction('tour:draw');
+    });
+    await waitFor(page, shown('bracket'), FAKE_WAIT);
     await page.waitForTimeout(300);
+    await shot(page, 'tour-8b-draw-after-loss');
+    await flat('tour-8b-draw-after-loss-flat', 'final');
+    const dl = await page.evaluate(() => ({ actions: window.__tvr.presenter.callout.current.card.actions, ...window.__tvr.tourFlow.state() }));
+    if (!dl.actions.length || dl.actions[0][1] !== 'Play it again' || dl.await !== 'replay' || !dl.hold) failures.push(`tournament: the draw after a loss ${JSON.stringify(dl)}`);
+    // 7. A / X: play it again (the pre-match card: the semi-final at golden hour), win it, then the final at night: won, the trophy moment
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress());
+    await waitFor(page, `(t) => { const c = t.presenter.callout.current; return !!c && !!c.card && /^Semi-final/.test(c.card.title) && t.presenter.callout.material.opacity > 0.95; }`, FAKE_WAIT);
+    await page.evaluate(() => window.__tvr.freeze('intro-sf'));
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-8c-prematch-semi-final');
+    await flat('tour-8c-prematch-semi-final-flat', 'final');
+    const sfc = await page.evaluate(() => ({ title: window.__tvr.presenter.callout.current.card.title, explain: window.__tvr.presenter.callout.current.card.explain, time: window.__tvr.world.time }));
+    notes.push(`tournament: the semi-final's card ${JSON.stringify(sfc)}`);
+    if ('time' in (await page.evaluate(() => window.__tvr.settings)) && !/golden hour/i.test(sfc.title)) failures.push(`tournament: the semi-final's light is not named ${JSON.stringify(sfc)}`);
+    await resume(page);
+    // 7b. a new headset session with the tournament on: its draw, "continue the semi-final"
+    await page.evaluate(() => window.__tvr.flow.sessionStart());
+    await waitFor(page, shown('bracket'), FAKE_WAIT);
+    await page.waitForTimeout(300);
+    await shot(page, 'tour-8d-session-continue');
+    await flat('tour-8d-session-continue-flat', 'final');
+    const sc = await page.evaluate(() => ({ actions: window.__tvr.presenter.callout.current.card.actions, next: window.__tvr.presenter.callout.current.card.next, ...window.__tvr.tourFlow.state() }));
+    if (!sc.actions.length || !/^Continue the semi-final$/.test(sc.actions[0][1]) || !sc.hold) failures.push(`tournament: the session's continue panel ${JSON.stringify(sc)}`);
+    notes.push(`tournament: the session's continue panel ${JSON.stringify(sc)}`);
+    // the far player's rebuild at a match start (a new body + warmGPU, behind the venue's fade: src/app/venue.js),
+    // timed: ms, the fade's opacity when it ran, uploads, programs linked (two rebuilds)
+    const fp = await page.evaluate(async () => {
+      const t = window.__tvr;
+      const P = t.prof;
+      const pr = t.presenter;
+      const fadeU = t.camera.getObjectByName('comfort-fade').material.uniforms.uOpacity;
+      const runs = [];
+      const set = pr.setFarPlayer.bind(pr);
+      const rel = pr.releaseOldFar.bind(pr);
+      let cur = null;
+      pr.setFarPlayer = (o) => {
+        cur = { t0: performance.now(), opacity: fadeU.value, l0: P.links, e0: P.events.length, b0: P.buffers };
+        return set(o);
+      };
+      pr.releaseOldFar = () => {
+        rel();
+        if (cur) runs.push({ ms: Math.round((performance.now() - cur.t0) * 10) / 10, opacity: cur.opacity, links: P.links - cur.l0, uploads: P.events.slice(cur.e0).filter((e) => e.fn !== 'linkProgram').length, buffers: P.buffers - cur.b0 });
+        cur = null;
+      };
+      for (const kit of [{ shirt: 0x7a4fd0, shorts: 0x23262e }, { shirt: 0x2f9e6e, shorts: 0xf2f2ee }]) {
+        const n = runs.length;
+        t.setVenue(t.world.surface, t.world.time, { handed: n ? 'right' : 'left', kit });
+        for (let i = 0; i < 400 && runs.length === n; i++) await new Promise((r) => setTimeout(r, 25));
+        for (let i = 0; i < 400 && fadeU.value > 0; i++) await new Promise((r) => setTimeout(r, 25));
+      }
+      pr.setFarPlayer = set;
+      pr.releaseOldFar = rel;
+      return runs;
+    });
+    if (!fp.length || fp.some((r) => r.opacity < 0.999 || r.links > 0)) failures.push(`tournament: the far player's rebuild ${JSON.stringify(fp)} (wanted: behind a black fade, no program linked)`);
+    notes.push(`tournament: the far player's rebuild + warmGPU at a match start ${JSON.stringify(fp)}`);
+    await page.evaluate(() => window.__tvr.tourFlow.tourPress()); // the pre-match card
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.__tvr.flow.trigger());
     await decide('near');
     await waitFor(page, shown('final'), FAKE_WAIT);
     await resume(page);
@@ -1267,6 +1389,13 @@ const SCENARIOS = {
       const line = await p2.evaluate(() => document.querySelector('#tournament [data-tour=line]').textContent + ' | ' + document.querySelector('#tournament [data-tour=continue]').textContent);
       notes.push(`tournament: the landing page says "${line}"`);
       if (!/^3 trophies · Club Open ★ · City Championship ★★/.test(line)) failures.push(`tournament: the landing line "${line}"`);
+      // another event while this one is unfinished: the page asks first (keep it is the default)
+      await p2.evaluate(() => document.querySelector('#tournament [data-event=club]').click());
+      await p2.waitForTimeout(300);
+      await shot(p2, 'tour-12b-landing-confirm');
+      const ask = await p2.evaluate(() => ({ shown: !document.querySelector('#tournament [data-tour=confirm]').hidden, q: document.querySelector('#tournament [data-tour=question]').textContent, pending: window.__tvr.flow.pending }));
+      notes.push(`tournament: the landing page asks ${JSON.stringify(ask)}`);
+      if (!ask.shown || !/^You are in the semi-final of the National Masters\. Start the Club Open instead\?$/.test(ask.q) || ask.pending !== null) failures.push(`tournament: the landing confirm ${JSON.stringify(ask)}`);
       if (probs.length) failures.push(`tournament landing: ${probs.join('; ')}`);
       await ctx.close();
     }

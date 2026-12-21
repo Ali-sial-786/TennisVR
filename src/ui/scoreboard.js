@@ -393,10 +393,7 @@ function paint(g, snap, extras) {
     if (!info) info = 'GAME, SET AND MATCH';
     if (!tag) tag = 'FINAL';
   } else if (!tag && snap && (extras.mode === 'match' || !extras.mode)) {
-    // (the short formats, src/game/score.js FORMATS: their own words)
-    if (snap.format === 'tiebreak') tag = 'TIEBREAK TO 7';
-    else if (snap.format === 'quick') tag = snap.isTiebreak ? 'TIEBREAK TO 5' : 'FIRST TO 4';
-    else tag = snap.isTiebreak ? 'TIEBREAK' : `SET ${Math.max(1, (snap.sets || []).length)}`;
+    tag = snap.isTiebreak ? 'TIEBREAK' : `SET ${Math.max(1, (snap.sets || []).length)}`;
   } else if (!info && !snap) info = MODE_LABEL[extras.mode] || '';
   const maxW = rowW - 40 - 30;
   const L = layoutStrip(g, info, tag, maxW);
@@ -414,12 +411,6 @@ function paint(g, snap, extras) {
 // The snapshot's `sets` already includes the set in progress (score.js).
 // Accept a `games` field too, in case a caller passes completed sets only.
 function normaliseSets(snap) {
-  // a tiebreak-only match has no games: no set column while it is played (the
-  // points box is the score), its points as the one column once it is over
-  if (snap.format === 'tiebreak') {
-    const tb = snap.tiebreaks && snap.tiebreaks[0];
-    return snap.isOver && tb ? [tb.slice()] : [];
-  }
   const sets = Array.isArray(snap.sets) ? snap.sets.map((s) => (Array.isArray(s) ? s : [s.near ?? 0, s.far ?? 0])) : [];
   const won = snap.setsWon ? (Array.isArray(snap.setsWon) ? snap.setsWon[0] + snap.setsWon[1] : (snap.setsWon.near || 0) + (snap.setsWon.far || 0)) : 0;
   if (!snap.isOver && snap.games && sets.length <= won) {

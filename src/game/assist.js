@@ -231,13 +231,6 @@ export const ASSIST = deepFreeze({
       late: 0.5, // ... a ball that has passed your body by up to this much (m) included
       behind: 1.2, // m: a racket that really meets the ball may do it this far behind you
       snap: 1.2, // m: never a contact with the ball further than this from the head (the drawn ball eases onto the strings)
-      // round 7 (docs/dev/reports/easy-mode.md "Round 7: contact feel"): a ball in the zone is taken
-      // where the strings come nearest it, not where the zone's capsule does: while they are still
-      // closing at a frame's end it waits a frame, at most `wait` s, the ball staying takeable
-      closest: true,
-      wait: 0.1,
-      tossClosing: 0, // your own floating toss: only a racket head not moving away from it serves it (cos >= this) ...
-      tossWait: 0.25, // ... and it waits up to this long for the strings (it floats: nothing is lost)
       minY: 0.18, // m: the zone reaches down to the shin ...
       overHead: 1.0, // ... and up to this far above the eyes
       // the bunt: no swing, the ball meets the racket (a bigger ball on the head, as Assisted's sweep)

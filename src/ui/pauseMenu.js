@@ -14,11 +14,7 @@
 //                       Racket setup… · Exit VR (nothing destructive left
 //                       to confirm)
 //   Help & report       Warm-up lesson · Coach (on / off) · Reset coach ·
-//                       Toss assist · Session report… · Back (Reset coach
-//                       asks to confirm; Toss assist is the Simulation toss:
-//                       Easy, Assisted and Light set the toss themselves, and
-//                       the row says so; round 7 moved it here from the
-//                       Match page, which has the Tournament row now)
+//                       Session report… · Back (Reset coach asks to confirm)
 //   Session report      ~8 rows of what happened this session (src/ui/
 //                       sessionReport.js, from src/game/diag.js), "Try: …",
 //                       Back; the report code in the title block. Built when
@@ -26,20 +22,13 @@
 //                       while it is open and only if a number changed (each
 //                       rebuild repaints and uploads the menu's canvas):
 //                       nothing at all while it is closed.
-//   Match (page 'game') Tournament… · Mode · Opponent · Surface · Match
-//                       length · Challenges · Restart match · Back (the
-//                       status line has the challenges left in a match);
-//                       with the ball-machine drill: Tournament… · Mode ·
-//                       Pattern · Speed · Surface · Restart practice · Back;
-//                       in a tournament match: Tournament… · Mode · Match
-//                       length · Surface (this match's, not your saved ones)
-//                       · Challenges · Restart match · Back
-//   Tournament          (round 7, src/game/tournament.js; the rows come from
-//                       the `tour` provider main.js passes) with none on:
-//                       the four events · Trophies… · Back; with one on:
-//                       Continue / Replay · View the draw · Match length ·
-//                       Surface · Leave tournament · Back
-//   Trophies            each event's trophies and best round · Back
+//   Match (page 'game') Mode · Opponent · Surface · Match length · Toss
+//                       assist · Challenges · Restart match · Back (Toss
+//                       assist is the Simulation toss; Assisted and Light set
+//                       the toss themselves, and the row says so; the status
+//                       line has the challenges left in a match); with the
+//                       ball-machine drill: Mode · Pattern · Speed · Surface
+//                       · Restart practice · Back
 //   Controls & comfort  Racket hand · Backhand (one / two-handed) · Turn ·
 //                       Move toward · Move speed · Comfort vignette · Body &
 //                       movement… · Back
@@ -49,8 +38,7 @@
 //                       (· result line)
 //   Measure me          the instruction · Cancel (the racket-hand trigger measures)
 //   Sound & display     Volume · Sound mix… · Umpire voice · Hands (skin
-//                       tone) · Graphics · Time of day (Day / Golden hour /
-//                       Night) · Replay close calls · Back (Graphics shows the tier Auto
+//                       tone) · Graphics · Replay close calls · Back (Graphics shows the tier Auto
 //                       is on: "Auto · Balanced")
 //   Sound mix           Ball & racket · Crowd · Umpire (levels) · Opponent
 //                       breathing · Back (to Sound & display)
@@ -75,8 +63,6 @@
 //   {type:'action', id}           -> 'resume' | 'restart' | 'exit' | 'resetRacket' | 'resetCoach' |
 //                                    'warmup' | 'endWarmup' | 'playAgain' |
 //                                    'nextOpponent' (with value: the new difficulty)
-//   {type:'tour', id, dir}        -> a tournament row ('tour:…', the `tour` provider's ids)
-//   {type:'tourSetting', key, value} -> Match length / Surface for this tournament match only
 //   {type:'confirm', id}          -> a destructive row is armed (nothing to do)
 //   {type:'align'}                -> the align page is waiting for the racket trigger
 //   {type:'measure'}              -> the measure page is waiting for the racket trigger
@@ -85,7 +71,7 @@
 // while the menu is open).
 import { SETTING_OPTIONS, formatSetting, cycleSetting, stepSetting } from './settings.js';
 
-export const PAGES = Object.freeze({ main: 'Paused', game: 'Match', tour: 'Tournament', trophies: 'Trophies', comfort: 'Controls & comfort', body: 'Body & movement', av: 'Sound & display', mix: 'Sound mix', racket: 'Racket setup', align: 'Align to my hand', measure: 'Measure me', help: 'Help & report', report: 'Session report' });
+export const PAGES = Object.freeze({ main: 'Paused', game: 'Match', comfort: 'Controls & comfort', body: 'Body & movement', av: 'Sound & display', mix: 'Sound mix', racket: 'Racket setup', align: 'Align to my hand', measure: 'Measure me', help: 'Help & report', report: 'Session report' });
 export const REPORT_EVERY = 0.5; // s between the open report page's refreshes (2 a second at most)
 export const MAIN_TITLES = Object.freeze({ paused: 'Paused', warmup: 'Warm-up', matchOver: 'Match over' });
 
@@ -97,20 +83,18 @@ export const MEASURE_TEXT = 'Stand tall and raise your racket arm straight up �
 export const CONFIRM_S = 4;
 // What the Help page says once Reset coach is confirmed (main.js; as Reset racket's note)
 export const COACH_RESET_NOTE = 'Coach reset: it starts fresh';
-export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm', resetCoach: 'Reset coach? Press again to confirm', 'tour:leave': 'Leave? Press again to confirm' });
+export const DESTRUCTIVE = Object.freeze({ restart: 'Restart? Press again to confirm', exit: 'Exit VR? Press again to confirm', resetRacket: 'Reset? Press again to confirm', resetCoach: 'Reset coach? Press again to confirm' });
 
 export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOffsetMm: 10, swingScale: 0.05, moveSpeed: 0.05, volume: 0.1, sfxVolume: 0.1, crowdVolume: 0.1, voiceVolume: 0.1 });
 
 // (a key the settings table doesn't have is left out)
 const PAGE_KEYS = Object.freeze({
-  game: ['tour', 'mode', 'difficulty', 'surface', 'matchLength', 'challenges'],
-  // a tournament match (round 7): its opponent is the draw's; length and surface are this match's
-  tourMatch: ['tour', 'mode', 'matchLength', 'surface', 'challenges'],
+  game: ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'challenges'],
   // the ball-machine drill (round 6): its pattern and speed in the opponent's and the match's place
-  drill: ['tour', 'mode', 'drillPattern', 'drillSpeed', 'surface'],
+  drill: ['mode', 'drillPattern', 'drillSpeed', 'surface'],
   comfort: ['hand', 'backhand', 'turn', 'moveDir', 'moveSpeed', 'vignette'],
   body: ['stance', 'autoMove', 'recover', 'sidestep', 'splitCue'],
-  av: ['volume', 'voice', 'handTone', 'graphics', 'time', 'autoReplay'],
+  av: ['volume', 'voice', 'handTone', 'graphics', 'autoReplay'],
   mix: ['sfxVolume', 'crowdVolume', 'voiceVolume', 'effort'],
   racket: ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale'],
 });
@@ -141,14 +125,8 @@ export class PauseMenu {
   //   nextOpponent() ({value, label} one level up, or null)
   // more: report() ({rows, tryLine, status}: the Session report, built on
   //   demand), errorLine() (the last error, '' for none: the first page's status)
-  // tour (round 7): the tournament's provider (main.js; null: no Tournament row):
-  //   row() -> the Match page's Tournament row's value; inMatch() -> a
-  //   tournament match is on; value(key) -> this match's Match length /
-  //   Surface; page(name) -> {items, title, footer, status} for 'tour' /
-  //   'trophies'; overItems() -> the first page's rows at a tournament match point
-  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', challengeLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, nextOpponent = () => null, report = null, errorLine = () => '', tour = null, now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
+  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', challengeLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, nextOpponent = () => null, report = null, errorLine = () => '', now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
     this.menu = menu;
-    this.tour = tour;
     this.report = report;
     this.errorLine = errorLine;
     this._reportKey = ''; // what the report page shows (a rebuild only when it changes)
@@ -203,7 +181,7 @@ export class PauseMenu {
       this.close();
       return true;
     }
-    this.go(this.page === 'align' ? 'racket' : this.page === 'mix' ? 'av' : this.page === 'measure' ? 'body' : this.page === 'body' ? 'comfort' : this.page === 'report' ? this._reportFrom : this.page === 'trophies' ? 'tour' : this.page === 'tour' ? 'game' : 'main');
+    this.go(this.page === 'align' ? 'racket' : this.page === 'mix' ? 'av' : this.page === 'measure' ? 'body' : this.page === 'body' ? 'comfort' : this.page === 'report' ? this._reportFrom : 'main');
     return false;
   }
 
@@ -270,9 +248,6 @@ export class PauseMenu {
       this.go('body');
       return { type: 'page' };
     }
-    if (id.startsWith('tour:')) return { type: 'tour', id, dir };
-    // a tournament match's length and court are its own (the saved settings stay yours)
-    if ((id === 'matchLength' || id === 'surface') && this._tourMatch()) return { type: 'tourSetting', key: id, value: cycleSetting(id, this.tour.value(id), dir) };
     if (id === 'nextOpponent') {
       const n = this.nextOpponent();
       return n ? { type: 'action', id, value: n.value } : { type: 'page' };
@@ -299,9 +274,7 @@ export class PauseMenu {
     if (this.page === 'main') {
       const warm = this.warmupActive();
       const over = !warm && this.matchOver();
-      if (over && this._tourMatch() && this.tour.overItems) {
-        for (const it of this.tour.overItems()) items.push(it.id === 'tour:leave' ? this._destructive(it.id, it.label) : it);
-      } else if (over) {
+      if (over) {
         items.push({ id: 'playAgain', label: 'Play again', tone: 'primary' });
         const next = this.nextOpponent();
         if (next) items.push({ id: 'nextOpponent', label: 'Next opponent', value: next.label });
@@ -322,17 +295,10 @@ export class PauseMenu {
         items.push(this._item('coach'));
         items.push(this._destructive('resetCoach', 'Reset coach'));
       }
-      if ('tossAssist' in SETTING_OPTIONS) items.push(this._item('tossAssist'));
       if (this.report) items.push({ id: 'page:report', label: 'Session report', nav: true });
       items.push(back);
       if (this.note) items.push({ id: 'note', kind: 'text', label: this.note, tone: this.noteTone }); // ("Coach reset: it starts fresh")
       m.setTitle(PAGES.help, 'Point and pull the trigger  ·  B / Y back', '');
-    } else if ((this.page === 'tour' || this.page === 'trophies') && this.tour) {
-      const P = this.tour.page(this.page);
-      for (const it of P.items) items.push(it.id === 'tour:leave' ? this._destructive(it.id, it.label) : it);
-      items.push(back);
-      if (this.note) items.push({ id: 'note', kind: 'text', label: this.note, tone: this.noteTone });
-      m.setTitle(P.title || PAGES[this.page], P.footer || 'Point and pull the trigger  ·  B / Y back', P.status || '');
     } else if (this.page === 'report') {
       this._reportAt = this.now();
       const r = this.report ? this.report() : null;
@@ -359,12 +325,8 @@ export class PauseMenu {
     } else {
       if (this.page === 'racket') items.push({ id: 'align', label: 'Align to my hand', nav: true });
       if (this.page === 'body') items.push({ id: 'measure', label: 'Measure me', value: measured(s) });
-      const keys = this.page === 'game' && s.mode === 'drill' ? PAGE_KEYS.drill : this.page === 'game' && this._tourMatch() ? PAGE_KEYS.tourMatch : PAGE_KEYS[this.page] || [];
+      const keys = this.page === 'game' && s.mode === 'drill' ? PAGE_KEYS.drill : PAGE_KEYS[this.page] || [];
       for (const k of keys) {
-        if (k === 'tour') {
-          if (this.tour) items.push({ id: 'page:tour', label: 'Tournament', value: this.tour.row(), icon: 'trophy' }); // (a page link that shows its value: no chevron)
-          continue;
-        }
         if (k === 'turn' || k in SETTING_OPTIONS) items.push(this._item(k));
         if (this.page === 'av' && k === 'volume') items.push({ id: 'page:mix', label: 'Sound mix', nav: true });
       }
@@ -384,15 +346,7 @@ export class PauseMenu {
     return { id, label: armed ? DESTRUCTIVE[id] : label, tone: armed || id === 'exit' ? 'danger' : undefined, armed };
   }
 
-  _tourMatch() {
-    return !!(this.tour && this.tour.inMatch());
-  }
-
   _item(key) {
-    if ((key === 'matchLength' || key === 'surface') && this.page === 'game' && this._tourMatch()) {
-      // this match's own (the tournament's, or what you chose for it)
-      return { id: key, kind: 'choice', label: key === 'surface' ? 'Court (this match)' : 'Length (this match)', value: formatSetting(key, this.tour.value(key)) };
-    }
     if (key === 'turn') {
       const t = TURNS.find((x) => x.value === turnValue(this.settings));
       return { id: 'turn', kind: 'choice', label: LABELS.turn, value: t ? t.label : '' };

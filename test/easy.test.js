@@ -858,9 +858,7 @@ test('the warm-up on Easy: a first-timer (the novice, no stick) passes the serve
     assert.equal(w.step, 'serve');
     for (const id of ['serve', 'forehand', 'backhand']) {
       let t = 0;
-      // (the classic lesson moves on once the rally a passing hit started is over: round 7's
-      // contact rallies this seed's left-hander 31 shots, ~120 s, with the cooperative partner)
-      while (w.step === id && t < 240) {
+      while (w.step === id && t < 90) {
         frame();
         t += 1 / 72;
       }

@@ -10,15 +10,6 @@
 // whole venue, so characters and UI keep almost the entire budget. No shadow maps: sun and shade are baked (ground
 // texture, per-vertex on the venue, per-instance on the crowd) from one set
 // of occluders (sunlight.js), so they agree.
-//
-// Time of day (timeOfDay.js): setTime('day' | 'golden' | 'night') writes the
-// session's values into the lights, the sky, and one set of session uniforms
-// (uTod*) the court, the venue and the crowd share; at night it also shows
-// the floodlights' glow (glow.js, the venue's one extra draw). Uniform writes
-// only: nothing compiles (the glow's program is compiled at the warm-up with
-// the rest: warmObjects) and nothing is uploaded. world.session is the
-// current set (presenter / main read the ball's, the shadows' and the
-// boards' values from it).
 import * as THREE from 'three';
 import { SURFACES } from '../core/constants.js';
 import { MeshBuilder } from './builder.js';
@@ -31,11 +22,8 @@ import { createMarks } from './marks.js';
 import { createAtlas, PLAIN_UV } from './branding.js';
 import { SUN_DIR } from './layout.js';
 import { LIGHT, bounceColor } from './grade.js';
-import { SESSIONS, normalizeTime } from './timeOfDay.js';
-import { createGlow } from './glow.js';
-import { crossShadowTexture } from './playerShadow.js';
 
-export function createWorld(scene, { surface = 'hard', quality = 'high', time: startTime = 'day' } = {}) {
+export function createWorld(scene, { surface = 'hard', quality = 'high' } = {}) {
   const group = new THREE.Group();
   group.name = 'world';
   if (scene) scene.add(group);
@@ -60,17 +48,9 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   // here each frame (two uniforms shared by the venue and the crowd)
   const look = { fast: new THREE.Vector3(0, 1, -6), slow: new THREE.Vector3(0, 1, -6), target: new THREE.Vector3(0, 1, -6) };
 
-  // ---- the time of day's session uniforms, shared by the court, the venue
-  // and the crowd (timeOfDay.js TOD_GLSL): at Day (0, 0, 1, 1), nothing runs
-  const tod = {
-    uTod: { value: new THREE.Vector4(0, 0, 1, 1) },
-    uTodPlane: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uTodLed: { value: 0 },
-  };
-
   // ---- merged static venue (one draw), textured by the branding atlas
   const atlas = createAtlas();
-  const venueMat = createVenueMaterial(atlas, look, tod);
+  const venueMat = createVenueMaterial(atlas, look);
   const b = new MeshBuilder({ plainUv: PLAIN_UV });
   const stadium = createStadium({ quality, atlas });
   const seats = [];
@@ -86,28 +66,19 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   // the court after the venue: its baked shadows include the people on court
   const sunDir = new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z);
   const sunColor = sun.color.clone().multiplyScalar(sun.intensity / Math.PI);
-  const court = createCourt({ surface, quality, casters: stadium.casters, sunDir, sunColor, tod });
+  const court = createCourt({ surface, quality, casters: stadium.casters, sunDir, sunColor });
   group.add(court.mesh);
 
   const net = createNetMesh();
   group.add(net);
 
-  const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value, look, tod });
+  const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value, look });
   group.add(crowd.mesh);
-
-  // the floodlights' glow (night only; hidden otherwise: no draw)
-  const glow = createGlow({ quality });
-  group.add(glow.mesh);
-  // the night's four-lobe player shadow (playerShadow.js): uploaded with the
-  // venue's textures at the warm-up (main.js warmGPU reads userData.textures)
-  glow.mesh.material.userData.textures = [crossShadowTexture()];
 
   const marks = createMarks({ quality });
   group.add(marks.group);
 
   let current = null;
-  let time = null;
-  let session = SESSIONS.day;
   function setSurface(id) {
     if (!SURFACES[id]) id = 'hard';
     current = id;
@@ -115,40 +86,10 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     const look = SURFACE_LOOK[id];
     stadium.windscreens.material.color.set(look.windscreen);
     bounceColor(id, hemi.groundColor);
-    if (session.light.ground !== 1) hemi.groundColor.multiplyScalar(session.light.ground);
     venueMat.uniforms.uAccent.value.set(look.accent);
     marks.setSurface(id);
   }
   setSurface(surface);
-
-  // The session's light (timeOfDay.js SESSIONS): uniform writes only.
-  const _sunColor = new THREE.Color();
-  function setTime(t) {
-    t = normalizeTime(t);
-    if (t === time) return;
-    time = t;
-    session = SESSIONS[t];
-    const L = session.light;
-    hemi.color.set(L.sky);
-    hemi.intensity = L.skyIntensity;
-    sun.color.set(L.sun);
-    sun.intensity = L.sunIntensity;
-    sun.position.set(L.sunDir[0] * 50, L.sunDir[1] * 50, L.sunDir[2] * 50);
-    sun.updateMatrix();
-    sun.updateMatrixWorld();
-    setSurface(current); // the bounce at the session's level
-    sky.setSession(session.sky, L.sunDir);
-    const V = session.venue;
-    venueMat.uniforms.uHaze.value.set(V.haze);
-    venueMat.uniforms.uHazeRange.value.fromArray(V.hazeRange); // (the crowd shares this vector)
-    crowd.uniforms.uHaze.value.set(V.haze);
-    tod.uTod.value.set(V.night, V.plane, V.bounce, V.lamp);
-    tod.uTodPlane.value.fromArray(session.plane);
-    tod.uTodLed.value = V.led;
-    court.setLight(L.sunDir, _sunColor.copy(sun.color).multiplyScalar(sun.intensity / Math.PI), session.sheen);
-    glow.set(session.glow);
-  }
-  setTime(startTime);
 
   return {
     group,
@@ -162,17 +103,6 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
       return current;
     },
     setSurface,
-    // the time of day ('day' | 'golden' | 'night', timeOfDay.js) and its values
-    get time() {
-      return time;
-    },
-    get session() {
-      return session;
-    },
-    setTime,
-    // hidden objects whose programs and buffers the warm-up must still prepare
-    // (main.js warmGPU shows them for the compile): the night glow
-    warmObjects: [glow.mesh],
     // the Play style's landing ring (one more instance of the marks' draw)
     showLandingRing(x, z, seconds) {
       marks.ring(x, z, seconds);

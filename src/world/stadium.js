@@ -39,7 +39,6 @@ import { REGION, uvRect, uvSub, ACCENT_UV, DARK_UV } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
-import { TOD_GLSL } from './timeOfDay.js';
 import { addUmpireChair, addBench, addLineChair } from './furniture.js';
 
 const COL = {
@@ -1015,7 +1014,7 @@ if (vGloss > 0.0) {
   float fres = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
   vec3 R = inverseTransformDirection(reflect(-V, N), viewMatrix);
   vec3 env = mix(hemisphereLights[0].groundColor, hemisphereLights[0].skyColor, smoothstep(-0.25, 0.45, R.y));
-  float sunVis = todSunF;
+  float sunVis = vSun > 1.0 ? 0.0 : vSun;
   reflectedLight.directDiffuse *= 1.0 - 0.35 * metal * k;
   reflectedLight.indirectDiffuse *= 1.0 - 0.35 * metal * k;
   reflectedLight.directDiffuse += directionalLights[0].color * spec * sunVis * k * mix(0.5, 1.0, metal) * tint;
@@ -1024,27 +1023,6 @@ if (vGloss > 0.0) {
 #endif
 `;
 
-
-// The session's light on the venue (see createVenueMaterial): the direct
-// factor is the baked sun's (vSun) unless a session is on, so at Day the
-// shader computes exactly what it did.
-const VENUE_TOD_LIGHT = /* glsl */ `
-float todSunF = vSun > 1.0 ? 0.0 : vSun;
-if (todOn()) todSunF = vSun > 1.0 ? 0.0 : todDirect(vSun, vTodP);
-reflectedLight.directDiffuse *= todSunF;
-if (todOn()) reflectedLight.indirectDiffuse *= mix(1.0, todAmb(vTodP), uTod.x);
-`;
-const VENUE_TOD_EMISSIVE = /* glsl */ `
-if (todOn() || uTodLed > 0.0) {
-  // the roof's bounce and the lamps at the session's level (the line above added them at 1)
-  float todE = max(vSun - 1.0, 0.0);
-  totalEmissiveRadiance += diffuseColor.rgb * todE * ((vSun > 2.0 ? uTod.w : uTod.z) - 1.0);
-  // lit signage: the logotype rows, the clock, the tunnel header and the camera banner
-  vec2 a = vMapUv;
-  float sign = (a.y > 0.783 && a.y < 0.936) || (a.x > 0.25 && a.x < 0.75 && a.y > 0.524 && a.y < 0.726) || (a.x > 0.75 && a.y > 0.36 && a.y < 0.515) ? 1.0 : 0.0;
-  totalEmissiveRadiance += diffuseColor.rgb * sign * uTodLed;
-}
-`;
 
 // Lambert + vertex colours + the branding atlas; alpha 0 in the atlas means
 // "accent colour" (per surface). Baked sun visibility scales direct light,
@@ -1055,22 +1033,13 @@ if (todOn() || uTodLed > 0.0) {
 // toward uLook (one uniform the world smooths toward the ball each frame:
 // nothing is uploaded), within +-70 deg of where the body faces; the
 // fragment shader paints a face at a distance on them (crowd.js FACE_GLSL).
-// The time of day (timeOfDay.js, `tod`: the session uniforms world.js shares
-// with the court and the crowd): at golden hour the direct light follows the
-// session's half-space instead of the baked sun, at night the floodlights'
-// spill and fill fall off behind the walls; the self-lit parts' emission is
-// scaled (the roof's bounce, the lamps) and at night the signage in the atlas
-// (the fascia logotypes, the clock, the banners: atlas rows of REGION.word,
-// clock, players and camera) glows. All of it behind todOn(): at Day the
-// shader computes what it did before.
-export function createVenueMaterial(atlas, look = null, tod = null) {
+export function createVenueMaterial(atlas, look = null) {
   const uniforms = {
     uTime: { value: 0 },
     uAccent: { value: new THREE.Color(0x1f3f73) },
     uHaze: { value: new THREE.Color(0xc4d4e4) },
     uHazeRange: { value: new THREE.Vector3(30, 95, 0.13) },
     uLook: { value: look ? look.fast : new THREE.Vector3(0, 1, 0) },
-    ...(tod || todUniforms()),
   };
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
   mat.onBeforeCompile = (shader) => {
@@ -1085,7 +1054,6 @@ uniform float uTime;
 uniform vec3 uHazeRange;
 uniform vec3 uLook;
 varying float vSun;
-varying vec3 vTodP;
 varying float vHaze;
 varying vec3 vFaceP;
 varying float vFace;
@@ -1112,42 +1080,19 @@ if (aMove.w < -1.5) {
 } else transformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);
 // a static part (no sway, no head) carries its gloss in aMove.z (builder.js GLOSS)
 vGloss = aMove.x == 0.0 && aMove.y == 0.0 && aMove.w == 0.0 ? aMove.z : 0.0;
-vSun = aSun;
-vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+vSun = aSun;`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying vec3 vTodP;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying float vGloss;\n' + FACE_GLSL + TOD_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying float vGloss;\n' + FACE_GLSL)
       .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }\nif (vFace > 0.5) diffuseColor.rgb *= facePaint(normalize(vFaceP));')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * max(vSun - 1.0, 0.0);\n' + VENUE_TOD_EMISSIVE)
-      .replace('#include <aomap_fragment>', VENUE_TOD_LIGHT + VENUE_GLOSS + '#include <aomap_fragment>')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * max(vSun - 1.0, 0.0);')
+      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vSun > 1.0 ? 0.0 : vSun;\n' + VENUE_GLOSS + '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-venue-v6';
+  mat.customProgramCacheKey = () => 'tennis-venue-v5';
   mat.userData.textures = [atlas];
   return { material: mat, uniforms };
-}
-
-// The floodlight housings along the fascia foot (addRoof builds them at the
-// same places): their lenses' centres, the direction toward the court
-// (nx, nz) and along the bank (tx, tz). The night glow (glow.js) sits on them.
-export function floodlights() {
-  const out = [];
-  for (const s of SIDES) {
-    const nl = Math.floor((2 * s.H) / 4.2);
-    for (let k = 0; k <= nl; k++) {
-      const a = -s.H + (k / nl) * 2 * s.H;
-      const e = P(s, a, ROOF.inner, 0);
-      const p = P(s, a, ROOF.inner - 0.13, roofY(e.x, e.z) - 0.12 - 0.115);
-      out.push({ x: p.x, y: p.y, z: p.z, nx: -s.n[0], nz: -s.n[1], tx: s.t[0], tz: s.t[1] });
-    }
-  }
-  return out;
-}
-
-// A set of session uniforms at Day (a venue material made without world.js's shared set).
-export function todUniforms() {
-  return { uTod: { value: new THREE.Vector4(0, 0, 1, 1) }, uTodPlane: { value: new THREE.Vector4(0, 0, 0, 0) }, uTodLed: { value: 0 } };
 }
 
 export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {}) {

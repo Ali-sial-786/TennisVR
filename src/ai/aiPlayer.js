@@ -322,7 +322,7 @@ export class AIPlayer {
   setSkill(skill) {
     if (this._predictor) this._settle();
     this.skill = ['rookie', 'club', 'pro', 'legend'].includes(skill) ? skill : 'club';
-    this.prof = resolveProfile(this.skill, surfaceId(this.surface), this.style);
+    this.prof = resolveProfile(this.skill, surfaceId(this.surface));
     if (this._me) this._me.prof = this.prof;
     if (this.pose) this.pose.personality = this.prof.personality || 'calm';
     // the legs' limits as the steering brakes (for "can it still stop there?")
@@ -333,19 +333,6 @@ export class AIPlayer {
     // (a surface without slides ends one)
     this._slideT = -1;
     if (this.pose) this.pose.slide = -1;
-  }
-
-  // A playing style within the level (round 7 hook: resolveProfile's style; null: the level's own).
-  setStyle(style) {
-    this.style = typeof style === 'function' ? style : null;
-    this.setSkill(this.skill);
-  }
-
-  // The game's ceremonies (round 7 hook): this point's reaction for `seconds` (a final's gracious loser).
-  setReaction(action, variant, seconds = 3) {
-    this._overAction = action;
-    this.pose.reaction = variant;
-    this._overUntil = this.time + seconds;
   }
 
   setSurface(surface) {

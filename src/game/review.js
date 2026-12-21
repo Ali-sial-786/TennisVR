@@ -40,9 +40,6 @@
 //     winner they never touched; a ball you played on can't be challenged);
 //   - three incorrect challenges per player per set, plus one more in a
 //     tiebreak; a correct challenge costs nothing; unused ones don't carry over;
-//     the short formats (round 7, score.js FORMATS): Quick's 4-game set two
-//     (plus one in its tiebreak), a Tiebreak-only match two in all
-//     (REVIEW.perFormat; our own numbers, not a rule);
 //   - the outcome when a call is overturned:
 //       * a ball called OUT (or FAULT) shown IN: the call stopped play, so
 //         the point is replayed, unless the shot was a clear winner the
@@ -78,8 +75,6 @@ export const REVIEW = Object.freeze({
   autoWindow: 0.03, // m: "Replay close calls" shows calls this close by itself
   perSet: 3, // incorrect challenges per player per set
   tiebreakBonus: 1, // ... plus one in a tiebreak
-  // the short formats: [per set, the tiebreak's bonus] (the others: perSet, tiebreakBonus)
-  perFormat: Object.freeze({ quick: Object.freeze([2, 1]), tiebreak: Object.freeze([2, 0]) }),
   offer: 3.2, // s the player has to challenge (A / X)
   easyOffer: 1.5, // ... on the Easy play style: inside the usual pause, so it never holds play
   // s after the offer: on Easy an A / X press counts only from here. The line
@@ -406,8 +401,7 @@ export class LineReview {
       this._set = n;
       this.wrong.near = this.wrong.far = 0;
     }
-    const f = REVIEW.perFormat[s.format];
-    return Math.max(0, (f ? f[0] : REVIEW.perSet) + (s.isTiebreak ? (f ? f[1] : REVIEW.tiebreakBonus) : 0) - this.wrong[side]);
+    return Math.max(0, REVIEW.perSet + (s.isTiebreak ? REVIEW.tiebreakBonus : 0) - this.wrong[side]);
   }
 
   // The Easy play style: a simple prompt that never holds play.

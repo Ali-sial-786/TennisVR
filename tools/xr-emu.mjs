@@ -6,7 +6,6 @@
 //   NO_SSL=1 npx vite --port 5251 &          (the dev server: the driver imports src/)
 //   node tools/xr-emu.mjs [--base http://localhost:5251] [--out shots/xr-emu]
 //                         [--only prologue,serve,lefty,play] [--minutes 3] [--throttle 4,6] [--quick]
-//                         [--query '&time=night'] (appended to every scenario's URL)
 //   (XREMU_WAIT_SCALE=4 in the environment: every wait 4x longer, on a slow machine)
 //
 // What runs for real: the Enter VR button (three's VRButton) ->
@@ -98,7 +97,6 @@ const ONLY = opt('only', '').split(',').filter(Boolean);
 const MINUTES = Number(opt('minutes', QUICK ? '0.5' : '3')); // simulated minutes of play in 'play'
 const THROTTLE = opt('throttle', QUICK ? '4' : '4,6').split(',').filter(Boolean).map(Number);
 const SEED = Number(opt('seed', '7'));
-const QUERY = opt('query', ''); // e.g. '&time=night&surface=clay': every page's URL gets it
 // XREMU_WAIT_SCALE=4: every wait 4x longer, for a slow software-GL machine (a
 // frame of the 1280x700 shot canvas can take 0.35 s; an Easy rally 20-40 s of game time)
 const WAIT_SCALE = Number(process.env.XREMU_WAIT_SCALE) || 1;
@@ -208,7 +206,7 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
   // the robot plays matches: the first-session warm-up lessons (src/ui/tutorial.js) have their own tests.
   // Both lessons' versions are marked seen (round 5b: 'done' alone is the old classic lesson, so the Easy one would start)
   await page.addInitScript(() => localStorage.setItem('tennisvr.warmup', 'classic-1,easy-1'));
-  await page.goto(`${BASE}${url}${QUERY}`, { waitUntil: 'load' });
+  await page.goto(`${BASE}${url}`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0, null, { timeout: 30000 });
 
   const ev = (fn, arg) => page.evaluate(fn, arg);
@@ -539,19 +537,14 @@ const SCENARIOS = {
     const sv = await P.ev(() => {
       const t = window.__tvr;
       const e = t.presenter.racket.matrix.elements;
-      const la = t.game.lastAssist;
-      return { ball: t.game.ball.state.position.toArray(), kmh: t.game.ball.state.velocity.length() * 3.6, racket: [e[12], e[13], e[14]], assist: t.game.assist, eyes: t.xrShell.headWorld().y, snap: la && la.serve ? la.snap : 0 };
+      return { ball: t.game.ball.state.position.toArray(), kmh: t.game.ball.state.velocity.length() * 3.6, racket: [e[12], e[13], e[14]] };
     });
     await P.look(0.9, 0);
     await P.shot('10-serve-contact', `the serve at contact overhead: ball at (${v3(sv.ball)}), ${sv.kmh.toFixed(0)} km/h off the strings`);
     await P.resume();
     note(`serve: the off hand let go at (${v3(toss.ball)}) going up at ${toss.v[1].toFixed(2)} m/s (toss tick ${JSON.stringify(toss.haptics)}); the racket hit it at (${v3(sv.ball)}), ${sv.kmh.toFixed(0)} km/h`);
     assert(toss.v[1] > 2, `serve: the toss left the hand at ${toss.v[1]} m/s upward`);
-    // (round 7) Easy's float hangs ASSIST.easy.hang.aboveEyes (0.2 m) over your eyes, in view: the robot's
-    // overhead meets it there with the strings on it (round 6 passed "> 2 m" only because the take-back's
-    // first twitch served the float from ~1.2 m below, at its apex: snap 1.18 m). Other styles: as before.
-    if (sv.assist === 'easy') assert(sv.ball[1] > sv.eyes + 0.05 && sv.snap < 0.25, `serve (Easy): contact at height ${sv.ball[1]} (eyes ${sv.eyes}), the strings ${sv.snap} m from the ball`);
-    else assert(sv.ball[1] > 2, `serve: contact at height ${sv.ball[1]}`);
+    assert(sv.ball[1] > 2, `serve: contact at height ${sv.ball[1]}`);
     const after = await P.waitFor(`(t) => t.game.stats.points >= 1`, 600000).then(() => P.ev(() => ({ points: window.__tvr.game.stats.points, serves: window.__tvr.game.stats.serves, score: window.__tvr.game.score.snapshot().text })));
     note(`serve: the point finished (${JSON.stringify(after)})`);
     // no rally sound was asked for before it existed (silence)

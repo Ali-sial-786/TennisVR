@@ -40,8 +40,7 @@ test('defaults match the contract', () => {
     drillSpeed: 'slow',
     difficulty: 'rookie',
     surface: 'hard',
-    time: 'day',
-    matchLength: 'tiebreak', // round 7: a new player's first match is a tiebreak to 7
+    sets: 1,
     turnMode: 'snap',
     snapDeg: 45,
     vignette: true,
@@ -99,17 +98,16 @@ test('ranges clamp and snap to their step', () => {
 });
 
 test('choices and booleans are validated', () => {
-  const s = validateSettings({ hand: 'LEFT', mode: 'tournament', matchLength: 'QUICK', snapDeg: 30, turnMode: 'Smooth', vignette: 'off', voice: 0, tossAssist: 'maybe' });
+  const s = validateSettings({ hand: 'LEFT', mode: 'tournament', sets: '3', snapDeg: 30, turnMode: 'Smooth', vignette: 'off', voice: 0, tossAssist: 'maybe' });
   assert.equal(s.hand, 'left');
   assert.equal(s.mode, 'match'); // unknown choice -> default
-  assert.equal(s.matchLength, 'quick'); // a choice matched case-insensitively
+  assert.equal(s.sets, 3); // numeric choice comes back as a number
   assert.equal(s.snapDeg, 30);
   assert.equal(s.turnMode, 'smooth');
   assert.equal(s.vignette, false);
   assert.equal(s.voice, false);
   assert.equal(s.tossAssist, true); // garbage -> default
-  assert.equal(validateSettings({ matchLength: 'five' }).matchLength, 'tiebreak');
-  assert.ok(!('sets' in validateSettings({ sets: 3 })), 'the old key is gone');
+  assert.equal(validateSettings({ sets: 2 }).sets, 1);
   assert.equal(validateSettings({ snapDeg: 90 }).snapDeg, 45);
 });
 
@@ -141,11 +139,11 @@ test('unknown keys are dropped, known ones kept', () => {
 
 test('save then load round-trips (and saves only valid keys)', () => {
   const storage = memoryStorage();
-  const s = { ...DEFAULT_SETTINGS, hand: 'left', matchLength: 'three', gripRollDeg: -12, extra: 'x' };
+  const s = { ...DEFAULT_SETTINGS, hand: 'left', sets: 3, gripRollDeg: -12, extra: 'x' };
   assert.equal(saveSettings(s, { storage }), true);
   const stored = JSON.parse(storage.data[STORAGE_KEY]);
   assert.ok(!('extra' in stored));
-  assert.deepEqual(loadSettings({ storage, search: '' }), { ...DEFAULT_SETTINGS, hand: 'left', matchLength: 'three', gripRollDeg: -12 });
+  assert.deepEqual(loadSettings({ storage, search: '' }), { ...DEFAULT_SETTINGS, hand: 'left', sets: 3, gripRollDeg: -12 });
 });
 
 test('URL query overrides win over storage', () => {
@@ -157,16 +155,14 @@ test('URL query overrides win over storage', () => {
   assert.equal(s.volume, 1); // clamped
   assert.equal(s.hand, 'right'); // invalid override ignored
   assert.equal(s.voice, false);
-  assert.deepEqual(queryOverrides('vignette&sets=3'), { vignette: true, matchLength: 'three' }); // (the older ?sets=)
-  assert.deepEqual(queryOverrides('matchLength=quick&sets=3'), { matchLength: 'quick' });
+  assert.deepEqual(queryOverrides('vignette&sets=3'), { vignette: true, sets: 3 });
   assert.deepEqual(queryOverrides(new URLSearchParams('snapDeg=30')), { snapDeg: 30 });
   assert.deepEqual(queryOverrides(''), {});
 });
 
 test('format and cycle for the VR menu', () => {
   assert.equal(formatSetting('surface', 'clay'), 'Clay');
-  assert.equal(formatSetting('matchLength', 'three'), 'Best of 3');
-  assert.equal(formatSetting('matchLength', 'tiebreak'), 'Tiebreak to 7');
+  assert.equal(formatSetting('sets', 3), 'Best of 3');
   assert.equal(formatSetting('gripRollDeg', -12), '−12°');
   assert.equal(formatSetting('gripOffsetMm', 8), '+8 mm');
   assert.equal(formatSetting('swingScale', 0.85), '85 %');
@@ -175,8 +171,7 @@ test('format and cycle for the VR menu', () => {
   assert.equal(cycleSetting('surface', 'grass'), 'hard');
   assert.equal(cycleSetting('surface', 'hard', -1), 'grass');
   assert.equal(cycleSetting('difficulty', 'legend'), 'rookie');
-  assert.equal(cycleSetting('matchLength', 'tiebreak'), 'quick');
-  assert.equal(cycleSetting('matchLength', 'tiebreak', -1), 'three');
+  assert.equal(cycleSetting('sets', 1), 3);
   assert.equal(cycleSetting('voice', true), false);
   assert.equal(cycleSetting('volume', 1), 0); // ranges wrap
   assert.equal(cycleSetting('volume', 0.8), 0.85);

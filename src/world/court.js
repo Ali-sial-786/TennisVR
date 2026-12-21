@@ -14,7 +14,6 @@ import { WALL, shadowOffset, SPEED_BOARD, SPEED_BOARD_YAW } from './layout.js';
 import { furnitureShadows } from './furniture.js';
 import { occluders, projectToGround, SHADOW_LEVEL } from './sunlight.js';
 import { paintWordmark } from './branding.js';
-import { TOD_GLSL } from './timeOfDay.js';
 
 const W = WALL.x;
 const L = WALL.z;
@@ -59,7 +58,6 @@ const groundVert = /* glsl */ `
 varying vec2 vCourt;
 `;
 const groundFragPars = /* glsl */ `
-${TOD_GLSL}
 varying vec2 vCourt;
 uniform sampler2D uDetail;
 uniform sampler2D uShadow;
@@ -71,21 +69,6 @@ uniform vec2 uHalf;
 uniform vec3 uSunDir; // world, toward the sun
 uniform vec3 uSunCol; // the sun's diffuse irradiance factor (colour x intensity / pi)
 uniform vec3 uSheen; // strength, shininess, opposition
-float todCourtSun(float baked, vec2 q) {
-  vec3 p = vec3(q.x, 0.0, q.y);
-  // golden: the half-space, and the net's shadow along the low sun (mesh 0.55, the tape darker)
-  // (the sunlit ground a little over 1: the low sun's warm wash reads on the blue court too)
-  float g = 0.15 + 1.2 * todPlaneLit(p);
-  if (q.y < 0.0 && uTodPlane.y > 0.0) {
-    float hy = -q.y * uTodPlane.z / uTodPlane.y; // height the ray toward the sun crosses the net plane
-    float xc = q.x - q.y * uTodPlane.x / uTodPlane.y;
-    float inNet = step(abs(xc), ${NET.postX.toFixed(3)}) * smoothstep(1.0, 0.94, hy);
-    g *= 1.0 - inNet * mix(0.45, 0.75, smoothstep(0.86, 0.93, hy));
-  }
-  // night: the pool, the net's shadows from the banks behind each end (both sides, short)
-  float n = todPool(q) * (1.0 - 0.2 * step(abs(q.x), ${NET.postX.toFixed(3)}) * smoothstep(1.7, 0.15, abs(q.y)));
-  return mix(mix(baked, n, uTod.x), baked * g, uTod.y);
-}
 float boxCov(float p, float a, float b, float w) {
   float h = 0.5 * w;
   return clamp((min(p + h, b) - max(p - h, a)) / w, 0.0, 1.0);
@@ -133,10 +116,6 @@ const groundFragLight = /* glsl */ `
 {
   vec2 suv = vec2((vCourt.x + uHalf.x) / (2.0 * uHalf.x), 1.0 - (vCourt.y + uHalf.y) / (2.0 * uHalf.y));
   vec3 sh = texture2D(uShadow, suv).rgb;
-  // the time of day (timeOfDay.js): golden hour's half-space shade (and the
-  // net's long shadow) over the baked sun; at night the floodlights' pool
-  // and the net's two faint shadows instead of it
-  if (todOn()) sh.r = todCourtSun(sh.r, vCourt);
   // B: contact occlusion, all of the sky and part of the sun
   reflectedLight.directDiffuse *= sh.r * mix(1.0, sh.b, ${CONTACT.sun.toFixed(2)});
   reflectedLight.indirectDiffuse *= sh.g * sh.b;
@@ -767,7 +746,7 @@ function hull(pts) {
 
 // ---------------------------------------------------------------- assembly
 
-export function createCourt({ surface = 'hard', quality = 'high', casters = [], sunDir = null, sunColor = null, tod = null } = {}) {
+export function createCourt({ surface = 'hard', quality = 'high', casters = [], sunDir = null, sunColor = null } = {}) {
   const geo = new THREE.PlaneGeometry(2 * W, 2 * L, 1, 1);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -782,12 +761,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
     uSunDir: { value: sunDir ? sunDir.clone() : new THREE.Vector3(0.5, 0.8, 0.3).normalize() },
     uSunCol: { value: sunColor ? sunColor.clone() : new THREE.Color(0.85, 0.82, 0.76) },
     uSheen: { value: new THREE.Vector3() },
-    // the time of day's session uniforms (world.js shares one set; timeOfDay.js TOD_GLSL)
-    uTod: tod ? tod.uTod : { value: new THREE.Vector4(0, 0, 1, 1) },
-    uTodPlane: tod ? tod.uTodPlane : { value: new THREE.Vector4(0, 0, 0, 0) },
-    uTodLed: tod ? tod.uTodLed : { value: 0 },
   };
-  let sheenK = 1; // the session's factor on the sheen (setSheen)
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -798,7 +772,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       .replace('#include <map_fragment>', groundFragMap)
       .replace('#include <aomap_fragment>', groundFragLight);
   };
-  mat.customProgramCacheKey = () => 'tennis-ground-v5';
+  mat.customProgramCacheKey = () => 'tennis-ground-v4';
   mat.userData.textures = [uniforms.uShadow.value];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'court';
@@ -825,24 +799,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
     uniforms.uDetailAmt.value.set(look.detail, look.detail2, look.lineDust);
     uniforms.uLineColor.value.set(SURFACES[id].line);
     uniforms.uSheen.value.fromArray(look.sheen);
-    if (sheenK !== 1) {
-      uniforms.uSheen.value.x *= sheenK;
-      uniforms.uSheen.value.z *= sheenK;
-    }
   }
   setSurface(surface);
-  // the time of day: the sun's (or the key light's) direction and colour for
-  // the sheen, and a factor on its strength. Uniform writes only.
-  function setLight(dir, color, sheen = 1) {
-    uniforms.uSunDir.value.set(dir[0], dir[1], dir[2]);
-    uniforms.uSunCol.value.copy(color);
-    sheenK = sheen;
-    const look = SURFACE_LOOK[current];
-    uniforms.uSheen.value.fromArray(look.sheen);
-    if (sheenK !== 1) {
-      uniforms.uSheen.value.x *= sheenK;
-      uniforms.uSheen.value.z *= sheenK;
-    }
-  }
-  return { mesh, setSurface, setLight, get surface() { return current; } };
+  return { mesh, setSurface, get surface() { return current; } };
 }

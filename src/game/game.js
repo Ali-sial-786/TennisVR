@@ -48,7 +48,7 @@ import { NEAR, FAR, other, zSign, COURT, SURFACES, kmh, rpm } from '../core/cons
 import { BallSim } from '../physics/ballSim.js';
 import { spinComponents } from '../physics/flight.js';
 import { Referee, isIn, serviceBox, LINE_TOLERANCE } from './referee.js';
-import { MatchScore, formatId } from './score.js';
+import { MatchScore } from './score.js';
 import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
 import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
@@ -237,10 +237,7 @@ export class TennisGame {
     this.rng = opts.rng || makeRng(opts.seed ?? ((Math.random() * 2 ** 31) | 0));
     this.nearIsHuman = (opts.nearPlayer ?? 'human') !== 'ai';
     this.mode = opts.mode || 'match';
-    // the match's length (score.js FORMATS): opts.format, else the older opts.sets (1 | 3)
-    this.format = formatId(opts.format ?? opts.sets);
-    // a tournament match (src/game/tournament.js matchOptions): its round on the board ('SEMI-FINAL')
-    this.roundTag = opts.round ? String(opts.round).toUpperCase() : '';
+    this.sets = opts.sets === 3 ? 3 : 1;
     this.difficulty = opts.difficulty || 'club';
     this.hand = opts.hand === 'left' ? 'left' : 'right';
     this.tossAssist = opts.tossAssist !== false;
@@ -258,13 +255,11 @@ export class TennisGame {
       side: FAR,
       skill: this.difficulty,
       surface: SURFACE_OF(this.surfaceId),
-      handed: opts.farHanded === 'left' ? 'left' : 'right', // (a tournament's left-handers)
+      handed: 'right',
       rng: this.rng,
       cooperative: this.mode === 'rally',
       opponentHanded: this.nearIsHuman ? this.hand : opts.nearHanded || 'right', // cooperative aim, backhand targeting
     });
-    // a tournament entrant's playing style (src/game/tournament.js STYLES): profile overrides within its level
-    if (opts.farStyle) this.far.setStyle?.(opts.farStyle);
     this.nearAI = this.nearIsHuman ? null : makeAI({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
     // where the opponent's ball will bounce (the court ring): {active, ready,
     // x, z, bounceAt (game time), hitAt, version}; filled over a few frames
@@ -417,9 +412,8 @@ export class TennisGame {
     // the drill's pattern and speed: a new round with them
     if (s.hand !== undefined) this.drill.configure({ hand: this.hand });
     if ((s.drillPattern !== undefined || s.drillSpeed !== undefined) && this.drill.configure({ pattern: s.drillPattern, speed: s.drillSpeed }) && this.mode === 'drill') restart = true;
-    const fmt = s.format ?? s.matchLength ?? s.sets;
-    if (fmt !== undefined && formatId(fmt) !== this.format) {
-      this.format = formatId(fmt);
+    if (s.sets !== undefined && (s.sets === 3 ? 3 : 1) !== this.sets) {
+      this.sets = s.sets === 3 ? 3 : 1;
       if (this.mode === 'match') restart = true;
     }
     if (restart) this.restart();
@@ -500,7 +494,7 @@ export class TennisGame {
   // A fresh match (or practice session) in the current mode.
   restart() {
     const first = this.opts.firstServer || (this.rng() < 0.5 ? NEAR : FAR);
-    this.score = new MatchScore({ format: this.format, firstServer: this.mode === 'serve' ? NEAR : first });
+    this.score = new MatchScore({ setsToWin: this.sets === 3 ? 2 : 1, firstServer: this.mode === 'serve' ? NEAR : first });
     this.far.setCooperative?.(this.mode === 'rally');
     this._applyFeeding();
     this._landingOff();
@@ -542,11 +536,6 @@ export class TennisGame {
   }
 
   // ------------------------------------------------------------- queries --
-
-  // The older match length (1 | 3 sets) for callers that still read it.
-  get sets() {
-    return this.format === 'three' ? 3 : 1;
-  }
 
   // Where the human's head may be right now (Locomotion bounds, world).
   get playerBounds() {
@@ -1021,8 +1010,7 @@ export class TennisGame {
     const out = !toss && this._outBound && !!this.referee && this.referee.bounces === 0;
     let c = this.easy.test(this, dt, ball.state, _acc, this.racket, this.headWorld, _look, side, 1, C, out, !toss);
     if (!c && out) return sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
-    // (round 7: while the zone waits for the strings' closest approach it owns the ball: easyHit.js C.closest)
-    if (!c && (!toss || this._hang.phase === 'float') && !this.easy.pending) {
+    if (!c && (!toss || this._hang.phase === 'float')) {
       c = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this.assistCfg, _sweepOpts));
       if (c) c.assist.bunt = !this.easy.swinging; // a touch: bunted back unless you were swinging
     }
@@ -1600,20 +1588,13 @@ export class TennisGame {
     const sp = s.setPointFor;
     const pts = s.points;
     let text = '';
-    // a deciding point (no-ad's 40-40, the Quick tiebreak's 4-4): the game for
-    // either player; a set / match point for both of them has no name under it
-    const both = s.decidingPoint;
-    const setFor = (side) => s._winsGameWithPoint(side) && s._winsSetWithGame(side);
-    const shared = both && setFor(NEAR) && setFor(FAR) && (!mp || s.setsWon.near === s.setsWon.far);
     if (mp) text = 'MATCH POINT';
     else if (sp) text = 'SET POINT';
-    else if (both) text = 'DECIDING POINT';
     else if (s.isBreakPoint) text = 'BREAK POINT';
     else if (!s.isTiebreak && pts.near >= 3 && pts.far >= 3) text = pts.near === pts.far ? 'DEUCE' : 'ADVANTAGE';
     if (!text) return;
-    const who = shared || text === 'DECIDING POINT' ? null : mp || sp || (text === 'BREAK POINT' ? s.receiver : null) || (text === 'ADVANTAGE' ? (pts.near > pts.far ? NEAR : FAR) : null);
-    const sub = who ? `${this.names[who]}${both ? ' · DECIDING POINT' : ''}` : shared ? 'DECIDING POINT · NEXT POINT WINS' : '';
-    this._emit({ type: 'call', text, sub, tone: 'info', seconds: 1.8 });
+    const who = mp || sp || (text === 'BREAK POINT' ? s.receiver : null) || (text === 'ADVANTAGE' ? (pts.near > pts.far ? NEAR : FAR) : null);
+    this._emit({ type: 'call', text, sub: who ? this.names[who] : '', tone: 'info', seconds: 1.8 });
   }
 
   // Rally practice: the partner feeds a new ball after a short pause.
@@ -1830,9 +1811,7 @@ export class TennisGame {
         // after a game: ready for more, or want more help? (coach.js; once a session each, an instruction card)
         if (scoreEvents.some((x) => x.type === 'game')) {
           // (where the next opponent is in the menu: the first page once the match is over, else Match › Opponent)
-          let sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: scoreEvents.some((x) => x.type === 'match') });
-          // in a tournament a level up is the next tournament, not a menu path that leaves this one (opts.nextEvent: its name, or none)
-          if (sug && sug.difficulty && this.opts.tournament) sug = this.opts.nextEvent ? { ...sug, key: `After this one, the ${this.opts.nextEvent}`, event: this.opts.nextEvent } : null;
+          const sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: scoreEvents.some((x) => x.type === 'match') });
           if (sug) {
             diag.count('coach.suggest');
             this._coachSuggest = sug;
@@ -1848,7 +1827,7 @@ export class TennisGame {
       if (text && !called) this._emit({ type: 'call', text, sub, tone, seconds: 1.6 });
       if (match) {
         const w = match.winner;
-        const sets = this.score.scoreText(w); // ('6–4', '7–6(5)', a tiebreak-only match's '7–5')
+        const sets = this.score.completedSets.map((s) => (w === NEAR ? `${s[0]}–${s[1]}` : `${s[1]}–${s[0]}`)).join('  ');
         this._emit({ type: 'call', text: 'GAME, SET & MATCH', sub: `${this.names[w]} ${this.nearIsHuman ? (w === NEAR ? 'win' : 'wins') : 'wins'} ${sets}`, tone: this.nearIsHuman && w !== NEAR ? 'bad' : 'good', seconds: 4 });
         excitement = 1;
         this._overTime = GAME.gameOver;
@@ -1885,8 +1864,6 @@ export class TennisGame {
     const how = { winner, reason: d.reason, rally: rallyLength, breakPoint: this.mode === 'match' && this._wasBreakPoint, netCord, overturned: said && !called, humanError: this._lostOnOwnError(d) };
     this.far.onPointOver?.(how);
     this.nearAI?.onPointOver?.(how);
-    // a tournament final you won (opts.gracious): the opponent raises a hand to you, a gracious loser
-    if (this.opts.gracious && this.nearIsHuman && this.mode === 'match' && this.score.isOver && this.score.winner === NEAR) this.far.setReaction?.('celebrate', 'apology', 5);
     this._refreshBoard();
   }
 
@@ -1989,7 +1966,7 @@ export class TennisGame {
       this.toss.disarm();
       this.ballHeld = null;
       this._refreshBoard();
-      this._emit({ type: 'matchOver', winner: this.score.winner, sets: this.score.completedSets.map((s) => s.slice()), tiebreaks: this.score.tiebreaks.map((t) => (t ? t.slice() : null)), format: this.format, text: this.score.scoreText(NEAR) });
+      this._emit({ type: 'matchOver', winner: this.score.winner, sets: this.score.completedSets.map((s) => s.slice()) });
       return;
     }
     this._enterSetup();
@@ -2019,7 +1996,7 @@ export class TennisGame {
       const ch = this.review.enabled;
       const fields = { snapshot: s.snapshot(), names: this.names, mode: 'match', chNear: ch ? this.review.left(NEAR) : null, chFar: ch ? this.review.left(FAR) : null };
       if (this.state === 'matchOver') fields.sub = 'FINAL';
-      else if (this.state === 'ready') fields.sub = this.serveNumber === 2 ? '2ND SERVE' : this._roundBoardTag();
+      else if (this.state === 'ready') fields.sub = this.serveNumber === 2 ? '2ND SERVE' : '';
       this._board(fields);
     } else if (this.mode === 'rally') {
       this._board({ snapshot: null, names: this.names, mode: 'rally', info: `Rally ${this.rally.count}`, sub: `BEST ${this.rally.best}`, chNear: null, chFar: null });
@@ -2047,18 +2024,6 @@ export class TennisGame {
       });
     }
     this.board.version++;
-  }
-
-  // A tournament match's tag on the side board between points: the round,
-  // with the set or the tiebreak when the format has more than one ('' outside a tournament:
-  // the board shows SET n / TIEBREAK itself).
-  _roundBoardTag() {
-    const r = this.roundTag;
-    if (!r) return '';
-    const s = this.score;
-    if (this.format === 'three') return `${r} · ${s.isTiebreak ? 'TIEBREAK' : `SET ${s.setNumber}`}`;
-    if (this.format !== 'tiebreak' && s.isTiebreak) return `${r} · TIEBREAK`;
-    return r;
   }
 
   _emit(e) {

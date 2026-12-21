@@ -52,7 +52,26 @@
 //   backhand 'one' | 'two': Two-handed lets the off hand join the racket hand
 //     on the handle (src/player/twoHand.js): the racket pose handed to the
 //     game is then the two hands' fused pose, and input.twoHand (0..1) tells
-//     the presenter to draw the off hand on the handle.
+//     the presenter to draw the off hand on the handle;
+//   autoMove 'auto' | 'on' | 'off' (round 5, the Easy play style): Auto-move.
+//     'auto' (the default) is on with Easy only, 'on' on Easy and Assisted.
+//     It extends the side-step: when the opponent's ball comes, the game
+//     works out where your head should be for it to pass ~0.55 m to your
+//     racket side between knee and chest height (game.comfort) and you are
+//     carried there, in x and z, with an eased start and stop, at most
+//     AUTO_MOVE.speed; after your shot the recovery glide takes you back to
+//     the ready position. It moves you by a planned displacement, not to a
+//     spot, so a step you take in your room adds on top instead of being
+//     undone. The stick takes over at once (and the carry is dropped for that
+//     ball), and nothing moves you while your racket is mid-swing (its head
+//     faster than AUTO_MOVE.holdSwing): the glide stops hard. The vignette
+//     covers it like any stick motion.
+//
+// The floor (round 5): a standing player whose eyes come out lower than
+// FLOOR_CHECK.min or higher than FLOOR_CHECK.max above the 'local-floor'
+// floor (a mis-set guardian floor, or sitting down without choosing Seated)
+// is lifted (or lowered) to a standard eye height at each spawn, as Seated
+// does; `floorAdjusted` says so (main.js tells the player once).
 import * as THREE from 'three';
 import { Locomotion, wrapAngle, yawFromQuaternion } from '../player/locomotion.js';
 import { GAME } from './game.js';
@@ -83,6 +102,20 @@ export const SIDESTEP = Object.freeze({
   forehandBias: 0.8, // ... else the forehand, unless the backhand is this much nearer
 });
 
+// Auto-move (Easy; setting autoMove): how fast and how gently. The speed is
+// what covering the Club's balls needs (docs/dev/reports/easy-mode.md); the
+// Beginner's need a fraction of it.
+export const AUTO_MOVE = Object.freeze({
+  speed: 4.2, // m/s at most
+  accel: 7, // m/s^2: the eased start and stop
+  brake: 14, // m/s^2: the stop for a swing (half of this x 2: Locomotion eases a drift out at 2 x driftAccel)
+  holdSwing: 3.5, // m/s of racket head speed: mid-swing, nothing moves you
+  arrive: 0.05, // m: there
+});
+
+// A standing player's eye height that cannot be right (see the header).
+export const FLOOR_CHECK = Object.freeze({ min: 1.15, max: 2.25 });
+
 const UP = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
 const _h = new THREE.Vector3();
@@ -105,12 +138,18 @@ export class HumanShell {
     this.seated = settings.stance === 'seated';
     this.eyeHeight = settings.eyeHeight > 0 ? settings.eyeHeight : 0; // measured standing eye height (0: SEATED_EYE)
     this.sidestep = settings.sidestep === true;
+    this.autoMove = settings.autoMove === 'on' || settings.autoMove === 'off' ? settings.autoMove : 'auto';
+    this.autoSide = 1; // Auto-move puts the ball to your forehand (+1) or backhand (-1: the warm-up's backhand step)
     this.backhand = settings.backhand === 'two' ? 'two' : 'one';
     this.twoHand = new TwoHandGrip();
     this._fusedW = makePose();
     this.recovering = false; // the recovery drift is on this frame
     this.sidestepping = false; // the side-step drift is on this frame
+    this.autoMoving = false; // Auto-move carried you this frame
+    this.floorAdjusted = 0; // m the last spawn lifted a standing player whose floor looked wrong (0: none)
     this._drift = { x: 0, z: 0 };
+    // Auto-move's plan for the ball in play: the displacement still to go
+    this._auto = { version: -1, x: 0, z: 0, cancelled: -1, on: false };
     this.menuOpen = false;
     this.spawnPhase = 'idle'; // 'idle' | 'out' | 'in'
     this.spawns = 0;
@@ -150,6 +189,7 @@ export class HumanShell {
     }
     if (s.eyeHeight !== undefined) this.eyeHeight = s.eyeHeight > 0 ? s.eyeHeight : 0;
     if (s.sidestep !== undefined) this.sidestep = s.sidestep === true;
+    if (s.autoMove !== undefined) this.autoMove = s.autoMove === 'on' || s.autoMove === 'off' ? s.autoMove : 'auto';
     if (s.backhand !== undefined) {
       this.backhand = s.backhand === 'two' ? 'two' : 'one';
       if (this.backhand === 'one') this.twoHand.reset();
@@ -193,21 +233,39 @@ export class HumanShell {
     // the stick's forward: the head's look, or the off-hand controller's point
     li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
     // a glide while the stick is idle: the recovery after your shot, or the
-    // side-step toward the opponent's ball (never both: one is your ball, the other theirs)
+    // side-step / Auto-move toward the opponent's ball (never both: one is
+    // your ball, the other theirs)
+    const auto = this._autoMoveOn(game);
+    if (game.wantComfort) game.wantComfort(auto, this.autoSide);
     let drift = false;
     let side = false;
     if (!locked) {
-      drift = this._recoverDrift(game);
-      if (!drift) drift = side = this._sidestepDrift(game);
+      const stick = li.move && (li.move.x !== 0 || li.move.y !== 0);
+      if (stick && this._auto.on) this._auto.cancelled = this._auto.version; // the stick took over: this ball is yours
+      drift = this._recoverDrift(game, auto);
+      if (!drift) drift = side = auto ? this._autoMoveDrift(game) : this._sidestepDrift(game);
+      if (drift && auto && this._midSwing(game)) {
+        // never while the racket is mid-swing: a hard stop
+        this._drift.x = this._drift.z = 0;
+        side = true;
+      }
     }
     li.drift = drift ? this._drift : null;
-    this.loco.settings.driftAccel = side ? SIDESTEP.accel : RECOVER.accel;
+    this.loco.settings.driftAccel = side ? (auto ? (this._drift.x === 0 && this._drift.z === 0 ? AUTO_MOVE.brake : AUTO_MOVE.accel) : SIDESTEP.accel) : RECOVER.accel;
     const lo = this._locoOpts;
     lo.locked = locked;
     lo.bounds = game.playerBounds;
+    const rx = this.rig.position.x;
+    const rz = this.rig.position.z;
     this.loco.update(dt, li, lo);
     this.recovering = this.loco.drifting && !side;
-    this.sidestepping = this.loco.drifting && side;
+    this.sidestepping = this.loco.drifting && side && !auto;
+    this.autoMoving = this.loco.drifting && side && auto;
+    if (this.autoMoving && this._auto.on) {
+      // the planned displacement still to go (your own steps are not part of it)
+      this._auto.x -= this.rig.position.x - rx;
+      this._auto.z -= this.rig.position.z - rz;
+    }
     if (this.loco.jumped) game.rigJumped();
 
     const inp = this.input;
@@ -215,6 +273,7 @@ export class HumanShell {
     _q.setFromAxisAngle(UP, this.rig.rotation.y);
     inp.head.quaternion.multiplyQuaternions(_q, xr.head.quaternion);
     inp.racketGrip = racket && racket.tracked ? this.loco.poseToWorld(racket.grip, this._racketW) : null;
+    inp.racketEmulated = !!(racket && racket.tracked && racket.grip && racket.grip.emulated); // dead-reckoned (RacketRig)
     inp.offGrip = off && off.tracked ? this.loco.poseToWorld(off.grip, this._offW) : null;
     // Two-handed backhand: the off hand on the handle guides the racket too
     const th = this.twoHand;
@@ -232,10 +291,52 @@ export class HumanShell {
     return inp;
   }
 
+  // Auto-move applies (see the header): 'auto' on Easy, 'on' on Easy and Assisted.
+  _autoMoveOn(game) {
+    if (!game.nearIsHuman || this.autoMove === 'off') return false;
+    return game.assist === 'easy' || (this.autoMove === 'on' && game.assist === 'full');
+  }
+
+  // Is the racket mid-swing (Auto-move holds still)?
+  _midSwing(game) {
+    const rk = game.racket;
+    return !!rk && rk.valid && rk.headSpeed > AUTO_MOVE.holdSwing;
+  }
+
+  // Auto-move toward the opponent's ball (see the header): sets this._drift
+  // and returns true while it applies.
+  _autoMoveDrift(game) {
+    const A = this._auto;
+    const c = game.comfort;
+    if (game.state !== 'live' || game.lastHitBy !== FAR || !c || !c.ready) {
+      A.on = false;
+      return false;
+    }
+    if (A.version !== c.version) {
+      // a new ball: the displacement from where you are now
+      const h = this.loco.headWorld(_h);
+      A.version = c.version;
+      A.x = c.x - h.x;
+      A.z = c.z - h.z;
+      A.on = true;
+    }
+    if (A.cancelled === A.version) {
+      A.on = false;
+      return false;
+    }
+    const d = Math.sqrt(A.x * A.x + A.z * A.z);
+    if (d < AUTO_MOVE.arrive) return false;
+    // easing to a stop on the spot: v = sqrt(2 a d), at most speed
+    const v = Math.min(AUTO_MOVE.speed, Math.sqrt(2 * AUTO_MOVE.accel * Math.max(0, d - 0.5 * AUTO_MOVE.arrive)));
+    this._drift.x = (A.x / d) * v;
+    this._drift.z = (A.z / d) * v;
+    return true;
+  }
+
   // The recovery drift (see the header): sets this._drift and returns true
-  // while it applies.
-  _recoverDrift(game) {
-    if (!this.recover || game.assist !== 'full' || !game.nearIsHuman || game.state !== 'live' || game.lastHitBy !== NEAR) return false;
+  // while it applies. With Auto-move it is always on.
+  _recoverDrift(game, auto = false) {
+    if (!(auto || (this.recover && game.assist === 'full')) || !game.nearIsHuman || game.state !== 'live' || game.lastHitBy !== NEAR) return false;
     const b = game.ball;
     if (!b || !b.active || !(b.state.velocity.z < 0)) return false; // your shot, on its way to the opponent
     const h = this.loco.headWorld(_h);
@@ -317,8 +418,15 @@ export class HumanShell {
     this.lastSpawnTurn = wrapAngle(yaw - this.loco.headYawWorld());
     this.loco.teleport(req.position, yaw);
     // seated: lift the floor so the eyes are at a standing player's height
-    // (re-measured at every spawn, so sitting up or slouching is followed)
-    this.rig.position.y = this.seated ? Math.max(0, this.seatedEye - this.loco.headLocal.y) : 0;
+    // (re-measured at every spawn, so sitting up or slouching is followed);
+    // standing with eyes at a height that can't be right (a wrong floor, or
+    // sitting without choosing Seated): the same, either way (FLOOR_CHECK)
+    const eye = this.loco.headLocal.y;
+    let lift = 0;
+    if (this.seated) lift = Math.max(0, this.seatedEye - eye);
+    else if (eye < FLOOR_CHECK.min || eye > FLOOR_CHECK.max) lift = this.seatedEye - eye;
+    this.floorAdjusted = this.seated ? 0 : lift;
+    this.rig.position.y = lift;
     this.spawns++;
     game.spawnDone();
   }

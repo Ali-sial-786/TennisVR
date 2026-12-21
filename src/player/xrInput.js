@@ -29,6 +29,20 @@
 // are the runtime's best estimate, and dropping them would make the racket
 // vanish in the middle of every serve.
 //
+// Real-headset robustness (round 5, docs/dev/reports/easy-mode.md):
+//   - A source counts as a controller only when it has an xr-standard-like
+//     gamepad, no `hand`, a 'tracked-pointer' target ray and no hand profile
+//     ('generic-hand*', '*-hand'); when a runtime lists a controller and a
+//     hand for the same side (Quest's multimodal input), the controller wins,
+//     whatever the order of the list.
+//   - Analog triggers and grips are read relative to where they rest: a worn
+//     or sticky trigger that rests at 0.3-0.4 would otherwise never count as
+//     let go (the serve toss and the menu would wait for a release that never
+//     comes). `trigger` / `squeeze` are rescaled from the lowest value seen
+//     (capped at REST_MAX, creeping back up slowly) to 1.
+//   - Nothing here or downstream needs `touched` (some runtimes omit it): it
+//     only lays the hand's thumb down (hands.js).
+//
 // update() allocates nothing itself (indexed loops; the XRPose objects the
 // browser returns from getPose are its own).
 import * as THREE from 'three';
@@ -41,6 +55,24 @@ const SIDES = ['left', 'right'];
 // half-held trigger doesn't chatter.
 const ANALOG_DOWN = 0.55;
 const ANALOG_UP = 0.35;
+// Where an analog trigger / grip rests (see the header): the lowest value
+// seen, at most REST_MAX, creeping up by REST_CREEP per frame toward the
+// present value (a trigger that settles back after a sticky moment).
+export const REST_MAX = 0.45;
+const REST_CREEP = 0.0005;
+const HAND_PROFILE = /(^|-)hand(-|$)/; // 'generic-hand', 'generic-hand-select-grasp', ...
+
+// Is an input source a Touch-style controller (see the header)?
+export function isController(src) {
+  if (!src || src.hand || !src.gamepad) return false;
+  if (src.targetRayMode && src.targetRayMode !== 'tracked-pointer') return false;
+  const pr = src.profiles;
+  if (pr) for (let i = 0; i < pr.length; i++) if (HAND_PROFILE.test(pr[i])) return false;
+  return true;
+}
+
+// raw analog value -> 0..1 above its rest
+const fromRest = (raw, rest) => (raw <= rest ? 0 : (raw - rest) / (1 - rest));
 
 const _euler = new THREE.Euler();
 
@@ -54,8 +86,11 @@ function makeHand(handedness) {
     grip: pose(), // WebXR grip space (where the hand holds the controller)
     aim: pose(), // WebXR target-ray space (pointer)
     stick: { x: 0, y: 0 }, // dead-zoned, rescaled; y < 0 = pushed forward
-    trigger: 0,
+    trigger: 0, // 0..1 above where it rests (see the header)
     squeeze: 0,
+    rawTrigger: 0, // as the gamepad reports them
+    rawSqueeze: 0,
+    rest: { trigger: -1, squeeze: -1 }, // where they rest (-1: not seen yet)
     thumb: false, // the thumb rests on the stick, a face button or the thumbrest
     buttons: flags(), // held now (trigger/squeeze use hysteresis)
     pressed: flags(), // went down this frame
@@ -110,16 +145,17 @@ export class XRInput {
       const sources = frame.session.inputSources;
       for (let i = 0; i < sources.length; i++) {
         const src = sources[i];
-        if (src.hand || !src.gamepad) {
+        if (!isController(src)) {
           // hand tracking (with the 'hand-tracking' feature src.hand is set;
-          // without it Quest still lists bare hands, as gamepad-less
-          // 'generic-hand' pointers): not a controller, but counted so
-          // ControllerWatch can tell the player to pick the controllers up
-          this.handSources++;
+          // without it Quest still lists bare hands, as gamepad-less (or
+          // 'generic-hand' profile) pointers): not a controller, but counted
+          // so ControllerWatch can tell the player to pick the controllers up
+          if (src.hand || !src.gamepad || src.targetRayMode === 'tracked-pointer') this.handSources++;
           continue;
         }
         const side = src.handedness;
         if (side !== 'left' && side !== 'right') continue;
+        if (this._seen[side]) continue; // (one controller per side: the first listed)
         this._seen[side] = true;
         this._readSource(frame, refSpace, src, this._all[side]);
       }
@@ -180,6 +216,14 @@ export class XRInput {
       for (let i = 3; i <= 6 && i < b.length; i++) if (b[i] && (b[i].touched || b[i].pressed)) thumb = true;
     }
     applyDeadZone(sx, sy, this.deadZone, h.stick);
+    // relative to where they rest (see the header)
+    const r = h.rest;
+    r.trigger = r.trigger < 0 ? Math.min(REST_MAX, trig) : Math.min(trig, REST_MAX, r.trigger + REST_CREEP);
+    r.squeeze = r.squeeze < 0 ? Math.min(REST_MAX, sq) : Math.min(sq, REST_MAX, r.squeeze + REST_CREEP);
+    h.rawTrigger = trig;
+    h.rawSqueeze = sq;
+    trig = fromRest(trig, r.trigger);
+    sq = fromRest(sq, r.squeeze);
     h.trigger = trig;
     h.squeeze = sq;
     h.thumb = thumb;
@@ -204,6 +248,8 @@ export class XRInput {
     h.grip.valid = h.aim.valid = false;
     h.stick.x = h.stick.y = 0;
     h.trigger = h.squeeze = 0;
+    h.rawTrigger = h.rawSqueeze = 0;
+    h.rest.trigger = h.rest.squeeze = -1;
     h.thumb = false;
     for (const k of KEYS) h.buttons[k] = h.pressed[k] = h.released[k] = false;
     h.source = null;

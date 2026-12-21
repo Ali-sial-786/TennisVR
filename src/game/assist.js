@@ -50,6 +50,27 @@
 // 'off' ("Simulation") is exactly the old game: game.js then calls none of
 // this, and seeded runs are bit-identical to before.
 //
+// 'easy' ("Easy", the default since round 5; docs/dev/reports/easy-mode.md):
+// for a first-timer in a headset, by design margin. The owner's second report
+// was that Assisted was still not playable. Easy is a different kind of help:
+//   1. contact  swing-to-hit (src/game/easyHit.js): a ball that comes within
+//               a zone round the racket arm and head (ASSIST.easy.contact) while
+//               the racket really swings is hit at the closest approach,
+//               taken from where it is (the presenter eases the drawn ball onto
+//               the strings); a swing up to `window` s early or late still
+//               counts; a touch without a swing is bunted back over the net;
+//               never a frame or a shank;
+//   2. aim      the assisted launch only (strength 1): the swing's direction
+//               (where you look breaks a tie), well inside the singles court,
+//               deep past the service line, high over the net, pace from the
+//               swing with a floor (easyHeading, assistShot);
+//   3. serve    a trigger press tosses to the ideal spot and the ball hangs,
+//               falling slowly (ASSIST.easy.hang) through a long hittable
+//               window; any swing that meets it serves into the box;
+//   4. moving   Auto-move (HumanShell, setting autoMove): the game carries you
+//               to where the ball will be comfortable to hit, and back after
+//               your shot; and a "swing now" cue on the ball (presenter).
+//
 // Everything here runs on a contact frame or a toss, never per frame; the
 // solves allocate their results (like the AI's), nothing else does.
 import * as THREE from 'three';
@@ -60,8 +81,8 @@ import { serviceBox } from './referee.js';
 import { RACKET, SWEET_SPOT_Y, HEAD_CENTER_Y } from '../racket/racketSpec.js';
 import { moveContactOnBed } from '../racket/racketPhysics.js';
 
-export const ASSIST_LEVELS = Object.freeze(['full', 'light', 'off']);
-export const ASSIST_LABELS = Object.freeze({ full: 'Assisted', light: 'Light', off: 'Simulation' });
+export const ASSIST_LEVELS = Object.freeze(['easy', 'full', 'light', 'off']);
+export const ASSIST_LABELS = Object.freeze({ easy: 'Easy', full: 'Assisted', light: 'Light', off: 'Simulation' });
 
 const deepFreeze = (o) => {
   for (const v of Object.values(o)) if (v && typeof v === 'object') deepFreeze(v);
@@ -174,11 +195,90 @@ export const ASSIST = deepFreeze({
     ring: true,
     zone: false,
   },
+  // Easy: a first-timer's level (see the header; src/game/easyHit.js,
+  // docs/dev/reports/easy-mode.md). Tuned against the scripted novice
+  // (test/helpers/sloppyHuman.js NOVICE: 30 cm contact error, 150 ms timing,
+  // 35 deg face, 2-12 m/s swings, one in ten swings 300 ms off, no stick).
+  easy: {
+    contact: {
+      zone: true, // swing-to-hit (easyHit.js), not the sweep
+      headR: 0.5, // m: the zone round the racket head ...
+      handR: 0.38, // ... narrowing to this at the hand ...
+      armR: 0.3, // ... and round the arm, shoulder to hand
+      tipOut: 0.12, // the zone's head end this far beyond the head centre, toward the tip
+      minSwing: 2.0, // m/s of head speed: a swing
+      backward: 0.6, // a head moving away from the net at more than this share of its speed is a backswing
+      window: 0.15, // s: a swing this early or late still meets the ball ...
+      windowStep: 0.025,
+      late: 0.5, // ... a ball that has passed your body by up to this much (m) included
+      snap: 1.0, // m: never a contact with the ball further than this from the strings (the drawn ball eases onto them)
+      minY: 0.18, // m: the zone reaches down to the shin ...
+      overHead: 1.0, // ... and up to this far above the eyes
+      // the bunt: no swing, the ball meets the racket (a bigger ball on the head, as Assisted's sweep)
+      ballScale: 3,
+      grow: 0,
+      growAcross: 0,
+      plane: 0,
+      minSpeed: Infinity, // no near miss without a swing
+      lookBack: 0,
+      lookAhead: 0,
+      maxJump: 0,
+      frame: 'centre',
+      pull: 0, // every contact is a sweet-spot hit
+      maxR: 0.3,
+    },
+    aim: {
+      strength: 1, // the assisted launch, nothing else
+      margin: 1.2, // landing at least this far inside the singles sidelines
+      depth: [4.6, 2.6], // landing m inside the far baseline: always past the service line
+      swing: [2, 12], // head speed (m/s) mapped onto that range
+      pace: [15, 29], // a push still clears the net and lands deep .. 104 km/h
+      paceBase: 9,
+      paceGain: 1.7,
+      minClear: 0.8, // safely over the net ...
+      maxClear: 2.6,
+      topspin: [800, 2200],
+      slice: [-1200, -400],
+      flat: 500,
+      check: Infinity, // (strength 1: nothing to check)
+      wild: 0,
+      look: 0.35, // the swing's direction decides; where you look breaks a tie (weight when the swing has no clear direction)
+      maxAngle: 32, // deg either side of straight down the court
+      bunt: { depth: 4.6, pace: 15, minClear: 1.0 }, // a touch without a swing: a soft ball to the middle
+    },
+    volley: { depth: [3.4, 2.2], keep: 0.6, pace: [15, 28], minClear: 0.45, maxClear: 1.5, spin: [-800, 500] },
+    smash: { minY: 1.95, minSwing: 6, depth: [4.0, 2.4], pace: [18, 36], paceBase: 6, paceGain: 1.6, minClear: 0.3, maxClear: 1.2, topspin: 400 },
+    serve: {
+      strength: 1,
+      margin: 0.6, // well inside the box's lines
+      depth: [2.2, 1.1], // landing m inside the service line, gentle .. hard
+      swing: [2, 14],
+      pace: [17, 36], // a tap still reaches the box .. 130 km/h
+      paceBase: 7,
+      paceGain: 1.8,
+      minClear: 0.3,
+      maxClear: 2.6,
+      topspin: 1000,
+      check: Infinity,
+      wild: 0,
+    },
+    toss: 'hang', // a trigger press tosses to the ideal spot and the ball hangs (game.js _hangStep)
+    // The hanging toss: up to apexAboveContact above your contact point (the
+    // ideal toss's spot), then it floats down: easing to `speed` m/s over
+    // `ease` s, faster (`fast`) once it is `slowBand` m below the contact
+    // point (sidearm and underarm swings meet it lower), and below `floor` m
+    // it drops: a toss nobody hit comes back to the hand (no fault).
+    hang: { apexAboveContact: 0.3, speed: 0.42, ease: 0.3, slowBand: 0.55, fast: 0.85, floor: 0.75 },
+    feed: true,
+    ring: true,
+    zone: true,
+    cue: true, // the "swing now" cue on the ball (presenter)
+  },
 });
 
-// 'full' | 'light' | 'off' from anything (unknown: 'off').
+// 'easy' | 'full' | 'light' | 'off' from anything (unknown: 'off').
 export function assistLevel(x) {
-  return x === 'full' || x === 'light' ? x : 'off';
+  return x === 'easy' || x === 'full' || x === 'light' ? x : 'off';
 }
 
 // The table of a level, or null for 'off'.
@@ -248,6 +348,7 @@ const _sc = {};
 const _fl = {};
 const _target = new THREE.Vector3();
 const _dir = { x: 0, z: -1 };
+const ZERO3 = new THREE.Vector3();
 
 // The player's horizontal intent (unit x, z): for a clean strings hit the
 // way the physical shot goes (toward where it would land, when that is over
@@ -286,6 +387,40 @@ function heading(from, Vp, Wp, Hv, clean, zo, out) {
     out.z = zo / l;
     out.from = 'none';
   }
+  return out;
+}
+
+// Easy's direction (unit x, z toward the other half): the racket head's
+// horizontal path, as far as it has one (a swing slower than ~1 m/s
+// sideways-and-forward has none), within A.maxAngle of straight down the
+// court; where you look (look: a horizontal forward, or null) breaks the tie
+// when the swing has no clear direction (an underarm lift, a chop, a push
+// straight up), and a little pull toward the middle settles the rest. A
+// swing that goes backward has no say.
+const DEG = Math.PI / 180;
+function easyHeading(from, Hv, look, zo, A, out) {
+  const lim = A.maxAngle * DEG;
+  const hh = Math.sqrt(Hv.x * Hv.x + Hv.z * Hv.z);
+  let ws = clamp01((hh - 1) / 3);
+  let ang = Math.atan2(Hv.x, Hv.z * zo); // 0: straight at the far court, + toward +x
+  if (Math.abs(ang) > 100 * DEG) ws = 0; // going backward
+  else if (Math.abs(ang) > 60 * DEG) ws *= (100 * DEG - Math.abs(ang)) / (40 * DEG); // mostly sideways: a weaker say
+  ang = clamp(ang, -lim, lim);
+  let la = 0;
+  let wl = 0;
+  if (look) {
+    const ll = Math.sqrt(look.x * look.x + look.z * look.z);
+    if (ll > 1e-6) {
+      la = clamp(Math.atan2(look.x, look.z * zo), -lim, lim);
+      wl = A.look * (1 - 0.75 * ws);
+    }
+  }
+  const mid = clamp(Math.atan2(-from.x, COURT.halfLength + Math.abs(from.z)), -lim, lim); // toward the middle of the far court
+  const wm = 0.15 * (1 - 0.7 * ws);
+  const a = (ws * ang + wl * la + wm * mid) / (ws + wl + wm);
+  out.x = Math.sin(a);
+  out.z = zo * Math.cos(a);
+  out.from = ws > 0.5 ? 'racket' : wl > 0 ? 'look' : 'none';
   return out;
 }
 
@@ -369,20 +504,24 @@ export function serveKind(topRpm, sideRpm) {
 //   world, swing power included), clean (a strings hit where it really
 //   was: not a near miss, not converted), serve: null | {server, serveSide,
 //   second (the second serve)}, volley (your contact before the bounce,
-//   near the net), inSpeed (the ball's speed before the contact, m/s)}
+//   near the net), inSpeed (the ball's speed before the contact, m/s),
+//   look (Easy: your head's horizontal forward, the direction's tie-breaker;
+//   optional), bunt (Easy: a touch without a swing)}
 // Writes and returns out = {velocity, spin, target, physicalSpeed,
 // speed, headSpeed, strength, solved (false: kept the physical launch),
-// checked (re-solved after the blend), heading ('shot' | 'racket' | 'none'),
-// shot ('ground' | 'volley' | 'smash' | 'serve'), serveKind ('flat' |
-// 'kick' | 'slice' for a serve, else '')}.
+// checked (re-solved after the blend), heading ('shot' | 'racket' | 'look' |
+// 'none'), shot ('ground' | 'volley' | 'smash' | 'serve' | 'bunt'),
+// serveKind ('flat' | 'kick' | 'slice' for a serve, else '')}.
 export function assistShot(cfg, o, out = makeAssistOut()) {
   const serve = !!o.serve;
+  const easy = !!(cfg.contact && cfg.contact.zone); // Easy: swing direction, safe everything (see the header)
+  const bunt = easy && !serve && !!o.bunt; // Easy: a touch without a swing
   const S = cfg.smash;
   const Hv = o.head;
   const hs = Hv.length();
   const from = o.from;
   // which shot: a serve, an overhead (high, swinging level or down), a volley, a groundstroke
-  const shot = serve ? 'serve' : S && from.y >= S.minY && hs >= S.minSwing && Hv.y <= 0.25 * hs ? 'smash' : o.volley && cfg.volley ? 'volley' : 'ground';
+  const shot = serve ? 'serve' : bunt ? 'bunt' : S && from.y >= S.minY && hs >= S.minSwing && Hv.y <= 0.25 * hs ? 'smash' : o.volley && cfg.volley ? 'volley' : 'ground';
   const A = serve ? cfg.serve : cfg.aim;
   const sec = serve && o.serve.second && cfg.second ? cfg.second : null; // the second serve's safety (Light)
   const strength = sec ? sec.strength : A.strength;
@@ -395,7 +534,8 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   out.checked = false;
   out.shot = shot;
   out.serveKind = '';
-  heading(from, Vp, Wp, Hv, o.clean, zo, _dir);
+  if (easy) easyHeading(from, bunt ? ZERO3 : Hv, o.look || null, zo, cfg.aim, _dir);
+  else heading(from, Vp, Wp, Hv, o.clean, zo, _dir);
   out.heading = _dir.from;
 
   // where: the player's heading, as deep as the swing, inside the lines
@@ -418,6 +558,11 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     depthIn = lerp(S.depth[0], S.depth[1], clamp01((speed - S.pace[0]) / (S.pace[1] - S.pace[0])));
     minClear = S.minClear;
     maxClear = S.maxClear;
+  } else if (shot === 'bunt') {
+    const B = cfg.aim.bunt;
+    speed = B.pace;
+    depthIn = B.depth;
+    minClear = B.minClear;
   }
   const box = serve ? serviceBox(o.serve.server, o.serve.serveSide) : null;
   const zT = zo * ((box ? COURT.serviceLine : COURT.halfLength) - depthIn);
@@ -465,7 +610,14 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     if (shot === 'volley') top = clamp(top, cfg.volley.spin[0], cfg.volley.spin[1]);
   }
 
-  const sol = solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, radPerSec(side));
+  let sol = solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, radPerSec(side));
+  if (!sol && easy) {
+    // Easy never keeps a physical launch: a high, safe ball to the middle of the court (or the box)
+    if (box) _target.set((box.xMin + box.xMax) / 2, 0, (box.zMin + box.zMax) / 2);
+    else _target.set(0, 0, zo * (COURT.halfLength - 4.5));
+    out.target.copy(_target);
+    sol = solveShotByClearance({ from, target: _target, clearance: serve ? 0.6 : 1.5, topspin: radPerSec(serve ? 900 : 1000), fine: false }) || solveShotByClearance({ from, target: _target, clearance: 2.5, topspin: 0, fine: false });
+  }
   if (!sol) {
     out.velocity.copy(Vp);
     out.spin.copy(Wp);
@@ -536,11 +688,9 @@ export function contactAboveEyes(reach) {
   return reach > 0 ? clamp(reach + REACH_TO_CONTACT, 0.6, 1.15) : IDEAL_TOSS.contactAboveHead;
 }
 
-// from: release point (world); head: head position (world); forward:
-// horizontal facing (toward the opponent); racketSide: +1 when the racket
-// hand is on the right of `forward`, -1 on the left; contactAboveHead: your
-// own (contactAboveEyes), else the default. Writes out (velocity).
-export function idealToss(from, head, forward, racketSide, out = new THREE.Vector3(), contactAboveHead = 0) {
+// The ideal contact point (above and in front of the racket shoulder) for
+// idealToss / hangToss: writes and returns out.
+export function idealContact(from, head, forward, racketSide, out, contactAboveHead = 0) {
   const T = IDEAL_TOSS;
   const cah = contactAboveHead > 0 ? contactAboveHead : T.contactAboveHead;
   let fx = forward ? forward.x : 0;
@@ -551,8 +701,30 @@ export function idealToss(from, head, forward, racketSide, out = new THREE.Vecto
   // right of forward: (-fz, 0, fx)
   const out2 = racketSide * (T.shoulderOut + T.outward);
   const base = head || from;
-  _ct.set(base.x - fz * out2 + fx * T.inFront, (head ? head.y : from.y + 0.5) + cah, base.z + fx * out2 + fz * T.inFront);
+  return out.set(base.x - fz * out2 + fx * T.inFront, (head ? head.y : from.y + 0.5) + cah, base.z + fx * out2 + fz * T.inFront);
+}
+
+// from: release point (world); head: head position (world); forward:
+// horizontal facing (toward the opponent); racketSide: +1 when the racket
+// hand is on the right of `forward`, -1 on the left; contactAboveHead: your
+// own (contactAboveEyes), else the default. Writes out (velocity).
+export function idealToss(from, head, forward, racketSide, out = new THREE.Vector3(), contactAboveHead = 0) {
+  const T = IDEAL_TOSS;
+  idealContact(from, head, forward, racketSide, _ct, contactAboveHead);
   const rise = Math.max(T.minRise, _ct.y + T.apexAboveContact - from.y);
   const time = Math.sqrt((2 * rise) / GRAVITY) + Math.sqrt((2 * T.apexAboveContact) / GRAVITY);
   return out.copy(solveToss({ from, to: _ct, time }));
+}
+
+// Easy's hanging toss (ASSIST.easy.hang): straight up to apexAbove over the
+// ideal contact point, arriving there with no horizontal speed left to
+// matter (the game stops it at the apex and lets it float down). Writes the
+// launch velocity into out and the apex into apexOut.
+export function hangToss(from, head, forward, racketSide, apexAbove, out, apexOut, contactAboveHead = 0) {
+  idealContact(from, head, forward, racketSide, apexOut, contactAboveHead);
+  apexOut.y += apexAbove;
+  const rise = Math.max(IDEAL_TOSS.minRise, apexOut.y - from.y);
+  const vy = Math.sqrt(2 * GRAVITY * rise);
+  const tUp = vy / GRAVITY;
+  return out.set((apexOut.x - from.x) / tUp, vy, (apexOut.z - from.z) / tUp);
 }

@@ -22,13 +22,24 @@
 // The steady state allocates nothing: events are created only when something
 // happens (a hit, a bounce, a call), never per frame.
 //
-// Play style (opts.assist: 'full' | 'light' | 'off', src/game/assist.js):
-// with help on, the human's racket is swept with the contact assist, every
-// human contact gets the aim / serve assist, the toss follows the level, the
-// Beginner feeds a human (AIPlayer.setFeeding) and `landing` predicts where
-// the opponent's ball will bounce, a little each frame, for the court ring.
-// 'off' (the default here; the settings default is 'full') touches none of
+// Play style (opts.assist: 'easy' | 'full' | 'light' | 'off',
+// src/game/assist.js): with help on, the human's racket is swept with the
+// contact assist, every human contact gets the aim / serve assist, the toss
+// follows the level, the Beginner feeds a human (AIPlayer.setFeeding) and
+// `landing` predicts where the opponent's ball will bounce, a little each
+// frame, for the court ring.
+// 'off' (the default here; the settings default is 'easy') touches none of
 // it: seeded runs are bit-identical to the game before the Play style.
+//
+// Easy ('easy', docs/dev/reports/easy-mode.md): the human's contact is the
+// swing-to-hit zone (src/game/easyHit.js: a ball within reach of a swinging
+// racket arm is hit at the closest approach, taken from where it is; a touch
+// without a swing is bunted back), every shot is the assisted launch, the
+// serve toss hangs (_advanceBall: up to the ideal spot, then it floats down
+// slowly; not hit, it goes back to the hand), and the landing prediction
+// runs on to the second bounce to give `comfort`: where your head should be
+// for the ball to pass ~0.55 m to your racket side between knee and chest
+// height (HumanShell's Auto-move takes you there; wantComfort).
 import * as THREE from 'three';
 import { NEAR, FAR, other, zSign, COURT, SURFACES, kmh, rpm } from '../core/constants.js';
 import { BallSim } from '../physics/ballSim.js';
@@ -38,7 +49,8 @@ import { MatchScore } from './score.js';
 import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
 import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
-import { Predictor, makePrediction } from '../physics/ballSim.js';
+import { Predictor, makePrediction, sampleAt } from '../physics/ballSim.js';
+import { EasyHit } from './easyHit.js';
 import { ServeToss } from '../player/serveToss.js';
 import { defaultBounds } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
@@ -151,6 +163,15 @@ const _assistOut = makeAssistOut();
 // 5 frames, never one big prediction on the opponent's hit frame.
 export const LANDING_BUDGET = 20;
 
+// Where a ball is comfortable to hit (Easy's Auto-move, game.comfort): after
+// the bounce, between knee and chest height (ideally idealY), passing `side`
+// m to your racket-hand side and `ahead` m in front of your head.
+export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 4.2, react: 0.15 });
+const _cp = new THREE.Vector3();
+const _cv = new THREE.Vector3();
+const _look = new THREE.Vector3(0, 0, -1);
+const _qh = new THREE.Vector3();
+
 const SURFACE_OF = (id) => SURFACES[id] || SURFACES.hard;
 
 export class TennisGame {
@@ -195,6 +216,15 @@ export class TennisGame {
     this._landingInto = makePrediction();
     this._landingOpts = { maxTime: 4, maxBounces: 1, into: this._landingInto };
     this.lastAssist = null; // the last assisted human shot (tests, debug)
+    // Easy (see the header): the swing-to-hit contact, the hanging toss, and
+    // where the opponent's ball is comfortable to hit (Auto-move)
+    this.easy = new EasyHit();
+    this._hang = { phase: 'off', apex: new THREE.Vector3(), contactY: 0, t: 0 }; // 'off' | 'rise' | 'float'
+    this.comfort = { ready: false, x: 0, z: 0, ballX: 0, ballY: 0, ballZ: 0, at: 0, version: 0 };
+    this._comfortAsk = false; // the shell wants it (Auto-move on)
+    this._comfortSide = 1; // +1: the forehand, -1: the backhand (the warm-up's backhand step)
+    this._futureOk = false; // the landing prediction covers the ball in play (ballFutureAt)
+    this._frameStart = 0;
     const who = playerNames({ nearIsHuman: this.nearIsHuman, difficulty: this.difficulty, names: opts.names });
     this.names = who.board;
     this.voiceNames = who.voice;
@@ -263,6 +293,8 @@ export class TennisGame {
       this.assist = assistLevel(s.assist);
       this.assistCfg = assistConfig(this.assist);
       if (!this.assistCfg) this._landingOff();
+      this.easy.resetBall();
+      if (this._hang.phase !== 'off') this._hangEnd(); // a hanging toss falls as a normal ball
     }
     if (s.gripRollDeg !== undefined || s.gripPitchDeg !== undefined || s.gripOffsetMm !== undefined) {
       const t = this.racket.trims;
@@ -402,6 +434,39 @@ export class TennisGame {
     return this.review.enabled && this.mode === 'match' ? this.review.left(side) : null;
   }
 
+  // Auto-move (HumanShell) wants game.comfort for the opponent's balls
+  // (side: +1 to your forehand, -1 to your backhand).
+  wantComfort(on, side = 1) {
+    this._comfortAsk = !!on;
+    this._comfortSide = side < 0 ? -1 : 1;
+  }
+
+  get _comfortWanted() {
+    return this._comfortAsk && !!this.assistCfg && this.nearIsHuman;
+  }
+
+  // Where the ball in play will be at game time T (> now), into out: Easy's
+  // contact window. The hanging toss floats on; an opponent's ball follows
+  // the landing prediction (exact, bounce included); anything else its
+  // present acceleration (false once that would be under the court).
+  ballFutureAt(T, out) {
+    const st = this.ball.state;
+    const tr = T - this._frameStart;
+    if (this._hang.phase === 'float') {
+      out.copy(st.position).addScaledVector(st.velocity, tr);
+      return true;
+    }
+    const L = this.landing;
+    const P = this._landingInto;
+    if (this._futureOk && T - L.hitAt <= P.duration) {
+      sampleAt(P, T - L.hitAt, out, null);
+      return true;
+    }
+    this.ball.acceleration(_cv);
+    out.copy(st.position).addScaledVector(st.velocity, tr).addScaledVector(_cv, 0.5 * tr * tr);
+    return out.y >= 0.033;
+  }
+
   // The rig jumped (snap turn / teleport): racket and toss velocities restart.
   rigJumped() {
     this.racket.reset();
@@ -443,7 +508,7 @@ export class TennisGame {
         this.headWorld.copy(human.head.position);
         this.headTracked = true;
       }
-      this.racket.update(human.racketGrip || null, dt);
+      this.racket.update(human.racketGrip || null, dt, !!human.racketEmulated);
       this._humanToss(dt, human);
     }
 
@@ -460,19 +525,83 @@ export class TennisGame {
       this.toss.resetTracking();
       return;
     }
-    // Play style: Assisted = the ideal toss, Light = the toss assist, off = the setting
+    // Play style: Easy = a trigger press, the ball hangs; Assisted = the ideal
+    // toss, Light = the toss assist, off = the setting
+    const hang = this.assistCfg && this.assistCfg.toss === 'hang' ? this.assistCfg.hang : null;
     this._tossOpts.assist = this.assist === 'light' ? true : this.tossAssist;
     this._tossOpts.ideal = !!(this.assistCfg && this.assistCfg.toss === 'ideal');
+    this._tossOpts.hang = hang;
+    this._tossOpts.press = !!hang;
     this._tossOpts.racketSide = this.hand === 'right' ? 1 : -1;
     this._tossOpts.contactAboveHead = this.reach > 0 ? contactAboveEyes(this.reach) : 0;
     const ev = this.toss.update(dt, human.offGrip || null, human.off || NO_BUTTONS, this._tossOpts);
     if (!ev) return;
     this.ball.launch(ev.position, ev.velocity, ZERO);
+    this._launched();
+    if (ev.hang) {
+      const H = this._hang;
+      H.phase = 'rise';
+      H.apex.copy(ev.apex);
+      H.contactY = ev.apex.y - hang.apexAboveContact;
+      H.t = 0;
+    }
     this.ballHeld = null;
     this.ballInPlay = true;
     this._tossDeadAt = -1;
     this._setState('toss');
-    this._emit({ type: 'toss', by: NEAR, drop: !!ev.drop, assisted: !!ev.assisted, ideal: !!ev.ideal, position: ev.position.clone(), velocity: ev.velocity.clone() });
+    this._emit({ type: 'toss', by: NEAR, drop: !!ev.drop, assisted: !!ev.assisted, ideal: !!ev.ideal, hang: !!ev.hang, position: ev.position.clone(), velocity: ev.velocity.clone() });
+  }
+
+  // Any new trajectory (a hit, a toss): Easy forgets the old ball.
+  _launched() {
+    this.easy.resetBall();
+    this._futureOk = false;
+    this.comfort.ready = false;
+    if (this._hang.phase !== 'off') this._hang.phase = 'off';
+  }
+
+  // Easy's hanging toss: the ball reached its apex over the contact point;
+  // from here it floats down (_advanceBall).
+  _hangFloat() {
+    const s = this.ball.state;
+    s.velocity.set(0, Math.min(0, s.velocity.y), 0);
+    s.spin.set(0, 0, 0);
+    this._hang.phase = 'float';
+    this._hang.t = 0;
+  }
+
+  // The float is over (nobody hit it, or the Play style changed): a normal
+  // ball again, falling from where it is; a toss nobody hit goes back to the hand.
+  _hangEnd() {
+    const s = this.ball.state;
+    this._hang.phase = 'off';
+    if (this.ball.active) this.ball.launch(s.position, s.velocity, ZERO);
+    if (this.state === 'toss') this._tossDead();
+  }
+
+  // Step the ball by dt (into events ev): the simulator, or Easy's floating toss.
+  _advanceBall(dt, ev) {
+    const H = this._hang;
+    if (H.phase !== 'float') {
+      this.ball.step(dt, ev);
+      if (H.phase === 'rise' && this.ball.active && this.ball.state.velocity.y <= 0) this._hangFloat();
+      return;
+    }
+    const C = this.assistCfg && this.assistCfg.hang;
+    if (!C || !this.ball.active) {
+      this._hangEnd();
+      return;
+    }
+    const s = this.ball.state;
+    H.t += dt;
+    // ease to a slow fall; faster once it is well below your contact point
+    const target = s.position.y > H.contactY - C.slowBand ? C.speed : C.fast;
+    const a = C.speed / C.ease;
+    const vy = -s.velocity.y;
+    const nv = vy < target ? Math.min(target, vy + a * dt) : Math.max(target, vy - a * dt);
+    s.position.y -= 0.5 * (vy + nv) * dt;
+    s.velocity.y = -nv;
+    if (s.position.y <= C.floor) this._hangEnd();
   }
 
   _racketCanHit() {
@@ -487,17 +616,23 @@ export class TennisGame {
     const ev = this._ballEvents;
     ev.length = 0;
     let contact = null;
+    const easy = !!(this.assistCfg && this.assistCfg.contact.zone);
+    if (easy) this._frameStart = this.time - dt;
     if (human && this.racket.valid && this._cooldown <= 0 && this._racketCanHit()) {
       ball.acceleration(_acc);
-      if (this._assistSweep()) contact = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this.assistCfg, _sweepOpts));
+      if (easy) {
+        if (this._hang.phase === 'float') _acc.set(0, 0, 0); // the floating toss
+        contact = this._easyContact(dt, human);
+      } else if (this._assistSweep()) contact = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this.assistCfg, _sweepOpts));
       else contact = sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
     }
     if (!contact) {
-      ball.step(dt, ev);
+      this._advanceBall(dt, ev);
       this._ballEventsToGame(ev);
+      if (easy && ball.active) this.easy.record(this.time, ball.state.position);
       return;
     }
-    if (contact.time > 0) ball.step(contact.time, ev);
+    if (contact.time > 0) this._advanceBall(contact.time, ev);
     let bounced = false;
     for (let i = 0; i < ev.length; i++) if (ev[i].type !== 'net') bounced = true;
     this._ballEventsToGame(ev);
@@ -507,9 +642,37 @@ export class TennisGame {
     const rest = dt - contact.time;
     if (ball.active && this._racketCanHit()) this._humanContact(contact, bounced, this.time - rest);
     if (rest > 0 && ball.active) {
-      ball.step(rest, ev);
+      this._advanceBall(rest, ev);
       this._ballEventsToGame(ev);
     }
+    if (easy && ball.active) this.easy.record(this.time, ball.state.position);
+  }
+
+  // Easy: the swing-to-hit zone for a ball coming to you (an opponent's
+  // ball, a feed, your own serve toss once it has gone up), else a touch of
+  // the racket with a bigger ball (the bunt); a dead ball is plain physics.
+  // Never your own ball going away (no double hit off the follow-through).
+  _easyContact(dt, human) {
+    const ball = this.ball;
+    if (!this._assistBall()) return sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
+    const toss = this.state === 'toss';
+    if (!toss && this.lastHitBy === NEAR) return null;
+    if (toss && !(this._hang.phase === 'float' || (this.stateTime > 0.25 && ball.state.velocity.y < 1))) return null; // not on its way up out of your hand
+    const C = this.assistCfg.contact;
+    this.easy.setZone(C);
+    // where you look (horizontal), for the zone's shoulder
+    _look.set(0, 0, -1);
+    if (human.head && human.head.quaternion) {
+      _qh.set(0, 0, -1).applyQuaternion(human.head.quaternion);
+      if (_qh.x * _qh.x + _qh.z * _qh.z > 1e-4) _look.set(_qh.x, 0, _qh.z).normalize();
+    }
+    const side = this.hand === 'left' ? -1 : 1;
+    let c = this.easy.test(this, dt, ball.state, _acc, this.racket, this.headWorld, _look, side, 1, C);
+    if (!c && (!toss || this._hang.phase === 'float')) {
+      c = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this.assistCfg, _sweepOpts));
+      if (c) c.assist.bunt = !this.easy.swinging; // a touch: bunted back unless you were swinging
+    }
+    return c;
   }
 
   // Is the ball a rally or serve ball the Play style helps with? (A dead
@@ -533,11 +696,17 @@ export class TennisGame {
   _humanContact(contact, bounced, at) {
     const st = this.ball.state;
     const cfg = this._assistBall() ? this.assistCfg : null;
-    if (cfg && contact.assist) adjustContact(contact, cfg);
-    const racketV = this.racket.pointVelocity(contact.pointWorld, _rv);
-    const res = resolveImpact({ ballVelocity: st.velocity, ballSpin: st.spin, racketPointVelocity: racketV, contact, swingScale: this.swingScale });
-    if (res.separating) return;
-    const from = bounced ? st.position.clone() : contact.ballCenter;
+    const easy = !!(cfg && cfg.contact.zone);
+    if (cfg && contact.assist && !contact.assist.zone) adjustContact(contact, cfg);
+    // (Easy's zone contact carries the swing's own head velocity)
+    const racketV = contact.headVelocity ? _rv.copy(contact.headVelocity) : this.racket.pointVelocity(contact.pointWorld, _rv);
+    let res = resolveImpact({ ballVelocity: st.velocity, ballSpin: st.spin, racketPointVelocity: racketV, contact, swingScale: this.swingScale });
+    if (res.separating) {
+      if (!easy) return;
+      res = easyImpact(st, racketV, this.swingScale); // Easy never lets a swing at the ball come to nothing
+    }
+    // Easy takes the ball from where it is (easyHit.js); the others from the contact
+    const from = easy || bounced ? st.position.clone() : contact.ballCenter;
     let vel = res.velocity;
     let spin = res.spin;
     let assisted = null;
@@ -560,12 +729,14 @@ export class TennisGame {
       const r = this.referee;
       ai.volley = !ai.serve && !bounced && !!r && r.lastHitter === FAR && r.bounces === 0 && Math.abs(from.z) < VOLLEY_Z;
       ai.inSpeed = st.velocity.length();
+      ai.look = easy ? _look : null;
+      ai.bunt = easy && !!(a && a.bunt);
       assisted = assistShot(cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
       this.stats.assistedHits++;
-      if (a && (a.kind === 'rescue' || a.converted)) this.stats.rescuedHits++;
-      this.lastAssist = { kind: a ? a.kind : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve, shot: assisted.shot, serveKind: assisted.serveKind };
+      if (a && (a.kind === 'rescue' || a.converted || (a.zone && a.snap > 0.08))) this.stats.rescuedHits++;
+      this.lastAssist = { kind: a ? (a.bunt ? 'bunt' : a.kind) : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, snap: a && a.zone ? a.snap : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve, shot: assisted.shot, serveKind: assisted.serveKind };
     }
     this.ball.launch(from, vel, spin);
     this._cooldown = GAME.hitCooldown;
@@ -581,12 +752,14 @@ export class TennisGame {
       human: true,
       face: Math.abs(contact.normalLocal.z) > 0.3 ? Math.sign(contact.normalLocal.z) : 0, // the racket face the ball met (+1: +Z, -1: -Z, 0: the frame's edge); forehandSign() says which is the palm side
       assist: assisted ? this.lastAssist : null,
+      snap: easy && contact.assist && contact.assist.snapVector ? contact.assist.snapVector : null, // Easy: ball -> strings, for the drawn ball's ease (presenter)
       at,
     });
   }
 
   // A hit by either player (ball already launched with the new velocity).
   _onHit(by, position, velocity, spin, info) {
+    this._launched();
     const speed = velocity.length();
     spinComponents(velocity, spin, _spinOut);
     let serve = false;
@@ -640,6 +813,7 @@ export class TennisGame {
       human: !!info.human,
       rally: this.referee ? this.referee.rallyLength : 0,
       assist: info.assist || null,
+      snap: info.snap || null,
     });
     if (serve && this.mode === 'serve') this._refreshBoard(); // practice: the stats line, with this serve's speed
     else if (serve) {
@@ -672,6 +846,8 @@ export class TennisGame {
 
   _landingBegin(state) {
     const L = this.landing;
+    // Auto-move needs the flight on to the second bounce (comfort); the ring alone the first
+    this._landingOpts.maxBounces = this._comfortWanted ? 2 : 1;
     this._landingPred.begin(state, this.ball.surface, this._landingOpts);
     L.active = true;
     L.ready = false;
@@ -688,25 +864,97 @@ export class TennisGame {
     L.version++;
   }
 
-  // A few sample intervals of the prediction per frame (LANDING_BUDGET).
+  // A few sample intervals of the prediction per frame (LANDING_BUDGET). The
+  // ring is ready at the first bounce; with Auto-move it flies on to the
+  // second, then gives `comfort`.
   _landingStep() {
     const L = this.landing;
-    if (!L.active || L.ready) return;
+    if (!L.active) return;
     const P = this._landingPred;
-    if (!P.advance(LANDING_BUDGET)) return;
-    const ev = this._landingInto.events;
-    let b = null;
-    for (let i = 0; i < ev.length; i++) if (ev[i].type === 'bounce') b = b || ev[i];
-    if (!b || b.position.z <= 0) {
-      L.active = false; // into the net, or it never reaches your side
+    if (L.ready && P.done) return;
+    const done = P.advance(LANDING_BUDGET);
+    if (!L.ready) {
+      const ev = this._landingInto.events;
+      let b = null;
+      for (let i = 0; i < ev.length; i++) if (ev[i].type === 'bounce') b = b || ev[i];
+      if (b ? b.position.z <= 0 : done) {
+        L.active = false; // into the net, or it never reaches your side
+        L.version++;
+        return;
+      }
+      if (!b) return;
+      L.x = b.position.x;
+      L.z = b.position.z;
+      L.bounceAt = L.hitAt + b.t;
+      L.ready = true;
       L.version++;
-      return;
     }
-    L.x = b.position.x;
-    L.z = b.position.z;
-    L.bounceAt = L.hitAt + b.t;
-    L.ready = true;
-    L.version++;
+    if (!done) return;
+    this._futureOk = true;
+    if (this._landingOpts.maxBounces > 1) this._comfortPoint();
+  }
+
+  // Where your head should be for the opponent's ball (COMFORT): the point
+  // of its flight after the bounce that is nearest the ideal height and that
+  // you can be carried to in time, the ball passing to your racket side.
+  _comfortPoint() {
+    const P = this._landingInto;
+    const ev = P.events;
+    const L = this.landing;
+    const C = COMFORT;
+    let b1 = null;
+    let tEnd = P.duration;
+    for (let i = 0; i < ev.length; i++) {
+      const e = ev[i];
+      if (e.type === 'bounce') {
+        if (!b1) b1 = e;
+        else {
+          tEnd = Math.min(tEnd, e.t - 0.02);
+          break;
+        }
+      } else if (e.type === 'wall') tEnd = Math.min(tEnd, e.t - 0.05);
+    }
+    if (!b1 || b1.position.z <= 0) return;
+    const side = this._comfortSide * (this.hand === 'left' ? -1 : 1);
+    const B = this._boundsNormal;
+    const h = this.headWorld;
+    let best = -Infinity;
+    let bt = -1;
+    let bx = 0;
+    let bz = 0;
+    for (let t = b1.t + 0.04; t <= tEnd; t += 1 / 60) {
+      sampleAt(P, t, _cp, _cv);
+      if (_cp.z < C.minZ || _cp.y < C.minY || _cp.y > C.maxY) continue;
+      const hx = _cp.x - side * C.side;
+      const hz = _cp.z + C.ahead;
+      const cx = Math.min(B.maxX, Math.max(B.minX, hx));
+      const cz = Math.min(B.maxZ, Math.max(B.minZ, hz));
+      if (Math.abs(cx - hx) + Math.abs(cz - hz) > 0.3) continue; // nowhere to stand for it
+      const dx = cx - h.x;
+      const dz = cz - h.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      const avail = L.hitAt + t - this.time - C.react;
+      const can = avail > 0 ? 0.75 * C.speed * avail : 0;
+      let score = -2 * Math.abs(_cp.y - C.idealY) - (_cv.y > 0.3 ? 0.25 : 0) - 0.05 * dist;
+      if (dist > can) score -= 3 + (dist - can);
+      if (score > best) {
+        best = score;
+        bt = t;
+        bx = cx;
+        bz = cz;
+      }
+    }
+    if (bt < 0) return;
+    sampleAt(P, bt, _cp, null);
+    const c = this.comfort;
+    c.ready = true;
+    c.x = bx;
+    c.z = bz;
+    c.ballX = _cp.x;
+    c.ballY = _cp.y;
+    c.ballZ = _cp.z;
+    c.at = L.hitAt + bt;
+    c.version++;
   }
 
   // Ball events from the simulator -> referee, AIs, presenter.
@@ -819,6 +1067,7 @@ export class TennisGame {
     if (a.type === 'toss') {
       if (!(this.state === 'ready' && this.server === side)) return;
       this.ball.launch(a.position, a.velocity, a.spin || ZERO);
+      this._launched();
       this.ballHeld = null;
       this.ballInPlay = true;
       this._tossDeadAt = -1;
@@ -1118,7 +1367,8 @@ export class TennisGame {
     }
     switch (this.state) {
       case 'toss':
-        if (this._tossDeadAt >= 0 ? this.stateTime - this._tossDeadAt >= GAME.tossBounceHold : this.stateTime >= GAME.tossTimeout) {
+        // (Easy's hanging toss has no timeout: it floats down, then drops: _hangEnd)
+        if (this._tossDeadAt >= 0 ? this.stateTime - this._tossDeadAt >= GAME.tossBounceHold : this.stateTime >= GAME.tossTimeout && this._hang.phase === 'off') {
           if (this.mode === 'rally') {
             this._enterRallyReady(false);
             break;
@@ -1238,4 +1488,21 @@ function spinText(topspin) {
   const r = Math.round(Math.abs(rpm(topspin)) / 10) * 10;
   if (r < 150) return 'flat';
   return `${r} rpm ${topspin > 0 ? 'topspin' : 'slice'}`;
+}
+
+// Easy: a swing at the ball whose real impact would have separated (a late
+// swing at a ball already going away, a racket moving with the ball) still
+// sends it back: an impact result with a clean, centred hit (the launch
+// itself is the assisted one; this only feeds the sound, the haptics and the
+// spin sense).
+function easyImpact(st, racketV, swingScale) {
+  const n = racketV.length() * swingScale;
+  return {
+    velocity: st.velocity.clone().negate(),
+    spin: new THREE.Vector3(),
+    separating: false,
+    quality: { region: 'sweet', offCentre: 0 },
+    sting: 0,
+    normalSpeed: Math.max(4, n + st.velocity.length() * 0.5),
+  };
 }

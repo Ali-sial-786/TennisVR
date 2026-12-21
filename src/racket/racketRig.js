@@ -35,8 +35,20 @@ import { RACKET, HEAD_CENTER_Y } from './racketSpec.js';
 import { makeScrew, computeScrew, screwTwist } from './racketPhysics.js';
 
 const DEG = Math.PI / 180;
-const HOLD_TIME = 0.25; // keep the last pose this long when tracking drops
+// Tracking loss (round 5, a real headset's failure modes; docs/dev/reports/easy-mode.md):
+// a controller that reports no pose for a moment (behind your back in the
+// serve's trophy position, a fast swing out of the cameras' view) keeps its
+// racket: for EXTRAPOLATE s a swing carries on as it was going, fading out
+// (so a swing that loses tracking at the ball still meets it), then the
+// racket holds still where it was; it is only hidden after HOLD_TIME. When
+// tracking returns, or the runtime switches between tracked and
+// dead-reckoned (emulatedPosition) poses, the next pose starts a fresh
+// motion: no sweep across the gap, and no swing speed from the jump.
+const HOLD_TIME = 2.0; // s: the racket is kept (drawn, held still) this long without a pose
+const EXTRAPOLATE = 0.06; // s: a swing carries on this long into a dropout
+const EXTRAP_MIN = 3; // m/s of head speed: below it a dropout just holds
 const MAX_JUMP = 1.5; // m of head travel in one frame: a teleport, not a swing
+const MAX_HEAD_SPEED = 60; // m/s: faster than any swing: a tracking jump
 
 const handSign = (hand) => (hand === 'left' ? 1 : -1);
 
@@ -159,6 +171,10 @@ export class RacketRig {
     this.hasPose = false;
     this.hasPrev = false;
     this.lost = 0; // seconds without tracking
+    this.tracking = false; // a pose came this frame (else held / carried on)
+    this.emulated = false; // the last pose was dead-reckoned (XRPose.emulatedPosition)
+    this.jumps = 0; // discontinuities seen (regains, tracked <-> emulated switches, jumps)
+    this._carry = 0; // head speed the dropout carries on with
     this.linearVelocity.set(0, 0, 0);
     this.angularVelocity.set(0, 0, 0);
     this.filter.reset();
@@ -187,24 +203,50 @@ export class RacketRig {
 
   // gripPoseWorld: { position, quaternion } of the WebXR grip space in WORLD
   // coordinates, or null when the controller isn't tracked this frame.
-  update(gripPoseWorld, dt) {
+  // emulated: the pose is the runtime's dead reckoning (emulatedPosition).
+  update(gripPoseWorld, dt, emulated = false) {
     dt = Math.min(1 / 20, Math.max(1 / 240, dt || 1 / 72));
     if (!gripPoseWorld) {
+      this.tracking = false;
+      if (!this.hasPose) {
+        this.linearVelocity.set(0, 0, 0);
+        this.angularVelocity.set(0, 0, 0);
+        return this.pose;
+      }
+      if (this.lost === 0) this._carry = this.hasPrev ? this.headSpeed : 0;
+      this.lost += dt;
+      if (this._carry >= EXTRAP_MIN && this.lost <= EXTRAPOLATE) {
+        // a swing carries on as it was going, fading out (see the header)
+        const k = 1 - this.lost / EXTRAPOLATE;
+        copyPose(this.prevPose, this.pose);
+        this.linearVelocity.multiplyScalar(k);
+        this.angularVelocity.multiplyScalar(k);
+        const w = this.angularVelocity.length();
+        if (w > 1e-9) _q.setFromAxisAngle(_t.copy(this.angularVelocity).divideScalar(w), w * dt).multiply(this.pose.quaternion);
+        else _q.copy(this.pose.quaternion);
+        this.pose.position.addScaledVector(this.linearVelocity, dt);
+        this.pose.quaternion.copy(_q);
+        this.pose.matrix.compose(this.pose.position, this.pose.quaternion, ONE);
+        return this.pose;
+      }
+      // then it holds still where it was: the sweep sees a motionless racket
       this.linearVelocity.set(0, 0, 0);
       this.angularVelocity.set(0, 0, 0);
-      if (!this.hasPose) return this.pose;
-      this.lost += dt;
-      // Hold still: the sweep sees a motionless racket, then nothing
       copyPose(this.prevPose, this.pose);
       if (this.lost > HOLD_TIME) this.valid = false;
       return this.pose;
     }
-    if (this.lost > 0) {
-      // Back from a dropout: start fresh rather than sweep across the gap
+    this.tracking = true;
+    if (this.lost > 0 || (this.hasPose && !!emulated !== this.emulated)) {
+      // Back from a dropout, or the runtime switched between tracked and
+      // dead-reckoned poses (its estimate jumps): start fresh rather than
+      // sweep across the gap or read the jump as a swing
       this.lost = 0;
       this.hasPrev = false;
       this.filter.reset();
+      this.jumps++;
     }
+    this.emulated = !!emulated;
 
     // Raw racket pose: grip * mount
     _q.multiplyQuaternions(gripPoseWorld.quaternion, this.mountQuaternion);
@@ -214,8 +256,12 @@ export class RacketRig {
     if (this.useFilter) this.filter.apply(_h, _q, dt);
     _p.copy(HEAD_LOCAL).applyQuaternion(_q).negate().add(_h);
 
-    if (this.hasPrev && _t.copy(HEAD_LOCAL).applyQuaternion(this.pose.quaternion).add(this.pose.position).distanceTo(_h) > MAX_JUMP) {
-      this.hasPrev = false; // teleported
+    if (this.hasPrev) {
+      const jump = _t.copy(HEAD_LOCAL).applyQuaternion(this.pose.quaternion).add(this.pose.position).distanceTo(_h);
+      if (jump > MAX_JUMP || jump > MAX_HEAD_SPEED * dt) {
+        this.hasPrev = false; // teleported, or the tracking jumped: not a swing
+        this.jumps++;
+      }
     }
 
     if (this.hasPrev) copyPose(this.prevPose, this.pose);

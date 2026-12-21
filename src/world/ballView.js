@@ -242,11 +242,16 @@ export class BallView {
   }
 
   // The Play style's "in reach" cue (presenter): 0 = the normal ball, 1 =
-  // glowing warm. Material uniforms only: no recompile, no upload.
-  setGlow(k) {
+  // glowing warm; `now` (Easy's "swing now", 0..1) turns it a vivid green
+  // over that. Material uniforms only: no recompile, no upload.
+  setGlow(k, now = 0) {
     const m = this.material;
-    m.emissiveIntensity = 0.32 + 0.68 * k;
-    m.emissive.setRGB(1, 1 - 0.08 * k, 1 - 0.5 * k);
+    const n = now > 0 ? (now < 1 ? now : 1) : 0;
+    const iw = 0.32 + 0.68 * k;
+    const gw = 1 - 0.08 * k;
+    const bw = 1 - 0.5 * k;
+    m.emissiveIntensity = iw + (1.25 - iw) * n;
+    m.emissive.setRGB(1 + (0.28 - 1) * n, gw + (1 - gw) * n, bw + (0.55 - bw) * n);
   }
 
   dispose() {

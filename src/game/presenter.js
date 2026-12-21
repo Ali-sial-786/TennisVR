@@ -87,6 +87,7 @@ export const NEAR_KIT = Object.freeze({ shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin:
 // The first serves' hint, per Play style (the toss differs, see assist.js).
 const ALIGN_HINT = 'Racket feels off? B / Y › Racket setup › Align to my hand';
 export const SERVE_HINTS = Object.freeze({
+  easy: `Ball hand: press the trigger. The ball floats down: swing at it any way you like. ${ALIGN_HINT}`,
   full: `Ball hand: click the trigger to toss, then swing. ${ALIGN_HINT}`,
   light: `Lift the ball and let go, then swing up at it. ${ALIGN_HINT}`,
   off: `Lift the ball and let go, then swing up at it. ${ALIGN_HINT}`,
@@ -100,6 +101,24 @@ export const SERVE_HINTS_PER_SESSION = 3;
 // there (by its closing speed: a cue you can still time a swing to), easing
 // over ZONE.ease s.
 export const ZONE = Object.freeze({ reach: 0.85, lead: [0.12, 0.45], ease: 0.04 });
+
+// Easy's "swing now" cue (ASSIST.easy.cue): the ball turns green `lead` s
+// before it reaches your hitting spot (its closest approach to a point
+// `side` m to your racket side and `ahead` m in front of your head, by its
+// own horizontal speed), long enough before that a swing started when you
+// see it meets the ball inside Easy's timing window; it warms up over `warm`
+// s before that, and stays green till it has gone past (`after` s). Your
+// hanging toss is green while it is in reach. Material uniforms only (no
+// draw call, no upload, nothing compiled).
+export const CUE = Object.freeze({ lead: 0.45, warm: 0.35, after: 0.15, side: 0.55, ahead: 0.32, miss: 1.6 });
+
+// Easy's contact takes the ball from where it is; the drawn ball starts on
+// your strings and eases onto its true path over SNAP_S (presenter: an
+// offset that decays, nothing else moves).
+export const SNAP_S = 0.12;
+
+// Two serves of yours in a row that floated down unhit (Easy): one line on what to do.
+export const EASY_TOSS_HINT = 'Swing at the ball while it floats down: any swing near it serves.';
 
 // VR ball legibility (see the header)
 export const BALL_SCALE = Object.freeze({ near: 6, perMetre: 0.045, max: 1.75, easeUp: 0.25 });
@@ -256,9 +275,13 @@ export class Presenter {
     else scene.add(this.speedBoard.mesh);
     this.speedRepaints = 0;
 
-    this.assistLevel = settings.assist || 'full';
+    this.assistLevel = settings.assist || 'easy';
     this.callout = new Callout({ hintText: serveHint(this.assistLevel) });
     this.zoneGlow = 0; // 0..1, the Assisted "in reach" cue
+    this.cueNow = 0; // 0..1, Easy's "swing now" (green)
+    this._snap = new THREE.Vector3(); // Easy: the drawn ball's offset onto the strings, easing out
+    this._snapT = 0;
+    this._missedTosses = 0; // your serves in a row that floated down unhit (Easy's hint)
     this._ringVersion = -1;
     this.callout.object3D.name = 'callout';
     scene.add(this.callout.object3D);
@@ -320,6 +343,9 @@ export class Presenter {
     this._ringVersion = -1;
     this.world.hideLandingRing?.();
     this.zoneGlow = 0;
+    this.cueNow = 0;
+    this._snapT = 0;
+    this._missedTosses = 0;
     this.ballView.setGlow?.(0);
     this.nearBody.group.visible = !game.nearIsHuman;
     this.racket.visible = false;
@@ -346,7 +372,7 @@ export class Presenter {
   // The Play style changed (or a new game): the serve hint follows it.
   // Returns true if the hint texture was repainted (main.js uploads it).
   setAssist(level) {
-    this.assistLevel = level || 'full';
+    this.assistLevel = level || 'easy';
     return this.callout.setHint(serveHint(this.assistLevel));
   }
 
@@ -493,6 +519,12 @@ export class Presenter {
       if (game.nearIsHuman) pos = game.toss.ballPosition(_bp);
       else if (game.nearAI.pose.ballInHand) pos = this.nearBody.tossHand(_bp);
     } else if (game.ballHeld === FAR && game.far.pose.ballInHand) pos = this.farBody.tossHand(_bp);
+    // Easy: just after your contact the drawn ball eases from your strings onto its path (SNAP_S)
+    if (this._snapT > 0 && pos && game.ballHeld === null) {
+      this._snapT = Math.max(0, this._snapT - dt);
+      const u = this._snapT / SNAP_S;
+      pos = _bp.copy(pos).addScaledVector(this._snap, u * u);
+    }
     this.ballView.update(pos, spin, dt, !!pos);
     this._record(game);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
@@ -538,6 +570,10 @@ export class Presenter {
   _zoneCue(dt, game, pos) {
     let target = 0;
     const cfg = game.assistCfg;
+    if (cfg && cfg.cue && game.nearIsHuman) {
+      this._swingCue(dt, game, pos);
+      return;
+    }
     if (cfg && cfg.zone && pos && game.nearIsHuman && game.ballHeld === null && game.racket.valid) {
       const coming = (game.state === 'live' && game.lastHitBy !== NEAR) || (game.state === 'toss' && game.server === NEAR);
       if (coming) {
@@ -562,6 +598,46 @@ export class Presenter {
     if (Math.abs(g - this.zoneGlow) > 1e-4 || (target === 0 && this.zoneGlow !== 0 && g < 1e-3)) {
       this.zoneGlow = g < 1e-3 ? 0 : g;
       this.ballView.setGlow(this.zoneGlow);
+    }
+  }
+
+  // Easy's "swing now" cue (CUE): warm as the ball comes, green from `lead`
+  // s before it reaches your hitting spot until it has gone past; your
+  // hanging toss green while it floats in reach.
+  _swingCue(dt, game, pos) {
+    let warm = 0;
+    let now = 0;
+    if (pos && game.ballHeld === null) {
+      if (game.state === 'toss' && game.server === NEAR) {
+        const H = game._hang;
+        if (H && H.phase === 'float') now = 1;
+        else if (H && H.phase === 'rise') warm = 1;
+      } else if (game.state === 'live' && game.lastHitBy !== NEAR) {
+        const h = game.headWorld;
+        const side = game.hand === 'left' ? -1 : 1;
+        const v = game.ball.state.velocity;
+        const rx = h.x + side * CUE.side - pos.x;
+        const rz = h.z - CUE.ahead - pos.z;
+        const v2 = v.x * v.x + v.z * v.z;
+        if (v2 > 1) {
+          const tc = (rx * v.x + rz * v.z) / v2; // s to its closest approach to your hitting spot
+          const mx = rx - v.x * tc;
+          const mz = rz - v.z * tc;
+          if (mx * mx + mz * mz <= CUE.miss * CUE.miss && tc > -CUE.after) {
+            if (tc <= CUE.lead) now = 1;
+            else if (tc <= CUE.lead + CUE.warm) warm = 1 - (tc - CUE.lead) / CUE.warm;
+          }
+        }
+      }
+    }
+    // the green comes on at once (it is the timing cue), the warm-up eases
+    const k = dt > 0 ? 1 - Math.exp(-dt / ZONE.ease) : 1;
+    const g = this.zoneGlow + (warm - this.zoneGlow) * k;
+    const c = now > this.cueNow ? now : this.cueNow + (now - this.cueNow) * k;
+    if (Math.abs(g - this.zoneGlow) > 1e-4 || Math.abs(c - this.cueNow) > 1e-4 || (g < 1e-3 && this.zoneGlow !== 0) || (c < 1e-3 && this.cueNow !== 0)) {
+      this.zoneGlow = g < 1e-3 ? 0 : g;
+      this.cueNow = c < 1e-3 ? 0 : c;
+      this.ballView.setGlow(this.zoneGlow, this.cueNow);
     }
   }
 
@@ -687,6 +763,11 @@ export class Presenter {
           // your groundstrokes and volleys on the speed display (serves come
           // from 'serveSpeed', for either player)
           if (e.human && !e.serve && !e.dead && game.nearIsHuman) this.speedBoard.set(shotReadout(kmh(e.speed), e.topspin));
+          if (e.human && game.nearIsHuman && e.snap) {
+            // Easy: the ball was taken from where it was: draw it leaving your strings (SNAP_S)
+            this._snap.copy(e.snap);
+            this._snapT = SNAP_S;
+          }
           if (e.human && game.nearIsHuman) this.hitFlash.fire(e.position, e.speed, flashKind(e));
           // the split-step cue (setting splitCue): a faint tick in your off hand as the opponent hits
           else if (this.splitCue && e.by === FAR && !e.dead && game.nearIsHuman) this._pulse(this._handName === 'left' ? 'right' : 'left', SPLIT_CUE.intensity, SPLIT_CUE.ms);
@@ -707,7 +788,15 @@ export class Presenter {
         case 'serveReady':
           if (e.server === NEAR && game.nearIsHuman && game.mode !== 'rally') this._hintArmed = true;
           break;
+        case 'tossRetry':
+          // Easy: two of your serves in a row floated down unhit: say what to do, once, in one line
+          if (e.by === NEAR && game.nearIsHuman && game.assistCfg && game.assistCfg.toss === 'hang' && ++this._missedTosses === 2 && this.vr) {
+            this.counters.hints++;
+            this.callout.show(EASY_TOSS_HINT, { small: true, color: '#e8f5a8', seconds: 4.5 });
+          }
+          break;
         case 'serveSpeed':
+          if (e.by === NEAR) this._missedTosses = 0;
           this._lastServeKmh = e.kmh || 0;
           if (e.by === NEAR || e.by === FAR) {
             const you = e.by === NEAR && game.nearIsHuman;

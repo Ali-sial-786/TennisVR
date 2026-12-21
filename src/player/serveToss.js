@@ -31,6 +31,11 @@
 // (racketSide: +1 when the racket hand is to the right of forwardDir), about
 // a second before it falls through the contact height.
 //
+// With `hang` (the Easy play style) the toss goes straight up over that
+// ideal contact point instead, a little above it ({apexAboveContact}), and
+// the game lets it float down there (game.js); with `press` a trigger press
+// tosses at once (the grip still tosses as it is let go).
+//
 // No accidental toss from a ball put into a hand that is already squeezing:
 // if the trigger or grip is held when the ball arrives (arm()), that hold
 // does not count; they must both be let go first (and nothing tosses
@@ -40,7 +45,7 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../core/constants.js';
 import { BALL_OFFSET } from './hands.js';
-import { idealToss, IDEAL_TOSS } from '../game/assist.js';
+import { idealToss, hangToss, IDEAL_TOSS } from '../game/assist.js';
 
 export const TOSS = Object.freeze({
   windowSec: 0.075, // velocity estimation window
@@ -171,6 +176,11 @@ export class ServeToss {
     if (!wasHeld && (trig > cfg.holdOn || sq > cfg.holdOn)) {
       this._held = true;
       this._peak = 0;
+      // Easy: the trigger's press itself tosses (the grip still tosses on its release)
+      if (opts.press && trig > cfg.holdOn) {
+        this._held = false;
+        return this._release(this._pos, this.velocity, opts);
+      }
     }
 
     // (a) grab-release
@@ -212,6 +222,16 @@ export class ServeToss {
   _release(position, velocity, opts) {
     const raw = velocity.clone();
     const out = raw.clone();
+    if (opts.hang) {
+      // Easy: straight up over the ideal contact point, where the game lets it hang
+      const apex = new THREE.Vector3();
+      hangToss(position, opts.headWorld || null, opts.forwardDir || null, opts.racketSide ?? (this.hand === 'left' ? 1 : -1), opts.hang.apexAboveContact, out, apex, opts.contactAboveHead || 0);
+      this.holding = false;
+      this.armed = false;
+      this._held = false;
+      this._peak = 0;
+      return { type: 'toss', position: position.clone(), velocity: out, drop: false, assisted: true, ideal: true, hang: true, apex, raw };
+    }
     if (opts.ideal) {
       idealToss(position, opts.headWorld || null, opts.forwardDir || null, opts.racketSide ?? (this.hand === 'left' ? 1 : -1), out, opts.contactAboveHead || 0);
       this.holding = false;

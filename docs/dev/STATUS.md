@@ -1067,3 +1067,58 @@ output is unchanged (pixel diffs); no texture upload or shader link in play.
     sharpness are unjudged.
   - At low frame rates the recorded trail is coarse; Catmull-Rom smooths
     it.
+
+## Round 4: opponent movement and rally patterns
+
+Measured in docs/dev/reports/physics-realism.md ("Round 4: clay slides and
+rally patterns").
+
+- **Clay slides.** Club and up slide when they brake on clay
+  (`aiPlayer.js` `SLIDE`, `profiles.js` `slide`):
+  - braking is capped at the slide's grip;
+  - a ball met sliding is played from a low base;
+  - a full stretch reaches a little further;
+  - a push off the loaded leg follows.
+
+  The body draws it (`locomotion.js` `SLIDE_FOOT`): the lead foot slides,
+  the trail foot drags, the stance is low and open, and a dust puff goes
+  up. There are about 10 slides a point, 45 % of Pro / Legend rally hits
+  are made sliding, and the racket is on the ball at every sliding contact.
+  Hard and grass have none.
+- **Rally patterns.**
+  - **Built points** (`construct`): short angles, the open court, slow
+    replies attacked.
+  - **Intention vs scatter.** Narrower aims, and pressure grows the depth
+    and pace error more than the direction error (`errSplit`).
+  - **Deeper rally positions** (`baseDepth`, `riseCost`, `holdBase`).
+  - **Pace a notch up.**
+
+  Hard court, Pro / Legend:
+
+  | Metric | Before | After | Tour |
+  | --- | --- | --- | --- |
+  | 9+ shot rallies | 18–19 % | 13–14 % | ~10 % |
+  | From a corner: cross / middle | 55 / 25 % | 61 / 18 % | 69 / 12 % |
+  | Neutral contact behind the baseline (median) | 0.9 m | 1.2–1.3 m | |
+  | Forehand (km/h) | 110 / 116 | 112 / 118 | |
+
+- **Unchanged:**
+  - The Beginner, seed for seed, and its Assisted feeding (`robotRookie`).
+  - Assisted vs Club wins 22 % of points (was 24 %).
+- **Fingerprints.** `robotClub` and `aiPro` include these changes. Their
+  round-3-AI hashes are noted in `test/assist.test.js`.
+- **Tests.**
+  - `characterMotion.test.js` checks clay slides for continuity and keeps
+    no-slide on hard and grass. Its left-handed runs now use a
+    left-handed AI. The right-handed brain made the body reach across for
+    every forehand.
+  - `aiBehaviour.test.js`: the Pro on-the-run limit is now 0.23, and the
+    "beginner misses the most" check has sampling tolerances.
+- **Weak spots:**
+  - **Pro beats Club 80–83 %** of points (target 65–75 %; round 3
+    75–77 %). Legend beats Pro 64–65 %.
+  - **Too few unforced errors.** Pro / Legend unforced errors are 26–27 %
+    of points against the tour's ~33–46 %; errors are more often forced.
+  - **Pro pace.** The Pro's forehand averages 112 km/h against the tour's
+    117–122.
+  - **Slide frequency.** Every hard stop on clay is a slide.

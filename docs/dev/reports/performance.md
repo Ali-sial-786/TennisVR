@@ -500,10 +500,10 @@ The three are re-pinned to the last column in `test/assist.test.js`.
 AI vs AI is untouched by this fix: `ai-stats.mjs` (4 levels, 150 points)
 prints the same table before and after, apart from the seconds it took.
 The aiPro change is the opponent worker's (`src/ai/profiles.js`,
-`shotMaker.js`; `52bd6e3b…` at the checkpoint `904e51c`, `199fa52c…` with
-their edits in progress when this was pinned). If those edits go on,
-robotClub and aiPro need pinning again; robotRookie does not depend on
-them.
+`shotMaker.js`; `52bd6e3b…` at the checkpoint `904e51c`, `199fa52c…`
+with their later edits). The pins hold at the checkpoint `3c8da17`. A
+further change in `src/ai` moves robotClub and aiPro again; robotRookie
+does not depend on it.
 
 Assisted play (`assist-stats.mjs`, seeds 1-4, 300 points per cell, mean):
 
@@ -568,11 +568,10 @@ frame (`bodyab.mjs`, two bodies + the scene matrix update, 3 x 3 min):
 mean 0.090 / 0.077 / 0.080 ms → 0.079 / 0.066 / 0.072 ms, 10-15 % less.
 Bone world matrices are bit-identical, and 5 presenter frames rendered
 from a seeded AI-vs-AI match (`r4-body` page) differ by 0 pixels.
-`test/character.test.js` passes. In `test/characterMotion.test.js` two
-seeded-match guarantees (pro seed 5 clay, club seed 11 grass) fail on
-today's tree, the same way with this pass's `game.js` and `playerBody.js`
-changes reverted: they come from the opponent work in progress in `src/ai`.
-The suite passes on the round-3 tree with this pass's patches.
+`test/character.test.js` and `test/characterMotion.test.js` pass, on the
+round-3 tree with this pass's patches and on the round-4 checkpoint
+`3c8da17`. (While the opponent work was in progress, two seeded-match
+guarantees failed there with or without this pass's changes.)
 
 The rest of the body's cost is the animation itself (locomotion, arm IK,
 the skeleton solve, stroke contact), in character code being changed this

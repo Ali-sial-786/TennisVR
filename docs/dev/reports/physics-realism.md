@@ -598,40 +598,266 @@ for three minutes, not two (the Club opponent now retrieves ~18 of the
 robot's steady balls a point, not ~8). `test/assist.test.js` re-pins
 `robotClub` and `aiPro`.
 
+### Round 4: clay slides and rally patterns
+
+Round 3 left five gaps in the opponent: no sliding on clay, rallies a little
+long, too few cross-court balls from a corner, rally contact close to the
+baseline with pace a notch low, and a ladder slightly steep at Pro vs Club
+and flat at Legend vs Pro. Round 4 addresses the first four. The Beginner
+and its Assisted feeding are unchanged: the Beginner rows below are the
+same seed for seed, and so is `robotRookie`.
+
+**What changed**
+
+1. **Clay slides: the movement model** (`aiPlayer.js` `SLIDE`,
+   `_updateSlide`; `profiles.js` `slide`). On clay, braking is a slide. A
+   player moving faster than 2.2 m/s that brakes harder than 2.5 m/s²
+   slides until it is below 0.45 m/s, or turns to accelerate again, or 1.6 s
+   have passed. The shoe's grip is all the braking there is: on clay
+   `decel` is capped at the profile's `slide.decel` (Club 6.6, Pro 7.2,
+   Legend 7.6 m/s²; on hard 7.5 / 9.5 / 10.5). After a slide of at least
+   0.15 s, the loaded leg gives `slide.push` s of explosive first step for
+   the recovery. A ball met while still sliding below `slide.hitV`
+   (2.0 / 2.6 / 2.8 m/s) is played from a low, balanced base, not on the
+   run. The planner charges only `slide.run` of the run cost
+   (`intercept.js` `slideShare`), and the shot carries only `slide.press`
+   of the run's pressure. A full stretch reaches `slide.reach` further
+   (0.05–0.08 m). The `pose.slide` timer tells the body.
+2. **Clay slides: the animation** (`locomotion.js` `SLIDE_FOOT`,
+   `playerBody.js`, `strokes.js`). When the slide starts, the planted lead
+   foot lifts into one slide step. The step's duration fits its distance,
+   and it lands moving with the body. Then it slides with the root, 0.42 m
+   ahead of the hips and 0.1 m out. The trail foot drags 0.36 m behind,
+   heel up, turned out. The stance is low and open (hips 0.14 m lower,
+   stance up to 1.05 m). The feet drift into the slide stance at 0.7 m/s
+   (faster while a leg is at full reach). When the slide ends they settle
+   over 0.12 s. A foot already in the air finishes its step and is then
+   dragged in. A stroke during a slide is played from the slide's base: no
+   running stroke, no scripted steps. A lead foot that lands moving faster
+   than 1.2 m/s sends up a small dust puff (`marks.puff`, via
+   `world.addDust`; one line in `presenter.js`).
+3. **Building points** (`shotMaker.js`, `profiles.js` `construct`). Off a
+   comfortable ball, Pro and Legend now:
+   - hit a short cross-court angle about 30 % of the time (Club 6 %);
+   - go to the open court when the opponent is pulled more than 2.3–2.6 m
+     wide;
+   - treat a slow ball landing near the service line as a short one, step
+     in to it and attack it. On clay only a really slow ball counts
+     (`SURFACE_STYLE.weak` 0.6): with the hard-court threshold, clay points
+     became attack-the-slow-ball exchanges and played faster than grass.
+
+   Attacks aim 1.2–3 m inside the baseline (`attackLand`). Defensive balls
+   from a full stretch are a little slower and shorter (`defendSpeed`,
+   `defendShort`), and so give the attacker a chance.
+4. **Intention vs scatter** (`errSplit`; `dirs`, `defendDirs`, `returnDirs`,
+   `sideMargin`). Where a shot is meant to go is now set apart from how it
+   scatters:
+   - **Intention.** Returns and defensive balls aim more cross-court, and
+     the side margins are narrower (Pro 1.1–1.9 m, was 1.4–2.3).
+   - **Scatter.** Pressure grows the depth and pace error (`elev`,
+     `speed`: × 1.4–1.6 of the pressure gain) much more than the direction
+     error (× 0.4). A stretched ball now misses long or into the net; it no
+     longer drifts into the middle.
+   - **Base error.** The comfortable-ball direction error came down (Pro
+     2.1 → 1.6°, Legend 1.85 → 1.35°). The elevation error stays close, and
+     Pro mishits rose 0.8 → 1.2 %. The calibration in
+     `test/aiPlayer.test.js` measures 5.9 / 5.6 / 4.0 % neutral errors for
+     Club / Pro / Legend played safe, so the order holds.
+5. **Rally position** (`intercept.js` `riseCost`, `holdBase`; `baseDepth`).
+   - Pro and Legend rally from 2.0 / 1.9 m behind the baseline (was 1.6 /
+     1.5).
+   - Their planner dislikes taking a rally ball on the rise
+     (`riseCost` 0.7 s × (1 − aggression), was a fixed 0.3). It no longer
+     minds letting a ball take it back (`holdBase` 0.04 s/m, was 0.12).
+   - A neutral rally ball is now met 1.09 / 1.01 m behind the baseline on
+     average, median 1.28 / 1.22 m. In round 3 the averages were 0.59 /
+     0.58 m and the medians 0.88 / 0.85 m (four seeds).
+6. **Pace.** The neutral tables rose:
+   - Pro forehand 123 → 130 and backhand 109 → 112 km/h;
+   - Legend forehand 132 → 135 and backhand 117 → 120 km/h.
+
+   Attacks add a little less on top (`attackSpeed` 1.15 / 1.18 → 1.09 /
+   1.11).
+7. **Tests**:
+   - **`characterMotion.test.js`.** The no-slide rule stays for hard and
+     grass (0 slides, 0 sliding-foot frames). Clay gets its own checks:
+     slides happen, steps into a slide touch down within 1 m/s of the
+     body's velocity, a sliding foot runs at most 1.5 m/s faster than the
+     body, sliding-foot acceleration stays under 200 m/s² (p99 under
+     90 m/s²), the foot rises or falls under 2 m/s, the pelvis stays at or
+     above 0.5 m, and the racket is within 1 cm of the ball at contacts
+     made sliding. A new run plays Pro on clay at 72 Hz, left-handed.
+   - **The left-handed runs.** They now play a left-handed AI. Before, a
+     right-handed brain drove the left-handed body, which then met every
+     forehand across its body. At a full stretch on the run it missed the
+     ball by 4–6 cm; with matching hands all contacts are exact.
+   - **Other test files.** `aiBehaviour.test.js` has the measured numbers
+     and wider bands where the behaviour moved on purpose (see below).
+     `aiRealism.test.js` has the new known gaps. `aiPlayer.test.js` lets a
+     slider brake below its burst (kinetic friction).
+
+**Hard court, round 3 → round 4** (eight seeds × 250 points each; round 3 is
+round 3's `src/ai` on the same tree)
+
+| Metric | Tour norm | Club | Pro | Legend |
+| --- | --- | --- | --- | --- |
+| Winners, incl. aces | ~33 % | 27 → 30 % | 34 → 37 % | 35 → 37 % |
+| Unforced errors (opponent's forcing) | ~33–46 % | 48 → 42 % | **33 → 26 %** | **33 → 27 %** |
+| Forced errors | ~22–33 % | 23 → 25 % | 31 → 35 % | 30 → 34 % |
+| Unforced errors per rally shot | ~8 % | 9 → 9 % | 7 → 7 % | 7 → 7 % |
+| Aces per point | ~8–10 % | 2 → 3 % | 12 → 11 % | 10 → 10 % |
+| Rally 0–4 / 5–8 / 9+ | 70 / 20 / 10 | 52/27/21 → 56/27/17 | **63/19/18 → 65/22/13** | **59/23/19 → 64/22/14** |
+| First serves in | ~60–65 % | 54 → 56 % | 65 → 63 % | 63 → 63 % |
+| Points won behind 1st / 2nd serve | ~70–75 / ~51 % | 55/51 → 59/48 | 69/51 → 74/52 | 69/57 → 73/56 |
+| Forehand / backhand speed (all rally shots) | 117–122 / 106–109 km/h | 92/86 → 92/86 | 110/103 → 112/103 | 116/108 → 118/109 |
+| From a corner: cross / line / middle | 69 / 19 / 12 | 48/19/32 → 50/20/31 | **55/19/26 → 62/20/18** | **54/22/25 → 60/21/19** |
+| Points with a net approach (won) | ~10–15 % (65–70 %) | 6 (47) → 6 (62) | 14 (61) → 14 (70) | 17 (64) → 19 (65) |
+| Short balls attacked or approached | Attack them | 60 → 62 % | 70 → 64 % | 75 → 73 % |
+| Stretched balls played defensively | Defend | 79 → 80 % | 87 → 88 % | 91 → 89 % |
+| Recovery: m behind the baseline at the opponent's strike | Behind it | 0.82 → 0.77 | 0.98 → 1.14 | 0.91 → 1.03 |
+| Contact, all groundstrokes: m behind the baseline | 1–2 m common | 0.21 → 0.06 | 0.40 → 0.49 | 0.36 → 0.39 |
+| Contact, neutral rally balls: mean / median | | | 0.59/0.88 → **1.09/1.28** | 0.58/0.85 → **1.01/1.22** |
+
+The all-groundstroke contact mean barely moves because a quarter of Pro and
+Legend groundstrokes are now attacks taken inside the court (median 0.7 m
+inside; it was 13–15 % of them).
+
+**Clay and grass, round 3 → round 4** (eight seeds × 250 points)
+
+| Metric | Pro clay | Legend clay | Pro grass | Legend grass |
+| --- | --- | --- | --- | --- |
+| Winners / unforced / forced | 27/42/29 → 29/36/32 | 27/41/30 → 35/34/30 | 36/31/30 → 37/23/36 | 36/32/30 → 39/23/35 |
+| Aces | 6 → 5 % | 5 → 4 % | 15 → 13 % | 12 → 11 % |
+| Rally 0–4 / 5–8 / 9+ | 54/22/24 → 61/23/16 | 52/22/26 → 58/25/17 | 65/19/16 → 67/21/11 | 62/22/16 → 67/21/12 |
+| From a corner: cross / line / middle | 54/19/26 → 64/18/18 | 57/21/23 → 61/22/16 | 54/20/27 → 61/20/19 | 54/22/24 → 57/23/20 |
+| Forehand / backhand km/h | 108/100 → 114/102 | 116/106 → 119/109 | 109/103 → 110/102 | 115/108 → 115/109 |
+| Contact: m behind the baseline | 0.84 → 1.28 | 0.77 → 1.01 | 0.20 → 0.32 | 0.20 → 0.21 |
+| Net points (won) | 11 (63) → 12 (61) % | 15 (55) → 17 (51) % | 23 (65) → 21 (69) % | 28 (69) → 28 (68) % |
+
+Club: clay rallies 45/26/30 → 49/28/24, grass 53/27/20 → 58/28/14. Time
+between baseline contacts (Pro, eight seeds × 110 points): hard 1.35 →
+1.38 s, clay 1.43 → 1.44 s, grass 1.34 → 1.37 s, so clay still plays
+slowest.
+
+**Slides** (`aiStats` on clay, one seed × 200 points; both players)
+
+| | Club | Pro | Legend |
+| --- | --- | --- | --- |
+| Slides per point | 11.9 | 10.1 | 10.6 |
+| Duration mean (p90) | 0.53 s (0.90) | 0.56 s (0.87) | 0.56 s (0.84) |
+| Distance mean (p90, max) | 0.93 m (1.7, 2.6) | 1.13 m (2.0, 2.9) | 1.18 m (2.2, 3.6) |
+| Entry speed mean (p90) | 3.2 m/s (4.3) | 3.7 m/s (5.3) | 3.8 m/s (5.7) |
+| Rally hits made sliding | 30 % at 1.2 m/s | 45 % at 1.6 m/s | 46 % at 1.7 m/s |
+
+No slides on hard or grass. In the motion test (`PlayerBody` driven at
+90 Hz for 6 min, Legend clay; 72 Hz for 4 min, Pro clay left-handed) there
+were 93 / 88 slides and 20 / 19 steps into a slide:
+
+- The steps into a slide touched down within 0.48 / 0.64 m/s of the
+  body's velocity.
+- A sliding foot ran at most 0.70 m/s faster than the body.
+- Sliding-foot acceleration peaked at 107 / 103 m/s² (p99 59 / 56).
+- A sliding foot rose or fell at most 1.7 / 1.2 m/s.
+- The pelvis stayed at or above 0.52 / 0.57 m.
+- At the 20 / 19 contacts made sliding, the racket was within 2e-9 m of
+  the ball.
+
+Planted feet on hard and grass still move about 1e-13 m.
+
+**Level ladder** (`HeadlessMatch`, seeds 51–56 × 200 points; round 3 is
+round 3's `src/ai` on today's tree)
+
+| Pairing | Hard | Clay | Grass |
+| --- | --- | --- | --- |
+| Club vs Beginner | 73.8 → 73.8 % | 71.5 → 72.0 % | 76.6 → 73.4 % |
+| Pro vs Club | **75.3 → 81.5 %** | 74.6 → 79.6 % | 77.2 → 83.1 % |
+| Legend vs Pro | **62.3 → 65.4 %** | 61.8 → 63.7 % | 63.5 → 64.7 % |
+
+Legend vs Pro now reaches the target band on hard. Pro vs Club moved the
+wrong way. Several things that looked likely did not change it (six seeds
+each, hard):
+
+| What was tried | Pro vs Club |
+| --- | --- |
+| Point construction off | 82.9 % |
+| Club's defensive balls back to round 3 | 81.8 % |
+| Pro's weak-ball threshold lowered | 79.3 % |
+| Pro's side margins halfway back, with the lower threshold | 82.5 % |
+
+The rest of the gap is the Pro's lower direction error and its pace
+against the Club's. Raising the Pro's base error breaks the order of
+comfortable-ball errors (Club > Pro) that the calibration test holds.
+
+**Assisted (`tools/assist-stats.mjs`, sloppy human on full, 300 points;
+round 3's `src/ai` vs round 4, both on today's tree)**
+
+| Cell | Contact | Landed in | Won | Rally |
+| --- | --- | --- | --- | --- |
+| vs Beginner, seed 1 | 94 → 94 % | 94 → 94 % | 62 → 62 % | 6.43 → 6.43 (identical) |
+| vs Club, seeds 1–4 (mean) | 94.5 → 93.5 % | 89.5 → 89.3 % | 23.8 → 22.0 % | 3.35 → 3.11 |
+
+**Fingerprints.**
+
+- `robotRookie` is the same with round 3's and round 4's `src/ai`
+  (9808408d…; the performance worker's resync change moved it from the
+  original hash).
+- `robotClub` and `aiPro` include the round-4 opponent changes:
+  f94a31ca… and 199fa52c…. With round 3's `src/ai` they are 05c1bd3a… and
+  41d61223….
+
+**Tests that moved on purpose.** In `aiBehaviour.test.js`:
+
+- **Pro on the run.** The Pro's share of groundstrokes hit at more than
+  2 m/s is 19 % (limit 0.17 → 0.23; it was 13–14 %). Built points mean more
+  balls defended at full stretch, and those are nearly all hit on the run.
+  The run shots per point barely changed (0.54 → 0.63); the share rose
+  because rallies are shorter. On clay the slide into the ball also counts,
+  so clay is not held to these numbers.
+- **"A beginner misses the most."** This seed's Beginner match is its
+  cleanest of six (6.8 % neutral errors; the six-seed mean is 9.3 %, Club
+  7.3 %, Pro 7.6 %, Legend 6.4 %). The check now allows the sampling error
+  of one 120-point match: Club at most +1.5 points above the Beginner, Pro
+  at most +3.
+
 ## What is still least realistic
 
-After round 3:
+After round 4:
 
-1. **Rallies run a little long:** 9+ shots in 17–19 % of Pro and Legend
-   points against ~10 % (59–64 % within four shots matches the 2024 Slam
-   figure). Better
-   coverage made the points longer; more error per shot shortened them
-   again, but not all the way without breaking the Club < Pro < Legend
-   order of comfortable-ball errors.
-2. **Not enough cross-court.** From a corner 54 % cross / 20 % line /
-   24–26 % middle (Pro 56 / 19 / 26, Legend 53 / 22 / 24), against
-   69 / 19 / 12. The profiles aim 78–80 % of
-   neutral balls cross-court, but the landing scatter that makes tour-like
-   error rates also spreads balls into the middle band.
-3. **Groundstroke pace still a notch low** on match averages: Pro 110 /
-   103 km/h, Legend 116 / 108 km/h, against 117–122 / 106–109. The neutral
-   tables are at tour pace; defence, returns and stretched balls bring the
-   mean down, more than on the tour.
-4. **Contact depth on hard** is 0.4 m behind the baseline on average; tour
-   players often take it 1–2 m behind.
-5. **No sliding.** Clay players do not slide into the ball, and there is
-   no open-stance slide on hard: a full stretch is a lunge, and the foot
-   stays planted.
-6. **Pro beats Club 75–78 % of points**, a little above the 60–75 % band;
-   Legend beats Pro only 62–63 % (round 2: 66 %).
-7. **The kick serve crosses at 1.28 m**, at the bottom of the published
+1. **Pro beats Club 80–83 % of points.** The target band is 65–75 %, and
+   round 3 had 75–77 %. Legend vs Pro is 64–65 %, in the band or just
+   under it. The gap comes from the Pro's accuracy and pace. Raising the
+   Pro's base error would break the Club > Pro order of comfortable-ball
+   errors.
+2. **Errors are more forced than on the tour.** Pro / Legend end 26–27 %
+   of hard-court points with unforced errors and 34–35 % with forced ones,
+   against ~33–46 % and ~22–33 %; winners are 37 % against ~33 %. Pressure
+   now drives the depth and pace error, so more misses come off balls the
+   opponent forced. Moving error back to the comfortable ball (tried)
+   raised the winners and lengthened the rallies.
+3. **Rallies are still a little long at the top:** 9+ shots in 13–14 % of
+   Pro and Legend hard-court points (16–17 % on clay) against ~10 % (it was
+   18–19 %). Club is 17 %.
+4. **Not quite enough cross-court.** From a corner Pro / Legend go 62 / 60 %
+   cross, 20 / 21 % down the line and 18–19 % to the middle, against
+   69 / 19 / 12 (it was 55 / 19 / 26). Club is still 50 / 20 / 31.
+5. **Rally contact depth.** A neutral rally ball is now met about 1.0–1.1 m
+   behind the baseline on average (median 1.2–1.3 m), inside the tour's
+   1–2 m. The all-groundstroke mean is 0.4–0.5 m, because attacks are taken
+   inside the court.
+6. **Pro pace a notch low:** 112 / 103 km/h on match averages against
+   117–122 / 106–109 (Legend 118 / 109 is in range).
+7. **Slides.** About 10 slides a point on clay: every hard stop above
+   2.2 m/s is a slide, including recovery stops, where real players more
+   often take small steps. There is no open-stance slide on hard. The puff
+   is a small flat quad, not particles.
+8. **The kick serve crosses at 1.28 m**, at the bottom of the published
    band, and the **forehand passes the baseline at 0.76 m**, at the low edge
    of the band (unchanged, see Part A).
-8. **Unforced and forced errors are split by the AI's own pressure
-   measure** (now only what the opponent's ball forced). Charters disagree
-   on this split too; Tennis Abstract calls it unreliable.
-9. **Sources.** Web pages could not be fetched in this environment, so every
-   figure comes from search extracts of the cited source.
+9. **Unforced and forced errors are split by the AI's own pressure
+   measure** (only what the opponent's ball forced). Charters disagree on
+   this split too; Tennis Abstract calls it unreliable.
+10. **Sources.** Web pages could not be fetched in this environment, so
+    every figure comes from search extracts of the cited source.
 
 ## Sources
 

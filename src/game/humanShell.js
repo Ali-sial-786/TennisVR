@@ -162,7 +162,7 @@ export const AUTO_MOVE = Object.freeze({
   minT: 0.5, // s: the shortest carry
   arriveEarly: 0.8, // s: a carry ends this long before the ball reaches the spot (time to set up, as you would)
   skip: 0.4, // m: the spot this close: no carry (the ball comes within your reach)
-  lost: 0.5, // s: a carry that would end this long after the ball: none (out of reach; you stay)
+  lost: 0.8, // s: a carry that would end this long after the ball: none (out of reach; you stay)
   runOn: 0.5, // s: the point over, a glide with more than this to go stops (eased) instead of running on
   slack: 0.2, // m: a carry stops this short of the spot
   kp: 2.5, // 1/s: the plan's position feedback (the bounds, a lagging start)
@@ -555,8 +555,15 @@ export class HumanShell {
         const u = t / A.bT;
         const h00 = 2 * u * u * u - 3 * u * u + 1;
         const h10 = (u * u * u - 2 * u * u + u) * A.bT;
-        this._drift.x = A.bvx * h00 + A.bax * h10;
-        this._drift.z = A.bvz * h00 + A.baz * h10;
+        let bx = A.bvx * h00 + A.bax * h10;
+        let bz = A.bvz * h00 + A.baz * h10;
+        const bs = Math.sqrt(bx * bx + bz * bz);
+        if (bs > AUTO_MOVE.speedMax) {
+          bx *= AUTO_MOVE.speedMax / bs;
+          bz *= AUTO_MOVE.speedMax / bs;
+        }
+        this._drift.x = bx;
+        this._drift.z = bz;
         A.on = A.then === 'carry';
         return true;
       }
@@ -607,8 +614,16 @@ export class HumanShell {
     }
     let v = vRef + ev;
     if (v > AUTO_MOVE.speedMax) v = AUTO_MOVE.speedMax;
-    this._drift.x = A.ux * v - A.uz * ep + bx;
-    this._drift.z = A.uz * v + A.ux * ep + bz;
+    let dx = A.ux * v - A.uz * ep + bx;
+    let dz = A.uz * v + A.ux * ep + bz;
+    const dv = Math.sqrt(dx * dx + dz * dz);
+    if (dv > AUTO_MOVE.speedMax) {
+      // (the cap holds for the corrections and the easing-out motion too)
+      dx *= AUTO_MOVE.speedMax / dv;
+      dz *= AUTO_MOVE.speedMax / dv;
+    }
+    this._drift.x = dx;
+    this._drift.z = dz;
     A.vx = this._drift.x;
     A.vz = this._drift.z;
     A.ax = A.ux * aRef;

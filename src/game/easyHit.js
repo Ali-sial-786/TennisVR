@@ -308,9 +308,11 @@ export class EasyHit {
   // head world position; look: horizontal forward (unit); side: +1 with the
   // racket in the right hand; away: +1 when moving away from the net is +z
   // (the near player); C: ASSIST.easy.contact; outBound: the ball is going
-  // out by more than C.outMargin (see the header).
+  // out by more than C.outMargin (see the header); blockOk: a held racket may
+  // block (not your own toss: a racket held up in front of you while you
+  // toss is not a serve; the floating ball that meets it is the game's touch).
   // Returns null or a contact (see _make).
-  test(game, dt, ball, acc, racket, head, look, side, away, C, outBound = false) {
+  test(game, dt, ball, acc, racket, head, look, side, away, C, outBound = false, blockOk = true) {
     const f = this._f;
     f[F_T0] = game.time - dt;
     f[F_DT] = dt;
@@ -345,7 +347,7 @@ export class EasyHit {
     this.swinging = now || follow;
     if (follow) _hv.copy(this._hotV); // its pace and direction: the swing's
     this.lastGap = Infinity;
-    const blockable = !this.swinging && speed < C.minSwing && !outBound && !!C.block; // (held: a take-back is not a block)
+    const blockable = blockOk && !this.swinging && speed < C.minSwing && !outBound && !!C.block; // (held: a take-back is not a block)
     if (!this.swinging && !this.pending && this.earlyUntil < 0 && !blockable) return null;
     // a ball nowhere near (the window included)
     const bv = ball.velocity;

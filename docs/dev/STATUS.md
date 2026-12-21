@@ -1231,3 +1231,43 @@ owner had still never seen the Easy lesson. Nothing tried on a headset.
   (other worker, Easy and Assisted); the Ready second and the report's
   usefulness are unjudged; the report's numbers depend on the other worker's
   counters being fed where the brief says.
+
+## Round 5b: Easy after an independent review (docs/dev/reports/easy-mode.md, "Round 5b")
+
+- **All twelve review findings were real; all fixed**, each with a test that
+  failed on the tree before (`test/easy5b.test.js`, 15 tests). Blockers: on
+  Easy the trigger now tosses while the ball hand holds its grip (a guard
+  per button), and on Easy and Assisted either hand's trigger tosses, from
+  beside the head when the ball-hand controller is gone, with a one-line
+  prompt after 8 s of waiting.
+- **Auto-move:** racket speed relative to your body (being carried is no
+  swing; the carry stops only for a real forward swing near the ball,
+  smoothly, never a take-back); a jerk-limited S-curve (vs the Beginner at
+  most 3 m/s, 4 m/s^2, no stop over 5 m/s^2; it was 3.5, 6 and 28 m/s^2
+  stops chattering with a still hand); none when the ball comes within
+  reach; a turn mid-carry no longer leaves you 0.5 m off; a short slow
+  recovery; a drifting stick is learned away and never cancels it; new
+  'blink' style (autoMove 'autoBlink' / 'onBlink', same menu row).
+- **Easy contact:** a 1 m/s push counts, a held-out racket blocks (deep,
+  away from the opponent), a hanging one never hits (0 of 34 false hits);
+  balls going out need a deliberate swing; the floating toss stays within
+  29.5 deg of the horizon (it was ~70).
+- **Input:** analog rests learn by time and only when low and steady (a
+  half-held grip stays held); a tracked/dead-reckoned switch mid-swing keeps
+  that frame's contact; no snap turn mid-swing.
+- **Measured:** novice variants (early take-back, grip holder, wrong hand,
+  pusher, drifting stick, one controller, consistently early / late,
+  seated, short, left-handed), `tools/assist-stats.mjs --variants`. Easy vs
+  Beginner: every variant meets contact >= 88 %, in 100 %, serve 100 %,
+  won 66-81 %, **except the pusher (46 % won; 3 % before)**. Easy vs Club
+  with the glide: 19-30 % won (43 % before: the gentle carry reaches fewer
+  of Club's balls); with the blink 63-72 %.
+- **Diagnostics** for the Session report: the `toss.*`, `serve.hit`,
+  `contact.*`, `miss.*` (one reason per ball you did not return),
+  `automove.*`, `pad.*.rest`, `track.*` keys.
+- **Unchanged:** every Simulation / Assisted / Light fingerprint (15
+  hashes) and AI vs AI.
+- **Weak spots:** nobody has felt the glide or a blink every ball; the
+  pusher target is missed; Club is harder on the default glide; the toss
+  prompt's and the serve hint's words ("Ball hand: press the trigger")
+  should now say either trigger (the presenter's text, other worker).

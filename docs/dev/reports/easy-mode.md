@@ -337,3 +337,183 @@ Also worth asking: whether the serve's floating ball looks odd (it stops at
 the top and drifts down), whether the warm-up was clear, and whether Easy
 feels like playing or like being played (if it is too easy, Assisted is one
 row away).
+
+## Round 5b: the independent review
+
+An independent review read the real code against how a real Quest and a
+real first-timer behave and found twelve defects, two of them blockers (a
+serve that never comes). Each was checked in the code first (all twelve
+were real), fixed, and given a test that reproduces it:
+`test/easy5b.test.js` (15 tests), every one of which **failed on the tree
+before the fixes** (run against a copy of it) and passes now. Nothing here
+has been tried on a headset.
+
+| # | Finding (confirmed) | What changed | Test |
+| --- | --- | --- | --- |
+| 1 | BLOCKER. On Easy the trigger never tossed while the ball hand's grip was held: one guard covered both buttons, and a trigger press only counted on a frame when neither was held. | Each button (trigger, grip, the racket hand's trigger) has its own guard, cleared when that button is let go; on Easy any rising edge of the trigger tosses whatever the grip does; the grip still tosses on its release; Assisted's click works with a held grip too (`serveToss.js` update, `_tg/_sg/_rg`, `_th`). | finding 1 |
+| 2 | BLOCKER. Only the ball hand's trigger tossed: a right-hander pressing the racket-hand trigger got nothing; with the ball-hand controller gone (flat battery) every serve waited forever after Resume. | On Easy and Assisted either hand's trigger tosses (the racket trigger has no job in play: the menu and the warm-up read it only while the game is paused); with no pose of the ball hand ever, the toss starts 0.22 m to the off side, 0.45 m below and 0.3 m in front of the eyes; a serve still waiting after 8 s shows one line in view ("To serve: press either trigger (your index finger)"; Light / Simulation: "hold the ball-hand trigger, lift, let go") and again every 8 s, as a game `call` event the presenter already shows (`game.js` `_humanToss`, `TOSS_PROMPT`); the missing-controller note says the racket trigger serves meanwhile (`controllerWatch.js`). | finding 2 |
+| 3 | MAJOR. Racket speed was measured in the world, so Auto-move's carry counted as a swing: a still hand braked the carry (28 m/s^2 jolts, chattering), an early take-back stalled it, being carried at 2 m/s was a swing, a real swing while carried backward could cancel out. | `RacketRig.bodyPointVelocity` / `bodyHeadVelocity`: the world velocity minus the rig's own motion this frame (translation and yaw rate from `HumanShell`, `inp.rigMotion`; your real room-scale steps stay in it). Easy's swing test, its direction and pace, and Auto-move's stop use it; what collides on Assisted / Light / Simulation is still the world velocity. The stop is only for a real forward swing (head toward the net at 3 m/s or more) within 0.45 s of the ball, never a take-back, and smooth (a cubic from the speed and acceleration it has, at most 5 m/s^2). | finding 3 (two) |
+| 4 | MAJOR. Auto-move subtracted every rig translation from its remaining distance; a turn about your head moves the rig, so a turn mid-carry left you 0.54 m off. | The carry tracks where the rig has really carried your head (each frame's head displacement with your own step and the turn taken out); the plan is in the world and Locomotion no longer turns a world-planned glide's velocity with you. | finding 4 |
+| 5 | MAJOR. Pushes and blocks under 2 m/s did nothing. | A swing is 1 m/s (relative to your body). A block: the racket under 1 m/s, held out (its head centre above your hip, 0.75 m below the eyes, or 0.2 m in front of them) and the ball through the hand / racket part of the zone (grown 0.25 m); or, however the racket hangs, the ball within 0.35 m of its head centre. A block goes back as the bunt: 68 km/h, 3.6 m inside the baseline, 0.9 m over the net, away from the opponent (`easyHit.js` `_block`, `assist.js` `bunt`, `easyHeading`'s tie-break toward the open court). Measured false hits: a racket hanging at your side, still, balls passing 0.4-1.2 m from its strings in every direction: 0 of 34. Never on your own toss: the float is now in front of you, where a racket held up while you toss would have "served" it (the emulator caught one into the net); a floating ball that actually touches the racket still serves. | finding 5 |
+| 6 | Comfort. 6 m/s^2 starts and stops on every ball, a hard 14-28 m/s^2 stop for a swing, the glide back after every shot. | The carry is planned the moment the opponent's ball is known: a jerk-limited S-curve (`locomotion.js` `sCurve`: the acceleration ramps, holds, ramps down; no step in acceleration ever) at most 3 m/s, 4 m/s^2, 16 m/s^3, ending 0.8 s before the ball when it can, stretched up to 2x (gentler) when the ball leaves time; against opponents faster than the Beginner a carry those limits cannot finish before the ball may use 3.5 m/s, 5.5 m/s^2; no carry when the spot is within 0.4 m (the ball comes within reach) or when it could not end within 0.8 s of the ball; a carry stops 0.2 m short (the zone forgives it); a glide still going eases out inside the next plan. The recovery: half the way (at most 1.5 m), 0.35 s after your shot, at most 1.2 m/s and 1.5 m/s^2, ended by a swing, your own steps or the stick. **Blink**: a 0.07 s fade to dark, an instant move, a 0.12 s fade back, only while the ball is at least 0.5 s away; one for the ball, one for the recovery. It uses the spawn's FadeScreen (no new mesh, draw call or program; `warmGPU` already draws it), with a Promise-free `blink()` / `blinkIn()`. | finding 6 |
+| 7 | An analog rest crept up per frame whatever the value, so a grip half-held at 0.45-0.6 read as let go after ~12 s. | `RestLearner`: the rest follows the value down at once and creeps up only by time (0.05 /s), only while the value is at most 0.4 and steady (within 0.03 for 1 s). A grip at 0.45-0.6 for 15 s stays held; a trigger stuck at 0.38 after a press is let go within 5 s. | finding 7 |
+| 8 | A stick resting at 0.16-0.2 (over the 0.15 dead zone) cancelled Auto-move for every ball, silently. | `StickConditioner`: the stick's rest is learned the same way (low, steady, the thumb off it where the runtime reports touch) and the dead zone clears it (rest x 1.15 + 0.06, up to 0.35): a 0.18 drift reads 0 within ~2 s. The carry is cancelled only by a deliberate tilt (past 0.4 after the dead zone, or past 0.1 held 0.2 s); counted as `automove.stickCancel`. | finding 8 |
+| 9 | The floating toss peaked 1.15 m above the eyes and 0.42 m out (~70 deg up): out of a Quest 3's view for ~2 s. | Easy's float has its own spot: 0.2 m above the eyes, 0.75 m in front, 0.3 m to the racket side; apex 0.25 m above that. The whole rise and float stays within 29.5 deg of the horizon (measured, eyes at 1.15, 1.62 and 1.85 m, both hands); 1.5 s within 35 cm of the contact height, and any swing shape still serves into the box (the overhead now at ~2.05 m). Your measured reach no longer raises it (it does on Assisted). | finding 9 |
+| 10 | Every switch between tracked and dead-reckoned poses restarted the racket's motion, dropping that frame's contact on Assisted / Light / Simulation. | A switch (or a regain within 60 ms) keeps the sweep when the racket was swinging (3 m/s or more) and the new pose is within 0.06 m + half a frame's travel of where the motion was going (never more than 0.3 m); a slow or still racket's jump still starts afresh (no swing from a jump). | finding 10 |
+| 11 | The snap turn stayed live mid-swing: a knocked stick was a 45 deg jump. | The turn is ignored while the racket head moves faster than 3 m/s relative to you, while your toss is up, or with the opponent's ball within 0.4 s; a stick held through it must come back to the centre before it snaps. | finding 11 |
+| 12 | Easy took balls you meant to leave. | When the opponent's ball is predicted to bounce more than 0.5 m out (`game._outBound`, from the landing prediction), only a deliberate swing (4 m/s or more, mostly toward the net) plays it: no follow-through, no block, and a touch only with the real ball. | finding 12 |
+
+Fingerprints: nothing moved. The three pinned hashes (`robotClub`,
+`robotRookie`, `aiPro`) and twelve more (RobotHuman on Assisted and Light,
+the sloppy human and the novice on Simulation, Assisted and Light) hash
+exactly as before this round. Findings 7, 10 and 11 could have moved them;
+none does, because the scripted players never send dead-reckoned poses,
+never touch the turn stick and do not go through XRInput.
+
+### The measurement
+
+`test/helpers/sloppyHuman.js` `NOVICE_VARIANTS`, each a way a real
+first-timer differs from the scripted one: `earlyPrep` (takes the racket
+back at 2-4 m/s toward the ball's side as soon as it reads the opponent's
+ball, while carried, and swings from there), `gripHolder` (holds the ball
+hand's grip throughout, tosses with the trigger), `wrongHand` (the racket
+hand's trigger), `pusher` (0.8-2 m/s, half the time it only holds the racket
+out where it thinks the ball will come), `driftStick` (its stick rests at
+0.18, read through XRInput's own `StickConditioner`), `oneController` (no
+ball-hand controller), `consistentlyEarly` / `Late` (120 ms bias, half the
+scatter), `seated` (eyes at 1.15 m, Seated not chosen), `short` (1.25 m),
+`leftHanded`. A press that tosses nothing is retried after 3 s. The novice
+now also counts a carry that has just started moving as moving (it waited
+for `speed < 0.35`, which the old 6 m/s^2 carry passed at once and the
+S-curve's soft start does not). `node tools/assist-stats.mjs --variants`
+prints the table (or `--early-prep`, `--grip-holder`, ... for one;
+`--max-minutes` stops a cell whose serve never comes).
+
+Easy, 300 points a cell, seed 7: contact / in / serve success (service
+points with no fault; a serve never tossed is a failure) / rally / **won**:
+
+| Variant | vs Beginner, before | vs Beginner, after (glide) | after, blink: won | vs Club won: before → glide → blink |
+| --- | --- | --- | --- | --- |
+| base | 93 / 100 / 100 / 8.8 / **66** | 94 / 100 / 100 / 9.0 / **70** | 67 | 43 → 20 → 69 |
+| earlyPrep | 92 / 100 / 100 / 7.5 / **61** | 93 / 100 / 100 / 8.7 / **68** | 69 | 21 → 24 → 70 |
+| gripHolder | stalls: its serve never comes | 94 / 100 / 100 / 9.0 / **70** | 67 | stalls → 20 → 69 |
+| wrongHand | stalls: its serve never comes | 94 / 100 / 100 / 9.0 / **70** | 67 | stalls → 20 → 69 |
+| pusher | 30 / 100 / 100 / 2.3 / **3** | 95 / 100 / 100 / 20.9 / **46** | 40 | 10 → 19 → 63 |
+| driftStick | 94 / 100 / 100 / 2.7 / **13** | 93 / 100 / 100 / 8.4 / **71** | 67 | 8 → 25 → 65 |
+| oneController | stalls: its serve never comes | 95 / 100 / 100 / 9.0 / **74** | 68 | stalls → 26 → 70 |
+| consistentlyEarly | 95 / 100 / 100 / 8.7 / **73** | 96 / 100 / 100 / 9.7 / **81** | 84 | 38 → 24 → 72 |
+| consistentlyLate | 93 / 100 / 100 / 7.8 / **69** | 93 / 100 / 100 / 7.9 / **71** | 60 | 42 → 27 → 70 |
+| seated | 94 / 100 / 100 / 8.2 / **73** | 93 / 100 / 100 / 8.7 / **67** | 68 | 38 → 28 → 63 |
+| short | 95 / 100 / 100 / 8.6 / **73** | 92 / 100 / 100 / 8.1 / **66** | 71 | 44 → 30 → 67 |
+| leftHanded | 92 / 100 / 100 / 8.0 / **66** | 94 / 100 / 100 / 9.8 / **67** | 70 | 43 → 24 → 68 |
+
+("before" is the tree before this round with the same scripted players;
+gripHolder, wrongHand and oneController are identical to base after the fix
+because their only difference was how they toss.)
+
+**Targets vs Beginner** (contact >= 88 %, in >= 95 %, serve success >= 98 %,
+won >= 55 %): met by every variant **except the pusher, 46 % won** (3 %
+before; its serve: 0.21 re-tosses a service point, no fault, since a held
+racket only serves a toss it really touches). The pusher now reaches 95 % of its balls and rallies 21 shots a
+point, but the Beginner almost never misses a soft deep ball (its errors
+come only under pressure: running, pace, a stretch), and a racket held out
+with a 30 cm error still misses ~10 % of the time. Faster and wider blocks
+(76-79 km/h, 3.0-3.4 m deep, 2.4-3.0 m wide) and a 0.8 m/s swing threshold
+were tried: 36-51 %, inside the noise of one seed. Reaching 55 % would take
+an opponent that errs on soft balls (src/ai, not touched here).
+
+**The carry** (every frame the rig moved without your stick; base variant;
+before → glide; blink moves instantly):
+
+| | metres a ball, mean / p90 | peak speed | peak acceleration | peak jerk | brakes: max, frames over 6 m/s^2 | arrived before the ball | recovery m a point |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vs Beginner | 1.07 / 2.21 → 0.92 / 1.95 | 3.50 → **3.00** m/s | 6.0 → **4.0** m/s^2 | 2448 → **51** m/s^3 | 28 m/s^2, 38 476 frames (the stop chattering on and off with a still hand) → **4.7**, **0** | 100 % → 91 % | 3.9 → 2.4 |
+| vs Club | 2.16 / 4.00 → 1.53 / 3.47 | 3.50 → 3.50 | 6.0 → 5.5 | 2448 → 75-187 | 28, 32 072 → 5.6, 0 | 56 % → 72 % | 4.7 → 1.2 |
+
+Every variant vs Beginner: peak 3.00 m/s, 4.0 m/s^2, brakes at most 4.8
+m/s^2, no frame over 6; jerk 49-51 m/s^3, except driftStick's 312 from the
+stick's own drift in the ~2 s before XRInput has learned it (a 0.06 m/s
+creep, the stick's motion, not Auto-move's). Against Club the jerk reaches
+75-187 m/s^3 where the 3.5 m/s cap clips an urgent plan. "Arrived" counts a
+carry as late if it was still moving 0.05 s before the ball reached the
+spot (the zone still takes most of those balls).
+
+**The price: Club.** The gentle carry gets the novice to fewer of Club's
+balls (it won 43 % with the old 6 m/s^2 stop-start carry, 19-30 % now, the
+balls it cannot reach are "no swing"). The blink style covers them all
+(63-72 % won, every variant) with no motion at all, but nobody has seen a
+blink every ball in a headset. Both are one row away: Body & movement ›
+Auto-move (Easy only · Easy only, blink · Easy & Assisted · Easy &
+Assisted, blink · Off).
+
+### Diagnostics (`src/game/diag.js`, for the pause menu's Session report)
+
+Fed by this round's code, never allocating per frame (integer counts; the
+samples once a contact, a carry or a point): `toss.trigger`, `toss.grip`,
+`toss.racketHand`, `toss.lift`, `toss.blocked` + `toss.blockedWhy`
+(`racketHand` on Light / Simulation, `wait` in a menu or fade, `spawning`,
+`noPose`), `toss.prompt`, `toss.unhit`, `serve.hit`, `contact.zone` /
+`block` / `touch` (the bunt; off Easy every contact) / `early` / `late` /
+`carried`, `miss.noSwing` / `slow` / `backward` / `early` / `late` / `far`
+with `miss.lateMs`, `miss.earlyMs`, `miss.gapCm` (`easyHit.js`
+`MissTracker`: a ring of the racket's body-relative speed and direction and
+the ball's distance from it, judged round the moment the ball was nearest
+your hitting spot; every opponent ball you did not return gets exactly one,
+tested), `swing.speed`, `snap.cm`, `automove.carries` / `arrived` / `late`
+/ `stickCancel` / `brakes` / `blinks` / `outOfReach`, `automove.metres`,
+`pad.left.rest` / `pad.right.rest` ("trigger/grip/stick" rests, written
+when one moves a hundredth), `track.regains`, `track.emulatedFrames`,
+`track.switchKept`.
+
+### Settings
+
+`autoMove` keeps 'auto' (Easy only) and 'on' (Easy and Assisted), both the
+glide, and 'off'; it gains 'autoBlink' and 'onBlink' (the same with the
+blink). One row, no new key, nothing to migrate (`settings.js`); the Body &
+movement page keeps its 7 rows (+ note) and the default still reads "Easy
+only".
+
+### Costs
+
+0 B a frame for the glide (a new plan allocates ~2 KB once a ball), the
+miss tracker and the body velocity; XRInput's rests and dead zone add
+nothing (their doubles cross through a typed array: the 56 B a frame of
+the test harness's `update()` were there before this round). The blink adds
+no mesh, texture or program.
+
+### Tests
+
+`test/easy5b.test.js` (15: one per finding, Auto-move twice, the session
+report's counts and the miss reasons, the allocations). Updated:
+`test/easy.test.js` (a held-out racket blocks, a hanging one does not; the
+overhead serve at the new float's height; the carry stops 0.2 m short and
+none within reach; your own step measured exactly on top of the carry; the
+mid-swing test became finding 3's), `test/easyPlay.test.js` (bands for
+the gentle carry: reach 85 %, Club 18 %; a blink cell vs Club >= 40 %),
+`test/settings.test.js` (the five Auto-move values).
+`tools/xr-emu.mjs --only easy`: the novice holds the grip throughout and
+takes the racket back early; the trigger must toss through the real
+XRInput with the grip held, the float must stay within 35 deg, the carry
+must arrive with no stick cancel (the driver now sends the grips and the
+racket hand's trigger; the freeze on the first toss is set before the
+session starts, as the novice serves within a second; a serve that never
+comes prints what the game was waiting for).
+
+### What a real first-timer will still trip over
+
+1. **Being carried, now gently, still being carried.** Peaks of 3 m/s and
+   4 m/s^2, no stops harder than 5 m/s^2, ~0.9 m a ball: far gentler than
+   before, still unfelt by anyone. Against Club the glide arrives late
+   for a third of the balls. Ask: does the glide feel smooth or floaty;
+   does a blink every ball feel better or worse?
+2. **The pusher.** A timid player who only holds the racket out now
+   returns almost everything (95 %), deep and away from the opponent, but
+   loses most points to a Beginner that never misses a soft ball. Whether
+   that feels like playing or like a wall is a question for the owner.
+3. **The float in view.** The toss now hangs just above eye level 0.75 m in
+   front. An overhead swing still serves it, but a player who learned the
+   high Assisted toss may swing over it.
+4. **Timing still decides.** The misses that remain vs the Beginner are
+   swings 150+ ms early or late, and balls a gentle carry did not reach.
+   The Session report's `miss.*` counts are there to tell which, on a
+   real headset.

@@ -383,11 +383,13 @@ test('Auto-move: after the opponent hits you are carried (eased, capped) to wher
       let swungAt = -1;
       let fedAt = -1;
       let startX = NaN;
+      let rigX0 = NaN;
       for (let i = 0; i < 72 * 12; i++) {
         const k = fedAt >= 0 ? i - fedAt : -1; // frames since the feed
         if (k === 1) {
           shell.rig.position.x -= away * (hand === 'left' ? -1 : 1); // (off to one side of where the feed went: a carry is needed)
           startX = shell.headWorld(V()).x;
+          rigX0 = shell.rig.position.x;
         }
         const stick = stickAt >= 0 && k >= stickAt && k < stickAt + 5 ? { x: 0.6, y: 0 } : { x: 0, y: 0 };
         const xr = xrFrameFor(game, stick, hand);
@@ -412,7 +414,7 @@ test('Auto-move: after the opponent hits you are carried (eased, capped) to wher
           break;
         }
       }
-      return { game, shell, maxV, carried, comfort, head: moved, swungAt, startX };
+      return { game, shell, maxV, carried, comfort, head: moved, swungAt, startX, rigDX: shell.rig.position.x - rigX0 };
     };
     const r = run();
     assert.ok(r.comfort, `${hand}: a comfortable spot for the feed`);
@@ -433,8 +435,8 @@ test('Auto-move: after the opponent hits you are carried (eased, capped) to wher
     // (and already near the spot: no carry at all, the ball comes within reach)
     assert.equal(run({ away: 0 }).carried, 0, 'within reach: not carried');
     // (where you ended = where you were + what the rig carried you + your own step: it is not undone)
-    const own = st.head.x - st.startX - st.shell._auto.cx;
-    assert.ok(Math.abs(own - 0.4) < 0.02 && st.shell._auto.cx * (hand === 'left' ? -1 : 1) > 0.5, `${hand}: your step stays yours (${own.toFixed(2)} m of your own on top of ${st.shell._auto.cx.toFixed(2)} carried)`);
+    const own = st.head.x - st.startX - st.rigDX;
+    assert.ok(Math.abs(own - 0.4) < 0.02 && st.rigDX * (hand === 'left' ? -1 : 1) > 0.5, `${hand}: your step stays yours (${own.toFixed(2)} m of your own on top of ${st.rigDX.toFixed(2)} carried)`);
     // Assisted: off unless asked; Simulation never
     assert.equal(run({ assist: 'full' }).carried, 0);
     const full = run({ assist: 'full', autoMove: 'on' });

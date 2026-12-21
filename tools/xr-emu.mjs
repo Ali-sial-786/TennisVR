@@ -546,20 +546,34 @@ const SCENARIOS = {
       d.script = false;
       // (round 5b: the grip held throughout, the trigger tosses; the racket taken back early, while carried)
       d.makePlayer = (o) => new m.NoviceHuman({ ...o, sloppy: { ...m.NOVICE_VARIANTS.gripHolder.sloppy, ...m.NOVICE_VARIANTS.earlyPrep.sloppy } });
+      // (freeze on its first toss, as it rises: it comes within a second of the session, before the checks
+      // below are done; a state, not an event: an event from before the session's start-up could be stale)
+      d.freezeWhen = (t) => !!t.game && t.game.nearIsHuman && t.game.state === 'toss' && t.game.server === 'near' && t.game._hang.phase === 'rise';
     }));
     await P.enterVR();
     checkSession('easy session', await P.facts());
     const style = await P.ev(() => ({ assist: window.__tvr.game.assist, setting: window.__tvr.settings.assist, novice: !!window.__xremu.robot.novice }));
     assert(style.assist === 'easy' && style.novice, `easy: the session plays ${JSON.stringify(style)}`);
     // the serve: a trigger press, the toss floats
-    await P.freezeOn(`(e) => e.type === 'toss' && e.by === 'near'`);
+    await P.waitFor(`(t) => !!t.pausedOn`, Number(process.env.XREMU_TOSS_WAIT) || 600000).catch(async (err) => {
+      // what the game was waiting for (the serve never came)
+      const st = await P.ev(() => {
+        const t = window.__tvr;
+        const g = t.game;
+        const off = t.input.hands[t.settings.hand === 'left' ? 'right' : 'left'];
+        const r = window.__xremu.robot;
+        return { state: g.state, server: g.server, spawned: g.spawned, armed: g.toss.armed, holding: g.toss.holding, paused: g.paused, menu: t.menu.isOpen, spawnPhase: t.xrShell.spawnPhase, off: off && { trigger: off.trigger, squeeze: off.squeeze, raw: [off.rawTrigger, off.rawSqueeze], rest: off.rest }, serve: r && r.serve, time: g.time, calls: t.calls.slice(-5), diag: t.diag.snapshot().counts };
+      });
+      throw new Error(`${err.message}; the game: ${JSON.stringify(st)}`);
+    });
     const toss = await P.ev(() => {
       const t = window.__tvr;
       const off = t.input.hands[t.settings.hand === 'left' ? 'right' : 'left'];
-      return { hang: t.game._hang.phase, v: t.game.ball.state.velocity.toArray(), gripHeld: !!(off && off.buttons.squeeze), byTrigger: t.diag.get('toss.trigger') };
+      return { hang: t.game._hang.phase, v: t.game.ball.state.velocity.toArray(), gripHeld: !!(off && off.buttons.squeeze), by: t.game.toss.lastButton };
     });
     await P.resume();
-    await P.freezeWhen(`(t) => t.game._hang.phase === 'float' && t.game.ball.state.position.y < t.game._hang.contactY + 0.1`);
+    // (as it starts to float, at its apex: the highest it gets in view; a clumsy swing may serve it soon after)
+    await P.freezeWhen(`(t) => t.game._hang.phase === 'float'`);
     const fl = await P.ev(() => {
       const t = window.__tvr;
       const b = t.game.ball.state.position;
@@ -570,7 +584,7 @@ const SCENARIOS = {
     await P.shot('30-easy-floating-toss', `Easy: the toss floats down at ${(-fl.vy).toFixed(2)} m/s, ${fl.y.toFixed(2)} m up, green ("swing now": ${fl.cue.toFixed(2)})`);
     await P.resume();
     assert(toss.hang === 'rise' && Math.abs(fl.vy) < 1 && fl.cue > 0.5, `easy: the toss ${JSON.stringify(toss)} floated ${JSON.stringify(fl)}`);
-    assert(toss.gripHeld && toss.byTrigger >= 1, `easy: the trigger tossed with the grip held (${JSON.stringify(toss)})`);
+    assert(toss.gripHeld && toss.by === 'trigger', `easy: the trigger tossed with the grip held (${JSON.stringify(toss)})`);
     assert(fl.elevationDeg <= 35, `easy: the float ${fl.elevationDeg.toFixed(0)} deg above the horizon`);
     await P.freezeOn(`(e) => e.type === 'hit' && e.human && e.serve`, 600000);
     const sv = await P.ev(() => ({ kmh: window.__tvr.game.ball.state.velocity.length() * 3.6, shot: window.__tvr.game.lastAssist && window.__tvr.game.lastAssist.shot }));

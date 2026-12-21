@@ -876,7 +876,7 @@ export class TennisGame {
     const side = this.hand === 'left' ? -1 : 1;
     // a ball going out (not yet bounced): only a deliberate swing plays it, and a touch only with the real ball
     const out = !toss && this._outBound && !!this.referee && this.referee.bounces === 0;
-    let c = this.easy.test(this, dt, ball.state, _acc, this.racket, this.headWorld, _look, side, 1, C, out);
+    let c = this.easy.test(this, dt, ball.state, _acc, this.racket, this.headWorld, _look, side, 1, C, out, !toss);
     if (!c && out) return sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
     if (!c && (!toss || this._hang.phase === 'float')) {
       c = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this.assistCfg, _sweepOpts));

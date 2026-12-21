@@ -112,7 +112,7 @@ export function playCell(opts = {}) {
     shotKinds: {}, // the Play style's shot kinds (assist.assistShot: ground / volley / smash / serve) and serve kinds
     windowJumps: [], // how far the ball was moved to the strings for them (m)
     snaps: [], // Easy: how far the strings were from the ball at its contacts (m: the drawn ball's ease)
-    contactKinds: {}, // Easy: zone / late / early / pending / bunt
+    contactKinds: {}, // Easy: zone / late / early / bunt / block
     autoMoveM: 0, // m Auto-move carried the player
     autoMoveMax: 0, // m/s its fastest
     frames: 0,
@@ -228,7 +228,7 @@ export function playCell(opts = {}) {
           }
           if (la && la.snap !== undefined && game.assist === 'easy') S.snaps.push(la.snap);
           if (la && game.assist === 'easy') {
-            const k = la.kind === 'bunt' ? 'bunt' : la.shift < 0 ? 'late' : la.shift > 0 ? 'early' : 'zone';
+            const k = la.kind === 'bunt' || la.kind === 'block' ? la.kind : la.shift < 0 ? 'late' : la.shift > 0 ? 'early' : 'zone';
             S.contactKinds[k] = (S.contactKinds[k] || 0) + 1;
           }
           if (lastFar) S.contactDelay.push(game.time - lastFar.time);

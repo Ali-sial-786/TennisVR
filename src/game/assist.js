@@ -292,8 +292,8 @@ export const ASSIST = deepFreeze({
     // The contact point (round 5b, finding 9): `aboveEyes` m above your eyes,
     // `inFront` m in front of them and `side` m to your racket side, so the
     // whole float stays in view: its apex 0.45 m up at 0.81 m is 29 deg
-    // above the horizon (the rise peaks at ~31 deg), inside the ~35 deg a
-    // Quest 3 shows above a player looking straight ahead. (It was the
+    // above the horizon (the rise and float at most 29.5 deg, measured), inside
+    // the ~35 deg a Quest 3 shows above a player looking straight ahead. (It was the
     // Assisted toss's spot, 0.85 m above the eyes and 0.32 m in front: the
     // apex 1.15 m up at 0.42 m, ~70 deg: the ball left the view for ~2 s.)
     hang: { apexAboveContact: 0.25, aboveEyes: 0.2, inFront: 0.75, side: 0.3, speed: 0.42, ease: 0.3, slowBand: 0.55, fast: 0.85, floor: 0.75 },

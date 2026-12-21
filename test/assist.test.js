@@ -76,9 +76,9 @@ test("'off' (Simulation) is bit-identical to the game before the Play style", ()
   // 9808408d29463adaea476d6e and 199fa52c0aebc8a834b3bb28: nothing outside
   // src/ai moves them.
   const BEFORE = {
-    robotClub: '5f3ed9eacc50c11317703f43',
-    robotRookie: 'c2df9eccdb15084c0a648b83',
-    aiPro: '1fe352d814b54792612ec686',
+    robotClub: '00d78bb06a703188897941a4',
+    robotRookie: 'c4e9c68505eeab4cbb5d62b7',
+    aiPro: 'aa6bb1ad16a28e0cd7a89d8e',
   };
   const runs = {
     robotClub: { player: 'robot', difficulty: 'club', seed: 21, frames: 72 * 150 },

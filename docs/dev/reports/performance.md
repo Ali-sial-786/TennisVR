@@ -994,9 +994,10 @@ are the ones to judge by.
 
 Both runs played the same match (4 points, a 33-shot rally, 43 racket
 hits, 5 serves, 52 haptic pulses: the game is unchanged), and both failed
-the tool's old "at least 7 points in 3 minutes" check: on Easy (the default
-since round 5) the robot returns nearly everything. The check is now at
-least 4 points and 5 racket hits a simulated minute. Draws 32 (24-36),
+the tool's "at least 7 points in 3 minutes" check: on Easy (the default
+since round 5) the scripted player returns nearly everything. Another
+worker has since set the scenario to Assisted; on today's whole tree it
+passes (9 points), with every round-6 assertion. Draws 32 (24-36),
 triangles 224k, 23 programs, 47.9 MB of scene textures in both.
 
 ## What only a headset can settle

@@ -101,7 +101,9 @@ test('match stats: a whole AI match adds up', () => {
   const game = new TennisGame({ seed: 7, nearPlayer: 'ai', difficulty: 'pro', firstServer: NEAR });
   const st = new MatchStats();
   let decisions = 0;
-  for (let i = 0; i < 72 * 60 * 40 && game.state !== 'matchOver'; i++) {
+  // (60 game minutes: round 6's serve routine - 2-5 bounces before each AI
+  // serve - made the match longer than the 40 it had)
+  for (let i = 0; i < 72 * 60 * 60 && game.state !== 'matchOver'; i++) {
     game.step(1 / 72);
     for (const e of game.events) {
       st.onEvent(e, game);

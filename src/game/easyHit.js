@@ -36,6 +36,25 @@
 // shank. Without a swing nothing happens here; the game's ordinary sweep
 // (with a bigger ball) then bunts back a ball that meets the racket.
 //
+// Round 5b (docs/dev/reports/easy-mode.md):
+//   - every racket speed here is RELATIVE TO YOUR BODY (RacketRig
+//     bodyPointVelocity: the world velocity minus the rig's own motion: the
+//     stick, Auto-move's carry, a smooth turn; your real steps stay in it).
+//     In the world, being carried at 2 m/s with a still hand was a swing (a
+//     ball hit with no swing, its direction from the carry) and a real swing
+//     while carried backward could cancel out;
+//   - a swing is C.minSwing (1 m/s): a gentle push counts;
+//   - a block: no swing, but the racket held out (its head above your hip, or
+//     in front of you) and the ball passing through the hand / racket part of
+//     the zone, or the ball within C.blockStrings of the head centre however
+//     the racket hangs: hit back as the bunt (deep, safe). A racket hanging
+//     at your side while you stand still blocks nothing further away;
+//   - a ball going out (outBound: its predicted bounce over C.outMargin out)
+//     is only played by a deliberate swing (C.deliberate m/s, mostly toward
+//     the net), never blocked;
+//   - MissTracker: for each opponent ball, enough of what your racket did to
+//     say why a ball you did not return got past (the session report).
+//
 // The ball's past comes from a ring buffer the game fills after each step
 // (record), its future from game.ballFutureBuffered (the landing prediction,
 // the hanging toss, else its present acceleration; the time in FUTURE_T[0]).
@@ -77,6 +96,7 @@ const F_TOP = 14; // the zone's top (head + overHead)
 const F_TR = 15; // _ballAt's time after the frame's start
 const F_GAP = 16; // _gap's result
 const F_VB = 17; // the ball's speed
+const F_G1 = 18; // _gap's hand / racket part alone (the block)
 
 // racketPhysics.screwPoseAt at tau = k / K into _p, _q, without a double
 // crossing a call (k, K are small integers).
@@ -137,8 +157,9 @@ export class EasyHit {
     this._zoneEnd = HEAD_CENTER_Y + 0.12; // the zone's head end on the racket (setZone)
     this._hotUntil = -1; // the last swing still counts until this game time (its follow-through)
     this._hotV = new THREE.Vector3(); // ... with its fastest head velocity
-    this.counts = { zone: 0, late: 0, early: 0, pending: 0 }; // contacts by how they were made (tests, stats)
+    this.counts = { zone: 0, late: 0, early: 0, pending: 0, block: 0 }; // contacts by how they were made (tests, stats)
     this.lastGap = Infinity; // the zone's smallest gap this frame with the ball as it is (tests, tuning)
+    this._gb = new Float64Array(KMAX + 1); // the block's gap at each sub-step
   }
 
   // the zone's head end in racket coordinates, from the table
@@ -252,6 +273,7 @@ export class EasyHit {
     ez = pz - (sz + u * dz);
     const g2 = Math.sqrt(ex * ex + ey * ey + ez * ez) - C.armR;
     f[F_GAP] = g1 < g2 ? g1 : g2;
+    f[F_G1] = g1;
   }
 
   // Is _bp a ball the zone may take: from the shin to above the head, and
@@ -285,9 +307,10 @@ export class EasyHit {
   // its acceleration; racket: RacketRig (prevPose -> pose this frame); head:
   // head world position; look: horizontal forward (unit); side: +1 with the
   // racket in the right hand; away: +1 when moving away from the net is +z
-  // (the near player); C: ASSIST.easy.contact.
+  // (the near player); C: ASSIST.easy.contact; outBound: the ball is going
+  // out by more than C.outMargin (see the header).
   // Returns null or a contact (see _make).
-  test(game, dt, ball, acc, racket, head, look, side, away, C) {
+  test(game, dt, ball, acc, racket, head, look, side, away, C, outBound = false) {
     const f = this._f;
     f[F_T0] = game.time - dt;
     f[F_DT] = dt;
@@ -300,24 +323,30 @@ export class EasyHit {
     f[F_SX] = head.x - look.z * side * 0.18 - look.x * 0.05;
     f[F_SX + 1] = head.y - 0.25;
     f[F_SX + 2] = head.z + look.x * side * 0.18 - look.z * 0.05;
-    // this frame's head speed and the swing test
+    // this frame's head speed (relative to your body) and the swing test
     _hc.set(0, HEAD_CENTER_Y, 0).applyMatrix4(racket.pose.matrix);
-    racket.pointVelocity(_hc, _hv);
+    if (racket.bodyPointVelocity) racket.bodyPointVelocity(_hc, _hv);
+    else racket.pointVelocity(_hc, _hv);
     const speed = _hv.length();
     this.headSpeed = speed;
     // a swing, or the follow-through of one (C.follow s after it slowed: an
-    // early swing still meets a ball that comes to the racket just after)
-    const now = speed >= C.minSwing && _hv.z * away <= C.backward * speed;
+    // early swing still meets a ball that comes to the racket just after);
+    // a ball going out: only a deliberate one
+    const deliberate = speed >= C.deliberate && -_hv.z * away >= 0.5 * speed;
+    const now = speed >= C.minSwing && _hv.z * away <= C.backward * speed && (!outBound || deliberate);
     if (now) {
       if (game.time > this._hotUntil + dt) this._hotV.copy(_hv); // a new swing
       else if (_hv.lengthSq() > this._hotV.lengthSq()) this._hotV.copy(_hv);
       this._hotUntil = game.time + C.follow;
     }
-    const follow = !now && game.time <= this._hotUntil;
+    const hv = this._hotV;
+    const hs = hv.length();
+    const follow = !now && game.time <= this._hotUntil && (!outBound || (hs >= C.deliberate && -hv.z * away >= 0.5 * hs));
     this.swinging = now || follow;
     if (follow) _hv.copy(this._hotV); // its pace and direction: the swing's
     this.lastGap = Infinity;
-    if (!this.swinging && !this.pending && this.earlyUntil < 0) return null;
+    const blockable = !this.swinging && speed < C.minSwing && !outBound && !!C.block; // (held: a take-back is not a block)
+    if (!this.swinging && !this.pending && this.earlyUntil < 0 && !blockable) return null;
     // a ball nowhere near (the window included)
     const bv = ball.velocity;
     const vb = bv.length();
@@ -468,7 +497,60 @@ export class EasyHit {
       }
       this._lastD = dmin;
     }
+    if (blockable && !this.pending && this.earlyUntil < 0) return this._block(game, ball, acc, racket, head, away, C, speed);
     return null;
+  }
+
+  // The block (see the header): no swing, the racket held out and the ball
+  // through its part of the zone, or the ball at the strings. Taken at the
+  // closest approach inside this frame (still closing at its end: next frame).
+  _block(game, ball, acc, racket, head, away, C, speed) {
+    const f = this._f;
+    const K = f[F_K];
+    const H = this._H;
+    const dt = f[F_DT];
+    const held = H[K * 3 + 1] >= head.y - C.hipBelowEyes || (head.z - H[K * 3 + 2]) * away >= C.inFront;
+    const gb = this._gb;
+    let best = Infinity;
+    let kb = -1;
+    const r2 = C.blockStrings;
+    for (let k = 0; k <= K; k++) {
+      f[F_TR] = (k / K) * dt;
+      this._ballAt(game, ball, acc);
+      if (f[F_OK] < 1 || !this._takeable(C)) {
+        gb[k] = Infinity;
+        continue;
+      }
+      const dx = _bp.x - H[k * 3];
+      const dy = _bp.y - H[k * 3 + 1];
+      const dz = _bp.z - H[k * 3 + 2];
+      let g = Math.sqrt(dx * dx + dy * dy + dz * dz) - r2;
+      if (held) {
+        this._gap(k, C);
+        const g1 = f[F_G1] - C.blockGrow;
+        if (g1 < g) g = g1;
+      }
+      gb[k] = g;
+      if (g < best) {
+        best = g;
+        kb = k;
+      }
+    }
+    if (best > 0 || kb === K) return null; // not in reach, or still closing
+    let tau = kb / K;
+    if (kb > 0) {
+      const a = gb[kb - 1];
+      const b = gb[kb];
+      const c = gb[kb + 1];
+      const den = a - 2 * b + c;
+      if (den > 1e-12 && den < Infinity) tau += (0.5 * (a - c)) / den / K;
+    }
+    tau = tau >= 0 ? (tau > 1 ? 1 : tau) : 0;
+    this.counts.block++;
+    const c = this._make(ball, acc, racket, tau, 0, null, speed);
+    c.assist.block = true;
+    c.assist.kind = 'block';
+    return c;
   }
 
   // The racket's hand, zone end and head centre at K + 1 sub-steps of the
@@ -523,7 +605,7 @@ export class EasyHit {
     const racketQuaternion = _q.clone();
     const racketMatrix = new THREE.Matrix4().compose(_p, _q, ONE);
     _hc.set(0, HEAD_CENTER_Y, 0).applyMatrix4(racketMatrix);
-    const vel = headV ? headV.clone() : racket.pointVelocity(_hc, new THREE.Vector3());
+    const vel = headV ? headV.clone() : racket.bodyPointVelocity ? racket.bodyPointVelocity(_hc, new THREE.Vector3()) : racket.pointVelocity(_hc, new THREE.Vector3());
     // the ball, where it is at that instant
     const t = tau * dt;
     const p = ball.position;
@@ -556,5 +638,140 @@ export class EasyHit {
       headVelocity: vel, // the swing at the contact (the pace and the direction come from it)
       assist: { kind: 'swing', zone: true, side: face, headSpeed: Math.max(speed, vel.length()), shift, snap: snap.length(), snapVector: snap, converted: false },
     };
+  }
+}
+
+// ------------------------------------------------------------ miss tracker
+//
+// Why a ball you did not return got past you (round 5b, the session report:
+// diag 'miss.*'). From the opponent's hit until your return or the point's
+// end, each frame (frame(): numbers only, into typed arrays) keeps your
+// racket head's speed relative to your body, whether it moved toward the net
+// or away (a take-back), and how far the ball was from it, in a ring of the
+// last MISS.ring frames; and when the ball was nearest your hitting spot
+// (0.55 m to your racket side, 0.32 m in front, chest height). A ball you
+// failed to return is then exactly one of (looking at MISS.before s before
+// that moment to MISS.after s after it):
+//   noSwing   the racket hardly moved (under MISS.still m/s)
+//   slow      it moved, never as fast as a swing (C.minSwing)
+//   backward  as fast as a swing, but only away from the net
+//   early     the swing's fastest moment more than MISS.window s before the ball got there (miss.earlyMs)
+//   late      ... after it (miss.lateMs)
+//   far       in time, or the racket held out still (under C.minSwing within
+//             MISS.held s of the ball, and nothing faster than MISS.swing
+//             before), but the ball never came into the zone (miss.gapCm:
+//             how far outside the head's radius it stayed)
+export const MISS = Object.freeze({ still: 0.5, window: 0.15, before: 0.7, after: 0.3, held: 0.12, swing: 3, ring: 160, spotSide: 0.55, spotAhead: 0.32, spotBelow: 0.6 });
+
+const M_ON = 0;
+const M_DBALL = 1;
+const M_TBALL = 2;
+const M_N = 3; // samples in the ring
+const M_I = 4; // next write
+
+export class MissTracker {
+  constructor() {
+    this._m = new Float64Array(5);
+    this._r = new Float64Array(MISS.ring * 4); // t, speed, +1 forward / -1 backward, ball <-> racket head (m)
+    this.last = ''; // the last classification (tests)
+  }
+
+  // a new opponent ball
+  begin() {
+    const m = this._m;
+    m[M_ON] = 1;
+    m[M_DBALL] = Infinity;
+    m[M_TBALL] = -1;
+    m[M_N] = 0;
+    m[M_I] = 0;
+  }
+
+  end() {
+    this._m[M_ON] = 0;
+  }
+
+  get active() {
+    return this._m[M_ON] > 0;
+  }
+
+  // One frame: t game time; v the racket head's velocity relative to your
+  // body; r its position; ball, head (world); side +1 right-handed; away +1
+  // for the near player.
+  frame(t, v, r, ball, head, side, away) {
+    const m = this._m;
+    if (m[M_ON] < 1) return;
+    const sp = v.length();
+    const i = m[M_I] * 4;
+    const R = this._r;
+    R[i] = t;
+    R[i + 1] = sp;
+    R[i + 2] = v.z * away > 0.6 * sp ? -1 : 1;
+    const bx = ball.x - r.x;
+    const by = ball.y - r.y;
+    const bz = ball.z - r.z;
+    R[i + 3] = Math.sqrt(bx * bx + by * by + bz * bz);
+    m[M_I] = (m[M_I] + 1) % MISS.ring;
+    if (m[M_N] < MISS.ring) m[M_N]++;
+    // the ball on your side: nearest your hitting spot when?
+    if (ball.z * away > 0) {
+      const dx = ball.x - (head.x + side * MISS.spotSide);
+      const dy = ball.y - (head.y - MISS.spotBelow);
+      const dz = ball.z - (head.z - away * MISS.spotAhead);
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d < m[M_DBALL]) {
+        m[M_DBALL] = d;
+        m[M_TBALL] = t;
+      }
+    }
+  }
+
+  // The ball got past you: count its one reason (and its sample) into diag.
+  // minSwing (m/s); zoneR: the zone's radius at the head (m).
+  classify(diag, minSwing, zoneR) {
+    const m = this._m;
+    if (m[M_ON] < 1) return '';
+    m[M_ON] = 0;
+    const R = this._r;
+    const n = m[M_N];
+    const tb = m[M_TBALL];
+    let any = 0;
+    let fwd = 0;
+    let tf = -1;
+    let back = 0;
+    let gap = Infinity;
+    let atBall = 0; // the speed round the ball's moment (a racket held out still there)
+    for (let k = 0; k < n; k++) {
+      const i = ((m[M_I] - 1 - k + MISS.ring) % MISS.ring) * 4;
+      const t = R[i];
+      if (tb >= 0 && (t < tb - MISS.before || t > tb + MISS.after)) continue;
+      const sp = R[i + 1];
+      if (sp > any) any = sp;
+      if (R[i + 2] < 0) {
+        if (sp > back) back = sp;
+      } else if (sp > fwd) {
+        fwd = sp;
+        tf = t;
+      }
+      if (R[i + 3] < gap) gap = R[i + 3];
+      if (tb >= 0 && t >= tb - MISS.held && t <= tb + MISS.held && sp > atBall) atBall = sp;
+    }
+    let k;
+    if (any < MISS.still) k = 'miss.noSwing';
+    else if (fwd < minSwing) k = back >= minSwing ? 'miss.backward' : 'miss.slow';
+    else if (tb >= 0 && atBall < minSwing && fwd < MISS.swing) k = 'miss.far'; // held out, still: the ball passed out of its reach
+    else {
+      const off = tb >= 0 ? tf - tb : 0;
+      if (off < -MISS.window) {
+        k = 'miss.early';
+        diag.sample('miss.earlyMs', -off * 1000);
+      } else if (off > MISS.window) {
+        k = 'miss.late';
+        diag.sample('miss.lateMs', off * 1000);
+      } else k = 'miss.far';
+    }
+    if (k === 'miss.far' || k === 'miss.noSwing' || k === 'miss.slow') if (gap < Infinity) diag.sample('miss.gapCm', Math.max(0, gap - zoneR) * 100);
+    diag.count(k);
+    this.last = k;
+    return k;
   }
 }

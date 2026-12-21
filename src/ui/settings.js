@@ -74,8 +74,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   backhand: 'one',
   sidestep: false,
   // Auto-move (round 5, src/game/humanShell.js): the game carries you to
-  // where the opponent's ball will be comfortable to hit and back after your
-  // shot. 'auto': on with Easy only; 'on': on Easy and Assisted; 'off'.
+  // where the opponent's ball will be comfortable to hit and part of the way
+  // back after your shot. 'auto': on with Easy only; 'on': on Easy and
+  // Assisted; 'off'. Round 5b adds how it moves you, in the same setting (one
+  // menu row, no new key, nothing to migrate: 'auto' and 'on' keep their
+  // meaning and glide): 'autoBlink' / 'onBlink' are the same with a blink (a
+  // short fade to dark, an instant move, a fade back) instead of the glide.
   autoMove: 'auto',
   splitCue: false,
   eyeHeight: 0,
@@ -219,7 +223,9 @@ export const SETTING_OPTIONS = Object.freeze({
     label: 'Auto-move',
     choices: [
       { value: 'auto', label: 'Easy only' },
+      { value: 'autoBlink', label: 'Easy only, blink' },
       { value: 'on', label: 'Easy & Assisted' },
+      { value: 'onBlink', label: 'Easy & Assisted, blink' },
       { value: 'off', label: 'Off' },
     ],
   },
@@ -350,7 +356,7 @@ export function loadSettings(opts = {}) {
   } catch {
     stored = null; // bad JSON or storage blocked: defaults
   }
-  if (stored && typeof stored === 'object' && stored.v !== SETTINGS_VERSION) stored = migrate(stored);
+  if (stored && typeof stored === 'object' && storedVersion(stored) !== SETTINGS_VERSION) stored = migrate(stored);
   const settings = validateSettings(stored);
   Object.assign(settings, queryOverrides(search));
   return settings;
@@ -364,9 +370,20 @@ export function loadSettings(opts = {}) {
 // choice of Club or a 0° tilt is kept, and a v4 player's Light or
 // Simulation too.
 const MIGRATE_V1 = Object.freeze({ difficulty: 'club', gripPitchDeg: 0, gripOffsetMm: 0 });
+// The stored version as a number: a hand-edited or older writer's "4" is 4,
+// anything unreadable is version 1.
+function storedVersion(stored) {
+  const v = typeof stored.v === 'string' && stored.v.trim() !== '' ? Number(stored.v) : stored.v;
+  return Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1;
+}
 function migrate(stored) {
   const out = { ...stored };
-  const v = Number.isFinite(stored.v) ? stored.v : 1;
+  const v = storedVersion(stored);
+  // the Play style as the table spells it ("FULL" is 'full'), before the steps that look at it
+  if (out.assist !== undefined) {
+    const a = validateSetting('assist', out.assist);
+    if (a !== undefined) out.assist = a;
+  }
   if (v < 2) for (const [k, old] of Object.entries(MIGRATE_V1)) if (out[k] === old) delete out[k];
   if (v < 3) delete out.assist;
   if (v < 4) delete out.recover;

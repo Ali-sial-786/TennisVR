@@ -29,7 +29,10 @@
 // `landing` predicts where the opponent's ball will bounce, a little each
 // frame, for the court ring.
 // 'off' (the default here; the settings default is 'easy') touches none of
-// it: seeded runs are bit-identical to the game before the Play style.
+// it: what is guaranteed is that seeded 'off' runs (and AI vs AI) hash the
+// same across Play-style code changes, to the values pinned in
+// test/assist.test.js (re-pinned only when the game itself is meant to
+// change, e.g. round 4's contact-time fix; the history is in that test).
 //
 // Easy ('easy', docs/dev/reports/easy-mode.md): the human's contact is the
 // swing-to-hit zone (src/game/easyHit.js: a ball within reach of a swinging
@@ -50,11 +53,12 @@ import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
 import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
 import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
-import { EasyHit, FUTURE_T } from './easyHit.js';
+import { EasyHit, FUTURE_T, MissTracker } from './easyHit.js';
 import { ServeToss } from '../player/serveToss.js';
-import { defaultBounds } from '../player/locomotion.js';
+import { defaultBounds, sReach } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
 import { LineReview } from './review.js';
+import { diag } from './diag.js';
 
 export const GAME = Object.freeze({
   maxDt: 1 / 30, // a longer frame is clamped (slow motion beats tunnelling)
@@ -153,10 +157,47 @@ const _acc = new THREE.Vector3();
 const _rv = new THREE.Vector3();
 const _spinOut = { topspin: 0, sidespin: 0, gyro: 0 };
 const _sweepOpts = {};
-const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0 };
+const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, bunt: false, opponentX: NaN };
 const _serveInfo = { server: NEAR, serveSide: 'deuce', second: false };
 const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this close to the net is a volley (the Play style's volley)
 const _assistOut = makeAssistOut();
+
+// Your serve, still waiting (round 5b; _humanToss): after `after` s with the
+// ball in your hand and nothing tossed, one line says what to press, again
+// every `every` s; and with no ball hand the toss starts `fromSide` m to
+// your off side of the eyes, `fromBelow` m below them, `fromFront` m in front.
+export const TOSS_PROMPT = Object.freeze({
+  after: 8,
+  every: 8,
+  seconds: 4,
+  easy: 'To serve: press either trigger (your index finger)',
+  sim: 'To serve: hold the ball-hand trigger, lift, let go',
+  fromSide: 0.22,
+  fromBelow: 0.45,
+  fromFront: 0.3,
+});
+const _tossProbe = new THREE.Vector3();
+const _mv = new THREE.Vector3();
+const _mr = new THREE.Vector3();
+const _ob = new THREE.Vector3();
+// the miss tracker off Easy: a "swing" (m/s) and the head's reach (m)
+const MISS_SWING = 1.0;
+const MISS_HEAD_R = 0.15;
+// your contact, by kind (the session report): Easy's zone / early / late /
+// block / touch (the bunt); off Easy every contact is a touch
+function countContact(a, easy, carried) {
+  if (carried) diag.count('contact.carried');
+  if (!easy || !a || a.bunt) diag.count('contact.touch');
+  else if (a.block) diag.count('contact.block');
+  else if (a.shift < 0) diag.count('contact.late');
+  else if (a.shift > 0) diag.count('contact.early');
+  else diag.count('contact.zone');
+}
+// a press that tossed nothing (the session report)
+function tossBlocked(why) {
+  diag.count('toss.blocked');
+  diag.set('toss.blockedWhy', why);
+}
 
 // The landing prediction for the court ring: sample intervals flown per frame
 // (1/60 s of flight each, ~8 ball sub-steps): a 1.5 s flight is ready in about
@@ -166,9 +207,10 @@ export const LANDING_BUDGET = 20;
 // Where a ball is comfortable to hit (Easy's Auto-move, game.comfort): after
 // the bounce, between knee and chest height (ideally idealY), passing `side`
 // m to your racket-hand side and `ahead` m in front of your head; of those
-// points, the one you need carrying the least to, in time (at `speed` m/s
-// on average after `react` s).
-export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.5 /* = humanShell AUTO_MOVE.speed (no import: a cycle) */, react: 0.15 });
+// points, the one you need carrying the least to, in time (Auto-move's
+// S-curve carry after `react` s: at most `speed` m/s, `accel` m/s^2, `jerk` m/s^3,
+// stopping `slack` m short; round 5b).
+export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.5, accel: 5.5, jerk: 60, slack: 0.2 /* = humanShell AUTO_MOVE speedMax, accelMax, jerkMax, slack (no import: a cycle) */, react: 0.15 });
 const _cp = new THREE.Vector3();
 const _cv = new THREE.Vector3();
 const _look = new THREE.Vector3(0, 0, -1);
@@ -221,6 +263,9 @@ export class TennisGame {
     // Easy (see the header): the swing-to-hit contact, the hanging toss, and
     // where the opponent's ball is comfortable to hit (Auto-move)
     this.easy = new EasyHit();
+    this._miss = new MissTracker(); // why an opponent's ball got past you (diag 'miss.*', every Play style)
+    this._carried = false; // Auto-move is carrying you this frame (diag 'contact.carried')
+    this._outBound = false; // Easy: the opponent's ball is going out by more than C.outMargin (its predicted bounce)
     this._hang = { phase: 'off', apex: new THREE.Vector3(), contactY: 0, t: 0 }; // 'off' | 'rise' | 'float'
     this.comfort = { ready: false, x: 0, z: 0, ballX: 0, ballY: 0, ballZ: 0, at: 0, version: 0 };
     this._comfortAsk = false; // the shell wants it (Auto-move on)
@@ -244,7 +289,11 @@ export class TennisGame {
     this._hitState = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
     this._ctxBall = { position: this.ball.state.position, velocity: this.ball.state.velocity, spin: this.ball.state.spin };
     this._ctx = { time: 0, ball: null, ballLive: false, opponentPosition: new THREE.Vector3(), phase: 'idle', canServe: false };
-    this._tossOpts = { assist: true, ideal: false, racketSide: 1, headWorld: this.headWorld, forwardDir: FORWARD, contactAboveHead: 0 };
+    this._tossOpts = { assist: true, ideal: false, hang: null, press: false, racketSide: 1, headWorld: this.headWorld, forwardDir: FORWARD, contactAboveHead: 0, racketTrigger: undefined, fallback: null };
+    this._tossPress = { off: 0, rk: 0 }; // last frame's toss triggers (their presses)
+    this._tossWait = 0; // s your serve has waited for a toss (TOSS_PROMPT)
+    this._tossPromptAt = TOSS_PROMPT.after;
+    this._tossFrom = new THREE.Vector3(); // the toss's start with no ball hand
     this.board = { version: 0, snapshot: null, names: this.names, info: '', sub: '', mode: this.mode };
     this.stats = this._freshStats();
     // line-call challenges and their review (src/game/review.js): off unless
@@ -289,7 +338,10 @@ export class TennisGame {
     if (s.swingScale !== undefined) this.swingScale = s.swingScale;
     if (s.reach !== undefined) this.reach = s.reach > 0 ? s.reach : 0;
     if (s.tossAssist !== undefined) this.tossAssist = !!s.tossAssist;
-    if (s.challenges !== undefined) this.review.enabled = !!s.challenges;
+    if (s.challenges !== undefined && !!s.challenges !== this.review.enabled) {
+      this.review.enabled = !!s.challenges;
+      this._refreshBoard(); // the score bug's pips go (or come) now
+    }
     if (s.autoReplay !== undefined) this.review.autoReplay = !!s.autoReplay;
     if (s.assist !== undefined && assistLevel(s.assist) !== this.assist) {
       this.assist = assistLevel(s.assist);
@@ -370,6 +422,11 @@ export class TennisGame {
     this._started = false;
     this.toss.disarm();
     this.lastHitBy = null;
+    // Easy's per-ball state: nothing of the old match's last ball carries over
+    this._hang.phase = 'off';
+    this._hang.t = 0;
+    this.comfort.ready = false;
+    this.easy.resetBall();
     this.board.mode = this.mode;
     this._emit({ type: 'restart', mode: this.mode });
     if (this.mode === 'rally') this._enterRallyReady(true);
@@ -587,8 +644,11 @@ export class TennisGame {
         this.headWorld.copy(human.head.position);
         this.headTracked = true;
       }
-      this.racket.update(human.racketGrip || null, dt, !!human.racketEmulated);
+      // (the rig's motion this frame: Easy's swing test and Auto-move read the racket relative to your body)
+      this.racket.update(human.racketGrip || null, dt, !!human.racketEmulated, human.rigMotion || null);
+      this._carried = !!human.carried;
       this._humanToss(dt, human);
+      if (this._miss.active && this.racket.valid) this._missFrame();
     }
 
     this._stepBall(dt, human);
@@ -598,23 +658,69 @@ export class TennisGame {
     this._tick(dt);
   }
 
+  // Your serve's toss (ServeToss). Round 5b (docs/dev/reports/easy-mode.md,
+  // findings 1-2): on Easy and Assisted either hand's trigger tosses (the
+  // racket hand's has no other job in play: the menu and the warm-up use it
+  // only while the game is paused), and with no pose of the ball hand ever
+  // (its controller asleep or flat) the toss starts beside and in front of
+  // your head; a serve still waiting TOSS_PROMPT.after s later says what to
+  // press, in one line, and again every TOSS_PROMPT.every s. Presses that
+  // toss nothing are counted for the session report (diag 'toss.blocked',
+  // 'toss.blockedWhy').
   _humanToss(dt, human) {
-    if (!(this.state === 'ready' && this.server === NEAR && this.spawned && this.toss.armed)) return;
+    // presses (rising edges) of the toss buttons, whatever the state
+    const offT = human.off ? human.off.trigger || 0 : 0;
+    const rkT = human.racketButtons ? human.racketButtons.trigger || 0 : 0;
+    const P = this._tossPress;
+    const pressOff = offT > 0.5 && P.off <= 0.5;
+    const pressRk = rkT > 0.5 && P.rk <= 0.5;
+    P.off = offT;
+    P.rk = rkT;
+    const serving = this.state === 'ready' && this.server === NEAR && this.mode !== 'rally';
+    if (!(serving && this.spawned && this.toss.armed)) {
+      if (serving && (pressOff || pressRk)) tossBlocked('spawning');
+      this._tossWait = 0;
+      this._tossPromptAt = TOSS_PROMPT.after;
+      return;
+    }
     if (human.canAct === false) {
       this.toss.resetTracking();
+      if (pressOff || pressRk) tossBlocked('wait');
       return;
     }
     // Play style: Easy = a trigger press, the ball hangs; Assisted = the ideal
     // toss, Light = the toss assist, off = the setting
     const hang = this.assistCfg && this.assistCfg.toss === 'hang' ? this.assistCfg.hang : null;
-    this._tossOpts.assist = this.assist === 'light' ? true : this.tossAssist;
-    this._tossOpts.ideal = !!(this.assistCfg && this.assistCfg.toss === 'ideal');
-    this._tossOpts.hang = hang;
-    this._tossOpts.press = !!hang;
-    this._tossOpts.racketSide = this.hand === 'right' ? 1 : -1;
-    this._tossOpts.contactAboveHead = this.reach > 0 ? contactAboveEyes(this.reach) : 0;
-    const ev = this.toss.update(dt, human.offGrip || null, human.off || NO_BUTTONS, this._tossOpts);
-    if (!ev) return;
+    const ideal = !!(this.assistCfg && this.assistCfg.toss === 'ideal');
+    const anyHand = !!hang || ideal; // Easy and Assisted: either hand's trigger
+    const side = this.hand === 'right' ? 1 : -1;
+    const O = this._tossOpts;
+    O.assist = this.assist === 'light' ? true : this.tossAssist;
+    O.ideal = ideal;
+    O.hang = hang;
+    O.press = !!hang;
+    O.racketSide = side;
+    O.contactAboveHead = this.reach > 0 && !hang ? contactAboveEyes(this.reach) : 0; // (Easy's float has its own height: in view)
+    O.racketTrigger = anyHand ? rkT : undefined;
+    // no ball hand: the ball starts at the off side of your chest, a little in front (forward is -z)
+    O.fallback = anyHand ? this._tossFrom.set(this.headWorld.x - side * TOSS_PROMPT.fromSide, this.headWorld.y - TOSS_PROMPT.fromBelow, this.headWorld.z - TOSS_PROMPT.fromFront) : null;
+    const ev = this.toss.update(dt, human.offGrip || null, human.off || NO_BUTTONS, O);
+    if (!ev) {
+      if (pressRk && !anyHand) tossBlocked('racketHand'); // Light / Simulation: the ball hand tosses
+      else if (pressOff && !human.offGrip && !this.toss.ballPosition(_tossProbe)) tossBlocked('noPose');
+      // still waiting: say what to press
+      this._tossWait += dt;
+      if (this._tossWait >= this._tossPromptAt) {
+        this._tossPromptAt += TOSS_PROMPT.every;
+        diag.count('toss.prompt');
+        this._emit({ type: 'call', text: anyHand ? TOSS_PROMPT.easy : TOSS_PROMPT.sim, sub: '', tone: 'info', seconds: TOSS_PROMPT.seconds, prompt: true });
+      }
+      return;
+    }
+    this._tossWait = 0;
+    this._tossPromptAt = TOSS_PROMPT.after;
+    const b = this.toss.lastButton;
+    diag.count(b === 'racket' ? 'toss.racketHand' : b === 'grip' ? 'toss.grip' : b === 'lift' ? 'toss.lift' : 'toss.trigger');
     this.ball.launch(ev.position, ev.velocity, ZERO);
     this._launched();
     if (ev.hang) {
@@ -631,9 +737,31 @@ export class TennisGame {
     this._emit({ type: 'toss', by: NEAR, drop: !!ev.drop, assisted: !!ev.assisted, ideal: !!ev.ideal, hang: !!ev.hang, position: ev.position.clone(), velocity: ev.velocity.clone() });
   }
 
+  // Easy: is the opponent's ball (its predicted first bounce) going out by
+  // more than C.outMargin? Then only a deliberate swing plays it (easyHit.js).
+  _outBoundCheck() {
+    const C = this.assistCfg && this.assistCfg.contact.zone ? this.assistCfg.contact : null;
+    const r = this.referee;
+    if (!C || !r || this.state !== 'live') {
+      this._outBound = false;
+      return;
+    }
+    _ob.set(this.landing.x, 0, this.landing.z);
+    const m = r.phase === 'serveFlight' ? lineMargin(_ob, { service: { server: r.server, serveSide: r.serveSide } }) : lineMargin(_ob, { side: NEAR });
+    this._outBound = m < -C.outMargin;
+  }
+
+  // One frame of the miss tracker (see easyHit.js MissTracker).
+  _missFrame() {
+    this.racket.bodyHeadVelocity(_mv);
+    this.racket.headCenter(_mr);
+    this._miss.frame(this.time, _mv, _mr, this.ball.state.position, this.headWorld, this.hand === 'left' ? -1 : 1, 1);
+  }
+
   // Any new trajectory (a hit, a toss): Easy forgets the old ball.
   _launched() {
     this.easy.resetBall();
+    this._outBound = false;
     this._futureOk = false;
     this.comfort.ready = false;
     if (this._hang.phase !== 'off') this._hang.phase = 'off';
@@ -746,7 +874,10 @@ export class TennisGame {
       if (_qh.x * _qh.x + _qh.z * _qh.z > 1e-4) _look.set(_qh.x, 0, _qh.z).normalize();
     }
     const side = this.hand === 'left' ? -1 : 1;
-    let c = this.easy.test(this, dt, ball.state, _acc, this.racket, this.headWorld, _look, side, 1, C);
+    // a ball going out (not yet bounced): only a deliberate swing plays it, and a touch only with the real ball
+    const out = !toss && this._outBound && !!this.referee && this.referee.bounces === 0;
+    let c = this.easy.test(this, dt, ball.state, _acc, this.racket, this.headWorld, _look, side, 1, C, out);
+    if (!c && out) return sweepBall(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc);
     if (!c && (!toss || this._hang.phase === 'float')) {
       c = sweepBallAssisted(ball.state, this.racket.prevPose, this.racket.pose, dt, _acc, sweepOptions(this.assistCfg, _sweepOpts));
       if (c) c.assist.bunt = !this.easy.swinging; // a touch: bunted back unless you were swinging
@@ -809,14 +940,20 @@ export class TennisGame {
       ai.volley = !ai.serve && !bounced && !!r && r.lastHitter === FAR && r.bounces === 0 && Math.abs(from.z) < VOLLEY_Z;
       ai.inSpeed = st.velocity.length();
       ai.look = easy ? _look : null;
-      ai.bunt = easy && !!(a && a.bunt);
+      ai.opponentX = this.far && this.far.pose ? this.far.pose.position.x : NaN; // (Easy's bunt goes away from it)
+      ai.bunt = easy && !!(a && (a.bunt || a.block)); // a touch or a block: the soft deep ball
       assisted = assistShot(cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
       this.stats.assistedHits++;
+      if (easy && a && a.zone) {
+        diag.sample('swing.speed', a.headSpeed);
+        diag.sample('snap.cm', a.snap * 100);
+      }
       if (a && (a.kind === 'rescue' || a.converted || (a.zone && a.snap > 0.08))) this.stats.rescuedHits++;
       this.lastAssist = { kind: a ? (a.bunt ? 'bunt' : a.kind) : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, snap: a && a.zone ? a.snap : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve, shot: assisted.shot, serveKind: assisted.serveKind };
     }
+    if (this.state === 'live') countContact(contact.assist, easy, this._carried);
     this.ball.launch(from, vel, spin);
     this._cooldown = GAME.hitCooldown;
     const h = impactHaptics(res, cfg ? contact.assist : null);
@@ -859,6 +996,7 @@ export class TennisGame {
       this.referee.onHit(by);
       this._setState('live');
       this.stats.serves++;
+      if (by === NEAR && this.nearIsHuman) diag.count('serve.hit');
       const k = kmh(speed);
       this._lastServeKmh = k;
       this.stats.lastServeKmh = k;
@@ -872,6 +1010,11 @@ export class TennisGame {
       return;
     }
     this.lastHitBy = by;
+    // the miss tracker follows each opponent ball to you; your return ends it
+    if (this.nearIsHuman) {
+      if (by === FAR) this._miss.begin();
+      else this._miss.end();
+    }
     this.stats.hits[by]++;
     this._emit({
       type: 'hit',
@@ -967,6 +1110,7 @@ export class TennisGame {
       L.bounceAt = L.hitAt + b.t;
       L.ready = true;
       L.version++;
+      this._outBoundCheck();
     }
     if (!done) return;
     this._futureOk = true;
@@ -1013,7 +1157,8 @@ export class TennisGame {
       const dz = cz - h.z;
       const dist = Math.sqrt(dx * dx + dz * dz);
       const avail = L.hitAt + t - this.time - C.react;
-      const can = avail > 0 ? 0.75 * C.speed * avail : 0;
+      // what Auto-move's S-curve covers in that time, at its urgent limits
+      const can = avail > 0 ? sReach(avail, C.speed, C.accel, C.jerk) + C.slack : 0;
       // the least carrying that gets you there in time; knee to chest is all
       // fine, nearer the ideal height and falling a little better
       let score = -dist - 0.8 * Math.abs(_cp.y - C.idealY) - (_cv.y > 0.3 ? 0.15 : 0);
@@ -1307,6 +1452,11 @@ export class TennisGame {
 
   _decide(d, ev, margin = null) {
     if (this.state !== 'live') return;
+    // an opponent's ball you did not return: why (the session report)
+    if (this.nearIsHuman && d.type === 'point' && d.winner === FAR && this.lastHitBy === FAR) {
+      const C = this.assistCfg && this.assistCfg.contact.zone ? this.assistCfg.contact : null;
+      this._miss.classify(diag, C ? C.minSwing : MISS_SWING, C ? C.headR : MISS_HEAD_R);
+    } else this._miss.end();
     this._landingOff();
     const r = this.referee;
     const rallyLength = r ? r.rallyLength : 0;
@@ -1348,10 +1498,14 @@ export class TennisGame {
     }
 
     // a point: scored now, or once a challenge has had its chance (review.js)
+    const at = this.events.length;
     if (this.mode === 'match' && this.review.onDecision(d, rallyLength, closeSub)) {
+      // the line call first, then the offer ("OUT", then "CHALLENGE?" over it until the offer ends)
+      const offer = this.events.length > at ? this.events.splice(at) : null;
       const c = this._pointCall(d);
       if (d.call === 'OUT' || d.reason === 'double-fault') this._emit({ type: 'say', text: d.reason === 'double-fault' ? 'Double fault' : 'Out' });
       if (c.text) this._emit({ type: 'call', text: c.text, sub: closeSub, tone: c.tone, seconds: 1.6 });
+      if (offer) for (let i = 0; i < offer.length; i++) this._emit(offer[i]);
       return;
     }
     this._scorePoint(d, rallyLength, closeSub);
@@ -1380,7 +1534,8 @@ export class TennisGame {
 
   // Score a point (called: its line call and caption were already made,
   // while a challenge had its chance).
-  _scorePoint(d, rallyLength, closeSub, called = false) {
+  // said: its "Out" / "Double fault" was already spoken (an overturned call's verdict)
+  _scorePoint(d, rallyLength, closeSub, called = false, said = called) {
     this.stats.points++;
     if (rallyLength > this.stats.longestRally) this.stats.longestRally = rallyLength;
     if (d.reason === 'ace') this.stats.aces++;
@@ -1392,7 +1547,7 @@ export class TennisGame {
     const humanWon = this.nearIsHuman && winner === NEAR;
     const { text, tone } = this._pointCall(d);
     const sub = closeSub;
-    if (!called && (d.call === 'OUT' || d.reason === 'double-fault')) this._emit({ type: 'say', text: d.reason === 'double-fault' ? 'Double fault' : 'Out' });
+    if (!said && (d.call === 'OUT' || d.reason === 'double-fault')) this._emit({ type: 'say', text: d.reason === 'double-fault' ? 'Double fault' : 'Out' });
 
     let scoreEvents = [];
     let excitement = 0.25 + Math.min(0.45, rallyLength * 0.045);
@@ -1456,6 +1611,7 @@ export class TennisGame {
           }
           // nobody hit the toss: the ball returns to the server's hand, no penalty
           this.stats.tossRetries++;
+          if (this.server === NEAR && this.nearIsHuman) diag.count('toss.unhit');
           this._emit({ type: 'tossRetry', by: this.server });
           if (this.server !== NEAR || !this.nearIsHuman) {
             this._beginPointAIs();
@@ -1534,16 +1690,14 @@ export class TennisGame {
   _refreshBoard() {
     if (this.mode === 'match') {
       const s = this.score;
-      const fields = { snapshot: s.snapshot(), names: this.names, mode: 'match' };
-      if (this.review.enabled) {
-        fields.chNear = this.review.left(NEAR);
-        fields.chFar = this.review.left(FAR);
-      }
+      // challenges left (the score bug's pips); null with challenges off, so none stay behind
+      const ch = this.review.enabled;
+      const fields = { snapshot: s.snapshot(), names: this.names, mode: 'match', chNear: ch ? this.review.left(NEAR) : null, chFar: ch ? this.review.left(FAR) : null };
       if (this.state === 'matchOver') fields.sub = 'FINAL';
       else if (this.state === 'ready') fields.sub = this.serveNumber === 2 ? '2ND SERVE' : '';
       this._board(fields);
     } else if (this.mode === 'rally') {
-      this._board({ snapshot: null, names: this.names, mode: 'rally', info: `Rally ${this.rally.count}`, sub: `BEST ${this.rally.best}` });
+      this._board({ snapshot: null, names: this.names, mode: 'rally', info: `Rally ${this.rally.count}`, sub: `BEST ${this.rally.best}`, chNear: null, chFar: null });
     } else {
       const st = this.stats;
       const pct = st.serves ? Math.round((100 * st.servesIn) / st.serves) : 0;
@@ -1551,6 +1705,8 @@ export class TennisGame {
         snapshot: null,
         names: this.names,
         mode: 'serve',
+        chNear: null,
+        chFar: null,
         info: `In ${st.servesIn}/${st.serves} (${pct} %) · Best ${Math.round(st.bestServeKmh)} km/h`,
         sub: st.lastServeKmh ? `${Math.round(st.lastServeKmh)} KM/H` : '',
       });

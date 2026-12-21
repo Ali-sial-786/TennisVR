@@ -15,7 +15,18 @@
 //                                               # and easy vs Club (docs/dev/reports/easy-mode.md)
 //   node tools/assist-stats.mjs --novice --fps 36   # the same at a low frame rate (45, 36)
 //   node tools/assist-stats.mjs --robot --assist easy   # the competent RobotHuman's direction and pace on Easy
-import { playCell, summarizeCell, incomingSummary, pearson, stats } from '../test/helpers/assistStats.js';
+//   node tools/assist-stats.mjs --variants      # round 5b: every NoviceHuman variant (earlyPrep, gripHolder, wrongHand,
+//                                               # pusher, driftStick, oneController, consistentlyEarly / Late, seated,
+//                                               # short, leftHanded) on Easy vs Beginner and vs Club: the headline numbers,
+//                                               # the carry (metres a ball, peak speed / acceleration / jerk, brakes,
+//                                               # arrived before the ball) and why balls were missed (src/game/diag.js)
+//   node tools/assist-stats.mjs --variants earlyPrep,pusher --cells easy:rookie --points 150
+//   node tools/assist-stats.mjs --early-prep    # (one variant, the novice's other flags as before: --grip-holder,
+//                                               # --wrong-hand, --pusher, --drift-stick, --one-controller,
+//                                               # --consistently-early, --consistently-late, --seated, --short, --left-handed)
+//   --max-minutes 30                            # stop a cell after this much game time (a serve that never comes)
+import { playCell, summarizeCell, incomingSummary, carrySummary, pearson, stats } from '../test/helpers/assistStats.js';
+import { NOVICE_VARIANTS } from '../test/helpers/sloppyHuman.js';
 
 const args = process.argv.slice(2);
 const arg = (k, d) => {
@@ -31,6 +42,12 @@ const SHELL = Object.fromEntries((arg('shell', '') || '').split(',').filter(Bool
 }));
 const NOVICE = args.includes('--novice');
 const FPS = Number(arg('fps', 72));
+const MAX_MIN = Number(arg('max-minutes', 400));
+// --variants [a,b]: the variant table; --early-prep etc.: one variant in the usual output
+const kebab = (k) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+const ONE = Object.keys(NOVICE_VARIANTS).find((k) => k !== 'base' && args.includes(`--${kebab(k)}`)) || null;
+const VI = args.indexOf('--variants');
+const VARIANTS = VI < 0 ? null : (args[VI + 1] && !args[VI + 1].startsWith('--') ? args[VI + 1].split(',') : Object.keys(NOVICE_VARIANTS));
 const cells = (arg('cells', NOVICE ? 'easy:rookie,full:rookie,light:rookie,easy:club' : 'off:rookie,light:rookie,full:rookie,full:club') || '').split(',').map((c) => {
   const [assist, difficulty] = c.split(':');
   return { assist, difficulty };
@@ -38,6 +55,30 @@ const cells = (arg('cells', NOVICE ? 'easy:rookie,full:rookie,light:rookie,easy:
 const pct = (x) => `${(100 * x).toFixed(0)}%`.padStart(5);
 const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1) : '–');
 const f2 = (x) => (Number.isFinite(x) ? x.toFixed(2) : '–');
+
+if (VARIANTS) {
+  const vcells = (arg('cells', 'easy:rookie,easy:club') || '').split(',').map((c) => {
+    const [assist, difficulty] = c.split(':');
+    return { assist, difficulty };
+  });
+  const out = [];
+  console.log(`variant            cell          contact   in   serve ok (wait mean/max s)  rally  won | carry m/ball mean p90 | peak v  a     jerk   | brake max (>6) | arrived | misses`);
+  for (const v of VARIANTS) {
+    for (const c of vcells) {
+      const t0 = performance.now();
+      const S = playCell({ ...c, points: POINTS, seed: SEED, shell: SHELL, player: 'novice', variant: v, fps: FPS, maxMinutes: MAX_MIN });
+      const m = summarizeCell(S);
+      const k = carrySummary(S);
+      const miss = Object.entries(S.diag.counts).filter(([key, n]) => key.startsWith('miss.') && n > 0).map(([key, n]) => `${key.slice(5)} ${n}`).join(', ');
+      out.push({ variant: v, cell: c, m, k, diag: S.diag });
+      console.log(
+        `${v.padEnd(18)} ${(c.assist + ' vs ' + c.difficulty).padEnd(13)} ${pct(m.contact)} ${pct(m.landedIn)}  ${pct(m.serveOk)} (${f1(m.tossWait[0])}/${f1(m.tossWait[2])})${m.stalled ? ` STALLED ${m.stalled.toFixed(0)} s` : ''}  ${f2(m.rally).padStart(5)} ${pct(m.won)} | ${f2(k.meanM)} ${f2(k.p90M)} | ${f2(k.carryPeakV)} ${f1(k.peakA).padStart(5)} ${f1(k.peakJ).padStart(6)} | ${f1(k.brakeMax).padStart(5)} (${k.hardBrakes}) | ${pct(k.arrived)} | ${miss}  [${m.points} pts, ${((performance.now() - t0) / 1000).toFixed(0)} s${k.blinks ? `, ${k.blinks} blinks` : ''}]`,
+      );
+    }
+  }
+  if (arg('json', '')) (await import('node:fs')).writeFileSync(arg('json', ''), JSON.stringify(out, null, 1));
+  process.exit(0);
+}
 
 if (args.includes('--robot')) {
   const S = playCell({ assist: arg('assist', 'full'), difficulty: arg('difficulty', 'club'), points: Math.min(POINTS, 120), seed: SEED, player: 'robot', fps: FPS });
@@ -54,7 +95,7 @@ const rows = [];
 for (const c of cells) {
   const t0 = performance.now();
   const sloppy = args.includes('--stays') ? { recovers: false } : args.includes('--stick-shy') ? { stickShy: true } : undefined;
-  const S = playCell({ ...c, points: POINTS, seed: SEED, shell: SHELL, sloppy, player: NOVICE ? 'novice' : 'sloppy', fps: FPS });
+  const S = playCell({ ...c, points: POINTS, seed: SEED, shell: SHELL, sloppy, player: NOVICE || ONE ? 'novice' : 'sloppy', variant: ONE || undefined, fps: FPS, maxMinutes: MAX_MIN });
   const m = summarizeCell(S);
   const inc = incomingSummary(S);
   const sec = (performance.now() - t0) / 1000;

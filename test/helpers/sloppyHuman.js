@@ -29,6 +29,10 @@ import { RobotHuman, ROBOT, ARM, racketFrame, syntheticContact, stateAfter } fro
 import { isIn, serviceBox } from '../../src/game/referee.js';
 import { gauss } from '../../src/ai/random.js';
 import { forwardOfYaw, rightOfYaw } from '../../src/player/locomotion.js';
+import * as XRI from '../../src/player/xrInput.js';
+import { HEAD_CENTER_Y } from '../../src/racket/racketSpec.js';
+
+const { applyDeadZone } = XRI;
 
 const R = BALL.radius;
 const DEG = Math.PI / 180;
@@ -293,8 +297,9 @@ export class SloppyHuman extends RobotHuman {
     const back = o.serve ? 2.4 : ROBOT.backswingAngle;
     const Tr = THREE.MathUtils.clamp(2 * (back / Math.max(w, 1) - Tp), 0.06, 0.4);
     const Tf = ROBOT.follow;
-    // (the novice: one swing in ten wildly off, sl.wildT early or late)
-    const tc = o.tc + (sl.wild > 0 && rng() < sl.wild ? (rng() < 0.5 ? -1 : 1) * sl.wildT : sl.timingSd * gauss(rng));
+    // (the novice: one swing in ten wildly off, sl.wildT early or late;
+    // timingBias: a player who is consistently early (< 0) or late (> 0), with half the scatter round it)
+    const tc = o.tc + (sl.wild > 0 && rng() < sl.wild ? (rng() < 0.5 ? -1 : 1) * sl.wildT : sl.timingBias ? sl.timingBias + 0.5 * sl.timingSd * gauss(rng) : sl.timingSd * gauss(rng));
     o.shot.swingSpeed = o.speed;
     o.shot.faceErr = [yawE / DEG, pitchE / DEG];
     o.shot.contactErr = err.length();
@@ -336,6 +341,8 @@ export class SloppyHuman extends RobotHuman {
     const oh = this.xr.hands[this.offHand];
     const sv = this.serve;
     oh.trigger = 0;
+    // (the novice's gripHolder: the ball hand's grip held all the time, as most Quest games hold a ball)
+    oh.squeeze = this.sl.gripHolder ? 1 : 0;
     if (!sv) {
       this._offO.copy(rest);
       return;
@@ -348,6 +355,13 @@ export class SloppyHuman extends RobotHuman {
       sv.tiltX = 12 * DEG * gauss(rng);
       sv.tiltZ = 12 * DEG * gauss(rng);
       sv.letGo = 0.05 * gauss(rng);
+      // the trigger presses of a grip holder, the wrong hand or one controller: never a lift
+      if (this.sl.gripHolder || this.sl.wrongHand || this.sl.oneController) sv.style = 'press';
+    }
+    // a press that tossed nothing: it tries again after a while (a person would)
+    if (sv.style === 'press' && this.sl.retryPress > 0 && t1 - sv.start > this.sl.retryPress && this._game && this._game.state === 'ready' && this._game.toss.armed) {
+      sv.start = t1 + 0.5;
+      sv.retries = (sv.retries || 0) + 1;
     }
     const tau = t1 - sv.start;
     if (tau < 0) {
@@ -402,6 +416,27 @@ export class SloppyHuman extends RobotHuman {
 //     shape (overhead, sidearm, underarm or a push) at a random height, with
 //     the same errors; on Easy it times it on the hanging toss
 //     (game.tossTimeTo), else on the toss's flight.
+//
+// Variants (round 5b, docs/dev/reports/easy-mode.md; NOVICE_VARIANTS, the
+// `sloppy` overrides plus standHeight / hand), each the way a real
+// first-timer differs from the scripted one:
+//   earlyPrep         takes the racket back (2-4 m/s, toward the side the
+//                     ball is coming) as soon as it reads the opponent's
+//                     ball, while it is being carried, and swings from there
+//   gripHolder        holds the ball hand's grip all the time (most Quest
+//                     games hold a ball that way) and tosses with a trigger press
+//   wrongHand         presses the racket hand's trigger to toss
+//   pusher            swings at 0.8-2 m/s, and half the time only holds the
+//                     racket out where it thinks the ball will come
+//   driftStick        its move stick rests at 0.18 (a worn controller), read
+//                     through XRInput's own conditioning (StickConditioner)
+//   oneController     no ball-hand controller at all (a flat battery): the
+//                     racket hand's trigger tosses
+//   consistentlyEarly / consistentlyLate   timing 120 ms early / late on
+//                     average (scatter round it half the novice's)
+//   seated / short    eyes at 1.15 m (sitting, Seated not chosen) / 1.25 m
+//   leftHanded        the racket in the left hand
+// A press that tossed nothing is tried again after `retryPress` s.
 export const NOVICE = Object.freeze({
   ...SLOPPY,
   reaction: 0.3,
@@ -423,23 +458,74 @@ export const NOVICE = Object.freeze({
   maxY: 1.95,
 });
 
+// name -> {sloppy (NOVICE overrides), standHeight, hand} (see the header)
+export const NOVICE_VARIANTS = Object.freeze({
+  base: {},
+  earlyPrep: { sloppy: { earlyPrep: [2, 4] } },
+  gripHolder: { sloppy: { gripHolder: true, retryPress: 3 } },
+  wrongHand: { sloppy: { wrongHand: true, retryPress: 3 } },
+  pusher: { sloppy: { pusher: [0.8, 2], holdOut: 0.5 } },
+  driftStick: { sloppy: { driftStick: 0.18 } },
+  oneController: { sloppy: { oneController: true, retryPress: 3 } },
+  consistentlyEarly: { sloppy: { timingBias: -0.12 } },
+  consistentlyLate: { sloppy: { timingBias: 0.12 } },
+  seated: { standHeight: 1.15 },
+  short: { standHeight: 1.25 },
+  leftHanded: { hand: 'left' },
+});
+
 const _sh = new THREE.Vector3();
 const _hp = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _pq = new THREE.Quaternion();
+const _pX = new THREE.Vector3();
+const _pY = new THREE.Vector3();
+const _pZ = new THREE.Vector3();
+const _pm = new THREE.Matrix4();
 
 export class NoviceHuman extends SloppyHuman {
   constructor(opts = {}) {
     super({ ...opts, sloppy: { ...NOVICE, ...(opts.sloppy || {}) } });
     this._commit = null; // {at (earliest), last (latest), rec}
-    this.novice = { commits: 0, outOfReach: 0, notSettled: 0 };
+    this.novice = { commits: 0, outOfReach: 0, notSettled: 0, holds: 0, preps: 0 };
+    this._prep = null; // earlyPrep: {t0, v, T, side}
+    this._prepO = new THREE.Vector3();
+    this._prepQ = new THREE.Quaternion();
+    // oneController: what the shell sees (no ball-hand controller)
+    this._xr1 = { head: this.xr.head, hands: { left: this.xr.hands.left, right: this.xr.hands.right } };
+    this._stickCond = this.sl.driftStick && XRI.StickConditioner ? new XRI.StickConditioner() : null;
   }
 
   update(dt, game, shell) {
+    this._game = game;
     // the first read (SloppyHuman: after the reaction) only schedules the commit
-    const r = super.update(dt, game, shell);
+    let r = super.update(dt, game, shell);
+    const sl = this.sl;
+    if (sl.wrongHand || sl.oneController) {
+      // the toss press on the racket hand's trigger instead
+      const oh = this.xr.hands[this.offHand];
+      this.xr.hands[this.hand].trigger = oh.trigger;
+      oh.trigger = 0;
+    }
+    if (sl.driftStick) {
+      // the stick at rest is not at the centre: XRInput's conditioning decides what reaches the shell
+      const st = this.xr.hands[this.offHand].stick;
+      const rx = sl.driftStick * 0.6;
+      const ry = sl.driftStick * 0.8;
+      if (this._stickCond) this._stickCond.update(rx, ry, dt, st);
+      else applyDeadZone(rx, ry, 0.15, st);
+    }
+    if (sl.oneController) {
+      const h = this._xr1.hands;
+      h[this.hand] = this.xr.hands[this.hand];
+      h[this.offHand] = null;
+      r = this._xr1;
+    }
+    if (game.state !== 'live' || game.lastHitBy === NEAR) this._prep = null;
     const c = this._commit;
     if (c && game.state === 'live' && game.lastHitBy !== NEAR && !this.swing) {
-      const settled = shell.loco.speed < 0.35;
+      // (settled: not moving, and not being carried: a carry that has only just begun to move is felt, and seen)
+      const settled = shell.loco.speed < 0.35 && !shell.autoMoving;
       if (game.time >= c.last || (game.time >= c.at && settled)) {
         if (!settled) this.novice.notSettled++;
         this._commit = null;
@@ -447,10 +533,81 @@ export class NoviceHuman extends SloppyHuman {
         const h = shell.headWorld(_hp);
         const lead = Math.max(0, Math.min(0.35, c.last + this.sl.minLead - game.time - 0.3));
         h.addScaledVector(shell.loco.velocity, lead);
+        const prep = this._prep;
         this._commitSwing(game, h, c.rec);
+        // earlyPrep: the swing's takeback starts from where the racket was taken back to
+        if (prep && this.swing && !this.swing.hold) {
+          this.swing.fromPrep = prep.k || 0;
+          this.swing.prepSide = prep.side;
+        }
+        this._prep = null;
       }
     } else if (c && (game.state !== 'live' || game.lastHitBy === NEAR)) this._commit = null;
     return r;
+  }
+
+  // earlyPrep: the racket taken back toward `side` (world x sign): its head
+  // ~0.7 m out, 0.6 m below the eyes, 0.35 m behind them; into O, Q.
+  _prepTarget(head, side, O, Q) {
+    _pY.set(side * 0.55, 0.3, 0.75).normalize(); // handle -> tip: back, out, a little up
+    _pZ.set(0, 1, 0).cross(_pY).normalize(); // the face: across the handle
+    _pX.crossVectors(_pY, _pZ);
+    Q.setFromRotationMatrix(_pm.makeBasis(_pX, _pY, _pZ));
+    O.set(head.x + side * 0.7, head.y - 0.6, head.z + 0.35).addScaledVector(_pY, -HEAD_CENTER_Y);
+  }
+
+  // The racket held still, out where it thinks the ball will come (pusher): the
+  // strings at Pc (+ the contact error), the face toward the net, the handle
+  // out to that side; held relative to its body from tc - 0.3 to tc + 0.35 s.
+  _holdOut(game, head, Pc, fh, tc, serve, shot) {
+    const sl = this.sl;
+    const rng = this.rng;
+    const sigma = fh ? -this.side : this.side;
+    const yawE = sl.faceSd * DEG * gauss(rng);
+    const pitchE = sl.faceSd * DEG * gauss(rng);
+    _n.set(Math.sin(yawE) * Math.cos(pitchE), Math.sin(pitchE), -Math.cos(yawE) * Math.cos(pitchE));
+    racketFrame(_n, sigma, _a1.set(fh ? this.side : -this.side, serve ? 0.6 : 0, 0), UP, _X, _Y, _Z, _u);
+    const err = new THREE.Vector3(gauss(rng), gauss(rng), gauss(rng)).multiplyScalar(sl.contactSd);
+    const Pk = Pc.clone().addScaledVector(_n, -R).add(err);
+    const c = syntheticContact(Pk.clone().addScaledVector(_n, R), _n, sigma, _X, _Y, _Z);
+    shot.swingSpeed = 0;
+    shot.hold = true;
+    shot.contactErr = err.length();
+    shot.timingErr = 0;
+    shot.plannedT = tc;
+    if (!serve) this.shots.push(shot);
+    this.novice.holds++;
+    this.swing = { hold: true, tc, serve, shot, Pc: Pc.clone(), dO: c.origin.clone().sub(head), qc: c.racketQuaternion.clone(), from: game.time, hit: false };
+  }
+
+  // The hold (see _holdOut): from the ready pose, held, back to it.
+  _holdPose(t1, head, sw) {
+    this._ready(head);
+    const O = this._racketO;
+    const Q = this._racketQ;
+    _p.copy(head).add(sw.dO);
+    const tIn = sw.tc - 0.3;
+    const tOut = sw.tc + 0.35;
+    if (t1 < tIn) {
+      const k = Math.min(1, Math.max(0, (t1 - sw.from) / Math.max(0.2, tIn - sw.from)));
+      const ks = k * k * (3 - 2 * k);
+      O.copy(this._readyO).lerp(_p, ks);
+      Q.copy(this._readyQ).slerp(sw.qc, ks);
+      return;
+    }
+    if (t1 <= tOut) {
+      O.copy(_p);
+      Q.copy(sw.qc);
+      return;
+    }
+    const k = Math.min(1, (t1 - tOut) / 0.5);
+    const ks = k * k * (3 - 2 * k);
+    O.copy(_p).lerp(this._readyO, ks);
+    Q.copy(sw.qc).slerp(this._readyQ, ks);
+    if (k >= 1) {
+      if (!sw.hit && sw.shot) sw.shot.missed = true;
+      this.swing = null;
+    }
   }
 
   // The first read of the opponent's ball: is it mine, is it in, when does it get here?
@@ -486,6 +643,12 @@ export class NoviceHuman extends SloppyHuman {
       }
     }
     this._commit = { at: game.time + tArr - this.sl.maxLead, last: game.time + tArr - this.sl.minLead, rec };
+    if (this.sl.earlyPrep) {
+      // it takes the racket back at once, toward the side the ball seems to come
+      const fh = (b1.position.x - head.x) * this.side > -0.3;
+      this._prep = { t0: game.time, v: uni(this.rng, this.sl.earlyPrep), T: 0, k: 0, side: fh ? this.side : -this.side };
+      this.novice.preps++;
+    }
   }
 
   // Settled (or out of time): pick the contact and swing.
@@ -534,10 +697,18 @@ export class NoviceHuman extends SloppyHuman {
     const rise = style === 0 ? uni(rng, [10, 35]) : style === 1 ? uni(rng, [-5, 8]) : uni(rng, [-30, -12]);
     const faceEl = style === 0 ? 3 : style === 1 ? 5 : 14;
     const shot = { kind: 'ground', comfortable: true, reachable: true, forehand: best.fh, contactY: best.y, hit: false, result: null, style, rec, ret: !!rec.serve };
+    const speed = uni(rng, sl.pusher || sl.swing);
+    if (sl.holdOut && rng() < sl.holdOut) {
+      // the pusher: half the time it only holds the racket out
+      this._holdOut(game, head, contact.position, best.fh, game.time + best.t, false, shot);
+      this.goal = null;
+      rec.shot = shot;
+      return;
+    }
     this._sloppySwing(game, contact.position, target, {
       rise,
       faceEl,
-      speed: uni(rng, sl.swing),
+      speed,
       sigma: best.fh ? -s : s,
       radial: new THREE.Vector3(sx, 0, 0),
       uRef: UP,
@@ -593,10 +764,15 @@ export class NoviceHuman extends SloppyHuman {
     const rise = kind === 0 ? -8 : kind === 1 ? 3 : kind === 2 ? 25 : 0;
     const faceEl = kind === 0 ? -4 : kind === 1 ? 4 : kind === 2 ? 22 : 6;
     const radial = kind === 0 ? UP.clone() : kind === 2 ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(this.side, 0, 0);
+    const speed = sl.pusher ? uni(rng, sl.pusher) : kind === 3 ? uni(rng, [2, 4]) : uni(rng, sl.serveSwing);
+    if (sl.holdOut && rng() < sl.holdOut) {
+      this._holdOut(game, head, contact.position, true, game.time + tHit, true, shot);
+      return;
+    }
     this._sloppySwing(game, contact.position, target, {
       rise,
       faceEl,
-      speed: kind === 3 ? uni(rng, [2, 4]) : uni(rng, sl.serveSwing),
+      speed,
       sigma: -this.side,
       radial,
       uRef: new THREE.Vector3(this.side, 0, 0),
@@ -618,15 +794,37 @@ export class NoviceHuman extends SloppyHuman {
 
   _racketPose(t1, head) {
     const sw = this.swing;
-    if (!sw || !sw.takeback || sw.takeback === ROBOT.takeback) return super._racketPose(t1, head);
-    // RobotHuman's, with this swing's own takeback time
+    if (sw && sw.hold) return this._holdPose(t1, head, sw);
+    const P = this._prep;
+    if (!sw && P) {
+      // earlyPrep: from the ready pose to the racket taken back, at its pace
+      this._ready(head);
+      this._prepTarget(head, P.side, this._prepO, this._prepQ);
+      if (!P.T) {
+        _p.set(0, HEAD_CENTER_Y, 0).applyQuaternion(this._readyQ).add(this._readyO);
+        _v.set(0, HEAD_CENTER_Y, 0).applyQuaternion(this._prepQ).add(this._prepO);
+        P.T = Math.max(0.15, (1.5 * _p.distanceTo(_v)) / P.v); // smoothstep: its peak 1.5 x the mean
+      }
+      const k = Math.min(1, Math.max(0, (t1 - P.t0) / P.T));
+      P.k = k * k * (3 - 2 * k);
+      this._racketO.copy(this._readyO).lerp(this._prepO, P.k);
+      this._racketQ.copy(this._readyQ).slerp(this._prepQ, P.k);
+      return;
+    }
+    if (!sw || (!sw.fromPrep && (!sw.takeback || sw.takeback === ROBOT.takeback))) return super._racketPose(t1, head);
+    // RobotHuman's, with this swing's own takeback time (and, earlyPrep, from the racket taken back)
     this._ready(head);
     const O = this._racketO;
     const Q = this._racketQ;
+    if (sw.fromPrep) {
+      this._prepTarget(head, sw.prepSide, this._prepO, this._prepQ);
+      this._readyO.lerp(this._prepO, sw.fromPrep);
+      this._readyQ.slerp(this._prepQ, sw.fromPrep);
+    }
     const tau = t1 - sw.tc;
     const tStart = -sw.Tp - sw.Tr;
     if (tau < tStart) {
-      const k = Math.min(1, Math.max(0, 1 - (tStart - tau) / sw.takeback));
+      const k = Math.min(1, Math.max(0, 1 - (tStart - tau) / (sw.takeback || ROBOT.takeback)));
       const ks = k * k * (3 - 2 * k);
       this._arcPose(sw, sw.thetaBack, _p, _q);
       O.copy(this._readyO).lerp(_p, ks);

@@ -1169,3 +1169,65 @@ headset.
   have never been seen or felt; vs Club 23 % of balls stay out of reach; the
   novice's errors are symmetric Gaussians, a real person may be
   consistently early.
+
+## Round 5b: first-run flow, the Session report, review fixes
+
+Two reviews of round 5 (a real-headset flow review and a code review); the
+owner had still never seen the Easy lesson. Nothing tried on a headset.
+
+- **The Easy lesson** (`src/ui/tutorial.js`): "seen" is stored per lesson
+  version (`tennisvr.warmup` = `classic-1,easy-1`; the old `done` /
+  `skipped` mean `classic-1`), so a returning player gets it once. Easy's
+  quick start is three steps (Press either trigger → Swing when it's green →
+  That's it: the menu, Play style, Auto-move; the stick in one line), each
+  moving on by itself (30 / 35 / 12 s), at most ~85 s; the novice passes
+  serve and rally for real in ~5 + ~10 s. Classic lesson: "tilt" not
+  "push", the turn step counts the head's yaw in the world.
+- **Warm-up traps:** skip = hold A / X 0.8 s with a fill bar (a second,
+  untextured mesh); a stick click does nothing during the lesson until its
+  last card; A / X never reaches the game (no challenge) during it.
+- **Legible instructions:** a key line >= 1.6 deg everywhere in the first
+  minutes (the panel's 60 px key line; the serve hint and the new `big`
+  notes at 0.86 m, 1.8 m, 9 deg down, 44 px key / 28 px rest). The serve hint
+  stays until you toss and comes back every serve until two serves are hit.
+  "CHALLENGE?", the Easy toss help, "Height set", "Graphics adjusted",
+  "Ready…" and the game's own toss prompt use the same instruction style.
+- **Errors in the headset:** `src/app/frameGuard.js`: logic and render in
+  separate tries (a frame handler that throws every frame still draws the
+  world); the last error on the pause menu's first page and in the report.
+- **Overlays:** `src/app/visibility.js`: `visible-blurred` / `hidden`
+  pause without the menu; back to visible, "Ready…" for 1 s, then play.
+- **Session report:** B / Y › Help & report › Session report (at match
+  point on the first page); seven rows, "Try: …" by the dominant failure, an
+  8-character code (40 bits, `docs/dev/reports/session-report.md`,
+  `tools/decode-report.mjs`); a copy on the landing page after the session.
+  Built on open, re-checked at most twice a second, repainted only on a
+  change; SessionStats 0 B a frame.
+- **Landing page:** Easy is the default in the pitch, facts and play-style
+  text; "First time? What to do in the headset" (3 lines); Recover to centre
+  says Auto-move covers it on Easy; Backhand, Auto side-step and Split-step
+  tick controls; the last session's report.
+- **Review fixes:** a net-cord serve called out and shown in is a let at the
+  same serve number (`letPending` noted at the bounce); the line call comes
+  before "CHALLENGE?", which leaves when the offer expires or is taken; on
+  Easy a press counts only 0.25 s after the prompt shows, one buzz;
+  Restart stops the Hawk-Eye panel; no stale challenge pips; the off hand on
+  the grip hidden after leaving VR; an overturned ace adds `servesIn`; a
+  replayed double fault counts its first serve once; "Call overturned …"
+  said once; `restart()` clears Easy's floating toss, comfort and ball
+  state; the settings migration reads `"v":"4"` as 4 and `"FULL"` as
+  `full`; stale comments fixed; the "beginner misses the most" test renamed
+  to what it asserts (four seeds: rookie 8.4 %, club 7.4 %, pro 9.9 %,
+  legend 5.2 %).
+- **Tools:** `tools/shoot.mjs`: the fake-XR waits were always too short on
+  this machine (software GL draws ~4 fps here, fake time runs at ~0.13x;
+  36e8103 measures the same), now 180 s (`--fakeWait`); new `report`
+  scenario. `tools/xr-emu.mjs`: marks both lessons seen; the blurred check
+  expects no menu and "Ready…".
+- **Tests:** `test/sessionReport.test.js`, `test/sessionFlow.test.js`,
+  `test/round5Fixes.test.js`, more in `review`, `warmup`, `vr`.
+- **Weak spots:** the lesson's words and the panel's size have never been
+  read in a headset; "Press either trigger" relies on the racket-hand toss
+  (other worker, Easy and Assisted); the Ready second and the report's
+  usefulness are unjudged; the report's numbers depend on the other worker's
+  counters being fed where the brief says.

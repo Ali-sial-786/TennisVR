@@ -150,10 +150,16 @@ test('swing-to-hit: never without a swing, never on the backswing, never out of 
   const racket = arcRacket({ speed: 8 });
   const contactAt = racket.head(0);
   const ball = line(contactAt, V(0, 0, 12));
-  // held still: nothing here (the game's own sweep then bunts a real touch back)
-  assert.equal(runSwing({ racket: arcRacket({ speed: 0.5 }), ball }), null, 'a racket moving 0.5 m/s is not a swing');
+  // held still: not a swing (round 5b: a racket held out in the ball's path blocks it, easy5b.test.js;
+  // the same racket hanging at your side, the ball passing 0.5 m from its strings, does nothing)
+  const held = runSwing({ racket: arcRacket({ speed: 0.5 }), ball });
+  assert.ok(held && held.assist.block, 'a racket held out where the ball comes: a block, not a swing');
+  const hang = arcRacket({ speed: 0.5, pivot: V(0.3, 0.55, 12.6) }); // its head below your hip, level with you
+  const past = line(hang.head(0).add(V(0.5, 0.1, 0)), V(0, 0, 12));
+  assert.equal(runSwing({ racket: hang, ball: past }), null, 'a racket hanging at your side is not a swing (nor a block)');
   // the backswing: the same arc run backward (away from the net)
-  assert.equal(runSwing({ racket: arcRacket({ speed: 8, dir: -1 }), ball, swingFrom: -0.12, swingTo: 0.12 }), null, 'a backswing is not a swing');
+  const bs = runSwing({ racket: arcRacket({ speed: 8, dir: -1 }), ball, swingFrom: -0.12, swingTo: 0.12 });
+  assert.ok(!bs || bs.assist.block, 'a backswing is not a swing (round 5b: the racket held still before it may block)');
   // a ball passing 1.6 m from the racket's path
   const far = line(contactAt.clone().add(V(1.6, 0.0, 0)), V(0, 0, 12));
   assert.equal(runSwing({ racket, ball: far }), null);
@@ -307,7 +313,7 @@ test('Easy serve: any swing that meets the floating ball serves into the right b
   let inBox = 0;
   for (const side of ['deuce', 'ad']) {
     for (const [shape, height, speed] of [
-      ['overhead', 2.4, 9],
+      ['overhead', 2.05, 9], // (round 5b: the float stays in view, 0.2-0.45 m above the eyes)
       ['sidearm', 1.45, 6],
       ['underarm', 1.0, 4],
       ['push', 1.25, 2.4],
@@ -366,7 +372,7 @@ function xrFrameFor(game, stick = { x: 0, y: 0 }, hand = 'right') {
 
 test('Auto-move: after the opponent hits you are carried (eased, capped) to where its ball passes ~0.55 m to your racket side; the stick overrides; your steps add on', () => {
   for (const hand of ['right', 'left']) {
-    const run = ({ assist = 'easy', autoMove = 'auto', stickAt = -1, stepAt = -1 } = {}) => {
+    const run = ({ assist = 'easy', autoMove = 'auto', stickAt = -1, stepAt = -1, away = 1.4 } = {}) => {
       const game = new TennisGame({ seed: 5, nearPlayer: 'human', assist, difficulty: 'rookie', mode: 'rally', hand });
       const shell = new HumanShell(new THREE.Group(), { settings: { hand, autoMove } });
       let maxV = 0;
@@ -376,8 +382,13 @@ test('Auto-move: after the opponent hits you are carried (eased, capped) to wher
       let comfort = null;
       let swungAt = -1;
       let fedAt = -1;
+      let startX = NaN;
       for (let i = 0; i < 72 * 12; i++) {
         const k = fedAt >= 0 ? i - fedAt : -1; // frames since the feed
+        if (k === 1) {
+          shell.rig.position.x -= away * (hand === 'left' ? -1 : 1); // (off to one side of where the feed went: a carry is needed)
+          startX = shell.headWorld(V()).x;
+        }
         const stick = stickAt >= 0 && k >= stickAt && k < stickAt + 5 ? { x: 0.6, y: 0 } : { x: 0, y: 0 };
         const xr = xrFrameFor(game, stick, hand);
         if (stepAt >= 0 && k >= stepAt) xr.head.position.x = 0.4; // a physical step in your room
@@ -401,44 +412,40 @@ test('Auto-move: after the opponent hits you are carried (eased, capped) to wher
           break;
         }
       }
-      return { game, shell, maxV, carried, comfort, head: moved, swungAt };
+      return { game, shell, maxV, carried, comfort, head: moved, swungAt, startX };
     };
     const r = run();
     assert.ok(r.comfort, `${hand}: a comfortable spot for the feed`);
     const side = hand === 'left' ? -1 : 1;
     // at the moment the ball gets there: it passes ~0.55 m to your racket side, in front, knee to chest
-    assert.ok(Math.abs(r.head.x - r.comfort.x) < 0.15 && Math.abs(r.head.z - r.comfort.z) < 0.15, `${hand}: there (${r.head.x.toFixed(2)}, ${r.head.z.toFixed(2)} vs ${r.comfort.x.toFixed(2)}, ${r.comfort.z.toFixed(2)})`);
+    // (round 5b: the carry stops AUTO_MOVE.slack short of the spot; the zone forgives that)
+    const left = Math.hypot(r.head.x - r.comfort.x, r.head.z - r.comfort.z);
+    assert.ok(left < AUTO_MOVE.slack + 0.1, `${hand}: there (${r.head.x.toFixed(2)}, ${r.head.z.toFixed(2)} vs ${r.comfort.x.toFixed(2)}, ${r.comfort.z.toFixed(2)}: ${left.toFixed(2)} m)`);
     assert.ok(Math.abs((r.comfort.ballX - r.comfort.x) * side - COMFORT.side) < 1e-9 && r.comfort.ballZ < r.comfort.z, 'the ball to your racket side, in front');
     assert.ok(r.comfort.ballY >= COMFORT.minY && r.comfort.ballY <= COMFORT.maxY, `knee to chest: ${r.comfort.ballY.toFixed(2)} m`);
-    assert.ok(r.maxV <= AUTO_MOVE.speed + 1e-6, `at most ${AUTO_MOVE.speed} m/s (${r.maxV.toFixed(2)})`);
+    assert.ok(r.maxV <= AUTO_MOVE.speed + 1e-6, `at most ${AUTO_MOVE.speed} m/s against the Beginner (${r.maxV.toFixed(2)})`);
     // the stick takes over at once, and the carry is dropped for that ball
     const s = run({ stickAt: 6 });
     assert.ok(!s.shell._auto.on && s.shell._auto.cancelled === s.shell._auto.version, 'the stick took over: this ball is yours');
     assert.ok(s.carried < r.carried || r.carried < 0.02, `carried ${s.carried.toFixed(2)} m (without the stick ${r.carried.toFixed(2)} m)`);
     // a step in your room adds on top (the carry is a displacement, not a spot)
     const st = run({ stepAt: 25 }); // (after the carry was planned: a step before it is part of where you are)
-    assert.ok(Math.abs(st.head.x - (r.head.x + 0.4)) < 0.15, `${hand}: your step stays yours (${st.head.x.toFixed(2)} vs ${(r.head.x + 0.4).toFixed(2)})`);
+    // (and already near the spot: no carry at all, the ball comes within reach)
+    assert.equal(run({ away: 0 }).carried, 0, 'within reach: not carried');
+    // (where you ended = where you were + what the rig carried you + your own step: it is not undone)
+    const own = st.head.x - st.startX - st.shell._auto.cx;
+    assert.ok(Math.abs(own - 0.4) < 0.02 && st.shell._auto.cx * (hand === 'left' ? -1 : 1) > 0.5, `${hand}: your step stays yours (${own.toFixed(2)} m of your own on top of ${st.shell._auto.cx.toFixed(2)} carried)`);
     // Assisted: off unless asked; Simulation never
     assert.equal(run({ assist: 'full' }).carried, 0);
-    assert.ok(r.carried > 0.02 && run({ assist: 'full', autoMove: 'on' }).carried > 0.5 * r.carried, 'Assisted with Auto-move asked for');
+    const full = run({ assist: 'full', autoMove: 'on' });
+    assert.ok(r.carried > 0.02 && full.carried > 0.5 * r.carried, `Assisted with Auto-move asked for (${full.carried.toFixed(2)} vs ${r.carried.toFixed(2)} m)`);
     assert.equal(run({ autoMove: 'off' }).carried, 0);
     assert.equal(run({ assist: 'off', autoMove: 'on' }).carried, 0);
   }
 });
 
-test('Auto-move: never moves you while your racket is mid-swing', () => {
-  const game = { spawnRequest: null, playerBounds: { minX: -6, maxX: 6, minZ: 0.35, maxZ: 17 }, rigJumped() {}, spawnDone() {}, wantComfort() {}, assist: 'easy', nearIsHuman: true, state: 'live', lastHitBy: FAR, ballHeld: null, toss: { holding: false }, comfort: { ready: true, x: 3, z: 12, version: 1 }, ball: { active: true, state: { position: V(0, 1, 0), velocity: V(0, 0, 10) } }, racket: { valid: true, headSpeed: 0, pose: { position: V(0, 1, 0) } } };
-  const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right' } });
-  shell.rig.position.set(0, 0, 12);
-  for (let i = 0; i < 30; i++) shell.update(1 / 72, xrFrameFor(game), game);
-  assert.ok(shell.loco.speed > 1, 'carried');
-  game.racket.headSpeed = 8; // a swing starts
-  for (let i = 0; i < 12; i++) shell.update(1 / 72, xrFrameFor(game), game);
-  assert.ok(shell.loco.speed < 0.05, `stopped for the swing (${shell.loco.speed.toFixed(2)} m/s)`);
-  const x = shell.rig.position.x;
-  shell.update(1 / 72, xrFrameFor(game), game);
-  assert.equal(shell.rig.position.x, x, 'not a millimetre while it swings');
-});
+// (round 5b: 'Auto-move: never moves you while your racket is mid-swing' became the
+// body-relative, forward-only, smooth stop: test/easy5b.test.js, finding 3)
 
 // ------------------------------------------------------------- the cue
 
@@ -632,7 +639,7 @@ test('robustness: tracking returning (or switching to dead reckoning) never read
 test('robustness: the warm-up can never trap you (every step passes or moves on), and Easy says what to do', () => {
   const calls = [];
   const w = new Warmup({ actions: { setMode: (m) => calls.push(m), feedSide() {}, cheer() {}, finish: (r) => calls.push(`finish:${r}`) } });
-  w.start({ hand: 'right', assist: 'easy' });
+  w.start({ hand: 'right', assist: 'easy', lesson: 'classic' }); // (the classic lesson's Easy words; the Easy lesson: test/warmup.test.js)
   const game = { state: 'ready', server: NEAR, paused: false, ballHeld: NEAR, ballInPlay: false, ball: { state: { velocity: V() } } };
   const f = { game, head: { position: V(0, 1.7, 12), quaternion: new THREE.Quaternion() }, rigYaw: 0, spawning: false, trigger: false, camera: null };
   let held = 0;
@@ -764,15 +771,15 @@ test('Easy allocates nothing per frame: the zone test with the ball near and swi
     let n = 0;
     const f1 = () => { game.time += 1 / 72; easy.record(game.time, ball.position); return easy.test(game, 1 / 72, ball, acc, rk, head, look, 1, 1, C); };
     const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right' } });
-    const g2 = { spawnRequest: null, playerBounds: { minX: -6, maxX: 6, minZ: 0.35, maxZ: 17 }, rigJumped() {}, spawnDone() {}, wantComfort() {}, assist: 'easy', nearIsHuman: true, state: 'live', lastHitBy: FAR, ballHeld: null, toss: { holding: false }, comfort: { ready: true, x: 3, z: 12, version: 1 }, ball: { active: true, state: { position: new THREE.Vector3(), velocity: new THREE.Vector3(0, 0, 10) } }, racket: { valid: true, headSpeed: 0, pose: { position: new THREE.Vector3() } } };
+    const g2 = { time: 0, spawnRequest: null, playerBounds: { minX: -6, maxX: 6, minZ: 0.35, maxZ: 17 }, rigJumped() {}, spawnDone() {}, wantComfort() {}, assist: 'easy', nearIsHuman: true, state: 'live', lastHitBy: FAR, ballHeld: null, toss: { holding: false }, comfort: { ready: true, x: 3, z: 12, version: 1, at: 2 }, ball: { active: true, state: { position: new THREE.Vector3(), velocity: new THREE.Vector3(0, 0, 10) } }, racket: { valid: true, headSpeed: 0, pose: { position: new THREE.Vector3() } } };
     const mk = (p) => ({ tracked: true, grip: { position: p, quaternion: new THREE.Quaternion(), emulated: false }, aim: { valid: false }, stick: { x: 0, y: 0 }, trigger: 0, squeeze: 0, thumb: false });
     const xr = { head: { position: new THREE.Vector3(0, 1.7, 0), quaternion: new THREE.Quaternion(), yaw: 0, tracked: true }, hands: { right: mk(new THREE.Vector3(0.3, 1, -0.2)), left: mk(new THREE.Vector3(-0.3, 1, -0.3)) } };
-    const f2 = () => { if ((++n & 255) === 0) { shell.rig.position.set(0, 0, 12); g2.comfort.version++; } return shell.update(1 / 72, xr, g2); };
+    const f2 = () => { g2.time += 1 / 72; if ((++n & 255) === 0) { shell.rig.position.set(0, 0, 12); g2.comfort.version++; g2.comfort.at = g2.time + 2; } return shell.update(1 / 72, xr, g2); };
     const per = (f) => { upd(); M[0] = buf[I]; for (let i = 0; i < 20000; i++) f(); upd(); M[1] = buf[I]; return (M[1] - M[0]) / 20000; };
     const best = (f) => { for (let k = 0; k < 3; k++) per(f); let m = Infinity; for (let k = 0; k < 4; k++) { gc(); const x = per(f); if (x >= 0 && x < m) m = x; } return m; };
     const zone = best(f1); const swinging = easy.swinging; const gap = easy.lastGap;
     const auto = best(f2);
-    shell.rig.position.set(0, 0, 12); g2.comfort.version++; f2(); f2();
+    shell.rig.position.set(0, 0, 12); g2.comfort.version++; g2.comfort.at = g2.time + 2; f2(); f2();
     // the "swing now" cue, the ball running through warm and green
     const { installFakeDom } = await import('./test/helpers/fakeDom.js');
     installFakeDom();
@@ -839,7 +846,7 @@ test('the warm-up on Easy: a first-timer (the novice, no stick) passes the serve
       w.update(1 / 72, f);
       game.events.length = 0;
     };
-    w.start({ hand, assist: 'easy' });
+    w.start({ hand, assist: 'easy', lesson: 'classic' }); // (the Easy lesson: test/warmup.test.js)
     for (let i = 0; i < 60; i++) frame();
     frame(true); // welcome: a trigger
     for (let i = 0; i < 5; i++) frame();

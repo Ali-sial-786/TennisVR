@@ -153,7 +153,7 @@ test('net play: approaches, volleys and passes by level, more on grass than on c
   assert.ok(w.rate >= 0.5 && w.rate <= 0.8, `net player won ${w.rate}`);
 });
 
-test('errors: unforced errors in neutral rallies fall with level and stay within the targets', () => {
+test('errors: unforced errors in neutral rallies stay within the targets; a legend misses fewer than a beginner', () => {
   const e = (k) => summarize(R[k]).neutralErr;
   assert.ok(e('rookie') <= 0.13, `rookie ${e('rookie')}`);
   assert.ok(e('club') <= 0.11, `club ${e('club')}`);
@@ -166,8 +166,13 @@ test('errors: unforced errors in neutral rallies fall with level and stay within
   // more off them, a Pro can miss about as many). One 120-point match holds
   // ~500 neutral shots, so a rate is good to about +-1.5%: over six seeds
   // (round 4) rookie 9.3%, club 7.3%, pro 7.6%, legend 6.4%, but this seed's
-  // beginner match is its cleanest (6.8%), hence the tolerances.
-  assert.ok(e('rookie') > e('legend') && e('club') <= e('rookie') + 0.015 && e('pro') <= e('rookie') + 0.03, `a beginner misses the most ${['rookie', 'club', 'pro', 'legend'].map(e)}`);
+  // beginner match is its cleanest (6.8%), hence the tolerances. Round 5
+  // re-measured four seeds x 120 points a level (41/61/71/81 + level):
+  // rookie 8.4 %, club 7.4 %, pro 9.9 %, legend 5.2 %: the beginner does NOT
+  // miss the most (the pro goes for more), so this asserts only what holds:
+  // the legend is cleaner than the beginner, and club and pro are within a
+  // seed's noise of the beginner (averaging four seeds here would cost ~27 s).
+  assert.ok(e('rookie') > e('legend') && e('club') <= e('rookie') + 0.015 && e('pro') <= e('rookie') + 0.03, `rookie, club, pro, legend: ${['rookie', 'club', 'pro', 'legend'].map(e)}`);
 });
 
 test('ladder: every level beats the one below it, none is a cliff', () => {

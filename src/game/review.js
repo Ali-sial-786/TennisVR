@@ -45,7 +45,10 @@
 //         the point is replayed, unless the shot was a clear winner the
 //         opponent could not have reached (CLEAR below): then the hitter
 //         wins it (a serve: an ace). A replayed point starts again with a
-//         first serve (it is the whole point that is replayed);
+//         first serve (it is the whole point that is replayed). A serve
+//         that clipped the net on its way (referee.letPending at the
+//         bounce) and is shown in is a let instead: the same serve number
+//         again, the fault taken back;
 //       * a ball called IN shown OUT: the right call is applied as if it had
 //         been made: the hitter loses the point (a return: a service winner;
 //         a first serve becomes a fault and the second serve follows; a
@@ -74,6 +77,11 @@ export const REVIEW = Object.freeze({
   tiebreakBonus: 1, // ... plus one in a tiebreak
   offer: 3.2, // s the player has to challenge (A / X)
   easyOffer: 1.5, // ... on the Easy play style: inside the usual pause, so it never holds play
+  // s after the offer: on Easy an A / X press counts only from here. The line
+  // call shows first and "CHALLENGE?" replaces it after the caption's minimum
+  // hold (callout.js MIN_HOLD, 0.45 s), so this is 0.25 s after the prompt
+  // appears: a press meant for something else is not a challenge
+  easyMinPress: 0.7,
   aiThink: [0.8, 1.4], // s before the CPU decides
   aiWindow: 0.05, // m: the CPU only challenges calls this close
   aiChanceRight: 0.75, // ... how often when the review will prove it right
@@ -361,7 +369,7 @@ export class LineReview {
     this.won = { near: 0, far: 0 };
     this._set = 0;
     // the last first bounce of a shot (the one a line judge called)
-    this.noted = { valid: false, x: 0, y: 0, z: 0, vin: { x: 0, y: 0, z: 0 }, vout: { x: 0, y: 0, z: 0 }, hitter: NEAR, serve: false, serveNumber: 1, server: NEAR, serveSide: 'deuce', rally: 0, time: 0, near: { x: 0, z: 0 }, far: { x: 0, z: 0 } };
+    this.noted = { valid: false, x: 0, y: 0, z: 0, vin: { x: 0, y: 0, z: 0 }, vout: { x: 0, y: 0, z: 0 }, hitter: NEAR, serve: false, serveNumber: 1, server: NEAR, serveSide: 'deuce', rally: 0, time: 0, letPending: false, near: { x: 0, z: 0 }, far: { x: 0, z: 0 } };
     this.phase = 'idle'; // 'idle' | 'offer' | 'review'
     this.held = null; // the point (or fault) waiting for the review
     this.result = null;
@@ -428,6 +436,8 @@ export class LineReview {
     n.serveNumber = referee.serveNumber;
     n.server = referee.server;
     n.serveSide = referee.serveSide;
+    // a serve that clipped the net on its way: shown in by a review, it is a let, not an ace
+    n.letPending = n.serve && !!referee.letPending;
     n.rally = referee.rallyLength;
     n.time = g.time;
     const near = g.nearIsHuman ? g.headWorld : g.nearAI.pose.position;
@@ -482,6 +492,7 @@ export class LineReview {
       serve: n.serve,
       serveNumber: n.serveNumber,
       server: n.server,
+      letPending: n.letPending,
       bounce: { x: n.x, y: n.y, z: n.z, vin: { ...n.vin }, vout: { ...n.vout }, time: n.time },
       region: { ...region },
       review,
@@ -546,6 +557,7 @@ export class LineReview {
       return false;
     }
     if (!this.canChallenge(side)) return false;
+    if (this.held.simple && this.t < REVIEW.easyMinPress) return false; // too soon to be an answer to the prompt
     this._begin(side, false);
     return true;
   }
@@ -553,6 +565,8 @@ export class LineReview {
   // The offer ran out with nobody challenging.
   _expire() {
     const h = this.held;
+    // the prompt goes with the offer (presenter: "CHALLENGE?" is dismissed)
+    if (h.canChallenge) this.game._emit({ type: 'challengeClosed', by: h.challenger, human: h.human });
     if (h.autoAfter) {
       this._begin(h.challenger, true);
       return;
@@ -611,7 +625,10 @@ export class LineReview {
     const verdict = r.in ? 'IN' : 'OUT';
     let next = null; // the corrected decision, if any
     if (overturned) {
-      if (h.called === 'OUT') {
+      if (h.called === 'OUT' && h.serve && h.letPending) {
+        // a serve that clipped the net and landed in: a let, at the same serve number
+        outcome = 'let';
+      } else if (h.called === 'OUT') {
         // the ball was good and the call stopped play
         const at = h.receiverAt;
         if (clearWinner(h.bounce.x, h.bounce.z, h.bounce.vout, at.x, at.z)) {
@@ -638,6 +655,14 @@ export class LineReview {
     } else if (!overturned) {
       g._emit({ type: 'say', text: `The ball was ${r.in ? 'in' : 'out'}. The call stands.` });
       this._settleOriginal(true);
+    } else if (outcome === 'let') {
+      g._emit({ type: 'say', text: 'Call overturned. Let.' });
+      g._emit({ type: 'call', text: 'LET', sub: h.serveNumber === 2 ? 'SECOND SERVE' : 'FIRST SERVE', tone: 'let', seconds: 1.8 });
+      if (h.kind === 'fault') g.stats.faults--; // the fault call goes (a double fault was never scored: the score waited)
+      g.stats.lets++;
+      g.serveNumber = h.serveNumber; // the same serve again
+      g._next = 'let';
+      g._overTime = g.stateTime + REVIEW.after;
     } else if (outcome === 'replay') {
       g._emit({ type: 'say', text: 'Call overturned. Replay the point.' });
       g._emit({ type: 'call', text: 'REPLAY THE POINT', sub: 'FIRST SERVE', tone: 'let', seconds: 1.8 });
@@ -685,6 +710,7 @@ export class LineReview {
       g.serveNumber = h.serveNumber;
     }
     if (h.serve && h.called === 'IN') g.stats.servesIn--; // that serve was not in after all
+    else if (h.serve && h.called === 'OUT' && nd.reason === 'ace') g.stats.servesIn++; // ... or it was in after all (an ace)
     g._emit({ type: 'decision', decision: nd, server: g.server, serveSide: g.serveSide, serveNumber: h.serveNumber, rallyLength: h.rallyLength, margin: h.review.gap, corrected: true });
     if (nd.type === 'fault') {
       g.stats.faults++;
@@ -696,7 +722,7 @@ export class LineReview {
     }
     g._next = 'point';
     const before = g._overTime;
-    g._scorePoint(nd, h.rallyLength, '', false);
+    g._scorePoint(nd, h.rallyLength, '', false, true); // the verdict already said it ("Call overturned. Point, …"): no second "Out"
     const extra = Math.max(0, g._overTime - before);
     g._overTime = base + REVIEW.after + extra;
     g._pendingSayAt = base + REVIEW.sayDelay;

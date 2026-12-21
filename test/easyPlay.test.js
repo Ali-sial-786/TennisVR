@@ -10,6 +10,14 @@
 // The same player on Assisted and Light, for scale: they are not enough.
 // Fixed seeds; the bands sit a little inside the measured values (printed).
 // The full tables: node tools/assist-stats.mjs --novice [--fps 36]
+//
+// Round 5b (docs/dev/reports/easy-mode.md): Auto-move's carry is gentle now
+// (an S-curve, at most 3 m/s and 4 m/s^2 against the Beginner, no hard stops),
+// so a long carry can end later than the old 6 m/s^2 one: the novice's reach
+// band is 85 % (it was 95 %) and its won band vs Club 18 % (it was 30 %); the
+// 'blink' style (an instant move behind a short fade) covers Club's balls
+// again (its cell below). Every variant of the novice (grip holder, wrong
+// hand, pusher, early take-back, ...): node tools/assist-stats.mjs --variants.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playCell, summarizeCell } from './helpers/assistStats.js';
@@ -22,26 +30,29 @@ const CELLS = {
   'easy vs Club': summarizeCell(playCell({ assist: 'easy', difficulty: 'club', points: 150, seed: 7, player: 'novice' })),
   'easy vs Beginner 36 fps': summarizeCell(playCell({ assist: 'easy', difficulty: 'rookie', points: 150, seed: 11, player: 'novice', fps: 36 })),
   'Assisted vs Beginner': summarizeCell(playCell({ assist: 'full', difficulty: 'rookie', points: 80, seed: 7, player: 'novice' })),
+  'easy vs Club, blink': summarizeCell(playCell({ assist: 'easy', difficulty: 'club', points: 120, seed: 7, player: 'novice', shell: { autoMove: 'autoBlink' } })),
 };
 console.log('\nEasy, the novice:\n  ' + Object.entries(CELLS).map(([k, m]) => row(k, m)).join('\n  ') + '\n');
 
 test('Easy: a first-timer makes contact, lands it, serves in, rallies and wins most points against the Beginner', () => {
   const m = CELLS['easy vs Beginner'];
-  assert.ok(m.contact >= 0.9, `contact on ${pct(m.contact)} of its swings`);
+  assert.ok(m.contact >= 0.88, `contact on ${pct(m.contact)} of its swings`);
   assert.ok(m.landedIn >= 0.95, `${pct(m.landedIn)} of contacts in`);
   assert.ok(m.firstIn >= 0.98, `${pct(m.firstIn)} of its service points start without a fault`);
   assert.ok(m.df === 0, 'no double fault');
   assert.ok(m.retriesPerServe <= 0.2, `${m.retriesPerServe.toFixed(2)} re-tosses a service point`);
   assert.ok(m.rally >= 5, `mean rally ${m.rally.toFixed(2)}`);
-  assert.ok(m.won >= 0.6, `won ${pct(m.won)}`);
-  assert.ok(m.reach >= 0.95, `Auto-move got it to ${pct(m.reach)} of the balls`);
+  assert.ok(m.won >= 0.55, `won ${pct(m.won)}`);
+  assert.ok(m.reach >= 0.85, `Auto-move got it to ${pct(m.reach)} of the balls`);
 });
 
 test('Easy: against Club the first-timer still wins a fair share (Auto-move against a real opponent)', () => {
   const m = CELLS['easy vs Club'];
   assert.ok(m.contact >= 0.88, `contact ${pct(m.contact)}`);
   assert.ok(m.landedIn >= 0.95 && m.firstIn >= 0.98);
-  assert.ok(m.won >= 0.3, `won ${pct(m.won)}`);
+  assert.ok(m.won >= 0.18, `won ${pct(m.won)} (the gentle glide)`);
+  const b = CELLS['easy vs Club, blink'];
+  assert.ok(b.won >= 0.4 && b.contact >= 0.88, `with the blink: won ${pct(b.won)}`);
 });
 
 test('Easy at 36 fps: no worse', () => {

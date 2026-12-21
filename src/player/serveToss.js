@@ -37,9 +37,21 @@
 // tosses at once (the grip still tosses as it is let go).
 //
 // No accidental toss from a ball put into a hand that is already squeezing:
-// if the trigger or grip is held when the ball arrives (arm()), that hold
-// does not count; they must both be let go first (and nothing tosses
-// meanwhile), then a new squeeze and release, or a lift, tosses.
+// a button (trigger, grip, the racket hand's trigger) held when the ball
+// arrives (arm()) does not count until that button is let go. Each button
+// has its own guard (round 5b, docs/dev/reports/easy-mode.md finding 1): a
+// grip held all the time, which is how most Quest games hold a ball, no
+// longer blocks the trigger (before, one guard covered both buttons, and on
+// Easy a trigger press only counted on a frame when neither was held, so a
+// player holding the grip could never toss). A guarded button is simply not
+// there: the other button, and a lift, work as usual.
+//
+// opts.racketTrigger (Easy and Assisted; round 5b finding 2): the racket
+// hand's trigger tosses too, on its press (nothing else uses it in play), so
+// a right-hander who presses the "wrong" trigger serves, and so does a
+// player whose ball-hand controller is gone: with no pose of the ball hand
+// the toss starts from opts.fallback (a point beside and in front of the
+// head). `lastButton` says what tossed: 'trigger' | 'grip' | 'racket' | 'lift'.
 //
 // Pure maths (three.js Vector3/Quaternion only): runs in Node.
 import * as THREE from 'three';
@@ -69,6 +81,7 @@ const N = 32; // ring buffer capacity (0.25 s at 120 Hz)
 
 const _p = new THREE.Vector3();
 const _v = new THREE.Vector3();
+const ZERO = Object.freeze(new THREE.Vector3());
 const _c = new THREE.Vector3();
 const _off = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
@@ -86,7 +99,13 @@ export class ServeToss {
     this._head = 0; // next write index
     this._count = 0;
     this._held = false; // trigger/squeeze holding state
-    this._guard = false; // a hold from before the ball arrived is still on
+    this._heldBy = 'trigger'; // ... which one started the hold
+    this._tg = false; // a hold from before the ball arrived is still on: trigger, grip, racket trigger (see the header)
+    this._sg = false;
+    this._rg = false;
+    this._th = false; // the trigger is down (press-to-toss: its rising edge tosses)
+    this._rh = false; // the racket hand's trigger is down
+    this.lastButton = ''; // what made the last toss
     this._hasPose = false;
     this._pos = new THREE.Vector3(); // ball position while held
     this.velocity = new THREE.Vector3(); // current smoothed ball-point velocity
@@ -111,7 +130,9 @@ export class ServeToss {
     this.holding = true;
     this._hasPose = false;
     this._held = false;
-    this._guard = true; // until the buttons are seen let go (see the header)
+    // each button guarded until it is seen let go (see the header)
+    this._tg = this._sg = this._rg = true;
+    this._th = this._rh = false;
     this.resetTracking();
   }
 
@@ -143,7 +164,10 @@ export class ServeToss {
   // squeeze} 0..1 of the off-hand controller. opts: {assist, ideal,
   // racketSide, headWorld (Vector3, optional), forwardDir (horizontal unit
   // toward the opponent), contactAboveHead (optional: your measured contact
-  // height above the eyes; 0 / absent: the default)}.
+  // height above the eyes; 0 / absent: the default), press (Easy: a trigger
+  // press tosses), racketTrigger (Easy / Assisted: the racket hand's trigger,
+  // 0..1; absent: it does nothing), fallback (Vector3: where the ball is when
+  // the ball hand has never had a pose)}.
   // Returns null or {type:'toss', position, velocity, drop, assisted, raw}.
   update(dt, pose, buttons, opts = {}) {
     this.time += dt > 0 ? dt : 0;
@@ -160,34 +184,58 @@ export class ServeToss {
       // tracking lost: freeze; restart the motion history when it comes back
       this.resetTracking();
     }
-    if (!this._hasPose) return null;
 
-    const trig = buttons ? buttons.trigger || 0 : 0;
-    const sq = buttons ? buttons.squeeze || 0 : 0;
-    if (this._guard) {
-      // the hold the ball arrived into is not a toss
-      if (trig > cfg.holdOff || sq > cfg.holdOff) {
-        this._peak = 0;
-        return null;
+    const trigRaw = buttons ? buttons.trigger || 0 : 0;
+    const sqRaw = buttons ? buttons.squeeze || 0 : 0;
+    const rkRaw = opts.racketTrigger || 0;
+    // a button held when the ball arrived is not there until it is let go (one guard each)
+    if (this._tg && trigRaw <= cfg.holdOff) this._tg = false;
+    if (this._sg && sqRaw <= cfg.holdOff) this._sg = false;
+    if (this._rg && rkRaw <= cfg.holdOff) this._rg = false;
+    const trig = this._tg ? 0 : trigRaw;
+    const sq = this._sg ? 0 : sqRaw;
+    const rk = this._rg ? 0 : rkRaw;
+    // where the ball is: in the ball hand, or (no pose of it ever) beside the head
+    const from = this._hasPose ? this._pos : opts.fallback || null;
+
+    // the racket hand's trigger (Easy / Assisted): its press tosses
+    if (opts.racketTrigger !== undefined) {
+      const down = this._rh ? rk > cfg.holdOff : rk > cfg.holdOn;
+      if (down && !this._rh && from) {
+        this._rh = true;
+        this.lastButton = 'racket';
+        return this._release(from, this._hasPose ? this.velocity : ZERO, opts);
       }
-      this._guard = false;
+      this._rh = down;
+    }
+    if (!from) return null;
+    const vel = this._hasPose ? this.velocity : ZERO;
+
+    // Easy: the trigger's press itself tosses, whatever the grip is doing
+    if (opts.press) {
+      const down = this._th ? trig > cfg.holdOff : trig > cfg.holdOn;
+      if (down && !this._th) {
+        this._th = true;
+        this._held = false;
+        this.lastButton = 'trigger';
+        return this._release(from, vel, opts);
+      }
+      this._th = down;
     }
     const wasHeld = this._held;
     if (!wasHeld && (trig > cfg.holdOn || sq > cfg.holdOn)) {
       this._held = true;
+      this._heldBy = trig > cfg.holdOn ? 'trigger' : 'grip';
       this._peak = 0;
-      // Easy: the trigger's press itself tosses (the grip still tosses on its release)
-      if (opts.press && trig > cfg.holdOn) {
-        this._held = false;
-        return this._release(this._pos, this.velocity, opts);
-      }
     }
 
-    // (a) grab-release
+    // (a) grab-release (the grip on Easy)
     if (wasHeld && trig < cfg.holdOff && sq < cfg.holdOff) {
       this._held = false;
-      return this._release(this._pos, this.velocity, opts);
+      this.lastButton = this._heldBy;
+      return this._release(from, vel, opts);
     }
+    if (!this._hasPose) return null;
     if (this._held || this._count < 3) return null;
 
     // (b) hands-free lift
@@ -214,6 +262,7 @@ export class ServeToss {
       _p.y -= 0.5 * GRAVITY * t * t;
       _v.copy(this._peakVel);
       _v.y -= GRAVITY * t;
+      this.lastButton = 'lift';
       return this._release(_p, _v, opts);
     }
     return null;
@@ -225,7 +274,7 @@ export class ServeToss {
     if (opts.hang) {
       // Easy: straight up over the ideal contact point, where the game lets it hang
       const apex = new THREE.Vector3();
-      hangToss(position, opts.headWorld || null, opts.forwardDir || null, opts.racketSide ?? (this.hand === 'left' ? 1 : -1), opts.hang.apexAboveContact, out, apex, opts.contactAboveHead || 0);
+      hangToss(position, opts.headWorld || null, opts.forwardDir || null, opts.racketSide ?? (this.hand === 'left' ? 1 : -1), opts.hang.apexAboveContact, out, apex, opts.contactAboveHead || 0, opts.hang);
       this.holding = false;
       this.armed = false;
       this._held = false;

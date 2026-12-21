@@ -51,6 +51,77 @@ export const DEFAULT_LOCOMOTION = Object.freeze({
   driftAccel: 5, // m/s^2: the recovery drift's gentle start (see update: input.drift)
 });
 
+// Auto-move's speed profile (src/game/humanShell.js, round 5b): a rest-to-rest S-curve (jerk-limited: the
+// acceleration ramps, holds, ramps down; a cruise when there is room; the
+// mirror to a stop), the time-optimal one for its limits, stretched by k >= 1
+// (speed / k, acceleration / k^2, jerk / k^3: gentler) when the ball leaves
+// the time. sCurve() fills P (a Float64Array(16): 7 segment durations, 7
+// jerks, the total time, the distance) and returns its time; sAt() its
+// distance, speed and acceleration at t into OUT. No allocation.
+const S_OUT = new Float64Array(3);
+export function sCurve(P, d, V, A, J, k = 1) {
+  for (let i = 0; i < 16; i++) P[i] = 0;
+  if (!(d > 1e-6)) return 0;
+  let v = V;
+  let tj = v * J >= A * A ? A / J : Math.sqrt(v / J);
+  let ta = v * J >= A * A ? v / A - A / J : 0;
+  let tv = 0;
+  const da = (v * (2 * tj + ta)) / 2;
+  if (2 * da <= d) tv = (d - 2 * da) / v;
+  else {
+    // no cruise: the top speed that covers d
+    v = (A / 2) * (-A / J + Math.sqrt((A / J) * (A / J) + (4 * d) / A));
+    if (v * J < A * A) v = Math.pow((d * Math.sqrt(J)) / 2, 2 / 3);
+    tj = v * J >= A * A ? A / J : Math.sqrt(v / J);
+    ta = v * J >= A * A ? v / A - A / J : 0;
+  }
+  const j = J / (k * k * k);
+  P[0] = P[2] = P[4] = P[6] = tj * k;
+  P[1] = P[5] = ta * k;
+  P[3] = tv * k;
+  P[7] = j;
+  P[9] = -j;
+  P[11] = -j;
+  P[13] = j;
+  P[14] = (4 * tj + 2 * ta + tv) * k;
+  P[15] = d;
+  return P[14];
+}
+export function sAt(P, t) {
+  let p = 0;
+  let v = 0;
+  let a = 0;
+  for (let i = 0; i < 7; i++) {
+    const T = P[i];
+    const j = P[7 + i];
+    const u = t < T ? (t > 0 ? t : 0) : T;
+    p += v * u + (a * u * u) / 2 + (j * u * u * u) / 6;
+    v += a * u + (j * u * u) / 2;
+    a += j * u;
+    t -= T;
+    if (t <= 0) break;
+  }
+  S_OUT[0] = t > 0 ? P[15] : p;
+  S_OUT[1] = t > 0 ? 0 : v;
+  S_OUT[2] = t > 0 ? 0 : a;
+  return S_OUT;
+}
+
+// The distance a time-optimal S-curve with these limits covers in t s (the
+// comfortable spot's reach, game.js). No allocation.
+const _sReach = new Float64Array(16);
+export function sReach(t, V, A, J) {
+  if (!(t > 0)) return 0;
+  let lo = 0;
+  let hi = V * t;
+  for (let i = 0; i < 14; i++) {
+    const m = 0.5 * (lo + hi);
+    if (sCurve(_sReach, m, V, A, J, 1) <= t) lo = m;
+    else hi = m;
+  }
+  return lo;
+}
+
 export const forwardOfYaw = (yaw, out = new THREE.Vector3()) => out.set(-Math.sin(yaw), 0, -Math.cos(yaw));
 export const rightOfYaw = (yaw, out = new THREE.Vector3()) => out.set(Math.cos(yaw), 0, -Math.sin(yaw));
 export const wrapAngle = (a) => {
@@ -113,7 +184,9 @@ export class Locomotion {
   //          default: where the head looks),
   //          drift (optional {x, z}: a world velocity to glide at while the
   //          stick is idle, e.g. the recovery to the ready position; reached
-  //          with driftAccel, and any stick input overrides it at once) }
+  //          with driftAccel, and any stick input overrides it at once),
+  //          driftWorld (optional: the drift is planned in the world, so a
+  //          turn does not turn the velocity it carries: Auto-move) }
   // opts:  { locked (serve motion: no stick movement, turning allowed), bounds }
   update(dt, input = {}, opts = {}) {
     const s = this.settings;
@@ -129,16 +202,17 @@ export class Locomotion {
 
     // ---- turning (about the head)
     const tx = input.turn ? input.turn.x || 0 : 0;
+    const keepV = !!input.driftWorld && !!input.drift; // (a world-planned glide is not turned with you)
     if (s.turnMode === 'smooth') {
       if (Math.abs(tx) > 0.05) {
-        this.rotateAboutHead(-tx * THREE.MathUtils.degToRad(s.smoothTurnDegPerSec) * dt);
+        this.rotateAboutHead(-tx * THREE.MathUtils.degToRad(s.smoothTurnDegPerSec) * dt, keepV);
         this.isTurning = true;
       }
       this._snapArmed = true;
     } else {
       if (this._snapArmed && Math.abs(tx) > s.snapThreshold) {
         const d = -Math.sign(tx) * THREE.MathUtils.degToRad(s.snapDeg);
-        this.rotateAboutHead(d);
+        this.rotateAboutHead(d, keepV);
         this.snapped = d;
         this.jumped = true;
         this._snapArmed = false;
@@ -243,18 +317,36 @@ export class Locomotion {
   }
 
   // Rotate the rig by `delta` radians about the vertical line through the
-  // head. The head's world position does not change; velocity turns with you.
-  rotateAboutHead(delta) {
+  // head. The head's world position does not change; velocity turns with you
+  // (unless keepVelocity: a world-planned glide).
+  rotateAboutHead(delta, keepVelocity = false) {
     const h = this.headWorld(_h);
     const yaw = wrapAngle(this.rig.rotation.y + delta);
     this.rig.rotation.set(0, yaw, 0);
     this._placeHead(h.x, h.z, yaw);
+    if (keepVelocity) return;
     const c = Math.cos(delta);
     const sn = Math.sin(delta);
     const v = this.velocity;
     const vx = v.x * c + v.z * sn;
     v.z = -v.x * sn + v.z * c;
     v.x = vx;
+  }
+
+  // Move the rig (and you) by (dx, dz) at once: Auto-move's blink. Like a
+  // teleport it is a jump (the racket's and the toss's motion restart);
+  // velocity is kept as it is (none: a blink happens standing still).
+  shift(dx, dz) {
+    this.rig.position.x += dx;
+    this.rig.position.z += dz;
+    this._jumpPending = true;
+  }
+
+  // The turn stick is ignored this frame (round 5b: mid-swing, the ball
+  // close): a stick still held past the snap threshold must come back to
+  // the centre before it snaps.
+  holdTurn(x) {
+    if (Math.abs(x || 0) > this.settings.snapRearm) this._snapArmed = false;
   }
 
   // Put the rig so the HEAD is at headTarget (x, z; y untouched — your real

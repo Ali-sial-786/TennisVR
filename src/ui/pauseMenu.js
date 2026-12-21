@@ -1,16 +1,26 @@
 // The pause menu's pages on top of VRMenu:
 //
 //   Paused              Resume · Play style · Match… · Controls & comfort… ·
-//                       Sound & display… · Racket setup… · Warm-up lesson ·
+//                       Sound & display… · Racket setup… · Help & report… ·
 //                       Exit VR (Play style: Easy / Assisted / Light /
 //                       Simulation, its value with a few words on what it is
 //                       ("Easy · start here"), the first thing to change if
 //                       hitting feels hard or too easy; the session so far is
-//                       the title block's status)
+//                       the title block's status; a note, e.g. a missing
+//                       controller, or the last error, takes its place)
 //     during the warm-up  … · End warm-up · Exit VR
 //     at match point    Play again · Next opponent (one level up) · Play
-//                       style · Match… · Controls… · Sound… · Racket setup… ·
-//                       Exit VR (nothing destructive left to confirm)
+//                       style · Session report… · Controls… · Sound… ·
+//                       Racket setup… · Exit VR (nothing destructive left
+//                       to confirm)
+//   Help & report       Warm-up lesson · Session report… · Back
+//   Session report      ~8 rows of what happened this session (src/ui/
+//                       sessionReport.js, from src/game/diag.js), "Try: …",
+//                       Back; the report code in the title block. Built when
+//                       the page opens, then at most every REPORT_EVERY s
+//                       while it is open and only if a number changed (each
+//                       rebuild repaints and uploads the menu's canvas):
+//                       nothing at all while it is closed.
 //   Match (page 'game') Mode · Opponent · Surface · Match length · Toss
 //                       assist · Challenges · Restart match · Back (Toss
 //                       assist is the Simulation toss; Assisted and Light set
@@ -58,7 +68,8 @@
 // while the menu is open).
 import { SETTING_OPTIONS, formatSetting, cycleSetting, stepSetting } from './settings.js';
 
-export const PAGES = Object.freeze({ main: 'Paused', game: 'Match', comfort: 'Controls & comfort', body: 'Body & movement', av: 'Sound & display', mix: 'Sound mix', racket: 'Racket setup', align: 'Align to my hand', measure: 'Measure me' });
+export const PAGES = Object.freeze({ main: 'Paused', game: 'Match', comfort: 'Controls & comfort', body: 'Body & movement', av: 'Sound & display', mix: 'Sound mix', racket: 'Racket setup', align: 'Align to my hand', measure: 'Measure me', help: 'Help & report', report: 'Session report' });
+export const REPORT_EVERY = 0.5; // s between the open report page's refreshes (2 a second at most)
 export const MAIN_TITLES = Object.freeze({ paused: 'Paused', warmup: 'Warm-up', matchOver: 'Match over' });
 
 export const ALIGN_TEXT = 'Hold the racket so the strings face the far wall, edge up — then pull the trigger';
@@ -105,8 +116,16 @@ export class PauseMenu {
   // more opts: warmupActive() (the warm-up lesson is running), matchOver()
   //   (the match is over: the first page offers the next one),
   //   nextOpponent() ({value, label} one level up, or null)
-  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', challengeLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, nextOpponent = () => null, now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
+  // more: report() ({rows, tryLine, status}: the Session report, built on
+  //   demand), errorLine() (the last error, '' for none: the first page's status)
+  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', challengeLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, nextOpponent = () => null, report = null, errorLine = () => '', now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
     this.menu = menu;
+    this.report = report;
+    this.errorLine = errorLine;
+    this._reportKey = ''; // what the report page shows (a rebuild only when it changes)
+    this._reportAt = 0;
+    this._reportFrom = 'help';
+    this.reportBuilds = 0;
     this.warmupActive = warmupActive;
     this.matchOver = matchOver;
     this.nextOpponent = nextOpponent;
@@ -141,9 +160,11 @@ export class PauseMenu {
   }
 
   go(page) {
+    if (page === 'report' && this.page !== 'report') this._reportFrom = this.page === 'main' ? 'main' : 'help';
     this.page = page;
     this.armed = null;
     if (page !== 'racket' && page !== 'body') this.note = '';
+    this._reportKey = '';
     this._build();
   }
 
@@ -153,7 +174,7 @@ export class PauseMenu {
       this.close();
       return true;
     }
-    this.go(this.page === 'align' ? 'racket' : this.page === 'mix' ? 'av' : this.page === 'measure' ? 'body' : this.page === 'body' ? 'comfort' : 'main');
+    this.go(this.page === 'align' ? 'racket' : this.page === 'mix' ? 'av' : this.page === 'measure' ? 'body' : this.page === 'body' ? 'comfort' : this.page === 'report' ? this._reportFrom : 'main');
     return false;
   }
 
@@ -168,12 +189,14 @@ export class PauseMenu {
     this._build();
   }
 
-  // Revert an armed destructive row once its time is up.
+  // Revert an armed destructive row once its time is up; refresh the open
+  // report page (at most every REPORT_EVERY s, only if it changed).
   tick(now = this.now()) {
     if (this.armed && now >= this.armedUntil) {
       this.armed = null;
       this._build();
     }
+    if (this.page === 'report' && this.menu.isOpen && now - this._reportAt >= REPORT_EVERY) this._build();
   }
 
   // A click on item `id` (dir from VRMenu.clickDir). See the header.
@@ -250,11 +273,31 @@ export class PauseMenu {
         if (next) items.push({ id: 'nextOpponent', label: 'Next opponent', value: next.label });
       } else items.push({ id: 'resume', label: 'Resume', tone: 'primary' });
       items.push(this._item('assist'));
-      for (const n of NAV) items.push({ ...n });
+      // at match point the Session report takes the Match page's place (Play again / Next opponent are the match's choices now)
+      for (const n of NAV) items.push(over && n.id === 'page:game' && this.report ? { id: 'page:report', label: 'Session report', nav: true } : { ...n });
       if (warm) items.push({ id: 'endWarmup', label: 'End warm-up' });
-      else if (!over) items.push({ id: 'warmup', label: 'Warm-up lesson', value: '1 min' });
+      else if (!over) items.push({ id: 'page:help', label: 'Help & report', nav: true });
       items.push(this._destructive('exit', this.exitLabel));
-      m.setTitle(warm ? MAIN_TITLES.warmup : over ? MAIN_TITLES.matchOver : MAIN_TITLES.paused, over ? 'Point and pull the trigger  ·  B / Y to close' : 'Point and pull the trigger  ·  B / Y to resume', warm ? '' : this.sessionLine());
+      // the status: a note for you (a controller gone), else the last error, else the session so far
+      const status = this.note || this.errorLine() || (warm ? '' : this.sessionLine());
+      m.setTitle(warm ? MAIN_TITLES.warmup : over ? MAIN_TITLES.matchOver : MAIN_TITLES.paused, over ? 'Point and pull the trigger  ·  B / Y to close' : 'Point and pull the trigger  ·  B / Y to resume', status);
+    } else if (this.page === 'help') {
+      items.push({ id: 'warmup', label: 'Warm-up lesson', value: '1 min' });
+      if (this.report) items.push({ id: 'page:report', label: 'Session report', nav: true });
+      items.push(back);
+      m.setTitle(PAGES.help, 'Point and pull the trigger  ·  B / Y back', '');
+    } else if (this.page === 'report') {
+      this._reportAt = this.now();
+      const r = this.report ? this.report() : null;
+      const rows = r ? r.rows : [];
+      const key = r ? `${r.status}|${r.tryLine}|${rows.join('|')}` : '';
+      if (key === this._reportKey) return; // nothing changed: no repaint, no upload
+      this._reportKey = key;
+      this.reportBuilds++;
+      for (let i = 0; i < rows.length; i++) items.push({ id: `report${i}`, kind: 'text', label: rows[i] });
+      if (r) items.push({ id: 'reportTry', kind: 'text', label: r.tryLine, tone: 'good' });
+      items.push(back);
+      m.setTitle(PAGES.report, 'Read it out or take a photo  ·  B / Y back', r ? r.status : '');
     } else if (this.page === 'align') {
       items.push({ id: 'alignText', kind: 'text', label: ALIGN_TEXT });
       items.push({ id: 'alignHint', kind: 'text', label: 'Like holding it up to wave at your opponent: palm toward the net, tip to the sky.' });
@@ -262,7 +305,7 @@ export class PauseMenu {
       m.setTitle(PAGES.align, 'Racket-hand trigger to set  ·  B / Y to cancel', '');
     } else if (this.page === 'measure') {
       items.push({ id: 'measureText', kind: 'text', label: MEASURE_TEXT });
-      items.push({ id: 'measureHint', kind: 'text', label: 'It sets how high the Assisted toss goes, and how high a seated player is lifted.' });
+      items.push({ id: 'measureHint', kind: 'text', label: 'It sets how high the Easy and Assisted toss goes, and how high a seated player is lifted.' });
       items.push({ id: 'measureCancel', label: 'Cancel' });
       m.setTitle(PAGES.measure, 'Racket-hand trigger to measure  ·  B / Y to cancel', '');
     } else {

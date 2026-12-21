@@ -56,17 +56,58 @@
 //     the presenter to draw the off hand on the handle;
 //   autoMove 'auto' | 'on' | 'off' (round 5, the Easy play style): Auto-move.
 //     'auto' (the default) is on with Easy only, 'on' on Easy and Assisted.
-//     It extends the side-step: when the opponent's ball comes, the game
-//     works out where your head should be for it to pass ~0.55 m to your
-//     racket side between knee and chest height (game.comfort) and you are
-//     carried there, in x and z, with an eased start and stop, at most
-//     AUTO_MOVE.speed; after your shot the recovery glide takes you back to
-//     the ready position. It moves you by a planned displacement, not to a
-//     spot, so a step you take in your room adds on top instead of being
-//     undone. The stick takes over at once (and the carry is dropped for that
-//     ball), and nothing moves you while your racket is mid-swing (its head
-//     faster than AUTO_MOVE.holdSwing): the glide stops hard. The vignette
-//     covers it like any stick motion.
+//     When the opponent's ball comes, the game works out where your head
+//     should be for it to pass ~0.55 m to your racket side between knee and
+//     chest height (game.comfort) and you are carried there; after your shot
+//     a short, slow glide takes you part of the way back to the middle. It
+//     moves you by a planned displacement, not to a spot, so a step you take
+//     in your room adds on top instead of being undone. The vignette covers
+//     it like any stick motion.
+//   ... and how (round 5b): autoMove 'autoBlink' | 'onBlink' blink you there
+//     instead of the glide (settings.js; or autoMoveStyle 'glide' | 'blink').
+//
+// Auto-move, round 5b (docs/dev/reports/easy-mode.md, findings 3, 4, 6, 8, 11):
+//   - the carry is PLANNED: as soon as the opponent's ball is known
+//     (game.comfort), a jerk-limited S-curve (locomotion.js sCurve: the
+//     acceleration ramps up, holds, ramps down, then the mirror to a stop: no
+//     step in acceleration, ever) within AUTO_MOVE's limits (3 m/s, 4 m/s^2,
+//     16 m/s^3), ending AUTO_MOVE.arriveEarly before the ball when it can,
+//     stretched up to 2x (gentler still) when the ball leaves the time.
+//     Against an opponent faster than the Beginner, a carry those limits
+//     would end after the ball may use up to 3.5 m/s, 5.5 m/s^2, 60 m/s^3
+//     (stretched to end just before it); one that could not end within
+//     AUTO_MOVE.lost s of the ball is not started (out of reach: you stay).
+//     No carry at all when the spot is within AUTO_MOVE.skip (the ball comes
+//     within your reach), and a carry stops AUTO_MOVE.slack short of it (the
+//     zone forgives that). A glide still going (the recovery) eases out
+//     inside the new plan over AUTO_MOVE.blend s (no stop, no step);
+//   - 'blink': instead of the glide, a short fade to dark, an instant move,
+//     a fade back (the existing FadeScreen: no new draw call, already warm),
+//     only while the ball is at least AUTO_MOVE.blinkLead s away: one for the
+//     ball, one for the recovery (<= 2 a ball);
+//   - the remainder is recomputed every frame from where the rig has really
+//     carried your head (your own steps and turns taken out), so a snap or
+//     smooth turn mid-carry (the rig turns about your head) no longer
+//     leaves you 0.5 m off;
+//   - a swing stops the carry only when it is a real forward swing (your
+//     racket head toward the net at AUTO_MOVE.holdSwing m/s or more,
+//     RELATIVE TO YOUR BODY: being carried is not a swing) within
+//     AUTO_MOVE.brakeLead s of the ball, never a take-back; and smoothly
+//     (a cubic stop from the speed and acceleration it has, <= 5 m/s^2);
+//   - the stick cancels the carry only when it is tilted on purpose (past
+//     AUTO_MOVE.deliberate, or any tilt held AUTO_MOVE.stickHold s); a
+//     drifting stick (XRInput learns its rest) no longer cancels every ball;
+//   - after your shot: part of the way back (AUTO_MOVE.recover), late and
+//     slow, ended smoothly by the opponent's hit, a swing, the stick or
+//     your own steps;
+//   - the snap / smooth turn is ignored while your racket swings (faster
+//     than TURN_HOLD.swing relative to your body) or the ball is within
+//     TURN_HOLD.ball s of you (a stick knocked mid-swing was a 45 deg jump).
+//   inp.rigMotion: the rig's velocity and yaw rate this frame (RacketRig's
+//   body-relative velocity); inp.carried: Auto-move moved you this frame.
+//   diag: 'automove.carries', 'automove.arrived', 'automove.late',
+//   'automove.stickCancel', 'automove.brakes', 'automove.blinks', sample
+//   'automove.metres' (each carry).
 //
 // The floor (round 5): a standing player whose eyes come out lower than
 // FLOOR_CHECK.min or higher than FLOOR_CHECK.max above the 'local-floor'
@@ -74,10 +115,11 @@
 // is lifted (or lowered) to a standard eye height at each spawn, as Seated
 // does; `floorAdjusted` says so (main.js tells the player once).
 import * as THREE from 'three';
-import { Locomotion, wrapAngle, yawFromQuaternion } from '../player/locomotion.js';
+import { Locomotion, wrapAngle, yawFromQuaternion, sCurve, sAt } from '../player/locomotion.js';
 import { GAME } from './game.js';
 import { NEAR, FAR, COURT } from '../core/constants.js';
 import { TwoHandGrip } from '../player/twoHand.js';
+import { diag } from './diag.js';
 
 export const SPAWN_YAW_TOLERANCE = THREE.MathUtils.degToRad(25);
 
@@ -103,25 +145,76 @@ export const SIDESTEP = Object.freeze({
   forehandBias: 0.8, // ... else the forehand, unless the backhand is this much nearer
 });
 
-// Auto-move (Easy; setting autoMove): how fast and how gently. The speed is
-// the knee of what covering the Club's balls needs (the novice vs Club,
-// 4 seeds: reached 75 % of its balls at 3.0 m/s, 78 % at 3.5, 79 % at 4.2,
-// won 36 / 42 / 43 %: docs/dev/reports/easy-mode.md); the Beginner's need
-// less (peaks of ~3.5 m/s, most moves under 2 m).
+// Auto-move (Easy; settings autoMove, autoMoveStyle; see the header). The
+// cap is the knee of what covering the Club's balls needs (round 5: 3.5 m/s);
+// the Beginner's balls stay under 3 m/s with the acceleration limit.
 export const AUTO_MOVE = Object.freeze({
-  speed: 3.5, // m/s at most
-  accel: 6, // m/s^2: the eased start and stop
-  brake: 14, // m/s^2: the stop for a swing (half of this x 2: Locomotion eases a drift out at 2 x driftAccel)
-  holdSwing: 3.5, // m/s of racket head speed: mid-swing, nothing moves you
+  // the S-curve's limits: speed m/s, acceleration m/s^2, jerk m/s^3 ...
+  speed: 3.0,
+  accel: 4,
+  jerk: 16,
+  // ... and when those would get you there after the ball, against an opponent faster than the
+  // Beginner (whose balls the gentle limits cannot reach): up to these
+  speedMax: 3.5,
+  accelMax: 5.5,
+  jerkMax: 60,
+  stretch: 2, // the plan takes up to this x the shortest time the limits allow, when the ball leaves the time
+  minT: 0.5, // s: the shortest carry
+  arriveEarly: 0.8, // s: a carry ends this long before the ball reaches the spot (time to set up, as you would)
+  skip: 0.4, // m: the spot this close: no carry (the ball comes within your reach)
+  lost: 0.5, // s: a carry that would end this long after the ball: none (out of reach; you stay)
+  runOn: 0.5, // s: the point over, a glide with more than this to go stops (eased) instead of running on
+  slack: 0.2, // m: a carry stops this short of the spot
+  kp: 2.5, // 1/s: the plan's position feedback (the bounds, a lagging start)
+  holdSwing: 3, // m/s: your racket head toward the net this fast (relative to your body) ...
+  brakeLead: 0.45, // s: ... this close to the ball's arrival: a smooth stop
+  brake: 5, // m/s^2: that stop's peak deceleration ...
+  ease: 3, // m/s^2: ... and any other stop's (the point over, the ball played, a re-plan)
+  minBrake: 0.3, // s
+  deliberate: 0.4, // the stick (past its dead zone) this far: it takes over at once ...
+  stickHold: 0.2, // s: ... or past stickMin held this long; less is ignored while you are carried
+  stickMin: 0.1, // (a worn stick's drift before XRInput has learned it reads ~0.03 here)
+  blinkLead: 0.5, // s: a blink only while the ball is at least this far off
+  blinkOut: 0.07, // s: the blink's fade to dark ...
+  blinkIn: 0.12, // s: ... and back
+  // after your shot: part of the way back to the middle, late and slow
+  recover: Object.freeze({ delay: 0.35, share: 0.5, max: 1.5, minDist: 0.8, speed: 1.2, accel: 1.5, jerk: 5, ownStep: 0.6 }),
+  track: 30, // m/s^2: Locomotion follows the plan's velocity exactly (its own ease never cuts in)
+  blend: 0.8, // s: a glide still going when a new carry starts eases out inside it over this long
   arrive: 0.05, // m: there
 });
 
+// The turn is ignored (see the header): the racket head faster than `swing`
+// m/s relative to your body, or the ball within `ball` s of you.
+export const TURN_HOLD = Object.freeze({ swing: 3, ball: 0.4 });
 // A standing player's eye height that cannot be right (see the header).
 export const FLOOR_CHECK = Object.freeze({ min: 1.15, max: 2.25 });
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
 const _h = new THREE.Vector3();
+const _h2 = new THREE.Vector3();
+const _h3 = new THREE.Vector3();
+const _bv = new THREE.Vector3();
+const NO_STICK = Object.freeze({ x: 0, y: 0 });
+
+// Plan a move of d m into P (see sCurve) with the limits (speed, accel,
+// jerk): ending `avail` s from now when they leave time (stretched up to
+// AUTO_MOVE.stretch: gentler), else as soon as they allow; only when that
+// would be after avail + early - 0.05 (the ball) do the urgent limits
+// (urgent: [speed, accel, jerk]) come in, stretched to end just then.
+// Returns the plan's time.
+function planMove(P, d, avail, speed, accel, jerk, urgent = null, early = 0) {
+  const t = sCurve(P, d, speed, accel, jerk, 1);
+  const deadline = avail + early - 0.05;
+  if (t <= Math.max(avail, AUTO_MOVE.minT) || !urgent || t <= deadline) {
+    const k = Math.min(AUTO_MOVE.stretch, Math.max(1, Math.max(avail, AUTO_MOVE.minT) / Math.max(t, 1e-6)));
+    return k > 1 ? sCurve(P, d, speed, accel, jerk, k) : t;
+  }
+  const tu = sCurve(P, d, urgent[0], urgent[1], urgent[2], 1);
+  if (tu < deadline) return sCurve(P, d, urgent[0], urgent[1], urgent[2], deadline / tu);
+  return tu;
+}
 
 const makePose = () => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() });
 
@@ -141,7 +234,8 @@ export class HumanShell {
     this.seated = settings.stance === 'seated';
     this.eyeHeight = settings.eyeHeight > 0 ? settings.eyeHeight : 0; // measured standing eye height (0: SEATED_EYE)
     this.sidestep = settings.sidestep === true;
-    this.autoMove = settings.autoMove === 'on' || settings.autoMove === 'off' ? settings.autoMove : 'auto';
+    this.autoMoveStyle = 'glide';
+    this._setAutoMove(settings.autoMove, settings.autoMoveStyle);
     this.autoSide = 1; // Auto-move puts the ball to your forehand (+1) or backhand (-1: the warm-up's backhand step)
     this.backhand = settings.backhand === 'two' ? 'two' : 'one';
     this.twoHand = new TwoHandGrip();
@@ -149,10 +243,21 @@ export class HumanShell {
     this.recovering = false; // the recovery drift is on this frame
     this.sidestepping = false; // the side-step drift is on this frame
     this.autoMoving = false; // Auto-move carried you this frame
+    this.blinked = false; // a blink moved you this frame
     this.floorAdjusted = 0; // m the last spawn lifted a standing player whose floor looked wrong (0: none)
     this._drift = { x: 0, z: 0 };
-    // Auto-move's plan for the ball in play: the displacement still to go
-    this._auto = { version: -1, x: 0, z: 0, cancelled: -1, on: false };
+    // Auto-move (see the header). mode: 'none' | 'carry' | 'recover' | 'brake' |
+    // 'blink' (waiting for the fade); the plan: from where the rig had your
+    // head (cx, cz: the rig's own displacement of your head since then),
+    // along (ux, uz) for d m over T s from t0, for the ball due at `at`
+    this._auto = { version: -1, cancelled: -1, on: false, mode: 'none', t0: 0, T: 0, d: 0, ux: 0, uz: 0, cx: 0, cz: 0, at: 0, sx: 0, sz: 0, metres: 0, vx: 0, vz: 0, ax: 0, az: 0, bt0: 0, bT: 0, bvx: 0, bvz: 0, bax: 0, baz: 0, then: 'none', recovered: -1, recoverAt: -1, blinks: 0, blinkX: 0, blinkZ: 0, kind: 'carry', started: false, wx: 0, wz: 0, wax: 0, waz: 0 };
+    this._dt = 0;
+    this._stickT = 0; // s the move stick has been tilted (any amount)
+    this._plan = new Float64Array(16); // the glide's S-curve (sCurve)
+    this._urgent = new Float64Array(3); // its urgent limits this time
+    this._lastHead = new THREE.Vector3(); // the head (world) at the end of the last update
+    this._headOk = false;
+    this.rigMotion = { vx: 0, vz: 0, w: 0, ox: 0, oz: 0 }; // this frame's (inp.rigMotion)
     this.menuOpen = false;
     this.spawnPhase = 'idle'; // 'idle' | 'out' | 'in'
     this.spawns = 0;
@@ -165,12 +270,14 @@ export class HumanShell {
       racketButtons: { trigger: 0, squeeze: 0 }, // for the hands only (the racket never needs a button)
       canAct: true,
       twoHand: 0, // 0..1: the off hand is on the handle (Two-handed backhand)
+      rigMotion: null, // the rig's motion this frame (RacketRig: the racket relative to your body)
+      carried: false, // Auto-move moved you this frame
     };
     this._racketW = makePose();
     this._offW = makePose();
     // Locomotion's per-frame arguments, reused (an object literal per frame
     // is garbage the Quest's GC has to collect mid-rally)
-    this._locoIn = { move: null, turn: null, headYaw: 0, headLocal: null, moveYaw: NaN, drift: null };
+    this._locoIn = { move: null, turn: null, headYaw: 0, headLocal: null, moveYaw: NaN, drift: null, driftWorld: false };
     this._locoOpts = { locked: false, bounds: null };
   }
 
@@ -192,7 +299,7 @@ export class HumanShell {
     }
     if (s.eyeHeight !== undefined) this.eyeHeight = s.eyeHeight > 0 ? s.eyeHeight : 0;
     if (s.sidestep !== undefined) this.sidestep = s.sidestep === true;
-    if (s.autoMove !== undefined) this.autoMove = s.autoMove === 'on' || s.autoMove === 'off' ? s.autoMove : 'auto';
+    if (s.autoMove !== undefined || s.autoMoveStyle !== undefined) this._setAutoMove(s.autoMove, s.autoMoveStyle);
     if (s.backhand !== undefined) {
       this.backhand = s.backhand === 'two' ? 'two' : 'one';
       if (this.backhand === 'one') this.twoHand.reset();
@@ -213,6 +320,9 @@ export class HumanShell {
     this.loco.velocity.set(0, 0, 0);
     this.loco.speed = 0;
     this.twoHand.reset();
+    this._auto.mode = 'none';
+    this._auto.on = false;
+    this._headOk = false;
   }
 
   // xr: {head:{position, quaternion, yaw, tracked}, hands:{left, right}} in
@@ -224,52 +334,88 @@ export class HumanShell {
     // keep Locomotion's head current before a spawn uses it
     this.loco.headLocal.copy(xr.head.position);
     if (Number.isFinite(xr.head.yaw)) this.loco.headYaw = xr.head.yaw;
+    const spawns = this.spawns;
     this._spawn(game);
+    if (this.spawns !== spawns) this._headOk = false;
 
     const moving = this.spawnPhase === 'idle';
     const locked = this.menuOpen || !moving;
     const li = this._locoIn;
-    li.move = locked || !off ? null : off.stick;
+    // the move stick: tilted on purpose, or a small tilt (a drifting stick, a resting thumb)
+    const stick = !locked && off ? off.stick : null;
+    const sm = stick ? Math.sqrt(stick.x * stick.x + stick.y * stick.y) : 0;
+    this._stickT = sm > AUTO_MOVE.stickMin ? this._stickT + dt : 0;
+    const deliberate = sm > AUTO_MOVE.deliberate || this._stickT >= AUTO_MOVE.stickHold;
+    li.move = stick;
     li.turn = this.menuOpen || !moving || !racket ? null : racket.stick;
+    if (li.turn && this._turnHeld(game)) {
+      this.loco.holdTurn(li.turn.x); // (a stick still held after it needs centring first)
+      li.turn = null;
+    }
     li.headYaw = xr.head.yaw;
     li.headLocal = xr.head.position;
     // the stick's forward: the head's look, or the off-hand controller's point
     li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
-    // a glide while the stick is idle: the recovery after your shot, or the
-    // side-step / Auto-move toward the opponent's ball (never both: one is
-    // your ball, the other theirs)
+    // a glide while the stick is idle: Auto-move (Easy), or on Assisted the
+    // recovery after your shot or the side-step toward the opponent's ball
+    // (never both: one is your ball, the other theirs)
     const auto = this._autoMoveOn(game);
     if (game.wantComfort) game.wantComfort(auto, this.autoSide);
     let drift = false;
     let side = false;
+    this.blinked = false;
+    // the head with the rig where it was: what the rig does from here is the rig's
+    const ha = this.loco.headWorld(_h2);
+    const hax = ha.x;
+    const haz = ha.z;
     if (!locked) {
-      const stick = li.move && (li.move.x !== 0 || li.move.y !== 0);
-      if (stick && this._auto.on) this._auto.cancelled = this._auto.version; // the stick took over: this ball is yours
-      drift = this._recoverDrift(game, auto);
-      if (!drift) drift = side = auto ? this._autoMoveDrift(game) : this._sidestepDrift(game);
-      if (drift && auto && this._midSwing(game)) {
-        // never while the racket is mid-swing: a hard stop
-        this._drift.x = this._drift.z = 0;
-        side = true;
+      if (auto) {
+        drift = this._autoMove(game, dt, deliberate);
+        // while it carries you, a small tilt is not you taking over
+        if (drift && !deliberate) li.move = NO_STICK;
+      } else {
+        this._autoStop();
+        drift = this._recoverDrift(game, false);
+        if (!drift) drift = side = this._sidestepDrift(game);
       }
-    }
+    } else if (this._auto.mode !== 'none') this._autoStop();
     li.drift = drift ? this._drift : null;
-    this.loco.settings.driftAccel = side ? (auto ? (this._drift.x === 0 && this._drift.z === 0 ? AUTO_MOVE.brake : AUTO_MOVE.accel) : SIDESTEP.accel) : RECOVER.accel;
+    li.driftWorld = auto; // (Auto-move's glide is planned in the world: a turn does not turn it)
+    this.loco.settings.driftAccel = auto && drift ? AUTO_MOVE.track : side ? SIDESTEP.accel : RECOVER.accel;
     const lo = this._locoOpts;
     lo.locked = locked;
     lo.bounds = game.playerBounds;
     const rx = this.rig.position.x;
     const rz = this.rig.position.z;
+    const ryaw = this.rig.rotation.y;
     this.loco.update(dt, li, lo);
-    this.recovering = this.loco.drifting && !side;
+    const back = auto && this._auto.kind === 'recover'; // Auto-move's glide back after your shot
+    this.recovering = this.loco.drifting && !side && (!auto || back);
     this.sidestepping = this.loco.drifting && side && !auto;
-    this.autoMoving = this.loco.drifting && side && auto;
-    if (this.autoMoving && this._auto.on) {
-      // the planned displacement still to go (your own steps are not part of it)
-      this._auto.x -= this.rig.position.x - rx;
-      this._auto.z -= this.rig.position.z - rz;
+    this.autoMoving = (this.loco.drifting && auto && !back) || (this.blinked && !back);
+    if (auto && (this.loco.drifting || this.blinked)) {
+      // where the rig has carried your head (your own steps and turns taken out, see the header)
+      const he = this.loco.headWorld(_h);
+      this._auto.cx += he.x - hax;
+      this._auto.cz += he.z - haz;
+      this._auto.metres += Math.sqrt((he.x - hax) * (he.x - hax) + (he.z - haz) * (he.z - haz));
     }
     if (this.loco.jumped) game.rigJumped();
+    // the rig's own motion this frame (RacketRig's body-relative velocity), none across a jump
+    const rm = this.rigMotion;
+    if (this.loco.jumped || this.blinked || !(dt > 0)) rm.vx = rm.vz = rm.w = 0;
+    else {
+      rm.vx = (this.rig.position.x - rx) / dt;
+      rm.vz = (this.rig.position.z - rz) / dt;
+      let dy = this.rig.rotation.y - ryaw; // (inline: a call returning a double boxes it)
+      if (dy > Math.PI) dy -= 2 * Math.PI;
+      else if (dy < -Math.PI) dy += 2 * Math.PI;
+      rm.w = dy / dt;
+    }
+    rm.ox = this.rig.position.x;
+    rm.oz = this.rig.position.z;
+    this._lastHead.copy(this.loco.headWorld(_h));
+    this._headOk = true;
 
     const inp = this.input;
     this.loco.headWorld(inp.head.position);
@@ -291,7 +437,20 @@ export class HumanShell {
     inp.racketButtons.trigger = racket ? racket.trigger || 0 : 0;
     inp.racketButtons.squeeze = racket ? racket.squeeze || 0 : 0;
     inp.canAct = !this.menuOpen && this.spawnPhase === 'idle';
+    inp.rigMotion = this.rigMotion;
+    inp.carried = this.autoMoving;
     return inp;
+  }
+
+  // The autoMove setting: where ('auto' Easy, 'on' Easy and Assisted, 'off')
+  // and how ('...Blink': the blink, else the glide); style: 'glide' |
+  // 'blink' on its own (tests, tools).
+  _setAutoMove(v, style) {
+    if (v !== undefined) {
+      this.autoMove = v === 'on' || v === 'onBlink' ? 'on' : v === 'off' ? 'off' : 'auto';
+      this.autoMoveStyle = v === 'autoBlink' || v === 'onBlink' ? 'blink' : 'glide';
+    }
+    if (style !== undefined) this.autoMoveStyle = style === 'blink' ? 'blink' : 'glide';
   }
 
   // Auto-move applies (see the header): 'auto' on Easy, 'on' on Easy and Assisted.
@@ -300,40 +459,327 @@ export class HumanShell {
     return game.assist === 'easy' || (this.autoMove === 'on' && game.assist === 'full');
   }
 
-  // Is the racket mid-swing (Auto-move holds still)?
-  _midSwing(game) {
+  // Is the racket swinging (relative to your body: being carried is not a
+  // swing)? forward: only toward the net (a take-back never counts).
+  _swinging(game, forward, speed = AUTO_MOVE.holdSwing) {
     const rk = game.racket;
-    return !!rk && rk.valid && rk.headSpeed > AUTO_MOVE.holdSwing;
+    if (!rk || !rk.valid) return false;
+    if (!rk.bodyHeadVelocity) return rk.headSpeed > speed; // (a stand-in racket without it)
+    rk.bodyHeadVelocity(_bv);
+    return forward ? -_bv.z >= speed : _bv.x * _bv.x + _bv.y * _bv.y + _bv.z * _bv.z >= speed * speed;
   }
 
-  // Auto-move toward the opponent's ball (see the header): sets this._drift
-  // and returns true while it applies.
-  _autoMoveDrift(game) {
+  // The snap / smooth turn is ignored now (see the header)?
+  _turnHeld(game) {
+    if (this._swinging(game, false, TURN_HOLD.swing)) return true;
+    if (game.state === 'toss' && game.server === NEAR) return true; // your toss is up
+    if (game.state !== 'live' || game.lastHitBy !== FAR) return false;
+    const b = game.ball;
+    if (!b || !b.active) return false;
+    const v = b.state.velocity;
+    if (!(v.z > 0.5)) return false;
+    const t = (this.loco.headWorld(_h3).z - b.state.position.z) / v.z; // until it is level with you
+    return t < TURN_HOLD.ball && t > -0.3;
+  }
+
+  // Auto-move (see the header): plans and runs the carry to the opponent's
+  // ball, the recovery after your shot, their smooth stops and the blinks.
+  // Sets this._drift and returns true while it glides you.
+  _autoMove(game, dt, deliberate) {
     const A = this._auto;
+    const now = game.time;
+    const live = game.state === 'live';
+    // the stick on purpose: the ball is yours (any carry or recovery ends at once)
+    if (deliberate) {
+      if (A.mode !== 'none') {
+        if (A.mode === 'carry' || A.mode === 'blink' || A.then === 'carry') {
+          A.cancelled = A.version;
+          diag.count('automove.stickCancel');
+        }
+        this._autoStop();
+      }
+      const c = game.comfort;
+      if (live && game.lastHitBy === FAR && c && c.ready && c.version !== A.version) {
+        A.version = A.cancelled = c.version; // (this ball is yours)
+        diag.count('automove.stickCancel');
+      }
+      return false;
+    }
+    // the opponent's ball: a new comfortable spot
     const c = game.comfort;
-    if (game.state !== 'live' || game.lastHitBy !== FAR || !c || !c.ready) {
-      A.on = false;
-      return false;
-    }
-    if (A.version !== c.version) {
-      // a new ball: the displacement from where you are now
-      const h = this.loco.headWorld(_h);
+    if (live && game.lastHitBy === FAR && c && c.ready && c.version !== A.version) {
       A.version = c.version;
-      A.x = c.x - h.x;
-      A.z = c.z - h.z;
-      A.on = true;
+      A.at = Number.isFinite(c.at) ? c.at : now + 1.5; // (when the ball gets there; unknown: soon)
+      A.sx = c.x;
+      A.sz = c.z;
+      if (A.mode === 'carry') this._autoEnd(false); // (a carry for the last ball, still going)
+      this._dt = dt;
+      this._startCarry(game);
     }
-    if (A.cancelled === A.version) {
-      A.on = false;
+    // your shot: part of the way back, a moment later (planned once a shot)
+    const shot = game.stats ? game.stats.humanHits : 0;
+    if (live && game.lastHitBy === NEAR && A.mode === 'none' && A.recovered !== shot) {
+      const b = game.ball;
+      if (A.recoverAt < 0) A.recoverAt = now + AUTO_MOVE.recover.delay;
+      else if (now >= A.recoverAt && b && b.active && b.state.velocity.z < 0 && !this._swinging(game, false)) {
+        A.recovered = shot;
+        A.recoverAt = -1;
+        this._startRecover(game);
+      }
+    } else if (game.lastHitBy !== NEAR) A.recoverAt = -1;
+    // (the point over, or the ball played: a glide runs on to its end, already easing to a stop;
+    // a long one stops, eased; nothing goes on into the next point)
+    if ((A.mode === 'carry' || A.mode === 'recover') && game.state !== 'live' && (game.state !== 'pointOver' || A.t0 + A.T - now > AUTO_MOVE.runOn)) this._brake(now, 'none', false, dt);
+    if (A.mode === 'recover') {
+      // never against you: a swing, or your own steps, end it
+      const own = this._headOk && dt > 0 ? Math.sqrt((this.loco.headWorld(_h3).x - this._lastHead.x) ** 2 + (_h3.z - this._lastHead.z) ** 2) / dt : 0;
+      if (this._swinging(game, false) || own > AUTO_MOVE.recover.ownStep) this._brake(now, 'none', false, dt);
+    } else if (A.mode === 'carry' && A.at - now < AUTO_MOVE.brakeLead && now - A.t0 < A.T - AUTO_MOVE.minBrake && this._swinging(game, true)) {
+      // a real forward swing, the ball nearly here, the carry not about to end anyway: stop (smoothly)
+      diag.count('automove.brakes');
+      this._brake(now, 'none', true, dt);
+    }
+    if (A.mode === 'blink') return this._blinkStep(game);
+    if (A.mode === 'brake') {
+      const t = now - A.bt0;
+      if (t >= A.bT) {
+        this._drift.x = this._drift.z = 0;
+        A.vx = A.vz = A.ax = A.az = 0;
+        if (A.then === 'carry' && live && game.lastHitBy === FAR && A.cancelled !== A.version) {
+          this._autoEnd(false); // (the glide before it, if it was a carry)
+          this._startCarry(game);
+        } else this._autoEnd(false);
+        if (A.mode !== 'carry') return false;
+      } else {
+        // a cubic stop from the speed and acceleration it had: no step in acceleration, at most brake m/s^2
+        const u = t / A.bT;
+        const h00 = 2 * u * u * u - 3 * u * u + 1;
+        const h10 = (u * u * u - 2 * u * u + u) * A.bT;
+        this._drift.x = A.bvx * h00 + A.bax * h10;
+        this._drift.z = A.bvz * h00 + A.baz * h10;
+        A.on = A.then === 'carry';
+        return true;
+      }
+    }
+    if (A.mode !== 'carry' && A.mode !== 'recover') return false;
+    // the plan: the S-curve from 0 to d over T; where the rig has really carried you (cx, cz); a little feedback
+    const t = now - A.t0;
+    const u = t >= A.T ? 1 : t <= 0 ? 0 : t / A.T;
+    // (where you should be now: the plan at the start of this frame's step, tp; its velocity over the step: at t)
+    const tp = t - dt;
+    const sRef = sAt(this._plan, tp)[0];
+    const S = sAt(this._plan, t);
+    const vRef = S[1];
+    const aRef = S[2];
+    // the motion it started with, easing out over AUTO_MOVE.blend (h00; its distance H = u - u^3 + u^4 / 2)
+    let ex = A.cx;
+    let ez = A.cz;
+    let bx = 0;
+    let bz = 0;
+    if (A.wx || A.wz || A.wax || A.waz) {
+      const B = AUTO_MOVE.blend;
+      const p = tp >= B ? 1 : tp <= 0 ? 0 : tp / B;
+      const p2 = p * p;
+      const p3 = p2 * p;
+      const H0 = (p - p3 + 0.5 * p2 * p2) * B; // the integral of h00 ...
+      const H1 = (0.25 * p2 * p2 - (2 / 3) * p3 + 0.5 * p2) * B * B; // ... and of B h10
+      ex -= A.wx * H0 + A.wax * H1;
+      ez -= A.wz * H0 + A.waz * H1;
+      const w = t >= B ? 1 : t <= 0 ? 0 : t / B;
+      const w2 = w * w;
+      const w3 = w2 * w;
+      const g0 = 2 * w3 - 3 * w2 + 1;
+      const g1 = (w3 - 2 * w2 + w) * B;
+      bx = A.wx * g0 + A.wax * g1;
+      bz = A.wz * g0 + A.waz * g1;
+    }
+    const along = ex * A.ux + ez * A.uz;
+    const across = -ex * A.uz + ez * A.ux;
+    // (the feedback fades out over the last quarter: the plan ends at rest)
+    const fw = u < 0.75 ? 1 : 4 * (1 - u);
+    let ev = AUTO_MOVE.kp * (sRef - along);
+    ev = (ev > 0.4 ? 0.4 : ev < -0.4 ? -0.4 : ev) * fw;
+    let ep = -AUTO_MOVE.kp * across;
+    ep = (ep > 0.3 ? 0.3 : ep < -0.3 ? -0.3 : ep) * fw;
+    if (u >= 1) {
+      this._autoEnd(now <= A.at - 0.05);
       return false;
     }
-    const d = Math.sqrt(A.x * A.x + A.z * A.z);
-    if (d < AUTO_MOVE.arrive) return false;
-    // easing to a stop on the spot: v = sqrt(2 a d), at most speed
-    const v = Math.min(AUTO_MOVE.speed, Math.sqrt(2 * AUTO_MOVE.accel * Math.max(0, d - 0.5 * AUTO_MOVE.arrive)));
-    this._drift.x = (A.x / d) * v;
-    this._drift.z = (A.z / d) * v;
+    let v = vRef + ev;
+    if (v > AUTO_MOVE.speedMax) v = AUTO_MOVE.speedMax;
+    this._drift.x = A.ux * v - A.uz * ep + bx;
+    this._drift.z = A.uz * v + A.ux * ep + bz;
+    A.vx = this._drift.x;
+    A.vz = this._drift.z;
+    A.ax = A.ux * aRef;
+    A.az = A.uz * aRef;
+    A.on = A.mode === 'carry';
     return true;
+  }
+
+  // The carry to the comfortable spot (A.sx, A.sz) from where you are now:
+  // the plan, or a blink, or nothing when the ball comes within your reach.
+  _startCarry(game) {
+    const A = this._auto;
+    const now = game.time;
+    const h = this.loco.headWorld(_h3);
+    // still gliding (the recovery): that motion eases out over AUTO_MOVE.blend s
+    // inside the new plan (it covers half its speed x blend on the way), no stop first
+    const moving = A.mode === 'carry' || A.mode === 'recover' || A.mode === 'brake';
+    // (with the acceleration it has: v = w h00 + B a h10, no step in acceleration)
+    const B = AUTO_MOVE.blend;
+    A.wx = moving ? this._drift.x : 0;
+    A.wz = moving ? this._drift.z : 0;
+    A.wax = moving ? A.ax : 0;
+    A.waz = moving ? A.az : 0;
+    const hb = 0.5 * B;
+    const ha = B * B / 12; // its distance: w B / 2 + a B^2 / 12
+    const dx = A.sx - h.x - A.wx * hb - A.wax * ha;
+    const dz = A.sz - h.z - A.wz * hb - A.waz * ha;
+    const d0 = Math.sqrt(dx * dx + dz * dz);
+    A.mode = 'none';
+    A.then = 'none';
+    A.on = false;
+    if (d0 < AUTO_MOVE.skip && !moving) return; // it comes within your reach: stay
+    const d = d0 > AUTO_MOVE.skip ? d0 - AUTO_MOVE.slack : 0;
+    A.ux = d0 > 1e-6 ? dx / d0 : 1;
+    A.uz = d0 > 1e-6 ? dz / d0 : 0;
+    A.d = d;
+    A.cx = A.cz = 0;
+    A.metres = 0;
+    A.blinks = 0;
+    A.kind = 'carry';
+    A.started = d > 0;
+    if (this.autoMoveStyle === 'blink' && A.at - now >= AUTO_MOVE.blinkLead && !moving) {
+      diag.count('automove.carries');
+      this._startBlink(A.ux * d, A.uz * d, 'carry');
+      return;
+    }
+    const avail = A.at - now - AUTO_MOVE.arriveEarly;
+    // (the easing-out motion's own deceleration, 1.5 v / blend at its peak, comes off the plan's)
+    const wa = (1.5 * Math.sqrt(A.wx * A.wx + A.wz * A.wz)) / B + Math.sqrt(A.wax * A.wax + A.waz * A.waz);
+    const U = this._urgent;
+    U[0] = AUTO_MOVE.speedMax;
+    U[1] = Math.max(2, AUTO_MOVE.accelMax - wa);
+    U[2] = AUTO_MOVE.jerkMax;
+    const urgent = game.difficulty && game.difficulty !== 'rookie' ? U : null; // (the Beginner: always gentle, a late arrival rather)
+    A.T = Math.max(planMove(this._plan, d, avail, AUTO_MOVE.speed, Math.max(1.5, AUTO_MOVE.accel - wa), AUTO_MOVE.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0);
+    if (d > 0 && A.T > A.at - now + AUTO_MOVE.lost) {
+      // the ball is out of reach: no carry (a long chase you cannot win is just motion; a glide still going eases out)
+      diag.count('automove.outOfReach');
+      A.started = false;
+      A.d = 0;
+      if (!moving) return;
+      A.T = Math.max(sCurve(this._plan, 0, 1, 1, 1, 1), B);
+    }
+    if (A.started) diag.count('automove.carries');
+    A.t0 = now - this._dt; // (this frame is already a step into it: the motion goes on without a pause)
+    A.mode = 'carry';
+    A.on = true;
+  }
+
+  // The recovery after your shot (see AUTO_MOVE.recover): part of the way
+  // toward the ready position, slowly (or a blink).
+  _startRecover(game) {
+    const A = this._auto;
+    const R = AUTO_MOVE.recover;
+    const h = this.loco.headWorld(_h3);
+    const tz = h.z < RECOVER.netZ ? h.z : COURT.halfLength + RECOVER.depth;
+    const dx = -h.x;
+    const dz = tz - h.z;
+    const dr = Math.sqrt(dx * dx + dz * dz);
+    if (dr < R.minDist) return;
+    const d = Math.min(R.max, R.share * dr);
+    A.ux = dx / dr;
+    A.uz = dz / dr;
+    A.d = d;
+    A.cx = A.cz = 0;
+    A.metres = 0;
+    A.kind = 'recover';
+    A.started = false;
+    A.wx = A.wz = A.wax = A.waz = 0;
+    if (this.autoMoveStyle === 'blink') {
+      this._startBlink(A.ux * d, A.uz * d, 'recover');
+      return;
+    }
+    A.T = planMove(this._plan, d, 0, R.speed, R.accel, R.jerk);
+    A.t0 = game.time;
+    A.mode = 'recover';
+    A.then = 'none';
+  }
+
+  // A smooth stop from the glide's present velocity and acceleration, then `then`.
+  // A swing's stop (hard: AUTO_MOVE.brake) or any other (AUTO_MOVE.ease):
+  // its peak deceleration is 1.5 v / T + a / 4.
+  // (dt: this frame's step: the stop's first frame is already a step into it)
+  _brake(now, then, hard = false, dt = 0) {
+    const A = this._auto;
+    const v = Math.sqrt(A.vx * A.vx + A.vz * A.vz);
+    // the acceleration along the motion carries over (a sideways one would curve the stop)
+    const aa = v > 1e-6 ? (A.ax * A.vx + A.az * A.vz) / v : 0;
+    const lim = hard ? AUTO_MOVE.brake : AUTO_MOVE.ease;
+    const T = (1.5 * v) / Math.max(0.5, lim - 0.25 * (aa > 0 ? aa : 0));
+    A.bt0 = now - dt;
+    A.bT = T < AUTO_MOVE.minBrake ? AUTO_MOVE.minBrake : T > 1.2 ? 1.2 : T;
+    A.bvx = A.vx;
+    A.bvz = A.vz;
+    A.bax = v > 1e-6 ? (A.vx / v) * aa : 0;
+    A.baz = v > 1e-6 ? (A.vz / v) * aa : 0;
+    A.mode = 'brake';
+    A.then = then;
+  }
+
+  // A blink (the 'blink' style): fade to dark, move by (dx, dz), fade back.
+  // Without a fade (tests, tools) the move is at once.
+  _startBlink(dx, dz, kind) {
+    const A = this._auto;
+    A.blinkX = dx;
+    A.blinkZ = dz;
+    A.then = kind;
+    A.mode = 'blink';
+    A.on = kind === 'carry';
+    if (this.fade && this.fade.blink) this.fade.blink(AUTO_MOVE.blinkOut);
+  }
+
+  _blinkStep(game) {
+    const A = this._auto;
+    const f = this.fade && this.fade.blink ? this.fade : null;
+    if (f && !f.blinkDark) {
+      if (!f.blinking) this._autoEnd(false); // the fade was taken over (a spawn): no move
+      return false;
+    }
+    // dark (or no fade): the move, at once, and back
+    this.loco.shift(A.blinkX, A.blinkZ);
+    this.blinked = true;
+    diag.count('automove.blinks');
+    if (f) f.blinkIn(AUTO_MOVE.blinkIn);
+    A.metres = Math.sqrt(A.blinkX * A.blinkX + A.blinkZ * A.blinkZ);
+    this._autoEnd(game.time <= A.at - AUTO_MOVE.blinkLead + 0.1);
+    return false;
+  }
+
+  // The carry or recovery is over (arrived: before the ball; a carry a swing
+  // or the end of the point stopped is late).
+  _autoEnd(arrived) {
+    const A = this._auto;
+    if (A.started) {
+      A.started = false;
+      diag.count(arrived ? 'automove.arrived' : 'automove.late');
+      diag.sample('automove.metres', A.metres);
+    }
+    A.mode = 'none';
+    A.then = 'none';
+    A.on = false;
+  }
+
+  // Auto-move off, locked or another glide taking over: forget the plan (Locomotion eases out).
+  _autoStop() {
+    const A = this._auto;
+    A.started = false;
+    A.mode = 'none';
+    A.then = 'none';
+    A.on = false;
+    A.vx = A.vz = A.ax = A.az = 0;
   }
 
   // The recovery drift (see the header): sets this._drift and returns true

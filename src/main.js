@@ -38,9 +38,23 @@
 // frame's centre-eye pose before the presenter runs, so callouts, the audio
 // listener and the menu all use the real head pose.
 //
-// The animation loop never throws: a frame that fails is logged once,
-// shown on #status and in window.__tvr.lastError, and the loop carries on
-// (an exception inside the XR frame would freeze the headset's view).
+// The animation loop never throws (src/app/frameGuard.js): the frame's logic
+// and its render each run in their own try, so a logic error that repeats
+// every frame still leaves the world drawn (it froze or went black in the
+// headset when one try held both). An error is logged once in full, shown
+// on #status and in window.__tvr.lastError, and, for the headset, on the
+// pause menu's first page and in the Session report (Help & report).
+//
+// Session report (src/ui/sessionReport.js, src/game/diag.js): main.js feeds
+// the frame, body, controller, racket, error and score numbers through
+// SessionStats (plain fields per frame, into the diagnostics only when the
+// report is built) and, when the session ends, puts a copy of the report on
+// the landing page (#session-report) and in localStorage
+// ('tennisvr.lastReport').
+//
+// System overlays (src/app/visibility.js): 'visible-blurred' or 'hidden'
+// pauses the game without opening the menu; when the session is visible
+// again "Ready…" shows for READY_S before the ball moves.
 import * as THREE from 'three';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { NEAR, FAR } from './core/constants.js';
@@ -53,7 +67,12 @@ import { alignTrims, measurePlayer } from './player/racketSetup.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu } from './ui/pauseMenu.js';
-import { Warmup, WARMUP_STORAGE } from './ui/tutorial.js';
+import { Warmup, WARMUP_STORAGE, lessonFor, lessonSeen, markLessonSeen } from './ui/tutorial.js';
+import { buildReport } from './ui/sessionReport.js';
+import { diag } from './game/diag.js';
+import { SessionStats } from './app/sessionStats.js';
+import { ErrorLog, runFrame } from './app/frameGuard.js';
+import { VisibilityPause, READY_S } from './app/visibility.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { HumanShell } from './game/humanShell.js';
@@ -192,11 +211,23 @@ let fake = null;
 
 let game = null;
 let mode = 'exhibition'; // 'exhibition' | 'robot' | 'xr'
-let xrHidden = false;
+const vis = new VisibilityPause(); // a system overlay over the session (see the header)
 let recenterPending = false; // the headset was recentred: re-centre at the next chance (onReferenceReset)
 let floorNoted = false; // the "height set for you" note was shown this session
-let lastError = '';
-let errorCount = 0;
+const errors = new ErrorLog({
+  onFirst(err) {
+    console.error('[TennisVR] frame error (logged once):', err);
+    if (statusEl) statusEl.textContent = `Something went wrong: ${(err && err.message) || err}`;
+  },
+});
+let lastErrorCount = 0; // errors already noted (noteErrors)
+const sessionStats = new SessionStats(diag);
+const REPORT_STORAGE = 'tennisvr.lastReport';
+// The Session report now (the pause menu's page, the landing page's copy).
+function sessionReport() {
+  sessionStats.flush(errors, xrShell.floorAdjusted);
+  return buildReport(diag.snapshot());
+}
 
 function makeGame(kind) {
   const human = kind !== 'exhibition';
@@ -256,6 +287,8 @@ const pause = new PauseMenu(menu, {
   },
   autoTier: () => xrGov.tier.label,
   warmupActive: () => warmup.active,
+  report: sessionReport,
+  errorLine: () => errors.line(),
   matchOver: () => !!game && game.mode === 'match' && game.state === 'matchOver',
   nextOpponent: () => {
     const levels = SETTING_OPTIONS.difficulty.choices;
@@ -295,7 +328,7 @@ function startWarmup() {
   closeMenu();
   presenter.introEnabled = false;
   presenter.callout.clear();
-  presenter.hintsLeft = 0; // the lesson teaches the serve
+  presenter.hintsEnabled = false; // the lesson teaches the serve
   const next = settings.mode === 'match' ? `your match against ${formatSetting('difficulty', settings.difficulty)}` : formatSetting('mode', settings.mode);
   warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next });
 }
@@ -304,9 +337,10 @@ function startWarmup() {
 // 'exit' (the session ended). The game goes back to your mode.
 function onWarmupEnd(reason) {
   presenter.introEnabled = true;
+  presenter.hintsEnabled = true;
   if (reason === 'done' || reason === 'skipped') {
     try {
-      localStorage.setItem(WARMUP_STORAGE, reason);
+      localStorage.setItem(WARMUP_STORAGE, markLessonSeen(localStorage.getItem(WARMUP_STORAGE), warmup.lesson)); // seen: this lesson, this version
     } catch {
       /* storage blocked: it will offer itself again */
     }
@@ -318,15 +352,17 @@ function onWarmupEnd(reason) {
   else game.restart();
 }
 
-// The lesson starts by itself the first time (?warmup=1 forces it, ?warmup=0
-// never; the fake-XR mode only with ?warmup=1).
+// The lesson starts by itself the first time each lesson version is new to
+// this device: the Easy lesson for Easy, the classic one otherwise; a player
+// who saw the classic one before Easy existed still gets Easy's once
+// (?warmup=1 forces it, ?warmup=0 never; the fake-XR mode only with ?warmup=1).
 function shouldWarmup() {
   const p = params.get('warmup');
   if (p === '0') return false;
   if (p === '1') return true;
   if (FAKE_XR) return false;
   try {
-    return !localStorage.getItem(WARMUP_STORAGE);
+    return !lessonSeen(localStorage.getItem(WARMUP_STORAGE), lessonFor(settings.assist));
   } catch {
     return false;
   }
@@ -587,11 +623,11 @@ function storePerf() {
 function xrPerfFrame(time) {
   if (!fade.isClear) xrGov.hold(1); // spawns, teleports and surface changes happen behind the fade
   const fr = xrSession ? xrSession.frameRate : 0;
-  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || xrHidden)) onXrStep();
+  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || vis.hidden)) onXrStep();
   if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
   if (perfNotice && !menu.isOpen && game && game.state !== 'live' && game.state !== 'toss' && !presenter.callout.active) {
     perfNotice = false;
-    presenter.callout.show('Graphics adjusted for a smooth frame rate', { note: true, color: '#dfe7f0', seconds: 3.2 });
+    presenter.callout.show('Graphics adjusted', { big: true, sub: 'Lowered a step for a smooth frame rate: B / Y › Sound & display › Graphics.', color: '#dfe7f0', seconds: 4 });
     perfState.notified = true; // once per device
     xrBase.notified = true;
     savePerfState(perfStorage, perfState);
@@ -812,7 +848,11 @@ function xrFrame(dt, frame, refSpace) {
 
   // A controller gone (battery, asleep, put down for bare hands): pause on
   // the menu with what to do; the note says when they are back.
-  padWatch.update(dt, input, settings.hand, xrHidden); // (time with the system menu up does not count)
+  padWatch.update(dt, input, settings.hand, vis.hidden); // (time with the system menu up does not count)
+  vis.update(dt);
+  const xrRate = xrSession && xrSession.frameRate > 0 ? xrSession.frameRate : 72;
+  sessionStats.frame(dt, vis.hidden, 1 / xrRate);
+  sessionStats.sample(dt, input, racketHand, game);
   if (padWatch.changed) {
     if (padWatch.problem) {
       openMenu();
@@ -824,8 +864,10 @@ function xrFrame(dt, frame, refSpace) {
   // thumbstick click with the stick centred works too, but not while a ball
   // is in play (a hard squeeze mid-swing can click the stick). Quest keeps
   // the left menu button and the right Meta button for the system. In the
-  // menu, B / Y goes back a page, and closes it from the first page.
-  const clickOk = menu.isOpen || !(game.state === 'live' || game.state === 'toss');
+  // menu, B / Y goes back a page, and closes it from the first page. During
+  // the warm-up a stick click does nothing until its last card (which tells
+  // you about it): players told to use a stick press it down.
+  const clickOk = (menu.isOpen || !(game.state === 'live' || game.state === 'toss')) && !(warmup.active && warmup.step !== 'done');
   const bPressed = (L && L.pressed.b) || (R && R.pressed.b);
   if (bPressed || (clickOk && (stickClick(L) || stickClick(R)))) {
     if (menu.isOpen) {
@@ -853,14 +895,15 @@ function xrFrame(dt, frame, refSpace) {
     }
     else if (pause.page === 'align' && racketHand && racketHand.pressed.trigger && (pointer !== racketHand || !menu.hoveredId)) captureAlignment(racketHand);
     else if (pause.page === 'measure' && racketHand && racketHand.pressed.trigger && (pointer !== racketHand || !menu.hoveredId)) captureMeasure(racketHand);
+  } else if (warmup.active) {
+    // the lesson: A / X held for WARMUP.skipHoldS skips its step (a bar fills)
+    warmup.holdSkip(dt, !!((L && L.buttons.a) || (R && R.buttons.a)));
   } else {
     // A / X: re-centre to the current spot, skip the wait after a point
     const aPressed = (L && L.pressed.a) || (R && R.pressed.a);
-    if (aPressed) {
-      if (warmup.active) warmup.skipStep();
-      else game.skip();
-    }
+    if (aPressed) game.skip();
   }
+  if (menu.isOpen && warmup.active) warmup.holdSkip(dt, false);
   // the headset was recentred (see onReferenceReset): re-centre like A / X,
   // between points only (a spawn never happens with a ball in play)
   if (recenterPending && !menu.isOpen && game.state === 'ready' && xrShell.spawnPhase === 'idle') {
@@ -873,12 +916,13 @@ function xrFrame(dt, frame, refSpace) {
   // a standing player whose floor looked wrong was set to a standard height at the spawn (HumanShell FLOOR_CHECK): say so once
   if (xrShell.floorAdjusted && !floorNoted && game.state === 'ready' && !menu.isOpen && !presenter.callout.active) {
     floorNoted = true;
-    presenter.callout.show('Height set for you: your floor looked off', { sub: 'B / Y › Controls & comfort › Body & movement', note: true, color: '#dfe7f0', seconds: 4 });
+    presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. To change it: B / Y › Controls & comfort › Body & movement.', color: '#dfe7f0', seconds: 5 });
   }
-  game.paused = menu.isOpen || xrHidden || warmup.holding;
+  game.paused = menu.isOpen || vis.paused || warmup.holding;
   const t0 = performance.now();
   game.step(Math.min(dt, 1 / 30), inp);
   stepMs = performance.now() - t0;
+  sessionStats.events(game.events, game.nearIsHuman);
   if (fake && robot) robot.observe(game.events);
   if (warmup.active) warmup.observe(game.events, inp.head);
 
@@ -897,7 +941,7 @@ function xrFrame(dt, frame, refSpace) {
     w.rigYaw = rig.rotation.y;
     w.spawning = xrShell.spawnPhase !== 'idle';
     w.trigger = !menu.isOpen && !!((L && L.pressed.trigger) || (R && R.pressed.trigger));
-    warmup.update(menu.isOpen || xrHidden ? 0 : dt, w);
+    warmup.update(menu.isOpen || vis.paused ? 0 : dt, w);
   }
   presenter.update(game.paused ? 0 : dt, camera, inp, camera, dt); // the fingers follow the buttons in the menu too
   if (PROF) {
@@ -1075,41 +1119,51 @@ let fpsAvg = 72;
 let frameMsAvg = 0;
 const stats = { calls: 0, triangles: 0, fps: 0, frameMs: 0, stepMs: 0, geometries: 0, textures: 0, programs: 0 };
 
+let frameDt = 0;
+let frameR0 = 0;
+// The frame's logic (runFrame: its own try, apart from the render).
+function frameLogic(timeMs, frame) {
+  const dt = frameDt;
+  // ?debug: __tvr.pausedOn (set by __tvr.pauseWhen / __tvr.freeze) holds a
+  // headset frame's logic so the view stays on that exact moment (xrFrame
+  // re-derives game.paused every frame, so pausing the game alone is undone
+  // on the next frame); the eyes still follow the head and keep rendering.
+  const held = DEBUG && !!window.__tvr.pausedOn;
+  if (frame) {
+    if (!held) xrFrame(dt, frame, renderer.xr.getReferenceSpace());
+    xrPerfFrame(timeMs);
+  } else {
+    pumpWarm();
+    desktopPerfFrame(timeMs);
+    if (FAKE_XR) {
+      if (!held) {
+        const fx = fake.next(Math.min(dt, 1 / 30), { game, shell: xrShell, menu, pause });
+        xrFrame(Math.min(dt, 1 / 30), fx, fake.refSpace);
+      }
+    } else desktopFrame(dt);
+  }
+  if (!frame && previewDue > 0 && --previewDue === 0) snapVrPreview();
+}
+// The frame's render: whatever the logic did, the world is drawn.
+function frameRender() {
+  frameR0 = performance.now();
+  renderer.render(scene, camera);
+}
+
 function onFrame(timeMs, frame) {
   const raw = lastMs === null ? 1 / 72 : (timeMs - lastMs) / 1000;
   lastMs = timeMs;
   const dt = Math.min(0.1, Math.max(0, raw));
   const f0 = performance.now();
-  let r0 = f0;
+  frameR0 = f0;
+  frameDt = dt;
   if (PROF) {
     const i = PROF.n % PROF.size;
     PROF.input[i] = PROF.step[i] = PROF.present[i] = -1; // -1: no headset logic ran this frame
   }
-  try {
-    // ?debug: __tvr.pausedOn (set by __tvr.pauseWhen / __tvr.freeze) holds a
-    // headset frame's logic so the view stays on that exact moment (xrFrame
-    // re-derives game.paused every frame, so pausing the game alone is undone
-    // on the next frame); the eyes still follow the head and keep rendering.
-    const held = DEBUG && !!window.__tvr.pausedOn;
-    if (frame) {
-      if (!held) xrFrame(dt, frame, renderer.xr.getReferenceSpace());
-      xrPerfFrame(timeMs);
-    } else {
-      pumpWarm();
-      desktopPerfFrame(timeMs);
-      if (FAKE_XR) {
-        if (!held) {
-          const fx = fake.next(Math.min(dt, 1 / 30), { game, shell: xrShell, menu, pause });
-          xrFrame(Math.min(dt, 1 / 30), fx, fake.refSpace);
-        }
-      } else desktopFrame(dt);
-    }
-    if (!frame && previewDue > 0 && --previewDue === 0) snapVrPreview();
-    r0 = performance.now();
-    renderer.render(scene, camera);
-  } catch (err) {
-    reportError(err);
-  }
+  runFrame(frameLogic, frameRender, errors, timeMs, frame);
+  if (errors.count !== lastErrorCount) noteErrors();
+  const r0 = frameR0;
   if (PROF) profFrame(frame, f0, r0);
   const info = renderer.info;
   stats.calls = info.render.calls;
@@ -1124,18 +1178,21 @@ function onFrame(timeMs, frame) {
   stats.stepMs = stepMs;
 }
 
+// An error outside the frame loop (setup, session start / end).
 function reportError(err) {
-  errorCount++;
-  const msg = String((err && (err.stack || err.message)) || err);
-  if (!lastError) {
-    lastError = msg;
-    console.error('[TennisVR] frame error (logged once):', err);
-    if (statusEl) statusEl.textContent = `Something went wrong: ${(err && err.message) || err}`;
-  }
+  errors.report(err);
+  noteErrors();
+}
+// After an error: the debug handle, and the pause menu's first page if it is open.
+function noteErrors() {
+  lastErrorCount = errors.count;
+  if (typeof window === 'undefined') return;
   if (window.__tvr) {
-    window.__tvr.lastError = lastError;
-    window.__tvr.errorCount = errorCount;
+    window.__tvr.lastError = errors.first;
+    window.__tvr.errorCount = errors.count;
+    window.__tvr.errorLast = errors.last;
   }
+  if (menu.isOpen && pause.page === 'main') pause.refresh();
 }
 
 // ------------------------------------------------------------ sessions --
@@ -1143,7 +1200,7 @@ function reportError(err) {
 function resetXRState() {
   padWatch.reset();
   closeMenu();
-  xrHidden = false;
+  vis.reset();
   recenterPending = false;
   floorNoted = false;
   lastMs = null; // the XR frame clock and the window's are not the same timeline
@@ -1177,9 +1234,55 @@ const resumeAudioOnInput = () => {
   if (audio.resume() === 'running') audio.crowd('ambient');
 };
 
+function onVisibility(state) {
+  const r = vis.set(state);
+  xrGov.hold(1); // the first frames back are not the game's
+  if (!vis.hidden) audio.resume();
+  if (r === 'ready' && !menu.isOpen) presenter.callout.show('Ready…', { big: true, force: true, sub: 'Play goes on in a moment.', color: '#d9f23e', seconds: READY_S + 0.25 });
+  if (game) game.rigJumped(); // the poses after the system menu start a fresh motion
+}
+
+// The session's end: the Session report on the landing page and in storage
+// (to read on the 2D page, or a phone / PC that opens the same page).
+function keepReport() {
+  let r;
+  try {
+    r = sessionReport();
+  } catch (err) {
+    reportError(err);
+    return;
+  }
+  if (!r || !(r.numbers.tosses + r.numbers.contacts + r.numbers.missed + r.numbers.minutes > 0)) return;
+  const text = { code: r.code, status: r.status, rows: r.rows, tryLine: r.tryLine, at: new Date().toISOString() };
+  try {
+    localStorage.setItem(REPORT_STORAGE, JSON.stringify(text));
+  } catch {
+    /* storage blocked: the page still shows it */
+  }
+  showLandingReport(text);
+}
+function showLandingReport(r) {
+  const box = document.getElementById('session-report');
+  if (!box || !r || !Array.isArray(r.rows)) return;
+  const code = box.querySelector('[data-report=code]');
+  const rows = box.querySelector('[data-report=rows]');
+  const tip = box.querySelector('[data-report=try]');
+  if (code) code.textContent = r.code || '';
+  if (rows) rows.textContent = r.rows.join('\n');
+  if (tip) tip.textContent = r.tryLine || '';
+  box.hidden = false;
+}
+try {
+  const kept = localStorage.getItem(REPORT_STORAGE);
+  if (kept) showLandingReport(JSON.parse(kept));
+} catch {
+  /* nothing kept, or storage blocked */
+}
+
 function onSessionStart() {
   const session = renderer.xr.getSession();
   resetXRState();
+  sessionStats.reset(); // this session's report starts empty
   camera.near = XR_NEAR;
   camera.updateProjectionMatrix();
   audio.resume();
@@ -1192,14 +1295,10 @@ function onSessionStart() {
   const tier = currentXrTier();
   requestRate(tier.hz); // guarded: only a rate the session offers
   if (session) {
-    // the system menu / a dialog over the session: pause and open the menu
-    session.addEventListener('visibilitychange', () => {
-      xrHidden = session.visibilityState !== 'visible';
-      xrGov.hold(1); // the first frames back are not the game's
-      if (xrHidden) openMenu();
-      else audio.resume();
-      if (game) game.rigJumped(); // the poses after the system menu start a fresh motion
-    });
+    // a system overlay (a notification, the Meta menu) over the session:
+    // the game pauses by itself (no menu: only a deliberate press opens it),
+    // and when it goes, "Ready…" for a second before the ball moves
+    session.addEventListener('visibilitychange', () => onVisibility(session.visibilityState));
     session.addEventListener('selectstart', resumeAudioOnInput);
     session.addEventListener('squeezestart', resumeAudioOnInput);
     const ref = renderer.xr.getReferenceSpace();
@@ -1213,6 +1312,7 @@ function onSessionStart() {
 
 function onSessionEnd() {
   warmup.stop('exit');
+  keepReport();
   storePerf();
   xrSession = null;
   xrPrepared = null;
@@ -1288,7 +1388,9 @@ if (DEBUG) {
       window.__tvr.pausedOn = reason;
     },
     prof: PROF,
-    game: null, world, settings, stats, presenter, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
+    game: null, world, settings, stats, presenter, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, errorLast: '', lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
+    // the Session report (and what feeds it), the overlay pause, a throwing frame for tests (?debug only)
+    diag, sessionStats, sessionReport, keepReport, onVisibility, vis, errors, openMenu, closeMenu,
     // the frame-rate governors (perf is a fresh snapshot on each read)
     perfGov: { xr: xrGov, desktop: deskGov },
     xrPerfFrame,

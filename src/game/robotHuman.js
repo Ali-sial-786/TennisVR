@@ -336,7 +336,8 @@ export class RobotHuman {
     this._drive(dt, shell, goal, head);
 
     // --- head height follows the planned contact
-    const wantY = this.swing && !this.swing.serve ? THREE.MathUtils.clamp(this.swing.Pc.y + 0.68, 1.3, this.opts.standHeight) : this.opts.standHeight;
+    // (never above its own height: a seated or short player's head stays where it is)
+    const wantY = this.swing && !this.swing.serve ? THREE.MathUtils.clamp(this.swing.Pc.y + 0.68, Math.min(1.3, this.opts.standHeight), this.opts.standHeight) : this.opts.standHeight;
     this.headY += (wantY - this.headY) * Math.min(1, dt * 6);
     this.xr.head.position.set(0, this.headY, 0);
 

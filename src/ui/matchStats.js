@@ -145,8 +145,14 @@ export class MatchStats {
         if (e.auto || !e.overturned) break;
         if (e.by === NEAR || e.by === FAR) this.challenges[e.by].won++;
         this._restore(); // the call's decision is taken back; a corrected one follows as its own event
-        // a replayed point starts with a first serve again: that first serve is not counted twice
-        if (e.outcome === 'replay' && e.serveNumber === 1 && (e.server === NEAR || e.server === FAR) && this[e.server].firstServes > 0) this[e.server].firstServes--;
+        // a replayed point (or a let on a first serve) starts with a first serve again: that first serve is not counted twice
+        if ((e.outcome === 'replay' || e.outcome === 'let') && e.serveNumber === 1 && (e.server === NEAR || e.server === FAR) && this[e.server].firstServes > 0) this[e.server].firstServes--;
+        // a double fault replayed as a whole point: its first serve (a fault, counted at its own decision) goes too
+        if (e.outcome === 'replay' && e.serveNumber === 2 && (e.server === NEAR || e.server === FAR)) {
+          const S = this[e.server];
+          if (S.firstServes > 0) S.firstServes--;
+          if (S.firstFaults > 0) S.firstFaults--;
+        }
         break;
       case 'score': {
         const evs = e.events || [];

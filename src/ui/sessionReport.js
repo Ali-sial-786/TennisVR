@@ -1,0 +1,275 @@
+// The Session report: what happened in this headset session, from the
+// counters in src/game/diag.js, as ~8 short rows a player can read out or
+// photograph, a one-line "What to try" picked by the dominant failure, and
+// an 8-character report code (shown "XXXX-XXXX") that carries the main
+// numbers in 40 bits (docs/dev/reports/session-report.md; decoder:
+// tools/decode-report.mjs). Pure logic: no DOM, no three.js. Built only
+// when the pause menu's report page opens (and at most twice a second
+// while it stays open) and at the session's end (the landing page's copy).
+//
+// Keys read (counts unless noted; the hit / serve / Auto-move code feeds most
+// of them, main.js the frame, body, controller and error ones):
+//   toss.trigger, toss.grip, toss.racketHand, toss.blocked, toss.unhit, serve.hit
+//   contact.zone, contact.block, contact.touch, contact.early, contact.late, contact.carried
+//   miss.noSwing, miss.slow, miss.backward, miss.early, miss.late, miss.far
+//   automove.carries, automove.arrived, automove.late, automove.stickCancel, automove.brakes
+//   track.regains, track.emulatedFrames
+//   samples: miss.lateMs, miss.earlyMs, miss.gapCm, swing.speed, snap.cm, automove.metres,
+//            racket.angle, racket.rayDeg
+//   values: toss.blockedWhy, pad.left.rest, pad.right.rest, pad.left.profile,
+//           pad.right.profile, pad.hands, frame.hz, frame.late, body.eye,
+//           body.floorFix, err.count, err.last, session.minutes, points.won, points.lost
+
+export const REPORT_VERSION = 1;
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford: no I, L, O, U
+// The menu's page holds 12 lines of its 34 px text rows above a Back
+// button: SERVE, RETURNS, AUTO-MOVE and PADS take up to two lines
+// (ROW_CHARS), FRAMES, RACKET, ERRORS and "Try" one each (LINE_CHARS).
+export const ROW_CHARS = 84;
+export const LINE_CHARS = 45;
+
+const CONTACT_KEYS = ['contact.zone', 'contact.block', 'contact.touch', 'contact.early', 'contact.late', 'contact.carried'];
+// the miss kinds, in the code's order (index + 1; 0 = none, 7 = a blocked toss)
+export const MISS_KINDS = Object.freeze(['noSwing', 'slow', 'backward', 'early', 'late', 'far']);
+const MISS_WORDS = Object.freeze({ noSwing: 'no swing', slow: 'slow', backward: 'back', early: 'early', late: 'late', far: 'far' });
+
+// What to try, by the dominant failure (one plain line).
+// (each fits one menu line after "Try: ")
+export const TRY = Object.freeze({
+  noData: 'Play a few points, then look again.',
+  good: 'Looking good! Next: a Club opponent.',
+  noSwing: 'Swing at every ball, even a small push.',
+  slow: 'A short, brisk swing is enough.',
+  backward: 'Swing toward the net, not back.',
+  early: 'Wait a moment: swing as it turns green.',
+  late: 'Swing earlier: as the ball turns green.',
+  far: 'Let Auto-move carry you, then reach.',
+  blocked: 'Let go of the grip, then press trigger.',
+  unhit: 'Swing at the ball while it is green.',
+  stick: 'Leave the stick: Auto-move carries you.',
+  frames: 'Frames late: Graphics › Performance.',
+  tracking: 'Keep the controllers in view, in light.',
+  errors: 'Read out the code and the ERRORS row.',
+});
+
+// A snapshot (diag.snapshot()) as plain numbers.
+function reader(snap) {
+  const counts = (snap && snap.counts) || {};
+  const samples = (snap && snap.samples) || {};
+  const values = (snap && snap.values) || {};
+  const c = (k) => (Number.isFinite(counts[k]) ? counts[k] : 0);
+  const med = (k) => (samples[k] && samples[k].n > 0 ? samples[k].median : null);
+  const v = (k) => values[k];
+  const num = (k) => (Number.isFinite(values[k]) ? values[k] : null);
+  return { c, med, v, num };
+}
+
+// The numbers the rows, the advice and the code share.
+export function reportNumbers(snap) {
+  const { c, med, v, num } = reader(snap);
+  const tosses = c('toss.trigger') + c('toss.grip') + c('toss.racketHand');
+  const serveHit = c('serve.hit');
+  const contacts = CONTACT_KEYS.reduce((a, k) => a + c(k), 0);
+  const misses = {};
+  let missed = 0;
+  for (const k of MISS_KINDS) {
+    misses[k] = c(`miss.${k}`);
+    missed += misses[k];
+  }
+  let mainMiss = '';
+  for (const k of MISS_KINDS) if (misses[k] > 0 && (!mainMiss || misses[k] > misses[mainMiss])) mainMiss = k;
+  const carries = c('automove.carries');
+  return {
+    tosses,
+    trigger: c('toss.trigger'),
+    grip: c('toss.grip'),
+    racketHand: c('toss.racketHand'),
+    blocked: c('toss.blocked'),
+    unhit: c('toss.unhit'),
+    blockedWhy: v('toss.blockedWhy'),
+    serveHit,
+    contacts,
+    missed,
+    misses,
+    mainMiss,
+    lateMs: med('miss.lateMs'),
+    earlyMs: med('miss.earlyMs'),
+    carries,
+    arrived: c('automove.arrived'),
+    autoLate: c('automove.late'),
+    stickCancel: c('automove.stickCancel'),
+    brakes: c('automove.brakes'),
+    metres: med('automove.metres'),
+    regains: c('track.regains'),
+    profileL: v('pad.left.profile'),
+    profileR: v('pad.right.profile'),
+    restL: num('pad.left.rest'),
+    restR: num('pad.right.rest'),
+    hands: num('pad.hands') || 0,
+    hz: num('frame.hz'),
+    late: num('frame.late'),
+    eye: num('body.eye'),
+    floorFix: num('body.floorFix') || 0,
+    racketAngle: med('racket.angle'),
+    rayDeg: med('racket.rayDeg'),
+    errors: num('err.count') || 0,
+    errLast: v('err.last') || '',
+    minutes: num('session.minutes') || 0,
+    won: num('points.won') || 0,
+    lost: num('points.lost') || 0,
+  };
+}
+
+const clip = (s, n = ROW_CHARS) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
+const pct = (a, b) => (b > 0 ? Math.round((100 * a) / b) : 0);
+const pad = (p) => (typeof p === 'string' && p ? p.replace(/^(meta-quest-|oculus-|meta-)/, '') : '–');
+const rest = (r) => (r === null ? '–' : r.toFixed(2).replace(/^0\./, '.'));
+
+// The plain-language advice for these numbers.
+export function whatToTry(n) {
+  if (n.errors > 0) return TRY.errors;
+  const attempts = n.contacts + n.missed;
+  if (n.tosses + attempts < 3) return TRY.noData;
+  if (n.blocked >= 3 && n.blocked >= n.serveHit) return TRY.blocked;
+  if (n.unhit >= 3 && n.unhit >= n.serveHit) return TRY.unhit;
+  if (n.late !== null && n.late >= 10) return TRY.frames;
+  if (n.missed >= 3 && n.missed >= 0.2 * attempts && n.mainMiss) return TRY[n.mainMiss];
+  if (n.stickCancel >= 3 && n.stickCancel > 0.3 * n.carries) return TRY.stick;
+  if (n.regains >= 10) return TRY.tracking;
+  return TRY.good;
+}
+
+// The rows (strings), the advice and the code.
+export function buildReport(snap) {
+  const n = reportNumbers(snap);
+  const rows = [];
+  const why = typeof n.blockedWhy === 'string' && n.blockedWhy ? ` (${n.blockedWhy.slice(0, 14)})` : '';
+  const how = [`trigger ${n.trigger}`, `grip ${n.grip}`];
+  if (n.racketHand) how.push(`other hand ${n.racketHand}`);
+  rows.push(clip(`SERVE  ${n.tosses} tosses (${how.join(', ')}) · hit ${n.serveHit} · unhit ${n.unhit} · blocked ${n.blocked}${why}`));
+  const kinds = MISS_KINDS.filter((k) => k !== 'backward' || n.misses.backward > 0).map((k) => `${MISS_WORDS[k]} ${n.misses[k]}${k === 'late' && n.lateMs !== null ? ` (${Math.round(n.lateMs)} ms)` : k === 'early' && n.earlyMs !== null ? ` (${Math.round(n.earlyMs)} ms)` : ''}`);
+  rows.push(clip(`RETURNS  hit ${n.contacts} of ${n.contacts + n.missed} · missed: ${kinds.join(', ')}`));
+  rows.push(
+    n.carries > 0
+      ? clip(`AUTO-MOVE  ${n.carries} carries · arrived ${pct(n.arrived, n.carries)} % · ${n.metres !== null ? `${n.metres.toFixed(1)} m` : '– m'} · brakes ${n.brakes} · stick ${n.stickCancel}`)
+      : 'AUTO-MOVE  no carries (off, or no balls yet)',
+  );
+  rows.push(clip(`PADS  L ${pad(n.profileL)} · R ${pad(n.profileR)} · rest ${rest(n.restL)}/${rest(n.restR)} · lost ${n.regains}${n.hands ? ` · hands ${n.hands}` : ''}`));
+  rows.push(clip(`FRAMES  ${n.hz !== null ? Math.round(n.hz) : '–'} Hz · late ${n.late !== null ? (n.late < 1 && n.late > 0 ? '<1' : Math.round(n.late)) : '–'} % · EYES ${n.eye !== null ? `${n.eye.toFixed(2)} m` : '–'}${n.floorFix ? ` (+${n.floorFix.toFixed(2)})` : ''}`, LINE_CHARS));
+  rows.push(clip(`RACKET  ${n.racketAngle !== null ? `${Math.round(n.racketAngle)}° up` : '–'} when ready · grip/ray ${n.rayDeg !== null ? `${Math.round(n.rayDeg)}°` : '–'}`, LINE_CHARS));
+  rows.push(clip(n.errors > 0 ? `ERRORS  ${n.errors} · ${String(n.errLast).replace(/\s+/g, ' ')}` : 'ERRORS  none', LINE_CHARS));
+  const advice = whatToTry(n);
+  const code = formatCode(encodeReport(n));
+  const status = `Code ${code} · ${Math.round(n.minutes)} min${n.won + n.lost > 0 ? ` · points ${n.won}–${n.lost}` : ''}`;
+  return { rows, tryLine: `Try: ${advice}`, code, status, numbers: n };
+}
+
+// ------------------------------------------------------------------ code --
+// 40 bits, most significant first (widths in bits):
+//   version 2 · serve hit % 4 · tosses 3 · returns hit % 4 · return balls 3 ·
+//   main miss 3 · its timing 2 · Auto-move arrived % 3 · carries 2 · frame
+//   rate 2 · late frames 3 · errors 2 · tracking lost 3 · points won % 4
+export const CODE_FIELDS = Object.freeze([
+  ['version', 2],
+  ['serveHit', 4],
+  ['tosses', 3],
+  ['returnHit', 4],
+  ['returns', 3],
+  ['mainMiss', 3],
+  ['timing', 2],
+  ['arrived', 3],
+  ['carries', 2],
+  ['hz', 2],
+  ['late', 3],
+  ['errors', 2],
+  ['lost', 3],
+  ['won', 4],
+]);
+// log-2 buckets: 0, 1, 2-3, 4-7, 8-15, 16-31, 32-63, 64+ (3 bits)
+const log2b = (x) => (x <= 0 ? 0 : Math.min(7, Math.floor(Math.log2(x)) + 1));
+export const LOG2_RANGES = Object.freeze(['0', '1', '2-3', '4-7', '8-15', '16-31', '32-63', '64+']);
+const frac = (a, b, max) => (b > 0 ? Math.max(0, Math.min(max, Math.round((max * a) / b))) : 0);
+export const HZ_BUCKETS = Object.freeze(['under 60', '60-76', '77-89', '90+']);
+export const LATE_BUCKETS = Object.freeze(['0', 'under 1', '1-2', '2-5', '5-10', '10-20', '20-40', '40+']);
+export const TIMING_BUCKETS = Object.freeze(['under 75 ms', '75-150 ms', '150-250 ms', '250+ ms']);
+export const CARRY_BUCKETS = Object.freeze(['0', '1-9', '10-49', '50+']);
+export const ERROR_BUCKETS = Object.freeze(['0', '1', '2-9', '10+']);
+
+function fieldsOf(n) {
+  const attempts = n.contacts + n.missed;
+  const missIdx = n.blocked >= 3 && n.blocked >= n.serveHit && n.blocked >= n.missed ? 7 : n.mainMiss ? MISS_KINDS.indexOf(n.mainMiss) + 1 : 0;
+  const ms = n.mainMiss === 'early' ? n.earlyMs : n.mainMiss === 'late' ? n.lateMs : null;
+  const hz = n.hz === null ? 0 : n.hz < 60 ? 0 : n.hz < 77 ? 1 : n.hz < 90 ? 2 : 3;
+  const l = n.late;
+  const late = l === null || l <= 0 ? 0 : l < 1 ? 1 : l < 2 ? 2 : l < 5 ? 3 : l < 10 ? 4 : l < 20 ? 5 : l < 40 ? 6 : 7;
+  return {
+    version: REPORT_VERSION,
+    serveHit: frac(n.serveHit, n.tosses, 15),
+    tosses: log2b(n.tosses),
+    returnHit: frac(n.contacts, attempts, 15),
+    returns: log2b(attempts),
+    mainMiss: missIdx,
+    timing: ms === null ? 0 : ms < 75 ? 0 : ms < 150 ? 1 : ms < 250 ? 2 : 3,
+    arrived: frac(n.arrived, n.carries, 7),
+    carries: n.carries <= 0 ? 0 : n.carries < 10 ? 1 : n.carries < 50 ? 2 : 3,
+    hz,
+    late,
+    errors: n.errors <= 0 ? 0 : n.errors === 1 ? 1 : n.errors < 10 ? 2 : 3,
+    lost: log2b(n.regains),
+    won: frac(n.won, n.won + n.lost, 15),
+  };
+}
+
+// The 40-bit value (a Number: exact below 2^53) for report numbers.
+export function encodeReport(n) {
+  const f = fieldsOf(n);
+  let v = 0;
+  for (const [k, bits] of CODE_FIELDS) v = v * 2 ** bits + (f[k] & (2 ** bits - 1));
+  return v;
+}
+
+// "XXXX-XXXX" (Crockford base 32, 8 characters).
+export function formatCode(v) {
+  let s = '';
+  for (let i = 0; i < 8; i++) {
+    s = B32[v % 32] + s;
+    v = Math.floor(v / 32);
+  }
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+
+// A code back to its fields (and their meanings). Accepts lower case, the
+// dash or not, and Crockford's look-alikes (O -> 0, I / L -> 1).
+export function decodeReportCode(code) {
+  const s = String(code || '')
+    .toUpperCase()
+    .replace(/[\s-]/g, '')
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1');
+  if (!/^[0-9A-HJKMNP-TV-Z]{8}$/.test(s)) return null;
+  let v = 0;
+  for (const ch of s) v = v * 32 + B32.indexOf(ch);
+  const f = {};
+  for (let i = CODE_FIELDS.length - 1; i >= 0; i--) {
+    const [k, bits] = CODE_FIELDS[i];
+    f[k] = v % 2 ** bits;
+    v = Math.floor(v / 2 ** bits);
+  }
+  const miss = f.mainMiss === 0 ? 'none' : f.mainMiss === 7 ? 'toss blocked (grip held)' : MISS_KINDS[f.mainMiss - 1];
+  return {
+    fields: f,
+    text: {
+      version: f.version,
+      'serve hit / tosses': `${Math.round((100 * f.serveHit) / 15)} % of ${LOG2_RANGES[f.tosses]} tosses`,
+      'returns hit': `${Math.round((100 * f.returnHit) / 15)} % of ${LOG2_RANGES[f.returns]} balls`,
+      'main miss': miss,
+      'its timing (median)': TIMING_BUCKETS[f.timing],
+      'Auto-move arrived': `${Math.round((100 * f.arrived) / 7)} % of ${CARRY_BUCKETS[f.carries]} carries`,
+      'frame rate': `${HZ_BUCKETS[f.hz]} Hz`,
+      'late frames': `${LATE_BUCKETS[f.late]} %`,
+      errors: ERROR_BUCKETS[f.errors],
+      'tracking lost': LOG2_RANGES[f.lost],
+      'points won': `${Math.round((100 * f.won) / 15)} %`,
+    },
+  };
+}

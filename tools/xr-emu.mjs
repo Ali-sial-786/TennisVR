@@ -24,7 +24,8 @@
 // Scenarios (each on a fresh browser context, so storage starts empty):
 //   prologue  walk, snap turns, B/Y menu, laser clicks, racket setup; then a
 //             rally: callout, spawn fade, far ball, a groundstroke contact,
-//             the vignette at a sprint; visible-blurred; Exit VR from the
+//             the vignette at a sprint; visible-blurred (paused, no menu,
+//             "Ready…" after); Exit VR from the
 //             menu, the desktop exhibition, Enter VR again
 //   serve     the human serves first: at the baseline, the ball in the off
 //             hand, the toss, the serve contact
@@ -41,7 +42,12 @@
 //             floats down and a clumsy swing serves it into the box; Auto-move
 //             carries it to the Beginner's balls and its swings hit them back;
 //             the "swing now" cue turns the ball green; no shader linked and
-//             no texture uploaded while a ball is in play
+//             no texture uploaded while a ball is in play. Round 5b: this
+//             novice holds the ball hand's grip all the time (the trigger
+//             press must still toss, through the real XRInput) and takes the
+//             racket back as soon as it sees the opponent's ball, while being
+//             carried (the carry must still arrive: no swing brake from a
+//             take-back); the float stays within 35 deg of the horizon
 //   measure   Controls & comfort › Body & movement › Measure me by laser,
 //             standing tall with the racket arm up and the racket trigger:
 //             eye height and reach stored, the result line shown
@@ -165,8 +171,9 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   await page.addInitScript({ content: INIT_SCRIPT });
   if (howtoSeen) await page.addInitScript(() => localStorage.setItem('tennisvr.howto', '1'));
-  // the robot plays matches: the first-session warm-up lesson (src/ui/tutorial.js) has its own tests
-  await page.addInitScript(() => localStorage.setItem('tennisvr.warmup', 'done'));
+  // the robot plays matches: the first-session warm-up lessons (src/ui/tutorial.js) have their own tests.
+  // Both lessons' versions are marked seen (round 5b: 'done' alone is the old classic lesson, so the Easy one would start)
+  await page.addInitScript(() => localStorage.setItem('tennisvr.warmup', 'classic-1,easy-1'));
   await page.goto(`${BASE}${url}`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__tvr && window.__tvr.game && window.__tvr.stats.calls > 0, null, { timeout: 30000 });
 
@@ -386,21 +393,22 @@ const SCENARIOS = {
     await P.ev(() => (window.__xremu.stick = null));
     await P.resume();
 
-    // ---- the system menu over the session
+    // ---- the system menu over the session: the game pauses by itself (no
+    // menu: only a deliberate press opens it), and when it goes "Ready…"
+    // shows for a second (READY_S) before the ball moves again
     await P.ev(() => window.__xrDevice.updateVisibilityState('visible-blurred'));
-    await P.waitFor(`(t) => t.menu.isOpen && t.game.paused`, 30000);
+    await P.waitFor(`(t) => t.game.paused && t.vis.hidden`, 30000);
     const blurred = await P.ev(() => ({ vis: window.__tvr.renderer.xr.getSession().visibilityState, menu: window.__tvr.menu.isOpen, paused: window.__tvr.game.paused }));
     await P.sleep(500);
-    await P.shot('11-visible-blurred', 'session visible-blurred (the system menu up): the game paused and the pause menu open');
+    await P.shot('11-visible-blurred', 'session visible-blurred (the system menu up): the game paused, no pause menu');
     await P.ev(() => window.__xrDevice.updateVisibilityState('visible'));
     await P.waitFor(`() => window.__tvr.renderer.xr.getSession().visibilityState === 'visible'`, 30000);
-    await P.sleep(800);
-    const back = await P.ev(() => ({ menu: window.__tvr.menu.isOpen, paused: window.__tvr.game.paused }));
-    assert(blurred.menu && blurred.paused && blurred.vis === 'visible-blurred', `visibility: blurred -> ${JSON.stringify(blurred)}`);
-    assert(back.menu && back.paused, `visibility: after 'visible' the menu should stay open, the game paused, until the player resumes (${JSON.stringify(back)})`);
-    await P.ev(() => window.__xremu.pressMenu());
-    await P.waitFor(`(t) => !t.menu.isOpen && !t.game.paused`, 30000);
-    note(`visibility: visible-blurred -> menu open ${blurred.menu}, paused ${blurred.paused}; visible -> the menu stays open; Y closed it and play resumed`);
+    const ready = await P.ev(() => ({ menu: window.__tvr.menu.isOpen, paused: window.__tvr.game.paused, readyLeft: window.__tvr.vis.readyLeft, caption: window.__tvr.presenter.callout.current && window.__tvr.presenter.callout.current.text }));
+    await P.shot('11b-ready', 'back from the overlay: "Ready…" for a second before play goes on');
+    await P.waitFor(`(t) => !t.game.paused && !t.menu.isOpen`, 60000);
+    assert(!blurred.menu && blurred.paused && blurred.vis === 'visible-blurred', `visibility: blurred -> ${JSON.stringify(blurred)}`);
+    assert(!ready.menu && ready.caption === 'Ready…', `visibility: after 'visible' "Ready…" and no menu (${JSON.stringify(ready)})`);
+    note(`visibility: visible-blurred -> paused ${blurred.paused}, menu ${blurred.menu}; visible -> "${ready.caption}" (${ready.readyLeft.toFixed(2)} s left), then play resumed by itself`);
 
     // ---- Exit VR from the menu
     const s1 = await P.ev(() => ({ points: window.__tvr.game.stats.points, humanHits: window.__tvr.game.stats.humanHits, score: window.__tvr.game.score.snapshot(), haptics: window.__xremu.haptics, gov: window.__tvr.perf.xr }));
@@ -536,7 +544,8 @@ const SCENARIOS = {
     await P.ev(() => import('/test/helpers/sloppyHuman.js').then((m) => {
       const d = window.__xremu;
       d.script = false;
-      d.makePlayer = (o) => new m.NoviceHuman(o);
+      // (round 5b: the grip held throughout, the trigger tosses; the racket taken back early, while carried)
+      d.makePlayer = (o) => new m.NoviceHuman({ ...o, sloppy: { ...m.NOVICE_VARIANTS.gripHolder.sloppy, ...m.NOVICE_VARIANTS.earlyPrep.sloppy } });
     }));
     await P.enterVR();
     checkSession('easy session', await P.facts());
@@ -544,14 +553,25 @@ const SCENARIOS = {
     assert(style.assist === 'easy' && style.novice, `easy: the session plays ${JSON.stringify(style)}`);
     // the serve: a trigger press, the toss floats
     await P.freezeOn(`(e) => e.type === 'toss' && e.by === 'near'`);
-    const toss = await P.ev(() => ({ hang: window.__tvr.game._hang.phase, v: window.__tvr.game.ball.state.velocity.toArray() }));
+    const toss = await P.ev(() => {
+      const t = window.__tvr;
+      const off = t.input.hands[t.settings.hand === 'left' ? 'right' : 'left'];
+      return { hang: t.game._hang.phase, v: t.game.ball.state.velocity.toArray(), gripHeld: !!(off && off.buttons.squeeze), byTrigger: t.diag.get('toss.trigger') };
+    });
     await P.resume();
     await P.freezeWhen(`(t) => t.game._hang.phase === 'float' && t.game.ball.state.position.y < t.game._hang.contactY + 0.1`);
-    const fl = await P.ev(() => ({ y: window.__tvr.game.ball.state.position.y, vy: window.__tvr.game.ball.state.velocity.y, cue: window.__tvr.presenter.cueNow }));
+    const fl = await P.ev(() => {
+      const t = window.__tvr;
+      const b = t.game.ball.state.position;
+      const h = t.xrShell.headWorld();
+      return { y: b.y, vy: t.game.ball.state.velocity.y, cue: t.presenter.cueNow, elevationDeg: (Math.atan2(b.y - h.y, Math.hypot(b.x - h.x, b.z - h.z)) * 180) / Math.PI };
+    });
     await P.look(0.75, 0.2);
     await P.shot('30-easy-floating-toss', `Easy: the toss floats down at ${(-fl.vy).toFixed(2)} m/s, ${fl.y.toFixed(2)} m up, green ("swing now": ${fl.cue.toFixed(2)})`);
     await P.resume();
     assert(toss.hang === 'rise' && Math.abs(fl.vy) < 1 && fl.cue > 0.5, `easy: the toss ${JSON.stringify(toss)} floated ${JSON.stringify(fl)}`);
+    assert(toss.gripHeld && toss.byTrigger >= 1, `easy: the trigger tossed with the grip held (${JSON.stringify(toss)})`);
+    assert(fl.elevationDeg <= 35, `easy: the float ${fl.elevationDeg.toFixed(0)} deg above the horizon`);
     await P.freezeOn(`(e) => e.type === 'hit' && e.human && e.serve`, 600000);
     const sv = await P.ev(() => ({ kmh: window.__tvr.game.ball.state.velocity.length() * 3.6, shot: window.__tvr.game.lastAssist && window.__tvr.game.lastAssist.shot }));
     await P.resume();
@@ -584,11 +604,13 @@ const SCENARIOS = {
         sizes[k] = (sizes[k] || 0) + 1;
       }
       const liveLinks = P.events.filter((e) => e.fn === 'linkProgram' && (e.state === 'live' || e.state === 'toss')).length;
-      return { points: t.game.stats.points, hits: t.game.stats.humanHits, serves: t.game.stats.serves, faults: t.game.stats.faults, score: t.game.score.snapshot().text, easy: t.game.easy.counts, links: P.links, liveLinks, liveUploads, sizes, carried: t.xrShell.autoMoving };
+      const d = t.diag;
+      return { points: t.game.stats.points, hits: t.game.stats.humanHits, serves: t.game.stats.serves, faults: t.game.stats.faults, score: t.game.score.snapshot().text, easy: t.game.easy.counts, links: P.links, liveLinks, liveUploads, sizes, carried: t.xrShell.autoMoving, preps: window.__xremu.robot && window.__xremu.robot.novice ? window.__xremu.robot.novice.preps : 0, auto: { carries: d.get('automove.carries'), arrived: d.get('automove.arrived'), late: d.get('automove.late'), brakes: d.get('automove.brakes'), stickCancel: d.get('automove.stickCancel') }, misses: Object.fromEntries(Object.entries(d.snapshot().counts).filter(([k, n]) => k.startsWith('miss.') && n > 0)) };
     });
     results.easy = { toss, float: fl, serve: sv, cue, end };
-    note(`easy: toss ${JSON.stringify(toss)}; it floated (${JSON.stringify(fl)}); served ${sv.kmh.toFixed(0)} km/h (${sv.shot}); the cue at ${JSON.stringify(cue)}; after ${end.points} points: ${end.hits} racket hits (${end.serves} serves, ${end.faults} faults), Easy contacts ${JSON.stringify(end.easy)}, score ${end.score}; shader links in play ${end.liveLinks}, large uploads in play ${end.liveUploads} ${JSON.stringify(end.sizes)} (the speed display is 256x96 and may update mid-rally)`);
+    note(`easy (grip held, early take-back): toss ${JSON.stringify(toss)}; it floated (${JSON.stringify(fl)}); Auto-move ${JSON.stringify(end.auto)}, missed balls ${JSON.stringify(end.misses)}; served ${sv.kmh.toFixed(0)} km/h (${sv.shot}); the cue at ${JSON.stringify(cue)}; after ${end.points} points: ${end.hits} racket hits (${end.serves} serves, ${end.faults} faults), Easy contacts ${JSON.stringify(end.easy)}, score ${end.score}; shader links in play ${end.liveLinks}, large uploads in play ${end.liveUploads} ${JSON.stringify(end.sizes)} (the speed display is 256x96 and may update mid-rally)`);
     assert(end.hits - end.serves >= 4, `easy: only ${end.hits - end.serves} rally hits`);
+    assert(end.preps > 0 && end.auto.carries > 0 && end.auto.arrived > 0 && end.auto.stickCancel === 0, `easy: the early take-back while carried (${end.preps} of them): ${JSON.stringify(end.auto)}`);
     assert(end.faults === 0, `easy: ${end.faults} faults on Easy`);
     assert(end.liveLinks === 0, `easy: ${end.liveLinks} shader programs linked during play`);
     void prof0;

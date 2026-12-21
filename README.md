@@ -63,10 +63,10 @@ see [Play style](#play-style).
 | Off-hand thumbstick | Move around the court, relative to where you look (a full tilt is a sprint of about 6.5 m/s) |
 | Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
-| Serve | The ball sits in your off hand. On *Easy*, press that hand's trigger (or squeeze and let go of the grip): the ball goes up above your racket shoulder and floats down slowly, green while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. For your first three serves a quiet hint shows how, and where the racket alignment is. |
+| Serve | The ball sits in your off hand. On *Easy*, press that hand's trigger (or squeeze and let go of the grip): the ball goes up above your racket shoulder and floats down slowly, green while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
 | B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
-| Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play |
-| A / X | Re-centre to your spot, or skip the wait after a point; in the warm-up, skip the step; after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it; during the replay, it skips to the verdict |
+| Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play, nor during the warm-up before its last card (players told to use a stick press it down) |
+| A / X | Re-centre to your spot, or skip the wait after a point; in the warm-up, hold it for 0.8 s to skip the step (a bar fills along the panel's bottom; a tap does nothing); after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it; during the replay, it skips to the verdict |
 | Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 | Off hand on the racket handle (*Backhand: Two-handed*) | A two-handed backhand: put the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
@@ -165,12 +165,30 @@ upload). No controller model is drawn.
 
 ### The warm-up
 
-The first time you enter VR a one-minute lesson runs before your match, one
-thing at a time on a panel to your off-hand side, each step ticked off (a
-green tick, a pulse and a little applause) when you have really done it:
+On **Easy** (the default) the first session starts with a **quick start**
+of three steps, about half a minute when it goes well and never more than
+~85 s, each moving on by itself:
 
-1. **Move**: walk about a metre with the off-hand stick.
-2. **Turn**: snap (or smooth) turn with the racket-hand stick.
+1. **Press either trigger**: the ball floats; swing at it.
+2. **Swing when it's green**: your partner feeds, the game walks you to the
+   ball.
+3. **That's it**: B / Y or a stick click opens the menu (Play style and
+   Auto-move are there); the off-hand stick walks you, if you want to.
+
+Each step passes for real, after four failed tries, or by itself (30 s,
+35 s, 12 s). The panel's key line ("Press either trigger") is 1.6° tall.
+"Seen" is remembered per lesson version (`tennisvr.warmup` holds e.g.
+`classic-1,easy-1`): a player who finished the older lesson still gets the
+Easy one once.
+
+On **Assisted, Light and Simulation** the first time you enter VR a
+one-minute lesson runs before your match, one thing at a time on a panel to
+your off-hand side, each step ticked off (a green tick, a pulse and a little
+applause) when you have really done it:
+
+1. **Move**: walk about a metre: tilt the off-hand stick.
+2. **Turn**: flick (or tilt) the racket-hand stick, or just turn your body
+   (the head's turn in the world counts).
 3. **Serve**: toss and hit a serve (the panel says how for your Play style;
    it shows the serve's speed when you do).
 4. **Forehand**: your practice partner feeds a ball to your racket side.
@@ -189,10 +207,10 @@ move on"), and a step that nothing happens in moves on by itself (move and
 turn after 40 s, the first and last cards after 25 and 20 s): it can never
 hold you up. On Easy the words follow Easy (press the trigger, it floats,
 swing when it turns green), and on the backhand step Auto-move takes you to
-a backhand. **A / X** skips a step and the pause
-menu has **End warm-up**; either way it is remembered and won't start by
-itself again (the landing page's *More settings* can bring it back). It is on
-the pause menu's first page as **Warm-up lesson** at any time. Then the
+a backhand. **Holding A / X** (0.8 s, a bar fills) skips a step and the
+pause menu has **End warm-up**; either way it is remembered and won't start
+by itself again (the landing page's *More settings* can bring it back). It
+is in the pause menu at any time: *Help & report › Warm-up lesson*. Then the
 match starts with a card: who you play, the surface, the format, your Play
 style and who serves first.
 
@@ -204,8 +222,10 @@ are about 1.6° of type, the status line 1.25°):
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Play style (Easy / Assisted / Light / Simulation, with a few words: "Easy · start here") · Match › · Controls & comfort › · Sound & display › · Racket setup › · Warm-up lesson · Exit VR; the session so far ("Aces 2–0 · winners 5–3 · top serve 131 km/h") at the top right |
-| Paused, after match point | Play again · Next opponent (one level up) · Play style · the four pages · Exit VR |
+| Paused | Resume · Play style (Easy / Assisted / Light / Simulation, with a few words: "Easy · start here") · Match › · Controls & comfort › · Sound & display › · Racket setup › · Help & report › · Exit VR; the session so far ("Aces 2–0 · winners 5–3 · top serve 131 km/h") at the top right, or a note for you (a controller gone) or the last error |
+| Paused, after match point | Play again · Next opponent (one level up) · Play style · Session report › · Controls › · Sound › · Racket setup › · Exit VR |
+| Help & report | Warm-up lesson · Session report › |
+| Session report | What happened this session, in seven short rows to read out or photograph (serve, returns and their misses, Auto-move, the controllers, frame rate and eye height, the racket's angle, errors), one line of "Try: …", and a report code (`XXXX-XXXX`) in the title block; the same report is on the landing page after the session. See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
 | Match | Mode · Opponent · Surface · Match length · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Restart match (or practice) |
 | Controls & comfort | Racket hand · Backhand (One-handed / Two-handed) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Move speed · Comfort vignette · Body & movement › |
 | Body & movement | Measure me · Play (standing / seated) · Auto-move (Easy only / Easy & Assisted / Off) · Recover to centre (Assisted) · Auto side-step (Assisted) · Split-step tick |
@@ -280,10 +300,15 @@ tests, a scripted fake-XR mode and an emulated WebXR session (see
 looks and feels on a real Quest. These are the things to check, most
 important first:
 
-0. **The warm-up** runs by itself on your first entry (pause menu › Warm-up
-   lesson brings it back). Check that each step ticks off when you do it,
-   that the panel is easy to read and never in the way of the ball, and that
-   the backhand step's feeds really come to your backhand.
+0. **The quick start** (Easy's three-step warm-up) runs by itself on your
+   first entry with Easy, even if you saw the older lesson (pause menu ›
+   Help & report › Warm-up lesson brings it back). Check that each step ticks
+   off when you do it, that the panel is easy to read and never in the way of
+   the ball. After a session, **B / Y › Help & report › Session report** (or
+   the landing page after you exit) shows what the game counted: read the
+   code and the rows out, or photograph them. A notification or the Meta
+   menu over the game pauses it without the menu; it goes on by itself a
+   second after ("Ready…").
 1. **Play style: start on Easy** (the default; first row of the pause menu).
    Swing at the ball when it turns green; the game walks you to it; press
    the ball hand's trigger and swing at the floating serve. Tell me, after
@@ -502,10 +527,12 @@ never drawn smaller; the strip drops its secondary parts first. The speed
 display (on a post in front of the umpire chair, 13.5 m from you) has digits
 0.44 m tall (about 1.9°) and two short words beside them.
 
-**Captions.** Line calls (OUT, FAULT, LET), the score calls (GAME, BREAK
-POINT, ACE · 189 KM/H) and hints appear as a small broadcast lower-third,
-0.62 m wide at 2.2 m (16° by 4°), 17° below eye level, on a see-through dark
-backing. It is depth-tested, so your racket and hands are in front of it,
+**Captions.** Line calls (OUT, FAULT, LET) and the score calls (GAME, BREAK
+POINT, ACE · 189 KM/H) appear as a small broadcast lower-third, 0.62 m wide
+at 2.2 m (16° by 4°), 17° below eye level, on a see-through dark backing.
+Instructions (the serve hint, "CHALLENGE? · PRESS A / X", "Ready…", what to
+press when a serve waits) are bigger and higher: 0.86 m at 1.8 m, 9° below
+eye level, a key line 1.6° tall and the rest about 1.1°. It is depth-tested, so your racket and hands are in front of it,
 and it never shows during your toss or while a ball is coming at you (it
 waits, and a call that waited more than 2.5 s is dropped). Calls are in
 capitals; instructions keep sentence case under a capital title.
@@ -777,8 +804,8 @@ session starts with two views; the stick walks you, a snap turn turns about
 your head, Y opens the menu, the laser changes a setting and the racket
 setup steppers change the grip roll; a serve tossed from the off hand and
 hit; rallies and the score over minutes of play; haptic pulses on contact
-and toss; the system menu (`visible-blurred`) pausing the game and opening
-the menu; a controller dropping out and coming back; the headset's recenter
+and toss; the system menu (`visible-blurred`) pausing the game without
+opening the menu, and "Ready…" for a second when it goes; a controller dropping out and coming back; the headset's recenter
 (`reset` on the reference space) re-centring you; a left-hander's hand roles;
 Exit VR from the menu back to the desktop exhibition, and Enter VR again; the
 frame-rate governor stepping down through the real session; no texture

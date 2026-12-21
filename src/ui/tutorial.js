@@ -1,13 +1,27 @@
 // The warm-up lesson: a short guided first session in the headset, one
-// thing at a time, each ticked off when you have done it:
+// thing at a time, each ticked off when you have done it. Two lessons:
 //
+// Easy (the Easy Play style, the default; round 5b, ~20-30 s when it goes
+// well, never more than ~85 s):
+//   serve     "Press either trigger": the ball floats, swing at it
+//   rally     the game walks you to a fed ball: swing when it turns green
+//   done      that's it: the pause menu (B / Y or a stick click) has Play
+//             style and Auto-move; the stick walks, if you want to
+// Each step moves on by itself (EASY_IDLE s, "Let's move on") and passes
+// after WARMUP.passAfter failed tries: a first-timer is never held.
+//
+// Classic (Assisted, Light, Simulation):
 //   welcome   what is coming; pull a trigger to start
-//   move      walk a metre with the off-hand stick
-//   turn      turn with the racket-hand stick
+//   move      walk a metre: tilt the off-hand stick
+//   turn      turn 25 deg: flick the racket-hand stick, or turn your body
 //   serve     toss and hit a serve (the toss for your Play style)
 //   forehand  hit a ball your partner feeds to your racket side
 //   backhand  hit one fed to the other side
 //   done      what is next; pull a trigger to play
+//
+// "Seen" is remembered per lesson version (LESSONS, WARMUP_STORAGE): a
+// player who finished or skipped the classic lesson before Easy existed
+// still gets the Easy lesson once (lessonSeen / markLessonSeen; main.js).
 //
 // It runs on the game's own practice modes, so nothing in the game logic is
 // special to it: move, turn and the end card stand on the rally-practice
@@ -22,8 +36,12 @@
 //   cheer(kind)         success feedback: a pulse and a little applause
 //   finish(reason)      'done' | 'skipped': restore the game, remember it
 //
-// A / X skips the current step (main.js routes it here while the lesson
-// runs); the pause menu has "End warm-up". After any step a ball step holds
+// Holding A / X for WARMUP.skipHoldS skips the current step (holdSkip(),
+// main.js routes the button here while the lesson runs; a bar fills along
+// the panel's bottom while you hold, so a player hunting for the toss button
+// sees what A / X does before it happens); the pause menu has "End
+// warm-up". A stick click does not open the menu during the lesson (players
+// told to use a stick press it down); B / Y does. After any step a ball step holds
 // the game for READ_S so the new instruction can be read before a ball
 // comes. If a step keeps failing (two dropped tosses, two fed balls missed)
 // its tip appears: the most likely fix, then where Racket setup is.
@@ -31,6 +49,8 @@
 // step lets you go on ("Let's move on"), move and turn pass by themselves
 // after WARMUP.idle s, and the welcome and end cards (the only steps that
 // stand the game still for more than a moment) move on by themselves too.
+// The turn step counts your head's yaw in the world, so turning your body
+// passes it as the words say.
 //
 // The backhand is told from a forehand by the racket face that met the ball
 // (the game's hit event says which; the palm side is the forehand face,
@@ -40,15 +60,18 @@
 // after BACKHAND_TRIES forehands the step is passed with a note instead of
 // holding the lesson up (shown as passed, not as a backhand).
 //
-// The panel: one canvas (768 x 384, no mipmaps, 1.2 MB per paint) on a 1.0 m
+// The panel: one canvas (768 x 464, no mipmaps, 1.4 MB per paint) on a 1.0 m
 // plane 1.9 m away, a little above eye level and 20 deg to your off-hand
 // side (the feeds come to the racket side and below the eyes), lazily
-// following your head's yaw like the captions. Its body text is ~1.0 deg
-// tall, its title ~1.6 deg. It is repainted only when the step, its result or
+// following your head's yaw like the captions. Its key line (what to do) is
+// 1.6 deg tall (caps), the lines under it 1.06 deg, the title 1.1 deg. The
+// skip bar is a second, untextured mesh (scaled, never painted). It is
+// repainted only when the step, its result or
 // its tip changes, and never while a ball is in play or you are tossing
 // (that waits for the ball to die; a success is shown then), so there is no
 // texture upload in a rally. While a ball is live it fades to a ghost so it
-// never hides the ball. One draw call, only while the lesson runs.
+// never hides the ball. One draw call (two while A / X is held), only while
+// the lesson runs.
 // update() and observe() make no garbage of their own (the engine boxes a
 // few numbers a frame for the panel's pose: ~50 B).
 import * as THREE from 'three';
@@ -57,13 +80,37 @@ import { roundRect } from './scoreboard.js';
 import { FONT, COLORS } from './theme.js';
 
 export const WARMUP_STORAGE = 'tennisvr.warmup';
+// The lesson versions a player has seen are stored as a comma list
+// ("classic-1,easy-1"); before round 5b the key held 'done' or 'skipped',
+// which is the classic lesson. Bump a version when its lesson changes enough
+// that a returning player should see it again.
+export const LESSONS = Object.freeze({ classic: 'classic-1', easy: 'easy-1' });
+export const lessonFor = (assist) => (assist === 'easy' ? 'easy' : 'classic');
+function seenList(stored) {
+  const s = String(stored || '').trim();
+  if (!s) return [];
+  if (s === 'done' || s === 'skipped') return [LESSONS.classic];
+  return s.split(',').map((x) => x.trim()).filter(Boolean);
+}
+// Has a player with this stored value seen `lesson` ('easy' | 'classic') in its current version?
+export const lessonSeen = (stored, lesson) => seenList(stored).includes(LESSONS[lesson] || lesson);
+// The stored value after `lesson` was finished or skipped.
+export function markLessonSeen(stored, lesson) {
+  const list = seenList(stored);
+  const id = LESSONS[lesson] || lesson;
+  if (!list.includes(id)) list.push(id);
+  return list.join(',');
+}
+
 export const WARMUP = Object.freeze({
   dist: 1.9, // m from the head
   yawDeg: 20, // toward the off-hand side (the racket side on the backhand step: the ball comes to the other)
   liftDeg: 3, // the centre above eye level
   width: 1.0, // m
-  canvas: { w: 768, h: 384 },
-  font: { kicker: 26, title: 58, body: 36, action: 32, footer: 28 },
+  canvas: { w: 768, h: 464 },
+  // key: the line that says what to do (>= 1.6 deg caps at 1.9 m); body: the rest (~1.06 deg)
+  font: { kicker: 26, title: 42, key: 60, body: 38, action: 34, footer: 30 },
+  skipHoldS: 0.8, // s of holding A / X that skips a step
   readS: 1.8, // s the game is held at the start of a ball step
   successS: 1.7, // s the tick shows before the next step
   moveM: 0.8, // m to walk
@@ -74,12 +121,16 @@ export const WARMUP = Object.freeze({
   // s before a step moves on by itself: nothing ever holds the game for good
   // (welcome and done stand the game still; move and turn pass)
   idle: Object.freeze({ welcome: 25, move: 40, turn: 40, done: 20 }),
+  // the Easy lesson: every step moves on by itself (s); with the read and
+  // success pauses the whole lesson is at most ~85 s
+  easyIdle: Object.freeze({ serve: 30, rally: 35, done: 12 }),
   ghost: 0.18, // opacity while a ball is live
 });
 export const WARMUP_STEPS = Object.freeze(['welcome', 'move', 'turn', 'serve', 'forehand', 'backhand', 'done']);
+export const EASY_STEPS = Object.freeze(['serve', 'rally', 'done']);
 // the steps counted on the progress pills
 const COUNTED = Object.freeze(['move', 'turn', 'serve', 'forehand', 'backhand']);
-const MODE_OF = Object.freeze({ welcome: 'rally', move: 'rally', turn: 'rally', serve: 'serve', forehand: 'rally', backhand: 'rally', done: 'rally' });
+const MODE_OF = Object.freeze({ welcome: 'rally', move: 'rally', turn: 'rally', serve: 'serve', forehand: 'rally', rally: 'rally', backhand: 'rally', done: 'rally' });
 // steps the game stands still for (nothing fed, no toss)
 const HELD = Object.freeze({ welcome: true, move: true, turn: true, done: true });
 
@@ -88,9 +139,43 @@ const GOOD = COLORS.good;
 const TIP = COLORS.warn;
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// The words of each step for a player: ctx {hand, assist, turnMode, next}
-// (next: what starts after the lesson, e.g. "your match against Pemberton").
+// The Easy lesson's words (ctx {hand, next}): a key line each, short.
+export function easyStepText(id, ctx = {}) {
+  const off = ctx.hand === 'left' ? 'right' : 'left';
+  switch (id) {
+    case 'serve':
+      return {
+        title: 'Serve',
+        key: 'Press either trigger',
+        body: 'The ball floats down: swing at it, any way you like.',
+        tip: 'Wait till the ball is green, then swing at it: overhead, sideways or underarm.',
+      };
+    case 'rally':
+      return {
+        title: 'Hit it back',
+        key: 'Swing when it’s green',
+        body: 'Your partner feeds a ball and the game walks you to it.',
+        tip: 'Let the game carry you, then swing at the ball as it turns green.',
+      };
+    case 'done':
+      return {
+        title: 'That’s it',
+        key: 'Ready to play!',
+        body: `B / Y or a stick click: the menu, with Play style and Auto-move. The ${off} stick walks you, if you like.`,
+        action: 'Pull a trigger to play',
+        next: ctx.next || '',
+      };
+    default:
+      return { title: '', key: '', body: '' };
+  }
+}
+
+// The words of each step for a player: ctx {hand, assist, turnMode, next,
+// lesson} (next: what starts after the lesson, e.g. "your match against
+// Pemberton"; lesson 'easy' gives easyStepText's). Each has a `key` line
+// (what to do, big on the panel) and a `body` (the rest).
 export function stepText(id, ctx = {}) {
+  if (ctx.lesson === 'easy') return easyStepText(id, ctx);
   const racket = ctx.hand === 'left' ? 'left' : 'right';
   const off = racket === 'left' ? 'right' : 'left';
   const R = cap(racket);
@@ -99,24 +184,28 @@ export function stepText(id, ctx = {}) {
     case 'welcome':
       return {
         title: 'Warm-up',
-        body: 'Five quick steps before you play: move, turn, serve, forehand, backhand. Each one ticks off when you do it.',
+        key: 'Five quick steps',
+        body: 'Move, turn, serve, forehand, backhand. Each one ticks off when you do it.',
         action: 'Pull a trigger to start',
       };
     case 'move':
       return {
         title: 'Move',
-        body: `Push the ${off} thumbstick to walk around the court. Take a few steps in any direction.`,
-        tip: 'Push the stick gently: a full push is a sprint.',
+        key: `Tilt the ${off} stick`,
+        body: `Tilt the ${off} thumbstick to walk around the court: a little tilt walks, a full tilt sprints.`,
+        tip: 'Tilt it, don’t press it down. A gentle tilt walks.',
       };
     case 'turn':
       return {
         title: 'Turn',
-        body: ctx.turnMode === 'smooth' ? `Push the ${racket} thumbstick left or right to turn.` : `Flick the ${racket} thumbstick left or right to turn.`,
-        tip: 'You can also just turn your body: the stick is for when your cable or room runs out.',
+        key: ctx.turnMode === 'smooth' ? `Tilt the ${racket} stick` : `Flick the ${racket} stick`,
+        body: `${ctx.turnMode === 'smooth' ? 'Tilt' : 'Flick'} the ${racket} thumbstick left or right to turn, or just turn your body.`,
+        tip: 'Turning your body counts too: the stick is for when your cable or room runs out.',
       };
     case 'serve':
       return {
         title: 'Serve',
+        key: ctx.assist === 'easy' ? 'Press the trigger' : ctx.assist === 'full' ? 'Click the trigger' : 'Lift the ball, let go',
         body:
           ctx.assist === 'easy'
             ? `The ball is in your ${off} hand. Press its trigger: the ball goes up and floats down. Swing at it, any way you like.`
@@ -131,6 +220,7 @@ export function stepText(id, ctx = {}) {
     case 'forehand':
       return {
         title: 'Forehand',
+        key: ctx.assist === 'easy' ? 'Swing when it’s green' : 'Hit a forehand',
         body:
           ctx.assist === 'easy'
             ? `Your partner feeds a ball to your ${racket} side, and the game walks you to it. When the ball turns green, swing.`
@@ -143,6 +233,7 @@ export function stepText(id, ctx = {}) {
     case 'backhand':
       return {
         title: 'Backhand',
+        key: 'Now a backhand',
         body:
           ctx.assist === 'easy'
             ? `Now one to your ${off} side. When it turns green, swing across your body with the back of the racket.`
@@ -152,12 +243,13 @@ export function stepText(id, ctx = {}) {
       };
     case 'done':
       return {
-        title: 'You’re ready',
+        title: 'Done',
+        key: 'You’re ready',
         body: `Next: ${ctx.next || 'your match'}. B / Y opens the menu: Play style, Racket setup and this warm-up are there.`,
         action: 'Pull a trigger to play',
       };
     default:
-      return { title: '', body: '' };
+      return { title: '', key: '', body: '' };
   }
 }
 
@@ -172,6 +264,10 @@ export function successText(id, detail = '') {
       return { title: 'Great serve!', body: detail ? `${detail}. Next: forehands.` : 'Next: forehands.' };
     case 'forehand':
       return { title: 'Good forehand!', body: detail ? `${detail}. Next: the backhand.` : 'Next: the backhand.' };
+    case 'rally':
+      return { title: 'Good shot!', body: detail ? `${detail}. That’s all there is to it.` : 'That’s all there is to it.' };
+    case 'serve-easy':
+      return { title: 'Great serve!', body: detail ? `${detail}. Next: hitting it back.` : 'Next: hitting it back.' };
     case 'backhand':
       return { title: 'Good backhand!', body: detail ? `${detail}. That’s the lot.` : 'That’s the lot.' };
     case 'backhand-passed':
@@ -212,6 +308,26 @@ export class Warmup {
     this.object3D.add(this.mesh);
     this.object3D.visible = false;
     this.actions = actions;
+    // the hold-to-skip bar: grows from the left along the panel's footer
+    // rule while A / X is held (scaled, never painted; warmGPU draws it once)
+    const panelH = (WARMUP.width * h) / w;
+    const barGeo = new THREE.PlaneGeometry(1, 0.014);
+    barGeo.translate(0.5, 0, 0);
+    this.skipMaterial = new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, depthTest: true, depthWrite: false, toneMapped: false, opacity: 0 });
+    this.skipBar = new THREE.Mesh(barGeo, this.skipMaterial);
+    this.skipBar.name = 'warmup-skip';
+    this.skipBar.renderOrder = 906;
+    this.skipBar.frustumCulled = false;
+    this._barX = -WARMUP.width / 2 + (40 / w) * WARMUP.width;
+    this._barW = WARMUP.width - 2 * (40 / w) * WARMUP.width;
+    this.skipBar.position.set(this._barX, panelH / 2 - ((h - 62) / h) * panelH, 0.003);
+    this.skipBar.scale.set(1e-4, 1, 1);
+    this.skipBar.visible = false;
+    this.object3D.add(this.skipBar);
+    this._skipT = 0; // s A / X has been held
+    this._skipArmed = false; // a release has been seen (a press held from before cannot skip)
+    this.lesson = 'classic'; // 'classic' | 'easy'
+    this.steps = WARMUP_STEPS;
 
     this.active = false;
     this.index = 0;
@@ -223,7 +339,7 @@ export class Warmup {
     this.passed = false; // the step let you go on without the real thing (a backhand step of forehands, or too many tries)
     this.passReason = ''; // 'forehands' | 'tries' | 'time'
     this.detail = '';
-    this.ctxText = { hand: 'right', assist: 'easy', turnMode: 'snap', next: '' };
+    this.ctxText = { hand: 'right', assist: 'easy', turnMode: 'snap', next: '', lesson: 'classic' };
     this.paints = 0;
     this.dirty = false;
     this.completed = []; // ids ticked off this run
@@ -245,7 +361,7 @@ export class Warmup {
   }
 
   get step() {
-    return WARMUP_STEPS[this.index];
+    return this.steps[this.index];
   }
 
   // The game must stand still (main.js ORs it into game.paused).
@@ -254,12 +370,19 @@ export class Warmup {
     const id = this.step;
     if (HELD[id]) return true;
     if (this.phase === 'success') return false; // the ball you hit flies on
-    return (id === 'forehand' || id === 'backhand') && this.stepTime < WARMUP.readS;
+    return (id === 'forehand' || id === 'backhand' || id === 'rally') && this.stepTime < WARMUP.readS;
   }
 
-  // ctx: {hand, assist, turnMode, next}
+  // ctx: {hand, assist, turnMode, next, lesson?} (lesson: 'easy' | 'classic';
+  // by default the one for the Play style, lessonFor(assist))
   start(ctx = {}) {
     Object.assign(this.ctxText, ctx);
+    this.lesson = ctx.lesson === 'easy' || ctx.lesson === 'classic' ? ctx.lesson : lessonFor(this.ctxText.assist);
+    this.ctxText.lesson = this.lesson;
+    this.steps = this.lesson === 'easy' ? EASY_STEPS : WARMUP_STEPS;
+    this._skipT = 0;
+    this._skipArmed = false;
+    this.skipBar.visible = false;
     this.active = true;
     this.completed.length = 0;
     this.passedSteps.length = 0;
@@ -275,13 +398,35 @@ export class Warmup {
   stop(reason = 'skipped') {
     if (!this.active) return;
     this.active = false;
+    this.skipBar.visible = false;
     this.object3D.visible = false;
     this.material.opacity = 0;
     this.actions.feedSide?.(1);
     this.actions.finish?.(reason);
   }
 
-  // A / X: skip the current step (on the end card: play).
+  // A / X, once a frame while the lesson runs: held for WARMUP.skipHoldS
+  // it skips the step (the bar fills meanwhile); it must be let go before
+  // it can skip again (a press held from before the lesson never does).
+  holdSkip(dt, held) {
+    if (!this.active) return;
+    if (!held) {
+      this._skipT = 0;
+      this._skipArmed = true;
+    } else if (this._skipArmed) {
+      this._skipT += dt;
+      if (this._skipT >= WARMUP.skipHoldS) {
+        this._skipT = 0;
+        this._skipArmed = false;
+        this.skipStep();
+      }
+    }
+    const k = this._skipT / WARMUP.skipHoldS;
+    this.skipBar.visible = k > 0 && this.active;
+    if (k > 0) this.skipBar.scale.x = Math.max(1e-4, k * this._barW);
+  }
+
+  // Skip the current step now (on the end card: play). holdSkip calls it.
   skipStep() {
     if (!this.active) return;
     const id = this.step;
@@ -299,14 +444,14 @@ export class Warmup {
       if (id === 'serve') {
         if (e.type === 'serveSpeed' && e.by === NEAR) this._success(`${Math.round(e.kmh)} km/h`);
         else if (e.type === 'tossRetry' && e.by === NEAR) this._fail();
-      } else if (id === 'forehand' || id === 'backhand') {
+      } else if (id === 'forehand' || id === 'backhand' || id === 'rally') {
         if (e.type === 'feed') this._hitThisBall = false;
         else if (e.type === 'hit' && e.human && !e.serve && !e.dead) {
           this._hitThisBall = true;
           const kmh = `${Math.round(e.speed * 3.6)} km/h`;
-          // the forehand step takes any contact (the feed goes to the
-          // forehand); the backhand wants a backhand
-          if (id === 'forehand' || this.stroke(e, head) < 0) this._success(kmh);
+          // the forehand (and Easy's rally) step takes any contact (the feed
+          // goes to the forehand); the backhand wants a backhand
+          if (id !== 'backhand' || this.stroke(e, head) < 0) this._success(kmh);
           else this._forehandOnBackhandStep();
         } else if (e.type === 'decision' && !this._hitThisBall) this._fail();
       }
@@ -326,10 +471,16 @@ export class Warmup {
     this._safe = isSafe(game);
 
     if (this.phase === 'try') {
-      if (id === 'move' || id === 'turn') {
+      if (this.lesson === 'easy') {
+        // Easy: every step moves on by itself
+        if (id === 'done') {
+          if ((f.trigger && !this._lastTrigger && this.stepTime > 0.6) || this.stepTime > WARMUP.easyIdle.done) this._next();
+        } else if (this.stepTime > WARMUP.easyIdle[id]) this._pass('time');
+        else if (this.stepTime > WARMUP.easyIdle[id] * 0.5 && !this._tipTime) this._tip();
+      } else if (id === 'move' || id === 'turn') {
         if (f.spawning || !this._anchored) {
           this._startPos.copy(f.head.position);
-          this._startYaw = f.rigYaw;
+          this._startYaw = headYaw(f.head);
           this._anchored = !f.spawning;
         } else if (id === 'move') {
           const dx = f.head.position.x - this._startPos.x;
@@ -337,7 +488,8 @@ export class Warmup {
           if (dx * dx + dz * dz >= WARMUP.moveM * WARMUP.moveM) this._success();
           else if (this.stepTime > 25 && !this._tipTime) this._tip();
         } else {
-          let d = f.rigYaw - this._startYaw;
+          // the head's yaw in the world: a stick turn (the rig) or turning your body
+          let d = headYaw(f.head) - this._startYaw;
           d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
           if (Math.abs(d) >= (WARMUP.turnDeg * Math.PI) / 180) this._success();
           else if (this.stepTime > 25 && !this._tipTime) this._tip();
@@ -348,6 +500,13 @@ export class Warmup {
       }
     } else if (this.phase === 'success' && this._safe && this._shown.phase === 'success' && this.phaseTime >= WARMUP.successS) {
       this._next();
+    } else if (this.phase === 'success' && this.lesson === 'easy' && this.phaseTime >= WARMUP.successS + 0.5) {
+      // Easy: the hit that passed a step may start a long rally (the
+      // receiver returns your serve, the partner keeps a rally going); the
+      // lesson does not wait for it to end. The next step switches the
+      // practice mode (a restart: the ball goes) or stands the game still,
+      // and its card is painted then: nothing uploads in a moving rally.
+      this._next();
     }
     this._lastTrigger = !!f.trigger;
     if (!this.active) return;
@@ -355,6 +514,7 @@ export class Warmup {
     // repaint only at a safe moment (no upload in a rally)
     if (this.dirty && this._safe) this._paint();
     this._place(dt, f.camera, game);
+    this.skipMaterial.opacity = this.material.opacity;
   }
 
   // ------------------------------------------------------------ internals --
@@ -383,6 +543,7 @@ export class Warmup {
     const id = this.step;
     if (id === 'done') {
       this.active = false;
+      this.skipBar.visible = false;
       this.object3D.visible = false;
       this.material.opacity = 0;
       this.actions.feedSide?.(1);
@@ -477,7 +638,7 @@ export class Warmup {
     // to the off-hand side: left for a right-hander (yaw grows to the left);
     // on the backhand step to the racket side, where the ball isn't coming
     const off = this.ctxText.hand === 'left' ? -1 : 1;
-    const sideYaw = (this.step === 'backhand' ? -off : off) * WARMUP.yawDeg * DEG;
+    const sideYaw = (this.step === 'backhand' ? -off : off) * WARMUP.yawDeg * DEG; // (Easy's rally step: fed to the forehand, the panel on the off side)
     if (this._sideYaw === null) this._sideYaw = sideYaw;
     else if (this._sideYaw !== sideYaw) {
       const v = this._sideYaw + (sideYaw - this._sideYaw) * (1 - Math.exp(-dt * 4));
@@ -513,7 +674,9 @@ export class Warmup {
     const { w: W, h: H } = WARMUP.canvas;
     const F = WARMUP.font;
     const success = this.phase === 'success';
-    const t = success ? successText(this.passed ? (this.passReason === 'forehands' ? 'backhand-passed' : 'passed') : id, this.detail) : stepText(id, this.ctxText);
+    const easy = this.lesson === 'easy';
+    const sid = this.passed ? (this.passReason === 'forehands' ? 'backhand-passed' : 'passed') : easy && id === 'serve' ? 'serve-easy' : id;
+    const t = success ? successText(sid, this.detail) : stepText(id, this.ctxText);
     g.clearRect(0, 0, W, H);
     g.textBaseline = 'middle';
     // panel
@@ -524,84 +687,112 @@ export class Warmup {
     g.strokeStyle = success ? 'rgba(126, 224, 138, 0.7)' : 'rgba(255,255,255,0.14)';
     roundRect(g, 1.5, 1.5, W - 3, H - 3, 27);
     g.stroke();
-    const x = 40;
+    const x = 36;
+    const maxW = W - 2 * x;
+    let bottom = 0; // the lowest text drawn (px)
     // kicker and progress
-    const n = COUNTED.indexOf(id);
+    const counted = easy ? EASY_STEPS : COUNTED;
+    const n = counted.indexOf(id);
     g.textAlign = 'left';
     g.font = `800 ${F.kicker}px ${FONT}`;
     g.fillStyle = ACCENT;
-    g.fillText(n >= 0 ? `WARM-UP · STEP ${n + 1} OF ${COUNTED.length}` : 'WARM-UP', x, 40);
-    for (let k = 0; k < COUNTED.length; k++) {
-      const done = this.completed.includes(COUNTED[k]);
-      const skipped = this.skipped.includes(COUNTED[k]);
-      const cur = COUNTED[k] === id;
-      const px = W - 40 - (COUNTED.length - k) * 46 + 6;
-      const passed = done && this.passedSteps.includes(COUNTED[k]);
+    g.fillText(easy ? `QUICK START · ${n + 1} OF ${counted.length}` : n >= 0 ? `WARM-UP · STEP ${n + 1} OF ${counted.length}` : 'WARM-UP', x, 40);
+    for (let k = 0; k < counted.length; k++) {
+      const done = this.completed.includes(counted[k]);
+      const skipped = this.skipped.includes(counted[k]);
+      const cur = counted[k] === id;
+      const px = W - 40 - (counted.length - k) * 46 + 6;
+      const passed = done && this.passedSteps.includes(counted[k]);
       g.fillStyle = passed ? 'rgba(126, 224, 138, 0.5)' : done ? GOOD : cur ? ACCENT : skipped ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.24)';
       roundRect(g, px, 33, 38, 12, 6);
       g.fill();
     }
-    // title (with a tick on success)
-    let tx = x;
+    let y;
     if (success) {
-      const cx = x + 26;
-      const cy = 104;
+      // a tick and the success line big, what it means under it
+      const cx = x + 30;
+      const cy = 150;
       g.fillStyle = GOOD;
       g.beginPath();
-      g.arc(cx, cy, 26, 0, Math.PI * 2);
+      g.arc(cx, cy, 30, 0, Math.PI * 2);
       g.fill();
       g.strokeStyle = '#0b1a0e';
-      g.lineWidth = 7;
+      g.lineWidth = 8;
       g.lineCap = 'round';
       g.lineJoin = 'round';
       g.beginPath();
-      g.moveTo(cx - 12, cy + 1);
-      g.lineTo(cx - 3, cy + 10);
-      g.lineTo(cx + 13, cy - 9);
+      g.moveTo(cx - 14, cy + 1);
+      g.lineTo(cx - 4, cy + 12);
+      g.lineTo(cx + 15, cy - 10);
       g.stroke();
-      tx = x + 70;
-    }
-    g.font = `800 ${F.title}px ${FONT}`;
-    g.fillStyle = success ? GOOD : '#ffffff';
-    g.fillText(t.title, tx, 104, W - tx - 40);
-    // body (or the tip)
-    g.font = `600 ${F.body}px ${FONT}`;
-    // with a tip, the instruction shrinks to its first sentence (read twice already)
-    const body = tip ? t.body.split(/(?<=\.)\s/)[0] : t.body;
-    const lines = wrap(g, body, W - 2 * x, tip ? 1 : 4);
-    let y = 166;
-    g.fillStyle = '#e2e9f1';
-    for (const l of lines) {
-      g.fillText(l, x, y, W - 2 * x);
-      y += F.body + 9;
-    }
-    if (tip) {
-      const st = stepText(id, this.ctxText);
-      const fhTip = this.forehands > 0 && st.forehandTip;
-      const tipText = fhTip ? st.forehandTip : `Tip: ${st.tip || ''}`;
-      g.font = `700 ${F.body - 4}px ${FONT}`;
-      g.fillStyle = TIP;
-      const tl = wrap(g, tipText, W - 2 * x, 3);
-      for (const l of tl) {
-        g.fillText(l, x, y, W - 2 * x);
-        y += F.body + 1;
+      g.font = `800 ${F.key}px ${FONT}`;
+      g.fillStyle = GOOD;
+      g.fillText(t.title, x + 80, cy, maxW - 80);
+      y = cy + 74;
+      g.font = `600 ${F.body}px ${FONT}`;
+      g.fillStyle = '#e2e9f1';
+      for (const l of wrap(g, t.body, maxW, 3)) {
+        g.fillText(l, x, y, maxW);
+        bottom = y + F.body / 2;
+        y += F.body + 8;
+      }
+    } else {
+      // the step's name, then what to do (the key line, big), then the rest
+      g.font = `800 ${F.title}px ${FONT}`;
+      g.fillStyle = '#b4c0cf';
+      g.fillText(t.title, x, 92, maxW);
+      g.font = `800 ${F.key}px ${FONT}`;
+      g.fillStyle = '#ffffff';
+      const keys = wrap(g, t.key || '', maxW, 2);
+      y = 160;
+      for (const l of keys) {
+        g.fillText(l, x, y, maxW);
+        y += F.key + 6;
+      }
+      y += 62 - (F.key + 6);
+      const room = keys.length > 1 ? 3 : 4; // body lines that fit above the footer
+      // with a tip, the rest shrinks to its first sentence (read twice already), in the room the tip leaves
+      let tipLines = null;
+      if (tip) {
+        const fhTip = this.forehands > 0 && t.forehandTip;
+        g.font = `700 ${F.body - 2}px ${FONT}`;
+        tipLines = wrap(g, fhTip ? t.forehandTip : `Tip: ${t.tip || ''}`, maxW, room - 1);
+      }
+      g.font = `600 ${F.body}px ${FONT}`;
+      g.fillStyle = '#e2e9f1';
+      const body = tip ? t.body.split(/(?<=\.)\s/)[0] : t.body;
+      const lines = wrap(g, body, maxW, tip ? Math.max(1, room - tipLines.length) : room);
+      for (const l of lines) {
+        g.fillText(l, x, y, maxW);
+        bottom = y + F.body / 2;
+        y += F.body + 8;
+      }
+      if (tip) {
+        g.font = `700 ${F.body - 2}px ${FONT}`;
+        g.fillStyle = TIP;
+        for (const l of tipLines) {
+          g.fillText(l, x, y, maxW);
+          bottom = y + F.body / 2;
+          y += F.body + 4;
+        }
       }
     }
+    this.lastBottom = bottom; // (tests: the text stays above the footer)
     // the action, or the footer
     g.fillStyle = 'rgba(255,255,255,0.06)';
     g.fillRect(3, H - 62, W - 6, 2);
     if (t.action && !success) {
       g.font = `800 ${F.action}px ${FONT}`;
       g.fillStyle = ACCENT;
-      g.fillText(t.action, x, H - 31, W - 2 * x - 200);
+      g.fillText(t.action, x, H - 31, W - 2 * x - 230);
       g.textAlign = 'right';
       g.font = `600 ${F.footer}px ${FONT}`;
       g.fillStyle = '#9fb0c4';
-      g.fillText(id === 'welcome' ? 'A / X  skip' : 'B / Y  menu', W - x, H - 31);
+      g.fillText(id === 'done' ? 'B / Y  menu' : 'Hold A / X  skip', W - x, H - 31, 220);
     } else {
       g.font = `600 ${F.footer}px ${FONT}`;
       g.fillStyle = '#9fb0c4';
-      g.fillText(success ? 'Next step coming up…' : 'A / X  skip this step   ·   B / Y  menu', x, H - 31, W - 2 * x);
+      g.fillText(success ? 'Next step coming up…' : 'Hold A / X to skip this step   ·   B / Y  menu', x, H - 31, W - 2 * x);
     }
     this.texture.needsUpdate = true;
   }
@@ -610,7 +801,17 @@ export class Warmup {
     this.texture.dispose();
     this.material.dispose();
     this.mesh.geometry.dispose();
+    this.skipMaterial.dispose();
+    this.skipBar.geometry.dispose();
   }
+}
+
+// The head's yaw in the world (rad; facing -z is 0), from its quaternion: no allocation.
+function headYaw(head) {
+  const q = head.quaternion;
+  const fx = -2 * (q.x * q.z + q.w * q.y);
+  const fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+  return Math.atan2(fx, -fz);
 }
 
 // No upload now: not during play, not during your toss, not with a dead ball

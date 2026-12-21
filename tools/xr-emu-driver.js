@@ -359,7 +359,10 @@ export function installDriver({ seed = 104, script = true } = {}) {
     R.updateAxes('thumbstick', clamp1(tx), 0);
     const racketTrig = drv.racketTrigger > 0 ? (drv.racketTrigger--, 1) : 0;
     L.updateButtonValue(BUTTON.trigger, pointer === off && pointTrigger ? 1 : Math.max(0, Math.min(1, offTrigger)));
-    R.updateButtonValue(BUTTON.trigger, (pointer === hand && pointTrigger) || racketTrig ? 1 : 0);
+    R.updateButtonValue(BUTTON.trigger, (pointer === hand && pointTrigger) || racketTrig ? 1 : Math.max(0, Math.min(1, rh.trigger || 0)));
+    // the grips as the scripted player holds them (round 5b: a player who holds the ball hand's grip all the time)
+    L.updateButtonValue(BUTTON.squeeze, Math.max(0, Math.min(1, oh.squeeze || 0)));
+    R.updateButtonValue(BUTTON.squeeze, Math.max(0, Math.min(1, rh.squeeze || 0)));
     for (const side of ['left', 'right']) {
       const c = ctl(side);
       c.updateButtonValue(faceButton(side, 'upper'), pressed[`${side}:upper`] ? 1 : 0);

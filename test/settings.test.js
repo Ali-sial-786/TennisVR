@@ -262,7 +262,7 @@ test('Play style: Easy by default, four levels, validated, URL preset; every old
   assert.deepEqual(queryOverrides('?assist=off'), { assist: 'off' });
   assert.deepEqual(queryOverrides('?assist=easy'), { assist: 'easy' });
   // Auto-move: Easy only by default
-  assert.deepEqual(SETTING_OPTIONS.autoMove.choices.map((c) => c.value), ['auto', 'on', 'off']);
+  assert.deepEqual(SETTING_OPTIONS.autoMove.choices.map((c) => c.value), ['auto', 'autoBlink', 'on', 'onBlink', 'off']); // (round 5b: the blink in the same row)
   assert.equal(validateSetting('autoMove', 'OFF'), 'off');
   // an install from before the Play style (version 2, and version 1) gets Easy ...
   const v2 = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ ...DEFAULT_SETTINGS, assist: undefined, v: 2, difficulty: 'club', gripPitchDeg: 0, surface: 'grass' }) });

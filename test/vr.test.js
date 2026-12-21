@@ -18,7 +18,7 @@ import { VRMenu, MENU_PX, MENU_SIZE } from '../src/ui/vrMenu.js';
 import { PauseMenu, ALIGN_TEXT } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS } from '../src/ui/settings.js';
 import { TennisGame, GAME } from '../src/game/game.js';
-import { Presenter, vrBallScale, SERVE_HINT, SERVE_HINTS_PER_SESSION, serveHint } from '../src/game/presenter.js';
+import { Presenter, vrBallScale, SERVE_HINT, SERVE_HINT_UNTIL, serveHint } from '../src/game/presenter.js';
 import { NEAR, FAR, radPerSec } from '../src/core/constants.js';
 
 installFakeDom();
@@ -322,7 +322,7 @@ const ids = (menu) => menu.items.map((it) => it.id);
 
 test('pause menu: pages, legible row counts, back navigation', () => {
   const { menu, pause } = menuSetup();
-  assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'warmup', 'exit']);
+  assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'page:help', 'exit']);
   assert.equal(menu.items[1].value, 'Easy · start here', 'the Play style is on the first page, Easy by default, with a few words on what it is');
   assert.equal(menu.status, 'Session best rally 7 · 3 rallies', 'the session so far is in the title block');
   assert.ok(menu.statusLines.length >= 1 && menu.statusLines.length <= 2);
@@ -433,7 +433,10 @@ test('pause menu: the warm-up row, the warm-up and match-over versions of the fi
     nextOpponent: () => (settings.difficulty === 'legend' ? null : { value: 'club', label: 'Club · Adeyemi' }),
   });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
+  pause.handle('page:help');
+  assert.deepEqual(ids(menu), ['warmup', 'back'], 'Help & report: the lesson (and the report, when there is one)');
   assert.deepEqual(pause.handle('warmup'), { type: 'action', id: 'warmup' });
+  pause.go('main');
   assert.equal(menu.status, '', 'no status before a point is played');
   warm = true;
   pause.refresh();
@@ -547,7 +550,7 @@ test('haptics: every contact on the racket hand, a tick as the toss leaves, a do
   assert.equal(pulses[0].hand, 'left');
 });
 
-test('serve hints: shown while you hold the ball, the first three serves of a session only', () => {
+test('serve hints: shown while you hold the ball until the toss, every serve until you have served SERVE_HINT_UNTIL times', () => {
   const { presenter, game, camera } = presenterSetup();
   game.spawnDone(); // in place: the ball is in your hand
   assert.ok(game.toss.armed && game.state === 'ready' && game.server === NEAR);
@@ -559,13 +562,26 @@ test('serve hints: shown while you hold the ball, the first three serves of a se
   const shown = () => presenter.callout.current && presenter.callout.current.text === presenter.callout.hintText;
   presenter.update(1 / 72, camera, null);
   assert.ok(shown(), 'first hint');
-  for (let k = 2; k <= SERVE_HINTS_PER_SESSION + 2; k++) {
+  // it stays while you hold the ball (not a fixed few seconds)
+  for (let i = 0; i < 72 * 20; i++) presenter.update(1 / 72, camera, null);
+  assert.ok(shown(), 'still there 20 s later: you have not tossed');
+  // a call cuts it short; it comes back while you still hold the ball
+  presenter.callout.show('LET');
+  for (let i = 0; i < 72 * 3; i++) presenter.update(1 / 72, camera, null);
+  assert.ok(shown(), 'back after the call');
+  // tosses that are never hit (dropped, missed) keep it coming; hit serves end it
+  for (let k = 0; k < 4; k++) {
     presenter.callout.clear();
     game.events.push({ type: 'toss', by: NEAR }, { type: 'serveReady', server: NEAR, serveSide: 'deuce', serveNumber: 1 });
     presenter.update(1 / 72, camera, null);
-    assert.equal(!!shown(), k <= SERVE_HINTS_PER_SESSION, `serve ${k}`);
+    assert.ok(shown(), `unhit toss ${k}: shown again`);
   }
-  assert.equal(presenter.counters.hints, SERVE_HINTS_PER_SESSION);
+  for (let k = 1; k <= SERVE_HINT_UNTIL + 1; k++) {
+    presenter.callout.clear();
+    game.events.push({ type: 'toss', by: NEAR }, { type: 'serveSpeed', by: NEAR, kmh: 90, serveNumber: 1 }, { type: 'serveReady', server: NEAR, serveSide: 'deuce', serveNumber: 1 });
+    presenter.update(1 / 72, camera, null);
+    assert.equal(!!shown(), k < SERVE_HINT_UNTIL, `after ${k} serves hit`);
+  }
   // the hint fades as soon as the ball leaves your hand
   presenter.callout.clear();
   presenter.resetSession();

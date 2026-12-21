@@ -18,7 +18,13 @@
 //     passes hold = true and the caption fades out and waits (a call that
 //     waited more than WAIT_MAX s is dropped, a card waits for its moment);
 //   - capitals: calls are all caps on both lines (names, "8 CM OUT"); notes
-//     (instructions, hints) keep sentence case under an all-caps title.
+//     (instructions, hints) keep sentence case under an all-caps title;
+//   - instructions (round 5b: the serve hint, and show(text, {big, sub})):
+//     bigger, nearer and higher (CALLOUT.hint: 0.86 m at 1.8 m, 9 deg below
+//     eye level), a key line >= 1.6 deg and the rest ~1.06 deg, on their own
+//     canvases (the hint's painted when the Play style changes, a big
+//     note's when it starts); `force` ("Ready…") starts at once through a
+//     hold and is timed on real time while the game is paused.
 //
 // Uploads: a caption is one 512 x 128 canvas (no mipmaps: it is shown at
 // ~1:1, 256 KB per paint), a card its own 512 x 424 canvas (850 KB, only at
@@ -43,7 +49,7 @@ import { FONT, COLORS } from './theme.js';
 const W = 512;
 const H = 424; // a card's canvas (8 stat rows and a footer)
 const LABEL_H = 128; // a caption's canvas
-const HINT_H = 168; // the serve hint's own canvas: up to four lines
+const HINT_H = 240; // an instruction's canvas (the serve hint's, and the note canvas): a key line or two and up to four lines under it
 const FOOTER_H = 50; // a card's action strip
 
 export const CALLOUT = Object.freeze({
@@ -52,13 +58,20 @@ export const CALLOUT = Object.freeze({
   cardDropDeg: 13,
   labelW: 0.62, // m
   cardW: 0.96,
-  canvas: { w: W, h: H, labelH: LABEL_H },
-  font: { main: 54, sub: 30, noteTitle: 34, note: 28, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24, cardFooter: 22 },
+  canvas: { w: W, h: H, labelH: LABEL_H, hintH: HINT_H },
+  font: { main: 54, sub: 30, noteTitle: 34, note: 28, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24, cardFooter: 22, key: 44, body: 28 },
+  // An instruction (the serve hint, a `big` note: what to do now, in the
+  // first minutes of a session): bigger, nearer and higher than a call, so
+  // its key line reads at >= 1.6 deg (44 px on 512 px over 0.86 m at 1.8 m:
+  // 1.67 deg) and the lines under it at ~1.06 deg; 9 deg below eye level
+  // (the ball is in your hand or dead whenever one shows: a serve hint goes
+  // with the toss, a held caption waits), 27 deg wide.
+  hint: Object.freeze({ width: 0.86, dist: 1.8, dropDeg: 9 }),
 });
 export const CAP_RATIO = 0.71;
 const IN_T = 0.18;
 const OUT_T = 0.3;
-const MIN_HOLD = 0.45; // a queued caption waits at least this long before replacing the current one
+export const MIN_HOLD = 0.45; // a queued caption waits at least this long before replacing the current one
 const QUEUE_MAX = 3;
 export const WAIT_MAX = 2.5; // s a held call may wait before it is dropped (cards wait)
 
@@ -89,7 +102,13 @@ export class Callout {
     this.hintCanvas.width = W;
     this.hintCanvas.height = HINT_H;
     this.hintTexture = noMips(new THREE.CanvasTexture(this.hintCanvas));
-    if (hintText) paintLabel(this.hintCanvas.getContext('2d'), { text: hintText, sub: '', color: '#e8f5a8', note: true }, HINT_H, 4);
+    if (hintText) paintInstruction(this.hintCanvas.getContext('2d'), instructionParts(hintText), '#e8f5a8');
+    // big notes (instructions: show(text, {big: true, sub})): their own canvas, painted when one starts
+    this.noteCanvas = document.createElement('canvas');
+    this.noteCanvas.width = W;
+    this.noteCanvas.height = HINT_H;
+    this.noteCtx = this.noteCanvas.getContext('2d');
+    this.noteTexture = noMips(new THREE.CanvasTexture(this.noteCanvas));
     this.material = new THREE.MeshBasicMaterial({
       map: this.texture,
       transparent: true,
@@ -98,7 +117,7 @@ export class Callout {
       toneMapped: false,
       opacity: 0,
     });
-    this.material.userData.textures = [this.texture, this.hintTexture, this.cardTexture, this.finalTexture]; // warmGPU uploads all four
+    this.material.userData.textures = [this.texture, this.hintTexture, this.noteTexture, this.cardTexture, this.finalTexture]; // warmGPU uploads all five
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.material);
     this.mesh.renderOrder = 900; // after the opaque world, depth-tested
     this.mesh.frustumCulled = false;
@@ -120,9 +139,19 @@ export class Callout {
   // Show a caption. If one is already up it gives way after MIN_HOLD seconds.
   // opts: {sub, color (CSS colour of the main line and the accent bar),
   //   seconds = 1.6, small / note (an instruction: sentence case, quieter),
-  //   card ({title, sub, cols:[a, b], rows:[[label, a, b?, better?]]})}
-  show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null } = {}) {
-    const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds), note: !!(small || note), card, waits: !!(card && !card.transient), hint: this.hintText && String(text) === this.hintText, waited: 0 };
+  //   card ({title, sub, cols:[a, b], rows:[[label, a, b?, better?]]}),
+  //   big (an instruction: `text` is its key line, `sub` the lines under it,
+  //   drawn at CALLOUT.hint's size and place), force (now, replacing
+  //   whatever shows, through a hold, timed in real time: "Ready…" after a
+  //   system overlay)}
+  show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null, big = false, force = false } = {}) {
+    const hint = !!this.hintText && String(text) === this.hintText;
+    const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds), note: !!(small || note || big), big: !!big && !hint, force: !!force, card, waits: !!(card && !card.transient), hint, waited: 0 };
+    if (item.force) {
+      this.queue.length = 0;
+      this._start(item);
+      return;
+    }
     if (!this.current) {
       // nothing up: start now unless the last frame said to hold (then the
       // next safe update starts it)
@@ -148,7 +177,7 @@ export class Callout {
     if (text === this.hintText) return false;
     if (this.current && this.current.hint) this.clear();
     this.hintText = text;
-    paintLabel(this.hintCanvas.getContext('2d'), { text, sub: '', color: '#e8f5a8', note: true }, HINT_H, 4);
+    paintInstruction(this.hintCanvas.getContext('2d'), instructionParts(text), '#e8f5a8');
     this.hintTexture.needsUpdate = true;
     return true;
   }
@@ -180,6 +209,11 @@ export class Callout {
     const final = card && item.card.kind === 'final';
     if (item.hint) {
       this.material.map = this.hintTexture;
+    } else if (item.big) {
+      this.material.map = this.noteTexture;
+      paintInstruction(this.noteCtx, { key: item.text, body: item.sub }, item.color);
+      this.noteTexture.needsUpdate = true;
+      this.paints++;
     } else if (final) {
       this.material.map = this.finalTexture;
       paintFinal(this.finalCtx, item.card);
@@ -206,8 +240,9 @@ export class Callout {
       this.texture.needsUpdate = true;
       this.paints++;
     }
-    const w = card ? CALLOUT.cardW : CALLOUT.labelW;
-    this.mesh.scale.set(w, (w * (card ? cardHeight(item.card) : item.hint ? HINT_H : LABEL_H)) / W, 1);
+    const instruction = item.hint || item.big;
+    const w = card ? CALLOUT.cardW : instruction ? CALLOUT.hint.width : CALLOUT.labelW;
+    this.mesh.scale.set(w, (w * (card ? cardHeight(item.card) : instruction ? HINT_H : LABEL_H)) / W, 1);
     this.object3D.visible = true;
   }
 
@@ -215,6 +250,7 @@ export class Callout {
   // hold: true while a caption must not show (your toss, a ball coming at
   // you): the current one fades out and waits, nothing new starts.
   update(dt, camera, hold = false) {
+    if (this.current && this.current.force) hold = false; // ("Ready…": shown while the game waits)
     this.held = hold;
     // waiting calls go stale (cards and notes wait for their moment)
     for (let i = this.queue.length - 1; i >= 0; i--) {
@@ -286,8 +322,9 @@ export class Callout {
       lift = 0.02 * k;
     }
     const final = item.card && item.card.kind === 'final';
-    const drop = ((final ? FINAL.dropDeg : item.card ? CALLOUT.cardDropDeg : CALLOUT.dropDeg) * Math.PI) / 180;
-    const dist = final ? FINAL.dist : CALLOUT.dist;
+    const instruction = item.hint || item.big;
+    const drop = ((final ? FINAL.dropDeg : item.card ? CALLOUT.cardDropDeg : instruction ? CALLOUT.hint.dropDeg : CALLOUT.dropDeg) * Math.PI) / 180;
+    const dist = final ? FINAL.dist : instruction ? CALLOUT.hint.dist : CALLOUT.dist;
     const o = this.object3D;
     const horiz = dist * Math.cos(drop);
     o.position.set(_head.x + Math.sin(this.yaw) * horiz, _head.y - dist * Math.sin(drop) + lift, _head.z + Math.cos(this.yaw) * horiz);
@@ -299,6 +336,7 @@ export class Callout {
   dispose() {
     this.texture.dispose();
     this.hintTexture.dispose();
+    this.noteTexture.dispose();
     this.cardTexture.dispose();
     this.finalTexture.dispose();
     this.material.dispose();
@@ -388,6 +426,54 @@ function paintLabel(g, item, h, maxLines = 3) {
     g.fillStyle = COLORS.body;
     fitDraw(g, sub, x, 98, maxW);
   }
+}
+
+// An instruction's text: "key line\nthe rest" (a serve hint) as its parts.
+export function instructionParts(text) {
+  const s = String(text || '');
+  const i = s.indexOf('\n');
+  return i < 0 ? { key: s, body: '' } : { key: s.slice(0, i), body: s.slice(i + 1) };
+}
+
+// An instruction on the HINT_H canvas: the key line big (up to two lines),
+// the rest under it (up to four), on the caption's backing with its accent
+// bar. Returns the lines drawn (tests).
+export function paintInstruction(g, { key, body }, color) {
+  const F = CALLOUT.font;
+  const h = HINT_H;
+  g.clearRect(0, 0, W, h);
+  g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(6, 10, 18, 0.78)';
+  roundRect(g, 0, 0, W, h, 16);
+  g.fill();
+  g.fillStyle = color;
+  roundRect(g, 0, 0, 10, h, 5);
+  g.fill();
+  const x = 28;
+  const maxW = W - x - 20;
+  g.font = `800 ${F.key}px ${FONT}`;
+  g.fillStyle = color;
+  const keys = wrapLines(g, key, maxW, 2);
+  g.font = `600 ${F.body}px ${FONT}`;
+  const rest = body ? wrapLines(g, body, maxW, keys.length > 1 ? 3 : 4) : [];
+  const KL = F.key + 6;
+  const BL = F.body + 6;
+  const total = keys.length * KL + (rest.length ? 8 + rest.length * BL : 0);
+  let y = Math.max(14, (h - total) / 2) + KL / 2;
+  g.font = `800 ${F.key}px ${FONT}`;
+  g.fillStyle = color;
+  for (const l of keys) {
+    fitDraw(g, l, x, y, maxW);
+    y += KL;
+  }
+  y += 8 - KL / 2 + BL / 2;
+  g.font = `600 ${F.body}px ${FONT}`;
+  g.fillStyle = COLORS.body;
+  for (const l of rest) {
+    fitDraw(g, l, x, y, maxW);
+    y += BL;
+  }
+  return { keys, rest };
 }
 
 // ------------------------------------------------------------------ cards --

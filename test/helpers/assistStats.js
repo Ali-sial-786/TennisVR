@@ -21,7 +21,8 @@ import * as THREE from 'three';
 import { TennisGame } from '../../src/game/game.js';
 import { HumanShell } from '../../src/game/humanShell.js';
 import { RobotHuman } from '../../src/game/robotHuman.js';
-import { SloppyHuman, NoviceHuman } from './sloppyHuman.js';
+import { SloppyHuman, NoviceHuman, NOVICE_VARIANTS } from './sloppyHuman.js';
+import { diag } from '../../src/game/diag.js';
 import { NEAR, FAR, SURFACES, kmh } from '../../src/core/constants.js';
 import { predict, crossTime, sampleAt } from '../../src/physics/ballSim.js';
 import { serviceBox } from '../../src/game/referee.js';
@@ -71,14 +72,31 @@ function incoming(state, surface, head, side, serve) {
 }
 
 // opts: {assist, difficulty, points, seed, hand, surface, dt (or fps), player: 'sloppy' | 'novice' | 'robot', sloppy, mode,
-//        shell: HumanShell settings (moveDir, recover, stance, autoMove)}
+//        shell: HumanShell settings (moveDir, recover, stance, autoMove, autoMoveStyle),
+//        variant: a NOVICE_VARIANTS name (the novice's sloppy overrides, standHeight, hand)}
+//
+// Carry statistics (round 5b, S.carry): every frame the rig moves without
+// the player's stick (Auto-move's carry, the recovery glide, and the frame
+// they stop): peak speed, acceleration and jerk (finite differences of the
+// rig's velocity), brake frames (slowing faster than BRAKE m/s^2); and per
+// opponent ball the player went for: the metres carried and whether the
+// carry was over before the ball reached the comfortable spot.
+export const CARRY_BRAKE = 6; // m/s^2: a brake harder than this is a hard brake
 export function playCell(opts = {}) {
-  const { assist = 'off', difficulty = 'rookie', points = 100, seed = 1, hand = 'right', surface = 'hard', player = 'sloppy', mode = 'match', maxMinutes = 400 } = opts;
+  const V = opts.variant ? NOVICE_VARIANTS[opts.variant] : null;
+  if (opts.variant && !V) throw new Error(`unknown variant ${opts.variant}`);
+  const { assist = 'off', difficulty = 'rookie', points = 100, seed = 1, surface = 'hard', player = 'sloppy', mode = 'match', maxMinutes = 400 } = opts;
+  const hand = (V && V.hand) || opts.hand || 'right';
+  const sloppyOpts = V && V.sloppy ? { ...V.sloppy, ...(opts.sloppy || {}) } : opts.sloppy;
+  const standHeight = (V && V.standHeight) || opts.standHeight || undefined;
   const dt = opts.fps ? 1 / opts.fps : opts.dt || 1 / 72;
   const game = new TennisGame({ seed, sets: 3, difficulty, assist, hand, surface, mode });
   if (opts.tweak) opts.tweak(game); // tuning experiments (tools/assist-stats.mjs never passes one)
   const shell = new HumanShell(new THREE.Group(), { settings: { hand, ...(opts.shell || {}) } });
-  const human = player === 'robot' ? new RobotHuman({ seed: seed + 1000, hand }) : player === 'novice' ? new NoviceHuman({ seed: seed + 1000, hand, sloppy: opts.sloppy }) : new SloppyHuman({ seed: seed + 1000, hand, sloppy: opts.sloppy });
+  const hopts = { seed: seed + 1000, hand, sloppy: sloppyOpts };
+  if (standHeight) hopts.standHeight = standHeight;
+  const human = player === 'robot' ? new RobotHuman({ seed: seed + 1000, hand }) : player === 'novice' || V ? new NoviceHuman(hopts) : new SloppyHuman(hopts);
+  diag.reset();
   const side = hand === 'left' ? -1 : 1;
   const surf = SURFACES[surface];
   const S = {
@@ -98,16 +116,79 @@ export function playCell(opts = {}) {
     autoMoveM: 0, // m Auto-move carried the player
     autoMoveMax: 0, // m/s its fastest
     frames: 0,
+    variant: opts.variant || 'base',
+    // the rig's motion the player did not make with the stick (see the header)
+    carry: { peakV: 0, carryPeakV: 0, peakA: 0, peakJ: 0, hardBrakes: 0, brakeMax: 0, recoverM: 0, blinks: 0, perBall: [], arrived: 0, balls: 0 },
+  };
+  const CS = S.carry;
+  let vpx = 0;
+  let vpz = 0;
+  let apx = 0;
+  let apz = 0;
+  let wasMoving = false;
+  let ball = null; // the opponent's ball the carry is for: {carried, comfortAt, lastMove, version}
+  const endBall = () => {
+    if (ball && ball.comfortAt >= 0) {
+      CS.perBall.push(ball.carried);
+      CS.balls++;
+      if (ball.lastMove < 0 || ball.lastMove <= ball.comfortAt - 0.05) CS.arrived++;
+    }
+    ball = null;
   };
   let lastFar = null; // the CPU's last rally hit: {time}
   let svPoint = null;
+  let readyAt = -1; // your serve: the ball in your hand since (game time; the toss ends the wait)
+  S.tossWait = []; // s from the ball in your hand to the toss
+  S.tossStalls = 0;
   const maxFrames = Math.round((maxMinutes * 60) / dt);
   while (S.points < points && S.frames < maxFrames) {
     const xr = human.update(dt, game, shell);
+    const hx0 = shell.rig.position.x;
+    const hz0 = shell.rig.position.z;
     const inp = shell.update(dt, xr, game);
     if (shell.autoMoving) {
       S.autoMoveM += shell.loco.speed * dt;
       if (shell.loco.speed > S.autoMoveMax) S.autoMoveMax = shell.loco.speed;
+    }
+    // ---- the carry's feel (the rig's velocity; a blink is an instant move, counted apart)
+    {
+      const lv = shell.loco.velocity;
+      const sp = Math.hypot(lv.x, lv.z);
+      const stick = xr.hands[shell.offHand] && xr.hands[shell.offHand].stick;
+      const own = !!stick && (stick.x !== 0 || stick.y !== 0) && !(opts.variant === 'driftStick');
+      const moving = !own && (shell.autoMoving || shell.recovering || sp > 1e-3);
+      const ax = (lv.x - vpx) / dt;
+      const az = (lv.z - vpz) / dt;
+      if ((moving || wasMoving) && !shell.loco.jumped) {
+        const a = Math.hypot(ax, az);
+        const j = Math.hypot(ax - apx, az - apz) / dt;
+        if (sp > CS.peakV) CS.peakV = sp;
+        if (shell.autoMoving && sp > CS.carryPeakV) CS.carryPeakV = sp;
+        if (j > CS.peakJ) CS.peakJ = j;
+        // speeding up (or turning) vs slowing down: the acceleration you feel, and the brakes
+        const slowing = sp < Math.hypot(vpx, vpz) - 1e-9;
+        if (!slowing && a > CS.peakA) CS.peakA = a;
+        if (slowing && a > CS.brakeMax) CS.brakeMax = a;
+        if (slowing && a > CARRY_BRAKE) CS.hardBrakes++;
+        if (shell.recovering) CS.recoverM += sp * dt;
+      }
+      if (shell.blinked) CS.blinks++;
+      vpx = lv.x;
+      vpz = lv.z;
+      apx = moving ? ax : 0;
+      apz = moving ? az : 0;
+      wasMoving = moving;
+      if (ball) {
+        if (shell.autoMoving || shell.blinked) {
+          ball.carried += shell.blinked ? Math.hypot(shell.rig.position.x - hx0, shell.rig.position.z - hz0) : sp * dt;
+          ball.lastMove = game.time;
+        }
+        const c = game.comfort;
+        if (c && c.ready && c.version !== ball.version) {
+          ball.version = c.version;
+          ball.comfortAt = c.at;
+        }
+      }
     }
     const from = game.events.length;
     const vIn = game.ball.state.velocity.length();
@@ -131,8 +212,11 @@ export function playCell(opts = {}) {
             inc.toLine = Math.min(inc.bounce.x - box.xMin, box.xMax - inc.bounce.x, inc.bounce.z - box.zMin, box.zMax - inc.bounce.z);
           }
           lastFar = { time: game.time };
+          endBall();
+          ball = { carried: 0, comfortAt: -1, lastMove: -1, version: -1 };
         } else if (e.human) {
           humanHit = true;
+          endBall();
           const la = e.assist;
           if (la) {
             const k = la.serveKind ? `serve:${la.serveKind}` : la.shot;
@@ -165,8 +249,14 @@ export function playCell(opts = {}) {
         S.tosses++;
         if (e.ideal) S.idealTosses++;
         if (e.drop) S.drops++;
+        if (readyAt >= 0) S.tossWait.push(game.time - readyAt);
+        readyAt = -1;
       } else if (e.type === 'tossRetry' && e.by === NEAR) S.tossRetries++;
-      else if (e.type === 'serveReady' && e.server === NEAR && e.serveNumber === 1 && !svPoint) svPoint = { faults: 0 };
+      else if (e.type === 'serveReady' && e.server === NEAR) {
+        if (e.serveNumber === 1 && !svPoint) svPoint = { faults: 0 };
+        if (readyAt >= 0) S.tossStalls++;
+        readyAt = game.time;
+      }
       else if (e.type === 'decision') {
         const d = e.decision;
         if (e.server === NEAR && svPoint) {
@@ -180,6 +270,7 @@ export function playCell(opts = {}) {
             svPoint = null;
           }
         }
+        endBall();
         if (d.type === 'point') {
           S.points++;
           if (d.winner === NEAR) S.won++;
@@ -219,7 +310,29 @@ export function playCell(opts = {}) {
   S.assistedHits = game.stats.assistedHits;
   S.rescuedHits = game.stats.rescuedHits;
   S.human = human;
+  S.diag = diag.snapshot();
+  S.gameMinutes = (S.frames * dt) / 60;
+  S.stalled = readyAt >= 0 && game.time - readyAt > 20 ? game.time - readyAt : 0; // still holding the ball to serve, for this long
   return S;
+}
+
+// The carry's numbers of a cell (see playCell).
+export function carrySummary(S) {
+  const C = S.carry;
+  return {
+    meanM: mean(C.perBall),
+    p90M: pctl(C.perBall, 0.9),
+    peakV: C.peakV,
+    carryPeakV: C.carryPeakV,
+    peakA: C.peakA,
+    peakJ: C.peakJ,
+    brakeMax: C.brakeMax,
+    hardBrakes: C.hardBrakes,
+    arrived: C.arrived / Math.max(1, C.balls),
+    balls: C.balls,
+    blinks: C.blinks,
+    recoverM: C.recoverM / Math.max(1, S.points),
+  };
 }
 
 // The headline numbers of a cell.
@@ -242,6 +355,10 @@ export function summarizeCell(S) {
     serveContact: S.serveContacts / Math.max(1, S.serveSwings),
     outOfReach: S.outOfReach,
     reach: S.swings / Math.max(1, S.swings + S.outOfReach), // of the balls it went for, the share it could swing at
+    // your service points that started with a serve in (no fault), a serve never tossed counting as a failure
+    serveOk: sv.in1 / Math.max(1, sv.points + (S.stalled ? 1 : 0)),
+    tossWait: S.tossWait ? [mean(S.tossWait), pctl(S.tossWait, 0.9), pctl(S.tossWait, 1)] : [NaN, NaN, NaN],
+    stalled: S.stalled || 0,
   };
 }
 

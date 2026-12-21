@@ -19,6 +19,7 @@ import { NEAR, FAR, COURT, BALL } from '../src/core/constants.js';
 installFakeDom();
 const { HawkEye, HAWK } = await import('../src/world/hawkEye.js');
 const { Presenter } = await import('../src/game/presenter.js');
+const { MIN_HOLD } = await import('../src/ui/callout.js');
 
 const HL = COURT.halfLength;
 const SH = COURT.singlesHalf;
@@ -399,10 +400,14 @@ test('Easy play style: a simple prompt inside the usual pause; no CPU challenges
   const faultPause = game._overTime;
   wait(game, REVIEW.easyOffer + 0.05);
   assert.ok(game._overTime <= Math.max(faultPause, game.stateTime) + 1e-9);
-  // pressing A / X in time still challenges (and then the replay plays)
+  // pressing A / X in time still challenges (and then the replay plays), but
+  // not a press at once: that was meant for something else (B8)
   call(game, { x: 1, z: -HL - 0.035, d: OUT_POINT });
+  assert.equal(game.challenge(NEAR), false, 'a press before the prompt could be read is not a challenge');
+  wait(game, REVIEW.easyMinPress + 0.02);
   assert.equal(game.challenge(NEAR), true);
   assert.equal(of(wait(game, REVIEW.reveal + 0.1), 'review').length, 1);
+  assert.ok(REVIEW.easyMinPress >= MIN_HOLD + 0.25 - 1e-9 && REVIEW.easyMinPress < REVIEW.easyOffer - 0.5, 'at least 0.25 s after the prompt shows, with time left to press');
 });
 
 test('"Replay close calls": an unchallenged very close call is shown, and stands', () => {
@@ -601,4 +606,133 @@ test('the presenter: the replay starts on a challenge, stops for play, and never
   const after = r.draws;
   for (let i = 0; i < 36; i++) frame();
   assert.equal(r.draws, after);
+});
+
+// ------------------------------------------------- round 5 review fixes --
+
+test('a net-cord serve called out but shown in is a let at the same serve number, not an ace (B1)', () => {
+  const game = matchGame();
+  const serve = { hitter: NEAR, serve: true, server: NEAR, serveSide: 'deuce', x: -2, z: -COURT.serviceLine - 0.035, vin: { x: 0.5, y: -9, z: -30 }, vout: { x: 0.5, y: 6, z: -21 }, rally: 1, receiver: { x: 4, z: -12 } };
+  for (const serveNumber of [1, 2]) {
+    const d = serveNumber === 1 ? { type: 'fault', reason: 'out', call: 'FAULT' } : { type: 'point', winner: FAR, reason: 'double-fault', call: 'DOUBLE FAULT', detail: 'out' };
+    const faults = game.stats.faults;
+    const lets = game.stats.lets;
+    // the referee saw the tape on the way (letPending), then the bounce: noted as the review would
+    game.review.noted.letPending = false;
+    const ref = { bounces: 0, lastHitter: NEAR, phase: 'serveFlight', serveNumber, server: NEAR, serveSide: 'deuce', rallyLength: 1, letPending: true };
+    game.review.noteBounce({ position: { x: -2, y: BALL.radius, z: -COURT.serviceLine - 0.035 }, velocity: { x: 0.5, y: 6, z: -21 }, velocityIn: { x: 0.5, y: -9, z: -30 } }, ref);
+    assert.equal(game.review.noted.letPending, true);
+    // the line call (call() keeps the noted letPending)
+    const evs = call(game, { ...serve, serveNumber, d });
+    assert.ok(of(evs, 'challengeOffer')[0], `serve ${serveNumber}: offered`);
+    game.challenge(NEAR);
+    const out = wait(game, REVIEW.reveal + 0.1);
+    const rv = of(out, 'review')[0];
+    assert.equal(rv.outcome, 'let', `serve ${serveNumber}: ${rv.outcome}`);
+    assert.deepEqual(pts(game), [0, 0], 'nobody scores');
+    assert.deepEqual([game._next, game.serveNumber], ['let', serveNumber], 'the same serve again');
+    assert.equal(game.stats.faults, faults, 'the fault taken back (a double fault was never scored)');
+    assert.equal(game.stats.lets, lets + 1);
+    assert.equal(of(out, 'say')[0].text, 'Call overturned. Let.');
+    assert.equal(of(out, 'call').find((c) => c.text === 'LET').sub, serveNumber === 1 ? 'FIRST SERVE' : 'SECOND SERVE');
+  }
+  // without the tape it is still an ace (the receiver out wide)
+  game.review.noted.letPending = false;
+  call(game, { ...serve, serveNumber: 1, d: { type: 'fault', reason: 'out', call: 'FAULT' } });
+  const servesIn = game.stats.servesIn;
+  game.challenge(NEAR);
+  assert.equal(of(wait(game, REVIEW.reveal + 0.1), 'review')[0].outcome, 'award');
+  assert.equal(game.stats.servesIn, servesIn + 1, 'the ace was a serve in (B6)');
+});
+
+test('the line call comes before the challenge prompt, and the prompt goes with the offer (B2)', () => {
+  const game = matchGame();
+  game.assist = 'easy';
+  const evs = call(game, { x: 1, z: -HL - 0.035, d: OUT_POINT });
+  const order = evs.filter((e) => e.type === 'call' || e.type === 'challengeOffer').map((e) => (e.type === 'call' ? e.text : 'offer'));
+  assert.deepEqual(order, ['OUT', 'offer'], 'the call, then the offer');
+  const closed = of(wait(game, REVIEW.easyOffer + 0.05), 'challengeClosed');
+  assert.equal(closed.length, 1, 'the offer ran out: the prompt is told to go');
+  // the presenter: "CHALLENGE?" replaces "OUT" and leaves when the offer does, or at a challenge
+  const world = { scoreboard: new THREE.Object3D(), update() {}, addBounceMark() {}, cheer() {} };
+  const presenter = new Presenter({ scene: new THREE.Scene(), world, settings: { hand: 'right' } });
+  const g2 = matchGame();
+  g2.assist = 'easy';
+  presenter.setGame(g2);
+  presenter.vr = true;
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.02, 250);
+  camera.position.set(0, 1.7, 12.3);
+  camera.updateMatrixWorld();
+  const c = presenter.callout;
+  const shown = () => [c.current, ...c.queue].filter(Boolean).map((x) => x.text);
+  call(g2, { x: 1, z: -HL - 0.035, d: OUT_POINT });
+  presenter.update(1 / 72, camera, null);
+  assert.deepEqual(shown(), ['OUT', 'CHALLENGE?']);
+  // the game runs the offer; the presenter consumes what it emits
+  for (let t = 0; t < 1.0; t += 1 / 72) {
+    g2.stateTime += 1 / 72;
+    g2.review.update(1 / 72);
+    presenter.update(1 / 72, camera, null);
+  }
+  assert.equal(c.current && c.current.text, 'CHALLENGE?', 'the prompt is up for the rest of the offer');
+  for (let t = 0; t < 0.6; t += 1 / 72) {
+    g2.stateTime += 1 / 72;
+    g2.review.update(1 / 72);
+    presenter.update(1 / 72, camera, null);
+  }
+  for (let t = 0; t < 0.4; t += 1 / 72) presenter.update(1 / 72, camera, null);
+  assert.ok(!shown().includes('CHALLENGE?'), `gone with the offer: ${shown()}`);
+  // a challenge: the prompt goes at once
+  call(g2, { x: 1, z: -HL - 0.035, d: OUT_POINT });
+  for (let t = 0; t < 0.8; t += 1 / 72) {
+    g2.stateTime += 1 / 72;
+    g2.review.update(1 / 72);
+    presenter.update(1 / 72, camera, null);
+  }
+  assert.ok(g2.challenge(NEAR));
+  presenter.update(1 / 72, camera, null);
+  for (let t = 0; t < 0.4; t += 1 / 72) presenter.update(1 / 72, camera, null);
+  assert.ok(!shown().includes('CHALLENGE?'), `gone at the challenge: ${shown()}`);
+});
+
+test('an overturned call says it once; the score bug drops its pips when challenges go off (B4, B7)', () => {
+  const game = matchGame();
+  const vin = { x: 0, y: -7, z: 20 };
+  const vout = { x: 0, y: 5, z: 14 };
+  call(game, { hitter: FAR, x: -SH - 0.027, z: 9, vin, vout, d: { type: 'point', winner: FAR, reason: 'winner', call: '' } });
+  game.challenge(NEAR);
+  const says = of(wait(game, REVIEW.reveal + 0.1), 'say').map((e) => e.text);
+  assert.equal(says.length, 1, `${says}`);
+  assert.match(says[0], /^Call overturned\. Point, /);
+  // the pips
+  assert.ok(Number.isFinite(game.board.chNear));
+  game.configure({ challenges: false });
+  assert.equal(game.board.chNear, null);
+  assert.equal(game.board.chFar, null);
+  game.configure({ challenges: true });
+  game.configure({ mode: 'rally' });
+  assert.equal(game.board.chNear, null, 'practice has no pips either');
+});
+
+test('match stats: a double fault overturned to a replay counts the first serve once (B6)', () => {
+  const ms = new MatchStats();
+  const game = { mode: 'match', score: { isBreakPoint: false } };
+  ms.onEvent({ type: 'serveReady' }, game);
+  ms.onEvent({ type: 'serveSpeed', by: NEAR, kmh: 120, serveNumber: 1 }, game);
+  ms.onEvent({ type: 'decision', decision: { type: 'fault', reason: 'out' }, server: NEAR, serveNumber: 1, rallyLength: 1 }, game);
+  ms.onEvent({ type: 'serveSpeed', by: NEAR, kmh: 100, serveNumber: 2 }, game);
+  ms.onEvent({ type: 'decision', decision: { type: 'point', winner: FAR, reason: 'double-fault' }, server: NEAR, serveNumber: 2, rallyLength: 1 }, game);
+  ms.onEvent({ type: 'challenge', by: NEAR, auto: false }, game);
+  ms.onEvent({ type: 'review', by: NEAR, auto: false, overturned: true, outcome: 'replay', serveNumber: 2, server: NEAR }, game);
+  // the replay: a first serve, in
+  ms.onEvent({ type: 'serveSpeed', by: NEAR, kmh: 120, serveNumber: 1 }, game);
+  assert.deepEqual([ms.near.firstServes, ms.near.firstFaults, ms.near.doubleFaults, ms.far.points], [1, 0, 0, 0]);
+  assert.equal(ms.firstInText(NEAR), '100%');
+  // an overturned first-serve fault that becomes a let: replayed, counted once
+  const m2 = new MatchStats();
+  m2.onEvent({ type: 'serveSpeed', by: NEAR, kmh: 120, serveNumber: 1 }, game);
+  m2.onEvent({ type: 'decision', decision: { type: 'fault', reason: 'out' }, server: NEAR, serveNumber: 1, rallyLength: 1 }, game);
+  m2.onEvent({ type: 'review', by: NEAR, auto: false, overturned: true, outcome: 'let', serveNumber: 1, server: NEAR }, game);
+  m2.onEvent({ type: 'serveSpeed', by: NEAR, kmh: 120, serveNumber: 1 }, game);
+  assert.deepEqual([m2.near.firstServes, m2.near.firstFaults], [1, 0]);
 });

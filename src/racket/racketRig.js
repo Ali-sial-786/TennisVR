@@ -33,6 +33,7 @@
 import * as THREE from 'three';
 import { RACKET, HEAD_CENTER_Y } from './racketSpec.js';
 import { makeScrew, computeScrew, screwTwist } from './racketPhysics.js';
+import { diag } from '../game/diag.js';
 
 const DEG = Math.PI / 180;
 // Tracking loss (round 5, a real headset's failure modes; docs/dev/reports/easy-mode.md):
@@ -44,11 +45,30 @@ const DEG = Math.PI / 180;
 // tracking returns, or the runtime switches between tracked and
 // dead-reckoned (emulatedPosition) poses, the next pose starts a fresh
 // motion: no sweep across the gap, and no swing speed from the jump.
+// Round 5b (docs/dev/reports/easy-mode.md, finding 10): Quest often switches
+// between tracked and dead-reckoned poses in the middle of a fast swing, and
+// every switch dropped that frame's contact on Assisted, Light and
+// Simulation. Now a switch (or a regain after a dropout of at most
+// EXTRAPOLATE) keeps the sweep when the new pose is where the motion was
+// going: the racket was swinging (EXTRAP_MIN m/s or more) and the new pose
+// is within SWITCH.tol + SWITCH.rel x (the head's travel in a frame) of the
+// prediction, never more than SWITCH.max off it. A jump of a slow or still
+// racket (dead reckoning that drifted) still starts afresh.
+//
+// Body-relative velocity (round 5b, finding 3): every velocity here is in the
+// WORLD (it is what collides on Assisted, Light and Simulation), so it
+// includes the rig's own motion: the stick, Auto-move's carry, a smooth turn.
+// update()'s `rig` ({vx, vz, w, ox, oz}: the rig's translation velocity and
+// yaw rate about the vertical through (ox, oz), over this frame, from
+// HumanShell) lets bodyPointVelocity() take it out: the racket's motion
+// relative to your body (your real steps in the room stay in it). Easy's
+// swing test and its direction, and Auto-move's hold for a swing, use that.
 const HOLD_TIME = 2.0; // s: the racket is kept (drawn, held still) this long without a pose
 const EXTRAPOLATE = 0.06; // s: a swing carries on this long into a dropout
 const EXTRAP_MIN = 3; // m/s of head speed: below it a dropout just holds
 const MAX_JUMP = 1.5; // m of head travel in one frame: a teleport, not a swing
 const MAX_HEAD_SPEED = 60; // m/s: faster than any swing: a tracking jump
+export const SWITCH = Object.freeze({ tol: 0.06, rel: 0.5, max: 0.3 }); // m, x travel, m (see above)
 
 const handSign = (hand) => (hand === 'left' ? 1 : -1);
 
@@ -160,6 +180,13 @@ export class RacketRig {
     this.mountPosition = new THREE.Vector3();
     this.mountQuaternion = new THREE.Quaternion();
     this._screw = makeScrew();
+    // the rig's motion this frame (see the header): velocity, yaw rate, its axis
+    this._rvx = 0;
+    this._rvz = 0;
+    this._rw = 0;
+    this._rox = 0;
+    this._roz = 0;
+    this._pred = new THREE.Vector3();
     this.hand = hand;
     this.trims = { rollDeg: 0, pitchDeg: 0, offsetMm: 0, ...trims };
     this._remount();
@@ -204,8 +231,17 @@ export class RacketRig {
   // gripPoseWorld: { position, quaternion } of the WebXR grip space in WORLD
   // coordinates, or null when the controller isn't tracked this frame.
   // emulated: the pose is the runtime's dead reckoning (emulatedPosition).
-  update(gripPoseWorld, dt, emulated = false) {
+  // rig: the rig's motion this frame ({vx, vz, w, ox, oz}, see the header), or null.
+  update(gripPoseWorld, dt, emulated = false, rig = null) {
     dt = Math.min(1 / 20, Math.max(1 / 240, dt || 1 / 72));
+    if (rig) {
+      this._rvx = rig.vx;
+      this._rvz = rig.vz;
+      this._rw = rig.w;
+      this._rox = rig.ox;
+      this._roz = rig.oz;
+    } else this._rvx = this._rvz = this._rw = 0;
+    if (emulated && gripPoseWorld) diag.count('track.emulatedFrames');
     if (!gripPoseWorld) {
       this.tracking = false;
       if (!this.hasPose) {
@@ -237,22 +273,29 @@ export class RacketRig {
       return this.pose;
     }
     this.tracking = true;
-    if (this.lost > 0 || (this.hasPose && !!emulated !== this.emulated)) {
-      // Back from a dropout, or the runtime switched between tracked and
-      // dead-reckoned poses (its estimate jumps): start fresh rather than
-      // sweep across the gap or read the jump as a swing
-      this.lost = 0;
-      this.hasPrev = false;
-      this.filter.reset();
-      this.jumps++;
-    }
-    this.emulated = !!emulated;
 
     // Raw racket pose: grip * mount
     _q.multiplyQuaternions(gripPoseWorld.quaternion, this.mountQuaternion);
     _p.copy(this.mountPosition).applyQuaternion(gripPoseWorld.quaternion).add(gripPoseWorld.position);
-    // Filter the string-bed centre (where the ball is hit) and the rotation
     _h.copy(HEAD_LOCAL).applyQuaternion(_q).add(_p);
+    if (this.lost > 0 || (this.hasPose && !!emulated !== this.emulated)) {
+      // Back from a dropout, or the runtime switched between tracked and
+      // dead-reckoned poses (its estimate jumps): keep the sweep when the
+      // new pose is where the swing was going (see the header), else start
+      // fresh rather than sweep across the gap or read the jump as a swing
+      const keep = this.hasPrev && this.lost <= EXTRAPOLATE + 1e-9 && this._plausible(_h, dt);
+      if (keep) diag.count('track.switchKept');
+      else {
+        this.hasPrev = false;
+        this.filter.reset();
+        this.jumps++;
+        diag.count('track.regains');
+      }
+      this.lost = 0;
+    }
+    this.emulated = !!emulated;
+
+    // Filter the string-bed centre (where the ball is hit) and the rotation
     if (this.useFilter) this.filter.apply(_h, _q, dt);
     _p.copy(HEAD_LOCAL).applyQuaternion(_q).negate().add(_h);
 
@@ -294,6 +337,34 @@ export class RacketRig {
     this.hasPrev = true;
     this.valid = true;
     return this.pose;
+  }
+
+  // Is the raw head centre `h` where the racket's last motion was taking it
+  // (a tracking switch mid-swing, see the header)?
+  _plausible(h, dt) {
+    const c = this.headCenter(this._pred);
+    const v = this.pointVelocity(c, _v);
+    const speed = v.length();
+    if (speed < EXTRAP_MIN) return false; // a racket that was not swinging starts afresh (a jump is not a swing)
+    const travel = speed * dt;
+    c.addScaledVector(v, dt);
+    const err = c.distanceTo(h);
+    return err < SWITCH.max && err < SWITCH.tol + SWITCH.rel * travel;
+  }
+
+  // Velocity of a racket point (world) relative to your body: the world
+  // velocity minus the rig's own motion this frame (see the header).
+  bodyPointVelocity(pointWorld, out = new THREE.Vector3()) {
+    this.pointVelocity(pointWorld, out);
+    out.x -= this._rvx + this._rw * (pointWorld.z - this._roz);
+    out.z -= this._rvz - this._rw * (pointWorld.x - this._rox);
+    return out;
+  }
+
+  // The string-bed centre's velocity relative to your body (into out).
+  bodyHeadVelocity(out) {
+    this.headCenter(_w);
+    return this.bodyPointVelocity(_w, out);
   }
 
   // Velocity (world) of a racket point (world). Exact for any point of the

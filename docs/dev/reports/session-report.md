@@ -1,0 +1,112 @@
+# The Session report (round 5b)
+
+Nobody working on TennisVR has a headset; the owner plays on a real Quest.
+The Session report turns what the game counts during a session into a page a
+person can read out loud or photograph, plus an 8-character code that carries
+the main numbers in one line of a message.
+
+## Where it is
+
+- **In the headset:** B / Y (or a stick click) › *Help & report* › *Session
+  report*. At match point it is on the first page itself (in the *Match*
+  row's place). The code is in the page's title block.
+- **On the landing page:** after a session ends, *Your last session* (under
+  the Enter VR button) shows the same rows, the code and the advice; it is
+  kept in `localStorage['tennisvr.lastReport']`, so it is still there after a
+  reload.
+
+## The page
+
+Seven rows, one line of advice, *Back*; the title block says
+`Code XXXX-XXXX · 12 min · points 14–9`. With the brief's example numbers:
+
+```
+SERVE  12 tosses (trigger 9, grip 3) · hit 10 · unhit 2 · blocked 4 (grip held)
+RETURNS  hit 31 of 40 · missed: no swing 1, slow 1, early 2, late 5 (90 ms), far 0
+AUTO-MOVE  38 carries · arrived 95 % · 1.4 m · brakes 2 · stick 0
+PADS  L touch-plus · R touch-plus · rest .02/.00 · lost 3
+FRAMES  72 Hz · late 1 % · EYES 1.62 m
+RACKET  24° up when ready · grip/ray 38°
+ERRORS  none
+Try: Swing earlier: as the ball turns green.
+```
+
+| Row | From (`src/game/diag.js` keys) |
+| --- | --- |
+| SERVE | tosses = `toss.trigger` + `toss.grip` + `toss.racketHand` ("other hand"), `serve.hit`, `toss.unhit`, `toss.blocked` and its reason `toss.blockedWhy` |
+| RETURNS | hit = the `contact.*` counts (zone, block, touch, early, late, carried); missed by kind `miss.noSwing` / `slow` / `backward` (shown only when > 0) / `early` / `late` / `far`, with the medians of `miss.lateMs` / `miss.earlyMs` |
+| AUTO-MOVE | `automove.carries`, arrived % (`automove.arrived` / carries), the median carry (`automove.metres`), `automove.brakes`, `automove.stickCancel` |
+| PADS | `pad.left.profile` / `pad.right.profile` (inputSource.profiles[0], "meta-quest-" dropped), `pad.left.rest` / `pad.right.rest` (where the analog triggers rest), `track.regains` (tracking lost and back), `pad.hands` (bare-hand sources seen) |
+| FRAMES | `frame.hz` (frames / time, overlays excluded), `frame.late` (% of frames longer than 1.5x the headset's frame budget), `body.eye` (mean eye height above the local floor) and `body.floorFix` (the spawn's floor correction) |
+| RACKET | the median of `racket.angle` (the racket shaft's angle above level while you wait between points) and of `racket.rayDeg` (the angle between the racket hand's grip and pointer rays: how the controller sits in the hand) |
+| ERRORS | `err.count` and the last error's first ~60 characters (`err.last`) |
+
+The other worker's hit / serve / Auto-move code feeds the toss, contact,
+miss, swing, snap, Auto-move, tracking and rest keys; main.js feeds the
+rest through `src/app/sessionStats.js` (plain fields every frame, written
+into the diagnostics only when the report is built).
+
+**What to try** (one line, `whatToTry`): an error first; with fewer than
+three tosses and balls, "play a few points"; a toss blocked at least 3 times
+and as often as served → let go of the grip; 3+ unhit floating tosses, as
+many as hit → swing at the green ball; 10 % or more late frames → Graphics ›
+Performance; misses at least 20 % of the balls (3 or more) → the advice for
+the commonest miss (late: "swing earlier", early: "wait a moment", no swing,
+slow, backward, far); 3+ stick cancels over 30 % of the carries → leave the
+stick; 10+ tracking losses → keep the controllers in view; otherwise "looking
+good".
+
+**Cost.** Nothing while the menu is closed: SessionStats keeps numbers in
+fields (0 B a frame, tested), the report is built when the page opens and
+then re-checked at most every 0.5 s (`REPORT_EVERY`) while it is open, and
+repainted (one 1024 x 1024 menu upload) only if a number changed. Its rows
+are the menu's ordinary 34 px text rows (~1.0 deg caps at 1.2 m); the page
+keeps to 12 lines so the Back row stays >= 84 px (tested with the long
+numbers and an error).
+
+## The code
+
+8 characters of Crockford base 32 (`0-9 A-Z` without I, L, O, U; typed in
+lower case, without the dash, or with O for 0 and I / L for 1 it still
+decodes), shown `XXXX-XXXX`: 40 bits, most significant first.
+
+| Bits | Field | Encoding |
+| --- | --- | --- |
+| 2 | version | 1 |
+| 4 | serve hit % | round(15 x hit / tosses) (0 with no tosses) |
+| 3 | tosses | log-2 bucket: 0, 1, 2-3, 4-7, 8-15, 16-31, 32-63, 64+ |
+| 4 | returns hit % | round(15 x contacts / (contacts + misses)) |
+| 3 | return balls | log-2 bucket of contacts + misses |
+| 3 | main miss | 0 none, 1 no swing, 2 slow, 3 backward, 4 early, 5 late, 6 far, 7 toss blocked (grip held: 3+, at least as many as hit and as the misses) |
+| 2 | its timing | the median of the main miss's ms (late or early): < 75, 75-150, 150-250, 250+ ms |
+| 3 | Auto-move arrived % | round(7 x arrived / carries) |
+| 2 | carries | 0, 1-9, 10-49, 50+ |
+| 2 | frame rate | < 60, 60-76, 77-89, 90+ Hz |
+| 3 | late frames | 0, < 1, 1-2, 2-5, 5-10, 10-20, 20-40, 40+ % |
+| 2 | errors | 0, 1, 2-9, 10+ |
+| 3 | tracking lost | log-2 bucket of `track.regains` |
+| 4 | points won % | round(15 x won / (won + lost)) |
+
+Percentages are coarse (4 bits: steps of 6.7 %; 3 bits: 14 %), enough to tell
+"misses most returns, mostly late" from "hits almost everything".
+
+**Decoder:** `node tools/decode-report.mjs ESKA-Z519`:
+
+```
+ESKA-Z519
+  version                1
+  serve hit / tosses     87 % of 8-15 tosses
+  returns hit            80 % of 32-63 balls
+  main miss              late
+  its timing (median)    75-150 ms
+  Auto-move arrived      100 % of 10-49 carries
+  frame rate             60-76 Hz
+  late frames            1-2 %
+  errors                 0
+  tracking lost          2-3
+  points won             60 %
+```
+
+Tests: `test/sessionReport.test.js` (rows, advice, the code's round trip, the
+page's layout, its refresh rule), `test/sessionFlow.test.js` (SessionStats,
+0 B a frame).

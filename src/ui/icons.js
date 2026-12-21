@@ -405,6 +405,8 @@ export const ICON_FOR = Object.freeze({
   'page:racket': 'racket',
   warmup: 'stopwatch',
   endWarmup: 'flag',
+  'page:help': 'list',
+  'page:report': 'gauge',
   exit: 'exit',
   back: 'back',
   restart: 'replay',

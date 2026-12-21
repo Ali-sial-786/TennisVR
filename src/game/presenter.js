@@ -90,17 +90,22 @@ export const TONES = Object.freeze({
 export const FAR_KIT = Object.freeze({ shirt: 0xe4553f, shorts: 0x23262e, skin: 0xc68a62, hair: 0x2b1d14, shoes: 0xf2f2f2, cap: 0xf4f1ea, racket: 0x202227 });
 export const NEAR_KIT = Object.freeze({ shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin: 0xe0b08a, hair: 0x6b4a2b, shoes: 0xf6f6f6, racket: 0x1a1c20 });
 
-// The first serves' hint, per Play style (the toss differs, see assist.js).
+// The serve hint, per Play style (the toss differs, see assist.js): its key
+// line, a newline, the rest (callout.js paintInstruction: the key line at
+// >= 1.6 deg). It shows each time you hold the ball to serve, from the
+// moment you can toss until the toss, until you have served SERVE_HINT_UNTIL
+// times this session (a serve hit), not a fixed number of showings.
+// (Easy: either trigger tosses; ServeToss / the other worker's racket-hand toss.)
 const ALIGN_HINT = 'Racket feels off? B / Y › Racket setup › Align to my hand';
 export const SERVE_HINTS = Object.freeze({
-  easy: `Ball hand: press the trigger. The ball floats down: swing at it any way you like. ${ALIGN_HINT}`,
-  full: `Ball hand: click the trigger to toss, then swing. ${ALIGN_HINT}`,
-  light: `Lift the ball and let go, then swing up at it. ${ALIGN_HINT}`,
-  off: `Lift the ball and let go, then swing up at it. ${ALIGN_HINT}`,
+  easy: `Press a trigger\nEither hand. The ball floats down: swing at it, any way you like. ${ALIGN_HINT}`,
+  full: `Click to toss\nBall hand: click the trigger, then swing as the ball comes down. ${ALIGN_HINT}`,
+  light: `Lift and let go\nLift the ball, let go, then swing up at it as it comes down. ${ALIGN_HINT}`,
+  off: `Lift and let go\nLift the ball, let go, then swing up at it as it comes down. ${ALIGN_HINT}`,
 });
 export const serveHint = (level) => SERVE_HINTS[level] || SERVE_HINTS.off;
 export const SERVE_HINT = SERVE_HINTS.full;
-export const SERVE_HINTS_PER_SESSION = 3;
+export const SERVE_HINT_UNTIL = 2; // serves you have hit this session before the hint stops showing
 
 // "In reach" glow on Assisted: full while the ball is within ZONE.reach (m)
 // of the racket hand, warming up over the last ZONE.lead s before it gets
@@ -123,8 +128,13 @@ export const CUE = Object.freeze({ lead: 0.45, warm: 0.35, after: 0.15, side: 0.
 // offset that decays, nothing else moves).
 export const SNAP_S = 0.12;
 
-// Two serves of yours in a row that floated down unhit (Easy): one line on what to do.
-export const EASY_TOSS_HINT = 'Swing at the ball while it floats down: any swing near it serves.';
+// The challenge prompt's caption (dismissed when the offer ends or is taken).
+export const CHALLENGE_PROMPT = 'CHALLENGE?';
+
+// Two serves of yours in a row that floated down unhit (Easy): what to do,
+// as an instruction (its key line, then EASY_TOSS_SUB).
+export const EASY_TOSS_HINT = 'Swing as it floats';
+export const EASY_TOSS_SUB = 'Any swing near the ball serves: overhead, sideways or underarm.';
 
 // VR ball legibility (see the header)
 export const BALL_SCALE = Object.freeze({ near: 6, perMetre: 0.045, max: 1.75, easeUp: 0.25 });
@@ -331,7 +341,8 @@ export class Presenter {
     this.onEvent = null; // optional hook (debug / robot observer)
 
     this._tickAt = -1; // second half of the point-won double tick
-    this.hintsLeft = SERVE_HINTS_PER_SESSION;
+    this.servesHit = 0; // your serves hit this session (the serve hint stops at SERVE_HINT_UNTIL)
+    this.hintsEnabled = true; // main.js: off while the warm-up teaches the serve
     this._hintArmed = false;
     // stats
     this.match = new MatchStats();
@@ -358,6 +369,7 @@ export class Presenter {
     this.hitFlash.reset();
     if (this.offHand) this.offHand.visible = false;
     if (this.gripHand) this.gripHand.visible = false;
+    if (this.offGripHand) this.offGripHand.visible = false; // (left VR mid two-handed grip: not in the exhibition)
     this._boardVersion = -1;
     this.speedBoard.set(BLANK_READOUT);
     this.summaryLine = '';
@@ -384,7 +396,7 @@ export class Presenter {
 
   // A new headset session: the serve hints and the practice bests start over.
   resetSession() {
-    this.hintsLeft = SERVE_HINTS_PER_SESSION;
+    this.servesHit = 0;
     this._hintArmed = false;
     const s = this.session;
     s.rallies = s.bestRally = s.serves = s.servesIn = s.bestServeKmh = s.aces = 0;
@@ -511,6 +523,7 @@ export class Presenter {
       this.racket.visible = false;
       this.offHand.visible = false;
       this.gripHand.visible = false;
+      this.offGripHand.visible = false;
     }
 
     // the ball: in a hand, in flight, or not in play
@@ -555,7 +568,8 @@ export class Presenter {
     }
 
     this._updateRing(dt);
-    this.callout.update(dt, calloutEye, this._calloutHold(game, calloutEye));
+    const cur = this.callout.current;
+    this.callout.update(cur && cur.force ? handDt : dt, calloutEye, this._calloutHold(game, calloutEye)); // ("Ready…" runs on real time while the game waits)
     this._replay(dt, game, camera);
     this.world.update(dt, this.time);
     this._listener(camera);
@@ -798,11 +812,14 @@ export class Presenter {
           // Easy: two of your serves in a row floated down unhit: say what to do, once, in one line
           if (e.by === NEAR && game.nearIsHuman && game.assistCfg && game.assistCfg.toss === 'hang' && ++this._missedTosses === 2 && this.vr) {
             this.counters.hints++;
-            this.callout.show(EASY_TOSS_HINT, { small: true, color: '#e8f5a8', seconds: 4.5 });
+            this.callout.show(EASY_TOSS_HINT, { big: true, sub: EASY_TOSS_SUB, color: '#e8f5a8', seconds: 5 });
           }
           break;
         case 'serveSpeed':
-          if (e.by === NEAR) this._missedTosses = 0;
+          if (e.by === NEAR) {
+            this._missedTosses = 0;
+            if (game.nearIsHuman) this.servesHit++; // the hint has done its job after SERVE_HINT_UNTIL of these
+          }
           this._lastServeKmh = e.kmh || 0;
           if (e.by === NEAR || e.by === FAR) {
             const you = e.by === NEAR && game.nearIsHuman;
@@ -820,12 +837,17 @@ export class Presenter {
         case 'challengeOffer':
           // yours: a clear prompt (and a nudge in both hands); the CPU's: nothing until it decides
           if (e.human && game.nearIsHuman) {
-            this.callout.show('CHALLENGE?', { sub: e.simple ? 'PRESS A / X' : `PRESS A / X  ·  ${e.left} LEFT`, color: TONES.let, seconds: Math.max(1, e.seconds - 0.2) });
+            this.callout.show(CHALLENGE_PROMPT, { big: true, sub: e.simple ? 'PRESS A / X' : `PRESS A / X  ·  ${e.left} LEFT`, color: TONES.let, seconds: e.seconds + 1 }); // (it goes with the offer: challengeClosed)
             this._pulse(this._handName, 0.22, 16);
-            this._pulse(this._handName === 'left' ? 'right' : 'left', 0.22, 16);
+            // Easy: one gentle nudge in the racket hand (a tick in the ball hand reads as the toss)
+            if (!e.simple) this._pulse(this._handName === 'left' ? 'right' : 'left', 0.22, 16);
           }
           break;
+        case 'challengeClosed':
+          this.callout.dismiss(CHALLENGE_PROMPT); // the offer ran out: the prompt goes with it
+          break;
         case 'challenge':
+          this.callout.dismiss(CHALLENGE_PROMPT);
           this._startReplay(game, e);
           break;
         case 'review':
@@ -856,7 +878,13 @@ export class Presenter {
           break;
         case 'call':
           this.counters.calls++;
-          if (this.calloutsEnabled && !this.menuOpen) this.callout.show(e.text, { sub: e.sub || '', color: TONES[e.tone] || '#ffffff', seconds: e.seconds || 1.6 });
+          if (!this.calloutsEnabled || this.menuOpen) break;
+          if (e.prompt) {
+            // an instruction from the game ("To serve: press either trigger …"): drawn as one, its key line big
+            const i = e.text.indexOf(': ');
+            const key = i > 0 ? e.text.charAt(i + 2).toUpperCase() + e.text.slice(i + 3) : e.text;
+            this.callout.show(key, { big: true, sub: e.sub || (i > 0 ? e.text.slice(0, i) : ''), color: '#e8f5a8', seconds: e.seconds || 4 });
+          } else this.callout.show(e.text, { sub: e.sub || '', color: TONES[e.tone] || '#ffffff', seconds: e.seconds || 1.6 });
           break;
         case 'say':
           this.counters.says++;
@@ -889,15 +917,15 @@ export class Presenter {
     }
   }
 
-  // The first serves of a session: a quiet hint while you hold the ball.
+  // The serve hint: while you hold the ball to serve, until you toss (the
+  // toss dismisses it); again after a call cut it short; every serve until
+  // you have hit SERVE_HINT_UNTIL serves this session.
   _hints(game) {
-    if (!this._hintArmed || !this.vr || this.hintsLeft <= 0 || this.menuOpen) return;
+    if (!this._hintArmed || !this.vr || !this.hintsEnabled || this.servesHit >= SERVE_HINT_UNTIL || this.menuOpen) return;
     if (!(game.state === 'ready' && game.server === NEAR && game.toss.armed && game.toss.holding)) return;
     if (this.callout.active) return; // wait for the umpire's call to clear
-    this._hintArmed = false;
-    this.hintsLeft--;
     this.counters.hints++;
-    this.callout.show(this.callout.hintText, { small: true, color: '#e8f5a8', seconds: 5.5 });
+    this.callout.show(this.callout.hintText, { small: true, color: '#e8f5a8', seconds: 600 });
   }
 
   // (the match stats count the decision themselves, in _events)
@@ -940,6 +968,10 @@ export class Presenter {
   _onRestart(e, game = this.game) {
     const p = this._prac;
     const s = this.session;
+    // a replay still on screen goes with the old match (Restart during a review)
+    this.hawkEye.stop();
+    this.clip.valid = false;
+    this._clipDue = -1;
     // a summary card still waiting for "play again" goes with the old match
     if (this.callout.current && this.callout.current.card && this.callout.current.card.footer) this.callout.dismiss();
     this._pendingCard = null; // and one waiting for its moment (the summary behind the menu, a set break)

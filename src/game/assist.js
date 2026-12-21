@@ -47,8 +47,10 @@
 // help (src/ai/profiles.js FEEDING), and the court shows where the incoming
 // ball will bounce and, on Assisted, when it is in reach (presenter, marks).
 //
-// 'off' ("Simulation") is exactly the old game: game.js then calls none of
-// this, and seeded runs are bit-identical to before.
+// 'off' ("Simulation") is the game without help: game.js then calls none of
+// this, so Play-style code changes never move a seeded 'off' run (its hashes,
+// and AI vs AI's, are pinned in test/assist.test.js; they are re-pinned only
+// when the game itself changes, as round 4's contact-time fix did).
 //
 // 'easy' ("Easy", the default since round 5; docs/dev/reports/easy-mode.md):
 // for a first-timer in a headset, by design margin. The owner's second report
@@ -207,9 +209,23 @@ export const ASSIST = deepFreeze({
       armR: 0.4, // ... and round the arm, shoulder to hand
       vertical: 0.25, // a height difference counts this much (a swing at the wrong height still meets it)
       tipOut: 0.12, // the zone's head end this far beyond the head centre, toward the tip
-      minSwing: 2.0, // m/s of head speed: a swing ...
+      // (every speed here is the racket head's relative to your body: being carried is not a swing; round 5b)
+      minSwing: 1.0, // m/s of head speed: a swing, a push included (it was 2: a gentle push did nothing) ...
       follow: 0.2, // ... and for this long after it slows (the follow-through; its speed is the swing's)
       backward: 0.6, // a head moving away from the net at more than this share of its speed is a backswing
+      // a block (round 5b): no swing (the head under minSwing), the racket held out (its head centre above
+      // your hip, hipBelowEyes m under your eyes, or inFront m in front of them) and the ball passing through
+      // the hand / racket part of the zone (grown by blockGrow); or, however the racket hangs, the ball
+      // within blockStrings m of the head centre
+      block: true,
+      hipBelowEyes: 0.75,
+      blockGrow: 0.25, // m: the hand / racket part of the zone this much bigger for a block (0.75 m at the hand, 0.85 at the head)
+      inFront: 0.2,
+      blockStrings: 0.35,
+      // a ball going out (its predicted bounce more than outMargin m out, round 5b) is only played by a
+      // deliberate swing: at least `deliberate` m/s, mostly toward the net; never blocked or bunted
+      outMargin: 0.5,
+      deliberate: 4,
       window: 0.15, // s: a swing this early or late still meets the ball ...
       windowStep: 0.025,
       late: 0.5, // ... a ball that has passed your body by up to this much (m) included
@@ -235,7 +251,7 @@ export const ASSIST = deepFreeze({
       margin: 0.9, // landing at least this far inside the singles sidelines
       depth: [4.0, 2.0], // landing m inside the far baseline: always past the service line
       swing: [2, 12], // head speed (m/s) mapped onto that range
-      pace: [16, 31], // a push still clears the net and lands deep .. 112 km/h
+      pace: [18, 31], // a push still clears the net and lands deep (65 km/h) .. 112 km/h
       paceBase: 11,
       paceGain: 1.9,
       minClear: 0.8, // safely over the net ...
@@ -247,7 +263,9 @@ export const ASSIST = deepFreeze({
       wild: 0,
       look: 0.35, // the swing's direction decides; where you look breaks a tie (weight when the swing has no clear direction)
       maxAngle: 32, // deg either side of straight down the court
-      bunt: { depth: 4.6, pace: 15, minClear: 1.0 }, // a touch without a swing: a soft ball to the middle
+      // a touch or a block without a swing: 68 km/h, well past the service line, away from the
+      // opponent (`open` m from the middle on the side it is not on; the middle when it is there)
+      bunt: { depth: 3.6, pace: 19, minClear: 0.9, open: 2.4 },
     },
     volley: { depth: [3.4, 2.2], keep: 0.6, pace: [15, 28], minClear: 0.45, maxClear: 1.5, spin: [-800, 500] },
     smash: { minY: 1.95, minSwing: 6, depth: [4.0, 2.4], pace: [18, 36], paceBase: 6, paceGain: 1.6, minClear: 0.3, maxClear: 1.2, topspin: 400 },
@@ -265,13 +283,20 @@ export const ASSIST = deepFreeze({
       check: Infinity,
       wild: 0,
     },
-    toss: 'hang', // a trigger press tosses to the ideal spot and the ball hangs (game.js _hangStep)
-    // The hanging toss: up to apexAboveContact above your contact point (the
-    // ideal toss's spot), then it floats down: easing to `speed` m/s over
-    // `ease` s, faster (`fast`) once it is `slowBand` m below the contact
-    // point (sidearm and underarm swings meet it lower), and below `floor` m
-    // it drops: a toss nobody hit comes back to the hand (no fault).
-    hang: { apexAboveContact: 0.3, speed: 0.42, ease: 0.3, slowBand: 0.55, fast: 0.85, floor: 0.75 },
+    toss: 'hang', // a trigger press tosses to the ideal spot and the ball hangs (game.js _advanceBall, _hangFloat, _hangEnd)
+    // The hanging toss: up to apexAboveContact above your contact point, then
+    // it floats down: easing to `speed` m/s over `ease` s, faster (`fast`)
+    // once it is `slowBand` m below the contact point (sidearm and underarm
+    // swings meet it lower), and below `floor` m it drops: a toss nobody hit
+    // comes back to the hand (no fault).
+    // The contact point (round 5b, finding 9): `aboveEyes` m above your eyes,
+    // `inFront` m in front of them and `side` m to your racket side, so the
+    // whole float stays in view: its apex 0.45 m up at 0.81 m is 29 deg
+    // above the horizon (the rise peaks at ~31 deg), inside the ~35 deg a
+    // Quest 3 shows above a player looking straight ahead. (It was the
+    // Assisted toss's spot, 0.85 m above the eyes and 0.32 m in front: the
+    // apex 1.15 m up at 0.42 m, ~70 deg: the ball left the view for ~2 s.)
+    hang: { apexAboveContact: 0.25, aboveEyes: 0.2, inFront: 0.75, side: 0.3, speed: 0.42, ease: 0.3, slowBand: 0.55, fast: 0.85, floor: 0.75 },
     feed: true,
     ring: true,
     zone: true,
@@ -398,10 +423,12 @@ function heading(from, Vp, Wp, Hv, clean, zo, out) {
 // sideways-and-forward has none), within A.maxAngle of straight down the
 // court; where you look (look: a horizontal forward, or null) breaks the tie
 // when the swing has no clear direction (an underarm lift, a chop, a push
-// straight up), and a little pull toward the middle settles the rest. A
-// swing that goes backward has no say.
+// straight up), and a little pull toward the middle settles the rest (round
+// 5b: toward the open court, openX, when the opponent's place is known: a
+// push or a block to the middle came straight back). A swing that goes
+// backward has no say.
 const DEG = Math.PI / 180;
-function easyHeading(from, Hv, look, zo, A, out) {
+function easyHeading(from, Hv, look, zo, A, out, openX = NaN) {
   const lim = A.maxAngle * DEG;
   const hh = Math.sqrt(Hv.x * Hv.x + Hv.z * Hv.z);
   let ws = clamp01((hh - 1) / 3);
@@ -418,7 +445,7 @@ function easyHeading(from, Hv, look, zo, A, out) {
       wl = A.look * (1 - 0.75 * ws);
     }
   }
-  const mid = clamp(Math.atan2(-from.x, COURT.halfLength + Math.abs(from.z)), -lim, lim); // toward the middle of the far court
+  const mid = clamp(Math.atan2((openX === openX ? openX : 0) - from.x, COURT.halfLength + Math.abs(from.z)), -lim, lim); // toward the middle (the open court) of the far court
   const wm = 0.15 * (1 - 0.7 * ws);
   const a = (ws * ang + wl * la + wm * mid) / (ws + wl + wm);
   out.x = Math.sin(a);
@@ -509,7 +536,8 @@ export function serveKind(topRpm, sideRpm) {
 //   second (the second serve)}, volley (your contact before the bounce,
 //   near the net), inSpeed (the ball's speed before the contact, m/s),
 //   look (Easy: your head's horizontal forward, the direction's tie-breaker;
-//   optional), bunt (Easy: a touch without a swing)}
+//   optional), bunt (Easy: a touch or a block without a swing), opponentX
+//   (Easy: where the opponent stands across the court, x; the bunt goes away from it)}
 // Writes and returns out = {velocity, spin, target, physicalSpeed,
 // speed, headSpeed, strength, solved (false: kept the physical launch),
 // checked (re-solved after the blend), heading ('shot' | 'racket' | 'look' |
@@ -537,7 +565,10 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   out.checked = false;
   out.shot = shot;
   out.serveKind = '';
-  if (easy) easyHeading(from, bunt ? ZERO3 : Hv, o.look || null, zo, cfg.aim, _dir);
+  // (Easy: the open court, away from the opponent: the side it is not on, else cross-court)
+  const B = cfg.aim.bunt;
+  const openX = easy && B && B.open && Number.isFinite(o.opponentX) ? (Math.abs(o.opponentX) > 0.4 ? -Math.sign(o.opponentX) : from.x < 0 ? 1 : -1) * B.open : NaN;
+  if (easy) easyHeading(from, bunt ? ZERO3 : Hv, o.look || null, zo, cfg.aim, _dir, openX);
   else heading(from, Vp, Wp, Hv, o.clean, zo, _dir);
   out.heading = _dir.from;
 
@@ -548,6 +579,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   let depthIn = lerp(A.depth[0], A.depth[1], f);
   let minClear = A.minClear;
   let maxClear = A.maxClear;
+  let bx = NaN; // (the bunt: its x, away from the opponent)
   const margin = sec ? sec.margin : A.margin;
   if (shot === 'volley') {
     // a block keeps some of the incoming pace, and every volley goes deep
@@ -562,7 +594,8 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     minClear = S.minClear;
     maxClear = S.maxClear;
   } else if (shot === 'bunt') {
-    const B = cfg.aim.bunt;
+    // away from the opponent (round 5b: a block to the middle came straight back, every time)
+    bx = openX;
     speed = B.pace;
     depthIn = B.depth;
     minClear = B.minClear;
@@ -570,7 +603,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   const box = serve ? serviceBox(o.serve.server, o.serve.serveSide) : null;
   const zT = zo * ((box ? COURT.serviceLine : COURT.halfLength) - depthIn);
   const t = (zT - from.z) / _dir.z;
-  let xT = from.x + _dir.x * (t > 0 ? t : 0);
+  let xT = bx === bx ? bx : from.x + _dir.x * (t > 0 ? t : 0);
   if (box) xT = clamp(xT, box.xMin + margin, box.xMax - margin);
   else xT = clamp(xT, -COURT.singlesHalf + margin, COURT.singlesHalf - margin);
   _target.set(xT, 0, zT);
@@ -719,12 +752,27 @@ export function idealToss(from, head, forward, racketSide, out = new THREE.Vecto
   return out.copy(solveToss({ from, to: _ct, time }));
 }
 
+// Easy's float spot (ASSIST.easy.hang: aboveEyes, inFront, side) for your
+// head and facing: writes and returns out.
+export function hangContact(from, head, forward, racketSide, H, out) {
+  let fx = forward ? forward.x : 0;
+  let fz = forward ? forward.z : -1;
+  const l = Math.sqrt(fx * fx + fz * fz) || 1;
+  fx /= l;
+  fz /= l;
+  const o = racketSide * H.side; // right of forward: (-fz, 0, fx)
+  const base = head || from;
+  return out.set(base.x - fz * o + fx * H.inFront, (head ? head.y : from.y + 0.5) + H.aboveEyes, base.z + fx * o + fz * H.inFront);
+}
+
 // Easy's hanging toss (ASSIST.easy.hang): straight up to apexAbove over the
-// ideal contact point, arriving there with no horizontal speed left to
-// matter (the game stops it at the apex and lets it float down). Writes the
-// launch velocity into out and the apex into apexOut.
-export function hangToss(from, head, forward, racketSide, apexAbove, out, apexOut, contactAboveHead = 0) {
-  idealContact(from, head, forward, racketSide, apexOut, contactAboveHead);
+// contact point, arriving there with no horizontal speed left to matter (the
+// game stops it at the apex and lets it float down). Writes the launch
+// velocity into out and the apex into apexOut. H: the hang table (its own
+// spot, in view: hangContact); without one, the ideal toss's spot.
+export function hangToss(from, head, forward, racketSide, apexAbove, out, apexOut, contactAboveHead = 0, H = null) {
+  if (H && H.inFront !== undefined) hangContact(from, head, forward, racketSide, H, apexOut);
+  else idealContact(from, head, forward, racketSide, apexOut, contactAboveHead);
   apexOut.y += apexAbove;
   const rise = Math.max(IDEAL_TOSS.minRise, apexOut.y - from.y);
   const vy = Math.sqrt(2 * GRAVITY * rise);

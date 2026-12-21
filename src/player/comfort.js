@@ -29,6 +29,10 @@
 // when the fade completes. It is driven by update(dt) from the render loop
 // (not timers) so it runs inside the XR frame loop. `opacity`, `isBlack`,
 // `isClear` expose the state. Starting a new fade resolves any pending one.
+// blink(out) / blinkIn(in) (round 5b, Auto-move's 'blink' style): the same
+// screen, no Promise (nothing allocated): `blinkDark` once it is fully dark
+// (HumanShell moves you then and calls blinkIn), `blinking` until it is
+// clear again; any fadeOut / fadeIn / set cancels a blink.
 import * as THREE from 'three';
 
 const RING_SEGMENTS = 48;
@@ -204,6 +208,9 @@ export class FadeScreen {
     this._dur = 0;
     this._t = 0;
     this._resolve = null;
+    this.blinking = false; // a blink in progress (out, dark, back in)
+    this.blinkDark = false; // ... fully dark now: move
+    this._blinkDur = 0;
   }
 
   get isBlack() {
@@ -226,14 +233,38 @@ export class FadeScreen {
     return this._start(0, seconds);
   }
 
+  // A blink (see the header): dark in `seconds`.
+  blink(seconds = 0.07) {
+    if (this._resolve) return false; // a spawn's fade is on: no blink
+    this.blinking = true;
+    this.blinkDark = false;
+    this._from = this.opacity;
+    this._to = 1;
+    this._dur = Math.max(1e-3, seconds);
+    this._t = 0;
+    return true;
+  }
+
+  // ... and back to clear in `seconds`.
+  blinkIn(seconds = 0.12) {
+    if (!this.blinking) return;
+    this.blinkDark = false;
+    this._from = this.opacity;
+    this._to = 0;
+    this._dur = Math.max(1e-3, seconds);
+    this._t = 0;
+  }
+
   // Jump straight to an opacity (0..1), cancelling any fade.
   set(opacity) {
     this._finish();
+    this.blinking = this.blinkDark = false;
     this._apply(Math.min(1, Math.max(0, opacity)));
   }
 
   _start(to, seconds) {
     this._finish();
+    this.blinking = this.blinkDark = false;
     this._from = this.opacity;
     this._to = to;
     this._dur = Math.max(0, seconds);
@@ -257,6 +288,17 @@ export class FadeScreen {
 
   // Call every frame.
   update(dt) {
+    if (this.blinking) {
+      this._t += Math.max(0, dt);
+      const u = Math.min(1, this._t / this._dur);
+      const e = u * u * (3 - 2 * u);
+      this._apply(this._from + (this._to - this._from) * e);
+      if (u >= 1) {
+        if (this._to >= 1) this.blinkDark = true; // dark: the move, then blinkIn
+        else this.blinking = false;
+      }
+      return;
+    }
     if (!this._resolve) return;
     this._t += Math.max(0, dt);
     const u = this._dur > 0 ? Math.min(1, this._t / this._dur) : 1;

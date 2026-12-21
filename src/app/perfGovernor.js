@@ -18,10 +18,18 @@
 //     performance.now()) is compared with the session's current target
 //     interval; one longer than 1.5x the target is a late frame (a frame the
 //     compositor had to repeat or reproject).
-//   - frames are counted in windows of 2.5 s. A window with more than 10 %
-//     late frames is bad; two bad windows in a row step down one tier.
-//   - intervals the game causes itself are not counted: the first 3 s of a
-//     session (shader compiles, texture uploads), anything during a fade and
+//   - frames are counted in windows of 1 s. A window with more than 10 %
+//     late frames is bad; two bad windows in a row step down one tier: a
+//     sustained miss steps 2-3 s after it starts (round 6; the windows were
+//     2.5 s, 5-7.5 s of missed frames before a step). One window needs 10 %
+//     of its frames late (9 at 90 Hz), so single hitches and a short burst
+//     (a GC, a point's end) never make a bad window, let alone two.
+//   - main.js applies a step's refresh rate at once (the remedy: 72 Hz gives
+//     each frame 13.9 ms instead of 11.1) and its stronger foveation (a
+//     visible change at the edges of the view) only between points.
+//   - intervals the game causes itself are not counted: the first 4 s of a
+//     session (the browser's entry fade, the first frames' uploads; round 6:
+//     4 s, was 3), anything during a fade and
 //     the second after it (spawns, teleports, surface changes all happen
 //     behind one), the pause menu, the session not 'visible' (system menu),
 //     and gaps longer than 0.5 s (the app was not running).
@@ -77,7 +85,7 @@ export function effectiveTier(tier, overrides = {}) {
   };
 }
 
-export const XR_GOVERNOR = Object.freeze({ windowSeconds: 2.5, warmup: 3, lateFactor: 1.5, lateFraction: 0.1, windowsToStep: 2, settle: 1, gapMs: 500 });
+export const XR_GOVERNOR = Object.freeze({ windowSeconds: 1, warmup: 4, lateFactor: 1.5, lateFraction: 0.1, windowsToStep: 2, settle: 1, gapMs: 500 });
 export const DESKTOP_GOVERNOR = Object.freeze({ criterion: 'mean', windowSeconds: 3, warmup: 3, meanLimitMs: 33.3, windowsToStep: 2, settle: 2, gapMs: 500 });
 
 export class PerfGovernor {

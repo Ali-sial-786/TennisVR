@@ -1279,3 +1279,102 @@ owner had still never seen the Easy lesson. Nothing tried on a headset.
   pusher target is missed; Club is harder on the default glide; the toss
   prompt's and the serve hint's words ("Ball hand: press the trigger")
   should now say either trigger (the presenter's text, other worker).
+
+## Round 6: the coach and the practice drills (docs/dev/reports/coach-and-drills.md)
+
+The owner still found the game too hard and nobody here has a headset, so
+the game now adapts to whoever plays, and has a relaxed way to practise.
+Nothing tried on a headset.
+
+- **Coach** (`src/game/coach.js`, setting `coach` 'on' by default, Easy and
+  Assisted, a person only; off in `TennisGame` without settings, and then
+  every fingerprint is unchanged). Timing: the median of your last 12
+  swings' timing (`easyHit.js` `TimingProbe`: the swing's fastest moment vs
+  the ball crossing your hitting plane, within ~30 ms of the scripted
+  timing) moves Easy's window centre and the green cue, ±150 ms, 40 ms a
+  swing, less a 50 ms dead band. Zone: contact < 75 % over 20 balls widens
+  radii and window a 5 % step every 2 balls, to 1.35×; > 92 % for 20 balls
+  steps back. Pace: Easy vs Beginner feeds (and its serve) 0.8-1.0× (a
+  one-line hook in `src/ai`: `setFeedPace`, × `s.feedPace`). Serve: 2
+  unhit floats → slower, lower. Suggestions after a game, once a session
+  each. Persisted per style (`tennisvr.coach`, v1, clamped, 30 % decay a
+  session); Help & report › Coach / Reset coach; Session report row
+  "COACH  60 ms late · zone 1.2× · pace 0.9×" (dense report rows; the code
+  unchanged: no spare bits).
+- **Measured** (4 seeds × 150 points, Easy vs Beginner, coach off → on,
+  contact balls 21-40 / won): late200 85 → 91 % / 49 → 63 %; early200 98 →
+  99 / 77 → 84; late250 83 → 88 / 32 → 56; early250 91 → 99 / 72 → 82; tiny
+  (45 cm) 86 → 93 / 63 → 66; slowReact 91 → 94 / 72 → 75; base novice 96 →
+  98 / 72 → 79. RobotHuman and the sloppy human: identical with it on.
+  `tools/assist-stats.mjs --coach [--seeds] [--trace]`, `--robot-check`.
+- **Ball machine** (mode 'drill', `src/game/drill.js`): a procedural
+  machine at the far baseline (1 draw call; the CPU player hidden),
+  patterns forehand / backhand / alternating / random / approach + volley /
+  lobs, Slow / Medium / Fast (5 / 4 / 3.2 s); three targets (deep cross,
+  deep line, short angle) with a glowing curtain on the lit one, 10 × a
+  streak multiplier, 2 in the court; chime (pre-rendered bank) and sparks;
+  20-ball rounds with a summary card and a personal best per pattern
+  (`tennisvr.drillBest`); big board rows and a glyph-atlas counter by the
+  right net post (uniforms only). On Easy the drill's depth spans 6.2-1.8 m
+  so the short angle is reachable. Serve practice: wide / body / T targets.
+  Menu Match page (Mode · Pattern · Speed · Surface · Restart · Back),
+  landing page, and the warm-up's last card (hold A / X).
+- **Aiming matters on Easy**: RobotHuman aiming at the lit zone 95-100 %
+  in every pattern; the novice not aiming 18-27 %.
+- **Costs**: +0 draw calls in a match, −1 in a drill (+3 −4; the smoke
+  measured +0 on its frame), +2 in Serve practice; nothing compiled or
+  uploaded in play (warmGPU shows `presenter.drillObjects`); 0 B a frame
+  (TimingProbe, counter, targets), 16 B a ball for the coach.
+- **Checks**: `npm test` (+ `coach.test.js` 12, `drill.test.js` 8); the
+  build; `tools/shoot.mjs --only drill` OK (screenshots in the session
+  scratchpad, `shots/r6-drill`); `tools/xr-emu.mjs --only easy` (see the report).
+- **Shared tree**: the failures `npm test` shows in AI realism, serving,
+  motion, the 'off' fingerprint and `game.test.js` "pause freezes time" /
+  "settings changed mid-match" come from the other worker's src/ai /
+  src/character edits in progress: each passes on 5a6e73a + all the other
+  changes of this round.
+- **Weak spots**: the late snap (a 250 ms-late player's ball eased ~2 m
+  onto the strings) has never been seen; the probe's swing model is the
+  scripted arc's; late250 sits at the 88 % line; the drill's Easy depth
+  differs from a match's.
+
+## Round 6: performance III (docs/dev/reports/performance.md, "Round 6")
+
+Nothing tried on a headset. A/B against 5a6e73a plus only this pass's changes.
+
+- **XR pose garbage**: one viewer pose a frame, shared with three
+  (`src/app/viewerPoseShare.js`), and a hand's `aim` read only when
+  something reads it (`src/player/xrInput.js`): runtime calls a frame with
+  the menu closed 2 + 4 -> 1 + 2; sampled garbage under them 16.5 -> 8.5 KB
+  a frame (XRInput's part 11.5 -> 3.1 KB). Same values (tests).
+- **In play**: the session's one link was the emulator's layers polyfill,
+  not the game (now counted apart; the game's: 0). The scoreboard goes up
+  in 64-row bands of what changed, one a frame, between points, mipmaps
+  once at the end (GPU bytes identical). xr-emu now fails on any upload in
+  a live rally or toss but the speed display and three's bone texture.
+- **Logic**: measured as the per-frame minimum over 3 identical runs, no
+  game.step frame is over 1 ms at 72 Hz (round 4's were load noise). At
+  90 Hz the AI's slices get 0.9 of the 72 Hz budget (was all of it):
+  Beginner frames over 0.4 ms 130 -> 40, nothing at 72 Hz changes
+  (fingerprints pinned at 5a6e73a pass). Left: your contact frame
+  (0.45-0.9 ms: the assist's solve, and the AI's in/out flight that its
+  random draw needs: moving it is a behaviour change, AI owner's call).
+- **Multiview**: not in three r187's WebGLRenderer / WebXRManager (only in
+  the node-material WebGPURenderer); no setting added (file:line in the report).
+- **GPU per tier** (counts): 30 draws and 224k triangles both eyes (142k
+  on the lighter venue), 48 / 36 MB of textures; 766 / 515 / 426 Mpx a
+  second at Quality / Balanced / Performance; MSAA 4x; foveation 0.5 / 1 /
+  1. Nothing changed (stills pixel-identical). Unknown until a headset:
+  whether the MSAA resolves on the tile or through a blit (+272 MB at
+  Quality).
+- **Governor**: 1 s windows (a sustained miss steps in 1-3 s, was 5-7.5 s),
+  the rate at once and the foveation between points, 4 s warm-up;
+  `frame.p95` (frame CPU time) and `gfx.tier` in the diagnostics; FRAMES
+  row "72 Hz · late 1 % · CPU 9 ms · Q>B" (EYES moves to PADS); a GRAPHICS
+  line on the landing page's copy of the report.
+- **Startup**: steps with a progress line in the Enter VR slot; async
+  shader compile where the browser has KHR_parallel_shader_compile; sound
+  synthesis never in a rally. Same totals on this machine.
+- **For the owner, from a headset**: the landing page's report after a
+  session: FRAMES (rate, late %, CPU p95, tiers) and GRAPHICS (layer size,
+  "MSAA 4 on tile" or "blit", "depth out", foveation).

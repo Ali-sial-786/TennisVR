@@ -12,6 +12,12 @@
 //   &racket=real use createRacketMesh() from src/racket/racketModel.js
 //   &close=hit|off|head|feet|waist  close-up camera on that part (&dist=0.7 m)
 //   &kit=white|red  alternative colour sets (opponent / near-side AI)
+//   round 6 (between points, src/ai/aiPlayer.js ROUTINE / REACT / EXERTION):
+//   &react=fist|racketUp|quiet|apology|crowd (celebrate) or
+//          slump|lookUp|strings|knees|armsOut|swipe (dejected): the reaction
+//   &exert=0..1  breathing load      &bounces=1..5  serveReady: the routine's bounces
+//   ?clip=receive  the receiver waiting: weight shifts, an adjusting step,
+//          the split step at t = 3.2 s as the server strikes
 //
 // Frozen frames are simulated from scratch at a fixed 1/120 s step, so a
 // capture is deterministic. window.__ready is set once the frame is drawn.
@@ -142,6 +148,9 @@ function makePose() {
     stroke: null,
     splitStep: null,
     ballInHand: false,
+    reaction: q.get('react') || '',
+    exertion: Number(q.get('exert') || 0),
+    bounces: Number(q.get('bounces') || 3),
   };
 }
 
@@ -291,6 +300,23 @@ function simulate(clipName, t) {
       pose.velocity.copy(target).multiplyScalar(k);
       pose.position.addScaledVector(pose.velocity, DT);
       pose.lookAt.set(pose.position.x * 0.5, 1.0, 12);
+    });
+    return res;
+  }
+  if (clipName === 'receive') {
+    // waiting for the serve (the brain's ADJUST step out and back, the
+    // server's toss watched, the split step landing on its contact)
+    pose.action = 'ready';
+    const server = new THREE.Vector3(1.5, 1.6, 23.8);
+    run(body, pose, Math.max(0, t), (tt) => {
+      const ph = (tt - 0.8) / 2.3;
+      const x0 = pose.position.x;
+      pose.position.x = ph > 0 && tt < 2.9 ? (hand === 'right' ? -1 : 1) * 0.11 * Math.sin(Math.PI * (ph - Math.floor(ph))) : 0;
+      pose.velocity.set((pose.position.x - x0) / DT, 0, 0);
+      const tossT = tt - 2.2;
+      pose.lookAt.copy(server);
+      if (tossT > 0) pose.lookAt.y = 1.6 + Math.min(1.4, 6 * tossT - 4.9 * tossT * tossT * 1.6);
+      pose.splitStep = tt >= 3.02 && tt < 3.52 ? tt - 3.02 : null;
     });
     return res;
   }

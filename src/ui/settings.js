@@ -49,6 +49,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hand: 'right',
   handTone: 'medium',
   mode: 'match',
+  drillPattern: 'forehand', // the ball machine (mode 'drill'): what it feeds, and how often
+  drillSpeed: 'slow',
   difficulty: 'rookie',
   surface: 'hard',
   sets: 1,
@@ -81,6 +83,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // meaning and glide): 'autoBlink' / 'onBlink' are the same with a blink (a
   // short fade to dark, an instant move, a fade back) instead of the glide.
   autoMove: 'auto',
+  // The coach (round 6, src/game/coach.js): on Easy and Assisted the game
+  // learns how you swing (early or late, how often you meet the ball) and
+  // moves its help toward you within fixed bounds; 'off' keeps the Play
+  // style's own numbers. A new key with a default: nothing to migrate.
+  coach: 'on',
   splitCue: false,
   eyeHeight: 0,
   reach: 0,
@@ -131,6 +138,29 @@ export const SETTING_OPTIONS = Object.freeze({
       { value: 'match', label: 'Match vs CPU' },
       { value: 'rally', label: 'Rally practice' },
       { value: 'serve', label: 'Serve practice' },
+      { value: 'drill', label: 'Ball machine' },
+    ],
+  },
+  // The ball-machine drill (round 6, src/game/drill.js): what it feeds and how often.
+  drillPattern: {
+    type: 'choice',
+    label: 'Pattern',
+    choices: [
+      { value: 'forehand', label: 'Forehands' },
+      { value: 'backhand', label: 'Backhands' },
+      { value: 'alternate', label: 'Alternating' },
+      { value: 'random', label: 'Random' },
+      { value: 'volley', label: 'Approach + volley' },
+      { value: 'lob', label: 'Lobs to smash' },
+    ],
+  },
+  drillSpeed: {
+    type: 'choice',
+    label: 'Speed',
+    choices: [
+      { value: 'slow', label: 'Slow' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'fast', label: 'Fast' },
     ],
   },
   difficulty: {
@@ -230,6 +260,14 @@ export const SETTING_OPTIONS = Object.freeze({
     ],
   },
   splitCue: { type: 'bool', label: 'Split-step tick' },
+  coach: {
+    type: 'choice',
+    label: 'Coach',
+    choices: [
+      { value: 'on', label: 'On', blurb: 'On Easy and Assisted the game learns your timing and reach and adjusts its help to you.' },
+      { value: 'off', label: 'Off', blurb: 'The Play style as it is, the same for everyone.' },
+    ],
+  },
   // measured, not chosen (0 = not measured): metres
   eyeHeight: { type: 'range', label: 'Eye height', min: 0, max: 2.1, step: 0.01, format: (v) => (v > 0 ? `${Math.round(v * 100)} cm` : 'Not measured') },
   reach: { type: 'range', label: 'Overhead reach', min: 0, max: 1, step: 0.01, format: (v) => (v > 0 ? `${Math.round(v * 100)} cm` : 'Not measured') },
@@ -333,6 +371,30 @@ function defaultStorage() {
     return typeof localStorage !== 'undefined' ? localStorage : null;
   } catch {
     return null; // e.g. sandboxed iframe / blocked site data throws on access
+  }
+}
+
+// A small JSON record of its own (the coach's memory, src/game/coach.js; the
+// drill's personal bests) under `key`: null if absent, unreadable or storage
+// is blocked. opts.storage as loadSettings.
+export function loadJSON(key, opts = {}) {
+  const storage = 'storage' in opts ? opts.storage : defaultStorage();
+  try {
+    const text = storage ? storage.getItem(key) : null;
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveJSON(key, value, opts = {}) {
+  const storage = 'storage' in opts ? opts.storage : defaultStorage();
+  if (!storage) return false;
+  try {
+    storage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
   }
 }
 

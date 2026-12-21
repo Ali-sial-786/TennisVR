@@ -434,7 +434,7 @@ test('pause menu: the warm-up row, the warm-up and match-over versions of the fi
   });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
   pause.handle('page:help');
-  assert.deepEqual(ids(menu), ['warmup', 'back'], 'Help & report: the lesson (and the report, when there is one)');
+  assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'back'], 'Help & report: the lesson, the coach (round 6) and the report, when there is one');
   assert.deepEqual(pause.handle('warmup'), { type: 'action', id: 'warmup' });
   pause.go('main');
   assert.equal(menu.status, '', 'no status before a point is played');

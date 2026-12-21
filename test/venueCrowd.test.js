@@ -213,6 +213,9 @@ test('no new shader program: the venue still makes the same materials, each patc
   // marks.js: 1 since round 4 (the marks, the landing ring and the dust are one draw)
   // hawkEye.js: 2 since round 4 (the line-call replay: its scene and its
   // panel; hidden between reviews, both compiled by warmGPU at load)
-  assert.deepEqual(made, { 'ballView.js': 3, 'court.js': 1, 'crowd.js': 1, 'hawkEye.js': 2, 'marks.js': 1, 'net.js': 1, 'sky.js': 1, 'stadium.js': 2 });
+  // ballMachine.js, drillTargets.js: 1 each since round 6 (the drill's machine,
+  // and its targets with their sparks in one draw; hidden outside a drill or
+  // Serve practice, compiled by warmGPU at load: presenter.drillObjects)
+  assert.deepEqual(made, { 'ballMachine.js': 1, 'ballView.js': 3, 'court.js': 1, 'crowd.js': 1, 'drillTargets.js': 1, 'hawkEye.js': 2, 'marks.js': 1, 'net.js': 1, 'sky.js': 1, 'stadium.js': 2 });
   assert.equal(patchedMats, keyed, 'every onBeforeCompile material has its own program key');
 });

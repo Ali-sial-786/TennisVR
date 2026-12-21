@@ -161,7 +161,7 @@ export function easyStepText(id, ctx = {}) {
       return {
         title: 'That’s it',
         key: 'Ready to play!',
-        body: `B / Y or a stick click: the menu, with Play style and Auto-move. The ${off} stick walks you, if you like.`,
+        body: `B / Y or a stick click: the menu, with Play style and Auto-move. The ${off} stick walks you. Or hold A / X to practise with the ball machine.`,
         action: 'Pull a trigger to play',
         next: ctx.next || '',
       };
@@ -245,7 +245,7 @@ export function stepText(id, ctx = {}) {
       return {
         title: 'Done',
         key: 'You’re ready',
-        body: `Next: ${ctx.next || 'your match'}. B / Y opens the menu: Play style, Racket setup and this warm-up are there.`,
+        body: `Next: ${ctx.next || 'your match'}. B / Y opens the menu: Play style, Racket setup and this warm-up are there. Or hold A / X: the ball machine.`,
         action: 'Pull a trigger to play',
       };
     default:
@@ -380,6 +380,7 @@ export class Warmup {
     this.lesson = ctx.lesson === 'easy' || ctx.lesson === 'classic' ? ctx.lesson : lessonFor(this.ctxText.assist);
     this.ctxText.lesson = this.lesson;
     this.steps = this.lesson === 'easy' ? EASY_STEPS : WARMUP_STEPS;
+    this.choice = 'match'; // what the end card leads to: 'match' (a trigger) or 'drill' (A / X held)
     this._skipT = 0;
     this._skipArmed = false;
     this.skipBar.visible = false;
@@ -426,10 +427,12 @@ export class Warmup {
     if (k > 0) this.skipBar.scale.x = Math.max(1e-4, k * this._barW);
   }
 
-  // Skip the current step now (on the end card: play). holdSkip calls it.
+  // Skip the current step now (on the end card: the ball machine instead of
+  // the match, round 6: `choice` 'drill'; main.js onWarmupEnd). holdSkip calls it.
   skipStep() {
     if (!this.active) return;
     const id = this.step;
+    if (id === 'done') this.choice = 'drill';
     if (id !== 'welcome' && id !== 'done' && this.phase !== 'success') this.skipped.push(id);
     this._next();
   }

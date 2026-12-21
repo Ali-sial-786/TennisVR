@@ -81,6 +81,7 @@ function incoming(state, surface, head, side, serve) {
 // rig's velocity), brake frames (slowing faster than BRAKE m/s^2); and per
 // opponent ball the player went for: the metres carried and whether the
 // carry was over before the ball reached the comfortable spot.
+let S_coachTrace = [];
 export const CARRY_BRAKE = 6; // m/s^2: a brake harder than this is a hard brake
 export function playCell(opts = {}) {
   const V = opts.variant ? NOVICE_VARIANTS[opts.variant] : null;
@@ -90,12 +91,13 @@ export function playCell(opts = {}) {
   const sloppyOpts = V && V.sloppy ? { ...V.sloppy, ...(opts.sloppy || {}) } : opts.sloppy;
   const standHeight = (V && V.standHeight) || opts.standHeight || undefined;
   const dt = opts.fps ? 1 / opts.fps : opts.dt || 1 / 72;
-  const game = new TennisGame({ seed, sets: 3, difficulty, assist, hand, surface, mode });
+  const game = new TennisGame({ seed, sets: 3, difficulty, assist, hand, surface, mode, coach: opts.coach || 'off' });
   if (opts.tweak) opts.tweak(game); // tuning experiments (tools/assist-stats.mjs never passes one)
   const shell = new HumanShell(new THREE.Group(), { settings: { hand, ...(opts.shell || {}) } });
   const hopts = { seed: seed + 1000, hand, sloppy: sloppyOpts };
   if (standHeight) hopts.standHeight = standHeight;
   const human = player === 'robot' ? new RobotHuman({ seed: seed + 1000, hand }) : player === 'novice' || V ? new NoviceHuman(hopts) : new SloppyHuman(hopts);
+  S_coachTrace = [];
   diag.reset();
   const side = hand === 'left' ? -1 : 1;
   const surf = SURFACES[surface];
@@ -136,6 +138,7 @@ export function playCell(opts = {}) {
     ball = null;
   };
   let lastFar = null; // the CPU's last rally hit: {time}
+  let coachBalls = 0;
   let svPoint = null;
   let readyAt = -1; // your serve: the ball in your hand since (game time; the toss ends the wait)
   S.tossWait = []; // s from the ball in your hand to the toss
@@ -283,6 +286,11 @@ export function playCell(opts = {}) {
       }
     }
     (humanHit ? S.stepMs.hit : S.stepMs.other).push(ms);
+    // the coach's state every 10 opponent balls (round 6: it must settle, never oscillate)
+    if (game.coach.balls !== coachBalls) {
+      coachBalls = game.coach.balls;
+      if (coachBalls % 10 === 0) S_coachTrace.push({ balls: coachBalls, shiftMs: Math.round(game.coach.shift * 1000), widen: game.coach.widen, pace: game.coach.pace, bias: Math.round(game.coach.bias * 1000) });
+    }
     game.events.length = 0;
     if (game.state === 'matchOver') game.restart();
   }
@@ -311,6 +319,10 @@ export function playCell(opts = {}) {
   S.rescuedHits = game.stats.rescuedHits;
   S.human = human;
   S.diag = diag.snapshot();
+  S.coachTrace = S_coachTrace;
+  S.coach = game.coach;
+  // the contact rate by the order of the balls it swung at (round 6: balls 1-10, 11-20, 21-40, ...)
+  S.groundOrder = ground.map((x) => (x.hit ? 1 : 0));
   S.gameMinutes = (S.frames * dt) / 60;
   S.stalled = readyAt >= 0 && game.time - readyAt > 20 ? game.time - readyAt : 0; // still holding the ball to serve, for this long
   return S;

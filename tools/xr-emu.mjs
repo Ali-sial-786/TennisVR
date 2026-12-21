@@ -56,7 +56,14 @@
 //             rallies, the score, the match summary; GL counters; the
 //             per-frame CPU cost at 1x and under CPU throttling; texture
 //             uploads during play; the 'auto' graphics governor stepping
-//             through the real updateTargetFrameRate
+//             through the real updateTargetFrameRate. Round 6: in a live
+//             rally or a toss the only uploads allowed are the speed
+//             display's (and three's 12 x 12 bone texture); the scoreboard
+//             goes up in bands between points; no program linked by the game
+//             from Enter VR on (the layers polyfill's own blit program is
+//             counted apart); with the menu closed the runtime is asked for
+//             one viewer pose (three's, shared with XRInput) and the two grip
+//             poses a frame
 //
 // It fails (exit 1) on any console error or warning from the app, a page
 // error, __tvr.lastError, or a failed assertion. Screenshots of the stereo
@@ -125,6 +132,27 @@ const INIT_SCRIPT = `${IWER_BUNDLE}
   const prev = device[IWER.P_DEVICE].previousGlobals.get('XRWebGLBinding');
   if (prev && prev.value && 'createProjectionLayer' in prev.value.prototype) window.XRWebGLBinding = prev.value;
   window.__xrDevice = device;
+  // round 6: the emulated runtime's own pose calls (under whatever the app
+  // wraps on top: src/app/viewerPoseShare.js), and every shader link with
+  // who made it: one made by the layers polyfill's ProjectionRenderer is its
+  // own blit program (Meta's polyfill compiles it at the session's second
+  // frame; Quest Browser has native layers, no polyfill)
+  window.__xremuXR = { getPose: 0, getViewerPose: 0 };
+  for (const k of ['getPose', 'getViewerPose']) {
+    const o = IWER.XRFrame.prototype[k];
+    IWER.XRFrame.prototype[k] = function (a, b) { window.__xremuXR[k]++; return o.call(this, a, b); };
+  }
+  window.__xremuLinks = [];
+  for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
+    if (!C) continue;
+    const o = C.prototype.linkProgram;
+    C.prototype.linkProgram = function (prog) {
+      const st = String(new Error().stack);
+      const t = window.__tvr;
+      window.__xremuLinks.push({ emulator: st.includes('ProjectionRenderer'), xr: !!(t && t.renderer && t.renderer.xr.isPresenting), state: t && t.game ? t.game.state : '' });
+      return o.call(this, prog);
+    };
+  }
 })();`;
 
 // Not the app: software GL chatter, Vite's client, and the emulator's own logs.
@@ -768,7 +796,9 @@ const SCENARIOS = {
     results.play = { ...play, from: p0 };
     const simMin = (play.gameTime - p0.t) / 60;
     note(`play: ${simMin.toFixed(1)} simulated minutes in ${((play.wall - p0.wall) / 60000).toFixed(1)} real minutes (${play.frames} frames): points ${p0.points} -> ${play.points}, score ${JSON.stringify(play.score.sets)} ${play.score.text}, longest rally ${play.longest}, ${play.humanHits} racket hits, ${play.serves} serves, ${play.haptics} haptic pulses`);
-    assert(play.points >= p0.points + Math.max(3, Math.floor(MINUTES * 60 / 25)), `play: only ${play.points - p0.points} points in ${simMin.toFixed(1)} simulated minutes`);
+    // (on Easy, the default since round 5, the robot returns nearly everything: a 33-shot rally is
+    // normal, and this seed plays 4 points and 43 racket hits in 3 minutes on 5a6e73a as since)
+    assert(play.points >= p0.points + Math.max(3, Math.floor(MINUTES * 60 / 45)) && play.humanHits >= MINUTES * 5, `play: only ${play.points - p0.points} points and ${play.humanHits} racket hits in ${simMin.toFixed(1)} simulated minutes`);
     assert(play.longest >= 3, `play: the longest rally was ${play.longest} shots`);
     if (!summaryShot) {
       // no match point in the time given: the card from this session's real stats, as tools/shoot.mjs does.
@@ -897,17 +927,22 @@ const SCENARIOS = {
     results.uploadsPlay = up;
     const live = up.filter((e) => e.fn !== 'linkProgram' && (e.state === 'live' || e.state === 'toss'));
     note(`uploads in the session's play: ${up.length} listed (${[...new Set(up.map((e) => `${e.fn} ${e.w}x${e.h} in ${e.state}`))].join('; ')}); during live/toss: ${live.length}${live.length ? ' -> ' + JSON.stringify(live.filter((e) => e.bytes >= 16384).slice(0, 6)) : ''}`);
-    // nothing large goes up while a ball is in play (the scoreboard waits for the point to end: presenter._boardSafe);
-    // three's 12 x 12 bone texture for the far player's skinned body goes up every frame (2.3 KB: harmless).
-    // The one exception is the courtside speed display (256 x 96, ~100 KB), which may update mid-rally, but
-    // only while your shot is on the far half going away (speedBoardSafe): never near your own contact.
+    // nothing goes up while a ball is in play (the scoreboard waits for the point to end: presenter._boardSafe,
+    // and goes up in 64-row bands between points); three's 12 x 12 bone texture for the far player's skinned
+    // body goes up every frame (576 B: harmless). The one exception is the courtside speed display (256 x 96,
+    // ~100 KB), which may update mid-rally, but only while your shot is on the far half going away
+    // (speedBoardSafe): never near your own contact. Round 6: anything else in a live rally or a toss fails,
+    // whatever its size.
     const speedUp = (e) => e.w === 256 && e.h === 96;
+    const boneUp = (e) => e.w <= 16 && e.h <= 16;
+    const boardBands = up.filter((e) => e.w === 1024 && e.h < 512);
+    note(`scoreboard band uploads in the session's play: ${boardBands.length} (${[...new Set(boardBands.map((e) => e.state))].join(', ') || 'none'}); whole 1024x512 uploads: ${up.filter((e) => e.w === 1024 && e.h === 512).length}`);
     const speedLive = live.filter(speedUp);
     const speedBad = speedLive.filter((e) => !(e.state === 'live' && e.ballZ < -1 && e.ballVz < 0));
     note(`speed display uploads while a ball was in play: ${speedLive.length}, all with the ball on the far half going away: ${speedBad.length === 0}`);
     assert(speedBad.length === 0, `uploads: the speed display went up near your contact: ${JSON.stringify(speedBad.slice(0, 4))}`);
-    const hitch = live.filter((e) => e.bytes >= 16384 && !speedUp(e));
-    assert(hitch.length === 0, `uploads: ${hitch.length} large texture uploads while a ball was in play: ${JSON.stringify(hitch.slice(0, 4))}`);
+    const hitch = live.filter((e) => !speedUp(e) && !boneUp(e));
+    assert(hitch.length === 0, `uploads: ${hitch.length} texture uploads other than the speed display while a ball was in play: ${JSON.stringify(hitch.slice(0, 4))}`);
     const links = up.filter((e) => e.fn === 'linkProgram');
     note(`shader programs linked during the session's play: ${links.length}${links.length ? ' ' + JSON.stringify(links.slice(0, 4)) : ''}`);
     assert(links.length === 0, `shaders: ${links.length} programs were compiled in the middle of play`);
@@ -968,6 +1003,24 @@ const SCENARIOS = {
       const liveUp = row.uploads.filter((e) => e.state === 'live');
       if (liveUp.length) note(`cpu ${rate}x: uploads during a live rally: ${JSON.stringify(liveUp.slice(0, 5))}`);
     }
+
+    // ---- round 6: the XR runtime's pose calls per frame with the menu closed: three's one viewer pose
+    // (shared with XRInput, src/app/viewerPoseShare.js) and the two grips (the aims are read only
+    // when the menu, the 'hand' movement direction or the report's sample wants them)
+    const xc0 = await P.ev(() => ({ ...window.__xremuXR, n: window.__tvr.prof.n, menu: window.__tvr.menu.isOpen }));
+    await P.sleep(4000 * WAIT_SCALE);
+    const xc1 = await P.ev(() => ({ ...window.__xremuXR, n: window.__tvr.prof.n, menu: window.__tvr.menu.isOpen, share: window.__tvr.viewerPoseStats() }));
+    const xf = xc1.n - xc0.n;
+    const vpf = (xc1.getViewerPose - xc0.getViewerPose) / xf;
+    // (iwer's getViewerPose calls getPose three times itself: the viewer and both eyes)
+    const gpf = (xc1.getPose - xc0.getPose) / xf - 3 * vpf;
+    results.xrCalls = { frames: xf, viewerPose: vpf, getPose: gpf, share: xc1.share };
+    note(`XR runtime calls per frame (menu ${xc1.menu ? 'open' : 'closed'}, ${xf} frames): getViewerPose ${vpf.toFixed(2)}, getPose ${gpf.toFixed(2)} (shared viewer pose: ${xc1.share.hits} of ${xc1.share.calls} calls)`);
+    assert(xf > 10 && vpf <= 1.01, `XR calls: ${vpf.toFixed(2)} viewer poses a frame (three's own is the only one)`);
+    assert(xc1.menu || gpf <= 2.01, `XR calls: ${gpf.toFixed(2)} getPose a frame with the menu closed (the two grips)`);
+    const lk = await P.ev(() => window.__xremuLinks.filter((l) => l.xr));
+    note(`shader links since Enter VR: ${lk.filter((l) => !l.emulator).length} by the game, ${lk.filter((l) => l.emulator).length} by the emulator's layers polyfill (its own blit program, not on a headset)`);
+    assert(lk.filter((l) => !l.emulator).length === 0, `shaders: the game linked ${lk.filter((l) => !l.emulator).length} programs in the session: ${JSON.stringify(lk.filter((l) => !l.emulator).slice(0, 4))}`);
 
     // ---- a controller drops out and comes back (batteries, a hand-off): XRInput re-reads the source list every frame
     await P.ev(() => (window.__xrDevice.controllers.right.connected = false));

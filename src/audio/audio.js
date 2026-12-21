@@ -6,7 +6,10 @@
 // of applause, the crowd's vowels (ooh / gasp / groan), the murmur bed; a
 // generated stadium impulse response. That work starts in idle slices as
 // soon as the page loads (it needs no AudioContext), at most a few ms per
-// slice, so nothing long runs once the session has started. At play time an
+// slice, so nothing long runs once the session has started (round 6: the
+// owner can set idleBudget, a function giving the next slice's budget in ms,
+// 0 for not now: main.js gives none while a ball is in play in a session and
+// 2 ms between points, so synthesis never runs in a rally). At play time an
 // event is one or two buffer sources and a gain into shared, pre-built
 // buses; per-event variety comes from the variant drawn, a small
 // playback-rate and level spread, and the impact's speed, contact, spin,
@@ -219,6 +222,13 @@ function audioContextClass() {
 // Each job draws from its own seeded stream so the samples do not depend on
 // how the work was sliced.
 const HIT_TIERS = [0.2, 0.55, 0.85];
+// C6-E6-G6 and up a tone a level (the drill's target chime, GameAudio.target)
+const TARGET_CHIMES = [
+  [1046.5, 1318.5, 1568],
+  [1174.7, 1480, 1760],
+  [1318.5, 1661.2, 1975.5],
+  [1396.9, 1760, 2093, 2637],
+];
 const BOUNCE_TIERS = [0.25, 0.8];
 function jobList(seed) {
   const jobs = [];
@@ -251,6 +261,8 @@ function jobList(seed) {
   add('chime.game', (r) => synthChime(r, [784, 659.3], 0.34)); // G5-E5, the PA "ding-dong"
   add('chime.set', (r) => synthChime(r, [523.3, 659.3, 784], 0.26)); // C5-E5-G5, rising
   add('chime.match', (r) => synthChime(r, [523.3, 659.3, 784, 1046.5], 0.26));
+  // the drill's target (round 6): a quick bright arpeggio, a step higher with each streak level (x1 .. x4)
+  TARGET_CHIMES.forEach((notes, k) => add(`chime.target.${k}`, (r) => synthChime(r, notes, 0.065)));
   add('beep', (r) => synthBeep(r, false));
   add('beepShort', (r) => synthBeep(r, true));
   add('room', (r) => synthRoom(r));
@@ -313,6 +325,7 @@ export class GameAudio {
     this._jobs = jobList(seed >>> 0);
     this._job = null;
     this._idle = null;
+    this.idleBudget = null; // () => ms for the next idle slice (0: not now); null: SLICE_MS always
     this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0 };
     const auto = prepare ?? (typeof window !== 'undefined' && !this._offline);
     if (auto) this._scheduleIdle();
@@ -560,6 +573,19 @@ export class GameAudio {
     }
   }
 
+  // The drill's target hit (round 6): a chime for the streak's multiplier
+  // (1..4), from where the ball landed. Rendered once with the rest (a bank
+  // of buffers, nothing synthesised in play); like every one-shot it is a
+  // buffer source and a gain into a pooled spatial voice.
+  target(mult = 1, position = null) {
+    const t = this._now();
+    if (t < 0) return;
+    const buf = this.buffers[`chime.target.${Math.max(0, Math.min(3, (mult | 0) - 1))}`];
+    if (!buf) return;
+    const out = position ? this._voice(position) : this.ui;
+    this._play(buf, t + (position ? this._delay : 0), position ? 0.9 : 0.35, 1, out);
+  }
+
   // Small UI tick (menu hover/select). Not spatial.
   click(select = false) {
     const t = this._now();
@@ -764,8 +790,17 @@ export class GameAudio {
     if (this._idle || this.prepared) return;
     const run = () => {
       this._idle = null;
+      const budget = this.idleBudget ? Math.min(SLICE_MS, this.idleBudget()) : SLICE_MS;
+      if (!(budget > 0)) {
+        // not now (a rally): look again in a moment
+        this._idle = setTimeout(() => {
+          this._idle = null;
+          this._scheduleIdle();
+        }, 200);
+        return;
+      }
       try {
-        if (!this.prepare(SLICE_MS)) this._scheduleIdle();
+        if (!this.prepare(budget)) this._scheduleIdle();
       } catch {
         this._jobs.length = 0; // give up: the missing sounds stay silent
         this._job = null;

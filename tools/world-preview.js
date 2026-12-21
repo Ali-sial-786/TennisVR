@@ -100,6 +100,7 @@ controls.target.fromArray(v.look);
 controls.update();
 
 let puffT = 0;
+let dustT = 0;
 
 let last = performance.now();
 let time = 0;
@@ -119,6 +120,12 @@ function frame() {
   if (q.get('puff') && (puffT -= dt) <= 0) {
     puffT = 0.5;
     world.addBounceMark(new THREE.Vector3(3.2, 0, 10.9), 26, new THREE.Vector3(0.5, -4, 20));
+  }
+  // ?dust=far|near: a player's slide puff on clay every 0.7 s at the far
+  // (or near) baseline (round 6: a cluster, seen from the player's eyes)
+  if (q.get('dust') && (dustT -= dt) <= 0) {
+    dustT = 0.7;
+    world.addDust(q.get('dust') === 'near' ? new THREE.Vector3(3.6, 0, 11.4) : new THREE.Vector3(1.6, 0, -11.6));
   }
   if (q.get('cheer')) world.cheer(+q.get('cheer') || 1); // ?cheer=1 holds a big point's ovation (0.5: applause)
   world.update(dt, time);

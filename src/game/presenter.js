@@ -76,6 +76,10 @@ import { MatchStats } from '../ui/matchStats.js';
 import { pointReaction } from '../audio/crowdCues.js';
 import { HawkEye, HAWK } from '../world/hawkEye.js';
 import { BallTrail, makeClip, syntheticClip } from './review.js';
+import { createBallMachine } from '../world/ballMachine.js';
+import { DrillTargets } from '../world/drillTargets.js';
+import { DrillCounter } from '../ui/drillCounter.js';
+import { DRILL } from './drill.js';
 
 export const TONES = Object.freeze({
   good: '#d9f23e',
@@ -261,6 +265,17 @@ export class Presenter {
     this.nearBody.updateWorld = false;
     // clay: a front foot sliding into the court kicks up a puff of it
     this.farBody.onSlide = this.nearBody.onSlide = (p) => this.world.addDust?.(p);
+    // the ball-machine drill and the practice targets (round 6, src/game/drill.js): the machine
+    // (1 draw), the targets with their burst (1) and the counter (1), shown only in a drill (the
+    // CPU player hidden: -4) or Serve practice (targets and counter); warmGPU compiles them (drillObjects)
+    this.machine = createBallMachine();
+    scene.add(this.machine);
+    this.targets = new DrillTargets();
+    scene.add(this.targets.mesh);
+    this.counter = new DrillCounter();
+    scene.add(this.counter.mesh);
+    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh];
+    this.drillRounds = 0;
 
     // the big board at the far end shows the score rows of the canvas; the
     // side board (the same texture, no more painting) shows rows and info
@@ -463,9 +478,12 @@ export class Presenter {
       this.callout.show(c.title, { card: c, seconds: c.seconds || 8, color: c.color || TONES.good });
     }
 
+    this._drillView(game);
     // bodies first: the held ball sits in their hands
-    this.farBody.update(dt, game.far.pose);
-    this._sunShadow(this.farBody);
+    if (this.farBody.group.visible) {
+      this.farBody.update(dt, game.far.pose);
+      this._sunShadow(this.farBody);
+    }
     if (!game.nearIsHuman) {
       this.nearBody.update(dt, game.nearAI.pose);
       this._sunShadow(this.nearBody);
@@ -561,6 +579,8 @@ export class Presenter {
       this.boardRepaints++;
     }
     this.scoreboard.draw();
+    // its upload: in bands, one a frame, between points only (src/ui/scoreboard.js)
+    if (this.scoreboard.pending && this._boardSafe(game)) this.scoreboard.flush(1);
     // the speed display: small enough to update mid-rally, never near your contact
     if (this.speedBoard.ready(this.time) && speedBoardSafe(game, this.time - this._lastHitAt)) {
       this.speedBoard.draw(this.time);
@@ -643,9 +663,11 @@ export class Presenter {
           const tc = (rx * v.x + rz * v.z) / v2; // s to its closest approach to your hitting spot
           const mx = rx - v.x * tc;
           const mz = rz - v.z * tc;
+          // (the coach moves the cue with its window: a late player sees it game.cueShift s earlier; src/game/coach.js)
+          const lead = CUE.lead + (game.cueShift || 0);
           if (mx * mx + mz * mz <= CUE.miss * CUE.miss && tc > -CUE.after) {
-            if (tc <= CUE.lead) now = 1;
-            else if (tc <= CUE.lead + CUE.warm) warm = 1 - (tc - CUE.lead) / CUE.warm;
+            if (tc <= lead) now = 1;
+            else if (tc <= lead + CUE.warm) warm = 1 - (tc - lead) / CUE.warm;
           }
         }
       }
@@ -677,6 +699,21 @@ export class Presenter {
   }
 
   // The body's blob shadow along the sun (see PLAYER_SHADOW_LEN).
+  // The drill's visuals follow the game (uniform writes and visibility only).
+  _drillView(game) {
+    const drill = game.mode === 'drill' && game.nearIsHuman;
+    const targets = drill || (game.mode === 'serve' && game.nearIsHuman);
+    if (this.machine.visible !== drill) this.machine.visible = drill;
+    if (this.targets.mesh.visible !== targets) this.targets.mesh.visible = targets;
+    if (this.counter.mesh.visible !== targets) this.counter.mesh.visible = targets;
+    if (this.farBody.group.visible === drill) this.farBody.group.visible = !drill; // the machine feeds: the CPU player is not there
+    if (!targets) return;
+    const D = game.drill;
+    this.targets.now[0] = this.time;
+    this.targets.sync(D);
+    this.counter.set(D.score, D.streak > 1 ? D.multiplier : 1, drill ? Math.min(DRILL.balls, D.fed) : D.inCourt, drill ? DRILL.balls : Math.max(D.inCourt, game.stats.serves), D.best[D.pattern] || 0);
+  }
+
   _sunShadow(body) {
     const sh = body.shadow;
     if (!sh) return;
@@ -862,6 +899,17 @@ export class Presenter {
         case 'restart':
           this._onRestart(e, game);
           break;
+        case 'drillScore':
+          // a lit target hit: the zone flashes, sparks fly from the bounce, a chime for the streak
+          if (e.result && e.result.kind === 'target' && e.position) {
+            this.targets.hit(e.position.x, e.position.y, e.position.z, this.time, e.result.zone);
+            this.audio?.target(e.result.mult);
+            this.counter.set(game.drill.score, game.drill.streak > 1 ? game.drill.multiplier : 1, Math.min(DRILL.balls, game.drill.fed), DRILL.balls, game.drill.best[game.drill.pattern] || 0);
+          }
+          break;
+        case 'drillOver':
+          this._drillCard(game, e);
+          break;
         case 'bounce':
           this.counters.bounces++;
           this.counters.marks++;
@@ -1014,6 +1062,29 @@ export class Presenter {
     if (e.mode === 'match' && game && game.nearIsHuman && this.vr && this.introEnabled) this.showIntro(game);
   }
 
+  // The drill's round is over: its summary, waiting for A / X (another round) or B / Y (the menu: another pattern).
+  _drillCard(game, e) {
+    const S = e.summary;
+    this.drillRounds++;
+    if (S.newBest && this.onDrillBest) this.onDrillBest({ ...game.drill.best });
+    this._showCard({
+      title: 'BALL MACHINE',
+      sub: `${formatSetting('drillPattern', e.pattern)} · ${formatSetting('drillSpeed', e.speed)}${S.newBest ? ' · NEW BEST' : ''}`,
+      hero: true,
+      rows: [
+        ['Score', S.score],
+        ['Targets', `${S.targets} of ${S.balls}`],
+        ['Hit %', `${S.hitPct}%`],
+        ['Best streak', S.bestStreak],
+        ['Pace', S.paceKmh > 0 ? `${S.paceKmh} km/h` : '–'],
+        ['Personal best', S.best],
+      ],
+      footer: this.vr ? 'A / X again  ·  B / Y change pattern' : 'Again in a moment',
+      seconds: this.vr ? 60 : 6,
+      color: TONES.good,
+    });
+  }
+
   // The menu is opening over a card that waits for you (the match summary):
   // keep it for when the menu closes.
   keepCardForLater() {
@@ -1133,6 +1204,10 @@ export class Presenter {
     if (g.mode === 'rally') {
       const best = Math.max(s.bestRally, p.bestRally);
       return best > 0 ? `Session best rally ${best} · ${s.rallies + p.rallies} rallies` : '';
+    }
+    if (g.mode === 'drill') {
+      const D = g.drill;
+      return `Ball machine: score ${D.score} · ball ${Math.min(DRILL.balls, D.fed)}/${DRILL.balls} · best ${Math.max(D.score, D.best[D.pattern] || 0)}`;
     }
     if (g.mode === 'serve') {
       const serves = s.serves + p.serves;

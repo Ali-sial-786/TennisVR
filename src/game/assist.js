@@ -202,11 +202,13 @@ export const ASSIST = deepFreeze({
   easy: {
     contact: {
       zone: true, // swing-to-hit (easyHit.js), not the sweep
-      headR: 0.5, // m: the zone round the racket head ...
-      handR: 0.38, // ... narrowing to this at the hand ...
-      armR: 0.3, // ... and round the arm, shoulder to hand
+      headR: 0.6, // m: the zone round the racket head ...
+      handR: 0.5, // ... narrowing to this at the hand ...
+      armR: 0.4, // ... and round the arm, shoulder to hand
+      vertical: 0.35, // a height difference counts this much (a swing at the wrong height still meets it)
       tipOut: 0.12, // the zone's head end this far beyond the head centre, toward the tip
-      minSwing: 2.0, // m/s of head speed: a swing
+      minSwing: 2.0, // m/s of head speed: a swing ...
+      follow: 0.2, // ... and for this long after it slows (the follow-through; its speed is the swing's)
       backward: 0.6, // a head moving away from the net at more than this share of its speed is a backswing
       window: 0.15, // s: a swing this early or late still meets the ball ...
       windowStep: 0.025,
@@ -229,12 +231,12 @@ export const ASSIST = deepFreeze({
     },
     aim: {
       strength: 1, // the assisted launch, nothing else
-      margin: 1.2, // landing at least this far inside the singles sidelines
-      depth: [4.6, 2.6], // landing m inside the far baseline: always past the service line
+      margin: 0.9, // landing at least this far inside the singles sidelines
+      depth: [4.0, 2.0], // landing m inside the far baseline: always past the service line
       swing: [2, 12], // head speed (m/s) mapped onto that range
-      pace: [15, 29], // a push still clears the net and lands deep .. 104 km/h
-      paceBase: 9,
-      paceGain: 1.7,
+      pace: [16, 31], // a push still clears the net and lands deep .. 112 km/h
+      paceBase: 11,
+      paceGain: 1.9,
       minClear: 0.8, // safely over the net ...
       maxClear: 2.6,
       topspin: [800, 2200],

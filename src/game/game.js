@@ -165,7 +165,9 @@ export const LANDING_BUDGET = 20;
 
 // Where a ball is comfortable to hit (Easy's Auto-move, game.comfort): after
 // the bounce, between knee and chest height (ideally idealY), passing `side`
-// m to your racket-hand side and `ahead` m in front of your head.
+// m to your racket-hand side and `ahead` m in front of your head; of those
+// points, the one you need carrying the least to, in time (at `speed` m/s
+// on average after `react` s).
 export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 4.2, react: 0.15 });
 const _cp = new THREE.Vector3();
 const _cv = new THREE.Vector3();
@@ -465,6 +467,70 @@ export class TennisGame {
     this.ball.acceleration(_cv);
     out.copy(st.position).addScaledVector(st.velocity, tr).addScaledVector(_cv, 0.5 * tr * tr);
     return out.y >= 0.033;
+  }
+
+  // Easy's hanging toss, t s from now (the scripted players, tests): writes
+  // out {position, velocity, spin}; false when no toss is hanging. Flown the
+  // way _advanceBall flies it (the rise on a scratch simulator).
+  tossAfter(t, out) {
+    if (this._hang.phase === 'off' || !(this.assistCfg && this.assistCfg.hang)) return false;
+    this._tossFly(t, NaN, out);
+    return true;
+  }
+
+  // Easy's hanging toss: seconds from now until it comes down through
+  // height y (-1: it doesn't, or no toss is hanging).
+  tossTimeTo(y) {
+    if (this._hang.phase === 'off' || !(this.assistCfg && this.assistCfg.hang)) return -1;
+    return this._tossFly(8, y, null);
+  }
+
+  // Fly the hanging toss up to tMax s, or until it falls through height y
+  // (NaN: never): returns that time (or -1), the state into out.
+  _tossFly(tMax, y, out) {
+    const H = this._hang;
+    const C = this.assistCfg.hang;
+    const s = this.ball.state;
+    const sim = (this._tossSim ||= new BallSim({ surface: this.ball.surface }));
+    sim.launch(s.position, s.velocity, ZERO);
+    let phase = H.phase;
+    const p = sim.state.position;
+    const v = sim.state.velocity;
+    const h = 1 / 240;
+    let hit = -1;
+    for (let tt = 0; tt < tMax - 1e-9; tt += h) {
+      const d = Math.min(h, tMax - tt);
+      const y0 = p.y;
+      if (phase === 'rise') {
+        sim.step(d);
+        if (v.y <= 0) {
+          v.set(0, Math.min(0, v.y), 0);
+          phase = 'float';
+        }
+      } else if (phase === 'float') {
+        const target = p.y > H.contactY - C.slowBand ? C.speed : C.fast;
+        const a = C.speed / C.ease;
+        const vy = -v.y;
+        const nv = vy < target ? Math.min(target, vy + a * d) : Math.max(target, vy - a * d);
+        p.y -= 0.5 * (vy + nv) * d;
+        v.y = -nv;
+        if (p.y <= C.floor) {
+          sim.launch(p, v, ZERO);
+          phase = 'drop';
+        }
+      } else sim.step(d);
+      if (y === y && v.y < 0 && y0 >= y && p.y < y) {
+        hit = tt + d * ((y0 - y) / Math.max(1e-9, y0 - p.y));
+        break;
+      }
+      if (p.y < 0.1) break;
+    }
+    if (out) {
+      out.position.copy(p);
+      out.velocity.copy(v);
+      out.spin.set(0, 0, 0);
+    }
+    return hit;
   }
 
   // The rig jumped (snap turn / teleport): racket and toss velocities restart.
@@ -935,8 +1001,10 @@ export class TennisGame {
       const dist = Math.sqrt(dx * dx + dz * dz);
       const avail = L.hitAt + t - this.time - C.react;
       const can = avail > 0 ? 0.75 * C.speed * avail : 0;
-      let score = -2 * Math.abs(_cp.y - C.idealY) - (_cv.y > 0.3 ? 0.25 : 0) - 0.05 * dist;
-      if (dist > can) score -= 3 + (dist - can);
+      // the least carrying that gets you there in time; knee to chest is all
+      // fine, nearer the ideal height and falling a little better
+      let score = -dist - 0.8 * Math.abs(_cp.y - C.idealY) - (_cv.y > 0.3 ? 0.15 : 0);
+      if (dist > can) score -= 5 + 2 * (dist - can);
       if (score > best) {
         best = score;
         bt = t;

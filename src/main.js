@@ -194,6 +194,7 @@ let game = null;
 let mode = 'exhibition'; // 'exhibition' | 'robot' | 'xr'
 let xrHidden = false;
 let recenterPending = false; // the headset was recentred: re-centre at the next chance (onReferenceReset)
+let floorNoted = false; // the "height set for you" note was shown this session
 let lastError = '';
 let errorCount = 0;
 
@@ -276,6 +277,7 @@ const warmup = new Warmup({
     },
     feedSide(side) {
       if (game && game.far && 'opponentHanded' in game.far) game.far.opponentHanded = side < 0 ? (settings.hand === 'left' ? 'right' : 'left') : settings.hand;
+      xrShell.autoSide = side < 0 ? -1 : 1; // Auto-move takes you to a backhand on the backhand step
     },
     cheer() {
       input.pulse(settings.hand, 0.5, 22);
@@ -484,7 +486,7 @@ function applySetting(key, value) {
   else if (key === 'effort') audio.setEffort(value);
   else if (key === 'splitCue') presenter.splitCue = !!value;
   else if (key === 'challenges' || key === 'autoReplay') game.configure({ [key]: value }); // the exhibition's too
-  else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed' || key === 'moveDir' || key === 'recover' || key === 'stance' || key === 'sidestep' || key === 'backhand' || key === 'eyeHeight') {
+  else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed' || key === 'moveDir' || key === 'recover' || key === 'stance' || key === 'sidestep' || key === 'autoMove' || key === 'backhand' || key === 'eyeHeight') {
     xrShell.applySettings({ [key]: value });
     robotShell.applySettings({ [key]: value });
   } else if (mode !== 'exhibition') {
@@ -810,7 +812,7 @@ function xrFrame(dt, frame, refSpace) {
 
   // A controller gone (battery, asleep, put down for bare hands): pause on
   // the menu with what to do; the note says when they are back.
-  padWatch.update(dt, input, settings.hand);
+  padWatch.update(dt, input, settings.hand, xrHidden); // (time with the system menu up does not count)
   if (padWatch.changed) {
     if (padWatch.problem) {
       openMenu();
@@ -868,6 +870,11 @@ function xrFrame(dt, frame, refSpace) {
   xrShell.menuOpen = menu.isOpen;
   presenter.menuOpen = menu.isOpen;
   const inp = xrShell.update(dt, input, game);
+  // a standing player whose floor looked wrong was set to a standard height at the spawn (HumanShell FLOOR_CHECK): say so once
+  if (xrShell.floorAdjusted && !floorNoted && game.state === 'ready' && !menu.isOpen && !presenter.callout.active) {
+    floorNoted = true;
+    presenter.callout.show('Height set for you: your floor looked off', { sub: 'B / Y › Controls & comfort › Body & movement', note: true, color: '#dfe7f0', seconds: 4 });
+  }
   game.paused = menu.isOpen || xrHidden || warmup.holding;
   const t0 = performance.now();
   game.step(Math.min(dt, 1 / 30), inp);
@@ -1138,6 +1145,7 @@ function resetXRState() {
   closeMenu();
   xrHidden = false;
   recenterPending = false;
+  floorNoted = false;
   lastMs = null; // the XR frame clock and the window's are not the same timeline
   fade.set(0);
   vignette.reset();
@@ -1158,6 +1166,8 @@ function resetXRState() {
 function onReferenceReset() {
   recenterPending = true;
   xrGov.hold(1); // the jump is not a slow frame
+  // every pose jumps with the space: the racket and the toss must not read it as a swing or a throw
+  if (game) game.rigJumped();
 }
 
 // Audio needs a user gesture: the Enter VR click normally gives it, but a
@@ -1188,6 +1198,7 @@ function onSessionStart() {
       xrGov.hold(1); // the first frames back are not the game's
       if (xrHidden) openMenu();
       else audio.resume();
+      if (game) game.rigJumped(); // the poses after the system menu start a fresh motion
     });
     session.addEventListener('selectstart', resumeAudioOnInput);
     session.addEventListener('squeezestart', resumeAudioOnInput);

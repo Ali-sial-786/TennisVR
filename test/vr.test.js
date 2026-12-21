@@ -323,7 +323,7 @@ const ids = (menu) => menu.items.map((it) => it.id);
 test('pause menu: pages, legible row counts, back navigation', () => {
   const { menu, pause } = menuSetup();
   assert.deepEqual(ids(menu), ['resume', 'assist', 'page:game', 'page:comfort', 'page:av', 'page:racket', 'warmup', 'exit']);
-  assert.equal(menu.items[1].value, 'Assisted', 'the Play style is on the first page, Assisted by default');
+  assert.equal(menu.items[1].value, 'Easy · start here', 'the Play style is on the first page, Easy by default, with a few words on what it is');
   assert.equal(menu.status, 'Session best rally 7 · 3 rallies', 'the session so far is in the title block');
   assert.ok(menu.statusLines.length >= 1 && menu.statusLines.length <= 2);
   assert.ok(menu.items.length <= 8);
@@ -344,7 +344,8 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.equal(ids(menu)[ids(menu).length - 2], 'page:body');
   // Body & movement: Measure me, the stance and the movement helpers; Back returns to Controls & comfort
   pause.go('body');
-  assert.deepEqual(ids(menu), ['measure', 'stance', 'recover', 'sidestep', 'splitCue', 'back']);
+  assert.deepEqual(ids(menu), ['measure', 'stance', 'autoMove', 'recover', 'sidestep', 'splitCue', 'back']);
+  assert.equal(menu.items.find((it) => it.id === 'autoMove').value, 'Easy only', 'Auto-move: on with Easy by default');
   assert.equal(menu.items[0].value, 'Not measured');
   pause.setNote('Measured: eyes 168 cm, reach 52 cm above them');
   assert.ok(menu.items.length <= 8 && ids(menu).includes('note'));

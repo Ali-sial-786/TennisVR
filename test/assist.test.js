@@ -398,13 +398,22 @@ test('the pause menu: the Play style on the first page, every row still legible'
   pause.open({ position: V(0, 1.7, 12), quaternion: new THREE.Quaternion() });
   assert.equal(menu.items[1].id, 'assist');
   assert.equal(menu.items[1].label, 'Play style');
+  assert.equal(menu.items[1].value, 'Easy · start here', 'Easy by default (round 5), with a few words on what it is');
   assert.ok(menu.items.length <= 8);
   for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 84, `${menu.items[i].id}: ${menu.rects[i].h} px`);
-  assert.deepEqual(pause.handle('assist', 1), { type: 'setting', key: 'assist', value: 'light' });
+  // the four styles in order: Easy · Assisted · Light · Simulation
+  assert.deepEqual(pause.handle('assist', 1), { type: 'setting', key: 'assist', value: 'full' });
   assert.deepEqual(pause.handle('assist', -1), { type: 'setting', key: 'assist', value: 'off' });
+  settings.assist = 'full';
+  pause.refresh();
+  assert.equal(menu.items[1].value, 'Assisted · more control');
+  assert.deepEqual(pause.handle('assist', 1), { type: 'setting', key: 'assist', value: 'light' });
   // the toss row says who sets the toss
   pause.go('game');
   assert.equal(menu.items.find((it) => it.id === 'tossAssist').value, 'Ideal (Assisted)');
+  settings.assist = 'easy';
+  pause.refresh();
+  assert.equal(menu.items.find((it) => it.id === 'tossAssist').value, 'Floats (Easy)');
   settings.assist = 'off';
   pause.refresh();
   assert.equal(menu.items.find((it) => it.id === 'tossAssist').value, 'On');

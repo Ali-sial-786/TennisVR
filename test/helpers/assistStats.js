@@ -21,7 +21,7 @@ import * as THREE from 'three';
 import { TennisGame } from '../../src/game/game.js';
 import { HumanShell } from '../../src/game/humanShell.js';
 import { RobotHuman } from '../../src/game/robotHuman.js';
-import { SloppyHuman } from './sloppyHuman.js';
+import { SloppyHuman, NoviceHuman } from './sloppyHuman.js';
 import { NEAR, FAR, SURFACES, kmh } from '../../src/core/constants.js';
 import { predict, crossTime, sampleAt } from '../../src/physics/ballSim.js';
 import { serviceBox } from '../../src/game/referee.js';
@@ -70,13 +70,15 @@ function incoming(state, surface, head, side, serve) {
   return r;
 }
 
-// opts: {assist, difficulty, points, seed, hand, surface, dt, player: 'sloppy' | 'robot', sloppy, mode,
-//        shell: HumanShell settings (moveDir, recover, stance)}
+// opts: {assist, difficulty, points, seed, hand, surface, dt (or fps), player: 'sloppy' | 'novice' | 'robot', sloppy, mode,
+//        shell: HumanShell settings (moveDir, recover, stance, autoMove)}
 export function playCell(opts = {}) {
-  const { assist = 'off', difficulty = 'rookie', points = 100, seed = 1, hand = 'right', surface = 'hard', dt = 1 / 72, player = 'sloppy', mode = 'match', maxMinutes = 400 } = opts;
+  const { assist = 'off', difficulty = 'rookie', points = 100, seed = 1, hand = 'right', surface = 'hard', player = 'sloppy', mode = 'match', maxMinutes = 400 } = opts;
+  const dt = opts.fps ? 1 / opts.fps : opts.dt || 1 / 72;
   const game = new TennisGame({ seed, sets: 3, difficulty, assist, hand, surface, mode });
+  if (opts.tweak) opts.tweak(game); // tuning experiments (tools/assist-stats.mjs never passes one)
   const shell = new HumanShell(new THREE.Group(), { settings: { hand, ...(opts.shell || {}) } });
-  const human = player === 'robot' ? new RobotHuman({ seed: seed + 1000, hand }) : new SloppyHuman({ seed: seed + 1000, hand, sloppy: opts.sloppy });
+  const human = player === 'robot' ? new RobotHuman({ seed: seed + 1000, hand }) : player === 'novice' ? new NoviceHuman({ seed: seed + 1000, hand, sloppy: opts.sloppy }) : new SloppyHuman({ seed: seed + 1000, hand, sloppy: opts.sloppy });
   const side = hand === 'left' ? -1 : 1;
   const surf = SURFACES[surface];
   const S = {
@@ -88,10 +90,14 @@ export function playCell(opts = {}) {
     hitSpeeds: [], swingSpeeds: [], headingErr: [], humanHitKmh: [], serveKmh: [],
     reasons: {},
     stepMs: { hit: [], other: [] },
-    frames: 0,
     windowHits: 0, // contacts made through the contact-time window (racketPhysics TIME_WINDOW)
     shotKinds: {}, // the Play style's shot kinds (assist.assistShot: ground / volley / smash / serve) and serve kinds
     windowJumps: [], // how far the ball was moved to the strings for them (m)
+    snaps: [], // Easy: how far the strings were from the ball at its contacts (m: the drawn ball's ease)
+    contactKinds: {}, // Easy: zone / late / early / pending / bunt
+    autoMoveM: 0, // m Auto-move carried the player
+    autoMoveMax: 0, // m/s its fastest
+    frames: 0,
   };
   let lastFar = null; // the CPU's last rally hit: {time}
   let svPoint = null;
@@ -99,6 +105,10 @@ export function playCell(opts = {}) {
   while (S.points < points && S.frames < maxFrames) {
     const xr = human.update(dt, game, shell);
     const inp = shell.update(dt, xr, game);
+    if (shell.autoMoving) {
+      S.autoMoveM += shell.loco.speed * dt;
+      if (shell.loco.speed > S.autoMoveMax) S.autoMoveMax = shell.loco.speed;
+    }
     const from = game.events.length;
     const vIn = game.ball.state.velocity.length();
     const t0 = performance.now();
@@ -131,6 +141,11 @@ export function playCell(opts = {}) {
           if (la && la.shift) {
             S.windowHits++;
             S.windowJumps.push(Math.abs(la.shift) * vIn);
+          }
+          if (la && la.snap !== undefined && game.assist === 'easy') S.snaps.push(la.snap);
+          if (la && game.assist === 'easy') {
+            const k = la.kind === 'bunt' ? 'bunt' : la.shift < 0 ? 'late' : la.shift > 0 ? 'early' : 'zone';
+            S.contactKinds[k] = (S.contactKinds[k] || 0) + 1;
           }
           if (lastFar) S.contactDelay.push(game.time - lastFar.time);
           lastFar = null;
@@ -185,6 +200,7 @@ export function playCell(opts = {}) {
   const contacts = ground.filter((s) => s.hit);
   const known = contacts.filter((s) => s.result);
   S.swings = ground.length;
+  S.serveRetosses = S.tossRetries;
   S.outOfReach = human.shots.filter((s) => s.kind === 'ground' && s.outOfReach).length; // stick-shy: planned, but not within reach at the contact
   S.contacts = contacts.length;
   S.contactsIn = known.filter((s) => s.result === 'in').length;
@@ -221,6 +237,8 @@ export function summarizeCell(S) {
     reachable: S.reachable,
     unreachable: S.unreachable,
     serveContact: S.serveContacts / Math.max(1, S.serveSwings),
+    outOfReach: S.outOfReach,
+    reach: S.swings / Math.max(1, S.swings + S.outOfReach), // of the balls it went for, the share it could swing at
   };
 }
 

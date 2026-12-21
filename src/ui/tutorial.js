@@ -27,6 +27,10 @@
 // the game for READ_S so the new instruction can be read before a ball
 // comes. If a step keeps failing (two dropped tosses, two fed balls missed)
 // its tip appears: the most likely fix, then where Racket setup is.
+// It can never trap you (round 5): after WARMUP.passAfter failed tries a
+// step lets you go on ("Let's move on"), move and turn pass by themselves
+// after WARMUP.idle s, and the welcome and end cards (the only steps that
+// stand the game still for more than a moment) move on by themselves too.
 //
 // The backhand is told from a forehand by the racket face that met the ball
 // (the game's hit event says which; the palm side is the forehand face,
@@ -65,7 +69,11 @@ export const WARMUP = Object.freeze({
   moveM: 0.8, // m to walk
   turnDeg: 25, // deg to turn
   tipAfter: 2, // failed tries before the tip shows
+  passAfter: 4, // failed tries before the step lets you go on anyway ("Let's move on")
   backhandTries: 3, // forehands on the backhand step before it lets you go on
+  // s before a step moves on by itself: nothing ever holds the game for good
+  // (welcome and done stand the game still; move and turn pass)
+  idle: Object.freeze({ welcome: 25, move: 40, turn: 40, done: 20 }),
   ghost: 0.18, // opacity while a ball is live
 });
 export const WARMUP_STEPS = Object.freeze(['welcome', 'move', 'turn', 'serve', 'forehand', 'backhand', 'done']);
@@ -110,21 +118,35 @@ export function stepText(id, ctx = {}) {
       return {
         title: 'Serve',
         body:
-          ctx.assist === 'full'
-            ? `The ball is in your ${off} hand. Click its trigger: the ball goes up. Swing up and hit it as it comes down.`
-            : `The ball is in your ${off} hand. Lift it and let go, then swing up and hit it as it comes down.`,
-        tip: 'Toss, wait, then swing up at the ball, not before. Still missing? B / Y › Racket setup › Align to my hand.',
+          ctx.assist === 'easy'
+            ? `The ball is in your ${off} hand. Press its trigger: the ball goes up and floats down. Swing at it, any way you like.`
+            : ctx.assist === 'full'
+              ? `The ball is in your ${off} hand. Click its trigger: the ball goes up. Swing up and hit it as it comes down.`
+              : `The ball is in your ${off} hand. Lift it and let go, then swing up and hit it as it comes down.`,
+        tip:
+          ctx.assist === 'easy'
+            ? 'Wait for the ball to turn green, then swing at it: overhead, sideways or underarm all work.'
+            : 'Toss, wait, then swing up at the ball, not before. Still missing? B / Y › Racket setup › Align to my hand.',
       };
     case 'forehand':
       return {
         title: 'Forehand',
-        body: `Your partner feeds a ball to your ${racket} side. Let it bounce, then swing through it toward the net.`,
-        tip: 'Stand side-on and start the swing early. Racket feels off? B / Y › Racket setup › Align to my hand.',
+        body:
+          ctx.assist === 'easy'
+            ? `Your partner feeds a ball to your ${racket} side, and the game walks you to it. When the ball turns green, swing.`
+            : `Your partner feeds a ball to your ${racket} side. Let it bounce, then swing through it toward the net.`,
+        tip:
+          ctx.assist === 'easy'
+            ? 'Swing when it turns green, toward where you want it to go. Racket feels off? B / Y › Racket setup › Align to my hand.'
+            : 'Stand side-on and start the swing early. Racket feels off? B / Y › Racket setup › Align to my hand.',
       };
     case 'backhand':
       return {
         title: 'Backhand',
-        body: `Now one to your ${off} side. Turn your shoulders, reach across and swing through.`,
+        body:
+          ctx.assist === 'easy'
+            ? `Now one to your ${off} side. When it turns green, swing across your body with the back of the racket.`
+            : `Now one to your ${off} side. Turn your shoulders, reach across and swing through.`,
         tip: `Let the ball come to your ${off} side and swing across your body.`,
         forehandTip: `That was a forehand! Stay put, let the ball come to your ${off} side, and hit it with the back of the racket.`,
       };
@@ -154,6 +176,8 @@ export function successText(id, detail = '') {
       return { title: 'Good backhand!', body: detail ? `${detail}. That’s the lot.` : 'That’s the lot.' };
     case 'backhand-passed':
       return { title: 'Good hitting!', body: 'Those were forehands: try a backhand in a rally when the ball comes to your other side.' };
+    case 'passed':
+      return { title: 'Let’s move on', body: 'You’ll get plenty more of that in the match.' };
     default:
       return { title: 'Nice!', body: '' };
   }
@@ -196,9 +220,10 @@ export class Warmup {
     this.stepTime = 0;
     this.fails = 0;
     this.forehands = 0; // forehands hit on the backhand step
-    this.passed = false; // the backhand step let you go on without a backhand
+    this.passed = false; // the step let you go on without the real thing (a backhand step of forehands, or too many tries)
+    this.passReason = ''; // 'forehands' | 'tries' | 'time'
     this.detail = '';
-    this.ctxText = { hand: 'right', assist: 'full', turnMode: 'snap', next: '' };
+    this.ctxText = { hand: 'right', assist: 'easy', turnMode: 'snap', next: '' };
     this.paints = 0;
     this.dirty = false;
     this.completed = []; // ids ticked off this run
@@ -317,7 +342,8 @@ export class Warmup {
           if (Math.abs(d) >= (WARMUP.turnDeg * Math.PI) / 180) this._success();
           else if (this.stepTime > 25 && !this._tipTime) this._tip();
         }
-      } else if ((id === 'welcome' || id === 'done') && f.trigger && !this._lastTrigger && this.stepTime > 0.6) {
+        if (this.phase === 'try' && this.stepTime > WARMUP.idle[id]) this._pass('time'); // never stuck on a stick that does nothing
+      } else if ((id === 'welcome' || id === 'done') && ((f.trigger && !this._lastTrigger && this.stepTime > 0.6) || this.stepTime > WARMUP.idle[id])) {
         this._next();
       }
     } else if (this.phase === 'success' && this._safe && this._shown.phase === 'success' && this.phaseTime >= WARMUP.successS) {
@@ -341,6 +367,7 @@ export class Warmup {
     this.fails = 0;
     this.forehands = 0;
     this.passed = false;
+    this.passReason = '';
     this.detail = '';
     this._tipTime = 0;
     this._anchored = false;
@@ -378,15 +405,24 @@ export class Warmup {
 
   _fail() {
     this.fails++;
-    if (this.fails >= WARMUP.tipAfter && !this._tipTime) this._tip();
+    if (this.fails >= WARMUP.passAfter) this._pass('tries');
+    else if (this.fails >= WARMUP.tipAfter && !this._tipTime) this._tip();
+  }
+
+  // Let you go on without the real thing (reason: 'forehands' | 'tries' |
+  // 'time'): a lesson must never hold you up.
+  _pass(reason) {
+    if (this.phase !== 'try') return;
+    this.passed = true;
+    this.passReason = reason;
+    this._success('');
   }
 
   // A forehand on the backhand step: say so at once; after a few, move on.
   _forehandOnBackhandStep() {
     this.forehands++;
     if (this.forehands >= WARMUP.backhandTries) {
-      this.passed = true;
-      this._success('');
+      this._pass('forehands');
       return;
     }
     this._tip();
@@ -477,7 +513,7 @@ export class Warmup {
     const { w: W, h: H } = WARMUP.canvas;
     const F = WARMUP.font;
     const success = this.phase === 'success';
-    const t = success ? successText(this.passed ? 'backhand-passed' : id, this.detail) : stepText(id, this.ctxText);
+    const t = success ? successText(this.passed ? (this.passReason === 'forehands' ? 'backhand-passed' : 'passed') : id, this.detail) : stepText(id, this.ctxText);
     g.clearRect(0, 0, W, H);
     g.textBaseline = 'middle';
     // panel

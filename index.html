@@ -204,12 +204,13 @@
       .flow b { color: var(--ink); }
 
       /* ---- play style: a segmented control ---- */
-      .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 12px; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); }
+      .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px; border-radius: 12px; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); }
       .seg label { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 4px; border-radius: 9px; cursor: pointer; text-align: center; transition: background 0.15s; }
       .seg label:hover { background: rgba(255, 255, 255, 0.06); }
       .seg input { position: absolute; opacity: 0; pointer-events: none; }
       .seg span { font-weight: 800; font-size: 14px; color: var(--ink); }
       .seg small { font-size: 11px; color: var(--faint); }
+      @media (max-width: 420px) { .seg span { font-size: 12.5px; } .seg small { font-size: 10px; } .seg label { padding: 8px 2px; } }
       .seg label:has(input:checked) { background: var(--accent); }
       .seg label:has(input:checked) span, .seg label:has(input:checked) small { color: var(--accent-ink); }
       .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -448,11 +449,12 @@
 
         <h2>Play style</h2>
         <div class="seg" id="assist" role="radiogroup" aria-label="Play style">
-          <label><input type="radio" name="assist" value="full" checked /><span>Assisted</span><small>Start here</small></label>
+          <label><input type="radio" name="assist" value="easy" checked /><span>Easy</span><small>Start here</small></label>
+          <label><input type="radio" name="assist" value="full" /><span>Assisted</span><small>More control</small></label>
           <label><input type="radio" name="assist" value="light" /><span>Light</span><small>Half the help</small></label>
           <label><input type="radio" name="assist" value="off" /><span>Simulation</span><small>No help</small></label>
         </div>
-        <p class="blurb" id="assist-desc">Start here. The racket finds the ball even when you are a little off, your shot keeps your direction and pace but clears the net and lands in, a trigger click tosses your serve, and the court shows where the ball will bounce.</p>
+        <p class="blurb" id="assist-desc">Start here: swing at the ball and it goes over, the game walks you to it, and your serve floats down for you.</p>
 
         <h2>Match</h2>
         <fieldset>
@@ -529,6 +531,10 @@
                 <div class="field">
                   <label for="stance">Play</label>
                   <select id="stance"></select>
+                </div>
+                <div class="field">
+                  <label for="autoMove">Auto-move</label>
+                  <select id="autoMove"></select>
                 </div>
                 <div class="field wide">
                   <label for="moveSpeed">Move speed <output id="moveSpeed-out" for="moveSpeed">100 %</output></label>

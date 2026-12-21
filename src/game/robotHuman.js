@@ -460,6 +460,7 @@ export class RobotHuman {
   }
 
   _planServe(game, head) {
+    if (game._hang && game._hang.phase !== 'off' && game.tossTimeTo) return this._planHangServe(game);
     const st = game.ball.state;
     const surface = SURFACES[game.surfaceId];
     const pred = predict(st, surface, { maxTime: 2.5, maxBounces: 1, sample: 1 / 240 });
@@ -500,6 +501,28 @@ export class RobotHuman {
       uRef: new THREE.Vector3(this.side, 0, 0),
     });
     const shot = { kind: 'serve', first, comfortable: true, reachable: true, target, clearance, hit: false, result: null };
+    this.shots.push(shot);
+    if (!plan) {
+      shot.unsolved = true;
+      return;
+    }
+    shot.plannedSpeed = plan.Vdes.length();
+    this.swing = this._makeSwing(plan, game.time + tHit, true, shot);
+  }
+
+  // Easy's hanging toss (game.js _advanceBall): it floats down slowly, so
+  // the robot takes it where it always would, on the game's own flight of it.
+  _planHangServe(game) {
+    let tHit = game.tossTimeTo(ROBOT.serveContactY);
+    if (tHit < 0) tHit = game.tossTimeTo(game._hang.contactY);
+    if (tHit < ROBOT.takeback * 0.5) tHit = Math.max(tHit, ROBOT.takeback + 0.2);
+    const contact = this._st;
+    if (!game.tossAfter(tHit, contact)) return;
+    const first = game.serveNumber === 1;
+    const xs = game.serveSide === 'deuce' ? -1 : 1;
+    const target = new THREE.Vector3(xs * (0.7 + this.rng() * 2.6), 0, -(4.5 + this.rng() * 1.3));
+    const plan = this._solve(game, contact, target, first ? 0.3 : 0.6, { maxSpeed: 60, topspinRpm: first ? 300 : 1800, sigma: -this.side, kt: first ? 0.08 : 0.3, radial: UP, uRef: new THREE.Vector3(this.side, 0, 0) });
+    const shot = { kind: 'serve', first, comfortable: true, reachable: true, target, hit: false, result: null };
     this.shots.push(shot);
     if (!plan) {
       shot.unsolved = true;

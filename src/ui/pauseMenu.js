@@ -2,9 +2,11 @@
 //
 //   Paused              Resume · Play style · Match… · Controls & comfort… ·
 //                       Sound & display… · Racket setup… · Warm-up lesson ·
-//                       Exit VR (Play style: Assisted / Light / Simulation,
-//                       the first thing to change if hitting feels hard or too
-//                       easy; the session so far is the title block's status)
+//                       Exit VR (Play style: Easy / Assisted / Light /
+//                       Simulation, its value with a few words on what it is
+//                       ("Easy · start here"), the first thing to change if
+//                       hitting feels hard or too easy; the session so far is
+//                       the title block's status)
 //     during the warm-up  … · End warm-up · Exit VR
 //     at match point    Play again · Next opponent (one level up) · Play
 //                       style · Match… · Controls… · Sound… · Racket setup… ·
@@ -17,7 +19,8 @@
 //   Controls & comfort  Racket hand · Backhand (one / two-handed) · Turn ·
 //                       Move toward · Move speed · Comfort vignette · Body &
 //                       movement… · Back
-//   Body & movement     Measure me… · Play (standing / seated) · Recover to
+//   Body & movement     Measure me… · Play (standing / seated) · Auto-move
+//                       (Easy only / Easy & Assisted / Off) · Recover to
 //                       centre · Auto side-step · Split-step tick · Back
 //                       (· result line)
 //   Measure me          the instruction · Cancel (the racket-hand trigger measures)
@@ -72,7 +75,7 @@ export const VR_STEPS = Object.freeze({ gripRollDeg: 5, gripPitchDeg: 5, gripOff
 const PAGE_KEYS = Object.freeze({
   game: ['mode', 'difficulty', 'surface', 'sets', 'tossAssist', 'challenges'],
   comfort: ['hand', 'backhand', 'turn', 'moveDir', 'moveSpeed', 'vignette'],
-  body: ['stance', 'recover', 'sidestep', 'splitCue'],
+  body: ['stance', 'autoMove', 'recover', 'sidestep', 'splitCue'],
   av: ['volume', 'voice', 'handTone', 'graphics', 'autoReplay'],
   mix: ['sfxVolume', 'crowdVolume', 'voiceVolume', 'effort'],
   racket: ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale'],
@@ -296,9 +299,15 @@ export class PauseMenu {
       const tier = this.autoTier();
       if (tier) value = `Auto · ${tier}`;
     }
-    // the Play style sets the toss in Assisted and Light (src/game/assist.js)
-    if (key === 'tossAssist' && this.settings.assist === 'full') value = 'Ideal (Assisted)';
+    // the Play style sets the toss in Easy, Assisted and Light (src/game/assist.js)
+    if (key === 'tossAssist' && this.settings.assist === 'easy') value = 'Floats (Easy)';
+    else if (key === 'tossAssist' && this.settings.assist === 'full') value = 'Ideal (Assisted)';
     else if (key === 'tossAssist' && this.settings.assist === 'light') value = 'On (Light)';
+    // the Play style's row says what each one is, in a few words ("Easy · start here")
+    if (key === 'assist') {
+      const c = spec.choices.find((x) => x.value === this.settings.assist);
+      if (c && c.short) value = `${c.label} · ${c.short.toLowerCase()}`;
+    }
     return {
       id: key,
       kind: spec.type === 'range' ? 'stepper' : 'choice',

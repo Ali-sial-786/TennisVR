@@ -81,11 +81,15 @@ export class EasyHit {
     this.headSpeed = 0; // this frame's head speed (m/s)
     this.swinging = false;
     this._zoneEnd = HEAD_CENTER_Y + 0.12; // the zone's head end on the racket (setZone)
+    this._hotUntil = -1; // the last swing still counts until this game time (its follow-through)
+    this._hotV = new THREE.Vector3(); // ... with its fastest head velocity
     this.counts = { zone: 0, late: 0, early: 0, pending: 0 }; // contacts by how they were made (tests, stats)
+    this.lastGap = Infinity; // the zone's smallest gap this frame with the ball as it is (tests, tuning)
   }
 
   // A new ball (any launch): forget its past and any swing waiting for it.
   resetBall() {
+    this._hotUntil = -1;
     this._hn = 0;
     this._hi = 0;
     this.pending = false;
@@ -147,15 +151,18 @@ export class EasyHit {
     const B = this._B;
     const f = this._f;
     const i = k * 3;
+    // heights count for less (C.vertical): a swing at the right place but
+    // the wrong height still meets the ball (from the shin to above the head)
+    const ky = C.vertical;
     const ax = A[i];
-    const ay = A[i + 1];
+    const ay = A[i + 1] * ky;
     const az = A[i + 2];
     const px = _bp.x;
-    const py = _bp.y;
+    const py = _bp.y * ky;
     const pz = _bp.z;
     // hand -> head end, the radius growing from handR to headR
     let dx = B[i] - ax;
-    let dy = B[i + 1] - ay;
+    let dy = B[i + 1] * ky - ay;
     let dz = B[i + 2] - az;
     let l2 = dx * dx + dy * dy + dz * dz;
     let u = l2 > 1e-12 ? ((px - ax) * dx + (py - ay) * dy + (pz - az) * dz) / l2 : 0;
@@ -166,7 +173,7 @@ export class EasyHit {
     const g1 = Math.sqrt(ex * ex + ey * ey + ez * ez) - (C.handR + (C.headR - C.handR) * u);
     // shoulder -> hand
     const sx = f[2];
-    const sy = f[3];
+    const sy = f[3] * ky;
     const sz = f[4];
     dx = ax - sx;
     dy = ay - sy;
@@ -217,7 +224,18 @@ export class EasyHit {
     racket.pointVelocity(_hc, _hv);
     const speed = _hv.length();
     this.headSpeed = speed;
-    this.swinging = speed >= C.minSwing && _hv.z * away <= C.backward * speed;
+    // a swing, or the follow-through of one (C.follow s after it slowed: an
+    // early swing still meets a ball that comes to the racket just after)
+    const now = speed >= C.minSwing && _hv.z * away <= C.backward * speed;
+    if (now) {
+      if (game.time > this._hotUntil + dt) this._hotV.copy(_hv); // a new swing
+      else if (_hv.lengthSq() > this._hotV.lengthSq()) this._hotV.copy(_hv);
+      this._hotUntil = game.time + C.follow;
+    }
+    const follow = !now && game.time <= this._hotUntil;
+    this.swinging = now || follow;
+    if (follow) _hv.copy(this._hotV); // its pace and direction: the swing's
+    this.lastGap = Infinity;
     if (!this.swinging && !this.pending && this.earlyUntil < 0) return null;
     // a ball nowhere near (the window included)
     const bv = ball.velocity;
@@ -244,6 +262,7 @@ export class EasyHit {
       }
     }
 
+    this.lastGap = gmin; // (tests, tuning)
     // a contact deferred from the last frame (it ended inside the zone, closing)
     if (this.pending) {
       this.pending = false;
@@ -263,9 +282,9 @@ export class EasyHit {
             const b = g[kmin];
             const c = g[kmin + 1];
             const den = a - 2 * b + c;
-            if (den > 1e-12) tau += (0.5 * (a - c)) / den / K;
+            if (den > 1e-12 && den < Infinity) tau += (0.5 * (a - c)) / den / K; // (a neighbour out of the zone's height: Infinity)
           }
-          tau = tau < 0 ? 0 : tau > 1 ? 1 : tau;
+          tau = tau >= 0 ? (tau > 1 ? 1 : tau) : 0;
           this.counts.zone++;
           return this._make(game, ball, acc, racket, tau, 0, null, side, speed);
         }

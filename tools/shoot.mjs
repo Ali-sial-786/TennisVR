@@ -404,8 +404,8 @@ const SCENARIOS = {
       const tag = `hawkeye-${run.name}`;
       let info;
       if (run.xr) {
-        await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen`, 120000);
-        await waitFor(page, `(t) => t.game.state === 'live'`, 120000);
+        await waitFor(page, `(t) => t.fake.prologueDone && !t.menu.isOpen`, 300000);
+        await waitFor(page, `(t) => t.game.state === 'live'`, 300000);
         await waitFor(page, `(t) => t.game.state === 'pointOver' && t.game.review.noted.valid`, 600000);
       } else await freezeOn(page, `(e, g) => e.type === 'challengeOffer' && Math.abs(g.review.held.margin) < 0.06`, 400000);
       const before = await page.evaluate(() => ({ links: window.__tvr.prof.links, uploads: window.__tvr.prof.events.filter((e) => e.bytes >= 16384).length }));

@@ -15,7 +15,10 @@ export const STORAGE_KEY = 'tennisvr.settings';
 // unplayable (see migrate()). Version 4 turned the recovery drift (`recover`)
 // off by default: every save writes every key, so a v3 install stored the
 // old default `true` without anyone choosing it, and it is dropped.
-export const SETTINGS_VERSION = 4;
+// Version 5 (round 5) added Easy, the new default: a stored 'full'
+// (Assisted) becomes 'easy' once, because nobody chose Assisted over a level
+// that did not exist yet (Assisted, Light and Simulation stay selectable).
+export const SETTINGS_VERSION = 5;
 
 // First-time defaults.
 //   difficulty 'rookie' (shown as "Beginner"): a first VR session against
@@ -34,12 +37,15 @@ export const SETTINGS_VERSION = 4;
 //     its end, instead of 3 cm below it.
 //   graphics 'auto': the frame-rate governor picks the tier (perfGovernor.js).
 //   handTone 'medium': the skin tone the hands were first built with.
-//   assist 'full' ("Assisted"): the Play style (src/game/assist.js). The
+//   assist 'easy' ("Easy"): the Play style (src/game/assist.js). The
 //     owner's first report from a headset was "unplayable, even on easy it's
-//     hard to hit a serve or return"; Light and Simulation (the strict
-//     physics, the game as it was) are one choice away.
+//     hard to hit a serve or return"; Assisted answered it and the second
+//     report was still "make the game playable", so Easy (round 5: swing at
+//     the ball and it is hit, the game moves you to it, the serve floats) is
+//     the default; Assisted, Light and Simulation (the strict physics, the
+//     game as it was) are one choice away.
 export const DEFAULT_SETTINGS = Object.freeze({
-  assist: 'full',
+  assist: 'easy',
   hand: 'right',
   handTone: 'medium',
   mode: 'match',
@@ -67,6 +73,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // me), which set the Assisted toss's contact height and the seated lift.
   backhand: 'one',
   sidestep: false,
+  // Auto-move (round 5, src/game/humanShell.js): the game carries you to
+  // where the opponent's ball will be comfortable to hit and back after your
+  // shot. 'auto': on with Easy only; 'on': on Easy and Assisted; 'off'.
+  autoMove: 'auto',
   splitCue: false,
   eyeHeight: 0,
   reach: 0,
@@ -102,10 +112,12 @@ export const SETTING_OPTIONS = Object.freeze({
   assist: {
     type: 'choice',
     label: 'Play style',
+    // (short: the menu's first page and the landing page show the blurb of the chosen one)
     choices: [
-      { value: 'full', label: 'Assisted', blurb: 'Start here. The racket finds the ball even when you are a little off, your shot keeps your direction and pace but clears the net and lands in, a trigger click tosses your serve, and the court shows where the ball will bounce.' },
-      { value: 'light', label: 'Light', blurb: 'Half the help: a slightly bigger sweet spot and a gentler nudge over the net. For when Assisted feels too easy.' },
-      { value: 'off', label: 'Simulation', blurb: 'The strict physics: a true-size racket and ball, your exact swing, nothing added. Hard, and honest.' },
+      { value: 'easy', label: 'Easy', short: 'Start here', blurb: 'Start here: swing at the ball and it goes over, the game walks you to it, and your serve floats down for you.' },
+      { value: 'full', label: 'Assisted', short: 'More control', blurb: 'You place the racket: it finds a ball you nearly meet, and your shot clears the net and lands in.' },
+      { value: 'light', label: 'Light', short: 'Half the help', blurb: 'Half the help: a slightly bigger sweet spot and a gentler nudge over the net.' },
+      { value: 'off', label: 'Simulation', short: 'No help', blurb: 'The strict physics: a true-size racket and ball, your exact swing, nothing added.' },
     ],
   },
   mode: {
@@ -202,6 +214,15 @@ export const SETTING_OPTIONS = Object.freeze({
     ],
   },
   sidestep: { type: 'bool', label: 'Auto side-step (Assisted)' },
+  autoMove: {
+    type: 'choice',
+    label: 'Auto-move',
+    choices: [
+      { value: 'auto', label: 'Easy only' },
+      { value: 'on', label: 'Easy & Assisted' },
+      { value: 'off', label: 'Off' },
+    ],
+  },
   splitCue: { type: 'bool', label: 'Split-step tick' },
   // measured, not chosen (0 = not measured): metres
   eyeHeight: { type: 'range', label: 'Eye height', min: 0, max: 2.1, step: 0.01, format: (v) => (v > 0 ? `${Math.round(v * 100)} cm` : 'Not measured') },
@@ -337,9 +358,11 @@ export function loadSettings(opts = {}) {
 
 // Version 1 wrote every key, defaults included: a value equal to the old
 // default was almost certainly never chosen, so it gives way to the new one.
-// Version 2 had no Play style: such an install starts on the default
-// (Assisted). Each step applies only to the versions before it, so a v2
-// player's real choice of Club or a 0° tilt is kept.
+// Version 2 had no Play style: such an install starts on the default (now
+// Easy). Version 3 and 4 stored Assisted as the default: it becomes Easy.
+// Each step applies only to the versions before it, so a v2 player's real
+// choice of Club or a 0° tilt is kept, and a v4 player's Light or
+// Simulation too.
 const MIGRATE_V1 = Object.freeze({ difficulty: 'club', gripPitchDeg: 0, gripOffsetMm: 0 });
 function migrate(stored) {
   const out = { ...stored };
@@ -347,6 +370,7 @@ function migrate(stored) {
   if (v < 2) for (const [k, old] of Object.entries(MIGRATE_V1)) if (out[k] === old) delete out[k];
   if (v < 3) delete out.assist;
   if (v < 4) delete out.recover;
+  if (v < 5 && out.assist === 'full') out.assist = 'easy'; // Easy did not exist when Assisted was stored
   return out;
 }
 

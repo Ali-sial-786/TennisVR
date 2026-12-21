@@ -819,44 +819,328 @@ round 3's `src/ai` vs round 4, both on today's tree)**
   of one 120-point match: Club at most +1.5 points above the Beginner, Pro
   at most +3.
 
+### Round 6: the ladder, error balance, a beginner who misses, a living opponent
+
+Round 6 has two parts. **Play**: a flatter Pro vs Club ladder, errors that
+come from going for something, fewer balls to the middle, Pro pace, a
+Beginner a gentle player can beat, and clay slides only where real players
+slide. **Life** (between points, `src/character`): the serve routine, the
+receiver, reactions by situation and personality, breathing. "Before" is
+round 5's `src/ai` and `src/character` on today's tree, same seeds.
+
+**What changed in play**
+
+1. **Ambition costs errors** (`shotMaker.js` `AMBITION`, `aimOf`;
+   `aiPlayer.js` `_rallyHit`, `DIR_CHANGE`, `RISE_VY`, `LOW_ATTACK`). What a
+   shot goes for is pressure the player puts on itself, and an error that
+   comes from it counts as unforced (the stats' `forcing` leaves it out):
+   - pace the shot *chose* above the player's normal ball (an attack, an
+     approach, going for more: `intent.boost`; the draw's spread round the
+     table is not ambition), weight 2.4;
+   - a line: a side margin under 1.5 m, weight 0.6;
+   - a change of direction: a ball sent down the line from out wide, more
+     than 8 deg off the line it came on (full at 23 deg), weight 0.8;
+   - a ball taken on the rise (still rising faster than 1.8 m/s at
+     contact, full at 4.5 m/s), weight 0.35;
+   - an attack met below 0.75 m, weight 0.5.
+
+   The line and the change of direction also spread the direction error
+   (`errSplit.aim`: Club and Pro 1.0, Legend 0.5): a ball aimed at a line
+   misses wide, not only long. A feed or a practice ball goes for nothing.
+2. **Returns** (`pressureOf`): a return of serve is a compact swing; being
+   late costs it half (`RETURN_LATE`), the server's pace 0.6
+   (`RETURN_PACE`), and the late swing's push to the side is halved.
+3. **A stronger Club** (`profiles.js`): a faster, more accurate first serve
+   (150 / 137 km/h, the error re-calibrated to 62 %), a real second serve
+   (kick 120 km/h, 2800 rpm, 0.9-1.9 m inside the service line), deeper rally
+   balls (2.6-4.8 m inside the baseline), fewer balls to the middle
+   (neutral / defensive / return directions 72/14/14, 80/4/16, 64/10/26),
+   more sensible attacks (1.1-1.7 m inside the lines, x1.1 pace), returns
+   from 2 m back, better legs and court sense (5.0 m/s, accel 5.8, burst
+   7.5, reach 0.68, anticipation 0.55, positioning 0.88, recovery 0.9, rally
+   base 1.6 m), more comfortable with pace (68 km/h) and steadier under
+   pressure (gain 0.76, elev / speed split 1.3). It goes for a little more
+   off a comfortable ball (risk 0.35).
+4. **Pro and Legend**: forehand tables 140 / 141 km/h with more topspin
+   (2850 / 3050 rpm), backhand 118 / 122; risk 0.55 / 0.4; more cross-court
+   returns and defensive balls (72/12/16, 84/4/12) with the defensive margin
+   capped at 1.2 m; Legend steadier against pace (78 km/h) and quicker to
+   read (anticipation 0.9).
+5. **The Beginner's own errors** (`profiles.js` `rookie.human`,
+   `aiPlayer.js` `_humanError`; one random draw per Beginner hit, so the
+   Beginner's matches and `robotRookie` changed): on a softly struck ball
+   (launched under 70 km/h) - a **floater** met above 1.3 m slower than 45 km/h
+   is sailed long (6 %), a **sitter** met at 0.75-1.3 m slower than 40 km/h
+   bouncing 3 m or more inside the baseline is overhit long or mis-hit off
+   the frame (3 %); a **short low ball** (5 m or more inside, met below
+   0.6 m) is netted (3 %); and it is **slow** to a short or wide ball
+   (0.02 s later, no burst). The chances grow with the rally
+   (**impatience**: x1.5 per own hit beyond the fourth), which is what a
+   gentle player who sends everything back exploits. The Beginner returns
+   from 1.2 m back and is a little more comfortable with pace (50 km/h).
+   The feeding (`FEEDING`) is unchanged.
+6. **Clay slides** (`aiPlayer.js` `SLIDE`, `_runFrom`): only the brake of a
+   real sprint to a ball - running to a ball it is going for, faster than
+   2.5 m/s, at least 1.9 m from where the run set off. Recovery stops and
+   split steps no longer slide. Braking into a ball on clay is still played
+   from a balanced, low base (`slideShare`) whether the feet slide or take
+   small steps, as the planner always counted it. Clay rallies were slower
+   again with a little less pace and more spin (`SURFACE_STYLE.clay` speed
+   0.94, spin 1.15).
+7. **The slide puff** (`src/world/marks.js`): a cluster of eight soft
+   billboards (a lumpy wisp texture, each turned, fading in over 50 ms) that
+   spreads over the court and rises and stacks in the view plane, so from
+   eye height it is a small cloud, not a smear on the court; a ball's bounce
+   raises one half the size. Same instanced draw, same uniforms (the puff's
+   `y` slot now carries its scale).
+8. **Smashes** (`intercept.js` `OVERHEAD_REACH`): an overhead is planned and
+   played with at most a lunge (0.45 m), never a full stretch: a jumped
+   smash at full stretch put the ball 0.49 m beyond the body's arm (found by
+   the motion test).
+
+**The ladder** (`HeadlessMatch`, seeds 51-62 x 200 points: 2400 points a
+cell; one share is good to about +-1 %)
+
+| Pairing (target) | Hard | Clay | Grass |
+| --- | --- | --- | --- |
+| Club vs Beginner (70-76 %) | 74.5 → 74.9 % | 73.0 → **69.8 %** | 74.4 → 73.7 % |
+| Pro vs Club (65-75 %) | **82.0 → 74.4 %** | **79.6 → 75.3 %** | **83.0 → 73.9 %** |
+| Legend vs Pro (60-68 %) | 65.1 → 65.3 % | 63.3 → 64.1 % | 63.7 → 67.4 % |
+
+Two clay cells sit on the edge of their bands (Club vs Beginner 0.2 below,
+Pro vs Club 0.3 above), inside the sampling error. What moved Pro vs Club:
+the Club's serve (against the Pro it won 24 / 21 % of its first /
+second-serve points, now 37 / 24 %; the Pro's own fell from 89 / 81 % to
+85 / 71 %: seeds 51-54, hard), its defence and returns, and the Pro's
+attacks and lines costing errors. What did not: raising the
+Club's depth further, the Pro's weak-ball threshold (as in round 4).
+
+**Same-level play, round 5 → round 6** (`tools/ai-stats.mjs` measures; the
+Beginner line under each table)
+
+**hard** (eight seeds x 250 points, before -> after)
+
+| Metric | Tour | Club | Pro | Legend |
+| --- | --- | --- | --- | --- |
+| Winners / unforced / forced | 33 / 33-46 / 22-33 | 30/42/25 → 18/56/24 | 37/26/35 → 36/32/29 | 37/27/34 → 36/35/26 |
+| Unforced errors per rally shot | ~8 % | 9 % → 10 % | 7 % → 10 % | 7 % → 8 % |
+| Rally 0-4 / 5-8 / 9+ | 70 / 20 / 10 | 56/27/17 → 51/27/22 | 65/22/13 → 71/22/6 | 64/22/14 → 61/24/15 |
+| From a corner: cross / line / middle | 69 / 19 / 12 | 50/20/31 → 54/19/27 | 62/20/18 → 64/19/16 | 60/21/19 → 64/21/15 |
+| Forehand / backhand km/h | 117-122 / 106-109 | 92/86 → 93/86 | 112/103 → 116/107 | 118/109 → 120/110 |
+| Aces / first serves in | 8-10 / 60-65 % | 3/56 → 3/61 | 11/63 → 11/63 | 10/63 → 10/60 |
+| Points won behind 1st / 2nd serve | 70-75 / 51 % | 59/48 → 57/50 | 74/52 → 67/47 | 73/56 → 65/51 |
+| Net points (won) | 10-15 (65-70) % | 6 (62) → 5 (57) | 14 (70) → 12 (62) | 19 (65) → 22 (57) |
+
+Beginner: W/U/F 16/62/20 → 19/61/17, rally 0-4/5-8/9+ 62/25/13 → 63/26/11, ufe/shot 14 → 15 %
+
+**clay** (eight seeds x 250 points, before -> after)
+
+| Metric | Tour | Club | Pro | Legend |
+| --- | --- | --- | --- | --- |
+| Winners / unforced / forced | 33 / 33-46 / 22-33 | 24/50/24 → 13/61/23 | 29/36/32 → 31/38/28 | 35/34/30 → 32/41/25 |
+| Unforced errors per rally shot | ~8 % | 8 % → 9 % | 8 % → 10 % | 7 % → 8 % |
+| Rally 0-4 / 5-8 / 9+ | 70 / 20 / 10 | 49/28/24 → 48/26/26 | 61/23/16 → 66/23/12 | 58/25/17 → 58/23/18 |
+| From a corner: cross / line / middle | 69 / 19 / 12 | 51/19/30 → 57/18/26 | 64/18/18 → 67/18/15 | 61/22/16 → 65/22/13 |
+| Forehand / backhand km/h | 117-122 / 106-109 | 91/84 → 89/83 | 114/102 → 118/105 | 119/109 → 120/108 |
+| Aces / first serves in | 8-10 / 60-65 % | 1/54 → 2/58 | 5/64 → 5/62 | 4/61 → 4/58 |
+| Points won behind 1st / 2nd serve | 70-75 / 51 % | 52/53 → 49/52 | 66/58 → 59/50 | 65/59 → 60/50 |
+| Net points (won) | 10-15 (65-70) % | 5 (54) → 4 (50) | 12 (61) → 11 (58) | 17 (51) → 17 (53) |
+| Slides per point (both players) |  | 11.8 → 3.6 | 9.6 → 1.7 | 10.2 → 2.4 |
+
+Beginner: W/U/F 12/66/19 → 13/67/18, rally 0-4/5-8/9+ 59/27/15 → 59/25/16, ufe/shot 14 → 14 %
+
+**grass** (eight seeds x 250 points, before -> after)
+
+| Metric | Tour | Club | Pro | Legend |
+| --- | --- | --- | --- | --- |
+| Winners / unforced / forced | 33 / 33-46 / 22-33 | 27/43/27 → 20/53/23 | 37/23/36 → 37/31/29 | 39/23/35 → 36/33/28 |
+| Unforced errors per rally shot | ~8 % | 9 % → 10 % | 7 % → 10 % | 6 % → 8 % |
+| Rally 0-4 / 5-8 / 9+ | 70 / 20 / 10 | 58/28/14 → 55/25/19 | 67/21/11 → 73/21/6 | 67/21/12 → 62/26/11 |
+| From a corner: cross / line / middle | 69 / 19 / 12 | 50/20/30 → 55/19/26 | 61/20/19 → 63/18/19 | 57/23/20 → 62/23/16 |
+| Forehand / backhand km/h | 117-122 / 106-109 | 91/86 → 92/87 | 110/102 → 114/106 | 115/109 → 118/110 |
+| Aces / first serves in | 8-10 / 60-65 % | 3/55 → 3/59 | 13/62 → 13/62 | 11/60 → 11/59 |
+| Points won behind 1st / 2nd serve | 70-75 / 51 % | 58/50 → 57/49 | 75/58 → 68/49 | 76/58 → 68/48 |
+| Net points (won) | 10-15 (65-70) % | 6 (52) → 7 (49) | 21 (69) → 20 (61) | 28 (68) → 29 (63) |
+
+Beginner: W/U/F 16/61/21 → 19/59/20, rally 0-4/5-8/9+ 64/25/12 → 65/24/11, ufe/shot 14 → 14 %
+
+**The Beginner against a person** (`tools/assist-stats.mjs` cells via
+`playCell`, 300 points a seed; before = round 5's `src/ai` on today's tree)
+
+| Player (target) | Cell | Before | After |
+| --- | --- | --- | --- |
+| Pusher, soft blocks and pushes (55-65 %) | Easy vs Beginner, seeds 7-10 | 46.7 % (rally 19.4) | **58.1 %** (rally 15.1) |
+| Standard novice (62-75 %) | Easy vs Beginner, seeds 7-10 | 70.1 % | 70.6 % |
+| Competent RobotHuman (> 85 %) | Assisted vs Beginner, seed 7 | 100 % | 100 % |
+| Sloppy human | Assisted vs Beginner, seed 7 | 64.7 % | 64.3 % |
+
+The pusher returns 94-95 % of balls either way; it now wins because the
+Beginner over-hits the pusher's floaters and sitters, more so as the rally
+grows (0.6 of its own errors a point against the pusher, 0.1 against the
+standard novice, whose balls are less often soft, high and long-lasting).
+
+**Clay slides** (both players, eight seeds x 250 points): Club 11.8 → 3.6,
+Pro 9.6 → 1.7, Legend 10.2 → 2.4 a point. In the motion test (Legend clay
+90 Hz, 12 game minutes; Pro clay 72 Hz left-handed, 10 minutes) 35 / 15
+slides, 7 / 4 steps into one, 21 / 10 contacts made sliding, all within the
+round-4 limits (the runs are longer and the count thresholds lower: 10
+slides, 2 steps, 2 contacts).
+
+**What changed in life** (`src/character`, `src/ai/aiPlayer.js`)
+
+What existed before this round (the audit): in `src/character`, a base
+layer with the ready stance (weight shifts from leg to leg, bursts of small
+toe bounces, a racket twirl now and then), shuffle / crossover / run /
+backpedal / walk, a split-step hop, three point-won reactions (fist pump,
+racket up, a quiet fist) and three point-lost ones (slump, look at the sky,
+straighten the strings) chosen in a fixed sequence, a pre-serve stance with
+three ball bounces (a hand-held ball on real bounce physics, drawn through
+`tossHand`), glances while walking, the head on the ball within the neck's
+limits, hand shapes (grip / open / cup / fist), clay slide footwork. In
+`src/world/figures.js`: the umpire, line judges, ball kids, photographers,
+camera operators and a few walking spectators, all posed once and merged
+into the venue's single draw call; only their heads move (turned toward the
+ball in the venue shader). The game never teleports the opponent between
+points (only at the first point): it already walks back.
+
+1. **The serve routine** (`ROUTINE`; `pose.bounces`; the body's `Dribble`
+   count): the server walks to the line, bounces the ball 2-5 times (Beginner
+   2-3, Club 2-4, Pro 3-5, Legend 2-4: its own number -1, 0, +1 in turn),
+   settles with ball and racket together and the eyes on the receiver, then
+   the motion. A second serve is 1-2 bounces and a shorter settle. The brain
+   waits for the routine (lead 1.35 s + 0.92 s a bounce + half the drawn
+   pause), so the ball is in the hand when the motion starts and never pops.
+   The hand-held ball is the same visual ball as before (real bounce
+   physics, `PlayerBody.tossHand`).
+2. **The receiver** (`ADJUST`): settled at the return position it takes a
+   small step out and back (0.11 m at most, never faster than 0.28 m/s, so
+   it stays `readyToReceive`) every 2.3 s until the toss goes up; the split
+   step (existing, off the toss) lands on the server's contact; the eyes
+   follow the ball. Weight shifts and the twirl were there.
+3. **Reactions by situation and personality** (`REACT`, `_react`;
+   `pose.reaction`, `pose.personality`; `game.js` passes the rally length,
+   break point, net cord and an overturned call to `onPointOver`).
+   Personality per level: Beginner showman, Club calm, Pro fiery, Legend
+   calm. New poses: **apology** (a hand up after a net cord won), **crowd**
+   (showman: both arms up, turning to the stands), **knees** (hands on the
+   thighs after a long rally lost, the trunk heaving), **arms out** (palms up
+   after a net cord or an overturned call lost), **swipe** (fiery: one angry
+   swipe at the air beside the body, a shake of the head). The table: net
+   cord won → apology; lost → arms out; a call overturned for → fist / crowd
+   / quiet; against → arms out / look up / strings; own double fault → swipe
+   (fiery) / look up (showman) / strings (calm); a long rally (9+) lost →
+   knees (75 %); a break point or a long rally won → always a reaction
+   (fist, racket up, crowd or quiet by personality); an ace → a reaction half
+   the time unless calm; ordinary points by personality (calm reacts to 25 /
+   20 % of points won / lost, fiery 55 / 50 %, showman 60 / 35 %). Only the
+   fist-type reactions close the off hand. The old slump held the racket
+   straight down along the thigh (the frame through the leg): it now hangs
+   forward and out.
+4. **Breathing** (`BREATH`, `pose.exertion`, `EXERTION`): on every base pose
+   the chest lifts and the shoulders rise with each breath, ~14 breaths a
+   minute at rest, ~40 after a long rally or a lot of running (the brain's
+   load grows with (v / vmax)^2 and with each stroke, and fades with an 11 s
+   time constant); bent over, the trunk heaves. The racket arm settles with
+   the chest; nothing is frozen between points.
+5. **Ball kids and line judges: not done.** They are posed once into the
+   venue's single static mesh; only their heads turn, in the venue shader.
+   An arm signal or a run for a netted ball would need per-figure
+   transforms in that shader (stadium.js, not this round's files) and, for
+   the run, a moving pose that a static mesh does not have (a kneeling
+   figure sliding along the court looks worse than a still one). No new
+   draw call was added for them.
+
+**Motion tests** (`test/characterMotion.test.js`, extended, and the new
+`test/life.test.js`; 72 and 90 Hz, both hands)
+
+| Check | Limit | Measured |
+| --- | --- | --- |
+| Racket at the ball at contact (five match runs) | < 1 cm | 0.0 mm (max) |
+| Pelvis step a frame | 1.5 cm | 1.11 / 1.39 cm (90 / 72 Hz) |
+| Planted feet creep, p99 | 3 cm/s | 0.0 |
+| Racket head / hands outside the swing (matches) | 26 / 18 m/s | 11-20 / 10.5-13.8 m/s |
+| Hands over 7 m/s outside the swing | 0.5 % of frames (was 0.4) | 0.16-0.42 % (pro 90 Hz 159 / 37800: 160 with round 5's body on the same play) |
+| Elbow / hip-shoulder / neck | > 30 / < 70 / < 76 deg | 32 / 65 / 70 deg |
+| Each reaction, in the reaction (11 x 2 hands x 2 rates) | racket < 12, hands < 9 m/s | racket <= 9.5, hands <= 7.8 m/s |
+| ... racket clear of the legs and trunk (rim and shaft vs limb surfaces) | > 0 | head-leg >= 0.05, shaft-leg >= 0.03, head-trunk >= 0.17 m |
+| ... arms reaching their targets | reach < 1.005 | <= 0.97 |
+| ... planted feet | < 3 cm/s | 0.000 |
+| Serve routine: bounces made vs planned, held ball speed | n-1..n, < 9 m/s | as planned |
+| Receiver: adjusting steps, ready at the toss, split step at contact | 0.05-0.3 m, > 90 %, >= 80 % | pass |
+| Breathing: spent vs rest | > 2x depth, > 1.8x rate | pass |
+
+**Cost.** `PlayerBody.update` on the same recorded poses (2 x 27000 frames,
+best of four, Node): round 5 23.5-24.1 us, round 6 23.6-24.3 us (-2 to +3 %,
+noise). Allocation (the test's child process): 22 B per call over the three
+recordings (limit 48; round 5's body on the two older recordings 14 B,
+round 6's 21 B: the extra is the reaction poses, which run a few seconds a
+point and stay in V8's baseline tier - with the reactions forced to the old
+three it is 14 B again). The brain adds a few multiplies a frame (exertion)
+and nothing per frame for the routines. The dust cluster is the same draw
+(48 instances for dust instead of 42).
+
+**Fingerprints.** `robotRookie`, `robotClub` and `aiPro` in
+`test/assist.test.js` were re-pinned (c4e9c685…, 00d78bb0…, aa6bb1ad…); with
+round 5's `src/ai` on today's tree they are still the old hashes.
+
+**Tests that moved on purpose** (each with a comment):
+`aiPlayer.test.js` (the calm calibration aims every level the same distance
+inside the lines; pro / legend "as played" neutral errors up to 11.5 %; the
+serve harness waits 12 s for the routine), `aiBehaviour.test.js` (pro /
+legend neutral errors up to 12.5 %; volleys counted for pro and legend
+together; a single 150-point ladder match from 55 %), `aiRealism.test.js`
+(club winners from 12 %, the beginner's winners within 4 points of the
+club's, second-serve points from 35 % for one 250-point match),
+`characterMotion.test.js` (clay slide counts, longer clay runs, the
+fast-hand share), `game.test.js` and `matchStats.test.js` (wait longer: the
+serve routine).
+
+**Screenshots** (`tools/character-preview.html`, new options `react`,
+`exert`, `bounces`, `clip=receive`; `tools/world-preview.html?dust=far|near`):
+the serve routine, the receiver, each reaction, the dust cluster. Not
+looked at in a headset.
+
 ## What is still least realistic
 
-After round 4:
+After round 6:
 
-1. **Pro beats Club 80–83 % of points.** The target band is 65–75 %, and
-   round 3 had 75–77 %. Legend vs Pro is 64–65 %, in the band or just
-   under it. The gap comes from the Pro's accuracy and pace. Raising the
-   Pro's base error would break the Club > Pro order of comfortable-ball
-   errors.
-2. **Errors are more forced than on the tour.** Pro / Legend end 26–27 %
-   of hard-court points with unforced errors and 34–35 % with forced ones,
-   against ~33–46 % and ~22–33 %; winners are 37 % against ~33 %. Pressure
-   now drives the depth and pace error, so more misses come off balls the
-   opponent forced. Moving error back to the comfortable ball (tried)
-   raised the winners and lengthened the rallies.
-3. **Rallies are still a little long at the top:** 9+ shots in 13–14 % of
-   Pro and Legend hard-court points (16–17 % on clay) against ~10 % (it was
-   18–19 %). Club is 17 %.
-4. **Not quite enough cross-court.** From a corner Pro / Legend go 62 / 60 %
-   cross, 20 / 21 % down the line and 18–19 % to the middle, against
-   69 / 19 / 12 (it was 55 / 19 / 26). Club is still 50 / 20 / 31.
-5. **Rally contact depth.** A neutral rally ball is now met about 1.0–1.1 m
-   behind the baseline on average (median 1.2–1.3 m), inside the tour's
-   1–2 m. The all-groundstroke mean is 0.4–0.5 m, because attacks are taken
-   inside the court.
-6. **Pro pace a notch low:** 112 / 103 km/h on match averages against
-   117–122 / 106–109 (Legend 118 / 109 is in range).
-7. **Slides.** About 10 slides a point on clay: every hard stop above
-   2.2 m/s is a slide, including recovery stops, where real players more
-   often take small steps. There is no open-stance slide on hard. The puff
-   is a small flat quad, not particles.
-8. **The kick serve crosses at 1.28 m**, at the bottom of the published
+1. **Pro rallies run short.** On hard and grass 6 % of Pro-vs-Pro points
+   reach 9 shots (tour ~10 %, round 5 13 %), 71-73 % end within 4; the Pro
+   misses 10 % of its rally shots unforced (tour ~8 %). Its ambition errors
+   are what flattened the Pro vs Club ladder; the Legend, steadier, is at
+   15 % (hard) and 18 % (clay). The Pro vs Club gap and the Pro's rally
+   length pull against each other in this model.
+2. **Two ladder cells on clay sit on the edges** (12 seeds): Club vs
+   Beginner 69.8 % (band 70-76), Pro vs Club 75.3 % (65-75), both within
+   the sampling error; every other cell is inside its band.
+3. **Winners a little high, forced errors by the test's measure.** Pro /
+   Legend end 36 % of hard-court points with winners (tour ~33 %), 32-35 %
+   with unforced and 26-29 % with forced errors (tour 33-46 / 22-33). A
+   missed return of a first serve always counts as forced (about 17 % of
+   Pro points), which charters often count as a service winner instead.
+4. **Still a little too much to the middle.** From a corner Pro / Legend go
+   64 / 64 % cross, 19 / 21 % down the line, 16 / 15 % to the middle (tour
+   69 / 19 / 12); returns and defensive balls under pressure are most of the
+   middle balls. Club 54 / 19 / 27.
+5. **Pro pace a hair low:** forehand 116 km/h on hard (tour 117-122), 114 on
+   grass; Legend 120.
+6. **Club vs Club is a grind**: 22 % of its hard-court points reach 9 shots
+   and 18 % end with a winner, after the Club's defence was raised to close
+   the gap to the Pro.
+7. **The Beginner's errors are chances on classes of ball** (soft and high,
+   sitters, short and low, slow to a wide or short ball, impatience), not a
+   model of a beginner's swing.
+8. **Between points**: the serve routine adds about 2-3 s to every AI
+   service point; ball kids and line judges do not react (static venue
+   mesh); the dust is a billboard cluster, not lit particles; none of the
+   new motion has been seen in a headset.
+9. **The kick serve crosses at 1.28 m**, at the bottom of the published
    band, and the **forehand passes the baseline at 0.76 m**, at the low edge
    of the band (unchanged, see Part A).
-9. **Unforced and forced errors are split by the AI's own pressure
-   measure** (only what the opponent's ball forced). Charters disagree on
-   this split too; Tennis Abstract calls it unreliable.
-10. **Sources.** Web pages could not be fetched in this environment, so
+10. **Unforced and forced errors are split by the AI's own pressure
+    measure** (only what the opponent's ball forced; what the hitter went
+    for is its own). Charters disagree on this split too.
+11. **Sources.** Web pages could not be fetched in this environment, so
     every figure comes from search extracts of the cited source.
 
 ## Sources

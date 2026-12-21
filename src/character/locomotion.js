@@ -1148,9 +1148,9 @@ export class BaseLayer {
       dejectedTime: 0,
     };
     this.reactN = 0;
-    this.fist = 0; // 0..1 off hand clenched (a won reaction that clenches it)
-    this.breathPh = 0; // breathing phase (rad) and its smoothed load
-    this.breathE = 0;
+    // (doubles stored every frame live in a typed array: a field that holds
+    // both 0 and fractions is stored boxed, see N in ik.js)
+    this.life = new Float64Array(3); // [0] off hand clenched 0..1 (a won reaction that clenches it), [1] breathing phase (rad), [2] its smoothed load
     this.idleClock = 0;
     this.dt = 0; // frame time and clock, set by the owner before update()
     this.time = 0;
@@ -1201,7 +1201,7 @@ export class BaseLayer {
     W.serveReady = MW[3];
     W.celebrate = MW[4];
     W.dejected = MW[5];
-    this.fist = this.ctx.celebrateVar < CELEBRATE_FIST ? MW[4] : 0;
+    this.life[0] = this.ctx.celebrateVar < CELEBRATE_FIST ? MW[4] : 0;
 
     // --- velocity in body space
     root.dirWorldToBody(root.velocity, _vb);
@@ -1356,13 +1356,14 @@ export class BaseLayer {
     const ex = pose.exertion;
     const e = typeof ex === 'number' && ex > 0 ? (ex > 1 ? 1 : ex) : 0;
     // (the load eases: no step in the rate when a new point starts)
-    this.breathE += (e - this.breathE) * (1 - Math.exp(-BREATH.follow * dt));
-    const E = this.breathE;
+    const L = this.life;
+    L[2] += (e - L[2]) * (1 - Math.exp(-BREATH.follow * dt));
+    const E = L[2];
     const B = BREATH;
-    this.breathPh += dt * 2 * Math.PI * (B.rate[0] + (B.rate[1] - B.rate[0]) * E);
-    if (this.breathPh > 2 * Math.PI) this.breathPh -= 2 * Math.PI;
-    // in: a quick rise; out: a slower fall (0..1)
-    const sn = Math.sin(this.breathPh);
+    L[1] += dt * 2 * Math.PI * (B.rate[0] + (B.rate[1] - B.rate[0]) * E);
+    if (L[1] > 2 * Math.PI) L[1] -= 2 * Math.PI;
+    // (0..1 through each breath)
+    const sn = Math.sin(L[1]);
     const inhale = 0.5 + 0.5 * sn;
     const p = this.params;
     const chest = B.chest[0] + (B.chest[1] - B.chest[0]) * E;

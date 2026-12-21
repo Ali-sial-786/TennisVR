@@ -1378,3 +1378,37 @@ Nothing tried on a headset. A/B against 5a6e73a plus only this pass's changes.
 - **For the owner, from a headset**: the landing page's report after a
   session: FRAMES (rate, late %, CPU p95, tiers) and GRAPHICS (layer size,
   "MSAA 4 on tile" or "blit", "depth out", foveation).
+
+## Round 6: the opponent's play and life (docs/dev/reports/physics-realism.md, "Round 6")
+
+- **Ladder** (12 seeds x 200 points, hard / clay / grass): Pro vs Club
+  82 / 80 / 83 % → 74.4 / 75.3 / 73.9 %; Club vs Beginner 74.9 / 69.8 /
+  73.7 %; Legend vs Pro 65.3 / 64.1 / 67.4 %. Two clay cells sit on their
+  band edges (within the sampling error).
+- **Errors come from ambition** (`shotMaker.js` AMBITION): chosen pace,
+  lines, changing direction down the line, the rise, attacking a low ball;
+  counted unforced. Pro hard W/U/F 37/26/35 → 36/32/29, Legend 37/27/34 →
+  36/35/26. Returns are compact swings. A stronger Club (serve, second
+  serve, defence, returns, sensible attacks).
+- **Costs of that**: Pro rallies are short (9+ shots 13 → 6 % on hard, tour
+  ~10 %); Pro forehand 112 → 116 km/h (tour 117-122); from a corner Pro
+  62/20/18 → 64/19/16 (tour 69/19/12).
+- **The Beginner misses like a beginner** on soft floaters, sitters and
+  short low balls, slow to wide / short balls, more as a rally drags on:
+  the pusher on Easy wins 46.7 → 58.1 %, the standard novice 70.1 → 70.6 %,
+  RobotHuman on Assisted 100 %.
+- **Clay slides** only end real sprints: 10-12 → 1.7-3.6 a point; the puff
+  is a billboard cluster in the same draw (`src/world/marks.js`).
+- **Life** (`src/character`): serve routine (walk, 2-5 bounces per player,
+  settle, eyes up; a shorter second serve), the receiver's adjusting steps
+  and split step, reactions by situation (net cord, long rally, break point,
+  ace, double fault, overturned call) and personality (Beginner showman,
+  Club calm, Pro fiery, Legend calm; five new poses), breathing by
+  exertion. Ball kids and line judges: not done (static venue mesh).
+- **Checks**: `test/life.test.js` (new: reactions, routine, receiver, every
+  reaction at 72 / 90 Hz both hands incl. racket-body clearance, breathing),
+  `characterMotion.test.js` extended; `PlayerBody.update` cost unchanged
+  within noise (23.5-24.1 → 23.6-24.3 us); fingerprints re-pinned
+  (robotRookie, robotClub, aiPro).
+- **Weak spots**: nothing seen in a headset; the routine adds ~2-3 s per AI
+  service point; the reactions' timing and size are unjudged at 24 m.

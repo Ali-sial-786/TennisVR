@@ -88,6 +88,15 @@
 //       back (it was ~0.4 m behind the baseline; tour 1-2 m).
 //     * pace a notch up (pro / legend forehand 130 / 135, backhand 112 / 120
 //       in the tables; attacks a little less above them, attackSpeed).
+//   - round 6 (docs/dev/reports/physics-realism.md, "Round 6"):
+//     * errors come from ambition (shotMaker AMBITION: chosen pace, lines,
+//       a change of direction, the rise, an attack off a low ball; errSplit
+//       .aim spreads the line part sideways) and count as unforced;
+//     * a stronger Club (serve and second serve, depth, defence, returns,
+//       sensible attacks) for a 65-75 % Pro vs Club ladder;
+//     * the Beginner's own errors on the balls that undo beginners (`human`);
+//     * between points: `personality` (aiPlayer REACT) and the serve
+//       routine's `routine.bounces` (aiPlayer ROUTINE).
 //   - the levels are a ladder a player can climb, not real-world NTRP gaps:
 //     a beginner is a friendly hitting partner (slow, central, lands ~9 of 10
 //     comfortable balls, loses by being slow and predictable), club is

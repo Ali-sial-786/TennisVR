@@ -609,7 +609,7 @@ export class PlayerBody {
       if (L.type === 'serve') cup = s.t < -STROKES.serve.release ? 1 : 0;
     } else {
       cup = pose.ballInHand ? (this.base.drib.free ? 0.35 : 1) : 0;
-      fist = this.base.fist;
+      fist = this.base.life[0];
     }
     const F = this.offFree;
     const k = this.started ? 1 - Math.exp(-28 * dt) : 1;

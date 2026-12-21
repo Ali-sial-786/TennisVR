@@ -20,6 +20,11 @@
 //   follow-through, recovery toward the bisector, split step timed to the
 //   opponent's contact.
 //
+// Between points (round 6) the pose also carries what the body plays: the
+// serve routine's bounce count (ROUTINE), the point's reaction from the
+// situation and the player's personality (REACT, onPointOver), the
+// breathing load (EXERTION); a waiting receiver shifts its feet (ADJUST).
+//
 // Steady-state update() does not allocate: scratch vectors are module level,
 // the pose, the stroke and the two Action objects are reused (the game must
 // use or copy an Action before the next update). Planning and solving run

@@ -671,8 +671,11 @@ function slumpPose(p, ctx) {
 // The off hand from hanging at the side (u = 0) to raised with the fingers
 // up (u = 1), palm forward: the fingers turn up through the front (a
 // straight blend of "down" and "up" would pass through nothing). Chest
-// frame in _cq; writes p.offHandQuat.
-function offHandRaise(p, u, palmX) {
+// frame in _cq; u and the palm's final x in ARGS[0], ARGS[1] (no double
+// crosses a call: see N in ik.js); writes p.offHandQuat.
+function offHandRaise(p) {
+  const u = ARGS[0];
+  const palmX = ARGS[1];
   const th = Math.PI * u;
   _a.x = 0;
   _a.y = -Math.cos(th);
@@ -722,7 +725,9 @@ function apologyPose(p, ctx) {
   oh.y = -0.58 + (0.1 - -0.58) * up;
   oh.z = 0.06 + (0.26 - 0.06) * up;
   oh.applyQuaternion(_cq).add(_sh);
-  offHandRaise(p, up, 0);
+  ARGS[0] = up;
+  ARGS[1] = 0;
+  offHandRaise(p);
   p.offPole.x = -1;
   p.offPole.y = -0.6 * up - 0.4 * (1 - up);
   p.offPole.z = -0.3 - 0.7 * (1 - up);
@@ -774,7 +779,9 @@ function crowdPose(p, ctx) {
   oh.y = -0.58 + (0.4 + pump - -0.58) * up;
   oh.z = 0.06 + (0.08 - 0.06) * up;
   oh.applyQuaternion(_cq).add(_sh);
-  offHandRaise(p, up, -0.2);
+  ARGS[0] = up;
+  ARGS[1] = -0.2;
+  offHandRaise(p);
   p.offPole.x = -1;
   p.offPole.y = -0.6 * up - 0.4 * (1 - up);
   p.offPole.z = -0.3 - 0.7 * (1 - up);

@@ -969,9 +969,12 @@ export class Presenter {
             const face = e.face || (_lu.subVectors(e.position, rq.position).dot(_lf.set(0, 0, 1).applyQuaternion(rq.quaternion)) < 0 ? -1 : 1);
             this.feel.hitPoints(rq.matrix, face, this._snapAt, this._snapFrom); // (where its drawn approach was taking it, on the bed)
           } else this._snapFrom.copy(this._snapAt);
-          if (e.human && game.nearIsHuman && (e.snap || onStrings)) {
+          // (Easy's real touches with nothing to bring onto the strings, and Assisted's sweep: the hit frame
+          // holds the ball where it met the racket, then it eases onto its way out)
+          const held = !onStrings && !e.snap && !!(e.human && !e.dead && !e.serve && game.nearIsHuman && (feelApplies(game) || game.assist === 'full'));
+          if (e.human && game.nearIsHuman && (e.snap || onStrings || held)) {
             // Easy: draw the ball leaving your strings (SNAP)
-            if (onStrings) this._snap.subVectors(this._snapFrom, game.ball.state.position);
+            if (onStrings || held) this._snap.subVectors(this._snapFrom, game.ball.state.position);
             else this._snap.copy(e.snap);
             const v = e.velocity;
             const sp = v ? v.length() : 0;

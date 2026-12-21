@@ -1514,3 +1514,37 @@ checked against the ITF rulebook or the Fast4 rules.
 - **Only a headset can settle**: glare of the glow and the stars on the
   pancake lenses, whether the night stands are too dim or too bright at
   Quest's contrast, and whether the golden shade edge distracts.
+
+## Round 7: contact feel (docs/dev/reports/easy-mode.md, "Round 7: contact feel")
+
+- **The drawn ball comes onto your strings** (Easy, `src/game/contactFeel.js`):
+  a forecast of Easy's own contact from the racket's screw motion and the
+  ball's prediction, an intercept steering of the drawn ball's offset (30
+  m/s² across its motion, 90 in the last 0.05 s, 60 along; nothing vertical
+  before the bounce), eased back out when no contact comes. The simulation
+  is untouched by it (a seeded run hashes the same with it drawing).
+- **The hit frame** draws the ball on the drawn strings (the bed point
+  nearest where its approach was taking it), never more than 0.3 m from
+  there; the flash and sound there; then the old ease out.
+- **Easy takes the ball where the strings come nearest it** (`C.closest`,
+  waiting ≤ 0.1 s) and your toss only with a racket not moving away from it,
+  waiting ≤ 0.25 s (`C.tossClosing`, `C.tossWait`): Easy only, all other
+  styles and every pinned fingerprint unchanged.
+- **Hit-frame discontinuity** (novice, 22 variants pooled, groundstrokes,
+  p50 / p90 / max): 0.55 / 0.98 / 1.72 → 0.03 / 0.15 / 0.30 m (coach on: 0.04
+  / 0.20 / 0.30); serves 0.56 / 1.01 / 1.40 → 0.05 / 0.30 / 0.30 m. p90 ≤ 0.15
+  m is met by 12 of 22 variants, not by the timing-biased ones, the new
+  chopper / lobber or the serve (see the report). Contact, in and won: no
+  drop beyond noise (base, 8 seeds × 300 points: 94 / 74 → 94 / 75 % coach
+  on, 94 / 73 → 93 / 72 % off).
+- **Also**: Approach + volley with Auto-move (up to the net after the approach
+  ball, held there for the volley), the drill's first-ball instruction shown
+  again after the menu, `tools/shoot.mjs report` waits for the fade, the
+  coach's timing probe reads chops and upward swings (new novice variants
+  `chopper`, `lobber`, `chopperLate`, `lobberLate`), `tools/xr-emu.mjs serve`
+  checks Easy's float contact as Easy places it.
+- **Tests**: `test/contactFeel.test.js` (10).
+- **Only a headset can settle**: whether the bend reads as "onto the racket"
+  or as a magnet; the serve (a swing 0.5-1 m from the float now pulls it at
+  most 0.3 m: no teleport, but ~15 % of serves leave short of the strings);
+  a 200 ms-late player's window hits.

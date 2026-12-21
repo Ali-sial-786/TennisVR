@@ -237,7 +237,8 @@ export const ASSIST = deepFreeze({
       closest: true,
       wait: 0.1,
       tossClosing: 0, // your own floating toss: only a racket head not moving away from it serves it (cos >= this) ...
-      tossWait: 0.25, // ... and it waits up to this long for the strings (it floats: nothing is lost)
+      tossWait: 0.25, // ... and it waits up to this long for the strings (it floats: nothing is lost) ...
+      tossMinSwing: 0.5, // ... and a push toward it at this speed (m/s) serves it (a take-back no longer does: round 7)
       minY: 0.18, // m: the zone reaches down to the shin ...
       overHead: 1.0, // ... and up to this far above the eyes
       // the bunt: no swing, the ball meets the racket (a bigger ball on the head, as Assisted's sweep)

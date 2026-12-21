@@ -419,3 +419,20 @@ most of the gain: late250 wins 55 % (was 56), late200 58 % (was 62).
 5. **The drill's Easy depth** is a deliberate departure from Easy's match
    aim (6.2-1.8 m deep instead of 4-2 m): the short angle needs it. Whether
    a gentle swing landing short feels natural is for the owner.
+
+## Round 7 (docs/dev/reports/easy-mode.md, "Round 7: contact feel")
+
+- **The timing probe and other swing shapes** (weakest point 2 above): each
+  frame keeps the round-6 forward speed and the full speed (when at least 20 %
+  of it is toward the net); a swing is a drive when 60 % of its speed at the
+  full speed's peak is toward the net, and then reads exactly as before;
+  otherwise its full speed's fastest part is its moment. A sideways chopper
+  read −109 ± 175 ms (median ± sd), now −48 ± 102; a 200 ms-late chopper's
+  window moved 19 ms, now 55-80 ms; the drivers (late200: −25 ± 34 ms, shift
+  127 ms) are unchanged. New novice variants `chopper`, `lobber`,
+  `chopperLate`, `lobberLate`.
+- **Approach + volley with Auto-move**: after your approach shot you are
+  carried up to 4.8 m from the net and held there for the ball to volley (it
+  was never fed: Auto-move took the player back each time).
+- **The first-ball instruction** comes back after the menu if the menu cut it
+  short.

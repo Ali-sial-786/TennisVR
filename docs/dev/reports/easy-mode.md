@@ -561,9 +561,9 @@ been tried on a headset.
 | | What it would remove | Done? |
 | --- | --- | --- |
 | (a) the real ball to the racket: Auto-move to *your* contact point | the systematic part of the miss. For the scripted novice it is small: the snap's mean in your body frame is side −0.12 m, up +0.02, ahead −0.03 against a random sd of 0.32 / 0.42 / 0.22 m per axis: **4.6 % of its mean square** (~2 % of the snap). Learnt from contacts it would chase the zone's own bias for a player who aims at the ball (the spot drifts inward 0.12 m a step) | **no**: measured, not worth a change to the carry nobody has felt. Auto-move's target is unchanged in matches |
-| (a') the real ball to the racket: Easy takes it **where the strings come nearest it** (`C.closest`), not where the zone's capsule does; your own toss only by a racket **not moving away from it** (`C.tossClosing`) and it waits up to 0.25 s for the strings (`C.tossWait`) | the part of the miss that is the zone's timing: groundstroke snap p50 / p90 0.49 / 0.92 → 0.47 / 0.91 m; **serve snap 0.60 / 1.06 → 0.49 / 0.89 m**; the robot's overhead serve 1.18 → 0.04 m (round 6 served the float with the take-back's first twitch, a metre under it) | **yes** (Easy only) |
+| (a') the real ball to the racket: Easy takes it **where the strings come nearest it** (`C.closest`), not where the zone's capsule does; your own toss only by a racket **not moving away from it** (`C.tossClosing`), a 0.5 m/s push toward it enough (`C.tossMinSwing`), and it waits up to 0.25 s for the strings (`C.tossWait`) | the part of the miss that is the zone's timing: groundstroke snap p50 / p90 0.49 / 0.92 → 0.47 / 0.91 m; **serve snap 0.60 / 1.06 → 0.49 / 0.89 m**; the robot's overhead serve 1.18 → 0.04 m (round 6 served the float with the take-back's first twitch, a metre under it) | **yes** (Easy only) |
 | (b) anticipatory convergence of the drawn ball | everything a forecast sees coming | **yes**: the main part |
-| (c) homing of the simulated ball | | **no**: (a') + (b) + (d) meet the targets on groundstrokes; what is left (a swing that starts 0.1 s before it takes the ball) no homing could reach either |
+| (c) homing of the simulated ball | | **no**: (a') + (b) + (d) reach the targets for the standard players; what is left (a swing that starts ~0.1 s before it takes the ball, the timing window's late and early hits) is as unforeseeable for a homing ball as for the drawn one |
 | (d) the hit frame | the ball drawn where the racket is not | **yes** |
 
 ### (b) The drawn ball comes onto the strings (`src/game/contactFeel.js`)
@@ -587,7 +587,7 @@ been tried on a headset.
   the minimum-effort intercept (a = 3 ZEM / τ², the end speed free), stepped
   exactly. With no contact ahead it eases back out (critically damped, 14 /
   s). The simulation is untouched.
-- **Bounds** (the brief asked for one and why): across the ball's motion
+- **Bounds**: across the ball's motion
   **30 m/s²** while it is more than 0.12 s from the contact, rising to **90
   m/s²** in its last 0.05 s; along its motion 60 m/s². 30 m/s² is about
   twice a real ball's strongest visible curve (heavy topspin's dip plus
@@ -609,7 +609,27 @@ short of the strings instead of teleporting). The flash and the "pock" are
 there; then it eases onto its true path as before (`SNAP`). While Easy's
 zone waits for the strings, its "touch" sweep no longer grabs the ball
 (`game.js _easyContact`: 11 % of contacts had become bunts in the first
-version).
+version). A real touch with nothing to bring onto the strings (Easy's
+bunt sweep) is held at its contact point for the hit frame too.
+
+**Assisted ('full')**: its contact is a real sweep (an enlarged ball meeting
+the strings), so there is no miss to forecast; what jumped is the
+contact-time window (the ball moved along its path, ≤ 0.18 m, more with the
+coach) and the ball's own reversal over the rest of the frame. The hit frame
+now holds the ball at its contact there as well: novice, 150 points (only
+~15 groundstroke contacts: without Auto-move it reaches few balls),
+0.11 / 0.33 / 0.48 → 0.04 / 0.26 / 0.30 m coach off, 0.30 / 0.54 / 0.62 →
+0.10 / 0.44 / 0.45 m coach on (the rest is the window's jump). Light and
+Simulation: unchanged, physical.
+
+**What the eye sees** (a frame strip, 72 Hz, the head camera turned to the
+forehand contact zone, the robot's swing moved 0.45 m off its ball;
+`scratchpad/shots/r7-contact/strip/{before,after}-strip.png`): before, the
+ball passes beside the racket's tip, jumps onto the tip at the hit frame and
+the flash appears ~0.3 m to the side of the drawn racket (at the strings'
+place at the contact sub-step, the racket drawn at the frame's end); after,
+the ball comes onto the racket's path over the last frames, is drawn on the
+strings at the hit frame and leaves from the face.
 
 ### Numbers
 
@@ -618,21 +638,92 @@ presenter (`scratchpad` script driving `playCell` with a Presenter after
 every step; the round-6 tree, git a32490f, for "before"). Discontinuity at the
 hit frame, m, p50 / p90 / max:
 
-ROUND7_TABLE
+| Variant | ground, coach off: before → after | coach on: before → after | serves (all), after |
+| --- | --- | --- | --- |
+| base | 0.55 / 0.98 / 1.48 → 0.03 / 0.13 / 0.30 | 0.54 / 0.98 / 1.60 → 0.03 / 0.12 / 0.30 | 0.05 / 0.30 / 0.30 |
+| earlyPrep | 0.54 / 0.98 / 1.44 → 0.03 / 0.14 / 0.30 | 0.54 / 0.98 / 1.60 → 0.03 / 0.15 / 0.30 | 0.04 / 0.30 / 0.30 |
+| gripHolder | 0.55 / 0.98 / 1.48 → 0.03 / 0.12 / 0.30 | 0.54 / 0.98 / 1.60 → 0.03 / 0.12 / 0.30 | 0.06 / 0.30 / 0.30 |
+| wrongHand | 0.55 / 0.98 / 1.48 → 0.03 / 0.12 / 0.30 | 0.54 / 0.98 / 1.60 → 0.03 / 0.12 / 0.30 | 0.06 / 0.30 / 0.30 |
+| pusher | 0.48 / 0.83 / 1.35 → 0.03 / 0.10 / 0.30 | 0.47 / 0.82 / 1.58 → 0.03 / 0.11 / 0.30 | 0.12 / 0.30 / 0.30 |
+| driftStick | 0.55 / 0.96 / 1.33 → 0.03 / 0.12 / 0.30 | 0.57 / 1.00 / 1.57 → 0.03 / 0.12 / 0.30 | 0.04 / 0.30 / 0.30 |
+| oneController | 0.56 / 1.01 / 1.35 → 0.03 / 0.14 / 0.30 | 0.54 / 1.01 / 1.60 → 0.03 / 0.11 / 0.30 | 0.03 / 0.30 / 0.30 |
+| consistentlyEarly | 0.52 / 0.86 / 1.31 → 0.03 / 0.09 / 0.30 | 0.52 / 0.90 / 1.60 → 0.03 / 0.10 / 0.30 | 0.03 / 0.30 / 0.30 |
+| consistentlyLate | 0.56 / 1.01 / 1.41 → 0.04 / 0.18 / 0.30 | 0.59 / 1.10 / 1.54 → 0.04 / 0.19 / 0.30 | 0.05 / 0.30 / 0.30 |
+| seated | 0.52 / 0.89 / 1.39 → 0.04 / 0.15 / 0.30 | 0.53 / 0.90 / 1.56 → 0.04 / 0.18 / 0.30 | 0.09 / 0.30 / 0.30 |
+| short | 0.53 / 0.89 / 1.38 → 0.03 / 0.14 / 0.30 | 0.51 / 0.88 / 1.58 → 0.03 / 0.12 / 0.30 | 0.06 / 0.30 / 0.30 |
+| leftHanded | 0.55 / 0.98 / 1.49 → 0.03 / 0.12 / 0.30 | 0.56 / 0.98 / 1.60 → 0.03 / 0.15 / 0.30 | 0.04 / 0.30 / 0.30 |
+| late200 | 0.64 / 1.09 / 1.72 → 0.04 / 0.25 / 0.30 | 0.68 / 1.24 / 1.69 → 0.05 / 0.30 / 0.30 | 0.04 / 0.30 / 0.30 |
+| early200 | 0.55 / 0.96 / 1.34 → 0.03 / 0.11 / 0.30 | 0.58 / 1.08 / 1.65 → 0.03 / 0.18 / 0.30 | 0.05 / 0.30 / 0.30 |
+| late250 | 0.67 / 1.11 / 1.38 → 0.04 / 0.30 / 0.30 | 0.77 / 1.33 / 1.65 → 0.06 / 0.30 / 0.30 | 0.04 / 0.30 / 0.30 |
+| early250 | 0.57 / 0.97 / 1.32 → 0.03 / 0.17 / 0.30 | 0.60 / 1.11 / 1.70 → 0.04 / 0.25 / 0.30 | 0.04 / 0.30 / 0.30 |
+| tiny | 0.62 / 1.09 / 1.48 → 0.04 / 0.13 / 0.30 | 0.65 / 1.13 / 1.65 → 0.04 / 0.15 / 0.30 | 0.07 / 0.30 / 0.30 |
+| slowReact | 0.57 / 0.97 / 1.43 → 0.03 / 0.13 / 0.30 | 0.55 / 0.91 / 1.50 → 0.03 / 0.12 / 0.30 | 0.04 / 0.30 / 0.30 |
+| chopper | – → 0.03 / 0.22 / 0.30 | – → 0.03 / 0.22 / 0.30 | 0.05 / 0.30 / 0.30 |
+| lobber | – → 0.04 / 0.18 / 0.30 | – → 0.04 / 0.15 / 0.30 | 0.05 / 0.30 / 0.30 |
+| chopperLate | – → 0.05 / 0.30 / 0.30 | – → 0.06 / 0.30 / 0.30 | 0.05 / 0.30 / 0.30 |
+| lobberLate | – → 0.05 / 0.30 / 0.30 | – → 0.08 / 0.30 / 0.30 | 0.04 / 0.30 / 0.30 |
+| **all, pooled** | 0.55 / 0.98 / 1.72 → 0.03 / 0.15 / 0.30 | 0.56 / 1.03 / 1.70 → 0.04 / 0.20 / 0.30 | 0.56 / 1.01 / 1.40 → 0.05 / 0.30 / 0.30 |
 
 **Targets**: ≤ 0.15 m p90 and ≤ 0.35 m max. **Max: met for every variant
-and the serve** (0.30-0.35 m). **p90: met for the standard players**
+and the serve** (0.30 m, the step bound). **p90 ≤ 0.15 m: met by 12 of the 22 variants with the coach off and on**
 (base, earlyPrep, gripHolder, wrongHand, pusher, driftStick, oneController,
-consistentlyEarly, short, leftHanded, early200, tiny, slowReact: 0.09-0.14 m
-coach off), **not for the timing-biased and the new swing shapes**
-(consistentlyLate 0.18, early250 0.17, late200 0.25, late250 / chopperLate /
-lobberLate 0.30, chopper 0.22, lobber 0.18), whose contacts come from the
-timing window or from swings that start ~0.1 s before they take the ball,
-and **not for the serve: p90 0.30 m** (median 0.03-0.09 m): most serve
-contacts are made within ~0.1 s of the racket starting to move, too late for
-a forecast; the step bound turns those short of the strings.
+consistentlyEarly, short, leftHanded, tiny, slowReact: 0.09-0.15 m), by
+seated and early200 with the coach off (0.15, 0.11; on 0.18), **not by the
+timing-biased players and the new swing shapes** (consistentlyLate 0.18-0.19,
+early250 0.17-0.25, late200 0.25-0.30, late250 / chopperLate / lobberLate
+0.30, chopper 0.22, lobber 0.15-0.18): their hits come from the timing
+window or from a swing that starts ~0.1 s before it takes the ball, with
+little to forecast. Pooled, groundstrokes 0.03 / 0.15 / 0.30 m (coach off),
+0.04 / 0.20 / 0.30 (on). **The serve misses p90: 0.30 m** (median 0.03-0.12
+m): most serve contacts come within ~0.1 s of the racket starting to move,
+too late for a forecast; the step bound turns those short of the strings.
 
-CONTACT_TABLE
+Contact / in / won, %, before → after (the same runs; contact = swings at
+balls it went for that touched the ball):
+
+| Variant | contact off | in | won off | contact on | won on |
+| --- | --- | --- | --- | --- | --- |
+| base | 93 → 95 | 100 → 100 | 71 → 75 | 95 → 93 | 77 → 69 |
+| earlyPrep | 92 → 93 | 100 → 100 | 69 → 73 | 93 → 95 | 71 → 76 |
+| gripHolder | 93 → 94 | 100 → 100 | 71 → 75 | 95 → 94 | 77 → 76 |
+| wrongHand | 93 → 94 | 100 → 100 | 71 → 75 | 95 → 94 | 77 → 76 |
+| pusher | 94 → 93 | 100 → 100 | 56 → 52 | 95 → 95 | 58 → 57 |
+| driftStick | 95 → 95 | 100 → 100 | 76 → 76 | 94 → 94 | 74 → 75 |
+| oneController | 93 → 95 | 100 → 100 | 69 → 75 | 93 → 94 | 72 → 75 |
+| consistentlyEarly | 96 → 96 | 100 → 100 | 80 → 82 | 98 → 97 | 87 → 85 |
+| consistentlyLate | 92 → 92 | 100 → 100 | 69 → 70 | 93 → 94 | 71 → 73 |
+| seated | 93 → 93 | 100 → 100 | 71 → 71 | 94 → 92 | 73 → 69 |
+| short | 93 → 93 | 100 → 100 | 71 → 71 | 94 → 94 | 73 → 70 |
+| leftHanded | 93 → 94 | 100 → 100 | 73 → 73 | 94 → 94 | 75 → 74 |
+| late200 | 84 → 85 | 100 → 100 | 50 → 51 | 89 → 90 | 58 → 61 |
+| early200 | 95 → 94 | 100 → 100 | 73 → 71 | 97 → 97 | 86 → 82 |
+| late250 | 75 → 78 | 100 → 100 | 23 → 32 | 90 → 88 | 55 → 51 |
+| early250 | 94 → 92 | 100 → 100 | 65 → 63 | 96 → 96 | 79 → 74 |
+| tiny | 86 → 88 | 100 → 100 | 54 → 59 | 89 → 90 | 65 → 61 |
+| slowReact | 93 → 92 | 100 → 100 | 72 → 70 | 94 → 93 | 72 → 73 |
+| chopper | – → 90 | – → 100 | – → 52 | – → 93 | – → 61 |
+| lobber | – → 93 | – → 100 | – → 77 | – → 93 | – → 80 |
+| chopperLate | – → 82 | – → 100 | – → 29 | – → 93 | – → 62 |
+| lobberLate | – → 79 | – → 100 | – → 49 | – → 90 | – → 67 |
+
+(Rows base, pusher, seated and late250 are the final code; the other rows
+were measured before its last three small changes: your own toss served by
+a 0.5 m/s push toward it, the hit frame's bound kept after an eased-out
+offset, a real touch held at its contact for the hit frame. Those rows'
+groundstrokes do not depend on them, as the four re-measured rows show.)
+One seed of 300 points moves "won" by ±4 pp on its own (the sd of a
+difference is ≈ 3.9 pp): base with the coach on reads 77 → 69 % on seed 7,
+so the final code was run on **eight more seeds × 300 points (2,400 points
+a cell): base coach off 94 / 73 % → 93 / 72 %, coach on 94 / 74 % → 94 /
+75 %** (contact / won); on four more seeds × 300: pusher off 95 / 56 → 94 /
+56 %, on 94 / 57 → 95 / 60 %; seated off 93 / 71 → 93 / 70 %. Contact and in never drop by more than 2 pp in any
+cell. The serve: 100 % of service points with no fault, before and after;
+the share of serve swings that touch the float 98 → 99 % (base) and 88 →
+88 % (pusher), re-tosses a service point 0.02 → 0.02 and 0.15 → 0.15.
+`C.tossMinSwing` (0.5 m/s, only toward the float) is what keeps those: with
+the take-back no longer serving, a pusher's 0.8-2 m/s push under Easy's 1
+m/s swing serves through it (79 % without it). On Assisted and Simulation
+nothing changed (the robot's serve contact 2.62 / 2.63 m, as in round 6).
 
 The carry (Auto-move's target is unchanged in a match; base, coach off,
 before → after): metres a ball mean / p90 0.86 / 1.83 → 0.90 / 1.96, peak

@@ -55,6 +55,18 @@
 //   - MissTracker: for each opponent ball, enough of what your racket did to
 //     say why a ball you did not return got past (the session report).
 //
+// Round 7 (docs/dev/reports/easy-mode.md "Round 7: contact feel"):
+//   - C.closest: a ball in the zone is taken where the strings (the head
+//     centre) come nearest it, not at the capsule's own minimum: while they
+//     are still closing at a frame's end it waits (pending), at most C.wait
+//     s (C.tossWait for your toss), the ball staying takeable; the game's
+//     touch sweep stays off meanwhile (the zone owns the ball);
+//   - your own toss (blockOk false) is only served by a head not moving away
+//     from it (C.tossClosing: the take-back's first twitch, a metre under
+//     the float, served it), a push toward it from C.tossMinSwing m/s;
+//   - the drawn ball's convergence onto the strings is the presenter's
+//     (contactFeel.js), which mirrors this test on the racket carried on.
+//
 // The ball's past comes from a ring buffer the game fills after each step
 // (record), its future from game.ballFutureBuffered (the landing prediction,
 // the hanging toss, else its present acceleration; the time in FUTURE_T[0]).
@@ -410,7 +422,7 @@ export class EasyHit {
     // moving away from it: the take-back's first twitch, a metre under the float, served it)
     const p0 = ball.position;
     const closing = blockOk || C.tossClosing === undefined || (p0.x - _hc.x) * _hv.x + (p0.y - _hc.y) * _hv.y + (p0.z - _hc.z) * _hv.z >= C.tossClosing * speed * Math.sqrt((p0.x - _hc.x) * (p0.x - _hc.x) + (p0.y - _hc.y) * (p0.y - _hc.y) + (p0.z - _hc.z) * (p0.z - _hc.z));
-    const now = speed >= C.minSwing && _hv.z * away <= C.backward * speed && (!outBound || deliberate) && closing;
+    const now = speed >= (blockOk || C.tossMinSwing === undefined ? C.minSwing : C.tossMinSwing) && _hv.z * away <= C.backward * speed && (!outBound || deliberate) && closing;
     if (now) {
       if (game.time > this._hotUntil + dt) this._hotV.copy(_hv); // a new swing
       else if (_hv.lengthSq() > this._hotV.lengthSq()) this._hotV.copy(_hv);

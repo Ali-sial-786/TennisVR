@@ -19,31 +19,42 @@
 //             it: when the swing will take the ball, and how far the strings
 //             will then be from it (the miss vector m). A competent swing's m
 //             is a few cm; a clumsy one's up to C.snap. Measured on the
-//             scripted novice: the miss is known to ~5 cm (median) 0.2 s ahead.
+//             scripted novice: the miss is known to 0.07 m (median) 0.18 s
+//             ahead. The zone test mirrors easyHit.js: the strings' closest
+//             approach (C.closest), the timing window (a late swing taken
+//             where the ball is, an early one waiting for its closest
+//             approach), the follow-through, a block, your toss's rules.
 //   converge  the drawn ball is the true ball plus an offset o (nothing else
 //             moves). From FEEL.engage s before the forecast contact, o is
-//             steered to reach m at the frame the hit will be shown (the
-//             minimum-effort intercept: a = 3 ZEM / tau^2, ZEM the miss if o
-//             coasted on), within FEEL.lateral m/s^2 across the ball's motion
-//             and FEEL.along along it: by the hit frame the drawn ball is on
-//             the drawn strings. With no contact ahead (no swing, the swing
-//             stopped, the ball out of reach) o eases back to 0, within the
-//             same bounds: the ball never curves without a cause.
-//   bounds    lateral: FEEL.lateral = 30 m/s^2 (~3 g): a real ball's strongest
-//             visible curve (heavy topspin's dip plus gravity) is ~15-20 m/s^2;
-//             this is about twice that, for at most ~0.3 s, in the last part
-//             of the flight where the eye no longer tracks the ball (players
-//             lose it 0.1-0.2 s before contact: Bahill & LaRitz 1984); it
-//             bends a 12 m/s ball by at most ~0.7 m over 0.22 s, read as the
-//             ball "coming onto the racket", never a swerve far out. Along the
-//             ball's way: FEEL.along = 60 m/s^2, a speed change in depth
-//             (much harder to see than a sideways bend). Before the ball's
-//             bounce the offset has no vertical part (the drawn ball bounces
-//             on the court, never in it) and is at most a few cm.
+//             steered to reach m half a frame after it (about when the frame
+//             that shows the hit is drawn) by the minimum-effort intercept (a
+//             = 3 ZEM / tau^2, ZEM the miss if o coasted on), within the bounds
+//             below: by the hit frame the drawn ball is on the drawn strings.
+//             With no contact ahead (no swing, the swing stopped, the ball out
+//             of reach) o eases back to 0, within the same bounds: the ball
+//             never curves without a cause.
+//   bounds    across the ball's motion FEEL.lateral = 30 m/s^2 (~3 g): a real
+//             ball's strongest visible curve (heavy topspin's dip plus
+//             gravity) is ~15-20 m/s^2; this is about twice that, for at most
+//             ~0.3 s; it bends a 12 m/s ball at most ~0.7 m over 0.22 s, read
+//             as the ball "coming onto the racket", never a swerve far out. In
+//             the last FEEL.endT s (0.12 -> 0.05) it rises to FEEL.lateralEnd =
+//             90 m/s^2: the ball is then within ~1.5 m, crossing the view at
+//             200-700 deg/s, far beyond what the eye can follow (players lose
+//             it 0.1-0.2 s before contact: Bahill & LaRitz 1984): a bend there
+//             is not seen as a curve, a jump is. Along the ball's way FEEL.along
+//             = 60 m/s^2, a speed change in depth (much harder to see than a
+//             sideways bend). Before the ball's bounce the offset has no
+//             vertical part (the drawn ball bounces on the court, never in it)
+//             and at most FEEL.bounceY horizontally (on its mark).
 //
-// The hit frame itself (presenter): the ball is drawn ON the drawn strings
-// (the racket's pose at that frame, the sweet spot on the face that met it),
-// then eases onto its true outgoing path as before (presenter SNAP).
+// The hit frame itself (presenter, hitPoints): the ball is drawn ON the drawn
+// strings (the racket's pose at that frame, the face that met it), at the
+// point of the bed (within FEEL.bed of its centre) nearest where its drawn
+// approach was taking it, but never more than FEEL.jump from there: a miss
+// the forecast never saw (a swing that starts ~0.1 s before it takes the
+// ball) turns short of the strings rather than teleporting. Then it eases
+// onto its true outgoing path as before (presenter SNAP).
 //
 // Numbers only per frame: the forecast and the offset live in Float64Arrays;
 // nothing allocates, no double crosses a call (V8 boxes one it does not
@@ -206,14 +217,18 @@ export class ContactFeel {
     this.counts.short = (this.counts.short || 0) + 1;
   }
 
-  // Forget the offset (a hit, a new ball, nothing in play).
+  // Forget the offset (a hit, a new ball, nothing in play) and the drawn ball's history.
   reset() {
+    this._clearOffset();
+    this.d[6] = 0;
+  }
+
+  _clearOffset() {
     const f = this.f;
     for (let i = 0; i < 6; i++) f[F_OX + i] = 0;
     f[F_ON] = 0;
     f[F_FOUND] = 0;
     f[F_LAST] = -1;
-    this.d[6] = 0;
   }
 
   // The offset into out (a Vector3: field writes).
@@ -254,7 +269,7 @@ export class ContactFeel {
       const o2 = f[F_OX] * f[F_OX] + f[F_OX + 1] * f[F_OX + 1] + f[F_OX + 2] * f[F_OX + 2];
       const v2 = f[F_VX] * f[F_VX] + f[F_VX + 1] * f[F_VX + 1] + f[F_VX + 2] * f[F_VX + 2];
       if (o2 < 1e-6 && v2 < 1e-4) {
-        this.reset();
+        this._clearOffset(); // (not reset(): the drawn ball's history stays, the hit frame bounds its step by it)
         this.counts.released++;
       }
     }
@@ -497,7 +512,7 @@ export class ContactFeel {
       // a swing then (the head's body velocity carried on), or its follow-through
       this._turn();
       const sp = Math.sqrt(Q[18] * Q[18] + Q[19] * Q[19] + Q[20] * Q[20]);
-      let swingNow = sp >= C.minSwing && Q[20] <= C.backward * sp && (!out || (sp >= C.deliberate && -Q[20] >= 0.5 * sp));
+      let swingNow = sp >= (toss && C.tossMinSwing !== undefined ? C.tossMinSwing : C.minSwing) && Q[20] <= C.backward * sp && (!out || (sp >= C.deliberate && -Q[20] >= 0.5 * sp));
       if (swingNow && toss && C.tossClosing !== undefined) {
         // (your own toss: a head not moving away from it: easyHit.js C.tossClosing)
         const tx = G[G_BX] - Q[6];

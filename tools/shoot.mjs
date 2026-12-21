@@ -263,7 +263,9 @@ const SCENARIOS = {
     for (const surface of ['hard', 'clay', 'grass']) {
       const { page, problems } = await open(browser, `/?nopanel&debug&robot=1&fp=1&seed=5&server=near&surface=${surface}`);
       if (surface === 'hard') {
-        await freezeOn(page, `(e, g) => e.type === 'toss' && e.by === 'near'`, 90000);
+        // the robot's first toss can come before this listener is in on a slow machine; the next
+        // one is a whole point away, and a point on Easy can be a long rally
+        await freezeOn(page, `(e, g) => e.type === 'toss' && e.by === 'near'`, 240000);
         await resume(page);
         await waitFor(page, `(t) => t.game.state === 'toss' && t.game.ball.state.velocity.y < 1.5`, 30000);
         await page.evaluate(() => (window.__tvr.game.paused = true));

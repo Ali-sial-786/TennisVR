@@ -11,6 +11,8 @@ import { Scoreboard, BAND_ROWS } from '../src/ui/scoreboard.js';
 import { SessionStats } from '../src/app/sessionStats.js';
 import { Diagnostics } from '../src/game/diag.js';
 import { buildReport, LINE_CHARS, ROW_CHARS } from '../src/ui/sessionReport.js';
+import { spawnSync } from 'node:child_process';
+import { ALLOC_FLAGS } from './helpers/allocFlags.js';
 
 installFakeDom();
 
@@ -209,11 +211,33 @@ test('the frame CPU time p95 and the graphics tiers reach the Session report; FR
   assert.equal(e.cpuQuantile(0.95), null);
 });
 
-test('SessionStats.cpu() allocates nothing', () => {
-  const s = new SessionStats(null);
-  for (let i = 0; i < 20000; i++) s.cpu((i % 50) * 0.3);
-  const before = process.memoryUsage().heapUsed;
-  for (let i = 0; i < 200000; i++) s.cpu((i % 50) * 0.3);
-  const grew = process.memoryUsage().heapUsed - before;
-  assert.ok(grew < 200000, `${grew} B for 200k calls`);
+test('SessionStats.cpu() and XRInput.update without reading the aim allocate nothing', () => {
+  // (a child with ALLOC_FLAGS: no background compiler or GC, so the reading does not depend on the machine's load)
+  const script = `
+    const { SessionStats } = await import('./src/app/sessionStats.js');
+    const { XRInput } = await import('./src/player/xrInput.js');
+    const s = new SessionStats(null);
+    const pose = { transform: { position: { x: 0, y: 1, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } }, emulatedPosition: false };
+    const pad = () => ({ axes: [0, 0, 0, 0], buttons: Array.from({ length: 7 }, () => ({ pressed: false, value: 0, touched: false })) });
+    const src = (h) => ({ handedness: h, targetRayMode: 'tracked-pointer', profiles: [], gamepad: pad(), gripSpace: {}, targetRaySpace: {} });
+    const frame = { session: { inputSources: [src('left'), src('right')] }, getPose: () => pose, getViewerPose: () => pose };
+    const input = new XRInput();
+    const ref = {};
+    const step = (i) => { s.cpu((i % 50) * 0.3); input.update(frame, ref, 1 / 72); };
+    for (let i = 0; i < 30000; i++) step(i);
+    const b = process.binding('v8'); const buf = b.heapStatisticsBuffer, I = b.kUsedHeapSizeIndex, upd = b.updateHeapStatisticsBuffer;
+    let best = Infinity;
+    for (let k = 0; k < 3; k++) {
+      gc(); upd(); const h0 = buf[I];
+      for (let i = 0; i < 50000; i++) step(i);
+      upd(); const h1 = buf[I];
+      if (h1 >= h0) best = Math.min(best, (h1 - h0) / 50000);
+    }
+    console.log(JSON.stringify({ perFrame: best }));
+  `;
+  const r = spawnSync(process.execPath, [...ALLOC_FLAGS, '--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const { perFrame } = JSON.parse(r.stdout.trim().split('\n').pop());
+  // (measured 0 B; this harness reads no aim and gives the dt, so the rests' learning boxes nothing)
+  assert.ok(perFrame < 8, `${perFrame.toFixed(2)} B per frame`);
 });

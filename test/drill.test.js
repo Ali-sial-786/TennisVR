@@ -191,7 +191,8 @@ test('Serve practice: the box\'s targets (wide / body / T) score your serves the
   const dt = 1 / 72;
   let scored = 0;
   const kinds = {};
-  for (let i = 0; i < 72 * 240; i++) {
+  // (the receiver returns serves and the point plays on: a handful of serves in 5 minutes)
+  for (let i = 0; i < 72 * 300; i++) {
     const xr = robot.update(dt, game, shell);
     const inp = shell.update(dt, xr, game);
     const from = game.events.length;
@@ -206,7 +207,7 @@ test('Serve practice: the box\'s targets (wide / body / T) score your serves the
     }
     game.events.length = 0;
   }
-  assert.ok(scored >= 8, `${scored} serves scored ${JSON.stringify(kinds)}`);
+  assert.ok(scored >= 4, `${scored} serves scored ${JSON.stringify(kinds)}`);
   assert.ok((kinds.target || 0) + (kinds.in || 0) >= scored * 0.8);
   assert.equal(game.drill.zones.length, 3);
   assert.match(game.board.info, /Target (wide|body|T)/);

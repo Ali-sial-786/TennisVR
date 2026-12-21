@@ -801,7 +801,7 @@ function kneesPose(p, ctx) {
     // the hitting hand on the thigh (body space), the racket forward and out
     _c.x = 0.17;
     _c.y = 0.6;
-    _c.z = 0.3;
+    _c.z = 0.24;
     N[0] = k;
     vLerp(p.racketPos, _c);
     _a.set(0.45, -0.5, 0.74);
@@ -820,7 +820,7 @@ function kneesPose(p, ctx) {
     // the off hand flat on the other thigh
     _c.x = -0.15;
     _c.y = 0.62;
-    _c.z = 0.3;
+    _c.z = 0.24;
     N[0] = k;
     vLerp(p.offHandPos, _c);
     _a.set(0.05, -0.55, 1);

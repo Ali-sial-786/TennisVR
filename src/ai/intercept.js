@@ -45,6 +45,11 @@ export function slideShare(slide, v) {
   return u >= 1 ? 0 : 1 - u;
 }
 const MIN_WINDUP = 0.12; // s of preparation the shortest stroke still needs
+// m: the most a smash reaches beyond its contact point: a lunge
+// (BODY.maxStretch), never a full stretch - it is jumped for, and a
+// full-stretch overhead put the ball 0.49 m out, beyond what the body's arm
+// could reach (round 6, characterMotion.test.js)
+export const OVERHEAD_REACH = 0.45;
 // s-equivalent extra discomfort of a ball met at the full stretch (profile
 // reach) on top of a full lunge's: a get, chosen only when nothing else is
 const STRETCH_FULL = 2.6;
@@ -262,10 +267,12 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         const dist = hypot2(dx, dz);
         timeToReachInto(P, Vp, _T.set(fx, 0, fz), _lim, true, _ttr);
         const tBal = _ttr[0];
-        // run without stopping, to within a full stretch of the spot
+        // run without stopping, to within a full stretch of the spot (a
+        // smash is jumped for: no stretch beyond OVERHEAD_REACH)
+        const rT = type === 'overhead' && rNow > OVERHEAD_REACH ? OVERHEAD_REACH : rNow;
         let tReach = 0;
-        if (dist > rNow) {
-          const r = (dist - rNow) / dist;
+        if (dist > rT) {
+          const r = (dist - rT) / dist;
           timeToReachInto(P, Vp, _T.set(P.x + dx * r, 0, P.z + dz * r), _lim, false, _ttr);
           tReach = _ttr[0];
         }
@@ -287,7 +294,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
             _chase.valid = true;
             _chase.feasible = false;
             _chase.deficit = deficit;
-            _chase.stretch = rNow;
+            _chase.stretch = rT;
             _chase.runFrac = 1;
             _chase.vArr = V;
             _chase.gated = false;
@@ -300,7 +307,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         const vToward = dist > 1e-6 ? (Vp.x * dx + Vp.z * dz) / dist : 0;
         if (dist > 0) {
           const cov = coverable(vToward, avail, V, A);
-          stretch = Math.min(rNow, Math.max(0, dist - cov));
+          stretch = Math.min(rT, Math.max(0, dist - cov));
         }
         // feet speed at contact (0 when it can stop there in time): the legs
         // brake as late as they can (movement.steer), so this is the least

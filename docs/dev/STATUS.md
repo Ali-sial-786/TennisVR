@@ -1337,3 +1337,44 @@ Nothing tried on a headset.
   onto the strings) has never been seen; the probe's swing model is the
   scripted arc's; late250 sits at the 88 % line; the drill's Easy depth
   differs from a match's.
+
+## Round 6: performance III (docs/dev/reports/performance.md, "Round 6")
+
+Nothing tried on a headset. A/B against 5a6e73a plus only this pass's changes.
+
+- **XR pose garbage**: one viewer pose a frame, shared with three
+  (`src/app/viewerPoseShare.js`), and a hand's `aim` read only when
+  something reads it (`src/player/xrInput.js`): runtime calls a frame with
+  the menu closed 2 + 4 -> 1 + 2; sampled garbage under them 16.5 -> 8.5 KB
+  a frame (XRInput's part 11.5 -> 3.1 KB). Same values (tests).
+- **In play**: the session's one link was the emulator's layers polyfill,
+  not the game (now counted apart; the game's: 0). The scoreboard goes up
+  in 64-row bands of what changed, one a frame, between points, mipmaps
+  once at the end (GPU bytes identical). xr-emu now fails on any upload in
+  a live rally or toss but the speed display and three's bone texture.
+- **Logic**: measured as the per-frame minimum over 3 identical runs, no
+  game.step frame is over 1 ms at 72 Hz (round 4's were load noise). At
+  90 Hz the AI's slices get 0.9 of the 72 Hz budget (was all of it):
+  Beginner frames over 0.4 ms 130 -> 40, nothing at 72 Hz changes
+  (fingerprints pinned at 5a6e73a pass). Left: your contact frame
+  (0.45-0.9 ms: the assist's solve, and the AI's in/out flight that its
+  random draw needs: moving it is a behaviour change, AI owner's call).
+- **Multiview**: not in three r187's WebGLRenderer / WebXRManager (only in
+  the node-material WebGPURenderer); no setting added (file:line in the report).
+- **GPU per tier** (counts): 30 draws and 224k triangles both eyes (142k
+  on the lighter venue), 48 / 36 MB of textures; 766 / 515 / 426 Mpx a
+  second at Quality / Balanced / Performance; MSAA 4x; foveation 0.5 / 1 /
+  1. Nothing changed (stills pixel-identical). Unknown until a headset:
+  whether the MSAA resolves on the tile or through a blit (+272 MB at
+  Quality).
+- **Governor**: 1 s windows (a sustained miss steps in 1-3 s, was 5-7.5 s),
+  the rate at once and the foveation between points, 4 s warm-up;
+  `frame.p95` (frame CPU time) and `gfx.tier` in the diagnostics; FRAMES
+  row "72 Hz · late 1 % · CPU 9 ms · Q>B" (EYES moves to PADS); a GRAPHICS
+  line on the landing page's copy of the report.
+- **Startup**: steps with a progress line in the Enter VR slot; async
+  shader compile where the browser has KHR_parallel_shader_compile; sound
+  synthesis never in a rally. Same totals on this machine.
+- **For the owner, from a headset**: the landing page's report after a
+  session: FRAMES (rate, late %, CPU p95, tiers) and GRAPHICS (layer size,
+  "MSAA 4 on tile" or "blit", "depth out", foveation).

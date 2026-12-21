@@ -194,7 +194,7 @@ const BASE = {
     defLob: 0, // a defensive lob when pushed wide and deep (chance)
     paceComfort: 50, // km/h of the ball AT CONTACT before its pace becomes pressure
     // --- execution error (1 sd in neutral conditions)
-    err: { dir: 3.15, elev: 1.4, speed: 0.072, spin: 0.14 },
+    err: { dir: 3.25, elev: 1.45, speed: 0.075, spin: 0.14 },
     neutralErr: 0.085, // calibration target: per-shot error on a comfortable neutral ball
     pressureGain: 0.8,
     errSplit: null, // {dir, elev, speed}: x pressureGain for each (null: all the same)
@@ -214,11 +214,12 @@ const BASE = {
     //   impatience: the chances grow with the rally (a beginner loses
     //     patience against a player who sends everything back)
     human: {
-      short: { depth: 5.0, y: 0.6, p: 0.05, elev: 5, speed: 0.92 },
-      floater: { kmh: 45, y: 1.3, p: 0.05, elev: 3.5, speed: 1.12 },
-      sitter: { kmh: 40, depth: 3.0, y: [0.75, 1.3], p: 0.02 },
-      slow: { depth: 5.5, wide: 2.6, delay: 0.03 },
-      impatience: { from: 4, per: 0.4 }, // x (1 + per) for each own rally hit beyond `from`
+      soft: 70, // km/h: a floater or a sitter is a softly struck ball (a heavy topspin ball that only sits up off the bounce is not)
+      short: { depth: 5.0, y: 0.6, p: 0.03, elev: 5, speed: 0.92 },
+      floater: { kmh: 45, y: 1.3, p: 0.06, elev: 3.5, speed: 1.12 },
+      sitter: { kmh: 40, depth: 3.0, y: [0.75, 1.3], p: 0.03 },
+      slow: { depth: 5.5, wide: 2.6, delay: 0.02 },
+      impatience: { from: 4, per: 0.5 }, // x (1 + per) for each own rally hit beyond `from`
     },
     // --- serve
     serve: {
@@ -267,7 +268,7 @@ const BASE = {
     recoverSpeed: 0.9,
     positioning: 0.88,
     angle: 7.5,
-    baseDepth: 1.4,
+    baseDepth: 1.6,
     maxBehind: 2.6,
     returnDepth: [2.0, 0.45],
     split: { prob: 0.85, sd: 0.06, bias: 0.02 },
@@ -294,7 +295,7 @@ const BASE = {
       lob: { speed: [62, 6], spin: [1100, 300] },
       drop: { speed: [44, 4], spin: [-1500, 300] },
     },
-    depth: [2.2, 4.2],
+    depth: [2.6, 4.8],
     sideMargin: [1.5, 2.3],
     dirs: [0.72, 0.14, 0.14],
     defendDirs: [0.8, 0.04, 0.16],
@@ -335,13 +336,13 @@ const BASE = {
       first: {
         inPct: 0.62,
         types: { flat: 0.65, slice: 0.35 },
-        speed: { flat: [156, 7], slice: [142, 6] },
+        speed: { flat: [150, 7], slice: [137, 6] },
         spin: { flat: 1000, slice: 1800 },
         depth: [0.45, 1.35],
         side: [0.4, 0.95],
         dirs: [0.45, 0.17, 0.38],
         minClear: 0.06,
-        err: { dir: 1.84, elev: 0.91, speed: 0.035, spin: 0.12 },
+        err: { dir: 1.9, elev: 0.95, speed: 0.036, spin: 0.12 },
       },
       second: {
         inPct: 0.95,
@@ -411,7 +412,7 @@ const BASE = {
     awayPressure: 0.3,
     attackDepth: 5.0,
     sitterRate: 0.2,
-    risk: 0.75,
+    risk: 0.55,
     stepIn: 0.4,
     riseCost: 0.7,
     holdBase: 0.04,
@@ -424,7 +425,7 @@ const BASE = {
     approachDepth: 5.0,
     approachSpeed: 1.05,
     netDepth: 2.9,
-    netRush: 0.16,
+    netRush: 0.18,
     serveVolley: 0.05,
     dropRate: 0.12,
     dropBehind: 0.7,
@@ -584,7 +585,7 @@ const BASE = {
 // exchanges and played faster than grass).
 export const SURFACE_STYLE = Object.freeze({
   hard: Object.freeze({ baseDepth: 0, returnDepth: 0, maxBehind: 0, speed: 1, spin: 1, sliceRate: 1, netRush: 1, serveVolley: 1, dropRate: 1, slide: 0, weak: 1 }),
-  clay: Object.freeze({ baseDepth: 0.9, returnDepth: 0.7, maxBehind: 1.2, speed: 0.97, spin: 1.1, sliceRate: 0.9, netRush: 0.6, serveVolley: 0.3, dropRate: 1.8, slide: 1, weak: 0.6 }),
+  clay: Object.freeze({ baseDepth: 0.9, returnDepth: 0.7, maxBehind: 1.2, speed: 0.94, spin: 1.15, sliceRate: 0.9, netRush: 0.6, serveVolley: 0.3, dropRate: 1.8, slide: 1, weak: 0.6 }),
   grass: Object.freeze({ baseDepth: -0.3, returnDepth: -0.4, maxBehind: -0.4, speed: 1.0, spin: 0.9, sliceRate: 1.7, netRush: 1.4, serveVolley: 3, dropRate: 0.7, slide: 0, weak: 1 }),
 });
 
@@ -624,7 +625,7 @@ export const FEEDING = Object.freeze({
   height: 0.95, // ... at this height (between knee and chest)
   margin: 1.1, // the bounce at least this far inside the lines
   minClear: 0.6, // net clearance of a feed
-  errScale: 0.4, // of the Beginner's execution error: it aims with care (its misses come under pressure, and on the balls that undo beginners: BASE.rookie.human)
+  errScale: 0.45, // of the Beginner's execution error: it aims with care (its misses come under pressure, and on the balls that undo beginners: BASE.rookie.human)
   serve: {
     speed: [[77, 4], [73, 3]], // km/h, first / second serve (the slow end of 70-95: more time to return it)
     spin: 900, // rpm, mostly topspin: it dips into the box

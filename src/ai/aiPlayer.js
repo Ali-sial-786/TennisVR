@@ -49,7 +49,7 @@ import { spinComponents } from '../physics/flight.js';
 import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
 import { resolveProfile, surfaceId, COOPERATIVE, FEEDING } from './profiles.js';
 import { steer, makeSteer, clampTarget, timeToReachInto, BRAKE_USE } from './movement.js';
-import { planIntercept, makePlan, judgeLanding, heightNorm, stretchLimit, slideShare } from './intercept.js';
+import { planIntercept, makePlan, judgeLanding, heightNorm, stretchLimit, slideShare, OVERHEAD_REACH } from './intercept.js';
 import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, tilt, pressureOf, ambitionOf, aimOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
 import { servePosition, returnPosition, recoveryPosition, estimateOpponentContact, netYaw, wrapAngle, yawToward } from './tactics.js';
 import { gauss, drawPair, uniformPair } from './random.js';
@@ -452,6 +452,7 @@ export class AIPlayer {
     const t0 = Number.isFinite(time) ? time : this.time;
     this._predictFrom(state, t0);
     this._hitX = state.position.x; // where the striker made contact (for the read)
+    this._launchKmh = kmh(state.velocity.length()); // how hard it was struck (prof.human: a soft ball)
     this._predBy = by;
     this._predServe = !!serve;
     if (by === this.side) this._onOwnShot(t0);
@@ -1453,7 +1454,8 @@ export class AIPlayer {
     contactPointFor(s.type, pose.position, pose.yaw, this.handed, B.y, _r);
     const reach = hypot2(_r.x - B.x, _r.z - B.z);
     // (a full stretch needs time to move: intercept.stretchLimit)
-    const rMax = this._reachMax > BODY.maxStretch ? stretchLimit(this.prof.reach, this._contactT - this._reactAt) : BODY.maxStretch;
+    let rMax = this._reachMax > BODY.maxStretch ? stretchLimit(this.prof.reach, this._contactT - this._reactAt) : BODY.maxStretch;
+    if (s.type === 'overhead' && rMax > OVERHEAD_REACH) rMax = OVERHEAD_REACH;
     if (reach > rMax) return this._miss('out-of-reach');
     const c = BODY.contact[s.type];
     if (B.y < c.minY - 0.1 || B.y > c.maxY + 0.15) return this._miss('height');
@@ -1481,20 +1483,20 @@ export class AIPlayer {
     pr.incomingKmh = kmh(ctx.ball.velocity.length());
     pr.volley = s.type === 'forehandVolley' || s.type === 'backhandVolley';
     pr.ret = this._predServe;
+    // (a practice or feeding ball goes for nothing: none of the ambition)
+    const coop = this.cooperative || this._feedHit;
+    const plays = !coop && !this.feeding;
     // (a lob or a drop shot is a touch shot: its pace is whatever carries it
     // there, not ambition; a volley or a smash is aimed at the open court,
     // not a line - their pressure is their own)
     const touch = it.kind === 'lob' || it.kind === 'drop';
-    pr.speed = touch ? 0 : nom.speed;
     pr.meanSpeed = Math.max(10, it.meanSpeed);
-    pr.margin = pr.volley || s.type === 'overhead' ? 9 : it.margin;
+    pr.speed = touch || !plays ? 0 : pr.meanSpeed * it.boost;
+    pr.margin = pr.volley || s.type === 'overhead' || !plays ? 9 : it.margin;
     // what the shot goes for beyond the pace and the line (shotMaker
     // AMBITION; round 6): the change of direction - the angle between the
     // ball sent back the way it came and this one -, a ball taken on the
     // rise, an attack off a low ball
-    // (a practice or feeding ball goes for nothing: none of it)
-    const coop = this.cooperative || this._feedHit;
-    const plays = !coop && !this.feeding;
     const vi = ctx.ball.velocity;
     const vo = nom.velocity;
     const dot = -(vi.x * vo.x + vi.z * vo.z);
@@ -1562,10 +1564,10 @@ export class AIPlayer {
     if (depth >= H.short.depth && B.y < H.short.y) {
       pE = H.short.p;
       kind = 1;
-    } else if (kmhIn < H.floater.kmh && B.y > H.floater.y) {
+    } else if (this._launchKmh < H.soft && kmhIn < H.floater.kmh && B.y > H.floater.y) {
       pE = H.floater.p;
       kind = 2;
-    } else if (kmhIn < H.sitter.kmh && depth >= H.sitter.depth && B.y > H.sitter.y[0] && B.y < H.sitter.y[1]) {
+    } else if (this._launchKmh < H.soft && kmhIn < H.sitter.kmh && depth >= H.sitter.depth && B.y > H.sitter.y[0] && B.y < H.sitter.y[1]) {
       pE = H.sitter.p;
       kind = 3;
     }

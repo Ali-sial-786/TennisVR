@@ -51,6 +51,7 @@ export function makeIntent() {
     netRush: false,
     press: 0, // extra execution pressure of this kind of shot (a pass threads a narrow gap)
     build: '', // constructing the point (prof.construct): 'angle', 'open' or ''
+    boost: 1, // pace this shot chose above the player's normal ball (attack, approach, risk: x), for AMBITION
     zone: new THREE.Vector3(), // cooperative: where the partner should meet the ball
     serveType: 'flat',
     serveDir: 0,
@@ -155,6 +156,7 @@ export function chooseIntent(s, intent) {
   intent.netRush = false;
   intent.press = 0;
   intent.build = '';
+  intent.boost = 1;
   if (s.cooperative) return coopIntent(s, intent);
   if (s.feeding) return feedIntent(s, intent);
 
@@ -223,6 +225,7 @@ export function chooseIntent(s, intent) {
       depth = uniformPair(rng, [0.8, 2.4]);
       margin = uniformPair(rng, prof.sideMargin);
       speedK *= prof.approachSpeed;
+      intent.boost *= prof.approachSpeed;
       minClear = stroke === 'slice' ? 0.2 : 0.3;
       maxClear = 1.6;
       break;
@@ -231,6 +234,7 @@ export function chooseIntent(s, intent) {
       depth = uniformPair(rng, prof.attackLand || ATTACK_LAND);
       margin = uniformPair(rng, prof.attackMargin);
       speedK *= prof.attackSpeed;
+      intent.boost *= prof.attackSpeed;
       spinR *= stroke === 'slice' ? 1 : 0.85;
       minClear = 0.2;
       maxClear = 1.4;
@@ -309,6 +313,7 @@ export function chooseIntent(s, intent) {
   if (kind === 'neutral' && prof.risk > 0 && pressure < RISK_CALM) {
     const r = prof.risk * (1 - pressure / RISK_CALM);
     speedK *= 1 + RISK.speed * r;
+    intent.boost *= 1 + RISK.speed * r;
     depth = Math.max(RISK.minDepth, depth - RISK.depth * r);
   }
   // stretched / on the run / late: less pace, more margin, safer direction
@@ -624,12 +629,14 @@ export function pressureOf(prof, p) {
 }
 
 // The share of pressureOf a player puts on itself by what it went for (an
-// error that comes from it is unforced): more pace than its normal ball, a
+// error that comes from it is unforced): more pace than its normal ball
+// (p.speed / p.meanSpeed: the pace the shot CHOSE above the table - an
+// attack, going for more - not the draw's spread round it), a
 // line, and (round 6) a change of direction (p.dirChange: 0 = the ball sent
 // back the way it came, 1 = ~23 deg off that line, e.g. down the line off a
 // cross-court ball), a ball taken on the rise (p.rise 0..1) and an attack
 // off a low ball (p.lowAttack 0..1). Missing fields count as 0.
-export const AMBITION = { pace: 1.5, line: 0.6, lineFrom: 1.5, dirChange: 0.8, rise: 0.35, lowAttack: 0.5 };
+export const AMBITION = { pace: 2.4, line: 0.6, lineFrom: 1.5, dirChange: 0.8, rise: 0.35, lowAttack: 0.5 };
 export function ambitionOf(p) {
   const A = AMBITION;
   return A.pace * Math.max(0, p.speed / p.meanSpeed - 1) + aimOf(p) + A.rise * (p.rise || 0) + A.lowAttack * (p.lowAttack || 0);

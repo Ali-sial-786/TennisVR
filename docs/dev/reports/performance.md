@@ -668,3 +668,367 @@ Files changed this pass: `src/game/game.js`, `src/character/bodyMesh.js`,
 `src/world/marks.js`, `src/world/world.js` (a comment),
 `src/main.js`, `test/venueCrowd.test.js` (marks.js makes 1 material),
 `test/assist.test.js` (fingerprints).
+
+# Round 6: performance III
+
+Scope: the seven leads the round-4 pass left: the XR pose garbage, the
+in-play uploads and links, the AI's logic spikes, stereo (multiview), the
+GPU budget per tier, the governor, and startup. Nobody has a headset, so
+every number here is from this machine (Node, or headless Chromium with
+software GL and Meta's emulated Quest 3, iwer); the last part lists what
+only a headset can settle.
+
+How it was measured: every A/B is the tree as this round began (`5a6e73a`)
+against that tree plus only this pass's changes, served side by side (two
+dev servers), so the other workers' round-6 changes (coach, drills, AI
+tuning) are in neither. The machine ran other workers' tests, emulators and
+browsers at a load average of 3-10 the whole time, so wall-clock numbers
+alternate before / after and count-based measures (calls, bytes, uploads,
+pixels) carry the conclusions. Scratch tools (session scratchpad
+`r6perf/tools/`): `stepmin.mjs` (game.step per frame, the minimum over 3
+identical seeded runs: preemption and GC hit different frames in different
+runs, so the per-frame minimum is the frame's own cost), `jobs.mjs` (the AI's
+solve jobs), `r6probe.mjs` (XR calls, heap, uploads, links in an emulated
+session), `earlyvr.mjs` (a session forced at the first frame, with link
+stacks), `boardcheck.mjs` (scoreboard GPU bytes), `still.mjs` (pixel stills),
+`gpucount.mjs` (per-venue counts), `startup.mjs` (built dist).
+
+## 1. XR pose garbage (`src/app/viewerPoseShare.js`, `src/player/xrInput.js`, `src/main.js`)
+
+Every `getPose` / `getViewerPose` makes the runtime build new pose objects.
+Per frame, XRInput asked for a second viewer pose (three already asks for
+one) and for both target-ray poses whatever the frame needed.
+
+- **One viewer pose a frame.** three keeps its pose to itself, so
+  `viewerPoseShare.js` wraps `getViewerPose` once on the frame's prototype:
+  a second call on the same frame object with the same space returns the
+  pose the first call got. `main.js` calls `frameStart(frame)` at the top of
+  its XR frame callback and `frameEnd()` at the end, which forgets it (a
+  runtime that reused one XRFrame object would still get a fresh pose each
+  frame). The values are the runtime's own: XRInput is unchanged.
+- **The aim pose on demand.** A hand's `aim` (the target ray: the menu's
+  laser, the 'hand' movement direction, the report's once-a-second sample)
+  is now a getter that reads the pose from the frame the first time it is
+  read in that frame (`XRInput._readAim`); every reader runs inside the XR
+  frame callback, so the values are those an eager read gave (checked in
+  `test/perfRound6.test.js`). With the menu closed nobody reads it.
+
+| per frame, menu closed (emulated runtime) | before | after |
+|---|---|---|
+| `getViewerPose` calls | 2.00 | 1.00 |
+| `getPose` calls by the app | 4.00 | 2.00 (the two grips) |
+| sampled allocation under the XR calls | 16.5 / 16.6 KB | 8.4 / 8.5 KB |
+| ... of which under XRInput | 11.3 / 11.6 KB | 3.2 / 3.1 KB |
+| all sampled allocation (with the probe's own wrappers) | 75.6 / 70.1 KB | 62.5 / 65.7 KB |
+
+(two runs each; heap sampling at 256 B including collected objects.)
+`tools/xr-emu.mjs --only play` now asserts at most one viewer pose and, with
+the menu closed, two `getPose` calls a frame (it measured 1.00 and 2.00).
+
+## 2. Uploads and links in play
+
+**The link at the session's second frame is not the game's.** A session
+forced at the very first frame (`earlyvr.mjs`, with a stack captured at
+`linkProgram`) shows it comes from `new ProjectionRenderer` in the
+injected layers polyfill: Meta's polyfill compiles its own blit program
+for the emulated XRProjectionLayer. Quest Browser has native layers, so a
+headset has no such program; `renderer.info.programs` stays at 23. The
+emulator now counts links by who made them; since Enter VR: **0 by the
+game, 1 by the polyfill** (asserted).
+
+**The scoreboard goes up in bands** (`src/ui/scoreboard.js`,
+`src/game/presenter.js`). A board change was one 1024 x 512 texImage2D
+(2 MB plus mipmaps) in one frame, between points (pointOver or ready).
+Now, after its first upload, a repaint queues only the part that changed
+(the player rows, canvas rows 0-336, or the info strip, 336-512) in bands
+of 64 rows (256 KB, a caption's size); the presenter uploads one band a
+frame and only while `_boardSafe` (never with a ball in play), through
+`copyTextureToTexture` from a band-sized canvas as the VR menu does. The
+mipmaps are rebuilt once, with the last band (`mipmapsAutoUpdate` off for
+the others), so the board, always seen minified, switches to the new score
+at once. Without a renderer (tests, tools) it uploads whole as before.
+
+- GPU bytes, banded against whole uploads after three board changes (rows
+  only, strip only, both), mip levels 0-3 read back: **0 differing bytes**
+  (`boardcheck.mjs`).
+- In play (`xr-emu`): 57 band uploads, all in pointOver / ready; 0 whole
+  1024 x 512 uploads. Before: 1024 x 512 whole in pointOver and ready.
+- `tools/xr-emu.mjs` now fails on any upload during a live rally or a toss
+  other than the speed display (256 x 96, with the ball on the far half
+  going away) and three's 12 x 12 bone texture (576 B a frame, per skinned
+  body: three always uses a bone texture on WebGL2); it was any upload of
+  16 KB or more.
+
+## 3. Logic spikes (`src/ai/aiPlayer.js`: scheduling only)
+
+Measured properly (the per-frame minimum of 3 identical seeded runs,
+RobotHuman, 4 min, Node, 1x), today's `game.step` has **no frame over
+1 ms** at 72 Hz; the worst is 0.85-0.96 ms. Round 4's "> 1 ms" frames
+(solve slices about 1 ms, the bounce re-plan 1-1.5 ms, serve planning
+about 3 ms) were wall-clock samples under load: preemption and GC. Serve
+planning is 0.30-0.35 ms; the bounce re-plan never shows above 0.4 ms
+except when it coincides with a solve slice. What is over 0.4 ms:
+
+| frames over 0.4 ms (72 Hz, 4 min) | Beginner | Club | Pro |
+|---|---|---|---|
+| your contact (`hit:near`) | 39 of 43 | 52 of 53 | 56 of 56 |
+| the AI's solve slices (1500 RK4 steps, 0.40-0.50 ms) | 206 | 63 | 25 |
+| the AI's own contact (solve finished on the spot) | 1 (0.85 ms) | 0 | 0 |
+
+- **Your contact frame (0.45-0.9 ms):** `assistShot` (the Play style's
+  solve of your shot: 0.15-0.45 ms, another worker's code, and needed that
+  frame) plus the AI's in/out judgement: `onBallHit` flies the prediction
+  to the first bounce (0.17-0.25 ms) because the judgement's random draw
+  depends on it. Moving that flight to the next frame moves the draw after
+  the near AI's draws in AI-vs-AI matches (one shared rng): a behavioural
+  change (the aiPro fingerprint), left for the AI's owner to decide.
+- **Solve slices:** a smaller slice cannot finish the Beginner's biggest
+  solves (its feeding solves run up to 30k RK4 steps) in the 18 frames
+  between the freeze and the contact at 72 Hz: at 1300 steps 5 of 53
+  solves finish on the spot (one with 6.8k steps left, about 2 ms), at
+  1500 one (3.2k left). The 72 Hz slice stays.
+- **What changed:** a 1/72 s frame keeps its budget; a shorter frame gets
+  its share, at least 0.9 of it (90 Hz: 1350 steps and 36 prediction
+  intervals, was 1500 and 40); a longer one no more. Results are
+  bit-identical however the work is sliced (the planner's design), and at
+  72 Hz and below every slice is unchanged: on the base tree plus this
+  change all 13 `test/assist.test.js` tests pass with the pinned hashes
+  (robotRookie, robotClub, aiPro unchanged by it).
+
+| 90 Hz, Beginner, 4 min (min of 3 runs; two repeats) | before | after |
+|---|---|---|
+| frames over 0.4 ms | 128 / 136 | 33-43 |
+| p99 | 0.39 ms | 0.31-0.35 ms |
+| max | 2.11 / 0.55 ms | 0.58 ms |
+| solves finished on the spot | 0-1 | 3, about 1.1k steps (0.3 ms) each |
+
+Club and Pro at 90 Hz: no change (54-64 frames over 0.4 ms before and
+after: their slow frames are your contact frames). A first version that
+scaled the slice to the frame (1200 at 90 Hz) left 3 solves of 4.5k steps
+to the contact (1.3 ms): the 0.9 floor keeps the per-second work at least
+that of 72 Hz.
+
+## 4. Stereo: multiview
+
+**three r187's WebGLRenderer has no multiview.** `src/renderers/WebGLRenderer.js`,
+`src/renderers/webxr/WebXRManager.js` and `src/renderers/webgl/*` contain no
+`multiview` / `OVR_multiview` / `OCULUS_multiview` code. WebXRManager builds
+the XRProjectionLayer (`WebXRManager.js:487-516`) as one side-by-side
+texture (`setRenderTargetTextures` for view 0 only, `:893-906`) and sets one
+camera per view (`:910-938`); WebGLRenderer then renders the scene once per
+sub-camera. Multiview exists only in the node-based renderer:
+`src/renderers/common/Renderer.js:146,824` (`multiview` option),
+`src/renderers/common/XRManager.js:402,787-793,1256-1295`
+(`_useMultiviewIfPossible`, `renderer.hasFeature('OVR_multiview2')`, an
+array render target of depth 2), `gl_ViewID_OVR` in
+`src/nodes/accessors/Camera.js:107` and `ModelNode.js:184`, and
+`GLSLNodeBuilder.enableMultiview` (`webgl-fallback/nodes/GLSLNodeBuilder.js:1641`).
+That is `WebGPURenderer` on its WebGL 2 backend, with node materials: the
+game's 11 `onBeforeCompile` patches and its `ShaderMaterial`s (court, venue,
+crowd, racket, far racket, hands, net, marks, sky, comfort overlays, ball
+streak, hit flash, menu, Hawk-Eye) would all have to be rewritten as node
+materials. Not hand-rolled, so no "Stereo rendering" setting was added.
+
+## 5. GPU budget per tier (counts, not a measurement)
+
+From an emulated session on the default tier (`gpucount.mjs`, live play,
+both eyes per frame as three counts them; the eye buffer is computed for
+Quest 3 assuming Quest Browser's recommended 1680 x 1760 per eye at scale
+1.0, which only a headset can confirm):
+
+| tier | rate | framebuffer | eye buffer (per eye) | Mpx a second | MSAA | fixed foveation | venue | draws (both eyes) | triangles (both eyes) | scene textures |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Quality | 90 Hz | x1.2 | 2016 x 2112 | 766 | 4x | 0.5 | full | 30 (26-36) | 224k (211-236k) | 26, 47.9 MB |
+| Balanced | 72 Hz | x1.1 | 1848 x 1936 | 515 | 4x | 1 | full | 30 (26-36) | 224k | 26, 47.9 MB |
+| Performance | 72 Hz | x1.0 | 1680 x 1760 | 426 | 4x | 1 | lighter | 30 (26-36) | 142k (130-154k) | 26, 35.9 MB |
+
+- **What three asks for on Quest.** The WebXR Layers path (VRButton
+  requests 'layers'; three uses `XRWebGLBinding.createProjectionLayer` with
+  `scaleFactor` = the tier's framebuffer scale, colour RGBA8, depth
+  DEPTH_COMPONENT24) and `fixedFoveation` on that layer
+  (`renderer.xr.setFoveation`, applied when the layer is made and on a
+  step). MSAA is the render target's `samples: 4`. The refresh rate is
+  `updateTargetFrameRate(tier.hz)` when the session lists it (Quest 3:
+  72 / 80 / 90 / 120).
+- **The one cost only the headset can say: how the MSAA resolves.** three
+  renders into the layer with `WEBGL_multisampled_render_to_texture`
+  (samples resolved on the tile, no extra memory) only if the layer does
+  not want its depth (`ignoreDepthValues` true). If Quest Browser's layer
+  reports `ignoreDepthValues: false`, three falls back to a multisampled
+  renderbuffer and a blit each frame (`WebGLRenderer.setRenderTargetTextures`,
+  `__useRenderToTexture = false`): about 32 B a pixel more, 272 MB at
+  Quality (230 / 189 MB at Balanced / Performance), and a full-screen
+  colour and depth resolve per frame. The emulator's polyfill reports
+  `false` and has no render-to-texture extension, so here it is the blit
+  path. Nothing was changed: not resolving depth would hand the compositor
+  no depth, which only a headset can show is harmless. The landing page's
+  copy of the Session report now carries a GRAPHICS line saying which path
+  the headset took (below).
+- **Overdraw.** Every large surface is opaque: the crowd (one instanced
+  opaque Lambert mesh), the stands, the court; the sky is drawn after the
+  opaques (depth rejects it). The net is alpha-to-coverage (opaque pass, no
+  blending). Blended: the comfort vignette (a ring over the periphery only,
+  only while you move or turn, hidden otherwise), the fade (full screen,
+  only during a spawn or a blink), the bounce marks (one instanced draw,
+  hidden with nothing on the court), the hit flash (2 triangles, additive,
+  a moment), the ball and player shadow quads, the scoreboard (4 triangles,
+  far away), and the callout, menu, lesson and Hawk-Eye panels when they
+  show. None is worth alpha-test + alpha-to-coverage: they are small, or
+  soft-edged overlays a test would cut.
+- **Looked at, not changed:** foveation is never 0 (0.5 at Quality, 1
+  below); the framebuffer scale above 1 at Quality (the default tier of a
+  first launch) is close to the panel's own density (2064 x 2208 per eye),
+  and lowering it would lower the top tier's look; the governor's step
+  lowers it for the next session. Texture sizes: the court (1024 x 2048)
+  is magnified at your feet, the scoreboard (1024 x 512) is always
+  minified (its levels 0-1 are rarely sampled) but small; nothing large
+  is larger than it is seen. No GPU state changed this round, so the
+  default-tier stills (three views: from your baseline, the scoreboard end,
+  the stands) are **pixel-identical** to the round's start (0 of 576,000
+  pixels differ in each, `still.mjs`; the same page against itself: 0).
+
+## 6. The governor (`src/app/perfGovernor.js`, `src/main.js`, `src/app/sessionStats.js`, `src/ui/sessionReport.js`)
+
+- **Within about 2 s.** Windows are now 1 s (were 2.5 s); two bad windows in
+  a row (more than 10 % of frames over 1.5x the target) step down. A
+  sustained miss steps 1-3 s after it starts wherever it starts relative
+  to the windows (`test/perfGovernor.test.js`, new test); it was 5-7.5 s.
+  A window needs 9 late frames at 90 Hz, so single hitches and a burst of
+  8 late frames still never step (existing tests).
+- **No popping mid-rally.** A step's refresh rate (90 -> 72 Hz) applies at
+  once (the remedy: 13.9 ms a frame instead of 11.1, switched by the
+  compositor); its stronger foveation, the visible part, waits until no
+  ball is in play (`pendingFoveation`, applied in `xrPerfFrame`); the
+  framebuffer scale and the venue detail change at the next session, as
+  before. In the emulator the 'auto' governor stepped quality -> balanced,
+  72 Hz, foveation 1.
+- **Recovery** is unchanged and conservative: never up within a session;
+  the next session starts at the lowest tier that held, and probes one tier
+  higher only after a session of at least 3 minutes at that tier with under
+  1 % late frames; a failed probe backs off for 3 sessions.
+- **The first seconds cannot trip it:** the first 4 s of a session (was
+  3 s) are not counted (the browser's entry fade; the warm-up has
+  finished in 'sessionstart', before the first frame), nor anything during
+  a fade and 1 s after it (the spawn), the menu, a hidden or blurred
+  session and 1 s after it, or a gap over 0.5 s. A session's first 4 s at
+  20 Hz followed by smooth frames never makes a bad window (new test).
+- **Session diagnostics:** `frame.p95` (the 95th percentile of the XR
+  frame's own CPU time: input, logic, presenter and the render call, from a
+  0.25 ms histogram, no allocation) and `gfx.tier` (the tiers the session
+  ran, 'Q', 'Q>B', ...). The FRAMES row reads
+  `FRAMES  72 Hz · late 1 % · CPU 9 ms · Q>B` and the eye height moves to
+  the end of the PADS row (FRAMES stays one menu line; without the keys,
+  old snapshots read as before). Late frames with a CPU p95 well under the
+  frame (13.9 / 11.1 ms) mean a GPU-bound headset; a CPU p95 at the frame
+  means CPU-bound. The landing page's copy of the report adds a GRAPHICS
+  line: the tiers, the rate asked for, and what three built (layer kind and
+  size, MSAA samples and "on tile" or "blit", the layer's foveation, "depth
+  out" when the compositor takes the depth).
+
+## 7. Startup (`src/main.js`, `src/audio/audio.js`, `index.html`)
+
+Where the time goes before Enter VR (dev server, 1x; the built page at 6x in
+brackets): the module's own evaluation about 0.3 s (0.7-0.9 s), the venue
+(`createWorld`) 0.3-0.5 s (2.2 s: the stands and their sun-visibility rays,
+the sky's cloud texture, the court's textures), then Chromium rasterising
+the venue's procedural 2D canvases, about 1 s (8 s at 6x: software canvas
+here; a Quest rasterises accelerated canvases in the GPU process), the
+players, rackets, hands and menus 0.13-0.3 s, and the first draw's wait for
+the 23 programs to link (0.4-1.5 s here, in one long task). Audio
+synthesis already ran in idle slices.
+
+- **Progress:** the heavy steps now run one per task (top-level `await`
+  between the venue, the players and the rest), with the page painted in
+  between and "Getting the court ready… 5 / 55 / 80 %" in the Enter VR slot
+  (`#vr-slot[data-loading]`), and a performance mark per step
+  ('tvr:renderer', 'tvr:world', 'tvr:presenter', 'tvr:shaders').
+- **Shaders without blocking where the browser can:** with
+  `KHR_parallel_shader_compile` the startup warm-up uses `compileAsync`
+  and the first draw waits for the links (at most 4 s) while the textures
+  go up; without it (this machine's SwiftShader) it compiles as before,
+  because delaying the first draw behind the uploads was measured to bring
+  it no sooner. Not verified on a device (the extension is not here).
+- **Sound synthesis never in a rally:** the idle slices take a budget from
+  `idleBudget`: 6 ms on the 2D page, none while a ball is in play in a
+  session, 2 ms between points.
+- A measurement trap found on the way: the page's `stats.calls` (what tools
+  take as "the first frame") was 1 before anything was drawn, from the
+  Hawk-Eye target's warm-up render; it now stays 0 until the scene is
+  drawn.
+
+Built dist, Chromium 1280 x 700, alternating runs (load 3-6):
+
+| | before | after |
+|---|---|---|
+| 1x Enter VR ready (4 runs) | 1.66-1.87 s, median 1.80 | 1.70-1.82 s, median 1.73 |
+| 1x first frame | 2.99-3.23 s, median 3.19 | 3.17-3.53 s, median 3.27 |
+| 6x Enter VR ready (2 runs) | 11.4, 16.2 s | 13.0, 13.1 s |
+| 6x first frame | 13.9, 21.4 s | 16.6, 15.7 s |
+| longest task before the first frame, 1x / 6x | 1.3-1.4 s / 3.1-5.8 s | 1.5-1.7 s / 8.1-8.2 s |
+
+So on this machine startup is the same within the noise: the work is the
+same, now in steps with a progress line. The longest task got longer here
+because the canvases' rasterisation, which used to fall into the texture
+uploads after the first frame, now comes at the first paint after the venue
+step (software canvas on the main thread here; on a Quest it is GPU work).
+
+Bundle (`vite build`, gzip -9): 1,316,143 B / 405,633 B before,
+1,322,021 B / 407,766 B after (+5.9 kB, +2.1 kB gzip); today's whole tree,
+every worker: 1,403,866 B / 433,167 B.
+
+## Before / after: xr-emu `play` (round 6)
+
+`5a6e73a` against it plus this pass's changes, `tools/xr-emu.mjs --only
+play`, live-rally p50 / p99 in ms. The two ran one after the other with a
+load of 6-10 (the "after" run had the full test suite beside it at 1x), so
+the p99 columns are noise; the p50s are equal. The direct measures above
+are the ones to judge by.
+
+| | 1x before | 1x after | 4x before | 4x after | 6x before | 6x after |
+|---|---|---|---|---|---|---|
+| logic | 0.3 / 2.4 | 0.3 / 7.0 | 1.6 / 14.4 | 1.6 / 19.9 | 2.4 / 19.2 | 2.4 / 13.1 |
+| input | 0.1 / 0.2 | 0.1 / 0.2 | 0.1 / 5.9 | 0.1 / 3.7 | 0.1 / 8.9 | 0.1 / 4.6 |
+| game.step | 0.1 / 1.3 | 0.1 / 2.9 | 0.1 / 9.5 | 0.1 / 14.6 | 0.1 / 11.4 | 0.1 / 7.9 |
+| presenter | 0.2 / 0.7 | 0.2 / 4.3 | 1.0 / 8.8 | 1.0 / 10.2 | 1.5 / 14.7 | 1.5 / 8.1 |
+| render() | 0.7 / 10.5 | 1.1 / 12.0 | 5.4 / 24.6 | 6.5 / 25.9 | 8.0 / 30.6 | 6.4 / 24.0 |
+
+Both runs played the same match (4 points, a 33-shot rally, 43 racket
+hits, 5 serves, 52 haptic pulses: the game is unchanged), and both failed
+the tool's old "at least 7 points in 3 minutes" check: on Easy (the default
+since round 5) the robot returns nearly everything. The check is now at
+least 4 points and 5 racket hits a simulated minute. Draws 32 (24-36),
+triangles 224k, 23 programs, 47.9 MB of scene textures in both.
+
+## What only a headset can settle
+
+The landing page shows the last session's report after Exit VR; the
+owner can read these two lines out (or photograph them):
+
+- `FRAMES  72 Hz · late 1 % · CPU 9 ms · Q>B`: the rate the session ran
+  at, the share of frames that came late, the 95th-percentile CPU time of
+  one frame, and the tiers it went through. Late frames with CPU well under
+  the frame (11.1 ms at 90, 13.9 at 72) mean the GPU is the limit (then the
+  next line matters); CPU at or over it means the logic or three's draw
+  submission is.
+- `GRAPHICS  Q>B · 72 Hz asked · projection 4032x2112 · MSAA 4 on tile ·
+  fov 1 · depth out` (example): whether Quest Browser took the layers path,
+  the real eye-buffer size at that tier's scale (so the recommended size
+  this report assumed), whether the 4x MSAA resolves on the tile or through
+  a blit (+272 MB and a full-screen resolve a frame at Quality), whether
+  the compositor takes the depth, and the foveation the layer reports.
+
+Still open until then: the GPU time per tier (an `ovrgpuprofiler` or
+browser trace), whether a 90 -> 72 Hz switch mid-rally is visible, whether
+the 4 s warm-up covers Quest Browser's entry, how long the venue's canvases
+take to rasterise on the Quest's GPU, whether Quest Browser exposes
+KHR_parallel_shader_compile (the non-blocking shader path is untested
+here), and the garbage a native runtime makes per pose (the emulator's
+halved; a native one allocates less per call, but still per call).
+
+Files changed this pass: `src/app/viewerPoseShare.js` (new),
+`src/player/xrInput.js`, `src/main.js`, `src/ui/scoreboard.js`,
+`src/game/presenter.js` (2 lines), `src/ai/aiPlayer.js` (the slice share,
+3 lines), `src/app/perfGovernor.js`, `src/app/sessionStats.js`,
+`src/ui/sessionReport.js` (FRAMES / PADS rows), `src/audio/audio.js`
+(idleBudget), `index.html` (one CSS rule), `tools/xr-emu.mjs`,
+`test/perfGovernor.test.js`, `test/perfRound6.test.js` (new).

@@ -6,6 +6,7 @@
 //   NO_SSL=1 npx vite --port 5251 &          (the dev server: the driver imports src/)
 //   node tools/xr-emu.mjs [--base http://localhost:5251] [--out shots/xr-emu]
 //                         [--only prologue,serve,lefty,play] [--minutes 3] [--throttle 4,6] [--quick]
+//   (XREMU_WAIT_SCALE=4 in the environment: every wait 4x longer, on a slow machine)
 //
 // What runs for real: the Enter VR button (three's VRButton) ->
 // navigator.xr.requestSession -> three's WebXRManager on the WebXR Layers
@@ -89,6 +90,9 @@ const ONLY = opt('only', '').split(',').filter(Boolean);
 const MINUTES = Number(opt('minutes', QUICK ? '0.5' : '3')); // simulated minutes of play in 'play'
 const THROTTLE = opt('throttle', QUICK ? '4' : '4,6').split(',').filter(Boolean).map(Number);
 const SEED = Number(opt('seed', '7'));
+// XREMU_WAIT_SCALE=4: every wait 4x longer, for a slow software-GL machine (a
+// frame of the 1280x700 shot canvas can take 0.35 s; an Easy rally 20-40 s of game time)
+const WAIT_SCALE = Number(process.env.XREMU_WAIT_SCALE) || 1;
 const SHOT_VIEW = { width: 1280, height: 700 }; // the emulator splits the canvas: one eye per half
 const PLAY_VIEW = { width: 640, height: 340 };
 fs.mkdirSync(OUT, { recursive: true });
@@ -186,7 +190,7 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
     ev,
     sleep: (ms) => page.waitForTimeout(ms),
     waitFor: (src, timeout = 300000) =>
-      page.waitForFunction(new Function(`return (${src})(window.__tvr, window.__xremu, window.__xrDevice);`), null, { timeout, polling: 50 }).catch((e) => {
+      page.waitForFunction(new Function(`return (${src})(window.__tvr, window.__xremu, window.__xrDevice);`), null, { timeout: timeout * WAIT_SCALE, polling: 50 }).catch((e) => {
         throw new Error(`${e.message.split('\n')[0]} waiting for ${src}`);
       }),
     async shot(file, what) {
@@ -210,6 +214,14 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
       }, src);
       await P.waitFor(`(t) => !!t.pausedOn`, timeout);
       await P.sleep(400);
+    },
+    // the pointing trigger let go for a frame (on a slow software-GL machine a
+    // 300 ms sleep is under one frame: a second click(3) would only extend the
+    // first pull; and an armed row reverts after 4 s of wall time)
+    async released() {
+      await P.waitFor(`(t, d) => d.pulls === 0`, 30000);
+      const f0 = await ev(() => window.__xremu.frames);
+      await P.waitFor(`(t, d) => d.frames > ${f0}`, 30000);
     },
     async resume() {
       await ev(() => {
@@ -436,7 +448,7 @@ const SCENARIOS = {
     // Exit VR asks for a second pull ("Exit VR? Press again to confirm")
     await P.ev(() => window.__xremu.click(3));
     await P.waitFor(`(t) => t.pause.armed === 'exit'`, 30000);
-    await P.sleep(300);
+    await P.released();
     await P.ev(() => window.__xremu.click(3));
     await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
     await P.ev(() => (window.__xremu.aim = null));
@@ -685,7 +697,7 @@ const SCENARIOS = {
       await P.waitFor(`(t) => t.menu.hoveredId === ${JSON.stringify(id)}`, 60000);
       await P.ev(() => window.__xremu.click(3));
       await P.waitFor(`(t) => t.pause.page === ${JSON.stringify(page)}`, 60000);
-      await P.sleep(300);
+      await P.released();
     }
     await P.ev(() => {
       window.__xremu.aim = null;

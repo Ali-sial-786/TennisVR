@@ -187,7 +187,9 @@ export class Locomotion {
   //          with driftAccel, and any stick input overrides it at once),
   //          driftWorld (optional: the drift is planned in the world, so a
   //          turn does not turn the velocity it carries: Auto-move) }
-  // opts:  { locked (serve motion: no stick movement, turning allowed), bounds }
+  // opts:  { locked (serve motion: no stick movement, turning allowed), bounds,
+  //          noTurn (round 5b: the turn stick is ignored this frame; a stick
+  //          held through it must come back to the centre before it snaps) }
   update(dt, input = {}, opts = {}) {
     const s = this.settings;
     this.jumped = this._jumpPending;
@@ -203,7 +205,10 @@ export class Locomotion {
     // ---- turning (about the head)
     const tx = input.turn ? input.turn.x || 0 : 0;
     const keepV = !!input.driftWorld && !!input.drift; // (a world-planned glide is not turned with you)
-    if (s.turnMode === 'smooth') {
+    if (opts.noTurn) {
+      // ignored (mid-swing, the ball close): never re-armed while held, so no snap the moment it ends
+      if (Math.abs(tx) > s.snapRearm) this._snapArmed = false;
+    } else if (s.turnMode === 'smooth') {
       if (Math.abs(tx) > 0.05) {
         this.rotateAboutHead(-tx * THREE.MathUtils.degToRad(s.smoothTurnDegPerSec) * dt, keepV);
         this.isTurning = true;
@@ -340,13 +345,6 @@ export class Locomotion {
     this.rig.position.x += dx;
     this.rig.position.z += dz;
     this._jumpPending = true;
-  }
-
-  // The turn stick is ignored this frame (round 5b: mid-swing, the ball
-  // close): a stick still held past the snap threshold must come back to
-  // the centre before it snaps.
-  holdTurn(x) {
-    if (Math.abs(x || 0) > this.settings.snapRearm) this._snapArmed = false;
   }
 
   // Put the rig so the HEAD is at headTarget (x, z; y untouched — your real

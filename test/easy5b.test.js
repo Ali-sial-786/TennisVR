@@ -594,6 +594,20 @@ test('finding 11: no snap turn while the racket swings or the ball is about to a
     }) < 1e-9,
     'mid-swing: no turn',
   );
+  // the hold coming and going frame by frame through one held deflection (the ball's time to you
+  // crossing 0.4 s): one snap at most (a first version re-armed the snap on every held frame: 90 deg and more)
+  {
+    const W = carryWorld({ spot: V(0, 0, 12.3), at: 9 });
+    let turned = 0; // (summed per frame: the rig's yaw wraps at 360 deg)
+    for (let i = 0; i < 16; i++) {
+      W.xr.hands.right.stick.x = 1;
+      W.game.ball.state.position.set(0.5, 1, 12.3 - (i % 2 === 0 ? 0.3 : 0.6) * 15);
+      W.game.ball.state.velocity.set(0, 0, 15);
+      W.frame();
+      turned += Math.abs(W.shell.loco.snapped);
+    }
+    assert.ok(turned <= Math.PI / 4 + 1e-9, `one deflection, ${((turned * 180) / Math.PI).toFixed(0)} deg (at most 45)`);
+  }
   // the ball 0.3 s from you
   assert.ok(
     turnAfter((W) => {

@@ -360,7 +360,7 @@ has been tried on a headset.
 | 8 | A stick resting at 0.16-0.2 (over the 0.15 dead zone) cancelled Auto-move for every ball, silently. | `StickConditioner`: the stick's rest is learned the same way (low, steady, the thumb off it where the runtime reports touch) and the dead zone clears it (rest x 1.15 + 0.06, up to 0.35): a 0.18 drift reads 0 within ~2 s. The carry is cancelled only by a deliberate tilt (past 0.4 after the dead zone, or past 0.1 held 0.2 s); counted as `automove.stickCancel`. | finding 8 |
 | 9 | The floating toss peaked 1.15 m above the eyes and 0.42 m out (~70 deg up): out of a Quest 3's view for ~2 s. | Easy's float has its own spot: 0.2 m above the eyes, 0.75 m in front, 0.3 m to the racket side; apex 0.25 m above that. The whole rise and float stays within 29.5 deg of the horizon (measured, eyes at 1.15, 1.62 and 1.85 m, both hands); 1.5 s within 35 cm of the contact height, and any swing shape still serves into the box (the overhead now at ~2.05 m). Your measured reach no longer raises it (it does on Assisted). | finding 9 |
 | 10 | Every switch between tracked and dead-reckoned poses restarted the racket's motion, dropping that frame's contact on Assisted / Light / Simulation. | A switch (or a regain within 60 ms) keeps the sweep when the racket was swinging (3 m/s or more) and the new pose is within 0.06 m + half a frame's travel of where the motion was going (never more than 0.3 m); a slow or still racket's jump still starts afresh (no swing from a jump). | finding 10 |
-| 11 | The snap turn stayed live mid-swing: a knocked stick was a 45 deg jump. | The turn is ignored while the racket head moves faster than 3 m/s relative to you, while your toss is up, or with the opponent's ball within 0.4 s; a stick held through it must come back to the centre before it snaps. | finding 11 |
+| 11 | The snap turn stayed live mid-swing: a knocked stick was a 45 deg jump. | The turn is ignored while the racket head moves faster than 3 m/s relative to you or with the opponent's ball within 0.4 s (Locomotion `noTurn`); a stick held through it must come back to the centre before it snaps, and it is never re-armed while ignored (a first version re-armed it on every ignored frame: a hold that came and went mid-deflection snapped twice, the 90 deg turn the emulator's prologue saw). Your own toss does not hold it (the prologue turns while serving). | finding 11 (also a hold toggling every frame through one held deflection: 360 deg on the first version, 45 now) |
 | 12 | Easy took balls you meant to leave. | When the opponent's ball is predicted to bounce more than 0.5 m out (`game._outBound`, from the landing prediction), only a deliberate swing (4 m/s or more, mostly toward the net) plays it: no follow-through, no block, and a touch only with the real ball. | finding 12 |
 
 Fingerprints: nothing moved. The three pinned hashes (`robotClub`,
@@ -498,6 +498,29 @@ must arrive with no stick cancel (the driver now sends the grips and the
 racket hand's trigger; the freeze on the first toss is set before the
 session starts, as the novice serves within a second; a serve that never
 comes prints what the game was waiting for).
+
+The emulator at the end of the round (`--only prologue,serve,lefty,easy`,
+software GL at 0.15-0.7 s a frame on this machine):
+
+- `easy`: OK. The trigger tossed with the grip held (`by: 'trigger'`,
+  `gripHeld: true`); the float peaked 2.15 m up at 27.7 deg above the
+  horizon; 3 points, 26 rally hits, 0 faults, Easy contacts 20 in the zone,
+  1 early, 2 blocks; Auto-move 23 carries, 18 arrived, 5 late, 1 brake, 0
+  stick cancels; no shader linked in play. 28.5 min.
+- `serve`, `lefty`: OK (the off-hand toss and lefty's mirrored buttons
+  unchanged).
+- `prologue`: the snap turns are 45 deg again (it saw 90 deg after the
+  first version of finding 11). With `XREMU_WAIT_SCALE=5`: OK, every
+  step (callout, spawn fade, vignette, visible-blurred and "Ready…", Exit
+  VR, the desktop, a second session ended from the device). 29.2 min.
+  At the default waits it timed out waiting for the first point to end.
+- `XREMU_WAIT_SCALE=5` (new) makes every wait of `tools/xr-emu.mjs` longer:
+  on this machine an Easy rally between the robot and the Beginner is
+  20-40 s of game time, more than the prologue's 10 min waits at 0.35 s a
+  frame (as slow before this round: RobotHuman's Easy points were as long
+  on the tree before it). The Exit VR confirmation now waits for the
+  trigger to be let go for a frame rather than 300 ms, which was under one
+  frame here, so the second pull only extended the first.
 
 ### What a real first-timer will still trip over
 

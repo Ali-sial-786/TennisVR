@@ -1254,7 +1254,9 @@ owner had still never seen the Easy lesson. Nothing tried on a headset.
   29.5 deg of the horizon (it was ~70).
 - **Input:** analog rests learn by time and only when low and steady (a
   half-held grip stays held); a tracked/dead-reckoned switch mid-swing keeps
-  that frame's contact; no snap turn mid-swing.
+  that frame's contact; no snap turn mid-swing or with the ball within
+  0.4 s, and a stick held through that must centre before it snaps (a
+  first version snapped twice in one deflection: the prologue's 90 deg).
 - **Measured:** novice variants (early take-back, grip holder, wrong hand,
   pusher, drifting stick, one controller, consistently early / late,
   seated, short, left-handed), `tools/assist-stats.mjs --variants`. Easy vs
@@ -1267,6 +1269,12 @@ owner had still never seen the Easy lesson. Nothing tried on a headset.
   `automove.*`, `pad.*.rest`, `track.*` keys.
 - **Unchanged:** every Simulation / Assisted / Light fingerprint (15
   hashes) and AI vs AI.
+- **Verified:** `npm test` 506 / 506; the build; the emulator's prologue
+  (snap 45 deg again), serve, lefty and easy (the trigger tossed with the
+  grip held, the float 27.7 deg up, 23 carries, 0 stick cancels). This
+  machine renders 0.15-0.7 s a frame: `XREMU_WAIT_SCALE=5` (new) lengthens
+  the tool's waits, and Exit VR's second pull now waits for the trigger to
+  be let go for a frame.
 - **Weak spots:** nobody has felt the glide or a blink every ball; the
   pusher target is missed; Club is harder on the default glide; the toss
   prompt's and the serve hint's words ("Ball hand: press the trigger")

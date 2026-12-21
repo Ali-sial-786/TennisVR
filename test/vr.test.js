@@ -557,7 +557,7 @@ test('serve hints: shown while you hold the ball until the toss, every serve unt
   // the hint follows the Play style: Simulation (TennisGame's default) lifts and lets go
   assert.equal(presenter.callout.hintText, serveHint('off'));
   assert.notEqual(serveHint('off'), SERVE_HINT);
-  assert.match(SERVE_HINT, /click the trigger/, 'Assisted: a trigger click tosses');
+  assert.match(SERVE_HINT, /[Cc]lick a trigger \(either hand\)/, 'Assisted: a trigger click tosses');
   for (const lvl of ['full', 'light', 'off']) assert.match(serveHint(lvl), /Racket setup › Align to my hand/, `${lvl}: the hint says where the racket alignment is`);
   const shown = () => presenter.callout.current && presenter.callout.current.text === presenter.callout.hintText;
   presenter.update(1 / 72, camera, null);

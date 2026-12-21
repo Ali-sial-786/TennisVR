@@ -99,7 +99,7 @@ export const NEAR_KIT = Object.freeze({ shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin:
 const ALIGN_HINT = 'Racket feels off? B / Y › Racket setup › Align to my hand';
 export const SERVE_HINTS = Object.freeze({
   easy: `Press a trigger\nEither hand. The ball floats down: swing at it, any way you like. ${ALIGN_HINT}`,
-  full: `Click to toss\nBall hand: click the trigger, then swing as the ball comes down. ${ALIGN_HINT}`,
+  full: `Click to toss\nClick a trigger (either hand), then swing as the ball comes down. ${ALIGN_HINT}`,
   light: `Lift and let go\nLift the ball, let go, then swing up at it as it comes down. ${ALIGN_HINT}`,
   off: `Lift and let go\nLift the ball, let go, then swing up at it as it comes down. ${ALIGN_HINT}`,
 });

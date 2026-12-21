@@ -102,7 +102,9 @@
 //     your own steps;
 //   - the snap / smooth turn is ignored while your racket swings (faster
 //     than TURN_HOLD.swing relative to your body) or the ball is within
-//     TURN_HOLD.ball s of you (a stick knocked mid-swing was a 45 deg jump).
+//     TURN_HOLD.ball s of you (a stick knocked mid-swing was a 45 deg jump);
+//     a stick held through that must come back to the centre before it
+//     snaps (Locomotion opts.noTurn: never re-armed while ignored).
 //   inp.rigMotion: the rig's velocity and yaw rate this frame (RacketRig's
 //   body-relative velocity); inp.carried: Auto-move moved you this frame.
 //   diag: 'automove.carries', 'automove.arrived', 'automove.late',
@@ -278,7 +280,7 @@ export class HumanShell {
     // Locomotion's per-frame arguments, reused (an object literal per frame
     // is garbage the Quest's GC has to collect mid-rally)
     this._locoIn = { move: null, turn: null, headYaw: 0, headLocal: null, moveYaw: NaN, drift: null, driftWorld: false };
-    this._locoOpts = { locked: false, bounds: null };
+    this._locoOpts = { locked: false, bounds: null, noTurn: false };
   }
 
   get offHand() {
@@ -348,10 +350,8 @@ export class HumanShell {
     const deliberate = sm > AUTO_MOVE.deliberate || this._stickT >= AUTO_MOVE.stickHold;
     li.move = stick;
     li.turn = this.menuOpen || !moving || !racket ? null : racket.stick;
-    if (li.turn && this._turnHeld(game)) {
-      this.loco.holdTurn(li.turn.x); // (a stick still held after it needs centring first)
-      li.turn = null;
-    }
+    // mid-swing, or the ball about to arrive: the turn is ignored (Locomotion: no snap the moment it ends either)
+    const noTurn = !!li.turn && this._turnHeld(game);
     li.headYaw = xr.head.yaw;
     li.headLocal = xr.head.position;
     // the stick's forward: the head's look, or the off-hand controller's point
@@ -384,6 +384,7 @@ export class HumanShell {
     this.loco.settings.driftAccel = auto && drift ? AUTO_MOVE.track : side ? SIDESTEP.accel : RECOVER.accel;
     const lo = this._locoOpts;
     lo.locked = locked;
+    lo.noTurn = noTurn;
     lo.bounds = game.playerBounds;
     const rx = this.rig.position.x;
     const rz = this.rig.position.z;
@@ -472,7 +473,6 @@ export class HumanShell {
   // The snap / smooth turn is ignored now (see the header)?
   _turnHeld(game) {
     if (this._swinging(game, false, TURN_HOLD.swing)) return true;
-    if (game.state === 'toss' && game.server === NEAR) return true; // your toss is up
     if (game.state !== 'live' || game.lastHitBy !== FAR) return false;
     const b = game.ball;
     if (!b || !b.active) return false;

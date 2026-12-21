@@ -880,7 +880,7 @@ const SCENARIOS = {
     await page.waitForTimeout(400);
     await shot(page, 'session-report-xr');
     await flat('session-report-flat', 'menu');
-    if (rep.help.join() !== 'warmup,coach,resetCoach,page:report,back') failures.push(`report: Help & report rows ${rep.help}`);
+    if (rep.help.join() !== 'warmup,coach,resetCoach,tossAssist,page:report,back') failures.push(`report: Help & report rows ${rep.help}`);
     if (!/^Code [0-9A-Z]{4}-[0-9A-Z]{4}/.test(rep.status)) failures.push(`report: status "${rep.status}"`);
     if (rep.rects[rep.rects.length - 1] < 84) failures.push(`report: the Back row is ${rep.rects[rep.rects.length - 1]} px`);
     notes.push(`report: the Easy lesson ${JSON.stringify(s0)}; after it ${JSON.stringify(lesson)}; overlay ${JSON.stringify(ready)}; report rows:\n    ${rep.items.join('\n    ')}\n    status: ${rep.status}; row heights ${rep.rects.join(' ')}`);

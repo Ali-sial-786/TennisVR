@@ -382,6 +382,20 @@ ball (venue shader, since round 4). The line judge's arm on an "out" and the
 ball kids' crouch-shifts need per-part ids for the arms in figures.js and a
 call uniform: left for a later round.
 
+### Budget, measured (tools/xr-emu.mjs --only play, XREMU_WAIT_SCALE=5)
+
+| | draw calls (stereo, range) | triangles (range) | programs | textures |
+|---|---|---|---|---|
+| before (round 7) | 30 (24-36) | 223,828 | 26-27 | 49.4 MB |
+| after (the whole round-8 tree) | 36 (28-42) | 231,384 (212,488-239,128) | 28 | 50.5 MB (34) |
+
+Of that, this pass: +2 draws per eye (your blob and your racket's shadow),
++4 triangles for them and +842 per hand (both hands: +1,688 per eye), +1
+program (the ceremony's, compiled at the warm-up, never drawn in a rally),
++43 kB texture; the rest is the other round-8 workers'. 0 shader programs
+linked and no upload >= 16 kB in play (the run asserts both); the hand,
+body and racket programs changed keys, not count.
+
 ### What only a headset can judge
 
 - Your racket's shadow as a contact cue at real scale and stereo depth: is

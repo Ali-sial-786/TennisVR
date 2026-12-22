@@ -1002,10 +1002,6 @@ export class TimingProbe {
     const sp = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
     const i = m[T_I] * 3;
     const R = this._r;
-    // (round 9, frame-rate independence: the ball's crossing below is interpolated over THIS frame's
-    // step; it took the last frame's, so a hitch (a 33 ms frame after 14 ms ones) put the crossing up to
-    // ~20 ms off. At a steady frame rate the two are the same.)
-    m[T_DT] = m[T_LT] > 0 && t > m[T_LT] ? t - m[T_LT] : 0;
     R[i] = t;
     const fwd = -v.z * away;
     R[i + 1] = fwd > 0.3 * sp ? fwd : 0; // the head's speed toward the net (a take-back, the return to ready or a sideways wave are not the swing)
@@ -1024,6 +1020,7 @@ export class TimingProbe {
       m[T_BZ] = bz;
       m[T_PZ] = pz;
     }
+    m[T_DT] = m[T_LT] > 0 && t > m[T_LT] ? t - m[T_LT] : 0;
     m[T_LT] = t;
     return m[T_END] >= 0 && t >= m[T_END];
   }

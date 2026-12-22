@@ -29,7 +29,6 @@
 // work budget per frame), so a caller can spread it over several frames; the
 // result is bit-identical to predict().
 import * as THREE from 'three';
-import { seedDoubles } from '../core/shape.js';
 import { AIR, BALL, BALL_AREA, BOUNDS, COURT, GRAVITY, SURFACES, netHeightAt } from '../core/constants.js';
 import { stepFlightBuffered, FLIGHT_DT, acceleration as flightAcceleration } from './flight.js';
 import { bounce, contactImpulseBuffered, CI } from './bounce.js';
@@ -101,7 +100,6 @@ export class BallSim {
     this._pre = makeState();
     this._vin = new THREE.Vector3();
     this._hit = { kind: null, tau: 0, side: 1, post: 0, cap: false, nx: 0, ny: 0, nz: 0, gap: 0, rate: 0, speed: 0 };
-    seedDoubles(this._hit, ['tau', 'post', 'nx', 'ny', 'nz', 'gap', 'rate', 'speed']); // (round 9: the first net cord widened them mid-session, src/core/shape.js)
     this._info = {};
     this._s = new Float64Array(S_N);
     this._wallAxis = 0; // 0 = x, 1 = z

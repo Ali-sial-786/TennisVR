@@ -274,8 +274,8 @@ test('6. the counter: digits >= 1.2 deg from the drill spot, the lit target name
   c.set(120, 2, 7, 20, 400, 3);
   assert.match(counterText(c), /SHORT\.ANGLE/);
   c.set(120, 1, 20, 20, 400, LINE_AGAIN);
-  assert.match(counterText(c), /A\.\/\.X:\.AGAIN/);
-  assert.equal(COUNTER_LINES[LINE_AGAIN], 'A / X: AGAIN'); // (round 9: 'A / X' as everywhere)
+  assert.match(counterText(c), /A\/X:\.AGAIN/);
+  assert.equal(COUNTER_LINES[LINE_AGAIN], 'A/X: AGAIN');
   // one mesh, one material; set() writes uniforms only (the atlas is never re-uploaded)
   assert.ok(c.mesh.isMesh && !Array.isArray(c.mesh.material));
   const tex = c.uniforms.uMap.value;
@@ -328,14 +328,14 @@ test('7. the instruction before the first ball (once a session), the prompt that
   assert.match(DRILL_CARD_FOOTER, /Match › Pattern/);
   assert.doesNotMatch(DRILL_CARD_FOOTER, /change pattern/);
   assert.equal(game.board.info, DRILL_AGAIN);
-  assert.match(DRILL_AGAIN, /A \/ X: another round · B \/ Y › Match › Pattern/); // (round 8 integration: the path as the menu has it; round 9: paths name the button)
+  assert.match(DRILL_AGAIN, /A \/ X: another round · Menu › Match › Pattern/); // (round 8 integration: the path as the menu has it)
   assert.ok(p.callout.current && p.callout.current.card, 'the card is up');
   for (let i = 0; i < 72 * 70; i++) p.update(dt, camera, null); // the card times out (60 s)
   assert.equal(game.state, 'drillOver');
   assert.equal(game.board.info, DRILL_AGAIN, 'the board keeps it');
-  assert.match(counterText(p.counter), /A\.\/\.X:\.AGAIN/, 'and so does the counter');
+  assert.match(counterText(p.counter), /A\/X:\.AGAIN/, 'and so does the counter');
   assert.ok(p.callout.current && p.callout.current.text === DRILL_AGAIN_NOTE.key && p.callout.current.big, 'and an instruction stays in view');
-  assert.match(DRILL_AGAIN_NOTE.sub, /B \/ Y › Match/); // (round 9: paths name the button)
+  assert.match(DRILL_AGAIN_NOTE.sub, /Menu › Match/);
   for (let i = 0; i < 72 * 30; i++) p.update(dt, camera, null);
   assert.equal(p.callout.current && p.callout.current.text, DRILL_AGAIN_NOTE.key, 'until you choose');
   game.skip(); // A / X: another round
@@ -368,7 +368,7 @@ test('9. the counter redraws when the serves grow; Serve practice shows no ball-
   assert.match(counterText(c), /IN\.*1\/3/);
   // Serve practice: the counter's best is not the ball machine's
   const game = new TennisGame({ seed: 4, nearPlayer: 'human', mode: 'serve', assist: 'easy', firstServer: NEAR });
-  game.drill.best['forehand/slow'] = 640; // (round 9 final: per pattern and speed)
+  game.drill.best.forehand = 640;
   const p = presenterFor(game);
   p.update(dt, camera, null);
   assert.equal(p.counter.mesh.visible, true);

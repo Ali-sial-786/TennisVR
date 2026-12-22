@@ -20,8 +20,6 @@
 //           pad.right.profile, pad.hands, frame.hz, frame.late, body.eye,
 //           body.floorFix, err.count, err.last, session.minutes, points.won, points.lost,
 //           coach.shiftMs, coach.zone, coach.pace (round 6; count coach.suggest),
-//           coach.edge (round 9 final: the session's highest edge; count coach.edgeOut:
-//           your shots the edge shaped that ended the point out or in the net),
 //           frame.p95 (the XR frame's CPU time, 95th percentile, ms), gfx.tier
 //           (the graphics tiers the session ran, 'Q', 'Q>B', ...)
 // Round 6: with frame.p95 or gfx.tier present (every session since), the
@@ -61,7 +59,7 @@ export const TRY = Object.freeze({
   early: 'Wait a moment: swing as it lights up.',
   late: 'Swing earlier: as soon as it lights up.',
   far: 'Let Auto-move carry you, then reach.',
-  blocked: 'Release the grip, then pull the trigger.',
+  blocked: 'Let go of the grip, then press trigger.',
   unhit: 'Swing at the ball while it is lit up.',
   stick: 'Leave the stick: Auto-move carries you.',
   frames: 'Settings › Graphics: Performance.',
@@ -141,8 +139,6 @@ export function reportNumbers(snap) {
     coachZone: num('coach.zone'),
     coachPace: num('coach.pace'),
     coachSuggest: c('coach.suggest'),
-    coachEdge: num('coach.edge'), // (round 9 final) the session's highest edge (null: never worked)
-    coachEdgeOut: c('coach.edgeOut'),
     // the summary's (round 8)
     served: num('serve.count') || 0,
     servesIn: num('serve.in') || 0,
@@ -192,14 +188,6 @@ export function coachRow(n) {
   return `COACH  ${t} · zone ${x(n.coachZone)} · pace ${x(n.coachPace)}`;
 }
 
-// (round 9 final) "COACH EDGE  0.5 · aim help less · out/net 2": the coach's
-// edge (Easy, for a player it no longer challenges) and the points your
-// shots it shaped lost out or in the net; null when it never came on.
-export function edgeRow(n) {
-  if (!(n.coachEdge > 0) && !(n.coachEdgeOut > 0)) return null;
-  return `COACH EDGE  ${(Math.round((n.coachEdge || 0) * 100) / 100).toString()} · aim help less · out/net ${n.coachEdgeOut || 0}`;
-}
-
 const clip = (s, n = ROW_CHARS) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
 const pct = (a, b) => (b > 0 ? Math.round((100 * a) / b) : 0);
 const pad = (p) => (typeof p === 'string' && p ? p.replace(/^(meta-quest-|oculus-|meta-)/, '') : '–');
@@ -242,8 +230,6 @@ export function buildReport(snap) {
   rows.push(clip(`RACKET  ${n.racketAngle !== null ? `${Math.round(n.racketAngle)}° up` : '–'} when ready · grip/ray ${n.rayDeg !== null ? `${Math.round(n.rayDeg)}°` : '–'}`, LINE_CHARS));
   rows.push(clip(n.errors > 0 ? `ERRORS  ${n.errors} · ${String(n.errLast).replace(/\s+/g, ' ')}` : 'ERRORS  none', LINE_CHARS));
   rows.push(clip(coachRow(n), LINE_CHARS));
-  const edge = edgeRow(n);
-  if (edge) rows.push(clip(edge, LINE_CHARS));
   const advice = whatToTry(n);
   const code = formatCode(encodeReport(n));
   const status = `Code ${code} · ${Math.round(n.minutes)} min${n.won + n.lost > 0 ? ` · points ${n.won}–${n.lost}` : ''}`;

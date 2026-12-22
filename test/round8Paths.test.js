@@ -22,10 +22,7 @@ const { tournamentMenu } = await import('../src/ui/tournamentMenu.js');
 const { Coach, COACH } = await import('../src/game/coach.js');
 
 const HEAD = { position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() };
-// (round 9 final) the root a player-facing path names is the button: "B / Y" (or "Menu (B / Y)");
-// a bare "Menu" / "Pause" / "Paused" is not a root any more (the player has no button of that name;
-// the menu's own title, "Paused", is not a path)
-const ROOT = /^(?:B \/ Y|(?:Menu|Pause) \(B \/ Y\))$/i;
+const ROOT = /^(?:B \/ Y|Menu|Pause|Paused|(?:Menu|Pause) \(B \/ Y\))$/i;
 const norm = (s) => String(s).replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 // A pause menu in one state: {assist, state: 'play' | 'over' | 'drill' | 'lesson'}
@@ -162,10 +159,10 @@ test('every menu path in what the player reads leads somewhere in the real menu'
   const all = found.map((x) => x[1]).join('\n');
   assert.match(all, /B \/ Y › Settings › Racket setup › Align to my hand/);
   assert.match(all, /B \/ Y › Settings › Controls › Movement & comfort › Measure me/);
-  assert.match(all, /B \/ Y › Settings › Controls › Move toward/); // (round 9: paths name the button)
+  assert.match(all, /Menu › Settings › Controls › Move toward/);
 });
 
-test('the coach\'s suggestions name real rows (B / Y › Match › Opponent › Club, B / Y › Play style › Easy)', async () => {
+test('the coach\'s suggestions name real rows (Menu › Match › Opponent › Club, Menu › Play style › Easy)', () => {
   const keys = [];
   for (const difficulty of ['rookie', 'club', 'pro']) {
     for (const matchOver of [false, true]) {
@@ -185,14 +182,7 @@ test('the coach\'s suggestions name real rows (B / Y › Match › Opponent › 
   const down = c.afterGame({ style: 'full', difficulty: 'rookie', matchOver: false });
   assert.ok(down && down.key.includes('›'), JSON.stringify(down));
   keys.push(down.key);
-  for (const k of keys) {
-    assert.equal(resolve(k), '', k);
-    assert.match(k, /^B \/ Y › /, `${k}: the root is the button (round 9 final)`);
-  }
-  // (round 9 final) the edge's notice names a real path (game.js EDGE_NOTICE)
-  const { EDGE_NOTICE } = await import('../src/game/game.js');
-  for (const p of pathsIn(EDGE_NOTICE.text)) assert.equal(resolve(p), '', p);
-  assert.equal(resolve(EDGE_NOTICE.key.replace(/^.*?: /, '')), '');
+  for (const k of keys) assert.equal(resolve(k), '', k);
 });
 
 test('the resolver itself: a retired page or a row on the wrong page does not resolve', () => {
@@ -201,9 +191,6 @@ test('the resolver itself: a retired page or a row on the wrong page does not re
   assert.notEqual(resolve('B / Y › Help & report › Your session'), '');
   assert.equal(resolve('Help › Your session › Details has it.'), '');
   assert.equal(resolve('Settings › Graphics: Performance.'), '');
-  assert.equal(resolve('B / Y › Next opponent › Club'), '');
-  assert.equal(resolve('B / Y › Auto-move'), '');
-  // (round 9 final) "Menu" is not a button: a path rooted at it no longer resolves
-  assert.notEqual(resolve('Menu › Match › Opponent › Club'), '');
-  assert.notEqual(resolve('Paused › Match › Opponent'), '');
+  assert.equal(resolve('Menu › Next opponent › Club'), '');
+  assert.equal(resolve('Menu › Auto-move'), '');
 });

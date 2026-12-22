@@ -16,7 +16,6 @@ import * as THREE from 'three';
 import { PoseParams, FootState } from './skeleton.js';
 import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, twirl, SERVE_STANCE, CELEBRATE_VAR, DEJECTED_VAR, CELEBRATE_FIST } from './poses.js';
 import { DEG, N, vNormalize, vLerp, vLerpVectors, hypot2N } from './ik.js';
-import { seedDoubles } from '../core/shape.js';
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -1012,7 +1011,6 @@ class Dribble {
     this.toHand = 0; // 0..1 the free ball blending into the hand
     this.dt = 0; // frame time, set by the owner before update()
     this.count = DRIB_COUNT; // bounces this serve (set by the owner)
-    seedDoubles(this); // (round 9: the first serve's bounce widened them, src/core/shape.js)
   }
 
   // handBall: where the hand holds the ball now (body space)
@@ -1183,11 +1181,6 @@ export class BaseLayer {
     this.dt = 0; // frame time and clock, set by the owner before update()
     this.time = 0;
     this.speed = 0; // body speed this frame
-    // (round 9) every number field a double from the start: the first racket
-    // twirl (twirlT, ctx.twirl) widened them mid-session and threw away the
-    // body's optimised code (src/core/shape.js)
-    seedDoubles(this);
-    seedDoubles(this.ctx);
   }
 
   // Writes this.params (pose) and this.req (feet) for the frame. The owner

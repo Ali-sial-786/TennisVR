@@ -7,13 +7,5 @@ export default defineConfig(({ command }) => ({
   base: './',
   plugins: command === 'serve' && !process.env.NO_SSL ? [basicSsl()] : [],
   server: { host: true },
-  build: {
-    target: 'es2022',
-    chunkSizeWarningLimit: 1200,
-    // (round 9, docs/dev/reports/perf.md "Loading") three.js in its own chunk: the
-    // same bytes on a first visit (Vite preloads it beside the game's, with a
-    // <link rel="modulepreload">), but it keeps its hash from one deploy to the
-    // next, so a returning player's browser has 148 KB (gzip) of the 505 already
-    rolldownOptions: { output: { advancedChunks: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }] } } },
-  },
+  build: { target: 'es2022', chunkSizeWarningLimit: 1200 },
 }));

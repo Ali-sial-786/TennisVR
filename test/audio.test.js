@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../src/audio/synth.js';
-import { GameAudio, hitGain, bounceGain, applauseSize, airCutoff, roomSend, ceilingCurve, effortGain, speechSeconds, settleSeconds, HOLD_MAX, UMPIRE_AT, STAND_OUT, HRTF_LATENCY, HRTF_VOICES } from '../src/audio/audio.js';
+import { GameAudio, hitGain, bounceGain, applauseSize, airCutoff, roomSend, ceilingCurve, effortGain, speechSeconds, settleSeconds, HOLD_MAX, UMPIRE_AT, STAND_OUT, HRTF_LATENCY } from '../src/audio/audio.js';
 import { UmpireVoice, pickVoice, voiceScore, callKind } from '../src/audio/speech.js';
 import { pointReaction, NEAR_MISS_M } from '../src/audio/crowdCues.js';
 import { UMPIRE, STAND_BACK } from '../src/world/layout.js';
@@ -266,7 +266,6 @@ test('an event is a couple of nodes through shared buses; nothing per event touc
 
 test('the opponent across the court is quieter-sounding: duller and wetter, through the pooled voice', () => {
   const a = audio();
-  a.ctx.currentTime += 1; // (round 9: six ball voices; the shared context's earlier events have freed them by now)
   a.setListener({ x: 0, y: 1.7, z: 11.9 }, { x: 0, y: 0, z: -1 }, { x: 0, y: 1, z: 0 });
   a.hit({ speed: 35, position: { x: 0.4, y: 1.1, z: 11.4 } });
   const near = a.voices[a._voiceIdx];
@@ -445,10 +444,7 @@ const pannerPos = (p) => ({ x: p.positionX.value, y: p.positionY.value, z: p.pos
 test('ball sounds: HRTF voices placed in the world, heard after their travel time', () => {
   const a = new GameAudio({ volume: 1, context: fakeContext(), speech: noSpeech() });
   a.resume();
-  // (round 9) the ball's half of the pool is HRTF, the steps' half equal-power: never more than 6 HRTF panners
-  assert.ok(a.voices.slice(0, HRTF_VOICES).every((v) => v.panner.panningModel === 'HRTF'));
-  assert.ok(a.voices.slice(HRTF_VOICES).every((v) => v.panner.panningModel === 'equalpower'));
-  assert.ok(a.ctx.created.filter((n) => n.type === 'panner' && n.panningModel === 'HRTF').length <= HRTF_VOICES + 1, 'six HRTF voices (and the probe)');
+  assert.ok(a.voices.every((v) => v.panner.panningModel === 'HRTF'));
   a.setListener(HEAD, fwd(0), UP);
   const c = a.ctx;
   let n0 = c.created.length;
@@ -501,20 +497,14 @@ test('the voice pool takes the free voice that last played nearest (little HRTF 
   assert.equal(a._voiceIdx, farVoice, 'the opponent reuses the voice already pointing at the opponent');
   a.hit({ speed: 30, position: { x: 0.3, y: 1, z: 11.2 }, human: true });
   assert.equal(a._voiceIdx, nearVoice);
-  // a burst of ball events in one instant: the six HRTF voices (round 9: the ball's half of the pool)
+  // a burst of events in one instant: twelve different voices
   c.currentTime += 1;
   const used = new Set();
-  for (let i = 0; i < HRTF_VOICES; i++) {
+  for (let i = 0; i < 12; i++) {
     a.hit({ speed: 30, position: { x: i, y: 1, z: 0 } });
     used.add(a._voiceIdx);
   }
-  assert.equal(used.size, HRTF_VOICES);
-  assert.ok([...used].every((i) => i < HRTF_VOICES && a.voices[i].hrtf));
-  // footsteps take the equal-power half and never an HRTF voice
-  for (let i = 0; i < 8; i++) {
-    a.step({ kind: 'step', gain: 0.1, position: { x: i, y: 0, z: -11 } });
-    assert.ok(a._voiceIdx >= HRTF_VOICES && !a.voices[a._voiceIdx].hrtf);
-  }
+  assert.equal(used.size, 12);
 });
 
 test('the crowd: four stands that stay put in the world as you turn, fed left / right; the umpire from the chair', () => {
@@ -523,7 +513,7 @@ test('the crowd: four stands that stay put in the world as you turn, fed left / 
   const c = a.ctx;
   const [W, E, N, Sth] = a.sections;
   for (const p of a.sections) {
-    assert.equal(p.panningModel, 'equalpower', 'round 9: equal-power stands (the HRTF voices are the ball\'s)');
+    assert.equal(p.panningModel, 'HRTF', 'ahead and behind stay apart');
     assert.equal(p.rolloffFactor, 0, 'a stand is as loud wherever you stand');
   }
   // left channel -> left stand, right -> right; the far and near stands get them later (independent signals)

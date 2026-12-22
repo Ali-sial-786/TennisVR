@@ -40,7 +40,6 @@ import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
 import { TOD_GLSL } from './timeOfDay.js';
-import { RIG, rigUniforms } from './officials.js';
 import { addUmpireChair, addBench, addLineChair } from './furniture.js';
 
 const COL = {
@@ -863,10 +862,8 @@ function addTvCamera(b, c, { lens = 0.42 } = {}) {
   });
 }
 
-// Everyone on court and around it (posed; round 9: the umpire, the line
-// judges and the ball kids rigged, officials.js). rigs[i] = {hip, yaw}.
-function addPeople(b, rng, casters, rigs = []) {
-  const onRig = (i, hip, yaw) => (rigs[i] = { hip, yaw });
+// Everyone on court and around it (static, posed).
+function addPeople(b, rng, casters) {
   const skins = [0xf1c9a5, 0xe6b48f, 0xd9a27a, 0xc68b63, 0xa86e4a, 0x8a5636, 0x6b3f26];
   const hairs = [0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0x9a9690];
   const pick = (a) => a[Math.floor(rng() * a.length)];
@@ -877,8 +874,6 @@ function addPeople(b, rng, casters, rigs = []) {
     const U = UMPIRE;
     const sp = seatedPose(0, { lean: 0.18 });
     addFigure(b, {
-      rig: RIG.umpire,
-      onRig,
       x: U.x - 0.12,
       y: U.seatY + 0.04,
       z: U.z,
@@ -897,8 +892,6 @@ function addPeople(b, rng, casters, rigs = []) {
     const sp = seatedPose(0.485, { lean: 0.28 + rng() * 0.12 });
     const hat = i % 3 !== 1 ? 0xe8e3d4 : null;
     addFigure(b, {
-      rig: RIG.judge0 + i,
-      onRig,
       x: c.x - Math.sin(c.yaw) * 0.02,
       z: c.z - Math.cos(c.yaw) * 0.02,
       yaw: c.yaw,
@@ -908,11 +901,9 @@ function addPeople(b, rng, casters, rigs = []) {
     caster(c.x, c.z, 1.25, 0.25);
   });
   // ball kids
-  BALL_KIDS.forEach((k, i) => {
+  for (const k of BALL_KIDS) {
     const pose = k.pose === 'kneel' ? kneelPose() : standingPose({ hands: 'behind', spread: 0.13 });
     addFigure(b, {
-      rig: RIG.kid0 + i,
-      onRig,
       x: k.x,
       z: k.z,
       yaw: k.yaw,
@@ -922,7 +913,7 @@ function addPeople(b, rng, casters, rigs = []) {
       bareShins: true,
     });
     caster(k.x, k.z, k.pose === 'kneel' ? 0.9 : 1.45, 0.2);
-  });
+  }
   // photographers in the far-right corner: seated low, long lenses up
   PHOTOGRAPHERS.forEach((p, i) => {
     const h = 0.32;
@@ -1072,9 +1063,8 @@ if (todOn() || uTodLed > 0.0) {
 // (the fascia logotypes, the clock, the banners: atlas rows of REGION.word,
 // clock, players and camera) glows. All of it behind todOn(): at Day the
 // shader computes what it did before.
-export function createVenueMaterial(atlas, look = null, tod = null, rig = null) {
+export function createVenueMaterial(atlas, look = null, tod = null) {
   const uniforms = {
-    ...(rig || rigUniforms()), // (round 9) the rigged officials (officials.js)
     uTime: { value: 0 },
     uAccent: { value: new THREE.Color(0x1f3f73) },
     uHaze: { value: new THREE.Color(0xc4d4e4) },
@@ -1094,11 +1084,6 @@ attribute float aSun;
 uniform float uTime;
 uniform vec3 uHazeRange;
 uniform vec3 uLook;
-#define RIG_N ${RIG.count}
-uniform vec4 uRigC[RIG_N];
-uniform vec4 uRigP[RIG_N];
-uniform vec4 uRigA[RIG_N];
-uniform vec4 uRigT[RIG_N];
 varying float vSun;
 varying vec3 vTodP;
 varying float vHaze;
@@ -1106,53 +1091,14 @@ varying vec3 vFaceP;
 varying float vFace;
 varying float vGloss;
 vec3 rotYv(vec3 r, float a) { float c = cos(a), s = sin(a); return vec3(r.x * c + r.z * s, r.y, -r.x * s + r.z * c); }
-// (round 9: a rigged head's w is -(10 (rig + 1) + 2 + rest + pi); an unrigged one's -(2 + rest + pi))
-float headRest() { float hw = -aMove.w; return hw - 10.0 * floor(hw / 10.0) - 2.0 - 3.14159265; }
-vec3 rotAx(vec3 v, vec3 a, float t) { float c = cos(t), s = sin(t); return v * c + cross(a, v) * s + a * dot(a, v) * (1.0 - c); }
-// the rigged figure (-1 none) and part of this vertex: 0 torso and neck, 1-2 arms, 3-4 legs, 5 pelvis, 6 head
-void rigOf(out int k, out float part) {
-  k = -1;
-  part = -1.0;
-  if (aMove.w > 999.5) {
-    float c = aMove.w - 1000.0;
-    k = int(floor(c / 8.0 + 0.01));
-    part = c - 8.0 * float(k);
-  } else if (aMove.w < -9.5) {
-    k = int(floor(-aMove.w / 10.0)) - 1;
-    part = 6.0;
-  }
-}
-// v: a point (w 1) or a normal (w 0) of the part of rigged figure k (officials.js rigUniforms)
-vec3 rigMove(vec3 v, float w, int k, float part) {
-  vec4 C = uRigC[k];
-  vec4 P = uRigP[k];
-  vec3 X = vec3(cos(C.w), 0.0, -sin(C.w));
-  vec3 piv = aMove.xyz * w;
-  if (part > 0.5 && part < 2.5) {
-    // an arm about its shoulder: raised forward (about the figure's x), then swung out (about y)
-    vec4 A = uRigA[k];
-    bool a1 = part > 1.5;
-    v = piv + rotAx(rotAx(v - piv, X, -(a1 ? A.z : A.x)), vec3(0.0, 1.0, 0.0), a1 ? A.w : -A.y);
-  } else if (part > 2.5 && part < 4.5) {
-    v = piv + rotAx(v - piv, X, part > 3.5 ? P.w : -P.w); // a leg about its hip
-  } else if (part > 5.5) {
-    v = piv + rotAx(v - piv, X, P.y); // the head's pitch (down > 0)
-  }
-  // all but the legs and the pelvis lean about the hip
-  if (part < 2.5 || part > 5.5) v = C.xyz * w + rotAx(v - C.xyz * w, X, P.x);
-  if (w > 0.5) {
-    vec4 T = uRigT[k];
-    v += vec3(T.x, P.z, T.y);
-  }
-  return v;
-}
+float headRest() { return -aMove.w - 2.0 - 3.14159265; }
 float headTurn() {
   float d = atan(uLook.x - aMove.x, uLook.z - aMove.z) - headRest();
   d = mod(d + 3.14159265, 6.2831853) - 3.14159265;
   return clamp(d, -1.22, 1.22);
 }`,
       )
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nint rigK;\nfloat rigPart;\nrigOf(rigK, rigPart);\nif (aMove.w < -1.5) objectNormal = rotYv(objectNormal, headTurn());\nif (rigK >= 0) objectNormal = rigMove(objectNormal, 0.0, rigK, rigPart);')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nif (aMove.w < -1.5) objectNormal = rotYv(objectNormal, headTurn());')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -1163,8 +1109,7 @@ if (aMove.w < -1.5) {
   vFaceP = rotYv(rel, -headRest());
   vFace = 1.0;
   transformed = aMove.xyz + rotYv(rel, headTurn());
-} else if (aMove.w < 999.5) transformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);
-if (rigK >= 0) transformed = rigMove(transformed, 1.0, rigK, rigPart);
+} else transformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);
 // a static part (no sway, no head) carries its gloss in aMove.z (builder.js GLOSS)
 vGloss = aMove.x == 0.0 && aMove.y == 0.0 && aMove.w == 0.0 ? aMove.z : 0.0;
 vSun = aSun;
@@ -1178,7 +1123,7 @@ vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       .replace('#include <aomap_fragment>', VENUE_TOD_LIGHT + VENUE_GLOSS + '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-venue-v7';
+  mat.customProgramCacheKey = () => 'tennis-venue-v6';
   mat.userData.textures = [atlas];
   return { material: mat, uniforms };
 }
@@ -1207,11 +1152,9 @@ export function todUniforms() {
 
 export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {}) {
   const casters = [];
-  const rigs = [];
   return {
     windscreens: createWindscreens(quality, atlas),
     casters,
-    rigs, // (round 9) the rigged officials' hips and yaws, once built (officials.js)
     build(b, seats) {
       sectionNo = 0;
       b.sunFn = sunFactor;
@@ -1223,7 +1166,7 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
       for (const c of LINE_CHAIRS) addLineChair(b, c);
       addTunnel(b);
       addCameraPlatform(b, casters);
-      addPeople(b, makeRng(1234), casters, rigs);
+      addPeople(b, makeRng(1234), casters);
     },
     scoreboardAnchor(b) {
       const anchor = new THREE.Object3D();

@@ -17,37 +17,6 @@ everything else (comfort, racket alignment, sound, graphics, *New player:
 reset everything*) is folded under *More settings*. On a phone the stadium
 and its sound wait for *Watch the exhibition*: the panel covers the view.
 
-**At a glance**
-
-- *Play styles*: **Easy** (the default: swing near the ball and it goes in,
-  the game moves you to it, your serve floats down), **Assisted**, **Light**
-  and **Simulation** (real physics, no help). B / Y › Play style.
-- *Modes*: a match against one of four CPU opponents (Beginner · Pemberton,
-  Club · Adeyemi, Pro · Moretti, Legend · Sandoval), rally practice, serve
-  practice and the ball machine (patterns, speeds, lit targets).
-- *Match length*: Tiebreak to 7, Quick (first to 4 games, a deciding point
-  at deuce), One set, Best of 3.
-- *Tournaments*: four events of three matches each, a draw, a trophy for
-  the champion (B / Y › Match › Tournament, or the landing page).
-- *Courts*: hard, clay and grass, by day, at golden hour or at night.
-- *The first minutes*: a ready step (which hand holds the racket, seated or
-  standing) and a one-minute lesson; the trigger is the OK of every card;
-  B / Y is the menu (held during a point).
-- *Your session*: B / Y › Help › Your session, and on the landing page after
-  it: how it went in words, and a code for support.
-
-```bash
-npm install
-npm run dev      # https://<your-computer-ip>:5173 on your LAN (see "Play on a Quest")
-npm run build    # a static dist/ to host over HTTPS
-npm test         # every unit and end-to-end test (node --test, about 2 minutes)
-```
-
-Nobody has played this build in a real headset yet: it was built and tested
-in an emulator. `docs/dev/DEVICE-TEST.md` is the 15-minute checklist for a
-first session on a Quest 3, and `docs/dev/STATUS.md` starts with what is
-done, what only a headset can settle and the known issues.
-
 ## How the physics is real
 
 Everything the ball does comes from the same simulator, whether you, the
@@ -97,7 +66,7 @@ see [Play style](#play-style).
 | Off-hand thumbstick | Move around the court: forward is toward the net and sideways along the baseline, whatever you look at (*Move toward: Court*, the default; *Head* moves where you look, *Hand* where the off-hand controller points: B / Y › Settings › Controls › Move toward). A full tilt is 4 m/s, reached in about 0.1 s (*Move speed* under Controls › Movement & comfort goes up to about 6.5). On Easy and Assisted, Auto-move takes you to the ball with a quick blink by default (*Auto-move: On (blink)*; *On (glide)* or *Off* on the menu's first page) |
 | Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
-| Serve | The ball sits in your off hand. On *Easy*, pull either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, lit up (green) while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
+| Serve | The ball sits in your off hand. On *Easy*, press either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, lit up (green) while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
 | B / Y | Pause menu. Between points a press opens it; with a ball in play hold it 0.3 s (a squeeze in a hard swing cannot stop the point; a short press then is ignored, and the game says once "Hold B / Y for the menu"). On Easy your serve's float before you hit it counts as between points. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Trigger (either hand) | The OK of any card that waits for you (the match card, the end screen, the ball machine's round, the tournament's draw and trophy): its first chip says "Trigger or A / X". Never with a ball in play, and only once the card has been up 0.6 s (1.5 s on the end screen, where a trigger meant for a serve is likely) |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play, nor during the lesson before its last card (players told to use a stick press it down) |
@@ -107,8 +76,8 @@ see [Play style](#play-style).
 | Off hand on the racket handle (*Backhand: Two-handed*) | A two-handed backhand: put the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
 
 **Ready?** The first time you enter VR (and until a racket hand has been
-chosen), a card asks you to *pull the trigger on your racket hand*: that
-trigger sets the racket hand, and no racket is drawn before it.
+chosen), a card asks you to *pull the trigger of the hand holding your
+racket*: that trigger sets the racket hand, and no racket is drawn before it.
 Either hand is fine; if no trigger comes for 20 s the card says so and its
 line pulses (it never guesses). If your eyes are lower than 1.35 m it also
 asks *Playing seated?* (trigger: yes; A / X: no). Then the lesson starts
@@ -240,7 +209,7 @@ On **Easy** (the default) the first session starts with a **lesson**
 of three steps, about half a minute when it goes well and never more than
 ~85 s, each moving on by itself:
 
-1. **Pull either trigger**: the ball floats; swing at it.
+1. **Press either trigger**: the ball floats; swing at it.
 2. **Swing when it lights up (green)**: your partner feeds, the game walks you to the
    ball.
 3. **That's it**: B / Y or a stick click opens the menu (Play style and
@@ -252,9 +221,8 @@ at each miss) and *Hold A / X to skip* is offered; after twelve it lets you
 go on. A player doing nothing moves on after 30 s, 35 s and 12 s. A lesson
 in which a step ended without a real success ends on the ball machine
 (*Let's practise a few more first*: slow forehands), whose round card then
-offers your match (trigger) or another round (A / X). The panel is 1.15 m
-wide at 1.9 m: its key line ("Pull either trigger") is 1.9° tall, the lines
-under it and the tips 1.22°, its kicker and footer 1.03°.
+offers your match (trigger) or another round (A / X). The panel's key line
+("Press either trigger") is 1.6° tall.
 "Seen" is remembered per lesson version (`tennisvr.warmup` holds e.g.
 `classic-1,easy-1`): a player who finished the older lesson still gets the
 Easy one once.
@@ -322,7 +290,7 @@ page:
 Choices step forward on a click and back on the left chevron; the racket
 setup values have explicit − and + buttons and stop at the ends. Nothing
 destructive happens on one pull: Restart, Exit VR, the racket Reset, Reset
-coach and New player turn into "Restart? Pull again to confirm" (and so
+coach and New player turn into "Restart? Press again to confirm" (and so
 on) for 4 seconds, and only a second pull in that time acts; Restart is on
 the Match page, so no pull on the first page can restart a match. Once a
 point of a match has been played, Mode, Match length and Opponent ask the
@@ -599,9 +567,7 @@ important first:
   once. A draw panel shows who plays whom and your path; a card before each
   match, a "through to the semi-final" end screen, a kind one if you lose
   (play it again, or leave: your best round is kept), and a trophy moment
-  with the crowd's roar, the cup on a table beside you (out of your swing's
-  reach, to your off-hand side), confetti and a gracious opponent for the
-  champion. All
+  with the crowd, gold sparks and a gracious opponent for the champion. All
   four can be entered from the start (the menu says which one comes next).
   B / Y › Match › Tournament in the headset, or pick one on the landing page
   before you enter VR; an unfinished tournament waits for you ("Semi-final
@@ -674,18 +640,6 @@ wave, and on a big point some stand up and a few wave a flag (no prop is ever
 in the dark rows behind the baselines). It is a few uniforms the venue updates each frame: nothing is
 re-uploaded.
 
-**The officials between and during points** (round 9,
-`src/world/officials.js`). The line judges lean in as the ball comes toward
-the corner they watch, and on a close call (within 12 cm of a line) the
-judge nearest the mark signals the call the game made: one arm straight out
-for OUT, both arms level in front for IN. The chair umpire follows the ball
-and looks down at the tablet between points (up again before the serve).
-After a point that ended in the net, the ball kid at that post runs crouched
-along the net, picks the ball up and runs back, but only when the run fits in
-the pause after the point: play never waits for it. Everyone is still
-during the serve. They are still part of the venue's one mesh, moved in its
-vertex shader from a few uniforms: no new mesh or draw call.
-
 **The boards** are laid out for the headset's resolution: everything you are
 meant to read from the near baseline is at least 0.6° tall (a test computes
 it from the layout and the placement). The big scoreboard on the far stand,
@@ -700,22 +654,11 @@ display (on a post in front of the umpire chair, 13.5 m from you) has digits
 0.44 m tall (about 1.9°) and two short words beside them.
 
 **Captions.** Line calls (OUT, FAULT, LET) and the score calls (GAME, BREAK
-POINT, ACE · 189 KM/H) appear as a small broadcast lower-third at 2.2 m,
-only as wide as their words, 17° below eye level, on a see-through dark
-backing: the call 1.56° tall, its second line 1.27°. Instructions (the serve
-hint, "CHALLENGE? · PRESS A / X", "Ready…", what to press when a serve
-waits) are bigger and higher: 0.96 m at 1.8 m, 9° below eye level, a key line
-1.63° tall and the rest 1.22°.
-
-**Text in the headset** (round 9). Every line you need to read is at least
-1.2° of cap height at its distance (the cards' kickers, footers and labels
-at least 1.0°): the menu, the lesson's panel, the cards (1.12 m at 1.9 m),
-the end screen, the tournament's panels, the Hawk-Eye panel and the ball
-machine's plate. `node tools/text-sizes.mjs` prints the table from the
-code's own constants and `test/round9Polish.test.js` holds the floors;
-`docs/dev/reports/ui.md` "Text sizes" has it before and after. The boards
-are the exception above (0.6° and up): they repeat what the score caption
-says before each serve. Every caption is depth-tested, so your racket and hands are in front of it,
+POINT, ACE · 189 KM/H) appear as a small broadcast lower-third, 0.62 m wide
+at 2.2 m (16° by 4°), 17° below eye level, on a see-through dark backing.
+Instructions (the serve hint, "CHALLENGE? · PRESS A / X", "Ready…", what to
+press when a serve waits) are bigger and higher: 0.86 m at 1.8 m, 9° below
+eye level, a key line 1.6° tall and the rest about 1.1°. It is depth-tested, so your racket and hands are in front of it,
 and it never shows during your toss or while a ball is coming at you (it
 waits, and a call that waited more than 2.5 s is dropped). Calls are in
 capitals; instructions keep sentence case under a capital title.
@@ -867,9 +810,7 @@ which is one reason the governor exists. Re-measure with
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
 | `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
-| `?surface=clay&time=night&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off&matchLength=quick …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `autoBlink` (the default: on Easy, a blink), `auto` (on Easy, a glide), `onBlink` / `on` (Easy and Assisted), `off`; `matchLength`: `tiebreak`, `quick`, `one`, `three`; `time`: `day`, `golden`, `night`). |
-| `?msaa=auto\|tile\|blit\|off` | The eye buffer's anti-aliasing path (`auto`, the default, picks the tiled path where the browser has it). |
-| `?warmup=1\|0` `?ready=1\|0` | Runs (or skips) the lesson, or the ready step (which hand holds the racket), whatever was stored. |
+| `?surface=clay&time=night&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `auto`, `on`, `off`; `time`: `day`, `golden`, `night`). |
 | `?nopanel` `?capture` | Hides the landing panel, or keeps the drawing buffer for screenshots. |
 
 ## Project layout

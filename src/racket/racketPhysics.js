@@ -204,52 +204,22 @@ export function computeScrew(prev, cur, S) {
   S.q0.copy(prev.quaternion);
   S.p1.copy(cur.position);
   _dq.copy(cur.quaternion).multiply(_qi.copy(prev.quaternion).invert());
-  // (round 9: the Vector3 / Quaternion calls that take a number written out,
-  // in the same order of operations: a call V8 does not inline boxes its
-  // number arguments, ~90 B a frame here)
-  if (_dq.w < 0) {
-    _dq._x = -_dq._x;
-    _dq._y = -_dq._y;
-    _dq._z = -_dq._z;
-    _dq._w = -_dq._w;
-  }
+  if (_dq.w < 0) _dq.set(-_dq.x, -_dq.y, -_dq.z, -_dq.w);
   const sinHalf = Math.sqrt(_dq.x * _dq.x + _dq.y * _dq.y + _dq.z * _dq.z);
   S.angle = 2 * Math.atan2(sinHalf, _dq.w);
-  const ax = S.axis;
-  if (sinHalf > 1e-12) {
-    ax.x = _dq.x / sinHalf;
-    ax.y = _dq.y / sinHalf;
-    ax.z = _dq.z / sinHalf;
-  } else {
-    ax.x = 1;
-    ax.y = 0;
-    ax.z = 0;
-  }
-  const dp = S.dp;
-  dp.subVectors(cur.position, prev.position);
-  const along = dp.x * ax.x + dp.y * ax.y + dp.z * ax.z;
-  S.along = along;
-  const pp = S.perp;
-  pp.x = dp.x + ax.x * -along;
-  pp.y = dp.y + ax.y * -along;
-  pp.z = dp.z + ax.z * -along;
+  if (sinHalf > 1e-12) S.axis.set(_dq.x / sinHalf, _dq.y / sinHalf, _dq.z / sinHalf);
+  else S.axis.set(1, 0, 0);
+  S.dp.subVectors(cur.position, prev.position);
+  S.along = S.dp.dot(S.axis);
+  S.perp.copy(S.dp).addScaledVector(S.axis, -S.along);
   S.linear = S.angle < 1e-7;
-  const X = S.x;
   if (!S.linear) {
     // Solve (R - I) x = perp in the plane normal to the axis
     const c = Math.cos(S.angle);
     const s = Math.sin(S.angle);
-    _t1.crossVectors(ax, pp);
-    const cm = c - 1;
-    const inv = 1 / (2 - 2 * c);
-    X.x = (pp.x * cm + _t1.x * -s) * inv;
-    X.y = (pp.y * cm + _t1.y * -s) * inv;
-    X.z = (pp.z * cm + _t1.z * -s) * inv;
-  } else {
-    X.x = 0;
-    X.y = 0;
-    X.z = 0;
-  }
+    _t1.crossVectors(S.axis, S.perp);
+    S.x.copy(S.perp).multiplyScalar(c - 1).addScaledVector(_t1, -s).divideScalar(2 - 2 * c);
+  } else S.x.set(0, 0, 0);
   return S;
 }
 

@@ -48,20 +48,6 @@ export const HAWK = Object.freeze({
 
 const SLOTS = 10;
 const ASPECT = HAWK.rt.h / HAWK.rt.w;
-// The panel's words (round 9: every word >= 1.0 deg of cap height at
-// HAWK.panel.dist, docs/dev/reports/ui.md "Text sizes"): the atlas's cells
-// (px tall, the font in them) and each word's height as a share of the
-// panel's height. tag: CHALLENGE / REVIEW; called: CALLED OUT / IN;
-// umpire: OVERTURNED / CALL STANDS; verdict: OUT / IN; digits: the mm and MM.
-export const HAWK_TEXT = Object.freeze({
-  big: Object.freeze({ cell: 124, font: 100 }),
-  small: Object.freeze({ cell: 84, font: 50 }),
-  tag: 0.135,
-  called: 0.135,
-  umpire: 0.135,
-  verdict: 0.2,
-  digits: 0.13,
-});
 
 // The word atlas: white glyphs on transparent, painted once.
 const ATLAS_W = 1024;
@@ -621,50 +607,47 @@ export class HawkEye {
       put(cell, x, yc - h / 2, x + w, yc + h / 2, color, alpha);
       return x + w;
     };
-    // header: a dark tag top-left with CHALLENGE or REVIEW (as wide as its word)
-    const T = HAWK_TEXT;
-    const tagCell = info && info.auto ? 'REVIEW' : 'CHALLENGE';
-    const tagW = T.tag * A.cells[tagCell].aspect * ASPECT;
-    put('#', 0.02, 0.825, 0.045 + tagW + 0.02, 0.99, 0x081020, 0.78);
-    word(tagCell, 0.045, 0.9075, T.tag, 0xd9f23e);
+    // header: a dark tag top-left with CHALLENGE or REVIEW
+    put('#', 0.025, 0.86, 0.3, 0.955, 0x081020, 0.78);
+    word(info && info.auto ? 'REVIEW' : 'CHALLENGE', 0.045, 0.9075, 0.06, 0xd9f23e);
     if (!info) return;
     if (!revealed) {
       // the call being reviewed
       const cell = info.called === 'OUT' ? 'CALLED OUT' : 'CALLED IN';
       const c = A.cells[cell];
-      const h = T.called;
+      const h = 0.07;
       const w = h * c.aspect * ASPECT;
-      put('#', 0.5 - w / 2 - 0.03, 0.025, 0.5 + w / 2 + 0.03, 0.195, 0x081020, 0.8);
+      put('#', 0.5 - w / 2 - 0.03, 0.05, 0.5 + w / 2 + 0.03, 0.17, 0x081020, 0.8);
       word(cell, 0.5 - w / 2, 0.11, h, 0xffffff);
       return;
     }
     // the verdict: OUT 7 MM in red, IN in green
     const isIn = !!info.in;
-    const h = T.verdict;
+    const h = 0.15;
     const digits = isIn ? '' : String(Math.min(999, info.mm));
     let wTotal = A.cells[isIn ? 'IN' : 'OUT'].aspect * h * ASPECT;
-    const dh = T.digits;
+    const dh = 0.1;
     if (!isIn) {
       wTotal += 0.03;
       for (const ch of digits) wTotal += A.cells[ch].aspect * dh * ASPECT;
-      wTotal += 0.012 + A.cells.MM.aspect * dh * ASPECT;
+      wTotal += 0.012 + A.cells.MM.aspect * dh * 0.62 * ASPECT;
     }
     const x0 = 0.5 - wTotal / 2;
-    put('#', x0 - 0.035, 0.02, x0 + wTotal + 0.035, 0.25, isIn ? 0x1f8f4a : 0xc8372d, 0.92);
-    let x = word(isIn ? 'IN' : 'OUT', x0, 0.135, h, 0xffffff);
+    put('#', x0 - 0.035, 0.035, x0 + wTotal + 0.035, 0.215, isIn ? 0x1f8f4a : 0xc8372d, 0.92);
+    let x = word(isIn ? 'IN' : 'OUT', x0, 0.125, h, 0xffffff);
     if (!isIn) {
       x += 0.03;
-      for (const ch of digits) x = word(ch, x, 0.125, dh, 0xffffff);
-      word('MM', x + 0.012, 0.125, dh, 0xffffff); // (round 9: as tall as the digits: 0.65 deg was too small)
+      for (const ch of digits) x = word(ch, x, 0.112, dh, 0xffffff);
+      word('MM', x + 0.012, 0.1, dh * 0.62, 0xffffff);
     }
     // what the umpire does with it
     if (!info.auto && k < SLOTS - 1) {
       const cell = info.overturned ? 'OVERTURNED' : 'CALL STANDS';
       const c = A.cells[cell];
-      const hh = T.umpire;
+      const hh = 0.055;
       const w = hh * c.aspect * ASPECT;
-      put('#', 0.98 - w - 0.04, 0.825, 0.98, 0.99, 0x081020, 0.78);
-      word(cell, 0.98 - w - 0.02, 0.9075, hh, info.overturned ? 0xffd54a : 0xffffff);
+      put('#', 0.975 - w - 0.04, 0.86, 0.975, 0.955, 0x081020, 0.78);
+      word(cell, 0.975 - w - 0.02, 0.9075, hh, info.overturned ? 0xffd54a : 0xffffff);
     }
   }
 
@@ -776,8 +759,8 @@ function paintAtlas() {
     }
     y += h;
   };
-  pack(BIG, HAWK_TEXT.big.cell, HAWK_TEXT.big.font, 900);
-  pack(SMALL, HAWK_TEXT.small.cell, HAWK_TEXT.small.font, 800);
+  pack(BIG, 124, 100, 900);
+  pack(SMALL, 84, 50, 800);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.generateMipmaps = false;

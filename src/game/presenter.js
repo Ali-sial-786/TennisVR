@@ -63,7 +63,7 @@ import * as THREE from 'three';
 import { NEAR, FAR, BALL, GRAVITY, kmh } from '../core/constants.js';
 import { SCOREBOARD, SIDE_BOARD } from '../world/layout.js';
 import { BallView, SHADOW_DIR, SHADOW_PER_M } from '../world/ballView.js';
-import { castPlayerShadow, restorePlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW, ShadowQuads } from '../world/playerShadow.js';
+import { castPlayerShadow, restorePlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW } from '../world/playerShadow.js';
 import { planeLit } from '../world/timeOfDay.js';
 import { buildShadow } from '../character/bodyMesh.js';
 import { SESSIONS } from '../world/timeOfDay.js';
@@ -91,7 +91,6 @@ import { FORMAT_RULES } from './score.js';
 import { ContactFeel, FEEL, FEEL_SLOTS, feelStep, feelApplies } from './contactFeel.js';
 import { FUTURE_T } from './easyHit.js';
 import { HAPTIC } from '../player/xrInput.js';
-import { seedDoubles } from '../core/shape.js';
 
 // The trophy moment (startCeremony; round 8, src/world/ceremony.js): the cup
 // on a table in front of you and confetti falling round you for `seconds`,
@@ -120,7 +119,7 @@ export const NEAR_KIT = Object.freeze({ shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin:
 // (Easy: either trigger tosses; ServeToss / the other worker's racket-hand toss.)
 const ALIGN_HINT = 'Racket feels off? B / Y › Settings › Racket setup › Align to my hand';
 export const SERVE_HINTS = Object.freeze({
-  easy: `Pull a trigger\nEither hand. The ball floats down: swing at it, any way you like. ${ALIGN_HINT}`,
+  easy: `Press a trigger\nEither hand. The ball floats down: swing at it, any way you like. ${ALIGN_HINT}`,
   full: `Click to toss\nClick a trigger (either hand), then swing as the ball comes down. ${ALIGN_HINT}`,
   light: `Lift and let go\nLift the ball, let go, then swing up at it as it comes down. ${ALIGN_HINT}`,
   off: `Lift and let go\nLift the ball, let go, then swing up at it as it comes down. ${ALIGN_HINT}`,
@@ -212,7 +211,7 @@ export const DRILL_INTRO = Object.freeze({ key: 'Hit into the lit zone', sub: 'B
 export const DRILL_CARD_FOOTER = 'Trigger or A / X  another round   ·   B / Y › Match › Pattern';
 // once the round's card has gone (it waits 60 s): a quiet instruction that stays until you choose
 // (the counter says A/X: AGAIN, the side board's strip A / X: ANOTHER ROUND: no room there for the menu's path)
-export const DRILL_AGAIN_NOTE = Object.freeze({ key: 'Trigger or A / X: another round', sub: 'Pattern or speed: B / Y › Match' });
+export const DRILL_AGAIN_NOTE = Object.freeze({ key: 'Trigger or A / X: another round', sub: 'Pattern or speed: Menu › Match' });
 // (round 8 integration) after the lesson's "Let's practise a few more first" (presenter.practiseFirst, main.js):
 // the trigger plays your match, A / X another round
 export const PRACTISE_FOOTER = 'Trigger  play your match   ·   A / X  another round';
@@ -343,12 +342,10 @@ export class Presenter {
     this.humanShadow = buildShadow();
     this.humanShadow.name = 'human-shadow';
     this.humanShadow.visible = false;
+    scene.add(this.humanShadow);
     this._humanBody = { shadow: this.humanShadow }; // (_sunShadow's argument)
     this.racketShadow = createRacketShadow();
-    // (round 9) the two above are only placed here; they are drawn, with the far player's
-    // blob, as three quads of one mesh: one draw a frame for all three (playerShadow.js ShadowQuads)
-    this.shadows = new ShadowQuads(this.humanShadow.material.map);
-    scene.add(this.shadows.mesh);
+    scene.add(this.racketShadow);
     this._handName = null;
     this.offHand = null;
     this.gripHand = null;
@@ -405,10 +402,7 @@ export class Presenter {
     this._scoreDue = null; // the score caption waiting for its moment before the serve (_scoreDueFrame)
     this._scoreDueAt = 0;
     this._scoreCallKey = '';
-    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.shadows.mesh];
-    // (round 9) the graphics tier's extras (perfGovernor.js TIER_FX), changed between points (setTierFx)
-    this.tierFx = { racketShadow: true, confetti: 1 };
-    this._fxPending = null;
+    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.humanShadow, this.racketShadow];
     this.drillRounds = 0;
     this.practiseFirst = false; // (round 8 integration, main.js) the ball machine after the lesson: its card offers the match
     this.drillIntroShown = false; // the ball machine's instruction, once a headset session (resetSession)
@@ -479,7 +473,6 @@ export class Presenter {
     scene.add(ring);
     this.ring = ring;
     this._ringT = 0;
-    seedDoubles(this, ['_ringT']); // (round 9: a double field from the start, src/core/shape.js)
 
     this.lastClose = null; // {position, margin, time}: the broadcast camera reads it
 
@@ -490,8 +483,7 @@ export class Presenter {
     this.trail = new BallTrail(256);
     this.clip = makeClip(256);
     this._clipDue = -1; // game time at which the clip round the last close bounce is cut
-    seedDoubles(this, ['_clipDue']); // (round 9, src/core/shape.js)
-    this._clipAt = seedDoubles({ t: 0, x: 0, y: 0, z: 0 }); // (round 9: doubles from the start, src/core/shape.js)
+    this._clipAt = { t: 0, x: 0, y: 0, z: 0 };
     this.hawkEye = new HawkEye();
     scene.add(this.hawkEye.object3D);
     this.renderer = null; // main.js: the replay renders its view with it (none in Node tests)
@@ -521,7 +513,6 @@ export class Presenter {
 
   setGame(game) {
     if (game !== this.game) this.stopCeremony(); // (round 8 integration: never on the next game's court)
-    if (game !== this.game) this.world.officials?.reset(); // (round 9: the officials at rest for a new game)
     this.game = game;
     if (game.nearIsHuman && game.assist) this.setAssist(game.assist);
     this._ringVersion = -1;
@@ -665,7 +656,6 @@ export class Presenter {
     this._camera = camera;
     this.feel.f[FEEL_SLOTS.dt] = dt < FEEL.maxDt ? dt : FEEL.maxDt; // (Easy's contact feel: this frame's step, clamped as the game's: the hit frame, the drawn ball)
     this.hitFlash.update(dt);
-    this.world.officials?.update(dt, game); // (round 9: reads this frame's events, so before _events)
     this._events(game);
     this._practiceSnapshot(game);
     this._haptics();
@@ -750,8 +740,6 @@ export class Presenter {
     }
     // (round 8) the ready step asks which hand holds the racket: no racket, no hands until it is chosen
     if (this.handsHidden) this.racket.visible = this.gripHand.visible = this.offHand.visible = this.offGripHand.visible = this.racketShadow.visible = false;
-    if (this._fxPending) this._applyTierFx();
-    this._drawShadows();
 
     // the ball: in a hand, in flight, or not in play
     let pos = null;
@@ -787,7 +775,6 @@ export class Presenter {
     // (the drawn ball never under the court, whatever moved it)
     if (pos && game.ballHeld === null && pos.y < BALL.radius) pos = _bp.set(pos.x, BALL.radius, pos.z);
     this.feel.noteDrawn(game.ballHeld === null ? pos : null);
-    if (pos && game.state === 'pointOver' && this.world.officials?.ballTaken) pos = null; // (round 9: a ball kid picked it up)
     this.ballView.update(pos, spin, dt, !!pos);
     this._record(game);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
@@ -989,7 +976,7 @@ export class Presenter {
     this.targets.sync(D);
     // (the round over: the prompt for another stays on the board; Serve practice: no ball-machine best)
     const line = drill ? (game.state === 'drillOver' ? LINE_AGAIN : 1 + D.active) : 4 + D.active;
-    this.counter.set(D.score, D.streak > 1 ? D.multiplier : 1, drill ? Math.min(DRILL.balls, D.fed) : D.inCourt, drill ? DRILL.balls : Math.max(D.inCourt, game.stats.serves), drill ? D.bestNow : 0, line, !drill);
+    this.counter.set(D.score, D.streak > 1 ? D.multiplier : 1, drill ? Math.min(DRILL.balls, D.fed) : D.inCourt, drill ? DRILL.balls : Math.max(D.inCourt, game.stats.serves), drill ? D.best[D.pattern] || 0 : 0, line, !drill);
   }
 
   // Your own shadows (round 8, see the constructor): the blob under your head
@@ -1008,7 +995,7 @@ export class Presenter {
     const session = this.world.session || SESSIONS.day;
     const cast = session.shadow;
     let k = 0;
-    if (rr.valid && this.tierFx.racketShadow) {
+    if (rr.valid) {
       k = racketShadowPose(rs.matrix, this.racket.matrix, racketShadowLight(session), 0, cast.cross ? RACKET_SHADOW.nightGrow : 1);
       if (k > 0 && cast.plane[2] > 0) k *= planeLit(rs.matrix.elements[12], 0, rs.matrix.elements[14], cast.plane, 0.6); // (no sun shadow in the stands' shade)
       k *= cast.opacity * (cast.cross ? RACKET_SHADOW.night : 1);
@@ -1018,23 +1005,6 @@ export class Presenter {
       rs.material.opacity = RACKET_SHADOW.opacity * k;
       rs.matrixWorldNeedsUpdate = true;
     }
-  }
-
-  // (round 9) The far player's blob, yours and your racket's shadow into the
-  // one shadow mesh (ShadowQuads: one draw); the far body's own blob mesh is
-  // not drawn.
-  _drawShadows() {
-    const Q = this.shadows;
-    const fb = this.farBody;
-    const fs = fb.shadow;
-    fs.visible = false;
-    if (fb.group.visible) fs.updateWorldMatrix(true, false);
-    Q.setFromBlob(0, fs, fb.group.visible);
-    const hs = this.humanShadow;
-    if (hs.visible) hs.updateMatrixWorld();
-    Q.setFromBlob(1, hs, hs.visible);
-    Q.setFromRacket(2, this.racketShadow);
-    Q.commit();
   }
 
   // A body's footfall: its sound, if any (footsteps.js), from the foot.
@@ -1314,7 +1284,7 @@ export class Presenter {
           if (e.prompt) {
             // an instruction from the game ("To serve: press either trigger …"): drawn as one, its key line big
             const i = e.text.indexOf(': ');
-            const key = e.key || (i > 0 ? e.text.charAt(i + 2).toUpperCase() + e.text.slice(i + 3) : e.text); // (e.key: its key line given, the coach's edge notice)
+            const key = i > 0 ? e.text.charAt(i + 2).toUpperCase() + e.text.slice(i + 3) : e.text;
             // (round 8 integration) the coach's suggestion is advice (a notice: the next quiet gap, its full time,
             // after the point's calls; at match point it is a line on the end screen instead); the toss prompt is this moment's
             if (e.coach && e.coach.matchOver) {
@@ -1615,9 +1585,9 @@ export class Presenter {
     // a tournament match: its banner, the next match and its own actions (main.js onMatchCard)
     const tour = this.onMatchCard ? this.onMatchCard(game, e, m) : null;
     const kmh = (v) => (v > 0 ? Math.round(v) : '–');
-    // (round 8: one line, the level, not the name, which is on the score's rows; round 9: at 45 px,
-    // 1.22 deg, without the minutes, so it is never squeezed)
-    const facts = [`Longest rally ${m.longestRally}`, `${formatSetting('surface', game.surfaceId)} court`, human ? formatSetting('difficulty', game.difficulty).split(' · ')[0] : ''].filter(Boolean).join(' · ');
+    const mins = Math.max(1, Math.round((this.time - this._matchStartedAt) / 60));
+    // (round 8: one line at 42 px, >= 1.2 deg: the level, not the name, which is on the score's rows)
+    const facts = [`Longest rally ${m.longestRally}`, `${formatSetting('surface', game.surfaceId)} court`, human ? formatSetting('difficulty', game.difficulty).split(' · ')[0] : '', `${mins} min`].filter(Boolean).join(' · ');
     // in the headset the screen waits for you (A / X plays again); the
     // exhibition's goes after 9 s
     const waits = human && this.vr;
@@ -1675,7 +1645,7 @@ export class Presenter {
   }
 
   // The trophy moment (a tournament won): the crowd's roar (its existing
-  // cues), the stands' cheer, the cup on its table out of your reach and
+  // cues), the stands' cheer, the cup on its table 0.8 m in front of you and
   // the confetti round you for CEREMONY.seconds (+2 draw calls while it lasts).
   startCeremony() {
     const c = this._ceremony;
@@ -1695,7 +1665,7 @@ export class Presenter {
         fz = -e[10] / l;
       }
     }
-    this.ceremony.show(_cerHead, fx, fz, this._ceremonyLight(), this.settings && this.settings.hand); // (round 9: out of reach, to your off-hand side)
+    this.ceremony.show(_cerHead, fx, fz, this._ceremonyLight());
     this.audio?.crowd('bigApplause', 1);
     this.world.cheer?.(1);
     this.ceremonies = (this.ceremonies || 0) + 1;
@@ -1720,26 +1690,6 @@ export class Presenter {
 
   // (round 8 integration) the ceremony goes with its match: a restart, another game ("Next event", a
   // session's end and the desktop exhibition after it), a new session
-  // (round 9) The graphics tier's extras (perfGovernor.js TIER_FX: {racketShadow, confetti}).
-  // A change waits for a gap between points (a shadow does not vanish mid-swing).
-  setTierFx(fx) {
-    if (!fx || (fx.racketShadow === this.tierFx.racketShadow && fx.confetti === this.tierFx.confetti && !this._fxPending)) return;
-    this._fxPending = fx;
-    this._applyTierFx();
-  }
-
-  _applyTierFx() {
-    const fx = this._fxPending;
-    const g = this.game;
-    if (!fx || (g && (g.state === 'live' || g.state === 'toss'))) return;
-    this._fxPending = null;
-    this.tierFx = { racketShadow: !!fx.racketShadow, confetti: Math.max(0, Math.min(1, fx.confetti)) };
-    // the confetti's pieces are drawn in order and placed at random: a share of them is a sparser fall
-    const cg = this.ceremony.confetti.geometry;
-    const pieces = cg.index.count / 6;
-    cg.setDrawRange(0, Math.round(pieces * this.tierFx.confetti) * 6);
-  }
-
   stopCeremony() {
     const c = this._ceremony;
     if (c.t < 0) return;
@@ -1787,7 +1737,7 @@ export class Presenter {
     }
     if (g.mode === 'drill') {
       const D = g.drill;
-      return `Ball machine: score ${D.score} · ball ${Math.min(DRILL.balls, D.fed)}/${DRILL.balls} · best ${Math.max(D.score, D.bestNow)}`;
+      return `Ball machine: score ${D.score} · ball ${Math.min(DRILL.balls, D.fed)}/${DRILL.balls} · best ${Math.max(D.score, D.best[D.pattern] || 0)}`;
     }
     if (g.mode === 'serve') {
       const serves = s.serves + p.serves;

@@ -6,21 +6,12 @@
 // rounded hands and a round head, posed by a tiny 2-bone IK from hand/foot
 // targets, and merged into the venue's single draw call (about 530
 // triangles a figure up close, 270 far away and on the light venue).
-// Their heads turn in the venue shader; the people that do more (the crowd)
-// are instanced. Round 9: a figure given `rig` (an index, src/world/
-// officials.js) is a rigged official: its parts carry aMove = (pivot,
-// 1000 + 8 rig + part) — part 0 the torso and neck (leaning about the hip),
-// 1 / 2 the arms (about the shoulders), 3 / 4 the legs (about the hips), 5
-// the pelvis — and its head's aMove.w also carries the rig, so the venue
-// shader (stadium.js) leans, signals, crouches and runs it from four
-// uniform arrays: no new mesh, no new draw. `onRig(rig, hip, yaw)` gets the
-// hip's world position.
+// They don't animate (their heads turn in the venue shader); the people
+// that do (the crowd) are instanced.
 import * as THREE from 'three';
 import { READ_EYE } from './layout.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-// a rigged part's aMove.w: RIG_PART_BASE + 8 rig + part (stadium.js decodes it)
-export const RIG_PART_BASE = 1000;
 const _m = new THREE.Matrix4();
 const _basis = new THREE.Matrix4();
 const _q0 = new THREE.Quaternion();
@@ -206,14 +197,10 @@ export function addFigure(b, f) {
     shoes: 0x1a1a1a,
     ...f.colors,
   };
-  let opt = f.sun != null ? { sun: f.sun } : {};
+  const opt = f.sun != null ? { sun: f.sun } : {};
   // people standing on the court get the ground's occlusion up their legs
   // (as the chairs and benches do): darker shoes and shins, grounded
   if (oy < 0.5) Object.assign(opt, { aoBottom: 0.32, aoHeight: oy + 0.75 });
-  // (round 9) a rigged official: each part's pivot and code (see the header)
-  const rig = Number.isInteger(f.rig) && f.rig >= 0 ? f.rig : -1;
-  const base = opt;
-  const rigOpt = (pivotW, part) => (rig < 0 ? base : { ...base, move: () => [pivotW.x, pivotW.y, pivotW.z, RIG_PART_BASE + 8 * rig + part] });
   // Detail: 'high' has 8-sided open limbs whose ends sit inside round
   // joints (shoulders, elbows, knees), the pelvis, the hands and the shoes,
   // and an 80-triangle head; 'low' (the light venue, b.figureLod, and
@@ -266,10 +253,7 @@ export function addFigure(b, f) {
   const kneePole = f.kneePole || V(0, 0, 1);
   const elbowPoles = f.elbowPoles || [V(-0.3, -0.2, -1), V(0.3, -0.2, -1)];
 
-  const hipW = toWorld(hip);
-  if (rig >= 0 && f.onRig) f.onRig(rig, hipW, f.yaw || 0);
   // torso (hips to rounded shoulders, leaning about the hip)
-  opt = rigOpt(hipW, 0);
   {
     const g = torsoGeo(0.165, 0.205, 0.23, low ? 6 : 8);
     const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), up);
@@ -278,7 +262,6 @@ export function addFigure(b, f) {
     b.addGeometry(g, _m, c.shirt, opt);
   }
   // pelvis / shorts: a rounded 8-sided block
-  opt = rigOpt(hipW, 5);
   part(toWorld(hip.clone().add(V(0, 0.05, 0))), toWorld(hip.clone().add(V(0, -0.12, 0))), 0.34, 0.23, c.legs, limbGeo(low ? 6 : 8, 0.92, true));
   // head with hair cap (face toward +z stays skin). Unless f.look is false
   // (photographers and camera operators keep their eye on the viewfinder)
@@ -291,8 +274,7 @@ export function addFigure(b, f) {
     const hc = toWorld(headC);
     _m.compose(hc, yawQ.multiply(tilt), V(0.095 * s, 0.112 * s, 0.105 * s));
     const hat = c.hat;
-    // (round 9: a rigged head's w also carries its rig: -(10 (rig + 1) + 2 + rest yaw + pi))
-    const ho = f.look === false ? base : { ...base, move: () => [hc.x, hc.y, hc.z, -(rig >= 0 ? 10 * (rig + 1) : 0) - 2 - (wrapAngle(headYaw) + Math.PI)] };
+    const ho = f.look === false ? opt : { ...opt, move: () => [hc.x, hc.y, hc.z, -2 - (wrapAngle(headYaw) + Math.PI)] };
     b.addFaceColored(headGeos[low ? 0 : 1], _m, (p) => {
       const crown = p.y > 0.5 || (p.y > 0.15 && p.z < 0.05);
       if (crown) return hat != null ? hat : c.hair;
@@ -305,7 +287,6 @@ export function addFigure(b, f) {
     }
   }
   // neck
-  opt = rigOpt(hipW, 0);
   part(toWorld(neck.clone().add(V(0, -0.05, 0))), toWorld(headC.clone().add(V(0, -0.06, 0))), 0.09, 0.09, c.skin, limbGeo(sides, 0.92, false));
   // arms: shoulder ball, upper arm (sleeve), elbow, forearm, a rounded hand
   for (let i = 0; i < 2; i++) {
@@ -314,7 +295,6 @@ export function addFigure(b, f) {
     const sw = toWorld(sh);
     const ew = toWorld(elbow);
     const ww = toWorld(wrist);
-    opt = rigOpt(sw, 1 + i);
     const fore = f.longSleeves ? c.shirt : c.skin;
     if (!low) joint(sw, 0.115, c.shirt);
     limb(sw, ew, 0.1, 0.105, c.shirt, 0.82);
@@ -327,7 +307,6 @@ export function addFigure(b, f) {
   for (let i = 0; i < 2; i++) {
     const hp = i ? hipR : hipL;
     const [knee, ankle] = ik(hp, feet[i], 0.44, 0.43, kneePole);
-    opt = rigOpt(toWorld(hp), 3 + i);
     const shin = f.bareShins ? c.skin : c.legs;
     limb(toWorld(hp), toWorld(knee), 0.145, 0.155, c.legs, 0.74);
     if (!low) joint(toWorld(knee), 0.11, shin);

@@ -82,7 +82,7 @@ import { Vignette, FadeScreen, RoomMarker } from './player/comfort.js';
 import { alignTrims, measurePlayer } from './player/racketSetup.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
-import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE, AIM_REDUCED } from './ui/pauseMenu.js';
+import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE } from './ui/pauseMenu.js';
 import { scoreStatus } from './ui/scoreCall.js';
 import { SessionMode, keepsBests } from './app/sessionChoices.js';
 import { OkButton, swallowMenuPress } from './app/okButton.js';
@@ -96,15 +96,12 @@ import { frameStart, frameEnd, viewerPoseStats } from './app/viewerPoseShare.js'
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { COACH } from './game/coach.js';
-import { DRILL_BEST_KEY, loadBests } from './game/drill.js';
 import { Tournament, TOURNAMENT_KEY, eventById, trophyLine, continueLine } from './game/tournament.js';
 import { FORMATS_SEEN_KEY, markFormatSeen, formatSeen } from './ui/tournamentCards.js';
 import { tournamentMenu } from './ui/tournamentMenu.js';
 import { TourFlow, storeTournament } from './app/tourFlow.js';
 import { venueSetter } from './app/venue.js';
-// the drill's personal bests (main.js keeps them; presenter.onDrillBest): round 9 final, per pattern and
-// speed under a new key (src/game/drill.js DRILL_BEST_KEY); the old per-pattern 'tennisvr.drillBest' is dropped silently
-const OLD_DRILL_BEST_KEY = 'tennisvr.drillBest';
+const DRILL_BEST_KEY = 'tennisvr.drillBest'; // the drill's personal bests (main.js keeps them; presenter.onDrillBest)
 import { HumanShell, ROOM } from './game/humanShell.js';
 import { RobotHuman } from './game/robotHuman.js';
 import { Presenter } from './game/presenter.js';
@@ -127,7 +124,6 @@ import {
   savePerfState,
   msaaPlan,
   MSAA_MODES,
-  tierFx,
 } from './app/perfGovernor.js';
 
 const params = new URLSearchParams(location.search);
@@ -365,10 +361,14 @@ function startGame(kind, extra = null, coach = null) {
   mode = kind;
   game = makeGame(kind, extra);
   // the coach starts each headset session from what it learned before, 30 % of the way back to neutral (coach.js restore)
-  if (coach) game.useCoach(coach); // (its edge back to 0: a new match, maybe a tournament's; game.js)
-  else if (kind === 'xr') game.coach.restore(loadJSON(COACH.storageKey));
-  // the drill's personal bests (per pattern and speed; src/game/drill.js loadBests), kept across sessions
-  Object.assign(game.drill.best, loadBests(loadJSON(DRILL_BEST_KEY)));
+  if (coach) {
+    game.coach = coach;
+    coach.setStyle(game.assist);
+    game.configure({}); // (the feed's pace from the coach it now has)
+  } else if (kind === 'xr') game.coach.restore(loadJSON(COACH.storageKey));
+  // the drill's personal bests (per pattern; src/game/drill.js), kept across sessions
+  const bests = loadJSON(DRILL_BEST_KEY);
+  if (bests && typeof bests === 'object') for (const k of Object.keys(bests)) if (Number.isFinite(bests[k]) && bests[k] > 0) game.drill.best[k] = Math.min(1e6, Math.round(bests[k]));
   presenter.setGame(game);
   uploadHint();
   presenter.vr = kind === 'xr';
@@ -395,8 +395,6 @@ const pause = new PauseMenu(menu, {
   sessionLine: () => presenter.sessionLine(),
   // the score on the first page's status (round 8: the boards are too small to read from the baseline)
   scoreLine: () => (game && game.mode === 'match' && game.nearIsHuman && game.score && !game.score.isOver ? scoreStatus(game.score, game.voiceNames || game.names) : ''),
-  // (round 9 final) the coach's edge on: said on the Paused page's status (coach.js, game.js coachEdgeOn)
-  aimLine: () => (game && game.coachEdgeOn ? AIM_REDUCED : ''),
   // a point of an ordinary match played: its Mode, Match length and Opponent ask first
   matchInProgress: () => !!(game && game.mode === 'match' && game.score && !game.score.isOver && game.score.pointsPlayed > 0),
   challengeLine: () => {
@@ -580,7 +578,6 @@ function openMenu() {
   presenter.keepCardForLater(); // the match summary comes back when the menu closes
   presenter.callout.clear(); // the toast would draw over the panel
   if (fade.blinking) fade.set(0); // (round 8 integration) the fade's overlay is drawn over the menu: a blink never darkens it
-  vignette.reset(); // (round 9) clear at once: no frame of the comfort ring over the menu (it is drawn under the menu too: comfort.js)
   pause.open(xrShell.input.head);
 }
 function closeMenu() {
@@ -835,7 +832,7 @@ function onMenuAction(id, dir = 1) {
 // formats seen, the ball machine's bests, the Align offer, the one-time notices, a landing-page pick and the
 // tournament in progress. Kept: the trophies, and the graphics level this device holds (the device's, not
 // the player's).
-const FRESH_KEYS = () => [COACH.storageKey, WARMUP_STORAGE, FORMATS_SEEN_KEY, DRILL_BEST_KEY, OLD_DRILL_BEST_KEY, ALIGN_OFFER_KEY];
+const FRESH_KEYS = () => [COACH.storageKey, WARMUP_STORAGE, FORMATS_SEEN_KEY, DRILL_BEST_KEY, ALIGN_OFFER_KEY];
 function newPlayer() {
   sessionMode.end(); // (a session-only mode or pattern is not "yours" to keep either)
   practiseFirst = false;
@@ -1031,7 +1028,7 @@ try {
     }
     armedAt = now;
     np.dataset.armed = 'true';
-    np.textContent = 'Click again to reset (your trophies stay)';
+    np.textContent = 'Click again to reset (trophies stay)';
     setTimeout(() => {
       if (np.dataset.armed === 'true' && performance.now() - armedAt >= 4900) {
         np.dataset.armed = 'false';
@@ -1116,7 +1113,6 @@ function prepareSession(session) {
   const t = currentXrTier();
   if (!renderer.xr.isPresenting) renderer.xr.setFramebufferScaleFactor(t.fbScale);
   setFoveation(t.foveation);
-  presenter.setTierFx(tierFx(t.id)); // (round 9: the tier's extras; between points)
   if (t.venue !== venueQuality && !renderer.xr.isPresenting) rebuildWorld(t.venue);
   if (xrStart && xrStart.reason !== 'stored') console.info(`perf: starting at ${t.id} (${xrStart.reason === 'step-up' ? 'the last session held a lower tier with room to spare' : xrStart.reason === 'no-90hz' ? 'this headset offers no 90 Hz' : 'first launch'})`);
 }
@@ -1263,7 +1259,6 @@ function onXrStep() {
     diag.count('perf.rateDeferred');
   }
   if (PERF_OVERRIDES.foveation === null && t.foveation > appliedFoveation) pendingFoveation = t.foveation;
-  presenter.setTierFx(tierFx(t.id)); // (round 9: the racket's shadow and the confetti; applied between points)
   sessionStats.tier += `>${t.label.charAt(0)}`;
   console.info(`perf: ${t.id} (late frames ${Math.round(xrGov.lastStep.value * 100)} %)`);
   if (!perfState.notified && !PERF_PINNED) perfNotice = true; // shown between points, the first time only
@@ -1293,7 +1288,6 @@ function applyGraphics() {
     pendingFoveation = null;
     pendingRate = null;
     if (PERF_OVERRIDES.foveation === null) setFoveation(t.foveation);
-    presenter.setTierFx(tierFx(t.id)); // (round 9)
     if (!sessionStats.tier.endsWith(t.label.charAt(0))) sessionStats.tier += `>${t.label.charAt(0)}`;
   } else {
     xrGov.auto = auto;
@@ -1631,7 +1625,7 @@ function xrFrame(dt, frame, refSpace) {
   // a standing player whose floor looked wrong was set to a standard height at the spawn (HumanShell FLOOR_CHECK): say so once
   if (xrShell.floorAdjusted && !floorNoted && game.state === 'ready' && !menu.isOpen && !warmup.active && !presenter.callout.active) {
     floorNoted = true;
-    presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. B / Y › Settings › Controls › Movement & comfort.', color: '#dfe7f0', seconds: 5 });
+    presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. Change it in Settings › Controls › Movement & comfort.', color: '#dfe7f0', seconds: 5 });
   }
   game.paused = menu.isOpen || vis.paused || warmup.holding || flow.hold || (xrShell.roomHolding && !warmup.active); // (flow.hold: a tournament panel waits for A / X; roomHolding: round 8, at most ROOM.hold s)
   const t0 = performance.now();
@@ -1649,13 +1643,7 @@ function xrFrame(dt, frame, refSpace) {
     rig.updateMatrixWorld(true);
   }
   // (round 8) also on being carried (any glide you did not ask for) and on acceleration (comfort.js)
-  // (round 9) none while the menu is open; behind a card that waits for you (the lesson's held steps, a
-  // waiting card) only your own speed and turning count, so a slow glide back to your spot does not ring it
-  const cc = presenter.callout.current;
-  const cardUp = (warmup.active && warmup.holding) || (!!cc && !!cc.card && cc.waits && presenter.callout.vis > 0.5);
-  if (menu.isOpen) vignette.reset();
-  else if (cardUp) vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, false, 0);
-  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel);
+  vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel);
   fade.update(dt);
   if (warmup.active) {
     const w = _wf;

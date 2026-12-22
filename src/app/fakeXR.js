@@ -6,8 +6,8 @@
 // The poses come from RobotHuman (which plays the points), with a short
 // scripted prologue on top that a person would do with the sticks and
 // buttons: walk forward, snap turn right and back, open the pause menu with
-// Y, go to the Match page and change the court, back, go to Settings ›
-// Racket setup and press Grip roll's "+", back, back, close the menu. The laser is aimed with
+// Y, go to the Game page and change the surface, back, go to Racket setup
+// and press Grip roll's "+", back, close the menu. The laser is aimed with
 // whichever hand main.js points with on that page (the off hand on the
 // racket pages). Haptic pulses are recorded instead of felt.
 // `headPitch` (radians, negative = look down) tilts the fake head, for a
@@ -77,18 +77,13 @@ export const FAKE_SCRIPT = Object.freeze([
   [6.1, 6.2, 'click'],
   [6.5, 7.3, 'aim', 'back'],
   [7.0, 7.1, 'click'],
-  // (round 8: Racket setup is on the Settings page)
-  [7.4, 8.2, 'aim', 'page:settings'],
+  [7.4, 8.2, 'aim', 'page:racket'],
   [7.9, 8.0, 'click'],
-  [8.3, 9.1, 'aim', 'page:racket'],
-  [8.8, 8.9, 'click'],
-  [9.2, 10.5, 'aim', 'gripRollDeg', 1],
-  [10.1, 10.2, 'click'],
-  [10.6, 11.4, 'aim', 'back'],
-  [11.1, 11.2, 'click'],
-  [11.5, 12.3, 'aim', 'back'],
-  [12.0, 12.1, 'click'],
-  [12.6, 12.7, 'menuClose'],
+  [8.3, 9.6, 'aim', 'gripRollDeg', 1],
+  [9.2, 9.3, 'click'],
+  [9.7, 10.5, 'aim', 'back'],
+  [10.2, 10.3, 'click'],
+  [10.8, 10.9, 'menuClose'],
 ]);
 
 export class FakeXR {

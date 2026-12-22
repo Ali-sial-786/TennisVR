@@ -81,7 +81,7 @@ export const REVIEW = Object.freeze({
   // the short formats: [per set, the tiebreak's bonus] (the others: perSet, tiebreakBonus)
   perFormat: Object.freeze({ quick: Object.freeze([2, 1]), tiebreak: Object.freeze([2, 0]) }),
   offer: 3.2, // s the player has to challenge (A / X)
-  easyOffer: 2.0, // ... on the Easy play style: inside the usual pause after a point, so it never holds play (round 8: 1.5 -> 2.0 s, the challenge is a 0.5 s hold now: main.js okButton)
+  easyOffer: 1.5, // ... on the Easy play style: inside the usual pause, so it never holds play
   // s after the offer: on Easy an A / X press counts only from here. The line
   // call shows first and "CHALLENGE?" replaces it after the caption's minimum
   // hold (callout.js MIN_HOLD, 0.45 s), so this is 0.25 s after the prompt

@@ -349,11 +349,11 @@ test('the cards before and after: pre-match facts, through / out / champion fiel
   const through = endCardFields(t.finish({ won: true, text: '7–2' }));
   assert.ok(/^Through to the semi-final$/i.test(through.banner));
   assert.ok(through.facts.includes(t.match().opponent.name));
-  assert.deepEqual(through.actions[0], ['Trigger or A / X', 'Next match']);
+  assert.deepEqual(through.actions[0], ['A / X', 'Next match']);
   const out = endCardFields(t.finish({ won: false, text: '4–1' }));
   assert.equal(out.lost, true);
   assert.equal(out.banner, 'Well played');
-  assert.deepEqual(out.actions[0], ['Trigger or A / X', 'Play it again']);
+  assert.deepEqual(out.actions[0], ['A / X', 'Play it again']);
   t.replay();
   t.finish({ won: true });
   const champ = endCardFields(t.finish({ won: true }));
@@ -370,8 +370,7 @@ test('menu rows: Tournament on the Match page, its own page, a tournament match\
   const ids = () => menu.items.map((i) => i.id);
   pause.open({ position: new THREE.Vector3(0, 1.6, 0), quaternion: new THREE.Quaternion() });
   pause.go('game');
-  // (round 8: Challenges is on the Settings page: seven rows at most)
-  assert.deepEqual(ids(), ['page:tour', 'mode', 'difficulty', 'surface', 'matchLength', 'restart', 'back']);
+  assert.deepEqual(ids(), ['page:tour', 'mode', 'difficulty', 'surface', 'matchLength', 'challenges', 'restart', 'back']);
   assert.equal(menu.items[0].value, 'Club Open · win a trophy');
   assert.deepEqual(pause.handle('page:tour'), { type: 'page' });
   assert.equal(pause.page, 'tour');
@@ -387,15 +386,13 @@ test('menu rows: Tournament on the Match page, its own page, a tournament match\
   t.start('city', 4);
   pause.refresh();
   assert.deepEqual(ids(), ['tour:play', 'tour:draw', 'tour:matchLength', 'tour:surface', 'tour:leave', 'back']);
-  assert.ok(menu.items.length <= 7);
+  assert.ok(menu.items.length <= 8);
   assert.deepEqual(pause.handle('tour:leave'), { type: 'confirm', id: 'tour:leave' }, 'leaving asks to confirm');
   assert.deepEqual(pause.handle('tour:leave'), { type: 'action', id: 'tour:leave' });
   // a tournament match: its own length and court
   inMatch = true;
   pause.go('game');
-  assert.deepEqual(ids(), ['page:tour', 'mode', 'matchLength', 'surface', 'restart', 'back']);
-  assert.equal(menu.items.find((i) => i.id === 'matchLength').label, 'Match length');
-  assert.equal(menu.status, 'Match length and court: this match only', 'the status says they are this match\'s');
+  assert.deepEqual(ids(), ['page:tour', 'mode', 'matchLength', 'surface', 'challenges', 'restart', 'back']);
   assert.equal(menu.items.find((i) => i.id === 'matchLength').value, 'Quick: first to 4');
   assert.deepEqual(pause.handle('matchLength'), { type: 'tourSetting', key: 'matchLength', value: 'one' });
   assert.deepEqual(pause.handle('surface', -1), { type: 'tourSetting', key: 'surface', value: 'hard' });
@@ -404,7 +401,7 @@ test('menu rows: Tournament on the Match page, its own page, a tournament match\
   const over = new PauseMenu(menu, { settings, matchOver: () => true, tour: { row: () => tm.row(), inMatch: () => true, value: (k) => tm.value(k), page: (n) => tm.page(n), overItems: () => tm.overItems() }, report: () => ({ rows: [], tryLine: '', status: '' }) });
   over.open({ position: new THREE.Vector3(0, 1.6, 0), quaternion: new THREE.Quaternion() });
   assert.deepEqual(ids().slice(0, 2), ['tour:play', 'tour:draw']);
-  assert.ok(menu.items.length <= 7);
+  assert.ok(menu.items.length <= 8);
   t.finish({ won: false, text: '4–1' });
   over.refresh();
   assert.deepEqual(ids().slice(0, 2), ['tour:replay', 'tour:leave']);
@@ -430,7 +427,7 @@ function presenterSetup(gameOpts) {
   return { presenter, game, camera, crowd, cheers, scene };
 }
 
-test('the end screen of a tournament match, the trophy moment (+2 draws while it lasts), the far player\'s kit', () => {
+test('the end screen of a tournament match, the trophy moment (+1 draw while it lasts), the far player\'s kit', () => {
   const t = new Tournament(null);
   t.start('club', 2);
   t.finish({ won: true, text: '7–1' });
@@ -438,8 +435,7 @@ test('the end screen of a tournament match, the trophy moment (+2 draws while it
   const { presenter, game, camera, crowd, cheers, scene } = presenterSetup({ format: 'tiebreak', tournament: 'club', gracious: true });
   presenter.onMatchCard = (g, e, stats) => endCardFields(t.finish({ won: e.winner === NEAR, text: g.score.scoreText(e.winner), points: [stats.near.points, stats.near.points + stats.far.points] }));
   presenter.update(1 / 72, camera, null);
-  assert.equal(presenter.ceremony.visible, false, 'no ceremony mesh drawn in play'); // (round 8: the cup and the confetti)
-  assert.equal(presenter.ceremony.confetti.visible, false);
+  assert.equal(presenter.sparks.mesh.visible, false, 'no ceremony mesh drawn in play');
   game.events.push({ type: 'matchOver', winner: NEAR, sets: [[1, 0]], tiebreaks: [[7, 4]], format: 'tiebreak' });
   presenter.update(1 / 72, camera, null);
   const card = presenter.lastCard;
@@ -448,18 +444,16 @@ test('the end screen of a tournament match, the trophy moment (+2 draws while it
   assert.deepEqual(card.sets, [[7, 4]], 'a tiebreak-only match shows its points');
   assert.ok(card.kicker.includes('Club Open'));
   assert.equal(presenter.ceremonyActive, true);
-  assert.equal(presenter.ceremony.trophy.visible, true);
-  assert.equal(presenter.ceremony.confetti.visible, true);
+  assert.equal(presenter.sparks.mesh.visible, true);
   assert.ok(crowd.includes('bigApplause') && cheers.includes(1));
   let visibleDraws = 0;
   scene.traverseVisible((o) => {
-    if (o.isMesh && o.name.startsWith('ceremony-')) visibleDraws++;
+    if (o.isMesh && o.name === 'ceremony-sparks') visibleDraws++;
   });
-  assert.equal(visibleDraws, 2);
+  assert.equal(visibleDraws, 1);
   for (let i = 0; i < 72 * (CEREMONY.seconds + 0.5); i++) presenter.update(1 / 72, camera, null);
   assert.equal(presenter.ceremonyActive, false);
-  assert.equal(presenter.ceremony.visible, false, 'gone when it is over');
-  assert.equal(presenter.ceremony.confetti.visible, false);
+  assert.equal(presenter.sparks.mesh.visible, false, 'gone when it is over');
   assert.ok(crowd.filter((k) => k === 'bigApplause').length >= 2, 'a second roar');
   // the far player's hand and kit: rebuilt only on a change
   assert.equal(presenter.setFarPlayer({ handed: 'right', kit: null }), false);

@@ -225,8 +225,7 @@ test('the views: one mesh and one draw each, shown only for a drill; a new score
   assert.ok(c.mesh.isMesh);
   c.set(1240, 3, 7, 20, 1520);
   const g = [...c.glyphs].filter((x) => x >= 0).length;
-  // (round 8: the plate carries only what the boards do not: the ball, the streak's multiplier, the lit target)
-  assert.equal(g, 'BALL7/20×3'.length);
+  assert.equal(g, 'SCORE1240×3BALL7/20★1520'.length);
   const script = `
     import { DrillCounter } from './src/ui/drillCounter.js';
     import { DrillTargets } from './src/world/drillTargets.js';

@@ -340,7 +340,7 @@ export class GameAudio {
     this._idle = null;
     this.idleBudget = null; // () => ms for the next idle slice (0: not now); null: SLICE_MS always
     // missing: a bank asked for before it existed (silence); missingEssential: one a rally needs (never, once essentialsReady)
-    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '', steps: 0 };
+    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '' };
     const auto = prepare ?? (typeof window !== 'undefined' && !this._offline);
     if (auto) this._scheduleIdle();
   }
@@ -593,37 +593,22 @@ export class GameAudio {
     this.stats.lastEventNodes = this.stats.nodes - n0;
   }
 
-  // A footfall (round 8: the players' steps, src/audio/footsteps.js says
-  // which and how loud). kind: 'step' (the surface's footfall), 'squeak'
-  // (a shoe squeak on the hard court, under a light footfall), 'slide' (the
-  // clay slide's grit), 'soft' (your own, a damped footfall); gain: linear;
-  // position: the foot (world), placed and delayed like the ball's sounds.
-  // (Old form: { surface, intensity 0..1 } plays a footfall, a squeak above 0.6.)
-  step({ kind = null, surface = 'hard', gain = null, intensity = 0.5, position = null } = {}) {
+  // Footfall / shoe squeak (optional, for player steps).
+  // intensity 0..1: 1 = hard stop or change of direction.
+  step({ surface = 'hard', intensity = 0.5, position = null } = {}) {
     const t = this._now();
-    if (t < 0) return;
-    const s = surface === 'clay' || surface === 'grass' ? surface : 'hard';
+    if (t < 0 || t - this._lastStep < 0.08) return;
+    this._lastStep = t;
     const k = clamp(num(intensity, 0.5), 0, 1);
-    const g = gain === null ? 0.12 * k : clamp(num(gain, 0), 0, 0.5);
-    const kd = kind || (s === 'hard' && k > 0.6 ? 'squeak' : 'step');
-    if (g <= 0) return;
-    const r = this._rng;
-    if (kd === 'slide') {
-      const b = this._pick('slide');
-      if (!b) return;
-      const out = this._voice(position);
-      this._play(b, t + this._delay, g, 0.92 + 0.06 * r.sym(), out);
-      return;
-    }
-    const buf = this._pick(`step.${s}`);
-    const sq = kd === 'squeak' ? this._pick('step.squeak') : null;
-    if (!buf && !sq) return;
+    const s = surface === 'clay' || surface === 'grass' ? surface : 'hard';
     const out = this._voice(position);
     const td = t + this._delay;
-    // (a squeak keeps a light footfall under it; your own steps are duller: slower, lower)
-    if (buf) this._play(buf, td, kd === 'squeak' ? g * 0.6 : g, (kd === 'soft' ? 0.86 : 1) + 0.05 * r.sym(), out);
-    if (sq) this._play(sq, td, g, 1 + 0.06 * r.sym(), out);
-    this.stats.steps++;
+    const buf = this._pick(`step.${s}`);
+    if (buf) this._play(buf, td, 0.12 * k, 1 + 0.05 * this._rng.sym(), out);
+    if (s === 'hard' && k > 0.6) {
+      const q = this._pick('step.squeak');
+      if (q) this._play(q, td, 0.05 * k, 1 + 0.06 * this._rng.sym(), out);
+    }
   }
 
   // The ball machine: your return landed out (round 6 review). A soft falling
@@ -648,13 +633,6 @@ export class GameAudio {
     if (!buf) return;
     const out = position ? this._voice(position) : this.ui;
     this._play(buf, t + (position ? this._delay : 0), position ? 0.9 : 0.35, 1, out);
-  }
-
-  // Easy's "swing now" cue (round 8, presenter.js CUE_TICK): the menu's soft click, from the ball.
-  cueTick(position) {
-    const t = this._now();
-    const buf = t >= 0 ? this.buffers.click : null;
-    if (buf) this._play(buf, t, 0.16, 1.3, this._voice(position)); // (the ball is within reach: no travel time worth waiting)
   }
 
   // Small UI tick (menu hover/select). Not spatial.

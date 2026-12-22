@@ -33,71 +33,6 @@ const SHADOW_YAW = Math.atan2(SHADOW_DIR.x, SHADOW_DIR.z);
 
 const OPTIC = 0xd6f03c;
 
-// Easy's "swing now" cue, round 8 (presenter.js CUE): a hue shift alone
-// (warm -> green over a yellow-green ball) is the red/green confusion axis
-// and fails anyone not looking straight at the ball, so the cue is also
-//   - light: an emissive added on top of the felt (not through its yellow
-//     map: the green and blue it adds are what the felt cannot give), so
-//     the ball brightens clearly wherever it is not already at the
-//     display's white (the sun-facing cap at Day is: see
-//     docs/dev/reports/easy-mode.md, round 8, for the ratios reached);
-//   - a ring: a thin bright halo round the ball, closing in from
-//     CUE_RING.from to CUE_RING.to ball radii over CUE_RING.inS s, then
-//     holding while the cue lasts. It is drawn by the ball's own mesh: the
-//     vertex shader inflates the sphere to the ring's radius and the
-//     fragment shader works out, per pixel, whether the eye ray meets the
-//     real ball (drawn as before, lit with the true sphere's normal), the
-//     ring (a flat bright colour) or neither (discarded). No new draw call,
-//     no new object: the ball's one program (compiled at startup like
-//     before, with these few lines) and uniforms written per frame.
-// With the cue off (uRingR = 1) the sphere is not inflated and nothing is
-// discarded: the ball is drawn as it always was.
-export const CUE_RING = Object.freeze({ from: 2.6, to: 1.6, width: 0.32, inS: 0.15 });
-export const CUE_LIGHT = Object.freeze({ add: Object.freeze([0.42, 0.95, 0.62]), ring: Object.freeze([0.45, 1, 0.6]) }); // (add: the most light the felt's lit side can still take; the ring: green, the colour the words name)
-const cueVertPars = /* glsl */ `
-uniform float uRingR;
-varying vec3 vCueC;
-varying float vCueR;
-`;
-const cueVert = /* glsl */ `
-#include <begin_vertex>
-vCueC = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-vCueR = length((modelViewMatrix * vec4(${BALL.radius.toFixed(6)}, 0.0, 0.0, 0.0)).xyz);
-if (uRingR > 1.0) transformed *= uRingR;
-`;
-const cueFragPars = /* glsl */ `
-uniform float uRingR;
-uniform float uCueGlow;
-uniform vec3 uCueAdd;
-uniform vec3 uRingColor;
-varying vec3 vCueC;
-varying float vCueR;
-`;
-const cueFragNormal = /* glsl */ `
-#include <normal_fragment_maps>
-float cueRing = 0.0;
-if (uRingR > 1.0) {
-  vec3 cueDir = normalize(-vViewPosition);
-  float tca = dot(vCueC, cueDir);
-  float d2 = max(dot(vCueC, vCueC) - tca * tca, 0.0);
-  float rr = sqrt(d2) / vCueR;
-  if (rr > 1.0) {
-    if (rr > uRingR || rr < uRingR - ${CUE_RING.width.toFixed(3)}) discard;
-    cueRing = 1.0;
-  } else {
-    normal = normalize(cueDir * (tca - sqrt(max(vCueR * vCueR - d2, 0.0))) - vCueC);
-  }
-}
-`;
-const cueFragEmissive = /* glsl */ `
-#include <emissivemap_fragment>
-totalEmissiveRadiance += uCueAdd * uCueGlow;
-`;
-const cueFragOut = /* glsl */ `
-outgoingLight = mix(outgoingLight, uRingColor, cueRing);
-#include <opaque_fragment>
-`;
-
 function feltTexture() {
   const W = 512;
   const H = 256;
@@ -216,24 +151,6 @@ export class BallView {
 
     const map = feltTexture();
     this.material = new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.32, toneMapped: false }); // display-space colour: the ball's readability is tuned, the grade never touches it
-    // Easy's "swing now" light and ring (CUE_RING, above): uniforms on the ball's own program
-    this.cueUniforms = {
-      uRingR: { value: 1 },
-      uCueGlow: { value: 0 },
-      uCueAdd: { value: new THREE.Color().fromArray(CUE_LIGHT.add) },
-      uRingColor: { value: new THREE.Color().fromArray(CUE_LIGHT.ring) },
-    };
-    const cu = this.cueUniforms;
-    this.material.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, cu);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${cueVertPars}`).replace('#include <begin_vertex>', cueVert);
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\n${cueFragPars}`)
-        .replace('#include <normal_fragment_maps>', cueFragNormal)
-        .replace('#include <emissivemap_fragment>', cueFragEmissive)
-        .replace('#include <opaque_fragment>', cueFragOut);
-    };
-    this.material.customProgramCacheKey = () => 'tennisvr-ball-cue-1';
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(BALL.radius, 24, 16), this.material);
     this.mesh.name = 'ball';
     this.group.add(this.mesh);
@@ -288,7 +205,6 @@ export class BallView {
     this.glowBase = 0.32;
     this.cue = [0.28, 1, 0.55];
     this._glow = [0, 0];
-    this.ringT = -1; // s the cue's ring has been closing in (-1: no ring)
   }
 
   // A time-of-day session (timeOfDay.js SESSIONS[t]): where the shadow falls
@@ -386,22 +302,6 @@ export class BallView {
     m.emissiveIntensity = iw + (1.25 - iw) * n;
     const c = this.cue; // Easy's "swing now" green: (0.28, 1, 0.55) at Day
     m.emissive.setRGB(1 + (c[0] - 1) * n, gw + (c[1] - gw) * n, bw + (c[2] - bw) * n);
-    this.cueUniforms.uCueGlow.value = n; // (round 8) the light the felt cannot give
-  }
-
-  // The cue's ring (round 8, CUE_RING): on (dt: the frame's step; it closes
-  // in over CUE_RING.inS s, then holds) or off. Uniform writes only.
-  setRing(on, dt = 0) {
-    const u = this.cueUniforms.uRingR;
-    if (!on) {
-      this.ringT = -1;
-      u.value = 1;
-      return;
-    }
-    this.ringT = this.ringT < 0 ? 0 : this.ringT + (dt > 0 ? dt : 0);
-    const k = this.ringT >= CUE_RING.inS ? 1 : this.ringT / CUE_RING.inS;
-    const e = k * (2 - k); // (eases in: fast at first, settling on the ball)
-    u.value = CUE_RING.from + (CUE_RING.to - CUE_RING.from) * e;
   }
 
   dispose() {

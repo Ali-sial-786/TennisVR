@@ -156,10 +156,6 @@ function trunkA(p) {
 // smooth01 are written out - V8 boxes a double passed to or returned from a
 // call it does not inline, see N in ik.js.)
 
-// The run's arms (round 8): how much further they swing, and the run blend
-// over which the off hand lets go of the throat.
-export const RUN_ARMS = Object.freeze({ swing: 1.6, release: Object.freeze([0.22, 0.62]) });
-
 // Athletic: ready position, shuffle and run all in one, driven by the gait.
 export function athleticPose(p, ctx) {
   const run = ctx.runBlend;
@@ -180,9 +176,7 @@ export function athleticPose(p, ctx) {
   p.pelvisBend = ctx.leanBend * 0.5 - 0.05 * sway;
   p.spineBend = ctx.leanBend * 0.5 + 0.065 * sway;
   // racket: in front with both hands, blending into a carried racket when running
-  // (round 8: the arms swing RUN_ARMS.swing x as far as they did: from 24 m
-  // the run read as "carrying a tray")
-  const sw = ctx.armSwing * run * RUN_ARMS.swing;
+  const sw = ctx.armSwing * run;
   const hx = 0.1 + (0.27 - 0.1) * run;
   const hy = -0.25 + (-0.4 - -0.25) * run + 0.08 * Math.max(0, sw);
   const hz = 0.36 + (0.08 - 0.36) * run + 0.26 * sw;
@@ -202,14 +196,13 @@ export function athleticPose(p, ctx) {
   ARGS[2] = -0.25 + (-0.6 - -0.25) * run;
   poleInChestA(p, p.hitPole);
   // off hand: on the throat, letting go to pump when running (and to let
-  // the racket spin in a twirl); round 8: it lets go from RUN_ARMS.release[0]
-  // of the run blend, free by [1] (it used to hold on to 0.75)
-  let u = (run - RUN_ARMS.release[0]) / (RUN_ARMS.release[1] - RUN_ARMS.release[0]); // smooth01
+  // the racket spin in a twirl)
+  let u = (run - 0.25) / 0.5; // smooth01
   u = u < 0 ? 0 : u > 1 ? 1 : u;
   p.offOnRacket = (1 - u * u * (3 - 2 * u)) * (1 - 0.85 * ctx.twirlLoose);
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
-  const os = -ctx.armSwing * (1 + (RUN_ARMS.swing - 1) * run);
+  const os = -ctx.armSwing;
   ARGS[0] = -0.24;
   ARGS[1] = -0.3 + 0.06 * Math.abs(os);
   ARGS[2] = 0.12 + 0.22 * os;

@@ -21,10 +21,7 @@
 import * as THREE from 'three';
 import { mountPose } from '../racket/racketRig.js';
 
-// (round 8) the tilt reaches -50 (head forward): an eastern grip on a Touch
-// Plus wants -30 to -45 (docs/dev/reports/vr.md "Round 8", item 14); pitchDeg
-// is the + side's limit, pitchMin the - side's (settings.js gripPitchDeg)
-export const ALIGN_LIMITS = Object.freeze({ rollDeg: 45, pitchDeg: 30, pitchMin: -50 });
+export const ALIGN_LIMITS = Object.freeze({ rollDeg: 45, pitchDeg: 30 });
 
 const DEG = 180 / Math.PI;
 const _qi = new THREE.Quaternion();
@@ -50,7 +47,7 @@ export function alignTrims(gripQuaternion, hand = 'right', { up = UP, facing = F
     return { ok: false, reason: 'Hold the racket upright, strings facing the far wall', rollDeg: 0, pitchDeg: 0, rawRollDeg: 0, rawPitchDeg: 0, clamped: false, shaftErrorDeg: 90, faceErrorDeg: 90 };
   }
   const rawPitch = Math.atan2(_u.y, -_u.z) * DEG;
-  const pitchDeg = clampRound(rawPitch, ALIGN_LIMITS.pitchDeg, ALIGN_LIMITS.pitchMin);
+  const pitchDeg = clampRound(rawPitch, ALIGN_LIMITS.pitchDeg);
 
   // with that pitch and no roll: where does the target normal sit?
   mountPose(hand, { rollDeg: 0, pitchDeg, offsetMm: 0 }, _mp, _mq);
@@ -78,15 +75,15 @@ export function alignTrims(gripQuaternion, hand = 'right', { up = UP, facing = F
     pitchDeg,
     rawRollDeg: rawRoll,
     rawPitchDeg: rawPitch,
-    clamped: Math.abs(rawRoll) > ALIGN_LIMITS.rollDeg + 0.5 || rawPitch > ALIGN_LIMITS.pitchDeg + 0.5 || rawPitch < ALIGN_LIMITS.pitchMin - 0.5,
+    clamped: Math.abs(rawRoll) > ALIGN_LIMITS.rollDeg + 0.5 || Math.abs(rawPitch) > ALIGN_LIMITS.pitchDeg + 0.5,
     shaftErrorDeg,
     faceErrorDeg,
     reason: '',
   };
 }
 
-function clampRound(v, lim, min = -lim) {
-  const r = Math.round(Math.min(lim, Math.max(min, v)));
+function clampRound(v, lim) {
+  const r = Math.round(Math.min(lim, Math.max(-lim, v)));
   return r === 0 ? 0 : r; // no -0
 }
 

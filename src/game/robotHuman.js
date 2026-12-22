@@ -312,11 +312,6 @@ export class RobotHuman {
     this._now = game.time;
     const t1 = game.time + dt;
     this._syncMount(game);
-    // (round 8) its legs: the stick before round 8, toward where its head looks (its runs are planned for them)
-    if (this._legs !== shell && shell.useSprintLegs) {
-      this._legs = shell;
-      shell.useSprintLegs();
-    }
     const loco = shell.loco;
     const head = loco.headWorld(_h);
     head.y = shell.rig.position.y + this.headY; // its own head height (Locomotion's starts at a default)

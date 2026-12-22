@@ -33,24 +33,11 @@ const L = WALL.z;
 // the furniture standing on it, in sun as well as in shade.
 export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
 
-// nightSpec (round 8): the floodlight banks' glossy reflections at night
-// (NIGHT below), acrylic most, clay a trace, none on grass.
 export const SURFACE_LOOK = Object.freeze({
-  hard: { detailScale: 2.6, detail: 0.07, detail2: 0.022, lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04], nightSpec: 0.15 },
-  clay: { detailScale: 1.4, detail: 0.15, detail2: 0.08, lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
-  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
+  hard: { detailScale: 2.6, detail: 0.07, detail2: 0.022, lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04] },
+  clay: { detailScale: 1.4, detail: 0.15, detail2: 0.08, lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12] },
+  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14] },
 });
-
-// Night (round 8: it read as "day with a dark sky": the run-off was as bright
-// as the court). runOff: the court surface outside the doubles lines, x this
-// at night, easing in from `ease` m beyond the lines (the banks aim at the
-// court); windscreen: their colour at night (world.js); banks: the four
-// floodlight banks as line lights (stadium.js floodlights(): along z at
-// x = +-14.7 m, 10.2 m up; along x at z = -23.8 m, 9.4 m up, and +23.8 m,
-// 15 m up), each an analytic Blinn-Phong lobe of exponent `exp` at the
-// point of the bank nearest the mirrored view ray: an elongated streak along
-// the bank, as a glossy court shows a long light, x the surface's nightSpec.
-export const NIGHT = Object.freeze({ runOff: 0.55, ease: Object.freeze([0.1, 1.4]), windscreen: 0.75, exp: 90 });
 
 // Line rectangles in |x|,|z| space (mirror symmetric). Lower bounds are
 // negative for lines that straddle an axis so the box filter stays exact.
@@ -84,29 +71,6 @@ uniform vec2 uHalf;
 uniform vec3 uSunDir; // world, toward the sun
 uniform vec3 uSunCol; // the sun's diffuse irradiance factor (colour x intensity / pi)
 uniform vec3 uSheen; // strength, shininess, opposition
-uniform float uNightSpec; // the banks' reflections at night (SURFACE_LOOK nightSpec)
-// Blinn-Phong with Schlick's Fresnel (F0 0.04), 1 at a grazing 80 degrees:
-// a court seen from high up reflects little, seen from a player's eye a lot
-float bankLobe(vec3 h, vec3 v) {
-  float f = 0.04 + 0.96 * pow(1.0 - clamp(dot(v, h), 0.0, 1.0), 5.0);
-  return pow(max(h.y, 0.0), ${NIGHT.exp.toFixed(1)}) * min(1.0, f * 2.4);
-}
-// a floodlight bank along x (z = zb, hb up, x within +-a): Blinn-Phong at its
-// point nearest the mirrored view ray (v: toward the eye; a flat court)
-float bankAlongX(vec3 p, vec3 v, float zb, float hb, float a) {
-  float rz = -v.z;
-  float t = abs(rz) > 1e-4 ? (zb - p.z) / rz : -1.0;
-  float x = clamp(p.x - v.x * max(t, 0.0), -a, a);
-  vec3 h = normalize(normalize(vec3(x, hb, zb) - p) + v);
-  return t > 0.0 ? bankLobe(h, v) : 0.0;
-}
-float bankAlongZ(vec3 p, vec3 v, float xb, float hb, float a) {
-  float rx = -v.x;
-  float t = abs(rx) > 1e-4 ? (xb - p.x) / rx : -1.0;
-  float z = clamp(p.z - v.z * max(t, 0.0), -a, a);
-  vec3 h = normalize(normalize(vec3(xb, hb, z) - p) + v);
-  return t > 0.0 ? bankLobe(h, v) : 0.0;
-}
 float todCourtSun(float baked, vec2 q) {
   vec3 p = vec3(q.x, 0.0, q.y);
   // golden: the half-space, and the net's shadow along the low sun (mesh 0.55, the tape darker)
@@ -188,20 +152,6 @@ const groundFragLight = /* glsl */ `
   float spec = pow(max(dot(normal, Hv), 0.0), shin) * uSheen.x * (0.7 + 0.6 * courtWear) * (1.0 + 1.6 * courtLineCov);
   float opp = uSheen.z * pow(max(dot(Vv, Lv), 0.0), 16.0);
   reflectedLight.directDiffuse += uSunCol * sh.r * (spec + opp * diffuseColor.rgb);
-  // night (round 8, NIGHT): the run-off outside the doubles lines darker, the
-  // banks' long reflections on a glossy court
-  if (uTod.x > 0.0) {
-    float outside = max(abs(vCourt.x) - ${(5.485).toFixed(3)}, abs(vCourt.y) - ${(11.885).toFixed(3)});
-    float ro = mix(1.0, ${NIGHT.runOff.toFixed(3)}, uTod.x * smoothstep(${NIGHT.ease[0].toFixed(2)}, ${NIGHT.ease[1].toFixed(2)}, outside));
-    reflectedLight.directDiffuse *= ro;
-    reflectedLight.indirectDiffuse *= ro;
-    if (uNightSpec > 0.0) {
-      vec3 pw = vec3(vCourt.x, 0.0, vCourt.y);
-      vec3 vw = normalize(cameraPosition - pw);
-      float b = bankAlongZ(pw, vw, 14.7, 10.2, 18.3) + bankAlongZ(pw, vw, -14.7, 9.9, 18.3) + bankAlongX(pw, vw, -23.8, 9.4, 9.1) + bankAlongX(pw, vw, 23.8, 15.0, 9.1);
-      reflectedLight.directDiffuse += uSunCol * (b * uNightSpec * uTod.x * (0.7 + 0.6 * courtWear) * (1.0 + 0.8 * courtLineCov) * ro * ro);
-    }
-  }
 }
 #include <aomap_fragment>
 `;
@@ -832,7 +782,6 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
     uSunDir: { value: sunDir ? sunDir.clone() : new THREE.Vector3(0.5, 0.8, 0.3).normalize() },
     uSunCol: { value: sunColor ? sunColor.clone() : new THREE.Color(0.85, 0.82, 0.76) },
     uSheen: { value: new THREE.Vector3() },
-    uNightSpec: { value: 0 },
     // the time of day's session uniforms (world.js shares one set; timeOfDay.js TOD_GLSL)
     uTod: tod ? tod.uTod : { value: new THREE.Vector4(0, 0, 1, 1) },
     uTodPlane: tod ? tod.uTodPlane : { value: new THREE.Vector4(0, 0, 0, 0) },
@@ -849,7 +798,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       .replace('#include <map_fragment>', groundFragMap)
       .replace('#include <aomap_fragment>', groundFragLight);
   };
-  mat.customProgramCacheKey = () => 'tennis-ground-v6';
+  mat.customProgramCacheKey = () => 'tennis-ground-v5';
   mat.userData.textures = [uniforms.uShadow.value];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'court';
@@ -880,7 +829,6 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       uniforms.uSheen.value.x *= sheenK;
       uniforms.uSheen.value.z *= sheenK;
     }
-    uniforms.uNightSpec.value = look.nightSpec;
   }
   setSurface(surface);
   // the time of day: the sun's (or the key light's) direction and colour for

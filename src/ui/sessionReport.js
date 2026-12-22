@@ -27,14 +27,6 @@
 // p95 frame CPU time) and the eye height moves to the end of the PADS row,
 // so FRAMES stays one menu line; without them both rows read as before.
 
-// Round 8: the player reads "Your session" (summary(): points won, serves
-// in, the longest rally, the fastest serve, clean hits, the frame rate in
-// words) and "Try: …"; the rows above, the code and the graphics line are
-// the Details (the headset's Details pages, the landing page's "Details for
-// support"), what support asks the owner to read out. Extra keys read for
-// the summary: serve.count, serve.in, serve.fastest, rally.longest
-// (src/app/sessionStats.js).
-
 export const REPORT_VERSION = 1;
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford: no I, L, O, U
 // The menu's page holds its 34 px text rows above a Back button: SERVE,
@@ -62,9 +54,9 @@ export const TRY = Object.freeze({
   blocked: 'Let go of the grip, then press trigger.',
   unhit: 'Swing at the ball while it is green.',
   stick: 'Leave the stick: Auto-move carries you.',
-  frames: 'Settings › Graphics: Performance.',
+  frames: 'Frames late: Graphics › Performance.',
   tracking: 'Keep the controllers in view, in light.',
-  errors: 'Something went wrong: read out Details.',
+  errors: 'Read out the code and the ERRORS row.',
 });
 
 // A snapshot (diag.snapshot()) as plain numbers.
@@ -139,41 +131,7 @@ export function reportNumbers(snap) {
     coachZone: num('coach.zone'),
     coachPace: num('coach.pace'),
     coachSuggest: c('coach.suggest'),
-    // the summary's (round 8)
-    served: num('serve.count') || 0,
-    servesIn: num('serve.in') || 0,
-    fastest: num('serve.fastest'),
-    longest: num('rally.longest') || 0,
   };
-}
-
-// The frame rate in words: [words, tone] ('Smooth' under 2 % late frames,
-// 'Some stutter' under 10 %, else 'Stutters a lot'; the Try line says what to
-// do about it). null before any frame was counted.
-export const FRAME_WORDS = Object.freeze({ smooth: 'Smooth', some: 'Some stutter', lots: 'Stutters a lot' });
-export function frameVerdict(n) {
-  if (n.late === null || n.hz === null) return null;
-  if (n.late < 2) return [FRAME_WORDS.smooth, 'good'];
-  if (n.late < 10) return [FRAME_WORDS.some, 'warn'];
-  return [FRAME_WORDS.lots, 'danger'];
-}
-
-// The session as a player reads it: [label, value, tone?] rows (only the
-// ones with something to say), e.g. Points won 9–5 · Serves in 12 of 14 ·
-// Longest rally 6 · Fastest serve 96 km/h · Clean hits 31 of 35 · Frame
-// rate Smooth.
-export function summaryRows(n) {
-  const rows = [];
-  if (n.won + n.lost > 0) rows.push(['Points won', `${n.won}–${n.lost}`]);
-  if (n.served > 0) rows.push(['Serves in', `${Math.min(n.servesIn, n.served)} of ${n.served}`]);
-  if (n.longest > 0) rows.push(['Longest rally', `${n.longest} ${n.longest === 1 ? 'shot' : 'shots'}`]);
-  if (n.fastest !== null && n.fastest > 0) rows.push(['Fastest serve', `${Math.round(n.fastest)} km/h`]);
-  const attempts = n.contacts + n.missed;
-  if (attempts > 0) rows.push(['Clean hits', `${n.contacts} of ${attempts}`]);
-  const f = frameVerdict(n);
-  if (f) rows.push(['Frame rate', f[0], f[1]]);
-  if (!rows.length) rows.push(['So far', 'Nothing played yet']);
-  return rows;
 }
 
 // "COACH  60 ms late · zone 1.2× · pace 0.9×": the hit window moved 60 ms
@@ -233,9 +191,7 @@ export function buildReport(snap) {
   const advice = whatToTry(n);
   const code = formatCode(encodeReport(n));
   const status = `Code ${code} · ${Math.round(n.minutes)} min${n.won + n.lost > 0 ? ` · points ${n.won}–${n.lost}` : ''}`;
-  const mins = Math.round(n.minutes);
-  const headline = mins >= 1 ? `${mins} min this session` : 'Under a minute so far';
-  return { rows, tryLine: `Try: ${advice}`, code, status, headline, summary: summaryRows(n), numbers: n };
+  return { rows, tryLine: `Try: ${advice}`, code, status, numbers: n };
 }
 
 // ------------------------------------------------------------------ code --

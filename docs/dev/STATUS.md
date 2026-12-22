@@ -5,11 +5,9 @@ it is, how to run it and what to check on a first headset session.
 
 ## Verified
 
-- `npm test`: 694 tests pass (round 8, counted from its own output: physics,
-  racket, rules, AI, character, VR shell, full headless matches through the
-  real human pipeline, the Play style with a sloppy scripted beginner, the
-  menus, performance guards), about 6 minutes on a shared machine (two
-  timing tests can fail only under load: run them alone).
+- `npm test`: 334 tests pass (physics, racket, rules, AI, character, VR shell,
+  full headless matches through the real human pipeline, the Play style with
+  a sloppy scripted beginner, performance guards), about 35 s.
 - `NO_SSL=1 npx vite build` succeeds; the built page loads and plays.
 - `node tools/shoot.mjs` (headless Chromium): exhibition on all three
   surfaces, robot human, first-person, the scripted fake-XR run (move, snap
@@ -36,9 +34,7 @@ shown it. This pass is the response; none of it has been verified by me on a
 physical headset. Design, tables and numbers: `docs/dev/reports/assist.md`.
 
 - **Play style setting** `assist`: Assisted (`'full'`, the default for new
-  installs and, through a version-3 settings migration, existing ones, until
-  round 5 made Easy the default: a version-5 migration moved a stored
-  Assisted to Easy once),
+  installs and, through a version-3 settings migration, existing ones),
   Light, Simulation (`'off'`: the old game, bit-identical: seeded runs hash
   the same as on commit c2f7109, `test/assist.test.js`). On the landing
   panel, the first page of the VR pause menu, live mid-point. All tunables
@@ -228,8 +224,7 @@ headset's lenses.
   forehand and backhand take-back, serve trophy).
 - **Skin tone setting "Hands"** (Light, Fair, Medium (default, the previous
   tone), Tan, Brown, Deep): landing panel (Player), the VR menu's Game page
-  beside Racket hand (round 8: Hands is on Settings › Sound & display, the
-  racket hand on Settings › Controls), `?handTone=`; saved like every setting. The vertex
+  beside Racket hand, `?handTone=`; saved like every setting. The vertex
   colours are now paint weights (palm, nail, shade) and the tone is four
   colour uniforms, so a change rebuilds and uploads nothing. The Game page
   now has 8 rows; the menu halves the gap between rows on an 8-row page so
@@ -1024,9 +1019,7 @@ output is unchanged (pixel diffs); no texture upload or shader link in play.
   `onDecision`, `update`, `challenge`, `_scorePoint`).
   - A close call (centre within 10 cm of the judged edge) against a player
     is offered for 3.2 s. The score waits.
-  - 3 incorrect challenges per set, +1 in a tiebreak; correct ones are free
-    (round 7 added the short formats' counts: Quick 2 + 1 in its tiebreak,
-    Tiebreak to 7: 2; `REVIEW.perFormat`).
+  - 3 incorrect challenges per set, +1 in a tiebreak; correct ones are free.
   - Overturned OUT or FAULT: the point is replayed from a first serve. A
     clear winner (`clearWinner`) is awarded instead.
   - Overturned IN: the correct call is applied (out, service winner, fault
@@ -1472,9 +1465,8 @@ checked against the ITF rulebook or the Fast4 rules.
   Masters / Pro / grass, Grand Final / Legend / hard), all open from the
   start with a recommended order; the draw from a seed (fictional names,
   hand, a style within the level, kit; the level's named opponent is the top
-  seed), the other half simulated at once; the Club Open's QF and SF a
-  tiebreak to 7 and its final Quick, the other events' QF and SF Quick and
-  final one set; SF at golden hour, F at night (per-match overrides of court,
+  seed), the other half simulated at once; QF tiebreak (Club Open) or Quick,
+  SF Quick at golden hour, F one set at night (per-match overrides of court,
   length and the other worker's `time`). The draw panel (>= 1.25° type), a
   pre-match card, the round on the side board, a "through" / "well played"
   end screen with A / X next / again, the trophy moment (crowd, sparks: +1
@@ -1488,9 +1480,8 @@ checked against the ITF rulebook or the Fast4 rules.
 - **Tests**: `test/formats.test.js` (11), `test/tournament.test.js` (14);
   settings / vr menu tests updated; `tools/shoot.mjs --only tournament`.
 - **Weak spots**: unseen in a headset; the big venue screens don't show the
-  round (only the side board). (The pre-match card is the panel at 46 px,
-  1.25°, since the round 7 review; round 8 shows every ordinary match's card
-  on it too.)
+  round (only the side board); the pre-match card keeps the intro card's
+  0.9° rows.
 
 ## Round 7: time of day (docs/dev/reports/world.md, "Round 7: time of day")
 
@@ -1555,82 +1546,9 @@ checked against the ITF rulebook or the Fast4 rules.
 - **Tests**: `test/contactFeel.test.js` (10).
 - **Only a headset can settle**: whether the bend reads as "onto the racket"
   or as a magnet; the serve (a swing 0.5-1 m from the float now pulls it at
-  most 0.3 m: no teleport, but ~15 % of serves leave short of the strings;
-  since the round 7 review the drawn toss moves at most 0.09 m before the
-  hit frame and steps at most 0.3 m onto the strings at the hit frame);
+  most 0.3 m: no teleport, but ~15 % of serves leave short of the strings);
   a 200 ms-late player's window hits.
 - **Round 7 review fixes (contact feel)**: the floating toss is drawn still (≤ 9 cm, last 0.08 s, only outward; it slid 0.3-0.8 m before), and with the coach the float itself moves to where you serve (50 % a serve toward the median of your last 3, bounded, in view, remembered); the drawn ball never under the court, bounces within 6 cm of its mark, steps clamped like the game's (30-120 Hz, hitches), the flash on the drawn ball; night sky dithered; the warm-up's partner lets your ball go once a step is done (steps 5-12 s, were up to ~120 s).
 - **Still open**: p90 ≤ 0.2 m by the 5th serve is not met (random-scatter novices; habitual servers' medians 0.75 → 0.33 m but their take-back serves the lowered float early: a stricter Easy toss rule, measured in docs/dev/reports/easy-mode.md "Round 7 review", awaits a decision); whether the hit-frame step (≤ 0.3 m) of the float reads as a hit is for a headset.
 - **Round 7 review fixes, tournament and match flow** (docs/dev/reports/tournament.md "Round 7 review fixes"; `src/app/tourFlow.js`, `src/app/venue.js`, `test/round7Fixes.test.js`): a result counts only for the match the tournament is at (keyed games; Restart / Play again / the lesson can no longer record a replayed win as the next round) and is kept at match point; mid-match the Tournament page goes Back to the match, Restart / Length / Mode ask first; Quick calls the opponent's match point and "match point both ways"; the pre-match card and the end card's tournament lines at 46 px (1.25°), the pre-match card held until ready, the first match in a format explained; the round's light named and Time (this match); a new session resumes the tournament on its draw; the landing page asks before replacing one; no held panel without a way out.
 - **Left / headset only**: the big venue screens still carry no round name (no low-risk hook); the far body's rebuild at a match start (20-35 ms in the fake page) now runs behind a fully dark fade with no program relinked, its cost on a Quest not measured.
-
-## Round 8: the menus and what the player reads (the first hour's audit)
-
-- **The menu's tree** (`src/ui/pauseMenu.js`, `src/ui/vrMenu.js`): at most 7
-  rows a page (`MAX_ROWS`), every line at 42 px or more on the 1024 px /
-  0.9 m panel 1.23 m away (`MIN_FONT`: 1.22° of cap height; row labels
-  44-46 px, 1.28-1.33°; the page title 52 px, 1.51°; status, footer and text
-  rows 42 px, 1.22°). Paused: Resume · Play style › · Auto-move · Match › ·
-  Settings › · Help › · Exit VR (End lesson for Match › during the lesson;
-  Play again · Next opponent first at match point). Play style: four
-  explicit rows with a line each and a tick (a pull chooses that style,
-  never the next) · Auto-move. Match: Tournament › · Mode · Opponent · Court
-  · Match length · Restart. Settings: Controls › · Sound & display › ·
-  Racket setup › · Graphics · Challenges (On / On + replays / Off). Controls:
-  Racket hand · Backhand · Seated mode · Turn · Move toward · Movement &
-  comfort ›. Help: Lesson · Coach · Reset coach · (Simulation) Toss assist ·
-  Your session › · New player: reset everything. Play style, Auto-move,
-  Match length, the lesson, the ball machine, the racket hand and seated
-  play are at most two pulls away (tested). Assisted-only rows only on
-  Assisted; Auto-move only where it works (Easy, Assisted), its values
-  On (blink) / On (glide) / Off for the style you are on, the stored values
-  unchanged.
-- **Asks before a restart**: once a point is played, Mode, Match length and
-  Opponent ask first ("Again to restart" with the value); a confirmed
-  Opponent restarts the match.
-- **The score in words** (`src/ui/scoreCall.js`): a caption before each
-  serve ("15–30" / "Your serve", "Deuce · deciding point", "4–3 · tiebreak",
-  games at a new game) for 1.6 s, started now or dropped
-  (`callout.show({now})`: painted only in the pause before the serve); the
-  first page's status has the score.
-- **Your session** (`src/ui/sessionReport.js` summaryRows, frameVerdict;
-  SessionStats counts serves in, the fastest serve and the longest rally):
-  the player reads points won, serves in, the longest rally, the fastest
-  serve, clean hits, the frame rate in words and the Try line; the
-  diagnostic rows, the graphics line and the code are the Details (as many
-  headset pages as they need; *Details for support* on the landing page).
-  The code and its decoder are unchanged.
-- **Errors** (`src/app/frameGuard.js`): words only for the player ("Something
-  went wrong" with B / Y › Match › Restart match), the error in the Details;
-  30 failed logic frames in a row restart the game behind a fade (3 times a
-  session at most). Enter VR refused: a message and the button ready again
-  (main.js wraps requestSession; three's VRButton has no catch); a start-up
-  that throws: "Couldn't load the game" and Reload (index.html's guard),
-  the error kept in `tennisvr.bootError` for the Details.
-- **New player: reset everything** (Help, and the landing page): the
-  defaults back, the coach, lesson and format markers and the drill bests
-  forgotten, the trophies kept, the lesson again.
-- **Sizes**: captions on a 640 px canvas as wide as their words (main 1.56°,
-  sub 1.27°); instructions 0.96 m at 1.8 m (key 1.63°, the lines 1.22°); a
-  card's footer one action a line at 36 px (1.25°); the end screen's
-  actions and key chips 46 px (1.25°), facts 42 px (its canvas 1280 px tall
-  for the two action rows); every ordinary match's card is the tournament's
-  panel (46 px, 1.25°).
-- **Landing page**: Play style first; a *Left-handed* switch on the
-  Controls card; the QR says what it is for; on a phone the exhibition and
-  the sound wait for *Watch the exhibition*; one name per thing (Lesson,
-  Court, Match length, Match, Beginner / Club / Pro / Legend).
-- **Stats cards**: an ace is a first serve in even without its speed event;
-  a row with nothing on either side is left out. **Drill plate**: the cards'
-  panel, proportional type, only the ball, the streak and the target.
-- **Tests**: `test/round8Menus.test.js`; menu tests in `vr`, `settings`,
-  `sessionReport`, `assist` (the menu test, not the fingerprints),
-  `tournament`, `round6Fixes`, `round7Fixes`, `venueUi`, `sessionFlow`,
-  `drill`, `perfGovernor` updated. Screenshots: `tools/shoot.mjs --only
-  landing,menus,…`.
-- **Round 8, real-device hardening** (docs/dev/reports/vr.md "Round 8"; `test/round8Device.test.js`): the glide reaches 3 m/s in 0.2 s (was 0.75-1 s) with the vignette on being carried and on acceleration (plus a world-fixed grid), your own steps shorten a carry, the stick is 4 m/s with 0.1 s ramps and a new default "Move toward: Court", a floor ring brings you back to the middle of your room between points, the costly MSAA blit path is detected and avoided (`?msaa=auto|tile|blit|off`), a first launch starts at Balanced, refresh-rate steps wait for the point's end, haptics are ≥ 30 ms / 0.35, slow frames and tracking switches no longer inflate racket speed, B / Y must be held mid-rally, NaN poses are rejected, the floor is checked against "Measure me", racket tilt −30°, audio stops when the headset is off.
-- **Owner's next step**: the ten checks in docs/dev/DEVICE-TEST.md on a Quest 3; only a headset can settle the comfort numbers, the MSAA path Quest takes, the haptics' feel, the racket tilt and swingScale (the report now logs contact speeds and whether runtime pose velocities exist).
-- **Round 8, the first ten minutes** (docs/dev/reports/easy-mode.md "Round 8: the first ten minutes"; `test/round8FirstTen.test.js`): the swing cue is light + a closing green ring + a racket-hand tick + a click from the ball, once a ball, read from the game's forecast and never through a blink ("when it lights up (green)" everywhere); a ready step asks which hand holds the racket (and "Playing seated?" under 1.35 m) before the lesson's clocks start; a step never times out while you try, tips come one at a time after 4 misses, an unfinished lesson ends on slow forehands; the coach's "more" on Easy is the next opponent (Assisted only after beating Pro); you serve first in a new format and after the lesson; the trigger is the OK on every waiting card, Easy's challenge is a 0.5 s hold; Auto-move blinks by default (stored 'auto' migrated once, with a notice); the lesson runs once even when storage throws.
-- **Still open for a real first-timer**: the cue's ring and tick timing, the blink at the opponent's contact (it hides the ball for 0.19 s just as it leaves the racket), and whether 1.5 s of "Right hand — got it" and the seated question read naturally: only a headset can tell.
-- **Round 8, art** (docs/dev/reports/world.md, character.md, audio.md "Round 8"; `test/round8Art.test.js`): your body and racket cast shadows in first person (the racket's is its projection along the session's light), the players, your hands and rackets go into golden hour's shade, a sky rim and baked occlusion separate the far player from the windscreen, a forearm closes the sweatband, night's run-off and walls are darker with the banks' gloss on the court, a real serve trophy, freer arms and more lean in the run, deeper knees at contact, far strings that no longer sparkle, footsteps / squeaks / clay slides, and a gold cup with confetti for the champion.
-- **Round 8, art, open**: the officials' arms and the ball kids are still static (only heads turn); the shadow strength, the night gloss and the dithered fades need a headset to judge.

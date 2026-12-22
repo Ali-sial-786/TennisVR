@@ -50,7 +50,7 @@
 import { EVENTS, eventById, matchKeyOf, tournamentKeyOf, TOURNAMENT_KEY } from '../game/tournament.js';
 import { NEAR } from '../core/constants.js';
 import { keepsBests } from './sessionChoices.js';
-import { bracketCard, championCard, preMatchCard, formatIntroCard, endCardFields, nextLine, formatSeen, EVENT_SHORT, OK_KEY } from '../ui/tournamentCards.js';
+import { bracketCard, championCard, preMatchCard, formatIntroCard, endCardFields, nextLine, formatSeen, EVENT_SHORT } from '../ui/tournamentCards.js';
 
 // The record goes to storage only from a real headset session (never the
 // desktop robot, ?fakexr or a test): the guard main.js's storeTour uses.
@@ -78,7 +78,6 @@ export class TourFlow {
     this.game = null; // the tournament game this flow started
     this.result = null; // {game, res}: the result kept for that game
     this.panel = null; // the card waiting for A / X (shown again while the game is held)
-    this.serveFirst = false; // (round 8) the next match is the first after the lesson: you serve first (main.js)
   }
 
   // ------------------------------------------------------------ queries --
@@ -131,16 +130,13 @@ export class TourFlow {
     this.await = draw ? 'play' : null;
     this.panel = null;
     const prev = this.d.game();
-    // (round 8) you serve first in a format you have not played (the card explains it then) and after the lesson
-    const first = this.serveFirst || !formatSeen(this.d.formatsSeen(), o.format) ? { firstServer: NEAR } : {};
-    this.serveFirst = false;
-    this.game = this.d.startGame({ mode: 'match', difficulty: o.difficulty, surface: o.surface, format: o.format, names: o.names, farHanded: o.farHanded, farStyle: o.farStyle, round: o.round, tournament: o.tournament, tourKey: o.tourKey, nextEvent: o.nextEvent, gracious: o.gracious, ...first }, prev ? prev.coach : null);
+    this.game = this.d.startGame({ mode: 'match', difficulty: o.difficulty, surface: o.surface, format: o.format, names: o.names, farHanded: o.farHanded, farStyle: o.farStyle, round: o.round, tournament: o.tournament, tourKey: o.tourKey, nextEvent: o.nextEvent, gracious: o.gracious }, prev ? prev.coach : null);
     this.d.setVenue(o.surface, this.light(), { handed: o.farHanded, kit: o.kit });
     if (draw) {
       this.d.clearCards();
       const m = t.match();
       // (the chips' words are few: the line above them names the round and its light)
-      this.showDraw(actions || [[OK_KEY, 'Play'], MENU], 'play');
+      this.showDraw(actions || [['A / X', 'Play'], MENU], 'play');
     }
     return true;
   }
@@ -211,7 +207,7 @@ export class TourFlow {
     const L = this.tour.lastChampion;
     if (!L) return false;
     const next = EVENTS[EVENTS.indexOf(L.event) + 1];
-    const card = championCard(L, { actions: [[OK_KEY, next ? `Next: ${EVENT_SHORT[next.id]}` : 'Play a match'], MENU] });
+    const card = championCard(L, { actions: [['A / X', next ? `Next: ${EVENT_SHORT[next.id]}` : 'Play a match'], MENU] });
     this.hold = true;
     this.await = 'champion';
     this.panel = card;
@@ -249,9 +245,8 @@ export class TourFlow {
       const m = this.tour.match();
       if (!m || g.opts.tourKey !== this.tour.matchKey) return null;
       card = preMatchCard(m, first, { light: this.light(), explain });
-    } else if (g.mode === 'match') {
-      // (round 8: every match's card at the panel's size, >= 1.2 deg; the format explained the first time)
-      card = formatIntroCard({ ...this.d.ordinaryIntro(g, first), format: fmt, firstServer: first, explain });
+    } else if (explain && g.mode === 'match') {
+      card = formatIntroCard({ ...this.d.ordinaryIntro(g, first), format: fmt, firstServer: first });
     }
     if (!card) return null;
     if (explain) this.d.markFormat(fmt);
@@ -368,10 +363,10 @@ export class TourFlow {
       this.d.closeMenu();
       // mid-match: a look, then back to it; between matches: the draw, then the match;
       // out: the draw with the way back in; no tournament on (the last champion's): a look
-      if (this.live()) this.showDraw([[OK_KEY, 'Resume'], MENU], 'resume');
+      if (this.live()) this.showDraw([['A / X', 'Resume'], MENU], 'resume');
       else if (t.active) this.startMatch({ draw: true });
-      else if (t.current && t.current.status === 'lost') this.showDraw([[OK_KEY, 'Play it again'], MENU], 'replay');
-      else this.showDraw([[OK_KEY, 'Close'], MENU], 'close');
+      else if (t.current && t.current.status === 'lost') this.showDraw([['A / X', 'Play it again'], MENU], 'replay');
+      else this.showDraw([['A / X', 'Close'], MENU], 'close');
     } else if (id === 'tour:matchLength' || id === 'tour:surface') {
       const m = t.match();
       if (!m || !cycle) return;
@@ -459,6 +454,6 @@ export class TourFlow {
   sessionStart() {
     if (this.pending) return this.startPending();
     if (!this.tour.active || this.d.warmupActive()) return false;
-    return this.startMatch({ draw: true, actions: [[OK_KEY, 'Continue'], MENU] }); // (the line above: "Next: semi-final · golden hour")
+    return this.startMatch({ draw: true, actions: [['A / X', 'Continue'], MENU] }); // (the line above: "Next: semi-final · golden hour")
   }
 }

@@ -155,7 +155,7 @@ function reportMenu(diag, { over = false } = {}) {
 }
 const ids = (menu) => menu.items.map((it) => it.id);
 
-test('Your session (round 8): Help › Your session reads as a summary, its Details hold the diagnostic rows and the code, every line legible', () => {
+test('the Session report page: Help & report › Session report, rows that fit the panel at the menu sizes, the code in the title', () => {
   for (const heavy of [false, true]) {
     const diag = exampleDiag();
     if (heavy) {
@@ -171,75 +171,36 @@ test('Your session (round 8): Help › Your session reads as a summary, its Deta
     const { menu, pause } = reportMenu(diag);
     pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
     assert.equal(pause.handle('page:help').type, 'page');
-    assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'page:report', 'newPlayer', 'back']); // (Toss assist: only on Simulation)
+    assert.deepEqual(ids(menu), ['warmup', 'coach', 'resetCoach', 'tossAssist', 'page:report', 'back']); // (Toss assist: round 7)
     pause.handle('page:report');
-    assert.equal(menu.title, 'Your session');
-    // the player's page: words and numbers, no diagnostics, no code
-    const stats = menu.items.filter((it) => it.kind === 'stat');
-    assert.ok(stats.length >= 3, `${stats.length} numbers`);
-    assert.ok(stats.some((it) => it.label === 'Points won'));
-    assert.ok(stats.some((it) => it.label === 'Frame rate' && /^(Smooth|Some stutter|Stutters a lot)$/.test(it.value)));
-    for (const it of menu.items) assert.doesNotMatch(String(it.label), /PADS|FRAMES|RACKET|touch-v|MSAA|grip\/ray/, it.label);
-    assert.doesNotMatch(menu.status, /Code/);
-    assert.deepEqual(ids(menu).slice(-2), ['page:details', 'back']);
-    let last = menu.rects[menu.rects.length - 1];
-    assert.ok(last.y + last.h <= MENU_PX - 92, 'nothing under the footer');
-    // Details: every diagnostic row, over as many pages as they need, the code in the title block
-    pause.handle('page:details');
-    assert.match(menu.status, /^Code [0-9A-Z]{4}-[0-9A-Z]{4}$/);
-    const seen = [];
-    for (let page = 0; page < 6; page++) {
-      for (let i = 0; i < menu.items.length; i++) {
-        const it = menu.items[i];
-        if (it.kind === 'text') seen.push(it.label);
-        else assert.ok(menu.rects[i].h >= 92, `${it.id}: ${menu.rects[i].h} px`);
-      }
-      last = menu.rects[menu.rects.length - 1];
-      assert.ok(last.y + last.h <= MENU_PX - 92, `nothing under the footer (${heavy ? 'heavy' : 'example'}, page ${page + 1})`);
-      if (!menu.items.some((it) => it.id === 'details:more')) break;
-      pause.handle('details:more');
+    assert.equal(menu.title, 'Session report');
+    assert.match(menu.status, /^Code /);
+    assert.equal(menu.items.length, 10, '8 rows (COACH since round 6), the advice, Back');
+    assert.equal(menu.items[menu.items.length - 1].id, 'back');
+    let lines = 0;
+    for (let i = 0; i < menu.items.length; i++) {
+      const it = menu.items[i];
+      if (it.kind === 'text') {
+        assert.ok(menu.lines[i].length <= 2, `${it.label}: ${menu.lines[i].length} lines`);
+        lines += menu.lines[i].length;
+      } else assert.ok(menu.rects[i].h >= 84, `${it.id}: ${menu.rects[i].h} px`);
     }
-    const r = buildReport(diag.snapshot());
-    for (const row of r.rows) assert.ok(seen.includes(row), `in the Details: ${row}`);
-    // legibility: the text rows' caps at the menu's distance (42 px on 1024 px over 0.9 m, 1.23 m away)
-    const capDeg = (2 * Math.atan((42 * 0.71 * MENU_SIZE) / MENU_PX / 2 / Math.hypot(1.2, 0.28))) / DEG;
-    assert.ok(capDeg >= 1.2, `${capDeg.toFixed(2)} deg`);
-    // back to where it came from: the Details' pages, then the summary, then Help
-    while (pause.page === 'details') pause.back();
-    assert.equal(pause.page, 'report');
+    const last = menu.rects[menu.rects.length - 1];
+    assert.ok(last.y + last.h <= MENU_PX - 92, `nothing under the footer (${heavy ? 'heavy' : 'example'}: ${lines} lines)`);
+    // legibility: the text rows' caps at the menu's distance (34 px on 1024 px over 0.9 m at 1.2 m)
+    const capDeg = Math.atan((34 * 0.71 * MENU_SIZE) / MENU_PX / 1.2) / DEG;
+    assert.ok(capDeg >= 1.0, `${capDeg.toFixed(2)} deg`);
+    // back to where it came from
     pause.back();
     assert.equal(pause.page, 'help');
   }
-  // at match point the first page keeps the Match page and Help (where Your session is)
+  // at match point it is on the first page (in the Match page's place)
   const { menu, pause } = reportMenu(exampleDiag(), { over: true });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
-  assert.deepEqual(ids(menu), ['playAgain', 'nextOpponent', 'page:style', 'page:game', 'page:settings', 'page:help', 'exit']);
-});
-
-test('the summary in words: points, serves in, the longest rally, the fastest serve, clean hits, the frame rate', () => {
-  const diag = exampleDiag();
-  diag.set('serve.count', 14);
-  diag.set('serve.in', 12);
-  diag.set('serve.fastest', 96.4);
-  diag.set('rally.longest', 6);
-  diag.set('frame.late', 0.5);
-  const r = buildReport(diag.snapshot());
-  const get = (k) => (r.summary.find((x) => x[0] === k) || [])[1];
-  assert.equal(get('Serves in'), '12 of 14');
-  assert.equal(get('Fastest serve'), '96 km/h');
-  assert.equal(get('Longest rally'), '6 shots');
-  assert.match(get('Clean hits'), /^\d+ of \d+$/);
-  assert.equal(get('Frame rate'), 'Smooth');
-  diag.set('frame.late', 5);
-  assert.deepEqual(buildReport(diag.snapshot()).summary.find((x) => x[0] === 'Frame rate'), ['Frame rate', 'Some stutter', 'warn']);
-  diag.set('frame.late', 25);
-  const bad = buildReport(diag.snapshot());
-  assert.equal(bad.summary.find((x) => x[0] === 'Frame rate')[1], 'Stutters a lot');
-  assert.equal(bad.tryLine, `Try: ${TRY.frames}`);
-  assert.match(TRY.frames, /Settings › Graphics/, 'the Graphics row is on the Settings page');
-  // the diagnostics and the code are unchanged (docs/dev/reports/session-report.md, tools/decode-report.mjs)
-  assert.ok(decodeReportCode(r.code));
-  assert.equal(r.rows.length, 8);
+  assert.deepEqual(ids(menu), ['playAgain', 'nextOpponent', 'assist', 'page:report', 'page:comfort', 'page:av', 'page:racket', 'exit']);
+  pause.handle('page:report');
+  pause.back();
+  assert.equal(pause.page, 'main');
 });
 
 test('the report page costs nothing while closed and repaints at most twice a second while open, only when it changed', () => {
@@ -271,8 +232,7 @@ test('the report page costs nothing while closed and repaints at most twice a se
   }
   assert.equal(pause.reportBuilds, builds + 1, 'one rebuild');
   assert.ok(menu.fullUploads > uploads);
-  pause.go('details'); // (the rows are the Details now: the same refresh rule)
-  assert.ok(menu.items.some((it) => /hit 11/.test(it.label)));
+  assert.match(menu.items[0].label, /hit 11/);
   // closed again: nothing
   pause.close();
   const c = calls();
@@ -289,7 +249,7 @@ test('the first page shows a note (a controller gone) or the last error in its s
   const pause = new PauseMenu(menu, { settings: { ...DEFAULT_SETTINGS }, sessionLine: () => 'Best rally 7', errorLine: () => err });
   pause.open({ position: new THREE.Vector3(0, 1.7, 12), quaternion: new THREE.Quaternion() });
   assert.equal(menu.status, 'Best rally 7');
-  err = 'Something went wrong · Match › Restart match'; // (round 8: frameGuard.js ERROR_LINE, words only)
+  err = 'Error: TypeError: x is undefined · Help & report › Session report';
   pause.refresh();
   assert.equal(menu.status, err);
   pause.setNote('Your right controller is missing', 'danger');

@@ -251,13 +251,13 @@ test('off hand: the ball cup blends in within CUP_IN and out within CUP_OUT; inp
   assert.ok(3 * FINGER_TAU >= 0.06 && 3 * FINGER_TAU <= 0.09, 'the 60-90 ms the hands are tuned for');
 });
 
-test('hands: one skinned mesh, 16 bone uniforms, < 4.5k triangles; a pose or a tone changes uniforms only', () => {
+test('hands: one skinned mesh, 16 bone uniforms, < 3.5k triangles; a pose or a tone changes uniforms only', () => {
   for (const pose of ['grip', 'open']) {
     const g = createHandMesh('right', { pose });
     const mesh = g.userData.mesh;
     const geo = mesh.geometry;
     assert.equal(g.children.length, 1);
-    assert.ok(geo.index.count / 3 < 4500, `${pose}: ${geo.index.count / 3} triangles`); // (3.5k before round 8's finer fingers and forearm)
+    assert.ok(geo.index.count / 3 < 3500, `${pose}: ${geo.index.count / 3} triangles`);
     assert.equal(geo.attributes.handSkin.itemSize, 3);
     const rig = rigOf(g);
     assert.equal(rig.bones.length, HAND_BONES * 16);

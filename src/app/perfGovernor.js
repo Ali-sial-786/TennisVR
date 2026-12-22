@@ -43,16 +43,6 @@
 //
 // feed() does no allocation: counters, and a preallocated ring buffer of the
 // recent intervals for snapshot(), which is only called for debugging.
-//
-// Round 8 (docs/dev/reports/vr.md, "Round 8: real-device hardening"):
-//   - a first launch (nothing stored) starts at Balanced, not Quality: the
-//     owner's first session judges the game, and the framebuffer scale can
-//     only drop at the next session. A clean 3-minute session then probes
-//     Quality (the step-up below); an explicit Graphics choice still wins;
-//   - main.js asks for a step's lower refresh rate between points, like its
-//     foveation (the rate switch mid-rally was a visible hitch);
-//   - msaaPlan(): which way three r187 resolves the eye buffer's MSAA on this
-//     session's layer, and what main.js does about the costly way (below).
 
 export const XR_TIERS = Object.freeze([
   Object.freeze({ id: 'quality', label: 'Quality', hz: 90, fbScale: 1.2, foveation: 0.5, venue: 'high' }),
@@ -302,7 +292,6 @@ export class PerfGovernor {
 //   {tier, last: {tier, seconds, lateFraction}, backoff, notified}
 
 export const PERF_STORAGE_KEY = 'tennisvr.perf';
-export const FIRST_LAUNCH_TIER = 'balanced'; // (round 8, see the header)
 export const STEP_UP = Object.freeze({ minSeconds: 180, maxLateFraction: 0.01, backoffSessions: 3, proveSeconds: 60 });
 
 const validTier = (id) => (XR_TIERS.some((t) => t.id === id) ? id : null);
@@ -338,8 +327,8 @@ export function savePerfState(storage, state) {
 // The tier an 'auto' session starts at.
 //   supportedFrameRates: the session's list (or null when not known yet).
 // Returns {index, reason: 'default' | 'no-90hz' | 'stored' | 'step-up', probe}
-//   - first launch (nothing stored): balanced (round 8; it was quality, or
-//     balanced when the headset reports frame rates without 90 Hz).
+//   - first launch (nothing stored): quality, unless the headset reports
+//     frame rates without 90 Hz (an older headset), then balanced.
 //   - otherwise the stored tier, or one tier higher ('step-up', probe: true)
 //     when the last session ran at the stored tier >= 3 min with < 1 % late
 //     frames and no failed step-up is backing off.
@@ -347,7 +336,7 @@ export function chooseStartTier(state, supportedFrameRates = null) {
   const rates = supportedFrameRates && supportedFrameRates.length ? Array.from(supportedFrameRates) : null;
   const no90 = !!rates && !rates.some((r) => Math.abs(r - 90) < 0.5);
   if (!state || !state.tier) {
-    return no90 ? { index: tierIndex('balanced'), reason: 'no-90hz', probe: false } : { index: tierIndex(FIRST_LAUNCH_TIER), reason: 'default', probe: false };
+    return no90 ? { index: tierIndex('balanced'), reason: 'no-90hz', probe: false } : { index: 0, reason: 'default', probe: false };
   }
   let index = tierIndex(state.tier);
   if (no90 && XR_TIERS[index].hz === 90) index = tierIndex('balanced');
@@ -376,79 +365,4 @@ export function recordSession(base, start, report) {
   } else next.tier = report.tier; // the lowest tier that held (never higher than the start)
   next.last = { tier: report.tier, seconds: Math.round(report.seconds * 10) / 10, lateFraction: Math.round(report.lateFraction * 1e4) / 1e4 };
   return next;
-}
-
-// ------------------------------------------------------------------ MSAA --
-// Round 8. How three r187 resolves the eye buffer's 4x MSAA (read from its
-// source: WebXRManager.setSession, WebGLRenderer.setRenderTargetTextures,
-// WebGLTextures.useMultisampledRTT / updateMultisampleRenderTarget):
-//   - no XRWebGLBinding.createProjectionLayer: an XRWebGLLayer, which the
-//     browser antialiases itself (layerInit.antialias): 'browser';
-//   - a projection layer: three's render target has samples 4 (antialias)
-//     and resolveDepthBuffer = (layer.ignoreDepthValues === false). Every
-//     frame setRenderTargetTextures sets __autoAllocateDepthBuffer =
-//     !resolveDepthBuffer and, when the depth is to be resolved,
-//     __useRenderToTexture = false (and nothing ever sets it back);
-//     useMultisampledRTT() = samples > 0 && WEBGL_multisampled_render_to_texture
-//     && __useRenderToTexture !== false. True: the MSAA lives and resolves on
-//     the tile ('tile'). False: three renders into a multisampled renderbuffer
-//     and blits it (colour, and depth when resolveDepthBuffer) into the
-//     layer's textures after every frame ('blit': with the extension missing;
-//     'blit-depth': the layer wants the depth). On a tiled mobile GPU the blit
-//     is a full-resolution 4x store, read and resolve every frame.
-// What main.js does ('auto'): on 'blit-depth' with the extension present,
-// the layer is made again without depth (the compositor then has no depth
-// to want: ignoreDepthValues) and three's target is told not to resolve
-// depth, so render-to-texture is used: 'tile-forced' ("MSAA 4 on tile
-// (forced)"). The compositor loses depth-aided reprojection, which only
-// matters for frames it has to make up. Without the extension no layer gets
-// render-to-texture: MSAA is dropped for the session instead of a blit
-// every frame ('off-forced': "blit -> no MSAA"). ?msaa=tile forces the
-// first, ?msaa=off the second, ?msaa=blit leaves three alone (A / B on a
-// headset).
-//   info: {projection (createProjectionLayer exists), samples (three's: 4 /
-//   0), ignoreDepthValues (the layer's, undefined: none), rtt (the
-//   extension)}, mode: 'auto' | 'tile' | 'blit' | 'off'.
-// Returns {path: what three would do, plan: what happens, stripDepth (make
-// the layer without depth), noDepthResolve (the target resolves no depth),
-// samples (the target's), label (the GRAPHICS line's)}.
-export const MSAA_MODES = Object.freeze(['auto', 'tile', 'blit', 'off']);
-export function msaaPlan(info, mode = 'auto') {
-  const m = MSAA_MODES.includes(mode) ? mode : 'auto';
-  const samples = info && info.samples > 0 ? info.samples : 0;
-  const out = { path: 'browser', plan: 'browser', stripDepth: false, noDepthResolve: false, samples, label: 'MSAA by the browser' };
-  if (!info || !info.projection) return out;
-  const depth = info.ignoreDepthValues === false;
-  out.path = samples === 0 ? 'none' : !depth && info.rtt ? 'tile' : depth ? 'blit-depth' : 'blit';
-  out.plan = out.path;
-  if (samples === 0) {
-    out.label = 'MSAA off';
-    return out;
-  }
-  if (m === 'blit') {
-    out.label = out.path === 'tile' ? `MSAA ${samples} on tile` : `MSAA ${samples} blit${depth ? ' (depth)' : ''}`;
-    return out;
-  }
-  if (m === 'off' || (!info.rtt && m === 'auto')) {
-    out.plan = out.path === 'tile' && m === 'auto' ? 'tile' : 'off-forced';
-    if (out.plan === 'tile') {
-      out.label = `MSAA ${samples} on tile`;
-      return out;
-    }
-    out.samples = 0;
-    out.stripDepth = depth;
-    out.noDepthResolve = true;
-    out.label = m === 'off' ? 'MSAA off (?msaa=off)' : 'blit → no MSAA';
-    return out;
-  }
-  // 'auto' with the extension, or 'tile'
-  if (out.path === 'tile') {
-    out.label = `MSAA ${samples} on tile`;
-    return out;
-  }
-  out.plan = info.rtt ? 'tile-forced' : 'blit';
-  out.stripDepth = depth;
-  out.noDepthResolve = true;
-  out.label = info.rtt ? `MSAA ${samples} on tile (forced)` : `MSAA ${samples} blit (no extension)`;
-  return out;
 }

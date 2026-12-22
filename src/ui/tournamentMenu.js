@@ -10,21 +10,18 @@
 //   Tournament   none on: the four events ("Beginner · Hard · ★ 2", "Club ·
 //                Clay · after Club Open": recommended order, never a lock) ·
 //                Trophies…; one on: Play the semi-final (vs …) · View the
-//                draw · Match length · Court · Leave tournament (confirms); with
+//                draw · Length · Court · Leave tournament (confirms); with
 //                its match in play: Back to the match (closes the menu) ·
-//                View the draw · Match length (asks first: "Again to restart")
+//                View the draw · Length (asks first: "Again to restart")
 //                · Court · Restart this match (confirms) · Leave tournament
 //   Trophies     a line per event: its trophies, or the furthest you got
 //   match point  Next match · View the draw | Play it again · Leave
 //                tournament | Your trophy · Tournament…
 import { EVENTS, ROUND_NAME, BEST_WORDS, trophyLine } from '../game/tournament.js';
+import { FORMAT_LABEL } from '../game/score.js';
 import { formatSetting } from './settings.js';
 
 const SHORT = Object.freeze({ club: 'Club Open', city: 'City', national: 'National', grand: 'Grand Final' });
-// (round 8: the row says "Match length", like the Match page; its value short enough to fit beside it at the menu's size)
-// (the menu's rows: the Grand Final without its long name)
-const MENU_NAME = Object.freeze({ grand: 'Grand Final' });
-const LENGTH_SHORT = Object.freeze({ tiebreak: 'Tiebreak to 7', quick: 'Quick', one: 'One set', three: 'Best of 3' });
 const cap = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 
 // (a choice row's confirm: the row keeps its value column, so the words are few)
@@ -48,8 +45,7 @@ export function tournamentMenu(tour, { inMatch = () => false, live = () => false
       const c = tour.current;
       const m = tour.match();
       if (c && m && inMatch() && c.status === 'playing') return `${m.roundName} · ${SHORT[m.event.id]}`;
-      // (round 8: short enough to sit beside "Tournament" at the menu's size)
-      if (c && m) return `${c.status === 'lost' ? 'Replay ' : ''}${c.status === 'lost' ? m.roundName.toLowerCase() : m.roundName} vs ${m.opponent.surname}`;
+      if (c && m) return `${c.status === 'lost' ? 'Replay' : 'Continue'}: ${m.roundName.toLowerCase()} vs ${m.opponent.surname}`;
       const rec = tour.recommended;
       const T = tour.trophies();
       if (T.total) return `★ ${T.total}${rec ? ` · next: ${SHORT[rec.id]}` : ''}`;
@@ -85,9 +81,9 @@ export function tournamentMenu(tour, { inMatch = () => false, live = () => false
       const c = tour.current;
       const m = tour.match();
       if (!c || !m) {
-        const items = EVENTS.map((ev, i) => ({ id: `tour:start:${ev.id}`, label: MENU_NAME[ev.id] || ev.name, value: eventValue(ev, i), icon: 'trophy' }));
+        const items = EVENTS.map((ev, i) => ({ id: `tour:start:${ev.id}`, label: ev.name, value: eventValue(ev, i), icon: 'trophy' }));
         items.push({ id: 'page:trophies', label: 'Trophies', value: `★ ${tour.trophies().total}`, icon: 'list' });
-        return { items, title: 'Tournament', status: 'Three matches to a trophy' }; // (round 8: two lines at most at the menu's size)
+        return { items, title: 'Tournament', status: 'Beginner · Club · Pro · Legend draws, 3 matches to a trophy' };
       }
       const round = m.roundName.toLowerCase();
       const items = [];
@@ -95,17 +91,17 @@ export function tournamentMenu(tour, { inMatch = () => false, live = () => false
         // the match is on: the first row takes you back to it; a restart asks first
         items.push({ id: 'tour:back', label: 'Back to the match', value: `vs ${m.opponent.surname}`, tone: 'primary', icon: 'play' });
         items.push({ id: 'tour:draw', label: 'View the draw', nav: true, icon: 'list' });
-        items.push({ id: 'tour:matchLength', kind: 'choice', label: 'Match length', value: LENGTH_SHORT[m.format] + (m.formatChosen ? '' : ' (event)'), icon: 'stopwatch' });
+        items.push({ id: 'tour:matchLength', kind: 'choice', label: 'Length', value: FORMAT_LABEL[m.format] + (m.formatChosen ? '' : ' (event)'), icon: 'stopwatch' });
         items.push({ id: 'tour:surface', kind: 'choice', label: 'Court', value: formatSetting('surface', m.surface) + (m.surface === m.event.surface ? ' (event)' : ''), icon: 'court' });
         items.push({ id: 'tour:restart', label: 'Restart this match', icon: 'replay' });
         items.push({ id: 'tour:leave', label: 'Leave tournament' });
         return { items, title: m.event.name, status: `${m.event.levelLabel} draw · ${ROUND_NAME[m.roundId]}` };
       }
-      if (c.status === 'lost') items.push({ id: 'tour:replay', label: `Replay the ${round}`, value: `vs ${m.opponent.surname}`, tone: 'primary', icon: 'replay' });
-      else items.push({ id: 'tour:play', label: `Play the ${round}`, value: `vs ${m.opponent.surname}`, tone: 'primary', icon: 'play' });
+      if (c.status === 'lost') items.push({ id: 'tour:replay', label: `Replay the ${round}`, value: `vs ${m.opponent.name}`, tone: 'primary', icon: 'replay' });
+      else items.push({ id: 'tour:play', label: `Play the ${round}`, value: `vs ${m.opponent.name}`, tone: 'primary', icon: 'play' });
       items.push({ id: 'tour:draw', label: 'View the draw', nav: true, icon: 'list' });
       if (c.status !== 'lost') {
-        items.push({ id: 'tour:matchLength', kind: 'choice', label: 'Match length', value: LENGTH_SHORT[m.format] + (m.formatChosen ? '' : ' (event)'), icon: 'stopwatch' });
+        items.push({ id: 'tour:matchLength', kind: 'choice', label: 'Length', value: FORMAT_LABEL[m.format] + (m.formatChosen ? '' : ' (event)'), icon: 'stopwatch' });
         items.push({ id: 'tour:surface', kind: 'choice', label: 'Court', value: formatSetting('surface', m.surface) + (m.surface === m.event.surface ? ' (event)' : ''), icon: 'court' });
       }
       items.push({ id: 'tour:leave', label: 'Leave tournament' });

@@ -363,9 +363,8 @@ test('haptics: sweet spot = short crisp tap that follows speed; off-centre buzze
   const sweetHard = impactHaptics(forehandImpact({ y: SWEET_SPOT_Y, normal: 25 }));
   const off = impactHaptics(forehandImpact({ x: 0.07, y: YC + 0.09, normal: 25 }));
   assert.ok(sweetHard.intensity > sweetSoft.intensity, 'stronger with speed');
-  // (round 8) a firm 35-50 ms tap Touch Plus can show, then the string bed's 25 ms tail at ~0.15
-  assert.ok(sweetHard.pulses[2] >= 35 && sweetHard.pulses[2] <= 50 && sweetHard.pulses[5] === 25 && sweetHard.pulses[4] < 0.2, `crisp (${sweetHard.pulses[2]} ms + a ${sweetHard.pulses[5]} ms tail)`);
-  assert.ok(off.pulses[5] > sweetHard.pulses[5] + 20 && off.pulses[4] >= 0.35, `off-centre buzz (${off.pulses[5]} ms at ${off.pulses[4].toFixed(2)})`);
+  assert.ok(sweetHard.duration <= 25, `crisp (${sweetHard.duration} ms)`);
+  assert.ok(off.duration > sweetHard.duration + 30, `off-centre buzz (${off.duration} ms)`);
 });
 
 // -------------------------------------------------------------- end to end

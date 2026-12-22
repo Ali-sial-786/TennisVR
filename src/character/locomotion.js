@@ -30,10 +30,6 @@ const _latW = new THREE.Vector3();
 export const STEP_ARGS = new Float64Array(4); // Stepper.stepToBuf: dur, height, toePoint, lead (and the scalar of other Stepper helpers)
 const HOP_ARGS = new Float64Array(4); // Stepper.hopBuf: dur, height, widen, stagger
 
-// Extra forward trunk pitch at a full run (rad, ~8 deg at 4.5 m/s, in
-// proportion below; round 8).
-export const RUN_LEAN = 8 * DEG;
-
 // Stride length per cycle (two steps), duty factor and phase durations.
 export function gaitTiming(speed, shuffle, walk, out) {
   GAIT_ARGS[0] = speed;
@@ -301,20 +297,9 @@ export class Stepper {
     this.puff = false;
     this.puffAt = new THREE.Vector3();
     this.slideFrames = 0; // frames with a foot sliding (tests)
-    // this frame's footfalls, for the footstep sounds (round 8: the owner
-    // reads them after update; nothing here moves because of them): which
-    // feet landed (bit i: foot i, planted at feet[i].plant), whether both
-    // feet came down from a hop (the split step), whether a clay slide
-    // started and the body's speed then
-    this.landed = 0;
-    this.hopping = false;
-    this.landedHop = false;
-    this.slideStarted = false;
-    this.slideEntry = 0;
   }
 
   reset(root, req) {
-    this.hopping = false;
     for (let i = 0; i < 2; i++) {
       const f = this.feet[i];
       root.bodyToWorld(req.rest[i], f.plant).y = 0;
@@ -402,7 +387,6 @@ export class Stepper {
   }
   // hop with dur, height, widen, stagger in HOP_ARGS[0..3]
   hopBuf(root, req) {
-    this.hopping = true;
     const dur = HOP_ARGS[0];
     const height = HOP_ARGS[1];
     const widen = HOP_ARGS[2];
@@ -487,12 +471,7 @@ export class Stepper {
     const rdz = root.pos.z - this.prevRoot.z;
     this.prevRoot.copy(root.pos);
     const sliding = this.slideOn;
-    this.landed = 0;
-    this.landedHop = false;
-    this.slideStarted = false;
     if (sliding && !this.wasSliding) {
-      this.slideStarted = true;
-      this.slideEntry = speed;
       for (let i = 0; i < 2; i++) {
         const f = this.feet[i];
         if (f.swinging) {
@@ -660,7 +639,6 @@ export class Stepper {
         f.cur.copy(f.plant);
         f.curDir.copy(f.dir);
         f.ground = 0;
-        this.landed |= 1 << i;
         if (sliding) {
           // lands sliding (the front foot into the clay: a puff); a slide
           // step lands already going with the body (and does not move again
@@ -675,10 +653,6 @@ export class Stepper {
         }
         f.slideStep = false;
       }
-    }
-    if (this.hopping && this.landed && !this.feet[0].swinging && !this.feet[1].swinging) {
-      this.hopping = false;
-      this.landedHop = true;
     }
     // --- planted feet: heel lift and step triggers (a planted foot never
     // slides: one left too far behind steps, whatever else is going on)
@@ -1286,9 +1260,8 @@ export class BaseLayer {
     this.walkGait += (walkW - this.walkGait) * (1 - Math.exp(-6 * dt));
 
     // lean into acceleration (body space: +z forward, +x hitting side)
-    // (round 8: RUN_LEAN more trunk pitch at a full run: from 24 m the run read upright)
     let lp = this.acc.z * 0.035;
-    lp = (lp < -0.18 ? -0.18 : lp > 0.22 ? 0.22 : lp) + 0.025 * speed * this.run + RUN_LEAN * (speed < 4.5 ? speed / 4.5 : 1) * this.run;
+    lp = (lp < -0.18 ? -0.18 : lp > 0.22 ? 0.22 : lp) + 0.025 * speed * this.run;
     let lb = this.acc.x * 0.03;
     lb = lb < -0.2 ? -0.2 : lb > 0.2 ? 0.2 : lb;
     this.leanPitch += (lp - this.leanPitch) * (1 - Math.exp(-6 * dt));

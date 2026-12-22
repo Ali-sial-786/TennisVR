@@ -26,7 +26,7 @@
 // at these sizes too (card.tourLines).
 import { roundRect } from './scoreboard.js';
 import { FONT, COLORS } from './theme.js';
-import { drawTrophy, OK_KEY, actionSlot, actionsBlockH } from './callout.js';
+import { drawTrophy } from './callout.js';
 import { ROUND_NAME, ROUNDS, matchLine, BEST_WORDS, LIGHT_WORDS } from '../game/tournament.js';
 import { FORMAT_LABEL } from '../game/score.js';
 
@@ -114,11 +114,11 @@ function actions(g, acts, y) {
   if (!acts || !acts.length) return 0;
   const F = PANEL.font;
   const W = PANEL.w;
-  const y0 = y;
+  const gap = 20;
+  const aw = (W - 72 - gap * (acts.length - 1)) / acts.length;
   for (let i = 0; i < acts.length; i++) {
     const [key, label] = acts[i];
-    const [ax, dy, aw] = actionSlot(i, acts.length, 36, W - 72, PANEL.actionsH); // (round 8: the OK on a row of its own)
-    y = y0 + dy;
+    const ax = 36 + i * (aw + gap);
     g.fillStyle = i === 0 ? COLORS.accentSoft : 'rgba(255,255,255,0.07)';
     roundRect(g, ax, y, aw, PANEL.actionsH, 20);
     g.fill();
@@ -138,7 +138,7 @@ function actions(g, acts, y) {
     g.fillStyle = COLORS.ink;
     fit(g, String(label), ax + 14 + kw + 16, y + PANEL.actionsH / 2 + 2, aw - kw - 44, 'left');
   }
-  return actionsBlockH(acts, PANEL.actionsH) + 26;
+  return PANEL.actionsH + 26;
 }
 
 // ------------------------------------------------------------------ draw --
@@ -147,7 +147,7 @@ function actions(g, acts, y) {
 export function bracketHeight(card) {
   const P = PANEL;
   const rows = 4 + 2 + 1 + (card.next ? 1 : 0);
-  return Math.min(1152, P.headH + 3 * (P.roundH + P.gap) + rows * P.rowH + 14 + (card.actions && card.actions.length ? actionsBlockH(card.actions, P.actionsH) + 26 : 0));
+  return Math.min(1152, P.headH + 3 * (P.roundH + P.gap) + rows * P.rowH + 14 + (card.actions && card.actions.length ? P.actionsH + 26 : 0));
 }
 
 // card: {kind: 'bracket', view (tournament.js bracket()), title?, right?, actions, color?}
@@ -248,7 +248,7 @@ export function nextLine(m, light) {
 
 export function championHeight(card) {
   const P = PANEL;
-  return Math.min(1152, P.headH + P.roundH + 3 * P.rowH + P.gap + P.roundH + 2 * P.rowH + 20 + (card.actions && card.actions.length ? actionsBlockH(card.actions, P.actionsH) + 26 : 0));
+  return Math.min(1152, P.headH + P.roundH + 3 * P.rowH + P.gap + P.roundH + 2 * P.rowH + 20 + (card.actions && card.actions.length ? P.actionsH + 26 : 0));
 }
 
 // card: {kind: 'champion', event, results: [{won, text, opp, points, aces, winners, minutes}], trophies (count of this event), actions}
@@ -354,8 +354,7 @@ export function markFormatSeen(stored, format) {
 
 // a format's name in the explanation's head ("How it works · Quick")
 const FORMAT_NAME = Object.freeze({ tiebreak: 'Tiebreak to 7', quick: 'Quick', one: 'One set', three: 'Best of 3' });
-const INTRO_ACTIONS = Object.freeze([Object.freeze([OK_KEY, 'Play']), Object.freeze(['B / Y', 'Menu'])]);
-export { OK_KEY };
+const INTRO_ACTIONS = Object.freeze([Object.freeze(['A / X', 'Play']), Object.freeze(['B / Y', 'Menu'])]);
 
 // The card before a match, on the panel: a title (the round and its light),
 // rows of facts (label, value), the format's explanation the first time,
@@ -365,7 +364,7 @@ export function introHeight(card) {
   const P = PANEL;
   const n = (card.rows || []).length;
   const ex = card.explain && card.explain.length ? P.roundH + card.explain.length * P.rowH + P.gap + 8 : 0;
-  return Math.min(1152, P.headH + n * P.rowH + P.gap + ex + (card.actions && card.actions.length ? actionsBlockH(card.actions, P.actionsH) + 34 : 0));
+  return Math.min(1152, P.headH + n * P.rowH + P.gap + ex + (card.actions && card.actions.length ? P.actionsH + 34 : 0));
 }
 
 export function paintIntro(g, card) {
@@ -445,20 +444,17 @@ export function preMatchCard(m, firstServer, { light = null, explain = false } =
 // An ordinary match whose format you have not played before: the match
 // card at the panel's size, with the format's explanation.
 // f: {title ('YOU vs PEMBERTON'), opponent, surface, format, style, firstServer}
-// (round 8: every ordinary match's card; explain: false once the format is known, then its rules in a row)
 export function formatIntroCard(f) {
-  const ex = f.explain !== false;
-  const rows = [
-    ['Opponent', f.opponent],
-    ['Court', f.surface],
-    ['Format', FORMAT_LABEL[f.format] || FORMAT_LABEL.one],
-  ];
-  if (!ex) rows.push(['Rules', RULES_SHORT[f.format] || RULES_SHORT.one]);
-  rows.push(['Play style', f.style], ['Serve', f.firstServer]);
   return introCard({
     title: f.title,
-    rows,
-    explain: ex ? (FORMAT_EXPLAIN[f.format] || FORMAT_EXPLAIN.one).slice() : null,
+    rows: [
+      ['Opponent', f.opponent],
+      ['Court', f.surface],
+      ['Format', FORMAT_LABEL[f.format] || FORMAT_LABEL.one],
+      ['Play style', f.style],
+      ['Serve', f.firstServer],
+    ],
+    explain: (FORMAT_EXPLAIN[f.format] || FORMAT_EXPLAIN.one).slice(),
     explainHead: `How it works · ${FORMAT_NAME[f.format] || FORMAT_NAME.one}`,
     format: f.format,
   });
@@ -480,10 +476,10 @@ export function endCardFields(r) {
       banner: `Through to the ${n.roundName.toLowerCase()}`,
       facts: `Next: ${n.roundName.toLowerCase()} vs ${n.opponent.name}`,
       actions: [
-        [OK_KEY, 'Next match'],
+        ['A / X', 'Next match'],
         ['B / Y', 'Menu'],
       ],
-      footer: `${OK_KEY}  Next match   ·   B / Y  Menu`,
+      footer: 'A / X  Next match   ·   B / Y  Menu',
       tourLines: true,
     };
   }
@@ -493,10 +489,10 @@ export function endCardFields(r) {
       banner: 'Champion!',
       facts: `You won the ${ev.name}`,
       actions: [
-        [OK_KEY, 'Your trophy'],
+        ['A / X', 'Your trophy'],
         ['B / Y', 'Menu'],
       ],
-      footer: `${OK_KEY}  Your trophy   ·   B / Y  Menu`,
+      footer: 'A / X  Your trophy   ·   B / Y  Menu',
       champion: true,
       tourLines: true,
     };
@@ -507,10 +503,10 @@ export function endCardFields(r) {
     banner: 'Well played',
     facts: `Your best here: ${BEST_WORDS[Math.max(0, r.best)]}`,
     actions: [
-      [OK_KEY, 'Play it again'],
+      ['A / X', 'Play it again'],
       ['B / Y', 'Menu'],
     ],
-    footer: `${OK_KEY}  Play it again   ·   B / Y  Menu`,
+    footer: 'A / X  Play it again   ·   B / Y  Menu',
     lost: true,
     tourLines: true,
   };

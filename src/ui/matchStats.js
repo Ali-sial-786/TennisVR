@@ -19,11 +19,6 @@
 // decision, allocation-free) and the corrected decision, if any, is counted
 // instead; a replayed point's first serve is not counted twice.
 //
-// Round 8: a first serve is counted from its speed event ('serveSpeed'); one
-// whose speed event never came (an ace or a fault decided first) is counted
-// at its decision, so an ace is always a first serve in. rows() leaves out a
-// row with nothing on either side ("–" and "–").
-//
 // Break points are known before the point: on 'serveReady' the caller passes
 // the game (whose score still stands before the point); a decision then
 // counts the chance. Nothing here allocates per frame: events are counted as
@@ -71,10 +66,9 @@ export class MatchStats {
     this._netFar = false;
     this._paceNear = 0; // m/s of each player's last shot this point
     this._paceFar = 0;
-    this._firstSeen = false; // this point's first serve came with its speed event
     this.challenges = { near: { made: 0, won: 0 }, far: { made: 0, won: 0 } };
     // the counts as they were before the last decision (an overturned call goes back to them)
-    this._prev = { near: freshSide(), far: freshSide(), longestRally: 0, bp: false, netNear: false, netFar: false, paceNear: 0, paceFar: 0, firstSeen: false };
+    this._prev = { near: freshSide(), far: freshSide(), longestRally: 0, bp: false, netNear: false, netFar: false, paceNear: 0, paceFar: 0 };
   }
 
   _save() {
@@ -87,7 +81,6 @@ export class MatchStats {
     p.netFar = this._netFar;
     p.paceNear = this._paceNear;
     p.paceFar = this._paceFar;
-    p.firstSeen = this._firstSeen;
   }
 
   _restore() {
@@ -100,7 +93,6 @@ export class MatchStats {
     this._netFar = p.netFar;
     this._paceNear = p.paceNear;
     this._paceFar = p.paceFar;
-    this._firstSeen = p.firstSeen;
   }
 
   reset(mode = this.mode) {
@@ -117,7 +109,6 @@ export class MatchStats {
   _newPoint() {
     this._netNear = this._netFar = false;
     this._paceNear = this._paceFar = 0;
-    this._firstSeen = false;
   }
 
   // e: a game event. game: the TennisGame (or {mode, score: {isBreakPoint}}).
@@ -131,10 +122,7 @@ export class MatchStats {
         if (e.by === NEAR || e.by === FAR) {
           const s = this[e.by];
           s.fastest = Math.max(s.fastest, e.kmh);
-          if (e.serveNumber === 1) {
-            s.firstServes++;
-            this._firstSeen = true;
-          }
+          if (e.serveNumber === 1) s.firstServes++;
         }
         break;
       case 'hit':
@@ -182,11 +170,6 @@ export class MatchStats {
     if (game && game.mode === 'rally') return;
     const srv = e.server === FAR ? FAR : NEAR;
     const S = this[srv];
-    // a first serve decided without its speed event (an ace, a fault): it was served all the same
-    if (e.serveNumber === 1 && !this._firstSeen && (d.type === 'fault' || d.reason === 'ace')) {
-      S.firstServes++;
-      this._firstSeen = true;
-    }
     if (e.serveNumber === 1 && d.type === 'fault') S.firstFaults++;
     if (e.serveNumber === 1 && d.type === 'let' && S.firstServes > 0) S.firstServes--; // replayed
     if (d.type !== 'point') return;
@@ -271,7 +254,6 @@ export class MatchStats {
       const k = (v) => (v > 0 ? Math.round(v) : '–');
       out.push(['Fastest serve (km/h)', k(n.fastest), k(f.fastest), 'high', n.fastest, f.fastest]);
     }
-    // nothing on either side: no row
-    return out.filter((r) => !(r[1] === '–' && r[2] === '–'));
+    return out;
   }
 }

@@ -28,7 +28,6 @@
 // session is hidden or blurred (the system menu: Quest may drop the sources
 // then) does not count. With Quest's multimodal input, hands listed next to
 // the controllers are ignored (XRInput.isController): the controllers win.
-import { diag } from '../game/diag.js';
 
 export const MISSING_SEC = 1.5;
 
@@ -75,60 +74,5 @@ export class ControllerWatch {
       this.message = p ? MESSAGES[p](p === 'racket' ? racketHand : off) : '';
     }
     return this;
-  }
-}
-
-// B / Y and the pause menu (round 8, docs/dev/reports/vr.md "Round 8"): an
-// accidental press mid-rally (a squeeze in a hard swing reaches B / Y) used
-// to stop the point. While a ball is in play ('live', or your toss) the
-// button must be held PAUSE_HOLD.hold s, and a press that starts within
-// PAUSE_HOLD.afterHit s of your own hit is ignored until it is let go;
-// between points (and in the menu) it is instant, as before.
-// update(dt, held, pressed, live, sinceHit) returns true on the frame the
-// menu should open. `progress` (0..1) is how far a hold has got (0: none).
-// diag 'pause.held' (opened by a hold), 'pause.short' (a press let go too
-// soon mid-rally), 'pause.afterHit' (a press ignored right after a hit).
-export const PAUSE_HOLD = Object.freeze({ hold: 0.3, afterHit: 0.5 });
-export class PauseHold {
-  constructor() {
-    this.reset();
-  }
-
-  reset() {
-    this.t = 0; // s the button has been held (counting)
-    this.ignored = false; // this hold started too soon after a hit: wait for the release
-    this.fired = false; // this hold already opened the menu
-  }
-
-  get progress() {
-    return this.ignored || this.fired ? 0 : Math.min(1, this.t / PAUSE_HOLD.hold);
-  }
-
-  update(dt, held, pressed, live, sinceHit = Infinity) {
-    if (!held) {
-      if (this.t > 0 && !this.fired && !this.ignored) diag.count('pause.short');
-      this.reset();
-      return false;
-    }
-    if (!live) {
-      // between points: the press itself, as before
-      if (pressed && !this.fired) {
-        this.fired = true;
-        return true;
-      }
-      return false;
-    }
-    if (pressed && sinceHit < PAUSE_HOLD.afterHit) {
-      this.ignored = true;
-      diag.count('pause.afterHit');
-    }
-    if (this.ignored || this.fired) return false;
-    this.t += dt > 0 ? dt : 0;
-    if (this.t >= PAUSE_HOLD.hold) {
-      this.fired = true;
-      diag.count('pause.held');
-      return true;
-    }
-    return false;
   }
 }

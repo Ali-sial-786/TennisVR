@@ -63,22 +63,6 @@ const DEG = Math.PI / 180;
 // HumanShell) lets bodyPointVelocity() take it out: the racket's motion
 // relative to your body (your real steps in the room stay in it). Easy's
 // swing test and its direction, and Auto-move's hold for a swing, use that.
-//
-// Round 8 (docs/dev/reports/vr.md, "Round 8: real-device hardening"):
-//   - a slow frame: the game steps at most GAME.maxDt (1/30 s) while the hand
-//     moved for the whole frame (40-50 ms on a hitch): the racket's velocity
-//     divided that by the clamped step and read 20-50 % fast. update()'s
-//     frameDt (the real time between the frames, XRInput) takes the hand's own
-//     part of the motion (the screw minus the rig's) over the real interval;
-//     the rig's part stays over the step (HumanShell moved it by the step).
-//     The swept geometry is unchanged. diag 'racket.slowFrames';
-//   - a tracking switch the sweep keeps (above): the jump is kept as GEOMETRY
-//     only; the velocity of that frame (what a contact in it would hit with)
-//     is the last tracked frame's, carried to the new pose, not the jump's
-//     (at 72 Hz a 0.23 m jump read as up to 17 m/s);
-//   - a pose with a NaN or infinity in it is no pose (null), and a filter
-//     whose state stops being finite starts again (one NaN grip pose kept the
-//     racket hidden for good, and a hit then put NaN into the ball).
 const HOLD_TIME = 2.0; // s: the racket is kept (drawn, held still) this long without a pose
 const EXTRAPOLATE = 0.06; // s: a swing carries on this long into a dropout
 const EXTRAP_MIN = 3; // m/s of head speed: below it a dropout just holds
@@ -148,7 +132,6 @@ class PoseFilter {
   }
   // Filters p, q in place.
   apply(p, q, dt) {
-    if (this.has && !finitePose(this.p, this.q)) this.reset(); // (round 8: never stuck on a NaN)
     if (!this.has) {
       this.p.copy(p);
       this.q.copy(q);
@@ -165,21 +148,10 @@ class PoseFilter {
     const sa = Math.max(this.angSpeed, (2 * Math.acos(dot)) / dt);
     this.p.lerp(p, PoseFilter.alpha(this.minCutoff + this.beta * sp, dt));
     this.q.slerp(q, PoseFilter.alpha(this.minCutoff + this.betaRot * sa, dt));
-    if (!finitePose(this.p, this.q) || !Number.isFinite(this.speed + this.angSpeed)) {
-      // (round 8) a state that is not a number any more: start again from this pose
-      this.reset();
-      this.p.copy(p);
-      this.q.copy(q);
-      this.has = true;
-      return;
-    }
     p.copy(this.p);
     q.copy(this.q);
   }
 }
-
-// (round 8) Every component a number?
-export const finitePose = (p, q) => Number.isFinite(p.x + p.y + p.z + q.x + q.y + q.z + q.w);
 
 const HEAD_LOCAL = new THREE.Vector3(0, HEAD_CENTER_Y, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
@@ -215,12 +187,6 @@ export class RacketRig {
     this._rox = 0;
     this._roz = 0;
     this._pred = new THREE.Vector3();
-    // (round 8) the last tracked frame's velocity (a kept tracking switch's contact velocity) and its origin
-    this._keptV = new THREE.Vector3();
-    this._keptW = new THREE.Vector3();
-    this._keptO = new THREE.Vector3();
-    this._hasKept = false;
-    this.switchFrame = false; // this frame's velocity is the carried one (a kept switch)
     this.hand = hand;
     this.trims = { rollDeg: 0, pitchDeg: 0, offsetMm: 0, ...trims };
     this._remount();
@@ -236,8 +202,6 @@ export class RacketRig {
     this.emulated = false; // the last pose was dead-reckoned (XRPose.emulatedPosition)
     this.jumps = 0; // discontinuities seen (regains, tracked <-> emulated switches, jumps)
     this._carry = 0; // head speed the dropout carries on with
-    this._hasKept = false;
-    this.switchFrame = false;
     this.linearVelocity.set(0, 0, 0);
     this.angularVelocity.set(0, 0, 0);
     this.filter.reset();
@@ -268,16 +232,8 @@ export class RacketRig {
   // coordinates, or null when the controller isn't tracked this frame.
   // emulated: the pose is the runtime's dead reckoning (emulatedPosition).
   // rig: the rig's motion this frame ({vx, vz, w, ox, oz}, see the header), or null.
-  // frameDt (round 8): the real time since the last frame (s; default dt),
-  // when the game's step was clamped shorter (see the header).
-  update(gripPoseWorld, dt, emulated = false, rig = null, frameDt = dt) {
+  update(gripPoseWorld, dt, emulated = false, rig = null) {
     dt = Math.min(1 / 20, Math.max(1 / 240, dt || 1 / 72));
-    this.switchFrame = false;
-    // (round 8) a pose that is not a number is no pose
-    if (gripPoseWorld && !finitePose(gripPoseWorld.position, gripPoseWorld.quaternion)) {
-      diag.count('track.nonFinite');
-      gripPoseWorld = null;
-    }
     if (rig) {
       this._rvx = rig.vx;
       this._rvz = rig.vz;
@@ -328,10 +284,8 @@ export class RacketRig {
       // new pose is where the swing was going (see the header), else start
       // fresh rather than sweep across the gap or read the jump as a swing
       const keep = this.hasPrev && this.lost <= EXTRAPOLATE + 1e-9 && this._plausible(_h, dt);
-      if (keep) {
-        diag.count('track.switchKept');
-        this.switchFrame = this._hasKept; // (round 8) this frame's velocity: the last tracked one, carried (below)
-      } else {
+      if (keep) diag.count('track.switchKept');
+      else {
         this.hasPrev = false;
         this.filter.reset();
         this.jumps++;
@@ -353,8 +307,6 @@ export class RacketRig {
       }
     }
 
-    const hadPrev = this.hasPrev;
-    if (!hadPrev) this.switchFrame = false;
     if (this.hasPrev) copyPose(this.prevPose, this.pose);
     this.pose.position.copy(_p);
     this.pose.quaternion.copy(_q);
@@ -363,17 +315,9 @@ export class RacketRig {
       copyPose(this.prevPose, this.pose);
       this.linearVelocity.set(0, 0, 0);
       this.angularVelocity.set(0, 0, 0);
-    } else if (this.switchFrame) {
-      // (round 8) a kept tracking switch: the geometry jumped, the swing did not; the last
-      // tracked frame's velocity field, carried to the new origin (v(p) = w x (p - o) + v_o)
-      _t.subVectors(this.pose.position, this._keptO);
-      this.linearVelocity.crossVectors(this._keptW, _t).add(this._keptV);
-      this.angularVelocity.copy(this._keptW);
     } else {
       const S = computeScrew(this.prevPose, this.pose, this._screw);
       screwTwist(S, dt, _w, _v);
-      // (round 8) a clamped step: the hand's own motion over the real frame time (see the header)
-      if (frameDt > dt * 1.1 && frameDt < 0.25) this._unclamp(dt, frameDt); // (a clamped step, not the frames' jitter)
       // Light smoothing only when slow (hand tremor); none during a swing.
       // The previous twist is carried to the new origin before blending.
       _t.copy(HEAD_LOCAL).applyQuaternion(_q);
@@ -392,33 +336,7 @@ export class RacketRig {
     this.hasPose = true;
     this.hasPrev = true;
     this.valid = true;
-    if (!this.switchFrame) {
-      // (round 8) this tracked frame's velocity, for a switch that comes next
-      this._keptV.copy(this.linearVelocity);
-      this._keptW.copy(this.angularVelocity);
-      this._keptO.copy(this.pose.position);
-      this._hasKept = hadPrev;
-    }
     return this.pose;
-  }
-
-  // (round 8) The screw's twist (_w, _v: the world motion over the game's
-  // step dt) with the hand's own part rescaled to the real frame time: the
-  // rig's part (its velocity and yaw rate, about its axis) moved over dt, the
-  // rest over frameDt. In place on _w, _v.
-  _unclamp(dt, frameDt) {
-    const k = dt / frameDt;
-    diag.count('racket.slowFrames');
-    // the rig's own velocity field at the racket origin: (vx, 0, vz) + (0, w, 0) x (o - axis)
-    const o = this.pose.position;
-    const rvx = this._rvx + this._rw * (o.z - this._roz);
-    const rvz = this._rvz - this._rw * (o.x - this._rox);
-    _v.x = rvx + (_v.x - rvx) * k;
-    _v.y *= k;
-    _v.z = rvz + (_v.z - rvz) * k;
-    _w.x *= k;
-    _w.y = this._rw + (_w.y - this._rw) * k;
-    _w.z *= k;
   }
 
   // Is the raw head centre `h` where the racket's last motion was taking it
@@ -467,49 +385,5 @@ export class RacketRig {
   get headSpeed() {
     this.headCenter(_h);
     return this.pointVelocity(_h, _v).length();
-  }
-}
-
-// Round 8: the racket's speed at your contacts, per Play style (and serves
-// apart), for the session report: what the owner's first sessions say about
-// swingScale (unchanged here). add() keeps up to `cap` values a key (no
-// allocation after a key's first use); text() is "median / p90 m/s (n)".
-export class ContactSpeedLog {
-  constructor(cap = 400) {
-    this.cap = cap;
-    this.keys = new Map(); // key -> {v: Float32Array, n}
-    this._sorted = new Float32Array(cap);
-  }
-
-  reset() {
-    for (const k of this.keys.values()) k.n = 0;
-  }
-
-  add(key, speed) {
-    if (!Number.isFinite(speed) || speed < 0) return;
-    let k = this.keys.get(key);
-    if (!k) {
-      k = { v: new Float32Array(this.cap), n: 0 };
-      this.keys.set(key, k);
-    }
-    k.v[k.n % this.cap] = speed;
-    k.n++;
-  }
-
-  // {n, median, p90} of a key (sorts a copy: not per frame)
-  summary(key) {
-    const k = this.keys.get(key);
-    const n = k ? Math.min(k.n, this.cap) : 0;
-    if (!n) return { n: 0, median: 0, p90: 0 };
-    const s = this._sorted.subarray(0, n);
-    s.set(k.v.subarray(0, n));
-    s.sort();
-    const at = (q) => s[Math.min(n - 1, Math.max(0, Math.round(q * (n - 1))))];
-    return { n: k.n, median: at(0.5), p90: at(0.9) };
-  }
-
-  text(key) {
-    const r = this.summary(key);
-    return r.n ? `${r.median.toFixed(1)} / ${r.p90.toFixed(1)} m/s (${r.n})` : '';
   }
 }

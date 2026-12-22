@@ -6,10 +6,8 @@
 // it settles in your view the way a broadcast caption would.
 //
 // Look and rules:
-//   - small: a caption is at most 1.0 m x 0.25 m at 2.2 m and only as wide
-//     as its words (round 8: the plane hugs the text), its main word 1.56 deg
-//     tall (cap height), the second line 1.27 deg (every line a player reads
-//     is >= 1.2 deg); a card 0.96 x 0.6 m;
+//   - small: a caption is 0.62 m x 0.155 m at 2.2 m (16 x 4 deg), its main
+//     word ~1.2 deg tall, the second line ~0.7 deg; a card 0.96 x 0.6 m;
 //   - low and out of the ball's way: 17 deg below eye level (the far court,
 //     the net and a serve toss are all above that), centred;
 //   - see-through: a dark translucent backing with an accent bar on the
@@ -22,14 +20,14 @@
 //   - capitals: calls are all caps on both lines (names, "8 CM OUT"); notes
 //     (instructions, hints) keep sentence case under an all-caps title;
 //   - instructions (round 5b: the serve hint, and show(text, {big, sub})):
-//     bigger, nearer and higher (CALLOUT.hint: 0.96 m at 1.8 m, 9 deg below
-//     eye level), a key line 1.63 deg and the rest 1.22 deg, on their own
+//     bigger, nearer and higher (CALLOUT.hint: 0.86 m at 1.8 m, 9 deg below
+//     eye level), a key line >= 1.6 deg and the rest ~1.06 deg, on their own
 //     canvases (the hint's painted when the Play style changes, a big
 //     note's when it starts); `force` ("Ready…") starts at once through a
 //     hold and is timed on real time while the game is paused.
 //
-// Uploads: a caption is one 640 x 160 canvas (no mipmaps: it is shown at
-// ~1:1, 400 KB per paint), a card its own 512 x 424 canvas (850 KB, only at
+// Uploads: a caption is one 512 x 128 canvas (no mipmaps: it is shown at
+// ~1:1, 256 KB per paint), a card its own 512 x 424 canvas (850 KB, only at
 // a match's start and end or a practice's end); each is painted only when it
 // starts, which only happens while the caller says it is safe. The serve
 // hint has its own canvas, painted once at construction (warmGPU uploads it
@@ -40,10 +38,9 @@
 // drawn on a strip along its bottom.
 //
 // The end-of-match screen (a card with kind 'final', see paintFinal) is
-// bigger and closer: its own 1024 x 1280 canvas (5.2 MB, painted and
+// bigger and closer: its own 1024 x 1152 canvas (4.7 MB, painted and
 // uploaded once, at match point) on a 1.3 m plane 1.9 m away, 6 deg below
-// eye level; its stats rows ~1.15 deg tall, its facts line and its actions
-// (round 8) >= 1.2 deg. It is pre-rendered blank and
+// eye level; its stats rows are ~1 deg tall. It is pre-rendered blank and
 // uploaded by warmGPU with the others, so its first show only re-uploads.
 import * as THREE from 'three';
 import { roundRect } from './scoreboard.js';
@@ -51,31 +48,25 @@ import { FONT, COLORS } from './theme.js';
 
 const W = 512;
 const H = 424; // a card's canvas (8 stat rows and a footer)
-const LABEL_W = 640; // a caption's canvas (round 8: wider, for 1.2 deg on every line)
-const LABEL_H = 160;
-const HINT_W = 640; // an instruction's canvas (the serve hint's, and the note canvas)
-const HINT_H = 280; // ... a key line or two and up to four lines under it
-const FOOTER_LINE = 44; // a card's action strip: one line per action ("A / X  another round")
+const LABEL_H = 128; // a caption's canvas
+const HINT_H = 240; // an instruction's canvas (the serve hint's, and the note canvas): a key line or two and up to four lines under it
+const FOOTER_H = 50; // a card's action strip
 
 export const CALLOUT = Object.freeze({
   dist: 2.2, // m in front of the head
   dropDeg: 17, // the caption's centre below eye level
   cardDropDeg: 13,
-  labelW: 1.0, // m: the caption canvas's full width (a caption is as wide as its words)
+  labelW: 0.62, // m
   cardW: 0.96,
-  canvas: { w: W, h: H, labelW: LABEL_W, labelH: LABEL_H, hintW: HINT_W, hintH: HINT_H },
-  // round 8 (cap height 0.71 em, >= 1.2 deg for every line a player reads):
-  // a caption's main 54 px (1.56 deg) and sub 44 px (1.27 deg) on 640 px over
-  // 1.0 m at 2.2 m; a card's footer (its actions) 36 px on 512 px over 0.96 m
-  // at 2.2 m (1.27 deg)
-  font: { main: 54, sub: 44, noteTitle: 46, note: 44, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24, cardFooter: 36, key: 48, body: 36 },
+  canvas: { w: W, h: H, labelH: LABEL_H, hintH: HINT_H },
+  font: { main: 54, sub: 30, noteTitle: 34, note: 28, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24, cardFooter: 22, key: 44, body: 28 },
   // An instruction (the serve hint, a `big` note: what to do now, in the
   // first minutes of a session): bigger, nearer and higher than a call, so
-  // its key line reads at 1.63 deg (48 px on 640 px over 0.96 m at 1.8 m)
-  // and the lines under it at 1.22 deg (36 px); 9 deg below eye level (the
-  // ball is in your hand or dead whenever one shows: a serve hint goes with
-  // the toss, a held caption waits), 30 deg wide.
-  hint: Object.freeze({ width: 0.96, dist: 1.8, dropDeg: 9 }),
+  // its key line reads at >= 1.6 deg (44 px on 512 px over 0.86 m at 1.8 m:
+  // 1.67 deg) and the lines under it at ~1.06 deg; 9 deg below eye level
+  // (the ball is in your hand or dead whenever one shows: a serve hint goes
+  // with the toss, a held caption waits), 27 deg wide.
+  hint: Object.freeze({ width: 0.86, dist: 1.8, dropDeg: 9 }),
 });
 export const CAP_RATIO = 0.71;
 const IN_T = 0.18;
@@ -89,7 +80,7 @@ const _head = new THREE.Vector3();
 export class Callout {
   constructor({ canvas = null, hintText = '' } = {}) {
     this.canvas = canvas || document.createElement('canvas');
-    this.canvas.width = LABEL_W;
+    this.canvas.width = W;
     this.canvas.height = LABEL_H;
     this.ctx = this.canvas.getContext('2d');
     this.texture = noMips(new THREE.CanvasTexture(this.canvas));
@@ -108,13 +99,13 @@ export class Callout {
     // the serve hint, painted once
     this.hintText = hintText;
     this.hintCanvas = document.createElement('canvas');
-    this.hintCanvas.width = HINT_W;
+    this.hintCanvas.width = W;
     this.hintCanvas.height = HINT_H;
     this.hintTexture = noMips(new THREE.CanvasTexture(this.hintCanvas));
     if (hintText) paintInstruction(this.hintCanvas.getContext('2d'), instructionParts(hintText), '#e8f5a8');
     // big notes (instructions: show(text, {big: true, sub})): their own canvas, painted when one starts
     this.noteCanvas = document.createElement('canvas');
-    this.noteCanvas.width = HINT_W;
+    this.noteCanvas.width = W;
     this.noteCanvas.height = HINT_H;
     this.noteCtx = this.noteCanvas.getContext('2d');
     this.noteTexture = noMips(new THREE.CanvasTexture(this.noteCanvas));
@@ -153,17 +144,9 @@ export class Callout {
   //   drawn at CALLOUT.hint's size and place), force (now, replacing
   //   whatever shows, through a hold, timed in real time: "Ready…" after a
   //   system overlay)}
-  // now (round 8, the score before a serve): start at once if nothing is up
-  // and nothing holds, else drop it (it never waits for a later moment, so
-  // it is never painted, nor uploaded, later in a point). Returns false if dropped.
-  show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null, big = false, force = false, now = false } = {}) {
+  show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null, big = false, force = false } = {}) {
     const hint = !!this.hintText && String(text) === this.hintText;
     const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds), note: !!(small || note || big), big: !!big && !hint, force: !!force, card, waits: !!(card && !card.transient), hint, waited: 0 };
-    if (now) {
-      if (this.current || this.held || this.queue.length) return false;
-      this._start(item);
-      return true;
-    }
     if (item.force) {
       this.queue.length = 0;
       this._start(item);
@@ -269,21 +252,14 @@ export class Callout {
       this.cardTexture.offset.set(0, 1 - frac);
     } else {
       this.material.map = this.texture;
-      // the plane shows the drawn part only (as wide as the words)
-      const pw = paintLabel(this.ctx, item, LABEL_H);
-      this.texture.repeat.set(pw / LABEL_W, 1);
-      this.texture.offset.set(0, 0);
+      paintLabel(this.ctx, item, LABEL_H);
       this.texture.needsUpdate = true;
       this.paints++;
-      this.mesh.scale.set((CALLOUT.labelW * pw) / LABEL_W, (CALLOUT.labelW * LABEL_H) / LABEL_W, 1);
-      this.object3D.visible = true;
-      return;
     }
     const instruction = item.hint || item.big;
-    const w = card ? CALLOUT.cardW : CALLOUT.hint.width;
-    this.mesh.scale.set(w, card ? (w * cardHeight(item.card)) / W : (w * HINT_H) / HINT_W, 1);
+    const w = card ? CALLOUT.cardW : instruction ? CALLOUT.hint.width : CALLOUT.labelW;
+    this.mesh.scale.set(w, (w * (card ? cardHeight(item.card) : instruction ? HINT_H : LABEL_H)) / W, 1);
     this.object3D.visible = true;
-    void instruction;
   }
 
   // camera: the (XR) camera; its matrixWorld gives the head pose.
@@ -427,46 +403,45 @@ export function captionText(item) {
   return { main: item.text.toUpperCase(), sub: item.sub.toUpperCase() };
 }
 
-// A caption on the top h px of the caption canvas: translucent backing,
-// accent bar on the left, only as wide as its words (the plane shows the
-// drawn part: the returned width, px). A note wraps to two lines.
-export const LABEL_MIN_W = 260; // px: a short call ("OUT") still has a caption's shape
-export function paintLabel(g, item, h = LABEL_H) {
+// A caption on the top h px: translucent backing, accent bar on the left.
+// A note wraps to `maxLines` lines (3 on a caption, 4 on the serve hint).
+function paintLabel(g, item, h, maxLines = 3) {
   const F = CALLOUT.font;
-  const x = 30;
-  const maxW = LABEL_W - x - 26;
-  g.clearRect(0, 0, LABEL_W, LABEL_H);
+  g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
-  // what is drawn, and how wide
-  let lines;
-  if (item.note) {
-    const { title, body } = captionText(item);
-    g.font = `600 ${F.note}px ${FONT}`;
-    lines = [title ? { t: title, font: `800 ${F.noteTitle}px ${FONT}`, color: item.color } : null, ...wrapLines(g, body, maxW, title ? 1 : 2).map((t) => ({ t, font: `600 ${F.note}px ${FONT}`, color: COLORS.body }))].filter(Boolean);
-  } else {
-    const { main, sub } = captionText(item);
-    lines = [{ t: main, font: `900 ${F.main}px ${FONT}`, color: item.color }];
-    if (sub) lines.push({ t: sub, font: `700 ${F.sub}px ${FONT}`, color: COLORS.body });
-  }
-  let tw = 0;
-  for (const l of lines) {
-    g.font = l.font;
-    tw = Math.max(tw, Math.min(maxW, g.measureText(l.t).width));
-  }
-  const w = Math.min(LABEL_W, Math.max(LABEL_MIN_W, Math.ceil(x + tw + 26)));
-  g.fillStyle = 'rgba(6, 10, 18, 0.7)';
-  roundRect(g, 0, 0, w, h, 16);
+  g.fillStyle = 'rgba(6, 10, 18, 0.66)';
+  roundRect(g, 0, 0, W, h, 14);
   g.fill();
   g.fillStyle = item.color;
   roundRect(g, 0, 0, 10, h, 5);
   g.fill();
-  const ys = lines.length > 1 ? [h * 0.31, h * 0.73] : [h / 2 + 2];
-  for (let i = 0; i < lines.length && i < 2; i++) {
-    g.font = lines[i].font;
-    g.fillStyle = lines[i].color;
-    fitDraw(g, lines[i].t, x, ys[i], maxW);
+  const x = 28;
+  const maxW = W - x - 20;
+  if (item.note) {
+    const { title, body } = captionText(item);
+    let y = h / 2;
+    if (title) {
+      g.font = `800 ${F.noteTitle}px ${FONT}`;
+      g.fillStyle = item.color;
+      fitDraw(g, title, x, 30, maxW);
+    }
+    g.font = `600 ${F.note}px ${FONT}`;
+    g.fillStyle = COLORS.body;
+    const lines = wrapLines(g, body, maxW, title ? 2 : maxLines);
+    const lh = F.note + 6;
+    y = title ? 72 : h / 2 - ((lines.length - 1) * lh) / 2;
+    for (let i = 0; i < lines.length; i++) fitDraw(g, lines[i], x, y + i * lh, maxW);
+    return;
   }
-  return w;
+  const { main, sub } = captionText(item);
+  g.font = `900 ${F.main}px ${FONT}`;
+  g.fillStyle = item.color;
+  fitDraw(g, main, x, sub ? 46 : h / 2 + 2, maxW);
+  if (sub) {
+    g.font = `700 ${F.sub}px ${FONT}`;
+    g.fillStyle = COLORS.body;
+    fitDraw(g, sub, x, 98, maxW);
+  }
 }
 
 // An instruction's text: "key line\nthe rest" (a serve hint) as its parts.
@@ -482,16 +457,16 @@ export function instructionParts(text) {
 export function paintInstruction(g, { key, body }, color) {
   const F = CALLOUT.font;
   const h = HINT_H;
-  g.clearRect(0, 0, HINT_W, h);
+  g.clearRect(0, 0, W, h);
   g.textBaseline = 'middle';
   g.fillStyle = 'rgba(6, 10, 18, 0.78)';
-  roundRect(g, 0, 0, HINT_W, h, 18);
+  roundRect(g, 0, 0, W, h, 16);
   g.fill();
   g.fillStyle = color;
   roundRect(g, 0, 0, 10, h, 5);
   g.fill();
-  const x = 30;
-  const maxW = HINT_W - x - 24;
+  const x = 28;
+  const maxW = W - x - 20;
   g.font = `800 ${F.key}px ${FONT}`;
   g.fillStyle = color;
   const keys = wrapLines(g, key, maxW, 2);
@@ -543,18 +518,15 @@ export const CARD_GRID = Object.freeze({ x: 24, colA: 372, colB: 488, rowY: 122,
 export const COMPARE = Object.freeze({ headY: 100, rowY: 136, rowH: 46, label: 22, value: 26, bar: 5, barMax: 150 });
 export const FINAL = Object.freeze({
   w: 1024,
-  h: 1280, // the canvas (round 8: room for the bigger actions under eleven stat rows); the mesh shows the drawn part
+  h: 1152, // the canvas; the mesh shows the drawn part
   width: 1.3, // m
   dist: 1.9, // m from the head
   dropDeg: 6, // its centre below eye level
   banner: 140,
   scoreRow: 60,
   rowH: 57,
-  // round 8: the facts line 42 px (1.14 deg) and the actions and their key
-  // chips 46 px (1.25 deg), as the tournament's (TOUR_FINAL); the stats rows'
-  // labels 42 px
-  font: { kicker: 34, banner: 72, name: 40, games: 46, tiebreak: 24, facts: 42, head: 30, label: 42, value: 44, key: 46, action: 46 },
-  actionsH: 92,
+  font: { kicker: 26, banner: 72, name: 40, games: 46, tiebreak: 24, facts: 28, head: 30, label: 39, value: 42, key: 28, action: 34 },
+  actionsH: 76,
 });
 // A tournament match's lines on the end screen (card.tourLines: its kicker,
 // the next-match line and the actions, src/ui/tournamentCards.js
@@ -594,22 +566,15 @@ function cardHead(g, card, color) {
   g.fillRect(G.x, 78, W - G.x - 20, 2);
 }
 
-// The footer's lines: its actions, one a line ("A / X  another round · B /
-// Y › Match › Pattern" is two), so each reads at the footer's size (round 8).
-export const footerLines = (footer) => String(footer || '').split(/\s+·\s+/).map((x) => x.trim()).filter(Boolean);
-const footerH = (card) => (card.footer ? footerLines(card.footer).length * FOOTER_LINE + 14 : 0);
 function cardFooter(g, card, ch) {
   if (!card.footer) return;
-  const lines = footerLines(card.footer);
-  const fh = footerH(card);
-  const fy = ch - fh;
+  const fy = ch - FOOTER_H;
   g.fillStyle = 'rgba(255,255,255,0.07)';
-  g.fillRect(10, fy, W - 10, fh - 6);
+  g.fillRect(10, fy, W - 10, FOOTER_H - 6);
   g.font = `800 ${CALLOUT.font.cardFooter}px ${FONT}`;
   g.fillStyle = COLORS.body;
-  for (let i = 0; i < lines.length; i++) fitDraw(g, lines[i].replace(/\s+/g, ' '), G_FOOTER_X, fy + 4 + FOOTER_LINE / 2 + i * FOOTER_LINE, W - G_FOOTER_X - 20, 'left');
+  fitDraw(g, String(card.footer), (W + 10) / 2, fy + (FOOTER_H - 6) / 2, W - 40, 'center');
 }
-const G_FOOTER_X = 24;
 
 // Which of a pair is better: > 0 a, < 0 b, 0 neither.
 export function better(a, b, rule = 'high') {
@@ -779,7 +744,7 @@ export function cardHeight(card) {
     const singles = rows.filter((r) => r[2] === undefined || r[2] === null).length;
     body = COMPARE.rowY + (rows.length - singles - 0.5) * COMPARE.rowH + singles * 34 + 14;
   } else body = CARD_GRID.headY + 4 + Math.max(0, rows.length - 0.5) * CARD_GRID.rowH + 12;
-  return Math.min(H, Math.ceil(body + footerH(card)));
+  return Math.min(H, Math.ceil(body + (card.footer ? FOOTER_H : 0)));
 }
 
 // ------------------------------------------------------------ end screen --
@@ -788,27 +753,6 @@ export function cardHeight(card) {
 // cols: [nameNear, nameFar], sets: [[near, far]...], tiebreaks: [[near,
 // far] | undefined...], facts (one line), rows (as compare), actions:
 // [[key, label]...], color, lost (you lost: a quieter banner)}
-// The actions waiting on a card, as key chips (round 8): the first, what a
-// trigger or A / X does (its key OK_KEY: main.js takes the trigger as the
-// OK on every waiting card), on a row of its own the card's width; the rest
-// side by side on a row under it. The tournament panels use the same
-// (src/ui/tournamentCards.js).
-export const OK_KEY = 'Trigger or A / X';
-export const ACTION_GAP = 14; // px between the two rows
-export const actionRows = (acts) => (acts && acts.length > 1 ? 2 : acts && acts.length ? 1 : 0);
-// the chips' block height (px), rows of rowH
-export const actionsBlockH = (acts, rowH) => {
-  const r = actionRows(acts);
-  return r ? r * rowH + (r - 1) * ACTION_GAP : 0;
-};
-// action i of n: [x, y offset, width] in a block x0..x0 + width, rows of rowH
-export function actionSlot(i, n, x0, width, rowH, gap = 20) {
-  if (i === 0) return [x0, 0, width];
-  const m = n - 1;
-  const w = (width - gap * (m - 1)) / m;
-  return [x0 + (i - 1) * (w + gap), rowH + ACTION_GAP, w];
-}
-
 function finalLayout(card) {
   const F = FINAL;
   const scoreY = F.banner + 16; // the first score row's top
@@ -817,7 +761,7 @@ function finalLayout(card) {
   const rowsY = headY + 46; // the first row's centre
   const n = (card.rows || []).length;
   const actionsY = rowsY - F.rowH / 2 + n * F.rowH + 14;
-  const h = actionsY + (card.actions && card.actions.length ? actionsBlockH(card.actions, card.tourLines ? TOUR_FINAL.actionsH : F.actionsH) + 18 : 0);
+  const h = actionsY + (card.actions && card.actions.length ? (card.tourLines ? TOUR_FINAL.actionsH : F.actionsH) + 18 : 0);
   return { scoreY, factsY, headY, rowsY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
 }
 export const finalHeight = (card) => finalLayout(card).h;
@@ -827,7 +771,6 @@ function paintFinal(g, card) {
   const T = card.tourLines ? TOUR_FINAL : null;
   const FS = T ? { ...F.font, kicker: T.kicker, facts: T.facts, key: T.key, action: T.action } : F.font;
   const actionsH = T ? T.actionsH : F.actionsH;
-  const chipPad = 12; // (the key chip's inset, top and bottom)
   const Wf = F.w;
   const L = finalLayout(card);
   const color = card.color || COLORS.accent;
@@ -941,10 +884,12 @@ function paintFinal(g, card) {
   // the actions waiting for you
   const acts = card.actions || [];
   if (acts.length) {
+    const gap = 20;
+    const aw = (Wf - 80 - gap * (acts.length - 1)) / acts.length;
     for (let i = 0; i < acts.length; i++) {
       const [key, label] = acts[i];
-      const [ax, dy, aw] = actionSlot(i, acts.length, 40, Wf - 80, actionsH); // (round 8: the OK on a row of its own)
-      const ay = L.actionsY + dy;
+      const ax = 40 + i * (aw + gap);
+      const ay = L.actionsY;
       g.fillStyle = i === 0 ? COLORS.accentSoft : 'rgba(255,255,255,0.07)';
       roundRect(g, ax, ay, aw, actionsH, 18);
       g.fill();
@@ -956,7 +901,7 @@ function paintFinal(g, card) {
       g.font = `900 ${FS.key}px ${FONT}`;
       const kw = g.measureText(key).width + 28;
       g.fillStyle = i === 0 ? COLORS.accent : 'rgba(255,255,255,0.18)';
-      roundRect(g, ax + 16, ay + chipPad, kw, actionsH - 2 * chipPad, 10);
+      roundRect(g, ax + 16, ay + (T ? 12 : 16), kw, actionsH - (T ? 24 : 32), 10);
       g.fill();
       g.fillStyle = i === 0 ? COLORS.accentInk : COLORS.ink;
       g.textAlign = 'center';

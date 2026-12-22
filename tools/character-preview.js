@@ -6,7 +6,7 @@
 //   &t=-0.3      freeze at this time (s, relative to contact; locomotion: s into the move)
 //   &strip=-0.7,-0.45,0,0.3   filmstrip of frozen frames in one image
 //   &y=0.9 &dx=0.1 &dz=-0.1   contact height and side/forward offsets from nominal
-//   &cam=tq|side|left|front|back|top|recv (recv: the receiver's eye 24 m away, Quest 3 pixels)   &hand=right|left   &spin=0.5 &power=0.75
+//   &cam=tq|side|left|front|back|top   &hand=right|left   &spin=0.5 &power=0.75
 //   &size=320 (tile px)  &cols=4  &trail=0 (hide racket-head path)
 //   &t0=-0.3     start the stroke late (rushed) at this time
 //   &racket=real use createRacketMesh() from src/racket/racketModel.js
@@ -107,14 +107,6 @@ function setCamera(name, focus, body) {
     back: [0, 1.7, -4.8],
     top: [0.01, 4.2, 0.4],
   };
-  if (name === 'recv') {
-    // round 8: the receiver's eye 24 m away at a Quest 3's ~25 px per degree (a 320 px tile: 12.8 deg)
-    camera.position.set(f.x, 1.7, f.z + 24);
-    camera.fov = (Number(q.get('size') || 320) / 25) * (q.get('fov') ? Number(q.get('fov')) / 12.8 : 1);
-    camera.updateProjectionMatrix();
-    camera.lookAt(f.x, clip === 'serve' ? 1.6 : 1.0, f.z);
-    return;
-  }
   const p = presets[name] || presets.tq;
   const s = hand === 'left' && name !== 'front' && name !== 'back' && name !== 'top' ? -1 : 1;
   const tall = clip === 'serve' || clip === 'overhead' ? 1.3 : 1;

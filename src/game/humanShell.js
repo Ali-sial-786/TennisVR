@@ -29,13 +29,9 @@
 // running in an emulated WebXR session, where frames are that long.
 //
 // Comfort and control options (settings):
-//   moveDir 'court' | 'head' | 'hand': the off-hand stick moves you relative
-//     to the court (round 8's default: stick forward runs at the net, stick x
-//     along the baseline, whatever you look at; the court axis nearest the
-//     rig's yaw, locomotion.js courtYaw, so after snap turns it follows your
-//     room's forward in 90 degree steps), to where your head looks (the
-//     default before round 8: watching a cross-court ball, "right" ran
-//     diagonally) or to where the off-hand controller points;
+//   moveDir 'head' | 'hand': the off-hand stick moves you relative to where
+//     your head looks (default) or where the off-hand controller points, so
+//     you can watch the ball over your shoulder and still run straight;
 //   recover (default off; only on the Assisted Play style; always on with
 //     Auto-move, below): after your shot,
 //     while it travels to the opponent and your stick is idle, you glide
@@ -115,40 +111,13 @@
 //   'automove.stickCancel', 'automove.brakes', 'automove.blinks', sample
 //   'automove.metres' (each carry).
 //
-// Round 8 (docs/dev/reports/vr.md, "Round 8: real-device hardening"):
-//   - the glide's profile: velocity steps instead of long ramps (AUTO_MOVE:
-//     to its speed in ~0.2 s, never over 3 m/s; when the ball leaves time it
-//     cruises slower with the same short ramps instead of stretching them);
-//     the vignette closes in on being carried and on the acceleration
-//     (comfort.js);
-//   - your own steps along the carry shorten what is left of it (A.own: the
-//     head's physical travel along the carry since it started; its positive
-//     part takes the plan down to (d - own) / d of itself, never below what
-//     the rig has already done, and the rig never moves you backwards):
-//     stepping toward a wide ball no longer leaves you jammed on top of it;
-//   - the room (ROOM): at each spawn, a standing player whose head is more
-//     than ROOM.far from the middle of the play space (the reference space's
-//     origin, or the centre of the guardian's bounds when the runtime gives
-//     them: roomCentre, main.js) gets a marker on the floor there and a line
-//     of text (main.js); the next point waits for them at most ROOM.hold s,
-//     or until they are within ROOM.near (`roomHolding`); never mid-rally.
-//     diag 'room.marker', sample 'room.offset';
-//   - the floor against your measured eye height (FLOOR_CHECK.measured): a
-//     standing eye height off by more than 8 cm from "Measure me" on two
-//     spawns running sets `floorOff` (main.js offers to re-measure); nothing
-//     is moved. diag sample 'floor.eyeDiffCm';
-//   - the racket's velocity gets the real time between frames (inp.frameDt,
-//     XRInput's from the frames' predicted display times): this class and
-//     the game step at most GAME.maxDt, the hand moved for the whole frame
-//     (RacketRig.update).
-//
 // The floor (round 5): a standing player whose eyes come out lower than
 // FLOOR_CHECK.min or higher than FLOOR_CHECK.max above the 'local-floor'
 // floor (a mis-set guardian floor, or sitting down without choosing Seated)
 // is lifted (or lowered) to a standard eye height at each spawn, as Seated
 // does; `floorAdjusted` says so (main.js tells the player once).
 import * as THREE from 'three';
-import { Locomotion, wrapAngle, yawFromQuaternion, sCurve, sAt, courtYaw, SPRINT_LOCOMOTION } from '../player/locomotion.js';
+import { Locomotion, wrapAngle, yawFromQuaternion, sCurve, sAt } from '../player/locomotion.js';
 import { GAME } from './game.js';
 import { NEAR, FAR, COURT } from '../core/constants.js';
 import { TwoHandGrip } from '../player/twoHand.js';
@@ -178,23 +147,20 @@ export const SIDESTEP = Object.freeze({
   forehandBias: 0.8, // ... else the forehand, unless the backhand is this much nearer
 });
 
-// Auto-move (Easy; settings autoMove, autoMoveStyle; see the header). Round
-// 8: never faster than 3 m/s, and to that speed in ~0.2 s (2 x jerk-limited
-// 0.05 s + 0.1 s at 20 m/s^2): a brief velocity step the inner ear barely
-// notices instead of 0.5-1 s of visual acceleration it does not feel (it was
-// 3-3.5 m/s at 4-5.5 m/s^2, 16-60 m/s^3: 0.75-1 s to speed). Covering the
-// Club's balls no longer needs 3.5 m/s: the short ramps save more time.
+// Auto-move (Easy; settings autoMove, autoMoveStyle; see the header). The
+// cap is the knee of what covering the Club's balls needs (round 5: 3.5 m/s);
+// the Beginner's balls stay under 3 m/s with the acceleration limit.
 export const AUTO_MOVE = Object.freeze({
   // the S-curve's limits: speed m/s, acceleration m/s^2, jerk m/s^3 ...
   speed: 3.0,
-  accel: 20,
-  jerk: 400,
+  accel: 4,
+  jerk: 16,
   // ... and when those would get you there after the ball, against an opponent faster than the
-  // Beginner: the same (round 8: no faster glide; the urgent branch is kept for a tuning that wants it)
-  speedMax: 3.0,
-  accelMax: 20,
-  jerkMax: 400,
-  stretch: 2, // the plan takes up to this x the shortest time the limits allow, when the ball leaves the time (a slower cruise: planMove)
+  // Beginner (whose balls the gentle limits cannot reach): up to these
+  speedMax: 3.5,
+  accelMax: 5.5,
+  jerkMax: 60,
+  stretch: 2, // the plan takes up to this x the shortest time the limits allow, when the ball leaves the time
   minT: 0.5, // s: the shortest carry
   arriveEarly: 0.8, // s: a carry ends this long before the ball reaches the spot (time to set up, as you would)
   skip: 0.4, // m: the spot this close: no carry (the ball comes within your reach)
@@ -204,20 +170,19 @@ export const AUTO_MOVE = Object.freeze({
   kp: 2.5, // 1/s: the plan's position feedback (the bounds, a lagging start)
   holdSwing: 3, // m/s: your racket head toward the net this fast (relative to your body) ...
   brakeLead: 0.45, // s: ... this close to the ball's arrival: a smooth stop
-  brake: 12, // m/s^2: that stop's peak deceleration ... (round 8: short stops; was 5)
-  ease: 10, // m/s^2: ... and any other stop's (the point over, the ball played, a re-plan; was 3)
-  minBrake: 0.15, // s (was 0.3)
+  brake: 5, // m/s^2: that stop's peak deceleration ...
+  ease: 3, // m/s^2: ... and any other stop's (the point over, the ball played, a re-plan)
+  minBrake: 0.3, // s
   deliberate: 0.4, // the stick (past its dead zone) this far: it takes over at once ...
   stickHold: 0.2, // s: ... or past stickMin held this long; less is ignored while you are carried
   stickMin: 0.1, // (a worn stick's drift before XRInput has learned it reads ~0.03 here)
   blinkLead: 0.5, // s: a blink only while the ball is at least this far off
-  blinkClear: 0.25, // s: (round 8) ... and over (the screen clear) at least this long before it: a blink still dark later moves nothing
   blinkOut: 0.07, // s: the blink's fade to dark ...
   blinkIn: 0.12, // s: ... and back
   // after your shot: part of the way back to the middle, late and slow
-  recover: Object.freeze({ delay: 0.35, share: 0.5, max: 1.5, minDist: 0.8, speed: 1.2, accel: 8, jerk: 160, ownStep: 0.6 }),
-  track: 60, // m/s^2: Locomotion follows the plan's velocity exactly (its own ease never cuts in)
-  blend: 0.4, // s: a glide still going when a new carry starts eases out inside it over this long (was 0.8)
+  recover: Object.freeze({ delay: 0.35, share: 0.5, max: 1.5, minDist: 0.8, speed: 1.2, accel: 1.5, jerk: 5, ownStep: 0.6 }),
+  track: 30, // m/s^2: Locomotion follows the plan's velocity exactly (its own ease never cuts in)
+  blend: 0.8, // s: a glide still going when a new carry starts eases out inside it over this long
   arrive: 0.05, // m: there
   // Approach + volley in the ball machine (round 7): after your approach shot, up to this far from
   // the net (inside DRILL.volleyFrom, where the machine feeds the ball to volley), in about `within` s
@@ -233,13 +198,7 @@ const volleyBall = (game) => game.mode === 'drill' && !!game.drill && game.drill
 // m/s relative to your body, or the ball within `ball` s of you.
 export const TURN_HOLD = Object.freeze({ swing: 3, ball: 0.4 });
 // A standing player's eye height that cannot be right (see the header).
-// Round 8: with a measured eye height, a standing eye height `measured` m off
-// it on `spawns` spawns running (the same way) is flagged (`floorOff`).
-export const FLOOR_CHECK = Object.freeze({ min: 1.15, max: 2.25, measured: 0.08, spawns: 2 });
-// The room check at a spawn (round 8, see the header): the head this far (m)
-// from the middle of your space shows the marker; within `near` it goes and
-// the point starts; the point waits at most `hold` s.
-export const ROOM = Object.freeze({ far: 0.5, near: 0.3, hold: 3 });
+export const FLOOR_CHECK = Object.freeze({ min: 1.15, max: 2.25 });
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
@@ -250,42 +209,24 @@ const _bv = new THREE.Vector3();
 const NO_STICK = Object.freeze({ x: 0, y: 0 });
 
 // Plan a move of d m into P (see sCurve) with the limits (speed, accel,
-// jerk): ending `avail` s from now when they leave time (up to
-// AUTO_MOVE.stretch x the shortest time: round 8, a slower cruise with the
-// same short ramps, cruiseFor), else as soon as they allow; only when that
+// jerk): ending `avail` s from now when they leave time (stretched up to
+// AUTO_MOVE.stretch: gentler), else as soon as they allow; only when that
 // would be after avail + early - 0.05 (the ball) do the urgent limits
-// (urgent: [speed, accel, jerk]) come in, ending just then.
+// (urgent: [speed, accel, jerk]) come in, stretched to end just then.
 // Returns the plan's time.
 function planMove(P, d, avail, speed, accel, jerk, urgent = null, early = 0) {
   const t = sCurve(P, d, speed, accel, jerk, 1);
   const deadline = avail + early - 0.05;
   if (t <= Math.max(avail, AUTO_MOVE.minT) || !urgent || t <= deadline) {
-    const T = Math.min(AUTO_MOVE.stretch * t, Math.max(avail, AUTO_MOVE.minT));
-    return T > t * 1.001 ? cruiseFor(P, d, T, speed, accel, jerk) : t;
+    const k = Math.min(AUTO_MOVE.stretch, Math.max(1, Math.max(avail, AUTO_MOVE.minT) / Math.max(t, 1e-6)));
+    return k > 1 ? sCurve(P, d, speed, accel, jerk, k) : t;
   }
   const tu = sCurve(P, d, urgent[0], urgent[1], urgent[2], 1);
-  if (tu < deadline) return cruiseFor(P, d, deadline, urgent[0], urgent[1], urgent[2]);
+  if (tu < deadline) return sCurve(P, d, urgent[0], urgent[1], urgent[2], deadline / tu);
   return tu;
 }
 
-// The S-curve over d m that takes T s with these ramps (accel, jerk) and the
-// highest cruise speed <= speed that does (bisection: the time falls as the
-// cruise speed rises). Fills P, returns its time. No allocation.
-export function cruiseFor(P, d, T, speed, accel, jerk) {
-  let lo = 0.02;
-  let hi = speed;
-  if (sCurve(P, d, lo, accel, jerk, 1) <= T) return sCurve(P, d, lo, accel, jerk, 1);
-  for (let i = 0; i < 28; i++) {
-    const m = 0.5 * (lo + hi);
-    if (sCurve(P, d, m, accel, jerk, 1) > T) lo = m;
-    else hi = m;
-  }
-  return sCurve(P, d, hi, accel, jerk, 1);
-}
-
 const makePose = () => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() });
-// The moveDir setting (round 8: 'court' is the default; an unknown value is it too)
-const moveDirOf = (v) => (v === 'head' || v === 'hand' ? v : 'court');
 
 export class HumanShell {
   // rig: the THREE.Group that parents the camera. opts: {settings, fade}
@@ -298,8 +239,7 @@ export class HumanShell {
     });
     this.fade = fade;
     this.hand = settings.hand === 'left' ? 'left' : 'right';
-    this.moveDir = moveDirOf(settings.moveDir);
-    this._courtYaw = NaN; // the court's forward for the stick (courtYaw's hysteresis)
+    this.moveDir = settings.moveDir === 'hand' ? 'hand' : 'head';
     this.recover = settings.recover === true;
     this.seated = settings.stance === 'seated';
     this.eyeHeight = settings.eyeHeight > 0 ? settings.eyeHeight : 0; // measured standing eye height (0: SEATED_EYE)
@@ -317,19 +257,12 @@ export class HumanShell {
     this._autoLateN = 0;
     this.blinked = false; // a blink moved you this frame
     this.floorAdjusted = 0; // m the last spawn lifted a standing player whose floor looked wrong (0: none)
-    this.floorOff = 0; // (round 8) m your standing eye height has been off the measured one (0: not flagged)
-    this._floorOffN = 0;
-    this._floorOffSign = 0;
-    // the room (round 8, ROOM): the middle of your play space (rig space; main.js sets it from the guardian's bounds) ...
-    this.roomCentre = { x: 0, z: 0, bounded: false };
-    // ... and this spawn's check: on (the marker), s since, the head's distance from the middle now, where the head is
-    this.room = { active: false, t: 0, dist: 0, x: 0, z: 0, shown: 0 };
     this._drift = { x: 0, z: 0 };
     // Auto-move (see the header). mode: 'none' | 'carry' | 'recover' | 'brake' |
     // 'blink' (waiting for the fade); the plan: from where the rig had your
     // head (cx, cz: the rig's own displacement of your head since then),
     // along (ux, uz) for d m over T s from t0, for the ball due at `at`
-    this._auto = { version: -1, cancelled: -1, on: false, mode: 'none', t0: 0, T: 0, d: 0, ux: 0, uz: 0, cx: 0, cz: 0, at: 0, sx: 0, sz: 0, metres: 0, vx: 0, vz: 0, ax: 0, az: 0, bt0: 0, bT: 0, bvx: 0, bvz: 0, bax: 0, baz: 0, then: 'none', recovered: -1, recoverAt: -1, blinks: 0, blinkX: 0, blinkZ: 0, kind: 'carry', started: false, wx: 0, wz: 0, wax: 0, waz: 0, own: 0 };
+    this._auto = { version: -1, cancelled: -1, on: false, mode: 'none', t0: 0, T: 0, d: 0, ux: 0, uz: 0, cx: 0, cz: 0, at: 0, sx: 0, sz: 0, metres: 0, vx: 0, vz: 0, ax: 0, az: 0, bt0: 0, bT: 0, bvx: 0, bvz: 0, bax: 0, baz: 0, then: 'none', recovered: -1, recoverAt: -1, blinks: 0, blinkX: 0, blinkZ: 0, kind: 'carry', started: false, wx: 0, wz: 0, wax: 0, waz: 0 };
     this._dt = 0;
     this._stickT = 0; // s the move stick has been tilted (any amount)
     this._plan = new Float64Array(16); // the glide's S-curve (sCurve)
@@ -351,8 +284,6 @@ export class HumanShell {
       twoHand: 0, // 0..1: the off hand is on the handle (Two-handed backhand)
       rigMotion: null, // the rig's motion this frame (RacketRig: the racket relative to your body)
       carried: false, // Auto-move moved you this frame
-      frameDt: 0, // (round 8) s between this frame and the last, as the headset timed them (RacketRig: the hand's real motion)
-      blinking: false, // (round 8) an Auto-move blink is on its way (the "swing now" cue waits for it: presenter.js)
     };
     this._racketW = makePose();
     this._offW = makePose();
@@ -372,7 +303,7 @@ export class HumanShell {
     if (s.moveSpeed !== undefined) L.moveSpeed = s.moveSpeed;
     if (s.turnMode !== undefined) L.turnMode = s.turnMode;
     if (s.snapDeg !== undefined) L.snapDeg = s.snapDeg;
-    if (s.moveDir !== undefined) this.moveDir = moveDirOf(s.moveDir);
+    if (s.moveDir !== undefined) this.moveDir = s.moveDir === 'hand' ? 'hand' : 'head';
     if (s.recover !== undefined) this.recover = s.recover === true;
     if (s.stance !== undefined) {
       this.seated = s.stance === 'seated';
@@ -404,27 +335,11 @@ export class HumanShell {
     this._auto.mode = 'none';
     this._auto.on = false;
     this._headOk = false;
-    this.room.active = false;
-    this.room.shown = 0;
-  }
-
-  // RobotHuman's legs (round 8): the stick as it was before round 8 (6.5 m/s,
-  // 0.3 s ramps, toward where the head looks). Its runs are planned for them.
-  useSprintLegs() {
-    Object.assign(this.loco.settings, SPRINT_LOCOMOTION);
-    this.moveDir = 'head';
-  }
-
-  // Is the point waiting for you to step back to the middle of your space (ROOM)?
-  get roomHolding() {
-    return this.room.active;
   }
 
   // xr: {head:{position, quaternion, yaw, tracked}, hands:{left, right}} in
   // rig space (XRInput's shape). Returns the game's humanInput (reused).
   update(dt, xr, game) {
-    // (round 8) the real time since the last frame, before the clamp: the headset's own when it says (XRInput)
-    const frameDt = xr.frameDt > 0 ? xr.frameDt : dt;
     if (dt > GAME.maxDt) dt = GAME.maxDt; // the game's own step on a long frame (see the header)
     const racket = xr.hands[this.hand];
     const off = xr.hands[this.offHand];
@@ -450,10 +365,7 @@ export class HumanShell {
     li.headYaw = xr.head.yaw;
     li.headLocal = xr.head.position;
     // the stick's forward: the head's look, or the off-hand controller's point
-    if (this.moveDir === 'court') {
-      this._courtYaw = courtYaw(this.rig.rotation.y, this._courtYaw);
-      li.moveYaw = this._courtYaw;
-    } else li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
+    li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
     // a glide while the stick is idle: Auto-move (Easy), or on Assisted the
     // recovery after your shot or the side-step toward the opponent's ball
     // (never both: one is your ball, the other theirs)
@@ -466,10 +378,6 @@ export class HumanShell {
     const ha = this.loco.headWorld(_h2);
     const hax = ha.x;
     const haz = ha.z;
-    // (round 8) your own steps along a carry in progress (see the header)
-    const A0 = this._auto;
-    if (this._headOk && A0.mode === 'carry' && A0.kind === 'carry') A0.own += (hax - this._lastHead.x) * A0.ux + (haz - this._lastHead.z) * A0.uz;
-    this._roomStep(dt, game);
     if (!locked) {
       if (auto) {
         drift = this._autoMove(game, dt, deliberate);
@@ -542,8 +450,6 @@ export class HumanShell {
     inp.canAct = !this.menuOpen && this.spawnPhase === 'idle';
     inp.rigMotion = this.rigMotion;
     inp.carried = this.autoMoving;
-    inp.frameDt = frameDt;
-    inp.blinking = this._auto.mode === 'blink';
     // Auto-move's running totals for the coach (src/game/coach.js: a pace from how often it gets you there)
     inp.autoArrived = this._autoArrivedN;
     inp.autoLate = this._autoLateN;
@@ -618,9 +524,7 @@ export class HumanShell {
       A.version = c.version;
       if (volleyBall(game)) {
         // (round 7) the ball machine's ball to volley: you stay up at the net for it (its comfortable
-        // spot is after the bounce, behind you); (round 8) the move up, if still going (its quicker
-        // glide crosses DRILL.volleyFrom sooner), stops now, smoothly: still before the ball comes
-        if (A.mode === 'carry' && A.kind === 'moveUp') this._brake(now, 'none', false, dt);
+        // spot is after the bounce, behind you); the move up, if still going, runs on
       } else {
         A.at = Number.isFinite(c.at) ? c.at : now + 1.5; // (when the ball gets there; unknown: soon)
         A.sx = c.x;
@@ -690,12 +594,10 @@ export class HumanShell {
     const u = t >= A.T ? 1 : t <= 0 ? 0 : t / A.T;
     // (where you should be now: the plan at the start of this frame's step, tp; its velocity over the step: at t)
     const tp = t - dt;
-    // (round 8) your own steps along the carry: the plan shrinks to (d - own) / d of itself (never longer)
-    const ks = A.kind === 'carry' && A.own > 0 && A.d > 1e-6 ? Math.max(0, 1 - A.own / A.d) : 1;
-    const sRef = ks * sAt(this._plan, tp)[0];
+    const sRef = sAt(this._plan, tp)[0];
     const S = sAt(this._plan, t);
-    const vRef = ks * S[1];
-    const aRef = ks * S[2];
+    const vRef = S[1];
+    const aRef = S[2];
     // the motion it started with, easing out over AUTO_MOVE.blend (h00; its distance H = u - u^3 + u^4 / 2)
     let ex = A.cx;
     let ez = A.cz;
@@ -732,7 +634,6 @@ export class HumanShell {
     }
     let v = vRef + ev;
     if (v > AUTO_MOVE.speedMax) v = AUTO_MOVE.speedMax;
-    else if (v < 0) v = 0; // (round 8) never back against you
     let dx = A.ux * v - A.uz * ep + bx;
     let dz = A.uz * v + A.ux * ep + bz;
     const dv = Math.sqrt(dx * dx + dz * dz);
@@ -780,7 +681,6 @@ export class HumanShell {
     A.uz = d0 > 1e-6 ? dz / d0 : 0;
     A.d = d;
     A.cx = A.cz = 0;
-    A.own = 0;
     A.metres = 0;
     A.blinks = 0;
     A.kind = 'carry';
@@ -920,14 +820,6 @@ export class HumanShell {
       if (!f.blinking) this._autoEnd(false); // the fade was taken over (a spawn): no move
       return false;
     }
-    // (round 8) a carry's blink that could not be over AUTO_MOVE.blinkClear s before the ball
-    // (a slow frame kept it dark): no move, straight back; the ball is never hidden at your contact
-    if (f && A.then === 'carry' && A.kind === 'carry' && game.time + AUTO_MOVE.blinkIn > A.at - AUTO_MOVE.blinkClear) {
-      diag.count('automove.blinkLate');
-      f.blinkIn(AUTO_MOVE.blinkIn);
-      this._autoEnd(false);
-      return false;
-    }
     // dark (or no fade): the move, at once, and back
     this.loco.shift(A.blinkX, A.blinkZ);
     this.blinked = true;
@@ -945,7 +837,6 @@ export class HumanShell {
     if (A.started) {
       A.started = false;
       diag.count(arrived ? 'automove.arrived' : 'automove.late');
-      if (A.kind === 'carry' && A.own > 0.05) diag.sample('automove.ownStep', A.own); // (round 8: metres of your own steps along it)
       if (arrived) this._autoArrivedN++;
       else this._autoLateN++;
       diag.sample('automove.metres', A.metres);
@@ -1059,65 +950,8 @@ export class HumanShell {
     else if (eye < FLOOR_CHECK.min || eye > FLOOR_CHECK.max) lift = this.seatedEye - eye;
     this.floorAdjusted = this.seated ? 0 : lift;
     this.rig.position.y = lift;
-    this._floorAgainstMeasured(eye, lift);
-    this._roomCheck();
     this.spawns++;
     game.spawnDone();
-  }
-
-  // (round 8) A standing eye height off the measured one (FLOOR_CHECK.measured,
-  // see the header): flagged, never moved.
-  _floorAgainstMeasured(eye, lift) {
-    if (this.seated || !(this.eyeHeight > 0) || lift !== 0) {
-      this._floorOffN = 0;
-      return;
-    }
-    const diff = eye - this.eyeHeight;
-    diag.sample('floor.eyeDiffCm', diff * 100);
-    const sign = diff > FLOOR_CHECK.measured ? 1 : diff < -FLOOR_CHECK.measured ? -1 : 0;
-    this._floorOffN = sign !== 0 && sign === this._floorOffSign ? this._floorOffN + 1 : sign !== 0 ? 1 : 0;
-    this._floorOffSign = sign;
-    if (this._floorOffN >= FLOOR_CHECK.spawns && !this.floorOff) {
-      this.floorOff = diff;
-      diag.count('floor.offMeasured');
-    }
-  }
-
-  // (round 8) The room check at a spawn (ROOM, see the header).
-  _roomCheck() {
-    const R = this.room;
-    R.active = false;
-    if (this.seated) return;
-    const dx = this.loco.headLocal.x - this.roomCentre.x;
-    const dz = this.loco.headLocal.z - this.roomCentre.z;
-    const d = Math.sqrt(dx * dx + dz * dz);
-    if (!Number.isFinite(d)) return;
-    diag.sample('room.offset', d);
-    if (d <= ROOM.far) return;
-    R.active = true;
-    R.t = 0;
-    R.dist = d;
-    R.x = this.loco.headLocal.x;
-    R.z = this.loco.headLocal.z;
-    R.shown++;
-    diag.count('room.marker');
-  }
-
-  // ... and each frame while it is on: it ends within ROOM.near of the middle,
-  // after ROOM.hold s, or when a ball is in play (never mid-rally).
-  _roomStep(dt, game) {
-    const R = this.room;
-    if (!R.active) return;
-    const dx = this.loco.headLocal.x - this.roomCentre.x;
-    const dz = this.loco.headLocal.z - this.roomCentre.z;
-    R.dist = Math.sqrt(dx * dx + dz * dz);
-    R.x = this.loco.headLocal.x;
-    R.z = this.loco.headLocal.z;
-    R.t += dt;
-    if (R.dist < ROOM.near || R.t >= ROOM.hold || game.state === 'live' || game.state === 'toss') {
-      R.active = false;
-      if (R.dist < ROOM.near) diag.count('room.back');
-    }
   }
 
   // The world yaw to face after a spawn toward `target` (see the header).

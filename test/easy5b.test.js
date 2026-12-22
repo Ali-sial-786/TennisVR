@@ -276,8 +276,7 @@ test('finding 3: Auto-move carries a still hand and an early take-back all the w
   for (let i = 0; i < Math.round(2.5 / DT); i++) W.frame();
   const left = W.head().distanceTo(V(2.8, W.head().y, 12.3));
   assert.ok(left < SLACK + 0.1, `arrived (${left.toFixed(2)} m from the spot)`);
-  // (round 8: the glide's limits are short ramps now, 3 m/s at 20 m/s^2, 400 m/s^3: test/round8Device.test.js; it was 3-3.5, 4-5.5, 16-60)
-  assert.ok(W.log.maxBrake <= AUTO_MOVE.accel + 0.5 && W.log.maxA <= AUTO_MOVE.accel + 0.5 && W.log.maxV <= 3.05 && W.log.maxJerk < 1.25 * AUTO_MOVE.jerk, `within its limits: accel ${W.log.maxA.toFixed(2)}, brake ${W.log.maxBrake.toFixed(2)} m/s^2, ${W.log.maxV.toFixed(2)} m/s, jerk ${W.log.maxJerk.toFixed(0)} m/s^3`);
+  assert.ok(W.log.maxBrake <= 6 && W.log.maxA <= 4.15 && W.log.maxV <= 3.05 && W.log.maxJerk < 60, `gentle: accel ${W.log.maxA.toFixed(2)}, brake ${W.log.maxBrake.toFixed(2)} m/s^2, ${W.log.maxV.toFixed(2)} m/s, jerk ${W.log.maxJerk.toFixed(0)} m/s^3`);
   // an early take-back (the racket back at 3 m/s as soon as the ball is seen, relative to you), held back
   const P = carryWorld({ spot: V(2.8, 0, 12.3), at: 2.6 });
   const back = { pos: P.local.pos.clone(), q: P.local.q.clone() };
@@ -287,21 +286,20 @@ test('finding 3: Auto-move carries a still hand and an early take-back all the w
     P.frame(back);
   }
   const leftP = P.head().distanceTo(V(2.8, P.head().y, 12.3));
-  assert.ok(leftP < SLACK + 0.1 && P.log.maxBrake <= AUTO_MOVE.accel + 0.5, `the take-back does not stop the carry (${leftP.toFixed(2)} m short, brake ${P.log.maxBrake.toFixed(2)})`);
+  assert.ok(leftP < SLACK + 0.1 && P.log.maxBrake <= 6, `the take-back does not stop the carry (${leftP.toFixed(2)} m short, brake ${P.log.maxBrake.toFixed(2)})`);
   // a real forward swing (5 m/s toward the net) with the ball nearly there, the carry still going: a smooth stop
   diag.reset();
-  // (round 8: the quicker glide is over sooner, so the carry is longer here: still going when the swing comes)
-  const S = carryWorld({ spot: V(5.2, 0, 12.3), at: 2.0, difficulty: 'club' });
+  const S = carryWorld({ spot: V(3.2, 0, 12.3), at: 1.7, difficulty: 'club' });
   const sw = { pos: S.local.pos.clone(), q: S.local.q.clone() };
   let stopped = -1;
-  for (let i = 0; i < Math.round(1.9 / DT); i++) {
+  for (let i = 0; i < Math.round(1.6 / DT); i++) {
     const t = i * DT;
-    if (t > 1.5) sw.pos.z -= 5 * DT;
+    if (t > 1.3) sw.pos.z -= 5 * DT;
     S.frame(sw);
-    if (t > 1.5 && stopped < 0 && S.shell._auto.mode === 'brake') stopped = t;
+    if (t > 1.3 && stopped < 0 && S.shell._auto.mode === 'brake') stopped = t;
   }
   assert.ok(stopped > 0 && diag.get('automove.brakes') === 1, 'the swing stopped the carry');
-  assert.ok(S.log.maxBrake <= AUTO_MOVE.accel + 0.5 && S.log.maxJerk < 1.25 * AUTO_MOVE.jerk, `smoothly: ${S.log.maxBrake.toFixed(2)} m/s^2 at most, jerk ${S.log.maxJerk.toFixed(0)} m/s^3 (no step in acceleration)`);
+  assert.ok(S.log.maxBrake <= 6 && S.log.maxJerk < 250, `smoothly: ${S.log.maxBrake.toFixed(2)} m/s^2 at most, jerk ${S.log.maxJerk.toFixed(0)} m/s^3 (no step in acceleration)`);
 });
 
 // ------------------------------------------------------------------ 4

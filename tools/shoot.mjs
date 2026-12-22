@@ -1867,11 +1867,18 @@ const SCENARIOS = {
       const { page, problems } = await open(browser, url);
       const p0 = await page.evaluate(() => window.__tvr.game.stats.points);
       await page.waitForTimeout(SOAK * 1000);
+      // (closing pass, verification) how much play fits in SOAK s of wall time depends on the machine (the
+      // near rows of the crowd made software rendering slower: 66 s simulated where it was 157 s), and the
+      // scripted robot, which never misses, has rallies of 30-40 shots on Assisted since its redesign: one
+      // rally could fill the whole wait. So the wait goes on, up to 5 x SOAK more, until three points are
+      // in; then points must have kept coming: at least one per simulated minute, and three in all.
+      for (let k = 0; k < 10; k++) {
+        if ((await page.evaluate(() => window.__tvr.game.stats.points)) >= p0 + 3) break;
+        await page.waitForTimeout(SOAK * 500);
+      }
       const t = await page.evaluate(() => window.__tvr.game.time);
       const name = url.includes('robot') ? 'soak-robot' : 'soak-exhibition';
-      // points keep coming: at least one per 25 s of simulated play (rallies
-      // average 5-6 shots, and how much time is simulated depends on the machine)
-      const st = await check(name, page, problems, { minPoints: p0 + Math.max(3, Math.floor(t / 25)) });
+      const st = await check(name, page, problems, { minPoints: p0 + Math.max(3, Math.floor(t / 60)) });
       notes.push(`${name}: ${t.toFixed(0)} s of match time simulated`);
       if (name === 'soak-exhibition') await shot(page, 'exh-scoreboard-late');
       void st;

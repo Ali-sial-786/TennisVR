@@ -122,7 +122,9 @@ export const WAIT_MAX = 2.5; // s a held call may wait before it is dropped (car
 export const CAPTION_CLASS = Object.freeze({ urgent: 4, card: 3, call: 2, notice: 1 });
 // (closing fixes) resumeBack: a notice cut by a higher class comes back for what it had left, and this
 // many s more (at least minS), not from its start (_requeueCurrent)
-export const NOTICE = Object.freeze({ minS: 3, perWord: 0.35, resumeBack: 1 });
+// (verification) what it was up before a cut counts toward its time: readShare of it read, or `cuts` cuts
+// with minS s seen in all, and it is done; it comes back for at least minLeft s
+export const NOTICE = Object.freeze({ minS: 3, perWord: 0.35, resumeBack: 1, minLeft: 1.5, readShare: 0.75, cuts: 4 });
 export function noticeSeconds(text, sub = '', seconds = 0) {
   const words = `${text} ${sub}`.split(/\s+/).filter(Boolean).length;
   return Math.max(seconds, NOTICE.minS, NOTICE.perWord * words);
@@ -284,8 +286,30 @@ export class Callout {
     const cur = this.current;
     if (!cur) return;
     cur.cut = true;
-    const seconds = cur.cls === CAPTION_CLASS.notice ? Math.min(cur.seconds, Math.max(NOTICE.minS, cur.seconds - Math.max(0, this.age - NOTICE.resumeBack))) : cur.seconds;
-    if (cur.waits && !cur.dismissed) this._enqueue({ ...cur, seconds, waited: 0, cut: false }, true); // (first of its class again)
+    let seconds = cur.seconds;
+    let full = cur.seconds;
+    let shown = 0;
+    let cuts = 0;
+    if (cur.cls === CAPTION_CLASS.notice) {
+      // (closing pass, verification) what it has been up so far counts, over however many gaps: with only
+      // a second or two between a point's call and the next toss, a floor of minS s "left" never ran out
+      // and the notice came back in every gap for ever. Read for most of its time, or cut NOTICE.cuts
+      // times with minS s seen in all: done (its one-time flag clears), it does not come back.
+      full = cur.full || cur.seconds;
+      shown = (cur.shown || 0) + Math.max(0, this.age - IN_T);
+      cuts = (cur.cuts || 0) + 1;
+      if (!cur.dismissed && (shown >= NOTICE.readShare * full || (cuts >= NOTICE.cuts && shown >= NOTICE.minS))) {
+        this.current = null;
+        if (cur.onDone) {
+          const f = cur.onDone;
+          cur.onDone = null;
+          f();
+        }
+        return;
+      }
+      seconds = Math.min(full, Math.max(NOTICE.minLeft, full - shown + NOTICE.resumeBack));
+    }
+    if (cur.waits && !cur.dismissed) this._enqueue({ ...cur, seconds, full, shown, cuts, waited: 0, cut: false }, true); // (first of its class again)
     this.current = null;
   }
 

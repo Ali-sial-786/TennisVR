@@ -496,3 +496,30 @@ test('1. a notice cut by a point\'s call comes back for what it had left (not fr
   assert.equal(done, 1, 'it finished');
   assert.ok(shown <= total + 3 * (NOTICE.resumeBack + 1), `shown ${shown} s for a ${total.toFixed(1)} s notice`);
 });
+
+test('1. a notice that only ever gets a second or two between points still finishes: what it was up counts across gaps, and it does not come back for ever', () => {
+  const c = new Callout({ canvas: fakeCanvas(512, 320) });
+  const cam = new THREE.PerspectiveCamera();
+  cam.updateMatrixWorld();
+  c.quiet = true;
+  c.gap = 0;
+  let done = 0;
+  const text = 'Auto-move now glides you a short way, or blinks you to a far ball';
+  c.show(text, { big: true, sub: 'Easier on the stomach.', seconds: 8, onDone: () => done++ });
+  const run = (s) => {
+    for (let t = 0; t < s; t += 1 / 72) c.update(1 / 72, cam, false);
+  };
+  run(0.1);
+  let gaps = 0;
+  for (let gap = 1; gap < 12 && !done; gap++) {
+    run(1.6); // up 1.6 s, then the next point's call cuts it
+    gaps++;
+    c.show('WINNER', { seconds: 1.6 });
+    run(MIN_HOLD + 0.1 + 1.6);
+    c.gap = gap;
+  }
+  assert.equal(done, 1, 'it finished');
+  assert.ok(gaps <= NOTICE.cuts + 1, `in ${gaps} gaps`);
+  run(4);
+  assert.ok(!c.pending(text), 'and it is gone');
+});

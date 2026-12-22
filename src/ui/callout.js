@@ -29,7 +29,7 @@
 //     hold and is timed on real time while the game is paused.
 //
 // Uploads: a caption is one 640 x 160 canvas (no mipmaps: it is shown at
-// ~1:1, 400 KB per paint), a card its own 768 x 636 canvas (1.9 MB, only at
+// ~1:1, 400 KB per paint), a card its own 768 x 696 canvas (2.1 MB, only at
 // a match's start and end or a practice's end); each is painted only when it
 // starts, which only happens while the caller says it is safe. The serve
 // hint has its own canvas, painted once at construction (warmGPU uploads it
@@ -40,7 +40,7 @@
 // drawn on a strip along its bottom.
 //
 // The end-of-match screen (a card with kind 'final', see paintFinal) is
-// bigger and closer: its own 1024 x 1280 canvas (5.2 MB, painted and
+// bigger and closer: its own 1024 x 1408 canvas (5.8 MB, painted and
 // uploaded once, at match point) on a 1.3 m plane 1.9 m away, 6 deg below
 // eye level; its names, stats rows, facts line and actions >= 1.2 deg, its
 // kickers >= 1.0 deg (round 9). It is pre-rendered blank and
@@ -50,8 +50,8 @@ import { roundRect } from './scoreboard.js';
 import { FONT, COLORS } from './theme.js';
 
 const W = 512;
-const H = 424; // a card's canvas (8 stat rows and a footer), in layout px
-// (round 9) the card's canvas is CARD_SCALE x its layout (768 x 636 px): the
+const H = 464; // a card's canvas (8 stat rows and a footer; round 9: five practice tiles and a two-line footer), in layout px
+// (round 9) the card's canvas is CARD_SCALE x its layout (768 x 696 px): the
 // card is bigger and nearer now (CALLOUT.cardW at CALLOUT.cardDist), so it
 // keeps ~23 px a degree, about the Quest 3's own
 export const CARD_SCALE = 1.5;
@@ -658,13 +658,13 @@ export const CARD_GRID = Object.freeze({ x: 24, colA: 372, colB: 488, rowY: 122,
 export const COMPARE = Object.freeze({ headY: 100, rowY: 136, rowH: 46, label: 24, value: 26, name: 22, bar: 5, barMax: 150 });
 export const FINAL = Object.freeze({
   w: 1024,
-  h: 1280, // the canvas (round 8: room for the bigger actions under eleven stat rows); the mesh shows the drawn part
+  h: 1408, // the canvas (round 8: room for the bigger actions under eleven stat rows; round 9: and the 45 px rows); the mesh shows the drawn part
   width: 1.3, // m
   dist: 1.9, // m from the head
   dropDeg: 6, // its centre below eye level
   banner: 140,
   scoreRow: 60,
-  rowH: 57,
+  rowH: 62, // (round 9: 45 px labels clear of their bars)
   // round 8: the actions and their key chips 46 px (1.25 deg), as the
   // tournament's (TOUR_FINAL). Round 9 (0.0272 deg a px): the names, the
   // facts line and the stats rows 45 px (1.22 deg), the kickers, the names
@@ -846,32 +846,38 @@ function paintCompareCard(g, card) {
 }
 
 // Practice: the first row as a big number, the others as tiles.
-export const HERO = Object.freeze({ top: 96, h: 150, value: 92, label: 22, tileValue: 34, tileLabel: 20 });
+export const HERO = Object.freeze({ top: 96, h: 150, value: 92, label: 22, tileValue: 34, tileLabel: 20, tileMin: 40, tileGap: 6 });
+// (round 9) the hero block's height: room for every tile at tileMin px (five tiles overflowed their 24 px rows)
+export const heroHeight = (card) => {
+  const n = Math.max(1, (card.rows || []).length - 1);
+  return Math.max(HERO.h, n * HERO.tileMin + (n - 1) * HERO.tileGap);
+};
 function paintHero(g, card, color) {
   const R = card.rows || [];
   const G = CARD_GRID;
   const top = HERO.top;
   if (!R.length) return;
   const [label, value] = R[0];
+  const hh = heroHeight(card);
   // the hero tile
   const hw = 196;
   g.fillStyle = 'rgba(255,255,255,0.06)';
-  roundRect(g, G.x, top, hw, HERO.h, 14);
+  roundRect(g, G.x, top, hw, hh, 14);
   g.fill();
   g.textAlign = 'center';
   g.font = `900 ${HERO.value}px ${FONT}`;
   g.fillStyle = color;
-  fitDraw(g, String(value), G.x + hw / 2, top + 64, hw - 24, 'center');
+  fitDraw(g, String(value), G.x + hw / 2, top + hh / 2 - 11, hw - 24, 'center');
   g.font = `800 ${HERO.label}px ${FONT}`;
   g.fillStyle = COLORS.muted;
-  fitDraw(g, String(label).toUpperCase(), G.x + hw / 2, top + HERO.h - 26, hw - 20, 'center');
+  fitDraw(g, String(label).toUpperCase(), G.x + hw / 2, top + hh - 26, hw - 20, 'center');
   // the other numbers, stacked beside it
   const tx = G.x + hw + 14;
   const tw = W - 20 - tx;
   const n = Math.max(1, R.length - 1);
-  const th = (HERO.h - (n - 1) * 8) / n;
+  const th = (hh - (n - 1) * HERO.tileGap) / n;
   for (let i = 1; i < R.length; i++) {
-    const y = top + (i - 1) * (th + 8);
+    const y = top + (i - 1) * (th + HERO.tileGap);
     g.fillStyle = 'rgba(255,255,255,0.045)';
     roundRect(g, tx, y, tw, th, 12);
     g.fill();
@@ -892,7 +898,7 @@ export function cardHeight(card) {
   if (layout === 'final') return finalHeight(card);
   const rows = card.rows || [];
   let body;
-  if (layout === 'hero') body = HERO.top + HERO.h + 18;
+  if (layout === 'hero') body = HERO.top + heroHeight(card) + 18;
   else if (layout === 'compare') {
     const singles = rows.filter((r) => r[2] === undefined || r[2] === null).length;
     body = COMPARE.rowY + (rows.length - singles - 0.5) * COMPARE.rowH + singles * 34 + 14;
@@ -930,9 +936,9 @@ export function actionSlot(i, n, x0, width, rowH, gap = 20) {
 function finalLayout(card) {
   const F = FINAL;
   const scoreY = F.banner + 16; // the first score row's top
-  const factsY = scoreY + 2 * F.scoreRow + 30;
-  const headY = factsY + 50;
-  const rowsY = headY + 46; // the first row's centre
+  const factsY = scoreY + 2 * F.scoreRow + 36;
+  const headY = factsY + 58;
+  const rowsY = headY + 54; // the first row's centre
   const n = (card.rows || []).length;
   // (round 8 integration) card.advice: the coach's suggestion at match point, a line above the actions
   const adviceY = rowsY - F.rowH / 2 + n * F.rowH + 14 + 26;
@@ -1037,7 +1043,7 @@ function paintFinal(g, card) {
   g.fillStyle = T ? COLORS.ink : COLORS.muted;
   if (card.facts) fitDraw(g, String(card.facts), Wf / 2, L.factsY, Wf - 120, 'center');
   g.fillStyle = COLORS.rule;
-  g.fillRect(40, L.factsY + 26, Wf - 80, 2);
+  g.fillRect(40, L.factsY + 32, Wf - 80, 2);
 
   // the comparison
   const x0 = 56;

@@ -73,15 +73,22 @@ How each was fixed (never by clipping or by shrinking the padding):
   painted in the test: no line condensed below 80 %, nothing over the footer.
 - **Cards** (set break, practice, ball machine; `src/ui/callout.js`): 0.96 m
   at 2.2 m → 1.12 m at 1.9 m (`CALLOUT.cardW`, `cardDist`), the canvas 1.5×
-  its layout (768 × 636, ~23 px a degree, the Quest 3's own density), the
-  kicker 20 → 22 px, the stats label 22 → 24 px.
+  its layout (768 × 696, ~23 px a degree, the Quest 3's own density), the
+  kicker 20 → 22 px, the stats label 22 → 24 px; a practice card's tiles at
+  least 40 px tall each (five tiles overflowed their 24 px rows: the screenshot
+  `cards/card-practice.png`) and the card's canvas 424 → 464 layout px for
+  five tiles and a two-line footer.
 - **End screen** (`FINAL.font`): names, facts and stats rows 40-44 → 45 px,
   kickers, the names over the stats and a tiebreak's points 24-34 → 38 px;
   the facts line lost its minutes ("Longest rally 38 · Hard court ·
-  Beginner") so it is never squeezed.
+  Beginner") so it is never squeezed; rows 57 → 62 px and the facts and the
+  stats' head 6-8 px lower so the 45 px type clears its bars and rules (the
+  screenshot of round 9's first try had them touching); the canvas 1280 →
+  1408 px for eleven rows, the coach's line and two action rows.
 - **Hawk-Eye panel** (`src/world/hawkEye.js` HAWK_TEXT): every word box
   0.055-0.07 → 0.135 of the panel's height (the tag as wide as its word),
-  MM as tall as the digits, the verdict 0.15 → 0.2.
+  MM as tall as the digits, the digits 0.1 → 0.13, the verdict 0.15 → 0.2
+  (the first try left IN no bigger than its tags: the verdict leads again).
 - **Ball machine plate** (`src/ui/drillCounter.js`): BALL / IN 0.26 → 0.34 m,
   the target 0.40 → 0.42 m (the plate sizes itself); "A / X: AGAIN".
 - Already at the floors: the menu and Your session / Details (42 px, 1.22°),
@@ -200,6 +207,6 @@ step · B / Y: menu", "Hold B / Y: menu", "B / Y: menu"; the welcome's
 action "Trigger: start"; the classic lesson's end card "B / Y opens the
 menu, with Play style. Help › Lesson runs this again."; "Pull the trigger on
 your racket hand"; the notices' and the ball machine's paths "B / Y › …"
-(were "Menu › …"); "Pull again to confirm"; "Let go of the grip, then pull
+(were "Menu › …"); "Pull again to confirm"; "Release the grip, then pull
 the trigger."; the plate's "A / X: AGAIN". Still "Menu › …": the coach's
 suggestions (`src/game/coach.js`, the playability engineer's file).

@@ -263,7 +263,7 @@ test('officials: rigged in the venue mesh (their parts carry a pivot and a code,
   assert.equal(heads.size, RIG.count, 'and a rigged head');
   // the venue material declares the rig's uniforms
   const m = createVenueMaterial(null, null, null, rigUniforms());
-  for (const k of ['uRigC', 'uRigP', 'uRigA', 'uRigT']) assert.equal(m.uniforms[k].value.length, RIG.count);
+  for (const k of ['uRigC', 'uRigP', 'uRigA', 'uRigT']) assert.equal(m.uniforms[k].value.length, RIG.count * 4, 'a flat vec4 array');
 });
 
 test('officials: a line judge signals a close call the way the game called it (OUT: one arm out; IN: both arms in front)', () => {
@@ -403,7 +403,7 @@ test('officials: a ball kid fetches a ball from the net only when the run fits b
   assert.ok(!life.moving);
 });
 
-test('officials: per frame, no allocation and a few microseconds', () => {
+test('officials: per frame, a few microseconds (budget 50 us)', () => {
   const life = new OfficialsLife();
   const g = fakeGame();
   g.state = 'live';
@@ -417,4 +417,29 @@ test('officials: per frame, no allocation and a few microseconds', () => {
   const us = ((performance.now() - t0) / N) * 1000;
   assert.ok(us < 50, `${us.toFixed(1)} us a frame (budget 50)`);
   void NEAR;
+});
+
+test('officials: a pause cut short (A / X skips the wait) sends the ball kid straight back', () => {
+  const life = new OfficialsLife();
+  const g = fakeGame();
+  g.state = 'pointOver';
+  g._overTime = GAME.gameOver;
+  g.ball.state.position.set(2, 0.05, 0.2);
+  g.events.push({ type: 'decision', decision: { type: 'point', reason: 'net' } });
+  life.update(1 / 72, g);
+  g.events.length = 0;
+  for (let i = 0; i < 25; i++) life.update(1 / 72, g);
+  const r = RIG.kid0 + life.runKid;
+  const out = Math.abs(life.dx[r]);
+  assert.ok(out > 0.5, `on its way (${out.toFixed(2)} m)`);
+  g.state = 'ready'; // the wait skipped
+  life.update(1 / 72, g);
+  assert.ok(Math.abs(life.dx[r]) <= out + 1e-6, 'turned back at once');
+  let t = 0;
+  while (life.runKid >= 0 && t < 3) {
+    life.update(1 / 72, g);
+    t += 1 / 72;
+  }
+  assert.ok(t <= out / OFFICIALS.kid.speed + 0.1, `back in ${t.toFixed(2)} s`);
+  assert.equal(life.dx[r], 0);
 });

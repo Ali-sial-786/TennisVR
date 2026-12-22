@@ -124,6 +124,7 @@ import {
   savePerfState,
   msaaPlan,
   MSAA_MODES,
+  tierFx,
 } from './app/perfGovernor.js';
 
 const params = new URLSearchParams(location.search);
@@ -1029,7 +1030,7 @@ try {
     }
     armedAt = now;
     np.dataset.armed = 'true';
-    np.textContent = 'Click again to reset (trophies stay)';
+    np.textContent = 'Click again to reset (your trophies stay)';
     setTimeout(() => {
       if (np.dataset.armed === 'true' && performance.now() - armedAt >= 4900) {
         np.dataset.armed = 'false';
@@ -1114,6 +1115,7 @@ function prepareSession(session) {
   const t = currentXrTier();
   if (!renderer.xr.isPresenting) renderer.xr.setFramebufferScaleFactor(t.fbScale);
   setFoveation(t.foveation);
+  presenter.setTierFx(tierFx(t.id)); // (round 9: the tier's extras; between points)
   if (t.venue !== venueQuality && !renderer.xr.isPresenting) rebuildWorld(t.venue);
   if (xrStart && xrStart.reason !== 'stored') console.info(`perf: starting at ${t.id} (${xrStart.reason === 'step-up' ? 'the last session held a lower tier with room to spare' : xrStart.reason === 'no-90hz' ? 'this headset offers no 90 Hz' : 'first launch'})`);
 }
@@ -1260,6 +1262,7 @@ function onXrStep() {
     diag.count('perf.rateDeferred');
   }
   if (PERF_OVERRIDES.foveation === null && t.foveation > appliedFoveation) pendingFoveation = t.foveation;
+  presenter.setTierFx(tierFx(t.id)); // (round 9: the racket's shadow and the confetti; applied between points)
   sessionStats.tier += `>${t.label.charAt(0)}`;
   console.info(`perf: ${t.id} (late frames ${Math.round(xrGov.lastStep.value * 100)} %)`);
   if (!perfState.notified && !PERF_PINNED) perfNotice = true; // shown between points, the first time only
@@ -1289,6 +1292,7 @@ function applyGraphics() {
     pendingFoveation = null;
     pendingRate = null;
     if (PERF_OVERRIDES.foveation === null) setFoveation(t.foveation);
+    presenter.setTierFx(tierFx(t.id)); // (round 9)
     if (!sessionStats.tier.endsWith(t.label.charAt(0))) sessionStats.tier += `>${t.label.charAt(0)}`;
   } else {
     xrGov.auto = auto;
@@ -1626,7 +1630,7 @@ function xrFrame(dt, frame, refSpace) {
   // a standing player whose floor looked wrong was set to a standard height at the spawn (HumanShell FLOOR_CHECK): say so once
   if (xrShell.floorAdjusted && !floorNoted && game.state === 'ready' && !menu.isOpen && !warmup.active && !presenter.callout.active) {
     floorNoted = true;
-    presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. Change it in Settings › Controls › Movement & comfort.', color: '#dfe7f0', seconds: 5 });
+    presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. B / Y › Settings › Controls › Movement & comfort.', color: '#dfe7f0', seconds: 5 });
   }
   game.paused = menu.isOpen || vis.paused || warmup.holding || flow.hold || (xrShell.roomHolding && !warmup.active); // (flow.hold: a tournament panel waits for A / X; roomHolding: round 8, at most ROOM.hold s)
   const t0 = performance.now();

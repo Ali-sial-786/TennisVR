@@ -63,7 +63,7 @@ import * as THREE from 'three';
 import { NEAR, FAR, BALL, GRAVITY, kmh } from '../core/constants.js';
 import { SCOREBOARD, SIDE_BOARD } from '../world/layout.js';
 import { BallView, SHADOW_DIR, SHADOW_PER_M } from '../world/ballView.js';
-import { castPlayerShadow, restorePlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW } from '../world/playerShadow.js';
+import { castPlayerShadow, restorePlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW, ShadowQuads } from '../world/playerShadow.js';
 import { planeLit } from '../world/timeOfDay.js';
 import { buildShadow } from '../character/bodyMesh.js';
 import { SESSIONS } from '../world/timeOfDay.js';
@@ -343,10 +343,12 @@ export class Presenter {
     this.humanShadow = buildShadow();
     this.humanShadow.name = 'human-shadow';
     this.humanShadow.visible = false;
-    scene.add(this.humanShadow);
     this._humanBody = { shadow: this.humanShadow }; // (_sunShadow's argument)
     this.racketShadow = createRacketShadow();
-    scene.add(this.racketShadow);
+    // (round 9) the two above are only placed here; they are drawn, with the far player's
+    // blob, as three quads of one mesh: one draw a frame for all three (playerShadow.js ShadowQuads)
+    this.shadows = new ShadowQuads(this.humanShadow.material.map);
+    scene.add(this.shadows.mesh);
     this._handName = null;
     this.offHand = null;
     this.gripHand = null;
@@ -403,7 +405,10 @@ export class Presenter {
     this._scoreDue = null; // the score caption waiting for its moment before the serve (_scoreDueFrame)
     this._scoreDueAt = 0;
     this._scoreCallKey = '';
-    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.humanShadow, this.racketShadow];
+    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.shadows.mesh];
+    // (round 9) the graphics tier's extras (perfGovernor.js TIER_FX), changed between points (setTierFx)
+    this.tierFx = { racketShadow: true, confetti: 1 };
+    this._fxPending = null;
     this.drillRounds = 0;
     this.practiseFirst = false; // (round 8 integration, main.js) the ball machine after the lesson: its card offers the match
     this.drillIntroShown = false; // the ball machine's instruction, once a headset session (resetSession)
@@ -745,6 +750,8 @@ export class Presenter {
     }
     // (round 8) the ready step asks which hand holds the racket: no racket, no hands until it is chosen
     if (this.handsHidden) this.racket.visible = this.gripHand.visible = this.offHand.visible = this.offGripHand.visible = this.racketShadow.visible = false;
+    if (this._fxPending) this._applyTierFx();
+    this._drawShadows();
 
     // the ball: in a hand, in flight, or not in play
     let pos = null;
@@ -1001,7 +1008,7 @@ export class Presenter {
     const session = this.world.session || SESSIONS.day;
     const cast = session.shadow;
     let k = 0;
-    if (rr.valid) {
+    if (rr.valid && this.tierFx.racketShadow) {
       k = racketShadowPose(rs.matrix, this.racket.matrix, racketShadowLight(session), 0, cast.cross ? RACKET_SHADOW.nightGrow : 1);
       if (k > 0 && cast.plane[2] > 0) k *= planeLit(rs.matrix.elements[12], 0, rs.matrix.elements[14], cast.plane, 0.6); // (no sun shadow in the stands' shade)
       k *= cast.opacity * (cast.cross ? RACKET_SHADOW.night : 1);
@@ -1011,6 +1018,23 @@ export class Presenter {
       rs.material.opacity = RACKET_SHADOW.opacity * k;
       rs.matrixWorldNeedsUpdate = true;
     }
+  }
+
+  // (round 9) The far player's blob, yours and your racket's shadow into the
+  // one shadow mesh (ShadowQuads: one draw); the far body's own blob mesh is
+  // not drawn.
+  _drawShadows() {
+    const Q = this.shadows;
+    const fb = this.farBody;
+    const fs = fb.shadow;
+    fs.visible = false;
+    if (fb.group.visible) fs.updateWorldMatrix(true, false);
+    Q.setFromBlob(0, fs, fb.group.visible);
+    const hs = this.humanShadow;
+    if (hs.visible) hs.updateMatrixWorld();
+    Q.setFromBlob(1, hs, hs.visible);
+    Q.setFromRacket(2, this.racketShadow);
+    Q.commit();
   }
 
   // A body's footfall: its sound, if any (footsteps.js), from the foot.
@@ -1696,6 +1720,26 @@ export class Presenter {
 
   // (round 8 integration) the ceremony goes with its match: a restart, another game ("Next event", a
   // session's end and the desktop exhibition after it), a new session
+  // (round 9) The graphics tier's extras (perfGovernor.js TIER_FX: {racketShadow, confetti}).
+  // A change waits for a gap between points (a shadow does not vanish mid-swing).
+  setTierFx(fx) {
+    if (!fx || (fx.racketShadow === this.tierFx.racketShadow && fx.confetti === this.tierFx.confetti && !this._fxPending)) return;
+    this._fxPending = fx;
+    this._applyTierFx();
+  }
+
+  _applyTierFx() {
+    const fx = this._fxPending;
+    const g = this.game;
+    if (!fx || (g && (g.state === 'live' || g.state === 'toss'))) return;
+    this._fxPending = null;
+    this.tierFx = { racketShadow: !!fx.racketShadow, confetti: Math.max(0, Math.min(1, fx.confetti)) };
+    // the confetti's pieces are drawn in order and placed at random: a share of them is a sparser fall
+    const cg = this.ceremony.confetti.geometry;
+    const pieces = cg.index.count / 6;
+    cg.setDrawRange(0, Math.round(pieces * this.tierFx.confetti) * 6);
+  }
+
   stopCeremony() {
     const c = this._ceremony;
     if (c.t < 0) return;

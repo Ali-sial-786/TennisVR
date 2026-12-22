@@ -1,0 +1,385 @@
+# Playability: a brand-new player's first session, measured (round 9)
+
+**Why.** The owner's only hands-on report was "The game is unplayable even
+on easy mode it's hard to hit a serve or return"; the latest request is
+"Make the game playable as well." Everything since (Easy, the floating
+toss, Auto-move's blink, the swing-now cue, the coach, the lesson, the ball
+machine) was tuned against a handful of scripted novices and has never been
+held in a headset. This round measures a broad population of imperfect
+scripted players through the whole first session on the default settings,
+fixes what misses a target, and says what only a headset can settle.
+
+## How it was measured
+
+`test/helpers/population.js` (`POPULATION`, `PopHuman`, `playSession`) and
+`tools/style-stats.mjs --playability` / `--table`:
+
+    node tools/style-stats.mjs --playability --seeds 3 --shard 0/2 --out rows0.jsonl   (and 1/2)
+    node tools/style-stats.mjs --table rows0.jsonl rows1.jsonl
+
+- **The session**, headless in node, exactly as `main.js` runs a first
+  launch: the defaults (`DEFAULT_SETTINGS`: Easy, the coach on, Auto-move's
+  blink, Move toward: Court, a tiebreak to 7 against the Beginner), the
+  **ready step** (the racket hand's trigger; "Playing seated?" answered yes
+  under 1.35 m), the **Easy lesson** (serve, rally; `Warmup` with its own
+  clocks), `serveFirstNext(NEAR)` and the **first match**, then the **ball
+  machine's slow forehands** (20 balls). The real `Presenter` runs every
+  frame on the fake DOM (its swing-now cue is what a cue-follower swings
+  on; `game.events` are read before it consumes them). The frame loop is
+  `main.js`'s: `HumanShell.update(dtReal)`, `game.step(min(dt, 1/30))`,
+  `xr.frameDt = dtReal`, `game.paused` from the lesson and the room check.
+  Seeded (game seed, player seed, a hitch stream of its own), reproducible.
+- **The population**: 64 players, 3 seeds each (192 first sessions). Each is
+  the round-5 novice (`NOVICE`: 30 cm contact error a axis, 150 ms timing, one
+  swing in ten 300 ms off, 2-12 m/s, never the stick) with one or two axes
+  changed, plus compound worst cases and two skilled references:
+
+  | axis | players |
+  | --- | --- |
+  | timing | bias −250, −150, −80, 0, +80, +150, +250 ms × jitter σ 40 / 120 ms (14) |
+  | swing speed | push 1.5 m/s, slow push 3 m/s, fast 12-16, wild 16-20 m/s |
+  | plane | the strings ±20 / ±35 cm off the ball's height; a forehand face at a backhand ball (across the body), and with −25 cm |
+  | reach | short arms (strings ≤ 0.95 m from the shoulder; still swings up to 1.6 m), seated 1.15 m eyes, seated + short arms, tall 1.95 m, short 1.5 m |
+  | hand | left-handed; left + 150 ms late; left + seated |
+  | double | swings twice at every ball (a second flail 0.3-0.4 s later); and 150 ms early |
+  | cue | swings on the presenter's cue (contact 0.30 / 0.45 / 0.65 s after it, σ 60-80 ms); ignores it and swings at the bounce (contact 0.25 / 0.45 s after it) |
+  | walk | stands still (everyone else) vs walks round the room ±0.3 / ±0.5 m (two slow sinusoids; its swings move with it) |
+  | tracking | the racket controller lost 100-150 / 100-300 ms, starting 0-150 ms before every contact |
+  | frames | 72 (everyone else), 90, 120 Hz; 72 / 90 Hz with 3 % of frames 30-50 ms (the game steps ≤ 1/30, the hand sees the real time) |
+  | serve | a forehand push at chest height (a habit), an overhead tap at 1 m/s, a sidearm habit, underarm low |
+  | eye | 45 cm / 15 cm contact error; reads the ball 0.25 s after its bounce |
+  | compound | late 200 + slow push; early 200 + wild; seated lefty late; low plane + late + push; walker with dropouts; cue follower with short arms; "everything a bit" (+100 ms, σ 120, −15 cm, 35 cm error, 2-6 m/s, walks ±0.3 m, 100-200 ms dropouts, 2 % hitches) |
+  | skilled | the club player (`SloppyHuman`: 10 cm, 50 ms, 3-20 m/s, walks with the stick); the robot (`RobotHuman`: solves the exact racket pose) |
+
+- **Per player** (pooled over its 3 sessions): serve success (legal serves /
+  serve swings, lesson + match), return-of-serve contact and in-play rate,
+  rally contact, all contacts / in, points won, matches won, the first
+  match's length in minutes (game time from its first point's spawn to match
+  point, pauses between points included), lesson steps passed first time
+  (no failed try, not "let's move on"), the ball machine's contact rate, and
+  what the coach had changed at the end of the match.
+
+**Targets** (a new player on Easy, the first ~5 minutes = lesson + first
+match): serve swings → legal serve ≥ 85 %; swings at a reachable ball →
+contact ≥ 80 %; contacts → in ≥ 65 %; the typical novice wins ≥ 35 % and the
+first match lasts 3-8 min; no player type < 50 % contact; a skilled player
+wins comfortably but the opponent takes ≥ 15 %; the ball machine's slow
+forehands ≥ 75 % contact for the weakest cells.
+
+## Results
+
+### Summary: targets before → after
+
+| target | before (the tree at the start of round 9) | after |
+| --- | --- | --- |
+| serve swings → legal serve ≥ 85 % | 63 of 64 players (100 % for 56; walker ±0.5 m 86 %, "everything a bit" 86 %, tiny 91 %, underarm low 90 %) | 63 of 64 ("everything a bit" 83 %: 19 / 23, noise-level; see below) |
+| swings at a reachable ball → contact ≥ 80 % | 62 of 64 (fast 12-16 m/s 79 %, wild 16-20 m/s 77 %) | 62 of 64 (the same two: not fixed, the cause below) |
+| contacts → in ≥ 65 % | 64 of 64 (100 %: Easy's aim lands every contact in) | 64 of 64 (100 % in the first match; the edge below only touches a player who dominates) |
+| the typical novice wins ≥ 35 % | 75 % (21 / 28) | 72 % (21 / 29); the lowest non-skilled player 38 % (250 ms late, σ 120) |
+| the first match lasts 3-8 min | the novice 4.2 min (2.8-4.9) | 4.0 min (2.8-4.8); under 3 min only for players who win it 7-0 / 7-1 (fast and wild swingers, early 200 + wild, seated, left + late: 2.1-2.9 min) |
+| nobody < 50 % contact | ✓ (lowest 77 %) | ✓ (lowest 77 %) |
+| a skilled player: the opponent takes ≥ 15 % | ✗ club player 100 % in the first tiebreak and over 150 points against every opponent; robot 100 % | over 150 points the club player 84 % against the Beginner (✓); its first 7-point tiebreak is still 7-0 (✗, the edge needs 4 points of evidence); the robot 100 % (✗: an oracle, it wins every point on every Play style, Simulation included) |
+| the ball machine's slow forehands ≥ 75 % | ✗ the slow reader 50 % (all others 79-100 %, mean 91.9 %) | ✓ every player 88-100 % (the slow reader 98 %, mean 93.7 %) |
+| lesson steps passed first time | 374 / 384 | 374 / 384 (the 10 others after 1-2 misses: 4 serve steps, 6 rally steps; none ended by "let's move on" or its clock) |
+
+### The population, after (3 first sessions a player)
+
+Lesson + first match pooled for serve and contact; points, matches and
+minutes are the first match's; the ball machine is its 20 slow forehands;
+"the coach changed" is its state at the end of the first match (means over
+the 3 sessions; the toss's move is the floating toss's spot moved toward
+where the player swings, coach.js `toss`). Misses: `length` is a first match
+under 3 min (every one a 7-0 / 7-1 win), `absurd` a skilled player's
+opponent under 15 %.
+
+| player | serve legal % (legal/swings) | return contact / in % | rally contact % | all contact / in % | points won % | matches won | minutes (min–max) | lesson steps first time | ball machine contact % | the coach changed | misses |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| novice | 100 (18/18) | 100 / 100 | 92 | 93 / 100 | 72 (21/29) | 3/3 | 4.0 (2.8–4.8) | 6/6 | 96 | zone ×1.02, toss moved 39 cm | ✓ |
+| timing -250ms sd120 | 100 (15/15) | 100 / 100 | 98 | 98 / 100 | 88 (21/24) | 3/3 | 4.5 (4.0–4.8) | 6/6 | 100 | window -150 ms, pace ×0.80, toss moved 55 cm | ✓ |
+| timing -150ms sd120 | 93 (13/14) | 100 / 100 | 99 | 99 / 100 | 95 (21/22) | 3/3 | 3.0 (1.8–3.9) | 6/6 | 100 | window -130 ms, pace ×0.89, toss moved 48 cm | ✓ |
+| timing -80ms sd120 | 100 (15/15) | 100 / 100 | 96 | 96 / 100 | 88 (21/24) | 3/3 | 3.1 (2.1–3.6) | 6/6 | 96 | window -55 ms, pace ×0.97, toss moved 51 cm | ✓ |
+| timing +80ms sd120 | 100 (14/14) | 92 / 100 | 98 | 97 / 100 | 84 (21/25) | 3/3 | 3.4 (3.1–3.7) | 6/6 | 98 | toss moved 52 cm | ✓ |
+| timing +150ms sd120 | 100 (23/23) | 94 / 100 | 94 | 94 / 100 | 64 (25/39) | 3/3 | 5.4 (3.7–8.6) | 6/6 | 95 | window +57 ms, pace ×0.98, toss moved 54 cm | ✓ |
+| timing +250ms sd120 | 100 (19/19) | 71 / 100 | 85 | 83 / 100 | 38 (13/34) | 0/3 | 3.7 (3.0–4.3) | 4/6 | 96 | window +118 ms, zone ×1.22, pace ×0.89, toss moved 53 cm | ✓ |
+| timing 0 sd120 | 100 (16/16) | 92 / 100 | 94 | 94 / 100 | 81 (21/26) | 3/3 | 3.1 (2.5–3.6) | 6/6 | 100 | toss moved 51 cm | ✓ |
+| push 1.5 m/s | 100 (15/15) | 100 / 100 | 99 | 99 / 100 | 88 (21/24) | 3/3 | 6.3 (5.9–6.8) | 6/6 | 100 | window +59 ms, pace ×0.99, toss moved 52 cm | ✓ |
+| fast 12-16 m/s | 100 (19/19) | 75 / 100 | 80 | 79 / 100 | 68 (21/31) | 3/3 | 2.5 (2.3–2.9) | 6/6 | 91 | zone ×1.10, pace ×0.94, toss moved 56 cm | contact, length |
+| plane -20cm | 100 (20/20) | 82 / 100 | 90 | 89 / 100 | 68 (23/34) | 3/3 | 3.8 (2.4–5.2) | 6/6 | 95 | zone ×1.05, pace ×0.97, toss moved 48 cm | ✓ |
+| plane +35cm | 100 (23/23) | 88 / 100 | 89 | 89 / 100 | 62 (24/39) | 3/3 | 4.6 (3.4–5.8) | 6/6 | 96 | zone ×1.10, toss moved 50 cm | ✓ |
+| wrong side, plane -0.25 | 100 (20/20) | 94 / 100 | 90 | 90 / 100 | 65 (22/34) | 3/3 | 4.3 (2.4–5.8) | 6/6 | 96 | zone ×1.05, pace ×0.98, toss moved 46 cm | ✓ |
+| seated 1.15 m | 100 (16/16) | 92 / 100 | 94 | 93 / 100 | 81 (21/26) | 3/3 | 2.9 (2.4–3.3) | 6/6 | 98 | zone ×1.02, pace ×0.98, toss moved 49 cm | length |
+| tall 1.95 m | 100 (16/16) | 100 / 100 | 95 | 96 / 100 | 81 (21/26) | 3/3 | 4.0 (3.9–4.1) | 6/6 | 96 | toss moved 39 cm | ✓ |
+| left-handed | 100 (16/16) | 93 / 100 | 95 | 95 / 100 | 79 (22/28) | 3/3 | 3.8 (2.7–5.8) | 6/6 | 95 | zone ×1.02, pace ×0.98, toss moved 53 cm | ✓ |
+| left, seated | 100 (15/15) | 100 / 100 | 95 | 96 / 100 | 84 (21/25) | 3/3 | 3.1 (2.5–3.6) | 6/6 | 100 | window -13 ms, toss moved 52 cm | ✓ |
+| swings twice, early | 100 (12/12) | 100 / 100 | 100 | 100 / 100 | 100 (21/21) | 3/3 | 3.2 (2.5–3.7) | 6/6 | 96 | window -98 ms, pace ×0.94, toss moved 50 cm | ✓ |
+| cue follower, slow (0.65 s) | 100 (17/17) | 85 / 100 | 94 | 93 / 100 | 75 (21/28) | 3/3 | 4.0 (3.5–5.0) | 5/6 | 100 | window +83 ms, zone ×1.05, pace ×0.96, toss moved 53 cm | ✓ |
+| swings at the bounce | 100 (20/20) | 81 / 100 | 92 | 91 / 100 | 63 (22/35) | 3/3 | 5.2 (3.9–6.2) | 6/6 | 95 | window -94 ms, zone ×1.02, pace ×0.89, toss moved 54 cm | ✓ |
+| walks +-0.5 m | 86 (19/22) | 85 / 100 | 93 | 92 / 100 | 52 (17/33) | 2/3 | 3.6 (3.0–3.9) | 5/6 | 96 | zone ×1.15, pace ×0.98, toss moved 46 cm | ✓ |
+| dropout 100-300 ms | 100 (19/19) | 85 / 100 | 93 | 92 / 100 | 70 (21/30) | 3/3 | 4.1 (3.4–5.0) | 6/6 | 96 | window -65 ms, zone ×1.03, pace ×0.97, toss moved 57 cm | ✓ |
+| novice @90 Hz | 100 (18/18) | 100 / 100 | 91 | 93 / 100 | 75 (21/28) | 3/3 | 3.3 (3.2–3.5) | 6/6 | 95 | zone ×1.02, toss moved 48 cm | ✓ |
+| novice @72 + hitches | 100 (18/18) | 100 / 100 | 92 | 93 / 100 | 72 (21/29) | 3/3 | 3.7 (3.2–4.2) | 6/6 | 95 | zone ×1.02, toss moved 52 cm | ✓ |
+| serve: forehand push, chest | 100 (16/16) | 92 / 100 | 94 | 94 / 100 | 81 (21/26) | 3/3 | 3.0 (2.4–3.4) | 6/6 | 98 | zone ×1.05, pace ×0.98, toss moved 54 cm | ✓ |
+| serve: sidearm habit | 100 (16/16) | 100 / 100 | 95 | 96 / 100 | 84 (21/25) | 3/3 | 3.2 (2.8–3.6) | 6/6 | 98 | zone ×1.02, toss moved 50 cm | ✓ |
+| tiny (45 cm error) | 91 (21/23) | 83 / 100 | 90 | 89 / 100 | 59 (22/37) | 3/3 | 4.7 (4.1–5.2) | 6/6 | 88 | window -30 ms, zone ×1.13, pace ×0.99, toss moved 50 cm | ✓ |
+| slow reader (+0.25 s) | 100 (17/17) | 82 / 100 | 97 | 95 / 100 | 81 (21/26) | 3/3 | 3.7 (3.3–3.9) | 6/6 | 98 | window +20 ms, toss moved 48 cm | ✓ |
+| early 200, wild | 100 (18/18) | 83 / 100 | 82 | 83 / 100 | 75 (21/28) | 3/3 | 2.1 (2.1–2.2) | 6/6 | 89 | window -150 ms, zone ×1.05, pace ×0.84, toss moved 49 cm | length |
+| low plane, late, push | 100 (15/15) | 80 / 100 | 100 | 99 / 100 | 88 (21/24) | 3/3 | 6.6 (6.3–7.1) | 6/6 | 100 | window +93 ms, pace ×0.95, toss moved 50 cm | ✓ |
+| cue follower, short arms | 100 (17/17) | 93 / 100 | 94 | 94 / 100 | 72 (21/29) | 3/3 | 4.5 (3.5–6.1) | 6/6 | 100 | toss moved 54 cm | ✓ |
+| club player (sloppy) | 100 (12/12) | – / – | 100 | 100 / 100 | 100 (21/21) | 3/3 | 2.2 (1.9–2.5) | 6/6 | 100 | toss moved 29 cm | absurd, length |
+| timing -250ms sd40 | 100 (14/14) | 100 / 100 | 98 | 98 / 100 | 91 (21/23) | 3/3 | 4.0 (3.9–4.2) | 6/6 | 100 | window -150 ms, pace ×0.80, toss moved 53 cm | ✓ |
+| timing -150ms sd40 | 100 (15/15) | 92 / 100 | 97 | 97 / 100 | 88 (21/24) | 3/3 | 3.1 (2.8–3.4) | 6/6 | 100 | window -125 ms, pace ×0.90, toss moved 39 cm | ✓ |
+| timing -80ms sd40 | 100 (14/14) | 91 / 100 | 99 | 98 / 100 | 91 (21/23) | 3/3 | 3.3 (2.6–4.1) | 6/6 | 100 | window -60 ms, pace ×0.98, toss moved 51 cm | ✓ |
+| timing +80ms sd40 | 100 (13/13) | 100 / 100 | 99 | 99 / 100 | 95 (21/22) | 3/3 | 3.2 (2.4–4.0) | 6/6 | 98 | toss moved 52 cm | ✓ |
+| timing +150ms sd40 | 100 (16/16) | 85 / 100 | 96 | 95 / 100 | 78 (21/27) | 3/3 | 3.9 (2.4–5.4) | 6/6 | 100 | window +90 ms, pace ×0.95, toss moved 50 cm | ✓ |
+| timing +250ms sd40 | 100 (19/19) | 58 / 100 | 92 | 87 / 100 | 66 (21/32) | 3/3 | 3.4 (3.1–4.0) | 6/6 | 100 | window +150 ms, zone ×1.20, pace ×0.84, toss moved 54 cm | ✓ |
+| timing 0 sd40 | 100 (14/14) | 100 / 100 | 98 | 98 / 100 | 91 (21/23) | 3/3 | 3.5 (3.0–4.1) | 6/6 | 100 | toss moved 52 cm | ✓ |
+| slow push 3 m/s | 100 (17/17) | 87 / 100 | 97 | 96 / 100 | 72 (21/29) | 3/3 | 6.3 (4.9–7.6) | 6/6 | 100 | toss moved 45 cm | ✓ |
+| wild 20 m/s | 94 (17/18) | 70 / 100 | 79 | 77 / 100 | 75 (21/28) | 3/3 | 2.3 (1.9–3.1) | 5/6 | 89 | zone ×1.15, pace ×0.95, toss moved 43 cm | contact, length |
+| plane -35cm | 100 (17/17) | 100 / 100 | 89 | 91 / 100 | 75 (21/28) | 3/3 | 3.0 (2.6–3.3) | 6/6 | 96 | zone ×1.05, pace ×0.99, toss moved 50 cm | ✓ |
+| plane +20cm | 100 (17/17) | 100 / 100 | 94 | 94 / 100 | 78 (21/27) | 3/3 | 3.7 (3.3–3.9) | 6/6 | 98 | zone ×1.02, toss moved 52 cm | ✓ |
+| wrong side (fh face at bh) | 100 (18/18) | 100 / 100 | 92 | 93 / 100 | 72 (21/29) | 3/3 | 4.0 (2.8–4.8) | 6/6 | 96 | zone ×1.02, toss moved 39 cm | ✓ |
+| short arms (0.95 m) | 100 (18/18) | 94 / 100 | 89 | 90 / 100 | 68 (21/31) | 3/3 | 3.5 (3.3–3.7) | 6/6 | 95 | window -16 ms, zone ×1.02, toss moved 47 cm | ✓ |
+| seated, short arms | 100 (17/17) | 87 / 100 | 92 | 91 / 100 | 72 (21/29) | 3/3 | 3.0 (2.4–3.7) | 6/6 | 100 | zone ×1.02, pace ×0.98, toss moved 53 cm | ✓ |
+| short 1.5 m | 100 (18/18) | 85 / 100 | 96 | 95 / 100 | 75 (21/28) | 3/3 | 3.3 (2.8–3.8) | 6/6 | 93 | window -16 ms, zone ×1.02, toss moved 50 cm | ✓ |
+| left, late +150 | 100 (16/16) | 92 / 100 | 92 | 92 / 100 | 81 (21/26) | 3/3 | 2.8 (2.7–2.8) | 5/6 | 96 | window +80 ms, zone ×1.02, pace ×0.95, toss moved 51 cm | length |
+| swings twice | 100 (17/17) | 83 / 100 | 97 | 95 / 100 | 75 (21/28) | 3/3 | 3.7 (3.3–4.3) | 6/6 | 91 | window +23 ms, pace ×0.98, toss moved 49 cm | ✓ |
+| cue follower (0.45 s) | 100 (13/13) | 100 / 100 | 99 | 99 / 100 | 95 (21/22) | 3/3 | 3.6 (3.1–4.6) | 6/6 | 98 | toss moved 55 cm | ✓ |
+| cue follower, quick (0.3 s) | 100 (13/13) | 100 / 100 | 99 | 99 / 100 | 95 (21/22) | 3/3 | 3.9 (3.2–4.6) | 6/6 | 100 | window -67 ms, pace ×0.98, toss moved 50 cm | ✓ |
+| swings at the bounce, slow | 100 (20/20) | 86 / 100 | 89 | 89 / 100 | 63 (20/32) | 2/3 | 4.0 (3.1–5.5) | 6/6 | 98 | window -75 ms, pace ×0.90, toss moved 54 cm | ✓ |
+| walks +-0.3 m | 95 (18/19) | 100 / 100 | 93 | 94 / 100 | 72 (21/29) | 3/3 | 3.7 (3.4–3.9) | 5/6 | 93 | toss moved 55 cm | ✓ |
+| dropout 100-150 ms | 100 (17/17) | 100 / 100 | 89 | 91 / 100 | 72 (21/29) | 3/3 | 3.5 (3.1–4.2) | 6/6 | 93 | pace ×0.97, toss moved 51 cm | ✓ |
+| novice @120 Hz | 100 (18/18) | 86 / 100 | 94 | 93 / 100 | 72 (21/29) | 3/3 | 3.9 (3.3–4.6) | 6/6 | 96 | zone ×1.02, toss moved 46 cm | ✓ |
+| novice @90 + hitches | 100 (18/18) | 92 / 100 | 89 | 89 / 100 | 72 (21/29) | 3/3 | 3.0 (2.4–3.4) | 6/6 | 95 | zone ×1.05, pace ×0.98, toss moved 54 cm | ✓ |
+| serve: overhead tap 1 m/s | 100 (17/17) | 92 / 100 | 92 | 92 / 100 | 75 (21/28) | 3/3 | 3.2 (2.1–3.9) | 6/6 | 93 | pace ×0.99, toss moved 49 cm | ✓ |
+| serve: underarm low | 90 (18/20) | 94 / 100 | 90 | 91 / 100 | 66 (21/32) | 3/3 | 4.2 (3.4–4.8) | 6/6 | 93 | zone ×1.02, toss moved 46 cm | ✓ |
+| better eye (15 cm) | 100 (18/18) | 86 / 100 | 93 | 92 / 100 | 72 (21/29) | 3/3 | 3.5 (2.9–4.6) | 6/6 | 95 | pace ×0.99, toss moved 55 cm | ✓ |
+| late 200, slow push | 100 (17/17) | 93 / 100 | 98 | 98 / 100 | 75 (21/28) | 3/3 | 6.7 (4.5–8.7) | 6/6 | 100 | window +66 ms, pace ×0.97, toss moved 47 cm | ✓ |
+| seated lefty, late | 100 (18/18) | 93 / 100 | 93 | 93 / 100 | 72 (21/29) | 3/3 | 4.0 (3.6–4.3) | 5/6 | 98 | window +78 ms, pace ×0.96, toss moved 56 cm | ✓ |
+| walker with dropouts | 91 (21/23) | 92 / 100 | 88 | 88 / 100 | 61 (22/36) | 3/3 | 3.8 (2.7–4.8) | 5/6 | 89 | window -40 ms, zone ×1.03, pace ×0.94, toss moved 49 cm | ✓ |
+| everything a bit | 83 (19/23) | 100 / 100 | 94 | 94 / 100 | 56 (18/32) | 2/3 | 5.7 (5.1–6.9) | 5/6 | 96 | window +13 ms, zone ×1.02, pace ×0.99, toss moved 51 cm | serve |
+| skilled (robot) | 100 (12/12) | – / – | 100 | 100 / 100 | 100 (21/21) | 3/3 | 5.2 (3.5–6.5) | 6/6 | 100 | toss moved 5 cm | absurd |
+
+The table before the fixes differs only where the sections below say (the
+ball machine column everywhere: slow reader 50 → 98, wild 79 → 89, early
+200 + wild 81 → 89, walker with dropouts 86 → 89, tiny 86 → 88; the other
+columns within a session or two of noise; every seeded first match against
+the Beginner is the same until the edge's first point).
+
+## Causes found, and the fixes
+
+### 1. The ball machine never fed a slow ball (src/game/drill.js `FEEDS`, `nextFeed`)
+
+**Cell:** the slow reader (reads the ball 0.25 s after its bounce): 95 %
+contact in its match, **50 %** on the ball machine's "slow forehands", the
+fallback the lesson sends a struggler to. **Cause:** a ground feed is solved
+at `FEEDS.ground.speed × DRILL.pace` (17 × 0.85 = 14.5 m/s) to bounce 21 m
+from the machine, which no flight can do at 14-17 m/s with 1100 rpm topspin:
+`solveShot` returned null for slow and medium, and every ball fell back to
+`solveShotByClearance` at 1 m over the net: **~93 km/h**, 0.31 s from its
+bounce to your hitting spot, at every speed. Fast's 20 m/s did solve, as a
+2.2 m-high loop, so Fast was the slowest of the three. The approach ball
+and the ball to volley the same (the volley: slow and medium 100 km/h
+knee-high, fast 64). **Fix:** each feed is solved by its net clearance per
+speed (`bySpeed`), the ground ball's bounce with it: ground slow 73 km/h
+bouncing at 7.0 m (0.53 s from the bounce to you), medium 82 (7.6 m), fast
+94 (8.2 m); approach 61 / 64 / 68 km/h; volley 82 / 90 / 100 km/h, reaching
+you at 1.14 / 0.96 / 0.80 m. Lobs were already by clearance (unchanged).
+**Tests:** `test/round9Playability.test.js` 1 (the speeds ordered, slow ≤ 78
+km/h and ≥ 0.45 s after the bounce; the slow reader ≥ 75 % on the machine).
+**Rows:** slow reader 50 → 98 %; 6 seeds × 20 balls: slow reader 61 → 95 %,
+wild 74 → 83 %, early 200 + wild 85 → 92 %, the novice 93 → 94 %.
+
+### 2. The coach's timing probe and a hitch (src/game/easyHit.js `TimingProbe.frame`)
+
+**Cause (frame-rate dependence):** the ball's crossing of your hitting plane
+was interpolated with the **previous** frame's step (`T_DT` was written after
+its use): a 33 ms frame after 11 ms ones put the crossing, and so the
+swing's timing the coach learns from, ~15 ms off. At a steady frame rate the
+two steps are equal, so 72 / 90 / 120 Hz were already the same. **Fix:** the
+step is this frame's (two lines). **Test:**
+`test/round9Playability.test.js` 2: one synthetic swing 50 ms late reads
+48.6 / 50.0 / 50.0 ms at 72 / 90 / 120 Hz and, with a 33 ms frame across the
+crossing, **35.3 ms before → 50.0 ms after**.
+
+### 3. Easy is absurd for an able player (src/game/coach.js `edge`, `aimCfg`; src/game/game.js `_humanContact`, one line)
+
+**Cell:** the club player (`SloppyHuman`) won **100 %** of 150 points
+against the Beginner on Easy, and 98-100 % against Club, Pro and Legend; its
+first tiebreak lasted 1.9-2.8 min. **Cause:** on Easy every contact lands in
+(the assisted launch at strength 1) and Auto-move's blink reaches every
+ball, so the opponent can win a point only when you whiff; a player who
+never whiffs never loses one, whoever is across the net. **Fix:** the
+coach's **edge** (Easy, a match, groundstrokes only; never a serve, the
+lesson or the ball machine): over the last 10 match points, won ≥ 70 % with
+contact ≥ 95 % and no help in use (zone and pace at 1) raises it 0.25 a
+point (from the 4th point), to 1; won < 55 % or contact < 90 % takes it back
+twice as fast; never stored. At edge e the aim keeps 0.25 e of your own
+shot, as Assisted does (`check` 13 m/s, `wild` 0.9: a hard swing's own error
+can cost the point), inside a margin from 0.9 m to 0.5 m. The coach's
+"widen help for strugglers" is untouched, and a struggler never has the edge
+(it needs ≥ 95 % contact while winning). **Tests:**
+`test/round9Playability.test.js` 3 (the steps; losing takes it back; a
+struggler and a 50 % player never get it; not stored; never a serve or a
+coach that is off; the club player with the coach off ≥ 95 %, on ≤ 85 %;
+the novice ≥ 35 %). **Rows** (3 seeds × 50 points): club player vs the
+Beginner 100 → 84 %, vs Club 100 → 64 %, vs Pro 99 → 67 %, vs Legend 98 →
+63 %; the novice 73 → 80 % vs the Beginner (within the ±7-point noise of
+150 points), 72 → 75 / 69 → 67 / 65 → 67 % vs Club / Pro / Legend; in the
+population's first matches every contact still lands in. **Not met:** the
+club player's very first tiebreak is still 7-0 (the edge has no evidence
+before the 4th point; making Easy's own aim riskier from the first point
+would hit every first-timer), and the robot wins 100 % everywhere (its own
+shot is exact: no Play style or opponent takes a point from it, Simulation
+included).
+
+### 4. The coach's suggestions never came in the first match (src/game/coach.js `afterGame`; src/game/game.js, one line)
+
+**Cause:** a suggestion needed 30 points; the first match is a tiebreak of
+7-14, so a new player never heard "You're ready for more" or "Want more
+help?" in their first match, and "want more help?" never came on Easy at
+all (nothing easier than Easy). **Fix:** at a match's end from 7 points
+(`matchPoints`; mid-match still 30); "more" at won ≥ 65 % (was 70 %) with
+contact ≥ 90 %; "help" at won < 30 % (was 20 %) with contact < 95 % (was
+60 %); on Easy against Club and up, "help" is the opponent before (Menu ›
+Match › Opponent › Beginner; nothing in a tournament: game.js drops an
+easier opponent there). **Tests:** `test/round9Playability.test.js` 4.
+**Rows:** in the population 128 of the 149 first matches won with ≥ 65 % of
+the points now end with "Menu › Next opponent › Club" (the other 21 returned
+under 90 % of the balls: fast and wild swingers, the 250 ms-late, the
+walkers); before: none; the ladder below shows "more" firing at ≥ 65 % against the
+Beginner, Club and Pro, and "help" (Assisted → Easy) at 0 %.
+
+### Cells left as they are (the cause, and why not changed)
+
+- **Fast and wild swingers, contact 77-79 % in the first session** (83-87 %
+  over 240 points). Bucketed by timing, a 16-20 m/s swing hits 100 % from
+  150 ms early to 100 ms late, then 15 / 22 at +150, 10 / 20 at +200, 6 / 16
+  at +250 (a slow swing 42 / 47 at +200). A fast swing that arrives 150 ms
+  late meets a ball already 1.2-1.5 m past the contact point, ~1 m behind
+  your head: Easy takes a late ball at most `late` (0.5 m) past you and
+  snaps at most 1.2 m (+0.4 with the coach), deliberately (round 6 review: a
+  ball pulled back from behind you reads as pulled back, not hit). Tried:
+  the coach widening from 85 % (not 75 %) and `late` growing with the
+  zone: 84 → 83 % (no gain: the zone's radii and window do not reach a
+  ball behind you). The coach moves the cue earlier for a late player; only
+  a person can answer it.
+- **250 ms-late players:** 83-87 % contact, 38-66 % of points; the first 5
+  swings 70-78 % (the coach needs 4 swings before it moves, then 40 ms a
+  swing to its 150 ms limit); after it has moved, the misses are again fast
+  late swings (8-12 m/s: 74 %; under 4 m/s: 98 %).
+- **Serves of walkers and "everything a bit"** (83-86 %, ~20 swings each):
+  the scripted serve is planned once from where the head was and swung
+  once; walking 0.3-0.5 m during the float's second carries the swing off
+  the ball. A person watches the ball and swings again at a float that
+  waits; the scripted player does not (a model limit, not a game one).
+- **Short first matches (2.1-2.9 min):** every one a 7-0 / 7-1 win by a
+  player winning 75-95 % of points; the coach then offers the next opponent.
+
+## Frame-rate independence (task 3)
+
+The same player, 4 seeds × 50 points, Easy vs the Beginner, the real
+presenter every frame (`playSession(spec, rt, { lesson: false, drillBalls: 0,
+format: 'three', points: 50, fps, hitch, measure: true })`):
+
+| player | rate | contact | won | cue → contact (median) | hit-frame jump p50 / p90 (m) | float: toss → serve, height | coach shift at the end (ms, 4 seeds) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| novice | 72 Hz | 95.4 % | 78.5 % | 0.431 s | 0.036 / 0.159 | 0.93 s, 1.54 m | −49, −71, 0, 0 |
+| novice | 90 Hz | 94.2 % | 75.5 % | 0.444 s | 0.025 / 0.131 | 1.04 s, 1.50 m | 0, 11, 0, −33 |
+| novice | 120 Hz | 95.3 % | 78.5 % | 0.450 s | 0.043 / 0.122 | 1.07 s, 1.51 m | −55, 0, 0, 0 |
+| novice | 72 Hz + hitches | 93.9 % | 77.0 % | 0.444 s | 0.040 / 0.178 | 1.04 s, 1.50 m | 0, 0, 0, −6 |
+| novice | 90 Hz + hitches | 94.5 % | 77.5 % | 0.442 s | 0.033 / 0.175 | 1.03 s, 1.51 m | 32, 0, 0, −5 |
+| cue follower | 72 Hz | 98.4 % | 92.5 % | 0.458 s | 0.032 / 0.089 | 1.06 s, 1.49 m | 0, −9, 0, 0 |
+| cue follower | 90 Hz | 98.7 % | 94.0 % | 0.456 s | 0.023 / 0.081 | 1.13 s, 1.49 m | 0, 0, 0, 0 |
+| cue follower | 120 Hz | 99.3 % | 96.0 % | 0.450 s | 0.046 / 0.081 | 1.08 s, 1.49 m | 0, 0, 0, 0 |
+| cue follower | 72 Hz + hitches | 99.4 % | 97.0 % | 0.456 s | 0.038 / 0.122 | 0.96 s, 1.52 m | 0, 0, 0, 0 |
+| cue follower | 90 Hz + hitches | 98.7 % | 93.0 % | 0.456 s | 0.032 / 0.134 | 1.02 s, 1.51 m | 0, 0, 0, 0 |
+
+(Hitches: 3 % of frames 30-50 ms; the game steps at most 1/30 s, the hand
+sees the real time, as main.js.) Contact within 1.5 points, points within
+3, the cue follower's cue → contact within 8 ms, the float within noise, the
+coach's shift for an unbiased player 0 ± 70 ms at every rate (its dead band
+is 50 ms; the median of 12 swings wanders). The hit-frame jump's p90 grows
+with hitches because the measure (the drawn ball's second difference) treats
+a 40 ms frame as one step. The novice's cue → contact median spreads 19 ms
+(72 Hz shortest); on a synthetic straight ball the cue's onset is
+0.443 / 0.446 / 0.447 s ahead at 72 / 90 / 120 Hz (half a frame), so the rest
+is where the novice's own contact lands on the frame grid; not changed (well
+inside the cue's ±50 ms tolerance and a person's reaction scatter). The one
+dt-dependence found and fixed is the timing probe's (above). In the
+population the novice at 72 / 90 / 120 Hz / 72 + hitches / 90 + hitches made
+93 / 93 / 93 / 93 / 89 % contact and won 72 / 75 / 72 / 72 / 72 %.
+
+## The ladder (task 4)
+
+3 seeds × 50 points a cell, no lesson, coach on, defaults otherwise
+(`playSession(spec, rt, { lesson: false, drillBalls: 0, format: 'three', points:
+50, presenter: false, difficulty, assist })`). Points won:
+
+| | novice (before → after) | club player (before → after) | robot (before → after) |
+| --- | --- | --- | --- |
+| Easy vs Beginner | 73 → 80 % | 100 → 84 % | 100 → 100 % |
+| Easy vs Club | 72 → 75 % | 100 → 64 % | 100 → 100 % |
+| Easy vs Pro | 69 → 67 % | 99 → 67 % | 98 → 97 % |
+| Easy vs Legend | 65 → 67 % | 98 → 63 % | 99 → 89 % |
+| Assisted vs Beginner | 0 % | 67 % | 100 % |
+| Light vs Beginner | 1 % | 17 % | 100 % |
+| Simulation vs Beginner | 0 % | 1 % | 100 % |
+
+- **Play styles:** monotonic for every player and steep (Easy → Assisted is
+  a cliff for the novice: 80 → 0 %, which is why the coach offers Assisted
+  only after Pro is beaten on Easy, round 8).
+- **Opponents on Easy:** the Beginner → Club step is real for the club
+  player (84 → 64 %) and the novice (80 → 75 %); **Club → Pro → Legend is
+  flat** (within the ±7-point noise of 150 points). Cause: Easy neutralises
+  what separates them: Auto-move's blink reaches every placement and every
+  Easy ball is a safe deep ball, so an opponent's level shows only in its
+  error rate on that ball (~12-13 % a shot for Club, Pro and Legend alike,
+  ~19 % for the Beginner, from the novice's won share). Making Pro and
+  Legend err less against Easy is an AI-profile change (src/ai/), outside
+  this round's files and the pinned fingerprints' code; it is recorded as
+  the next step, not done.
+- **The suggestions:** "You're ready for more" fired in every cell won ≥ 65
+  % against the Beginner, Club and Pro (at the first game after 30 points;
+  in a first tiebreak now at its end); none at Legend (no next opponent, and
+  Assisted only once Pro is beaten in a match). "Want more help?" fired for
+  the novice on Assisted (0 %: → Easy). On Easy no cell fell under 30 %, so
+  the new Easy "help" (the opponent before) is shown by its unit test only.
+
+## The ball machine (task 5)
+
+Slow forehands, 20 balls after the first match (the coach as the match left
+it): every player 88-100 % (before: the slow reader 50 %, everyone else
+79-100 %); the weakest cells: tiny 88 %, wild 89 %, early 200 + wild 89 %,
+walker with dropouts 89 %. What changed is the feed itself (cause 1); the
+first feeds needed no special case (a "calm" first five at 0.85 pace and a
+metre shorter was tried first and changed nothing, because no slow speed
+was ever solved).
+
+## Fingerprints and tests
+
+Every change is Easy's (the edge, the suggestions, the probe only feeds the
+coach) or the ball machine's: `test/assist.test.js`'s pinned `robotRookie`,
+`robotClub` and `aiPro` (default, Simulation) are unchanged and pass.
+`npm test`: 747 tests, 746 pass; the one failure, "predict performance" (test/ballSim.test.js), is the known load-sensitive timing test (two population runs and two other engineers on 4 cores) and passes alone (15 / 15). New: `test/round9Playability.test.js` (9 tests).
+
+## What scripted players cannot tell us (the owner's headset checks)
+
+- Whether a real first-timer **sees and uses the swing-now cue** (light,
+  closing ring, tick, click) 0.45 s ahead; the cue followers here hit 98-99
+  % by construction.
+- Whether a real swing looks like any of these: the population covers
+  timing, speed, height, side, reach, double swings, walking, dropouts and
+  frame rates as independent knobs; a person combines them, gets tired, and
+  learns. Nobody here **learns** within the session (the coach does).
+- **The serve:** whether people press the trigger, wait for the float and
+  swing up at it; whether a 1 m/s tap or a chest-high push feels like a
+  serve when it goes in (here 100 % legal).
+- The **edge**: whether an able player notices their shots starting to go
+  long after winning most points, and reads it as fair; and whether the
+  first match (7-0 for a competent player) feels like a warm-up or a waste.
+- The **ball machine's new slow ball** (73 km/h, a 1.6 m clearance,
+  bouncing 1.2 m shorter): whether it reads as slow and comfortable.
+- **Tracking:** Quest's real dead reckoning during a fast swing (here a
+  clean 100-300 ms loss), and 72 / 90 / 120 Hz with real hitches.
+- Comfort of Auto-move's blink, the seated lift, reach for short arms.
+

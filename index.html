@@ -465,7 +465,7 @@
 
           <ul class="basics" aria-label="Before you start">
             <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" /><circle cx="12" cy="12" r="2.5" fill="currentColor" /></svg><span><b>Clear a space</b> as wide as your arm and the racket in every direction: about 2&nbsp;×&nbsp;2&nbsp;m.</span></li>
-            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h7a5 5 0 0 1 0 10H9v6H7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></svg><span><b>The trigger is OK.</b> Pull it to start, to answer a card, to choose in the menu.</span></li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" /><path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg><span><b>The trigger is OK.</b> Pull it to start, to answer a card, to choose in the menu.</span></li>
             <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg><span><b><kbd>B</kbd> / <kbd>Y</kbd> is the menu.</b> During a point, hold it.</span></li>
           </ul>
           <p class="summary-line" id="settings-summary"></p>
@@ -843,7 +843,10 @@
           var parts = [st ? st.parentNode.querySelector('span').textContent : 'Easy'];
           var mode = document.getElementById('mode');
           var m = mode ? mode.value : 'match';
-          if (m === 'match') parts.push(sel('difficulty'), sel('matchLength'));
+          if (m === 'match') {
+            var opp = sel('difficulty').split(' · ');
+            parts.push(opp.length > 1 ? 'vs ' + opp[1] + ' (' + opp[0] + ')' : opp[0], sel('matchLength'));
+          }
           else if (m === 'drill') parts.push('Ball machine', sel('drillPattern'));
           else parts.push(sel('mode'));
           var court = sel('surface');

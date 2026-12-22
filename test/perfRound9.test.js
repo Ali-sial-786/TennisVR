@@ -226,3 +226,140 @@ test('seedDoubles: values unchanged, integers and fractions alike', () => {
   assert.deepEqual(p, { a: 1, b: 2 });
   assert.ok(!('missing' in p));
 });
+
+// ------------------------------------------------------------ shadows ---
+
+test('the shadows on the court are one draw: three quads that land where the three meshes did', async () => {
+  const THREE = await import('three');
+  const { installFakeDom } = await import('./helpers/fakeDom.js');
+  installFakeDom();
+  const { ShadowQuads, SHADOW_ATLAS, createRacketShadow, racketShadowPose, crossShadowTexture, castPlayerShadow } = await import('../src/world/playerShadow.js');
+  const { buildShadow } = await import('../src/character/bodyMesh.js');
+  const blob = buildShadow();
+  const Q = new ShadowQuads(blob.material.map);
+  assert.equal(Q.mesh.material.type, 'MeshBasicMaterial');
+  assert.ok(Q.mesh.material.vertexColors && Q.mesh.material.transparent && !Q.mesh.material.depthWrite);
+  assert.equal(Q.mesh.geometry.index.count, 18, 'three quads, one draw');
+  // the atlas: the three alpha maps, each region's border clear (no bleed between them)
+  const A = Q.mesh.material.map.image;
+  assert.equal(A.width, SHADOW_ATLAS.size);
+  const alphaAt = (x, y) => A.data[(y * A.width + x) * 4 + 3];
+  for (const r of [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross]) {
+    const [x0, y0, w, h] = r;
+    for (const [x, y] of [[x0, y0], [x0 + w - 1, y0], [x0, y0 + h - 1], [x0 + w - 1, y0 + h - 1]]) assert.ok(alphaAt(x, y) < 8, `region ${r} corner clear`);
+  }
+  assert.ok(alphaAt(SHADOW_ATLAS.blob[0] + 32, SHADOW_ATLAS.blob[1] + 32) > 200, 'the blob is dark in its middle');
+  // a blob placed as the bodies place theirs: its corners where the mesh's are
+  blob.position.set(1.2, 0.004, -11);
+  blob.rotation.set(0, 0.4, 0);
+  blob.scale.set(0.9, 1, 1.8);
+  blob.material.opacity = 0.5;
+  blob.updateMatrixWorld();
+  Q.setFromBlob(0, blob);
+  const g = blob.geometry.attributes.position;
+  const v = new THREE.Vector3();
+  for (let k = 0; k < 4; k++) {
+    v.fromBufferAttribute(g, k).applyMatrix4(blob.matrixWorld);
+    for (let c = 0; c < 3; c++) assert.ok(Math.abs(Q.pos[k * 3 + c] - v.getComponent(c)) < 1e-6, `blob corner ${k}`);
+    assert.equal(Q.col[k * 4 + 3], 0.5);
+  }
+  // the racket's shadow: racketShadowPose's matrix on the racket's plane
+  const rs = createRacketShadow();
+  const racket = new THREE.Matrix4().compose(new THREE.Vector3(0.3, 1, 10), new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.1, 0.3, 0.2)), new THREE.Vector3(1, 1, 1));
+  racketShadowPose(rs.matrix, racket, [0.3, 0.8, 0.52], 0, 1);
+  rs.visible = true;
+  rs.material.opacity = 0.3;
+  Q.setFromRacket(2, rs);
+  const rg = rs.geometry.attributes.position;
+  for (let k = 0; k < 4; k++) {
+    v.fromBufferAttribute(rg, k).applyMatrix4(rs.matrix);
+    for (let c = 0; c < 3; c++) assert.ok(Math.abs(Q.pos[24 + k * 3 + c] - v.getComponent(c)) < 1e-6, `racket corner ${k}`);
+  }
+  // uvs: each quad samples its own region, in PlaneGeometry's corner order
+  const uvOf = (q, k) => [Q.uv[q * 8 + k * 2] * SHADOW_ATLAS.size, Q.uv[q * 8 + k * 2 + 1] * SHADOW_ATLAS.size];
+  assert.deepEqual(uvOf(0, 0), [SHADOW_ATLAS.blob[0], SHADOW_ATLAS.blob[1] + 64]);
+  assert.deepEqual(uvOf(2, 3), [SHADOW_ATLAS.racket[0] + 64, SHADOW_ATLAS.racket[1]]);
+  // night: the cross's region
+  castPlayerShadow(blob, { cross: true, opacity: 1, plane: [0, 0, 0, 0], dir: [0, 1], perM: 1 });
+  assert.equal(blob.material.map, crossShadowTexture());
+  Q.setFromBlob(0, blob);
+  assert.deepEqual(uvOf(0, 0), [SHADOW_ATLAS.cross[0], SHADOW_ATLAS.cross[1] + 64]);
+  // drawn while any quad shows; hidden quads are degenerate (nothing to fill)
+  Q.hide(1);
+  Q.commit();
+  assert.equal(Q.mesh.visible, true);
+  Q.hide(0);
+  rs.visible = false;
+  Q.setFromRacket(2, rs);
+  Q.commit();
+  assert.equal(Q.mesh.visible, false);
+  assert.ok(Q.pos.every((x) => x === 0));
+});
+
+// ----------------------------------------------------------- governor ---
+
+test('governor: the lowest tier drops the racket\'s shadow and half the confetti; the others keep them', async () => {
+  const { XR_TIERS, tierFx } = await import('../src/app/perfGovernor.js');
+  assert.deepEqual(XR_TIERS.map((t) => [t.id, tierFx(t.id)]), [
+    ['quality', { racketShadow: true, confetti: 1 }],
+    ['balanced', { racketShadow: true, confetti: 1 }],
+    ['performance', { racketShadow: false, confetti: 0.5 }],
+  ]);
+  assert.deepEqual(tierFx('nonsense'), tierFx('quality'));
+});
+
+test('governor: sustained misses step down to the bottom and stay; a miss every other window never steps; never up', async () => {
+  const { PerfGovernor, XR_TIERS, XR_GOVERNOR } = await import('../src/app/perfGovernor.js');
+  // every 3rd frame twice as long as the target: a sustained miss at any rate
+  const g = new PerfGovernor({ tiers: XR_TIERS, tier: 0, ...XR_GOVERNOR });
+  let t = 0;
+  const seen = [g.index];
+  for (let i = 0; i < 90 * 60; i++) {
+    const hz = g.tier.hz;
+    t += (1000 / hz) * (i % 3 === 0 ? 2 : 1);
+    g.feed(t, hz);
+    if (g.index !== seen[seen.length - 1]) seen.push(g.index);
+  }
+  assert.deepEqual(seen, [0, 1, 2], 'one tier at a time, down only');
+  // a burst of 12 late frames every 2.2 s: a 1 s window holding it is bad (12 of ~85 frames late),
+  // but split over two windows neither is (9 late needed in each): never two bad windows in a row
+  const h = new PerfGovernor({ tiers: XR_TIERS, tier: 0, ...XR_GOVERNOR });
+  t = 0;
+  for (let i = 0; i < 90 * 300; i++) {
+    t += (1000 / 90) * (i % 198 < 12 ? 2 : 1);
+    h.feed(t, 90);
+  }
+  assert.equal(h.index, 0);
+  assert.ok(h.badWindows > 60, `${h.badWindows} bad windows, none in pairs`);
+  // a clean minute at the bottom stays at the bottom (no step up within a session)
+  for (let i = 0; i < 72 * 60; i++) {
+    t += 1000 / 72;
+    g.feed(t, 72);
+  }
+  assert.equal(g.index, 2);
+});
+
+test('presenter: the tier\'s extras change between points only; at the lowest tier no racket shadow, half the confetti', async () => {
+  const THREE = await import('three');
+  const { installFakeDom } = await import('./helpers/fakeDom.js');
+  installFakeDom();
+  const { Presenter } = await import('../src/game/presenter.js');
+  const { TennisGame } = await import('../src/game/game.js');
+  const { tierFx } = await import('../src/app/perfGovernor.js');
+  const scoreboard = new THREE.Object3D();
+  const world = { scoreboard, update() {}, addBounceMark() {}, cheer() {}, hideLandingRing() {}, showLandingRing() {}, addDust() {} };
+  const p = new Presenter({ scene: new THREE.Scene(), world, settings: { hand: 'right' } });
+  const game = new TennisGame({ seed: 4, nearPlayer: 'human', difficulty: 'rookie' });
+  p.setGame(game);
+  const pieces = p.ceremony.confetti.geometry.index.count / 6;
+  game.state = 'live';
+  p.setTierFx(tierFx('performance'));
+  assert.equal(p.tierFx.racketShadow, true, 'not mid-point');
+  game.state = 'pointOver';
+  p.setTierFx(tierFx('performance'));
+  assert.deepEqual(p.tierFx, { racketShadow: false, confetti: 0.5 });
+  assert.equal(p.ceremony.confetti.geometry.drawRange.count, Math.round(pieces / 2) * 6);
+  p.setTierFx(tierFx('quality'));
+  assert.equal(p.ceremony.confetti.geometry.drawRange.count, pieces * 6);
+  assert.equal(p.tierFx.racketShadow, true);
+});

@@ -59,7 +59,7 @@ export const TRY = Object.freeze({
   early: 'Wait a moment: swing as it lights up.',
   late: 'Swing earlier: as soon as it lights up.',
   far: 'Let Auto-move carry you, then reach.',
-  blocked: 'Let go of the grip, then pull the trigger.',
+  blocked: 'Release the grip, then pull the trigger.',
   unhit: 'Swing at the ball while it is lit up.',
   stick: 'Leave the stick: Auto-move carries you.',
   frames: 'Settings › Graphics: Performance.',

@@ -60,6 +60,21 @@ export const XR_TIERS = Object.freeze([
   Object.freeze({ id: 'performance', label: 'Performance', hz: 72, fbScale: 1.0, foveation: 1, venue: 'low' }),
 ]);
 
+// Round 9 (docs/dev/reports/perf.md "Governor"): what the newer extras cost
+// at each tier (tierFx). racketShadow: your racket's shadow on the court (a
+// transparent quad's fill under your swing); confetti: the share of the
+// champion's confetti drawn (overlapping transparent quads right in front of
+// you). The Performance tier drops the first and halves the second; the
+// presenter applies a change between points (Presenter.setTierFx). The
+// footsteps (equal-power voices, src/audio/audio.js) and the swing cue's ring
+// (in the ball's own draw) cost too little to switch.
+export const TIER_FX = Object.freeze({
+  quality: Object.freeze({ racketShadow: true, confetti: 1 }),
+  balanced: Object.freeze({ racketShadow: true, confetti: 1 }),
+  performance: Object.freeze({ racketShadow: false, confetti: 0.5 }),
+});
+export const tierFx = (id) => TIER_FX[id] || TIER_FX.quality;
+
 export const tierIndex = (id, tiers = XR_TIERS) => Math.max(0, tiers.findIndex((t) => t.id === id));
 
 // The desktop pixel-ratio ladder for a screen with this devicePixelRatio:

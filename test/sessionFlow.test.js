@@ -219,7 +219,7 @@ test('instructions in the first two minutes: the key line >= 1.6 deg, the rest >
   }
   for (const [key, body] of [
     [EASY_TOSS_HINT, EASY_TOSS_SUB],
-    ['Height set for you', 'Your floor looked off. Change it in Settings › Controls › Movement & comfort.'],
+    ['Height set for you', 'Your floor looked off. B / Y › Settings › Controls › Movement & comfort.'],
     ['Graphics adjusted', 'Lowered a step for a smooth frame rate: B / Y › Settings › Graphics.'],
     ['Something went wrong', 'If play stops: B / Y › Match › Restart match'],
     ['Match restarted', 'After an error. Your session goes on; Help › Your session › Details has it.'],

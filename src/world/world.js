@@ -35,7 +35,7 @@ import { SESSIONS, normalizeTime } from './timeOfDay.js';
 import { createGlow } from './glow.js';
 import { crossShadowTexture } from './playerShadow.js';
 import { TOD_UNIFORMS } from './todUniforms.js';
-import { OfficialsLife, rigUniforms } from './officials.js';
+import { OfficialsLife, rigUniforms, setRigHip } from './officials.js';
 
 export function createWorld(scene, { surface = 'hard', quality = 'high', time: startTime = 'day' } = {}) {
   const group = new THREE.Group();
@@ -75,7 +75,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   const stadium = createStadium({ quality, atlas });
   const seats = [];
   stadium.build(b, seats);
-  stadium.rigs.forEach((r, i) => r && rig.uRigC.value[i].set(r.hip.x, r.hip.y, r.hip.z, r.yaw));
+  stadium.rigs.forEach((r, i) => r && setRigHip(rig, i, r.hip, r.yaw));
   const officials = new OfficialsLife(rig);
   addNetHardware(b);
   const scoreboard = stadium.scoreboardAnchor(b);

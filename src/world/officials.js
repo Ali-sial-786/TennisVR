@@ -31,7 +31,6 @@
 //
 // Rig indices (figures.js `rig`): 0 the umpire, 1-8 the line judges
 // (layout.js LINE_CHAIRS order), 9-16 the ball kids (BALL_KIDS order).
-import * as THREE from 'three';
 import { COURT } from '../core/constants.js';
 import { LINE_CHAIRS, BALL_KIDS } from './layout.js';
 
@@ -43,7 +42,7 @@ export const OFFICIALS = Object.freeze({
   out: Object.freeze({ raise: 0.85, swing: 1.25 }), // rad: the OUT arm raised level and swung out to the side
   safe: Object.freeze({ raise: 0.75, swing: -0.3 }), // rad: both arms level in front, crossing a little
   umpire: Object.freeze({ tablet: 0.42, lean: 0.12, tau: 0.3, up: 1.0 }), // rad (head pitch between points), rad, s, s
-  kid: Object.freeze({ speed: 4.2, pick: 0.6, margin: 0.4, rise: 0.17, lean: 0.5, stoop: 1.0, stride: 3.4, legSwing: 0.55, armSwing: 0.6, maxRun: 6.6 }),
+  kid: Object.freeze({ speed: 5.0, pick: 0.5, margin: 0.3, rise: 0.17, lean: 0.5, stoop: 1.0, stride: 3.4, legSwing: 0.55, armSwing: 0.6, maxRun: 6.6 }),
 });
 
 const N = RIG.count;
@@ -53,9 +52,20 @@ const N = RIG.count;
 // built), uRigP (lean, head pitch, rise, leg swing: rad, rad, m, rad), uRigA
 // (arm 0 raised forward, arm 0 swung out, the same for arm 1: rad), uRigT
 // (dx, dz: m, the figure carried along the court).
+// Each is a flat Float32Array of N vec4s (three uploads a flat array as it
+// is): writing a number into it allocates nothing, where a Vector4's
+// fields boxed a few doubles a frame.
 export function rigUniforms() {
-  const arr = () => Array.from({ length: N }, () => new THREE.Vector4());
+  const arr = () => new Float32Array(N * 4);
   return { uRigC: { value: arr() }, uRigP: { value: arr() }, uRigA: { value: arr() }, uRigT: { value: arr() } };
+}
+// a rigged figure's hip (world) and yaw into uRigC (the venue, once built)
+export function setRigHip(uniforms, i, hip, yaw) {
+  const c = uniforms.uRigC.value;
+  c[i * 4] = hip.x;
+  c[i * 4 + 1] = hip.y;
+  c[i * 4 + 2] = hip.z;
+  c[i * 4 + 3] = yaw;
 }
 
 // the corner of the court each judge watches (x, z), and which way is "out" from there (its arm: 0 or 1)
@@ -89,7 +99,7 @@ export class OfficialsLife {
     this.signalKind = 0;
     this.signalT = 0;
     this.signals = 0; // (tests, the report)
-    this.lastSignal = null; // {judge, kind, inCourt}
+    this.lastSignal = { judge: -1, kind: '', inCourt: false }; // (reused: nothing allocated in play)
     // the ball kid's run: which kid (-1 none), its phase clock, the run's length (m, signed along x), its plan (s)
     this.runKid = -1;
     this.runT = 0;
@@ -199,7 +209,10 @@ export class OfficialsLife {
     this.signalKind = e.inCourt ? 2 : 1;
     this.signalT = 0;
     this.signals++;
-    this.lastSignal = { judge: best, kind: this.signalKind === 1 ? 'out' : 'safe', inCourt: !!e.inCourt };
+    const L = this.lastSignal;
+    L.judge = best;
+    L.kind = this.signalKind === 1 ? 'out' : 'safe';
+    L.inCourt = !!e.inCourt;
   }
 
   // A point that ended in the net: the kid at the post on the ball's side
@@ -245,9 +258,14 @@ export class OfficialsLife {
       this._endRun();
       return;
     }
+    const legT = Math.abs(this.runX) / K.speed;
+    // the pause cut short (A / X skips the wait): straight back from where it is
+    if (game.state !== 'pointOver' && this.runT < legT + K.pick) {
+      const k = this.runT < legT ? this.runT / legT : 1; // (how far out it got)
+      this.runT = legT + K.pick + (1 - k) * legT;
+    }
     this.runT += dt;
     const t = this.runT;
-    const legT = Math.abs(this.runX) / K.speed;
     let x;
     let run = 1;
     let stoop = 0;
@@ -295,13 +313,22 @@ export class OfficialsLife {
   }
 
   _write() {
-    const u = this.u;
+    const P = this.u.uRigP.value;
+    const A = this.u.uRigA.value;
+    const T = this.u.uRigT.value;
     let moving = false;
     for (let r = 0; r < N; r++) {
       const o = r * 4;
-      u.uRigP.value[r].set(this.lean[r], this.pitch[r], this.rise[r], this.leg[r]);
-      u.uRigA.value[r].set(this.arms[o], this.arms[o + 1], this.arms[o + 2], this.arms[o + 3]);
-      u.uRigT.value[r].set(this.dx[r], this.dz[r], 0, 0);
+      P[o] = this.lean[r];
+      P[o + 1] = this.pitch[r];
+      P[o + 2] = this.rise[r];
+      P[o + 3] = this.leg[r];
+      A[o] = this.arms[o];
+      A[o + 1] = this.arms[o + 1];
+      A[o + 2] = this.arms[o + 2];
+      A[o + 3] = this.arms[o + 3];
+      T[o] = this.dx[r];
+      T[o + 1] = this.dz[r];
       if (this.lean[r] > 1e-3 || this.pitch[r] > 1e-3 || this.rise[r] > 1e-4 || this.dx[r] !== 0 || this.arms[o] !== 0 || this.arms[o + 1] !== 0 || this.arms[o + 2] !== 0 || this.arms[o + 3] !== 0) moving = true;
     }
     this.moving = moving;

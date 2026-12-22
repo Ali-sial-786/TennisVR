@@ -98,11 +98,11 @@ export const COACH = Object.freeze({
   // (down to shoulder height, 0.45 m: a sidearm swing's; up as far as the view allows)
   toss: { gain: 0.5, n: 3, box: [[-0.35, 0.35], [-0.45, 0.35], [-0.25, 0.25]], minDist: 0.45, minFore: 0.15, maxDeg: 29.5, minFloor: 0.45 },
   // (round 9) the edge: see the header; at 1 the aim is Assisted's (assist.js ASSIST.full.aim)
-  edge: { points: 10, after: 8, won: 0.7, contact: 0.95, keep: 0.55, easeContact: 0.9, step: 0.2, strength: 0.25, margin: [0.9, 0.5], check: 13, wild: 0.9 },
+  edge: { points: 10, after: 4, won: 0.7, contact: 0.95, keep: 0.55, easeContact: 0.9, step: 0.25, strength: 0.25, margin: [0.9, 0.5], check: 13, wild: 0.9 },
   points: 30,
-  matchPoints: 10, // (round 9) at a match's end, from this many points (a first tiebreak is 10-14: it never had 30)
+  matchPoints: 7, // (round 9) at a match's end, from this many points (a first tiebreak: 7 or more; it never had 30)
   up: { won: 0.65, contact: 0.9 }, // (round 9: was 0.7)
-  down: { won: 0.3, contact: 0.95 }, // (round 9: was 0.2 / 0.6: a player losing 7 points in 10 wants help, however it hits)
+  down: { won: 0.3, contact: 0.95 }, // (round 9: was 0.2 / 0.6: a player losing 7 points in 10 wants help unless it returns nearly every ball)
   decay: 0.3, // of the way back to neutral, each new session
   version: 2,
   storageKey: 'tennisvr.coach',

@@ -18,7 +18,7 @@ import { VRMenu, MENU_PX, MENU_SIZE } from '../src/ui/vrMenu.js';
 import { PauseMenu, ALIGN_TEXT } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS } from '../src/ui/settings.js';
 import { TennisGame, GAME } from '../src/game/game.js';
-import { Presenter, vrBallScale, SERVE_HINT, SERVE_HINT_UNTIL, serveHint } from '../src/game/presenter.js';
+import { Presenter, vrBallScale, SERVE_HINT, SERVE_HINT_UNTIL, serveHint, moreStatsRows } from '../src/game/presenter.js';
 import { NEAR, FAR, radPerSec } from '../src/core/constants.js';
 
 installFakeDom();
@@ -653,8 +653,10 @@ test('match summary: per-player stats card at match point, kept on the scoreboar
   // errors: the 'out' point was your opponent's (no pace recorded: unforced); 1st serves: 1 of 2 in (the let replayed)
   assert.deepEqual(row('Unforced errors').slice(1, 3), [0, 1]);
   assert.deepEqual(row('1st serve in').slice(1, 3), ['50%', '100%']);
-  // (these decisions carry no serve number: they count as first-serve points)
-  assert.deepEqual(row('Won on 1st serve').slice(1, 3), ['67%', '50%']);
+  // (these decisions carry no serve number: they count as first-serve points; round 9 final, deliberate:
+  // not on the end screen any more, which keeps 8 rows, but on Your session › Details: moreStatsRows)
+  assert.equal(row('Won on 1st serve'), undefined);
+  assert.ok(moreStatsRows(presenter.match.rows()).includes('MATCH  Won on 1st serve 67%–50%'), moreStatsRows(presenter.match.rows()).join(' | '));
   assert.equal(row('Net points won'), undefined, 'no net points: no row');
   assert.equal(row('Break points won'), undefined, 'no break points: no row');
   assert.equal(presenter.callout.current.card, card, 'shown as a card');

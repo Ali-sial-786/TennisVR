@@ -195,6 +195,15 @@ test('the coach\'s suggestions name real rows (B / Y › Match › Opponent › 
   assert.equal(resolve(EDGE_NOTICE.key.replace(/^.*?: /, '')), '');
 });
 
+test('(round 9 final) the owner\'s device checklist\'s menu paths lead somewhere in the real menu', () => {
+  const md = fs.readFileSync(new URL('../docs/dev/DEVICE-TEST.md', import.meta.url), 'utf8').replace(/\s*\n\s*/g, ' ');
+  const found = [...md.matchAll(/\*(B \/ Y ›[^*]+)\*/g)].map((m) => m[1].trim()).filter((p) => !p.includes('…'));
+  assert.ok(found.length >= 3, found.join(' | '));
+  assert.ok(found.some((p) => /Match › Mode: Ball machine/.test(p)), 'the ball machine check\'s real path');
+  const bad = found.filter((p) => resolve(p)).map((p) => `${p}: ${resolve(p)}`);
+  assert.deepEqual(bad, []);
+});
+
 test('the resolver itself: a retired page or a row on the wrong page does not resolve', () => {
   assert.notEqual(resolve('B / Y › Racket setup › Align to my hand'), '');
   assert.notEqual(resolve('B / Y › Controls & comfort › Body & movement › Measure me'), '');

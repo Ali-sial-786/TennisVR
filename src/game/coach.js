@@ -129,7 +129,8 @@ const LEVELS = Object.freeze(['rookie', 'club', 'pro', 'legend']);
 const LEVEL_LABEL = Object.freeze({ rookie: 'Beginner', club: 'Club', pro: 'Pro', legend: 'Legend' });
 const PRO = LEVELS.indexOf('pro');
 // (round 8) the suggestion of Assisted, once Pro is beaten on Easy
-export const ASSISTED_SUGGESTION = Object.freeze({ sub: 'Want more control?', key: 'Try Assisted: you place the racket, the game still helps aim' });
+// (round 9 final) end: its words on the end screen (two lines at most there: presenter.js, callout.js FINAL)
+export const ASSISTED_SUGGESTION = Object.freeze({ sub: 'Want more control?', key: 'Try Assisted: you place the racket, the game still helps aim', end: 'Try Assisted: B / Y › Play style › Assisted' });
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
@@ -520,7 +521,7 @@ export class Coach {
       const L = LEVELS.indexOf(ctx.difficulty);
       let s = null;
       // (round 8) Easy: Assisted only once Pro is beaten on Easy and you are playing Pro or Legend; else the next opponent
-      if (style === 'easy' && this.beaten.easy >= PRO && (L >= PRO || L < 0)) s = { dir: 'up', style: 'full', key: ASSISTED_SUGGESTION.key, sub: ASSISTED_SUGGESTION.sub };
+      if (style === 'easy' && this.beaten.easy >= PRO && (L >= PRO || L < 0)) s = { dir: 'up', style: 'full', key: ASSISTED_SUGGESTION.key, sub: ASSISTED_SUGGESTION.sub, end: ASSISTED_SUGGESTION.end };
       else if (i >= 0 && L >= 0 && L < LEVELS.length - 1) {
         const next = LEVELS[L + 1];
         const where = ctx.matchOver ? 'Next opponent' : 'Match › Opponent';

@@ -1094,11 +1094,13 @@ attribute float aSun;
 uniform float uTime;
 uniform vec3 uHazeRange;
 uniform vec3 uLook;
+#ifndef RIG_STATIC
 #define RIG_N ${RIG.count}
 uniform vec4 uRigC[RIG_N];
 uniform vec4 uRigP[RIG_N];
 uniform vec4 uRigA[RIG_N];
 uniform vec4 uRigT[RIG_N];
+#endif
 varying float vSun;
 varying vec3 vTodP;
 varying float vHaze;
@@ -1110,6 +1112,14 @@ vec3 rotYv(vec3 r, float a) { float c = cos(a), s = sin(a); return vec3(r.x * c 
 float headRest() { float hw = -aMove.w; return hw - 10.0 * floor(hw / 10.0) - 2.0 - 3.14159265; }
 vec3 rotAx(vec3 v, vec3 a, float t) { float c = cos(t), s = sin(t); return v * c + cross(a, v) * s + a * dot(a, v) * (1.0 - c); }
 // the rigged figure (-1 none) and part of this vertex: 0 torso and neck, 1-2 arms, 3-4 legs, 5 pelvis, 6 head
+// (round 9 final: RIG_STATIC, the fallback when this program does not link on a device: statues, as before round 9)
+#ifdef RIG_STATIC
+void rigOf(out int k, out float part) {
+  k = -1;
+  part = -1.0;
+}
+vec3 rigMove(vec3 v, float w, int k, float part) { return v; }
+#else
 void rigOf(out int k, out float part) {
   k = -1;
   part = -1.0;
@@ -1146,6 +1156,7 @@ vec3 rigMove(vec3 v, float w, int k, float part) {
   }
   return v;
 }
+#endif
 float headTurn() {
   float d = atan(uLook.x - aMove.x, uLook.z - aMove.z) - headRest();
   d = mod(d + 3.14159265, 6.2831853) - 3.14159265;
@@ -1178,9 +1189,29 @@ vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       .replace('#include <aomap_fragment>', VENUE_TOD_LIGHT + VENUE_GLOSS + '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-venue-v7';
+  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v7-static' : 'tennis-venue-v7');
   mat.userData.textures = [atlas];
+  // (round 9 final) the officials as statues: the program without the four rig arrays (68 uniform
+  // vectors), when the rigged one fails to link on a device (main.js checkVenueShader, venueLinked)
+  mat.userData.setRigStatic = () => {
+    if (mat.defines && 'RIG_STATIC' in mat.defines) return false;
+    mat.defines = { ...(mat.defines || {}), RIG_STATIC: '' };
+    mat.needsUpdate = true;
+    return true;
+  };
   return { material: mat, uniforms };
+}
+
+// (round 9 final) Did the venue material's program link? true / false, or null
+// when it has not been compiled yet (renderer: a WebGLRenderer; one
+// getProgramParameter call: ask once, after the warm-up's compile).
+export function venueLinked(renderer, material) {
+  if (!renderer || !material || !renderer.properties || !renderer.getContext) return null;
+  const p = renderer.properties.get(material).currentProgram;
+  if (!p || !p.program) return null;
+  if (p.diagnostics && p.diagnostics.runnable === false) return false;
+  const gl = renderer.getContext();
+  return !!gl.getProgramParameter(p.program, gl.LINK_STATUS);
 }
 
 // The floodlight housings along the fascia foot (addRoof builds them at the

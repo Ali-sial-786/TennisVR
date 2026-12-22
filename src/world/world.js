@@ -205,6 +205,14 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     // (round 9) the umpire, the line judges and the ball kids between and during points:
     // officials.update(dt, game) each frame before the game's events are consumed
     officials,
+    // (round 9 final) the venue's material (main.js checks its program linked: stadium.js venueLinked) and
+    // the fallback: the officials as statues (a program without the rig arrays); the venue never vanishes
+    venueMaterial: venueMat.material,
+    setOfficialsStatic() {
+      const changed = venueMat.material.userData.setRigStatic();
+      if (changed) officials.reset();
+      return changed;
+    },
     update(dt, time) {
       if (dt > 0) {
         const t = look.target;

@@ -70,6 +70,10 @@ export const CALLOUT = Object.freeze({
   // 1.12 m at 1.9 m, was 0.96 m at 2.2 m where its rows read at 0.90 deg)
   cardW: 1.12,
   cardDist: 1.9,
+  // (round 9 final) a transient card (the set break) sits low enough that its top edge is at least
+  // this far below eye level: clear of the far server and the toss (-4 .. +2.5 deg); presenter.js
+  // drops it at once when the far player tosses
+  transientTopDeg: 6,
   canvas: { w: W, h: H, labelW: LABEL_W, labelH: LABEL_H, hintW: HINT_W, hintH: HINT_H },
   // round 8 (cap height 0.71 em, >= 1.2 deg for every line a player reads):
   // a caption's main 54 px (1.56 deg) and sub 44 px (1.27 deg) on 640 px over
@@ -208,7 +212,7 @@ export class Callout {
     const notice = cls === CAPTION_CLASS.notice;
     const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: notice ? noticeSeconds(text, sub, seconds) : Math.max(0.5, seconds), note: !!(small || note || big), big: !!big && !hint, force: !!force, card, waits: !!(card && !card.transient) || notice, hint, waited: 0, cls, onDone, cut: false };
     if (now) {
-      if (this.current || this.held || this.queue.length) return false;
+      if (this.current || this.held || this.queue.length || !this._may(item)) return false;
       this._start(item);
       return true;
     }
@@ -257,6 +261,9 @@ export class Callout {
   _may(item, hold = this.held) {
     if (item.force) return true;
     if (hold) return false;
+    // (round 9 final) the lesson's panel (tutorial.js WARMUP, az 3-37 deg) overlaps an instruction-size
+    // note's corner (az to 15 deg, el -7 .. -2): none of that size over the lesson, urgent ones excepted
+    if (this.lessonActive && (item.big || item.hint) && item.cls < CAPTION_CLASS.urgent) return false;
     if (item.cls !== CAPTION_CLASS.notice) return true;
     return this.quiet && !this.lessonActive && (this.gap === null || this.gap !== this._noticeGap);
   }
@@ -477,14 +484,29 @@ export class Callout {
     }
     const final = item.card && (item.card.kind === 'final' || typeof item.card.paint === 'function');
     const instruction = item.hint || item.big;
-    const drop = ((final ? FINAL.dropDeg : item.card ? CALLOUT.cardDropDeg : instruction ? CALLOUT.hint.dropDeg : CALLOUT.dropDeg) * Math.PI) / 180;
     const dist = final ? (item.card.dist || FINAL.dist) : item.card ? CALLOUT.cardDist : instruction ? CALLOUT.hint.dist : CALLOUT.dist;
+    let dropDeg = final ? FINAL.dropDeg : item.card ? CALLOUT.cardDropDeg : instruction ? CALLOUT.hint.dropDeg : CALLOUT.dropDeg;
+    // (round 9 final) a transient card's top edge at least transientTopDeg below the eyes
+    if (item.card && item.card.transient) dropDeg = Math.max(dropDeg, CALLOUT.transientTopDeg + (Math.atan(this.mesh.scale.y / 2 / dist) * 180) / Math.PI);
+    const drop = (dropDeg * Math.PI) / 180;
     const o = this.object3D;
     const horiz = dist * Math.cos(drop);
     o.position.set(_head.x + Math.sin(this.yaw) * horiz, _head.y - dist * Math.sin(drop) + lift, _head.z + Math.cos(this.yaw) * horiz);
     o.lookAt(_head); // Object3D.lookAt uses three's internal scratch, no allocation
     this.material.opacity = opacity * this.vis;
     o.visible = this.material.opacity > 0.002;
+  }
+
+  // (round 9 final) The far player starts a toss: a transient card (the set
+  // break) goes at once, and any waiting (it would cover the server and the toss).
+  dropTransient() {
+    for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].card && this.queue[i].card.transient) this.queue.splice(i, 1);
+    const c = this.current;
+    if (c && c.card && c.card.transient && this.age < c.seconds) {
+      this.age = c.seconds;
+      c.cut = true;
+      this.object3D.visible = false;
+    }
   }
 
   dispose() {
@@ -656,28 +678,41 @@ export function paintInstruction(g, { key, body }, color) {
 export const CARD_GRID = Object.freeze({ x: 24, colA: 372, colB: 488, rowY: 122, rowH: 31, headY: 94, factX: 196 });
 // (round 9: the row's label 24 px, 1.12 deg; its values 26 px, 1.22 deg; the names over the columns `name` 22 px, 1.03 deg)
 export const COMPARE = Object.freeze({ headY: 100, rowY: 136, rowH: 46, label: 24, value: 26, name: 22, bar: 5, barMax: 150 });
+// Round 9 final pass (review): the end screen was up to 49 deg tall (+18.5
+// to -30.5 deg: eleven rows, then the advice and the actions under them,
+// below a comfortable -25 deg). Now at most `maxRows` stat rows (presenter.js
+// FINAL_ROWS: the rest on Your session › Details), the actions directly
+// under the score, the advice under them (wrapped to two lines, never
+// condensed), then the facts and the stats: at its longest (8 rows, advice,
+// two rows of actions) <= `maxH` px, 40 deg, centred `dropDeg` below the
+// eyes: +15 .. -25 deg.
 export const FINAL = Object.freeze({
   w: 1024,
   h: 1408, // the canvas (round 8: room for the bigger actions under eleven stat rows; round 9: and the 45 px rows); the mesh shows the drawn part
   width: 1.3, // m
   dist: 1.9, // m from the head
-  dropDeg: 6, // its centre below eye level
-  banner: 140,
-  scoreRow: 60,
-  rowH: 62, // (round 9: 45 px labels clear of their bars)
+  dropDeg: 5, // its centre below eye level (final pass: was 6)
+  maxH: 1088, // px: 2 x atan(maxH x width / w / 2 / dist) = 40 deg (final pass)
+  maxRows: 8,
+  banner: 120,
+  scoreRow: 58,
+  rowH: 54, // (round 9: 45 px labels clear of their bars; final pass: was 62, the bar 6 px under the label's descenders)
+  adviceLine: 48, // (final pass) the advice's line, two at most
+  factsH: 50,
+  headH: 42,
   // round 8: the actions and their key chips 46 px (1.25 deg), as the
   // tournament's (TOUR_FINAL). Round 9 (0.0272 deg a px): the names, the
   // facts line and the stats rows 45 px (1.22 deg), the kickers, the names
   // over the stats and a tiebreak's points 38 px (1.03 deg)
   font: { kicker: 38, banner: 72, name: 45, games: 46, tiebreak: 38, facts: 45, head: 38, label: 45, value: 45, key: 46, action: 46 },
-  actionsH: 92,
+  actionsH: 84, // (final pass: was 92; the chip 60 px for its 46 px key)
 });
 // A tournament match's lines on the end screen (card.tourLines: its kicker,
 // the next-match line and the actions, src/ui/tournamentCards.js
 // endCardFields): at the tournament panels' size, 46 px on this 1024 px
 // canvas, 1.3 m at 1.9 m = 1.25 deg cap height (the brief's >= 1.2 deg), the
 // facts line in full white; the words are cut to fit, the type never shrinks.
-export const TOUR_FINAL = Object.freeze({ kicker: 46, facts: 46, key: 46, action: 46, actionsH: 92 });
+export const TOUR_FINAL = Object.freeze({ kicker: 46, facts: 46, key: 46, action: 46, actionsH: 84 });
 // the two players' colours on the end screen's bars and score
 export const SIDE_COLORS = Object.freeze({ near: COLORS.accent, far: '#9ec5ff' });
 
@@ -933,17 +968,22 @@ export function actionSlot(i, n, x0, width, rowH, gap = 20) {
   return [x0 + (i - 1) * (w + gap), rowH + ACTION_GAP, w];
 }
 
+// (final pass) top to bottom: the banner, the score, the actions, the
+// advice (two lines' room), the facts, the names over the stats, the rows
 function finalLayout(card) {
   const F = FINAL;
-  const scoreY = F.banner + 16; // the first score row's top
-  const factsY = scoreY + 2 * F.scoreRow + 36;
-  const headY = factsY + 58;
-  const rowsY = headY + 54; // the first row's centre
-  const n = (card.rows || []).length;
-  // (round 8 integration) card.advice: the coach's suggestion at match point, a line above the actions
-  const adviceY = rowsY - F.rowH / 2 + n * F.rowH + 14 + 26;
-  const actionsY = rowsY - F.rowH / 2 + n * F.rowH + 14 + (card.advice ? 60 : 0);
-  const h = actionsY + (card.actions && card.actions.length ? actionsBlockH(card.actions, card.tourLines ? TOUR_FINAL.actionsH : F.actionsH) + 18 : 0);
+  const scoreY = F.banner + 10; // the first score row's top
+  const acts = card.actions || [];
+  const actionsY = scoreY + 2 * F.scoreRow + 14;
+  let y = actionsY + (acts.length ? actionsBlockH(acts, card.tourLines ? TOUR_FINAL.actionsH : F.actionsH) + 8 : 0);
+  // (round 8 integration) card.advice: the coach's suggestion at match point: under the actions, two lines' room
+  const adviceY = y + F.adviceLine / 2; // the first line's centre
+  if (card.advice) y += 2 * F.adviceLine + 4;
+  const factsY = y + F.factsH / 2 - 4; // the facts line's centre (its rule at the bottom of factsH)
+  const headY = y + F.factsH + F.headH / 2;
+  const rowsY = y + F.factsH + F.headH + F.rowH / 2; // the first row's centre
+  const n = Math.min((card.rows || []).length, F.maxRows);
+  const h = rowsY - F.rowH / 2 + n * F.rowH + 12;
   return { scoreY, factsY, headY, rowsY, adviceY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
 }
 export const finalHeight = (card) => finalLayout(card).h;
@@ -989,10 +1029,10 @@ function paintFinal(g, card) {
   g.textAlign = 'left';
   g.font = `800 ${FS.kicker}px ${FONT}`;
   g.fillStyle = lost ? COLORS.muted : 'rgba(16, 22, 10, 0.72)';
-  fitDraw(g, String(card.kicker || '').toUpperCase(), 160, T ? 34 : 40, Wf - 200);
+  fitDraw(g, String(card.kicker || '').toUpperCase(), 160, T ? 30 : 34, Wf - 200);
   g.font = `900 ${FS.banner}px ${FONT}`;
   g.fillStyle = ink;
-  fitDraw(g, String(card.banner || card.title || '').toUpperCase(), 158, T ? 98 : 94, Wf - 200);
+  fitDraw(g, String(card.banner || card.title || '').toUpperCase(), 158, T ? 86 : 84, Wf - 200);
 
   // the final score, one row per player
   const sets = card.sets || [];
@@ -1043,7 +1083,7 @@ function paintFinal(g, card) {
   g.fillStyle = T ? COLORS.ink : COLORS.muted;
   if (card.facts) fitDraw(g, String(card.facts), Wf / 2, L.factsY, Wf - 120, 'center');
   g.fillStyle = COLORS.rule;
-  g.fillRect(40, L.factsY + 32, Wf - 80, 2);
+  g.fillRect(40, L.factsY + 28, Wf - 80, 2);
 
   // the comparison
   const x0 = 56;
@@ -1062,12 +1102,15 @@ function paintFinal(g, card) {
   g.font = `800 ${F.font.kicker}px ${FONT}`;
   g.fillStyle = COLORS.faint;
   fitDraw(g, 'MATCH STATS', Wf / 2, L.headY, 260, 'center');
-  paintCompareRows(g, card.rows || [], { x0, x1, y: L.rowsY, rowH: F.rowH, label: FS.label, value: FS.value, bar: 7, barMax: 300, gap: 16 });
+  paintCompareRows(g, (card.rows || []).slice(0, F.maxRows), { x0, x1, y: L.rowsY, rowH: F.rowH, label: FS.label, value: FS.value, bar: 6, barMax: 300, gap: 16 });
 
   if (card.advice) {
+    // (final pass) wrapped to two lines, never condensed (a one-line advice in the middle of its room)
     g.font = `800 ${FS.facts}px ${FONT}`;
     g.fillStyle = COLORS.accent;
-    fitDraw(g, String(card.advice), Wf / 2, L.adviceY, Wf - 80, 'center');
+    const lines = wrapLines(g, String(card.advice), Wf - 80, 2);
+    const y0 = lines.length > 1 ? L.adviceY : L.adviceY + F.adviceLine / 2;
+    for (let i = 0; i < lines.length; i++) fitDraw(g, lines[i], Wf / 2, y0 + i * F.adviceLine, Wf - 80, 'center');
   }
   // the actions waiting for you
   const acts = card.actions || [];

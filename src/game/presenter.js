@@ -817,6 +817,8 @@ export class Presenter {
     if (this._scoreDue) this._scoreDueFrame(game, calloutEye);
     // (round 8 integration) the slot ages on real time whenever the pause menu is not open (a room check
     // or a card holding the game included); a notice starts only between points
+    // (round 9 final) the far player's toss: a transient card (the set break) goes at once (it would cover them)
+    if (game.state === 'toss' && game.server === FAR) this.callout.dropTransient();
     const hold = this._calloutHold(game, calloutEye);
     this.callout.quiet = !hold && game.state !== 'live' && game.state !== 'toss';
     this.callout.update(this.menuOpen ? 0 : handDt, calloutEye, hold);
@@ -1318,7 +1320,9 @@ export class Presenter {
             // (round 8 integration) the coach's suggestion is advice (a notice: the next quiet gap, its full time,
             // after the point's calls; at match point it is a line on the end screen instead); the toss prompt is this moment's
             if (e.coach && e.coach.matchOver) {
-              this._coachEndLine = `${e.sub ? `${e.sub}: ` : ''}${key}`;
+              // (round 9 final: its end-screen words if it has them; "?" or "." ends the sub without a colon)
+              const sub = e.sub ? (/[?.!]$/.test(e.sub) ? `${e.sub} ` : `${e.sub}: `) : '';
+              this._coachEndLine = `${sub}${e.coach.end || key}`;
               break;
             }
             this.callout.show(key, { big: true, sub: e.sub || (i > 0 ? e.text.slice(0, i) : ''), color: '#e8f5a8', seconds: e.seconds || 4, priority: e.coach ? 'notice' : 'call' });
@@ -1666,7 +1670,7 @@ export class Presenter {
       title: `${who} SET ${set.setIndex + 1}  ${won}`,
       sub: `End of set ${set.setIndex + 1}  ·  Sets ${sw.near}–${sw.far}`,
       cols: [String(names.near), String(names.far)],
-      rows: m.rows({ full: false }),
+      rows: setBreakRows(m.rows({ full: false })),
       seconds: 7,
       transient: true,
       color: set.winner === NEAR ? TONES.good : TONES.info,
@@ -1695,7 +1699,7 @@ export class Presenter {
         fz = -e[10] / l;
       }
     }
-    this.ceremony.show(_cerHead, fx, fz, this._ceremonyLight(), this.settings && this.settings.hand); // (round 9: out of reach, to your off-hand side)
+    this.ceremony.show(_cerHead, fx, fz, this._ceremonyLight(), this._handName || (this.settings && this.settings.hand)); // (round 9: out of reach, to your off-hand side; final pass: the hand setHand last had, not the settings the presenter was built with)
     this.audio?.crowd('bigApplause', 1);
     this.world.cheer?.(1);
     this.ceremonies = (this.ceremonies || 0) + 1;
@@ -1915,11 +1919,27 @@ export class Presenter {
 
 const capitalise = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1).toLowerCase();
 
-// The end screen has room for 11 rows (callout.js FINAL): with challenges
-// made, their row takes the net points' place if need be.
-export const FINAL_ROWS = 11;
+// The end screen's stat rows (round 9 final pass: at most 8, the card
+// within +15 .. -25 deg, callout.js FINAL): the most meaningful, in this
+// order; the rest (won on 1st / 2nd serve, net points, challenges) are on
+// Your session › Details (moreStatsRows, main.js sessionReport).
+export const FINAL_ROWS = 8;
+// (round 9 final) the set break's rows: four at most (the card's top edge stays under -6 deg, its bottom over -27)
+export const SET_BREAK_KEEP = Object.freeze(['1st serve in', 'Winners', 'Unforced errors', 'Break points won', 'Aces']);
+export function setBreakRows(rows) {
+  const out = [];
+  for (const k of SET_BREAK_KEEP) {
+    const r = rows.find((x) => x[0] === k);
+    if (r && out.length < 4) out.push(r);
+  }
+  return out;
+}
+export const FINAL_KEEP = Object.freeze(['Total points won', 'Aces', 'Double faults', '1st serve in', 'Winners', 'Unforced errors', 'Break points won', 'Fastest serve (km/h)']);
 function finalRows(rows) {
-  if (rows.length <= FINAL_ROWS) return rows;
-  const out = rows.filter((r) => r[0] !== 'Net points won');
+  const out = rows.filter((r) => FINAL_KEEP.includes(r[0]));
   return out.length <= FINAL_ROWS ? out : out.slice(0, FINAL_ROWS);
+}
+// The match's rows the end screen leaves out, as report lines ("MATCH  Won on 1st serve 62 %–48 %")
+export function moreStatsRows(rows) {
+  return rows.filter((r) => !FINAL_KEEP.includes(r[0])).map((r) => `MATCH  ${r[0]} ${r[1]}–${r[2]}`);
 }

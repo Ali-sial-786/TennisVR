@@ -18,14 +18,17 @@
 // Everything you hear is placed in the world, not in your head: the listener
 // is the headset's pose (setListener, each frame the head moved), so turning
 // your head turns the court and the stands with it.
-//   - Ball sounds (hits, bounces, net, wall, breath, the swing cue, the
-//     drill's chime) go through a pool of 6 HRTF voices with distance
-//     attenuation, air absorption and a room send by distance, and arrive
-//     after the time sound takes to travel: the opponent's hit 24 m away is
-//     heard ~70 ms after it is seen. Footsteps and the clay slide go through
+//   - Ball sounds (hits, bounces, net, wall, breath) go through a pool of 6
+//     HRTF voices with distance attenuation, air absorption and a room send
+//     by distance, and arrive after the time sound takes to travel: the
+//     opponent's hit 24 m away is heard ~70 ms after it is seen. Footsteps,
+//     the clay slide, the swing cue's tick and the drill's chime go through
 //     6 more voices, the same chain with an equal-power panner (round 9: at
-//     most 6 HRTF panners in the whole graph; the ball's sounds always get
-//     one, the steps never take one from them).
+//     most 6 HRTF panners in the whole graph; round 9 final: the tick and the
+//     chime never take, re-aim or cut a ball voice). A contact or a bounce
+//     always gets an HRTF voice: with all six busy it takes the oldest one
+//     not playing a contact or bounce (else the oldest), its sounds cut with
+//     a 5 ms ramp (STEAL_RAMP), never dropped.
 //   - The crowd (reactions and the murmur bed) is four stand sections around
 //     you (left, right, ahead, behind; equal-power panners without distance
 //     loss (round 9: they were HRTF; level the same, the HRTF EQ made it so),
@@ -33,7 +36,12 @@
 //     and right channels of the crowd buffers feed the side stands, and the
 //     same channels 0.21 s later the end stands, so four independent
 //     signals surround you and the left stand claps on your left however
-//     you turn.
+//     you turn. Equal-power panning has no front / back (a stand ahead and
+//     one behind both land in the middle), so each stand also has a gain and
+//     a lowpass from the angle between your facing and it (STAND_SHADE: the
+//     one behind you ~3 dB down and dulled to ~2.5 kHz, the one ahead open),
+//     set at most STAND_SHADE.hz times a second with setTargetAtTime, nothing
+//     created per update (round 9 final).
 //   - The umpire's cues come from the chair.
 //
 // Graph (built once in resume()):
@@ -42,7 +50,7 @@
 //                        └-> send (by distance) -> sfx room -> room ┤
 //   crowd reactions (or the L/R-swapped input) -> crowd -> duck ─┬─> L/R -> side stands ─┐
 //   murmur bed (2 layers) -> ambient (hush / unhush) -> crowd    ├─> 0.21 s -> L/R -> end stands ┤
-//                                         (4 equal-power panners -> master)  └─> room
+//          (each stand: gain -> lowpass -> shade gain -> equal-power panner -> master)  └─> room
 //   umpire cues -> umpire -> chair panner ─────────(+ room)────────┤
 //   room: ConvolverNode (1.3 s stadium IR) ────────────────────────┤
 //   master (volume) -> limiter (compressor, makeup compensated) -> ceiling
@@ -100,6 +108,9 @@ const ROLLOFF = 0.6; // inverse law: 24 m -> 3 / (3 + 0.6 * 21) = 0.19 (-14 dB)
 const SLICE_MS = 6; // idle synthesis budget per slice
 const SOUND_SPEED = 343; // m/s: the far baseline's hit arrives ~70 ms after it is seen
 const VOICE_BUSY = 0.4; // s a pooled voice stays reserved after an event starts
+export const STEAL_RAMP = 0.005; // s (round 9 final) a busy ball voice taken for a contact: its sounds ramp out this fast
+// (round 9 final) a stand behind you: this much quieter and duller (none ahead), updated at most hz times a second
+export const STAND_SHADE = Object.freeze({ behindDb: -3, behindHz: 2500, openHz: 20000, hz: 10, tau: 0.08 });
 export const HOLD_MAX = 1.3; // s a score call may wait for the crowd to settle
 const SETTLE_DB = -9; // a reaction has settled once its level is this far below its peak
 const DUCK = 0.5; // the crowd under an umpire call (-6 dB)
@@ -362,7 +373,8 @@ export class GameAudio {
     // missing: a bank asked for before it existed (silence); missingEssential: one a rally needs (never, once essentialsReady)
     // nodes: sounds' nodes taken (a source and a gain each); gainsMade: GainNodes ever created for
     // sounds (the rest came from the pool); playing: sources started and not yet ended
-    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '', steps: 0, gainsMade: 0, playing: 0 };
+    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '', steps: 0, gainsMade: 0, playing: 0, steals: 0, shadeUpdates: 0 };
+    this._shadeAt = -1; // (round 9 final) the stands' front / back shade: last set at (ctx time)
     this._gains = []; // the gain pool (releaseSource refills it)
     const auto = prepare ?? (typeof window !== 'undefined' && !this._offline);
     if (auto) this._scheduleIdle();
@@ -487,6 +499,36 @@ export class GameAudio {
       setPos(S[1], STAND_OUT.x, y, pz);
       setPos(S[2], px, y, -STAND_OUT.z);
       setPos(S[3], px, y, STAND_OUT.z);
+      this._shadeStands(fx, fz);
+    }
+  }
+
+  // (round 9 final) Front / back for the equal-power stands: each one's gain
+  // and lowpass from the angle between your facing (fx, fz: the listener's
+  // forward, horizontal) and the stand: ahead open, behind STAND_SHADE.behindDb
+  // and behindHz. At most STAND_SHADE.hz times a second, setTargetAtTime only.
+  _shadeStands(fx, fz) {
+    const sh = this.standShade;
+    if (!sh || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this._shadeAt >= 0 && now - this._shadeAt < 1 / STAND_SHADE.hz) return;
+    const fl = Math.sqrt(fx * fx + fz * fz);
+    if (!(fl > 1e-6)) return;
+    this._shadeAt = now;
+    this.stats.shadeUpdates++;
+    const S = STAND_SHADE;
+    for (let i = 0; i < sh.length; i++) {
+      // the stand's direction from you (horizontal): its panner's position less yours
+      const p = sh[i].panner;
+      const dx = (p.positionX ? p.positionX.value : 0) - this._lx;
+      const dz = (p.positionZ ? p.positionZ.value : 0) - this._lz;
+      const dl = Math.sqrt(dx * dx + dz * dz);
+      const cos = dl > 1e-6 ? (dx * fx + dz * fz) / (dl * fl) : 0;
+      const k = (1 - cos) / 2; // 0 ahead .. 1 behind
+      const gain = Math.pow(10, (S.behindDb * k) / 20);
+      const hz = Math.exp(Math.log(S.openHz) + (Math.log(S.behindHz) - Math.log(S.openHz)) * k);
+      sh[i].gain.gain.setTargetAtTime(gain, now, S.tau);
+      sh[i].lp.frequency.setTargetAtTime(hz, now, S.tau);
     }
   }
 
@@ -516,7 +558,7 @@ export class GameAudio {
     if (!buf) return;
     const r = this._rng;
     const n0 = this.stats.nodes;
-    const out = this._voice(at || e.position);
+    const out = this._voice(at || e.position, false, true);
     const t = t0 + this._delay;
     // the Play style turned a near miss or a frame touch into this hit: a
     // duller, softer pop than a clean one (the hand feels a dull thud too)
@@ -570,7 +612,7 @@ export class GameAudio {
     if (!buf) return;
     const n0 = this.stats.nodes;
     const r = this._rng;
-    const out = this._voice(e.position);
+    const out = this._voice(e.position, false, true);
     const td = t + this._delay;
     const gain = bounceGain(speed, surface) * (1 + 0.1 * r.sym());
     this._play(buf, td, gain, 1 + 0.04 * r.sym() + 0.02 * (clamp(speed / 10, 0, 1) - 0.5), out);
@@ -669,7 +711,7 @@ export class GameAudio {
     if (t < 0) return;
     const buf = this.buffers[`chime.target.${Math.max(0, Math.min(3, (mult | 0) - 1))}`];
     if (!buf) return;
-    const out = position ? this._voice(position) : this.ui;
+    const out = position ? this._voice(position, true) : this.ui; // (round 9 final: an equal-power voice, never a ball's)
     this._play(buf, t + (position ? this._delay : 0), position ? 0.9 : 0.35, 1, out);
   }
 
@@ -677,7 +719,7 @@ export class GameAudio {
   cueTick(position) {
     const t = this._now();
     const buf = t >= 0 ? this.buffers.click : null;
-    if (buf) this._play(buf, t, 0.16, 1.3, this._voice(position)); // (the ball is within reach: no travel time worth waiting)
+    if (buf) this._play(buf, t, 0.16, 1.3, this._voice(position, true)); // (the ball is within reach: no travel time worth waiting; round 9 final: an equal-power voice, never a ball's)
   }
 
   // Small UI tick (menu hover/select). Not spatial.
@@ -1077,11 +1119,20 @@ export class GameAudio {
       late.delayTime.value = CROWD_LAG;
       const splitLate = c.createChannelSplitter(2);
       this.crowdDuck.connect(late).connect(splitLate);
+      // (round 9 final) each stand: its feed -> lowpass -> shade gain -> panner (STAND_SHADE, _shadeStands)
+      this.standShade = [];
       const feed = (sp, out, p) => {
         const g = c.createGain();
         g.gain.value = SECTION_GAIN;
+        const lp = c.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = STAND_SHADE.openHz;
+        lp.Q.value = 0.5;
+        const sh = c.createGain();
+        sh.gain.value = 1;
         sp.connect(g, out);
-        g.connect(p);
+        g.connect(lp).connect(sh).connect(p);
+        this.standShade.push({ lp, gain: sh, panner: p });
       };
       feed(split, 0, sec[0]);
       feed(split, 1, sec[1]);
@@ -1139,9 +1190,16 @@ export class GameAudio {
       s.gain.value = roomSend(0);
       f.connect(p).connect(hrtf ? spatialOut : this.sfx);
       f.connect(s).connect(this.sfxRoom);
+      // (round 9 final) amp: the voice's own level, ramped out when a contact takes it busy
+      const amp = c.createGain();
+      amp.gain.value = 1;
+      amp.connect(f);
       // x, y, z: where it last played (the next event takes the free voice
-      // nearest its position, so an HRTF panner barely has to cross-fade)
-      this.voices.push({ input: f, filter: f, panner: p, send: s, busy: -1, x: 0, y: 1, z: 12, hrtf });
+      // nearest its position, so an HRTF panner barely has to cross-fade);
+      // contact: it is playing a contact or a bounce; at: when it was taken; srcs: its sources
+      const v = { input: amp, amp, filter: f, panner: p, send: s, busy: -1, x: 0, y: 1, z: 12, hrtf, contact: false, at: -1, srcs: [] };
+      amp._voice = v;
+      this.voices.push(v);
     }
     // non-spatial one-shots
     const df = c.createGain();
@@ -1197,6 +1255,8 @@ export class GameAudio {
     g.gain.value = gain;
     src.connect(g).connect(out);
     src.start(t);
+    const vo = out && out._voice; // (round 9 final) a pooled voice's sources: a steal cuts them
+    if (vo) vo.srcs.push(src);
     src._g = g;
     src._pool = this._gains;
     src._stats = this.stats;
@@ -1212,8 +1272,11 @@ export class GameAudio {
   // time (less what the HRTF panner already delays it).
   // (round 9) step: a footfall's voice, from the equal-power half of the pool;
   // the ball's sounds take the HRTF half, so they always have an HRTF voice and
-  // never more than HRTF_VOICES HRTF panners exist.
-  _voice(position, step = false) {
+  // never more than HRTF_VOICES HRTF panners exist. (Round 9 final: the cue
+  // tick and the drill's chime are steps' too.) contact: a hit or a bounce:
+  // with every ball voice busy it takes the oldest not playing a contact (else
+  // the oldest), cutting its sounds with a STEAL_RAMP ramp (_steal).
+  _voice(position, step = false, contact = false) {
     this._delay = 0;
     if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) return this.dry;
     const px = position.x, py = position.y, pz = position.z;
@@ -1237,8 +1300,26 @@ export class GameAudio {
         best = i;
       }
     }
-    const v = V[best >= 0 ? best : soonest];
-    this._voiceIdx = best >= 0 ? best : soonest;
+    let pick = best >= 0 ? best : soonest;
+    let stolen = false;
+    if (best < 0 && contact && !step) {
+      // (round 9 final) every ball voice busy: the oldest not playing a contact, else the oldest
+      let old = -1;
+      let oldC = -1;
+      for (let i = i0; i < i1; i++) {
+        const w = V[i];
+        if (!w.contact && (old < 0 || w.at < V[old].at)) old = i;
+        if (oldC < 0 || w.at < V[oldC].at) oldC = i;
+      }
+      pick = old >= 0 ? old : oldC;
+      stolen = true;
+    }
+    const v = V[pick];
+    this._voiceIdx = pick;
+    if (stolen) this._steal(v, now);
+    else if (v.busy <= now) v.srcs.length = 0; // (free: its sounds are past)
+    v.contact = contact;
+    v.at = now;
     setPos(v.panner, px, py, pz);
     v.x = px;
     v.y = py;
@@ -1249,8 +1330,27 @@ export class GameAudio {
     v.send.gain.value = roomSend(d);
     // the HRTF panner is already 6 ms late: that much of the travel time is spent
     this._delay = Math.max(0, d / SOUND_SPEED - (v.hrtf ? HRTF_LATENCY : 0));
+    if (stolen) this._delay = Math.max(this._delay, STEAL_RAMP); // (the new sound starts once the old ones are out)
     v.busy = now + this._delay + VOICE_BUSY;
     return v.input;
+  }
+
+  // (round 9 final) A busy voice taken: its sounds ramp out over STEAL_RAMP and stop; the voice is open again after.
+  _steal(v, now) {
+    const g = v.amp.gain;
+    if (g.cancelScheduledValues) g.cancelScheduledValues(now);
+    g.setValueAtTime(1, now);
+    g.linearRampToValueAtTime(0, now + STEAL_RAMP);
+    g.setValueAtTime(1, now + STEAL_RAMP + 0.001);
+    for (let i = 0; i < v.srcs.length; i++) {
+      try {
+        v.srcs[i].stop(now + STEAL_RAMP);
+      } catch {
+        /* already stopped */
+      }
+    }
+    v.srcs.length = 0;
+    this.stats.steals++;
   }
 
   // The murmur bed: two layers of the 8 s loop, one played backwards (its

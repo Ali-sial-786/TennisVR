@@ -25,6 +25,8 @@
 //                          `bounceDelay` s (+- sd) after the bounce
 //   walk                   m: walks physically round the room (two slow
 //                          sinusoids, this amplitude), its swings with it
+//   standAt                [dx, dz] m: stands still this far from its spot
+//                          (a step to the side; round 9 final, the ball machine)
 //   dropout                [lo, hi] s: the racket controller loses tracking
 //                          for that long, starting 0-150 ms before each contact
 //   serveGroove, serveShapes, serveSwing   the serve motion (see NOVICE)
@@ -62,7 +64,7 @@ export class PopHuman extends NoviceHuman {
     if (tr.walk) {
       const P = this._walkPh;
       this.walkD.set(tr.walk * Math.sin((2 * Math.PI * this._t) / P[2] + P[0]), 0, tr.walk * Math.sin((2 * Math.PI * this._t) / P[3] + P[1]));
-    }
+    } else if (tr.standAt) this.walkD.set(tr.standAt[0], 0, tr.standAt[1]); // (round 9 final: stands this far from the spot, still)
     shell.headWorld(this._lastHeadW);
     // the cue-follower: its swing waits for the cue
     const sw = this.swing;
@@ -104,7 +106,7 @@ export class PopHuman extends NoviceHuman {
     }
     const xr = super.update(dt, game, shell);
     // the walk: the head and the swing with it
-    if (tr.walk) {
+    if (tr.walk || tr.standAt) {
       xr.head.position.x += this.walkD.x;
       xr.head.position.z += this.walkD.z;
       const s = this.swing;

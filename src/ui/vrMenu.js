@@ -122,7 +122,9 @@ export class VRMenu {
 
     // the press: a rect (canvas uv) whose content shrinks and darkens
     this.pressUniforms = { uPress: { value: 0 }, uPressRect: { value: new THREE.Vector4(0, 0, 0, 0) } };
-    const panelMat = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, toneMapped: false, depthWrite: false });
+    // (round 9 final) the menu, its laser and cursor draw over everything but the fade: no depth test (renderOrder
+    // only sorts transparent objects; confetti or a stand near your head would cover a depth-tested menu)
+    const panelMat = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, toneMapped: false, depthWrite: false, depthTest: false });
     panelMat.onBeforeCompile = (shader) => {
       shader.uniforms.uPress = this.pressUniforms.uPress;
       shader.uniforms.uPressRect = this.pressUniforms.uPressRect;
@@ -142,19 +144,19 @@ export class VRMenu {
     this.laser = new THREE.Mesh(
       beam,
       // white, so it stays visible over the accent-coloured hovered button
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, depthTest: false, toneMapped: false }),
     );
     this.laser.renderOrder = 991;
     this.laser.frustumCulled = false;
 
     this.cursor = new THREE.Mesh(
       new THREE.CircleGeometry(0.009, 24),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, depthTest: false, toneMapped: false }),
     );
     this.cursor.renderOrder = 992;
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.009, 0.014, 24),
-      new THREE.MeshBasicMaterial({ color: 0x0b1220, transparent: true, depthWrite: false, toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: 0x0b1220, transparent: true, depthWrite: false, depthTest: false, toneMapped: false }),
     );
     ring.renderOrder = 992;
     this.cursor.add(ring);

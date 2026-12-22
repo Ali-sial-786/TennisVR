@@ -213,9 +213,11 @@ test('render order, far to near: world, shadows, Hawk-Eye, captions and cards, t
   ];
   for (let i = 1; i < chain.length; i++) assert.ok(chain[i][1] > chain[i - 1][1], `${chain[i][0]} (${chain[i][1]}) after ${chain[i - 1][0]} (${chain[i - 1][1]})`);
   assert.equal(vig.mesh.renderOrder, OVERLAY_ORDER.vignette);
-  // the menu is depth-tested and the vignette writes no depth: drawn after it, the menu covers it
+  // the vignette writes no depth: drawn after it, the menu covers it; (round 9 final, deliberate change)
+  // the menu, laser and cursor are no longer depth-tested: they draw over everything but the fade
+  // (confetti near your head covered the depth-tested menu: test/round9Fixes.test.js E)
   assert.equal(vig.material.depthWrite, false);
-  assert.notEqual(menu.panel.material.depthTest, false);
+  assert.equal(menu.panel.material.depthTest, false);
   // all of them in the transparent pass (renderOrder sorts within a pass)
   for (const m of [callout.material, lesson.material, vig.material, menu.panel.material, fade.material]) assert.equal(m.transparent, true);
   // main.js: opening the menu clears the vignette at once; while it is open it stays clear

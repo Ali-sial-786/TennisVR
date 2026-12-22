@@ -528,7 +528,12 @@ test('the crowd: four stands that stay put in the world as you turn, fed left / 
   }
   // left channel -> left stand, right -> right; the far and near stands get them later (independent signals)
   const splits = c.created.filter((n) => n.type === 'splitter' && n.routes && n.routes.length === 2 && n.routes[0][1].type === 'gain');
-  const into = (sp, out) => sp.routes.filter((r) => r[0] === out).map((r) => r[1].outputs[0]);
+  // (round 9 final: each stand's feed -> lowpass -> shade gain -> its panner; followed to the panner)
+  const toPanner = (n) => {
+    while (n && n.type !== 'panner') n = n.outputs[0];
+    return n;
+  };
+  const into = (sp, out) => sp.routes.filter((r) => r[0] === out).map((r) => toPanner(r[1]));
   const direct = splits.find((sp) => into(sp, 0)[0] === W);
   const late = splits.find((sp) => into(sp, 0)[0] === N);
   assert.deepEqual([into(direct, 0), into(direct, 1)], [[W], [E]]);

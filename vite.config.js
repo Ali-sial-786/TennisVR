@@ -14,6 +14,8 @@ export default defineConfig(({ command }) => ({
     // same bytes on a first visit (Vite preloads it beside the game's, with a
     // <link rel="modulepreload">), but it keeps its hash from one deploy to the
     // next, so a returning player's browser has 148 KB (gzip) of the 505 already
-    rolldownOptions: { output: { advancedChunks: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }] } } },
+    // (round 9 final: Rolldown's `codeSplitting`, which replaced the deprecated `advancedChunks`; the same
+    // groups, the same output: three-<hash>.js beside index-<hash>.js, relative paths, the modulepreload)
+    rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }] } } },
   },
 }));

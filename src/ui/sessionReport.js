@@ -20,6 +20,8 @@
 //           pad.right.profile, pad.hands, frame.hz, frame.late, body.eye,
 //           body.floorFix, err.count, err.last, session.minutes, points.won, points.lost,
 //           coach.shiftMs, coach.zone, coach.pace (round 6; count coach.suggest),
+//           gl.officialsFallback (round 9 final: 1 when the venue shader did not link
+//           and the officials were drawn still: the ERRORS row says "GL officials static"),
 //           coach.edge (round 9 final: the session's highest edge; count coach.edgeOut:
 //           your shots the edge shaped that ended the point out or in the net),
 //           frame.p95 (the XR frame's CPU time, 95th percentile, ms), gfx.tier
@@ -143,6 +145,7 @@ export function reportNumbers(snap) {
     coachSuggest: c('coach.suggest'),
     coachEdge: num('coach.edge'), // (round 9 final) the session's highest edge (null: never worked)
     coachEdgeOut: c('coach.edgeOut'),
+    officialsFallback: num('gl.officialsFallback') || 0, // (round 9 final) the venue shader did not link: the officials stayed still
     // the summary's (round 8)
     served: num('serve.count') || 0,
     servesIn: num('serve.in') || 0,
@@ -240,7 +243,8 @@ export function buildReport(snap) {
   rows.push(clip(`PADS  L ${pad(n.profileL)} · R ${pad(n.profileR)} · rest ${rest(n.restL)}/${rest(n.restR)} · lost ${n.regains}${n.hands ? ` · hands ${n.hands}` : ''}${gfx ? ` · ${eyes}` : ''}`));
   rows.push(clip(gfx ? `FRAMES  ${late} · CPU ${n.cpuP95 !== null ? Math.round(n.cpuP95) : '–'} ms${n.tier ? ` · ${n.tier.slice(0, 5)}` : ''}` : `FRAMES  ${late} · ${eyes}`, LINE_CHARS));
   rows.push(clip(`RACKET  ${n.racketAngle !== null ? `${Math.round(n.racketAngle)}° up` : '–'} when ready · grip/ray ${n.rayDeg !== null ? `${Math.round(n.rayDeg)}°` : '–'}`, LINE_CHARS));
-  rows.push(clip(n.errors > 0 ? `ERRORS  ${n.errors} · ${String(n.errLast).replace(/\s+/g, ' ')}` : 'ERRORS  none', LINE_CHARS));
+  const gl = n.officialsFallback ? ' · GL officials static' : '';
+  rows.push(clip(n.errors > 0 ? `ERRORS  ${n.errors}${gl} · ${String(n.errLast).replace(/\s+/g, ' ')}` : `ERRORS  none${gl}`, LINE_CHARS));
   rows.push(clip(coachRow(n), LINE_CHARS));
   const edge = edgeRow(n);
   if (edge) rows.push(clip(edge, LINE_CHARS));

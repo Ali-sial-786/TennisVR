@@ -418,7 +418,7 @@ test('end-of-match screen: readable from where you stand, the longest names fit,
   presenter.callout.finalCtx = g;
   presenter._matchCard(game, { winner: FAR, sets: [[7, 6], [6, 7], [6, 7]] });
   const card = presenter.lastCard;
-  assert.equal(card.rows.length, 11, 'every stat row');
+  assert.equal(card.rows.length, 8, 'the eight that matter most (round 9 final, deliberate: the end screen within +15 .. -25 deg; the rest on Your session › Details)');
   assert.ok(finalHeight(card) < FINAL.h, `${finalHeight(card)} px of ${FINAL.h}`);
   presenter.callout.update(1 / 60, camera, false);
   assert.equal(presenter.callout.current.card, card);

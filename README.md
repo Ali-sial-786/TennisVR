@@ -208,8 +208,20 @@ play and moves its help toward you, within fixed bounds
   slower.
 - *Serve*: two floating tosses left unhit in a row and the next floats
   slower.
-- After a game it may suggest moving up ("You're ready for more: Menu › Play
-  style › Assisted") or down, never on its own. What it learnt is kept per
+- After a game it may suggest moving up ("You're ready for more: B / Y › Next
+  opponent › Club") or down, never on its own.
+- *Edge* (round 9 final): only after you have beaten an opponent on Easy,
+  been told "You're ready for more" and chosen to play it again anyway, and
+  only while you win ≥ 70 % of that match's last 10 points with ≥ 95 %
+  contact, Easy helps your aim a little less (your own shot keeps at most
+  12.5 %). Never in a first match, a tournament, the lesson, the ball machine
+  or a serve; back to 0 at every match start or opponent, Play style or mode
+  change, and down a step a point as soon as it is not earned (to 0 under
+  55 % or 90 %). It says so once a match ("You're playing well — Easy is
+  helping your aim a little less. For a real test: B / Y › Match ›
+  Opponent."), the Paused page shows "Aim help: reduced" while it is on, and
+  *Your session › Details* has a COACH EDGE row (its highest value and the
+  points its shots lost out or in the net). What it learnt is kept per
   Play style between sessions (fading 30 % toward neutral each time; *Reset
   coach* forgets it), and the COACH row of *Your session › Details* says what it moved
   ("COACH  60 ms late · zone 1.2× · pace 0.9×"). Scripted players 200-250 ms
@@ -619,10 +631,15 @@ important first:
   ×1, ×2, ×2, ×3, ×3, ×4…), the court elsewhere 2; a chime and a burst of
   sparks on a hit. Score, streak and best on the big board and on a small
   counter by the right net post; a round is 20 balls, then a summary (score,
-  targets, hit %, best streak, pace, personal best): A / X again, B / Y to
-  change the pattern. On Easy your swing's direction aims, its speed sets
-  the depth (gentle: short, brisk: deep). Start it from the Match page, the
-  landing page, or by holding A / X on the lesson's last card.
+  targets, hit %, best streak, pace, personal best, kept per pattern and
+  speed): A / X again, B / Y to change the pattern. On Easy your swing's
+  direction aims, its speed sets the depth (gentle: short, brisk: deep).
+  Start it from the Match page, the landing page, or by holding A / X on the
+  lesson's last card. Round 9 final: the Slow and Medium balls have peaked
+  and are falling through 0.9-1.15 m where you take them (slow ~76 km/h,
+  ~0.6 s from the bounce to you; medium ~86 km/h, ~0.5 s); the approach
+  ball bounces in front of where you stand (from the baseline its second
+  bounce is behind you); the lob is higher and slower on Slow, lower on Fast.
 - **Serve practice.** You serve every point, alternating deuce and ad. The
   board shows the last speed, how many landed in, and your best; three
   targets in the box (wide, body, T) score the same way as the ball
@@ -983,6 +1000,21 @@ Its `graphics` scenario
 drives the governor through main.js with synthetic frame times, checks the
 steps, the notice, the venue rebuilt at session end and the stored tier
 after a reload.
+
+The built site, as GitHub Pages serves it (round 9 final): everything above
+runs through Vite's dev server, but players get the built files under a
+sub-path. `tools/dist-check.mjs` serves a build from a tiny static server
+under `/TennisVR/` (real MIME types, 404s), opens it in headless Chromium and
+checks for console errors, failed requests and 404s, that the landing page
+answers (the panel's toggle, a setting reaching the game), that the
+exhibition plays points for ~20 s, and that a fake-XR session's frame loop
+runs (also with the officials' shader fallback forced); it prints OK or
+FAILED and exits non-zero on failure:
+
+```bash
+NO_SSL=1 npx vite build --outDir /tmp/tvr-dist
+node tools/dist-check.mjs --dist /tmp/tvr-dist [--seconds 20]
+```
 
 Nothing here has been tested on a physical headset by the automated checks;
 the XR path is exercised through the fake-XR mode and the emulated session

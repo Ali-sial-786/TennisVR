@@ -86,10 +86,12 @@ export const DRILL = Object.freeze({
 // Round 9 final pass (review): slow was then the HIGHEST ball (1.52 m at
 // your hitting plane, taken ~1.33 m: chest / shoulder) on the fallback
 // strugglers are sent to. Now slow and medium bounce shorter with a lower
-// clearance (slow with less topspin: a softer ball), so the ball has peaked
-// and is falling through a comfortable 0.9-1.15 m when it reaches you: slow
-// ~74 km/h, 1.05 m at z 11.55, 0.66 s after its bounce (0.91 m at 12.0);
-// medium ~85 km/h, 1.11 m, 0.50 s; fast unchanged (94, 1.03 m, 0.31 s). A
+// clearance and less topspin (a softer ball), so the ball has peaked and
+// falls through a comfortable 0.9-1.15 m all the way from z 11.55 to 12.5
+// (where you take it from the drill's spot, 12.9, standing still): slow
+// ~76 km/h, 1.14 / 1.05 / 0.90 m at z 11.55 / 12.0 / 12.5, 0.59 s from its
+// bounce to 11.55; medium ~86 km/h, 1.09 / 1.05 / 0.99 m, 0.48 s; fast
+// unchanged (94 km/h, 1.03 / 1.10 m at 11.55 / 12.3, 0.31 s). A
 // random ball never bounces shorter than `minZ` (its second bounce stays
 // behind you). The approach ball (Approach + volley) bounced twice before a
 // player still at the baseline (its second bounce at z 11.8-12.0: nothing to
@@ -104,7 +106,7 @@ export const FEEDS = Object.freeze({
     speed: 17,
     topspin: 1100,
     minZ: 5.6,
-    bySpeed: Object.freeze({ slow: Object.freeze({ z: 6.0, clear: 1.0, topspin: 600 }), medium: Object.freeze({ z: 6.5, clear: 0.8 }), fast: Object.freeze({ z: 8.2, clear: 0.95 }) }),
+    bySpeed: Object.freeze({ slow: Object.freeze({ z: 6.75, clear: 1.1, topspin: 300 }), medium: Object.freeze({ z: 6.75, clear: 0.8, topspin: 900 }), fast: Object.freeze({ z: 8.2, clear: 0.95 }) }),
   }),
   approach: Object.freeze({ x: 1.2, z: 4.6, zMax: 5.8, back: 6.5, speed: 13, topspin: 600, bySpeed: Object.freeze({ slow: Object.freeze({ clear: 1.4 }), medium: Object.freeze({ clear: 1.0 }), fast: Object.freeze({ clear: 0.7 }) }) }),
   // aimed past you, chest high, to your forehand

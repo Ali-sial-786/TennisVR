@@ -78,8 +78,8 @@ forehands ≥ 75 % contact for the weakest cells.
 | the typical novice wins ≥ 35 % | 75 % (21 / 28) | 72 % (21 / 29); the lowest non-skilled player 38 % (250 ms late, σ 120) |
 | the first match lasts 3-8 min | the novice 4.2 min (2.8-4.9) | 4.0 min (2.8-4.8); under 3 min only for players who win it 7-0 / 7-1 (fast and wild swingers, early 200 + wild, seated, left + late: 2.1-2.9 min) |
 | nobody < 50 % contact | ✓ (lowest 77 %) | ✓ (lowest 77 %) |
-| a skilled player: the opponent takes ≥ 15 % | ✗ club player 100 % in the first tiebreak and over 150 points against every opponent; robot 100 % | over 150 points the club player 84 % against the Beginner (✓); its first 7-point tiebreak is still 7-0 (✗, the edge needs 4 points of evidence); the robot 100 % (✗: an oracle, it wins every point on every Play style, Simulation included) |
-| the ball machine's slow forehands ≥ 75 % | ✗ the slow reader 50 % (all others 79-100 %, mean 91.9 %) | ✓ every player 88-100 % (the slow reader 98 %, mean 93.7 %) |
+| a skilled player: the opponent takes ≥ 15 % | ✗ club player 100 % in the first tiebreak and over 150 points against every opponent; robot 100 % | **final pass:** in a first match the club player wins 100 % again on Easy (✗ by design: the edge never touches a first match, see "Final pass" below; Easy is for learning, the answer for an able player is "You're ready for more"); once it has beaten the Beginner, been told and stayed, 91 % against it over 150 points (83 % against Club); the robot 100 % (✗: an oracle, it wins every point on every Play style, Simulation included) |
+| the ball machine's slow forehands ≥ 75 % | ✗ the slow reader 50 % (all others 79-100 %, mean 91.9 %) | ✓ every player 88-100 % (the slow reader 98 %, mean 93.7 %); final pass, the lower slow ball: the weakest cells 87-89 % (4 seeds: wild 20 m/s 87, early 200 + wild 88, fast 12-16 m/s 89), the slow reader 97 %, seated 99 % |
 | lesson steps passed first time | 374 / 384 | 374 / 384 (the 10 others after 1-2 misses: 4 serve steps, 6 rally steps; none ended by "let's move on" or its clock) |
 
 ### The population, after (3 first sessions a player)
@@ -202,6 +202,9 @@ step is this frame's (two lines). **Test:**
 crossing, **35.3 ms before → 50.0 ms after**.
 
 ### 3. Easy is absurd for an able player (src/game/coach.js `edge`, `aimCfg`; src/game/game.js `_humanContact`, one line)
+
+*(Redesigned in the final pass, below: what follows is round 9's first
+version, which switched on from point 4 of a player's very first match.)*
 
 **Cell:** the club player (`SloppyHuman`) won **100 %** of 150 points
 against the Beginner on Easy, and 98-100 % against Club, Pro and Legend; its
@@ -345,6 +348,116 @@ population the novice at 72 / 90 / 120 Hz / 72 + hitches / 90 + hitches made
   the novice on Assisted (0 %: → Easy). On Easy no cell fell under 30 %, so
   the new Easy "help" (the opponent before) is shown by its unit test only.
 
+## Final pass (two reviews of round 9)
+
+### The edge, redesigned (src/game/coach.js `edgeEarned`, `_edgeStep`, `aimCfg`; src/game/game.js `_edgeOk`, `coachEdgeOn`)
+
+**Review:** the edge switched on from point 4 of a player's very first match
+(the reference novice reached 0.5-1.0 in 2 of 3 seeds; an able first-timer
+swinging 13-18 m/s lost 3 of 16 hard swings to it), stayed on while the
+player won 55-69 % (30 points at 60 % kept it at 1), carried across matches
+and opponents, applied in tournaments, was silent and missing from the
+report. The owner's complaint has been "unplayable even on easy": a hidden
+handicap in a first session is not acceptable. **Now:** it may rise only on
+Easy, in an ordinary match (never a tournament, the lesson, the ball machine
+or a serve), against an opponent beaten on Easy, after "You're ready for
+more" for it and a new match against it; then from this match's 10th point
+(≥ 70 % of the last 10 won, ≥ 95 % contact, no help in use; a count of points
+since the reset, so older points never count). It steps down a step every
+point it is not earned (no dead band), to 0 at once under 55 % won, under
+90 % contact or with help in use; it is 0 again at every match start or
+restart, opponent, Play style, mode or tournament change and on "New
+player"; it is capped at 0.5 (your shot keeps at most 12.5 %; a wild
+swipe's blend never looser than the normal one). Visible: one caption
+between points the first time in a match ("You're playing well — Easy is
+helping your aim a little less. For a real test: B / Y › Match ›
+Opponent."), "Aim help: reduced" on the Paused page while it is on, and a
+COACH EDGE row in the report (its highest value and the points its shots
+lost out or in the net). **Rows** (3 seeds; first match a tiebreak, "stayed"
+50 points of a best of three after beating the opponent and being told):
+
+| player | vs | first match: points won, edge | stayed: points won | edge on (points) | its shots out / net |
+| --- | --- | --- | --- | --- | --- |
+| club player (sloppy) | Beginner | 21 / 21 (100 %), 0 | 136 / 150 (91 %) | 64 / 150, max 0.5 | 14 |
+| club player (sloppy) | Club | 21 / 21 (100 %), 0 | 125 / 150 (83 %) | 57 / 150, max 0.5 | 25 |
+| able first-timer (13-18 m/s) | Beginner | 21 / 23 (91 %), 0 | 126 / 150 (84 %) | 45 / 150, max 0.5 | 18 |
+| able first-timer (13-18 m/s) | Club | 21 / 21 (100 %), 0 | 112 / 150 (75 %) | 49 / 150, max 0.5 | 26 |
+| novice | Beginner | 21 / 28 (75 %), 0 | 115 / 150 (77 %) | 28 / 150, max 0.5 | 0 (its swings are under the 13 m/s check) |
+
+The club player again wins nearly everything in a first match on Easy, said
+plainly: Easy is for learning, and for an able player the answer is the
+suggestion to move up ("You're ready for more" came at the end of both its
+first matches), not a hidden handicap. **Tests:** `test/round9Fixes.test.js`
+A (no first match raises it for the club player, the able first-timer and
+the novice, nor a first match against a new opponent; the rise path for a
+player who beat the opponent, was told and stayed, with one caption, the
+Paused line and the report row; the step-down; the resets; never a serve, a
+drill ball, a tournament or the lesson, driven through the game's own paths
+with the edge forced to 0.5 every frame), `test/round9Playability.test.js` 3.
+
+### The ball machine's feeds (src/game/drill.js `FEEDS`)
+
+**Review:** the slow forehand was the highest ball of all, 1.52 m at the
+hitting plane (taken at ~1.33 m: chest / shoulder) on the fallback where
+strugglers are sent; the approach ball bounced twice in front of a baseline
+player (second bounce z 11.84-12.03); the lob ignored the Speed. **Now**
+(speed, bounce, height and time after the bounce at the hitting planes, the
+peak after the bounce, the second bounce; standing eye 1.72 m, seated lifted
+to 1.62 m):
+
+| feed | km/h | bounce z | at z 11.55 | at z 12.0 / 12.5 | peak | 2nd bounce | below the eye standing / seated (at 11.55) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| forehand slow (was) | 73 | 7.00 | 1.52 m, t+0.54 s | – | 1.52 | 15.57 | 0.20 / 0.10 m |
+| forehand slow | 76 | 6.75 | 1.14 m, t+0.59 s | 1.05 / 0.90 m | 1.22 | 14.25 | 0.58 / 0.48 m |
+| forehand medium (was) | 82 | 7.60 | 1.28 m, t+0.41 s | – | 1.30 | 16.45 | 0.44 / 0.34 m |
+| forehand medium | 86 | 6.75 | 1.09 m, t+0.48 s | 1.05 / 0.99 m | 1.10 | 15.26 | 0.63 / 0.53 m |
+| forehand fast (unchanged) | 94 | 8.20 | 1.03 m, t+0.31 s | 1.10 (12.3) | 1.12 | 17.32 | 0.69 / 0.59 m |
+| approach slow / med / fast from the baseline (was) | 61 / 64 / 68 | 4.60 | 0.28-0.34 m, after its 2nd bounce at 11.84-12.03 | – | 1.26-1.56 | 11.84-12.03 | – |
+| approach slow / med / fast from the baseline | 67 / 73 / 80 | 5.80 | 1.13 / 0.99 / 0.88 m, t+0.63-0.78 s | – | 1.08-1.48 | 13.40-13.66 | 0.59-0.84 m |
+| approach, moved up to z 5.4 | 60-70 | 4.60 | (as before) | – | – | – | – |
+| lob slow / med / fast | 63 / 64 / 65 | 8.60 | 2.47 / 2.32 / 2.05 m | – | 2.68 / 2.54 / 2.26 | 16.6-16.9 | (its flight to the bounce 1.98 / 1.90 / 1.75 s; was 1.90 s at every Speed) |
+
+Slow and medium bounce shorter with a lower clearance and less topspin (slow
+300 rpm, medium 900, a softer ball), so the ball has peaked and falls
+through 0.9-1.15 m all the way from z 11.55 to 12.5 (where you take it from
+the drill's spot, 12.9, standing still). A random ball never bounces shorter
+than 5.6 m. The approach ball bounces `back` 6.5 m in front of where you
+stand, between 4.6 and 5.8 m: from the baseline its second bounce is behind
+you; moved up (Auto-move carries you up after your approach shot, to ~5.4
+m) it is the short ball as before. The lob's clearance goes with the Speed
+(4.6 / 4.2 / 3.5 m). Personal bests are kept per pattern AND speed
+(`tennisvr.drillBest.v2`; the old per-pattern bests are dropped silently).
+**Contact** (the population, Auto-move on, after the first match): slow
+forehands, the weakest cells 87-89 % (4 seeds each: wild 20 m/s 87 %, early
+200 + wild 88 %, fast 12-16 m/s 89 %; the same as with the old feed: 86-88
+%), tiny 95 %, the slow reader 97 %, seated and left + seated 99 %; medium:
+76-84 % for the three fast / wild swingers, 87-97 % for the rest. The
+approach ball (Approach + volley, Medium, the novice): carried by Auto-move
+95 % (as before); standing still at the baseline a step to the forehand side
+(no Auto-move) 93-95 % (was 80-95 %; half a step off 33-38 %, was 3-10 %).
+Auto-move does carry you forward in this drill: up to ~5 m from the net
+after your approach shot, where the machine feeds the ball to volley (90-100
+% volleyed). **Not met / noted:** a scripted player standing still half a
+step off the line (x 0.8 m, no Auto-move) reaches the lower slow forehand
+less often than the old chest-high one (40 % vs 70 %): the ball is ~1.1 m to
+its side at hip height, outside the scripted shoulder-centred reach; a step
+to it (x 1.1 m) or Auto-move and it is 98 %. **Tests:**
+`test/round9Fixes.test.js` D, `test/round9Playability.test.js` 1.
+
+### The quick sample after the final pass
+
+`node tools/style-stats.mjs --playability --seeds 3`, one process, stopped
+at its 15-minute budget: 158 first sessions of 53 players (the last cells,
+the compounds and the skilled references, are covered by the rows above and
+the tests). 7 players miss a target, all known: `length` (a first match
+under 3 min, every one a 7-0 / 7-1 win: timing -80 ms σ40, timing 0 σ120,
+seated, left + late, dropout 100-150 ms, wild, fast) and `contact` for the
+two fast / wild swingers (77 / 79 %, as before: section "Cells left as they
+are"). No edge in any first match (the edge needs a beaten opponent and a
+second match against it). The novice: serve 100 %, contact 95 %, points won
+75 %, 4.2 min, ball machine 98 %. The ball machine column: 82-100 % (tiny,
+2 seeds, 82 %; 95 % over 4 seeds in the rows above).
+
 ## The ball machine (task 5)
 
 Slow forehands, 20 balls after the first match (the coach as the match left
@@ -374,11 +487,13 @@ coach) or the ball machine's: `test/assist.test.js`'s pinned `robotRookie`,
 - **The serve:** whether people press the trigger, wait for the float and
   swing up at it; whether a 1 m/s tap or a chest-high push feels like a
   serve when it goes in (here 100 % legal).
-- The **edge**: whether an able player notices their shots starting to go
-  long after winning most points, and reads it as fair; and whether the
-  first match (7-0 for a competent player) feels like a warm-up or a waste.
-- The **ball machine's new slow ball** (73 km/h, a 1.6 m clearance,
-  bouncing 1.2 m shorter): whether it reads as slow and comfortable.
+- The **edge** (final pass: only after beating an opponent, being told
+  "ready for more" and staying): whether an able player reads its caption
+  and the "Aim help: reduced" line as fair; and whether the first match
+  (7-0 for a competent player) feels like a warm-up or a waste.
+- The **ball machine's slow ball** (final pass: 76 km/h, falling through
+  0.9-1.15 m where you take it, ~0.6 s after its bounce): whether it reads
+  as slow and comfortable, standing and seated.
 - **Tracking:** Quest's real dead reckoning during a fast swing (here a
   clean 100-300 ms loss), and 72 / 90 / 120 Hz with real hitches.
 - Comfort of Auto-move's blink, the seated lift, reach for short arms.

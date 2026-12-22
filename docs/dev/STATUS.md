@@ -31,14 +31,51 @@ default tilt matches a real grip; the swing cue's timing for a first-timer;
 whether the text is as readable in the lenses as its angle says; how the
 officials' signals and the ball kid's run read from the baseline.
 
+**Final pass (two reviews of round 9).**
+- *The coach's edge* (Easy helping your aim a little less for a player it no
+  longer challenges) is no longer a hidden handicap in a first session: it
+  may rise only on Easy, in an ordinary match (never a tournament, the
+  lesson, the ball machine or a serve), against an opponent you have beaten
+  on Easy, after "You're ready for more" for it and a new match against it
+  anyway, and only from this match's 10th point (≥ 70 % won, ≥ 95 %
+  contact, no help in use); it goes down a step every point it is not earned
+  (to 0 under 55 % or 90 %), is 0 again at every match start and opponent,
+  Play style, mode or tournament change and on "New player", is capped at
+  half of round 9's (your shot keeps at most 12.5 %), says so once a match
+  in a caption and on the Paused page ("Aim help: reduced"), and is in the
+  report (COACH EDGE row: its highest value, the points its shots lost out
+  or in the net). In a first match the club player again wins nearly every
+  point on Easy: Easy is for learning; the answer for an able player is the
+  suggestion to move up.
+- The coach's suggestions name the button (*B / Y › …*); a tournament no
+  longer uses up the session's one "want more help" suggestion.
+- The ball machine's Slow and Medium balls are taken at 0.9-1.15 m (Slow was
+  the highest ball, 1.52 m); the approach ball is playable from the
+  baseline; the lob follows the Speed; bests are kept per pattern and speed
+  (`tennisvr.drillBest.v2`).
+- The end screen fits +15° to -25° (8 stat rows, the actions under the
+  score, the advice wrapped); the set-break card stays under the far server
+  and goes when they toss; no instruction-size note over the lesson; the
+  menu draws over confetti; the trophy table follows a hand change.
+- Audio: the cue tick and the drill's chime no longer take HRTF voices; a
+  contact or bounce always gets one (the oldest non-contact voice, a 5 ms
+  ramp); the stands ahead and behind differ again (a gain and a lowpass by
+  facing).
+- The venue's vertex shader uses 95 of the 256 uniform vectors GL ES 3.0
+  guarantees (tested ≤ 200); if it ever fails to link, the officials become
+  statues and the report says "GL officials static".
+- `tools/dist-check.mjs` checks the built site under `/TennisVR/` (as GitHub
+  Pages serves it); the build uses Rolldown's `codeSplitting`.
+
 **Known issues.** The far scoreboard's names and digits are 0.65-0.85° from
 the near baseline (the score caption before each serve repeats them at
-1.56°); the coach's suggestions still say "Menu › …" where the rest of the
-game says "B / Y › …"; the first-person shadows are two meshes (a merge is
-left for later); a ball kid's run is skipped when the pause after the point
-is too short (by design: play never waits for it); the kneeling kid's legs
-swing rigidly in the run (no new geometry); see each round's "still open"
-lines below for the rest.
+1.56°); the first-person shadows are two meshes (a merge is left for later);
+a ball kid's run is skipped when the pause after the point is too short (by
+design: play never waits for it); the kneeling kid's legs swing rigidly in
+the run (no new geometry); a scripted player standing still half a step off
+the ball machine's line (no Auto-move, no step) reaches the lower slow ball
+less often than the old chest-high one (a step to the ball, or Auto-move,
+and it is 98 %); see each round's "still open" lines below for the rest.
 
 ## Verified
 

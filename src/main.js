@@ -74,6 +74,7 @@ import * as THREE from 'three';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { NEAR, FAR } from './core/constants.js';
 import { createWorld } from './world/world.js';
+import { venueLinked } from './world/stadium.js';
 import { applyGrade } from './world/grade.js';
 import { XRInput, HAPTIC } from './player/xrInput.js';
 import { ControllerWatch, PauseHold } from './player/controllerWatch.js';
@@ -107,7 +108,7 @@ import { venueSetter } from './app/venue.js';
 const OLD_DRILL_BEST_KEY = 'tennisvr.drillBest';
 import { HumanShell, ROOM } from './game/humanShell.js';
 import { RobotHuman } from './game/robotHuman.js';
-import { Presenter } from './game/presenter.js';
+import { Presenter, moreStatsRows } from './game/presenter.js';
 import { BroadcastCamera, HeadCamera } from './game/broadcastCamera.js';
 import { FakeXR } from './app/fakeXR.js';
 import { ScoreBug } from './app/scoreBug.js';
@@ -322,6 +323,8 @@ function sessionReport() {
   sessionStats.flush(errors, xrShell.floorAdjusted);
   const r = buildReport(diag.snapshot());
   r.gfx = graphicsLine(); // (the Details' last line, as on the landing page)
+  // (round 9 final) the match stats the end screen leaves out (at most 8 rows there): on the Details
+  if (presenter && presenter.match && game && game.mode === 'match' && presenter.match.near.points + presenter.match.far.points > 0) r.rows.push(...moreStatsRows(presenter.match.rows()));
   return r;
 }
 
@@ -1331,6 +1334,9 @@ function rebuildWorld(quality) {
   if (board) world.scoreboard.add(board);
   if (speed) world.speedBoard.add(speed);
   if (presenter) presenter.world = world;
+  // (round 9 final) the officials' fallback carries over to the new venue; else its program is checked again
+  if (diag.value('gl.officialsFallback')) world.setOfficialsStatic();
+  else venueChecked = false;
   applyTimeExtras();
   venueQuality = quality;
   if (window.__tvr) window.__tvr.world = world;
@@ -1426,6 +1432,24 @@ function warmGPU(spread = false) {
 // 'sessionstart', before the session's first frame (finishWarm).
 let warmQueue = null; // { list, i } textures still to upload, or null
 let shadersPending = false; // the startup warm-up's programs are still compiling (nothing is drawn yet)
+
+// (round 9 final) The venue's vertex shader carries the officials' four rig arrays (68 uniform vectors,
+// 95 in all: test/round9Fixes.test.js G keeps it <= 200 of the 256 GL ES 3.0 guarantees). Once its
+// program exists (after the warm-up's compile), ask once whether it linked; if not, the officials go
+// back to statues (a program without the arrays: world.setOfficialsStatic) and the report says so
+// (gl.officialsFallback): the venue never vanishes. (?officialsFallback forces it, tools/dist-check.mjs.)
+let venueChecked = false;
+function checkVenueShader() {
+  if (venueChecked || !world || !world.venueMaterial) return;
+  let ok = venueLinked(renderer, world.venueMaterial);
+  if (ok === null) return; // not compiled yet
+  venueChecked = true;
+  if (params.has('officialsFallback')) ok = false;
+  if (ok) return;
+  world.setOfficialsStatic();
+  diag.set('gl.officialsFallback', 1);
+  console.warn('[TennisVR] the venue shader did not link: the officials stay still (gl.officialsFallback)');
+}
 const WARM_MS = 6; // upload budget per 2D frame
 function pumpWarm() {
   const q = warmQueue;
@@ -1912,6 +1936,7 @@ function onFrame(timeMs, frame) {
   }
   if (errors.count !== lastErrorCount) noteErrors();
   if (errors.logicStreak >= ERROR_RESTART.frames) recoverFromErrors();
+  if (!venueChecked && !shadersPending) checkVenueShader();
   const r0 = frameR0;
   if (PROF) profFrame(frame, f0, r0);
   const info = renderer.info;

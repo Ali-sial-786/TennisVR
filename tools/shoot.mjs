@@ -379,7 +379,8 @@ const SCENARIOS = {
         t.fake.headPitch = 0;
         t.resume();
       });
-      await waitFor(page, `(t) => t.presenter.callout.current && t.presenter.callout.current.text === 'A / X: another round' && t.presenter.callout.material.opacity > 0.95`, 20000);
+      // (round 8: the note is "Trigger or A / X: another round", presenter.js DRILL_AGAIN_NOTE: the trigger is the OK of every waiting card)
+      await waitFor(page, `(t) => t.presenter.callout.current && /^(Trigger or )?A \/ X: another round$/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.95`, 20000);
       await page.evaluate(() => window.__tvr.freeze('again'));
       await page.waitForTimeout(400);
       await shot(page, 'drill-fakexr-round-over-note');

@@ -2353,6 +2353,7 @@ function storeCoach() {
 
 function onSessionEnd() {
   warmup.stop('exit');
+  presenter.callout.clear(true); // (round 8 integration: a notice still waiting is for the headset: its flag stays due for the next session)
   practiseFirst = false;
   presenter.practiseFirst = false;
   // a tournament match ends with the session (the record is already kept: it starts again at 0-0 next time);

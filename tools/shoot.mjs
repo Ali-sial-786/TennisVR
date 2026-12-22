@@ -922,7 +922,8 @@ const SCENARIOS = {
       const notice = t.presenter.callout.current ? t.presenter.callout.current.text : '';
       // (round 8 integration: "once per device" is stored once the notice has been up its whole time)
       await new Promise((res) => setTimeout(res, 300));
-      for (let k = 0; k < 40 && t.presenter.callout.pending('Graphics adjusted'); k++) await new Promise((res) => setTimeout(res, 500));
+      // (no XR frame loop runs in this synthetic session: the slot is aged here, as the headset's frames would)
+      for (let k = 0; k < 72 * 10 && t.presenter.callout.pending('Graphics adjusted'); k++) t.presenter.callout.update(1 / 72, t.camera, false);
       const world0 = t.world;
       xr.dispatchEvent({ type: 'sessionend' });
       await new Promise((res) => setTimeout(res, 300));
@@ -971,8 +972,9 @@ const SCENARIOS = {
   async hawkeye(browser) {
     const runs = [
       // (round 8 integration: since round 7's opponent changes seed 6's first close call comes ~19 points in
-      // (~420 s of play: past the wait at speed 4 on a software-GL machine); seed 7 has one in its first points)
-      { name: 'flat', url: '/?nopanel&debug&seed=7&speed=8&matchLength=one', xr: false },
+      // (~420 s of play: past the wait at speed 4 on a software-GL machine); seed 7 has one in its first points;
+      // speed 4 kept: at 8 the presenter's trail missed the challenged flight, "no recorded flight")
+      { name: 'flat', url: '/?nopanel&debug&seed=7&speed=4&matchLength=one', xr: false },
       { name: 'xr', url: '/?nopanel&debug&fakexr=1&seed=4&matchLength=one', xr: true },
     ];
     for (const run of runs) {
@@ -1753,26 +1755,28 @@ const SCENARIOS = {
     const fin = await page.evaluate(() => ({ time: window.__tvr.world.time, fmt: window.__tvr.game.format, gracious: window.__tvr.game.opts.gracious }));
     const calls0 = await page.evaluate(() => window.__tvr.stats.calls);
     await decide('near');
-    await waitFor(page, `(t) => t.presenter.ceremonyActive && t.presenter._ceremony.n >= 3 && t.presenter.callout.material.opacity > 0.9`, FAKE_WAIT);
+    // (round 8, the art pass: round 7's gold sparks (bursts counted in _ceremony.n) are now the cup on its
+    // table and the confetti, src/world/ceremony.js: two draws while it lasts; the confetti well under way here)
+    await waitFor(page, `(t) => t.presenter.ceremonyActive && t.presenter._ceremony.t >= 1.5 && t.presenter.callout.material.opacity > 0.9`, FAKE_WAIT);
     await page.evaluate(() => window.__tvr.freeze('ceremony'));
     await page.waitForTimeout(300);
-    // the ceremony's cost on this very frame: the sparks shown vs hidden
+    // the ceremony's cost on this very frame: the cup and the confetti shown vs hidden
     const dcs = await page.evaluate(async () => {
       const t = window.__tvr;
-      const s = t.presenter.sparks.mesh;
+      const objs = t.presenter.ceremony.objects;
       const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       await frame();
       const on = t.stats.calls;
-      s.visible = false;
+      for (const o of objs) o.visible = false;
       await frame();
       const off = t.stats.calls;
-      s.visible = true;
+      for (const o of objs) o.visible = true;
       await frame();
       return { on, off };
     });
     const calls1 = dcs.on;
-    if (dcs.on - dcs.off !== 1) failures.push(`tournament: the sparks cost ${dcs.on - dcs.off} draw calls (wanted 1)`);
-    notes.push(`tournament: draw calls on the ceremony's frame: sparks on ${dcs.on}, off ${dcs.off}`);
+    if (dcs.on - dcs.off !== 2) failures.push(`tournament: the cup and the confetti cost ${dcs.on - dcs.off} draw calls (wanted 2)`);
+    notes.push(`tournament: draw calls on the ceremony's frame: cup and confetti on ${dcs.on}, off ${dcs.off}`);
     await shot(page, 'tour-9-trophy-moment');
     await flat('tour-9-champion-end-flat', 'final');
     // the sparks without the card in front of them
@@ -1782,7 +1786,7 @@ const SCENARIOS = {
     });
     await page.waitForTimeout(300);
     await shot(page, 'tour-9b-sparks');
-    const cer = await page.evaluate(() => ({ sparks: window.__tvr.presenter.sparks.mesh.visible, reaction: window.__tvr.game.far.pose.reaction, trophies: window.__tvr.tour.record.trophies, stored: localStorage.getItem('tennisvr.tournament') }));
+    const cer = await page.evaluate(() => ({ sparks: window.__tvr.presenter.ceremony.confetti.visible && window.__tvr.presenter.ceremony.trophy.visible, reaction: window.__tvr.game.far.pose.reaction, trophies: window.__tvr.tour.record.trophies, stored: localStorage.getItem('tennisvr.tournament') }));
     notes.push(`tournament: the final ${JSON.stringify(fin)}; ceremony ${JSON.stringify({ sparks: cer.sparks, reaction: cer.reaction })}; draw calls before the final point ${calls0}, in the ceremony ${calls1}; trophies ${JSON.stringify(cer.trophies)}`);
     if (!cer.sparks || cer.reaction !== 'apology' || !(cer.trophies.city && cer.trophies.city.count === 1)) failures.push(`tournament: the trophy moment ${JSON.stringify(cer)}`);
     if (cer.stored !== null) failures.push('tournament: fake XR wrote the real record');

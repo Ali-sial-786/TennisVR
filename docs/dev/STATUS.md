@@ -1818,7 +1818,8 @@ checked against the ITF rulebook or the Fast4 rules.
   re-optimisation after polymorphic deopts at a point's start (a JIT warm-up
   on the 2D page would cover it). Fingerprints and outcomes unchanged.
 - **Draws** (emulator, stereo, the play scenario's match): a rally frame
-  36.2 → **32.2** on average, max 42 → **38** (usual 32-34). The far
+  36.2 → **32.2** on average, max 42 → **38** (32-34 usually, 36 in 6 %
+  of rally frames, 38 in under 1 %). The far
   player's blob, your blob and your racket's shadow are one mesh and one
   draw (`ShadowQuads`, an atlas with night's cross). 0 shader links and no
   upload ≥ 16 KB in play other than the speed display's allowed one.

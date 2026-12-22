@@ -200,6 +200,11 @@ shadow, bounce marks, your racket, both hands, the far player and racket,
 the comfort vignette (21 objects, x2 eyes). Between points the extra ones are
 the callout, the ball's streak and the spawn fade.
 
+The emulator's own `play` scenario (`tools/xr-emu.mjs --only play`, this
+tree, 3 simulated minutes, 10 points): **32 draw calls (range 26-38)**, round 8:
+36 (28-42); 29 shader programs, 0 linked during play; the only uploads in a
+live rally the speed display's (38, all with the ball going away).
+
 **Merged**: the three shadows on the court are one mesh now
 (`src/world/playerShadow.js` `ShadowQuads`): three quads, one 128 x 128 atlas
 (the racket's 64 x 128 alpha, the round blob and night's four-lobe cross,

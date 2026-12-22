@@ -22,8 +22,11 @@
 // clear window is centred on each eye's own optical axis (ndc (-P20, -P21),
 // not the viewport centre), which is what makes the two eyes' rings fuse at
 // infinity. The overlays are frustumCulled = false, depthTest / depthWrite
-// off, transparent with renderOrder 9990 / 9999, so they draw last in each
-// eye (after the menu at 990 and callouts at 999) and never touch depth.
+// off and transparent, and never touch depth. Round 9 (docs/dev/reports/ui.md
+// "Render order"): the vignette draws at OVERLAY_ORDER.vignette (950), after
+// the captions, cards and the lesson's panel (898-906) and BEFORE the menu
+// (990, depth-tested, so the menu covers it), the laser and its cursor
+// (991-992); the fade to black at OVERLAY_ORDER.fade (9999), over everything.
 //
 // Round 8 (docs/dev/reports/vr.md, "Round 8: real-device hardening"): the
 // vignette also closes in on motion you did not make yourself (`carried`:
@@ -129,6 +132,9 @@ function overlayMaterial(opts) {
   });
 }
 
+// The overlays' place in the transparent pass (see the header).
+export const OVERLAY_ORDER = Object.freeze({ vignette: 950, fade: 9999 });
+
 function overlayMesh(geometry, material, renderOrder) {
   const m = new THREE.Mesh(geometry, material);
   m.frustumCulled = false;
@@ -175,7 +181,7 @@ export class Vignette {
       vertexShader: vignetteVert,
       fragmentShader: vignetteFrag,
     });
-    this.mesh = overlayMesh(ringGeometry(), this.material, 9990);
+    this.mesh = overlayMesh(ringGeometry(), this.material, OVERLAY_ORDER.vignette);
     this.mesh.name = 'comfort-vignette';
     if (camera) camera.add(this.mesh);
   }
@@ -334,7 +340,7 @@ export class FadeScreen {
       vertexShader: fadeVert,
       fragmentShader: fadeFrag,
     });
-    this.mesh = overlayMesh(g, this.material, 9999);
+    this.mesh = overlayMesh(g, this.material, OVERLAY_ORDER.fade);
     this.mesh.name = 'comfort-fade';
     if (camera) camera.add(this.mesh);
     this.opacity = 0;

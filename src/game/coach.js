@@ -40,10 +40,38 @@
 //           than `toss.minDist`, never less than `toss.minFore` in front,
 //           and its apex never more than `toss.maxDeg` above the horizon
 //           (in view); a float moved down drops that much lower too.
+//   edge    (Easy, round 9 final pass, docs/dev/reports/playability.md) the
+//           other way, for a player Easy no longer challenges, and only one
+//           who has shown it AND chosen to stay: it may rise only on Easy, in
+//           an ordinary match (never a tournament, a lesson, the ball machine,
+//           a serve), against an opponent you have already beaten on Easy,
+//           after the coach said "You're ready for more" for that opponent
+//           and you started another match against it anyway (edgeEarned);
+//           then over the last `edge.points` points OF THIS MATCH (a count of
+//           points since the last reset: older points never count), won >=
+//           `edge.won` with contact >= `edge.contact` and no help in use
+//           (zone and pace at 1): `edge.step` up, to at most `edge.max`.
+//           Whenever that fails it steps down (no dead band): a step a
+//           point, straight to 0 under `edge.keep` won, under
+//           `edge.easeContact` contact or with help in use. 0 and the
+//           window restarted at every match start (matchStart), opponent or
+//           Play style change, mode change (lesson, drill), tournament, "New
+//           player" (edgeReset). Your groundstrokes then keep
+//           `edge.strength` x edge of your own shot (Assisted's way, a
+//           hard swing's error can cost the point: `edge.check`; a wild
+//           swipe's blend never looser than the normal one: `edge.wild`),
+//           inside a narrower margin. Visible (game.js: one caption between
+//           points the first time in a match, "Aim help: reduced" on the
+//           Paused page) and in the session report (coach.edge,
+//           coach.edgeOut); never stored, each session starts at 0.
 //   suggest after a game: won >= `up.won` of the last `points` points with
 //           contact >= `up.contact` -> "You're ready for more"; won <
 //           `down.won` with contact < `down.contact` on a harder style ->
 //           the easier one. Once per session each, never automatic.
+//           Round 9: at a match's end from `matchPoints` points (the first
+//           tiebreak); "more" at won >= 0.65, "help" at won < 0.3; on Easy
+//           against Club and up, "help" is the opponent before (in a
+//           tournament nothing: game.js).
 //           Round 8: on Easy "more" is the next opponent (Beginner -> Club
 //           -> Pro -> Legend; in a tournament the next event, game.js), not
 //           Assisted: on Assisted a novice wins ~3 % of points and Auto-move
@@ -82,9 +110,13 @@ export const COACH = Object.freeze({
   // the float's spot (m from the Play style's: to the racket side, up, forward): see the header
   // (down to shoulder height, 0.45 m: a sidearm swing's; up as far as the view allows)
   toss: { gain: 0.5, n: 3, box: [[-0.35, 0.35], [-0.45, 0.35], [-0.25, 0.25]], minDist: 0.45, minFore: 0.15, maxDeg: 29.5, minFloor: 0.45 },
+  // (round 9) the edge: see the header. strength / margin are at edge 1 (Assisted's aim, assist.js
+  // ASSIST.full.aim); the final pass caps it at `max` (half of round 9's: your shot keeps at most 12.5 %)
+  edge: { points: 10, won: 0.7, contact: 0.95, keep: 0.55, easeContact: 0.9, step: 0.25, max: 0.5, strength: 0.25, margin: [0.9, 0.5], check: 13, wild: 0.9 },
   points: 30,
-  up: { won: 0.7, contact: 0.9 },
-  down: { won: 0.2, contact: 0.6 },
+  matchPoints: 7, // (round 9) at a match's end, from this many points (a first tiebreak: 7 or more; it never had 30)
+  up: { won: 0.65, contact: 0.9 }, // (round 9: was 0.7)
+  down: { won: 0.3, contact: 0.95 }, // (round 9: was 0.2 / 0.6: a player losing 7 points in 10 wants help unless it returns nearly every ball)
   decay: 0.3, // of the way back to neutral, each new session
   version: 2,
   storageKey: 'tennisvr.coach',
@@ -118,6 +150,11 @@ export class Coach {
     this._sortT = new Float64Array(COACH.toss.n);
     this.suggested = { up: false, down: false };
     this.beaten = { easy: -1, full: -1 }; // (round 8) per Play style, the hardest opponent beaten (LEVELS index; -1: none)
+    // (round 9 final) the edge's permission: "ready for more" shown against this opponent ('' none), at this match count
+    this._upFor = '';
+    this._upAt = -1;
+    this._matches = 0; // match starts this session (matchStart)
+    this._edgeN = 0; // points since the edge's last reset (its window counts only these)
     // the derived tables, mutated in place (never re-created)
     this._contact = {};
     this._contactBase = null;
@@ -125,6 +162,10 @@ export class Coach {
     this._hang = {};
     this._hangBase = null;
     this._hangVer = -1;
+    this._aimCfg = {}; // (round 9: the edge's) the Play style's table with its aim replaced ...
+    this._aim = {}; // ... by this
+    this._aimBase = null;
+    this._aimEdge = -1;
     this.version = 0; // bumps whenever shift / widen / serve change (the derived tables follow)
     this.reset();
   }
@@ -154,6 +195,8 @@ export class Coach {
     this._autoL = -1;
     this._autoArr = 0;
     this._autoN = 0;
+    this.edge = 0; // (round 9) see the header
+    this._edgeN = 0;
     this.toss.fill(0);
     this._nSpot = 0;
     this._iSpot = 0;
@@ -164,7 +207,32 @@ export class Coach {
   resetAll() {
     this._neutral();
     this.beaten.easy = this.beaten.full = -1;
+    this._upFor = '';
+    this._upAt = -1;
     this.reset();
+  }
+
+  // (round 9 final) The edge back to 0 and its window restarted (an
+  // opponent, Play style or mode change, a tournament, a lesson, the ball machine).
+  edgeReset() {
+    this._edgeN = 0;
+    if (this.edge === 0) return;
+    this.edge = 0;
+    this.version++;
+  }
+
+  // A match (or practice session) starts: the edge back to 0, its window restarted.
+  matchStart() {
+    this._matches++;
+    this.edgeReset();
+  }
+
+  // May the edge rise against `difficulty` on Easy? Only once you have beaten
+  // it on Easy, been told "You're ready for more" for it, and started another
+  // match against it since (the caller checks Easy, an ordinary match, no tournament).
+  edgeEarned(difficulty) {
+    const L = LEVELS.indexOf(difficulty);
+    return L >= 0 && this.beaten.easy >= L && this._upFor === difficulty && this._matches > this._upAt;
   }
 
   // A match over (round 8): won against `difficulty` on Play style `style`.
@@ -381,8 +449,9 @@ export class Coach {
     this._ptHits = 0;
   }
 
-  // A point is over (won: you won it).
-  notePoint(won) {
+  // A point is over (won: you won it). edgeOk: the edge may rise in this
+  // match (game.js: Easy, an ordinary match, no tournament, edgeEarned).
+  notePoint(won, edgeOk = false) {
     const N = COACH.points;
     this._pw[this._iPt] = won ? 1 : 0;
     this._pb[this._iPt] = Math.min(65535, this._ptBalls);
@@ -391,15 +460,49 @@ export class Coach {
     if (this._nPt < N) this._nPt++;
     this._ptBalls = 0;
     this._ptHits = 0;
+    this._edgeN++;
+    this._edgeStep(edgeOk);
+  }
+
+  // (round 9) The edge after a point: over the last edge.points points of
+  // this match (see the header). ok: it may rise here (notePoint).
+  _edgeStep(ok) {
+    const E = COACH.edge;
+    const N = COACH.points;
+    const n = Math.min(this._edgeN, this._nPt, E.points);
+    let won = 0;
+    let balls = 0;
+    let hits = 0;
+    for (let k = 1; k <= n; k++) {
+      const i = (this._iPt - k + N) % N;
+      won += this._pw[i];
+      balls += this._pb[i];
+      hits += this._ph[i];
+    }
+    const w = n > 0 ? won / n : 0;
+    const c = balls > 0 ? hits / balls : 1;
+    const help = this.widen > 1 + 1e-9 || this.pace < 0.995;
+    const old = this.edge;
+    if (ok && n >= E.points && w >= E.won && c >= E.contact && !help) this.edge = Math.min(E.max, this.edge + E.step);
+    else if (this.edge > 0) {
+      // (no dead band) a step down a point, straight to 0 when it is clearly not earned
+      if (!ok || help || w < E.keep || c < E.easeContact) this.edge = 0;
+      else this.edge = Math.max(0, this.edge - E.step);
+    }
+    if (this.edge < 1e-9) this.edge = 0;
+    if (this.edge !== old) this.version++;
   }
 
   // After a game: a suggestion to move up or down, once a session each, or
   // null. ctx: {style, difficulty, matchOver} (matchOver: that game ended the
   // match, and the menu's first page offers the next opponent; mid-match the
   // opponent is on the Match page). Returns {dir: 'up' | 'down', key, sub, style?, difficulty?}.
+  // ctx.tournament (round 9 final): in a tournament an opponent is no
+  // suggestion (a level up is the next event, ctx.nextEvent, game.js; none:
+  // nothing); a suggestion not shown is not used up.
   afterGame(ctx) {
     const C = COACH;
-    if (this._nPt < C.points) return null;
+    if (this._nPt < (ctx.matchOver ? C.matchPoints : C.points)) return null;
     let won = 0;
     let balls = 0;
     let hits = 0;
@@ -411,27 +514,43 @@ export class Coach {
     const w = won / this._nPt;
     const c = balls > 0 ? hits / balls : 1;
     const style = ctx.style;
+    const shown = (s) => !(ctx.tournament && s.difficulty && !(s.dir === 'up' && ctx.nextEvent));
     if (!this.suggested.up && w >= C.up.won && c >= C.up.contact) {
       const i = COACH_STYLES.indexOf(style);
       const L = LEVELS.indexOf(ctx.difficulty);
+      let s = null;
       // (round 8) Easy: Assisted only once Pro is beaten on Easy and you are playing Pro or Legend; else the next opponent
-      if (style === 'easy' && this.beaten.easy >= PRO && (L >= PRO || L < 0)) {
-        this.suggested.up = true;
-        return { dir: 'up', style: 'full', key: ASSISTED_SUGGESTION.key, sub: ASSISTED_SUGGESTION.sub };
-      }
-      if (i >= 0 && L >= 0 && L < LEVELS.length - 1) {
-        this.suggested.up = true;
+      if (style === 'easy' && this.beaten.easy >= PRO && (L >= PRO || L < 0)) s = { dir: 'up', style: 'full', key: ASSISTED_SUGGESTION.key, sub: ASSISTED_SUGGESTION.sub };
+      else if (i >= 0 && L >= 0 && L < LEVELS.length - 1) {
         const next = LEVELS[L + 1];
         const where = ctx.matchOver ? 'Next opponent' : 'Match › Opponent';
-        return { dir: 'up', difficulty: next, key: `Menu › ${where} › ${LEVEL_LABEL[next]}`, sub: "You're ready for more" };
+        s = { dir: 'up', difficulty: next, key: `B / Y › ${where} › ${LEVEL_LABEL[next]}`, sub: "You're ready for more" };
+      }
+      if (s && shown(s)) {
+        this.suggested.up = true;
+        // (round 9 final) the edge's permission: told against this opponent (edgeEarned)
+        if (!ctx.tournament && L >= 0) {
+          this._upFor = ctx.difficulty;
+          this._upAt = this._matches;
+        }
+        return s;
       }
     }
     if (!this.suggested.down && w < C.down.won && c < C.down.contact) {
       const i = COACH_STYLES.indexOf(style);
-      const easier = i > 0 ? COACH_STYLES[i - 1] : style === 'light' || style === 'off' ? 'full' : null;
-      if (easier) {
+      const L = LEVELS.indexOf(ctx.difficulty);
+      let s = null;
+      if (style === 'easy' && L > 0) {
+        // (round 9) Easy: the opponent before
+        const prev = LEVELS[L - 1];
+        s = { dir: 'down', difficulty: prev, key: `B / Y › Match › Opponent › ${LEVEL_LABEL[prev]}`, sub: 'Want more help? Try' };
+      } else {
+        const easier = i > 0 ? COACH_STYLES[i - 1] : style === 'light' || style === 'off' ? 'full' : null;
+        if (easier) s = { dir: 'down', style: easier, key: `B / Y › Play style › ${STYLE_LABEL[easier]}`, sub: 'Want more help? Try' };
+      }
+      if (s && shown(s)) {
         this.suggested.down = true;
-        return { dir: 'down', style: easier, key: `Menu › Play style › ${STYLE_LABEL[easier]}`, sub: 'Want more help? Try' };
+        return s;
       }
     }
     return null;
@@ -477,6 +596,26 @@ export class Coach {
     this._contactBase = base;
     this._contactVer = this.version;
     return c;
+  }
+
+  // (round 9) Easy's table with the edge's aim (see the header): base itself
+  // while the edge is 0, else the same object every time, refreshed when
+  // the edge changes. base: ASSIST.easy (the whole Play style table).
+  aimCfg(base) {
+    const e = Math.min(this.edge, COACH.edge.max);
+    if (!(e > 0) || !base || !base.aim) return base;
+    if (this._aimBase === base && this._aimEdge === e) return this._aimCfg;
+    const E = COACH.edge;
+    const a = Object.assign(this._aim, base.aim);
+    a.strength = 1 - E.strength * e;
+    a.margin = E.margin[0] + (E.margin[1] - E.margin[0]) * e;
+    a.check = E.check;
+    a.wild = Math.max(E.wild, a.strength); // (a wild swipe's one blend: never looser than the normal one)
+    Object.assign(this._aimCfg, base);
+    this._aimCfg.aim = a;
+    this._aimBase = base;
+    this._aimEdge = e;
+    return this._aimCfg;
   }
 
   // Easy's floating toss with the coach's serve level (the same object every time).

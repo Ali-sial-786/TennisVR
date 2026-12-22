@@ -166,7 +166,7 @@ const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this cl
 const _assistOut = makeAssistOut();
 
 // The ball machine's round is over: what the board says until you choose (A / X, or the menu).
-export const DRILL_AGAIN = 'A / X: another round · Menu › Match › Pattern'; // (round 8 integration: the menu path as the menu has it)
+export const DRILL_AGAIN = 'A / X: another round · B / Y › Match › Pattern'; // (round 8 integration: the menu path as the menu has it)
 
 // Approach + volley with you still back (drill.js volleyFrom): an instruction, then another approach ball.
 export const MOVE_UP = Object.freeze({ text: 'Move up to the net', sub: 'Then volley the next ball before it bounces' });
@@ -179,7 +179,7 @@ export const TOSS_PROMPT = Object.freeze({
   after: 8,
   every: 8,
   seconds: 4,
-  easy: 'To serve: press either trigger (your index finger)',
+  easy: 'To serve: pull either trigger (your index finger)',
   sim: 'To serve: hold the ball-hand trigger, lift, let go',
   fromSide: 0.22,
   fromBelow: 0.45,
@@ -221,6 +221,12 @@ export const LANDING_BUDGET = 20;
 // stopping `slack` m short; round 5b).
 // (round 8) Is a ball state finite (position, velocity, spin)?
 const finiteBall = (st) => Number.isFinite(st.position.x + st.position.y + st.position.z + st.velocity.x + st.velocity.y + st.velocity.z + st.spin.x + st.spin.y + st.spin.z);
+// (round 9 final) the coach's edge coming on (coach.js): said once a match, between points
+export const EDGE_NOTICE = Object.freeze({
+  text: "You're playing well — Easy is helping your aim a little less. For a real test: B / Y › Match › Opponent.",
+  sub: "You're playing well — Easy is helping your aim a little less",
+  key: 'For a real test: B / Y › Match › Opponent',
+});
 export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.0, accel: 20, jerk: 400, slack: 0.2 /* = humanShell AUTO_MOVE speedMax, accelMax, jerkMax, slack (no import: a cycle; round 8: 3 m/s, short ramps) */, react: 0.15 });
 const _cp = new THREE.Vector3();
 const _cv = new THREE.Vector3();
@@ -390,6 +396,7 @@ export class TennisGame {
       this.assist = assistLevel(s.assist);
       this.assistCfg = assistConfig(this.assist);
       this.coach.setStyle(this.assist);
+      this._edgeReset(); // (round 9 final: a Play style change, the coach's edge back to 0)
       if (!this.assistCfg) this._landingOff();
       this.easy.resetBall();
       if (this._hang.phase !== 'off') this._hangEnd(); // a hanging toss falls as a normal ball
@@ -416,6 +423,7 @@ export class TennisGame {
     if (s.difficulty !== undefined && s.difficulty !== this.difficulty) {
       this.difficulty = s.difficulty;
       this.far.setSkill?.(s.difficulty);
+      this._edgeReset(); // (round 9 final: another opponent, the coach's edge back to 0)
       if (this.nearIsHuman && !this.opts.names) {
         const who = playerNames({ nearIsHuman: true, difficulty: s.difficulty });
         this.names = who.board;
@@ -463,8 +471,39 @@ export class TennisGame {
   // and its help (the window, the zone, the feed's pace) is the Play style's from now.
   resetCoach() {
     this.coach.resetAll();
+    this._edgeReset();
     this._coachPace();
     if (this.coachActive) this._coachDiag();
+  }
+
+  // (main.js) The coach of the game this one replaces mid-session (a
+  // tournament match starting or ending): it carries on with what it
+  // learned, its edge back to 0 (a new match, maybe a tournament's).
+  useCoach(coach) {
+    this.coach = coach;
+    coach.setStyle(this.assist);
+    coach.matchStart();
+    this._edgeTold = false;
+    this.configure({}); // (the feed's pace from the coach it now has)
+    if (this.coachActive) this._coachDiag();
+  }
+
+  // (round 9 final) May the coach's edge rise in this match? Easy, an
+  // ordinary match (never a tournament: its opponents are a real test), the
+  // coach on, and an opponent you have beaten, were told "You're ready for
+  // more" about and chose to play again (coach.js edgeEarned).
+  get _edgeOk() {
+    return this.coachActive && this.assist === 'easy' && this.mode === 'match' && !this.opts.tournament && this.coach.edgeEarned(this.difficulty);
+  }
+
+  // Is the edge on now (it shapes a groundstroke you hit in this match)? (the Paused page's status, main.js)
+  get coachEdgeOn() {
+    return this.coach.edge > 0 && this.coachActive && this.assist === 'easy' && this.mode === 'match' && !this.opts.tournament;
+  }
+
+  _edgeReset() {
+    this.coach.edgeReset();
+    this._edgeTold = false;
   }
 
   // Serve practice's targets on or off (the warm-up's serve step: off; the
@@ -502,6 +541,8 @@ export class TennisGame {
     diag.set('coach.pace', Math.round(this._feedPace * 100) / 100);
     diag.set('coach.serve', c.serveLevel);
     diag.set('coach.tossCm', Math.round(Math.hypot(c.toss[0], c.toss[1], c.toss[2]) * 100)); // the float moved this far toward your swing
+    // (round 9 final) the edge (0 .. COACH.edge.max): the session's highest (it is 0 again at every match start)
+    if (c.edge > 0 || diag.value('coach.edge') === undefined) diag.set('coach.edge', Math.max(Math.round(c.edge * 100) / 100, Number(diag.value('coach.edge')) || 0));
   }
 
   // Easy's floating toss table (the coach may slow it after unhit tosses).
@@ -549,6 +590,10 @@ export class TennisGame {
     // point in progress (its balls) is no point (round 6 review)
     this._timing.reset();
     this.coach.clearPoint();
+    // (round 9 final) every match start, restart, mode change: the coach's edge back to 0, its window restarted
+    this.coach.matchStart();
+    this._edgeTold = false;
+    this._edgeHit = false;
     this._missKind = '';
     this._emit({ type: 'restart', mode: this.mode });
     if (this.mode === 'rally') this._enterRallyReady(true);
@@ -1160,7 +1205,11 @@ export class TennisGame {
       ai.opponentX = this.far && this.far.pose && this.mode !== 'drill' ? this.far.pose.position.x : NaN; // (Easy's bunt goes away from it; a drill has nobody there)
       ai.bunt = easy && !!(a && (a.bunt || a.block)); // a touch or a block: the soft deep ball
       // (a drill on Easy: the same aim, its depth over a wider span: drill.js EASY_DRILL_AIM)
-      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : cfg, ai, _assistOut);
+      // (round 9: in a match, the coach's edge for a player Easy no longer challenges, coach.js aimCfg; else cfg itself)
+      // (final pass: never a serve, a drill, a tournament: coachEdgeOn)
+      const edge = easy && !ai.serve && this.mode === 'match' && this.coachEdgeOn;
+      this._edgeHit = edge;
+      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(cfg) : cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
       this.stats.assistedHits++;
@@ -1923,15 +1972,27 @@ export class TennisGame {
       // (round 8) a match you won, against whom and on which Play style: the coach's ladder (coach.js noteMatch)
       const decided = scoreEvents.find((x) => x.type === 'match');
       if (decided && this.nearIsHuman) this.coach.noteMatch(decided.winner === NEAR, this.difficulty, this.assist);
+      // (round 9 final) your shot the edge shaped ended the point out or in the net: the report counts it
+      if (this._edgeHit && winner === FAR && (d.call === 'OUT' || d.call === 'NET') && this.referee && this.referee.lastHitter === NEAR) diag.count('coach.edgeOut');
+      this._edgeHit = false;
       if (this.coachActive) {
-        this.coach.notePoint(humanWon);
+        const e0 = this.coach.edge;
+        this.coach.notePoint(humanWon, this._edgeOk);
+        if (this.coach.edge !== e0) this._coachDiag();
+        // (round 9 final) the first time in a match the edge comes on: one caption between points (presenter: a notice)
+        if (this.coach.edge > 0 && !this._edgeTold && this.coachEdgeOn) {
+          this._edgeTold = true;
+          diag.count('coach.edgeOn');
+          this._emit({ type: 'call', text: EDGE_NOTICE.text, sub: EDGE_NOTICE.sub, key: EDGE_NOTICE.key, tone: 'info', seconds: 7, prompt: true, coach: { dir: 'edge' } });
+        }
         // after a game: ready for more, or want more help? (coach.js; once a session each, an instruction card)
         if (scoreEvents.some((x) => x.type === 'game')) {
           // (where the next opponent is in the menu: the first page once the match is over, else Match › Opponent)
           const over = scoreEvents.some((x) => x.type === 'match');
-          let sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: over });
+          let sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: over, tournament: !!this.opts.tournament, nextEvent: this.opts.nextEvent || '' });
           // in a tournament a level up is the next tournament, not a menu path that leaves this one (opts.nextEvent: its name, or none)
-          if (sug && sug.difficulty && this.opts.tournament) sug = this.opts.nextEvent ? { ...sug, key: `After this one, the ${this.opts.nextEvent}`, event: this.opts.nextEvent } : null;
+          // (round 9: an easier opponent, coach.js, is no suggestion in a tournament)
+          if (sug && sug.difficulty && this.opts.tournament) sug = sug.dir === 'up' && this.opts.nextEvent ? { ...sug, key: `After this one, the ${this.opts.nextEvent}`, event: this.opts.nextEvent } : null;
           if (sug) {
             diag.count('coach.suggest');
             this._coachSuggest = sug;
@@ -2126,7 +2187,7 @@ export class TennisGame {
     } else if (this.mode === 'drill') {
       // the ball machine: the big board's two rows carry the score and the bests (drill.js)
       const D = this.drill;
-      const best = D.best[D.pattern] || 0;
+      const best = D.bestNow;
       const rows = this._drillRows || (this._drillRows = { near: '', far: '' });
       const near = `SCORE ${D.score}${D.multiplier > 1 ? `  ×${D.multiplier}` : ''}`; // (a streak of 2 is still ×1: no "×1")
       const far = `STREAK ${D.bestStreak} · BEST ${Math.max(best, D.score)}`;

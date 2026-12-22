@@ -24,7 +24,8 @@
 //            the court elsewhere POINTS.inCourt; out, in the net or no
 //            return: nothing, and the streak starts again. A round is
 //            DRILL.balls balls; then a summary (hit %, targets, best streak,
-//            your average pace) and the personal best per pattern (main.js
+//            your average pace) and the personal best per pattern and speed
+//            (round 9 final: bestKey, 'forehand/slow'; main.js
 //            keeps it, settings.js saveJSON).
 //   serve    Serve practice gets the same targets in the service box you
 //            serve to: wide, body, T (serveZones), the same scoring.
@@ -57,7 +58,7 @@ export const DRILL = Object.freeze({
   // a feed never aims closer to a sideline or the baseline than this (m): a
   // ball you could not play that lands out would be nobody's
   feedInside: 0.4,
-  pace: Object.freeze({ slow: 0.85, medium: 1.0, fast: 1.18 }), // x each pattern's speed
+  pace: Object.freeze({ slow: 0.85, medium: 1.0, fast: 1.18 }), // x each pattern's speed (approach, volley; a ground ball goes by FEEDS.ground.bySpeed)
   // the machine: at the far baseline, its mouth this high
   machine: Object.freeze({ x: 0, z: -(HL + 0.8), mouthY: 1.0 }),
   points: Object.freeze({ target: 10, inCourt: 2 }),
@@ -69,15 +70,67 @@ export const DRILL = Object.freeze({
 // The feeds per pattern: where the ball bounces on your side (x across from
 // your hitting spot's side: + your forehand; z m from the net), its speed
 // (m/s, at medium) and topspin (rpm); `lob` a clearance instead of a speed.
+//
+// Round 9 (docs/dev/reports/playability.md "The ball machine"): a ground
+// feed of `speed` m/s cannot reach its bounce 21 m from the machine (the
+// solver had no solution at 14-17 m/s: every slow and medium ground ball fell
+// back to a 1 m net clearance, ~93 km/h, 0.31 s from its bounce to your
+// hitting spot; fast's 20 m/s did solve, as a 2.2 m-high loop: Fast was the
+// slowest). The approach ball and the ball to volley the same (volley: slow
+// and medium ~100 km/h knee-high, fast 64). Each is now solved by its net
+// clearance per speed (`bySpeed`, and the ground ball's bounce): ground slow
+// ~73 km/h bouncing 1.2 m shorter, ~0.53 s from its bounce to your hitting
+// spot (was 0.31), medium ~82, fast ~94; approach 61 / 64 / 68 km/h; volley
+// 82 / 90 / 100 km/h, reaching you at 1.14 / 0.96 / 0.80 m.
+//
+// Round 9 final pass (review): slow was then the HIGHEST ball (1.52 m at
+// your hitting plane, taken ~1.33 m: chest / shoulder) on the fallback
+// strugglers are sent to. Now slow and medium bounce shorter with a lower
+// clearance (slow with less topspin: a softer ball), so the ball has peaked
+// and is falling through a comfortable 0.9-1.15 m when it reaches you: slow
+// ~74 km/h, 1.05 m at z 11.55, 0.66 s after its bounce (0.91 m at 12.0);
+// medium ~85 km/h, 1.11 m, 0.50 s; fast unchanged (94, 1.03 m, 0.31 s). A
+// random ball never bounces shorter than `minZ` (its second bounce stays
+// behind you). The approach ball (Approach + volley) bounced twice before a
+// player still at the baseline (its second bounce at z 11.8-12.0: nothing to
+// hit without Auto-move, which carries you up after your approach shot): it
+// now bounces `back` m in front of where you stand, between `z` and `zMax`
+// (at the baseline: 5.8, its second bounce behind you at ~13.4; moved up:
+// 4.6, as before). The lob's height goes with the Speed (bySpeed).
 export const FEEDS = Object.freeze({
-  ground: Object.freeze({ x: 1.6, z: 8.2, speed: 17, topspin: 1100 }),
-  approach: Object.freeze({ x: 1.2, z: 4.6, speed: 13, topspin: 600 }),
-  volley: Object.freeze({ side: 0.6, ahead: 2.6, speed: 15, topspin: 300 }), // aimed past you, chest high, to your forehand
-  lob: Object.freeze({ x: 0.9, z: 8.6, clearance: 4.2, topspin: 900 }),
+  ground: Object.freeze({
+    x: 1.6,
+    z: 8.2,
+    speed: 17,
+    topspin: 1100,
+    minZ: 5.6,
+    bySpeed: Object.freeze({ slow: Object.freeze({ z: 6.0, clear: 1.0, topspin: 600 }), medium: Object.freeze({ z: 6.5, clear: 0.8 }), fast: Object.freeze({ z: 8.2, clear: 0.95 }) }),
+  }),
+  approach: Object.freeze({ x: 1.2, z: 4.6, zMax: 5.8, back: 6.5, speed: 13, topspin: 600, bySpeed: Object.freeze({ slow: Object.freeze({ clear: 1.4 }), medium: Object.freeze({ clear: 1.0 }), fast: Object.freeze({ clear: 0.7 }) }) }),
+  // aimed past you, chest high, to your forehand
+  volley: Object.freeze({ side: 0.6, ahead: 2.6, speed: 15, topspin: 300, bySpeed: Object.freeze({ slow: Object.freeze({ clear: 1.2 }), medium: Object.freeze({ clear: 0.9 }), fast: Object.freeze({ clear: 0.6 }) }) }),
+  lob: Object.freeze({ x: 0.9, z: 8.6, clearance: 4.2, topspin: 900, bySpeed: Object.freeze({ slow: Object.freeze({ clear: 4.6 }), medium: Object.freeze({ clear: 4.2 }), fast: Object.freeze({ clear: 3.5 }) }) }),
 });
 
 export const PATTERNS = Object.freeze(['forehand', 'backhand', 'alternate', 'random', 'volley', 'lob']);
 export const SPEEDS = Object.freeze(['slow', 'medium', 'fast']);
+// (round 9 final) the personal bests' storage: per pattern and speed under a new key (the old
+// per-pattern bests were set on other feeds: dropped, main.js); bestKey('forehand', 'slow') = 'forehand/slow'
+export const DRILL_BEST_KEY = 'tennisvr.drillBest.v2';
+export const bestKey = (pattern, speed) => `${pattern}/${speed}`;
+// A stored bests object, validated: {key: score} for known pattern / speed keys only
+export function loadBests(stored) {
+  const out = {};
+  if (!stored || typeof stored !== 'object') return out;
+  for (const p of PATTERNS) {
+    for (const s of SPEEDS) {
+      const k = bestKey(p, s);
+      const v = stored[k];
+      if (Number.isFinite(v) && v > 0) out[k] = Math.min(1e6, Math.round(v));
+    }
+  }
+  return out;
+}
 
 // Easy's aim in a drill: the same rules (the swing's direction, pace from
 // its speed), its depth over a wider span so a target's depth is a matter
@@ -153,7 +206,7 @@ export class Drill {
     this.speed = SPEEDS.includes(opts.speed) ? opts.speed : 'slow';
     this.hand = opts.hand === 'left' ? 'left' : 'right';
     this.zones = [mkZone(), mkZone(), mkZone()];
-    this.best = {}; // personal best per pattern (main.js loads and saves it)
+    this.best = {}; // personal best per pattern and speed (bestKey; main.js loads and saves it)
     this.version = 0; // bumps on any change the views show
     this._from = new THREE.Vector3();
     this._target = new THREE.Vector3();
@@ -211,6 +264,16 @@ export class Drill {
     }
     if (hand !== undefined) this.hand = hand === 'left' ? 'left' : 'right';
     return changed;
+  }
+
+  // (round 9 final) a personal best's key: per pattern AND speed ('forehand/slow'; the feeds changed with the speed)
+  get bestKey() {
+    return bestKey(this.pattern, this.speed);
+  }
+
+  // the personal best for this pattern and speed (0: none yet)
+  get bestNow() {
+    return this.best[this.bestKey] || 0;
   }
 
   get interval() {
@@ -272,19 +335,24 @@ export class Drill {
     let sol = null;
     if (kind === 'ground' || kind === 'approach') {
       const G = kind === 'ground' ? FEEDS.ground : FEEDS.approach;
-      t.set(courtSide * G.x + jitter, 0, G.z + (this.pattern === 'random' ? (r() - 0.5) * 2 : 0));
-      sol = solveShot({ from, target: t, speed: G.speed * pace, topspin: radPerSec(G.topspin), surface }) || solveShotByClearance({ from, target: t, clearance: 1.0, topspin: radPerSec(G.topspin), surface });
+      const B = G.bySpeed[this.speed]; // (round 9: by its clearance, see FEEDS)
+      let z = (B.z || G.z) + (this.pattern === 'random' ? (r() - 0.5) * 2 : 0);
+      if (kind === 'ground') z = Math.max(G.minZ, z);
+      else z = Math.min(G.zMax, Math.max(G.z, player.z - G.back)); // (final pass: in front of where you stand)
+      t.set(courtSide * G.x + jitter, 0, z);
+      const spin = radPerSec(B.topspin || G.topspin);
+      sol = solveShotByClearance({ from, target: t, clearance: B.clear, topspin: spin, surface }) || solveShot({ from, target: t, speed: G.speed * pace, topspin: spin, surface });
     } else if (kind === 'volley') {
       const V = FEEDS.volley;
       // past you, to your forehand, bouncing behind you: a ball to volley
       // (inside the singles court: with you out wide it would land out)
       const lim = HS - DRILL.feedInside;
       t.set(Math.max(-lim, Math.min(lim, player.x + hs * V.side + jitter * 0.5)), 0, Math.min(HL - 0.5, player.z + V.ahead));
-      sol = solveShot({ from, target: t, speed: V.speed * pace, topspin: radPerSec(V.topspin), surface, loft: 'low' }) || solveShotByClearance({ from, target: t, clearance: 0.6, topspin: radPerSec(V.topspin), surface });
+      sol = solveShotByClearance({ from, target: t, clearance: V.bySpeed[this.speed].clear, topspin: radPerSec(V.topspin), surface }) || solveShot({ from, target: t, speed: V.speed * pace, topspin: radPerSec(V.topspin), surface, loft: 'low' });
     } else {
       const L = FEEDS.lob;
       t.set(hs * L.x + jitter, 0, L.z);
-      sol = solveShotByClearance({ from, target: t, clearance: L.clearance, topspin: radPerSec(L.topspin), surface });
+      sol = solveShotByClearance({ from, target: t, clearance: L.bySpeed[this.speed].clear, topspin: radPerSec(L.topspin), surface }) || solveShotByClearance({ from, target: t, clearance: L.clearance, topspin: radPerSec(L.topspin), surface });
     }
     if (!sol) {
       // (never seen: a plain loop to the middle)
@@ -376,7 +444,7 @@ export class Drill {
     this.done++;
     if (this.done >= DRILL.balls) {
       this.over = true;
-      const key = this.pattern;
+      const key = this.bestKey;
       if (this.score > (this.best[key] || 0)) {
         this.best[key] = this.score;
         this.newBest = true;
@@ -396,7 +464,7 @@ export class Drill {
       hitPct: Math.round((100 * this.inCourt) / n),
       bestStreak: this.bestStreak,
       paceKmh: this.paceN > 0 ? Math.round(this.paceSum / this.paceN) : 0,
-      best: this.best[this.pattern] || 0,
+      best: this.bestNow,
       newBest: this.newBest,
     };
   }

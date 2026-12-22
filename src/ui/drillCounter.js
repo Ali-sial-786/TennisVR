@@ -16,9 +16,11 @@
 // in the lime accent, proportionally spaced like the cards' type (each
 // glyph's own advance, not a fixed LED pitch).
 //
-// Legibility: from the drill's spot (head at 0, 1.7, 12.9) the plate's far
-// edge is ~13 m away; a digit's cap height is COUNTER.bigH x ~0.68 (0.29 m),
-// 1.3 deg; the target's name ~1.2 deg.
+// Legibility: from the drill's spot (head at 0, 1.7, 12.9) the plate is
+// ~13 m away; a glyph's cap height is its quad's height x ~0.68: the
+// digits (COUNTER.bigH) 1.29 deg, the target's name (lineH) 1.26 deg and
+// the word before the numbers (smallH) 1.02 deg (round 9: it was 0.78 deg;
+// docs/dev/reports/ui.md "Text sizes").
 //
 // The text is glyphs from one atlas painted once at construction (warmGPU
 // uploads it with everything else); each character is a quad whose glyph
@@ -36,15 +38,16 @@ const G0 = G['0'];
 const COLS = 8;
 const ROWS = Math.ceil(GLYPHS.length / COLS);
 const CW = 80; // atlas cell px
-const CH = 88;
-const FONT_PX = 84; // (a digit ~0.68 of the cell's height)
+export const COUNTER_GLYPH = Object.freeze({ cell: 88, font: 84 }); // (the atlas: a cell's height, its font)
+const CH = COUNTER_GLYPH.cell;
+const FONT_PX = COUNTER_GLYPH.font; // (a digit ~0.68 of the cell's height)
 const ACCENT = 100; // a glyph index + ACCENT: drawn in the accent
 const MUTED = 200; // ... + MUTED: in the label colour
 
 // The words row 2 can show (set()'s `line`: an index, no strings in play).
 // 1-3 the ball machine's targets (drill.js DRILL.zoneNames), 4-6 Serve
 // practice's (DRILL.serveNames), 7 the prompt after a round.
-export const COUNTER_LINES = Object.freeze(['', 'DEEP CROSS', 'DEEP LINE', 'SHORT ANGLE', 'WIDE', 'BODY', 'T', 'A/X: AGAIN']);
+export const COUNTER_LINES = Object.freeze(['', 'DEEP CROSS', 'DEEP LINE', 'SHORT ANGLE', 'WIDE', 'BODY', 'T', 'A / X: AGAIN']); // (round 9: the buttons as everywhere else, 'A / X')
 export const LINE_AGAIN = 7;
 // the words as glyph indices (-1: a space), made once: set() reads numbers only
 const glyphsOf = (w) => Int16Array.from([...w].map((ch) => (ch === ' ' ? -1 : G[ch])));
@@ -60,14 +63,14 @@ const H_LINE = 2;
 
 export const COUNTER = Object.freeze({
   bigH: 0.43, // m: a big glyph's quad (the numbers)
-  lineH: 0.4, // ... the target's name
-  smallH: 0.26, // ... the word before the numbers
+  lineH: 0.42, // ... the target's name
+  smallH: 0.34, // ... the word before the numbers
   pad: 0.1, // m: the panel's inner margin
   bar: 0.05, // m: the accent bar on its left
   radius: 0.09, // m: its corners
   gap: 0.1, // m between the word, the numbers and the multiplier
   // slot groups (see set())
-  label: 4, value: 7, mult: 3, line: 11,
+  label: 4, value: 7, mult: 3, line: 12,
   position: new THREE.Vector3(7.6, 1.3, 2.4),
   lookAt: new THREE.Vector3(0, 1.7, 12.9),
 });

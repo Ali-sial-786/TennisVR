@@ -250,7 +250,7 @@ test('warm-up panel: the key line >= 1.6 deg, the rest >= 1 deg, one draw call, 
   assert.ok(capDeg(WARMUP.font.body) >= 1.0, `body ${capDeg(WARMUP.font.body).toFixed(2)} deg`);
   assert.ok(capDeg(WARMUP.font.title) >= 1.1, `title ${capDeg(WARMUP.font.title).toFixed(2)} deg`);
   assert.ok(capDeg(WARMUP.font.footer) >= 0.8, `footer ${capDeg(WARMUP.font.footer).toFixed(2)} deg`);
-  assert.ok(deg < 32, `${deg.toFixed(1)} deg wide`);
+  assert.ok(deg < 34.5, `${deg.toFixed(1)} deg wide`); // (round 9: 1.15 m, 33.7 deg, for 1.2 deg body text)
 
   const s = setup();
   const { w, game, frame } = s;

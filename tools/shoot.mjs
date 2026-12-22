@@ -816,7 +816,9 @@ const SCENARIOS = {
       t.resume();
       t.warmup._go(t.warmup.steps.indexOf('done'));
     });
-    await waitFor(page, `(t) => t.warmup._shown.step === 'done' && !t.warmup.dirty`, FAKE_WAIT);
+    // (round 9) the fake walk of the move step stopped first: its sprint's comfort ring is not the end card's
+    // (on a held lesson step only your own stick motion rings it now: main.js)
+    await waitFor(page, `(t) => t.warmup._shown.step === 'done' && !t.warmup.dirty && t.xrShell.loco.speed < 0.05`, FAKE_WAIT);
     await page.evaluate(() => {
       const t = window.__tvr;
       t.freeze('done');
@@ -1634,7 +1636,7 @@ const SCENARIOS = {
     await page.waitForTimeout(300);
     await shot(page, 'tour-5d-restart-confirm');
     await flat('tour-5d-restart-confirm-flat', 'menu');
-    if (rc.row !== 'Restart? Press again to confirm') failures.push(`tournament: the restart row ${JSON.stringify(rc)}`);
+    if (rc.row !== 'Restart? Pull again to confirm') failures.push(`tournament: the restart row ${JSON.stringify(rc)}`); // (round 9: 'Pull', the trigger's verb everywhere)
     // Length (this match) mid-match asks first too
     const lc = await page.evaluate(() => {
       const t = window.__tvr;

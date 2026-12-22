@@ -72,6 +72,7 @@
 // over), as a chair umpire waits for a challenge before calling the score.
 import { NEAR, FAR, other, COURT, BALL } from '../core/constants.js';
 import { serviceBox, LINE_TOLERANCE } from './referee.js';
+import { seedDoubles } from '../core/shape.js';
 
 export const REVIEW = Object.freeze({
   window: 0.1, // m: a call this close (ball centre to the judged edge) can be challenged
@@ -323,7 +324,8 @@ export class BallTrail {
 
 // A replay clip: n samples (t, x, y, z) and the bounce in them.
 export function makeClip(capacity = 256) {
-  return { data: new Float32Array(capacity * 4), n: 0, bounceT: 0, bx: 0, by: 0, bz: 0, valid: false };
+  // (round 9: the times and the bounce point doubles from the start, src/core/shape.js)
+  return seedDoubles({ data: new Float32Array(capacity * 4), n: 0, bounceT: 0, bx: 0, by: 0, bz: 0, valid: false }, ['bounceT', 'bx', 'by', 'bz']);
 }
 
 // A clip from the bounce's own velocities when nothing was recorded (a

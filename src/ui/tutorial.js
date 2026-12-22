@@ -80,11 +80,13 @@
 // after BACKHAND_TRIES forehands the step is passed with a note instead of
 // holding the lesson up (shown as passed, not as a backhand).
 //
-// The panel: one canvas (768 x 464, no mipmaps, 1.4 MB per paint) on a 1.0 m
+// The panel: one canvas (768 x 464, no mipmaps, 1.4 MB per paint) on a 1.15 m
 // plane 1.9 m away, a little above eye level and 20 deg to your off-hand
 // side (the feeds come to the racket side and below the eyes), lazily
 // following your head's yaw like the captions. Its key line (what to do) is
-// 1.6 deg tall (caps), the lines under it 1.06 deg, the title 1.1 deg. The
+// 1.9 deg tall (caps), the lines under it and the tips 1.22 deg, the kicker
+// and the footer 1.03 deg (round 9: 1.06 / 1.00 / 0.84 deg on the 1.0 m
+// plane; docs/dev/reports/ui.md "Text sizes"). The
 // skip bar is a second, untextured mesh (scaled, never painted). It is
 // repainted only when the step, its result or
 // its tip changes, and never while a ball is in play or you are tossing
@@ -140,10 +142,11 @@ export const WARMUP = Object.freeze({
   dist: 1.9, // m from the head
   yawDeg: 20, // toward the off-hand side (the racket side on the backhand step: the ball comes to the other)
   liftDeg: 3, // the centre above eye level
-  width: 1.0, // m
+  width: 1.15, // m (round 9: 1.0 m read at 1.06 deg; ~34 deg wide now)
   canvas: { w: 768, h: 464 },
-  // key: the line that says what to do (>= 1.6 deg caps at 1.9 m); body: the rest (~1.06 deg)
-  font: { kicker: 26, title: 42, key: 60, readyKey: 54, body: 38, action: 34, footer: 30, choice: 44 },
+  // key: the line that says what to do (1.9 deg caps at 1.9 m); body and
+  // tips 1.22 deg; kicker, footer 1.03 deg (test/round9Polish.test.js)
+  font: { kicker: 32, title: 42, key: 60, readyKey: 54, body: 38, tip: 38, action: 38, footer: 32, choice: 44 },
   skipHoldS: 0.8, // s of holding A / X that skips a step
   doneHoldAfter: 1.0, // s the end card is up before a hold of A / X counts (one begun earlier is a skip held over: let go first)
   readS: 1.8, // s the game is held at the start of a ball step
@@ -214,7 +217,7 @@ export function readyText(phase, { hand = 'right', seated = false, nudge = false
       return { title: 'One more thing', key: seated ? 'Seated — got it' : 'Standing — got it', body: 'To change it: B / Y › Settings › Controls › Seated mode.' };
     default:
       // (nudge: no trigger for WARMUP.readyNudgeS s; round 8 integration)
-      return { title: 'Ready?', key: 'Pull the trigger of the hand holding your racket', body: nudge ? 'Either hand is fine — pull its trigger. The other hand serves the ball.' : 'The other hand serves the ball.' };
+      return { title: 'Ready?', key: 'Pull the trigger on your racket hand', body: nudge ? 'Either hand is fine — pull its trigger. The other hand serves the ball.' : 'The other hand serves the ball.' };
   }
 }
 
@@ -229,7 +232,7 @@ export function easyStepText(id, ctx = {}) {
     case 'serve':
       return {
         title: 'Serve',
-        key: 'Press either trigger',
+        key: 'Pull either trigger',
         body: 'The ball floats down and lights up (green): swing at it, any way you like.',
         tip: 'Wait till the ball lights up (green), then swing at it: overhead, sideways or underarm.',
         tips: [
@@ -292,7 +295,7 @@ export function stepText(id, ctx = {}) {
         title: 'Lesson',
         key: 'Five quick steps',
         body: 'Move, turn, serve, forehand, backhand. Each one ticks off when you do it.',
-        action: 'Pull a trigger to start',
+        action: 'Trigger: start',
       };
     case 'move':
       return {
@@ -311,10 +314,10 @@ export function stepText(id, ctx = {}) {
     case 'serve':
       return {
         title: 'Serve',
-        key: ctx.assist === 'easy' ? 'Press the trigger' : ctx.assist === 'full' ? 'Click the trigger' : 'Lift the ball, let go',
+        key: ctx.assist === 'easy' ? 'Pull the trigger' : ctx.assist === 'full' ? 'Click the trigger' : 'Lift the ball, let go',
         body:
           ctx.assist === 'easy'
-            ? `The ball is in your ${off} hand. Press its trigger: the ball goes up and floats down. Swing at it, any way you like.`
+            ? `The ball is in your ${off} hand. Pull its trigger: the ball goes up and floats down. Swing at it, any way you like.`
             : ctx.assist === 'full'
               ? `The ball is in your ${off} hand. Click its trigger: the ball goes up. Swing up and hit it as it comes down.`
               : `The ball is in your ${off} hand. Lift it and let go, then swing up and hit it as it comes down.`,
@@ -352,7 +355,7 @@ export function stepText(id, ctx = {}) {
         title: 'Done',
         key: ctx.practise ? 'Let’s practise a few more first' : 'You’re ready',
         // (what a trigger starts is the first choice, under it: round 6 review)
-        body: ctx.practise ? 'Slow forehands from the machine.' : 'B / Y opens the menu: Play style is on it; Help › Lesson runs this again.',
+        body: ctx.practise ? 'Slow forehands from the machine.' : 'B / Y opens the menu, with Play style. Help › Lesson runs this again.',
         choices: doneChoices(ctx.next, !!ctx.practise),
       };
     default:
@@ -1004,21 +1007,25 @@ export class Warmup {
       let tipLines = null;
       if (tip) {
         const fhTip = this.forehands > 0 && t.forehandTip;
-        g.font = `700 ${F.body - 2}px ${FONT}`;
+        g.font = `700 ${F.tip}px ${FONT}`;
         const tipText = easy && this.offerSkip && t.tips ? t.tips[this.tipIndex % t.tips.length] : t.tip; // (round 8: one at a time)
-        tipLines = wrap(g, fhTip ? t.forehandTip : `Tip: ${tipText || ''}`, maxW, room - 1);
+        tipLines = wrap(g, fhTip ? t.forehandTip : `Tip: ${tipText || ''}`, maxW, room);
       }
       g.font = `600 ${F.body}px ${FONT}`;
       g.fillStyle = '#e2e9f1';
       const body = tip ? t.body.split(/(?<=\.)\s/)[0] : t.body;
-      const lines = wrap(g, body, maxW, tip ? Math.max(1, room - tipLines.length) : room);
+      // (round 9) with a tip, the rest's first sentence only if it fits whole
+      // beside the tip; else the tip alone (a line squeezed to half its width
+      // read worse than none: the key line above says what to do)
+      let lines = wrap(g, body, maxW, tip ? 99 : room);
+      if (tip && lines.length + tipLines.length > room) lines = [];
       for (const l of lines) {
         g.fillText(l, x, y, maxW);
         bottom = y + F.body / 2;
         y += F.body + 8;
       }
       if (tip) {
-        g.font = `700 ${F.body - 2}px ${FONT}`;
+        g.font = `700 ${F.tip}px ${FONT}`;
         g.fillStyle = TIP;
         for (const l of tipLines) {
           g.fillText(l, x, y, maxW);
@@ -1047,18 +1054,18 @@ export class Warmup {
     } else if (t.action && !success) {
       g.font = `800 ${F.action}px ${FONT}`;
       g.fillStyle = ACCENT;
-      g.fillText(t.action, x, H - 31, W - 2 * x - 230);
+      g.fillText(t.action, x, H - 31, W - 2 * x - 300);
       g.textAlign = 'right';
       g.font = `600 ${F.footer}px ${FONT}`;
       g.fillStyle = '#9fb0c4';
-      g.fillText(id === 'done' ? 'B / Y  menu' : 'Hold A / X  skip', W - x, H - 31, 220);
+      g.fillText(id === 'done' ? 'B / Y: menu' : 'Hold A / X: skip', W - x, H - 31, 290);
     } else {
       g.font = `600 ${F.footer}px ${FONT}`;
       g.fillStyle = '#9fb0c4';
       // (round 8) Easy offers the skip once you have missed a few (it works all along); the ready step's confirm lines have none
-      let foot = success ? 'Next step coming up…' : 'Hold A / X to skip this step   ·   B / Y  menu';
-      if (!success && ready) foot = this.readyPhase === 'hand' ? 'B / Y  menu' : '';
-      else if (!success && easy && !this.offerSkip) foot = 'Hold B / Y  menu'; // (round 8 integration: mid-point a short press is ignored)
+      let foot = success ? 'Next step coming up…' : 'Hold A / X: skip this step  ·  B / Y: menu';
+      if (!success && ready) foot = this.readyPhase === 'hand' ? 'B / Y: menu' : '';
+      else if (!success && easy && !this.offerSkip) foot = 'Hold B / Y: menu'; // (round 8 integration: mid-point a short press is ignored)
       else if (!success && easy) {
         g.font = `800 ${F.footer}px ${FONT}`;
         g.fillStyle = ACCENT;

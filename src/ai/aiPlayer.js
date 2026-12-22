@@ -59,6 +59,7 @@ import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps,
 import { servePosition, returnPosition, recoveryPosition, estimateOpponentContact, netYaw, wrapAngle, yawToward } from './tactics.js';
 import { gauss, drawPair, uniformPair } from './random.js';
 import { hypot2 } from '../physics/hypot.js';
+import { seedDoubles } from '../core/shape.js';
 
 export const AI_TUNING = {
   yawRate: 8, // rad/s: body turn limit
@@ -316,6 +317,13 @@ export class AIPlayer {
     // planWork counts the calls that did planning work (prediction, solving,
     // re-planning): for profiling (tools/bench.mjs)
     this.counters = { hits: 0, misses: 0, leaves: 0, resyncs: 0, plans: 0, badTosses: 0, planWork: 0 };
+    // (round 9) times, yaws and biases that start at an integer and get their first fraction
+    // mid-session (the first slice, the first serve routine): doubles from the start, so the
+    // AI's optimised code is not thrown away then (src/core/shape.js)
+    seedDoubles(this, ['_sliceBias', '_preUntil', '_serveYaw', '_yawGoal', '_exert', '_feedUntil', '_overUntil']);
+    seedDoubles(this._me.opts, ['sliceBias', 'forehandBias', 'prepStart', 'stepIn']);
+    seedDoubles(this._intent);
+    seedDoubles(this._pr);
   }
 
   // --- configuration ---------------------------------------------------------------

@@ -61,7 +61,7 @@
 //
 // Destructive rows (Restart, Exit VR, the racket Reset, Reset coach, New
 // player) never act on one pull: the first turns the row into "Restart?
-// Press again to confirm" for CONFIRM_S seconds and the second pull within
+// Pull again to confirm" for CONFIRM_S seconds and the second pull within
 // that time acts; anything else (another row, a page change, the timeout)
 // cancels it. A choice that would restart or leave a match in progress asks
 // the same way: Mode ("Again to leave match"), Match length and Opponent
@@ -88,6 +88,7 @@
 // while the menu is open).
 import { SETTING_OPTIONS, formatSetting, cycleSetting, stepSetting } from './settings.js';
 
+export const AIM_REDUCED = 'Aim help: reduced';
 export const PAGES = Object.freeze({
   main: 'Paused',
   style: 'Play style',
@@ -142,13 +143,13 @@ export const CONFIRM_S = 4;
 export const COACH_RESET_NOTE = 'Coach reset: it starts fresh';
 export const NEW_PLAYER_NOTE = 'Reset: everything is new (your trophies stay)';
 export const DESTRUCTIVE = Object.freeze({
-  restart: 'Restart? Press again to confirm',
-  exit: 'Exit VR? Press again to confirm',
-  resetRacket: 'Reset? Press again to confirm',
-  resetCoach: 'Reset coach? Press again to confirm',
+  restart: 'Restart? Pull again to confirm',
+  exit: 'Exit VR? Pull again to confirm',
+  resetRacket: 'Reset? Pull again to confirm',
+  resetCoach: 'Reset coach? Pull again to confirm',
   newPlayer: 'Again to reset · trophies stay',
-  'tour:leave': 'Leave? Press again to confirm',
-  'tour:restart': 'Restart? Press again to confirm',
+  'tour:leave': 'Leave? Pull again to confirm',
+  'tour:restart': 'Restart? Pull again to confirm',
 });
 // a choice that restarts or leaves the match in progress (the tournament's say the same: tournamentMenu.js)
 export const ASKS = Object.freeze({ matchLength: 'Again to restart', difficulty: 'Again to restart', mode: 'Again to leave match' });
@@ -243,7 +244,7 @@ export class PauseMenu {
   //   overMatch() -> those rows apply (else inMatch()); confirm(id) -> a
   //   label when a change of that row would restart or leave the match in
   //   play ('' when it needs no confirm)
-  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', scoreLine = () => '', challengeLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, matchInProgress = () => false, nextOpponent = () => null, report = null, errorLine = () => '', tour = null, now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
+  constructor(menu, { settings, exitLabel = 'Exit VR', restartLabel = () => 'Restart match', sessionLine = () => '', scoreLine = () => '', aimLine = () => '', challengeLine = () => '', autoTier = () => '', warmupActive = () => false, matchOver = () => false, matchInProgress = () => false, nextOpponent = () => null, report = null, errorLine = () => '', tour = null, now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000 } = {}) {
     this.menu = menu;
     this.tour = tour;
     this.report = report;
@@ -268,6 +269,7 @@ export class PauseMenu {
     this.restartLabel = restartLabel;
     this.sessionLine = sessionLine;
     this.scoreLine = scoreLine;
+    this.aimLine = aimLine; // (round 9 final) "Aim help: reduced" while the coach's edge is on, '' else
     this.challengeLine = challengeLine; // the Match page's status: challenges left ("Challenges left: you 3 · Moretti 2")
     this.page = 'main';
     this.note = ''; // a result line on the racket page ("Aligned: roll +10°, tilt −20°")
@@ -466,7 +468,10 @@ export class PauseMenu {
       items.push({ id: 'page:help', label: 'Help', nav: true });
       items.push(this._destructive('exit', this.exitLabel));
       // the status: a note for you (a controller gone), else an error, else the score or the practice so far
-      const status = this.note || this.errorLine() || (warm ? '' : this.scoreLine() || this.sessionLine());
+      let status = this.note || this.errorLine() || (warm ? '' : this.scoreLine() || this.sessionLine());
+      // (round 9 final) the coach's edge on: said on the status's first line (honest: Easy helps your aim less now)
+      const aim = !this.note && !warm ? this.aimLine() : '';
+      if (aim) status = status ? status.replace(/^[^\n]*/, (l) => `${l} · ${aim}`) : aim;
       m.setTitle(warm ? MAIN_TITLES.warmup : over ? MAIN_TITLES.matchOver : MAIN_TITLES.paused, over ? FOOTERS.over : FOOTERS.main, status);
     } else if (this.page === 'style') {
       for (const r of STYLE_ROWS) {

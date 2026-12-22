@@ -11,6 +11,7 @@
 //                of its round blob (same format: no program change)
 import * as THREE from 'three';
 import { planeLit } from './timeOfDay.js';
+import { hypot2, hypot3 } from '../physics/hypot.js';
 
 const N = 64;
 let _cross = null;
@@ -198,8 +199,9 @@ export function racketShadowPose(out, racket, light, ground = 0, grow = 1) {
   let Xz = e[2] - (lz * e[1]) / ly;
   const Yx = e[4] - (lx * e[5]) / ly;
   const Yz = e[6] - (lz * e[5]) / ly;
-  const sx = Math.hypot(Xx, Xz) / Math.max(1e-6, Math.hypot(e[0], e[1], e[2]));
-  const sy = Math.hypot(Yx, Yz) / Math.max(1e-6, Math.hypot(e[4], e[5], e[6]));
+  // (round 9: hypot2 / hypot3, the builtin's results without its per-call allocation)
+  const sx = hypot2(Xx, Xz) / Math.max(1e-6, hypot3(e[0], e[1], e[2]));
+  const sy = hypot2(Yx, Yz) / Math.max(1e-6, hypot3(e[4], e[5], e[6]));
   // the quad faces up whichever way the racket turns (its texture is symmetric across)
   if (Xz * Yx - Xx * Yz < 0) {
     Xx = -Xx;
@@ -229,19 +231,27 @@ export function racketShadowPose(out, racket, light, ground = 0, grow = 1) {
 }
 const smooth01 = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
-// The racket's shadow mesh (hidden; the presenter shows and places it).
-export function createRacketShadow() {
-  const g = new THREE.PlaneGeometry(1, 1);
-  const m = new THREE.MeshBasicMaterial({
-    map: racketShadowTexture(),
+// The shadows' material: black, its alpha from the map (the bodies' blob program).
+function shadowMaterial(map, opacity, vertexColors = false) {
+  return new THREE.MeshBasicMaterial({
+    map,
     color: 0x000000,
     transparent: true,
-    opacity: RACKET_SHADOW.opacity,
+    opacity,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
+    vertexColors,
   });
+}
+
+// The racket's shadow mesh (hidden; the presenter shows and places it).
+// (round 9: the presenter draws it through ShadowQuads below; this mesh is
+// only where it is placed)
+export function createRacketShadow() {
+  const g = new THREE.PlaneGeometry(1, 1);
+  const m = shadowMaterial(racketShadowTexture(), RACKET_SHADOW.opacity);
   const mesh = new THREE.Mesh(g, m);
   mesh.name = 'racket-shadow';
   mesh.renderOrder = 2;
@@ -257,3 +267,149 @@ export function racketShadowLight(session) {
   return session && session.shadow.cross ? NIGHT_DOWN : session ? session.light.sunDir : null;
 }
 const NIGHT_DOWN = Object.freeze([0, 1, 0]);
+
+// ---------------------------------------------------------------------------
+// Round 9 (docs/dev/reports/perf.md "Draw calls"): the shadows on the court
+// in ONE draw. Your blob, your racket's shadow and the far player's blob were
+// three meshes, three draws per eye in every rally frame. Here they are three
+// quads of one mesh: a 128 x 128 atlas holds the three alpha maps (the
+// racket's 64 x 128 on the left, the round blob and night's four-lobe cross
+// stacked on the right, each region on a 64-texel boundary, so no mip level
+// above 1 x 1 mixes two regions and every region's border is clear), and
+// each quad carries its own strength in a vertex alpha (the meshes'
+// opacity). The look is the same: same textures, same black, same blend;
+// only the draw order among the three is fixed (far blob, your blob, the
+// racket's on top, as their render orders had it). The presenter places the
+// old meshes as before (castPlayerShadow, racketShadowPose) and copies them in
+// with setFrom* each frame: no allocation.
+export const SHADOW_ATLAS = Object.freeze({ size: 128, racket: Object.freeze([0, 0, 64, 128]), blob: Object.freeze([64, 0, 64, 64]), cross: Object.freeze([64, 64, 64, 64]) });
+const REGIONS = [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross];
+export const REGION = Object.freeze({ racket: 0, blob: 1, cross: 2 });
+// unit quads: the blob's plane is the court's (x, z), the racket's its own (x, y); corners in PlaneGeometry's order
+const QUAD_XZ = [-0.5, 0, -0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5];
+const QUAD_XY = [-0.5, 0.5, 0, 0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, -0.5, 0];
+const CORNER_UV = [0, 1, 1, 1, 0, 0, 1, 0];
+
+let _atlas = null;
+// blob: the bodies' round blob texture (a 64 x 64 DataTexture, src/character/bodyMesh.js)
+export function shadowAtlas(blob) {
+  if (_atlas) return _atlas;
+  const S = SHADOW_ATLAS.size;
+  const data = new Uint8Array(S * S * 4);
+  const put = (src, w, h, region) => {
+    const [x0, y0] = region;
+    for (let y = 0; y < h; y++) data.set(src.subarray(y * w * 4, (y + 1) * w * 4), ((y0 + y) * S + x0) * 4);
+  };
+  put(racketShadowAlpha(), RW, RH, SHADOW_ATLAS.racket);
+  put(blob.image.data, blob.image.width, blob.image.height, SHADOW_ATLAS.blob);
+  const cross = crossShadowTexture();
+  put(cross.image.data, cross.image.width, cross.image.height, SHADOW_ATLAS.cross);
+  const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  _atlas = tex;
+  return tex;
+}
+
+export class ShadowQuads {
+  // blob: the bodies' blob texture; n: quads
+  constructor(blob, n = 3) {
+    this.n = n;
+    const g = new THREE.BufferGeometry();
+    this.pos = new Float32Array(n * 12);
+    this.uv = new Float32Array(n * 8);
+    this.col = new Float32Array(n * 16); // rgb 0 (black, as the material), a: the quad's strength
+    const idx = new Uint16Array(n * 6);
+    for (let q = 0; q < n; q++) idx.set([q * 4, q * 4 + 2, q * 4 + 1, q * 4 + 2, q * 4 + 3, q * 4 + 1], q * 6);
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    const mk = (arr, k) => {
+      const a = new THREE.BufferAttribute(arr, k);
+      a.setUsage(THREE.DynamicDrawUsage);
+      return a;
+    };
+    g.setAttribute('position', mk(this.pos, 3));
+    g.setAttribute('uv', mk(this.uv, 2));
+    g.setAttribute('color', mk(this.col, 4));
+    this.region = new Int8Array(n).fill(-1);
+    this.alpha = new Float32Array(n);
+    this._a = new Float64Array(1); // the strength handed to _set (no double crosses a call: V8 boxes it)
+    const m = shadowMaterial(shadowAtlas(blob), 1, true);
+    this.mesh = new THREE.Mesh(g, m);
+    this.mesh.name = 'shadows';
+    this.mesh.renderOrder = 1;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.frustumCulled = false; // (written in world space each frame)
+    this.mesh.visible = false;
+    this._dirty = false;
+  }
+
+  // Quad q from a unit plane in `corners` placed by the matrix `e`
+  // (elements), drawn from atlas region r at strength this._a[0] (0 hides it).
+  _set(q, e, corners, r) {
+    const a = this._a[0];
+    const P = this.pos;
+    if (!(a > 0.002)) {
+      if (this.alpha[q] !== 0) {
+        P.fill(0, q * 12, q * 12 + 12);
+        this.col[q * 16 + 3] = this.col[q * 16 + 7] = this.col[q * 16 + 11] = this.col[q * 16 + 15] = 0;
+        this.alpha[q] = 0;
+        this._dirty = true;
+      }
+      return;
+    }
+    for (let k = 0; k < 4; k++) {
+      const x = corners[k * 3];
+      const y = corners[k * 3 + 1];
+      const z = corners[k * 3 + 2];
+      const o = q * 12 + k * 3;
+      P[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      P[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      P[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      this.col[q * 16 + k * 4 + 3] = a;
+    }
+    this.alpha[q] = a;
+    if (this.region[q] !== r) {
+      this.region[q] = r;
+      const [x0, y0, w, h] = REGIONS[r];
+      const S = SHADOW_ATLAS.size;
+      for (let k = 0; k < 4; k++) {
+        this.uv[q * 8 + k * 2] = (x0 + CORNER_UV[k * 2] * w) / S;
+        this.uv[q * 8 + k * 2 + 1] = (y0 + CORNER_UV[k * 2 + 1] * h) / S;
+      }
+      this.mesh.geometry.attributes.uv.needsUpdate = true;
+    }
+    this._dirty = true;
+  }
+
+  // A blob shadow mesh (buildShadow's: the court's plane), as it is placed
+  // now: its world matrix, its map (the round blob, or night's cross), its opacity.
+  setFromBlob(q, sh, visible = true) {
+    this._a[0] = visible && sh ? sh.material.opacity : 0;
+    this._set(q, visible && sh ? sh.matrixWorld.elements : null, QUAD_XZ, visible && sh && sh.material.map === _cross ? REGION.cross : REGION.blob);
+  }
+
+  // The racket's shadow mesh (createRacketShadow's: racketShadowPose wrote its matrix).
+  setFromRacket(q, rs) {
+    this._a[0] = rs.visible ? rs.material.opacity : 0;
+    this._set(q, rs.matrix.elements, QUAD_XY, REGION.racket);
+  }
+
+  hide(q) {
+    this._a[0] = 0;
+    this._set(q, null, QUAD_XZ, 0);
+  }
+
+  // After the frame's quads: upload what changed; drawn while any quad is.
+  commit() {
+    let any = false;
+    for (let q = 0; q < this.n; q++) if (this.alpha[q] > 0) any = true;
+    this.mesh.visible = any;
+    if (!this._dirty) return;
+    this._dirty = false;
+    const at = this.mesh.geometry.attributes;
+    at.position.needsUpdate = true;
+    at.color.needsUpdate = true;
+  }
+}

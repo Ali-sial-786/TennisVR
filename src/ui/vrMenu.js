@@ -103,7 +103,7 @@ const _look = new THREE.Vector3();
 
 export class VRMenu {
   // items: see the header
-  constructor({ items = [], title = 'Paused', footer = 'Point and pull the trigger  ·  B / Y to resume', canvas = null } = {}) {
+  constructor({ items = [], title = 'Paused', footer = 'Trigger: choose  ·  B / Y: resume', canvas = null } = {}) {
     this.canvas = canvas || document.createElement('canvas');
     this.canvas.width = PX;
     this.canvas.height = PX;

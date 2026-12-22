@@ -3,6 +3,43 @@
 The game is complete and plays end to end. See the top-level README for what
 it is, how to run it and what to check on a first headset session.
 
+## State of the game after round 9
+
+**Done.** A full WebXR tennis game for Quest 3 / 3S in the browser: real
+ball physics (flight, bounce, net, racket impact), four Play styles from
+Easy (the default) to Simulation, matches against four CPU opponents in
+four lengths, rally and serve practice, the ball machine, four tournaments
+with a draw and a trophy, three courts at three times of day, a chair umpire
+with a voice, line calls and Hawk-Eye challenges, a living venue (the crowd,
+and since round 9 line judges who signal close calls, an umpire who looks
+at the tablet between points, ball kids who fetch balls from the net), a
+ready step and a one-minute lesson, a coach that adapts its help, a session
+report with a support code, and a landing page that works on a phone, a
+desktop and the Quest browser. Every line of text a player needs in the
+headset is at least 1.2° tall (secondary lines 1.0°), measured from the
+code's constants (`node tools/text-sizes.mjs`, `docs/dev/reports/ui.md`).
+
+**Verified without a headset.** `npm test` (747 tests in round 9; the two
+timing tests can fail only under load: run them alone), the screenshot smoke run (`tools/shoot.mjs`) and the emulated
+headset runs (`npm run xr-emu`). Everything below "Only a headset can
+settle" in each round has not been seen on a real device.
+
+**Unverified on hardware** (the owner's checklist: `docs/dev/DEVICE-TEST.md`,
+15 minutes): the frame rate and the MSAA path a real Quest takes; the comfort
+of the blink and the glide; the feel of the haptics; whether the racket's
+default tilt matches a real grip; the swing cue's timing for a first-timer;
+whether the text is as readable in the lenses as its angle says; how the
+officials' signals and the ball kid's run read from the baseline.
+
+**Known issues.** The far scoreboard's names and digits are 0.65-0.85° from
+the near baseline (the score caption before each serve repeats them at
+1.56°); the coach's suggestions still say "Menu › …" where the rest of the
+game says "B / Y › …"; the first-person shadows are two meshes (a merge is
+left for later); a ball kid's run is skipped when the pause after the point
+is too short (by design: play never waits for it); the kneeling kid's legs
+swing rigidly in the run (no new geometry); see each round's "still open"
+lines below for the rest.
+
 ## Verified
 
 - `npm test`: 694 tests pass (round 8, counted from its own output: physics,
@@ -323,8 +360,8 @@ racket-impact and net-cord constants rest on weaker sources.
 
 ## Where things are
 
-- `docs/dev/SPEC.md` — the module contract the build was coded against.
-- `docs/dev/INTEGRATION.md` — the game-flow design.
+- `docs/dev/archive/SPEC.md` — the module contract the build was first coded against (archived in round 9: stale).
+- `docs/dev/archive/INTEGRATION.md` — the first game-flow design (archived in round 9: stale).
 - `docs/dev/research/` — physics and biomechanics references.
 - `docs/dev/reports/` — each worker's API summary, findings and measurements
   (`vr.md` and `perf.md` are the most useful for further tuning).
@@ -1645,3 +1682,156 @@ checked against the ITF rulebook or the Fast4 rules.
 - **Tools**: the emulator answers a held card with the racket trigger in every scenario (tools/xr-emu-driver.js `answerCards`), and two presses of one button no longer merge into one hold (a frame let go between: lefty's second B / Y never closed the menu); the fake-XR prologue holds and repeats its menu press until the menu opens (the ball machine feeds at once, so its 0.1 s press was a mid-point press); shoot.mjs: the tournament scenario reads an armed confirm in the click's own evaluate with the confirm clock frozen, and its trophy checks follow round 8's cup and confetti (round 7's sparks are gone); the graphics scenario follows the first launch at Balanced and ends the first session's lesson first (no notice over a lesson); the drill's note is "Trigger or A / X: another round"; the Hawk-Eye flat run uses seed 7 (seed 6's first close call came ~19 points in since round 7); the report's blink notice ends a never-ending Easy rally after 30 s and waits for the notice to have been read. The `report` scenario's `w.skipped.push` error did not reproduce on the combined tree (the lesson's arrays exist): a tree caught mid-edit.
 - **Verification**: `npm test` 719/719 (+ new tests), the full smoke `tools/shoot.mjs` OK (17 scenarios, ~49 min), the emulator OK in three runs (prologue, serve, lefty; easy, twohand, measure; play). Play's gl line: 36 draw calls (28-42), 231,384 triangles, 28 programs, 34 textures 50.5 MB, live-rally logic p50 0.4 / p99 1.4 ms at 1x; round 7: 30 (24-38), 223,828, 27, 49.4 MB. The +4 at both ends of the range are the two first-person shadow quads (two meshes, both eyes); merging them is not clean (two textures, the night texture swap, a per-frame matrix each) and is left for a later pass.
 - **Left for later**: the cup on its table sits where the racket rests in the trophy moment (the racket passes through it); the vignette can be caught on a frozen frame over the menu right after it opens mid-carry (it eases out in 0.25 s); the shadow merge above.
+
+## Round 9 polish (text, copy, the last visual defects, life on court, the landing page)
+
+- **Text sizes** (`docs/dev/reports/ui.md` "Round 9: text sizes"; `tools/text-sizes.mjs`,
+  `test/round9Polish.test.js`): one table of every text style the player
+  reads (world height, distance, angle), computed from the code's
+  constants; body ≥ 1.2°, secondary ≥ 1.0°, enforced. Fixed: the lesson's
+  panel (1.0 → 1.15 m: body 1.06 → 1.22°, tip 1.00 → 1.22°, footer 0.84 →
+  1.03°, kicker 0.72 → 1.03°), the cards (set break, practice: 0.96 m at
+  2.2 m → 1.12 m at 1.9 m, rows 0.90 → 1.22°, kicker 0.69 → 1.03°, a
+  1.5× canvas), the end screen (names 1.09 → 1.22°, facts and stats rows
+  1.14 → 1.22°, kickers and the tiebreak points 0.65-0.92 → 1.03°), the
+  Hawk-Eye panel's words (0.42-0.54 → 1.04°, the distance and MM 1.04 / 0.65 → 1.36°, the verdict
+  2.09°), the ball machine plate's word (0.78 → 1.02°). Every lesson card,
+  tip, ready-step phase and success card painted at its longest: nothing
+  squeezed below 80 %, nothing over the footer (a tip now replaces the
+  body's sentence when both do not fit). The boards stay ambient (≥ 0.6°).
+- **Copy** (`docs/dev/reports/ui.md` "one term per thing"): paths name the
+  button ("B / Y › …"), the trigger is pulled ("Pull either trigger",
+  "Pull again to confirm"), keys as "Key: what" in text ("Hold A / X: skip
+  this step · B / Y: menu"), "A / X" with spaces everywhere (the plate's
+  "A / X: AGAIN"), shorter lines where the bigger type needed them ("Pull
+  the trigger on your racket hand", "Trigger: start", the end screen's facts
+  without the minutes). Wanted in `src/game/coach.js` (not changed here): its
+  two "Menu › …" suggestions as "B / Y › …".
+- **Visual defects**: the trophy table 2.0 m from your head, 38° to your
+  off-hand side, turned to you, clear of the end screen (its near edge
+  ≥ 1.6 m from the head standing or seated, beyond an arm and a racket from
+  either shoulder: `src/world/ceremony.js` trophyPlace); the comfort vignette
+  drawn under the menu (renderOrder 950, the menu 990) and cleared the
+  moment the menu opens (`src/main.js` openMenu) and while it is open;
+  behind a card that waits (the lesson's held steps, a waiting card) only
+  your own motion rings it, so the lesson's end card looks like every other
+  card (the smoke's warmup shot also waits for the fake walk to stop); the
+  render order written down once (`docs/dev/reports/ui.md` "render order")
+  and tested.
+- **Life on court** (`src/world/officials.js`; the parts marked in
+  `figures.js`, moved in the venue shader, `stadium.js`): line judges lean
+  in as the ball comes to their corner and signal a close call the way the
+  game called it (OUT one arm out, IN both arms in front); the umpire looks
+  at the tablet between points and up again before the serve; a ball kid
+  runs along the net for a ball that died in it, only when the run fits in
+  the pause after the point, and is back before the serve (the ball is not
+  drawn once picked up); everyone still during the serve. No new mesh or
+  draw, no allocation per frame, a few µs of logic. Not done: the kids' legs
+  are swung as rigid pieces (a kneeling pose risen and swung reads as a
+  crouched run at 13 m, not close up); the standing kids at the back fence
+  keep their posed rest (hands behind the back).
+- **Landing page** (`index.html`): the three things a first-timer needs
+  under the button (clear space, the trigger is OK, B / Y is the menu), a
+  live one-line summary of what Enter VR starts, "What's new", an honest
+  note that it was built without a headset and how to send the session
+  code; the WebXR check starts before the first paint (no jump of the card
+  when it resolves), every animation off under `prefers-reduced-motion`,
+  the hint colour lifted to ≥ 4.8:1 over the lightest court.
+- **Docs**: README (at a glance, run / build / test, the URL flags as they
+  are, the officials, the text sizes, the trophy), this section and the
+  state at the top, `docs/dev/DEVICE-TEST.md` rewritten as the owner's
+  15-minute checklist (do / expect / if not, final menu paths, ending with
+  reading out the code); `SPEC.md` and `INTEGRATION.md` archived to
+  `docs/dev/archive/` (round 1 designs the game has outgrown).
+
+
+## Round 9 playability (docs/dev/reports/playability.md)
+
+- **Measured**: 64 scripted players × 3 seeds through a brand-new player's
+  whole first session on the defaults (the ready step, the Easy lesson, a
+  tiebreak against the Beginner, 20 slow forehands from the ball machine),
+  headless with the real presenter (`test/helpers/population.js`,
+  `node tools/style-stats.mjs --playability` / `--table`). Axes: timing bias
+  ±250 ms × σ 40 / 120 ms, swing speed 1.5-20 m/s, the strings ±35 cm off
+  the ball's height, a forehand face at a backhand ball, short arms /
+  seated / tall / short, left-handed, double swings, cue followers vs bounce
+  swingers, walking ±0.5 m, 100-300 ms tracking loss at contact, 72 / 90 /
+  120 Hz and 30-50 ms hitches, six serve motions, compounds, and two
+  skilled references. Targets met by every player: in ≥ 65 % (100 %), the
+  typical novice wins ≥ 35 % (72 %; lowest player 38 %), its first match 3-8
+  min (4.0), nobody under 50 % contact (lowest 77 %), the ball machine ≥ 75
+  % (88-100 %); serve ≥ 85 % by 63 of 64, contact ≥ 80 % by 62 of 64.
+- **Fixed**: the ball machine never fed a slow ball (no slow or medium
+  ground, approach or volley feed was solvable at its speed: all ~93 km/h
+  (volleys 100), Fast the slowest; now by clearance per speed, slow 73 km/h
+  with 0.53 s after the bounce; the slow reader 50 → 98 %); the coach's
+  timing probe read a hitch frame with the last frame's step (~15 ms off);
+  Easy was absurd for an able player (a club player won 100 % against every
+  opponent): the coach's **edge**, for a player winning ≥ 70 % with ≥ 95 %
+  contact only, keeps up to a quarter of their own shot (84 % against the
+  Beginner over 150 points); the coach's suggestions now come at the end of
+  the first match (7+ points), "more" at ≥ 65 %, "help" under 30 % (on Easy:
+  the opponent before).
+- **Frame rate**: 72 / 90 / 120 Hz and hitches within noise (contact ±1.5
+  points, the cue follower's cue → contact ±8 ms, the float, the coach).
+- **Ladder** (points won, novice / club player / robot): Easy vs Beginner 80
+  / 84 / 100 %, Club 75 / 64 / 100, Pro 67 / 67 / 97, Legend 67 / 63 / 89;
+  Assisted 0 / 67 / 100, Light 1 / 17 / 100, Simulation 0 / 1 / 100.
+  Club → Pro → Legend is flat on Easy (Easy neutralises placement and pace;
+  the AI's error rate on Easy's safe ball is the same): an AI-profile change
+  for a later round.
+- **Left**: fast / wild swingers 77-79 % contact in the first session (a
+  fast swing 150 ms late meets a ball a metre behind you, deliberately not
+  taken); the robot wins every point on every style; a competent player's
+  first tiebreak is still 7-0 (the edge starts at the 4th point).
+- **Fingerprints** unchanged (Easy and the ball machine only). Tests:
+  `test/round9Playability.test.js` (9).
+- **Only a headset can tell**: whether people use the cue, how a real swing
+  combines these errors and learns, whether the edge reads as fair, whether
+  the new slow ball machine reads as slow, Quest's real tracking and frame
+  hitches (the report's last section).
+- **Verification**: `npm test` 747 tests, 746 + "predict performance" (a
+  timing test that fails only under the shared machine's load; it passes
+  alone); `tools/shoot.mjs --only warmup,landing,menus,drill,tournament,hawkeye`
+  OK on this tree (hawkeye's fake-XR half once timed out waiting 600 s for a
+  close call on the loaded machine, then passed alone). Screenshots: the lesson's end
+  card (no ring), the Hawk-Eye verdict, the end screen at its longest
+  (Sandoval, three tiebreak sets, eleven rows, the coach's line), the set
+  break, a practice card with five tiles, the ball machine plate, the
+  tournament's panels, the landing page at desktop and phone widths, and the
+  officials' poses (`tools/world-preview.html`, `world.officials` set by hand).
+
+## Round 9 performance (docs/dev/reports/perf.md "Round 9")
+
+- **Allocation**: `tools/alloc-profile.mjs` (new) measures a scripted Easy
+  rally's garbage per frame (shell, game.step, presenter) with V8's heap
+  counter and attributes it with the sampling heap profiler. Once optimised:
+  2.3 → **1.7 KB a frame** (target ≤ 2 KB); with V8's default tiering (which
+  re-optimises a function only after 3000 more calls after a deopt):
+  10.1 → 8.1 KB. Fields that got their first fraction mid-session (the racket
+  twirl, the dribble, the AI's first slice and serve routine, the net cord,
+  the replay clip) deprecated hidden classes and threw away the body's and
+  the AI's optimised code in cascades: they are doubles from the start now
+  (`src/core/shape.js` `seedDoubles`: values unchanged). `Math.hypot` in the
+  racket's shadow and boxing Vector3 calls in the racket's sweep are gone.
+  Left: the AI solver's generators (~0.7 KB a frame after a hit) and the
+  re-optimisation after polymorphic deopts at a point's start (a JIT warm-up
+  on the 2D page would cover it). Fingerprints and outcomes unchanged.
+- **Draws** (emulator, stereo, the play scenario's match): a rally frame
+  36.2 → **32.2** on average, max 42 → **38** (32-34 usually, 36 in 6 %
+  of rally frames, 38 in under 1 %). The far
+  player's blob, your blob and your racket's shadow are one mesh and one
+  draw (`ShadowQuads`, an atlas with night's cross). 0 shader links and no
+  upload ≥ 16 KB in play other than the speed display's allowed one.
+- **Audio**: 16 → **6 HRTF panners** (the ball's voices; steps and the
+  crowd's stands equal-power, levels and timing kept), one node per sound
+  (gains pooled), never more than two murmur beds; no node growth over a
+  10-minute session (test with a running fake AudioContext).
+- **Loading**: three.js in its own chunk (`vite.config.js`): no change on a
+  first visit (measured), 148 KB of the 505 KB (gzip) stay cached across
+  deploys; the chunk-size warning is gone.
+- **Governor**: Performance tier drops your racket's shadow and half the
+  confetti (`tierFx`, applied between points); stepping is still down-only.
+- **Tests**: `test/perfRound9.test.js` (7); `test/audio.test.js` voice-pool
+  assertions follow the new rules.
+

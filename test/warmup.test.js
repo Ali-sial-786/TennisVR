@@ -20,7 +20,8 @@ const DEG = Math.PI / 180;
 function setup({ hand = 'right', assist = 'full', seed = 11 } = {}) {
   const game = new TennisGame({ seed, mode: 'match', difficulty: 'rookie', assist, hand, firstServer: NEAR });
   const rig = new THREE.Group();
-  const shell = new HumanShell(rig, { settings: { hand } });
+  // (closing pass: Auto-move now works on Assisted at its setting; the classic lesson's robot walks itself, as before)
+  const shell = new HumanShell(rig, { settings: { hand, autoMove: 'off' } });
   const robot = new RobotHuman({ seed: seed + 100, hand });
   const log = { modes: [], sides: [], cheers: [], finish: [] };
   const w = new Warmup({

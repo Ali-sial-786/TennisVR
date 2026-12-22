@@ -79,7 +79,7 @@ import { applyGrade } from './world/grade.js';
 import { XRInput, HAPTIC } from './player/xrInput.js';
 import { ControllerWatch, PauseHold } from './player/controllerWatch.js';
 import { ContactSpeedLog } from './racket/racketRig.js';
-import { Vignette, FadeScreen, RoomMarker } from './player/comfort.js';
+import { Vignette, FadeScreen, RoomMarker, vignetteCap } from './player/comfort.js';
 import { alignTrims, measurePlayer } from './player/racketSetup.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
@@ -246,6 +246,7 @@ audio.idleBudget = () => (!renderer.xr.isPresenting ? (dormant ? 0 : 6) : game &
 const input = new XRInput();
 const padWatch = new ControllerWatch(); // a controller gone mid-session: pause and say so
 const vignette = new Vignette(camera);
+const _vigHead = new THREE.Vector3(); // (closing pass: the vignette's hold, vignetteCap)
 vignette.setEnabled(settings.vignette);
 const fade = new FadeScreen(camera);
 // (round 8) the middle of your play space, between points (HumanShell ROOM); B / Y held mid-rally; your contact speeds
@@ -1679,7 +1680,8 @@ function xrFrame(dt, frame, refSpace) {
   const cardUp = (warmup.active && warmup.holding) || (!!cc && !!cc.card && cc.waits && presenter.callout.vis > 0.5);
   if (menu.isOpen) vignette.reset();
   else if (cardUp) vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, false, 0);
-  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel);
+  // (closing pass) held at VIGNETTE_HOLD.cap near your shot (the ball within 0.6 s of your reach, a swing) and on Auto-move's short glide
+  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoLight));
   fade.update(dt);
   if (warmup.active) {
     const w = _wf;
@@ -2479,7 +2481,7 @@ if (DEBUG) {
       window.__tvr.pausedOn = reason;
     },
     prof: PROF,
-    game: null, world, settings, stats, presenter, audio, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, robot: null, fake: null, lastError: '', errorCount: 0, errorLast: '', lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
+    game: null, world, settings, stats, presenter, audio, renderer, scene, camera, headCam, broadcast, input, menu, pause, xrShell, robotShell, vignette, robot: null, fake: null, lastError: '', errorCount: 0, errorLast: '', lastAlign: null, xrFrame, applySetting, onMenuAction, captureAlignment, warmup, startWarmup,
     // the tournament (round 7): its state and the flow's steps (tools/shoot.mjs 'tournament')
     tour, flow, setVenue, onSessionStart, onSessionEnd, farLog: [],
     tourFlow: { startTourMatch: (o) => flow.startMatch(o), onTourAction: (id, dir) => flow.onAction(id, dir, cycleSetting), tourPress: () => flow.press(), showDraw: (a, w) => flow.showDraw(a, w), showChampion: () => flow.showChampion(), leaveTourGame: () => flow.leaveGame(), state: () => flow.state() },

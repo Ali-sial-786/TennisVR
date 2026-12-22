@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { sweepBallAssisted, impactHaptics } from '../src/racket/racketPhysics.js';
 import { HEAD_CENTER_Y } from '../src/racket/racketSpec.js';
-import { sweepOptions, ASSIST } from '../src/game/assist.js';
+import { sweepOptions, ASSIST, ASSISTED_SWEEP } from '../src/game/assist.js';
 import { XRInput } from '../src/player/xrInput.js';
 import { HitFlash, flashKind, HIT_FLASH } from '../src/racket/hitFlash.js';
 import { Locomotion } from '../src/player/locomotion.js';
@@ -28,7 +28,7 @@ const DT = 1 / 72;
 const rpose = (x) => ({ position: V(x, 1.0 - HEAD_CENTER_Y, 12), quaternion: new THREE.Quaternion() });
 
 test('contact-time window: a late swing still meets the ball (Assisted), the ball is put on the strings', () => {
-  const A = sweepOptions(ASSIST.full, {});
+  const A = sweepOptions({ contact: ASSISTED_SWEEP }, {}) /* (closing pass: Assisted's sweep until then) */;
   const A0 = { ...A, lookBack: 0, lookAhead: 0 };
   // the ball has already gone 25 cm through where the strings pass this frame
   const ball = { position: V(0, 1.0, 12.25), velocity: V(0, 0, 10) };
@@ -47,7 +47,7 @@ test('contact-time window: a late swing still meets the ball (Assisted), the bal
 });
 
 test('contact-time window: an early swing counts only when the next frame would miss', () => {
-  const A = sweepOptions(ASSIST.full, {});
+  const A = sweepOptions({ contact: ASSISTED_SWEEP }, {}) /* (closing pass: Assisted's sweep until then) */;
   const A0 = { ...A, lookBack: 0, lookAhead: 0 };
   // fast sideways swing: next frame the head is past the ball's line
   const ball = { position: V(0, 1.0, 11.72), velocity: V(0, 0, 10) };
@@ -250,7 +250,8 @@ test('recovery (Assisted): after your shot you glide back toward the middle, nev
   const run = (game, settings = {}, stickX = 0) => {
     const rig = new THREE.Group();
     rig.position.set(3.5, 0, COURT.halfLength + 0.8);
-    const shell = new HumanShell(rig, { settings: { hand: 'right', ...settings } });
+    // (closing pass: Auto-move works on Assisted at your setting; this is the Recover setting without it)
+    const shell = new HumanShell(rig, { settings: { hand: 'right', autoMove: 'off', ...settings } });
     const xr = xrStill(stickX);
     let frames = 0;
     for (let i = 0; i < 72; i++) {

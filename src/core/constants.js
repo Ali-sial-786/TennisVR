@@ -79,11 +79,17 @@ export const GRAVITY_VEC = Object.freeze(new THREE.Vector3(0, -GRAVITY, 0));
 // medium-speed oblique bounce, `mu` the sliding friction coefficient, `corX`
 // the tangential restitution when the ball grips. See src/physics/bounce.js.
 // ITF court pace rating: CPR = 100 (1 - mu) + 150 (0.81 - cor), which puts
-// these at 41.5 (hard, medium-fast), 22 (clay, slow) and 46.5 (grass, fast).
+// these at 41.5 (hard, medium-fast), 22 (clay, slow) and 51 (grass, fast).
+// (Closing pass: grass was 0.78 / 0.58, its bounce only 7-9 % lower than
+// hard's; at 0.77 / 0.55 a flat ball's apex after the bounce is 14-16 %
+// below hard's and it keeps a little more pace through the court: a skid.
+// 0.75 / 0.52 overshot, 23 % lower, and its forehand rebounded flatter than
+// it came in, outside Lane et al.'s 0-10 deg (physicsReference.test.js).
+// The ITF drop test is hard's: unchanged.)
 export const SURFACES = Object.freeze({
   hard: Object.freeze({ id: 'hard', name: 'Hard court', cor: 0.8, mu: 0.6, corX: 0.1, court: 0x2f5f9e, surround: 0x2d7a55, line: 0xf4f4f0 }),
   clay: Object.freeze({ id: 'clay', name: 'Clay', cor: 0.83, mu: 0.75, corX: 0.1, court: 0xc2603a, surround: 0xb5562f, line: 0xf2ede4 }),
-  grass: Object.freeze({ id: 'grass', name: 'Grass', cor: 0.78, mu: 0.58, corX: 0.05, court: 0x4c8c3a, surround: 0x3f7d31, line: 0xf6f6f2 }),
+  grass: Object.freeze({ id: 'grass', name: 'Grass', cor: 0.77, mu: 0.55, corX: 0.05, court: 0x4c8c3a, surround: 0x3f7d31, line: 0xf6f6f2 }),
 });
 
 export const rpm = (radPerSec) => (radPerSec * 60) / (2 * Math.PI);

@@ -269,6 +269,15 @@ export function relaxedPose(p, ctx, walking) {
   p.offPole.set(-0.2, -0.3, -1);
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
+  if (!walking) {
+    // (closing pass) standing still between points: the weight goes from leg to leg (more than the
+    // trace it was), the racket arm a little bent, the racket a little in front of the thigh
+    p.pelvis.x = 0.04 * sway;
+    p.pelvisBend = -0.035 * sway;
+    p.spineBend = 0.045 * sway;
+    shoulderOf(p, 1, _sh);
+    rp.set(0.07, -0.54, 0.1).applyQuaternion(_cq).add(_sh);
+  }
 }
 
 // Pre-serve: side-on stance, ball and racket together in front (toward the

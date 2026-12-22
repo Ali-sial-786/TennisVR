@@ -100,7 +100,129 @@ function torsoGeometry(lite) {
   return g;
 }
 
-function personGeometry({ lite = false } = {}) {
+// The near figure (closing pass: the front rows read as low-poly papercraft
+// from the court): the same rig, parts and body groups as the full figure
+// (so the one shader poses, colours and paints it, and props still ride on
+// the brim and long-hair quads), built round: an 8-sided lofted torso with
+// rounded shoulders, a neck, an 80-triangle head with a narrower jaw, tubes
+// for the arms (a short sleeve, a bare forearm, a hand resting on the lap)
+// and the legs, and a soft shade baked per vertex (under the chin, the
+// armpits, the lap, the thighs' undersides). NEAR_TRIS triangles.
+export const NEAR_TRIS = 284;
+// a hand: a hexagonal bipyramid (12 triangles), smooth-shaded, rounder than an octahedron's diamond
+function mitten() {
+  const p = [0, 0, 1, 0, 0, -1];
+  for (let i = 0; i < 6; i++) p.push(Math.cos((i / 6) * Math.PI * 2), Math.sin((i / 6) * Math.PI * 2), 0);
+  const idx = [];
+  for (let i = 0; i < 6; i++) {
+    const a = 2 + i;
+    const b = 2 + ((i + 1) % 6);
+    idx.push(0, a, b, 1, b, a);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+function nearFigure(add, m, t, q, s) {
+  const [hx, hy, hz] = HEAD_PIVOT;
+  const sm = (a, b, x) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
+  // torso loft: [y, half width, front z, back z], 8 sides, a flat face to the front, cap under the neck
+  const rings = [[0.47, 0.15, -0.09, -0.29], [0.72, 0.172, -0.1, -0.3], [0.9, 0.18, -0.13, -0.285], [0.99, 0.085, -0.158, -0.252]];
+  const S = 8;
+  const tp = [];
+  for (const [y, hw, f, b] of rings) {
+    const cz = (f + b) / 2;
+    const hd = (f - b) / 2;
+    for (let i = 0; i < S; i++) {
+      const a = ((i + 0.5) / S) * Math.PI * 2;
+      tp.push(Math.cos(a) * hw, y, cz + Math.sin(a) * hd);
+    }
+  }
+  const ti = [];
+  for (let r = 0; r < rings.length - 1; r++) {
+    for (let i = 0; i < S; i++) {
+      const j = (i + 1) % S;
+      const a0 = r * S + i;
+      const b0 = r * S + j;
+      ti.push(a0, b0 + S, a0 + S, a0, b0, b0 + S);
+    }
+  }
+  const top = (rings.length - 1) * S;
+  for (let i = 1; i < S - 1; i++) ti.push(top, top + i + 1, top + i);
+  const torso = new THREE.BufferGeometry();
+  torso.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
+  torso.setIndex(ti);
+  torso.computeVertexNormals();
+  // (the lap and the forearms shade the lower torso; the sides and back a little)
+  add(torso, m.identity(), 0, 0, 1, false, null, (v, n) => 0.16 * sm(0.62, 0.47, v.y) + 0.08 * (1 - Math.max(0, n.z)));
+  // head: an 80-triangle sphere, the jaw narrower, smooth-shaded; crown / back hair / face as the full figure's
+  const head = new THREE.IcosahedronGeometry(0.105, 1);
+  const hp = head.attributes.position;
+  for (let i = 0; i < hp.count; i++) {
+    const y = hp.getY(i);
+    const k = y < 0 ? 1 - 0.18 * Math.min(1, -y / 0.105) : 1;
+    hp.setX(i, hp.getX(i) * k);
+    hp.setZ(i, hp.getZ(i) * (y < 0 ? 1 - 0.06 * Math.min(1, -y / 0.105) : 1));
+  }
+  const face = (x, y, z) => {
+    const l = Math.hypot(x, y, z) || 1;
+    const ny = y / l;
+    const nz = z / l;
+    return ny > 0.7 || (ny > 0.15 && nz < 0.2) ? 6 : nz < -0.25 ? 2 : 7;
+  };
+  m.compose(t.set(hx, hy - 0.012, hz), q.identity(), s.set(0.9, 1.1, 1));
+  add(head, m, face, 0, 2, true, null, (v) => 0.1 * sm(hy - 0.03, hy - 0.12, v.y));
+  // neck (skin, 6-sided, open)
+  const tube = (a, b, r0, r1, sides, part, arm, body, ao, open = true) => {
+    const d = new THREE.Vector3().subVectors(b, a);
+    const len = d.length();
+    const g = new THREE.CylinderGeometry(r1, r0, len, sides, 1, open);
+    if (!open) {
+      // only the far end's cap (a sleeve's hem): the near one sits in the shoulder
+      const keep = [];
+      for (const gr of g.groups) if (gr.materialIndex !== 2) for (let k = gr.start; k < gr.start + gr.count; k++) keep.push(g.index.array[k]);
+      g.setIndex(keep);
+      g.clearGroups();
+    }
+    const yq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    m.compose(new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5), yq, s.set(1, 1, 1));
+    add(g, m, part, arm, body, false, null, ao);
+  };
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  tube(V3(0, 0.95, -0.205), V3(0, 1.07, -0.2), 0.06, 0.052, 6, 1, 0, 2, () => 0.22);
+  // cap brim and long hair: the full figure's quads (the shader turns them into a phone or a flag)
+  m.compose(t.set(0, hy + 0.055, hz + 0.1), q.identity(), s.set(0.19, 0.012, 0.13));
+  add(unitBox([0, 1, 2, 4, 5]), m, 4, 0, 2);
+  m.compose(t.set(0, hy - 0.08, hz - 0.035), q.identity(), s.set(0.2, 0.2, 0.12));
+  add(unitBox([2, 3, 4, 5]), m, 5, 0, 2);
+  // arms: a short sleeve (shirt), the bare forearm and a hand on the lap (skin)
+  for (const sgn of [-1, 1]) {
+    const sh = V3(sgn * SHOULDER[0], SHOULDER[1], SHOULDER[2]);
+    const el = V3(sgn * 0.215, 0.645, -0.165);
+    const wr = V3(sgn * 0.17, 0.6, 0.12);
+    const inner = (v, n) => 0.14 * Math.max(0, -n.x * sgn); // the side toward the body
+    // (the sleeve closed at its hem, so its inside never shows; the forearm starts inside it)
+    tube(V3(sgn * 0.188, 0.9, -0.215), el.clone().lerp(sh, 0.12), 0.056, 0.05, 6, 0, sgn, 1, inner, false);
+    tube(el.clone().lerp(sh, 0.3), wr, 0.04, 0.031, 6, 1, sgn, 1, inner);
+    const hand = mitten();
+    const hq = new THREE.Quaternion().setFromUnitVectors(V3(0, 0, 1), wr.clone().sub(el).normalize());
+    m.compose(wr.clone().add(V3(0, -0.012, 0.045)), hq, s.set(0.042, 0.022, 0.06));
+    add(hand, m, 1, sgn, 1, true);
+  }
+  // legs: thighs along the seat, shins down from the knees (6-sided, open)
+  for (const sgn of [-1, 1]) {
+    const under = (v, n) => 0.22 * Math.max(0, -n.y);
+    tube(V3(sgn * 0.09, 0.525, -0.16), V3(sgn * 0.1, 0.525, 0.27), 0.075, 0.065, 6, 3, 0, 0, under);
+    tube(V3(sgn * 0.1, 0.5, 0.29), V3(sgn * 0.1, 0.03, 0.31), 0.055, 0.042, 6, 8, 0, 0, (v) => 0.12 * sm(0.3, 0.05, v.y));
+  }
+}
+
+function personGeometry({ lite = false, near = false } = {}) {
   const pos = [];
   const nor = [];
   const info = [];
@@ -115,7 +237,9 @@ function personGeometry({ lite = false } = {}) {
   // rows reading as stacked boxes up close)
   const ln = new THREE.Vector3();
   const rd = new THREE.Vector3();
-  function add(geo, matrix, partFn, arm, body, smooth = false, round = null) {
+  // ao (closing pass, the near figure): (world point, world normal) -> 0..0.35, the soft shade baked
+  // in cInfo.z's fraction (the shader darkens the vertex colour by it; integers elsewhere: no change)
+  function add(geo, matrix, partFn, arm, body, smooth = false, round = null, ao = null) {
     const g = geo.index ? geo.toNonIndexed() : geo;
     const p = g.attributes.position;
     const no = g.attributes.normal;
@@ -140,7 +264,7 @@ function personGeometry({ lite = false } = {}) {
         } else n.fromBufferAttribute(no, i + k).applyMatrix3(nm).normalize();
         pos.push(v.x, v.y, v.z);
         nor.push(n.x, n.y, n.z);
-        info.push(pt, arm, body);
+        info.push(pt, arm, body + (ao ? Math.min(0.35, Math.max(0, ao(v, n))) : 0));
       }
     }
   }
@@ -165,6 +289,14 @@ function personGeometry({ lite = false } = {}) {
     const outer = bx.x * arm > 0 ? 0 : 1; // the +x or -x face points away from the body
     add(unitBox([2, 3, 5, 1 - outer]), m, part, arm, body, false, ['y', 0.75]);
   };
+  if (near) {
+    nearFigure(add, m, t, q, s);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('cInfo', new THREE.Float32BufferAttribute(info, 3));
+    return geo;
+  }
   // torso: a prism whose front is a hexagon (waist, sloped shoulders, neck
   // base), so the silhouette the court sees has a trapezius instead of a
   // box's square corners; no back or bottom. Full: front, sides, shoulder
@@ -447,6 +579,8 @@ const crowdVertColor = /* glsl */ `
   float flagged = crowdBit(${TRAIT.flag}.0) * step(iPose.w, 1.5);
   vColor.rgb = part < 0.5 ? vColor.rgb : part < 1.5 ? iSkin : part < 2.5 ? iHair : part < 3.5 ? iLegs : part < 4.5 ? iHat : part < 5.5 ? (flagged > 0.5 ? (position.x > 0.0 ? iHat : vec3(0.3)) : iHair) : part < 6.5 ? crown : part < 7.5 ? iSkin : iLegs;
   if (part < 0.5 && abs(cInfo.y) > 0.5 && iVar.w > ${PATTERN.raglan - 0.5} && iVar.w < ${PATTERN.raglan + 0.5}) vColor.rgb = dot(vColor.rgb, vec3(0.3, 0.59, 0.11)) > 0.4 ? vec3(0.13, 0.17, 0.28) : vec3(0.9, 0.9, 0.88);
+  // (closing pass) the near figure's soft shade, baked in cInfo.z's fraction (0 on the other figures)
+  vColor.rgb *= 1.0 - fract(cInfo.z);
 }
 `;
 // A face at a distance: on the head's front, darker eye sockets with the
@@ -545,6 +679,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
   }
   const count = chosen.length + extras.length;
   const geo = personGeometry({ lite });
+  const nearGeo = lite ? null : personGeometry({ near: true });
   const skin = new Float32Array(count * 3);
   const hair = new Float32Array(count * 3);
   const hatC = new Float32Array(count * 3);
@@ -591,6 +726,8 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
   };
   mat.customProgramCacheKey = () => 'tennis-crowd-v6';
 
+  // (closing pass) everyone is set up in one pass (the same seats, colours and poses as before), then
+  // split: the near rows (isNear) into their own instanced mesh of the round figure, the rest here
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.name = 'crowd';
   mesh.frustumCulled = false; // it surrounds the camera; the shader moves vertices
@@ -690,16 +827,70 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     pose[i * 4 + 2] = phone || flag ? 0 : variant;
     pose[i * 4 + 3] = (hatOn ? 1 : 0) + (longHair ? 2 : 0);
   }
+  // the near rows: their own mesh (one more draw, the same material and program); the far one keeps the rest
+  let nearMesh = null;
+  if (nearGeo) {
+    const near = [];
+    const far = [];
+    for (let i = 0; i < all.length; i++) (isNear(all[i]) ? near : far).push(i);
+    const split = (g, idx) => {
+      for (const [name, size] of [['iSkin', 3], ['iHair', 3], ['iHat', 3], ['iLegs', 3], ['iAnim', 4], ['iPose', 4], ['iVar', 4]]) {
+        const src = geo.attributes[name].array;
+        const dst = new Float32Array(idx.length * size);
+        for (let j = 0; j < idx.length; j++) for (let k = 0; k < size; k++) dst[j * size + k] = src[idx[j] * size + k];
+        g.setAttribute(name, new THREE.InstancedBufferAttribute(dst, size));
+      }
+    };
+    const fill = (target, idx) => {
+      for (let j = 0; j < idx.length; j++) {
+        mesh.getMatrixAt(idx[j], m);
+        target.setMatrixAt(j, m);
+        mesh.getColorAt(idx[j], c);
+        target.setColorAt(j, c);
+      }
+    };
+    split(nearGeo, near);
+    // no painted sunglasses up close (they read as a mask on the round head)
+    const nv = nearGeo.attributes.iVar.array;
+    for (let j = 0; j < near.length; j++) nv[j * 4 + 2] = nv[j * 4 + 2] & ~TRAIT.sunglasses;
+    nearMesh = new THREE.InstancedMesh(nearGeo, mat, near.length);
+    nearMesh.name = 'crowd-near';
+    nearMesh.frustumCulled = false;
+    fill(nearMesh, near);
+    const farGeo = geo;
+    const farMesh = new THREE.InstancedMesh(farGeo.clone(), mat, far.length);
+    split(farMesh.geometry, far);
+    fill(farMesh, far);
+    farMesh.name = 'crowd';
+    farMesh.frustumCulled = false;
+    mesh.dispose();
+    for (const mm of [nearMesh, farMesh]) {
+      mm.instanceMatrix.needsUpdate = true;
+      if (mm.instanceColor) mm.instanceColor.needsUpdate = true;
+      mm.matrixAutoUpdate = false;
+      mm.updateMatrix();
+    }
+    return crowdHandle(farMesh, nearMesh, count, uniforms);
+  }
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
+  return crowdHandle(mesh, null, count, uniforms);
+}
 
+// The near rows (closing pass): the first NEAR_ROWS rows of every stand, the
+// people within ~6 m of where a player can stand (the round figure).
+export const NEAR_ROWS = 3;
+const isNear = (s) => !s.extra && s.row < NEAR_ROWS;
+
+function crowdHandle(mesh, nearMesh, count, uniforms) {
   let level = 0; // current excitement
   let target = 0;
   let standFor = 0; // seconds the standers stay up after a big point
   return {
     mesh,
+    nearMesh, // (closing pass) the near rows' round figures: null on the Performance tier
     count,
     uniforms,
     cheer(lv = 1) {

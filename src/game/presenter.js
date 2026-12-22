@@ -1646,7 +1646,7 @@ export class Presenter {
       ...(tour || {}),
       ...(tour && !waits ? { footer: '', actions: [] } : {}),
     });
-    if (tour && tour.champion) this.startCeremony();
+    if (tour && tour.champion) this.startCeremony(tour.eventName || ''); // (closing pass: the event's name on the cup's plate)
     // the side board's strip keeps it (it shows the first parts that fit)
     this.summaryLine = `Aces ${n.aces}–${f.aces} · Winners ${n.winners}–${f.winners} · Fastest ${kmh(Math.max(n.fastest, f.fastest))} km/h · Rally ${m.longestRally}`;
   }
@@ -1681,7 +1681,7 @@ export class Presenter {
   // The trophy moment (a tournament won): the crowd's roar (its existing
   // cues), the stands' cheer, the cup on its table out of your reach and
   // the confetti round you for CEREMONY.seconds (+2 draw calls while it lasts).
-  startCeremony() {
+  startCeremony(title = '') {
     const c = this._ceremony;
     c.t = 0;
     c.roared = false;
@@ -1699,7 +1699,7 @@ export class Presenter {
         fz = -e[10] / l;
       }
     }
-    this.ceremony.show(_cerHead, fx, fz, this._ceremonyLight(), this._handName || (this.settings && this.settings.hand)); // (round 9: out of reach, to your off-hand side; final pass: the hand setHand last had, not the settings the presenter was built with)
+    this.ceremony.show(_cerHead, fx, fz, this._ceremonyLight(), this._handName || (this.settings && this.settings.hand), title); // (round 9: out of reach, to your off-hand side; final pass: the hand setHand last had, not the settings the presenter was built with)
     this.audio?.crowd('bigApplause', 1);
     this.world.cheer?.(1);
     this.ceremonies = (this.ceremonies || 0) + 1;

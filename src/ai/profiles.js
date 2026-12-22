@@ -326,7 +326,7 @@ const BASE = {
     approachDepth: 5.0,
     approachSpeed: 1.0,
     netDepth: 3.0,
-    netRush: 0.03,
+    netRush: 0.07, // (closing pass: was 0.03; the CPU almost never came in, docs/dev/reports/playability.md)
     serveVolley: 0,
     dropRate: 0.04,
     dropBehind: 1.0,
@@ -431,11 +431,11 @@ const BASE = {
     attackLand: [1.2, 3.0],
     defendSpeed: 1.0,
     defendShort: 1.5,
-    approachDepth: 5.0,
+    approachDepth: 4.8, // (closing pass: was 5.0)
     approachSpeed: 1.05,
     netDepth: 2.9,
-    netRush: 0.16,
-    serveVolley: 0.05,
+    netRush: 0.25, // (closing pass: was 0.16; with the approaches kept, APPROACH_OK)
+    serveVolley: 0.08, // (closing pass: was 0.05)
     dropRate: 0.12,
     dropBehind: 0.7,
     lobRate: 0.28,
@@ -539,11 +539,11 @@ const BASE = {
     attackLand: [1.2, 2.8],
     defendSpeed: 1.0,
     defendShort: 1.5,
-    approachDepth: 4.8,
+    approachDepth: 4.6, // (closing pass: was 4.8)
     approachSpeed: 1.05,
     netDepth: 2.8,
-    netRush: 0.24,
-    serveVolley: 0.07,
+    netRush: 0.38, // (closing pass: was 0.24)
+    serveVolley: 0.1, // (closing pass: was 0.07)
     dropRate: 0.14,
     dropBehind: 0.6,
     lobRate: 0.28,
@@ -659,6 +659,47 @@ export const FEEDING = Object.freeze({
     inFront: 0.45,
   },
 });
+
+// (closing pass, docs/dev/reports/playability.md "Closing pass: the ladder")
+// Club and up against a person on the Easy play style. On Easy every one of
+// your contacts lands in, deep and safe, and Auto-move takes you to the ball,
+// so with their own error rates Club, Pro and Legend all lost about 2 points
+// in 3 to a novice: their misses on that safe ball were the points, and the
+// ladder was flat above the Beginner. Here a better player wins points the way
+// better players do: it misses that ball less (`err` x its execution error
+// and its serve's: more first serves in, `mishit` x its frame mishits), hits
+// harder and deeper (`speed` x its shot pace, `deep` m deeper), and goes for
+// the open court and the angle more (`away`, `angle`; `wide` m: further
+// inside the sidelines). Coming in behind a short ball is its own level's
+// (netRush, raised in the closing pass for everyone). Auto-move's reach does
+// the rest (humanShell.js BLINK_REACH): a fast, wide ball can be out of it.
+// Measured (docs/dev/reports/playability.md "Closing pass: the ladder"): the
+// novice wins ~66 / 53 / 43 % against Club / Pro / Legend (was 72 / 70 / 65).
+// Each entry edits the level's profile copy (resolveProfile's style hook,
+// after a tournament style's): the game sets it (game.js _applyFeeding,
+// AIPlayer.setVsEasy) for a human on Easy in a match against Club and up
+// only: never the Beginner, another Play style or AI-vs-AI play.
+export const EASY_LADDER = Object.freeze({
+  club: Object.freeze({ err: 0.9, mishit: 0.9, speed: 1, deep: 0, away: 0.15, angle: 0.15, wide: 0 }),
+  pro: Object.freeze({ err: 0.66, mishit: 0.6, speed: 1.06, deep: 0.8, away: 0, angle: 0.1, wide: 0 }),
+  legend: Object.freeze({ err: 0.56, mishit: 0.5, speed: 1.12, deep: 1.2, away: 0, angle: 0, wide: 0 }),
+});
+function easyEdit(L) {
+  return (p) => {
+    for (const k of ['dir', 'elev', 'speed', 'spin']) {
+      p.err[k] *= L.err;
+      p.serve.first.err[k] *= L.err;
+      p.serve.second.err[k] *= L.err;
+    }
+    p.mishit *= L.mishit;
+    for (const k of Object.keys(p.shots)) if (k !== 'drop' && k !== 'lob') p.shots[k].speed[0] *= L.speed;
+    p.depth = p.depth.map((d) => Math.max(1.2, d - L.deep));
+    p.awayRate = Math.max(0, Math.min(0.9, p.awayRate + L.away));
+    if (p.construct) p.construct.angle = Math.max(0, Math.min(0.8, p.construct.angle + L.angle));
+    if (L.wide) p.sideMargin = p.sideMargin.map((m) => m + L.wide);
+  };
+}
+export const EASY_OPPONENT = Object.freeze({ club: easyEdit(EASY_LADDER.club), pro: easyEdit(EASY_LADDER.pro), legend: easyEdit(EASY_LADDER.legend) });
 
 export const SKILLS = Object.freeze(['rookie', 'club', 'pro', 'legend']);
 

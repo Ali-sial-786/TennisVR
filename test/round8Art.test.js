@@ -22,7 +22,7 @@ import { footstepState, footstepSound, humanStepSound, SQUEAK, LEVEL, MOVE } fro
 import { bounceGain, hitGain } from '../src/audio/audio.js';
 import { TennisGame } from '../src/game/game.js';
 import { SURFACE_LOOK, NIGHT } from '../src/world/court.js';
-import { Ceremony, CEREMONY_LOOK, createTrophy } from '../src/world/ceremony.js';
+import { Ceremony, CEREMONY_LOOK, createTrophy, TROPHY_TRIS } from '../src/world/ceremony.js';
 
 installFakeDom();
 const { createHandMesh, FOREARM } = await import('../src/player/hands.js');
@@ -311,7 +311,9 @@ test('run: the off hand lets go of the throat, the arms swing wider, the trunk l
 
 // --- 9. the far racket's strings ----------------------------------------------------
 
-test('far racket strings: a dithered cut, a 40 % fill when the head is under ~15 px', () => {
+// (closing pass) the grid is analytic (no texture: the old one's mips went solid from 5 m) and the
+// see-through fill takes over below ~64 px (the head at ~10 m on a Quest 3)
+test('far racket strings: an analytic dithered grid, a see-through fill when the head is under ~64 px', () => {
   const body = new PlayerBody({ handed: 'right' });
   let mat = null;
   body.group.traverse((o) => {
@@ -323,15 +325,23 @@ test('far racket strings: a dithered cut, a 40 % fill when the head is under ~15
   mat.onBeforeCompile(sh);
   assert.ok(sh.fragmentShader.includes(`mix( ${FAR_STRINGS.fill.toFixed(2)}`));
   assert.ok(sh.fragmentShader.includes('if ( strA <= tvrDither( gl_FragCoord.xy ) ) discard;'));
-  assert.ok(FAR_STRINGS.px[0] < 15 && FAR_STRINGS.px[1] > 15);
+  assert.ok(FAR_STRINGS.px[0] >= 24 && FAR_STRINGS.px[1] >= 48 && FAR_STRINGS.px[1] <= 80);
+  assert.ok(FAR_STRINGS.fill >= 0.35 && FAR_STRINGS.fill <= 0.55, 'see-through, never solid');
+  assert.ok(!mat.map, 'no string texture');
+  // the grid's average coverage (what the box filter tends to far away) is under the fill: never a solid bed
+  const w = FAR_STRINGS.width;
+  assert.ok(1 - (1 - w) * (1 - w) < FAR_STRINGS.fill);
 });
 
 // --- 10. the trophy and the confetti ---------------------------------------------
 
-test('ceremony: the cup (< 800 triangles) and the confetti share one program, hidden until shown, gone after', () => {
+// (closing pass: a turned cup with ear handles, a plinth with an engraved plate, a draped table and a
+// contact shadow: <= TROPHY_TRIS, and with the confetti <= 6k, still two draws and one program)
+test('ceremony: the cup (<= TROPHY_TRIS triangles) and the confetti share one program, hidden until shown, gone after', () => {
   const c = new Ceremony();
   assert.equal(c.trophy.material, c.confetti.material, 'one material, one program');
-  assert.ok(c.trophy.geometry.index.count / 3 <= 800, `${c.trophy.geometry.index.count / 3} triangles`);
+  assert.ok(c.trophy.geometry.index.count / 3 <= TROPHY_TRIS, `${c.trophy.geometry.index.count / 3} triangles`);
+  assert.ok(c.trophy.geometry.index.count / 3 + c.confetti.geometry.index.count / 3 <= 6000, 'both <= 6k');
   assert.equal(c.confetti.geometry.index.count / 6, CEREMONY_LOOK.pieces);
   assert.equal(c.trophy.visible || c.confetti.visible, false, 'nothing drawn outside the ceremony');
   c.show(new THREE.Vector3(1, 1.7, 12), 0, -1, null);

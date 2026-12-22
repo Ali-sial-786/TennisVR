@@ -38,7 +38,7 @@ export function styleShare(level, style, { points = POINTS, seeds = SEEDS, surfa
   return { level, style, won, played, pct: (100 * won) / Math.max(1, played) };
 }
 
-if (import.meta.url === `file://${process.argv[1]}` && !process.argv.includes('--playability') && !process.argv.includes('--table')) {
+if (import.meta.url === `file://${process.argv[1]}` && !process.argv.includes('--playability') && !process.argv.includes('--table') && !process.argv.includes('--ladder')) {
   const rows = [];
   const t0 = Date.now();
   for (const level of LEVELS) {
@@ -92,6 +92,87 @@ export async function playability({ seeds = 3, seed0 = 1, only = '', shard = '0/
 
 if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--playability')) {
   await playability({ seeds: Number(arg('seeds', 3)), seed0: Number(arg('seed0', 1)), only: arg('only', ''), shard: arg('shard', '0/1'), out: arg('out', ''), presenter: !process.argv.includes('--nopresenter') });
+}
+
+// ---------------------------------------------------------------------------
+// Closing pass: the ladder (docs/dev/reports/playability.md "Closing pass:
+// the ladder"). Points won by a player of the population against each
+// opponent on each Play style, no lesson, the coach on, defaults otherwise:
+//
+//   node tools/style-stats.mjs --ladder [--seeds 3] [--seed0 1] [--points 50]
+//        [--only "novice,club player"] [--cells easy:rookie,easy:club,...,full:rookie]
+//        [--out rows.jsonl] [--presenter] [--autoMove autoBlink] [--stayed]
+//
+// One JSON row per player, cell and seed (--out appends them); a summary line
+// per player and cell (pooled over the seeds): points won, contact, serves in,
+// return contact, how the points ended (ladderSummary).
+export const LADDER_CELLS = Object.freeze(['easy:rookie', 'easy:club', 'easy:pro', 'easy:legend', 'full:rookie', 'light:rookie', 'off:rookie']);
+// stayed: the player has beaten this opponent on Easy, was told "You're ready
+// for more" and plays it again (the coach's edge may rise: coach.js edgeEarned).
+export const stayedPrepare = (difficulty) => (g) => {
+  const L = ['rookie', 'club', 'pro', 'legend'].indexOf(difficulty);
+  g.coach.beaten.easy = Math.max(g.coach.beaten.easy, L);
+  g.coach._upFor = difficulty;
+  g.coach._upAt = -1;
+};
+export async function ladder({ seeds = 3, seed0 = 1, points = 50, only = 'novice,club player', cells = LADDER_CELLS.join(','), out = '', presenter = false, autoMove = '', stayed = false, log = true } = {}) {
+  const { installFakeDom, fakeCanvas } = await import('../test/helpers/fakeDom.js');
+  installFakeDom();
+  const { TennisGame } = await import('../src/game/game.js');
+  const { HumanShell } = await import('../src/game/humanShell.js');
+  const { Warmup } = await import('../src/ui/tutorial.js');
+  const { Presenter } = await import('../src/game/presenter.js');
+  const { playSession, POPULATION } = await import('../test/helpers/population.js');
+  const fs = await import('node:fs');
+  const rt = { TennisGame, HumanShell, Warmup, Presenter, fakeCanvas };
+  const names = only.split(',').map((s) => s.trim()).filter(Boolean);
+  const list = names.map((n) => POPULATION.find((p) => p.name === n) || POPULATION.find((p) => p.name.startsWith(n))).filter(Boolean);
+  const rows = [];
+  for (const spec of list) {
+    for (const cell of cells.split(',')) {
+      const [assist, difficulty] = cell.split(':');
+      const rs = [];
+      for (let s = seed0; s < seed0 + seeds; s++) {
+        const r = playSession(spec, rt, { seed: s, lesson: false, drillBalls: 0, format: 'three', points, presenter, difficulty, assist, ...(autoMove ? { autoMove } : {}), ...(stayed ? { prepare: stayedPrepare(difficulty) } : {}) });
+        r.cell = stayed ? `${cell} stayed` : cell;
+        rs.push(r);
+        rows.push(r);
+        if (out) fs.appendFileSync(out, JSON.stringify(r) + '\n');
+      }
+      if (log) console.log(ladderSummary(rs).line);
+    }
+  }
+  return rows;
+}
+
+// One player's rows in one cell, pooled: {won, points, pct, contact, serveIn, retContact, ends, line}.
+export function ladderSummary(rs) {
+  const sum = (f) => rs.reduce((s, r) => s + (f(r) || 0), 0);
+  const M = (r) => r.match;
+  const won = sum((r) => M(r).won);
+  const pts = sum((r) => M(r).points);
+  const sw = sum((r) => M(r).swings);
+  const ct = sum((r) => M(r).contacts);
+  const cin = sum((r) => M(r).contactsIn);
+  const ssw = sum((r) => M(r).serveSwings);
+  const legal = sum((r) => M(r).legal);
+  const rets = sum((r) => M(r).rets);
+  const retH = sum((r) => M(r).retHits);
+  const oor = sum((r) => M(r).outOfReach);
+  const opp = sum((r) => M(r).oppHits);
+  const arr = sum((r) => r.auto && r.auto.arrived);
+  const late = sum((r) => r.auto && r.auto.late);
+  const ends = {};
+  for (const r of rs) for (const [k, v] of Object.entries(M(r).ends || {})) ends[k] = (ends[k] || 0) + v;
+  const pc = (a, b) => (b ? Math.round((100 * a) / b) : NaN);
+  const top = Object.entries(ends).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ');
+  const r0 = rs[0];
+  const line = `${r0.name.padEnd(26)} ${String(r0.cell).padEnd(13)} won ${pc(won, pts)} % (${won}/${pts})  contact ${pc(ct, sw)} % (${ct}/${sw}) in ${pc(cin, ct)} %  serve ${pc(legal, ssw)} % (${legal}/${ssw})  return ${pc(retH, rets)} % (${retH}/${rets})  out of reach ${oor}  opp shots ${opp}  auto ${arr}/${arr + late}  | ${top}`;
+  return { won, points: pts, pct: won / Math.max(1, pts), contact: ct / Math.max(1, sw), landedIn: cin / Math.max(1, ct), serveIn: legal / Math.max(1, ssw), retContact: retH / Math.max(1, rets), ends, line };
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes('--ladder')) {
+  await ladder({ seeds: Number(arg('seeds', 3)), seed0: Number(arg('seed0', 1)), points: Number(arg('points', 50)), only: arg('only', 'novice,club player'), cells: arg('cells', LADDER_CELLS.join(',')), out: arg('out', ''), presenter: process.argv.includes('--presenter'), autoMove: arg('autoMove', ''), stayed: process.argv.includes('--stayed') });
 }
 
 // The report's table from playability rows (several seeds a player): the

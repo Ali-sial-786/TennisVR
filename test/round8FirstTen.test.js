@@ -469,7 +469,7 @@ test('4. the coach on Easy: "more" is the next opponent (Beginner -> Club -> Pro
   c2.noteMatch(true, 'pro', 'easy');
   const s = c2.afterGame({ style: 'easy', difficulty: 'pro' });
   assert.equal(s.style, 'full');
-  assert.equal(`${s.sub} ${s.key}`, 'Want more control? Try Assisted: you place the racket, the game still helps aim');
+  assert.equal(`${s.sub} ${s.key}`, 'Want more control? Try Assisted: you aim, a smaller swing zone still helps you hit'); // (closing pass wording)
   assert.deepEqual([s.sub, s.key], [ASSISTED_SUGGESTION.sub, ASSISTED_SUGGESTION.key]);
   // ... and still the next opponent below Pro
   const c3 = good();
@@ -656,7 +656,7 @@ test('7. Auto-move: the blink for new players; a stored "auto" (the old default)
   saveSettings(s1, { storage: st });
   const s2 = loadSettings({ storage: st, search: '' });
   assert.deepEqual([s2.autoMove, s2.blinkNotice], ['auto', false]);
-  assert.match(`${BLINK_NOTICE.key} — ${BLINK_NOTICE.sub}`, /^Auto-move now jumps you to the ball with a quick blink — Easier on the stomach\. Prefer gliding\? B \/ Y › Auto-move$/); // (round 9: paths name the button)
+  assert.match(`${BLINK_NOTICE.key} — ${BLINK_NOTICE.sub}`, /^Auto-move now glides you a short way, or blinks you to a far ball — Easier on the stomach\. Prefer gliding all the way\? B \/ Y › Auto-move$/); // (round 9: paths name the button; closing pass: the hybrid)
   // HumanShell from the settings
   assert.equal(new HumanShell(new THREE.Group(), { settings: fresh }).autoMoveStyle, 'blink');
 });

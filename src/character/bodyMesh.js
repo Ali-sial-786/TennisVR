@@ -1098,76 +1098,58 @@ export function buildRacket(colorsIn) {
   return group;
 }
 
-// The string bed's alpha (round 8): near, the grid's cut at FAR_STRINGS.cut
-// (smoothstep over the alpha's own footprint, through the screen dither:
-// charShade.js DITHER_GLSL, so its edge is antialiased a little);
-// when the head is under FAR_STRINGS.px[1] pixels across (the bed's uv
-// footprint) it blends toward a FAR_STRINGS.fill opaque fill, all of it under
-// px[0] (24 m from you: ~15 px on a Quest 3): the strings as a racket's head
-// reads at a distance, a faint disc, not a grid that sparkles or vanishes.
-// (Derivatives outside the branch: uniform control flow.)
-export const FAR_STRINGS = Object.freeze({ cut: 0.35, fill: 0.4, px: Object.freeze([10, 22]) });
+// The string bed (closing pass: it read as a white dotted paddle at 5-14 m:
+// the old 128 px grid texture's mipmapped alpha averaged ~0.56, above the
+// cut, so from its third mip down the bed was solid). Now analytic: the
+// mains and crosses (RACKET.stringBed) as a periodic box-filtered pulse
+// train in the bed's uv (fract + fwidth: the exact share of each pixel a
+// string covers, which tends to FAR_STRINGS.width per axis as the cells
+// shrink: never a moire, never solid), drawn through the screen dither
+// (charShade.js DITHER_GLSL: no blending, no sorting). When the head is
+// under FAR_STRINGS.px[1] pixels across it blends toward a FAR_STRINGS.fill
+// see-through fill in the strings' colour (all of it under px[0]): at a
+// distance the head reads as its frame around a translucent bed, as on
+// broadcast footage. No texture. (Derivatives outside the branch: uniform
+// control flow.) The human's racket (src/racket/racketModel.js) has real
+// string geometry and is not affected.
+export const FAR_STRINGS = Object.freeze({ width: 0.15, fill: 0.45, px: Object.freeze([32, 64]) });
 const FAR_STRINGS_GLSL = /* glsl */ `
-vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-float strW = max( fwidth( sampledDiffuseColor.a ), 1e-3 );
-vec2 strUv = fwidth( vMapUv );
+vec2 strG = vStrUv * vec2( ${(RACKET?.stringBed?.mains ?? 16).toFixed(1)}, ${(RACKET?.stringBed?.crosses ?? 19).toFixed(1)} );
+vec2 strF = max( fwidth( strG ), vec2( 1e-4 ) );
+vec2 strUv = fwidth( vStrUv );
 float strPx = 1.0 / max( max( strUv.x, strUv.y ), 1e-4 );
+vec2 strC = min( ( tvrStrInt( strG + 0.5 * strF ) - tvrStrInt( strG - 0.5 * strF ) ) / strF, vec2( 1.0 ) );
 if ( vStr > 0.5 ) {
-  diffuseColor.rgb *= sampledDiffuseColor.rgb;
-  float strCut = smoothstep( ${FAR_STRINGS.cut.toFixed(2)} - strW, ${FAR_STRINGS.cut.toFixed(2)} + strW, sampledDiffuseColor.a );
-  float strA = mix( ${FAR_STRINGS.fill.toFixed(2)}, strCut, smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
+  float strCov = 1.0 - ( 1.0 - strC.x ) * ( 1.0 - strC.y );
+  float strA = mix( ${FAR_STRINGS.fill.toFixed(2)}, strCov, smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
+  diffuseColor.rgb *= 0.94;
   if ( strA <= tvrDither( gl_FragCoord.xy ) ) discard;
+}`;
+// the integral of the strings' pulse train (width FAR_STRINGS.width, centred on whole cells)
+const STR_INT_GLSL = /* glsl */ `
+vec2 tvrStrInt( vec2 x ) {
+  const float h = ${(FAR_STRINGS.width / 2).toFixed(4)};
+  vec2 f = fract( x );
+  return floor( x ) * ${FAR_STRINGS.width.toFixed(4)} + clamp( f, 0.0, h ) + max( f - ( 1.0 - h ), 0.0 );
 }`;
 
 // The far racket's one material: Lambert with vertex colours for the frame;
-// the string vertices (aStr = 1) multiply in the grid texture, are cut by its
-// alpha (FAR_STRINGS: a dithered cut since round 8) and are not lit (the frame samples the texture too
-// but keeps its colour: no branch around the sample, plain derivatives).
+// the string vertices (aStr = 1) are the analytic grid above, cut through
+// the dither (FAR_STRINGS) and not lit.
 function racketMaterial() {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: stringTexture() });
-  // (round 8) the strings' cut through a screen dither, not alphaTest: at
-  // 24 m the alpha-tested grid vanished or sparkled; see FAR_STRINGS
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', 'attribute float aStr;\nvarying float vStr;\n#include <common>')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvStr = aStr;');
+      .replace('#include <common>', 'attribute float aStr;\nvarying float vStr;\nvarying vec2 vStrUv;\n#include <common>')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvStr = aStr;\n\tvStrUv = uv;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', 'varying float vStr;\n#include <common>\n' + DITHER_GLSL)
+      .replace('#include <common>', 'varying float vStr;\nvarying vec2 vStrUv;\n#include <common>\n' + DITHER_GLSL + STR_INT_GLSL)
       .replace('#include <map_fragment>', FAR_STRINGS_GLSL)
       .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) outgoingLight = diffuseColor.rgb;\n\t#include <opaque_fragment>');
     addCharShade(shader); // (round 8: the session's shade)
   };
-  mat.customProgramCacheKey = () => 'far-racket-v3';
+  mat.customProgramCacheKey = () => 'far-racket-v4';
   return mat;
-}
-
-let _stringTex = null;
-function stringTexture() {
-  if (_stringTex) return _stringTex;
-  const N = 128;
-  const data = new Uint8Array(N * N * 4);
-  const mains = RACKET?.stringBed?.mains ?? 16;
-  const crosses = RACKET?.stringBed?.crosses ?? 19;
-  for (let y = 0; y < N; y++) {
-    for (let x = 0; x < N; x++) {
-      const u = (x + 0.5) / N;
-      const v = (y + 0.5) / N;
-      const du = Math.abs(((u * mains) % 1) - 0.5);
-      const dv = Math.abs(((v * crosses) % 1) - 0.5);
-      const on = du > 0.36 || dv > 0.36;
-      const i = (y * N + x) * 4;
-      data[i] = data[i + 1] = data[i + 2] = 240;
-      data[i + 3] = on ? 255 : 40;
-    }
-  }
-  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
-  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.needsUpdate = true;
-  _stringTex = tex;
-  return tex;
 }
 
 // --- blob shadow ----------------------------------------------------------------

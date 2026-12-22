@@ -247,7 +247,7 @@ export function easyStepText(id, ctx = {}) {
         title: 'Hit it back',
         key: 'Swing as it lights up',
         body: ctx.blink
-          ? 'Your partner feeds a ball; the game moves you to it with a quick blink. Swing when it lights up (green).'
+          ? 'Your partner feeds a ball; the game moves you to it: a short glide, or a quick blink when it is far. Swing when it lights up (green).'
           : 'Your partner feeds a ball; the game glides you to it. Swing when it lights up (green).',
         tip: `Let the game ${ctx.blink ? 'move' : 'carry'} you, then swing at the ball as it lights up (green).`,
         tips: [
@@ -319,7 +319,7 @@ export function stepText(id, ctx = {}) {
           ctx.assist === 'easy'
             ? `The ball is in your ${off} hand. Pull its trigger: the ball goes up and floats down. Swing at it, any way you like.`
             : ctx.assist === 'full'
-              ? `The ball is in your ${off} hand. Click its trigger: the ball goes up. Swing up and hit it as it comes down.`
+              ? `The ball is in your ${off} hand. Click its trigger: the ball goes up and floats down, quicker than on Easy. Swing at it.`
               : `The ball is in your ${off} hand. Lift it and let go, then swing up and hit it as it comes down.`,
         tip:
           ctx.assist === 'easy'
@@ -644,7 +644,9 @@ export class Warmup {
     }
     // a ball step is done: the practice partner ends the rally kindly (it lets your next ball go:
     // game.windDown), so the next step never waits for a long rally to end (round 7 review)
-    if (this.phase === 'success' && !this._woundDown && WIND_DOWN[id] && game && game.windDown) this._woundDown = game.windDown(WARMUP.windDownShots);
+    // (closing pass: and again if a new rally began before the step could move on - a hard ball that came
+    // back off the fence kept it unsafe until the next feed, which the partner then played on and on)
+    if (this.phase === 'success' && WIND_DOWN[id] && game && game.windDown && (!this._woundDown || (game.state === 'live' && game._windDown < 0))) this._woundDown = game.windDown(WARMUP.windDownShots);
 
     if (this.phase === 'try') {
       if (id === READY_STEP) this._readyUpdate(dt, f);

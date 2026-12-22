@@ -130,10 +130,11 @@ export const FOOTERS = Object.freeze({
 
 // The Play style page's rows: what each style is, in one line
 export const STYLE_ROWS = Object.freeze([
+  // (closing pass: each line says truly what the style helps with; docs/dev/reports/playability.md)
   Object.freeze({ value: 'easy', label: 'Easy · start here', desc: 'Swing near the ball and it goes in' }),
-  Object.freeze({ value: 'full', label: 'Assisted', desc: 'You aim, it helps you meet the ball' }),
-  Object.freeze({ value: 'light', label: 'Light', desc: 'A little help with the timing' }),
-  Object.freeze({ value: 'off', label: 'Simulation', desc: 'Real physics, no help at all' }),
+  Object.freeze({ value: 'full', label: 'Assisted', desc: 'You aim; a small zone helps you hit' }),
+  Object.freeze({ value: 'light', label: 'Light', desc: 'A bigger ball and a little aim help' }),
+  Object.freeze({ value: 'off', label: 'Simulation', desc: 'Real physics; only the toss can help' }),
 ]);
 
 // a tournament match's Match page: its Match length and Court are this match's (your saved ones stay)
@@ -185,29 +186,22 @@ const TURNS = [
 export const turnValue = (s) => (s.turnMode === 'smooth' ? 'smooth' : s.snapDeg === 30 ? 'snap30' : 'snap45');
 
 // Auto-move as one row (round 8). The stored values stay humanShell.js's
-// ('auto' | 'autoBlink': Easy only; 'on' | 'onBlink': Easy and Assisted;
-// 'off'); the row says what it does on the Play style you are on: On (blink)
-// · On (glide) · Off. On Assisted "On" stores the Easy-and-Assisted value and
-// "Off" the Easy-only one (Easy keeps its Auto-move); on Easy the choice keeps
-// whether it also works on Assisted. Off everywhere: 'off'.
+// ('auto' | 'autoBlink' and 'on' | 'onBlink': since the closing pass all on
+// Easy AND Assisted, Assisted keeping Auto-move at your setting; 'off'); the
+// row: On (glide + blink) · On (glide) · Off, the same on both Play styles
+// (a choice keeps the stored family). Off everywhere: 'off'.
 export const AUTO_MOVE_STEPS = Object.freeze(['blink', 'glide', 'off']);
-export const AUTO_MOVE_WORDS = Object.freeze({ blink: 'On (blink)', glide: 'On (glide)', off: 'Off' });
+// (closing pass: 'blink' is the hybrid: a slow glide for a short move, a blink for a long one)
+export const AUTO_MOVE_WORDS = Object.freeze({ blink: 'On (glide + blink)', glide: 'On (glide)', off: 'Off' });
 export function autoMoveState(s) {
   const v = s.autoMove;
   const blink = v === 'autoBlink' || v === 'onBlink';
-  const both = v === 'on' || v === 'onBlink';
   if (v === 'off') return 'off';
-  if (s.assist === 'full' && !both) return 'off';
-  return blink ? 'blink' : 'glide';
+  return blink ? 'blink' : 'glide'; // (closing pass: on Assisted too, at your setting)
 }
 export function autoMoveValue(s, step) {
   const v = s.autoMove;
   const both = v === 'on' || v === 'onBlink';
-  const blinkNow = v === 'autoBlink' || v === 'onBlink' || v === 'off';
-  if (s.assist === 'full') {
-    if (step === 'off') return blinkNow ? 'autoBlink' : 'auto';
-    return step === 'blink' ? 'onBlink' : 'on';
-  }
   if (step === 'off') return 'off';
   if (step === 'blink') return both ? 'onBlink' : 'autoBlink';
   return both ? 'on' : 'auto';

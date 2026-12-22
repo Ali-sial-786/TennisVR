@@ -23,7 +23,7 @@ import * as THREE from 'three';
 import { spawnSync } from 'node:child_process';
 import { installFakeDom } from './helpers/fakeDom.js';
 import { ALLOC_FLAGS } from './helpers/allocFlags.js';
-import { ASSIST, assistConfig, assistShot, idealContact } from '../src/game/assist.js';
+import { ASSIST, ASSISTED_SWEEP, assistConfig, assistShot, idealContact } from '../src/game/assist.js';
 import { EasyHit, FUTURE_T } from '../src/game/easyHit.js';
 import { TennisGame, GAME, COMFORT } from '../src/game/game.js';
 import { HumanShell, AUTO_MOVE, FLOOR_CHECK, SEATED_EYE } from '../src/game/humanShell.js';
@@ -206,7 +206,7 @@ test('low frame rates: no tunnelling at 45 and 36 fps or through a clamped hitch
       r2.at(t, r2.pose);
       const st = { position: ball.at(t - step), velocity: ball.v.clone() };
       plain = plain || sweepBall(st, r2.prevPose, r2.pose, step, V(0, 0, 0));
-      assisted = assisted || sweepBallAssisted(st, r2.prevPose, r2.pose, step, V(0, 0, 0), sweepOptions(ASSIST.full, {}));
+      assisted = assisted || sweepBallAssisted(st, r2.prevPose, r2.pose, step, V(0, 0, 0), sweepOptions({ contact: ASSISTED_SWEEP }, {}) /* (closing pass: Assisted's sweep until then) */);
     }
     assert.ok(plain, `the plain sweep at ${fps} fps`);
     assert.ok(assisted, `the assisted sweep at ${fps} fps`);
@@ -437,8 +437,8 @@ test('Auto-move: after the opponent hits you are carried (eased, capped) to wher
     // (where you ended = where you were + what the rig carried you + your own step: it is not undone)
     const own = st.head.x - st.startX - st.rigDX;
     assert.ok(Math.abs(own - 0.4) < 0.02 && st.rigDX * (hand === 'left' ? -1 : 1) > 0.5, `${hand}: your step stays yours (${own.toFixed(2)} m of your own on top of ${st.rigDX.toFixed(2)} carried)`);
-    // Assisted: off unless asked; Simulation never
-    assert.equal(run({ assist: 'full' }).carried, 0);
+    // Assisted: (closing pass) at your setting, as Easy; Simulation never
+    assert.ok(run({ assist: 'full' }).carried > 0.5 * r.carried, 'Assisted keeps Auto-move at your setting');
     const full = run({ assist: 'full', autoMove: 'on' });
     assert.ok(r.carried > 0.02 && full.carried > 0.5 * r.carried, `Assisted with Auto-move asked for (${full.carried.toFixed(2)} vs ${r.carried.toFixed(2)} m)`);
     assert.equal(run({ autoMove: 'off' }).carried, 0);

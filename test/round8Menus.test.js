@@ -191,15 +191,15 @@ test('Auto-move: one row, On (blink) / On (glide) / Off for the style you are on
   assert.equal(autoMoveState(s('easy', 'auto')), 'glide');
   assert.equal(autoMoveState(s('easy', 'onBlink')), 'blink');
   assert.equal(autoMoveState(s('easy', 'off')), 'off');
-  assert.equal(autoMoveState(s('full', 'autoBlink')), 'off', 'Easy only: off on Assisted');
+  assert.equal(autoMoveState(s('full', 'autoBlink')), 'blink', '(closing pass) Assisted keeps Auto-move at your setting');
   assert.equal(autoMoveState(s('full', 'onBlink')), 'blink');
   // what a pull stores
   assert.equal(autoMoveValue(s('easy', 'autoBlink'), 'glide'), 'auto');
   assert.equal(autoMoveValue(s('easy', 'onBlink'), 'glide'), 'on', 'keeps "on Assisted too"');
   assert.equal(autoMoveValue(s('easy', 'auto'), 'off'), 'off');
   assert.equal(autoMoveValue(s('easy', 'off'), 'blink'), 'autoBlink');
-  assert.equal(autoMoveValue(s('full', 'autoBlink'), 'blink'), 'onBlink', 'turned on on Assisted: works there');
-  assert.equal(autoMoveValue(s('full', 'onBlink'), 'off'), 'autoBlink', 'off on Assisted: Easy keeps its Auto-move');
+  assert.equal(autoMoveValue(s('full', 'auto'), 'blink'), 'autoBlink', '(closing pass) the same on Assisted as on Easy');
+  assert.equal(autoMoveValue(s('full', 'onBlink'), 'off'), 'off', '(closing pass) off is off on both');
   for (const v of ['auto', 'autoBlink', 'on', 'onBlink', 'off']) assert.ok(SETTING_OPTIONS.autoMove.choices.some((c) => c.value === v));
   // the row cycles, and is shown only where it works
   const menu = new VRMenu({ items: [] });

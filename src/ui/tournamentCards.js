@@ -492,6 +492,7 @@ export function endCardFields(r) {
       kicker,
       banner: 'Champion!',
       facts: `You won the ${ev.name}`,
+      eventName: ev.name, // (closing pass: engraved on the trophy's plate, presenter.startCeremony)
       actions: [
         [OK_KEY, 'Your trophy'],
         ['B / Y', 'Menu'],

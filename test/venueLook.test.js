@@ -112,7 +112,9 @@ test('venue: the whole merged venue within its budget; only roof parts are self-
   // venueGrade.test.js); 32.3k / 24.8k with 8-sided limbs on the people
   // near you, ball kids' socks and round camera lenses (round 3). The crowd
   // is instanced separately (venueUi.test.js, venueCrowd.test.js).
-  assert.ok(counts.high <= 32500, `high ${counts.high}`);
+  // (closing pass) +6.1k on high: the 17 rigged officials' 320-triangle heads and 80-triangle hands
+  // (figures.js; the crowd's near rows count in venueCrowd.test.js: both within the pass's +60k)
+  assert.ok(counts.high <= 35000, `high ${counts.high}`);
   assert.ok(counts.low <= 25000, `low ${counts.low}`);
   assert.ok(counts.low < counts.high);
   assert.ok(ROOF.inner > 0);

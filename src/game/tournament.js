@@ -122,7 +122,7 @@ export const STYLES = Object.freeze({
       f.dirs = [f.dirs[0] + 0.1, Math.max(0.05, f.dirs[1] - 0.15), f.dirs[2] + 0.05];
       mulErr(f.err, 1.1);
       mulErr(p.err, 1.05);
-      p.serveVolley = Math.min(0.3, (p.serveVolley || 0) + 0.05);
+      p.serveVolley = Math.min(0.3, (p.serveVolley || 0) + 0.12); // (closing pass: was + 0.05: a big server follows it in)
     },
   }),
   // deep and steady, retrieves everything, rarely goes for much

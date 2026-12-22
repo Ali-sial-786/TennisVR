@@ -33,7 +33,9 @@
 // Auto-move's glide, the recovery, the side-step: at least CARRY_STRENGTH,
 // whatever the speed) and on acceleration (`accel`, m/s^2: a start or a stop
 // is the part of a move the inner ear does not agree with), not only on
-// speed; it comes in fast (easeIn) and leaves slowly (easeOut). While you are
+// speed; it comes in fast (easeIn) and leaves slowly (easeOut). (Closing
+// pass: only a start's acceleration, capped; eased in; held low near your
+// shot: VIGNETTE, VIGNETTE_HOLD, vignetteCap.) While you are
 // carried the darkened ring shows a faint grid fixed to the world's
 // directions (a horizon and lines every 15 degrees, drawn in the same shader:
 // no draw call, no texture, no new program): content at infinity does not
@@ -146,7 +148,44 @@ function overlayMesh(geometry, material, renderOrder) {
 
 // The vignette's defaults (see the header): the strength carried motion gets
 // at least, and the acceleration that starts / fills the vignette.
-export const VIGNETTE = Object.freeze({ carry: 0.6, accelStart: 2, accelFull: 12, accelStrength: 0.85, easeIn: 0.08, easeOut: 0.25 });
+// Closing pass (docs/dev/STATUS.md "Closing pass: visuals and comfort"): it
+// closed in at the moment of the shot (stopping with the stick decelerates
+// at ~40 m/s^2, which drove it to 0.85, a 30 degree window, in the 0.3 s
+// before contact: the racket went into black). Now:
+//   - only sustained speed and acceleration FROM REST raise it (a start; the
+//     acceleration term is capped at accelStrength); a stop, a cut or a
+//     slow-down never does (update() gates the acceleration it is given);
+//   - it eases in (easeIn, and never faster than `rate` per second) instead
+//     of jumping;
+//   - it is held at most HOLD.cap while the incoming ball is within
+//     HOLD.ball s of your reach or your racket head moves faster than
+//     HOLD.swing m/s (vignetteCap; main.js passes it as `cap`), easing down
+//     to it over HOLD.ease s: the ball and your racket are never in the dark.
+export const VIGNETTE = Object.freeze({ carry: 0.6, accelStart: 2, accelFull: 12, accelStrength: 0.5, easeIn: 0.2, easeOut: 0.3, rate: 2.5, riseMin: 0.5 });
+export const VIGNETTE_HOLD = Object.freeze({ ball: 0.6, reach: 1.0, swing: 6, cap: 0.2, ease: 0.1 });
+
+// The vignette's ceiling now (see VIGNETTE_HOLD): HOLD.cap while the ball in
+// play comes within HOLD.ball s of your reach (HOLD.reach m around your head,
+// across the court plane), or is within it, or your racket head moves faster
+// than HOLD.swing m/s; `light` (Auto-move's short glide) caps it at HOLD.cap
+// too; else 1. head: your head in the world. No allocation.
+export function vignetteCap(game, head, light = false) {
+  const H = VIGNETTE_HOLD;
+  if (light) return H.cap;
+  if (!game) return 1;
+  const rk = game.racket;
+  if (rk && rk.valid && rk.headSpeed > H.swing) return H.cap;
+  const b = game.ball;
+  if (!b || !b.active || !head || !b.state) return 1;
+  const p = b.state.position;
+  const v = b.state.velocity;
+  const dx = p.x - head.x;
+  const dz = p.z - head.z;
+  const d = Math.sqrt(dx * dx + dz * dz);
+  if (d <= H.reach) return H.cap;
+  const closing = -(dx * v.x + dz * v.z) / d; // m/s toward you
+  return closing > 0.5 && (d - H.reach) / closing < H.ball ? H.cap : 1;
+}
 
 export class Vignette {
   // camera: the camera the renderer draws (the XR camera's base camera).
@@ -164,11 +203,16 @@ export class Vignette {
     maxOpacity = 0.95,
     easeIn = VIGNETTE.easeIn, // seconds to (nearly) reach a stronger target ...
     easeOut = VIGNETTE.easeOut, // ... and a weaker one
+    rate = VIGNETTE.rate, // strength per second at most, closing in (closing pass)
+    holdEase = VIGNETTE_HOLD.ease, // s: down to the hold's cap (closing pass)
     enabled = true,
   } = {}) {
-    Object.assign(this, { startSpeed, fullSpeed, turnStrength, carryStrength, accelStart, accelFull, accelStrength, openTan, closedTan, feather, maxOpacity, easeIn, easeOut });
+    Object.assign(this, { startSpeed, fullSpeed, turnStrength, carryStrength, accelStart, accelFull, accelStrength, openTan, closedTan, feather, maxOpacity, easeIn, easeOut, rate, holdEase });
     this.enabled = enabled;
     this.strength = 0;
+    this._lastSpeed = 0; // (the acceleration's gate: a start from rest only)
+    this._rising = false;
+    this._riseFrom = 0;
     this.grid = 0; // 0..1: the world-fixed grid in the ring (while carried)
     this.material = overlayMaterial({
       uniforms: {
@@ -201,6 +245,8 @@ export class Vignette {
   reset() {
     this.strength = 0;
     this.grid = 0;
+    this._lastSpeed = 0;
+    this._rising = false;
     this.material.uniforms.uOpacity.value = 0;
     this.material.uniforms.uGrid.value = 0;
     this.mesh.visible = false;
@@ -208,14 +254,17 @@ export class Vignette {
 
   // The strength the vignette heads for (0..1). speed: locomotion speed
   // (m/s); turning: smooth turn in progress; carried: the game moves you
-  // (Auto-move, the recovery, the side-step); accel: m/s^2 (see the header).
+  // (Auto-move, the recovery, the side-step: true for carryStrength, or a
+  // number: that strength); accel: m/s^2 of a start from rest (update()
+  // gates it; capped at accelStrength; see VIGNETTE).
   target(speed = 0, turning = false, carried = false, accel = 0) {
     if (!this.enabled) return 0;
     const s = (speed - this.startSpeed) / (this.fullSpeed - this.startSpeed);
     let target = Math.min(1, Math.max(0, s));
     target = target * target * (3 - 2 * target);
     if (turning) target = Math.max(target, this.turnStrength);
-    if (carried) target = Math.max(target, this.carryStrength);
+    if (carried === true) target = Math.max(target, this.carryStrength);
+    else if (typeof carried === 'number' && carried > 0) target = Math.max(target, Math.min(1, carried));
     if (accel > this.accelStart) {
       const a = Math.min(1, (accel - this.accelStart) / (this.accelFull - this.accelStart));
       target = Math.max(target, this.accelStrength * a * a * (3 - 2 * a));
@@ -223,12 +272,28 @@ export class Vignette {
     return target;
   }
 
-  update(dt, speed = 0, turning = false, carried = false, accel = 0) {
-    const target = this.target(speed, turning, carried, accel);
-    // exponential ease: ~95 % of the way in easeIn (stronger) / easeOut (weaker) seconds
-    const ease = target > this.strength ? this.easeIn : this.easeOut;
+  // cap: the strength's ceiling now (vignetteCap: the ball near your reach, a swing).
+  update(dt, speed = 0, turning = false, carried = false, accel = 0, cap = 1) {
+    // (closing pass) the acceleration counts only while the speed rises from below startSpeed (a start);
+    // a stop, a slow-down or a cut at speed never closes the vignette in
+    if (dt > 0) {
+      const dv = (speed - this._lastSpeed) / dt;
+      if (dv > VIGNETTE.riseMin) {
+        if (!this._rising) this._riseFrom = this._lastSpeed;
+        this._rising = true;
+      } else this._rising = false;
+      this._lastSpeed = speed;
+    }
+    const acc = this._rising && this._riseFrom < this.startSpeed ? accel : 0;
+    let target = this.target(speed, turning, carried, acc);
+    if (target > cap) target = cap;
+    // exponential ease: ~95 % of the way in easeIn (stronger) / easeOut (weaker) seconds; down to a
+    // hold's cap in holdEase; closing in never faster than `rate` per second
+    const ease = target > this.strength ? this.easeIn : this.strength > cap ? this.holdEase : this.easeOut;
     const k = dt > 0 ? 1 - Math.exp((-3 * dt) / ease) : 0;
-    this.strength += (target - this.strength) * k;
+    let next = this.strength + (target - this.strength) * k;
+    if (dt > 0 && next > this.strength + this.rate * dt) next = this.strength + this.rate * dt;
+    this.strength = next;
     if (this.strength < 0.002 && target === 0) this.strength = 0;
     const gt = carried && this.enabled ? 1 : 0;
     const kg = dt > 0 ? 1 - Math.exp((-3 * dt) / (gt > this.grid ? this.easeIn : this.easeOut)) : 0;

@@ -15,11 +15,12 @@
 //           hit window moves toward it, less a `dead` band (at most
 //           `maxShift` s, `shiftRate` s a swing), and the "swing now" cue
 //           moves by the same amount (a late player sees it earlier).
-//           (On Assisted: its contact-time window stretches toward it.)
+//           (On Assisted: the same, on its smaller zone.)
 //   zone    your contact rate over the last `contactN` opponent balls you
 //           could play: under `widenBelow`, the zone's radii and its timing
 //           window grow by `widenStep` (every `widenEvery` balls, up to
-//           `maxWiden` x the Play style's); over `easeAbove` for
+//           `maxWiden` x the Play style's; closing pass: on Assisted, whose zone
+//           starts small, COACH.full: under 85 %, 0.15 a step, up to 4 x); over `easeAbove` for
 //           `easeBalls` balls in a row, one step back. Never below 1.
 //   pace    on Easy against the Beginner: the feed's (and its serve's) pace
 //           x `pace.min`..1 from the same contact rate and Auto-move's
@@ -74,8 +75,10 @@
 //           tournament nothing: game.js).
 //           Round 8: on Easy "more" is the next opponent (Beginner -> Club
 //           -> Pro -> Legend; in a tournament the next event, game.js), not
-//           Assisted: on Assisted a novice wins ~3 % of points and Auto-move
-//           is off, a cliff. Assisted is suggested only once you have beaten
+//           Assisted (round 8: a novice won ~3 % of points there, Auto-move
+//           off, a cliff; the closing pass made it a middle step, ~40 %: its
+//           zone, Auto-move and the cue kept, and on Assisted "back to Easy"
+//           may come after any game from `downEarly` points). Assisted is suggested only once you have beaten
 //           Pro (or Legend) on Easy (noteMatch; remembered across sessions:
 //           save / restore `beaten`), as "Want more control? Try Assisted:
 //           you place the racket, the game still helps aim".
@@ -103,6 +106,9 @@ export const COACH = Object.freeze({
   widenStep: 0.05,
   widenEvery: 2, // balls between two steps out (a step needs time to show in the rate)
   maxWiden: 1.35,
+  // (closing pass) on Assisted the zone starts small (assist.js ASSISTED_CONTACT, about the old
+  // sweep's reach) and grows for a struggler, faster and further: up to `maxWiden` x, `widenStep` a step
+  full: Object.freeze({ widenStep: 0.15, maxWiden: 4, widenBelow: 0.85, easeAbove: 0.95 }),
   // k = 1 - (1 - min) x the struggle: the worst of (from - contact or arrived rate) / span, and of
   // (|timing bias| - biasFrom) / biasSpan (a bias the window's shift cannot take up: a slower ball is more time to be late in)
   pace: { min: 0.8, from: 0.9, span: 0.3, biasFrom: 0.1, biasSpan: 0.15, rate: 0.02 },
@@ -117,6 +123,7 @@ export const COACH = Object.freeze({
   matchPoints: 7, // (round 9) at a match's end, from this many points (a first tiebreak: 7 or more; it never had 30)
   up: { won: 0.65, contact: 0.9 }, // (round 9: was 0.7)
   down: { won: 0.3, contact: 0.95 }, // (round 9: was 0.2 / 0.6: a player losing 7 points in 10 wants help unless it returns nearly every ball)
+  downEarly: 12, // (closing pass) on Assisted, "Want more help? Try Easy" after any game from this many points (not 30)
   decay: 0.3, // of the way back to neutral, each new session
   version: 2,
   storageKey: 'tennisvr.coach',
@@ -130,7 +137,8 @@ const LEVEL_LABEL = Object.freeze({ rookie: 'Beginner', club: 'Club', pro: 'Pro'
 const PRO = LEVELS.indexOf('pro');
 // (round 8) the suggestion of Assisted, once Pro is beaten on Easy
 // (round 9 final) end: its words on the end screen (two lines at most there: presenter.js, callout.js FINAL)
-export const ASSISTED_SUGGESTION = Object.freeze({ sub: 'Want more control?', key: 'Try Assisted: you place the racket, the game still helps aim', end: 'Try Assisted: B / Y › Play style › Assisted' });
+// (closing pass: Assisted is now a middle step: your own aim, a smaller swing zone, Auto-move and the cue kept)
+export const ASSISTED_SUGGESTION = Object.freeze({ sub: 'Want more control?', key: 'Try Assisted: you aim, a smaller swing zone still helps you hit', end: 'Try Assisted: B / Y › Play style › Assisted' });
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
@@ -327,16 +335,17 @@ export class Coach {
     if (this._nBall < C.minBalls) return;
     const rate = this.contactRate;
     // the zone: out a step at a time while the rate is low, back a step after easeBalls good balls in a row
-    if (rate < C.widenBelow) {
+    const W = this.style === 'full' ? C.full : C;
+    if (rate < W.widenBelow) {
       this._goodRun = 0;
-      if (this.widen < C.maxWiden - 1e-9 && this._sinceWiden >= C.widenEvery) {
-        this.widen = Math.min(C.maxWiden, this.widen + C.widenStep);
+      if (this.widen < W.maxWiden - 1e-9 && this._sinceWiden >= C.widenEvery) {
+        this.widen = Math.min(W.maxWiden, this.widen + W.widenStep);
         this._sinceWiden = 0;
         this.version++;
       }
-    } else if (rate > C.easeAbove) {
+    } else if (rate > W.easeAbove) {
       if (++this._goodRun >= C.easeBalls && this.widen > 1 + 1e-9) {
-        this.widen = Math.max(1, this.widen - C.widenStep);
+        this.widen = Math.max(1, this.widen - W.widenStep);
         this._goodRun = 0;
         this._sinceWiden = 0;
         this.version++;
@@ -503,7 +512,10 @@ export class Coach {
   // nothing); a suggestion not shown is not used up.
   afterGame(ctx) {
     const C = COACH;
-    if (this._nPt < (ctx.matchOver ? C.matchPoints : C.points)) return null;
+    const need = ctx.matchOver ? C.matchPoints : C.points;
+    // (closing pass) on Assisted "back to Easy" may come after any game from downEarly points
+    const needDown = ctx.style === 'full' && !ctx.matchOver ? Math.min(need, C.downEarly) : need;
+    if (this._nPt < Math.min(need, needDown)) return null;
     let won = 0;
     let balls = 0;
     let hits = 0;
@@ -516,7 +528,7 @@ export class Coach {
     const c = balls > 0 ? hits / balls : 1;
     const style = ctx.style;
     const shown = (s) => !(ctx.tournament && s.difficulty && !(s.dir === 'up' && ctx.nextEvent));
-    if (!this.suggested.up && w >= C.up.won && c >= C.up.contact) {
+    if (this._nPt >= need && !this.suggested.up && w >= C.up.won && c >= C.up.contact) {
       const i = COACH_STYLES.indexOf(style);
       const L = LEVELS.indexOf(ctx.difficulty);
       let s = null;
@@ -678,7 +690,7 @@ export class Coach {
         const w = Number(s.widen);
         const keep = 1 - COACH.decay;
         if (Number.isFinite(b)) this.memory[k].bias = round3(clamp(b, -COACH.maxShift, COACH.maxShift) * keep);
-        if (Number.isFinite(w)) this.memory[k].widen = round3(1 + (clamp(w, 1, COACH.maxWiden) - 1) * keep);
+        if (Number.isFinite(w)) this.memory[k].widen = round3(1 + (clamp(w, 1, k === 'full' ? COACH.full.maxWiden : COACH.maxWiden) - 1) * keep);
         const t = s.toss;
         const mt = this.memory[k].toss;
         if (mt && t && typeof t === 'object') {

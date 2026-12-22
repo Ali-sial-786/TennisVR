@@ -57,6 +57,19 @@ const STRETCH_FULL = 2.6;
 // (none of it with less than FULL_T0 s to move, all of it from FULL_T1 s)
 export const FULL_T0 = 0.4;
 export const FULL_T1 = 0.8;
+// (closing pass) the volley's preference (s) on the way in behind an approach (it was -0.45, as at the net:
+// an approacher let most balls bounce at its feet and played them as half-volley groundstrokes)
+export const NET_VOLLEY_RUSH = -0.8;
+// (closing pass) a stretched ball: plant short and reach (planIntercept), not run through it
+export const BRAKED_STRETCH = true;
+// ... at most this much more pressure (shotMaker.pressureOf) than the run through it would have put on the shot
+export const PLANT_SLACK = 1.0;
+// ... and planted at most this x BODY.maxStretch from the ball
+export const PLANT_REACH = 1.0;
+// the pressure of a stretch at sf x BODY.maxStretch (shotMaker.pressureOf: 1.6 sf, then STRETCH_PRESSURE 1.1 beyond)
+const stretchPressure = (sf) => (sf > 1 ? 1.6 + 1.1 * (sf - 1) : 1.6 * sf);
+// the discomfort of a stretch (as the candidate's cost below counts it)
+const stretchCost = (st, ms, fullW) => (2.4 * Math.min(st, ms)) / ms + (st > ms ? fullW * (st - ms) : 0);
 
 // Most a player with profile reach `reach` can stretch (m beyond the
 // comfortable contact point) with `move` s to get there.
@@ -333,6 +346,40 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
             _cand.feet.set(fx - (dx / dist) * lunge, 0, fz - (dz / dist) * lunge);
           }
         }
+        // (closing pass) a ball it meets only stretched, at a sprint: rather than
+        // run through it with the feet at top speed (every such forehand read as
+        // a lunge on the run: the Legend's speed at contact p90 4.9 m/s), plant
+        // further short and reach further, up to the stretch it has time for
+        // (rT): the legs brake over the last steps (movement.steer arrives at
+        // the planted spot at the deadline as slowly as it can). Only what is
+        // left beyond the full stretch stays a get on the run.
+        // (the Beginner never hits at a sprint anyway, runHit: as it was)
+        // (planted, at most PLANT_REACH x a lunge (BODY.maxStretch) - a full stretch is only ever run into,
+        // the body's stance stays within its limits, test/characterMotion.test.js - and never on clay,
+        // where the slide is the planted get)
+        const rP = Math.min(rT, PLANT_REACH * maxStretch);
+        if (BRAKED_STRETCH && !slide && runLimit >= V && vArr >= V && stretch > 0 && lunge === 0 && dist > 1e-6 && rP > stretch + 0.02) {
+          let best = runCost(vArr, runW) * (1 - (1 - slideRun) * slideShare(slide, vArr)) + stretchCost(stretch, maxStretch, fullW);
+          // (never a planted stretch that puts more pressure on the shot than the run would: the
+          // error rates by level stay as calibrated; shotMaker.pressureOf's stretch and run terms)
+          const prRun = stretchPressure(stretch / maxStretch) + 0.9 + PLANT_SLACK;
+          for (let j = 1; j <= 3; j++) {
+            const L = stretch + ((rP - stretch) * j) / 3;
+            const vL = Math.min(V, arrivalSpeed(dist - L, avail, Math.max(0, vToward), A, D, V));
+            const rf = (vL - 1.2) / (0.7 * V - 1.2);
+            if (stretchPressure(L / maxStretch) + 0.9 * (rf < 0 ? 0 : rf > 1 ? 1 : rf) > prRun) continue;
+            const cL = runCost(vL, runW) * (1 - (1 - slideRun) * slideShare(slide, vL)) + stretchCost(L, maxStretch, fullW);
+            if (cL < best) {
+              best = cL;
+              lunge = L;
+              vArr = vL;
+            }
+          }
+          if (lunge > 0) {
+            stretch = lunge;
+            _cand.feet.set(fx - (dx / dist) * lunge, 0, fz - (dz / dist) * lunge);
+          }
+        }
         _cand.lunge = lunge;
         if (vArr > runLimit) {
           // this player does not hit balls at a sprint: it would not get there
@@ -376,7 +423,7 @@ export function planIntercept(pred, nowRel, reactLeft, me, out) {
         // a re-plan once committed: keep to the spot the legs are already
         // heading for unless another one is clearly better
         if (prev) cost += 1.2 * hypot2(_cand.feet.x - prev.x, _cand.feet.z - prev.z);
-        if (volley) cost += atNet ? -0.45 : 0.6;
+        if (volley) cost += atNet ? (opts.rushing ? NET_VOLLEY_RUSH : -0.45) : 0.6; // (closing pass: on the way in behind an approach, volley it: NET_VOLLEY_RUSH)
         if (type === 'overhead') cost += _B.y > 2.35 ? -0.25 : 0.15;
         if (type === 'backhand' || type === 'backhandVolley') cost += prof.bhPenalty;
         if (type === 'forehand') cost -= opts.forehandBias || 0;

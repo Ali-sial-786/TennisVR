@@ -212,8 +212,9 @@ export const AUTO_MOVE = Object.freeze({
   stickMin: 0.1, // (a worn stick's drift before XRInput has learned it reads ~0.03 here)
   blinkLead: 0.5, // s: a blink only while the ball is at least this far off
   blinkClear: 0.25, // s: (round 8) ... and over (the screen clear) at least this long before it: a blink still dark later moves nothing
-  blinkOut: 0.07, // s: the blink's fade to dark ...
-  blinkIn: 0.12, // s: ... and back
+  blinkOut: 0.035, // s: the blink's fade to dark ... (closing pass: dark <= 120 ms in all; was 0.07 + 0.12)
+  blinkIn: 0.07, // s: ... and back
+  // (closing pass) the blink style is a hybrid (AUTO_MOVE_HYBRID below)
   // after your shot: part of the way back to the middle, late and slow
   recover: Object.freeze({ delay: 0.35, share: 0.5, max: 1.5, minDist: 0.8, speed: 1.2, accel: 8, jerk: 160, ownStep: 0.6 }),
   track: 60, // m/s^2: Locomotion follows the plan's velocity exactly (its own ease never cuts in)
@@ -223,6 +224,35 @@ export const AUTO_MOVE = Object.freeze({
   // the net (inside DRILL.volleyFrom, where the machine feeds the ball to volley), in about `within` s
   volleyUp: Object.freeze({ z: 4.8, within: 1.6 }),
 });
+
+// Auto-move's blink style as a hybrid (closing pass, docs/dev/STATUS.md
+// "Closing pass: visuals and comfort": ~190 ms of dark mid-flight on every
+// incoming ball broke the ball's tracking). The setting's values stay
+// ('autoBlink', the default, and 'onBlink'); what they do:
+//   - a move of at most glideMax m (most of them: the opponent's ball comes
+//     near you) is a slow glide: at most `speed` m/s, eased (accel, jerk),
+//     the vignette held at VIGNETTE_HOLD.cap (HumanShell.autoLight); your
+//     racket being carried is not your swing (as the glide style);
+//   - a longer one is a blink, at most ONE for an incoming ball, started
+//     within `window` s of the opponent's contact (game.landing.hitAt) and
+//     never later than `flight` x the ball's flight to the net, dark for
+//     blinkOut + blinkIn (+ a frame) <= 120 ms, never while your own swing
+//     is on (the racket faster than AUTO_MOVE.holdSwing relative to you);
+//     when it may not blink (late, swinging, a second time), it glides;
+//   - no recovery after your shot (a slow glide back would carry you while
+//     you watch your own ball; the next ball's move places you anyway).
+// HumanShell.blinkGlide = 0 (tools) makes every move a blink, as before.
+export const AUTO_MOVE_HYBRID = Object.freeze({ glideMax: 1.2, speed: 2.0, accel: 5, jerk: 40, window: 0.08, flight: 0.6, boost: 4 });
+
+// (closing pass, docs/dev/reports/playability.md "Closing pass: the ladder")
+// Auto-move's blink against Club and up: it moves you at most `extra` m plus
+// `speed` m/s x the time the ball leaves (less `lead` s), measured from the
+// ready position you would have recovered to after your shot (the blink
+// style has no recovery): a quick player's run, not a teleport across the
+// court (it carried a novice 3.7 m in 0.84 s at the median against the
+// Legend, up to 11.6 m). A ball wide and fast enough is out of its reach, as
+// it is of the glide's. Against the Beginner: anywhere, as before.
+export const BLINK_REACH = Object.freeze({ speed: 5, extra: 0.5, lead: 0.05 });
 
 // The ball machine's Approach + volley (round 7): the next ball is the one to
 // volley / the ball in play is it (src/game/drill.js).
@@ -311,6 +341,7 @@ export class HumanShell {
     this.eyeHeight = settings.eyeHeight > 0 ? settings.eyeHeight : 0; // measured standing eye height (0: SEATED_EYE)
     this.sidestep = settings.sidestep === true;
     this.autoMoveStyle = 'glide';
+    this.blinkGlide = AUTO_MOVE_HYBRID.glideMax; // (closing pass) the blink style glides moves up to this (m); 0: always a blink
     this._setAutoMove(settings.autoMove, settings.autoMoveStyle);
     this.autoSide = 1; // Auto-move puts the ball to your forehand (+1) or backhand (-1: the warm-up's backhand step)
     this.backhand = settings.backhand === 'two' ? 'two' : 'one';
@@ -335,7 +366,7 @@ export class HumanShell {
     // 'blink' (waiting for the fade); the plan: from where the rig had your
     // head (cx, cz: the rig's own displacement of your head since then),
     // along (ux, uz) for d m over T s from t0, for the ball due at `at`
-    this._auto = { version: -1, cancelled: -1, on: false, mode: 'none', t0: 0, T: 0, d: 0, ux: 0, uz: 0, cx: 0, cz: 0, at: 0, sx: 0, sz: 0, metres: 0, vx: 0, vz: 0, ax: 0, az: 0, bt0: 0, bT: 0, bvx: 0, bvz: 0, bax: 0, baz: 0, then: 'none', recovered: -1, recoverAt: -1, blinks: 0, blinkX: 0, blinkZ: 0, kind: 'carry', started: false, wx: 0, wz: 0, wax: 0, waz: 0, own: 0 };
+    this._auto = { version: -1, cancelled: -1, on: false, mode: 'none', t0: 0, T: 0, d: 0, ux: 0, uz: 0, cx: 0, cz: 0, at: 0, sx: 0, sz: 0, metres: 0, vx: 0, vz: 0, ax: 0, az: 0, bt0: 0, bT: 0, bvx: 0, bvz: 0, bax: 0, baz: 0, then: 'none', recovered: -1, recoverAt: -1, blinks: 0, blinkX: 0, blinkZ: 0, kind: 'carry', started: false, wx: 0, wz: 0, wax: 0, waz: 0, own: 0, light: false, vmax: AUTO_MOVE.speedMax, blinkVer: -1 };
     this._dt = 0;
     this._stickT = 0; // s the move stick has been tilted (any amount)
     this._plan = new Float64Array(16); // the glide's S-curve (sCurve)
@@ -579,7 +610,9 @@ export class HumanShell {
   // Auto-move applies (see the header): 'auto' on Easy, 'on' on Easy and Assisted.
   _autoMoveOn(game) {
     if (!game.nearIsHuman || this.autoMove === 'off') return false;
-    return game.assist === 'easy' || (this.autoMove === 'on' && game.assist === 'full');
+    // (closing pass) Assisted keeps Auto-move at your setting, as Easy (the middle step: without
+    // it a novice who had learned Easy reached half the balls there); 'auto' and 'on' are the same since
+    return game.assist === 'easy' || game.assist === 'full';
   }
 
   // Is the racket swinging (relative to your body: being carried is not a
@@ -629,6 +662,13 @@ export class HumanShell {
     }
     // the opponent's ball: a new comfortable spot
     const c = game.comfort;
+    // (closing pass) the hybrid's blink starts within AUTO_MOVE_HYBRID.window s of the opponent's contact,
+    // and the game's flight prediction (LANDING_BUDGET intervals a frame) gives `comfort` only ~100 ms
+    // after it (72 Hz): for the first frames after the contact, `boost` more of its steps a frame
+    // (~0.05 ms each on a desktop), so it is there in 1-2 frames
+    if (live && game.lastHitBy === FAR && this.autoMoveStyle === 'blink' && this.blinkGlide > 0 && c && c.version === A.version && game.landing && game.landing.active && now - game.landing.hitAt < AUTO_MOVE_HYBRID.window && typeof game._landingStep === 'function') {
+      for (let k = 0; k < AUTO_MOVE_HYBRID.boost && c.version === A.version; k++) game._landingStep();
+    }
     if (live && game.lastHitBy === FAR && c && c.ready && c.version !== A.version) {
       A.version = c.version;
       if (volleyBall(game)) {
@@ -689,9 +729,9 @@ export class HumanShell {
         let bx = A.bvx * h00 + A.bax * h10;
         let bz = A.bvz * h00 + A.baz * h10;
         const bs = Math.sqrt(bx * bx + bz * bz);
-        if (bs > AUTO_MOVE.speedMax) {
-          bx *= AUTO_MOVE.speedMax / bs;
-          bz *= AUTO_MOVE.speedMax / bs;
+        if (bs > A.vmax) {
+          bx *= A.vmax / bs;
+          bz *= A.vmax / bs;
         }
         this._drift.x = bx;
         this._drift.z = bz;
@@ -746,15 +786,15 @@ export class HumanShell {
       return false;
     }
     let v = vRef + ev;
-    if (v > AUTO_MOVE.speedMax) v = AUTO_MOVE.speedMax;
+    if (v > A.vmax) v = A.vmax; // (closing pass: the hybrid's short glide, AUTO_MOVE_HYBRID.speed)
     else if (v < 0) v = 0; // (round 8) never back against you
     let dx = A.ux * v - A.uz * ep + bx;
     let dz = A.uz * v + A.ux * ep + bz;
     const dv = Math.sqrt(dx * dx + dz * dz);
-    if (dv > AUTO_MOVE.speedMax) {
+    if (dv > A.vmax) {
       // (the cap holds for the corrections and the easing-out motion too)
-      dx *= AUTO_MOVE.speedMax / dv;
-      dz *= AUTO_MOVE.speedMax / dv;
+      dx *= A.vmax / dv;
+      dz *= A.vmax / dv;
     }
     this._drift.x = dx;
     this._drift.z = dz;
@@ -801,10 +841,62 @@ export class HumanShell {
     A.blinks = 0;
     A.kind = 'carry';
     A.started = d > 0;
-    if (this.autoMoveStyle === 'blink' && A.at - now >= AUTO_MOVE.blinkLead && !moving) {
+    A.light = false;
+    A.vmax = AUTO_MOVE.speedMax;
+    // (closing pass) the blink style is a hybrid (AUTO_MOVE_HYBRID): a short move glides, slowly; a long
+    // one blinks, once a ball, right after the opponent's contact, never in your swing; else it glides
+    const hybrid = this.autoMoveStyle === 'blink' && this.blinkGlide > 0;
+    const blinkOk = this.autoMoveStyle === 'blink' && A.at - now >= AUTO_MOVE.blinkLead && (!hybrid || (d > this.blinkGlide && A.blinkVer !== A.version && this._blinkWindow(game) && !this._swinging(game, false)));
+    if (hybrid && !blinkOk) {
+      if (d <= this.blinkGlide) diag.count('automove.glides');
+      else diag.count('automove.blinkWithheld');
+    }
+    let bd = d;
+    if (hybrid && blinkOk && moving) {
+      // (a glide still going: it stops under the blink's fade, the blink places you: from where you are)
+      this._drift.x = this._drift.z = 0;
+      A.wx = A.wz = A.wax = A.waz = 0;
+      const rx = A.sx - h.x;
+      const rz = A.sz - h.z;
+      const r0 = Math.sqrt(rx * rx + rz * rz);
+      bd = Math.max(0, r0 - AUTO_MOVE.slack);
+      A.ux = r0 > 1e-6 ? rx / r0 : 1;
+      A.uz = r0 > 1e-6 ? rz / r0 : 0;
+      A.d = bd;
+    }
+    if (blinkOk && (hybrid || !moving)) {
+      const d = bd;
+      A.blinkVer = A.version;
+      // (closing pass) against Club and up a blink reaches as far as a quick player runs (BLINK_REACH)
+      if (game.difficulty && game.difficulty !== 'rookie') {
+        const R = BLINK_REACH;
+        const can = R.extra + R.speed * Math.max(0, A.at - now - R.lead);
+        // (measured from the ready position you would have recovered to after your shot, the middle
+        // behind your baseline, or across from where you stand at the net: the blink style has no recovery)
+        const rz = h.z < RECOVER.netZ ? h.z : COURT.halfLength + RECOVER.depth;
+        const ex = A.sx;
+        const ez = A.sz - rz;
+        const over = Math.sqrt(ex * ex + ez * ez) - AUTO_MOVE.slack - can;
+        if (over > 0) {
+          const dd = Math.max(0, d - over);
+          diag.count('automove.blinkShort');
+          A.d = dd;
+          A.started = dd > 0;
+          if (!A.started) return;
+          diag.count('automove.carries');
+          this._startBlink(A.ux * dd, A.uz * dd, 'carry');
+          return;
+        }
+      }
       diag.count('automove.carries');
       this._startBlink(A.ux * d, A.uz * d, 'carry');
       return;
+    }
+    // (closing pass) the hybrid's short glide: slower and gentler, the vignette held low (autoLight)
+    const lightGlide = hybrid && d <= this.blinkGlide;
+    if (lightGlide) {
+      A.light = true;
+      A.vmax = AUTO_MOVE_HYBRID.speed;
     }
     const avail = A.at - now - AUTO_MOVE.arriveEarly;
     // (the easing-out motion's own deceleration, 1.5 v / blend at its peak, comes off the plan's)
@@ -814,7 +906,16 @@ export class HumanShell {
     U[1] = Math.max(2, AUTO_MOVE.accelMax - wa);
     U[2] = AUTO_MOVE.jerkMax;
     const urgent = game.difficulty && game.difficulty !== 'rookie' ? U : null; // (the Beginner: always gentle, a late arrival rather)
-    A.T = Math.max(planMove(this._plan, d, avail, AUTO_MOVE.speed, Math.max(1.5, AUTO_MOVE.accel - wa), AUTO_MOVE.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0);
+    const H = AUTO_MOVE_HYBRID;
+    if (lightGlide) {
+      // (at most H.speed, eased; when that is late for the ball the urgent ramps, never a faster cruise)
+      U[0] = H.speed;
+      U[1] = Math.max(2, AUTO_MOVE.accelMax - wa);
+      U[2] = AUTO_MOVE.jerkMax;
+    }
+    A.T = lightGlide
+      ? Math.max(planMove(this._plan, d, avail, H.speed, Math.max(1.5, H.accel - wa), H.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0)
+      : Math.max(planMove(this._plan, d, avail, AUTO_MOVE.speed, Math.max(1.5, AUTO_MOVE.accel - wa), AUTO_MOVE.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0);
     if (d > 0 && A.T > A.at - now + AUTO_MOVE.lost) {
       // the ball is out of reach: no carry (a long chase you cannot win is just motion; a glide still going eases out)
       diag.count('automove.outOfReach');
@@ -851,6 +952,8 @@ export class HumanShell {
     A.metres = 0;
     A.kind = 'recover';
     A.started = false;
+    A.light = false;
+    A.vmax = AUTO_MOVE.speedMax;
     A.wx = A.wz = A.wax = A.waz = 0;
     A.T = planMove(this._plan, d, 0, R.speed, R.accel, R.jerk);
     A.t0 = game.time;
@@ -880,6 +983,8 @@ export class HumanShell {
     A.blinks = 0;
     A.kind = 'moveUp';
     A.started = true;
+    A.light = false;
+    A.vmax = AUTO_MOVE.speedMax;
     A.wx = A.wz = A.wax = A.waz = 0;
     diag.count('automove.volleyUp');
     if (this.autoMoveStyle === 'blink') {
@@ -926,6 +1031,29 @@ export class HumanShell {
     A.mode = 'blink';
     A.on = kind === 'carry';
     if (this.fade && this.fade.blink) this.fade.blink(AUTO_MOVE.blinkOut);
+  }
+
+  // (closing pass) may a hybrid blink start now? Within AUTO_MOVE_HYBRID.window s of the opponent's
+  // contact (game.landing.hitAt) and within `flight` x the ball's flight to the net.
+  _blinkWindow(game) {
+    const L = game.landing;
+    const now = game.time;
+    const e = L && Number.isFinite(L.hitAt) ? now - L.hitAt : 0;
+    if (e > AUTO_MOVE_HYBRID.window + 1e-6) return false;
+    const b = game.ball;
+    if (b && b.active && b.state) {
+      const p = b.state.position;
+      const v = b.state.velocity;
+      if (p.z < 0 && v.z > 0.5 && e > AUTO_MOVE_HYBRID.flight * (e + -p.z / v.z)) return false;
+    }
+    return true;
+  }
+
+  // (closing pass) Auto-move's glide now is the hybrid's short, slow one: main.js holds the vignette
+  // at VIGNETTE_HOLD.cap for it (comfort.js vignetteCap)
+  get autoLight() {
+    const A = this._auto;
+    return A.light && (A.mode === 'carry' || A.mode === 'brake');
   }
 
   _blinkStep(game) {

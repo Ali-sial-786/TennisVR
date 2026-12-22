@@ -287,7 +287,7 @@ export function playSession(spec, rt, opts = {}) {
   const standHeight = spec.standHeight || 1.72;
   const game = new TennisGame({ seed, nearPlayer: 'human', mode: 'match', difficulty, surface: 'hard', format: opts.format || 'tiebreak', hand: 'right', assist, coach: opts.coach || 'on', drillPattern: 'forehand', drillSpeed: 'slow', firstServerOnce: NEAR });
   if (opts.prepare) opts.prepare(game);
-  const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right', autoMove: opts.autoMove || 'autoBlink', stance: 'standing' } });
+  const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right', autoMove: opts.autoMove || 'onBlink', stance: 'standing' } });
   const hopts = { seed: seed * 7919 + 1000, hand, standHeight, sloppy: spec.traits, traits: spec.traits };
   const human = kind === 'robot' ? new RobotHuman({ seed: seed + 1000, hand, standHeight }) : kind === 'sloppy' ? new SloppyHuman({ seed: seed + 1000, hand, standHeight }) : new PopHuman(hopts);
   let presenter = null;
@@ -362,6 +362,7 @@ export function playSession(spec, rt, opts = {}) {
       const e = game.events[i];
       if (e.type === 'hit' && e.by === NEAR && e.human && e.serve && !e.dead) st.serveHits++;
       else if (e.type === 'feed') st.feeds++;
+      else if (e.type === 'hit' && e.by === FAR && !e.serve && seg === 'match') st.oppHits = (st.oppHits || 0) + 1;
       else if (e.type === 'call' && e.coach) (st.suggestions = st.suggestions || []).push({ dir: e.coach.dir, key: e.coach.key, points: st.points, won: st.won });
       else if (e.type === 'hit' && e.by === NEAR && e.human && !e.serve && !e.dead && seg === 'drill') st.drillHits++;
       else if (e.type === 'decision') {
@@ -372,6 +373,11 @@ export function playSession(spec, rt, opts = {}) {
           if (seg === 'match') {
             st.points++;
             if (d.winner === NEAR) st.won++;
+            // (closing pass) how the point ended: won / lost, the reason, who served, who hit last
+            const lh = game.referee ? game.referee.lastHitter : -1;
+            const k = `${d.winner === NEAR ? 'W' : 'L'} ${d.reason}${e.server === NEAR ? ' (you serve)' : ''}${lh === NEAR ? ' you' : lh === FAR ? ' opp' : ''}`;
+            const E = (st.ends = st.ends || {});
+            E[k] = (E[k] || 0) + 1;
           }
         }
       }
@@ -500,6 +506,8 @@ export function playSession(spec, rt, opts = {}) {
       minutes: s.minutes,
       feeds: s.feeds,
       drillHits: s.drillHits,
+      ends: s.ends || {},
+      oppHits: s.oppHits || 0,
     };
   };
   return {
@@ -515,6 +523,7 @@ export function playSession(spec, rt, opts = {}) {
     pop: human.pop || null,
     novice: human.novice || null,
     frames,
+    auto: { arrived: shell._autoArrivedN, late: shell._autoLateN },
     ...(opts.shots ? { _shots: human.shots } : {}),
     ...(MS ? { measure: { leads: MS.leads, disc: MS.disc, serveDisc: MS.serveDisc, tossT: MS.tossT, tossY: MS.tossY, shiftMs: Math.round(game.coach.shift * 1000), biasMs: Math.round(game.coach.bias * 1000) } } : {}),
   };

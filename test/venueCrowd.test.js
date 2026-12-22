@@ -11,7 +11,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { installFakeDom } from './helpers/fakeDom.js';
 import { MeshBuilder, GLOSS } from '../src/world/builder.js';
-import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL } from '../src/world/crowd.js';
+import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL, NEAR_TRIS, NEAR_ROWS } from '../src/world/crowd.js';
 import { createStadium, createVenueMaterial, screenLogos, LOGO_TINT } from '../src/world/stadium.js';
 import { addUmpireChair, addBench } from '../src/world/furniture.js';
 import { addNetHardware } from '../src/world/net.js';
@@ -30,11 +30,42 @@ test('crowd: 64 / 30 triangles a person, within +6k of the 62 / 28 it was, the P
   assert.equal(attr(hi, 'position').count / 3, CROWD_TRIS.full);
   assert.equal(attr(lo, 'position').count / 3, CROWD_TRIS.lite);
   assert.equal(hi.count, 975);
+  // (closing pass) the near rows are their own mesh of the round figure: the far mesh has the rest
+  assert.equal(hi.mesh.count + hi.nearMesh.count, hi.count);
+  assert.equal(lo.nearMesh, null, 'the Performance tier: the old figures only');
+  assert.equal(lo.mesh.count, lo.count);
   assert.ok(tris(hi) - hi.count * 62 <= 6000, `high +${tris(hi) - hi.count * 62}`);
   assert.ok(tris(lo) - lo.count * 28 <= 6000, `low +${tris(lo) - lo.count * 28}`);
   assert.ok(tris(lo) < tris(hi) * 0.5, `low ${tris(lo)} vs high ${tris(hi)}`);
-  // one instanced draw either way
+  // one instanced draw either way (high: one more for the near rows, the same material and program)
   assert.ok(hi.mesh.isInstancedMesh && lo.mesh.isInstancedMesh);
+});
+
+test('crowd (closing pass): the near rows draw a round 250-320 triangle figure in one more instanced draw, the same material; +60k triangles at most; no painted sunglasses up close', () => {
+  const n = hi.nearMesh;
+  assert.ok(n && n.isInstancedMesh && n.material === hi.mesh.material, 'one material, one program');
+  assert.equal(n.geometry.attributes.position.count / 3, NEAR_TRIS);
+  assert.ok(NEAR_TRIS >= 250 && NEAR_TRIS <= 320);
+  const before = hi.count * CROWD_TRIS.full;
+  const after = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
+  assert.ok(after - before <= 60000, `+${after - before} triangles`);
+  assert.ok(n.count > 150, `${n.count} people in the first ${NEAR_ROWS} rows`);
+  // the same parts and body groups as the full figure (the one shader poses it)
+  const info = n.geometry.attributes.cInfo;
+  const parts = new Set();
+  for (let i = 0; i < info.count; i++) parts.add(info.getX(i));
+  for (const p of [0, 1, 2, 3, 4, 5, 6, 7, 8]) assert.ok(parts.has(p), `part ${p}`);
+  const v = n.geometry.attributes.iVar;
+  for (let i = 0; i < n.count; i++) assert.equal(v.getZ(i) & TRAIT.sunglasses, 0);
+  // their seats: the first rows only
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const byPos = new Map(seats.map((s) => [`${s.x.toFixed(3)},${s.z.toFixed(3)}`, s]));
+  for (let i = 0; i < n.count; i++) {
+    n.getMatrixAt(i, m);
+    pos.setFromMatrixPosition(m);
+    assert.ok(byPos.get(`${pos.x.toFixed(3)},${pos.z.toFixed(3)}`).row < NEAR_ROWS);
+  }
 });
 
 test('crowd: the torso is a sloped-shoulder prism wound outward, the shoulders below the neck', () => {
@@ -68,8 +99,17 @@ test('crowd: the torso is a sloped-shoulder prism wound outward, the shoulders b
 });
 
 test('crowd: everyone different (build, head, traits, patterns), props never in the dark rows', () => {
-  const v = attr(hi, 'iVar');
-  const pose = attr(hi, 'iPose');
+  // (closing pass: both meshes, the far one and the near rows')
+  const both = (name) => {
+    const a = hi.mesh.geometry.attributes[name];
+    const b = hi.nearMesh.geometry.attributes[name];
+    const out = new Float32Array(a.array.length + b.array.length);
+    out.set(a.array);
+    out.set(b.array, a.array.length);
+    return new THREE.InstancedBufferAttribute(out, a.itemSize);
+  };
+  const v = both('iVar');
+  const pose = both('iPose');
   const builds = new Set();
   const heads = new Set();
   const patterns = new Map();
@@ -104,7 +144,8 @@ test('crowd: everyone different (build, head, traits, patterns), props never in 
   const byPos = new Map(seats.map((s) => [`${s.x.toFixed(3)},${s.z.toFixed(3)}`, s]));
   let dark = 0;
   for (let i = 0; i < hi.count; i++) {
-    hi.mesh.getMatrixAt(i, m);
+    if (i < hi.mesh.count) hi.mesh.getMatrixAt(i, m);
+    else hi.nearMesh.getMatrixAt(i - hi.mesh.count, m);
     pos.setFromMatrixPosition(m);
     const s = byPos.get(`${pos.x.toFixed(3)},${pos.z.toFixed(3)}`);
     if (!s) continue;

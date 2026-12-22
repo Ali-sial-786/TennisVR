@@ -29,9 +29,11 @@ about 2 × 2 m, and have the controllers charged.
    floats down and lights up. *Expect:* almost any swing near it serves it
    over; a tick, then the next step. *If not:* was the ball hard to see, too
    fast, or did the racket pass through it?
-6. **The lesson's rally.** *Do:* let the game move you to the ball (a quick
-   blink), swing when the ball lights up. *Expect:* the ball goes back over;
-   the end card says *Trigger: play a match*. *If not:* what felt wrong (the
+6. **The lesson's rally.** *Do:* let the game move you to the ball (a slow
+   glide for a short move; a quick blink, just after your partner's hit,
+   for a long one), swing when the ball lights up. *Expect:* the ball goes
+   back over; never dark while the ball comes or you swing; the end card
+   says *Trigger: play a match*. *If not:* what felt wrong (the glide, the
    blink, the timing of the light).
 7. **Your first match.** *Do:* pull the trigger on the end card. *Expect:*
    the match card shows; pull either trigger to toss your serve, then swing
@@ -41,8 +43,9 @@ about 2 × 2 m, and have the controllers charged.
    far down? If it said "You're ready for more", did its path work?
 8. **Moving yourself.** *Do:* push the off-hand stick during a point.
    *Expect:* forward toward the net, sideways along the baseline; the view's
-   edges darken while you move fast. *Tell us:* any queasiness from the
-   blink or the stick, and when (starting, moving, stopping).
+   edges darken while you run (not when you stop, and never as the ball
+   comes to you or you swing). *Tell us:* any queasiness from the glide,
+   the blink or the stick, and when (starting, moving, stopping).
 9. **The menu mid-point.** *Do:* during a rally tap B / Y, then hold it.
    *Expect:* the tap does nothing (later a note: "Hold B / Y for the menu");
    the hold opens the menu. *If not:* did it open by accident, or not at all?

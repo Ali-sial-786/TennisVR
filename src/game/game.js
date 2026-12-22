@@ -62,6 +62,11 @@ import { LineReview } from './review.js';
 import { diag } from './diag.js';
 import { Coach } from './coach.js';
 import { Drill, DRILL, drillAssistCfg } from './drill.js';
+import { EASY_OPPONENT } from '../ai/profiles.js';
+
+// (closing pass) the CPU's early start to its serve (_earlyServe): s before the pause after a point ends,
+// and the latest it waits for its own reaction to finish
+export const EARLY_SERVE = Object.freeze({ from: 2.2, cut: 1.8 });
 
 export const GAME = Object.freeze({
   maxDt: 1 / 30, // a longer frame is clamped (slow motion beats tunnelling)
@@ -72,7 +77,8 @@ export const GAME = Object.freeze({
   faultPause: 1.5, // s before the second serve
   letPause: 1.5,
   exhibitionRestart: 10, // s after match point before the exhibition starts again
-  aiServeDelay: 1.2, // s after the human is in place before the AI may serve
+  aiServeDelay: 1.2, // s after the human is in place before the AI may serve (AI vs AI: aiServeDelayVsHuman with a person)
+  aiServeDelayVsHuman: 0.5, // (closing pass) ... with a person receiving: the serve routine ran in the pause before (_earlyServe)
   tossTimeout: 4, // s: a toss nobody hit goes back to the hand
   tossBounceHold: 0.45, // s the dropped toss is left bouncing before it returns
   feedDelay: 1.5, // s after a dead ball before the practice partner feeds again
@@ -160,7 +166,7 @@ const _acc = new THREE.Vector3();
 const _rv = new THREE.Vector3();
 const _spinOut = { topspin: 0, sidespin: 0, gyro: 0 };
 const _sweepOpts = {};
-const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, bunt: false, opponentX: NaN };
+const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, bunt: false, opponentX: NaN, opponentZ: NaN };
 const _serveInfo = { server: NEAR, serveSide: 'deuce', second: false };
 const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this close to the net is a volley (the Play style's volley)
 const _assistOut = makeAssistOut();
@@ -452,6 +458,8 @@ export class TennisGame {
   _applyFeeding() {
     const on = this.nearIsHuman && this.difficulty === 'rookie' && this.mode !== 'rally' && this.mode !== 'drill' && !!(this.assistCfg && this.assistCfg.feed);
     this.far.setFeeding?.(on, on && this.assist === 'easy'); // Easy: its serve slower, into your comfortable zone
+    // (closing pass) Club and up against a person on Easy: a better player's execution (profiles.js EASY_OPPONENT)
+    this.far.setVsEasy?.(this.nearIsHuman && this.assist === 'easy' && this.mode === 'match' ? EASY_OPPONENT[this.difficulty] || null : null);
     this._coachPace();
   }
 
@@ -516,7 +524,8 @@ export class TennisGame {
 
   // The coach's pace for the Beginner's feed: Easy against the Beginner only.
   _coachPace() {
-    const k = this.coachActive && this.assist === 'easy' && this.difficulty === 'rookie' ? this.coach.pace : 1;
+    // (closing pass: and on Assisted, the middle step: a struggler gets the same slower feed there)
+    const k = this.coachActive && (this.assist === 'easy' || this.assist === 'full') && this.difficulty === 'rookie' ? this.coach.pace : 1;
     if (k === this._feedPace) return;
     this._feedPace = k;
     this.far.setFeedPace?.(k);
@@ -572,6 +581,8 @@ export class TennisGame {
     this._lastServeKmh = 0;
     this._pendingSay = null;
     this._pendingSayAt = 0;
+    this._farEarly = ''; // (closing pass) the far server began its serve in the pause (_earlyServe): its serve side
+    this._hurryFar = false; // (closing pass) A / X in the pause: the CPU's routine cut short
     this._cooldown = 0;
     this._windDown = -1; // (windDown)
     this._tossDeadAt = -1;
@@ -824,9 +835,15 @@ export class TennisGame {
       this.review.challenge(NEAR); // a challenge on offer, or skip the replay to the verdict
       return;
     }
-    if (this.state === 'pointOver') this.stateTime = Math.max(this.stateTime, this._overTime);
-    else if (this.state === 'matchOver' || this.state === 'drillOver') this.restart(); // (a drill: another round)
-    else if (this.state === 'ready' && this.nearIsHuman) this._requestSpawn(this._spotFor(), true);
+    // (closing pass) and the CPU's serve routine: cut short (aiPlayer.js hurryServe)
+    if (this.state === 'pointOver') {
+      this.stateTime = Math.max(this.stateTime, this._overTime);
+      this._hurryFar = true;
+    } else if (this.state === 'matchOver' || this.state === 'drillOver') this.restart(); // (a drill: another round)
+    else if (this.state === 'ready' && this.nearIsHuman) {
+      this._requestSpawn(this._spotFor(), true);
+      if (this.server === FAR) this.far.hurryServe?.();
+    }
   }
 
   // ---------------------------------------------------------------- step --
@@ -1126,7 +1143,7 @@ export class TennisGame {
     if (!toss && this.lastHitBy === NEAR) return null;
     if (toss && !(this._hang.phase === 'float' || (this.stateTime > 0.25 && ball.state.velocity.y < 1))) return null; // not on its way up out of your hand
     // (the coach's table for an opponent's ball: its centre and widening; your own toss keeps the Play style's)
-    const C = !toss && this.coachActive ? this.coach.contactCfg(this.assistCfg.contact) : this.assistCfg.contact;
+    const C = !toss && this.coachActive ? this.coach.contactCfg(this.assistCfg.contact) : toss && this.assistCfg.tossContact ? this.assistCfg.tossContact : this.assistCfg.contact;
     this.easy.setZone(C);
     // where you look (horizontal), for the zone's shoulder
     _look.set(0, 0, -1);
@@ -1203,6 +1220,7 @@ export class TennisGame {
       ai.inSpeed = st.velocity.length();
       ai.look = easy ? _look : null;
       ai.opponentX = this.far && this.far.pose && this.mode !== 'drill' ? this.far.pose.position.x : NaN; // (Easy's bunt goes away from it; a drill has nobody there)
+      ai.opponentZ = this.far && this.far.pose && this.mode !== 'drill' ? this.far.pose.position.z : NaN; // (closing pass: at the net, Easy passes or lobs it)
       ai.bunt = easy && !!(a && (a.bunt || a.block)); // a touch or a block: the soft deep ball
       // (a drill on Easy: the same aim, its depth over a wider span: drill.js EASY_DRILL_AIM)
       // (round 9: in a match, the coach's edge for a player Easy no longer challenges, coach.js aimCfg; else cfg itself)
@@ -1576,7 +1594,7 @@ export class TennisGame {
       this.state === 'ready' &&
       this.server === ai.side &&
       this.spawned &&
-      this.stateTime >= GAME.aiServeDelay &&
+      this.stateTime >= (this.nearIsHuman && this.mode === 'match' ? GAME.aiServeDelayVsHuman : GAME.aiServeDelay) &&
       (!human || human.canAct !== false) &&
       this._receiverReady(ai.side);
     const a = ai.update(dt, ctx);
@@ -1706,9 +1724,40 @@ export class TennisGame {
     // the first point of a match starts with everyone in place (instant)
     const instant = !this._started;
     this._started = true;
-    const info = (side) => ({ serving: this.server === side, receiving: this.server !== side, serveSide: this.serveSide, serveNumber: this.serveNumber, instant });
-    this.far.beginPoint(info(FAR));
+    const brisk = this._briskServe();
+    const info = (side) => ({ serving: this.server === side, receiving: this.server !== side, serveSide: this.serveSide, serveNumber: this.serveNumber, instant, brisk });
+    // (closing pass) the far server already began walking to its stance in the pause after the point (_earlyServe)
+    const early = this._farEarly;
+    this._farEarly = '';
+    if (!(early && !instant && this.server === FAR && this.serveNumber === 1 && early === this.serveSide && this.far.servingFrom?.(this.serveSide))) this.far.beginPoint(info(FAR));
     if (this.nearAI) this.nearAI.beginPoint(info(NEAR));
+    if (this._hurryFar && this.server === FAR) this.far.hurryServe?.();
+    this._hurryFar = false;
+  }
+
+  // (closing pass) The CPU's short serve routine (aiPlayer.js BRISK): a person
+  // is playing, and it is no big moment (a set or match point keeps the full
+  // routine). AI-vs-AI play keeps its routine exactly.
+  _briskServe() {
+    if (!this.nearIsHuman || this.mode !== 'match') return false;
+    const s = this.score;
+    return !(s && (s.setPointFor !== null || s.matchPointFor !== null));
+  }
+
+  // (closing pass) In the pause after a point, when the CPU serves the next
+  // one: it starts walking to its stance and through its routine EARLY_SERVE
+  // s before the pause ends (its reaction over, or cut that short), so the
+  // serve comes ~2 s after you are in place instead of ~7.6 s. A person
+  // playing only; the score's caption is up from callDelay, well before.
+  _earlyServe() {
+    if (this._farEarly || !this.nearIsHuman || this.mode !== 'match' || this._next !== 'point' || this.review.busy) return;
+    const s = this.score;
+    if (!s || s.isOver || s.server !== FAR) return;
+    const left = this._overTime - this.stateTime;
+    const reacting = this.far.mode === 'over' && this.far.time < this.far._overUntil;
+    if (left > EARLY_SERVE.from || (reacting && left > EARLY_SERVE.cut)) return;
+    this._farEarly = s.serveSide;
+    this.far.beginPoint({ serving: true, receiving: false, serveSide: s.serveSide, serveNumber: 1, instant: false, brisk: this._briskServe() });
   }
 
   _enterReady() {
@@ -2103,6 +2152,7 @@ export class TennisGame {
         break;
       case 'pointOver':
         if (this.review.busy && this.review.update(dt)) break; // a challenge's offer or its review holds the point
+        this._earlyServe();
         if (this.stateTime >= this._overTime) this._afterPoint();
         break;
       case 'matchOver':

@@ -6,13 +6,21 @@
 // replaced round 7's "gold sparks" (the drill targets' burst reused), which
 // read as a clump of yellow balls in the sky, and there was no cup.
 //
-//   the cup    LatheGeometry (foot, stem, bowl, rim) and two handles on a
-//              black plinth, on a round table with a white cloth: one
-//              mesh, < 800 triangles. Gold with no environment map: the
+//   the cup    (closing pass: the props read as placeholders) a turned cup
+//              (a stepped foot, a stem with a knop, a bowl with a rolled
+//              lip and an inner wall, LatheGeometry, 32 sides) with two
+//              ear handles (tubes along a curve), on a black lacquered
+//              plinth with a brass plate engraved with the event's name
+//              (CEREMONY_PLATE: a 256 x 32 one-channel texture, 8 KB,
+//              drawn at show()), on a round table under a floor-length
+//              cloth with soft folds and a turned-up hem, a soft contact
+//              shadow under it: one mesh, < TROPHY_TRIS triangles.
+//              Gold with no environment map: the
 //              view reflected about the normal picks a sky / ground colour
 //              (the session's hemisphere) like a matcap, x a gold tint, plus
 //              the sun's highlight; the plinth and the table are lit by the
-//              same two colours (a hemisphere and a sun term).
+//              same two colours (a hemisphere and a sun term) with a
+//              gentle highlight (the lacquer more than the cloth).
 //   confetti   CEREMONY_LOOK.pieces paper quads in ONE mesh (merged, not
 //              instanced, so both share one program): each piece's start,
 //              place, colour and spin are vertex attributes; the vertex
@@ -21,7 +29,8 @@
 //              the light). Nothing is written per frame but two uniforms.
 // Both meshes use ONE ShaderMaterial (one program, compiled at the warm-up:
 // presenter.drillObjects), are hidden outside the ceremony (no draw in a
-// rally) and cost 2 draws while it lasts.
+// rally) and cost 2 draws while it lasts. (Closing pass: it blends, in one
+// pass, for the contact shadow; everything else is drawn at alpha 1.)
 import * as THREE from 'three';
 
 export const CEREMONY_LOOK = Object.freeze({
@@ -42,7 +51,6 @@ export const CEREMONY_LOOK = Object.freeze({
 const GOLD = new THREE.Color(0xf0c050);
 const PLINTH = new THREE.Color(0x15171c);
 const CLOTH = new THREE.Color(0xd9d5cc);
-const WOOD = new THREE.Color(0x3a2a1e);
 const CONFETTI = [0xf2c84b, 0xffffff, 0xe9b33a, 0xfff4cf, 0xd9a530];
 
 const VERT = /* glsl */ `
@@ -56,9 +64,13 @@ varying vec3 vColor;
 varying vec3 vN;
 varying vec3 vW;
 varying float vKind;
+varying float vPart; // the trophy's parts (aPiece.w): -1 the rest, -2 the engraved plate, -3 the contact shadow
+varying vec2 vUv;
 void main() {
   vColor = color;
   vKind = aPiece.w < 0.0 ? 0.0 : 1.0;
+  vPart = min(aPiece.w, 0.0);
+  vUv = aCorner;
   vec3 p;
   vec3 n;
   if (aPiece.w < 0.0) {
@@ -92,11 +104,20 @@ uniform vec3 uSky;
 uniform vec3 uGround;
 uniform vec3 uSunDir;
 uniform vec3 uSun;
+uniform sampler2D uPlate; // the plate's engraving (R: 1 engraved)
 varying vec3 vColor;
 varying vec3 vN;
 varying vec3 vW;
 varying float vKind;
+varying float vPart;
+varying vec2 vUv;
 void main() {
+  if (vPart < -2.5) {
+    // the contact shadow under the table: soft, darkest under the cloth
+    float r = length(vUv);
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 0.5 * (1.0 - smoothstep(0.42, 1.0, r)));
+    return;
+  }
   vec3 n = normalize(vN);
   vec3 v = normalize(cameraPosition - vW);
   // both faces (DoubleSide: the paper, and the inside of the cup, darker)
@@ -119,9 +140,14 @@ void main() {
     col = (vColor * env * fres + uSun * spec * 1.4 + vColor * uSun * sunL * 0.25) * (1.0 - 0.55 * inside);
   } else {
     col = vColor * (hemi * 0.7 + uSun * sunL * 0.75);
+    // a gentle highlight: the plinth's lacquer, a trace on the cloth
+    float lum = dot(vColor, vec3(0.3333));
+    col += (1.0 - vKind) * uSun * pow(max(dot(reflect(-v, n), uSunDir), 0.0), 40.0) * (lum < 0.2 ? 0.45 : 0.05);
     // confetti catches the light as it turns: a glint
     col += vKind * uSun * pow(max(dot(reflect(-v, n), uSunDir), 0.0), 24.0) * 0.6 * step(0.7, vColor.g);
   }
+  // the plate's engraving: cut lines, dark, catching no light
+  if (vPart < -1.5) col *= 1.0 - 0.75 * texture2D(uPlate, vUv).r;
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -139,10 +165,15 @@ export function ceremonyMaterial() {
       uGround: { value: new THREE.Color(0.25, 0.27, 0.25) },
       uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.45).normalize() },
       uSun: { value: new THREE.Color(1, 0.95, 0.88) },
+      uPlate: { value: plateTexture() },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
-    side: THREE.DoubleSide, // (opaque: one pass)
+    side: THREE.DoubleSide,
+    // (closing pass) blended for the contact shadow, in one pass (three draws a transparent DoubleSide
+    // material twice otherwise); everything but the shadow is at alpha 1 and writes depth
+    transparent: true,
+    forceSinglePass: true,
   });
 }
 
@@ -153,14 +184,23 @@ function mergeParts(parts) {
   const col = [];
   const idx = [];
   let base = 0;
-  for (const { geometry: g0, color } of parts) {
+  const kinds = [];
+  const uvs = [];
+  for (const { geometry: g0, color, kind = -1, uv = null } of parts) {
     const g = g0;
     const P = g.getAttribute('position');
     const Nn = g.getAttribute('normal');
     for (let i = 0; i < P.count; i++) {
-      pos.push(P.getX(i), P.getY(i), P.getZ(i));
+      const x = P.getX(i);
+      const y = P.getY(i);
+      const z = P.getZ(i);
+      pos.push(x, y, z);
       nor.push(Nn.getX(i), Nn.getY(i), Nn.getZ(i));
-      col.push(color.r, color.g, color.b);
+      const c = typeof color === 'function' ? color(x, y, z) : color;
+      col.push(c.r, c.g, c.b);
+      kinds.push(kind);
+      const t = uv ? uv(x, y, z) : null;
+      uvs.push(t ? t[0] : 0, t ? t[1] : 0);
     }
     if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + base);
     else for (let i = 0; i < P.count; i++) idx.push(i + base);
@@ -172,66 +212,184 @@ function mergeParts(parts) {
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  out.setAttribute('aPiece', new THREE.Float32BufferAttribute(new Float32Array(n * 4).fill(-1), 4));
-  out.setAttribute('aCorner', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+  const piece = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) piece[i * 4 + 3] = kinds[i];
+  out.setAttribute('aPiece', new THREE.Float32BufferAttribute(piece, 4));
+  out.setAttribute('aCorner', new THREE.Float32BufferAttribute(new Float32Array(uvs), 2));
   out.setIndex(idx);
   out.computeBoundingSphere();
   return out;
 }
 
-// The cup's profile (r, y) from the foot up, m: a footed cup ~0.42 m tall.
+// The cup's profile (r, y) from the foot up, m: a footed cup ~0.42 m tall
+// (closing pass: a stepped foot, a stem with a knop, a bowl with a rolled
+// lip, then down its inner wall to the bottom of the bowl).
 export const CUP_PROFILE = Object.freeze([
   [0.0, 0.0],
-  [0.075, 0.0],
-  [0.078, 0.012],
-  [0.062, 0.03],
-  [0.03, 0.05],
-  [0.018, 0.09],
-  [0.016, 0.15],
-  [0.026, 0.17],
-  [0.02, 0.185],
-  [0.05, 0.22],
-  [0.082, 0.28],
-  [0.098, 0.34],
-  [0.104, 0.385],
-  [0.112, 0.4],
+  [0.084, 0.0],
+  [0.088, 0.005],
+  [0.087, 0.013],
+  [0.077, 0.018],
+  [0.073, 0.026],
+  [0.056, 0.036],
+  [0.038, 0.05],
+  [0.026, 0.068],
+  [0.019, 0.1],
+  [0.018, 0.13],
+  [0.026, 0.142],
+  [0.031, 0.153],
+  [0.027, 0.164],
+  [0.019, 0.172],
+  [0.023, 0.188],
+  [0.04, 0.2],
+  [0.064, 0.226],
+  [0.082, 0.262],
+  [0.095, 0.302],
+  [0.103, 0.342],
+  [0.107, 0.376],
+  [0.113, 0.396],
+  [0.118, 0.403],
+  [0.115, 0.41],
   [0.106, 0.405],
-  [0.094, 0.39],
+  [0.1, 0.392],
+  [0.093, 0.34],
+  [0.068, 0.27],
+  [0.0, 0.232],
 ]);
+// the trophy mesh's triangle budget (the confetti is its own)
+export const TROPHY_TRIS = 4800;
+// the plate's engraving texture: one channel, small (no upload is big enough to stall)
+export const CEREMONY_PLATE = Object.freeze({ w: 256, h: 32 });
+
+const BRASS = new THREE.Color(0xdcb45c);
+const SHADOW = new THREE.Color(0, 0, 0);
+
+// The engraving: a one-channel texture (1 cut, 0 plain), written by engrave().
+export function plateTexture() {
+  const P = CEREMONY_PLATE;
+  const tex = new THREE.DataTexture(new Uint8Array(P.w * P.h), P.w, P.h, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Engrave the event's name (and "CHAMPION") on the plate: drawn with the
+// page's canvas when there is one (none in tests: the plate stays plain).
+export function engrave(tex, title = '') {
+  const P = CEREMONY_PLATE;
+  const data = tex.image.data;
+  data.fill(0);
+  const doc = globalThis.document;
+  const cv = doc && doc.createElement ? doc.createElement('canvas') : null;
+  const g = cv && cv.getContext ? cv.getContext('2d') : null;
+  if (g && typeof g.getImageData === 'function') {
+    cv.width = P.w;
+    cv.height = P.h;
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, P.w, P.h);
+    g.fillStyle = '#fff';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const name = String(title || 'Champion').toUpperCase().slice(0, 28);
+    let size = 15;
+    g.font = `600 ${size}px Georgia, 'Times New Roman', serif`;
+    while (size > 9 && g.measureText && g.measureText(name).width > P.w - 24) g.font = `600 ${--size}px Georgia, 'Times New Roman', serif`;
+    g.fillText(name, P.w / 2, 11);
+    g.font = "500 9px Georgia, 'Times New Roman', serif";
+    g.fillText('C H A M P I O N', P.w / 2, 25);
+    g.fillRect(28, 18, P.w - 56, 1);
+    const img = g.getImageData(0, 0, P.w, P.h);
+    // (texture rows run bottom to top)
+    if (img && img.data && img.data.length >= P.w * P.h * 4) for (let y = 0; y < P.h; y++) for (let x = 0; x < P.w; x++) data[(P.h - 1 - y) * P.w + x] = img.data[(y * P.w + x) * 4];
+  }
+  tex.needsUpdate = true;
+}
+
+// The table's floor-length cloth (radius R, top at H): the top, a rounded
+// edge, then the drape falling in soft folds that deepen toward the floor,
+// and a turned-up hem. Indexed, smooth normals.
+function clothGeometry(R, H, seg = 48) {
+  const rings = [];
+  // [y, radius gain, fold depth]: the top edge rolls over, then the drape
+  rings.push([H + 0.004, -0.012, 0], [H - 0.004, 0.006, 0], [H - 0.03, 0.012, 0.15]);
+  for (let j = 1; j <= 4; j++) {
+    const t = j / 4;
+    rings.push([H - 0.03 - t * (H - 0.06), 0.012 + 0.07 * t * t, 0.15 + 0.85 * t]);
+  }
+  rings.push([0.024, 0.086, 1], [0.042, 0.074, 0.95]); // the hem turned up inside
+  const pos = [];
+  for (const [y, gain, fold] of rings) {
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const f = fold * (0.028 * Math.sin(7 * a + 0.6) + 0.012 * Math.sin(13 * a + 2.1) + 0.006 * Math.sin(23 * a + 4.0));
+      const r = R + gain + f;
+      pos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+    }
+  }
+  const idx = [];
+  const W = seg + 1;
+  for (let k = 0; k < rings.length - 1; k++) {
+    for (let i = 0; i < seg; i++) {
+      const a0 = k * W + i;
+      idx.push(a0, a0 + 1, a0 + W, a0 + 1, a0 + W + 1, a0 + W);
+    }
+  }
+  // the top: a fan from the centre
+  const c = pos.length / 3;
+  pos.push(0, H + 0.004, 0);
+  for (let i = 0; i < seg; i++) idx.push(c, i + 1, i);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
 
 // The table, the plinth and the cup, in their own frame (y up from the
 // court, -z toward you: the handles at the sides). One mesh, hidden.
 export function createTrophy(material = ceremonyMaterial()) {
   const T = CEREMONY_LOOK.table;
+  const R = T.radius + 0.04;
   const parts = [];
-  // the table: a round top with a white cloth hanging a little, on a wooden pedestal
-  const top = new THREE.CylinderGeometry(T.radius, T.radius * 0.98, 0.06, 16, 1, false);
-  top.translate(0, T.height - 0.03, 0);
-  parts.push({ geometry: top, color: CLOTH });
-  const leg = new THREE.CylinderGeometry(0.035, 0.05, T.height - 0.06, 8, 1, true);
-  leg.translate(0, (T.height - 0.06) / 2, 0);
-  parts.push({ geometry: leg, color: WOOD });
-  const foot = new THREE.CylinderGeometry(0.16, 0.18, 0.025, 10, 1, false);
-  foot.translate(0, 0.0125, 0);
-  parts.push({ geometry: foot, color: WOOD });
-  // the plinth
-  const plinth = new THREE.CylinderGeometry(0.09, 0.105, 0.07, 10, 1, false);
-  plinth.translate(0, T.height + 0.035, 0);
-  parts.push({ geometry: plinth, color: PLINTH });
+  // the contact shadow on the court (drawn blended: the material's only translucent part)
+  const sh = new THREE.CircleGeometry(R * 1.75, 32);
+  sh.rotateX(-Math.PI / 2);
+  sh.translate(0, 0.004, 0);
+  parts.push({ geometry: sh, color: SHADOW, kind: -3, uv: (x, y, z) => [x / (R * 1.75), z / (R * 1.75)] });
+  // the cloth: white, a little darker toward the floor (the light under the table)
+  parts.push({ geometry: clothGeometry(R, T.height), color: (x, y) => CLOTH.clone().multiplyScalar(0.72 + 0.28 * Math.min(1, y / 0.45)) });
+  // the plinth: two lacquered tiers
+  const p1 = new THREE.CylinderGeometry(0.098, 0.106, 0.062, 32, 1, false);
+  p1.translate(0, T.height + 0.035, 0);
+  parts.push({ geometry: p1, color: PLINTH });
+  const p2 = new THREE.CylinderGeometry(0.084, 0.09, 0.016, 32, 1, false);
+  p2.translate(0, T.height + 0.074, 0);
+  parts.push({ geometry: p2, color: PLINTH });
+  // the plate on the plinth's front (toward you: -z), curved with it
+  const plate = new THREE.CylinderGeometry(0.1035, 0.1055, 0.034, 12, 1, true, Math.PI - 0.62, 1.24);
+  plate.translate(0, T.height + 0.035, 0);
+  parts.push({ geometry: plate, color: BRASS, kind: -2, uv: (x, y, z) => [0.5 + Math.atan2(-x, -z) / 1.24, (y - (T.height + 0.018)) / 0.034] });
   // the cup
   const cup = new THREE.LatheGeometry(
     CUP_PROFILE.map(([r, y]) => new THREE.Vector2(r, y)),
-    16,
+    32,
   );
-  cup.translate(0, T.height + 0.07, 0);
+  cup.translate(0, T.height + 0.082, 0);
   parts.push({ geometry: cup, color: GOLD });
-  // two handles: half tori on the bowl's sides
+  // two ear handles: tubes from the bowl's shoulder out, down and back in under it
   for (const s of [1, -1]) {
-    const h = new THREE.TorusGeometry(0.055, 0.008, 4, 8, Math.PI * 1.1);
-    h.rotateZ(-Math.PI * 0.55);
-    if (s < 0) h.rotateY(Math.PI);
-    h.translate(s * 0.1, T.height + 0.07 + 0.29, 0);
-    parts.push({ geometry: h, color: GOLD });
+    const y0 = T.height + 0.082;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(s * 0.1, y0 + 0.36, 0),
+      new THREE.Vector3(s * 0.15, y0 + 0.372, 0),
+      new THREE.Vector3(s * 0.178, y0 + 0.335, 0),
+      new THREE.Vector3(s * 0.165, y0 + 0.28, 0),
+      new THREE.Vector3(s * 0.12, y0 + 0.25, 0),
+      new THREE.Vector3(s * 0.085, y0 + 0.248, 0),
+    ]);
+    parts.push({ geometry: new THREE.TubeGeometry(curve, 20, 0.0075, 6, false), color: GOLD });
   }
   const mesh = new THREE.Mesh(mergeParts(parts), material);
   mesh.name = 'ceremony-trophy';
@@ -334,12 +492,18 @@ export class Ceremony {
     this.trophy = createTrophy(this.material);
     this.confetti = createConfetti(this.material);
     this.objects = [this.trophy, this.confetti];
+    this._title = null; // (the plate's engraving: redrawn when the event changes)
   }
   // head: Vector3 (world); fx, fz: your horizontal forward (unit); light:
   // { sky: Color, ground: Color, sunDir: [x, y, z], sun: Color } or null;
   // hand: your racket hand ('right' | 'left'): the cup goes to the other side
-  show(head, fx, fz, light = null, hand = 'right') {
+  // title: the event's name, engraved on the plate (closing pass)
+  show(head, fx, fz, light = null, hand = 'right', title = '') {
     const u = this.material.uniforms;
+    if (title !== this._title) {
+      this._title = title;
+      engrave(u.uPlate.value, title);
+    }
     u.uOrigin.value.set(head.x, 0, head.z);
     u.uT.value = 0;
     if (light) {

@@ -122,18 +122,20 @@ test('1. the glide: never over 3 m/s, to its speed in ~0.2 s (it was 0.75-1 s), 
   assert.ok((up - start) * DT <= 0.25, `to speed in ${((up - start) * DT).toFixed(2)} s`);
 });
 
-test('1. the vignette: >= 0.5 within 0.1 s of being carried, gone within 0.3 s of the end; acceleration closes it in; a world-fixed grid, no extra draw', () => {
+// (closing pass: it eases in now, over ~0.25 s instead of 0.1, and a start's acceleration is capped at
+// VIGNETTE.accelStrength: test/closingPass.test.js has the rest: no closing in on a stop, held low near the shot)
+test('1. the vignette: >= 0.5 within 0.25 s of being carried (eased, no jump), gone within 0.4 s of the end; a start closes it in; a world-fixed grid, no extra draw', () => {
   const vg = new Vignette(null);
   assert.equal(vg.target(2, false, false, 0) < 0.2, true, 'a slow glide alone hardly shows (speed only)');
   assert.ok(vg.target(2, false, true, 0) >= 0.5, 'carried: at least CARRY strength, whatever the speed');
-  assert.ok(vg.target(0.5, false, false, 30) > 0.7, 'a hard start shows');
-  // the ramps: in <= 0.1 s, out <= 0.3 s
+  assert.ok(vg.target(0.5, false, false, 30) >= VIGNETTE.accelStrength - 1e-9 && VIGNETTE.accelStrength <= 0.5, 'a hard start shows (capped)');
+  // the ramps: in <= 0.25 s, out <= 0.4 s
   let t = 0;
   while (vg.strength < 0.5 && t < 1) {
     vg.update(DT, 1, false, true, 0);
     t += DT;
   }
-  assert.ok(t <= 0.1 + 1e-9, `in within ${t.toFixed(3)} s`);
+  assert.ok(t <= 0.25 + 1e-9 && t >= 0.12, `in within ${t.toFixed(3)} s (eased)`);
   for (let i = 0; i < 40; i++) vg.update(DT, 3, false, true, 0);
   assert.ok(vg.material.uniforms.uGrid.value > 0.95, 'the grid shows while carried');
   t = 0;
@@ -141,7 +143,7 @@ test('1. the vignette: >= 0.5 within 0.1 s of being carried, gone within 0.3 s o
     vg.update(DT, 0, false, false, 0);
     t += DT;
   }
-  assert.ok(t <= 0.3, `out within ${t.toFixed(3)} s`);
+  assert.ok(t <= 0.4, `out within ${t.toFixed(3)} s`);
   // the grid is in the vignette's own shader: the world's directions, from the view matrix
   assert.match(vg.material.fragmentShader, /viewMatrix/);
   assert.match(vg.material.fragmentShader, /uGrid/);
@@ -150,7 +152,7 @@ test('1. the vignette: >= 0.5 within 0.1 s of being carried, gone within 0.3 s o
   vg.setEnabled(false);
   assert.equal(vg.target(5, true, true, 40), 0);
   // in the game: a carry's frames drive it (main.js passes drifting / autoMoving and the acceleration)
-  assert.match(MAIN, /vignette\.update\(dt, xrShell\.loco\.speed, xrShell\.loco\.isTurning, xrShell\.loco\.drifting \|\| xrShell\.autoMoving, xrShell\.loco\.jumped \? 0 : xrShell\.loco\.accel\)/);
+  assert.match(MAIN, /vignette\.update\(dt, xrShell\.loco\.speed, xrShell\.loco\.isTurning, xrShell\.loco\.drifting \|\| xrShell\.autoMoving, xrShell\.loco\.jumped \? 0 : xrShell\.loco\.accel, vignetteCap\(game, xrShell\.loco\.headWorld\(_vigHead\), xrShell\.autoLight\)\)/);
   const W = carryWorld({ spot: V(2.8, 0, 12.3), at: 2.6 });
   const v2 = new Vignette(null);
   let firstCarried = -1;
@@ -162,7 +164,7 @@ test('1. the vignette: >= 0.5 within 0.1 s of being carried, gone within 0.3 s o
     if (carried && firstCarried < 0) firstCarried = i;
     if (firstCarried >= 0 && strongAt < 0 && v2.strength >= VIGNETTE.carry - 0.1) strongAt = i;
   }
-  assert.ok(firstCarried >= 0 && (strongAt - firstCarried) * DT <= 0.1, `carried at frame ${firstCarried}, strong at ${strongAt}`);
+  assert.ok(firstCarried >= 0 && (strongAt - firstCarried) * DT <= 0.25, `carried at frame ${firstCarried}, strong at ${strongAt}`);
 });
 
 // --------------------------------------------------------- 2. own steps --

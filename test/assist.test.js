@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { fingerprint } from './helpers/fingerprint.js';
 import { TennisGame, LANDING_BUDGET } from '../src/game/game.js';
-import { ASSIST, assistConfig, assistLevel, sweepOptions, adjustContact, assistShot, idealToss, IDEAL_TOSS } from '../src/game/assist.js';
+import { ASSIST, ASSISTED_SWEEP, assistConfig, assistLevel, sweepOptions, adjustContact, assistShot, idealToss, IDEAL_TOSS } from '../src/game/assist.js';
 import { sweepBall, sweepBallAssisted, bedRadius } from '../src/racket/racketPhysics.js';
 import { SWEET_SPOT_Y, RACKET, HEAD_CENTER_Y } from '../src/racket/racketSpec.js';
 import { ServeToss } from '../src/player/serveToss.js';
@@ -75,11 +75,24 @@ test("'off' (Simulation) is bit-identical to the game before the Play style", ()
   // 5's src/ai on today's tree the three are still f94a31ca2d210b2e193b7295,
   // 9808408d29463adaea476d6e and 199fa52c0aebc8a834b3bb28: nothing outside
   // src/ai moves them.
+  // Re-pinned in the closing pass (docs/dev/reports/playability.md "Closing
+  // pass: the CPU"), for three deliberate changes to the default AI only (the
+  // ladder and Assisted work is scoped to a person on Easy / Assisted and moves
+  // none of them: with these three switched off the tree gives the round-9
+  // hashes 00d78bb06a703188897941a4, c4e9c68505eeab4cbb5d62b7 and
+  // aa6bb1ad16a28e0cd7a89d8e): (1) the CPU's serve against a person comes
+  // sooner (game.js _earlyServe, aiPlayer.js BRISK, GAME.aiServeDelayVsHuman):
+  // robotRookie (its only change; AI vs AI untouched); (2) the CPU comes to the
+  // net (profiles.js netRush / approachDepth / serveVolley, aiPlayer.js
+  // APPROACH_OK, intercept.js NET_VOLLEY_RUSH) and (3) Club and up meet a
+  // stretched ball planted instead of sprinting through it (intercept.js
+  // BRAKED_STRETCH): robotClub and aiPro.
   const BEFORE = {
-    robotClub: '00d78bb06a703188897941a4',
-    robotRookie: 'c4e9c68505eeab4cbb5d62b7',
-    aiPro: 'aa6bb1ad16a28e0cd7a89d8e',
+    robotClub: '2b8a77a4b4889c8d036a12c1',
+    robotRookie: 'd3367f06fe0b9600846e84f8',
+    aiPro: '10f4b16b9c7ba628007cb906',
   };
+
   const runs = {
     robotClub: { player: 'robot', difficulty: 'club', seed: 21, frames: 72 * 150 },
     robotRookie: { player: 'robot', difficulty: 'rookie', seed: 5, frames: 72 * 150 },
@@ -107,7 +120,7 @@ function racketPoses(from = V(0, 0, 0), to = from, angleY = 0) {
     cur: { position: to.clone(), quaternion: new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), angleY) },
   };
 }
-const FULL = sweepOptions(ASSIST.full, {});
+const FULL = sweepOptions({ contact: ASSISTED_SWEEP }, {}) /* (closing pass: Assisted's sweep until then) */;
 const LIGHT = sweepOptions(ASSIST.light, {});
 const DT = 1 / 72;
 
@@ -186,10 +199,10 @@ test('contact assist: what a touch becomes (Assisted: strings toward the centre;
   const mk = () => sweepBallAssisted({ position: V(fx, HEAD_CENTER_Y + 0.05, -0.3), velocity: V(0, 0, 30) }, prev, cur, DT, ZERO, FULL);
   const c = mk();
   assert.ok(c && (c.assist.kind === 'frame' || c.assist.kind === 'rescue'));
-  adjustContact(c, ASSIST.full);
+  adjustContact(c, { contact: ASSISTED_SWEEP }); // (closing pass: Assisted's sweep until then)
   assert.equal(c.part, 'strings');
   assert.ok(c.assist.converted);
-  assert.ok(bedRadius(c.pointLocal) <= ASSIST.full.contact.maxR + 1e-9, 'well inside the bed');
+  assert.ok(bedRadius(c.pointLocal) <= ASSISTED_SWEEP.maxR + 1e-9, 'well inside the bed');
   assert.ok(Math.abs(c.pointLocal.y - SWEET_SPOT_Y) < 0.06, 'toward the sweet spot');
   assert.ok(c.pointWorld.distanceTo(V(c.pointLocal.x, c.pointLocal.y, c.pointLocal.z).applyMatrix4(c.racketMatrix)) < 1e-9, 'the world point follows');
   const l = mk();
@@ -437,10 +450,10 @@ test('the assisted sweep allocates nothing in the steady state, less than the pl
   const script = `
     import * as THREE from 'three';
     import { sweepBall, sweepBallAssisted } from './src/racket/racketPhysics.js';
-    import { sweepOptions, ASSIST } from './src/game/assist.js';
+    import { sweepOptions, ASSIST, ASSISTED_SWEEP } from './src/game/assist.js';
     const b = process.binding('v8'); const buf = b.heapStatisticsBuffer, I = b.kUsedHeapSizeIndex, upd = b.updateHeapStatisticsBuffer;
     const M = new Float64Array(2);
-    const A = sweepOptions(ASSIST.full, {});
+    const A = sweepOptions({ contact: ASSISTED_SWEEP }, {}) /* (closing pass: Assisted's sweep until then) */;
     const acc = new THREE.Vector3(0, -9.81, 0);
     const prev = { position: new THREE.Vector3(0.2, 0.6, 12.2), quaternion: new THREE.Quaternion() };
     const cur = { position: new THREE.Vector3(0.2, 0.6, 12.0), quaternion: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.25) };

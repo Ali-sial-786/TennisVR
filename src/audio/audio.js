@@ -87,6 +87,7 @@ import {
   synthExhale,
   synthClick,
   synthMicClick,
+  synthPA,
   synthChime,
   synthBeep,
   clapGrains,
@@ -142,7 +143,12 @@ export const HRTF_LATENCY = 0.006;
 // same drive from the far baseline about -22; a 6 m/s hard bounce at 6 m
 // -20; applause RMS -33 (polite) / -26 (good point) / -22 (set or match);
 // murmur RMS -42, hushed -54.
-const LEVEL = { sfx: 0.93, crowd: 0.42, umpire: 0.5, room: 0.62, crowdSend: 0.12, umpireSend: 0.35, murmur: 0.2 };
+const LEVEL = { sfx: 0.93, crowd: 0.42, umpire: 0.5, room: 0.62, crowdSend: 0.12, umpireSend: 0.35, murmur: 0.2, pa: 0.16, paSend: 0.55 };
+// (closing pass) the PA bed under the umpire's calls (paCue): from the roof's
+// speakers over the umpire's side, equal-power (no distance loss), its tail
+// the venue's convolution (LEVEL.paSend into the room); PA_BED.gain on it.
+export const PA_AT = Object.freeze({ x: -4, y: 14, z: -3 });
+export const PA_BED = Object.freeze({ gain: 0.7, seconds: 0.6 });
 
 // --------------------------------------------------------- event levels --
 
@@ -289,6 +295,7 @@ function jobList(seed) {
   add('click', (r) => synthClick(r, false));
   add('clickSelect', (r) => synthClick(r, true));
   add('mic', (r) => synthMicClick(r));
+  add('pa', (r) => synthPA(r)); // (closing pass: the PA bed under every umpire call)
   add('chime.game', (r) => synthChime(r, [784, 659.3], 0.34)); // G5-E5, the PA "ding-dong"
   add('chime.set', (r) => synthChime(r, [523.3, 659.3, 784], 0.26)); // C5-E5-G5, rising
   add('chime.match', (r) => synthChime(r, [523.3, 659.3, 784, 1046.5], 0.26));
@@ -457,7 +464,10 @@ export class GameAudio {
       this.sfx.gain.setTargetAtTime(LEVEL.sfx * this.mix.sfx, t, 0.03);
       this.sfxRoom.gain.setTargetAtTime(this.mix.sfx, t, 0.03);
     } else if (k === 'crowd') this.crowdBus.gain.setTargetAtTime(LEVEL.crowd * this.mix.crowd, t, 0.03);
-    else this.umpire.gain.setTargetAtTime(LEVEL.umpire * this.mix.voice, t, 0.03);
+    else {
+      this.umpire.gain.setTargetAtTime(LEVEL.umpire * this.mix.voice, t, 0.03);
+      if (this.pa) this.pa.gain.setTargetAtTime(LEVEL.pa * this.mix.voice, t, 0.03);
+    }
   }
 
   // The players' breath on big shots (the opponent; both players in the exhibition).
@@ -846,6 +856,9 @@ export class GameAudio {
       }
     }
     if (!spoken) this.cue(kind, text, after);
+    // (closing pass) the PA under every umpire call, spoken or not (a voice that is silent on the
+    // device still leaves the call audible as an event); the line judges' calls are not on the PA
+    if (kind !== 'line') this.paCue(after);
     this._duck(after, spoken ? speechSeconds(text) : kind === 'line' ? 0.35 : kind === 'score' ? 0.5 : 1.1);
   }
 
@@ -865,6 +878,15 @@ export class GameAudio {
     const g = this.crowdDuck.gain;
     g.cancelScheduledValues(t);
     g.setTargetAtTime(1, t, 0.3);
+  }
+
+  // The PA bed (closing pass): a soft pop and the room's tail under a call,
+  // a buffer source and a pooled gain on the PA bus (nothing else per call).
+  paCue(after = 0) {
+    const t0 = this._now();
+    if (t0 < 0 || !this.pa) return;
+    const b = this.buffers.pa;
+    if (b) this._play(b, t0 + Math.max(0, num(after, 0)), PA_BED.gain, 1, this.pa);
   }
 
   // The non-speech umpire: kind 'line' | 'score' | 'game' | 'set' | 'match'.
@@ -1165,6 +1187,18 @@ export class GameAudio {
     const us = c.createGain();
     us.gain.value = LEVEL.umpireSend;
     this.umpire.connect(us).connect(this.roomIn);
+    // (closing pass) the PA bed: from the roof's speakers, and mostly the room (built once)
+    this.pa = c.createGain();
+    this.pa.gain.value = LEVEL.pa * this.mix.voice;
+    const paPan = c.createPanner();
+    paPan.panningModel = 'equalpower';
+    paPan.distanceModel = 'linear';
+    paPan.rolloffFactor = 0;
+    setPos(paPan, PA_AT.x, PA_AT.y, PA_AT.z);
+    this.pa.connect(paPan).connect(this.master);
+    const ps = c.createGain();
+    ps.gain.value = LEVEL.paSend;
+    this.pa.connect(ps).connect(this.roomIn);
     this.ui = c.createGain();
     this.ui.gain.value = 0.5;
     this.ui.connect(this.master);

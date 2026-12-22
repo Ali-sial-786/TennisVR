@@ -81,13 +81,16 @@ export function limbGeo(sides = 6, taper = 1, caps = true) {
 }
 
 // smooth-shaded unit-diameter ball (normals from the centre): joints, hands
-const ballGeo = (() => {
-  const g = new THREE.IcosahedronGeometry(0.5, 0);
+// (closing pass: detail 1, 80 triangles, for the rigged officials' hands)
+const ballOf = (detail) => {
+  const g = new THREE.IcosahedronGeometry(0.5, detail);
   g.setAttribute('normal', g.attributes.position.clone());
   g.attributes.normal.array.forEach((v, i, a) => (a[i] = v * 2));
   g.computeBoundingSphere();
   return g;
-})();
+};
+const ballGeo = ballOf(0);
+const roundBallGeo = ballOf(1);
 
 // Joint position of a 2-bone chain from root a to target c (lengths l1, l2),
 // bending toward `pole`. Returns [joint, reachedEnd].
@@ -167,7 +170,9 @@ export function torsoGeo(bw, tw, dd, sides = 8) {
   return out;
 }
 // smooth-shaded (normals from the centre): a round head, not a faceted one
-const headGeos = [0, 1].map((detail) => {
+// (closing pass: detail 2, 320 triangles, for the rigged officials near you: the umpire, the line
+// judges and the ball kids get a round head whose hairline is a curve, not a row of facets)
+const headGeos = [0, 1, 2].map((detail) => {
   const g = new THREE.IcosahedronGeometry(1, detail);
   g.attributes.normal.copy(g.attributes.position);
   g.computeBoundingSphere();
@@ -293,11 +298,17 @@ export function addFigure(b, f) {
     const hat = c.hat;
     // (round 9: a rigged head's w also carries its rig: -(10 (rig + 1) + 2 + rest yaw + pi))
     const ho = f.look === false ? base : { ...base, move: () => [hc.x, hc.y, hc.z, -(rig >= 0 ? 10 * (rig + 1) : 0) - 2 - (wrapAngle(headYaw) + Math.PI)] };
-    b.addFaceColored(headGeos[low ? 0 : 1], _m, (p) => {
+    const headColor = (p) => {
       const crown = p.y > 0.5 || (p.y > 0.15 && p.z < 0.05);
       if (crown) return hat != null ? hat : c.hair;
       return p.z < -0.4 ? c.hair : c.skin;
-    }, ho);
+    };
+    if (!low && rig >= 0) {
+      // (closing pass) the rigged officials: a 320-triangle head coloured per vertex, so the hairline
+      // and the cap's edge blend across a triangle (a soft curve) instead of stepping along facets
+      const hc = new THREE.Color();
+      b.addGeometry(headGeos[2], _m, (lp) => hc.set(headColor(lp)), ho);
+    } else b.addFaceColored(headGeos[low ? 0 : 1], _m, headColor, ho);
     if (hat != null && f.brim !== false) {
       // cap brim, forward: a thin rounded peak
       const brim = new THREE.Matrix4().compose(V(0, 0.36, 0.86), _q0, V(1.75, 0.07, 1.05));
@@ -321,7 +332,7 @@ export function addFigure(b, f) {
     if (!low) joint(ew, 0.078, fore);
     limb(ew, ww, 0.078, 0.082, fore, 0.72);
     const hdir = wrist.clone().sub(elbow).normalize();
-    part(toWorld(wrist.clone().addScaledVector(hdir, -0.005)), toWorld(wrist.clone().addScaledVector(hdir, 0.1)), 0.075, 0.042, c.skin, low ? limbGeo(small, 0.8, true) : ballGeo);
+    part(toWorld(wrist.clone().addScaledVector(hdir, -0.005)), toWorld(wrist.clone().addScaledVector(hdir, 0.1)), 0.075, 0.042, c.skin, low ? limbGeo(small, 0.8, true) : rig >= 0 ? roundBallGeo : ballGeo);
   }
   // legs: thigh, knee, shin (calf taper), shoe
   for (let i = 0; i < 2; i++) {

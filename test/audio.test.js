@@ -396,19 +396,56 @@ test('no usable voice: the umpire becomes non-speech cues, not silence', () => {
   assert.deepEqual(sourcesSince(a, n0).map(bufName), ['beepShort']);
   n0 = c.created.length;
   a.say('Thirty–fifteen');
-  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic']);
+  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'pa']); // (closing pass: the PA bed under it)
   n0 = c.created.length;
   a.say('Game, Moretti');
-  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'chime.game']);
+  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'chime.game', 'pa']);
   n0 = c.created.length;
   a.say('Game, set and match to you');
-  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'chime.match']);
+  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'chime.match', 'pa']);
   assert.equal(synth.spoken.length, 1, 'only the primer went to the engine');
   // voice off: nothing at all
   a.setVoiceEnabled(false);
   n0 = c.created.length;
   a.say('Deuce');
   assert.equal(c.created.length, n0);
+});
+
+// (closing pass) the umpire's calls sat dry outside the mix: a PA bed (a soft pop and the venue's
+// convolution tail, <= 0.6 s, from the roof's speakers) under every umpire call, spoken or not
+test('the PA bed under each umpire call: spoken or a cue, one source on the PA bus, pooled, the graph never grows', async () => {
+  const { PA_BED } = await import('../src/audio/audio.js');
+  const synth = fakeSynth([V('Daniel', 'en-GB')]);
+  const speech = new UmpireVoice({ synth, Utterance: FakeUtterance });
+  speech.prime();
+  const a = new GameAudio({ volume: 1, context: fakeContext(), speech });
+  a.resume();
+  const c = a.ctx;
+  const bufName = (src) => Object.entries(a.buffers).find(([, b]) => b === src.buffer)?.[0];
+  assert.ok(a.buffers.pa && a.buffers.pa.duration <= PA_BED.seconds + 1e-6, 'a short bed');
+  // the PA bus: a panner to the master and a send into the room (the convolver's tail), built once
+  assert.equal(a.pa.outputs.length, 2);
+  assert.ok(a.pa.outputs.some((n) => n.type === 'panner') && a.pa.outputs.some((n) => n.type === 'gain' && n.outputs.includes(a.roomIn)));
+  let n0 = c.created.length;
+  a.say('Deuce');
+  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['pa'], 'spoken: the PA under it, no cue');
+  n0 = c.created.length;
+  a.say('Out');
+  assert.deepEqual(sourcesSince(a, n0).map(bufName), [], 'a line judge is not on the PA');
+  // 300 calls, each source finished before the next: one source per call, the gains come from the pool
+  const made0 = a.stats.gainsMade;
+  n0 = c.created.length;
+  for (let i = 0; i < 300; i++) {
+    const k = c.created.length;
+    a.say(i % 3 ? 'Thirty all' : 'Game, Moretti');
+    for (const n of c.created.slice(k)) if (n.type === 'source') n.onended.call(n);
+  }
+  const made = c.created.slice(n0);
+  assert.equal(made.filter((n) => n.type !== 'source' && n.type !== 'gain').length, 0, 'no new buses, panners or filters');
+  assert.ok(a.stats.gainsMade - made0 <= 2, `gains made ${a.stats.gainsMade - made0}`);
+  // its level follows the umpire's in the Sound mix
+  a.setBusVolume('voiceVolume', 0.5);
+  assert.ok(a.pa.gain.value > 0 && a.pa.gain.value < 0.2);
 });
 
 test('call kinds', () => {

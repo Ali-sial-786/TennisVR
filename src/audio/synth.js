@@ -489,6 +489,26 @@ export function synthMicClick(rng) {
   return normPeak([out], 0.9)[0];
 }
 
+// The PA under a call (closing pass): the stadium system keying up, a soft
+// low pop (the speaker cone, 60 -> 48 Hz), a muted click, then a faint band-
+// limited air that decays over ~0.45 s (the hall's PA hiss). 0.6 s. The
+// venue's convolution tail comes from the room send (audio.js the PA bus).
+export function synthPA(rng) {
+  const n = Math.round(0.6 * SR);
+  const out = new Float32Array(n);
+  addBody(out, rng, 60, 48, 0.03, 0.045, 0.9, 0.004);
+  const c = burst(rng, Math.round(0.01 * SR), 0.0008, 0.0018);
+  biquad(c, 'bandpass', 1500, 0.8);
+  mixInto(out, c, 0.35);
+  const air = burst(rng, n, 0.02, 0.16, 0.06);
+  biquad(air, 'bandpass', 1800, 0.45);
+  biquad(air, 'lowpass', 4200, 0.7);
+  mixInto(out, air, 1);
+  dcBlock(out);
+  tailFade(out, 40);
+  return normPeak([out], 0.8)[0];
+}
+
 // A struck-bell PA chime. notes: frequencies (Hz), gap: seconds between.
 export function synthChime(rng, notes = [784, 659.3], gap = 0.34) {
   const n = Math.round((gap * (notes.length - 1) + 1.6) * SR);

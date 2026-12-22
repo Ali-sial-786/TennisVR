@@ -1874,3 +1874,118 @@ checked against the ITF rulebook or the Fast4 rules.
 - **Tests**: `test/perfRound9.test.js` (7); `test/audio.test.js` voice-pool
   assertions follow the new rules.
 
+
+## Closing pass: visuals and comfort
+
+After an independent audit of the live build (graphics 5.5/10, its
+defects named at headset pixel density). Evidence: before / after renders
+from the audit's own scripts, in the session scratchpad (`c2/`).
+
+- **Hard court underfoot** (`src/world/court.js`): the acrylic's sand
+  within 3 m (detail 0.07 → 0.16, the medium octave 0.022 → 0.05, a finer
+  octave at 3.1x the detail scale from the detail map's B channel, faded
+  out by its own pixel footprint), the squeegee's faint streaks along the
+  court (analytic 1D noise, faded the same way), crisp rubber sole marks
+  in the worn zones (baseline middles, service T's: analytic, box-filtered,
+  `rubberMarks`), polished pale bands painted there, and a tighter gloss
+  lobe broken up by the grit. One extra texture fetch, no extra draw, the
+  same program. Feet-down view: Laplacian variance 4.8 → 18.7 (court) and
+  4.5 → 64 (run-off); 1 cm camera steps: the far court's frame-to-frame
+  difference and flicker unchanged (no shimmer), the feet-down residual
+  after registering the shift 0.28 → 0.92 grey levels.
+- **The CPU's strings** (`src/character/bodyMesh.js` `FAR_STRINGS`): an
+  analytic grid (a box-filtered pulse train in the bed's uv: the exact
+  share of each pixel a string covers), through the screen dither; under
+  64 px across it blends to a see-through 45 % fill. No string texture.
+  Near-white share of the head: 82 % (solid) → 43 % at 5 m; the frame reads
+  at 12 and 24 m. The human's racket has real string geometry (unchanged).
+- **Comfort vignette** (`src/player/comfort.js`): only sustained speed and
+  a start's acceleration (capped at 0.5) close it in, never a stop or a
+  cut; it eases in (at most 2.5 a second); while the ball is within 0.6 s
+  of your reach or your racket head moves faster than 6 m/s it is held at
+  ≤ 0.2 (`vignetteCap`, main.js). Fake headset: vignette 0 on every hit
+  frame (it was up to 0.85, a 30° window, in the 0.3 s before contact).
+- **Auto-move's blink** (`src/game/humanShell.js` `AUTO_MOVE_HYBRID`): the
+  default ('autoBlink', the same value) is a hybrid. A move up to 1.2 m is
+  a slow glide (≤ 2 m/s, eased, the vignette ≤ 0.2); a longer one blinks
+  once a ball, within 80 ms of the opponent's contact (the flight
+  prediction gets four more steps a frame for those first frames, so the
+  spot is known in 1-2 frames, not ~100 ms), dark ≤ 120 ms (35 ms out,
+  70 ms back), never in your swing; otherwise it glides. Scripted Easy
+  rallies: 0.21 blinks a ball against the Beginner (was 0.70), 0.68
+  against Club (0.89), at most one a ball, started 28 ms (median) / 42 ms
+  (max) after the contact, dark ≤ 97 ms; arrival 100 % / 99 %. The menu row
+  says *On (glide + blink)*; the one-time notice, the lesson's words, the
+  README and DEVICE-TEST say what it does.
+- **The crowd up close** (`src/world/crowd.js`): the first three rows of
+  every stand (242 people) draw a 284-triangle figure (a lofted torso with
+  rounded shoulders, a neck, an 80-triangle head with a narrower jaw,
+  sleeves and bare forearms, hands on the lap, round legs, a soft shade
+  baked per vertex; no painted sunglasses) in one more instanced draw with
+  the same material and program; the Performance tier keeps the old
+  figures. The umpire, line judges and ball kids get a 320-triangle head
+  coloured per vertex (a soft hairline) and 80-triangle hands.
+- **Serve** (`src/character/strokes.js`): the racket drop starts at
+  −0.30 s and hangs straight down behind the back at the lowest point
+  (head 1.56 → 1.23 m, elbow at head height), then the analytic throw;
+  contact time and point unchanged (racket–ball distance 0). The volley's
+  take-back is compact (in front of the shoulder); standing between points
+  the weight shifts from leg to leg and the racket arm is a little bent.
+- **Grass** (`src/core/constants.js`): COR 0.78 → 0.77, μ 0.58 → 0.55: a
+  flat ball's apex after the bounce 14-16 % below hard's (was 7-9 %), a
+  little more pace kept (64 vs 62 km/h). The suggested 0.75 / 0.52 gave
+  23 % and a forehand rebounding flatter than it came in (outside the
+  reference band). Hard and clay unchanged.
+- **Trophy moment** (`src/world/ceremony.js`): a turned cup (32 sides,
+  stepped foot, knop, rolled lip, inner wall) with ear handles, a lacquered
+  plinth with a brass plate engraved with the event's name (an 8 KB
+  one-channel texture drawn at the ceremony), a floor-length cloth with
+  folds and a hem, a soft contact shadow; 3.5k triangles + 1k confetti,
+  still two draws and one program.
+- **Umpire's calls** (`src/audio/audio.js`, `synth.js`): a PA bed under
+  every umpire call (a soft pop and the venue's convolution tail, 0.6 s,
+  from the roof's speakers), spoken or not, so a call is an event in the
+  stadium even where the voice is silent; one source and a pooled gain a
+  call (tested over 300 calls with the fake AudioContext).
+- **Golden hour** (`court.js` `GOLDEN_FILL`): the court in the stand's
+  shadow gets the sky's cool fill: near court luminance 39 → 61 (day 87),
+  the warm sunlit band and the shadow's edge kept.
+
+## Closing pass: the ladder, Assisted and the CPU (docs/dev/reports/playability.md "Closing pass: the ladder", "Closing pass: the CPU")
+
+- **The ladder on Easy is real.** Club and up against a person on Easy play
+  their profile edited for it (`src/ai/profiles.js EASY_LADDER`, set by
+  `game.js _applyFeeding` through `AIPlayer.setVsEasy`; never the Beginner,
+  another Play style or AI vs AI): fewer errors on Easy's safe ball, better
+  first serves, more pace and depth, the open court and the angle. Auto-move's
+  blink against Club and up reaches a quick player's run, not the whole court
+  (`humanShell.js BLINK_REACH`: 0.5 m + 5 m/s x the time left, from the ready
+  position). Easy passes or lobs an opponent at the net (`assist.js NET_PLAY`).
+  The novice: 74 / 72 / 70 / 65 % → 77 / 62 / 48 / 44 % against Beginner /
+  Club / Pro / Legend; the club player (stayed) 90 / 85 / 83 / 81 → 91 / 84 /
+  70 / 65 %. Easy's contact and aim are untouched (every contact lands in).
+- **Assisted is a middle step.** Its contact is Easy's swing-to-hit zone,
+  small (0.14 m, 45 ms; `ASSISTED_CONTACT`) and grown by the coach for a
+  struggler up to 4x (`COACH.full`); your own aim as before; Easy's floating
+  toss, quicker; the swing cue; Auto-move at your setting (every value but Off
+  works on Assisted now); the slower Beginner feed for a struggler; "back to
+  Easy" after any game from the 12th point. The novice against the Beginner:
+  0 → 38 % of the points, contact 29 → 85 %, serves in 21 → 93 %; the club
+  player 69 → 70 %; Light and Simulation untouched (1 / 16 %, 0 / 1 %).
+- **The CPU** (the audit): it serves ~2 s after you are in place (decision →
+  its serve 12.4 → 5.5 s at the median, 4.5 s after A / X; a person in a
+  match only); it comes to the net more (Pro / Legend net points +50-65 %,
+  the net player winning 56-66 %; volleys + overheads 1.6-1.9 → 1.5-6.8 %,
+  short of the asked 5 % in like-for-like matches); Club and up meet a
+  stretched ball planted instead of sprinting through it (Legend forehand
+  feet speed p90 4.85 → 2.82 m/s, asked ≤ 2.5; points within ±3).
+- **Fingerprints** re-pinned for the three CPU items only (test/assist.test.js
+  says which moved which). **Tests:** `test/closingLadder.test.js`; seeded
+  realism tests whose single-match bands the deliberate CPU changes moved
+  were widened with the reason in place (aiBehaviour net points and the
+  legend's neutral errors, aiRealism net approaches, incident speed and the
+  first-serve margin, game.test's mid-match settings run); the classic
+  lesson winds a rally down again if a new one started before its step moved
+  on (`tutorial.js`).
+- **Tools:** `tools/style-stats.mjs --ladder [--stayed]`; `playSession` now
+  tallies how each point ended, the opponent's shots and Auto-move's carries.

@@ -20,11 +20,19 @@ and its sound wait for *Watch the exhibition*: the panel covers the view.
 **At a glance**
 
 - *Play styles*: **Easy** (the default: swing near the ball and it goes in,
-  the game moves you to it, your serve floats down), **Assisted**, **Light**
-  and **Simulation** (real physics, no help). B / Y › Play style.
+  the game moves you to it, your serve floats down), **Assisted** (you aim;
+  a smaller swing zone that grows if you miss, Auto-move, the swing cue and
+  a quicker floating toss), **Light** (a bigger ball and a little aim help)
+  and **Simulation** (real physics; only the *Toss assist* helps). B / Y ›
+  Play style.
 - *Modes*: a match against one of four CPU opponents (Beginner · Pemberton,
-  Club · Adeyemi, Pro · Moretti, Legend · Sandoval), rally practice, serve
-  practice and the ball machine (patterns, speeds, lit targets).
+  a friendly hitting partner; Club · Adeyemi, steady; Pro · Moretti, pace,
+  depth and angles, comes to the net; Legend · Sandoval, a step above Pro),
+  rally practice, serve practice and the ball machine (patterns, speeds, lit
+  targets). On Easy the opponents above the Beginner miss Easy's safe ball
+  less, hit harder and deeper, and Auto-move only reaches a ball a quick
+  player could (a scripted novice wins ~77 / 62 / 48 / 44 % of the points
+  against Beginner / Club / Pro / Legend).
 - *Match length*: Tiebreak to 7, Quick (first to 4 games, a deciding point
   at deuce), One set, Best of 3.
 - *Tournaments*: four events of three matches each, a draw, a trophy for
@@ -62,8 +70,9 @@ CPU or the shot planner is asking (`src/physics/`):
   ball grips and kicks on. Slice skids, loses pace and stays low, and a kick
   serve jumps sideways. The vertical COR falls with impact speed. The three
   surfaces differ only in their numbers: hard COR 0.80 / μ 0.60, clay 0.83 /
-  0.75, grass 0.78 / 0.58. That gives ITF court pace ratings of 42 (medium-fast),
-  23 (slow) and 47 (fast). An ITF drop test rebounds 1.405 m (the spec is 1.35–1.47).
+  0.75, grass 0.77 / 0.55. That gives ITF court pace ratings of 42 (medium-fast),
+  23 (slow) and 51 (fast): on grass a flat ball skids, its bounce 14–16 %
+  lower than on hard, and keeps a little more pace. An ITF drop test rebounds 1.405 m (the spec is 1.35–1.47).
 - **Net.** The band, cable, mesh and posts are real colliders. A ball that
   clips the tape can trickle over or fall back depending on its spin, and the
   mesh kills a ball dead.
@@ -94,10 +103,10 @@ see [Play style](#play-style).
 
 | Do this | To |
 | --- | --- |
-| Off-hand thumbstick | Move around the court: forward is toward the net and sideways along the baseline, whatever you look at (*Move toward: Court*, the default; *Head* moves where you look, *Hand* where the off-hand controller points: B / Y › Settings › Controls › Move toward). A full tilt is 4 m/s, reached in about 0.1 s (*Move speed* under Controls › Movement & comfort goes up to about 6.5). On Easy and Assisted, Auto-move takes you to the ball with a quick blink by default (*Auto-move: On (blink)*; *On (glide)* or *Off* on the menu's first page) |
+| Off-hand thumbstick | Move around the court: forward is toward the net and sideways along the baseline, whatever you look at (*Move toward: Court*, the default; *Head* moves where you look, *Hand* where the off-hand controller points: B / Y › Settings › Controls › Move toward). A full tilt is 4 m/s, reached in about 0.1 s (*Move speed* under Controls › Movement & comfort goes up to about 6.5). On Easy and Assisted, Auto-move takes you to the ball by default: a slow glide (at most 2 m/s) for a move of up to 1.2 m, one quick blink right after the opponent's hit for a longer one (*Auto-move: On (glide + blink)*; *On (glide)* or *Off* on the menu's first page) |
 | Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
-| Serve | The ball sits in your off hand. On *Easy*, pull either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, lit up (green) while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
+| Serve | The ball sits in your off hand. On *Easy*, pull either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, lit up (green) while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, the same, the ball floating down about twice as fast (closing pass; it was the ideal toss, down a second after the release). On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
 | B / Y | Pause menu. Between points a press opens it; with a ball in play hold it 0.3 s (a squeeze in a hard swing cannot stop the point; a short press then is ignored, and the game says once "Hold B / Y for the menu"). On Easy your serve's float before you hit it counts as between points. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Trigger (either hand) | The OK of any card that waits for you (the match card, the end screen, the ball machine's round, the tournament's draw and trophy): its first chip says "Trigger or A / X". Never with a ball in play, and only once the card has been up 0.6 s (1.5 s on the end screen, where a trigger meant for a serve is likely) |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play, nor during the lesson before its last card (players told to use a stick press it down) |
@@ -155,13 +164,16 @@ and a first-timer's swing is far rougher than anything we had tested with.
 - *Serve:* press the ball hand's trigger; the ball floats down slowly (1.6 s
   in the hitting zone); any swing that meets it serves into the box. Not hit,
   it comes back to your hand: no fault, ever.
-- *Auto-move:* when the opponent hits, the game carries you (eased, at most
-  3.5 m/s, the comfort vignette on) to where the ball will pass ~0.55 m to
+- *Auto-move:* when the opponent hits, the game carries you (eased) to where the ball will pass ~0.55 m to
   your racket side between knee and chest, and back to the middle after your
   shot; the stick always takes over, and you are never moved while you
   swing. *Auto-move* on the menu's first page (and its Play style page)
-  turns it off, says how it moves you (*On (blink)*, the default, or *On
-  (glide)*), and on Assisted turns it on for Assisted too.
+  turns it off, says how it moves you (*On (glide + blink)*, the default: a
+  slow glide for a short move, one quick blink right after the opponent's
+  hit for a long one, never while you swing; or *On (glide)*). It works on
+  Assisted too, at the same setting (closing pass). Against Club and up a
+  blink takes you only as far as a quick player runs in the time the ball
+  leaves (5 m/s, from the middle): a fast, wide ball can be out of reach.
 - *Cues:* the ring where the ball will bounce; the ball warms as it comes
   and lights up (**green**) when it is time to swing.
 - The Beginner's serve is slower (about 60 km/h) and comes to that
@@ -169,22 +181,26 @@ and a first-timer's swing is far rougher than anything we had tested with.
 
 | | Assisted | Light | Simulation |
 | --- | --- | --- | --- |
-| Making contact | the strings meet a ball 2.5× its size, and a ball passing within ~12-16 cm of the frame while you swing counts; a frame or throat touch becomes a hit toward the middle of the strings | a ball 1.8× its size, near misses within ~7 cm; a frame touch is a softer hit near the rim | the true racket and the true ball |
+| Making contact | Easy's swing-to-hit, smaller: a ball within ~14 cm of the racket head (less along the arm) while you swing, up to ~45 ms early or late, is hit on the strings; if you miss a lot the coach grows it, up to about Easy's size | a ball 1.8× its size, near misses within ~7 cm; a frame touch is a softer hit near the rim | the true racket and the true ball |
 | Your shot | your direction (kept inside the sidelines) and a pace from your swing speed, solved through the real flight model to clear the net and land in; 80 % of the assisted launch and 20 % of your real one. A gentle block or push always goes in (a loopy ball), a wild swipe lands in most of the time | 40 % assisted, 60 % yours; a push still goes in | exactly what the impact gives |
 | Serve | any swing that touches the ball (overhead, sidearm, even underarm) goes into the right box, up to ~150 km/h from a fast swing; flat, kick or slice from your racket's brush | half-way; the second serve is safer (80 % assisted, further inside the lines) so a double fault is rare | yours |
 | Volley (before the bounce, near the net) | a block keeps 70 % of the incoming pace and every volley goes deep (2-3 m inside the baseline), low over the net, flat to a little slice | the same, 60 % of the pace, a little less deep | yours |
 | Overhead (contact above ~1.95 m, swinging level or down at 7 m/s or more) | a smash: flat (300 rpm) and fast, up to ~150 km/h, steeply into the court | the same, a little less safe | yours |
-| Toss | a trigger click is enough: the ball goes to an ideal height above your racket shoulder | the toss assist evens it out | the *Toss assist* setting |
+| Toss | a trigger click: the ball floats down above your racket shoulder as on Easy, about twice as fast | the toss assist evens it out | the *Toss assist* setting |
 | Beginner opponent | feeds you: slow balls (about 45-50 km/h at the bounce) to your forehand, knee to chest high, about two seconds to get there, and 75 km/h serves into the middle of the box; Club and above play properly | the same | its normal game |
-| Cues | a soft ring on the court where the opponent's ball will bounce, and the ball glows warm as it comes into your reach | the ring | none |
+| Moving | Auto-move at your setting, as on Easy | the stick | the stick |
+| Cues | a soft ring on the court where the opponent's ball will bounce, the ball glows warm as it comes into your reach and lights up (green) when it is time to swing | the ring | none |
 
 Measured with a scripted first-timer, the "novice" (30 cm contact error in
 each direction, 150 ms timing error and one swing in ten 300 ms off, the
 face 35° off, a 2-12 m/s swing, never touching the move stick) against the
 Beginner: on **Easy** it touches 93 % of the balls it swings at, lands all of
 them, serves without a fault on every point, rallies 8.8 shots and wins 66 %
-of the points (67-71 % at 45 and 36 fps); against Club 41 %. On Assisted the
-same player touches 27 % and wins 3 %, on Light 1 %. A competent player's
+of the points (67-71 % at 45 and 36 fps); against Club 41 %. (Closing pass,
+50-point matches, 6 seeds: on Easy 77 / 62 / 48 / 44 % against Beginner /
+Club / Pro / Legend; on Assisted against the Beginner it touches 85 %,
+serves in 93 % of its serve swings and wins 38 %, where it touched 29 % and
+won nothing before; Light 1 %, Simulation 0 %.) A competent player's
 shots stay its own on Easy: within 7° of where it aimed (mean 2°), and pace
 follows its swing. The earlier, more capable "sloppy" beginner (10 cm, 50 ms,
 15°, walks with the stick): on Simulation it lands 6 % of its contacts and
@@ -203,13 +219,15 @@ play and moves its help toward you, within fixed bounds
   median of your last 12 swings).
 - *Reach*: if you meet fewer than 3 balls in 4, the zone that counts as a
   hit grows a step at a time, up to 1.35×; it shrinks back once you meet
-  nearly everything.
-- *Pace*: struggling against the Beginner on Easy, its balls come up to 20 %
-  slower.
+  nearly everything. On Assisted, whose zone starts small, it grows under
+  85 % and faster, up to 4× (about Easy's size).
+- *Pace*: struggling against the Beginner on Easy or Assisted, its balls
+  come up to 20 % slower.
 - *Serve*: two floating tosses left unhit in a row and the next floats
   slower.
 - After a game it may suggest moving up ("You're ready for more: B / Y › Next
-  opponent › Club") or down, never on its own.
+  opponent › Club") or down, never on its own; on Assisted "Want more help?
+  Try Easy" may come after any game from the 12th point.
 - *Edge* (round 9 final): only after you have beaten an opponent on Easy,
   been told "You're ready for more" and chosen to play it again anyway, and
   only while you win ≥ 70 % of that match's last 10 points with ≥ 95 %
@@ -316,7 +334,7 @@ page:
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Play style › (shows yours: "Easy") · Auto-move (On (blink) / On (glide) / Off; only on Easy and Assisted, where it works) · Match › · Settings › · Help › · Exit VR; the score at the top right ("You 3–2 Pemberton / 30–15 · your serve"), or the practice so far, or a note for you (a controller gone, "Something went wrong") |
+| Paused | Resume · Play style › (shows yours: "Easy") · Auto-move (On (glide + blink) / On (glide) / Off; only on Easy and Assisted, where it works) · Match › · Settings › · Help › · Exit VR; the score at the top right ("You 3–2 Pemberton / 30–15 · your serve"), or the practice so far, or a note for you (a controller gone, "Something went wrong") |
 | Paused, during the lesson | Resume · Play style › · Auto-move · End lesson · Settings › · Help › · Exit VR |
 | Paused, after match point | Play again · Next opponent (one level up) · Play style › · Match › · Settings › · Help › · Exit VR (a tournament match: its own first rows, e.g. Next match · View the draw) |
 | Play style | Easy · start here · Assisted · Light · Simulation, each with one line on what it is and a tick on yours (a pull chooses that one) · Auto-move · Back |
@@ -491,7 +509,10 @@ important first:
    little in front of your racket shoulder, about a second to fall to the
    contact height: `IDEAL_TOSS` in `src/game/assist.js`).
 5. **Comfort.** Snap 45° / Snap 30° / Smooth turning is on Settings ›
-   Controls, the vignette (on by default) on its Movement & comfort page. A sprint ramps up in 0.3 s. After
+   Controls, the vignette (on by default) on its Movement & comfort page. The
+   vignette closes in on sustained speed, a start and a smooth turn, eased,
+   never on a stop, and it stays open (at most 20 %) while the ball is within
+   0.6 s of you or your racket swings. A sprint ramps up in 0.3 s. After
    each point you face the net unless you were within 25° of it already.
    Holding the Meta button (the headset's recenter) should put you back on
    your spot facing the net, like A / X; this was only checked in the
@@ -884,7 +905,7 @@ which is one reason the governor exists. Re-measure with
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
 | `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
-| `?surface=clay&time=night&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off&matchLength=quick …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `autoBlink` (the default: on Easy, a blink), `auto` (on Easy, a glide), `onBlink` / `on` (Easy and Assisted), `off`; `matchLength`: `tiebreak`, `quick`, `one`, `three`; `time`: `day`, `golden`, `night`). |
+| `?surface=clay&time=night&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off&matchLength=quick …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `autoBlink` (the default: on Easy, a slow glide for a short move, a blink for a long one), `auto` (on Easy, a glide), `onBlink` / `on` (Easy and Assisted), `off`; `matchLength`: `tiebreak`, `quick`, `one`, `three`; `time`: `day`, `golden`, `night`). |
 | `?msaa=auto\|tile\|blit\|off` | The eye buffer's anti-aliasing path (`auto`, the default, picks the tiled path where the browser has it). |
 | `?warmup=1\|0` `?ready=1\|0` | Runs (or skips) the lesson, or the ready step (which hand holds the racket), whatever was stored. |
 | `?nopanel` `?capture` | Hides the landing panel, or keeps the drawing buffer for screenshots. |

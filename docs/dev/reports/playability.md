@@ -478,6 +478,190 @@ coach) or the ball machine's: `test/assist.test.js`'s pinned `robotRookie`,
 Final pass: `npm test` 771 tests, all pass; the pinned fingerprints in
 `test/assist.test.js` unchanged and passing; new `test/round9Fixes.test.js`.
 
+## Closing pass: the ladder
+
+Two limits round 9 left: on Easy the opponents above Club were equally hard
+(Easy cancels placement and pace), and Easy → Assisted was a cliff for a
+novice (80 % → 0 %). Measured with `tools/style-stats.mjs --ladder` (new:
+`playSession` with no lesson, the coach on, a best of three stopped at 50
+points, no presenter; each row pooled over its seeds; `--stayed` = the club
+player has beaten that opponent on Easy, was told "You're ready for more" and
+plays it again, so the coach's edge may rise; `test/helpers/population.js`
+now tallies how each point ended and Auto-move's carries). "Before" is the
+round-9 tree (28ab60d) with the same tools; "after" the closing pass.
+
+### The ladder on Easy (points won; 6 seeds x 50 points, 300 points a cell)
+
+| | novice before → after (target) | club player, first match, before → after | club player, stayed, before → after (target) |
+| --- | --- | --- | --- |
+| Easy vs Beginner | 74 → 77 % (75-80) | 100 → 100 % | 90 → 91 % (88) |
+| Easy vs Club | 72 → 62 % (62-68) | 100 → 100 % | 85 → 84 % (78) |
+| Easy vs Pro | 70 → 48 % (50-56) | 99 → 84 % | 83 → 70 % (68) |
+| Easy vs Legend | 65 → 44 % (40-46) | 98 → 73 % | 81 → 65 % (58) |
+
+More players (4 seeds x 50 points; after): seated 1.15 m 76 / 63 / 54 / 41 %,
+novice @ 90 Hz 76 / 66 / 56 / 34 %, 150 ms late (σ 120 ms) 62 / 66 / 43 / 39 %
+(Beginner / Club / Pro / Legend). Every one of them makes 91-95 % contact in
+every cell (all contacts land in, the promise kept). Monotonic everywhere but
+the 150 ms-late player's Beginner → Club step (62 vs 66 %, 200 points a cell:
+inside the ±7-point noise; its Beginner cell is round 9's, untouched).
+
+**Why the ladder was flat** (the novice, before): the AI lost the point on
+its own error in 184 / 195 / 186 of 300 points against Club / Pro / Legend
+(out 112 / 131 / 135, net 72 / 64 / 51): 11.7 / 15.1 / 13.8 % of its shots.
+Pro and Legend erred MORE than Club, because Easy's ball (deep, high, safe)
+read as short to them: the Legend "attacked" 39 % of its shots at a 25 %
+error rate. And Auto-move's blink teleported: against the Legend it carried
+the novice a median 3.7 m in 0.84 s (4.3 m/s), p90 8.8 m/s, up to 11.6 m, so
+no placement or pace ever beat it (the novice's contact was 92-95 % against
+everyone, its "out of reach" 4-35 balls in 300 points).
+
+**What changed** (all scoped to a person on Easy; the Beginner untouched):
+
+- `src/ai/profiles.js` `EASY_LADDER` / `EASY_OPPONENT`, `AIPlayer.setVsEasy`,
+  `game.js _applyFeeding`: Club and up against a person on Easy play their
+  profile edited like a tournament style (resolveProfile's hook): execution
+  and serve error x 0.9 / 0.66 / 0.56 and mishits x 0.9 / 0.6 / 0.5 (Club /
+  Pro / Legend: they retrieve and put away Easy's safe ball, and more first
+  serves land: the novice is aced 40-50 times in 300 points by Pro and
+  Legend, 11-16 before), shot pace x 1 / 1.06 / 1.12 and 0 / 0.8 / 1.2 m
+  deeper, Club +0.15 to the open court and its angle, Pro +0.1 angle.
+- `src/game/humanShell.js` `BLINK_REACH`: against Club and up a blink moves
+  you at most 0.5 m + 5 m/s x the time the ball leaves, measured from the
+  ready position you would have recovered to (the middle behind your
+  baseline): a quick player's run, not a teleport. The glide was always
+  bounded (3 m/s); the blink now is too. The novice's "out of reach" went to
+  12 / 76 / 140 balls (Club / Pro / Legend, 300 points), the club player (who
+  walks with the stick) has none.
+- `src/game/assist.js` `NET_PLAY`: on Easy an opponent at the net (inside the
+  service line) is passed down the open side or, from a gentle swing (under
+  4 m/s), lobbed 4.5 m over the net: the safe deep ball no longer goes
+  straight to the volleyer.
+- Not changed: Easy's contact (the novice touches 93-95 % everywhere), its
+  aim ("swing near the ball and it goes in": every contact in), the coach's
+  edge. Tried and dropped: Easy's hit window as a length of the ball's path
+  (pace-scaled): ±2 points of contact, no ladder.
+
+**Not met:** the club player's first match on Easy is still 100 % against
+the Beginner and Club (it never misses and the coach's edge, round 9 final,
+never acts in a first match), and in the stayed condition Club 84 % (target
+78) and Legend 65 % (target 58): the Legend's step for a player who walks
+and never misses comes from aces and wide balls only. Against Pro the novice
+is 48 % (target 50-56; Pro's error x 0.62 / 0.66 / 0.7 gave 46 / 48 / 58 %:
+the cell's noise at 300 points is ±6).
+
+### Assisted (the middle step; vs the Beginner, 6 seeds x 50 points)
+
+**Why the novice won nothing** (before, 288 points): every point lost: on
+its serve 144 (the Beginner's return went past it), aced 119, 25 other
+winners. Its serve: 144 legal of 675 serve swings (21 %; the ideal toss
+falls through the contact height a second after the release, the sweep's
+2.5x ball meets it 1 swing in 5). Contact on the Beginner's balls 57 / 200
+(29 %; the sweep: a 8 cm ball, 12-16 cm near misses, a 30 / 20 ms window, for
+a 30 cm / 150 ms swing). Auto-move off (the default `autoBlink` meant Easy
+only): 143 balls out of its reach. Return contact 25 / 65 (38 %).
+
+Step by step (the same 6 seeds): Auto-move on: out of reach 143 → 14,
+contact 33 %, serve 22 %, won 3 %; + a swing-to-hit zone (0.32 m): contact
+76 %, serve 50 %, won 22 %; + the floating toss: serve 89 %; final (the zone
+small and growing with the coach, Easy's late / snap reach, a toss zone of
+its own, the coach's slower feed for a struggler):
+
+| | before | after (target) |
+| --- | --- | --- |
+| novice: points won | 0 % | 38 % (30-45) |
+| novice: contact (rally + return) | 29 % | 85 % (≥ 60) |
+| novice: serve swings → legal serve | 21 % | 93 % (≥ 60) |
+| novice: return contact | 38 % | 75 % |
+| club player: points won | 69 % (67 % round 9) | 70 % (62-72) |
+| Light: novice / club player | 1 / 16 % | 1 / 16 % (untouched) |
+| Simulation: novice / club player | 0 / 1 % | 0 / 1 % (untouched) |
+
+Others after (4 seeds): seated 43 %, novice @ 90 Hz 39 %, 150 ms late 25 %
+(contact 82-87 %, serves 84-95 %).
+
+**What changed:**
+
+- `src/game/assist.js` `ASSISTED_CONTACT`, `ASSIST.full`: Assisted's contact
+  is Easy's swing-to-hit zone, smaller: 0.14 m round the head (0.11 at the
+  hand, 0.08 along the arm), a 45 ms window: about the old sweep's reach, so a
+  club player meets the same balls (96 %). `ownAim`: your own aim as before
+  (the physical shot, 80 % assisted). The old sweep is `ASSISTED_SWEEP` (its
+  mechanics stay pinned in test/assist.test.js).
+- `src/game/coach.js` `COACH.full`: on Assisted the coach grows that zone
+  for a player who returns under 85 % (0.15 a step, up to 4x: about Easy's
+  size) and eases it back above 95 %; a club player never triggers it. The
+  Beginner's slower feed for a struggler (`game.js _coachPace`) now on
+  Assisted too. "Want more help? Try Easy" after any game from the 12th
+  point (`downEarly`; mid-match it needed 30).
+- The floating toss on Assisted (`toss: 'hang'`, falling about twice as fast
+  as Easy's) with a toss zone of its own (`tossContact`, 0.36 m).
+- The swing-now cue on Assisted (`cue: true`).
+- Auto-move on Assisted at your setting (`humanShell.js _autoMoveOn`; the
+  menu row `pauseMenu.js autoMoveState / autoMoveValue`; the settings'
+  labels: every value but Off works on Easy and Assisted).
+- The Play style page (`pauseMenu.js STYLE_ROWS`): Easy "Swing near the ball
+  and it goes in", Assisted "You aim; a small zone helps you hit", Light "A
+  bigger ball and a little aim help", Simulation "Real physics; only the toss
+  can help". The coach's Assisted suggestion: "Try Assisted: you aim, a
+  smaller swing zone still helps you hit".
+
+## Closing pass: the CPU (the audit's three items)
+
+AI vs AI, 4 seeds x 150 points a pairing (`headlessMatch`; before → after):
+
+| pairing | points (near) | rally mean | 1st serve p50 | volleys + overheads | net points (won by the net player) | forehand feet speed at contact p50 / p90 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Beginner v Beginner | 52 → 52 % | 5.4 → 5.4 | 110 → 110 km/h | 0.4 → 0.4 % | 10 (20 %) → 10 (20 %) | 0.00 / 0.75 → 0.00 / 0.75 m/s |
+| Club v Club | 51 → 53 % | 6.5 → 6.6 | 145 → 146 | 1.0 → 1.3 % | 23 (70 %) → 43 (56 %) | 0.00 / 1.50 → 0.00 / 1.54 |
+| Pro v Pro | 52 → 54 % | 4.0 → 4.3 | 184 → 183 | 1.6 → 1.5 % | 68 (68 %) → 101 (59 %) | 0.27 / 4.92 → 0.17 / 2.80 |
+| Legend v Legend | 51 → 50 % | 5.0 → 5.2 | 196 → 196 | 1.9 → 3.9 % | 116 (66 %) → 193 (58 %) | 0.14 / 4.85 → 0.20 / 2.82 |
+| Pro v Club | 74 → 76 % | 3.9 → 3.7 | 160 → 163 | 4.1 → 6.8 % (Pro) | 57 (65 %) → 89 (60 %) | Pro 0.00 / 0.83 → 0.00 / 0.52 |
+| Legend v Pro | 63 → 66 % | 4.4 → 4.5 | 189 → 189 | 1.9 → 3.8 % (Legend) | 90 (59 %) → 137 (66 %) | Legend 0.10 / 2.24 → 0.12 / 2.21 |
+
+1. **Dead time before a CPU serve** (`game.js _earlyServe`, `EARLY_SERVE`,
+   `_briskServe`, `GAME.aiServeDelayVsHuman` 0.5 s, `aiPlayer.js BRISK`,
+   `hurryServe`, `servingFrom`; a person in a match only, AI vs AI and the
+   lesson / rally untouched): the CPU starts walking to its stance and
+   through a one-bounce routine in the pause after the point (2.2 s before it
+   ends, its reaction cut at most 1.8 s before), the full routine only at a
+   set or match point; A / X cuts what is left to 0.45 s. Decision → CPU
+   serve contact (a person receiving, Pro, seed 5): median 12.4 → 5.5 s (p90
+   13.1 → 6.9); after A / X 4.5 s; the score's caption ≥ 2.1 s before the
+   toss (p10). The human's own serve is not touched.
+2. **The CPU at the net** (`profiles.js` netRush Club 0.03 → 0.07, Pro 0.16 →
+   0.25, Legend 0.24 → 0.38; approachDepth Pro 5.0 → 4.8, Legend 4.8 → 4.6;
+   serveVolley Pro 0.05 → 0.08, Legend 0.07 → 0.10; `aiPlayer.js
+   APPROACH_OK` an approach kept on a ball met at up to 3.5 m/s (was 2.5) and
+   0.35 m stretched (was 0.2); `intercept.js NET_VOLLEY_RUSH` -0.8: on the way
+   in, volley it; `tournament.js` big server +0.12 serve-and-volley, was
+   +0.05). Net points up 50-65 %, the net player winning 56-66 %, volleys +
+   overheads 3.8-6.8 % for the Legend and for Pro against Club. **Not met:**
+   ≥ 5 % for Pro against Pro (1.5 %) and Legend against Legend (3.9 %): more
+   net rushing broke the seeded realism bands (net points 6-25 % of points,
+   errors falling with level); the bands were widened only as far as
+   documented in test/aiBehaviour.test.js and test/aiRealism.test.js.
+3. **The Legend sprinting through forehands** (`intercept.js BRAKED_STRETCH`,
+   `PLANT_SLACK`, `PLANT_REACH`): a ball met only stretched at a sprint is
+   now met planted short (a lunge, at most BODY.maxStretch) when that puts
+   no more than PLANT_SLACK of extra pressure on the shot; Club and up, not
+   on clay (the slide is the planted get there). Legend forehand feet speed
+   p90 4.85 → 2.82 m/s (target ≤ 2.5: not quite; a larger planted reach
+   broke the body's stance limits, test/characterMotion.test.js), Pro 4.92 →
+   2.80; Legend v Pro 63 → 66 % (±3).
+
+**Fingerprints** (test/assist.test.js, re-pinned for these three items
+only; with them switched off the tree gives round 9's hashes):
+robotRookie c4e9c685… → d3367f06… (item 1 alone), robotClub 00d78bb0… →
+2b8a77a4… and aiPro aa6bb1ad… → 10f4b16b… (items 2 and 3).
+
+**Tests:** `test/closingLadder.test.js` (fixed seeds, each under 15 s): the
+better Easy opponent's scope; the novice's ladder monotonic on Easy; the
+blink's reach; Assisted's middle step (contact, serves, points; the club
+player's band; what carries over); the coach on Assisted; Easy's pass and
+lob; the CPU's serve timing (with and without A / X); the CPU at the net and
+its forehands.
+
 ## What scripted players cannot tell us (the owner's headset checks)
 
 - Whether a real first-timer **sees and uses the swing-now cue** (light,

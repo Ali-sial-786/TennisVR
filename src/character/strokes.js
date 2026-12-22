@@ -290,8 +290,10 @@ const forehandVolley = {
   ],
   pre: [
     R(-0.34, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
-    R(-0.2, 'body', [0.46, 1.28, 0.16], [0.25, 0.85, -0.3], [-0.2, 0.3, 0.9], [0.5, -1, -0.4], [0.6, 0.45, 0.4]),
-    R(-0.12, 'body', [0.48, 1.3, 0.12], [0.3, 0.8, -0.35], [-0.15, 0.3, 0.9], [0.5, -1, -0.4], [0.7, 0.5, 0.5]),
+    // (closing pass: a compact take-back, the racket head up in front of the shoulder; it went above and
+    // behind the head)
+    R(-0.2, 'body', [0.44, 1.24, 0.28], [0.34, 0.8, -0.08], [-0.2, 0.3, 0.9], [0.5, -1, -0.4], [0.6, 0.45, 0.4]),
+    R(-0.12, 'body', [0.46, 1.26, 0.25], [0.38, 0.78, -0.12], [-0.15, 0.3, 0.9], [0.5, -1, -0.4], [0.7, 0.5, 0.5]),
   ],
   post: [
     R(0.1, 'body', [0.36, 1.14, 0.62], [0.45, 0.7, 0.1], [-0.2, 0.3, 0.9], [0.5, -1, -0.4], [0.8, 0.8, 0.5]),
@@ -341,8 +343,9 @@ const backhandVolley = {
   ],
   pre: [
     R(-0.34, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
-    R(-0.2, 'body', [-0.3, 1.28, 0.16], [-0.3, 0.85, -0.3], [0.2, 0.25, 0.95], [0.4, -1, 0.1], [0.6, 0.45, 0.4]),
-    R(-0.12, 'body', [-0.32, 1.3, 0.12], [-0.32, 0.82, -0.35], [0.2, 0.25, 0.95], [0.4, -1, 0.1], [0.7, 0.5, 0.5]),
+    // (closing pass: compact, in front of the shoulder)
+    R(-0.2, 'body', [-0.3, 1.24, 0.28], [-0.36, 0.8, -0.08], [0.2, 0.25, 0.95], [0.4, -1, 0.1], [0.6, 0.45, 0.4]),
+    R(-0.12, 'body', [-0.32, 1.26, 0.25], [-0.4, 0.78, -0.12], [0.2, 0.25, 0.95], [0.4, -1, 0.1], [0.7, 0.5, 0.5]),
   ],
   post: [
     R(0.1, 'body', [-0.2, 1.14, 0.64], [-0.5, 0.75, 0.15], [0.2, 0.25, 0.95], [0.3, -1, 0.1], [0.8, 0.8, 0.5]),
@@ -500,10 +503,14 @@ const serve = {
     R(-0.5, 'body', [0.11, 1.7, -0.17], [0.12, 0.86, -0.5], [0.75, 0.25, 0.6], [0.4, -0.08, -0.92]),
     R(-0.36, 'body', [0.1, 1.77, -0.14], [0.08, 0.93, -0.36], [0.7, 0.2, 0.7], [0.35, 0.0, -0.94]),
     // racket drop: the elbow rises beside the head while the racket falls
-    // behind the back (shoulder external rotation), the hand by the head
-    R(-0.25, 'body', [0.05, 1.8, -0.09], [0.0, 0.45, -0.89], [0.85, 0.1, 0.5], [0.25, 0.25, -0.93]),
-    R(-0.17, 'body', [0.09, 1.83, -0.07], [0.03, -0.05, -1], [0.95, 0.0, 0.2], [0.25, 0.6, -0.75]),
-    R(-0.12, 'body', [0.13, 1.8, -0.05], [0.05, -0.85, -0.5], [0.95, 0.0, 0.2], [0.2, 0.75, 0.62], [0.3, 0.3, 0.2]),
+    // behind the back (shoulder external rotation), the hand by the head.
+    // (closing pass: it was shallow, the head's lowest ~1.45 m: now it starts
+    // at -0.30, and at the lowest point, tA, the racket hangs straight down
+    // behind the back (head ~1.2 m), the elbow up at head height; the
+    // analytic swing from tA throws it up with the pronation into contact)
+    R(-0.3, 'body', [0.05, 1.8, -0.1], [0.0, 0.3, -0.95], [0.88, 0.1, 0.45], [0.25, 0.35, -0.9]),
+    R(-0.21, 'body', [0.08, 1.73, -0.1], [0.02, -0.6, -0.8], [0.95, 0.0, 0.25], [0.25, 0.65, -0.7]),
+    R(-0.12, 'body', [0.12, 1.63, -0.1], [0.02, -0.99, -0.13], [0.97, 0.0, 0.18], [0.2, 0.88, 0.42], [0.3, 0.3, 0.2]),
   ],
   post: [
     // past contact the arm stays long, pronated, sweeping forward and down

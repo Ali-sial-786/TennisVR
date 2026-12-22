@@ -96,6 +96,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
 
   const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value, look, tod });
   group.add(crowd.mesh);
+  if (crowd.nearMesh) group.add(crowd.nearMesh); // (closing pass: the near rows' round figures, the same program)
 
   // the floodlights' glow (night only; hidden otherwise: no draw)
   const glow = createGlow({ quality });

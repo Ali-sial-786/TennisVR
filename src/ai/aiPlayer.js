@@ -123,6 +123,13 @@ export const SLIDE = { from: 2.5, brake: 2.5, dist: 1.9, stop: 0.45, release: 1.
 //     (prof.personality: calm, fiery, showman) and what counts as a long
 //     rally (shots in).
 export const ROUTINE = { lead: 1.35, cycle: 0.92, settle: 0.5, second: [1, 2] };
+// (closing pass) against a person (game.js beginPoint `brisk`): one bounce, a
+// short lead and no settling pause, except at a big moment (the game passes
+// brisk false there): the player was waiting ~7.6 s from 'ready' to the serve;
+// A / X (hurryServe) cuts what is left to `hurry` s.
+// (closing pass) an approach is kept on a ball met moving at most vArr m/s and stretched at most `stretch` m
+export const APPROACH_OK = { vArr: 3.5, stretch: 0.35 };
+export const BRISK = { lead: 0.2, bounces: 1, settle: 0, hurry: 0.45 };
 export const EXERTION = { run: 0.07, hit: 0.035, tau: 11 };
 export const ADJUST = { amp: 0.11, period: 2.3, after: 0.8, speed: 0.28 };
 export const REACT = {
@@ -159,6 +166,9 @@ export class AIPlayer {
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this.cooperative = !!cooperative;
     this.feeding = false; // the Beginner feeding a human who plays with help (setFeeding)
+    this._vsEasy = null; // (closing pass) Club and up against a person on Easy (setVsEasy)
+    this._brisk = false; // (closing pass) the short serve routine (beginPoint brisk)
+    this._hurry = false; // (closing pass) A / X: the routine cut short (hurryServe)
     this._feedOpp = { oppHanded: 'right', easy: false };
     this.opponentHanded = opponentHanded === 'left' ? 'left' : 'right';
     this.skill = 'club';
@@ -330,7 +340,10 @@ export class AIPlayer {
   setSkill(skill) {
     if (this._predictor) this._settle();
     this.skill = ['rookie', 'club', 'pro', 'legend'].includes(skill) ? skill : 'club';
-    this.prof = resolveProfile(this.skill, surfaceId(this.surface), this.style);
+    // (closing pass: against a person on Easy, the level's EASY_OPPONENT edit after the style's)
+    const ve = this._vsEasy;
+    const st = this.style;
+    this.prof = resolveProfile(this.skill, surfaceId(this.surface), ve ? (p) => (st && st(p), ve(p)) : st);
     if (this._me) this._me.prof = this.prof;
     if (this.pose) this.pose.personality = this.prof.personality || 'calm';
     // the legs' limits as the steering brakes (for "can it still stop there?")
@@ -381,6 +394,17 @@ export class AIPlayer {
     this._feedOpp.pace = k; // (its Easy serve too: feedServe)
   }
 
+  // (closing pass) Club and up against a person on Easy (profiles.js
+  // EASY_OPPONENT: a function that edits the level's profile, after a
+  // tournament style's; game.js sets it, null otherwise and in AI-vs-AI
+  // play, which then plays the profile exactly as before).
+  setVsEasy(edit) {
+    const e = typeof edit === 'function' ? edit : null;
+    if (e === this._vsEasy) return;
+    this._vsEasy = e;
+    this.setSkill(this.skill);
+  }
+
   // Instant reposition (start of match, teleports between points).
   placeAt(position, yaw) {
     const pose = this.pose;
@@ -418,7 +442,10 @@ export class AIPlayer {
   // --- point flow ------------------------------------------------------------------
   // serving: walk to the serve stance; else to the return position.
   // instant: true teleports there (tests, or behind a fade).
-  beginPoint({ serving = false, serveSide = 'deuce', serveNumber = 1, instant = false } = {}) {
+  // brisk (closing pass): the short serve routine (BRISK; a person is waiting).
+  beginPoint({ serving = false, serveSide = 'deuce', serveNumber = 1, instant = false, brisk = false } = {}) {
+    this._brisk = !!brisk;
+    this._hurry = false;
     this._settle();
     this._resetRally();
     this._serving = !!serving;
@@ -450,6 +477,19 @@ export class AIPlayer {
       pose.ballInHand = false;
       if (instant) this.placeAt(this._spot, netYaw(this.side));
     }
+  }
+
+  // (closing pass) A / X while this player gets ready to serve: what is left
+  // of the routine is cut to BRISK.hurry s (still walking: on arrival).
+  hurryServe() {
+    if (this.mode !== 'serve') return;
+    this._hurry = true;
+    if (this._serveStage === 'pre') this._preUntil = Math.min(this._preUntil, this.time + BRISK.hurry);
+  }
+
+  // Is this player walking to / getting ready at the serve stance for a point begun with `serveSide`?
+  servingFrom(serveSide) {
+    return this.mode === 'serve' && (this._serveStage === 'walk' || this._serveStage === 'pre') && this._serveSide === serveSide;
   }
 
   // Rally practice: start a rally with a friendly drop-feed to the other
@@ -720,8 +760,14 @@ export class AIPlayer {
         const base = (p.routine && p.routine.bounces) || 3;
         const k = this._pointN % 3; // -1, 0, +1 in turn
         const n = this._serveNumber >= 2 ? R.second[(this._pointN + base) % 2] : Math.max(2, Math.min(5, base + k - 1));
-        pose.bounces = n;
-        this._preUntil = now + R.lead + n * R.cycle + R.settle * pause;
+        if (this._brisk || this._hurry) {
+          // (closing pass) a person is waiting: one bounce and go (BRISK); A / X: at once
+          pose.bounces = BRISK.bounces;
+          this._preUntil = now + (this._hurry ? BRISK.hurry : BRISK.lead + BRISK.bounces * R.cycle + BRISK.settle * pause);
+        } else {
+          pose.bounces = n;
+          this._preUntil = now + R.lead + n * R.cycle + R.settle * pause;
+        }
       }
       return null;
     }
@@ -1295,7 +1341,8 @@ export class AIPlayer {
       return;
     }
     // an approach needs a ball taken inside the baseline, in balance
-    if (this._approach && (COURT.halfLength - zSign(this.side) * pl.feet.z < 0.3 || pl.vArr > 2.5 || pl.stretch > 0.2 || pl.volley)) this._approach = false;
+    // (closing pass: was vArr > 2.5, stretch > 0.2: nearly every approach was called off, and the CPU almost never came in)
+    if (this._approach && (COURT.halfLength - zSign(this.side) * pl.feet.z < 0.3 || pl.vArr > APPROACH_OK.vArr || pl.stretch > APPROACH_OK.stretch || pl.volley)) this._approach = false;
     // (where the run to this ball set off: a slide ends only a long one)
     if (this._planState === 'react') this._runFrom.copy(this.pose.position);
     this._planState = pl.feasible ? 'go' : 'chase';

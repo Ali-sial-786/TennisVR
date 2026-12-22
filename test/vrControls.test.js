@@ -362,7 +362,8 @@ test('Assisted side-step: sideways toward the incoming ball while the stick is i
     const run = (over, settings = {}, stick = { x: 0, y: 0 }, frames = 72) => {
       const game = fakeGame({ state: 'live', lastHitBy: FAR, ...over });
       game.ball = { active: true, state: { position: V(1.5 * hs, 1.2, -6), velocity: V(0, 0, 14) } }; // its line: 1.5 m to your racket side
-      const shell = new HumanShell(new THREE.Group(), { settings: { hand, sidestep: true, ...settings } });
+      // (closing pass: the side-step is Assisted's when Auto-move is off; Auto-move now works on Assisted at its setting)
+      const shell = new HumanShell(new THREE.Group(), { settings: { hand, sidestep: true, autoMove: 'off', ...settings } });
       const x0 = shell.headWorld(V(0, 0, 0)).x;
       let maxV = 0;
       for (let i = 0; i < frames; i++) {
@@ -477,7 +478,7 @@ test('HumanShell.update allocates nothing per frame with the two-handed grip eng
     const game = { spawnRequest: null, playerBounds: { minX: -6, maxX: 6, minZ: 0.35, maxZ: 17 }, rigJumped() {}, spawnDone() {}, assist: 'full', nearIsHuman: true, state: 'live', lastHitBy: FAR, ballHeld: null, toss: { holding: false },
       ball: { active: true, state: { position: new THREE.Vector3(1.5, 1.2, -9), velocity: new THREE.Vector3(0, 0, 14) } },
       racket: { mountQuaternion: mq, valid: true, pose: { position: new THREE.Vector3(0, 1, 0) } } };
-    const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right', backhand: 'two', sidestep: true } });
+    const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right', backhand: 'two', sidestep: true, autoMove: 'off' } });
     const rq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, -0.4, 0));
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(mq).applyQuaternion(rq);
     const mk = (p, q) => ({ tracked: true, grip: { position: p, quaternion: q }, aim: { valid: false }, stick: { x: 0, y: 0 }, trigger: 0, squeeze: 0, thumb: false });

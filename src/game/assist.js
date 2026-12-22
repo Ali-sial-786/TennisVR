@@ -91,22 +91,99 @@ const deepFreeze = (o) => {
   return Object.freeze(o);
 };
 
+// Easy's swing-to-hit contact (the zone: src/game/easyHit.js); see ASSIST.easy below.
+const EASY_CONTACT = {
+      zone: true, // swing-to-hit (easyHit.js), not the sweep
+      headR: 0.6, // m: the zone round the racket head ...
+      handR: 0.5, // ... narrowing to this at the hand ...
+      armR: 0.4, // ... and round the arm, shoulder to hand
+      vertical: 0.25, // a height difference counts this much (a swing at the wrong height still meets it)
+      tipOut: 0.12, // the zone's head end this far beyond the head centre, toward the tip
+      // (every speed here is the racket head's relative to your body: being carried is not a swing; round 5b)
+      minSwing: 1.0, // m/s of head speed: a swing, a push included (it was 2: a gentle push did nothing) ...
+      follow: 0.2, // ... and for this long after it slows (the follow-through; its speed is the swing's)
+      backward: 0.6, // a head moving away from the net at more than this share of its speed is a backswing
+      // a block (round 5b): no swing (the head under minSwing), the racket held out (its head centre above
+      // your hip, hipBelowEyes m under your eyes, or inFront m in front of them) and the ball passing through
+      // the hand / racket part of the zone (grown by blockGrow); or, however the racket hangs, the ball
+      // within blockStrings m of the head centre
+      block: true,
+      hipBelowEyes: 0.75,
+      blockGrow: 0.25, // m: the hand / racket part of the zone this much bigger for a block (0.75 m at the hand, 0.85 at the head)
+      inFront: 0.2,
+      blockStrings: 0.35,
+      // a ball going out (its predicted bounce more than outMargin m out, round 5b) is only played by a
+      // deliberate swing: at least `deliberate` m/s, mostly toward the net; never blocked or bunted
+      outMargin: 0.5,
+      deliberate: 4,
+      window: 0.15, // s: a swing this early or late still meets the ball ...
+      windowStep: 0.025,
+      late: 0.5, // ... a ball that has passed your body by up to this much (m) included
+      behind: 1.2, // m: a racket that really meets the ball may do it this far behind you
+      snap: 1.2, // m: never a contact with the ball further than this from the head (the drawn ball eases onto the strings)
+      // round 7 (docs/dev/reports/easy-mode.md "Round 7: contact feel"): a ball in the zone is taken
+      // where the strings come nearest it, not where the zone's capsule does: while they are still
+      // closing at a frame's end it waits a frame, at most `wait` s, the ball staying takeable
+      closest: true,
+      wait: 0.1,
+      tossClosing: 0, // your own floating toss: only a racket head not moving away from it serves it (cos >= this) ...
+      tossWait: 0.25, // ... and it waits up to this long for the strings (it floats: nothing is lost) ...
+      tossMinSwing: 0.5, // ... and a push toward it at this speed (m/s) serves it (a take-back no longer does: round 7)
+      minY: 0.18, // m: the zone reaches down to the shin ...
+      overHead: 1.0, // ... and up to this far above the eyes
+      // the bunt: no swing, the ball meets the racket (a bigger ball on the head, as Assisted's sweep)
+      ballScale: 3,
+      grow: 0,
+      growAcross: 0,
+      plane: 0,
+      minSpeed: Infinity, // no near miss without a swing
+      lookBack: 0,
+      lookAhead: 0,
+      maxJump: 0,
+      frame: 'centre',
+      pull: 0, // every contact is a sweet-spot hit
+      maxR: 0.3,
+    };
+
+// (closing pass, docs/dev/reports/playability.md "Closing pass: Assisted")
+// Assisted's contact: Easy's swing-to-hit, much smaller (it was the sweep with
+// a 2.5x ball and a 30 / 20 ms window, which a novice who had learned Easy met
+// 1 time in 3: Assisted was a cliff, 80 % of the points on Easy, 0 % here).
+// The zone starts at about the old sweep's reach (0.14 m round the head, a
+// 45 ms window: a club player meets the same balls as before) and the coach
+// grows it for a player who misses (coach.js COACH.full: up to 4x, ~Easy's
+// size, while you return under 85 %); your aim stays yours (ownAim: the
+// physical shot blended 0.8 with the assisted one, as before).
+const ASSISTED_CONTACT = { ...EASY_CONTACT, headR: 0.14, handR: 0.11, armR: 0.08, vertical: 0.5, window: 0.045, blockGrow: 0.1, blockStrings: 0.25 };
+
+// (closing pass) Assisted's contact until the closing pass: the sweep with a
+// bigger ball (racketPhysics.sweepBallAssisted). Kept as a table of its own:
+// the sweep's mechanics are pinned against it (test/assist.test.js), and the
+// population tools compare with it.
+export const ASSISTED_SWEEP = deepFreeze({
+  ballScale: 2.5, // the ball's radius against the string bed and hoop, x 33 mm
+  grow: 0.12, // near miss: the hoop outline grown by this much along the racket ...
+  growAcross: 0.16, // ... and this much across it (where people miss: above / below a forehand) ...
+  plane: 0.1, // ... and the ball centre this close to the string plane ...
+  minSpeed: 1.0, // ... while the head moves at least this fast
+  frame: 'centre', // frame / throat touches become strings hits toward the centre
+  pull: 0.55, // every head contact moves to this fraction of its distance from the sweet spot
+  maxR: 0.7, // and at most this far out on the bed (1 = the frame)
+  lookBack: 0.03, // contact-time window (racketPhysics TIME_WINDOW): a swing up to
+  lookAhead: 0.02, // this late / early still meets the ball (s), ...
+  maxJump: 0.3, // ... moving the ball at most this far (m) to the strings
+});
+
 // The tunables, one table per level. Speeds m/s, spins rpm, distances m.
 export const ASSIST = deepFreeze({
   full: {
-    contact: {
-      ballScale: 2.5, // the ball's radius against the string bed and hoop, x 33 mm
-      grow: 0.12, // near miss: the hoop outline grown by this much along the racket ...
-      growAcross: 0.16, // ... and this much across it (where people miss: above / below a forehand) ...
-      plane: 0.1, // ... and the ball centre this close to the string plane ...
-      minSpeed: 1.0, // ... while the head moves at least this fast
-      frame: 'centre', // frame / throat touches become strings hits toward the centre
-      pull: 0.55, // every head contact moves to this fraction of its distance from the sweet spot
-      maxR: 0.7, // and at most this far out on the bed (1 = the frame)
-      lookBack: 0.03, // contact-time window (racketPhysics TIME_WINDOW): a swing up to
-      lookAhead: 0.02, // this late / early still meets the ball (s), ...
-      maxJump: 0.3, // ... moving the ball at most this far (m) to the strings
-    },
+    // (closing pass) Easy's swing-to-hit, smaller (ASSISTED_CONTACT); the sweep's
+    // numbers stay in it for a touch without a swing (the bunt's sweep)
+    contact: ASSISTED_CONTACT,
+    // (closing pass) your own floating toss is met by a zone of its own (a serve swing at a ball
+    // that waits: about half of Easy's, never the coach's growing rally zone)
+    tossContact: { ...ASSISTED_CONTACT, headR: 0.36, handR: 0.3, armR: 0.2, window: 0.08 },
+    ownAim: true, // (closing pass) the zone's contact, but your own aim (assistShot: not Easy's)
     aim: {
       strength: 0.8, // blend: 0 = the physical launch, 1 = the assisted one
       margin: 0.9, // landing at least this far inside the singles sidelines
@@ -164,10 +241,14 @@ export const ASSIST = deepFreeze({
       check: Infinity, // (strength 1: nothing to check)
       wild: 0,
     },
-    toss: 'ideal', // any release goes to the ideal apex
+    // (closing pass) Easy's floating toss, falling about twice as fast (it was the ideal toss: a
+    // second from the release to the contact height, which a novice met with 1 serve swing in 5)
+    toss: 'hang',
+    hang: { apexAboveContact: 0.25, aboveEyes: 0.2, inFront: 0.75, side: 0.3, speed: 0.85, ease: 0.2, slowBand: 0.55, fast: 1.4, floor: 0.75 },
     feed: true, // the Beginner feeds you (profiles.js FEEDING)
     ring: true, // landing ring on the court
     zone: true, // the ball glows in reach
+    cue: true, // (closing pass) the "swing now" cue on the ball, as on Easy (presenter)
   },
   light: {
     contact: { ballScale: 1.8, grow: 0.07, growAcross: 0.07, plane: 0.08, minSpeed: 1.5, frame: 'rim', pull: 1, maxR: 0.92, lookBack: 0.02, lookAhead: 0.01, maxJump: 0.18 }, // frame touches and near misses: a hit near the rim
@@ -202,58 +283,7 @@ export const ASSIST = deepFreeze({
   // (test/helpers/sloppyHuman.js NOVICE: 30 cm contact error, 150 ms timing,
   // 35 deg face, 2-12 m/s swings, one in ten swings 300 ms off, no stick).
   easy: {
-    contact: {
-      zone: true, // swing-to-hit (easyHit.js), not the sweep
-      headR: 0.6, // m: the zone round the racket head ...
-      handR: 0.5, // ... narrowing to this at the hand ...
-      armR: 0.4, // ... and round the arm, shoulder to hand
-      vertical: 0.25, // a height difference counts this much (a swing at the wrong height still meets it)
-      tipOut: 0.12, // the zone's head end this far beyond the head centre, toward the tip
-      // (every speed here is the racket head's relative to your body: being carried is not a swing; round 5b)
-      minSwing: 1.0, // m/s of head speed: a swing, a push included (it was 2: a gentle push did nothing) ...
-      follow: 0.2, // ... and for this long after it slows (the follow-through; its speed is the swing's)
-      backward: 0.6, // a head moving away from the net at more than this share of its speed is a backswing
-      // a block (round 5b): no swing (the head under minSwing), the racket held out (its head centre above
-      // your hip, hipBelowEyes m under your eyes, or inFront m in front of them) and the ball passing through
-      // the hand / racket part of the zone (grown by blockGrow); or, however the racket hangs, the ball
-      // within blockStrings m of the head centre
-      block: true,
-      hipBelowEyes: 0.75,
-      blockGrow: 0.25, // m: the hand / racket part of the zone this much bigger for a block (0.75 m at the hand, 0.85 at the head)
-      inFront: 0.2,
-      blockStrings: 0.35,
-      // a ball going out (its predicted bounce more than outMargin m out, round 5b) is only played by a
-      // deliberate swing: at least `deliberate` m/s, mostly toward the net; never blocked or bunted
-      outMargin: 0.5,
-      deliberate: 4,
-      window: 0.15, // s: a swing this early or late still meets the ball ...
-      windowStep: 0.025,
-      late: 0.5, // ... a ball that has passed your body by up to this much (m) included
-      behind: 1.2, // m: a racket that really meets the ball may do it this far behind you
-      snap: 1.2, // m: never a contact with the ball further than this from the head (the drawn ball eases onto the strings)
-      // round 7 (docs/dev/reports/easy-mode.md "Round 7: contact feel"): a ball in the zone is taken
-      // where the strings come nearest it, not where the zone's capsule does: while they are still
-      // closing at a frame's end it waits a frame, at most `wait` s, the ball staying takeable
-      closest: true,
-      wait: 0.1,
-      tossClosing: 0, // your own floating toss: only a racket head not moving away from it serves it (cos >= this) ...
-      tossWait: 0.25, // ... and it waits up to this long for the strings (it floats: nothing is lost) ...
-      tossMinSwing: 0.5, // ... and a push toward it at this speed (m/s) serves it (a take-back no longer does: round 7)
-      minY: 0.18, // m: the zone reaches down to the shin ...
-      overHead: 1.0, // ... and up to this far above the eyes
-      // the bunt: no swing, the ball meets the racket (a bigger ball on the head, as Assisted's sweep)
-      ballScale: 3,
-      grow: 0,
-      growAcross: 0,
-      plane: 0,
-      minSpeed: Infinity, // no near miss without a swing
-      lookBack: 0,
-      lookAhead: 0,
-      maxJump: 0,
-      frame: 'centre',
-      pull: 0, // every contact is a sweet-spot hit
-      maxR: 0.3,
-    },
+    contact: EASY_CONTACT,
     aim: {
       strength: 1, // the assisted launch, nothing else
       margin: 0.9, // landing at least this far inside the singles sidelines
@@ -310,6 +340,19 @@ export const ASSIST = deepFreeze({
     zone: true,
     cue: true, // the "swing now" cue on the ball (presenter)
   },
+});
+
+// (closing pass) Easy against an opponent at the net (inside `z` m of it, on
+// its side): your groundstroke passes it, low (at most pass.maxClear over the
+// net) down the open side `pass.depth` m inside the baseline; a gentle swing
+// (head under `lobBelow` m/s) lobs it, `lob.clearance` m over the net and
+// deep. Before this the safe deep ball to the middle went straight to the
+// volleyer: a CPU at the net won every such point.
+export const NET_PLAY = Object.freeze({
+  z: 6.4,
+  lobBelow: 4,
+  pass: Object.freeze({ depth: 2.5, maxClear: 1.3 }),
+  lob: Object.freeze({ depth: 2.5, pace: 18, minClear: 3, maxClear: 7, clearance: 4.5, topspin: 1200 }),
 });
 
 // 'easy' | 'full' | 'light' | 'off' from anything (unknown: 'off').
@@ -553,7 +596,7 @@ export function serveKind(topRpm, sideRpm) {
 // serveKind ('flat' | 'kick' | 'slice' for a serve, else '')}.
 export function assistShot(cfg, o, out = makeAssistOut()) {
   const serve = !!o.serve;
-  const easy = !!(cfg.contact && cfg.contact.zone); // Easy: swing direction, safe everything (see the header)
+  const easy = !!(cfg.contact && cfg.contact.zone) && !cfg.ownAim; // Easy: swing direction, safe everything (see the header; Assisted's zone keeps your aim: ownAim)
   const bunt = easy && !serve && !!o.bunt; // Easy: a touch without a swing
   const S = cfg.smash;
   const Hv = o.head;
@@ -608,6 +651,27 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     depthIn = B.depth;
     minClear = B.minClear;
   }
+  // (closing pass) Easy against an opponent at the net (inside NET_PLAY.z of it): a groundstroke
+  // passes it (to the open side, low) or, from a gentle swing, lobs it (high, deep)
+  let pass = 0; // 1 a passing shot, 2 a lob
+  if (easy && shot === 'ground' && Number.isFinite(o.opponentZ) && Number.isFinite(o.opponentX) && Math.abs(o.opponentZ) < NET_PLAY.z && o.opponentZ * zo > 0) {
+    const N = NET_PLAY;
+    if (hs < N.lobBelow) {
+      pass = 2;
+      depthIn = N.lob.depth;
+      speed = N.lob.pace;
+      minClear = N.lob.minClear;
+      maxClear = N.lob.maxClear;
+      bx = clamp(-o.opponentX * 0.5, -1.5, 1.5); // over it, away from where it stands
+    } else {
+      pass = 1;
+      const side = Math.abs(o.opponentX) > 0.3 ? -Math.sign(o.opponentX) : from.x < 0 ? 1 : -1;
+      bx = side * (COURT.singlesHalf - A.margin);
+      depthIn = N.pass.depth;
+      maxClear = N.pass.maxClear;
+    }
+  }
+  out.passing = pass;
   const box = serve ? serviceBox(o.serve.server, o.serve.serveSide) : null;
   const zT = zo * ((box ? COURT.serviceLine : COURT.halfLength) - depthIn);
   const t = (zT - from.z) / _dir.z;
@@ -654,7 +718,8 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     if (shot === 'volley') top = clamp(top, cfg.volley.spin[0], cfg.volley.spin[1]);
   }
 
-  let sol = solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, radPerSec(side));
+  if (pass === 2) top = NET_PLAY.lob.topspin;
+  let sol = pass === 2 ? solveShotByClearance({ from, target: _target, clearance: NET_PLAY.lob.clearance, topspin: radPerSec(top), fine: false }) || solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, 0) : solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, radPerSec(side));
   if (!sol && easy) {
     // Easy never keeps a physical launch: a high, safe ball to the middle of the court (or the box)
     if (box) _target.set((box.xMin + box.xMax) / 2, 0, (box.zMin + box.zMax) / 2);
@@ -702,7 +767,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
 }
 
 export function makeAssistOut() {
-  return { velocity: new THREE.Vector3(), spin: new THREE.Vector3(), target: new THREE.Vector3(), physicalSpeed: 0, speed: 0, headSpeed: 0, strength: 0, solved: false, checked: false, heading: 'none', shot: 'ground', serveKind: '' };
+  return { velocity: new THREE.Vector3(), spin: new THREE.Vector3(), target: new THREE.Vector3(), physicalSpeed: 0, speed: 0, headSpeed: 0, strength: 0, solved: false, checked: false, heading: 'none', shot: 'ground', serveKind: '', passing: 0 };
 }
 
 // --------------------------------------------------------------------- toss

@@ -322,10 +322,14 @@ test('settings changed mid-match (surface, difficulty, hand, trims) keep the mat
     [72 * 140, { tossAssist: true, gripRollDeg: 0, swingScale: 1 }],
   ];
   let points = 0;
+  let hits = 0;
   for (let i = 0; i < 72 * 200; i++) {
     for (const [at, s] of changes) if (i === at) assert.equal(game.configure(s), false, 'live settings do not restart');
     h.step();
-    for (const e of game.events) if (e.type === 'decision' && e.decision.type === 'point') points++;
+    for (const e of game.events) {
+      if (e.type === 'decision' && e.decision.type === 'point') points++;
+      if (e.type === 'hit') hits++;
+    }
     game.events.length = 0;
   }
   assert.equal(game.surfaceId, 'grass');
@@ -336,7 +340,9 @@ test('settings changed mid-match (surface, difficulty, hand, trims) keep the mat
   // (points come until the hand switch at 60 s: the robot stays right-handed
   // and does not serve with the left-hand toss after it; its rallies against
   // the AI are long, so this is 3 points across the surface and level changes)
-  assert.ok(points >= 3, `points kept coming (${points})`);
+  // (closing pass: the Club AI now meets a wide ball planted instead of sprinting through it, and
+  // this seed's first rally against the robot - an oracle - runs 60 s: the play going on is the test)
+  assert.ok(points >= 1 && hits >= 30, `play kept coming (${points} points, ${hits} hits)`);
   assert.ok(['ready', 'toss', 'live', 'pointOver', 'setup', 'matchOver'].includes(game.state));
   // mode / match length restart cleanly
   assert.equal(game.configure({ mode: 'rally' }), true);

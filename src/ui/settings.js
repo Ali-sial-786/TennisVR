@@ -41,7 +41,8 @@ export const SETTINGS_VERSION = 7;
 // between points); 'hand' was chosen and stays. Move speed's 100 % is now
 // 4 m/s (src/player/locomotion.js): its range reaches the old 6.5 at the top.
 export const MOVE_NOTICE = Object.freeze({ key: 'The stick now moves you on the court', sub: 'Forward is always toward the net. Prefer where you look? B / Y › Settings › Controls › Move toward' });
-export const BLINK_NOTICE = Object.freeze({ key: 'Auto-move now jumps you to the ball with a quick blink', sub: 'Easier on the stomach. Prefer gliding? B / Y › Auto-move' });
+// (closing pass: the blink style is a hybrid: a slow glide for a short move, a blink for a long one)
+export const BLINK_NOTICE = Object.freeze({ key: 'Auto-move now glides you a short way, or blinks you to a far ball', sub: 'Easier on the stomach. Prefer gliding all the way? B / Y › Auto-move' });
 
 // First-time defaults.
 //   difficulty 'rookie' (shown as "Beginner"): a first VR session against
@@ -112,7 +113,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // menu row, no new key, nothing to migrate: 'auto' and 'on' keep their
   // meaning and glide): 'autoBlink' / 'onBlink' are the same with a blink (a
   // short fade to dark, an instant move, a fade back) instead of the glide.
-  // Round 8: the blink is the default (version 7, above).
+  // Round 8: the blink is the default (version 7, above). Closing pass: every
+  // value but 'off' works on Assisted too (humanShell _autoMoveOn: Assisted
+  // keeps Auto-move at your setting; 'auto' / 'on' are the same since).
   autoMove: 'autoBlink',
   // (round 8) the one-time card about the blink is due (a migrated 'auto')
   blinkNotice: false,
@@ -305,10 +308,10 @@ export const SETTING_OPTIONS = Object.freeze({
     // (round 8: the labels say whether it is on, how it moves you and on which Play styles; the VR
     // menu's row says it for the style you are on: src/ui/pauseMenu.js autoMoveState)
     choices: [
-      { value: 'auto', label: 'On (glide), Easy' },
-      { value: 'autoBlink', label: 'On (blink), Easy' },
-      { value: 'on', label: 'On (glide), Easy & Assisted' },
-      { value: 'onBlink', label: 'On (blink), Easy & Assisted' },
+      { value: 'auto', label: 'On (glide)' }, // (closing pass: on Easy and Assisted, as every value but 'off')
+      { value: 'autoBlink', label: 'On (glide + blink)' }, // (closing pass: short moves glide, long ones blink)
+      { value: 'on', label: 'On (glide)' },
+      { value: 'onBlink', label: 'On (glide + blink)' },
       { value: 'off', label: 'Off' },
     ],
   },

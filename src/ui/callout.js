@@ -87,7 +87,7 @@ export const WAIT_MAX = 2.5; // s a held call may wait before it is dropped (car
 // Round 8 integration: one slot, many producers, so every caption has a class
 // (docs/dev/reports/ui.md "The caption slot"):
 //   urgent  4  "Ready…", "Something went wrong", the Hawk-Eye prompt, the room's
-//              "Step back" while its hold lasts (force, or priority 'urgent')
+//              "Step back" while its hold lasts (force without a card, or priority 'urgent')
 //   card    3  the match cards, the end screen, the practice summaries, the
 //              ball machine's "another round" prompt (they wait for you)
 //   call    2  point calls, GAME / SET / MATCH, the score caption, the serve
@@ -196,7 +196,7 @@ export class Callout {
   // onDone: called once the caption has been up its whole time.
   show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null, big = false, force = false, now = false, priority = '', onDone = null } = {}) {
     const hint = !!this.hintText && String(text) === this.hintText;
-    const cls = CAPTION_CLASS[priority] || (force ? CAPTION_CLASS.urgent : card ? CAPTION_CLASS.card : big && !hint ? CAPTION_CLASS.notice : CAPTION_CLASS.call);
+    const cls = CAPTION_CLASS[priority] || (card ? CAPTION_CLASS.card : force ? CAPTION_CLASS.urgent : big && !hint ? CAPTION_CLASS.notice : CAPTION_CLASS.call); // (a card shown with force, held on real time, is still a card)
     const notice = cls === CAPTION_CLASS.notice;
     const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: notice ? noticeSeconds(text, sub, seconds) : Math.max(0.5, seconds), note: !!(small || note || big), big: !!big && !hint, force: !!force, card, waits: !!(card && !card.transient) || notice, hint, waited: 0, cls, onDone, cut: false };
     if (now) {

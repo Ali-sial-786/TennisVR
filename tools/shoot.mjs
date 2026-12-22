@@ -380,7 +380,7 @@ const SCENARIOS = {
         t.resume();
       });
       // (round 8: the note is "Trigger or A / X: another round", presenter.js DRILL_AGAIN_NOTE: the trigger is the OK of every waiting card)
-      await waitFor(page, `(t) => t.presenter.callout.current && /^(Trigger or )?A \/ X: another round$/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.95`, 20000);
+      await waitFor(page, `(t) => t.presenter.callout.current && /^(Trigger or )?A \\/ X: another round$/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.95`, 20000);
       await page.evaluate(() => window.__tvr.freeze('again'));
       await page.waitForTimeout(400);
       await shot(page, 'drill-fakexr-round-over-note');
@@ -902,6 +902,9 @@ const SCENARIOS = {
       const xr = t.renderer.xr;
       const before = { tier: t.perf.tier.id, venue: t.perf.venue, graphics: t.perf.graphics };
       xr.dispatchEvent({ type: 'sessionstart' });
+      // (round 8 integration: no notice shows over the ready step or the lesson, the caption slot's rule:
+      // this scenario is about the governor, so the first session's lesson goes first)
+      if (t.warmup.active) t.warmup.stop('skipped');
       t.presenter.callout.clear(); // the first-session how-to would hold the notice back
       let time = 1000;
       const feed = (seconds, hz) => {
@@ -917,7 +920,9 @@ const SCENARIOS = {
       feed(10, 36);
       const low = t.perf;
       const notice = t.presenter.callout.current ? t.presenter.callout.current.text : '';
+      // (round 8 integration: "once per device" is stored once the notice has been up its whole time)
       await new Promise((res) => setTimeout(res, 300));
+      for (let k = 0; k < 40 && t.presenter.callout.pending('Graphics adjusted'); k++) await new Promise((res) => setTimeout(res, 500));
       const world0 = t.world;
       xr.dispatchEvent({ type: 'sessionend' });
       await new Promise((res) => setTimeout(res, 300));
@@ -936,15 +941,17 @@ const SCENARIOS = {
       return { tier: t.perf.tier.id, venue: t.perf.venue, auto: t.perf.xr.auto };
     });
     await waitFor(page, `(t) => t.game.stats.serves >= 1`, 60000);
-    if (r.before.graphics !== 'auto' || r.before.tier !== 'quality' || r.before.venue !== 'high') failures.push(`graphics: first launch ${JSON.stringify(r.before)}`);
-    if (r.steady !== 'quality') failures.push(`graphics: steady 90 Hz moved to ${r.steady}`);
-    if (r.mid !== 'balanced' || r.tier !== 'performance' || r.stepped !== 2) failures.push(`graphics: steps ${r.steady} -> ${r.mid} -> ${r.tier} (${r.stepped})`);
+    // (round 8, the device pass: a first launch starts at Balanced, perfGovernor.js FIRST_LAUNCH_TIER; a steady
+    // 90 Hz keeps it there for the session, 50 Hz frames are on time at its 72 Hz, 36 Hz steps once to Performance)
+    if (r.before.graphics !== 'auto' || r.before.tier !== 'balanced' || r.before.venue !== 'high') failures.push(`graphics: first launch ${JSON.stringify(r.before)}`);
+    if (r.steady !== 'balanced') failures.push(`graphics: steady 90 Hz moved to ${r.steady}`);
+    if (r.mid !== 'balanced' || r.tier !== 'performance' || r.stepped !== 1) failures.push(`graphics: steps ${r.steady} -> ${r.mid} -> ${r.tier} (${r.stepped})`);
     if (!/Graphics adjusted/.test(r.notice)) failures.push(`graphics: no notice ("${r.notice}")`);
     if (!r.rebuilt || r.venue !== 'low') failures.push(`graphics: venue after session end ${r.venue} (rebuilt ${r.rebuilt})`);
     if (r.stored.tier !== 'performance' || r.stored.notified !== true) failures.push(`graphics: stored ${JSON.stringify(r.stored)}`);
     if (reload.tier !== 'performance' || reload.venue !== 'low') failures.push(`graphics: after reload ${JSON.stringify(reload)}`);
     if (fixed.tier !== 'quality' || fixed.venue !== 'high' || fixed.auto) failures.push(`graphics: fixed Quality ${JSON.stringify(fixed)}`);
-    if (!infos.some((x) => /^perf: balanced \(late frames \d+ %\)$/.test(x)) || !infos.some((x) => /^perf: performance/.test(x))) failures.push(`graphics: console lines ${JSON.stringify(infos)}`);
+    if (!infos.some((x) => /^perf: starting at balanced \(first launch\)$/.test(x)) || !infos.some((x) => /^perf: performance \(late frames \d+ %\)$/.test(x))) failures.push(`graphics: console lines ${JSON.stringify(infos)}`);
     notes.push(`graphics: ${r.steady} -> ${r.mid} -> ${r.tier}; notice "${r.notice}"; venue ${r.venue} after the session; stored ${JSON.stringify(r.stored)}; reload ${JSON.stringify(reload)}; fixed ${JSON.stringify(fixed)}; ${infos.join(' | ')}`);
     await check('graphics', page, problems);
     await page.close();
@@ -963,7 +970,9 @@ const SCENARIOS = {
   // linked while it runs.
   async hawkeye(browser) {
     const runs = [
-      { name: 'flat', url: '/?nopanel&debug&seed=6&speed=4&matchLength=one', xr: false },
+      // (round 8 integration: since round 7's opponent changes seed 6's first close call comes ~19 points in
+      // (~420 s of play: past the wait at speed 4 on a software-GL machine); seed 7 has one in its first points)
+      { name: 'flat', url: '/?nopanel&debug&seed=7&speed=8&matchLength=one', xr: false },
       { name: 'xr', url: '/?nopanel&debug&fakexr=1&seed=4&matchLength=one', xr: true },
     ];
     for (const run of runs) {
@@ -1318,11 +1327,25 @@ const SCENARIOS = {
       },
     });
     await p3.page.evaluate(() => (window.__tvr.fake.time = 60));
-    // (it waits for the first point's end: the fake headset's first rally can be long)
+    // (it waits for the first point's end: the fake headset's first rally can be long. Round 8 integration: on
+    // Easy the scripted player hardly ever misses, so a rally can outlast the wait: after 30 s a live point is
+    // ended through the game's own decision, a winner for you)
+    for (let k = 0; k < 60; k++) {
+      const st = await p3.page.evaluate(() => ({ state: window.__tvr.game.state, points: window.__tvr.game.stats.points }));
+      if (st.points > 0) break;
+      if (k >= 6 && st.state === 'live') {
+        await p3.page.evaluate(() => window.__tvr.game._decide({ type: 'point', winner: 'near', reason: 'winner' }, null));
+        break;
+      }
+      await p3.page.waitForTimeout(5000);
+    }
     await waitFor(p3.page, `(t) => t.presenter.callout.current && /quick blink/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.9`, 3 * FAKE_WAIT);
     await p3.page.evaluate(() => window.__tvr.freeze('notice'));
     await p3.page.waitForTimeout(500);
     await shot(p3.page, 'blink-notice-xr');
+    // (round 8 integration: the one-time flag is cleared once the notice has been up its whole time, src/ui/callout.js onDone)
+    await p3.page.evaluate(() => window.__tvr.resume());
+    await waitFor(p3.page, `(t) => !t.presenter.callout.pending('Auto-move now jumps you to the ball with a quick blink')`, FAKE_WAIT);
     const nt = await p3.page.evaluate(() => ({ autoMove: window.__tvr.settings.autoMove, notice: window.__tvr.settings.blinkNotice, stored: JSON.parse(localStorage.getItem('tennisvr.settings')) }));
     if (nt.autoMove !== 'autoBlink' || nt.notice !== false || nt.stored.blinkNotice !== false || nt.stored.v !== 7) failures.push(`report: the blink notice ${JSON.stringify(nt)}`);
     notes.push(`report: the blink notice: ${JSON.stringify({ autoMove: nt.autoMove, notice: nt.notice, storedV: nt.stored.v, storedNotice: nt.stored.blinkNotice })}`);

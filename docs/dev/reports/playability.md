@@ -475,6 +475,9 @@ coach) or the ball machine's: `test/assist.test.js`'s pinned `robotRookie`,
 `robotClub` and `aiPro` (default, Simulation) are unchanged and pass.
 `npm test`: 747 tests, 746 pass; the one failure, "predict performance" (test/ballSim.test.js), is the known load-sensitive timing test (two population runs and two other engineers on 4 cores) and passes alone (15 / 15). New: `test/round9Playability.test.js` (9 tests).
 
+Final pass: `npm test` 771 tests, all pass; the pinned fingerprints in
+`test/assist.test.js` unchanged and passing; new `test/round9Fixes.test.js`.
+
 ## What scripted players cannot tell us (the owner's headset checks)
 
 - Whether a real first-timer **sees and uses the swing-now cue** (light,

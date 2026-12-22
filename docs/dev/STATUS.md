@@ -19,9 +19,11 @@ desktop and the Quest browser. Every line of text a player needs in the
 headset is at least 1.2° tall (secondary lines 1.0°), measured from the
 code's constants (`node tools/text-sizes.mjs`, `docs/dev/reports/ui.md`).
 
-**Verified without a headset.** `npm test` (747 tests in round 9; the two
-timing tests can fail only under load: run them alone), the screenshot smoke run (`tools/shoot.mjs`) and the emulated
-headset runs (`npm run xr-emu`). Everything below "Only a headset can
+**Verified without a headset.** `npm test` (771 tests after round 9's final
+pass, all passing; the two timing tests can fail only under load: run them
+alone), the screenshot smoke run (`tools/shoot.mjs`), the built site under
+`/TennisVR/` (`tools/dist-check.mjs`) and the emulated headset runs (`npm
+run xr-emu`). Everything below "Only a headset can
 settle" in each round has not been seen on a real device.
 
 **Unverified on hardware** (the owner's checklist: `docs/dev/DEVICE-TEST.md`,

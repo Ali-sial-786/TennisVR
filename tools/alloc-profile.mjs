@@ -28,6 +28,14 @@
 //      frame of the stack that is in src/ (the "site") and to the top-level
 //      segment it ran under. Bytes per live frame = sampled bytes / frames.
 //      Sampling is statistical: read a site under ~30 B/frame as "small".
+//   3. The JIT matters (docs/dev/reports/perf.md "Round 9"): V8 optimises a
+//      function only after 3000 calls, and again after each deopt, and
+//      unoptimised code allocates a heap number per double. The default run
+//      includes that; --v8 "--invocation-count-for-turbofan=100
+//      --minimum-invocations-after-ic-update=20" shows what the code itself
+//      allocates once optimised (what a code change can remove).
+//      AP_MARK=1 in the environment prints "@@frame <i>" every 500 measured
+//      frames (to line up --trace-deopt output with the rally).
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';

@@ -1792,12 +1792,45 @@ checked against the ITF rulebook or the Fast4 rules.
   hitches (the report's last section).
 - **Verification**: `npm test` 747 tests, 746 + "predict performance" (a
   timing test that fails only under the shared machine's load; it passes
-  alone); `tools/shoot.mjs --only warmup,landing,menus,drill,tournament` OK
-  on this tree, `hawkeye`'s flat half OK (its fake-XR half waits for a close
-  call at ~4 fps: see the round 9 report). Screenshots: the lesson's end
+  alone); `tools/shoot.mjs --only warmup,landing,menus,drill,tournament,hawkeye`
+  OK on this tree (hawkeye's fake-XR half once timed out waiting 600 s for a
+  close call on the loaded machine, then passed alone). Screenshots: the lesson's end
   card (no ring), the Hawk-Eye verdict, the end screen at its longest
   (Sandoval, three tiebreak sets, eleven rows, the coach's line), the set
   break, a practice card with five tiles, the ball machine plate, the
   tournament's panels, the landing page at desktop and phone widths, and the
   officials' poses (`tools/world-preview.html`, `world.officials` set by hand).
+
+## Round 9 performance (docs/dev/reports/perf.md "Round 9")
+
+- **Allocation**: `tools/alloc-profile.mjs` (new) measures a scripted Easy
+  rally's garbage per frame (shell, game.step, presenter) with V8's heap
+  counter and attributes it with the sampling heap profiler. Once optimised:
+  2.3 → **1.7 KB a frame** (target ≤ 2 KB); with V8's default tiering (which
+  re-optimises a function only after 3000 more calls after a deopt):
+  10.1 → 8.1 KB. Fields that got their first fraction mid-session (the racket
+  twirl, the dribble, the AI's first slice and serve routine, the net cord,
+  the replay clip) deprecated hidden classes and threw away the body's and
+  the AI's optimised code in cascades: they are doubles from the start now
+  (`src/core/shape.js` `seedDoubles`: values unchanged). `Math.hypot` in the
+  racket's shadow and boxing Vector3 calls in the racket's sweep are gone.
+  Left: the AI solver's generators (~0.7 KB a frame after a hit) and the
+  re-optimisation after polymorphic deopts at a point's start (a JIT warm-up
+  on the 2D page would cover it). Fingerprints and outcomes unchanged.
+- **Draws** (emulator, stereo, the play scenario's match): a rally frame
+  36.2 → **32.2** on average, max 42 → **38** (usual 32-34). The far
+  player's blob, your blob and your racket's shadow are one mesh and one
+  draw (`ShadowQuads`, an atlas with night's cross). 0 shader links and no
+  upload ≥ 16 KB in play other than the speed display's allowed one.
+- **Audio**: 16 → **6 HRTF panners** (the ball's voices; steps and the
+  crowd's stands equal-power, levels and timing kept), one node per sound
+  (gains pooled), never more than two murmur beds; no node growth over a
+  10-minute session (test with a running fake AudioContext).
+- **Loading**: three.js in its own chunk (`vite.config.js`): no change on a
+  first visit (measured), 148 KB of the 505 KB (gzip) stay cached across
+  deploys; the chunk-size warning is gone.
+- **Governor**: Performance tier drops your racket's shadow and half the
+  confetti (`tierFx`, applied between points); stepping is still down-only.
+- **Tests**: `test/perfRound9.test.js` (7); `test/audio.test.js` voice-pool
+  assertions follow the new rules.
 

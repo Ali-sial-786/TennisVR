@@ -45,6 +45,8 @@ const _s = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _qy = new THREE.Quaternion();
+const _aimHead = new THREE.Vector3();
+const _aimFwd = new THREE.Vector3();
 const _pose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
 
 const BUTTON = { trigger: 'trigger', squeeze: 'squeeze', stick: 'thumbstick' };
@@ -188,7 +190,7 @@ export function installDriver({ seed = 104, script = true } = {}) {
   }
 
   // world target of a menu item -> the pointing hand's target ray, rig-local
-  function aimRay(hand, it) {
+  function aimRay(hand, it, sideName) {
     const t = window.__tvr;
     const menu = t.menu;
     const pt = menu.itemPoint(it.id, it.part || 0);
@@ -198,6 +200,20 @@ export function installDriver({ seed = 104, script = true } = {}) {
       .addScaledVector(menu.up, (0.5 - pt.y / PX) * SIZE);
     const shell = t.xrShell;
     shell.loco.poseToWorld(hand.grip, _pose);
+    // (closing pass, verification) a person pointing at the menu brings the hand back in front of the body;
+    // the scripted player's hand stays where its swing was when the menu paused the rally, and from a
+    // follow-through beyond or beside the panel (1.2 m ahead of the head) the ray could not reach the
+    // bottom row (Exit VR): seen once the CPU served sooner and the menu opened mid-rally more often. So
+    // the pointing hand goes to a rest position: 0.3 m ahead of the head toward the panel, 0.45 m lower,
+    // 0.2 m to its own side.
+    t.xrShell.headWorld(_aimHead);
+    _aimFwd.copy(menu.panel.position).sub(_aimHead);
+    _aimFwd.y = 0;
+    if (_aimFwd.lengthSq() > 1e-6) {
+      _aimFwd.normalize();
+      const sgn = sideName === 'left' ? -1 : 1;
+      _pose.position.set(_aimHead.x + _aimFwd.x * 0.3 - _aimFwd.z * 0.2 * sgn, _aimHead.y - 0.45, _aimHead.z + _aimFwd.z * 0.3 + _aimFwd.x * 0.2 * sgn);
+    }
     _m.lookAt(_pose.position, _w, UP); // -Z toward the item
     _q.setFromRotationMatrix(_m);
     _qy.setFromAxisAngle(UP, -shell.rig.rotation.y);
@@ -410,7 +426,7 @@ export function installDriver({ seed = 104, script = true } = {}) {
     if (aimIt && tvr.menu.isOpen) {
       const racketPage = tvr.pause.page === 'racket' || tvr.pause.page === 'align' || tvr.pause.page === 'measure';
       pointer = racketPage ? off : hand;
-      if (aimRay(xr.hands[pointer], aimIt)) setController(pointer, _p, _q2);
+      if (aimRay(xr.hands[pointer], aimIt, pointer)) setController(pointer, _p, _q2);
       else pointer = null;
     }
 

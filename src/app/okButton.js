@@ -12,14 +12,17 @@
 //     OK.guard s (a trigger meant for a swing or a toss never answers a card
 //     that just appeared), never with a ball in play; the cards' primary chip
 //     says "Trigger or A / X" (callout.js OK_KEY);
-//   - A / X does what it did (skip the wait, re-centre, the cards);
+//   - A / X does what it did (skip the wait, re-centre, the cards; on Easy
+//     during a challenge offer a tap, let go before challengeHold, skips);
 //   - on Easy a challenge takes A / X HELD OK.challengeHold s, the press
 //     begun while the offer is open (a tap, or a press held over from
 //     skipping, never challenges); the prompt says "HOLD A / X" and a light
 //     tick in the racket hand answers the press, a firmer one the challenge.
 // Pure logic: main.js reads the buttons and the game, and acts on the result.
 
-export const OK = Object.freeze({ guard: 0.6, challengeHold: 0.5 });
+// endGuard (round 8 integration): the end screen ('matchOver') waits longer: an
+// Easy player pulls the trigger by reflex to serve the next point.
+export const OK = Object.freeze({ guard: 0.6, endGuard: 1.5, challengeHold: 0.5 });
 
 export class OkButton {
   constructor() {
@@ -51,12 +54,14 @@ export class OkButton {
         this.hold += dt > 0 ? dt : 0;
         return this.hold >= OK.challengeHold ? 'challenge' : '';
       }
+      // (round 8 integration) a tap (let go before challengeHold) skips the wait as A / X always did
+      const tap = this.hold >= 0 && this.hold < OK.challengeHold;
       this.hold = -1;
-      return '';
+      return tap ? 'skip' : '';
     }
     this.hold = -1;
     if (f.aPressed) return 'skip';
-    if (f.trigger && f.waitKey && !f.ballInPlay && this.since >= OK.guard) return 'ok';
+    if (f.trigger && f.waitKey && !f.ballInPlay && this.since >= (f.waitKey === 'matchOver' ? OK.endGuard : OK.guard)) return 'ok';
     return '';
   }
 
@@ -64,4 +69,22 @@ export class OkButton {
   cancel() {
     this.hold = -1;
   }
+}
+
+// (round 8 integration) The press that closed the menu ("Resume" with the
+// laser, a row that starts a game) belongs to the menu: main.js calls this
+// from that frame until it returns false, and while a trigger or A / X is
+// still down it clears them on the input's hands (pressed, held and the
+// analog trigger), so the ready step, the lesson, a card's OK and the toss
+// never take it. hands: XRInput hands ({buttons, pressed, trigger}).
+export function swallowMenuPress(hands) {
+  const down = (h) => !!h && !!(h.buttons.trigger || h.buttons.a || h.pressed.trigger || h.pressed.a || h.trigger > 0.1);
+  if (!hands.some(down)) return false;
+  for (const h of hands) {
+    if (!h) continue;
+    h.pressed.trigger = h.pressed.a = false;
+    h.buttons.trigger = h.buttons.a = false;
+    h.trigger = 0;
+  }
+  return true;
 }

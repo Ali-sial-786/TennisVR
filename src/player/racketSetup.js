@@ -90,7 +90,7 @@ function clampRound(v, lim, min = -lim) {
   return r === 0 ? 0 : r; // no -0
 }
 
-// "Measure me" (Controls & comfort › Body & movement): standing tall with the
+// "Measure me" (Settings › Controls › Movement & comfort): standing tall with the
 // racket arm straight up, one pull of the racket-hand trigger measures your
 // standing eye height (the headset above the floor) and your overhead reach
 // (the racket hand's grip above your eyes). headY, gripY: heights above the

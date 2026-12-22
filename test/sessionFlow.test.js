@@ -115,7 +115,9 @@ test('"Ready…" shows at once over a paused rally, on real time, and nothing el
   assert.equal(p.callout.current.text, 'Ready…');
   assert.ok(p.callout.material.opacity > 0.9, `shown (${p.callout.material.opacity.toFixed(2)})`);
   for (let i = 0; i < 72 * 1.5; i++) p.update(0, camera, null, camera, 1 / 72);
-  assert.equal(p.callout.current, null, 'gone after its second');
+  // (round 8 integration: the match card "Ready…" cut is a card, so it comes back after it; the call it cut is stale)
+  assert.notEqual(p.callout.current && p.callout.current.text, 'Ready…', 'gone after its second');
+  assert.ok(!p.callout.current || p.callout.current.card, 'only the card it cut comes back');
 });
 
 test('SessionStats: the frame rate, late frames, points, eyes, racket angle; into the diagnostics only on flush; nothing per frame', () => {

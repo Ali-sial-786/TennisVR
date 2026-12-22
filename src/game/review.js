@@ -568,6 +568,13 @@ export class LineReview {
     return true;
   }
 
+  // (round 8 integration) the offer declined (Easy: a tap of A / X skips the wait instead of challenging)
+  decline() {
+    if (this.phase !== 'offer') return false;
+    this._expire();
+    return true;
+  }
+
   // The offer ran out with nobody challenging.
   _expire() {
     const h = this.held;

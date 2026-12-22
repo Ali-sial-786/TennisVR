@@ -101,7 +101,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // steps toward the incoming ball's line while your stick is idle (off: the
   // same comfort caution as `recover`); a faint tick in the off hand as the
   // opponent hits (your split-step cue); and your measured standing eye
-  // height and overhead reach (0: not measured; Body & movement › Measure
+  // height and overhead reach (0: not measured; Controls › Movement & comfort › Measure
   // me), which set the Assisted toss's contact height and the seated lift.
   backhand: 'one',
   sidestep: false,

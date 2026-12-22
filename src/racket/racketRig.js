@@ -197,6 +197,9 @@ const copyPose = (dst, src) => {
   dst.matrix.copy(src.matrix);
 };
 
+// (round 8 integration) a frame this long (s, real time) is a jump for the racket's velocity
+export const LONG_FRAME = 0.25;
+
 export class RacketRig {
   constructor({ hand = 'right', trims = {}, filter = true } = {}) {
     this.useFilter = filter;
@@ -328,9 +331,14 @@ export class RacketRig {
       // new pose is where the swing was going (see the header), else start
       // fresh rather than sweep across the gap or read the jump as a swing
       const keep = this.hasPrev && this.lost <= EXTRAPOLATE + 1e-9 && this._plausible(_h, dt);
-      if (keep) {
+      if (keep && this._hasKept) {
         diag.count('track.switchKept');
-        this.switchFrame = this._hasKept; // (round 8) this frame's velocity: the last tracked one, carried (below)
+        this.switchFrame = true; // (round 8) this frame's velocity: the last tracked one, carried (below)
+      } else if (keep) {
+        // (round 8 integration) kept, but the frame before was itself a regain: no velocity to carry;
+        // this frame adds none (the jump is not a swing), the geometry goes on from here
+        diag.count('track.switchKept');
+        this.hasPrev = false;
       } else {
         this.hasPrev = false;
         this.filter.reset();
@@ -345,6 +353,12 @@ export class RacketRig {
     if (this.useFilter) this.filter.apply(_h, _q, dt);
     _p.copy(HEAD_LOCAL).applyQuaternion(_q).negate().add(_h);
 
+    if (this.hasPrev && frameDt >= LONG_FRAME) {
+      // (round 8 integration) a long frame (a hitch, the system's own pause): a jump, not a swing
+      this.hasPrev = false;
+      this.jumps++;
+      diag.count('racket.longFrames');
+    }
     if (this.hasPrev) {
       const jump = _t.copy(HEAD_LOCAL).applyQuaternion(this.pose.quaternion).add(this.pose.position).distanceTo(_h);
       if (jump > MAX_JUMP || jump > MAX_HEAD_SPEED * dt) {
@@ -373,7 +387,7 @@ export class RacketRig {
       const S = computeScrew(this.prevPose, this.pose, this._screw);
       screwTwist(S, dt, _w, _v);
       // (round 8) a clamped step: the hand's own motion over the real frame time (see the header)
-      if (frameDt > dt * 1.1 && frameDt < 0.25) this._unclamp(dt, frameDt); // (a clamped step, not the frames' jitter)
+      if (frameDt > dt * 1.1 && frameDt < LONG_FRAME) this._unclamp(dt, frameDt); // (a clamped step, not the frames' jitter)
       // Light smoothing only when slow (hand tremor); none during a swing.
       // The previous twist is carried to the new origin before blending.
       _t.copy(HEAD_LOCAL).applyQuaternion(_q);

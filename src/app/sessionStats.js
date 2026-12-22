@@ -89,7 +89,9 @@ export class SessionStats {
   }
 
   // The game's events this frame (before the presenter takes them): points you won or lost.
-  events(events, nearIsHuman) {
+  // mode (round 8 integration): the game's ('match' when not given): the longest rally is a match's only
+  // (the ball machine's feeds and rally practice are not rallies)
+  events(events, nearIsHuman, mode = 'match') {
     if (!nearIsHuman) return;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
@@ -100,9 +102,10 @@ export class SessionStats {
       }
       if (e.type !== 'decision' || !e.decision) continue;
       const d = e.decision;
-      if (e.rallyLength > this.longest) this.longest = e.rallyLength;
-      // your serve that did not land in (a let is served again)
-      if (e.server === NEAR && (d.type === 'fault' || d.type === 'let' || d.reason === 'double-fault')) this.serveMisses++;
+      if (mode === 'match' && e.rallyLength > this.longest) this.longest = e.rallyLength;
+      // your serve that did not land in: a fault or a double fault (round 8 integration: a let is neither in
+      // nor missed, it is served again; a mid-rally 'invalid' let or a challenge overturned to a let even less)
+      if (e.server === NEAR && (d.type === 'fault' || d.reason === 'double-fault')) this.serveMisses++;
       if (d.type !== 'point') continue;
       if (d.winner === NEAR) this.won++;
       else this.lost++;

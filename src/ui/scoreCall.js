@@ -7,8 +7,11 @@
 //
 //   scoreCaption(score, names, serveNumber) -> {text, sub, key} | null
 //     text: the points the way the chair umpire orders them, the server's
-//     first: '15–30', 'Deuce', 'Deuce · deciding point', 'Advantage you',
-//     '4–3 · tiebreak'; at a new game the games: 'You 3–2 Pemberton'.
+//     first: '15–30', 'Deuce', 'Deuce · deciding point', 'Advantage you';
+//     a tiebreak's points yours first with both names, 'You 3–4 Pemberton'
+//     (round 8 integration: its server changes every two points, so server
+//     first flipped the order), the sub then 'Tiebreak · …'; at a new game
+//     the games: 'You 3–2 Pemberton'.
 //     sub: who serves ('Your serve' / 'Pemberton to serve'), after the
 //     moment if there is one ('Break point · your serve', 'Second serve').
 //     key: the same score and serve again gives the same key (a toss caught
@@ -35,7 +38,9 @@ export function pointsWords(score, names) {
   const r = s === NEAR ? FAR : NEAR;
   const a = score.points[s];
   const b = score.points[r];
-  if (score.isTiebreak) return `${a}${DASH}${b} · tiebreak`;
+  // (round 8 integration) a tiebreak's points change server every two: yours first, with both names, so the
+  // order never flips under you (as the pause status line has it)
+  if (score.isTiebreak) return `You ${score.points.near}${DASH}${score.points.far} ${W.far}`;
   if (a >= 3 && b >= 3) {
     if (a === b) return score.noAd ? 'Deuce · deciding point' : 'Deuce';
     return `Advantage ${W.name(a > b ? s : r)}`;
@@ -64,8 +69,9 @@ export function scoreCaption(score, names, serveNumber = 1) {
   if (first) return null; // (the match card says who serves first)
   const newGame = pts === 0 && !score.isTiebreak;
   const text = newGame ? gamesWords(score, names) : pointsWords(score, names);
+  const tb = score.isTiebreak ? 'Tiebreak · ' : '';
   const moment = score.matchPointFor ? 'Match point' : score.setPointFor ? 'Set point' : score.isBreakPoint ? 'Break point' : serveNumber === 2 ? 'Second serve' : '';
-  const sub = sentence(moment ? `${moment} · ${serveWords(score, names)}` : serveWords(score, names));
+  const sub = sentence(`${tb}${moment ? `${moment} · ` : ''}${serveWords(score, names)}`);
   return { text, sub, key: `${score.completedSets.length}|${score.games.near}|${score.games.far}|${score.points.near}|${score.points.far}|${serveNumber}` };
 }
 

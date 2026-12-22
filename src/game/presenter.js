@@ -151,7 +151,8 @@ export const CUE = Object.freeze({ lead: 0.45, warm: 0.35, after: 0.15, side: 0.
 // nothing synthesised); the floating toss the same once it is in reach. Once
 // a ball: the cue must have been off `rearm` s before it buzzes again (a
 // blink that moves you can flicker it for a frame).
-export const CUE_TICK = Object.freeze({ haptic: 0.35, ms: 20, rearm: 0.3 });
+// (round 8 integration: 30 ms, the floor the device pass found perceptible: xrInput.js HAPTIC_FLOOR)
+export const CUE_TICK = Object.freeze({ haptic: 0.35, ms: 30, rearm: 0.3 });
 const _cueP = new THREE.Vector3();
 
 // Easy's contact takes the ball from where it is; the drawn ball starts on
@@ -211,6 +212,10 @@ export const DRILL_CARD_FOOTER = 'Trigger or A / X  another round   ·   B / Y �
 // once the round's card has gone (it waits 60 s): a quiet instruction that stays until you choose
 // (the counter says A/X: AGAIN, the side board's strip A / X: ANOTHER ROUND: no room there for the menu's path)
 export const DRILL_AGAIN_NOTE = Object.freeze({ key: 'Trigger or A / X: another round', sub: 'Pattern or speed: Menu › Match' });
+// (round 8 integration) after the lesson's "Let's practise a few more first" (presenter.practiseFirst, main.js):
+// the trigger plays your match, A / X another round
+export const PRACTISE_FOOTER = 'Trigger  play your match   ·   A / X  another round';
+export const PRACTISE_AGAIN_NOTE = Object.freeze({ key: 'Trigger: play your match', sub: 'A / X: another round' });
 
 // The challenge prompt's caption (dismissed when the offer ends or is taken).
 export const CHALLENGE_PROMPT = 'CHALLENGE?';
@@ -399,6 +404,7 @@ export class Presenter {
     this._scoreCallKey = '';
     this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.humanShadow, this.racketShadow];
     this.drillRounds = 0;
+    this.practiseFirst = false; // (round 8 integration, main.js) the ball machine after the lesson: its card offers the match
     this.drillIntroShown = false; // the ball machine's instruction, once a headset session (resetSession)
     this._drillIntroDue = false;
     this._drillAgainShown = false; // the round-over prompt is up (_drillAgain)
@@ -506,6 +512,7 @@ export class Presenter {
   }
 
   setGame(game) {
+    if (game !== this.game) this.stopCeremony(); // (round 8 integration: never on the next game's court)
     this.game = game;
     if (game.nearIsHuman && game.assist) this.setAssist(game.assist);
     this._ringVersion = -1;
@@ -550,6 +557,7 @@ export class Presenter {
 
   // A new headset session: the serve hints and the practice bests start over.
   resetSession() {
+    this.stopCeremony();
     this.servesHit = 0;
     this._hintArmed = false;
     this.drillIntroShown = false;
@@ -794,8 +802,11 @@ export class Presenter {
 
     this._updateRing(dt);
     if (this._scoreDue) this._scoreDueFrame(game, calloutEye);
-    const cur = this.callout.current;
-    this.callout.update(cur && cur.force ? handDt : dt, calloutEye, this._calloutHold(game, calloutEye)); // ("Ready…" runs on real time while the game waits)
+    // (round 8 integration) the slot ages on real time whenever the pause menu is not open (a room check
+    // or a card holding the game included); a notice starts only between points
+    const hold = this._calloutHold(game, calloutEye);
+    this.callout.quiet = !hold && game.state !== 'live' && game.state !== 'toss';
+    this.callout.update(this.menuOpen ? 0 : handDt, calloutEye, hold);
     this._replay(dt, game, camera);
     this.world.update(dt, this.time);
     this._listener(camera);
@@ -1188,7 +1199,7 @@ export class Presenter {
           // Easy: two of your serves in a row floated down unhit: say what to do, once, in one line
           if (e.by === NEAR && game.nearIsHuman && game.assistCfg && game.assistCfg.toss === 'hang' && ++this._missedTosses === 2 && this.vr) {
             this.counters.hints++;
-            this.callout.show(EASY_TOSS_HINT, { big: true, sub: EASY_TOSS_SUB, color: '#e8f5a8', seconds: 5 });
+            this.callout.show(EASY_TOSS_HINT, { big: true, sub: EASY_TOSS_SUB, color: '#e8f5a8', seconds: 5, priority: 'call' }); // (this moment's instruction)
           }
           break;
         case 'serveSpeed':
@@ -1203,6 +1214,7 @@ export class Presenter {
           }
           break;
         case 'decision': {
+          this.callout.gap = (this.callout.gap || 0) + 1; // (round 8 integration: a new gap between points: one notice in it)
           this._onDecision(game, e);
           // a near miss, a huge ace, a long rally lost to an error: the
           // crowd's "ooh" / "aww" ahead of the game's applause
@@ -1213,7 +1225,7 @@ export class Presenter {
         case 'challengeOffer':
           // yours: a clear prompt (and a nudge in both hands); the CPU's: nothing until it decides
           if (e.human && game.nearIsHuman) {
-            this.callout.show(CHALLENGE_PROMPT, { big: true, sub: e.simple ? 'HOLD A / X' : `PRESS A / X  ·  ${e.left} LEFT`, color: TONES.let, seconds: e.seconds + 1 }); // (it goes with the offer: challengeClosed)
+            this.callout.show(CHALLENGE_PROMPT, { big: true, sub: e.simple ? 'HOLD A / X' : `PRESS A / X  ·  ${e.left} LEFT`, color: TONES.let, seconds: e.seconds + 1, priority: 'urgent' }); // (it goes with the offer: challengeClosed)
             this._pulse(this._handName, HAPTIC.challenge[0], HAPTIC.challenge[1]);
             // Easy: one gentle nudge in the racket hand (a tick in the ball hand reads as the toss)
             if (!e.simple) this._pulse(this._handName === 'left' ? 'right' : 'left', HAPTIC.challenge[0], HAPTIC.challenge[1]);
@@ -1273,7 +1285,13 @@ export class Presenter {
             // an instruction from the game ("To serve: press either trigger …"): drawn as one, its key line big
             const i = e.text.indexOf(': ');
             const key = i > 0 ? e.text.charAt(i + 2).toUpperCase() + e.text.slice(i + 3) : e.text;
-            this.callout.show(key, { big: true, sub: e.sub || (i > 0 ? e.text.slice(0, i) : ''), color: '#e8f5a8', seconds: e.seconds || 4 });
+            // (round 8 integration) the coach's suggestion is advice (a notice: the next quiet gap, its full time,
+            // after the point's calls; at match point it is a line on the end screen instead); the toss prompt is this moment's
+            if (e.coach && e.coach.matchOver) {
+              this._coachEndLine = `${e.sub ? `${e.sub}: ` : ''}${key}`;
+              break;
+            }
+            this.callout.show(key, { big: true, sub: e.sub || (i > 0 ? e.text.slice(0, i) : ''), color: '#e8f5a8', seconds: e.seconds || 4, priority: e.coach ? 'notice' : 'call' });
           } else this.callout.show(e.text, { sub: e.sub || '', color: TONES[e.tone] || '#ffffff', seconds: e.seconds || 1.6 });
           break;
         case 'say':
@@ -1402,6 +1420,7 @@ export class Presenter {
   }
 
   _onRestart(e, game = this.game) {
+    this.stopCeremony();
     const p = this._prac;
     const s = this.session;
     // a replay still on screen goes with the old match (Restart during a review)
@@ -1447,6 +1466,7 @@ export class Presenter {
     p.rallies = p.bestRally = p.totalRally = p.serves = p.servesIn = p.bestKmh = p.aces = 0;
     this.match.reset(e.mode);
     this._scoreCallKey = ''; // (a new match: its score from the start)
+    this._coachEndLine = '';
     this._scoreDue = null;
     this._matchStartedAt = this.time;
     this.summaryLine = '';
@@ -1454,6 +1474,7 @@ export class Presenter {
     // the ball machine, the first time a session: what to do, before its first ball (_drillIntro)
     this._drillIntroDue = e.mode === 'drill' && !this.drillIntroShown;
     this.callout.dismiss(DRILL_AGAIN_NOTE.key);
+    this.callout.dismiss(PRACTISE_AGAIN_NOTE.key);
     this._drillAgainShown = false;
   }
 
@@ -1463,7 +1484,8 @@ export class Presenter {
     if (this._drillAgainShown || this.menuOpen || this._pendingCard || this.callout.active || !this.calloutsEnabled) return;
     this._drillAgainShown = true;
     this.counters.hints++;
-    this.callout.show(DRILL_AGAIN_NOTE.key, { big: true, sub: DRILL_AGAIN_NOTE.sub, color: '#e8f5a8', seconds: 600 });
+    const N = this.practiseFirst ? PRACTISE_AGAIN_NOTE : DRILL_AGAIN_NOTE;
+    this.callout.show(N.key, { big: true, sub: N.sub, color: '#e8f5a8', seconds: 600, priority: 'card' });
   }
 
   // The ball machine's one-line instruction, once a headset session: as the
@@ -1478,7 +1500,7 @@ export class Presenter {
     this._drillIntroDue = false;
     this.drillIntroShown = true;
     this.counters.hints++;
-    this.callout.show(DRILL_INTRO.key, { big: true, sub: DRILL_INTRO.sub, color: '#e8f5a8', seconds: 6 });
+    this.callout.show(DRILL_INTRO.key, { big: true, sub: DRILL_INTRO.sub, color: '#e8f5a8', seconds: 6, priority: 'call' });
   }
 
   // The drill's round is over: its summary, waiting for A / X (another round) or B / Y (the menu: another pattern).
@@ -1498,7 +1520,7 @@ export class Presenter {
         ['Pace', S.paceKmh > 0 ? `${S.paceKmh} km/h` : '–'],
         ['Personal best', S.best],
       ],
-      footer: this.vr ? DRILL_CARD_FOOTER : 'Again in a moment',
+      footer: this.vr ? (this.practiseFirst ? PRACTISE_FOOTER : DRILL_CARD_FOOTER) : 'Again in a moment',
       seconds: this.vr ? 60 : 6,
       color: TONES.good,
     });
@@ -1580,6 +1602,7 @@ export class Presenter {
       sets: setsShown,
       tiebreaks: tbOnly ? [] : m.tiebreaks.slice(),
       facts,
+      advice: this._coachEndLine || '', // (round 8 integration: the coach's suggestion at match point)
       longestRally: m.longestRally,
       rows: finalRows(m.rows()),
       seconds: waits ? 600 : 9,
@@ -1663,6 +1686,15 @@ export class Presenter {
 
   get ceremonyActive() {
     return this._ceremony.t >= 0;
+  }
+
+  // (round 8 integration) the ceremony goes with its match: a restart, another game ("Next event", a
+  // session's end and the desktop exhibition after it), a new session
+  stopCeremony() {
+    const c = this._ceremony;
+    if (c.t < 0) return;
+    c.t = -1;
+    this.ceremony.hide();
   }
 
   _ceremonyFrame(dt) {

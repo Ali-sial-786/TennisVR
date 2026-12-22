@@ -295,7 +295,10 @@ export class RoomMarker {
   show(on, x = 0, z = 0, fromX = 0, fromZ = 1) {
     this.mesh.visible = !!on;
     if (!on) return;
-    this.mesh.position.set(x, ROOM_MARKER.height, z);
+    // (round 8 integration) on the court's floor even when the rig is lifted (a floor check raised a
+    // standing player: rig.position.y > 0); the rig is the parent, so take its height off
+    const lift = this.mesh.parent ? this.mesh.parent.position.y : 0;
+    this.mesh.position.set(x, ROOM_MARKER.height - lift, z);
     this.mesh.rotation.set(-Math.PI / 2, Math.atan2(fromX - x, fromZ - z), 0, 'YXZ');
   }
 
@@ -317,6 +320,9 @@ const fadeFrag = /* glsl */ `
 uniform float uOpacity;
 uniform vec3 uColor;
 void main() { gl_FragColor = vec4(uColor, uOpacity); }`;
+
+// (round 8 integration) the longest a blink stays fully dark (real time) before it clears by itself
+export const BLINK_MAX_DARK = 0.3;
 
 export class FadeScreen {
   constructor(camera, { color = 0x000000 } = {}) {
@@ -340,6 +346,7 @@ export class FadeScreen {
     this.blinking = false; // a blink in progress (out, dark, back in)
     this.blinkDark = false; // ... fully dark now: move
     this._blinkDur = 0;
+    this._darkT = 0; // s (real time) a blink has been fully dark
   }
 
   get isBlack() {
@@ -362,7 +369,7 @@ export class FadeScreen {
     return this._start(0, seconds);
   }
 
-  // A blink (see the header): dark in `seconds`.
+  // A blink (see the header): dark in `seconds`. (BLINK_MAX_DARK: the longest it stays dark.)
   blink(seconds = 0.07) {
     if (this._resolve) return false; // a spawn's fade is on: no blink
     this.blinking = true;
@@ -423,8 +430,14 @@ export class FadeScreen {
       const e = u * u * (3 - 2 * u);
       this._apply(this._from + (this._to - this._from) * e);
       if (u >= 1) {
-        if (this._to >= 1) this.blinkDark = true; // dark: the move, then blinkIn
-        else this.blinking = false;
+        if (this._to >= 1) {
+          // dark: the move, then blinkIn; (round 8 integration) a backstop on real time: a blink
+          // nobody brings back (its move given up, the game held) clears after BLINK_MAX_DARK s
+          if (!this.blinkDark) this._darkT = 0;
+          this.blinkDark = true;
+          this._darkT += Math.max(0, dt);
+          if (this._darkT > BLINK_MAX_DARK) this.blinkIn();
+        } else this.blinking = false;
       }
       return;
     }

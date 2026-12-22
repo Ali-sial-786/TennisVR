@@ -328,7 +328,7 @@ test('7. the instruction before the first ball (once a session), the prompt that
   assert.match(DRILL_CARD_FOOTER, /Match › Pattern/);
   assert.doesNotMatch(DRILL_CARD_FOOTER, /change pattern/);
   assert.equal(game.board.info, DRILL_AGAIN);
-  assert.match(DRILL_AGAIN, /A \/ X: another round · Menu › Match: pattern/);
+  assert.match(DRILL_AGAIN, /A \/ X: another round · Menu › Match › Pattern/); // (round 8 integration: the path as the menu has it)
   assert.ok(p.callout.current && p.callout.current.card, 'the card is up');
   for (let i = 0; i < 72 * 70; i++) p.update(dt, camera, null); // the card times out (60 s)
   assert.equal(game.state, 'drillOver');

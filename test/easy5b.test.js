@@ -397,7 +397,8 @@ test('finding 6: the carry is a jerk-limited S-curve; nothing when the ball come
   assert.ok(moves === 1 && movedDark === 1, `one move, in the dark (${moves} moves)`);
   assert.ok(B.head().distanceTo(V(2.6, B.head().y, 12.3)) < SLACK + 0.05 && fade.opacity === 0 && !fade.blinking, 'there, and the screen clear again');
   assert.equal(cam.children.length, n0, 'no new object: the fade screen that spawns use');
-  // the recovery blinks too: two a ball at most
+  // the recovery: no blink in the blink style (round 8 integration, review: a second dark moment while your
+  // ball is in flight; the carry blink for the opponent's ball places you): one a ball
   Object.assign(B.game, { lastHitBy: NEAR, comfort: { ready: false, version: 1 } });
   B.game.ball.state.velocity.set(0, 0, -15);
   B.game.stats.humanHits = 1;
@@ -407,7 +408,7 @@ test('finding 6: the carry is a jerk-limited S-curve; nothing when the ball come
     if (Math.abs(B.head().x - prev) > 1e-6) moves++;
     prev = B.head().x;
   }
-  assert.equal(moves, 2, 'the recovery: the second blink');
+  assert.equal(moves, 1, 'no recovery blink');
   // off: nothing moves you
   const O = carryWorld({ settings: { autoMove: 'off' } });
   for (let i = 0; i < 100; i++) O.frame();

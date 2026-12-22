@@ -405,7 +405,9 @@ export class XRInput {
     // (round 8) the real frame interval: the runtime's predicted display times when it has them
     const pdt = frame && Number.isFinite(frame.predictedDisplayTime) ? frame.predictedDisplayTime : NaN;
     const fd = (pdt - this._pdt) / 1000;
-    this.frameDt = Math.min(this.frameDtCap, fd > 0 && fd < 0.25 ? fd : dt);
+    // (round 8 integration) a long frame stays long (RacketRig reads >= LONG_FRAME s as a jump, no velocity);
+    // before, it fell back to the capped dt and the racket's speed read 3-5x too fast
+    this.frameDt = Math.min(this.frameDtCap, fd > 0 && fd < 5 ? fd : dt);
     this._pdt = pdt;
     this._stamp++;
     this._frame = frame && refSpace ? frame : null;

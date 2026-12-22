@@ -25,6 +25,10 @@
 // and only then do the lesson's clocks start. If your eyes are lower than
 // WARMUP.seatedBelow above the floor it also asks "Playing seated?"
 // (trigger: yes, A / X: no; actions.setStance) instead of guessing.
+// Round 8 integration: a player who pulls no trigger for WARMUP.readyNudgeS
+// s is told "Either hand is fine — pull its trigger" and the key line's
+// underline pulses (one untextured bar, like the skip bar). It never moves
+// on by itself: only that trigger can say which hand holds the racket.
 //
 // Classic (Assisted, Light, Simulation):
 //   welcome   what is coming; pull a trigger to start
@@ -157,6 +161,7 @@ export const WARMUP = Object.freeze({
   swingSpeed: 2.5, // m/s: the racket head this fast (relative to your body) is a swing
   // the ready step
   confirmS: 1.5, // s the "Right hand — got it" line shows
+  readyNudgeS: 20, // s without a trigger on the ready step before it says either hand will do (and pulses)
   seatedBelow: 1.35, // m: eyes lower than this above the floor: "Playing seated?"
   eyeTau: 0.3, // s: the eye height is smoothed this much
   backhandTries: 3, // forehands on the backhand step before it lets you go on
@@ -199,7 +204,7 @@ export function doneChoices(next = '', practise = false) {
 
 // The ready step's words (round 8). phase: 'hand' | 'confirm' | 'seated'
 // | 'seatedConfirm'; hand: the hand just chosen; seated: the answer.
-export function readyText(phase, { hand = 'right', seated = false } = {}) {
+export function readyText(phase, { hand = 'right', seated = false, nudge = false } = {}) {
   switch (phase) {
     case 'confirm':
       return { title: 'Ready?', key: `${cap(hand === 'left' ? 'left' : 'right')} hand — got it`, body: 'Your racket is in that hand now.' };
@@ -208,7 +213,8 @@ export function readyText(phase, { hand = 'right', seated = false } = {}) {
     case 'seatedConfirm':
       return { title: 'One more thing', key: seated ? 'Seated — got it' : 'Standing — got it', body: 'To change it: B / Y › Settings › Controls › Seated mode.' };
     default:
-      return { title: 'Ready?', key: 'Pull the trigger of the hand holding your racket', body: 'The other hand serves the ball.' };
+      // (nudge: no trigger for WARMUP.readyNudgeS s; round 8 integration)
+      return { title: 'Ready?', key: 'Pull the trigger of the hand holding your racket', body: nudge ? 'Either hand is fine — pull its trigger. The other hand serves the ball.' : 'The other hand serves the ball.' };
   }
 }
 
@@ -230,7 +236,7 @@ export function easyStepText(id, ctx = {}) {
           'Swing up at the ball while it floats — it waits for you.',
           'Any swing near the ball counts: overhead, sideways or underarm.',
           'Lit up (green) means in reach: swing right then, a short push will do.',
-          'Racket feels off? B / Y › Racket setup › Align to my hand.',
+          'Racket feels off? B / Y › Settings › Racket setup › Align to my hand.',
         ],
       };
     case 'rally':
@@ -245,7 +251,7 @@ export function easyStepText(id, ctx = {}) {
           'Swing through when it lights up — any swing counts.',
           `Let the game ${ctx.blink ? 'move' : 'carry'} you, then swing as the ball lights up (green).`,
           'Start your swing as soon as it lights up: a moment early is fine.',
-          'Racket feels off? B / Y › Racket setup › Align to my hand.',
+          'Racket feels off? B / Y › Settings › Racket setup › Align to my hand.',
         ],
       };
     case 'done':
@@ -283,7 +289,7 @@ export function stepText(id, ctx = {}) {
   switch (id) {
     case 'welcome':
       return {
-        title: 'Warm-up',
+        title: 'Lesson',
         key: 'Five quick steps',
         body: 'Move, turn, serve, forehand, backhand. Each one ticks off when you do it.',
         action: 'Pull a trigger to start',
@@ -315,7 +321,7 @@ export function stepText(id, ctx = {}) {
         tip:
           ctx.assist === 'easy'
             ? 'Wait for the ball to light up (green), then swing at it: overhead, sideways or underarm all work.'
-            : 'Toss, wait, then swing up at the ball, not before. Still missing? B / Y › Racket setup › Align to my hand.',
+            : 'Toss, wait, then swing up at the ball, not before. Still missing? B / Y › Settings › Racket setup › Align to my hand.',
       };
     case 'forehand':
       return {
@@ -327,8 +333,8 @@ export function stepText(id, ctx = {}) {
             : `Your partner feeds a ball to your ${racket} side. Let it bounce, then swing through it toward the net.`,
         tip:
           ctx.assist === 'easy'
-            ? 'Swing when it lights up (green), toward where you want it to go. Racket feels off? B / Y › Racket setup › Align to my hand.'
-            : 'Stand side-on and start the swing early. Racket feels off? B / Y › Racket setup › Align to my hand.',
+            ? 'Swing when it lights up (green), toward where you want it to go. Racket feels off? B / Y › Settings › Racket setup › Align to my hand.'
+            : 'Stand side-on and start the swing early. Racket feels off? B / Y › Settings › Racket setup › Align to my hand.',
       };
     case 'backhand':
       return {
@@ -346,7 +352,7 @@ export function stepText(id, ctx = {}) {
         title: 'Done',
         key: ctx.practise ? 'Let’s practise a few more first' : 'You’re ready',
         // (what a trigger starts is the first choice, under it: round 6 review)
-        body: ctx.practise ? 'Slow forehands from the machine.' : 'B / Y opens the menu: Play style, Racket setup and this warm-up are there.',
+        body: ctx.practise ? 'Slow forehands from the machine.' : 'B / Y opens the menu: Play style is on it; Help › Lesson runs this again.',
         choices: doneChoices(ctx.next, !!ctx.practise),
       };
     default:
@@ -426,6 +432,16 @@ export class Warmup {
     this.skipBar.scale.set(1e-4, 1, 1);
     this.skipBar.visible = false;
     this.object3D.add(this.skipBar);
+    // the ready step's nudge (round 8 integration): an accent bar under the key line, pulsing
+    this.nudgeMaterial = new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, depthTest: true, depthWrite: false, toneMapped: false, opacity: 0 });
+    this.nudgeBar = new THREE.Mesh(barGeo, this.nudgeMaterial);
+    this.nudgeBar.name = 'warmup-nudge';
+    this.nudgeBar.renderOrder = 906;
+    this.nudgeBar.frustumCulled = false;
+    this.nudgeBar.visible = false;
+    this.object3D.add(this.nudgeBar);
+    this.readyNudge = false; // the ready step has waited WARMUP.readyNudgeS s for a trigger
+    this._panelH = panelH;
     this._skipT = 0; // s A / X has been held
     this._skipArmed = false; // a release has been seen (a press held from before cannot skip)
     this.lesson = 'classic'; // 'classic' | 'easy' | 'none' (the ready step alone)
@@ -543,7 +559,9 @@ export class Warmup {
   // it can skip again (a press held from before the lesson never does).
   holdSkip(dt, held) {
     if (!this.active) return;
-    if (this.step === READY_STEP && this.readyPhase !== 'hand') held = false; // (A / X answers "Playing seated?")
+    // (A / X answers "Playing seated?"; round 8 integration: while it asks for the hand A / X does nothing:
+    // a hold skipped the question silently and the hand stayed unchosen)
+    if (this.step === READY_STEP) held = false;
     if (!held) {
       this._skipT = 0;
       this._skipArmed = true;
@@ -672,6 +690,10 @@ export class Warmup {
     if (this.dirty && this._safe) this._paint();
     this._place(dt, f.camera, game);
     this.skipMaterial.opacity = this.material.opacity;
+    // the nudge's bar pulses (~1.2 Hz) under the key line while the ready step waits for a trigger
+    const nudge = this.readyNudge && this.step === READY_STEP && this.readyPhase === 'hand' && this._shown.nudge;
+    this.nudgeBar.visible = nudge;
+    if (nudge) this.nudgeMaterial.opacity = this.material.opacity * (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(this.stepTime * Math.PI * 2.4)));
   }
 
   // ------------------------------------------------------------ internals --
@@ -695,6 +717,7 @@ export class Warmup {
     this._lastActive = -1e9;
     const id = this.step;
     if (id === READY_STEP) this.readyPhase = 'hand';
+    this.readyNudge = false;
     if (id === 'done') {
       // (round 8) any step that ended without a real success: practise first
       this.practise = this.notDone.length > 0;
@@ -713,6 +736,10 @@ export class Warmup {
     if (eye > 0) this.eye = this.eye > 0 ? this.eye + (eye - this.eye) * (1 - Math.exp(-dt / WARMUP.eyeTau)) : eye;
     const r = this.readyPhase;
     if (r === 'hand') {
+      if (!this.readyNudge && this.stepTime >= WARMUP.readyNudgeS) {
+        this.readyNudge = true; // (no auto-advance: only the trigger can say which hand)
+        this.dirty = true;
+      }
       if (f.triggerHand && this.stepTime > 0.3) {
         this.readyHand = f.triggerHand === 'left' ? 'left' : 'right';
         this.ctxText.hand = this.readyHand;
@@ -879,6 +906,7 @@ export class Warmup {
     this._shown.phase = this.phase;
     this._shown.tip = tip;
     this._shown.ready = this.readyPhase;
+    this._shown.nudge = this.readyNudge;
     if (this.phase === 'success') this.phaseTime = 0; // the tick shows for successS from now
     const g = this.ctx;
     const { w: W, h: H } = WARMUP.canvas;
@@ -887,7 +915,7 @@ export class Warmup {
     const easy = this.lesson === 'easy';
     const ready = id === READY_STEP;
     const sid = this.passed ? (this.passReason === 'forehands' ? 'backhand-passed' : 'passed') : easy && id === 'serve' ? 'serve-easy' : id;
-    const t = success ? successText(sid, this.detail) : ready ? readyText(this.readyPhase, { hand: this.readyHand, seated: !!this.seated }) : stepText(id, this.ctxText);
+    const t = success ? successText(sid, this.detail) : ready ? readyText(this.readyPhase, { hand: this.readyHand, seated: !!this.seated, nudge: this.readyNudge }) : stepText(id, this.ctxText);
     g.clearRect(0, 0, W, H);
     g.textBaseline = 'middle';
     // panel
@@ -907,7 +935,7 @@ export class Warmup {
     g.textAlign = 'left';
     g.font = `800 ${F.kicker}px ${FONT}`;
     g.fillStyle = ACCENT;
-    g.fillText(ready ? 'GET READY' : easy ? `QUICK START · ${n + 1} OF ${counted.length}` : n >= 0 ? `WARM-UP · STEP ${n + 1} OF ${counted.length}` : 'WARM-UP', x, 40);
+    g.fillText(ready ? 'GET READY' : easy ? `LESSON · ${n + 1} OF ${counted.length}` : n >= 0 ? `LESSON · STEP ${n + 1} OF ${counted.length}` : 'LESSON', x, 40);
     for (let k = 0; k < (ready ? 0 : counted.length); k++) {
       const done = this.completed.includes(counted[k]);
       const skipped = this.skipped.includes(counted[k]);
@@ -961,6 +989,13 @@ export class Warmup {
       for (const l of keys) {
         g.fillText(l, x, y, maxW);
         y += keyPx + 6;
+      }
+      if (ready) {
+        // the nudge bar sits just under the key line (canvas px -> the panel's metres)
+        const under = y - (keyPx + 6) + keyPx / 2 + 10;
+        const keyW = Math.min(maxW, Math.max(...keys.map((l) => g.measureText(l).width)));
+        this.nudgeBar.position.set(this._barX, this._panelH / 2 - (under / H) * this._panelH, 0.003);
+        this.nudgeBar.scale.set(Math.max(1e-4, (keyW / W) * WARMUP.width), 1, 1);
       }
       y += 62 - (keyPx + 6);
       // body lines that fit above the footer (the end card's first choice)
@@ -1023,7 +1058,7 @@ export class Warmup {
       // (round 8) Easy offers the skip once you have missed a few (it works all along); the ready step's confirm lines have none
       let foot = success ? 'Next step coming up…' : 'Hold A / X to skip this step   ·   B / Y  menu';
       if (!success && ready) foot = this.readyPhase === 'hand' ? 'B / Y  menu' : '';
-      else if (!success && easy && !this.offerSkip) foot = 'B / Y  menu';
+      else if (!success && easy && !this.offerSkip) foot = 'Hold B / Y  menu'; // (round 8 integration: mid-point a short press is ignored)
       else if (!success && easy) {
         g.font = `800 ${F.footer}px ${FONT}`;
         g.fillStyle = ACCENT;
@@ -1038,6 +1073,7 @@ export class Warmup {
     this.material.dispose();
     this.mesh.geometry.dispose();
     this.skipMaterial.dispose();
+    this.nudgeMaterial.dispose();
     this.skipBar.geometry.dispose();
   }
 }

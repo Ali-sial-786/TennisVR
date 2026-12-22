@@ -148,7 +148,7 @@
 // is lifted (or lowered) to a standard eye height at each spawn, as Seated
 // does; `floorAdjusted` says so (main.js tells the player once).
 import * as THREE from 'three';
-import { Locomotion, wrapAngle, yawFromQuaternion, sCurve, sAt, courtYaw, SPRINT_LOCOMOTION } from '../player/locomotion.js';
+import { Locomotion, wrapAngle, yawFromQuaternion, sCurve, sAt, courtYawInto, SPRINT_LOCOMOTION } from '../player/locomotion.js';
 import { GAME } from './game.js';
 import { NEAR, FAR, COURT } from '../core/constants.js';
 import { TwoHandGrip } from '../player/twoHand.js';
@@ -300,6 +300,12 @@ export class HumanShell {
     this.hand = settings.hand === 'left' ? 'left' : 'right';
     this.moveDir = moveDirOf(settings.moveDir);
     this._courtYaw = NaN; // the court's forward for the stick (courtYaw's hysteresis)
+    // (round 8 integration) the rig's yaw less the court yaw the last spawn faced you to (its target:
+    // toward the net), so the court axis is the court's whatever way you stand in your room; only
+    // turns since (snaps, smooth turns) move it
+    this._courtRef = 0;
+    this._courtSt = new Float64Array([0, NaN, 0]);
+    this.setupKnown = true; // main.js: false while the ready step asks for the hand and the stance (no room check)
     this.recover = settings.recover === true;
     this.seated = settings.stance === 'seated';
     this.eyeHeight = settings.eyeHeight > 0 ? settings.eyeHeight : 0; // measured standing eye height (0: SEATED_EYE)
@@ -369,10 +375,10 @@ export class HumanShell {
   applySettings(s) {
     if (s.hand !== undefined) this.hand = s.hand === 'left' ? 'left' : 'right';
     const L = this.loco.settings;
-    if (s.moveSpeed !== undefined) L.moveSpeed = s.moveSpeed;
+    if (s.moveSpeed !== undefined && !this.sprintLegs) L.moveSpeed = s.moveSpeed;
     if (s.turnMode !== undefined) L.turnMode = s.turnMode;
     if (s.snapDeg !== undefined) L.snapDeg = s.snapDeg;
-    if (s.moveDir !== undefined) this.moveDir = moveDirOf(s.moveDir);
+    if (s.moveDir !== undefined && !this.sprintLegs) this.moveDir = moveDirOf(s.moveDir); // (the robot's legs stay its own)
     if (s.recover !== undefined) this.recover = s.recover === true;
     if (s.stance !== undefined) {
       this.seated = s.stance === 'seated';
@@ -413,6 +419,7 @@ export class HumanShell {
   useSprintLegs() {
     Object.assign(this.loco.settings, SPRINT_LOCOMOTION);
     this.moveDir = 'head';
+    this.sprintLegs = true; // (round 8 integration: kept whatever the settings say later: applySettings)
   }
 
   // Is the point waiting for you to step back to the middle of your space (ROOM)?
@@ -451,8 +458,12 @@ export class HumanShell {
     li.headLocal = xr.head.position;
     // the stick's forward: the head's look, or the off-hand controller's point
     if (this.moveDir === 'court') {
-      this._courtYaw = courtYaw(this.rig.rotation.y, this._courtYaw);
-      li.moveYaw = this._courtYaw;
+      const cy = this._courtSt; // [rig yaw, the court yaw (kept), the spawn's reference] (courtYawInto: nothing boxed)
+      cy[0] = this.rig.rotation.y;
+      cy[2] = this._courtRef;
+      courtYawInto(cy);
+      this._courtYaw = cy[1];
+      li.moveYaw = cy[1];
     } else li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
     // a glide while the stick is idle: Auto-move (Easy), or on Assisted the
     // recovery after your shot or the side-step toward the opponent's ball
@@ -471,7 +482,11 @@ export class HumanShell {
     if (this._headOk && A0.mode === 'carry' && A0.kind === 'carry') A0.own += (hax - this._lastHead.x) * A0.ux + (haz - this._lastHead.z) * A0.uz;
     this._roomStep(dt, game);
     if (!locked) {
-      if (auto) {
+      if (auto && (game.paused || this.menuOpen)) {
+        // (round 8 integration) the game held (the menu, a card, a room check): its clock stands still, so
+        // a glide planned on it must not go on carrying you (it ran on at its planned speed)
+        drift = false;
+      } else if (auto) {
         drift = this._autoMove(game, dt, deliberate);
         // while it carries you, a small tilt is not you taking over
         if (drift && !deliberate) li.move = NO_STICK;
@@ -771,6 +786,7 @@ export class HumanShell {
     const dx = A.sx - h.x - A.wx * hb - A.wax * ha;
     const dz = A.sz - h.z - A.wz * hb - A.waz * ha;
     const d0 = Math.sqrt(dx * dx + dz * dz);
+    if (A.mode === 'blink') this._clearBlink(); // (a new plan mid-blink: the view comes back first)
     A.mode = 'none';
     A.then = 'none';
     A.on = false;
@@ -818,6 +834,9 @@ export class HumanShell {
   _startRecover(game) {
     const A = this._auto;
     const R = AUTO_MOVE.recover;
+    // (round 8 integration) the blink style: no recovery blink (a second dark moment while your ball is
+    // in flight); the carry blink for the opponent's ball places you anyway
+    if (this.autoMoveStyle === 'blink') return;
     const h = this.loco.headWorld(_h3);
     const tz = h.z < RECOVER.netZ ? h.z : COURT.halfLength + RECOVER.depth;
     const dx = -h.x;
@@ -833,10 +852,6 @@ export class HumanShell {
     A.kind = 'recover';
     A.started = false;
     A.wx = A.wz = A.wax = A.waz = 0;
-    if (this.autoMoveStyle === 'blink') {
-      this._startBlink(A.ux * d, A.uz * d, 'recover');
-      return;
-    }
     A.T = planMove(this._plan, d, 0, R.speed, R.accel, R.jerk);
     A.t0 = game.time;
     A.mode = 'recover';
@@ -938,6 +953,14 @@ export class HumanShell {
     return false;
   }
 
+  // (round 8 integration) a blink left before its move (stopped, locked, the
+  // stick, a new plan): the view comes back. Before this the fade stayed dark
+  // until the next blink or spawn (the menu under it, for as long as it was open).
+  _clearBlink() {
+    const f = this.fade;
+    if (f && f.blinking && f.blinkIn) f.blinkIn(AUTO_MOVE.blinkIn);
+  }
+
   // The carry or recovery is over (arrived: before the ball; a carry a swing
   // or the end of the point stopped is late).
   _autoEnd(arrived) {
@@ -958,6 +981,7 @@ export class HumanShell {
   // Auto-move off, locked or another glide taking over: forget the plan (Locomotion eases out).
   _autoStop() {
     const A = this._auto;
+    if (A.mode === 'blink') this._clearBlink(); // (round 8 integration: never left dark)
     A.started = false;
     A.mode = 'none';
     A.then = 'none';
@@ -1049,6 +1073,11 @@ export class HumanShell {
     const yaw = this.spawnYaw(req.yaw, !!req.recentre);
     this.lastSpawnTurn = wrapAngle(yaw - this.loco.headYawWorld());
     this.loco.teleport(req.position, yaw);
+    // (round 8 integration) the court's forward is the spawn's target (toward the net), not the rig's yaw
+    // (rig yaw = that yaw less your physical yaw in the room: stick forward was sideways or backwards)
+    this._courtRef = wrapAngle(this.rig.rotation.y - (Number.isFinite(req.yaw) ? req.yaw : yaw));
+    this._courtYaw = NaN;
+    this._courtSt[1] = NaN;
     // seated: lift the floor so the eyes are at a standing player's height
     // (re-measured at every spawn, so sitting up or slouching is followed);
     // standing with eyes at a height that can't be right (a wrong floor, or
@@ -1060,7 +1089,9 @@ export class HumanShell {
     this.floorAdjusted = this.seated ? 0 : lift;
     this.rig.position.y = lift;
     this._floorAgainstMeasured(eye, lift);
-    this._roomCheck();
+    // (round 8 integration) the room check only once the hand and the stance are known (not under the ready step's questions)
+    if (this.setupKnown) this._roomCheck();
+    else this.room.active = false;
     this.spawns++;
     game.spawnDone();
   }

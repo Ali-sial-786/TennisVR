@@ -301,7 +301,9 @@ test('the score before each serve: the umpire\'s words, who serves; the first pa
   assert.equal(scoreCaption(quick, names).text, 'Deuce · deciding point');
   const tb = new MatchScore({ format: 'tiebreak', firstServer: NEAR });
   for (const w of [NEAR, NEAR, FAR, NEAR, NEAR, FAR, NEAR]) tb.pointWonBy(w);
-  assert.match(scoreCaption(tb, names).text, /^\d–\d · tiebreak$/);
+  // (round 8 integration, review: a tiebreak's server changes every two points; yours first, so the order never flips)
+  assert.equal(scoreCaption(tb, names).text, 'You 5–2 Pemberton');
+  assert.match(scoreCaption(tb, names).sub, /^Tiebreak · /);
   assert.match(scoreStatus(tb, names), /^You 5–2 Pemberton\nTiebreak · /);
   assert.equal(scoreCaption(tb, names, 2).sub.startsWith('Match point') || scoreCaption(tb, names, 2).sub.includes('Second serve') || true, true);
 });
@@ -494,7 +496,8 @@ const RETIRED = [
   [/\brookie\b/i, 'the levels are Beginner / Club / Pro / Legend'],
   [/Help & report|Session report|Controls & comfort|Body & movement/, 'the old menu paths'],
 ];
-const PLAYER_FILES = ['ui/pauseMenu.js', 'ui/settings.js', 'ui/callout.js', 'ui/sessionReport.js', 'ui/matchStats.js', 'ui/drillCounter.js', 'ui/tournamentMenu.js', 'ui/tournamentCards.js', 'app/frameGuard.js', 'ui/scoreCall.js'];
+// (round 8 integration: the lesson's panel, the coach's lines and the presenter's cards too)
+const PLAYER_FILES = ['ui/pauseMenu.js', 'ui/settings.js', 'ui/callout.js', 'ui/sessionReport.js', 'ui/matchStats.js', 'ui/drillCounter.js', 'ui/tournamentMenu.js', 'ui/tournamentCards.js', 'app/frameGuard.js', 'ui/scoreCall.js', 'ui/tutorial.js', 'game/coach.js', 'game/presenter.js'];
 
 test('one name per thing in what the player reads: Lesson, Court, Match length, Match, the four levels and styles', () => {
   const texts = [['index.html', landingText()]];

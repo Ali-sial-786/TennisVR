@@ -70,7 +70,7 @@ export const FAKE_SCRIPT = Object.freeze([
   [1.2, 2.4, 'walk'],
   [2.8, 3.0, 'snapRight'],
   [3.5, 3.7, 'snapLeft'],
-  [4.2, 4.3, 'menuOpen'],
+  [4.2, 4.7, 'menuOpen'], // (round 8 integration: held 0.5 s, as a player must mid-point: controllerWatch.js PAUSE_HOLD)
   [4.5, 5.3, 'aim', 'page:game'],
   [5.0, 5.1, 'click'],
   [5.4, 6.4, 'aim', 'surface'],
@@ -90,6 +90,8 @@ export const FAKE_SCRIPT = Object.freeze([
   [12.0, 12.1, 'click'],
   [12.6, 12.7, 'menuClose'],
 ]);
+
+const MENU_OPEN = FAKE_SCRIPT.find((st) => st[2] === 'menuOpen');
 
 export class FakeXR {
   // robot: RobotHuman; hand: racket hand; menuTarget: id of the item to click
@@ -118,6 +120,7 @@ export class FakeXR {
       },
     };
     this._done = new Set();
+    this._menuTries = 0;
     this.headPitch = 0;
     this.headYaw = 0;
   }
@@ -142,7 +145,15 @@ export class FakeXR {
 
   // Advance and return the frame for this tick. ctx: {game, shell, menu, pause}
   next(dt, { game, shell, menu, pause = null }) {
+    // (round 8 integration) the menu press, as a person makes it: mid-point B / Y must be held
+    // (controllerWatch.js PauseHold) and a press right after your own hit waits for its release, so
+    // until the menu is open the press is let go and made again (the prologue's clock waits, at most 20 times)
+    const t0 = this.time;
     this.time += dt;
+    if (menu && !menu.isOpen && t0 < MENU_OPEN[1] && this.time >= MENU_OPEN[1] && this._menuTries < 20) {
+      this._menuTries++;
+      this.time = MENU_OPEN[0] - 0.05;
+    }
     this.hand = game.hand;
     const robot = this.robot;
     const xr = robot.update(dt, game, shell);

@@ -84,6 +84,36 @@ export const MIN_HOLD = 0.45; // a queued caption waits at least this long befor
 const QUEUE_MAX = 3;
 export const WAIT_MAX = 2.5; // s a held call may wait before it is dropped (cards wait)
 
+// Round 8 integration: one slot, many producers, so every caption has a class
+// (docs/dev/reports/ui.md "The caption slot"):
+//   urgent  4  "Ready…", "Something went wrong", the Hawk-Eye prompt, the room's
+//              "Step back" while its hold lasts (force, or priority 'urgent')
+//   card    3  the match cards, the end screen, the practice summaries, the
+//              ball machine's "another round" prompt (they wait for you)
+//   call    2  point calls, GAME / SET / MATCH, the score caption, the serve
+//              hint and the toss prompt, the ball machine's instruction
+//   notice  1  advice and one-time notes: the coach's suggestion, the blink
+//              and stick notices, Graphics adjusted, Height set, Floor looks
+//              off, Racket looks tilted? (a `big` note unless told otherwise)
+// A newcomer of a higher class takes the slot after MIN_HOLD (a forced one at
+// once); a card or notice it cut comes back after it. One of the same
+// class cuts a call or a card after MIN_HOLD as before; a notice is never cut
+// by another notice. A lower class waits. Calls that waited WAIT_MAX s are
+// dropped (stale); cards and notices are never dropped, nor by clear() (a
+// notice: see clear). A notice shows for at least NOTICE.minS s or
+// NOTICE.perWord s a word, only between points (`quiet`), never during the
+// lesson (`lessonActive`), and at most one per gap between points (`gap`, a
+// key the presenter changes at each point's end: null, no such limit);
+// onDone runs once it has been up its whole time (a one-time flag is
+// cleared then, never when it is only queued). The slot ages on real time
+// (the presenter: whenever the pause menu is not open).
+export const CAPTION_CLASS = Object.freeze({ urgent: 4, card: 3, call: 2, notice: 1 });
+export const NOTICE = Object.freeze({ minS: 3, perWord: 0.35 });
+export function noticeSeconds(text, sub = '', seconds = 0) {
+  const words = `${text} ${sub}`.split(/\s+/).filter(Boolean).length;
+  return Math.max(seconds, NOTICE.minS, NOTICE.perWord * words);
+}
+
 const _head = new THREE.Vector3();
 
 export class Callout {
@@ -142,6 +172,11 @@ export class Callout {
     this.placed = false;
     this.vis = 0; // 0..1: faded out while held
     this.held = false; // the last update's hold
+    // (round 8 integration) the slot's rules (see CAPTION_CLASS): set by the presenter / main.js each frame
+    this.quiet = true; // between points: a notice may start
+    this.lessonActive = false; // the ready step or the lesson: no notice starts
+    this.gap = null; // the gap between points (a key; null: no one-notice-per-gap limit)
+    this._noticeGap = undefined; // the gap the last notice started in
     this.paints = 0; // canvas paints (each one is an upload)
   }
 
@@ -156,34 +191,81 @@ export class Callout {
   // now (round 8, the score before a serve): start at once if nothing is up
   // and nothing holds, else drop it (it never waits for a later moment, so
   // it is never painted, nor uploaded, later in a point). Returns false if dropped.
-  show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null, big = false, force = false, now = false } = {}) {
+  // priority (round 8 integration): 'urgent' | 'card' | 'call' | 'notice'
+  // (default: force urgent, a card card, a big note notice, else call);
+  // onDone: called once the caption has been up its whole time.
+  show(text, { sub = '', color = '#ffffff', seconds = 1.6, small = false, note = false, card = null, big = false, force = false, now = false, priority = '', onDone = null } = {}) {
     const hint = !!this.hintText && String(text) === this.hintText;
-    const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: Math.max(0.5, seconds), note: !!(small || note || big), big: !!big && !hint, force: !!force, card, waits: !!(card && !card.transient), hint, waited: 0 };
+    const cls = CAPTION_CLASS[priority] || (force ? CAPTION_CLASS.urgent : card ? CAPTION_CLASS.card : big && !hint ? CAPTION_CLASS.notice : CAPTION_CLASS.call);
+    const notice = cls === CAPTION_CLASS.notice;
+    const item = { text: String(text), sub: sub ? String(sub) : '', color, seconds: notice ? noticeSeconds(text, sub, seconds) : Math.max(0.5, seconds), note: !!(small || note || big), big: !!big && !hint, force: !!force, card, waits: !!(card && !card.transient) || notice, hint, waited: 0, cls, onDone, cut: false };
     if (now) {
       if (this.current || this.held || this.queue.length) return false;
       this._start(item);
       return true;
     }
     if (item.force) {
-      this.queue.length = 0;
+      // at once (a card or notice up comes back after it; waiting calls are stale now)
+      this._requeueCurrent();
+      for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].cls === CAPTION_CLASS.call) this.queue.splice(i, 1);
       this._start(item);
-      return;
+      return true;
     }
     if (!this.current) {
       // nothing up: start now unless the last frame said to hold (then the
-      // next safe update starts it)
-      if (this.held || this.queue.length) this.queue.push(item);
+      // next safe update starts it), or something waits, or it may not start yet
+      if (this.held || this.queue.length || !this._may(item)) this._enqueue(item);
       else this._start(item);
-      return;
+      return true;
     }
     // same text again (e.g. repeated 'FAULT'): just restart it
     if (this.current.text === item.text && this.current.sub === item.sub && this.queue.length === 0) {
-      this.age = Math.min(this.age, IN_T);
-      this.current.seconds = item.seconds;
-      return;
+      if (!notice) this.age = Math.min(this.age, IN_T);
+      this.current.seconds = Math.max(item.seconds, notice ? this.current.seconds : 0);
+      return true;
     }
-    if (this.queue.length >= QUEUE_MAX) this.queue.shift();
-    this.queue.push(item);
+    if (notice && this.pending(item.text)) return true; // (already waiting: never twice)
+    this._enqueue(item);
+    return true;
+  }
+
+  // Is a caption with this text up or waiting?
+  pending(text) {
+    const t = String(text);
+    return (!!this.current && this.current.text === t) || this.queue.some((q) => q.text === t);
+  }
+
+  // In the queue by class (higher first; in order within a class); calls beyond QUEUE_MAX: the oldest goes.
+  _enqueue(item, front = false) {
+    let i = this.queue.findIndex((q) => (front ? q.cls <= item.cls : q.cls < item.cls));
+    if (i < 0) i = this.queue.length;
+    this.queue.splice(i, 0, item);
+    let calls = 0;
+    for (const q of this.queue) if (q.cls === CAPTION_CLASS.call) calls++;
+    if (calls > QUEUE_MAX) this.queue.splice(this.queue.findIndex((q) => q.cls === CAPTION_CLASS.call), 1);
+  }
+
+  // May this item start now (a notice: between points, not in the lesson, one a gap)?
+  _may(item, hold = this.held) {
+    if (item.force) return true;
+    if (hold) return false;
+    if (item.cls !== CAPTION_CLASS.notice) return true;
+    return this.quiet && !this.lessonActive && (this.gap === null || this.gap !== this._noticeGap);
+  }
+
+  // The first item in the queue that may start now (-1: none).
+  _nextIndex(hold) {
+    for (let i = 0; i < this.queue.length; i++) if (this._may(this.queue[i], hold)) return i;
+    return -1;
+  }
+
+  // The current card or notice, cut by a higher class: back in the queue (from its start).
+  _requeueCurrent() {
+    const cur = this.current;
+    if (!cur) return;
+    cur.cut = true;
+    if (cur.waits && !cur.dismissed) this._enqueue({ ...cur, waited: 0, cut: false }, true); // (first of its class again)
+    this.current = null;
   }
 
   // A different serve hint (the Play style changed): repainted now, from a
@@ -199,8 +281,14 @@ export class Callout {
     return true;
   }
 
-  clear() {
+  // Everything goes, except the notices (round 8 integration: never lost; the
+  // one up starts again later). all: the notices too (a session's end).
+  clear(all = false) {
+    const keep = all ? [] : this.queue.filter((q) => q.cls === CAPTION_CLASS.notice);
+    const cur = this.current;
+    if (!all && cur && cur.cls === CAPTION_CLASS.notice && !cur.dismissed) keep.unshift({ ...cur, waited: 0, cut: false });
     this.queue.length = 0;
+    for (const q of keep) this.queue.push(q);
     this.current = null;
     this.object3D.visible = false;
     this.vis = 0;
@@ -212,6 +300,7 @@ export class Callout {
     for (let i = this.queue.length - 1; i >= 0; i--) if (text !== null && this.queue[i].text === text) this.queue.splice(i, 1);
     const cur = this.current;
     if (!cur || (text !== null && cur.text !== text)) return;
+    cur.dismissed = true; // (not "done": its onDone does not run)
     this.age = Math.max(this.age, cur.seconds - OUT_T);
   }
 
@@ -222,6 +311,7 @@ export class Callout {
   _start(item) {
     this.current = item;
     this.age = 0;
+    if (item.cls === CAPTION_CLASS.notice) this._noticeGap = this.gap;
     const card = !!item.card;
     const final = card && item.card.kind === 'final';
     // a card that paints itself on the end screen's canvas (round 7: the
@@ -292,33 +382,49 @@ export class Callout {
   update(dt, camera, hold = false) {
     if (this.current && this.current.force) hold = false; // ("Ready…": shown while the game waits)
     this.held = hold;
-    // waiting calls go stale (cards and notes wait for their moment)
+    // waiting calls go stale (held, or behind a higher class; cards and notices wait for their moment)
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const q = this.queue[i];
-      if (hold) q.waited += dt;
+      if (hold || (this.current && this.current.cls > q.cls)) q.waited += dt;
       if (!q.waits && !q.note && q.waited > WAIT_MAX) this.queue.splice(i, 1);
     }
     if (!this.current) {
-      if (hold || !this.queue.length) {
+      const j = this._nextIndex(hold);
+      if (j < 0) {
         this.object3D.visible = false;
         return;
       }
-      this._start(this.queue.shift());
+      this._start(this.queue.splice(j, 1)[0]);
     }
-    const cur = this.current;
+    let cur = this.current;
     this.vis = hold ? Math.max(0, this.vis - dt * 8) : Math.min(1, this.vis + dt * 6);
     if (hold) {
       cur.waited += dt;
       if (!cur.waits && !cur.note && cur.waited > WAIT_MAX) this.age = cur.seconds; // stale: drop it
     } else this.age += dt;
 
-    // a waiting caption cuts the current one short (but never before MIN_HOLD)
-    if (this.queue.length && this.age < cur.seconds - OUT_T && this.age >= MIN_HOLD) {
+    const j = this._nextIndex(hold);
+    const nx = j >= 0 ? this.queue[j] : null;
+    if (nx && nx.cls > cur.cls && (nx.force || this.age >= MIN_HOLD)) {
+      // a higher class takes the slot now (the card or notice it cut comes back after it)
+      this.queue.splice(j, 1);
+      this._requeueCurrent();
+      this._start(nx);
+      cur = nx;
+    } else if (nx && nx.cls === cur.cls && cur.cls !== CAPTION_CLASS.notice && this.age < cur.seconds - OUT_T && this.age >= MIN_HOLD) {
+      // one of its class cuts it short (but never before MIN_HOLD; a notice is never cut by a notice)
       this.age = Math.max(this.age, cur.seconds - OUT_T);
+      cur.cut = true;
     }
     if (this.age >= cur.seconds) {
       this.current = null;
-      const next = !hold && this.queue.shift();
+      if (!cur.cut && !cur.dismissed && cur.onDone) {
+        const f = cur.onDone;
+        cur.onDone = null;
+        f();
+      }
+      const k = this._nextIndex(hold);
+      const next = k >= 0 ? this.queue.splice(k, 1)[0] : null;
       if (next) this._start(next);
       else {
         this.object3D.visible = false;
@@ -816,9 +922,11 @@ function finalLayout(card) {
   const headY = factsY + 50;
   const rowsY = headY + 46; // the first row's centre
   const n = (card.rows || []).length;
-  const actionsY = rowsY - F.rowH / 2 + n * F.rowH + 14;
+  // (round 8 integration) card.advice: the coach's suggestion at match point, a line above the actions
+  const adviceY = rowsY - F.rowH / 2 + n * F.rowH + 14 + 26;
+  const actionsY = rowsY - F.rowH / 2 + n * F.rowH + 14 + (card.advice ? 60 : 0);
   const h = actionsY + (card.actions && card.actions.length ? actionsBlockH(card.actions, card.tourLines ? TOUR_FINAL.actionsH : F.actionsH) + 18 : 0);
-  return { scoreY, factsY, headY, rowsY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
+  return { scoreY, factsY, headY, rowsY, adviceY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
 }
 export const finalHeight = (card) => finalLayout(card).h;
 
@@ -938,6 +1046,11 @@ function paintFinal(g, card) {
   fitDraw(g, 'MATCH STATS', Wf / 2, L.headY, 260, 'center');
   paintCompareRows(g, card.rows || [], { x0, x1, y: L.rowsY, rowH: F.rowH, label: FS.label, value: FS.value, bar: 7, barMax: 300, gap: 16 });
 
+  if (card.advice) {
+    g.font = `800 ${FS.facts}px ${FONT}`;
+    g.fillStyle = COLORS.accent;
+    fitDraw(g, String(card.advice), Wf / 2, L.adviceY, Wf - 80, 'center');
+  }
   // the actions waiting for you
   const acts = card.actions || [];
   if (acts.length) {

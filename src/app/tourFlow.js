@@ -28,6 +28,16 @@
 //     serve anyway; when the opponent serves first the game is held until
 //     then), gone at once for a player who knows it; the first match in a
 //     format (any match, tournament or not) explains the format.
+//     Round 8 integration: since round 8 every ordinary match's card is this
+//     panel; it holds the game (the opponent serving first) only for a
+//     tournament match or a format it explains, as round 7 did (else it goes
+//     with the opponent's toss). You serve first in a format new to you (the
+//     match after the lesson, a new tournament format, a Match length change:
+//     main.js), so the hold is left to ?server=far and a tournament match
+//     whose coin toss gives the opponent the serve. Every held card carries
+//     its primary chip ("Trigger or A / X  Play"), and the hold belongs to the
+//     match it was shown for: a restart, a new mode or another game (tick),
+//     a menu row that starts one, the lesson or a session's end let it go.
 //
 // deps: {
 //   game(), xr()                    the game on, and whether it is the headset's
@@ -79,6 +89,7 @@ export class TourFlow {
     this.result = null; // {game, res}: the result kept for that game
     this.panel = null; // the card waiting for A / X (shown again while the game is held)
     this.serveFirst = false; // (round 8) the next match is the first after the lesson: you serve first (main.js)
+    this._introOf = null; // (round 8 integration) the match the pre-match card was shown for: {game, score}
   }
 
   // ------------------------------------------------------------ queries --
@@ -224,9 +235,11 @@ export class TourFlow {
   // menu is closed if it timed out or something cleared it).
   tick() {
     if (this.await === 'intro') {
-      // the pre-match card goes with your toss (or the first serve, however it starts)
+      // the pre-match card goes with your toss (or the first serve, however it starts), and with its
+      // match: a restart (a new score), a new mode or another game (round 8 integration)
       const g = this.d.game();
-      if (!g || (g.state !== 'ready' && g.state !== 'setup')) {
+      const of = this._introOf;
+      if (!g || (g.state !== 'ready' && g.state !== 'setup') || g.mode !== 'match' || (of && (of.game !== g || of.score !== g.score))) {
         this._release(true);
         return false;
       }
@@ -255,10 +268,12 @@ export class TourFlow {
     }
     if (!card) return null;
     if (explain) this.d.markFormat(fmt);
-    // (you serve first: the game waits for your toss anyway; the opponent: held until you are ready)
-    this.hold = g.server !== NEAR;
+    // (you serve first: the game waits for your toss anyway; the opponent: held until you are ready,
+    // a tournament match's card or a format explained; an ordinary match's goes with the toss: round 8 integration)
+    this.hold = g.server !== NEAR && (own || explain);
     this.await = 'intro';
     this.panel = card;
+    this._introOf = { game: g, score: g.score };
     return card;
   }
 

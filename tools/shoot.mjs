@@ -409,7 +409,7 @@ const SCENARIOS = {
       code: 'ESKA-Z519',
       status: 'Code ESKA-Z519 · 14 min · points 9–5',
       rows: ['SERVE  14 tosses (trigger 12, grip 2) · hit 12 · unhit 2 · blocked 0', 'RETURNS  hit 31 of 35 · missed: no swing 1, slow 0, early 1, late 2 (120 ms), far 0', 'AUTO-MOVE  38 carries · arrived 95 % · 1.4 m · brakes 2 · stick 0', 'PADS  L touch-plus · R touch-plus · rest .02/.00 · lost 3 · EYES 1.62 m', 'FRAMES  90 Hz · late 1 % · CPU 9 ms · Q', 'RACKET  40° up when ready · grip/ray 12°', 'ERRORS  none', 'COACH  60 ms late · zone 1.2× · pace 0.9×'],
-      tryLine: 'Try: Looking good! Next: a Club opponent.',
+      tryLine: 'Try: Looking good! Try the next opponent up.',
       gfx: 'GRAPHICS  Q · 90 Hz asked · projection 3456x1920 · MSAA 4 on tile · fov 0.5 · depth out',
       summary: [['Points won', '9–5'], ['Serves in', '12 of 14'], ['Longest rally', '6 shots'], ['Fastest serve', '96 km/h'], ['Clean hits', '31 of 35'], ['Frame rate', 'Smooth', 'good']],
       headline: '14 min this session',
@@ -1592,28 +1592,39 @@ const SCENARIOS = {
     await flat('tour-5c-tournament-page-in-match-flat', 'menu');
     const tp = await page.evaluate(() => window.__tvr.menu.items.map((i) => `${i.id}:${i.label}`));
     if (!/^tour:back:Back to the match$/.test(tp[0])) failures.push(`tournament: the Tournament page mid-match ${tp.join(', ')}`);
-    await page.evaluate(() => {
+    // (round 8 integration) an armed row reverts after CONFIRM_S s of wall time, which a slow software-GL
+    // machine can spend before a later evaluate reads it: the confirm's clock is frozen while it is checked
+    // and shot (and the row read in the same evaluate as the click), then given back
+    const rc = await page.evaluate(() => {
       const t = window.__tvr;
+      const n0 = t.pause.now();
+      window.__shootPauseNow = t.pause.now;
+      t.pause.now = () => n0;
       t.onMenuAction('tour:restart');
       const i = t.menu.items.findIndex((it) => it.id === 'tour:restart');
       if (i >= 0) t.menu._setHover(i, 0);
+      return { row: t.menu.items.find((it) => it.id === 'tour:restart').label, same: t.game.opts.tourKey };
     });
     await page.waitForTimeout(300);
     await shot(page, 'tour-5d-restart-confirm');
     await flat('tour-5d-restart-confirm-flat', 'menu');
-    const rc = await page.evaluate(() => ({ row: window.__tvr.menu.items.find((it) => it.id === 'tour:restart').label, same: window.__tvr.game.opts.tourKey }));
     if (rc.row !== 'Restart? Press again to confirm') failures.push(`tournament: the restart row ${JSON.stringify(rc)}`);
     // Length (this match) mid-match asks first too
-    await page.evaluate(() => {
+    const lc = await page.evaluate(() => {
       const t = window.__tvr;
       t.pause.go('game');
       t.onMenuAction('matchLength', 1);
       const i = t.menu.items.findIndex((it) => it.id === 'matchLength');
       if (i >= 0) t.menu._setHover(i, 0);
+      return { ...t.menu.items.find((it) => it.id === 'matchLength') };
     });
     await page.waitForTimeout(300);
     await flat('tour-5e-length-confirm-flat', 'menu');
-    const lc = await page.evaluate(() => window.__tvr.menu.items.find((it) => it.id === 'matchLength'));
+    await page.evaluate(() => {
+      // (the confirm's clock back: see the restart row above)
+      if (window.__shootPauseNow) window.__tvr.pause.now = window.__shootPauseNow;
+      window.__tvr.pause.armed = null;
+    });
     if (!/^Again to restart$/.test(lc.label) || lc.tone !== 'danger') failures.push(`tournament: the Length row mid-match ${JSON.stringify(lc)}`);
     // Sound & display: Time (this match), the light in use
     await page.evaluate(() => {

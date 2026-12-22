@@ -402,10 +402,13 @@ export function recordSession(base, start, report) {
 // depth, so render-to-texture is used: 'tile-forced' ("MSAA 4 on tile
 // (forced)"). The compositor loses depth-aided reprojection, which only
 // matters for frames it has to make up. Without the extension no layer gets
-// render-to-texture: MSAA is dropped for the session instead of a blit
-// every frame ('off-forced': "blit -> no MSAA"). ?msaa=tile forces the
-// first, ?msaa=off the second, ?msaa=blit leaves three alone (A / B on a
-// headset).
+// render-to-texture, and 'auto' leaves three's default alone: the blit with
+// its MSAA ('blit' / 'blit-depth': "MSAA 4 blit (no extension)"). Round 8
+// integration: such a browser is desktop-class (PC VR, the emulator), where
+// the blit is affordable and an aliased image is not acceptable; Quest's has
+// the extension and keeps the forced on-tile path above. ?msaa=tile forces
+// the tile (on a layer without depth), ?msaa=off drops MSAA ('off-forced'),
+// ?msaa=blit leaves three alone (A / B on a headset).
 //   info: {projection (createProjectionLayer exists), samples (three's: 4 /
 //   0), ignoreDepthValues (the layer's, undefined: none), rtt (the
 //   extension)}, mode: 'auto' | 'tile' | 'blit' | 'off'.
@@ -429,16 +432,17 @@ export function msaaPlan(info, mode = 'auto') {
     out.label = out.path === 'tile' ? `MSAA ${samples} on tile` : `MSAA ${samples} blit${depth ? ' (depth)' : ''}`;
     return out;
   }
-  if (m === 'off' || (!info.rtt && m === 'auto')) {
-    out.plan = out.path === 'tile' && m === 'auto' ? 'tile' : 'off-forced';
-    if (out.plan === 'tile') {
-      out.label = `MSAA ${samples} on tile`;
-      return out;
-    }
+  if (m === 'off') {
+    out.plan = 'off-forced';
     out.samples = 0;
     out.stripDepth = depth;
     out.noDepthResolve = true;
-    out.label = m === 'off' ? 'MSAA off (?msaa=off)' : 'blit → no MSAA';
+    out.label = 'MSAA off (?msaa=off)';
+    return out;
+  }
+  if (!info.rtt && m === 'auto') {
+    // (round 8 integration) no extension: a desktop-class browser; three's blit, MSAA kept
+    out.label = `MSAA ${samples} blit (no extension)`;
     return out;
   }
   // 'auto' with the extension, or 'tile'

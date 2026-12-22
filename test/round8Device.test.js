@@ -316,9 +316,15 @@ test('5. MSAA: which path three r187 takes, and the plan for the costly one', ()
   // the layer wants depth: three blits (colour and depth) every frame; auto forces the tile
   r = p({ projection: true, samples: 4, ignoreDepthValues: false, rtt: true });
   assert.deepEqual([r.path, r.plan, r.label, r.stripDepth, r.noDepthResolve, r.samples], ['blit-depth', 'tile-forced', 'MSAA 4 on tile (forced)', true, true, 4]);
-  // no extension (the emulator): MSAA off for the session instead of a blit every frame
+  // no extension (a desktop-class browser: PC VR, the emulator): three's blit with its MSAA, untouched
+  // (round 8 integration: it was 'off-forced', an aliased image; Quest has the extension and keeps the tile)
   r = p({ projection: true, samples: 4, ignoreDepthValues: false, rtt: false });
-  assert.deepEqual([r.path, r.plan, r.label, r.samples], ['blit-depth', 'off-forced', 'blit → no MSAA', 0]);
+  assert.deepEqual([r.path, r.plan, r.label, r.samples, r.stripDepth, r.noDepthResolve], ['blit-depth', 'blit-depth', 'MSAA 4 blit (no extension)', 4, false, false]);
+  r = p({ projection: true, samples: 4, ignoreDepthValues: true, rtt: false });
+  assert.deepEqual([r.path, r.plan, r.samples], ['blit', 'blit', 4]);
+  // ?msaa=off still drops it there
+  r = p({ projection: true, samples: 4, ignoreDepthValues: false, rtt: false }, 'off');
+  assert.deepEqual([r.plan, r.samples, r.label], ['off-forced', 0, 'MSAA off (?msaa=off)']);
   // ?msaa=blit leaves three alone (the A / B), ?msaa=off drops it, ?msaa=tile forces it
   r = p({ projection: true, samples: 4, ignoreDepthValues: false, rtt: true }, 'blit');
   assert.deepEqual([r.plan, r.stripDepth, r.noDepthResolve, r.samples], ['blit-depth', false, false, 4]);
@@ -552,7 +558,8 @@ test('14. the racket mount: tilt -30 by default (within 10 degrees of -25), the 
   assert.equal(SETTING_OPTIONS.gripPitchDeg.min, -50);
   assert.equal(ALIGN_LIMITS.pitchMin, -50);
   assert.match(MAIN, /Racket looks tilted\?/);
-  assert.match(MAIN, /Menu › Settings › Racket setup › Align to my hand/);
+  // (round 8 integration: "B / Y › …" like the lesson's tips; test/round8Paths.test.js walks every such path through the real menu)
+  assert.match(MAIN, /B \/ Y › Settings › Racket setup › Align to my hand/);
 });
 
 // ------------------------------------------------------------ 15. audio --

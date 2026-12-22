@@ -63,16 +63,25 @@ see [Play style](#play-style).
 
 | Do this | To |
 | --- | --- |
-| Off-hand thumbstick | Move around the court, relative to where you look (a full tilt is a sprint of about 6.5 m/s) |
+| Off-hand thumbstick | Move around the court: forward is toward the net and sideways along the baseline, whatever you look at (*Move toward: Court*, the default; *Head* moves where you look, *Hand* where the off-hand controller points: B / Y › Settings › Controls › Move toward). A full tilt is 4 m/s, reached in about 0.1 s (*Move speed* under Controls › Movement & comfort goes up to about 6.5). On Easy and Assisted, Auto-move takes you to the ball with a quick blink by default (*Auto-move: On (blink)*; *On (glide)* or *Off* on the menu's first page) |
 | Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
-| Serve | The ball sits in your off hand. On *Easy*, press either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, green while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
-| B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
+| Serve | The ball sits in your off hand. On *Easy*, press either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, lit up (green) while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
+| B / Y | Pause menu. Between points a press opens it; with a ball in play hold it 0.3 s (a squeeze in a hard swing cannot stop the point; a short press then is ignored, and the game says once "Hold B / Y for the menu"). On Easy your serve's float before you hit it counts as between points. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
+| Trigger (either hand) | The OK of any card that waits for you (the match card, the end screen, the ball machine's round, the tournament's draw and trophy): its first chip says "Trigger or A / X". Never with a ball in play, and only once the card has been up 0.6 s (1.5 s on the end screen, where a trigger meant for a serve is likely) |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play, nor during the lesson before its last card (players told to use a stick press it down) |
-| A / X | Re-centre to your spot, or skip the wait after a point; in the lesson, hold it for 0.8 s to skip the step (a bar fills along the panel's bottom; a tap does nothing); after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it; during the replay, it skips to the verdict |
+| A / X | Re-centre to your spot, or skip the wait after a point; in the lesson, hold it for 0.8 s to skip the step (a bar fills along the panel's bottom; a tap does nothing); after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it (on Easy hold it 0.5 s: a tap skips the wait, as ever); during the replay, it skips to the verdict |
 | Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 | Off hand on the racket handle (*Backhand: Two-handed*) | A two-handed backhand: put the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
+
+**Ready?** The first time you enter VR (and until a racket hand has been
+chosen), a card asks you to *pull the trigger of the hand holding your
+racket*: that trigger sets the racket hand, and no racket is drawn before it.
+Either hand is fine; if no trigger comes for 20 s the card says so and its
+line pulses (it never guesses). If your eyes are lower than 1.35 m it also
+asks *Playing seated?* (trigger: yes; A / X: no). Then the lesson starts
+(Help › Lesson runs it again), and in the first match you serve first.
 
 Left-handed players set *Racket hand: Left* (B / Y › Settings › Controls,
 or the landing page's *Left-handed* switch) and every hand role swaps (the
@@ -123,7 +132,7 @@ and a first-timer's swing is far rougher than anything we had tested with.
   turns it off, says how it moves you (*On (blink)*, the default, or *On
   (glide)*), and on Assisted turns it on for Assisted too.
 - *Cues:* the ring where the ball will bounce; the ball warms as it comes
-  and turns **green** when it is time to swing.
+  and lights up (**green**) when it is time to swing.
 - The Beginner's serve is slower (about 60 km/h) and comes to that
   comfortable spot.
 
@@ -159,7 +168,7 @@ play and moves its help toward you, within fixed bounds
 (`src/game/coach.js`, `docs/dev/reports/coach-and-drills.md`):
 
 - *Timing*: if you swing consistently late (or early), Easy's hit window
-  and the green "swing now" cue move toward you, up to 150 ms (from the
+  and the "swing now" cue (the ball lighting up) move toward you, up to 150 ms (from the
   median of your last 12 swings).
 - *Reach*: if you meet fewer than 3 balls in 4, the zone that counts as a
   hit grows a step at a time, up to 1.35×; it shrinks back once you meet
@@ -201,13 +210,19 @@ of three steps, about half a minute when it goes well and never more than
 ~85 s, each moving on by itself:
 
 1. **Press either trigger**: the ball floats; swing at it.
-2. **Swing when it's green**: your partner feeds, the game walks you to the
+2. **Swing when it lights up (green)**: your partner feeds, the game walks you to the
    ball.
 3. **That's it**: B / Y or a stick click opens the menu (Play style and
    Auto-move are there); the off-hand stick walks you, if you want to.
 
-Each step passes for real, after four failed tries, or by itself (30 s,
-35 s, 12 s). The panel's key line ("Press either trigger") is 1.6° tall.
+Each step passes for real. While you are trying (a toss or a swing in the
+last 8 s) a step never times out: after four misses a tip shows (a new one
+at each miss) and *Hold A / X to skip* is offered; after twelve it lets you
+go on. A player doing nothing moves on after 30 s, 35 s and 12 s. A lesson
+in which a step ended without a real success ends on the ball machine
+(*Let's practise a few more first*: slow forehands), whose round card then
+offers your match (trigger) or another round (A / X). The panel's key line
+("Press either trigger") is 1.6° tall.
 "Seen" is remembered per lesson version (`tennisvr.warmup` holds e.g.
 `classic-1,easy-1`): a player who finished the older lesson still gets the
 Easy one once.
@@ -237,7 +252,7 @@ Racket setup › *Align to my hand* is; after four it lets you go on ("Let's
 move on"), and a step that nothing happens in moves on by itself (move and
 turn after 40 s, the first and last cards after 25 and 20 s): it can never
 hold you up. On Easy the words follow Easy (press the trigger, it floats,
-swing when it turns green), and on the backhand step Auto-move takes you to
+swing when it lights up (green)), and on the backhand step Auto-move takes you to
 a backhand. **Holding A / X** (0.8 s, a bar fills) skips a step and the
 pause menu has **End lesson**; either way it is remembered and won't start
 by itself again (the landing page's *More settings* can bring it back). It
@@ -376,12 +391,12 @@ important first:
    menu over the game pauses it without the menu; it goes on by itself a
    second after ("Ready…").
 1. **Play style: start on Easy** (the default; B / Y › Play style).
-   Swing at the ball when it turns green; the game walks you to it; press
+   Swing at the ball when it lights up (green); the game walks you to it; press
    the ball hand's trigger and swing at the floating serve. Tell me, after
    one session: (a) do hits look like the ball meets your racket, or like it
    jumps onto it (and how far)? (b) did being carried feel natural, or
    queasy, and did it ever put you somewhere wrong? (c) when you missed, was
-   the swing early or late, and did the green cue help? (d) is it too easy?
+   the swing early or late, and did the cue (the ball lighting up) help? (d) is it too easy?
    Assisted (you place the racket, it forgives ~15 cm) is one pull away,
    *Light* is half that, *Simulation* the strict physics. The numbers are
    one table in `src/game/assist.js` (`ASSIST.easy`).

@@ -33,7 +33,8 @@ import { diag } from '../game/diag.js';
 export const MISSING_SEC = 1.5;
 
 const MESSAGES = {
-  racket: (side) => `Your ${side} controller (the racket) is not connected. Wake it or check its battery, then Resume.`,
+  // (round 8 integration: "(the racket)" only once a hand has been chosen for it)
+  racket: (side, chosen = true) => `Your ${side} controller${chosen ? ' (the racket)' : ''} is not connected. Wake it or check its battery, then Resume.`,
   // (round 5b: on Easy and Assisted the racket hand's trigger serves meanwhile, game.js _humanToss)
   off: (side) => `Your ${side} controller is not connected: it moves you. Wake it or check its battery; to serve meanwhile, press your racket-hand trigger.`,
   none: () => 'No controllers found. Pick up both Touch controllers (press any button to wake them), then Resume.',
@@ -57,7 +58,8 @@ export class ControllerWatch {
 
   // input: XRInput (after update). racketHand: 'left' | 'right'. hidden: the
   // session is not visible (that time does not count).
-  update(dt, input, racketHand = 'right', hidden = false) {
+  // handChosen (round 8 integration): the racket hand was chosen (the ready step, the menu)
+  update(dt, input, racketHand = 'right', hidden = false, handChosen = true) {
     const g = this._gone;
     const d = dt > 0 && !hidden ? dt : 0;
     g.left = input.hands.left ? 0 : g.left + d;
@@ -72,7 +74,7 @@ export class ControllerWatch {
     this.changed = p !== this.problem;
     if (this.changed) {
       this.problem = p;
-      this.message = p ? MESSAGES[p](p === 'racket' ? racketHand : off) : '';
+      this.message = p ? MESSAGES[p](p === 'racket' ? racketHand : off, handChosen) : '';
     }
     return this;
   }
@@ -88,9 +90,15 @@ export class ControllerWatch {
 // menu should open. `progress` (0..1) is how far a hold has got (0: none).
 // diag 'pause.held' (opened by a hold), 'pause.short' (a press let go too
 // soon mid-rally), 'pause.afterHit' (a press ignored right after a hit).
+// Round 8 integration: a hold begun in play that goes on past the point's
+// end opens the menu then (no fresh press needed); `shortNow` is true on the
+// frame a short press mid-point was let go (main.js says "Hold B / Y for the
+// menu" once), `shorts` counts them.
 export const PAUSE_HOLD = Object.freeze({ hold: 0.3, afterHit: 0.5 });
 export class PauseHold {
   constructor() {
+    this.shorts = 0;
+    this.shortNow = false;
     this.reset();
   }
 
@@ -105,14 +113,19 @@ export class PauseHold {
   }
 
   update(dt, held, pressed, live, sinceHit = Infinity) {
+    this.shortNow = false;
     if (!held) {
-      if (this.t > 0 && !this.fired && !this.ignored) diag.count('pause.short');
+      if (this.t > 0 && !this.fired && !this.ignored) {
+        diag.count('pause.short');
+        this.shorts++;
+        this.shortNow = true;
+      }
       this.reset();
       return false;
     }
     if (!live) {
-      // between points: the press itself, as before
-      if (pressed && !this.fired) {
+      // between points: the press itself, as before; a hold begun in play and still held: now
+      if ((pressed || (this.t > 0 && !this.ignored)) && !this.fired) {
         this.fired = true;
         return true;
       }

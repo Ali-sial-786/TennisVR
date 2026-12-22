@@ -74,16 +74,35 @@ export const SPRINT_LOCOMOTION = Object.freeze({ maxSpeed: 6.5, accel: 22, brake
 // The court's forward for the stick (moveDir 'court', see the header): the
 // multiple of 90 degrees nearest the rig's yaw, kept until the rig is more
 // than `hyst` past the half-way (so a 45 degree snap does not flip it back
-// and forth). prev: the last result (NaN: none).
+// and forth). prev: the last result (NaN: none). ref (round 8 integration):
+// the rig's yaw less the court yaw the last spawn faced you to (HumanShell),
+// taken off first (an argument, not a subtraction by the caller: nothing boxed a frame).
 export const COURT_YAW_HYST = (10 * Math.PI) / 180;
-export function courtYaw(rigYaw, prev = NaN) {
+export function courtYaw(rigYaw, prev = NaN, ref = 0) {
+  rigYaw -= ref;
   const q = Math.PI / 2;
   if (Number.isFinite(prev)) {
     let d = rigYaw - prev;
     d = d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
     if (Math.abs(d) <= q / 2 + COURT_YAW_HYST) return prev;
   }
-  return wrapAngle(q * Math.round(rigYaw / q));
+  return wrapAngle(q * Math.round(rigYaw / q)) + 0; // (+ 0: never -0)
+}
+// The same on a Float64Array [rigYaw, prev (in: the last result, out: the
+// new one), ref] (round 8 integration: a call per frame with doubles boxed
+// them, 16-38 B a frame whenever the rig's yaw was not 0, i.e. always in a headset).
+export function courtYawInto(st) {
+  const q = Math.PI / 2;
+  const y = st[0] - st[2];
+  const prev = st[1];
+  if (prev === prev) {
+    let d = y - prev;
+    d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+    if (Math.abs(d) <= q / 2 + COURT_YAW_HYST) return;
+  }
+  let r = q * Math.round(y / q);
+  r -= 2 * Math.PI * Math.round(r / (2 * Math.PI));
+  st[1] = r;
 }
 
 // Auto-move's speed profile (src/game/humanShell.js, round 5b): a rest-to-rest S-curve (jerk-limited: the

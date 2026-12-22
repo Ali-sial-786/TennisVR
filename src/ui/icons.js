@@ -448,7 +448,7 @@ export const ICON_FOR = Object.freeze({
   gripPitchDeg: 'tilt',
   gripOffsetMm: 'slide',
   swingScale: 'bolt',
-  // round 6: the coach (Help & report) and the ball machine's rows (the Match page in a drill)
+  // round 6: the coach (Help) and the ball machine's rows (the Match page in a drill)
   coach: 'sparkle',
   resetCoach: 'replay',
   drillPattern: 'target',

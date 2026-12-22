@@ -166,7 +166,7 @@ const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this cl
 const _assistOut = makeAssistOut();
 
 // The ball machine's round is over: what the board says until you choose (A / X, or the menu).
-export const DRILL_AGAIN = 'A / X: another round · Menu › Match: pattern';
+export const DRILL_AGAIN = 'A / X: another round · Menu › Match › Pattern'; // (round 8 integration: the menu path as the menu has it)
 
 // Approach + volley with you still back (drill.js volleyFrom): an instruction, then another approach ball.
 export const MOVE_UP = Object.freeze({ text: 'Move up to the net', sub: 'Then volley the next ball before it bounces' });
@@ -670,6 +670,12 @@ export class TennisGame {
     return this.ballFutureBuffered(out);
   }
 
+  // (round 8 integration) Easy's serve float is up and not yet hit: B / Y
+  // opens the menu at once then (main.js), as between points (it can float many seconds).
+  get floatingToss() {
+    return this.state === 'toss' && this._hang.phase !== 'off' && !!(this.assistCfg && this.assistCfg.hang);
+  }
+
   // Easy's hanging toss, t s from now (the scripted players, tests): writes
   // out {position, velocity, spin}; false when no toss is hanging. Flown the
   // way _advanceBall flies it (the rise on a scratch simulator).
@@ -745,6 +751,12 @@ export class TennisGame {
     this.ball.state.velocity.set(0, 0, 0);
     this.ball.state.spin.set(0, 0, 0);
     this.racket.reset();
+    // (round 8 integration) only a point in play (live, or a toss) is replayed as a let; outside one (the
+    // point already decided, between points) the ball is parked and nothing is decided again
+    if (this.state !== 'live' && this.state !== 'toss') {
+      this.ballInPlay = false;
+      return;
+    }
     if (this.state !== 'live') this._setState('live'); // (a toss: _decide handles a ball in play)
     this._decide({ type: 'let', reason: 'invalid' }, null);
   }
@@ -756,7 +768,13 @@ export class TennisGame {
   }
 
   // A/X: re-centre to the current spot and/or skip the wait after a point.
-  skip() {
+  // decline (round 8 integration): an open challenge offer is declined, not
+  // taken (Easy's tap of A / X: the challenge is a hold, src/app/okButton.js)
+  skip(decline = false) {
+    if (decline && this.state === 'pointOver' && this.review.decline()) {
+      this.stateTime = Math.max(this.stateTime, this._overTime);
+      return;
+    }
     if (this.state === 'pointOver' && this.review.busy) {
       this.review.challenge(NEAR); // a challenge on offer, or skip the replay to the verdict
       return;
@@ -1910,13 +1928,14 @@ export class TennisGame {
         // after a game: ready for more, or want more help? (coach.js; once a session each, an instruction card)
         if (scoreEvents.some((x) => x.type === 'game')) {
           // (where the next opponent is in the menu: the first page once the match is over, else Match › Opponent)
-          let sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: scoreEvents.some((x) => x.type === 'match') });
+          const over = scoreEvents.some((x) => x.type === 'match');
+          let sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: over });
           // in a tournament a level up is the next tournament, not a menu path that leaves this one (opts.nextEvent: its name, or none)
           if (sug && sug.difficulty && this.opts.tournament) sug = this.opts.nextEvent ? { ...sug, key: `After this one, the ${this.opts.nextEvent}`, event: this.opts.nextEvent } : null;
           if (sug) {
             diag.count('coach.suggest');
             this._coachSuggest = sug;
-            this._emit({ type: 'call', text: `${sug.sub}: ${sug.key}`, sub: sug.sub, tone: 'info', seconds: 6, prompt: true, coach: sug });
+            this._emit({ type: 'call', text: `${sug.sub}: ${sug.key}`, sub: sug.sub, tone: 'info', seconds: 6, prompt: true, coach: over ? { ...sug, matchOver: true } : sug }); // (match point: a line on the end screen, presenter.js)
           }
         }
       }

@@ -331,11 +331,16 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
 function checkSession(tag, f) {
   note(`${tag}: ${f.views} views ${JSON.stringify(f.viewports)}; layer ${f.layer}; render target ${JSON.stringify(f.renderTarget)}; frame rate ${f.frameRate} of ${JSON.stringify(f.supportedFrameRates)}; near ${f.near}; tier ${f.tier.id} (x${f.tier.fbScale})`);
   // (round 8) the polyfill's layer reports ignoreDepthValues false, and headless Chromium has no
-  // WEBGL_multisampled_render_to_texture: three would blit colour + depth every frame; ?msaa=auto drops MSAA instead
+  // WEBGL_multisampled_render_to_texture: three blits colour + depth every frame, and (round 8 integration)
+  // ?msaa=auto leaves it so there (a desktop-class browser: the blit is affordable, MSAA kept); with the
+  // extension (Quest) auto forces the tile on a layer without depth, so no depth is resolved
   note(`${tag}: MSAA ${JSON.stringify(f.msaa)}, the target resolves depth: ${f.resolveDepth}, render-to-texture extension: ${f.rtt}; three's resolve blits so far ${f.blits.three} in ${f.emuFrames} emulated frames (the polyfill's own ${f.blits.emulator}); ${f.gfx}`);
   if (f.msaa && !/[?&]msaa=/.test(QUERY)) {
-    const want = f.msaa.path === 'tile' ? 'tile' : f.rtt ? 'tile-forced' : 'off-forced';
-    assert(f.msaa.plan === want && !f.resolveDepth, `${tag}: MSAA plan ${JSON.stringify(f.msaa)} (wanted ${want}, no depth resolve)`);
+    // (round 8 integration: without the extension the plan is three's own blit, MSAA kept; it was 'off-forced')
+    const want = f.msaa.path === 'tile' ? 'tile' : f.rtt ? 'tile-forced' : f.msaa.path;
+    const depthOk = want === 'blit-depth' ? f.resolveDepth : !f.resolveDepth;
+    assert(f.msaa.plan === want && depthOk, `${tag}: MSAA plan ${JSON.stringify(f.msaa)} (wanted ${want}, ${want === 'blit-depth' ? 'three resolving depth as it does' : 'no depth resolve'}; resolves depth: ${f.resolveDepth})`);
+    if (want === 'blit' || want === 'blit-depth') assert(f.renderTarget && f.renderTarget.samples > 0, `${tag}: the blit plan keeps MSAA (render target ${JSON.stringify(f.renderTarget)})`);
   }
   assert(f.presenting, `${tag}: three is not presenting`);
   assert(f.views === 2, `${tag}: ${f.views} views (wanted 2)`);
@@ -414,21 +419,12 @@ const SCENARIOS = {
     assert(Math.abs(eyes.ipd - 0.063) < 0.001, `eyes: IPD ${eyes.ipd}`);
     assert(Math.abs(eyes.l[1] - eyes.headY) < 0.02, `eyes: eye height ${eyes.l[1]} vs emulated head ${eyes.headY}`);
 
-    // (round 8) the first-run flow: the ready step was answered by the driver's racket trigger at the start
-    // (tools/xr-emu-driver.js); the pre-match card that explains a new format holds the game until you are
-    // ready (the opponent serves first): the racket trigger, as a player would (main.js: the trigger is the OK)
-    for (let k = 0; k < 60; k++) {
-      const held = await P.ev(() => {
-        const t = window.__tvr;
-        const h = !!(t.flow && t.flow.hold) || (t.warmup && t.warmup.active);
-        if (h && t.flow && t.flow.hold && !t.menu.isOpen && window.__xremu.racketTrigger === 0) window.__xremu.racketTrigger = 3;
-        return h;
-      });
-      if (!held) break;
-      await P.sleep(2000);
-    }
-    const rd = await P.ev(() => ({ hand: window.__tvr.settings.hand, chosen: window.__tvr.settings.handChosen, warm: window.__tvr.warmup.active, hold: window.__tvr.flow.hold }));
-    note(`first run: the ready step chose the ${rd.hand} hand (chosen ${rd.chosen}); the pre-match card answered (hold ${rd.hold})`);
+    // (round 8) the first-run flow: the ready step was answered by the driver's racket trigger at the start,
+    // and a pre-match card that holds the game (the opponent serving first) by the same trigger
+    // (tools/xr-emu-driver.js answerCards, every scenario: main.js, the trigger is the OK)
+    await P.waitFor(`(t) => !(t.flow && t.flow.hold) && !(t.warmup && t.warmup.active)`, 120000);
+    const rd = await P.ev(() => ({ hand: window.__tvr.settings.hand, chosen: window.__tvr.settings.handChosen, warm: window.__tvr.warmup.active, hold: window.__tvr.flow.hold, cards: window.__xremu.cardsAnswered }));
+    note(`first run: the ready step chose the ${rd.hand} hand (chosen ${rd.chosen}); held cards answered by the racket trigger: ${rd.cards} (hold now ${rd.hold})`);
     assert(rd.chosen && rd.hand === 'right' && !rd.warm && !rd.hold, `first run: ${JSON.stringify(rd)}`);
 
     // ---- a rally: groundstroke contact, far ball, callout, spawn fade, vignette
@@ -812,17 +808,9 @@ const SCENARIOS = {
     await P.ev(() => (window.__xremu.script = false));
     await P.enterVR();
     checkSession('play session', await P.facts());
-    // (round 8) a pre-match card that waits for you (src/app/tourFlow.js flow.hold): the racket trigger, as a player would
-    for (let k = 0; k < 40; k++) {
-      const held = await P.ev(() => {
-        const t = window.__tvr;
-        const h = !!(t.flow && t.flow.hold) || (t.warmup && t.warmup.active);
-        if (h && t.flow && t.flow.hold && window.__xremu.racketTrigger === 0) window.__xremu.racketTrigger = 3;
-        return h || t.game.time < 0.5;
-      });
-      if (!held) break;
-      await P.sleep(2000);
-    }
+    // (round 8) a pre-match card that waits for you (src/app/tourFlow.js flow.hold) is answered by the
+    // driver's racket trigger, as a player would (tools/xr-emu-driver.js answerCards)
+    await P.waitFor(`(t) => !(t.flow && t.flow.hold) && !(t.warmup && t.warmup.active) && t.game.time >= 0.5`, 120000);
     // three r187 writes the user camera back as the LEFT eye at render time
     // (cameraXR is views[0]); main.js puts this frame's centre head pose on
     // it before the presenter runs (docs/dev/reports/vr.md A1). Between two

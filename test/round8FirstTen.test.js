@@ -81,7 +81,8 @@ test('1. the cue buzzes the racket hand (0.35, 15-25 ms) and clicks from the bal
   const game = new TennisGame({ seed: 2, nearPlayer: 'human', assist: 'easy', mode: 'rally', hand: 'left' });
   presenter.setGame(game);
   presenter.vr = true;
-  assert.ok(CUE_TICK.haptic >= 0.3 && CUE_TICK.haptic <= 0.4 && CUE_TICK.ms >= 15 && CUE_TICK.ms <= 25);
+  // (round 8 integration: 30 ms, the device pass's floor for a pulse you feel, at 0.35)
+  assert.ok(CUE_TICK.haptic >= 0.35 && CUE_TICK.haptic <= 0.4 && CUE_TICK.ms >= 30 && CUE_TICK.ms <= 35);
   game.state = 'live';
   game.lastHitBy = FAR;
   game.ballHeld = null;
@@ -306,12 +307,13 @@ test('2. eyes under 1.35 m: "Playing seated?" — the trigger says yes, A / X no
   assert.equal(w.active, false);
   assert.deepEqual(log.finish, ['done']);
   assert.deepEqual(log.hands, ['right'], 'the default hand, chosen now');
-  // hold A / X while it asks for the hand: skipped (the hand stays as it was, not chosen)
+  // hold A / X while it asks for the hand: nothing (round 8 integration, review: it skipped the question
+  // silently and left the hand unchosen; only a trigger can say which hand holds the racket)
   const s2 = lesson();
   s2.w.start({ hand: 'right', assist: 'easy', ready: true });
   s2.w.holdSkip(1 / 72, false);
   for (let t = 0; t < 1; t += 1 / 72) s2.w.holdSkip(1 / 72, true);
-  assert.equal(s2.w.step, 'serve');
+  assert.equal(s2.w.step, READY_STEP);
   assert.deepEqual(s2.log.hands, []);
   assert.deepEqual(s2.w.skipped, [], 'the ready step is not a lesson step');
 });
@@ -580,17 +582,19 @@ test('6. one OK: the trigger takes a waiting card after 0.6 s, never with a ball
   const f = (o = {}) => ({ aPressed: false, aDown: false, trigger: false, waitKey: '', ballInPlay: false, challenge: false, ...o });
   assert.equal(ok.update(1 / 72, f({ trigger: true })), '', 'nothing waits: the trigger is yours (a toss, a swing)');
   assert.equal(ok.update(1 / 72, f({ waitKey: 'matchOver', trigger: true })), '', 'the card just appeared');
-  for (let t = 0; t < OK.guard - 0.05; t += 1 / 72) ok.update(1 / 72, f({ waitKey: 'matchOver' }));
+  // (round 8 integration, review: the end screen's guard is OK.endGuard, 1.5 s: a reflex trigger to serve; 0.6 s elsewhere)
+  for (let t = 0; t < OK.endGuard - 0.05; t += 1 / 72) ok.update(1 / 72, f({ waitKey: 'matchOver' }));
   assert.equal(ok.update(1 / 72, f({ waitKey: 'matchOver', trigger: true })), '');
   for (let t = 0; t < 0.1; t += 1 / 72) ok.update(1 / 72, f({ waitKey: 'matchOver' }));
   assert.equal(ok.update(1 / 72, f({ waitKey: 'matchOver', trigger: true })), 'ok');
   assert.equal(ok.update(1 / 72, f({ waitKey: 'matchOver', trigger: true, ballInPlay: true })), '', 'never with a ball in play');
   assert.equal(ok.update(1 / 72, f({ waitKey: 'flow:play', trigger: true })), '', 'a new card: the guard again');
   assert.equal(ok.update(1 / 72, f({ aPressed: true })), 'skip', 'A / X: as before');
-  // Easy's challenge offer: a tap is nothing, a hold of 0.5 s challenges
+  // Easy's challenge offer: a tap skips the wait as A / X always did (round 8 integration, review B10: it
+  // did nothing), a hold of 0.5 s challenges
   assert.equal(ok.update(1 / 72, f({ challenge: true, aPressed: true, aDown: true })), 'hold');
   for (let t = 0; t < 0.2; t += 1 / 72) assert.equal(ok.update(1 / 72, f({ challenge: true, aDown: true })), '');
-  assert.equal(ok.update(1 / 72, f({ challenge: true })), '', 'let go: nothing');
+  assert.equal(ok.update(1 / 72, f({ challenge: true })), 'skip', 'let go early: the tap skips, never challenges');
   for (let t = 0; t < 1; t += 1 / 72) assert.equal(ok.update(1 / 72, f({ challenge: true })), '');
   // a press held over from before the offer never counts
   const o2 = new OkButton();

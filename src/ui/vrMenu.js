@@ -521,7 +521,10 @@ export class VRMenu {
     for (let i = 1; i < n; i++) gaps += this.items[i].dense && this.items[i - 1].dense ? DENSE_GAP : gap;
     const h = buttons ? Math.max(48, Math.min(112, Math.floor((avail - textH - gaps) / buttons))) : 0;
     const total = textH + buttons * h + gaps;
-    let y = TOP + Math.max(0, (avail - total) / 2);
+    // (round 8 integration) a page of reading (Your session, Details: dense rows) starts at the top,
+    // as text does; a page of buttons is centred
+    const reading = this.items.some((it) => it.dense);
+    let y = TOP + (reading ? 0 : Math.max(0, (avail - total) / 2));
     this.rects = this.items.map((it, i) => {
       const rh = it.kind === 'stat' ? TEXT_LINE + DENSE_PAD : it.kind === 'text' ? this.lines[i].length * TEXT_LINE + (it.dense ? DENSE_PAD : 8) : h;
       if (i > 0 && it.dense && this.items[i - 1].dense) y += DENSE_GAP - gap;

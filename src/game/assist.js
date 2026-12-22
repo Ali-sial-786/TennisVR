@@ -724,7 +724,7 @@ const _ct = new THREE.Vector3();
 
 // Your serve's contact height above your eyes from your measured overhead
 // reach (the racket hand's grip above your eyes with the arm straight up,
-// Body & movement › Measure me): at the contact the racket leans forward,
+// Controls › Movement & comfort › Measure me): at the contact the racket leans forward,
 // so the strings are ~0.35 m above the hand. 0 (not measured): the default
 // (IDEAL_TOSS.contactAboveHead, a 0.5 m reach).
 export const REACH_TO_CONTACT = 0.35;

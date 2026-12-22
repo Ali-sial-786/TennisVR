@@ -736,3 +736,19 @@ test('match stats: a double fault overturned to a replay counts the first serve 
   m2.onEvent({ type: 'serveSpeed', by: NEAR, kmh: 120, serveNumber: 1 }, game);
   assert.deepEqual([m2.near.firstServes, m2.near.firstFaults], [1, 0]);
 });
+
+test('round 8 integration (review B10): on Easy a tap of A / X during the offer declines it and skips the wait; it never challenges', () => {
+  const game = matchGame();
+  game.assist = 'easy';
+  call(game, { x: 1, z: -HL - 0.035, d: OUT_POINT });
+  assert.equal(game.review.phase, 'offer');
+  const left = game.review.left(NEAR);
+  wait(game, 0.3);
+  game.events.length = 0;
+  game.skip(true);
+  assert.notEqual(game.review.phase, 'offer', 'declined');
+  assert.notEqual(game.review.phase, 'review', 'not a challenge');
+  assert.equal(game.review.left(NEAR), left, 'no challenge used');
+  assert.equal(of(game.events, 'challengeClosed').length, 1, 'the prompt goes');
+  assert.ok(game.stateTime >= game._overTime, 'the wait skipped');
+});

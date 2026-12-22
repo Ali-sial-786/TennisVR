@@ -100,6 +100,14 @@ export function installDriver({ seed = 104, script = true } = {}) {
     racketTrigger: 0, // frames left to hold the racket-hand trigger
     readyPresses: 0, // (round 8) the ready step's trigger pulls so far
     _readyAt: -1,
+    // (round 8 integration) a card that holds the game waiting for you (src/app/tourFlow.js flow.hold: the
+    // pre-match card when the opponent serves first, the tournament's draw and champion panels) is answered
+    // with the racket-hand trigger as a player would (src/app/okButton.js: the trigger is the OK once the
+    // card has been up OK.guard s), in every scenario; a scenario that wants to look at one first sets it false
+    answerCards: true,
+    cardsAnswered: 0,
+    _cardSince: -1,
+    _cardAt: -1,
     offOnHandle: false, // the off-hand controller on the racket handle above the racket hand (two-handed backhand)
     armUp: false, // the racket arm straight up above the head, controller pointing up (Measure me)
     freezeWhen: null, // (tvr, drv) => bool: checked before each frame; freezes the game on true
@@ -162,6 +170,8 @@ export function installDriver({ seed = 104, script = true } = {}) {
     drv.frames = 0;
     drv.readyPresses = 0;
     drv._readyAt = -1;
+    drv._cardSince = -1;
+    drv._cardAt = -1;
     drv._prevStep = '';
     drv.frozeOn = null;
     const tvr = window.__tvr;
@@ -317,6 +327,17 @@ export function installDriver({ seed = 104, script = true } = {}) {
         note('ready');
       }
     }
+    // (round 8 integration) a held card: the racket trigger after a second up (more than OK.guard), again every 1.5 s while it holds
+    const F = tvr.flow;
+    if (drv.answerCards && F && F.hold && !(W && W.active) && !tvr.menu.isOpen) {
+      if (drv._cardSince < 0) drv._cardSince = drv.time;
+      else if (drv.racketTrigger === 0 && drv.time - drv._cardSince > 1 && drv.time - drv._cardAt > 1.5) {
+        drv.racketTrigger = 3;
+        drv._cardAt = drv.time;
+        drv.cardsAnswered++;
+        note(`card ${F.await || ''}`);
+      }
+    } else drv._cardSince = -1;
     let pointTrigger = false;
     const pressed = {};
 

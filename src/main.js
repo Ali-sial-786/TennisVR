@@ -85,7 +85,7 @@ import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE } from './ui/pauseMenu.js';
 import { scoreStatus } from './ui/scoreCall.js';
 import { SessionMode, keepsBests } from './app/sessionChoices.js';
-import { OkButton } from './app/okButton.js';
+import { OkButton, swallowMenuPress } from './app/okButton.js';
 import { Warmup, WARMUP_STORAGE, lessonFor, lessonSeen, lessonDue, markLessonSeen } from './ui/tutorial.js';
 import { buildReport } from './ui/sessionReport.js';
 import { diag } from './game/diag.js';
@@ -492,6 +492,28 @@ function startWarmup(opts = {}) {
   warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), ...(opts.lesson ? { lesson: opts.lesson } : {}) });
 }
 
+// (round 8 integration) "Let's practise a few more first": the ball machine's
+// slow forehands for this session, then the round's card offers your match
+// (the trigger) or another round (A / X); playMatchNow() goes to the match
+// (and to a tournament picked on the landing page).
+const PRACTISE_FIRST = Object.freeze({ drillPattern: 'forehand', drillSpeed: 'slow' });
+let practiseFirst = false;
+function playMatchNow() {
+  practiseFirst = false;
+  presenter.practiseFirst = false;
+  presenter.callout.clear();
+  if (sessionMode.end()) panel?.refresh();
+  game.configure({ drillPattern: settings.drillPattern, drillSpeed: settings.drillSpeed });
+  if (flow.pending) {
+    flow.serveFirst = true;
+    flow.startPending();
+    return;
+  }
+  // (you serve first: onWarmupEnd's serveFirstNext waits for the first match)
+  if (settings.mode === 'drill') sessionMode.useForSession('match'); // (your mode was the ball machine: a match this once)
+  game.configure({ mode: settings.mode });
+}
+
 // Lessons finished or skipped this page load (round 8): storage that throws
 // (a private window) still gets the first session's lesson, once.
 const lessonsThisLoad = new Set();
@@ -520,14 +542,19 @@ function onWarmupEnd(reason) {
   // Round 8: a lesson in which a step ended without a real success leads
   // there by itself (the trigger), with slow forehands.
   const drill = reason === 'done' && warmup.choice === 'drill';
-  if (drill && sessionMode.useForSession('drill')) panel?.refresh();
-  if (drill && warmup.practise) game.configure({ drillPattern: 'forehand', drillSpeed: 'slow' });
+  // (round 8 integration) practise first: slow forehands for this session (the Match page shows them), and the
+  // round's card then offers the match (trigger) or another round (A / X); a landing-page pick waits for that
+  const practise = drill && warmup.practise;
+  if (drill && sessionMode.useForSession('drill', practise ? PRACTISE_FIRST : null)) panel?.refresh();
+  if (practise) game.configure({ ...PRACTISE_FIRST });
+  practiseFirst = practise;
+  presenter.practiseFirst = practise;
   // (round 8) the first match after the lesson, or in a format new to you: you serve first
   if (!readyOnly || (game.mode === 'match' && !formatSeen(formatsSeen(), game.format))) game.serveFirstNext(NEAR);
   if (game.mode !== settings.mode) game.configure({ mode: settings.mode });
   else game.restart();
   if (readyOnly) queueMicrotask(() => flow.sessionStart()); // (the ready step alone: then what a session starts with)
-  else if (flow.pending) {
+  else if (flow.pending && !practise) {
     flow.serveFirst = true; // (that match is the first after the lesson too)
     queueMicrotask(() => flow.startPending()); // (an event picked on the landing page: after the lesson)
   }
@@ -550,6 +577,7 @@ function openMenu() {
   if (menu.isOpen) return;
   presenter.keepCardForLater(); // the match summary comes back when the menu closes
   presenter.callout.clear(); // the toast would draw over the panel
+  if (fade.blinking) fade.set(0); // (round 8 integration) the fade's overlay is drawn over the menu: a blink never darkens it
   pause.open(xrShell.input.head);
 }
 function closeMenu() {
@@ -799,31 +827,56 @@ function onMenuAction(id, dir = 1) {
 // and the ball machine's bests forgotten; the trophies and the tournament
 // stay. In the headset the lesson starts again, as on a first session; on
 // the landing page it starts at the next Enter VR.
-const FRESH_KEYS = () => [COACH.storageKey, WARMUP_STORAGE, FORMATS_SEEN_KEY, DRILL_BEST_KEY];
+// (round 8 integration) what "New player" resets, in storage and in memory: every setting (the racket
+// hand as not chosen, so the ready step asks again), the coach, the lesson (this page load's too), the
+// formats seen, the ball machine's bests, the Align offer, the one-time notices, a landing-page pick and the
+// tournament in progress. Kept: the trophies, and the graphics level this device holds (the device's, not
+// the player's).
+const FRESH_KEYS = () => [COACH.storageKey, WARMUP_STORAGE, FORMATS_SEEN_KEY, DRILL_BEST_KEY, ALIGN_OFFER_KEY];
 function newPlayer() {
+  sessionMode.end(); // (a session-only mode or pattern is not "yours" to keep either)
+  practiseFirst = false;
+  presenter.practiseFirst = false;
   for (const k of Object.keys(DEFAULT_SETTINGS)) if (settings[k] !== DEFAULT_SETTINGS[k]) changeSetting(k, DEFAULT_SETTINGS[k]);
+  settings.handChosen = false; // (applying the default hand marks it chosen: not for a new player)
   saveSettings(sessionMode.toStore());
   try {
     for (const k of FRESH_KEYS()) localStorage.removeItem(k);
   } catch {
     /* storage blocked */
   }
+  alignOffered = false;
+  holdNoticeShown = false;
+  floorOffNoted = false;
   if (game) {
     game.resetCoach();
     for (const k of Object.keys(game.drill.best)) game.drill.best[k] = 0;
   }
+  // the tournament in progress and a landing-page pick (the trophies stay)
+  flow.pending = null;
+  flow.replace = false;
+  if (flow.ownsGame()) flow.leaveGame();
+  if (tour.leave()) storeTour();
   panel?.refresh();
   if (typeof window.tennisRoles === 'function') window.tennisRoles();
   if (renderer.xr.isPresenting || FAKE_XR) {
     pause.setNote(NEW_PLAYER_NOTE, 'info');
-    startWarmup(); // (the first session's lesson, from its start)
+    startWarmup({ ready: true }); // (the first session's lesson, from its start: the ready step first)
   }
+  // (after anything above that could mark the lesson seen: a mode change stops a lesson running, which re-adds it)
+  lessonsThisLoad.clear();
+  blinkNoticeDue = false;
 }
 
 // From the menu: apply, save, re-sync the landing-page panel.
 function changeSetting(key, value) {
   if (value === undefined || value === settings[key]) return;
   if (key === 'mode') sessionMode.chosen(); // (your own choice: the one to keep)
+  if (key === 'drillPattern' || key === 'drillSpeed') sessionMode.chosen(key);
+  if (key === 'mode' && practiseFirst) {
+    practiseFirst = false;
+    presenter.practiseFirst = false;
+  }
   applySetting(key, value);
   saveSettings(sessionMode.toStore());
   panel?.refresh();
@@ -953,6 +1006,9 @@ function applySetting(key, value) {
     xrShell.applySettings({ [key]: value });
     robotShell.applySettings({ [key]: value });
   } else if (mode !== 'exhibition') {
+    // (round 8 integration) a Match length, or a match, in a format new to you: you serve its first
+    // point, as after the lesson and in a new tournament format (its card then explains it and never holds)
+    if (mode === 'xr' && (key === 'matchLength' || (key === 'mode' && value === 'match')) && !formatSeen(formatsSeen(), settings.matchLength)) game.serveFirstNext(NEAR);
     // mode, sets, difficulty, tossAssist, swingScale and the grip trims
     game.configure({ [key]: value });
   }
@@ -1175,12 +1231,20 @@ function xrPerfFrame(time) {
   }
   if (!xrLayer && renderer.xr.isPresenting) xrLayer = readXrLayer();
   if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
-  if (perfNotice && !menu.isOpen && game && game.state !== 'live' && game.state !== 'toss' && !presenter.callout.active) {
+  // (round 8 integration: a notice, never over the ready step or the lesson; "once per device" is kept once it has been read)
+  if (perfNotice && !menu.isOpen && !warmup.active && game && game.state !== 'live' && game.state !== 'toss' && !presenter.callout.active) {
     perfNotice = false;
-    presenter.callout.show('Graphics adjusted', { big: true, sub: 'Lowered a step for a smooth frame rate: B / Y › Settings › Graphics.', color: '#dfe7f0', seconds: 4 });
-    perfState.notified = true; // once per device
-    xrBase.notified = true;
-    savePerfState(perfStorage, perfState);
+    presenter.callout.show('Graphics adjusted', {
+      big: true,
+      sub: 'Lowered a step for a smooth frame rate: B / Y › Settings › Graphics.',
+      color: '#dfe7f0',
+      seconds: 4,
+      onDone: () => {
+        perfState.notified = true; // once per device
+        xrBase.notified = true;
+        savePerfState(perfStorage, perfState);
+      },
+    });
   }
 }
 
@@ -1425,17 +1489,31 @@ const stickClick = (h) => !!h && h.pressed.stick && h.stick.x * h.stick.x + h.st
 
 // One headset frame. frame / refSpace are a real XRFrame and reference
 // space, or the fake ones from ?fakexr=1.
+// (round 8 integration) the press that closed the menu ("Resume" with the
+// laser, a row that starts a game) belongs to the menu: its trigger and A / X
+// are swallowed that frame and until they are let go, for everything else
+// that reads them (the ready step and the lesson, the cards' OK, the toss).
+// Before this a left-hander's Resume click answered the ready step "right".
+let menuSwallow = false; // (src/app/okButton.js swallowMenuPress)
+let holdNoticeShown = false; // (round 8 integration) "Hold B / Y for the menu", once a session
+const HOLD_NOTICE = Object.freeze({ key: 'Hold B / Y for the menu', sub: 'During a point a short press is ignored, so a swing cannot stop it.' });
+// A card is drawn now: the caption slot shows it (src/ui/callout.js), visibly.
+function cardDrawn(card) {
+  const c = presenter.callout;
+  return !!card && !!c.current && c.current.card === card && c.material.opacity > 0.3;
+}
 function xrFrame(dt, frame, refSpace) {
   const p0 = PROF ? performance.now() : 0;
   input.update(frame, refSpace, dt);
   const L = input.hands.left;
   const R = input.hands.right;
+  const menuAtStart = menu.isOpen;
   const racketHand = settings.hand === 'left' ? L : R;
   const offHand = settings.hand === 'left' ? R : L;
 
   // A controller gone (battery, asleep, put down for bare hands): pause on
   // the menu with what to do; the note says when they are back.
-  padWatch.update(dt, input, settings.hand, vis.hidden); // (time with the system menu up does not count)
+  padWatch.update(dt, input, settings.hand, vis.hidden, !!settings.handChosen); // (time with the system menu up does not count)
   vis.update(dt);
   const xrRate = xrSession && xrSession.frameRate > 0 ? xrSession.frameRate : 72;
   sessionStats.frame(dt, vis.hidden, 1 / xrRate);
@@ -1460,8 +1538,14 @@ function xrFrame(dt, frame, refSpace) {
   // between points and in the menu a press is instant, as before
   const bPressed = (L && L.pressed.b) || (R && R.pressed.b);
   const bHeld = !!((L && L.buttons.b) || (R && R.buttons.b));
-  const inPlay = !menu.isOpen && (game.state === 'live' || game.state === 'toss');
+  // (round 8 integration: Easy's serve float before you have hit it is not "in play": it can float for many seconds)
+  const inPlay = !menu.isOpen && (game.state === 'live' || (game.state === 'toss' && !game.floatingToss));
   const bOpen = pauseHold.update(dt, bHeld, bPressed, inPlay, (performance.now() - lastOwnHitMs) / 1000);
+  // a short press mid-point does nothing: say why, once a session (a notice, in the next gap between points)
+  if (pauseHold.shortNow && !holdNoticeShown) {
+    holdNoticeShown = true;
+    presenter.callout.show(HOLD_NOTICE.key, { big: true, sub: HOLD_NOTICE.sub, color: '#dfe7f0', seconds: 4 });
+  }
   if (menu.isOpen ? bPressed : bOpen) {
     if (menu.isOpen) pause.back();
     else {
@@ -1504,14 +1588,17 @@ function xrFrame(dt, frame, refSpace) {
       aPressed: !!((L && L.pressed.a) || (R && R.pressed.a)),
       aDown: !!((L && L.buttons.a) || (R && R.buttons.a)),
       trigger: !!((L && L.pressed.trigger) || (R && R.pressed.trigger)),
-      waitKey: flow.await ? `flow:${flow.await}` : game.state === 'matchOver' || game.state === 'drillOver' ? game.state : '',
+      // (round 8 integration) the OK acts only on a card that is drawn now (not one waiting behind a room note)
+      waitKey: flow.await ? (cardDrawn(flow.panel) ? `flow:${flow.await}` : '') : game.state === 'matchOver' || game.state === 'drillOver' ? game.state : '',
       ballInPlay: game.state === 'live' || game.state === 'toss',
       challenge: game.state === 'pointOver' && !!rv && rv.simple && rv.canChallenge(NEAR) && !!rv.held.canChallenge,
     });
     if (k === 'skip') {
-      if (!flow.press()) game.skip(); // (a tournament's draw or result card first)
+      // (a tournament's draw or result card first; Easy's challenge offer: a tap declines it and skips the wait)
+      if (!flow.press()) game.skip(!!(rv && rv.simple));
     } else if (k === 'ok') {
-      if (flow.await === 'intro') flow.trigger(); // (the pre-match card: you are ready)
+      if (practiseFirst && game.state === 'drillOver') playMatchNow(); // (practise first: the trigger plays your match)
+      else if (flow.await === 'intro') flow.trigger(); // (the pre-match card: you are ready)
       else if (!flow.press()) game.skip(); // (the end screen: play again; the ball machine: another round)
     } else if (k === 'hold') input.pulse(settings.hand, HAPTIC.holdTick[0], HAPTIC.holdTick[1]); // (round 8 floors: was 0.12 for 10 ms)
     else if (k === 'challenge' && game.challenge(NEAR)) {
@@ -1519,6 +1606,8 @@ function xrFrame(dt, frame, refSpace) {
       input.pulse(settings.hand, HAPTIC.challenge[0], HAPTIC.challenge[1]); // (was 0.4 for 24 ms)
     }
   }
+  if (menuAtStart && !menu.isOpen) menuSwallow = true;
+  if (menuSwallow && !menu.isOpen) menuSwallow = swallowMenuPress([L, R]);
   flow.tick(); // (a panel that holds the game stays up)
   if (menu.isOpen && warmup.active) warmup.holdSkip(dt, false);
   // the headset was recentred (see onReferenceReset): re-centre like A / X,
@@ -1529,10 +1618,12 @@ function xrFrame(dt, frame, refSpace) {
   }
   xrShell.menuOpen = menu.isOpen;
   presenter.menuOpen = menu.isOpen;
+  presenter.callout.lessonActive = warmup.active; // (round 8 integration: no notice over the ready step or the lesson)
+  xrShell.setupKnown = !(warmup.active && warmup.step === 'ready'); // (the room check waits for the hand and the stance)
   const inp = xrShell.update(dt, input, game);
   roomFrame(frame, refSpace); // (round 8: the marker, the room's middle, and the floor / racket notes between points)
   // a standing player whose floor looked wrong was set to a standard height at the spawn (HumanShell FLOOR_CHECK): say so once
-  if (xrShell.floorAdjusted && !floorNoted && game.state === 'ready' && !menu.isOpen && !presenter.callout.active) {
+  if (xrShell.floorAdjusted && !floorNoted && game.state === 'ready' && !menu.isOpen && !warmup.active && !presenter.callout.active) {
     floorNoted = true;
     presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. Change it in Settings › Controls › Movement & comfort.', color: '#dfe7f0', seconds: 5 });
   }
@@ -1540,7 +1631,7 @@ function xrFrame(dt, frame, refSpace) {
   const t0 = performance.now();
   game.step(Math.min(dt, 1 / 30), inp);
   stepMs = performance.now() - t0;
-  sessionStats.events(game.events, game.nearIsHuman);
+  sessionStats.events(game.events, game.nearIsHuman, game.mode);
   noteOwnHits(game);
   if (fake && robot) robot.observe(game.events);
   if (warmup.active) warmup.observe(game.events, inp.head);
@@ -1894,6 +1985,7 @@ function resetXRState() {
   roomShownAt = -1;
   roomMarker.show(false);
   pauseHold.reset();
+  holdNoticeShown = false;
   lastOwnHitMs = -1e9;
   errorRestarts = 0;
   errors.logicStreak = 0;
@@ -1986,34 +2078,42 @@ function roomFrame(frame, refSpace) {
   const hx = input.head.position.x - xrShell.roomCentre.x;
   const hz = input.head.position.z - xrShell.roomCentre.z;
   const off = Math.sqrt(hx * hx + hz * hz);
-  if (R.active && R.shown !== roomNoted) {
+  if (R.active && R.shown !== roomNoted && !warmup.active) {
     roomNoted = R.shown;
     roomShownAt = R.shown;
-    presenter.callout.show('Step back to the middle of your space', { big: true, sub: 'The ring on the floor is the middle.', color: '#d9f23e', seconds: ROOM.hold });
+    // (round 8 integration) urgent while its hold lasts: before a pre-match card (which comes back after it), never behind one
+    presenter.callout.show('Step back to the middle of your space', { big: true, sub: 'The ring on the floor is the middle.', color: '#d9f23e', seconds: ROOM.hold, priority: 'urgent' });
   }
   const visible = roomShownAt === R.shown && R.shown > 0 && between && !menu.isOpen && (R.active || off > ROOM.near);
   if (visible !== roomMarker.visible || visible) roomMarker.show(visible, xrShell.roomCentre.x, xrShell.roomCentre.z, input.head.position.x, input.head.position.z);
   if (!between) roomShownAt = -1;
   if (!between || menu.isOpen || presenter.callout.active || warmup.active || game.state !== 'ready') return;
   // the stick's new 'court' direction, for a player moved to it (settings.js MOVE_NOTICE): once, after the blink's note
-  if (settings.moveNotice && !blinkNoticeDue && !flow.hold) {
-    settings.moveNotice = false;
-    saveSettings(sessionMode.toStore()); // (as the blink's note: this session's mode is not saved)
-    presenter.callout.show(MOVE_NOTICE.key, { big: true, sub: MOVE_NOTICE.sub, color: '#dfe7f0', seconds: 6 });
+  if (settings.moveNotice && !blinkNoticeDue && !flow.hold && !presenter.callout.pending(MOVE_NOTICE.key)) {
+    // (round 8 integration: the flag goes once the notice has been up its whole time)
+    presenter.callout.show(MOVE_NOTICE.key, {
+      big: true,
+      sub: MOVE_NOTICE.sub,
+      color: '#dfe7f0',
+      seconds: 6,
+      onDone: () => {
+        settings.moveNotice = false;
+        saveSettings(sessionMode.toStore()); // (as the blink's note: this session's mode is not saved)
+      },
+    });
     return;
   }
   // a floor that looks off against "Measure me" (HumanShell FLOOR_CHECK.measured): once a session
   if (xrShell.floorOff && !floorOffNoted) {
     floorOffNoted = true;
     const cm = Math.round(Math.abs(xrShell.floorOff) * 100);
-    presenter.callout.show('Floor looks off', { big: true, sub: `Your eyes are ${cm} cm ${xrShell.floorOff > 0 ? 'higher' : 'lower'} than when you measured. To measure again: Menu › Settings › Controls › Movement & comfort › Measure me.`, color: '#dfe7f0', seconds: 5 });
+    presenter.callout.show('Floor looks off', { big: true, sub: `Your eyes are ${cm} cm ${xrShell.floorOff > 0 ? 'higher' : 'lower'} than when you measured. To measure again: B / Y › Settings › Controls › Movement & comfort › Measure me.`, color: '#dfe7f0', seconds: 5 });
     return;
   }
   // the racket's Align step: once ever, after the lesson, if the racket was never aligned
-  if (!alignOffered && game.time > 20 && (++alignChecks & 63) === 0 && lessonSeen(loadJSONText(WARMUP_STORAGE), lessonFor(settings.assist))) {
-    markAlignOffered();
+  if (!alignOffered && game.time > 20 && (++alignChecks & 63) === 0 && !presenter.callout.pending('Racket looks tilted?') && lessonSeen(loadJSONText(WARMUP_STORAGE), lessonFor(settings.assist))) {
     diag.count('racket.alignOffered');
-    presenter.callout.show('Racket looks tilted?', { big: true, sub: 'Menu › Settings › Racket setup › Align to my hand', color: '#dfe7f0', seconds: 5 });
+    presenter.callout.show('Racket looks tilted?', { big: true, sub: 'B / Y › Settings › Racket setup › Align to my hand', color: '#dfe7f0', seconds: 5, onDone: markAlignOffered });
   }
 }
 let roomShownAt = -1; // the room check whose marker is up (xrShell.room.shown)
@@ -2091,7 +2191,7 @@ function readXrLayer() {
 function graphicsLine() {
   const L = xrLayer;
   const hz = requestedHz ? `${requestedHz} Hz asked` : 'rate not set';
-  // (round 8: the MSAA path as msaaPlan chose it: "MSAA 4 on tile (forced)", "blit → no MSAA", ...)
+  // (round 8: the MSAA path as msaaPlan chose it: "MSAA 4 on tile (forced)", "MSAA 4 blit (no extension)", ...)
   const ms = L ? (L.msaa ? (L.msaa.startsWith('MSAA') || L.msaa.startsWith('blit') ? L.msaa : `MSAA ${L.msaa}`) : `MSAA ${L.samples}${L.samples ? (L.tileMsaa ? ' on tile' : ' blit') : ''}`) : '';
   const layer = L ? `${L.kind} ${L.width}x${L.height} · ${ms} · fov ${L.foveation !== null ? L.foveation : appliedFoveation}${L.depthToCompositor ? ' · depth out' : ''}` : 'no layer read';
   return `GRAPHICS  ${sessionStats.tier || '–'} · ${hz} · ${layer}`;
@@ -2170,7 +2270,11 @@ try {
   /* nothing kept, or storage blocked */
 }
 
+// (round 8 integration) a session that really started (onSessionStart ran): a session the renderer could
+// not take ends without one, and must not keep a 0-second report, store the coach or use up a perf session
+let sessionStarted = false;
 function onSessionStart() {
+  sessionStarted = true;
   const session = renderer.xr.getSession();
   audio.prepareEssentials(); // (a session the browser offered before the page was done: the rally's sounds first, now)
   resetXRState();
@@ -2226,11 +2330,20 @@ function onSessionStart() {
 let blinkNoticeDue = false;
 function blinkNotice() {
   // (after the first point: the match card at the start clears what came before it; a call up: it queues behind it)
-  if (!blinkNoticeDue || warmup.active || menu.isOpen || !game || game.state !== 'pointOver') return;
-  blinkNoticeDue = false;
-  settings.blinkNotice = false;
-  saveSettings(sessionMode.toStore());
-  presenter.callout.show(BLINK_NOTICE.key, { big: true, sub: BLINK_NOTICE.sub, color: '#dfe7f0', seconds: 8 });
+  if (!blinkNoticeDue || warmup.active || menu.isOpen || !game || game.state !== 'pointOver' || presenter.callout.pending(BLINK_NOTICE.key)) return;
+  // (round 8 integration) a notice: it waits for a quiet gap and is never cut by a call; the flag goes
+  // only once it has been up its whole time (before, a call could cut it after 0.45 s and it was gone)
+  presenter.callout.show(BLINK_NOTICE.key, {
+    big: true,
+    sub: BLINK_NOTICE.sub,
+    color: '#dfe7f0',
+    seconds: 8,
+    onDone: () => {
+      blinkNoticeDue = false;
+      settings.blinkNotice = false;
+      saveSettings(sessionMode.toStore());
+    },
+  });
 }
 
 // What the coach learned this session, for the next one (per Play style; src/game/coach.js save).
@@ -2240,14 +2353,20 @@ function storeCoach() {
 
 function onSessionEnd() {
   warmup.stop('exit');
+  practiseFirst = false;
+  presenter.practiseFirst = false;
   // a tournament match ends with the session (the record is already kept: it starts again at 0-0 next time);
   // a venue change still waiting for its fade is dropped (setVenue: the newest call wins)
   setVenue.cancel();
   if (flow.endSession()) setVenue(settings.surface, savedTime(), { handed: 'right', kit: null }); // (on the 2D page: at once)
   if (sessionMode.end()) panel?.refresh(); // (the warm-up's ball machine was this session's: your mode again)
-  keepReport();
-  storeCoach();
-  storePerf();
+  const started = sessionStarted;
+  sessionStarted = false;
+  if (started) {
+    keepReport();
+    storeCoach();
+    storePerf();
+  }
   xrSession = null;
   xrPrepared = null;
   perfNotice = false;

@@ -379,6 +379,7 @@ export function installDriver({ seed = 104, script = true } = {}) {
     }
     for (let i = drv.presses.length - 1; i >= 0; i--) {
       const p = drv.presses[i];
+      if (p.from > performance.now()) continue; // (waiting for the same button's release: a new press, not one long hold)
       pressed[`${p.side}:${p.button}`] = true;
       if (--p.frames <= 0 && !(p.until > performance.now())) drv.presses.splice(i, 1);
     }
@@ -414,7 +415,14 @@ export function installDriver({ seed = 104, script = true } = {}) {
 
   // tool helpers
   // (ms: held at least this long too, wall clock)
-  drv.press = (side, button, frames = 3, ms = 0) => drv.presses.push({ side, button, frames, until: ms > 0 ? performance.now() + ms : 0 });
+  // (round 8 integration) a press of a button still held from the last press starts after that one is let
+  // go (and a frame's gap): two quick B / Y presses used to merge into one hold, so the second never closed the menu
+  drv.press = (side, button, frames = 3, ms = 0) => {
+    const now = performance.now();
+    let from = 0;
+    for (const q of drv.presses) if (q.side === side && q.button === button) from = Math.max(from, (q.until || now) + 150, (q.from || 0) + 150);
+    drv.presses.push({ side, button, frames, from, until: ms > 0 ? Math.max(now, from) + ms : 0 });
+  };
   // B / Y (round 8: mid-rally the menu needs it held 0.3 s, so it is always held 0.5 s; in the menu only the press counts)
   drv.pressMenu = () => drv.press(window.__tvr.settings.hand === 'left' ? 'right' : 'left', 'upper', 3, 500);
   drv.click = (frames = 3) => {

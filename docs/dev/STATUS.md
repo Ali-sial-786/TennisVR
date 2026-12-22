@@ -1989,3 +1989,21 @@ from the audit's own scripts, in the session scratchpad (`c2/`).
   on (`tutorial.js`).
 - **Tools:** `tools/style-stats.mjs --ladder [--stayed]`; `playSession` now
   tallies how each point ended, the opponent's shots and Auto-move's carries.
+- **Budget** (the emulator's play scenario, stereo; and the audit's
+  first-person counts, one eye):
+
+  | | before | after |
+  |---|---|---|
+  | draw calls, stereo (emulator) | 32 (26-38) | 32 (28-42) |
+  | triangles, stereo (emulator) | 231k | 341k |
+  | per eye, baseline / net / feet views | 15 / 11 / 11 draws, 115k / 105k / 104k | 16 / 12 / 12 draws, +55.7k each |
+  | shader programs | 29 | 29 |
+  | texture memory | 52 MB (39 MB first-person) | 52.2 MB (38.9 MB) |
+  | shader links during play | 0 | 0 |
+
+- **Tests**: `test/closingPass.test.js` (the vignette never closes in on a
+  stop and is held near the shot; the hybrid's blinks in scripted Easy
+  rallies and its rules), `test/audio.test.js` (the PA bed, pooled),
+  `test/venueCrowd.test.js` (the near rows), and the updated budgets in
+  `round8Art`, `round8Device`, `venueLook`. Fake headset (`?fakexr`, the
+  robot on Easy, 7 minutes): 38 hits, the vignette 0 on every hit frame.

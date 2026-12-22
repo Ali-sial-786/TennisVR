@@ -222,6 +222,22 @@
       .report pre { margin: 0; white-space: pre-wrap; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--body); }
       .report .try { margin: 8px 0 0; font-size: 13.5px; font-weight: 700; color: var(--accent); }
       .report .why { margin: 6px 0 0; font-size: 12px; color: var(--faint); }
+      .report h3 small { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+      .report dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 14px; }
+      .report dt { color: var(--muted); }
+      .report dd { margin: 0; font-weight: 800; color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+      .report dd.good { color: var(--good); }
+      .report dd.warn { color: var(--warn); }
+      .report dd.danger { color: #ffa390; }
+      .report details { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+      .report summary { cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+      .report details p { margin: 8px 0 6px; font-size: 12.5px; color: var(--body); }
+      .report details code { font-size: 14px; letter-spacing: 0.08em; color: var(--accent); }
+      /* Enter VR refused, or the start-up failed: what happened and what to do (main.js vrFailed, the boot guard below) */
+      .vr-error { margin: 10px 0 0; padding: 12px 14px; border-radius: 12px; background: rgba(255, 122, 92, 0.12); border: 1px solid rgba(255, 122, 92, 0.45); color: var(--ink); font-size: 14px; }
+      .vr-error b { display: block; margin-bottom: 2px; }
+      .vr-error .btn { margin-top: 8px; }
+      .danger-btn[data-armed='true'] { background: rgba(255, 122, 92, 0.18); border-color: rgba(255, 122, 92, 0.6); }
       .flow li { position: relative; padding: 0 0 8px 30px; font-size: 13.5px; color: var(--body); }
       .flow li::before {
         counter-increment: step; content: counter(step);
@@ -395,10 +411,11 @@
       <div class="scroll">
         <section class="hero" aria-labelledby="headline">
           <p id="headline" class="headline" role="heading" aria-level="2">Your controller is <em>the racket</em>.</p>
-          <p class="pitch">Real swings and real ball flight on a full show court, against a CPU opponent who plays like a person. Start on <b>Easy</b>: a one-minute quick start in the headset shows you the rest.</p>
+          <p class="pitch">Real swings and real ball flight on a full show court, against a CPU opponent who plays like a person. Start on <b>Easy</b>: a one-minute lesson in the headset shows you the rest.</p>
 
           <div class="cta">
             <div id="vr-slot"></div>
+            <div class="vr-error" id="vr-error" role="alert" hidden></div>
             <p class="ready">Put your headset on and clear about 2&nbsp;×&nbsp;2&nbsp;m around you.</p>
             <div class="notice" role="note">
               <h3 id="notice-title">Play it on your Quest</h3>
@@ -406,7 +423,7 @@
                 <p>Open this page in the <b>Meta Quest Browser</b> and press <b>Enter VR</b>. Nothing to install.</p>
                 <figure class="qr" aria-label="QR code of this page's address">
                   <svg id="page-qr" viewBox="0 0 37 37" role="img" aria-labelledby="page-qr-title"><title id="page-qr-title">QR code of this page's address</title></svg>
-                  <figcaption>Scan to open this address on your phone</figcaption>
+                  <figcaption>Scan to save the link, then open it in the Quest Browser</figcaption>
                 </figure>
               </div>
               <div class="url"><code id="page-url">tennisvr</code><button class="btn" type="button" id="copy-url">Copy link</button></div>
@@ -421,19 +438,43 @@
           </div>
 
           <section class="report" id="session-report" aria-labelledby="report-title" hidden>
-            <h3 id="report-title">Your last session <code data-report="code"></code></h3>
-            <pre data-report="rows"></pre>
+            <h3 id="report-title">Your last session <small data-report="headline"></small></h3>
+            <dl data-report="summary"></dl>
             <p class="try" data-report="try"></p>
-            <p class="why">The same report is in the headset: B / Y › Help &amp; report › Session report. The code carries the main numbers.</p>
+            <details>
+              <summary>Details for support</summary>
+              <p>Code <code data-report="code"></code> carries the main numbers.</p>
+              <pre data-report="rows"></pre>
+              <p class="why">In the headset: B / Y › Help › Your session › Details.</p>
+            </details>
           </section>
 
           <ul class="facts" aria-label="What's in it">
-            <li>1-minute quick start</li>
+            <li>1-minute lesson</li>
             <li>Easy play for first-timers</li>
-            <li>4 opponents · 3 surfaces · day or night</li>
+            <li>4 opponents · 3 courts · day, golden hour or night</li>
             <li>4 tournaments to win</li>
           </ul>
         </section>
+
+        <h2>Play style</h2>
+        <div class="seg" id="assist" role="radiogroup" aria-label="Play style">
+          <label><input type="radio" name="assist" value="easy" checked /><span>Easy</span><small>Start here</small></label>
+          <label><input type="radio" name="assist" value="full" /><span>Assisted</span><small>More control</small></label>
+          <label><input type="radio" name="assist" value="light" /><span>Light</span><small>Half the help</small></label>
+          <label><input type="radio" name="assist" value="off" /><span>Simulation</span><small>No help</small></label>
+        </div>
+        <p class="blurb" id="assist-desc">Start here: swing at the ball and it goes over, the game walks you to it, and your serve floats down for you.</p>
+        <div class="grid">
+          <div class="field">
+            <label for="coach">Coach</label>
+            <select id="coach">
+              <option value="on" selected>On</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+        </div>
+        <p class="blurb" id="coach-desc">On Easy and Assisted the game learns your timing and reach and adjusts its help to you.</p>
 
         <h2>Tournament</h2>
         <section class="tour" id="tournament" aria-label="TennisVR Open tournaments">
@@ -452,7 +493,7 @@
               <button type="button" class="tour-replace" data-tour="yes">Start the other one</button>
             </div>
           </div>
-          <p class="hint" data-tour="pick">Pick one to start it when you enter VR, or choose it in the headset: Menu › Match › Tournament.</p>
+          <p class="hint" data-tour="pick">Pick one to start it when you enter VR, or in the headset: B / Y › Match › Tournament.</p>
         </section>
 
         <h2>Controls</h2>
@@ -496,31 +537,17 @@
             </dl>
           </figure>
         </div>
+        <select id="hand" hidden aria-hidden="true" tabindex="-1">
+          <option value="right">Right</option>
+          <option value="left">Left</option>
+        </select>
+        <label class="switch"><span>Left-handed<small>The racket in your left hand: the cards above follow</small></span><input id="hand-left" type="checkbox" /></label>
         <h3 class="first">First time? What to do in the headset</h3>
         <ol class="flow">
           <li><b>Serve:</b> press either trigger. The ball floats down: swing at it, any way you like.</li>
-          <li><b>Rally:</b> the game walks you to the ball. Swing when it turns <b>green</b>.</li>
-          <li><b>Pause:</b> <kbd>B</kbd> / <kbd>Y</kbd> or a stick click: Play style, Auto-move, Racket setup › <i>Align to my hand</i>, and your Session report.</li>
+          <li><b>Rally:</b> the game moves you to the ball. Swing when it lights up (<b>green</b>).</li>
+          <li><b>Menu:</b> <kbd>B</kbd> / <kbd>Y</kbd> or a stick click. Play style and Auto-move are on its first page; <i>Settings › Racket setup › Align to my hand</i> if the racket feels off; <i>Help › Your session</i> for how it went.</li>
         </ol>
-
-        <h2>Play style</h2>
-        <div class="seg" id="assist" role="radiogroup" aria-label="Play style">
-          <label><input type="radio" name="assist" value="easy" checked /><span>Easy</span><small>Start here</small></label>
-          <label><input type="radio" name="assist" value="full" /><span>Assisted</span><small>More control</small></label>
-          <label><input type="radio" name="assist" value="light" /><span>Light</span><small>Half the help</small></label>
-          <label><input type="radio" name="assist" value="off" /><span>Simulation</span><small>No help</small></label>
-        </div>
-        <p class="blurb" id="assist-desc">Start here: swing at the ball and it goes over, the game walks you to it, and your serve floats down for you.</p>
-        <div class="grid">
-          <div class="field">
-            <label for="coach">Coach</label>
-            <select id="coach">
-              <option value="on" selected>On</option>
-              <option value="off">Off</option>
-            </select>
-          </div>
-        </div>
-        <p class="blurb" id="coach-desc">On Easy and Assisted the game learns your timing and reach and adjusts its help to you.</p>
 
         <h2>Match</h2>
         <fieldset>
@@ -557,7 +584,7 @@
               </select>
             </div>
             <div class="field">
-              <label for="surface">Surface</label>
+              <label for="surface">Court</label>
               <select id="surface">
                 <option value="hard">Hard</option>
                 <option value="clay">Clay</option>
@@ -572,17 +599,10 @@
                 <option value="night">Night</option>
               </select>
             </div>
-            <div class="field">
-              <label for="hand">Racket hand</label>
-              <select id="hand">
-                <option value="right">Right</option>
-                <option value="left">Left</option>
-              </select>
-            </div>
           </div>
           <p class="blurb" id="drill-blurb">Ball machine: a relaxed way to learn. A steady ball in the pattern you choose, three lit targets on the far court to aim at (deep cross, deep line, short angle), no score to lose. Serve practice has targets too (wide, body, T).</p>
-          <label class="switch"><span>Challenges<small>A / X after a close line call against you: an electronic review with a replay (3 wrong ones per set)</small></span><input id="challenges" type="checkbox" checked /></label>
-          <label class="switch"><span>Replay close calls<small>Show the review of very close calls even when nobody challenges</small></span><input id="autoReplay" type="checkbox" /></label>
+          <label class="switch"><span>Challenges<small>A / X after a close line call against you: an electronic review with a replay. You may be wrong 3 times a set (+1 in a tiebreak); twice in Quick (+1 in its tiebreak) and in Tiebreak to 7</small></span><input id="challenges" type="checkbox" checked /></label>
+          <label class="switch"><span>Replay close calls<small>With Challenges on: the review of very close calls even when nobody challenges</small></span><input id="autoReplay" type="checkbox" /></label>
         </fieldset>
 
         <details class="more" id="more">
@@ -610,7 +630,7 @@
                   <select id="moveDir"></select>
                 </div>
                 <div class="field">
-                  <label for="stance">Play</label>
+                  <label for="stance">Seated mode</label>
                   <select id="stance"></select>
                 </div>
                 <div class="field">
@@ -635,7 +655,7 @@
 
             <fieldset>
               <legend>Racket alignment</legend>
-              <p class="hint" style="margin: 0 0 10px">Easiest in the headset: menu › Racket setup › <i>Align to my hand</i> sets roll and tilt from how you hold the controller, and changes show live.</p>
+              <p class="hint" style="margin: 0 0 10px">Easiest in the headset: B / Y › Settings › Racket setup › <i>Align to my hand</i> sets roll and tilt from how you hold the controller, and changes show live.</p>
               <div class="field">
                 <label for="gripRollDeg">Grip roll <output id="gripRollDeg-out" for="gripRollDeg">0°</output></label>
                 <input id="gripRollDeg" type="range" min="-45" max="45" step="1" value="0" style="--fill: 50%" />
@@ -706,9 +726,11 @@
               <label class="switch"><span>Opponent breathing<small>A quiet breath out on big shots, no grunts</small></span><input id="effort" type="checkbox" checked /></label>
             </fieldset>
 
-            <div class="row-end">
-              <button class="btn" type="button" id="replay-warmup">Show the warm-up again next time</button>
+            <div class="row-end" style="gap: 8px; flex-wrap: wrap">
+              <button class="btn" type="button" id="replay-warmup">Show the lesson again next time</button>
+              <button class="btn danger-btn" type="button" id="new-player" data-armed="false">New player: reset everything</button>
             </div>
+            <p class="hint" id="new-player-note">Every setting back to its default, the coach, the lesson and the ball machine's bests forgotten. Your trophies stay.</p>
           </div>
         </details>
 
@@ -763,14 +785,62 @@
           t('[data-role=right-trigger]', left ? 'Toss to serve' : 'Hit the ball');
           var dts = document.querySelectorAll('.pad dl dt:nth-of-type(2)');
           if (dts.length === 2) { dts[0].textContent = left ? 'Swing' : 'Trigger'; dts[1].textContent = left ? 'Trigger' : 'Swing'; }
+          leftSwitch.checked = left;
         }
+        // the "Left-handed" switch is the racket hand's control (the select it drives is hidden: the settings binding keeps it)
+        var leftSwitch = document.getElementById('hand-left');
+        leftSwitch.addEventListener('change', function () {
+          hand.value = leftSwitch.checked ? 'left' : 'right';
+          hand.dispatchEvent(new Event('change'));
+        });
         hand.addEventListener('change', roles);
         window.tennisRoles = roles; // main.js calls it once the saved settings are in
 
-        // forget that the warm-up was done
+        // forget that the lesson was done
         document.getElementById('replay-warmup').addEventListener('click', function (e) {
           try { localStorage.removeItem('tennisvr.warmup'); } catch (err) {}
-          e.currentTarget.textContent = 'The warm-up will show next time';
+          e.currentTarget.textContent = 'The lesson will show next time';
+        });
+
+        // A start-up that fails (an exception in the game script, or the
+        // script not loading) must not leave "Getting the court ready… N %"
+        // forever: say so, offer a reload, and keep the error for support
+        // (localStorage 'tennisvr.bootError': the report's Details show it).
+        // main.js sets window.__tvrReady once the Enter VR button is in.
+        function bootFail(err) {
+          if (window.__tvrReady || window.__tvrBootFailed) return;
+          window.__tvrBootFailed = true;
+          var text = String((err && (err.stack || err.message)) || err || 'unknown').slice(0, 400);
+          try { console.error('[TennisVR] start-up failed:', err); } catch (e) {}
+          try { localStorage.setItem('tennisvr.bootError', JSON.stringify({ at: new Date().toISOString(), text: text })); } catch (e) {}
+          var slot = document.getElementById('vr-slot');
+          if (slot) { delete slot.dataset.loading; slot.hidden = true; }
+          var box = document.getElementById('vr-error');
+          if (!box) return;
+          box.innerHTML = '<b>Couldn’t load the game</b>Reload the page to try again. <br><button class="btn primary" type="button">Reload</button>';
+          box.querySelector('button').addEventListener('click', function () { location.reload(); });
+          box.hidden = false;
+        }
+        window.tennisBootFail = bootFail;
+        // (the built page's script tag carries no onerror: a script that never arrives says so after a minute)
+        setTimeout(function () {
+          if (window.__tvrReady || window.__tvrBootFailed) return;
+          var box = document.getElementById('vr-error');
+          if (!box) return;
+          box.dataset.kind = 'slow';
+          box.innerHTML = '<b>Still loading…</b>If nothing happens, reload the page. <br><button class="btn" type="button">Reload</button>';
+          box.querySelector('button').addEventListener('click', function () { location.reload(); });
+          box.hidden = false;
+        }, 60000);
+        window.addEventListener('error', function (e) {
+          // (only the game's own scripts: an extension's error is not ours)
+          if (!e || !e.filename || e.filename.indexOf(location.origin) !== 0) return;
+          bootFail(e.error || e.message);
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e && e.reason;
+          var st = String((r && r.stack) || '');
+          if (!window.__tvrReady && st.indexOf(location.origin) >= 0) bootFail(r); // (the game's own)
         });
       })();
     </script>
@@ -793,6 +863,6 @@
         }
       }
     </script>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/main.js" onerror="window.tennisBootFail && window.tennisBootFail('the game script did not load')"></script>
   </body>
 </html>

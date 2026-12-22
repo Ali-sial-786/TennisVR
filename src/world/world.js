@@ -22,7 +22,7 @@
 import * as THREE from 'three';
 import { SURFACES } from '../core/constants.js';
 import { MeshBuilder } from './builder.js';
-import { createCourt, SURFACE_LOOK } from './court.js';
+import { createCourt, SURFACE_LOOK, NIGHT } from './court.js';
 import { createNetMesh, addNetHardware } from './net.js';
 import { createStadium, createVenueMaterial } from './stadium.js';
 import { createCrowd } from './crowd.js';
@@ -34,6 +34,7 @@ import { LIGHT, bounceColor } from './grade.js';
 import { SESSIONS, normalizeTime } from './timeOfDay.js';
 import { createGlow } from './glow.js';
 import { crossShadowTexture } from './playerShadow.js';
+import { TOD_UNIFORMS } from './todUniforms.js';
 
 export function createWorld(scene, { surface = 'hard', quality = 'high', time: startTime = 'day' } = {}) {
   const group = new THREE.Group();
@@ -62,11 +63,8 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
 
   // ---- the time of day's session uniforms, shared by the court, the venue
   // and the crowd (timeOfDay.js TOD_GLSL): at Day (0, 0, 1, 1), nothing runs
-  const tod = {
-    uTod: { value: new THREE.Vector4(0, 0, 1, 1) },
-    uTodPlane: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uTodLed: { value: 0 },
-  };
+  // (one shared set, todUniforms.js: the players and the rackets read it too)
+  const tod = TOD_UNIFORMS;
 
   // ---- merged static venue (one draw), textured by the branding atlas
   const atlas = createAtlas();
@@ -114,6 +112,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     court.setSurface(id);
     const look = SURFACE_LOOK[id];
     stadium.windscreens.material.color.set(look.windscreen);
+    if (session.venue.night) stadium.windscreens.material.color.multiplyScalar(NIGHT.windscreen); // (round 8: night reads as night)
     bounceColor(id, hemi.groundColor);
     if (session.light.ground !== 1) hemi.groundColor.multiplyScalar(session.light.ground);
     venueMat.uniforms.uAccent.value.set(look.accent);
@@ -169,6 +168,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     get session() {
       return session;
     },
+    tod, // the session uniforms (todUniforms.js)
     setTime,
     // hidden objects whose programs and buffers the warm-up must still prepare
     // (main.js warmGPU shows them for the compile): the night glow

@@ -1147,36 +1147,46 @@ export function resolveImpact({ ballVelocity, ballSpin = null, racketPointVeloci
 
 // Controller feel of an impact, as a short pattern of pulses (what a
 // GamepadHapticActuator can play: one intensity for a duration at a time).
-//   - strings: a crisp tap (12-22 ms) that gets stronger with the impact
-//     speed; away from the vibration node (sting) a weaker, longer buzz
-//     follows it, so an off-centre hit rings on in the hand;
-//   - frame: a hard jolt and a second, rattling buzz (two pulses with a gap
-//     you can feel: unlike any strings hit);
-//   - throat / handle: a dead knock and a short buzz;
+// Round 8: Touch Plus barely shows a pulse under ~20 ms or ~0.3, and these
+// were 12-22 ms from 0.22: every pulse here is now at least 30 ms and 0.35,
+// but the clean hit's tail (HAPTIC_IMPACT).
+//   - strings: a firm tap (35-50 ms at 0.5-1.0, both growing with the impact
+//     speed) and a 25 ms tail at ~0.15 straight after it: the string bed
+//     letting the ball go; away from the vibration node (sting) a buzz
+//     (>= 0.35, 30-80 ms, the more the further off) replaces the tail, so an
+//     off-centre hit rings on in the hand;
+//   - frame: a hard jolt and two rattling buzzes with gaps you can feel
+//     (longer and rougher than any strings hit);
+//   - throat / handle: a long dead knock and a short buzz;
 //   - assist (sweepBallAssisted's contact.assist): a near miss or a frame /
 //     throat touch the Play style turned into a strings hit is a soft, dull
-//     thud: still a hit, but nothing like the crisp tap of a clean one, so
-//     the hand learns which swings were really on the strings.
+//     thud (one long, flat pulse): still a hit, but nothing like the tap of
+//     a clean one, so the hand learns which swings were really on the strings.
 // Returns {intensity (the peak), duration (ms to the end of the last
 // pulse), pulses: [delay ms, intensity 0..1, duration ms, ...]} (the first
 // pulse has delay 0). intensity / duration alone are the old single pulse.
+export const HAPTIC_IMPACT = Object.freeze({ tapMs: [35, 50], tap: [0.5, 1.0], tailMs: 25, tail: 0.15, floor: 0.35, floorMs: 30 });
 export function impactHaptics(result, assist = null) {
   if (!result || result.separating) return { intensity: 0, duration: 0, pulses: [] };
   const p = Math.min(1, Math.max(0.1, result.normalSpeed / 40));
   const s = result.sting;
   const region = result.quality.region;
+  const H = HAPTIC_IMPACT;
+  // p 0.1..1 -> 0..1
+  const q = (p - 0.1) / 0.9;
   let pulses;
   if (assist && (assist.kind === 'rescue' || assist.converted)) {
-    pulses = [0, 0.18 + 0.3 * p, 34];
+    pulses = [0, 0.35 + 0.25 * q, 60];
   } else if (region === 'frame') {
-    const a = Math.round(36 + 10 * p);
-    pulses = [0, Math.min(1, 0.75 + 0.25 * p), a, a + 22, 0.5 + 0.3 * p, Math.round(50 + 40 * p)];
+    const a = Math.round(45 + 15 * q);
+    pulses = [0, Math.min(1, 0.8 + 0.2 * q), a, a + 15, 0.6 + 0.25 * q, 40, a + 70, 0.45 + 0.2 * q, Math.round(45 + 30 * q)];
   } else if (region === 'throat' || region === 'handle') {
-    pulses = [0, Math.min(1, 0.6 + 0.3 * p), 55, 75, 0.35 + 0.15 * p, 40];
+    pulses = [0, Math.min(1, 0.6 + 0.3 * q), 70, 90, 0.4 + 0.15 * q, 45];
   } else {
-    const tap = Math.round(12 + 10 * p);
-    pulses = [0, Math.min(1, 0.22 + 0.6 * p + 0.15 * s * p), tap];
-    if (s > 0.3) pulses.push(tap + 8, (0.25 + 0.35 * s) * (0.5 + 0.5 * p), Math.round(20 + 60 * s));
+    const tap = Math.round(H.tapMs[0] + (H.tapMs[1] - H.tapMs[0]) * q);
+    pulses = [0, Math.min(1, H.tap[0] + (H.tap[1] - H.tap[0]) * q + 0.1 * s * q), tap];
+    if (s > 0.3) pulses.push(tap, Math.max(H.floor, (0.25 + 0.35 * s) * (0.5 + 0.5 * p)), Math.max(H.floorMs, Math.round(20 + 60 * s)));
+    else pulses.push(tap, H.tail, H.tailMs);
   }
   let peak = 0;
   let end = 0;

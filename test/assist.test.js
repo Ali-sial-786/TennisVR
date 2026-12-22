@@ -404,24 +404,29 @@ test('the pause menu: the Play style on the first page, every row still legible'
   const settings = { ...DEFAULT_SETTINGS };
   const pause = new PauseMenu(menu, { settings, sessionLine: () => 'Aces 10–10 · winners 13–11 · top serve 152 km/h' }); // a long match line
   pause.open({ position: V(0, 1.7, 12), quaternion: new THREE.Quaternion() });
-  assert.equal(menu.items[1].id, 'assist');
+  // round 8: the first page's Play style row opens the Play style page, which shows the style you are on
+  assert.equal(menu.items[1].id, 'page:style');
   assert.equal(menu.items[1].label, 'Play style');
-  assert.equal(menu.items[1].value, 'Easy · start here', 'Easy by default (round 5), with a few words on what it is');
-  assert.ok(menu.items.length <= 8);
-  for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 84, `${menu.items[i].id}: ${menu.rects[i].h} px`);
-  // the four styles in order: Easy · Assisted · Light · Simulation
-  assert.deepEqual(pause.handle('assist', 1), { type: 'setting', key: 'assist', value: 'full' });
-  assert.deepEqual(pause.handle('assist', -1), { type: 'setting', key: 'assist', value: 'off' });
+  assert.equal(menu.items[1].value, 'Easy', 'Easy by default (round 5)');
+  assert.ok(menu.items.length <= 7);
+  for (let i = 0; i < menu.items.length; i++) if (menu.items[i].kind !== 'text') assert.ok(menu.rects[i].h >= 92, `${menu.items[i].id}: ${menu.rects[i].h} px`);
+  // the four styles in order, each its own row with what it is: a pull chooses that one (never "the next one")
+  pause.handle('page:style');
+  assert.deepEqual(menu.items.slice(0, 4).map((it) => it.id), ['style:easy', 'style:full', 'style:light', 'style:off']);
+  assert.equal(menu.items[0].label, 'Easy · start here');
+  assert.ok(menu.items.slice(0, 4).every((it) => it.desc), 'a line on what each one is');
+  assert.equal(menu.items.find((it) => it.current).id, 'style:easy', 'the tick on yours');
+  assert.deepEqual(pause.handle('style:full', 1), { type: 'setting', key: 'assist', value: 'full' });
+  assert.deepEqual(pause.handle('style:off', -1), { type: 'setting', key: 'assist', value: 'off' }, 'the direction of the pull changes nothing');
   settings.assist = 'full';
   pause.refresh();
-  assert.equal(menu.items[1].value, 'Assisted · more control');
-  assert.deepEqual(pause.handle('assist', 1), { type: 'setting', key: 'assist', value: 'light' });
-  // the toss row says who sets the toss (round 7: on Help & report, next to the coach)
+  assert.equal(menu.items.find((it) => it.current).id, 'style:full');
+  // the toss row (Help) only on Simulation: the other styles set the toss themselves
   pause.go('help');
-  assert.equal(menu.items.find((it) => it.id === 'tossAssist').value, 'Ideal (Assisted)');
+  assert.ok(!menu.items.some((it) => it.id === 'tossAssist'), 'Assisted: no Toss assist row');
   settings.assist = 'easy';
   pause.refresh();
-  assert.equal(menu.items.find((it) => it.id === 'tossAssist').value, 'Floats (Easy)');
+  assert.ok(!menu.items.some((it) => it.id === 'tossAssist'), 'Easy: no Toss assist row');
   settings.assist = 'off';
   pause.refresh();
   assert.equal(menu.items.find((it) => it.id === 'tossAssist').value, 'On');

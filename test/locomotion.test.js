@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Locomotion, forwardOfYaw, yawFromQuaternion, defaultBounds } from '../src/player/locomotion.js';
+import { Locomotion, forwardOfYaw, yawFromQuaternion, defaultBounds, DEFAULT_LOCOMOTION as LD } from '../src/player/locomotion.js';
 import { BOUNDS } from '../src/core/constants.js';
 
 const DT = 1 / 72;
@@ -56,11 +56,16 @@ test('speed ramps with finite acceleration and caps at maxSpeed x moveSpeed', ()
   const { loco, input } = setup({ at: new THREE.Vector3(0, 0, 17) });
   input.move.y = -1;
   loco.update(DT, input);
-  close(loco.speed, 22 * DT, 1e-9, 'first frame: accel x dt');
-  run(loco, input, 0.15);
-  assert.ok(loco.speed > 3 && loco.speed < 6.5, `ramping (${loco.speed})`);
-  run(loco, input, 0.3);
-  close(loco.speed, 6.5, 1e-9, 'capped');
+  // (round 8: 4 m/s at 40 m/s^2: ~0.1 s to full speed)
+  assert.deepEqual([LD.maxSpeed, LD.accel, LD.brake], [4, 40, 40]);
+  close(loco.speed, LD.accel * DT, 1e-9, 'first frame: accel x dt');
+  close(loco.accel, LD.accel, 1e-9, 'the acceleration it had (the vignette reads it)');
+  run(loco, input, 0.05);
+  assert.ok(loco.speed > 1.5 && loco.speed < LD.maxSpeed, `ramping (${loco.speed})`);
+  run(loco, input, 0.1);
+  close(loco.speed, LD.maxSpeed, 1e-9, 'capped, within ~0.1 s');
+  loco.update(DT, input);
+  assert.equal(loco.accel, 0, 'no acceleration at a steady speed');
   // analog: a gentle tilt is a walk
   const w = setup({ at: new THREE.Vector3(0, 0, 17) });
   w.input.move.y = -0.3;
@@ -70,7 +75,7 @@ test('speed ramps with finite acceleration and caps at maxSpeed x moveSpeed', ()
   const s = setup({ at: new THREE.Vector3(0, 0, 17), moveSpeed: 0.8 });
   s.input.move.y = -1;
   run(s.loco, s.input, 1);
-  close(s.loco.speed, 5.2, 1e-9);
+  close(s.loco.speed, 0.8 * LD.maxSpeed, 1e-9);
 });
 
 test('braking is quicker than accelerating and stops crisply', () => {
@@ -79,8 +84,8 @@ test('braking is quicker than accelerating and stops crisply', () => {
   run(loco, input, 1);
   input.move.y = 0;
   loco.update(DT, input);
-  close(loco.speed, 6.5 - 30 * DT, 1e-9);
-  run(loco, input, 6.5 / 30);
+  close(loco.speed, LD.maxSpeed - LD.brake * DT, 1e-9);
+  run(loco, input, LD.maxSpeed / LD.brake);
   assert.equal(loco.speed, 0);
   const p = loco.rig.position.clone();
   run(loco, input, 0.5);
@@ -191,7 +196,7 @@ test('locked: decelerates to a stop, ignores the move stick, still turns', () =>
   input.move.y = -1;
   run(loco, input, 1);
   loco.update(DT, input, { locked: true });
-  close(loco.speed, 6.5 - 30 * DT, 1e-9, 'brakes, not instant');
+  close(loco.speed, LD.maxSpeed - LD.brake * DT, 1e-9, 'brakes, not instant');
   run(loco, input, 0.5, { locked: true });
   assert.equal(loco.speed, 0);
   const p = loco.rig.position.clone();

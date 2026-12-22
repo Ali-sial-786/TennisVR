@@ -144,6 +144,16 @@ const INIT_SCRIPT = `${IWER_BUNDLE}
     const o = IWER.XRFrame.prototype[k];
     IWER.XRFrame.prototype[k] = function (a, b) { window.__xremuXR[k]++; return o.call(this, a, b); };
   }
+  // round 8: three's MSAA resolve blits (blitFramebuffer outside the layers polyfill), per frame (the MSAA path)
+  window.__xremuBlits = { three: 0, emulator: 0 };
+  if (window.WebGL2RenderingContext) {
+    const ob = window.WebGL2RenderingContext.prototype.blitFramebuffer;
+    window.WebGL2RenderingContext.prototype.blitFramebuffer = function (...a) {
+      if (String(new Error().stack).includes('ProjectionRenderer')) window.__xremuBlits.emulator++;
+      else window.__xremuBlits.three++;
+      return ob.apply(this, a);
+    };
+  }
   window.__xremuLinks = [];
   for (const C of [window.WebGL2RenderingContext, window.WebGLRenderingContext]) {
     if (!C) continue;
@@ -191,14 +201,6 @@ const v3 = (a) => a.map((x) => x.toFixed(2)).join(', ');
 async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = false } = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
-  // a pre-match card that holds the game (the opponent serves first in a format you have not seen):
-  // answered as A / X would, in every scenario
-  await page.addInitScript(() => {
-    setInterval(() => {
-      const t = window.__tvr;
-      if (t && t.flow && t.flow.hold && !(t.menu && t.menu.isOpen)) t.flow.press();
-    }, 1000);
-  });
   const problems = [];
   page.on('console', (m) => {
     const t = m.type();
@@ -305,6 +307,13 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
           near: t.camera.near,
           tier: t.perf.tier,
           human: t.game.nearIsHuman,
+          // (round 8) the MSAA path (perfGovernor.js msaaPlan) and the report's GRAPHICS line
+          msaa: t.perf.msaa && { path: t.perf.msaa.path, plan: t.perf.msaa.plan, label: t.perf.msaa.label },
+          resolveDepth: !!(rt && rt.resolveDepthBuffer),
+          rtt: t.renderer.extensions.has('WEBGL_multisampled_render_to_texture'),
+          gfx: t.graphicsLine ? t.graphicsLine() : '',
+          blits: { ...window.__xremuBlits },
+          emuFrames: window.__xremu && window.__xremu.stats ? window.__xremu.stats.frames : 0,
         };
       }),
     async check() {
@@ -321,6 +330,13 @@ async function openPage(browser, name, url, { viewport = SHOT_VIEW, howtoSeen = 
 
 function checkSession(tag, f) {
   note(`${tag}: ${f.views} views ${JSON.stringify(f.viewports)}; layer ${f.layer}; render target ${JSON.stringify(f.renderTarget)}; frame rate ${f.frameRate} of ${JSON.stringify(f.supportedFrameRates)}; near ${f.near}; tier ${f.tier.id} (x${f.tier.fbScale})`);
+  // (round 8) the polyfill's layer reports ignoreDepthValues false, and headless Chromium has no
+  // WEBGL_multisampled_render_to_texture: three would blit colour + depth every frame; ?msaa=auto drops MSAA instead
+  note(`${tag}: MSAA ${JSON.stringify(f.msaa)}, the target resolves depth: ${f.resolveDepth}, render-to-texture extension: ${f.rtt}; three's resolve blits so far ${f.blits.three} in ${f.emuFrames} emulated frames (the polyfill's own ${f.blits.emulator}); ${f.gfx}`);
+  if (f.msaa && !/[?&]msaa=/.test(QUERY)) {
+    const want = f.msaa.path === 'tile' ? 'tile' : f.rtt ? 'tile-forced' : 'off-forced';
+    assert(f.msaa.plan === want && !f.resolveDepth, `${tag}: MSAA plan ${JSON.stringify(f.msaa)} (wanted ${want}, no depth resolve)`);
+  }
   assert(f.presenting, `${tag}: three is not presenting`);
   assert(f.views === 2, `${tag}: ${f.views} views (wanted 2)`);
   assert(f.visibilityState === 'visible', `${tag}: visibility ${f.visibilityState}`);
@@ -398,14 +414,22 @@ const SCENARIOS = {
     assert(Math.abs(eyes.ipd - 0.063) < 0.001, `eyes: IPD ${eyes.ipd}`);
     assert(Math.abs(eyes.l[1] - eyes.headY) < 0.02, `eyes: eye height ${eyes.l[1]} vs emulated head ${eyes.headY}`);
 
-    // ---- the pre-match card holds the game when the opponent serves first: answer it as A / X would
-    for (let i = 0; i < 60; i++) {
-      const held = await P.ev(() => !!window.__tvr.flow.hold);
-      if (!held && i > 4) break;
-      if (held) await P.ev(() => window.__tvr.flow.press());
-      await P.sleep(1000);
+    // (round 8) the first-run flow: the ready step was answered by the driver's racket trigger at the start
+    // (tools/xr-emu-driver.js); the pre-match card that explains a new format holds the game until you are
+    // ready (the opponent serves first): the racket trigger, as a player would (main.js: the trigger is the OK)
+    for (let k = 0; k < 60; k++) {
+      const held = await P.ev(() => {
+        const t = window.__tvr;
+        const h = !!(t.flow && t.flow.hold) || (t.warmup && t.warmup.active);
+        if (h && t.flow && t.flow.hold && !t.menu.isOpen && window.__xremu.racketTrigger === 0) window.__xremu.racketTrigger = 3;
+        return h;
+      });
+      if (!held) break;
+      await P.sleep(2000);
     }
-    note(`prologue: the pre-match card answered (hold ${await P.ev(() => !!window.__tvr.flow.hold)})`);
+    const rd = await P.ev(() => ({ hand: window.__tvr.settings.hand, chosen: window.__tvr.settings.handChosen, warm: window.__tvr.warmup.active, hold: window.__tvr.flow.hold }));
+    note(`first run: the ready step chose the ${rd.hand} hand (chosen ${rd.chosen}); the pre-match card answered (hold ${rd.hold})`);
+    assert(rd.chosen && rd.hand === 'right' && !rd.warm && !rd.hold, `first run: ${JSON.stringify(rd)}`);
 
     // ---- a rally: groundstroke contact, far ball, callout, spawn fade, vignette
     await P.freezeOn(`(e) => e.type === 'hit' && e.human && !e.serve`);
@@ -751,7 +775,8 @@ const SCENARIOS = {
     await P.waitFor(`(t) => t.game.spawned && t.xrShell.spawnPhase === 'idle' && t.game.state !== 'live'`, 300000);
     await P.ev(() => window.__xremu.pressMenu());
     await P.waitFor(`(t) => t.menu.isOpen && t.pause.page === 'main'`, 60000);
-    for (const [id, page] of [['page:comfort', 'comfort'], ['page:body', 'body'], ['measure', 'measure']]) {
+    // (round 8: the main page's Settings holds Controls; Controls › Movement & comfort holds Measure me)
+    for (const [id, page] of [['page:settings', 'settings'], ['page:comfort', 'comfort'], ['page:body', 'body'], ['measure', 'measure']]) {
       await P.ev((i) => (window.__xremu.aim = { id: i, part: 0 }), id);
       await P.waitFor(`(t) => t.menu.hoveredId === ${JSON.stringify(id)}`, 60000);
       await P.ev(() => window.__xremu.click(3));
@@ -787,6 +812,17 @@ const SCENARIOS = {
     await P.ev(() => (window.__xremu.script = false));
     await P.enterVR();
     checkSession('play session', await P.facts());
+    // (round 8) a pre-match card that waits for you (src/app/tourFlow.js flow.hold): the racket trigger, as a player would
+    for (let k = 0; k < 40; k++) {
+      const held = await P.ev(() => {
+        const t = window.__tvr;
+        const h = !!(t.flow && t.flow.hold) || (t.warmup && t.warmup.active);
+        if (h && t.flow && t.flow.hold && window.__xremu.racketTrigger === 0) window.__xremu.racketTrigger = 3;
+        return h || t.game.time < 0.5;
+      });
+      if (!held) break;
+      await P.sleep(2000);
+    }
     // three r187 writes the user camera back as the LEFT eye at render time
     // (cameraXR is views[0]); main.js puts this frame's centre head pose on
     // it before the presenter runs (docs/dev/reports/vr.md A1). Between two
@@ -1092,7 +1128,9 @@ const SCENARIOS = {
     results.governor = { before: g0, after: g1 };
     note(`governor ('auto' in the session): ${g0.tier} at ${g0.rate} Hz -> ${g1.perf.tier.id}, session frame rate ${g1.rate} Hz (requested ${g1.perf.requestedHz}), foveation ${g1.perf.foveation}; ${g1.perf.xr.frames} XR timestamps fed, recent mean interval ${g1.perf.xr.recent.meanMs.toFixed(0)} ms, last window ${(g1.perf.xr.lastWindow * 100).toFixed(0)} % late`);
     assert(g1.perf.xr.frames > 100, `governor: only ${g1.perf.xr.frames} XR frames fed`);
-    assert(g1.perf.tier.id === 'balanced' && g1.rate === 72, `governor: expected a step to balanced and the session at 72 Hz (tier ${g1.perf.tier.id}, ${g1.rate} Hz)`);
+    // (round 8: 'auto' with nothing stored starts at balanced, so the step is to performance; a step's lower rate waits for the point's end)
+    const stepTo = g0.tier === 'quality' ? 'balanced' : 'performance';
+    assert(g1.perf.tier.id === stepTo && g1.rate === 72, `governor: expected a step from ${g0.tier} to ${stepTo} and the session at 72 Hz (tier ${g1.perf.tier.id}, ${g1.rate} Hz)`);
     await P.ev(() => window.__tvr.applySetting('graphics', 'quality'));
     await P.ev(() => window.__xrDevice.activeSession.end());
     await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);

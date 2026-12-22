@@ -25,6 +25,23 @@
 // off, transparent with renderOrder 9990 / 9999, so they draw last in each
 // eye (after the menu at 990 and callouts at 999) and never touch depth.
 //
+// Round 8 (docs/dev/reports/vr.md, "Round 8: real-device hardening"): the
+// vignette also closes in on motion you did not make yourself (`carried`:
+// Auto-move's glide, the recovery, the side-step: at least CARRY_STRENGTH,
+// whatever the speed) and on acceleration (`accel`, m/s^2: a start or a stop
+// is the part of a move the inner ear does not agree with), not only on
+// speed; it comes in fast (easeIn) and leaves slowly (easeOut). While you are
+// carried the darkened ring shows a faint grid fixed to the world's
+// directions (a horizon and lines every 15 degrees, drawn in the same shader:
+// no draw call, no texture, no new program): content at infinity does not
+// stream past during a translation, so the periphery shows a frame that
+// agrees with the body's "I am standing still".
+//
+// RoomMarker (round 8): a ring with an arrow on your real floor at the middle
+// of your play space, between points, when your steps have taken you away
+// from it (HumanShell's room check). One small quad, a 64 x 64 alpha texture
+// made in code, the callouts' kind of material.
+//
 // FadeScreen: fadeOut(seconds) / fadeIn(seconds) return Promises that resolve
 // when the fade completes. It is driven by update(dt) from the render loop
 // (not timers) so it runs inside the XR frame loop. `opacity`, `isBlack`,
@@ -56,11 +73,24 @@ const vignetteFrag = /* glsl */ `
 uniform float uInner;
 uniform float uFeather;
 uniform float uOpacity;
+uniform float uGrid;
 varying vec2 vTan;
 void main() {
   float r = length(vTan);
   float a = smoothstep(uInner, uInner + uFeather, r);
-  gl_FragColor = vec4(0.0, 0.0, 0.0, a * uOpacity);
+  vec3 col = vec3(0.0);
+  if (uGrid > 0.001) {
+    // the view direction in the world (rotation only: a direction at infinity)
+    vec3 d = normalize(vec3(vTan, -1.0) * mat3(viewMatrix));
+    float el = asin(clamp(d.y, -1.0, 1.0));
+    float az = atan(d.x, -d.z);
+    vec2 g = vec2(az, el) * 3.819719; // 15 degree cells
+    vec2 f = abs(fract(g - 0.5) - 0.5) / max(fwidth(g), vec2(1e-4));
+    float line = 1.0 - min(min(f.x, f.y), 1.0);
+    float horizon = 1.0 - min(abs(el) / max(fwidth(el), 1e-4) * 0.5, 1.0);
+    col = vec3(0.62, 0.68, 0.74) * (max(0.45 * line, horizon) * 0.5 * uGrid);
+  }
+  gl_FragColor = vec4(col, a * uOpacity);
 }`;
 
 function ringGeometry() {
@@ -108,28 +138,39 @@ function overlayMesh(geometry, material, renderOrder) {
   return m;
 }
 
+// The vignette's defaults (see the header): the strength carried motion gets
+// at least, and the acceleration that starts / fills the vignette.
+export const VIGNETTE = Object.freeze({ carry: 0.6, accelStart: 2, accelFull: 12, accelStrength: 0.85, easeIn: 0.08, easeOut: 0.25 });
+
 export class Vignette {
   // camera: the camera the renderer draws (the XR camera's base camera).
   constructor(camera, {
     startSpeed = 1.5, // m/s: no vignette below this
     fullSpeed = 6.0, // m/s: strongest at a sprint
     turnStrength = 0.85, // strength while smooth turning
+    carryStrength = VIGNETTE.carry, // at least this while you are carried (round 8)
+    accelStart = VIGNETTE.accelStart, // m/s^2: no vignette from acceleration below this ...
+    accelFull = VIGNETTE.accelFull, // ... accelStrength at this
+    accelStrength = VIGNETTE.accelStrength,
     openTan = Math.tan(THREE.MathUtils.degToRad(62)), // clear radius at strength 0 (outside the Quest FOV)
     closedTan = Math.tan(THREE.MathUtils.degToRad(30)), // clear radius at strength 1
     feather = 0.32, // soft edge width (tan units)
     maxOpacity = 0.95,
-    ease = 0.15, // seconds to (nearly) reach a new target
+    easeIn = VIGNETTE.easeIn, // seconds to (nearly) reach a stronger target ...
+    easeOut = VIGNETTE.easeOut, // ... and a weaker one
     enabled = true,
   } = {}) {
-    Object.assign(this, { startSpeed, fullSpeed, turnStrength, openTan, closedTan, feather, maxOpacity, ease });
+    Object.assign(this, { startSpeed, fullSpeed, turnStrength, carryStrength, accelStart, accelFull, accelStrength, openTan, closedTan, feather, maxOpacity, easeIn, easeOut });
     this.enabled = enabled;
     this.strength = 0;
+    this.grid = 0; // 0..1: the world-fixed grid in the ring (while carried)
     this.material = overlayMaterial({
       uniforms: {
         uInner: { value: openTan },
         uOuter: { value: 6 }, // ~80 degrees: beyond any headset's FOV
         uFeather: { value: feather },
         uOpacity: { value: 0 },
+        uGrid: { value: 0 },
       },
       vertexShader: vignetteVert,
       fragmentShader: vignetteFrag,
@@ -143,6 +184,8 @@ export class Vignette {
     this.enabled = !!on;
     if (!this.enabled) {
       this.strength = 0;
+      this.grid = 0;
+      this.material.uniforms.uGrid.value = 0;
       this.mesh.visible = false;
     }
   }
@@ -151,27 +194,45 @@ export class Vignette {
   // frames, so a vignette left mid-ease would stay on the monitor view).
   reset() {
     this.strength = 0;
+    this.grid = 0;
     this.material.uniforms.uOpacity.value = 0;
+    this.material.uniforms.uGrid.value = 0;
     this.mesh.visible = false;
   }
 
-  // speed: locomotion speed (m/s); turning: smooth turn in progress.
-  update(dt, speed = 0, turning = false) {
-    let target = 0;
-    if (this.enabled) {
-      const s = (speed - this.startSpeed) / (this.fullSpeed - this.startSpeed);
-      target = Math.min(1, Math.max(0, s));
-      target = target * target * (3 - 2 * target);
-      if (turning) target = Math.max(target, this.turnStrength);
+  // The strength the vignette heads for (0..1). speed: locomotion speed
+  // (m/s); turning: smooth turn in progress; carried: the game moves you
+  // (Auto-move, the recovery, the side-step); accel: m/s^2 (see the header).
+  target(speed = 0, turning = false, carried = false, accel = 0) {
+    if (!this.enabled) return 0;
+    const s = (speed - this.startSpeed) / (this.fullSpeed - this.startSpeed);
+    let target = Math.min(1, Math.max(0, s));
+    target = target * target * (3 - 2 * target);
+    if (turning) target = Math.max(target, this.turnStrength);
+    if (carried) target = Math.max(target, this.carryStrength);
+    if (accel > this.accelStart) {
+      const a = Math.min(1, (accel - this.accelStart) / (this.accelFull - this.accelStart));
+      target = Math.max(target, this.accelStrength * a * a * (3 - 2 * a));
     }
-    // exponential ease: ~95 % of the way in `ease` seconds
-    const k = dt > 0 ? 1 - Math.exp((-3 * dt) / this.ease) : 0;
+    return target;
+  }
+
+  update(dt, speed = 0, turning = false, carried = false, accel = 0) {
+    const target = this.target(speed, turning, carried, accel);
+    // exponential ease: ~95 % of the way in easeIn (stronger) / easeOut (weaker) seconds
+    const ease = target > this.strength ? this.easeIn : this.easeOut;
+    const k = dt > 0 ? 1 - Math.exp((-3 * dt) / ease) : 0;
     this.strength += (target - this.strength) * k;
     if (this.strength < 0.002 && target === 0) this.strength = 0;
+    const gt = carried && this.enabled ? 1 : 0;
+    const kg = dt > 0 ? 1 - Math.exp((-3 * dt) / (gt > this.grid ? this.easeIn : this.easeOut)) : 0;
+    this.grid += (gt - this.grid) * kg;
+    if (this.grid < 0.002 && gt === 0) this.grid = 0;
     const u = this.material.uniforms;
     u.uInner.value = this.openTan + (this.closedTan - this.openTan) * this.strength;
     u.uFeather.value = this.feather;
     u.uOpacity.value = this.maxOpacity * Math.min(1, this.strength * 1.5);
+    u.uGrid.value = this.grid;
     this.mesh.visible = this.strength > 0;
   }
 
@@ -179,6 +240,74 @@ export class Vignette {
     this.mesh.removeFromParent();
     this.mesh.geometry.dispose();
     this.material.dispose();
+  }
+}
+
+// The room marker's 64 x 64 alpha: a ring, and an arrow on its +z side (the
+// player's side once the quad is turned) pointing in at the centre.
+function roomMarkerTexture(n = 64) {
+  const data = new Uint8Array(n * n * 4);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      // u right, v up (texture rows run bottom to top); the quad lies flat with v toward -z
+      const u = ((i + 0.5) / n) * 2 - 1;
+      const v = ((j + 0.5) / n) * 2 - 1;
+      const r = Math.sqrt(u * u + v * v);
+      let a = Math.max(0, 1 - Math.abs(r - 0.62) / 0.06); // the ring
+      a = Math.max(a, r < 0.1 ? 1 : 0); // the middle
+      // the arrow: a chevron at v -0.95 .. -0.7 pointing to +v (the centre)
+      const t = v + 0.95;
+      if (t >= 0 && t <= 0.32) {
+        const half = 0.3 - t * 0.9;
+        if (Math.abs(u) < half && Math.abs(u) > half - 0.16) a = 1;
+      }
+      const k = (j * n + i) * 4;
+      data[k] = data[k + 1] = data[k + 2] = 255;
+      data[k + 3] = Math.round(Math.min(1, a) * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export const ROOM_MARKER = Object.freeze({ size: 0.9, color: 0xd9f23e, opacity: 0.85, height: 0.006 });
+
+export class RoomMarker {
+  // parent: the XR rig (the marker sits in your room's own coordinates)
+  constructor(parent = null) {
+    this.texture = roomMarkerTexture();
+    this.material = new THREE.MeshBasicMaterial({ map: this.texture, color: ROOM_MARKER.color, transparent: true, depthTest: true, depthWrite: false, toneMapped: false, opacity: ROOM_MARKER.opacity });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_MARKER.size, ROOM_MARKER.size), this.material);
+    this.mesh.name = 'room-marker';
+    this.mesh.renderOrder = 5;
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    this.mesh.rotation.order = 'YXZ';
+    if (parent) parent.add(this.mesh);
+  }
+
+  // Show it at (x, z) of the room (rig space), the arrow on the side toward
+  // (fromX, fromZ) (where you stand); or hide it (show(false)).
+  show(on, x = 0, z = 0, fromX = 0, fromZ = 1) {
+    this.mesh.visible = !!on;
+    if (!on) return;
+    this.mesh.position.set(x, ROOM_MARKER.height, z);
+    this.mesh.rotation.set(-Math.PI / 2, Math.atan2(fromX - x, fromZ - z), 0, 'YXZ');
+  }
+
+  get visible() {
+    return this.mesh.visible;
+  }
+
+  dispose() {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+    this.texture.dispose();
   }
 }
 

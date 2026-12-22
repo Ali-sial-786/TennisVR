@@ -16,6 +16,11 @@
 // e.g. 'Q' or 'Q>B'; main.js sets `tier`). Together with frame.late they
 // tell a GPU-bound headset (late frames, CPU p95 well under the frame
 // budget) from a CPU-bound one (CPU p95 at or over it).
+// Round 8 ("Your session", the player's summary): serve.count (your serves:
+// 'serveSpeed' events), serve.in (those that were not a fault, a double
+// fault or a let), serve.fastest (km/h), rally.longest (shots).
+import { NEAR } from '../core/constants.js';
+
 const SAMPLE_EVERY = 1; // s between body / controller / racket samples
 // the CPU time histogram: CPU_BIN ms bins up to CPU_BINS * CPU_BIN ms (the last bin holds everything above)
 const CPU_BIN = 0.25;
@@ -36,6 +41,10 @@ export class SessionStats {
     this.late = 0;
     this.won = 0;
     this.lost = 0;
+    this.serves = 0; // your serves hit
+    this.serveMisses = 0; // ... a fault, a double fault or a let (not in)
+    this.fastest = 0; // km/h, your fastest serve
+    this.longest = 0; // the longest rally (shots)
     this.eyeSum = 0;
     this.eyeN = 0;
     this.hands = 0;
@@ -84,8 +93,18 @@ export class SessionStats {
     if (!nearIsHuman) return;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
-      if (e.type !== 'decision' || !e.decision || e.decision.type !== 'point') continue;
-      if (e.decision.winner === 'near') this.won++;
+      if (e.type === 'serveSpeed' && e.by === NEAR) {
+        this.serves++;
+        if (e.kmh > this.fastest) this.fastest = e.kmh;
+        continue;
+      }
+      if (e.type !== 'decision' || !e.decision) continue;
+      const d = e.decision;
+      if (e.rallyLength > this.longest) this.longest = e.rallyLength;
+      // your serve that did not land in (a let is served again)
+      if (e.server === NEAR && (d.type === 'fault' || d.type === 'let' || d.reason === 'double-fault')) this.serveMisses++;
+      if (d.type !== 'point') continue;
+      if (d.winner === NEAR) this.won++;
       else this.lost++;
     }
   }
@@ -132,6 +151,10 @@ export class SessionStats {
     d.set('session.minutes', this.time / 60);
     d.set('points.won', this.won);
     d.set('points.lost', this.lost);
+    d.set('serve.count', this.serves);
+    d.set('serve.in', Math.max(0, this.serves - this.serveMisses));
+    d.set('serve.fastest', this.fastest > 0 ? this.fastest : null);
+    d.set('rally.longest', this.longest);
     d.set('pad.left.profile', this.profileL);
     d.set('pad.right.profile', this.profileR);
     d.set('pad.hands', this.hands);

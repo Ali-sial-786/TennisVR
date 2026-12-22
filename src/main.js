@@ -41,9 +41,14 @@
 // The animation loop never throws (src/app/frameGuard.js): the frame's logic
 // and its render each run in their own try, so a logic error that repeats
 // every frame still leaves the world drawn (it froze or went black in the
-// headset when one try held both). An error is logged once in full, shown
-// on #status and in window.__tvr.lastError, and, for the headset, on the
-// pause menu's first page and in the Session report (Help & report).
+// headset when one try held both). An error is logged once in full (the
+// console, window.__tvr.lastError and the report's Details); the player sees
+// plain words only (round 8): a caption "Something went wrong" with the way
+// out (B / Y › Match › Restart match) at the first one, the same on the pause
+// menu's first page, and after ERROR_RESTART.frames failed logic frames in a
+// row the game is started again behind a fade (the session goes on) and the
+// caption says so. A start-up that throws (index.html) or an Enter VR the
+// browser refuses (vrFailed) says what to do on the landing page.
 //
 // Session report (src/ui/sessionReport.js, src/game/diag.js): main.js feeds
 // the frame, body, controller, racket, error and score numbers through
@@ -70,31 +75,34 @@ import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { NEAR, FAR } from './core/constants.js';
 import { createWorld } from './world/world.js';
 import { applyGrade } from './world/grade.js';
-import { XRInput } from './player/xrInput.js';
-import { ControllerWatch } from './player/controllerWatch.js';
-import { Vignette, FadeScreen } from './player/comfort.js';
+import { XRInput, HAPTIC } from './player/xrInput.js';
+import { ControllerWatch, PauseHold } from './player/controllerWatch.js';
+import { ContactSpeedLog } from './racket/racketRig.js';
+import { Vignette, FadeScreen, RoomMarker } from './player/comfort.js';
 import { alignTrims, measurePlayer } from './player/racketSetup.js';
-import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting } from './ui/settings.js';
+import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
-import { PauseMenu, COACH_RESET_NOTE } from './ui/pauseMenu.js';
+import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE } from './ui/pauseMenu.js';
+import { scoreStatus } from './ui/scoreCall.js';
 import { SessionMode, keepsBests } from './app/sessionChoices.js';
-import { Warmup, WARMUP_STORAGE, lessonFor, lessonSeen, markLessonSeen } from './ui/tutorial.js';
+import { OkButton } from './app/okButton.js';
+import { Warmup, WARMUP_STORAGE, lessonFor, lessonSeen, lessonDue, markLessonSeen } from './ui/tutorial.js';
 import { buildReport } from './ui/sessionReport.js';
 import { diag } from './game/diag.js';
 import { SessionStats } from './app/sessionStats.js';
-import { ErrorLog, runFrame } from './app/frameGuard.js';
+import { ErrorLog, runFrame, ERROR_RESTART, ERROR_CAPTION } from './app/frameGuard.js';
 import { VisibilityPause, READY_S } from './app/visibility.js';
 import { frameStart, frameEnd, viewerPoseStats } from './app/viewerPoseShare.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { COACH } from './game/coach.js';
 import { Tournament, TOURNAMENT_KEY, eventById, trophyLine, continueLine } from './game/tournament.js';
-import { FORMATS_SEEN_KEY, markFormatSeen } from './ui/tournamentCards.js';
+import { FORMATS_SEEN_KEY, markFormatSeen, formatSeen } from './ui/tournamentCards.js';
 import { tournamentMenu } from './ui/tournamentMenu.js';
 import { TourFlow, storeTournament } from './app/tourFlow.js';
 import { venueSetter } from './app/venue.js';
 const DRILL_BEST_KEY = 'tennisvr.drillBest'; // the drill's personal bests (main.js keeps them; presenter.onDrillBest)
-import { HumanShell } from './game/humanShell.js';
+import { HumanShell, ROOM } from './game/humanShell.js';
 import { RobotHuman } from './game/robotHuman.js';
 import { Presenter } from './game/presenter.js';
 import { BroadcastCamera, HeadCamera } from './game/broadcastCamera.js';
@@ -114,6 +122,8 @@ import {
   recordSession,
   loadPerfState,
   savePerfState,
+  msaaPlan,
+  MSAA_MODES,
 } from './app/perfGovernor.js';
 
 const params = new URLSearchParams(location.search);
@@ -136,9 +146,19 @@ const PERF_OVERRIDES = Object.freeze({
 });
 // a hand-tuned run says nothing about what the device holds: don't store it
 const PERF_PINNED = Object.values(PERF_OVERRIDES).some((v) => v !== null);
+// (round 8) the eye buffer's MSAA: ?msaa=auto (default) | tile | blit | off (perfGovernor.js msaaPlan)
+const MSAA_MODE = MSAA_MODES.includes(params.get('msaa')) ? params.get('msaa') : 'auto';
 const DESKTOP_NEAR = 0.05;
 const XR_NEAR = 0.03; // a racket or ball brought up to the face must not clip (the headset shell keeps a controller > 3 cm from the eyes); 24-bit depth still resolves ~2 mm at 30 m
 const statusEl = document.getElementById('status');
+// Phones (round 8): on a narrow touch screen the landing panel covers the
+// view (86 % opaque, blurred), so the stadium's exhibition and the sound
+// synthesis wait for "Watch the exhibition" (or the panel hidden): the court
+// is drawn once behind the panel, nothing plays, nothing is synthesised.
+// Never with ?nopanel (the tools) or ?fakexr. window.tennisWake() starts it.
+const DORMANT_MEDIA = '(pointer: coarse) and (max-width: 600px)';
+let dormant = !FAKE_XR && !params.has('nopanel') && typeof matchMedia === 'function' && matchMedia(DORMANT_MEDIA).matches;
+let dormantDraws = 0; // frames drawn while dormant (one still of the court)
 
 // One start-up step done: its mark, the progress line in the Enter VR slot,
 // and the browser gets to paint and handle input before the next one (a
@@ -217,12 +237,22 @@ await bootStep('world', 55);
 const audio = new GameAudio({ volume: settings.volume, voice: settings.voice, sfxVolume: settings.sfxVolume, crowdVolume: settings.crowdVolume, voiceVolume: settings.voiceVolume, effort: settings.effort });
 // the sound banks still being synthesised (idle slices from the page's load): never in a headset
 // rally, short slices between points (src/audio/audio.js idleBudget)
-audio.idleBudget = () => (!renderer.xr.isPresenting ? 6 : game && (game.state === 'live' || game.state === 'toss') ? 0 : 2);
+audio.idleBudget = () => (!renderer.xr.isPresenting ? (dormant ? 0 : 6) : game && (game.state === 'live' || game.state === 'toss') ? 0 : 2);
 const input = new XRInput();
 const padWatch = new ControllerWatch(); // a controller gone mid-session: pause and say so
 const vignette = new Vignette(camera);
 vignette.setEnabled(settings.vignette);
 const fade = new FadeScreen(camera);
+// (round 8) the middle of your play space, between points (HumanShell ROOM); B / Y held mid-rally; your contact speeds
+const roomMarker = new RoomMarker(rig);
+const pauseHold = new PauseHold();
+const contactSpeeds = new ContactSpeedLog();
+let lastOwnHitMs = -1e9; // performance.now() of your last hit (B / Y is ignored just after it)
+let boundedSpace = null; // the session's 'bounded-floor' space, when the runtime grants it (the room's middle)
+let roomReadAt = 0; // performance.now() the room's middle was last read
+let roomNoted = 0; // the room check whose caption was shown (xrShell.room.shown)
+let floorOffNoted = false; // "Floor looks off" (a measured eye height) was offered this session
+const ALIGN_OFFER_KEY = 'tennisvr.alignOffered'; // the Align step was offered once (round 8)
 
 const menu = new VRMenu({ items: [] });
 menu.renderer = renderer; // a hover change uploads only the rows whose look changed
@@ -272,16 +302,23 @@ let floorNoted = false; // the "height set for you" note was shown this session
 const errors = new ErrorLog({
   onFirst(err) {
     console.error('[TennisVR] frame error (logged once):', err);
-    if (statusEl) statusEl.textContent = `Something went wrong: ${(err && err.message) || err}`;
+    // (plain words for the player; the error itself is in the console and the report's Details)
+    if (statusEl) statusEl.textContent = 'Something went wrong. If the game stops, reload the page.';
+    errorCaptionDue = true; // (the headset's caption: shown by noteErrors, outside the frame that threw)
   },
 });
+let errorCaptionDue = false;
+let errorRestarts = 0; // the game started again after errors this session (ERROR_RESTART.max at most)
 let lastErrorCount = 0; // errors already noted (noteErrors)
+let lastVrError = ''; // the last Enter VR the browser refused (vrFailed): for the report's Details
 const sessionStats = new SessionStats(diag);
 const REPORT_STORAGE = 'tennisvr.lastReport';
 // The Session report now (the pause menu's page, the landing page's copy).
 function sessionReport() {
   sessionStats.flush(errors, xrShell.floorAdjusted);
-  return buildReport(diag.snapshot());
+  const r = buildReport(diag.snapshot());
+  r.gfx = graphicsLine(); // (the Details' last line, as on the landing page)
+  return r;
 }
 
 // extra: a tournament match's settings over the saved ones (difficulty,
@@ -311,6 +348,8 @@ function makeGame(kind, extra = null) {
     reach: settings.reach, // your measured overhead reach: the toss's contact height
     seed: SEED,
     firstServer: FAKE_XR || params.get('server') === 'near' ? NEAR : params.get('server') === 'far' ? FAR : undefined,
+    // (round 8) you serve the first point of a match in a format you have not played yet (once: TennisGame serveFirstNext)
+    firstServerOnce: kind === 'xr' && !extra && !formatSeen(formatsSeen(), settings.matchLength) ? NEAR : undefined,
     ...(extra || {}),
   });
   return g;
@@ -354,6 +393,10 @@ const pause = new PauseMenu(menu, {
   exitLabel: FAKE_XR ? 'Exit (fake)' : 'Exit VR',
   restartLabel: () => (game && game.mode !== 'match' ? 'Restart practice' : 'Restart match'),
   sessionLine: () => presenter.sessionLine(),
+  // the score on the first page's status (round 8: the boards are too small to read from the baseline)
+  scoreLine: () => (game && game.mode === 'match' && game.nearIsHuman && game.score && !game.score.isOver ? scoreStatus(game.score, game.voiceNames || game.names) : ''),
+  // a point of an ordinary match played: its Mode, Match length and Opponent ask first
+  matchInProgress: () => !!(game && game.mode === 'match' && game.score && !game.score.isOver && game.score.pointsPlayed > 0),
   challengeLine: () => {
     const n = game ? game.challengesLeft(NEAR) : null;
     const far = String((game && game.names && game.names.far) || 'Opponent');
@@ -397,18 +440,41 @@ const warmup = new Warmup({
       xrShell.autoSide = side < 0 ? -1 : 1; // Auto-move takes you to a backhand on the backhand step
     },
     cheer() {
-      input.pulse(settings.hand, 0.5, 22);
-      setTimeout(() => input.pulse(settings.hand, 0.5, 22), 120);
+      input.pulse(settings.hand, HAPTIC.cheer[0], HAPTIC.cheer[1]);
+      setTimeout(() => input.pulse(settings.hand, HAPTIC.cheer[0], HAPTIC.cheer[1]), 120);
       audio.crowd('applause', 0.35);
+    },
+    // the ready step (round 8): the hand its trigger chose (chosen now, whatever it was), and seated or not
+    setHand(h) {
+      settings.handChosen = true;
+      if (h !== settings.hand) changeSetting('hand', h);
+      else saveSettings(sessionMode.toStore());
+    },
+    setStance(st) {
+      changeSetting('stance', st);
     },
     finish: (reason) => onWarmupEnd(reason),
   },
 });
 scene.add(warmup.object3D);
-const _wf = { game: null, head: null, rigYaw: 0, spawning: false, trigger: false, camera };
+const _wf = { game: null, head: null, rigYaw: 0, spawning: false, trigger: false, triggerHand: null, aPressed: false, eye: 0, camera };
+const okButton = new OkButton(); // (round 8) the trigger as the OK of every waiting card; Easy's challenge held
+
+// The ready step (round 8, src/ui/tutorial.js): asked at the start of a
+// session while the racket hand was never chosen (settings.handChosen; the
+// fake headset only with ?ready=1, never with ?ready=0).
+function needsReady() {
+  const p = params.get('ready');
+  if (p === '0') return false;
+  if (p === '1') return true;
+  return !settings.handChosen && !FAKE_XR;
+}
+// Auto-move blinks rather than glides (the lesson's words)
+const blinkStyle = () => settings.autoMove === 'autoBlink' || settings.autoMove === 'onBlink';
 
 // Start the lesson (the first session, or the menu's Warm-up lesson).
-function startWarmup() {
+// opts: {ready (default: needsReady()), lesson: 'none' for the ready step alone}
+function startWarmup(opts = {}) {
   closeMenu();
   // mid-tournament: the lesson is played on a normal game (your opponent, court and light), never
   // on the tournament's; the tournament waits at the same match (round 7 review)
@@ -422,16 +488,24 @@ function startWarmup() {
   presenter.callout.clear();
   presenter.hintsEnabled = false; // the lesson teaches the serve
   const next = settings.mode === 'match' ? `your match against ${formatSetting('difficulty', settings.difficulty)}` : formatSetting('mode', settings.mode);
-  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next });
+  const ready = opts.ready === undefined ? needsReady() : !!opts.ready;
+  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), ...(opts.lesson ? { lesson: opts.lesson } : {}) });
 }
+
+// Lessons finished or skipped this page load (round 8): storage that throws
+// (a private window) still gets the first session's lesson, once.
+const lessonsThisLoad = new Set();
 
 // The lesson ended: 'done' (all the way), 'skipped' (End warm-up) or
 // 'exit' (the session ended). The game goes back to your mode.
 function onWarmupEnd(reason) {
   presenter.introEnabled = true;
   presenter.hintsEnabled = true;
+  presenter.handsHidden = false;
   game?.setPracticeTargets(true);
-  if (reason === 'done' || reason === 'skipped') {
+  const readyOnly = warmup.readyOnly;
+  if ((reason === 'done' || reason === 'skipped') && !readyOnly) {
+    lessonsThisLoad.add(warmup.lesson);
     try {
       localStorage.setItem(WARMUP_STORAGE, markLessonSeen(localStorage.getItem(WARMUP_STORAGE), warmup.lesson)); // seen: this lesson, this version
     } catch {
@@ -442,11 +516,21 @@ function onWarmupEnd(reason) {
   presenter.forgetPractice();
   presenter.callout.clear();
   // the end card's other way on (round 6): hold A / X there for the ball
-  // machine, for this session (the saved mode stays yours: sessionMode)
-  if (reason === 'done' && warmup.choice === 'drill' && sessionMode.useForSession('drill')) panel?.refresh();
+  // machine, for this session (the saved mode stays yours: sessionMode).
+  // Round 8: a lesson in which a step ended without a real success leads
+  // there by itself (the trigger), with slow forehands.
+  const drill = reason === 'done' && warmup.choice === 'drill';
+  if (drill && sessionMode.useForSession('drill')) panel?.refresh();
+  if (drill && warmup.practise) game.configure({ drillPattern: 'forehand', drillSpeed: 'slow' });
+  // (round 8) the first match after the lesson, or in a format new to you: you serve first
+  if (!readyOnly || (game.mode === 'match' && !formatSeen(formatsSeen(), game.format))) game.serveFirstNext(NEAR);
   if (game.mode !== settings.mode) game.configure({ mode: settings.mode });
   else game.restart();
-  if (flow.pending) queueMicrotask(() => flow.startPending()); // (an event picked on the landing page: after the lesson)
+  if (readyOnly) queueMicrotask(() => flow.sessionStart()); // (the ready step alone: then what a session starts with)
+  else if (flow.pending) {
+    flow.serveFirst = true; // (that match is the first after the lesson too)
+    queueMicrotask(() => flow.startPending()); // (an event picked on the landing page: after the lesson)
+  }
 }
 
 // The lesson starts by itself the first time each lesson version is new to
@@ -458,11 +542,8 @@ function shouldWarmup() {
   if (p === '0') return false;
   if (p === '1') return true;
   if (FAKE_XR) return false;
-  try {
-    return !lessonSeen(localStorage.getItem(WARMUP_STORAGE), lessonFor(settings.assist));
-  } catch {
-    return false;
-  }
+  // (round 8: storage that throws still gets the lesson once a page load: lessonsThisLoad)
+  return lessonDue(() => localStorage.getItem(WARMUP_STORAGE), lessonFor(settings.assist), lessonsThisLoad);
 }
 
 function openMenu() {
@@ -574,8 +655,8 @@ const flow = new TourFlow(tour, {
     }
   },
   ordinaryIntro: (g) => {
-    const names = g.names || { near: 'YOU', far: 'CPU' };
-    return { title: `${names.near} vs ${names.far}`, opponent: formatSetting('difficulty', g.difficulty), surface: formatSetting('surface', g.surfaceId), style: formatSetting('assist', g.assist) };
+    // (round 8: "Match" and the opponent's level, never "exhibition": the exhibition is the CPU's match behind the landing page)
+    return { title: `Match · ${formatSetting('difficulty', g.difficulty).split(' · ')[0]}`, opponent: formatSetting('difficulty', g.difficulty), surface: formatSetting('surface', g.surfaceId), style: formatSetting('assist', g.assist) };
   },
 });
 const tourGame = () => flow.inMatch();
@@ -618,7 +699,7 @@ function updateTourLanding() {
     if (no && tour.current) no.textContent = `Keep the ${tour.event.name}`;
   }
   const pick = box.querySelector('[data-tour=pick]');
-  if (pick) pick.textContent = flow.pending ? `${eventById(flow.pending).name} ${flow.replace ? 'starts (instead)' : 'starts'} when you press Enter VR.` : 'Pick one to start it when you enter VR, or choose it in the headset: Menu › Match › Tournament.';
+  if (pick) pick.textContent = flow.pending ? `${eventById(flow.pending).name} ${flow.replace ? 'starts (instead)' : 'starts'} when you press Enter VR.` : 'Pick one to start it when you enter VR, or in the headset: B / Y › Match › Tournament.';
 }
 try {
   for (const b of document.querySelectorAll('#tournament [data-event]')) {
@@ -652,13 +733,18 @@ function onMenuAction(id, dir = 1) {
   const r = pause.handle(id, dir);
   if (r.type === 'setting') {
     changeSetting(r.key, r.value);
+    // (a confirmed Opponent change mid-match: "Again to restart" said the match starts again)
+    if (r.restart && game && game.mode === 'match' && !flow.ownsGame()) game.restart();
+    pause.refresh();
+  } else if (r.type === 'settings') {
+    for (const [k, v] of Object.entries(r.values)) changeSetting(k, v);
     pause.refresh();
   } else if (r.type === 'turn') {
     changeSetting('turnMode', r.turnMode);
     if (r.snapDeg) changeSetting('snapDeg', r.snapDeg);
     pause.refresh();
   } else if (r.type === 'confirm') {
-    input.pulse(settings.hand, 0.3, 18); // armed: press again to confirm
+    input.pulse(settings.hand, HAPTIC.menuArmed[0], HAPTIC.menuArmed[1]); // armed: press again to confirm
   } else if (r.type === 'tour') {
     flow.onAction(r.id, r.dir, cycleSetting);
   } else if (r.type === 'tourSetting') {
@@ -693,8 +779,10 @@ function onMenuAction(id, dir = 1) {
       closeMenu();
       if (flow.ownsGame()) flow.leaveGame();
       else game.restart();
+    } else if (r.id === 'newPlayer') {
+      newPlayer();
     } else if (r.id === 'resetCoach') {
-      // the coach forgets what it learned, for every Play style (Help & report › Reset coach); the feed's pace now too
+      // the coach forgets what it learned, for every Play style (Help › Reset coach); the feed's pace now too
       game.resetCoach();
       storeCoach();
       pause.setNote(COACH_RESET_NOTE, 'info');
@@ -702,6 +790,33 @@ function onMenuAction(id, dir = 1) {
       for (const k of ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale']) changeSetting(k, DEFAULT_SETTINGS[k]);
       pause.setNote('Racket alignment back to the defaults', 'info');
     }
+  }
+}
+
+// "New player: reset everything" (Help in the headset, a button on the
+// landing page): every setting back to its default (the racket setup with
+// them), the coach's memory, the lesson's and the formats' "seen" markers
+// and the ball machine's bests forgotten; the trophies and the tournament
+// stay. In the headset the lesson starts again, as on a first session; on
+// the landing page it starts at the next Enter VR.
+const FRESH_KEYS = () => [COACH.storageKey, WARMUP_STORAGE, FORMATS_SEEN_KEY, DRILL_BEST_KEY];
+function newPlayer() {
+  for (const k of Object.keys(DEFAULT_SETTINGS)) if (settings[k] !== DEFAULT_SETTINGS[k]) changeSetting(k, DEFAULT_SETTINGS[k]);
+  saveSettings(sessionMode.toStore());
+  try {
+    for (const k of FRESH_KEYS()) localStorage.removeItem(k);
+  } catch {
+    /* storage blocked */
+  }
+  if (game) {
+    game.resetCoach();
+    for (const k of Object.keys(game.drill.best)) game.drill.best[k] = 0;
+  }
+  panel?.refresh();
+  if (typeof window.tennisRoles === 'function') window.tennisRoles();
+  if (renderer.xr.isPresenting || FAKE_XR) {
+    pause.setNote(NEW_PLAYER_NOTE, 'info');
+    startWarmup(); // (the first session's lesson, from its start)
   }
 }
 
@@ -730,7 +845,7 @@ function captureMeasure(racketHand) {
   changeSetting('reach', r.reach);
   pause.refresh();
   pause.setNote(`Measured: eyes ${Math.round(r.eyeHeight * 100)} cm, reach ${Math.round(r.reach * 100)} cm above them`, 'good');
-  input.pulse(settings.hand, 0.6, 40);
+  input.pulse(settings.hand, HAPTIC.done[0], HAPTIC.done[1]);
 }
 
 // "Align to my hand": the racket-hand trigger on the align page.
@@ -744,6 +859,7 @@ function captureAlignment(racketHand) {
   const r = alignTrims(g.quaternion, settings.hand);
   if (DEBUG) window.__tvr.lastAlign = r;
   pause.go('racket');
+  markAlignOffered(); // (round 8: the player found Align: the hint is never needed)
   if (!r.ok) {
     pause.setNote(r.reason, 'danger');
     return;
@@ -752,7 +868,7 @@ function captureAlignment(racketHand) {
   changeSetting('gripPitchDeg', r.pitchDeg);
   pause.refresh();
   pause.setNote(`Aligned: roll ${formatSetting('gripRollDeg', r.rollDeg)}, tilt ${formatSetting('gripPitchDeg', r.pitchDeg)}${r.clamped ? ' (at the limit of the range)' : ''}`, 'good');
-  input.pulse(settings.hand, 0.6, 40);
+  input.pulse(settings.hand, HAPTIC.done[0], HAPTIC.done[1]);
 }
 const _alignPose = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
 
@@ -818,6 +934,7 @@ function applySetting(key, value) {
       game.configure({ surface: value });
     }
   } else if (key === 'hand') {
+    settings.handChosen = true; // (round 8: chosen, here or in the ready step; changeSetting saves it)
     if (mode !== 'exhibition') game.configure({ hand: value });
     xrShell.applySettings({ hand: value });
     robotShell.applySettings({ hand: value });
@@ -841,11 +958,38 @@ function applySetting(key, value) {
   }
 }
 
+// The landing page's "New player: reset everything" (two clicks: the first arms it)
+try {
+  const np = document.getElementById('new-player');
+  let armedAt = 0;
+  np?.addEventListener('click', () => {
+    const now = performance.now();
+    if (np.dataset.armed === 'true' && now - armedAt < 5000) {
+      np.dataset.armed = 'false';
+      newPlayer();
+      np.textContent = 'Done: the lesson starts when you enter VR';
+      return;
+    }
+    armedAt = now;
+    np.dataset.armed = 'true';
+    np.textContent = 'Click again to reset (trophies stay)';
+    setTimeout(() => {
+      if (np.dataset.armed === 'true' && performance.now() - armedAt >= 4900) {
+        np.dataset.armed = 'false';
+        np.textContent = 'New player: reset everything';
+      }
+    }, 5000);
+  });
+} catch {
+  /* no landing page (tests) */
+}
+
 let panel = null;
 try {
   panel = bindSettingsPanel(document.getElementById('panel'), settings, (key, value) => {
     if (key === 'mode') sessionMode.chosen();
     applySetting(key, value);
+    if (key === 'hand') saveSettings(sessionMode.toStore()); // (handChosen with it: the panel saved before)
   });
   if (typeof window.tennisRoles === 'function') window.tennisRoles(); // the controls card follows the saved racket hand
 } catch (err) {
@@ -861,6 +1005,8 @@ let xrStart = null; // chooseStartTier's verdict for this session ('auto' only)
 let requestedHz = 0;
 let appliedFoveation = currentXrTier().foveation;
 let pendingFoveation = null; // a step's foveation, applied between points (xrPerfFrame)
+let pendingRate = null; // (round 8) a step's refresh rate, applied between points too (xrPerfFrame)
+let msaa = null; // (round 8) this session's MSAA plan (perfGovernor.js msaaPlan; set as three makes the layer)
 let xrLayer = null; // what three built for this session (readXrLayer), read at its first frame
 let perfFrames = 0;
 let perfNotice = false; // a step happened: tell the player once, between points
@@ -905,12 +1051,71 @@ function prepareSession(session) {
   xrGov.startSession();
   perfFrames = 0;
   pendingFoveation = null;
+  pendingRate = null;
+  msaa = null;
   xrLayer = null;
   const t = currentXrTier();
   if (!renderer.xr.isPresenting) renderer.xr.setFramebufferScaleFactor(t.fbScale);
   setFoveation(t.foveation);
   if (t.venue !== venueQuality && !renderer.xr.isPresenting) rebuildWorld(t.venue);
   if (xrStart && xrStart.reason !== 'stored') console.info(`perf: starting at ${t.id} (${xrStart.reason === 'step-up' ? 'the last session held a lower tier with room to spare' : xrStart.reason === 'no-90hz' ? 'this headset offers no 90 Hz' : 'first launch'})`);
+}
+// (round 8) The MSAA path (perfGovernor.js msaaPlan, from three r187's
+// source): three asks this instance's getBinding() for the binding it makes
+// the projection layer with, and calls this renderer's
+// setRenderTargetTextures() with the eye buffer every frame. The first lets
+// the plan see the layer (and make it again without depth); the second, at
+// the target's first frame (before three sets it up), stops it resolving
+// depth or takes its samples away.
+{
+  const xr = renderer.xr;
+  const getBinding = xr.getBinding;
+  xr.getBinding = function () {
+    const b = getBinding.call(this);
+    if (b && !b.__tvrMsaa && typeof b.createProjectionLayer === 'function') {
+      b.__tvrMsaa = true;
+      const create = b.createProjectionLayer;
+      b.createProjectionLayer = function (init) {
+        let layer = create.call(this, init);
+        try {
+          const gl = renderer.getContext();
+          const attr = gl.getContextAttributes ? gl.getContextAttributes() : null;
+          const info = { projection: true, samples: attr && attr.antialias ? 4 : 0, ignoreDepthValues: layer.ignoreDepthValues, rtt: renderer.extensions.has('WEBGL_multisampled_render_to_texture') };
+          msaa = msaaPlan(info, MSAA_MODE);
+          msaa.layerIgnoresDepth = layer.ignoreDepthValues;
+          if (msaa.stripDepth && init && init.depthFormat) {
+            try {
+              if (typeof layer.destroy === 'function') layer.destroy();
+            } catch {
+              /* the first layer is dropped either way */
+            }
+            layer = create.call(this, { ...init, depthFormat: 0 });
+            msaa.layerIgnoresDepth = layer.ignoreDepthValues;
+          }
+          diag.set('gfx.msaa', msaa.label);
+          diag.set('gfx.msaaPath', `${msaa.path} > ${msaa.plan}${MSAA_MODE !== 'auto' ? ` (?msaa=${MSAA_MODE})` : ''}`);
+        } catch (err) {
+          reportError(err);
+        }
+        return layer;
+      };
+    }
+    return b;
+  };
+  const setTextures = renderer.setRenderTargetTextures;
+  renderer.setRenderTargetTextures = function (rt, color, depth) {
+    if (msaa && rt && rt.isXRRenderTarget && rt.__tvrMsaa !== msaa) {
+      rt.__tvrMsaa = msaa;
+      if (msaa.noDepthResolve) {
+        rt.resolveDepthBuffer = false;
+        rt.resolveStencilBuffer = false;
+        rt.storeMultisampledDepthBuffer = false;
+        rt.storeMultisampledStencilBuffer = false;
+      }
+      if (msaa.samples !== rt.samples && !renderer.properties.get(rt).__webglFramebuffer) rt.samples = msaa.samples;
+    }
+    return setTextures.call(this, rt, color, depth);
+  };
 }
 {
   const xrSetSession = renderer.xr.setSession;
@@ -922,7 +1127,21 @@ function prepareSession(session) {
         reportError(err);
       }
     }
-    return xrSetSession.call(this, session);
+    const r = xrSetSession.call(this, session);
+    // (round 8) a session the renderer could not take (its layer, its reference space): say so
+    // on the landing page and end it, so Enter VR works again (three's VRButton has no catch)
+    if (session && r && typeof r.catch === 'function') {
+      return r.catch((err) => {
+        reportError(err);
+        vrFailed(err);
+        try {
+          session.end().catch(() => {});
+        } catch {
+          /* already over */
+        }
+      });
+    }
+    return r;
   };
 }
 
@@ -940,17 +1159,25 @@ function storePerf() {
 function xrPerfFrame(time) {
   if (!fade.isClear) xrGov.hold(1); // spawns, teleports and surface changes happen behind the fade
   const fr = xrSession ? xrSession.frameRate : 0;
-  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || vis.hidden)) onXrStep();
-  // a step's stronger foveation (the edges of the view get coarser: visible) waits for the point's end
-  if (pendingFoveation !== null && (menu.isOpen || !game || (game.state !== 'live' && game.state !== 'toss'))) {
+  // (a step's rate still waiting for the point's end: its frames say nothing about the new rate)
+  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || vis.hidden || pendingRate !== null)) onXrStep();
+  // a step's stronger foveation (the edges of the view get coarser: visible) and (round 8) its
+  // lower refresh rate (the compositor's switch is a visible hitch) wait for the point's end
+  const between = menu.isOpen || !game || (game.state !== 'live' && game.state !== 'toss');
+  if (pendingFoveation !== null && between) {
     setFoveation(pendingFoveation);
     pendingFoveation = null;
+  }
+  if (pendingRate !== null && between) {
+    requestRate(pendingRate);
+    pendingRate = null;
+    xrGov.hold(1); // (the new rate settles)
   }
   if (!xrLayer && renderer.xr.isPresenting) xrLayer = readXrLayer();
   if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
   if (perfNotice && !menu.isOpen && game && game.state !== 'live' && game.state !== 'toss' && !presenter.callout.active) {
     perfNotice = false;
-    presenter.callout.show('Graphics adjusted', { big: true, sub: 'Lowered a step for a smooth frame rate: B / Y › Sound & display › Graphics.', color: '#dfe7f0', seconds: 4 });
+    presenter.callout.show('Graphics adjusted', { big: true, sub: 'Lowered a step for a smooth frame rate: B / Y › Settings › Graphics.', color: '#dfe7f0', seconds: 4 });
     perfState.notified = true; // once per device
     xrBase.notified = true;
     savePerfState(perfStorage, perfState);
@@ -963,7 +1190,10 @@ function xrPerfFrame(time) {
 // next session.
 function onXrStep() {
   const t = currentXrTier();
-  if (PERF_OVERRIDES.hz === null && t.hz < (requestedHz || 1000)) requestRate(t.hz);
+  if (PERF_OVERRIDES.hz === null && t.hz < (requestedHz || 1000)) {
+    pendingRate = t.hz; // (round 8: between points, xrPerfFrame)
+    diag.count('perf.rateDeferred');
+  }
   if (PERF_OVERRIDES.foveation === null && t.foveation > appliedFoveation) pendingFoveation = t.foveation;
   sessionStats.tier += `>${t.label.charAt(0)}`;
   console.info(`perf: ${t.id} (late frames ${Math.round(xrGov.lastStep.value * 100)} %)`);
@@ -992,6 +1222,7 @@ function applyGraphics() {
     const t = currentXrTier();
     if (PERF_OVERRIDES.hz === null && t.hz !== requestedHz) requestRate(t.hz);
     pendingFoveation = null;
+    pendingRate = null;
     if (PERF_OVERRIDES.foveation === null) setFoveation(t.foveation);
     if (!sessionStats.tier.endsWith(t.label.charAt(0))) sessionStats.tier += `>${t.label.charAt(0)}`;
   } else {
@@ -1196,7 +1427,7 @@ const stickClick = (h) => !!h && h.pressed.stick && h.stick.x * h.stick.x + h.st
 // space, or the fake ones from ?fakexr=1.
 function xrFrame(dt, frame, refSpace) {
   const p0 = PROF ? performance.now() : 0;
-  input.update(frame, refSpace);
+  input.update(frame, refSpace, dt);
   const L = input.hands.left;
   const R = input.hands.right;
   const racketHand = settings.hand === 'left' ? L : R;
@@ -1224,12 +1455,22 @@ function xrFrame(dt, frame, refSpace) {
   // the warm-up a stick click does nothing until its last card (which tells
   // you about it): players told to use a stick press it down.
   const clickOk = (menu.isOpen || !(game.state === 'live' || game.state === 'toss')) && !(warmup.active && warmup.step !== 'done');
+  // (round 8) with a ball in play B / Y must be held PAUSE_HOLD.hold s, and a
+  // press right after your own hit is ignored (controllerWatch.js PauseHold);
+  // between points and in the menu a press is instant, as before
   const bPressed = (L && L.pressed.b) || (R && R.pressed.b);
-  if (bPressed || (clickOk && (stickClick(L) || stickClick(R)))) {
-    if (menu.isOpen) {
-      if (bPressed) pause.back();
-      else closeMenu();
-    } else openMenu();
+  const bHeld = !!((L && L.buttons.b) || (R && R.buttons.b));
+  const inPlay = !menu.isOpen && (game.state === 'live' || game.state === 'toss');
+  const bOpen = pauseHold.update(dt, bHeld, bPressed, inPlay, (performance.now() - lastOwnHitMs) / 1000);
+  if (menu.isOpen ? bPressed : bOpen) {
+    if (menu.isOpen) pause.back();
+    else {
+      if (inPlay) input.pulse(settings.hand, HAPTIC.pauseHold[0], HAPTIC.pauseHold[1]); // (the hold made it)
+      openMenu();
+    }
+  } else if (clickOk && (stickClick(L) || stickClick(R))) {
+    if (menu.isOpen) closeMenu();
+    else openMenu();
   }
   if (menu.isOpen) {
     // The laser is on the racket hand; on the racket pages it moves to the
@@ -1242,11 +1483,11 @@ function xrFrame(dt, frame, refSpace) {
     const aim = pointer ? xrShell.loco.poseToWorld(pointer.aim, _aim) : null;
     pause.tick();
     const id = menu.update(aim, !!(pointer && pointer.pressed.trigger), dt);
-    if (menu.hoverChanged && menu.hoveredId && pointer) input.pulse(pointer.handedness, 0.12, 10);
+    if (menu.hoverChanged && menu.hoveredId && pointer) input.pulse(pointer.handedness, HAPTIC.menuHover[0], HAPTIC.menuHover[1]);
     if (id) {
       // a press: a click and a firmer tick (the button depresses on the panel)
       audio.click(true);
-      if (pointer) input.pulse(pointer.handedness, 0.24, 14);
+      if (pointer) input.pulse(pointer.handedness, HAPTIC.menuPress[0], HAPTIC.menuPress[1]);
       onMenuAction(id, menu.clickDir);
     }
     else if (pause.page === 'align' && racketHand && racketHand.pressed.trigger && (pointer !== racketHand || !menu.hoveredId)) captureAlignment(racketHand);
@@ -1255,10 +1496,28 @@ function xrFrame(dt, frame, refSpace) {
     // the lesson: A / X held for WARMUP.skipHoldS skips its step (a bar fills)
     warmup.holdSkip(dt, !!((L && L.buttons.a) || (R && R.buttons.a)));
   } else {
-    // A / X: re-centre to the current spot, skip the wait after a point
-    const aPressed = (L && L.pressed.a) || (R && R.pressed.a);
-    if (aPressed && !flow.press()) game.skip(); // (a tournament's draw or result card first)
-    else if ((L && L.pressed.trigger) || (R && R.pressed.trigger)) flow.trigger(); // (the pre-match card: you are ready)
+    // A / X: re-centre to the current spot, skip the wait after a point.
+    // (round 8, src/app/okButton.js) The trigger is the OK of every card that
+    // waits for you; on Easy a challenge takes A / X held.
+    const rv = game.review;
+    const k = okButton.update(dt, {
+      aPressed: !!((L && L.pressed.a) || (R && R.pressed.a)),
+      aDown: !!((L && L.buttons.a) || (R && R.buttons.a)),
+      trigger: !!((L && L.pressed.trigger) || (R && R.pressed.trigger)),
+      waitKey: flow.await ? `flow:${flow.await}` : game.state === 'matchOver' || game.state === 'drillOver' ? game.state : '',
+      ballInPlay: game.state === 'live' || game.state === 'toss',
+      challenge: game.state === 'pointOver' && !!rv && rv.simple && rv.canChallenge(NEAR) && !!rv.held.canChallenge,
+    });
+    if (k === 'skip') {
+      if (!flow.press()) game.skip(); // (a tournament's draw or result card first)
+    } else if (k === 'ok') {
+      if (flow.await === 'intro') flow.trigger(); // (the pre-match card: you are ready)
+      else if (!flow.press()) game.skip(); // (the end screen: play again; the ball machine: another round)
+    } else if (k === 'hold') input.pulse(settings.hand, HAPTIC.holdTick[0], HAPTIC.holdTick[1]); // (round 8 floors: was 0.12 for 10 ms)
+    else if (k === 'challenge' && game.challenge(NEAR)) {
+      okButton.cancel();
+      input.pulse(settings.hand, HAPTIC.challenge[0], HAPTIC.challenge[1]); // (was 0.4 for 24 ms)
+    }
   }
   flow.tick(); // (a panel that holds the game stays up)
   if (menu.isOpen && warmup.active) warmup.holdSkip(dt, false);
@@ -1271,16 +1530,18 @@ function xrFrame(dt, frame, refSpace) {
   xrShell.menuOpen = menu.isOpen;
   presenter.menuOpen = menu.isOpen;
   const inp = xrShell.update(dt, input, game);
+  roomFrame(frame, refSpace); // (round 8: the marker, the room's middle, and the floor / racket notes between points)
   // a standing player whose floor looked wrong was set to a standard height at the spawn (HumanShell FLOOR_CHECK): say so once
   if (xrShell.floorAdjusted && !floorNoted && game.state === 'ready' && !menu.isOpen && !presenter.callout.active) {
     floorNoted = true;
-    presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. To change it: B / Y › Controls & comfort › Body & movement.', color: '#dfe7f0', seconds: 5 });
+    presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. Change it in Settings › Controls › Movement & comfort.', color: '#dfe7f0', seconds: 5 });
   }
-  game.paused = menu.isOpen || vis.paused || warmup.holding || flow.hold; // (flow.hold: a tournament panel waits for A / X)
+  game.paused = menu.isOpen || vis.paused || warmup.holding || flow.hold || (xrShell.roomHolding && !warmup.active); // (flow.hold: a tournament panel waits for A / X; roomHolding: round 8, at most ROOM.hold s)
   const t0 = performance.now();
   game.step(Math.min(dt, 1 / 30), inp);
   stepMs = performance.now() - t0;
   sessionStats.events(game.events, game.nearIsHuman);
+  noteOwnHits(game);
   if (fake && robot) robot.observe(game.events);
   if (warmup.active) warmup.observe(game.events, inp.head);
 
@@ -1290,7 +1551,8 @@ function xrFrame(dt, frame, refSpace) {
     camera.quaternion.copy(input.head.quaternion);
     rig.updateMatrixWorld(true);
   }
-  vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning);
+  // (round 8) also on being carried (any glide you did not ask for) and on acceleration (comfort.js)
+  vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel);
   fade.update(dt);
   if (warmup.active) {
     const w = _wf;
@@ -1299,8 +1561,14 @@ function xrFrame(dt, frame, refSpace) {
     w.rigYaw = rig.rotation.y;
     w.spawning = xrShell.spawnPhase !== 'idle';
     w.trigger = !menu.isOpen && !!((L && L.pressed.trigger) || (R && R.pressed.trigger));
+    // (round 8) the ready step: which hand pulled its trigger, A / X, and your eyes' height above the floor
+    w.triggerHand = menu.isOpen ? null : R && R.pressed.trigger ? 'right' : L && L.pressed.trigger ? 'left' : null;
+    w.aPressed = !menu.isOpen && !!((L && L.pressed.a) || (R && R.pressed.a));
+    w.eye = input.head.tracked ? input.head.position.y : 0;
     warmup.update(menu.isOpen || vis.paused ? 0 : dt, w);
   }
+  presenter.handsHidden = warmup.handsHidden; // (the ready step: no racket before you have chosen its hand)
+  blinkNotice();
   presenter.update(game.paused ? 0 : dt, camera, inp, camera, dt); // the fingers follow the buttons in the menu too
   if (PROF) {
     const i = PROF.n % PROF.size;
@@ -1494,6 +1762,11 @@ function frameLogic(timeMs, frame) {
     pumpWarm(); // the startup's programs still compiling: textures only, nothing drawn or played yet
     deskGov.hold(1);
     return;
+  } else if (dormant) {
+    // a phone's landing page (see DORMANT_MEDIA): the players placed once, nothing plays
+    pumpWarm();
+    deskGov.hold(1);
+    if (dormantDraws < 2) desktopFrame(0);
   } else {
     pumpWarm();
     desktopPerfFrame(timeMs);
@@ -1510,6 +1783,10 @@ function frameLogic(timeMs, frame) {
 function frameRender() {
   frameR0 = performance.now();
   if (shadersPending && !renderer.xr.isPresenting) return; // (see frameLogic: the first draw waits for the programs)
+  if (dormant && !renderer.xr.isPresenting) {
+    if (dormantDraws >= 2) return; // (one still of the court behind the panel)
+    dormantDraws++;
+  }
   renderer.render(scene, camera);
 }
 
@@ -1531,6 +1808,7 @@ function onFrame(timeMs, frame) {
     if (!vis.hidden) sessionStats.cpu(performance.now() - f0); // the frame's own CPU time (the report's frame.p95)
   }
   if (errors.count !== lastErrorCount) noteErrors();
+  if (errors.logicStreak >= ERROR_RESTART.frames) recoverFromErrors();
   const r0 = frameR0;
   if (PROF) profFrame(frame, f0, r0);
   const info = renderer.info;
@@ -1551,9 +1829,18 @@ function reportError(err) {
   errors.report(err);
   noteErrors();
 }
-// After an error: the debug handle, and the pause menu's first page if it is open.
+// After an error: the debug handle, the headset's caption at the first one,
+// and the pause menu's first page if it is open.
 function noteErrors() {
   lastErrorCount = errors.count;
+  if (errorCaptionDue && mode === 'xr' && !menu.isOpen) {
+    errorCaptionDue = false;
+    try {
+      presenter.callout.show(ERROR_CAPTION.key, { big: true, force: true, sub: ERROR_CAPTION.sub, color: '#ffd54a', seconds: 6 });
+    } catch {
+      /* the caption itself is what fails: the menu says it */
+    }
+  }
   if (typeof window === 'undefined') return;
   if (window.__tvr) {
     window.__tvr.lastError = errors.first;
@@ -1561,6 +1848,37 @@ function noteErrors() {
     window.__tvr.errorLast = errors.last;
   }
   if (menu.isOpen && pause.page === 'main') pause.refresh();
+}
+
+// A logic error in every frame for ERROR_RESTART.frames frames: the game
+// starts again (a tournament game: its match, tourFlow.js) behind the fade,
+// the session goes on, and the caption says so. At most ERROR_RESTART.max
+// times a session; then the menu opens with the way out.
+function recoverFromErrors() {
+  errors.logicStreak = 0;
+  if (errorRestarts >= ERROR_RESTART.max) {
+    if (mode === 'xr' && !menu.isOpen) openMenu();
+    return;
+  }
+  errorRestarts++;
+  try {
+    fade.set(1);
+    fade.fadeIn(0.5);
+  } catch {
+    /* no fade: the restart is still the remedy */
+  }
+  try {
+    if (!(flow.ownsGame() && flow.restartMatch())) game.restart();
+  } catch (err) {
+    errors.report(err);
+    startGame(mode); // (a fresh game of the same kind)
+  }
+  try {
+    presenter.callout.clear();
+    presenter.callout.show(ERROR_CAPTION.restarted, { big: true, force: true, sub: ERROR_CAPTION.restartedSub, color: '#ffd54a', seconds: 5 });
+  } catch {
+    /* (the menu's status says it too) */
+  }
 }
 
 // ------------------------------------------------------------ sessions --
@@ -1571,6 +1889,14 @@ function resetXRState() {
   vis.reset();
   recenterPending = false;
   floorNoted = false;
+  floorOffNoted = false;
+  roomNoted = 0;
+  roomShownAt = -1;
+  roomMarker.show(false);
+  pauseHold.reset();
+  lastOwnHitMs = -1e9;
+  errorRestarts = 0;
+  errors.logicStreak = 0;
   lastMs = null; // the XR frame clock and the window's are not the same timeline
   fade.set(0);
   vignette.reset();
@@ -1606,8 +1932,129 @@ function onVisibility(state) {
   const r = vis.set(state);
   xrGov.hold(1); // the first frames back are not the game's
   if (!vis.hidden) audio.resume();
+  else if (state === 'hidden' && audio.ctx && audio.ctx.state === 'running' && audio.ctx.suspend) audio.ctx.suspend().catch(() => {}); // (round 8: headset off / app hidden: silence)
   if (r === 'ready' && !menu.isOpen) presenter.callout.show('Ready…', { big: true, force: true, sub: 'Play goes on in a moment.', color: '#d9f23e', seconds: READY_S + 0.25 });
   if (game) game.rigJumped(); // the poses after the system menu start a fresh motion
+}
+
+// (round 8) Between points: the marker on your floor when your steps have
+// taken you away from the middle of your space (HumanShell ROOM: at most
+// ROOM.hold s of waiting, never mid-rally), the middle itself from the
+// guardian's bounds when the runtime gives them, and the notes that belong
+// between points: a floor that looks off against your measured eye height,
+// and once ever, after the lesson, where the racket's Align step is.
+function roomFrame(frame, refSpace) {
+  const between = game.state !== 'live' && game.state !== 'toss';
+  const R = xrShell.room;
+  // the room's middle: the centre of the bounds polygon, in the floor space (every 2 s, between points)
+  if (boundedSpace && between && frame && typeof frame.getPose === 'function' && performance.now() - roomReadAt > 2000) {
+    roomReadAt = performance.now();
+    try {
+      const pts = boundedSpace.boundsGeometry;
+      const pose = pts && pts.length >= 3 ? frame.getPose(boundedSpace, refSpace) : null;
+      if (pose) {
+        let a = 0;
+        let cx = 0;
+        let cz = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          const q = pts[(i + 1) % pts.length];
+          const c = p.x * q.z - q.x * p.z;
+          a += c;
+          cx += (p.x + q.x) * c;
+          cz += (p.z + q.z) * c;
+        }
+        if (Math.abs(a) > 1e-6) {
+          cx /= 3 * a;
+          cz /= 3 * a;
+          const m = pose.transform.matrix;
+          const x = m[0] * cx + m[8] * cz + m[12];
+          const z = m[2] * cx + m[10] * cz + m[14];
+          if (Number.isFinite(x + z)) {
+            xrShell.roomCentre.x = x;
+            xrShell.roomCentre.z = z;
+            if (!xrShell.roomCentre.bounded) diag.set('room.bounds', `${pts.length} points, middle ${x.toFixed(2)}, ${z.toFixed(2)} m`);
+            xrShell.roomCentre.bounded = true;
+          }
+        }
+      }
+    } catch {
+      /* no bounds this frame */
+    }
+  }
+  // the marker: from the spawn that found you off the middle until you are back or the ball is in play
+  const hx = input.head.position.x - xrShell.roomCentre.x;
+  const hz = input.head.position.z - xrShell.roomCentre.z;
+  const off = Math.sqrt(hx * hx + hz * hz);
+  if (R.active && R.shown !== roomNoted) {
+    roomNoted = R.shown;
+    roomShownAt = R.shown;
+    presenter.callout.show('Step back to the middle of your space', { big: true, sub: 'The ring on the floor is the middle.', color: '#d9f23e', seconds: ROOM.hold });
+  }
+  const visible = roomShownAt === R.shown && R.shown > 0 && between && !menu.isOpen && (R.active || off > ROOM.near);
+  if (visible !== roomMarker.visible || visible) roomMarker.show(visible, xrShell.roomCentre.x, xrShell.roomCentre.z, input.head.position.x, input.head.position.z);
+  if (!between) roomShownAt = -1;
+  if (!between || menu.isOpen || presenter.callout.active || warmup.active || game.state !== 'ready') return;
+  // the stick's new 'court' direction, for a player moved to it (settings.js MOVE_NOTICE): once, after the blink's note
+  if (settings.moveNotice && !blinkNoticeDue && !flow.hold) {
+    settings.moveNotice = false;
+    saveSettings(sessionMode.toStore()); // (as the blink's note: this session's mode is not saved)
+    presenter.callout.show(MOVE_NOTICE.key, { big: true, sub: MOVE_NOTICE.sub, color: '#dfe7f0', seconds: 6 });
+    return;
+  }
+  // a floor that looks off against "Measure me" (HumanShell FLOOR_CHECK.measured): once a session
+  if (xrShell.floorOff && !floorOffNoted) {
+    floorOffNoted = true;
+    const cm = Math.round(Math.abs(xrShell.floorOff) * 100);
+    presenter.callout.show('Floor looks off', { big: true, sub: `Your eyes are ${cm} cm ${xrShell.floorOff > 0 ? 'higher' : 'lower'} than when you measured. To measure again: Menu › Settings › Controls › Movement & comfort › Measure me.`, color: '#dfe7f0', seconds: 5 });
+    return;
+  }
+  // the racket's Align step: once ever, after the lesson, if the racket was never aligned
+  if (!alignOffered && game.time > 20 && (++alignChecks & 63) === 0 && lessonSeen(loadJSONText(WARMUP_STORAGE), lessonFor(settings.assist))) {
+    markAlignOffered();
+    diag.count('racket.alignOffered');
+    presenter.callout.show('Racket looks tilted?', { big: true, sub: 'Menu › Settings › Racket setup › Align to my hand', color: '#dfe7f0', seconds: 5 });
+  }
+}
+let roomShownAt = -1; // the room check whose marker is up (xrShell.room.shown)
+let alignChecks = 0; // (the lesson's storage is read every 64th frame between points, not every frame)
+let alignOffered = (() => {
+  try {
+    return localStorage.getItem(ALIGN_OFFER_KEY) === '1';
+  } catch {
+    return false;
+  }
+})();
+function markAlignOffered() {
+  alignOffered = true;
+  try {
+    localStorage.setItem(ALIGN_OFFER_KEY, '1');
+  } catch {
+    /* storage blocked: once this session */
+  }
+}
+function loadJSONText(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+// (round 8) Your hits this frame: B / Y is ignored right after one, and the
+// racket's speed at each goes into the session report by Play style (diag
+// 'swing.contactSpeed.<style>' and '...<style>.serve': "median / p90 m/s (n)",
+// the racket's own speed, before Swing power).
+function noteOwnHits(g) {
+  const ev = g.events;
+  for (let i = 0; i < ev.length; i++) {
+    const e = ev[i];
+    if (e.type !== 'hit' || e.by !== NEAR || !e.human || e.dead) continue;
+    lastOwnHitMs = performance.now();
+    const key = `${g.assist}${e.serve ? '.serve' : ''}`;
+    contactSpeeds.add(key, (e.racketSpeed || 0) / (g.swingScale > 0 ? g.swingScale : 1));
+    diag.set(`swing.contactSpeed.${key}`, contactSpeeds.text(key));
+  }
 }
 
 // What three built for the session (round 6, docs/dev/reports/performance.md):
@@ -1630,7 +2077,9 @@ function readXrLayer() {
       height: proj ? L.textureHeight : L.framebufferHeight,
       samples: rt ? rt.samples : 0,
       tileMsaa: !!(rt && rt.samples > 0 && msrtt && !(props && props.__useRenderToTexture === false)),
-      depthToCompositor: L.ignoreDepthValues === false,
+      depthToCompositor: L.ignoreDepthValues === false && !!(rt && rt.resolveDepthBuffer), // (round 8: a layer made without depth has none to give)
+      // (round 8) the plan's line (perfGovernor.js msaaPlan), checked against what three really does
+      msaa: msaa ? `${msaa.label}${(msaa.plan === 'tile' || msaa.plan === 'tile-forced') && !(rt && rt.samples > 0 && msrtt && !(props && props.__useRenderToTexture === false)) ? ' (not taken)' : ''}` : proj ? null : 'by the browser',
       foveation: typeof L.fixedFoveation === 'number' ? L.fixedFoveation : null,
     };
   } catch {
@@ -1642,7 +2091,9 @@ function readXrLayer() {
 function graphicsLine() {
   const L = xrLayer;
   const hz = requestedHz ? `${requestedHz} Hz asked` : 'rate not set';
-  const layer = L ? `${L.kind} ${L.width}x${L.height} · MSAA ${L.samples}${L.samples ? (L.tileMsaa ? ' on tile' : ' blit') : ''} · fov ${L.foveation !== null ? L.foveation : appliedFoveation}${L.depthToCompositor ? ' · depth out' : ''}` : 'no layer read';
+  // (round 8: the MSAA path as msaaPlan chose it: "MSAA 4 on tile (forced)", "blit → no MSAA", ...)
+  const ms = L ? (L.msaa ? (L.msaa.startsWith('MSAA') || L.msaa.startsWith('blit') ? L.msaa : `MSAA ${L.msaa}`) : `MSAA ${L.samples}${L.samples ? (L.tileMsaa ? ' on tile' : ' blit') : ''}`) : '';
+  const layer = L ? `${L.kind} ${L.width}x${L.height} · ${ms} · fov ${L.foveation !== null ? L.foveation : appliedFoveation}${L.depthToCompositor ? ' · depth out' : ''}` : 'no layer read';
   return `GRAPHICS  ${sessionStats.tier || '–'} · ${hz} · ${layer}`;
 }
 
@@ -1657,7 +2108,12 @@ function keepReport() {
     return;
   }
   if (!r || !(r.numbers.tosses + r.numbers.contacts + r.numbers.missed + r.numbers.minutes > 0)) return;
-  const text = { code: r.code, status: r.status, rows: r.rows, tryLine: r.tryLine, gfx: graphicsLine(), at: new Date().toISOString() };
+  const text = { code: r.code, status: r.status, rows: r.rows, tryLine: r.tryLine, gfx: graphicsLine(), summary: r.summary, headline: r.headline, problems: startProblems(), at: new Date().toISOString() };
+  try {
+    localStorage.removeItem('tennisvr.bootError'); // (kept in this report's Details now)
+  } catch {
+    /* storage blocked */
+  }
   try {
     localStorage.setItem(REPORT_STORAGE, JSON.stringify(text));
   } catch {
@@ -1665,16 +2121,47 @@ function keepReport() {
   }
   showLandingReport(text);
 }
+// (round 8) The player reads the summary and the advice; the rows, the code
+// and the graphics line are "Details for support" (collapsed), with a failed
+// start-up or Enter VR (bootError, vrError) under them.
 function showLandingReport(r) {
   const box = document.getElementById('session-report');
   if (!box || !r || !Array.isArray(r.rows)) return;
   const code = box.querySelector('[data-report=code]');
   const rows = box.querySelector('[data-report=rows]');
   const tip = box.querySelector('[data-report=try]');
+  const sum = box.querySelector('[data-report=summary]');
+  const head = box.querySelector('[data-report=headline]');
   if (code) code.textContent = r.code || '';
-  if (rows) rows.textContent = r.rows.join('\n') + (typeof r.gfx === 'string' && r.gfx ? `\n${r.gfx}` : '');
+  const extra = [typeof r.gfx === 'string' && r.gfx ? r.gfx : '', ...(Array.isArray(r.problems) ? r.problems : startProblems())].filter(Boolean);
+  if (rows) rows.textContent = r.rows.concat(extra).join('\n');
   if (tip) tip.textContent = r.tryLine || '';
+  if (head) head.textContent = typeof r.headline === 'string' ? r.headline : '';
+  if (sum) {
+    sum.textContent = '';
+    for (const row of Array.isArray(r.summary) ? r.summary : []) {
+      const dt = document.createElement('dt');
+      dt.textContent = String(row[0]);
+      const dd = document.createElement('dd');
+      dd.textContent = String(row[1]);
+      if (row[2]) dd.className = String(row[2]);
+      sum.append(dt, dd);
+    }
+    sum.hidden = !sum.childElementCount;
+  }
   box.hidden = false;
+}
+// A failed start-up (index.html's guard) or Enter VR (vrFailed): lines for the Details
+function startProblems() {
+  const out = [];
+  try {
+    const b = JSON.parse(localStorage.getItem('tennisvr.bootError') || 'null');
+    if (b && b.text) out.push(`START  ${String(b.text).split('\n')[0].slice(0, 120)} (${String(b.at || '').slice(0, 16)})`);
+  } catch {
+    /* nothing kept */
+  }
+  if (lastVrError) out.push(`ENTER VR  ${lastVrError}`);
+  return out;
 }
 try {
   const kept = localStorage.getItem(REPORT_STORAGE);
@@ -1700,6 +2187,8 @@ function onSessionStart() {
   const tier = currentXrTier();
   sessionStats.tier = tier.label.charAt(0); // the report's tier path ('Q', 'Q>B', ...)
   requestRate(tier.hz); // guarded: only a rate the session offers
+  input.resetSession(); // (round 8: the frame clock, the pose-velocity check)
+  contactSpeeds.reset();
   if (session) {
     // a system overlay (a notification, the Meta menu) over the session:
     // the game pauses by itself (no menu: only a deliberate press opens it),
@@ -1709,12 +2198,39 @@ function onSessionStart() {
     session.addEventListener('squeezestart', resumeAudioOnInput);
     const ref = renderer.xr.getReferenceSpace();
     if (ref && typeof ref.addEventListener === 'function') ref.addEventListener('reset', onReferenceReset);
+    // (round 8) the guardian's bounds, where the runtime grants 'bounded-floor': the room's middle (roomFrame)
+    boundedSpace = null;
+    xrShell.roomCentre.x = xrShell.roomCentre.z = 0;
+    xrShell.roomCentre.bounded = false;
+    diag.set('room.bounds', 'none');
+    try {
+      const p = session.requestReferenceSpace('bounded-floor');
+      if (p && p.then) p.then((sp) => (boundedSpace = sp)).catch(() => {});
+    } catch {
+      /* not granted */
+    }
   }
   presenter.resetSession();
   presenter.introEnabled = true;
   startGame('xr');
+  // (round 8) the ready step first while the racket hand was never chosen: before the lesson, or alone
   if (shouldWarmup()) startWarmup();
+  else if (needsReady()) startWarmup({ ready: true, lesson: 'none' });
   else flow.sessionStart(); // (an event picked on the landing page, or the tournament you are in: its draw)
+  blinkNoticeDue = !!settings.blinkNotice; // (round 8: once, when nothing else is up)
+}
+
+// Round 8: Auto-move's blink became the default; a player whose stored
+// 'auto' (the glide) was moved to it is told once, at the next session start
+// (settings.js version 7), after the session's first point (behind its call), never in a lesson.
+let blinkNoticeDue = false;
+function blinkNotice() {
+  // (after the first point: the match card at the start clears what came before it; a call up: it queues behind it)
+  if (!blinkNoticeDue || warmup.active || menu.isOpen || !game || game.state !== 'pointOver') return;
+  blinkNoticeDue = false;
+  settings.blinkNotice = false;
+  saveSettings(sessionMode.toStore());
+  presenter.callout.show(BLINK_NOTICE.key, { big: true, sub: BLINK_NOTICE.sub, color: '#dfe7f0', seconds: 8 });
 }
 
 // What the coach learned this session, for the next one (per Play style; src/game/coach.js save).
@@ -1815,6 +2331,9 @@ if (DEBUG) {
     // the frame-rate governors (perf is a fresh snapshot on each read)
     perfGov: { xr: xrGov, desktop: deskGov },
     xrPerfFrame,
+    graphicsLine, // (round 8: the report's GRAPHICS line, with the MSAA path)
+    roomMarker,
+    pauseHold,
     rebuildWorld,
     viewerPoseStats,
   };
@@ -1837,6 +2356,9 @@ if (DEBUG) {
       })(),
       layer: xrLayer,
       pendingFoveation,
+      pendingRate, // (round 8: a step's rate waiting for the point's end)
+      msaa, // (round 8: perfGovernor.js msaaPlan for this session)
+      msaaMode: MSAA_MODE,
       start: xrStart,
       stored: { ...perfState },
       pinned: PERF_PINNED,
@@ -1864,6 +2386,8 @@ if (FAKE_XR) {
     window.__tvr.fake = fake;
   }
   if (shouldWarmup()) startWarmup();
+  else if (needsReady()) startWarmup({ ready: true, lesson: 'none' });
+  blinkNoticeDue = !!settings.blinkNotice && params.get('notice') === '1'; // (the fake headset: only when asked)
 } else startGame(ROBOT ? 'robot' : 'exhibition');
 
 // Enter VR button (three's VRButton, restyled by index.html). VRButton asks
@@ -1877,9 +2401,44 @@ if (FAKE_XR) {
 // a session synthesis gets nothing in a rally and 2 ms between points, so a
 // quick Enter VR could start the first rally with banks still missing:
 // silence). ~0.3 s on a desktop; the crowd and the rest follow in idle time.
-for (let i = 0; !audio.essentialsReady && i < 400; i++) {
+for (let i = 0; !audio.essentialsReady && !dormant && i < 400; i++) {
   audio.prepareEssentials(24);
   await bootStep('sounds', 90);
+}
+// Enter VR refused (round 8): three's VRButton calls requestSession(...).then()
+// with no catch, so a denied permission or a failed session left a dead
+// button and no word. The request is wrapped: a refusal shows what to do
+// (#vr-error), is kept for the report's Details (lastVrError) and the button
+// stays as it was, ready for a second try (VRButton only changes it once a
+// session has started).
+const VR_FAILED = Object.freeze({ title: 'Couldn’t start VR', text: 'Allow VR for this site in the Quest Browser, then press Enter VR again.' });
+function vrFailed(err) {
+  lastVrError = `${(err && err.name) || 'Error'}: ${String((err && err.message) || err).slice(0, 100)}`;
+  console.warn('[TennisVR] Enter VR failed:', err);
+  const box = document.getElementById('vr-error');
+  if (!box) return;
+  box.textContent = '';
+  box.dataset.kind = 'vr';
+  const b = document.createElement('b');
+  b.textContent = VR_FAILED.title;
+  box.append(b, document.createTextNode(VR_FAILED.text));
+  box.hidden = false;
+}
+if (navigator.xr && typeof navigator.xr.requestSession === 'function') {
+  const request = navigator.xr.requestSession.bind(navigator.xr);
+  try {
+    navigator.xr.requestSession = (kind, init) => {
+      const box = document.getElementById('vr-error');
+      if (box && kind === 'immersive-vr') box.hidden = true;
+      return request(kind, init).catch((err) => {
+        if (kind !== 'immersive-vr') throw err;
+        vrFailed(err);
+        return new Promise(() => {}); // (VRButton's then() never runs: the button stays "Enter VR")
+      });
+    };
+  } catch {
+    /* a read-only XRSystem: three's behaviour as before */
+  }
 }
 const slot = document.getElementById('vr-slot');
 let vrButton = null;
@@ -1890,6 +2449,11 @@ if (slot) {
   slot.appendChild(button);
   // the click is a user gesture: start the audio while we have it
   button.addEventListener('click', () => audio.resume(), { capture: true });
+}
+window.__tvrReady = true; // (index.html's start-up guard: the page is up)
+{
+  const slow = document.getElementById('vr-error');
+  if (slow && slow.dataset.kind === 'slow') slow.hidden = true; // ("Still loading…" was shown: it did load)
 }
 // The landing page's state (index.html shows the Enter VR button, or the
 // "Play it on your Quest" card instead): body[data-xr] = 'checking' | 'ok' |
@@ -1973,6 +2537,7 @@ function snapVrPreview() {
 
 // desktop sound starts on the first click or key (browsers require a gesture)
 const startAudio = () => {
+  if (dormant) return; // (a phone's landing page: the sound waits for the exhibition)
   if (audio.resume() !== 'unavailable') audio.crowd('ambient');
   window.removeEventListener('pointerdown', startAudio);
   window.removeEventListener('keydown', startAudio);
@@ -1996,7 +2561,18 @@ function layoutView() {
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', layoutView);
-new MutationObserver(layoutView).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+// the exhibition on a phone starts when the panel goes ("Watch the exhibition", or the toggle)
+function wake() {
+  if (!dormant) return;
+  dormant = false;
+  lastMs = null;
+  startAudio();
+}
+window.tennisWake = wake;
+new MutationObserver(() => {
+  layoutView();
+  if (document.body.classList.contains('panel-hidden')) wake();
+}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 layoutView();
 
 // desktop: pause the exhibition while the tab is hidden (in a headset

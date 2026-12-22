@@ -949,3 +949,182 @@ connection not lower); the night sky's dither; `game.windDown`. Updated:
 the hit-frame test's serve bound (≤ `FEEL.jump`), `test/coach.test.js`
 (the stored toss), `test/easy.test.js` (the warm-up cap back to 90 s).
 
+
+## Round 8: the first ten minutes
+
+The owner's only hands-on report is still "unplayable, even on easy it's
+hard to hit a serve or return", and nobody has worn a headset with this
+build. An audit of a first-timer's first hour, done by reading the code,
+found eight things between Enter VR and the first match. Each is fixed and
+tested (`test/round8FirstTen.test.js`, 17 tests, and the updated
+`warmup`, `easy`, `coach`, `settings`, `review`, `tournament`,
+`round7Fixes` tests).
+
+**1. The "swing now" cue was a hue shift alone** (warm → green over a
+yellow-green ball: the red/green confusion axis, lost out of the corner of
+the eye). It is now four things at once, when it comes on:
+- *light*: an emissive added on top of the felt, not through its yellow
+  map (`ballView.js` `CUE_LIGHT.add`, uniform `uCueGlow`);
+- *a ring*: a thin halo closing in from 2.6 to 1.6 ball radii over 0.15 s,
+  then holding (`CUE_RING`). The ball's own mesh draws it: the vertex shader
+  inflates the sphere to the ring's radius, the fragment shader works out
+  per pixel whether the eye ray meets the real ball (lit with the true
+  sphere's normal), the ring (flat green) or neither (discarded). Same draw
+  call, same (startup-compiled) program, uniforms only; with the cue off the
+  sphere is not inflated and nothing is discarded;
+- *a tick* in the racket hand, 0.35 for 20 ms (`presenter.js CUE_TICK`,
+  the existing `pulse` path), also when the serve's float comes in reach;
+- *a click* from the ball: the menu's synthesised click buffer, played
+  through a positioned voice (`audio.js cueTick`, 4 lines; nothing new is
+  synthesised; the bus volumes apply).
+Once a ball: it re-arms only after 0.3 s off. Checking it across Auto-move
+blinks found two older faults, both fixed: the cue was read from where you
+were *before* a pending blink (it lit and buzzed early, then again after the
+jump: it now waits while a blink is on its way, `inp.blinking`), and from
+the ball's present speed, so a ball that slows at its bounce lit up ~0.45 s
+early, went dark and lit again (vs Club ~2 % of balls). Near the cue it now
+reads the game's own forecast of the flight, bounce included
+(`game.ballFutureBuffered`, ≤ 96 samples a frame, no allocation). Novice,
+blink default, real `FadeScreen`, 60 points each: cue → contact median
+0.44 s (Beginner) / 0.46 s (Club) against the designed 0.45; 0 double
+cues (were 22 / 7); 0 cues that came on in a blink's dark.
+
+Luminance, cue / normal (relative luminance of the displayed pixels):
+
+| | model: lit side (mean) | model: whole disc | model: sun-facing cap | rendered, 6 m, 14 px radius: disc | lit half | ring zone vs background |
+|---|---|---|---|---|---|---|
+| hard / day | 1.41 | 1.69 | 1.06 | 1.69 | 1.29 | 9.2 |
+| clay / day | 1.41 | 1.70 | 1.05 | | | |
+| grass / day | 1.40 | 1.69 | 1.06 | | | |
+| hard / golden | 1.41 | 1.60 | 1.05 | | | |
+| clay / golden | 1.41 | 1.61 | 1.05 | 1.66 | 1.30 | 7.2 |
+| grass / golden | 1.41 | 1.60 | 1.05 | | | |
+| hard / night | 1.40 | 1.60 | 1.09 | 1.56 | 1.25 | 8.4 |
+| clay / night | 1.40 | 1.60 | 1.09 | | | |
+| grass / night | 1.40 | 1.59 | 1.09 | | | |
+
+The target of ≥ 1.6× *on the lit side* cannot be met on an SDR display
+without dimming the normal ball: the ball is display-referred
+(`toneMapped: false`) and its lit side already averages a luminance of
+0.68-0.69 (the sun-facing cap 0.9+, clipped in red and green), so 1.45× is
+the ceiling there; the cue reaches 1.40-1.41× (mean lit side 0.96, a hair
+under white) in the model and 1.25-1.30× in the render (its lit half was
+brighter to start with). The whole ball as seen (lit and shaded parts) gets
+1.56-1.70×, and the ring adds a bright green line 7-9× its background around
+it, which is what carries the cue in peripheral vision. (Model:
+`scratchpad/r8/lum.mjs`, three r187's Lambert with each session's sun,
+hemisphere and the surface's bounce colour, the ball 6 m in front of the
+eyes; render: `tools/shoot.mjs --only cue`, the fake headset's camera
+narrowed to 16° on the ball.) The ball does go pale green-white rather than
+saturated green when lit: the sun already puts the felt's red near the top.
+The words everywhere the player reads them say "when it lights up (green)"
+(the lesson, its tips, the landing page's rally line).
+
+**2. The ready step.** Nothing asked which hand holds the racket, and the
+lesson's clocks started with the session. Now a first session (and any
+session where `settings.handChosen` is false: a v6 install that stored
+`hand: 'left'` counts as chosen) starts with "Pull the trigger of the hand
+holding your racket" (no racket and no hands are drawn until then,
+`presenter.handsHidden`); that trigger sets the hand ("Right hand — got it",
+1.5 s), and only then does the lesson start (its first step's clock at 0).
+With the eyes under 1.35 m above the floor (smoothed over 0.3 s) it also
+asks "Playing seated? Trigger: yes · A / X: no, standing" and sets
+`stance`; `FLOOR_CHECK.min` (1.15 m) still lifts a standing player whose
+floor is wrong. A returning player who never chose a hand gets the ready
+step alone (`lesson: 'none'`), then whatever the session starts with. Hold
+A / X still skips it (the hand stays the default, not chosen).
+
+**3. The lesson no longer passes someone who is trying.** Easy's steps time
+out (30 s / 35 s) only when there was no toss and no swing (racket head ≥
+2.5 m/s relative to the body) in the last 8 s. After 4 misses a step shows
+one concrete tip, a different one at each further miss (serve: "Swing up at
+the ball while it floats — it waits for you", …; rally: "Swing through when
+it lights up — any swing counts", …), and only then does the footer offer
+"Hold A / X to skip this step" (the hold works throughout). After 12 misses
+it lets you go on. If any step ended without a real success (passed or
+skipped), the end card says "Let's practise a few more first": the trigger
+and its 12 s time-out start the ball machine on slow forehands; "Hold A / X:
+play a match" is the alternative (a walk or turn let through by time, or a
+backhand step of forehands, does not count: those were real hits).
+Scripted players (`scratchpad/r8/
+lessontime.mjs`, with the ready step answered after 1 s and the end card's
+trigger after 2 s): the novice, Easy lesson, right / left hand 21.8 / 21.2 s
+(ready 2.5, serve 5.6 / 5.1, rally 11.6 / 11.5, done 2.0), all real
+successes, ends on the match; with the blink 20.3 s; the novice through the
+classic lesson on Easy 43.4 s; RobotHuman, classic on Assisted, 41.1 s. The
+tests' caps (40 s a step, 60 s the Easy lesson) hold unchanged.
+
+**4. The coach's "ready for more" on Easy** pointed to Assisted, a cliff (a
+novice wins ~3 % there and Auto-move is off). It is now the next opponent
+(Beginner → Club → Pro → Legend; in a tournament the next event, as
+before); Assisted is suggested only once you have beaten Pro (or Legend) on
+Easy (`Coach.noteMatch`, kept across sessions in the coach's save as
+`beaten`, forgotten by Reset coach), as "Want more control? Try Assisted: you
+place the racket, the game still helps aim".
+
+**5. You serve first** in the first match of a format you have not played
+(an ordinary match: `firstServerOnce`, `TennisGame.serveFirstNext`, once; a
+tournament match: `firstServer: NEAR` from `TourFlow.startMatch`) and in the
+match after the lesson. Without the options the game draws its coin exactly
+as before (the fingerprints are untouched).
+
+**6. One OK** (`src/app/okButton.js`): outside the menu and the lesson, the
+trigger of either hand takes the primary action of whatever card waits (the
+end screen, the ball machine's round, the tournament's panels, the pre-match
+card) once it has been up 0.6 s, never with a ball in play; the primary chip
+says "Trigger or A / X" (`callout.js OK_KEY`) on a row of its own (the
+second action under it: the 46 px tournament type does not fit both on one
+row). On Easy a Hawk-Eye challenge now needs A / X held 0.5 s, the press
+begun while the offer is open ("CHALLENGE? HOLD A / X"; a light tick on the
+press, a firmer one when it is taken); a tap, or a press held over from
+skipping, never challenges. The Easy offer is 2.0 s (was 1.5) so a hold can
+land: inside the 2.6 s pause after a point; after a close *fault* call it
+can hold the second serve up to 0.5 s longer than before. Challenges stay
+on by default.
+
+**7. Auto-move blinks by default** (`autoMove: 'autoBlink'`; settings
+version 7 moves a stored 'auto', the old default, to it once and shows
+"Auto-move now jumps you to the ball with a quick blink — Easier on the
+stomach. Prefer gliding? Menu › Auto-move" at the next session start; 'on',
+'onBlink', 'off' are kept). A carry's blink starts only with ≥ 0.5 s to the
+ball (it is over in 0.19 s), and one whose screen is still dark less than
+`blinkIn` + 0.25 s before the forecast contact now moves nothing
+(`AUTO_MOVE.blinkClear`). Blink end → the novice's contact, real fade, 60
+points: vs Beginner min 1.33 s, p10 1.53, median 1.85, p90 2.15 (n 188); vs
+Club min 0.50 s, p10 0.93, median 1.17, p90 1.60 (n 233); none under 0.5 s
+(the blink is decided at the opponent's hit). The novice
+(`tools/assist-stats.mjs --novice --shell autoMove=…`, 300 points, coach
+off, seed 7):
+
+| | contact | in | won | rally | out of reach |
+|---|---|---|---|---|---|
+| Easy vs Beginner, glide | 94 % | 100 % | 76 % | 8.3 | 75 |
+| Easy vs Beginner, **blink** | 92 % | 100 % | 70 % | 8.2 | 39 |
+| Easy vs Club, glide | 95 % | 100 % | 34 % | 6.7 | 285 |
+| Easy vs Club, **blink** | 94 % | 100 % | 68 % | 10.4 | 7 |
+
+Every variant (`--variants`, 300 points; contact / in / won, blink → glide):
+vs Beginner the blink is within the ±4 pp of one seed of the glide except
+consistentlyLate 64 vs 71, late200 43 vs 52, lobber 76 vs 81, pusher 53
+either way, base 70 vs 76; vs Club it wins 41-72 % where the glide wins
+21-39 % (the glide cannot reach ~40 % of the Club's balls: "out of reach",
+no carry; the blink covers any distance in 0.19 s). Lowest: late250 29 %
+(Beginner) / 39 % (Club), chopperLate 32 / 41, lobberLate 41 / 32.
+
+**8. Storage that throws** (a private window): the lesson used to never
+run. `lessonDue` (tutorial.js) now treats it as due and main.js keeps the
+lessons finished or skipped this page load in memory, so the first session
+of a page load gets it once.
+
+**Emulator** (`XREMU_WAIT_SCALE=5 node tools/xr-emu.mjs --only
+prologue,easy`, OK): the driver answers the ready step with the racket
+hand's trigger (its off hand's toss trigger held still meanwhile) and the
+prologue then answers the pre-match card the same way (a new format with the
+opponent serving holds the game until you are ready); hand right, chosen;
+the rest of the prologue and the Easy scenario as before (the float lit with
+its ring; 10 blinks, 10 arrived, 0 stick cancels; 0 shader links in play).
+
+**Screens** (`scratchpad/shots/r8-first/`): `ready-hand/confirm/seated`
+(-xr, -flat), `easy-1-serve-tips` (the second tip and the skip offer),
+`easy-3-done-practise`, `blink-notice-xr`, `cue-<court>-<time>-off/on`
+(-zoom; the crops `cue-*-zoom-off-vs-on.png`).

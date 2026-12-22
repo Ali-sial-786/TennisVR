@@ -10,9 +10,12 @@ the court, crowd, players, textures and sounds are all generated in code.
 On a desktop browser (or any browser without a headset) the landing page
 says how to open the game on a Quest, with the page's address to copy, and
 plays an AI-vs-AI exhibition match behind its panel with a TV-style camera.
-The panel leads with **Enter VR**, a controller map that follows your
-racket hand, the Play style, and the match; everything else (comfort,
-racket alignment, sound, graphics) is folded under *More settings*.
+The panel leads with **Enter VR** (and, after a session, *Your last
+session*), then the Play style, the tournaments, a controller map that
+follows your racket hand (with a *Left-handed* switch), and the match;
+everything else (comfort, racket alignment, sound, graphics, *New player:
+reset everything*) is folded under *More settings*. On a phone the stadium
+and its sound wait for *Watch the exhibition*: the panel covers the view.
 
 ## How the physics is real
 
@@ -63,15 +66,16 @@ see [Play style](#play-style).
 | Off-hand thumbstick | Move around the court, relative to where you look (a full tilt is a sprint of about 6.5 m/s) |
 | Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
-| Serve | The ball sits in your off hand. On *Easy*, press that hand's trigger (or squeeze and let go of the grip): the ball goes up above your racket shoulder and floats down slowly, green while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
+| Serve | The ball sits in your off hand. On *Easy*, press either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, green while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, click that hand's trigger (or lift and let go): the ball goes up above your racket shoulder and comes down about a second later; swing at it any way you like. On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
 | B / Y | Pause menu. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
-| Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play, nor during the warm-up before its last card (players told to use a stick press it down) |
-| A / X | Re-centre to your spot, or skip the wait after a point; in the warm-up, hold it for 0.8 s to skip the step (a bar fills along the panel's bottom; a tap does nothing); after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it; during the replay, it skips to the verdict |
+| Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play, nor during the lesson before its last card (players told to use a stick press it down) |
+| A / X | Re-centre to your spot, or skip the wait after a point; in the lesson, hold it for 0.8 s to skip the step (a bar fills along the panel's bottom; a tap does nothing); after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it; during the replay, it skips to the verdict |
 | Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 | Off hand on the racket handle (*Backhand: Two-handed*) | A two-handed backhand: put the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
 
-Left-handed players set *Racket hand: Left* and every hand role swaps (the
+Left-handed players set *Racket hand: Left* (B / Y › Settings › Controls,
+or the landing page's *Left-handed* switch) and every hand role swaps (the
 two-handed grip, the side-step and the split-step tick included).
 
 **Serve kinds.** The racket's motion through the ball picks the serve, on
@@ -115,7 +119,9 @@ and a first-timer's swing is far rougher than anything we had tested with.
   3.5 m/s, the comfort vignette on) to where the ball will pass ~0.55 m to
   your racket side between knee and chest, and back to the middle after your
   shot; the stick always takes over, and you are never moved while you
-  swing. *Body & movement › Auto-move* turns it off (or on for Assisted).
+  swing. *Auto-move* on the menu's first page (and its Play style page)
+  turns it off, says how it moves you (*On (blink)*, the default, or *On
+  (glide)*), and on Assisted turns it on for Assisted too.
 - *Cues:* the ring where the ball will bounce; the ball warms as it comes
   and turns **green** when it is time to swing.
 - The Beginner's serve is slower (about 60 km/h) and comes to that
@@ -147,7 +153,7 @@ double-faults almost every service point; on Assisted it makes contact on
 rallies 5.6 shots and wins 62 % of the points; Light sits in between.
 Details: `docs/dev/reports/easy-mode.md` and `docs/dev/reports/assist.md`.
 
-**The coach** (round 6; *Help & report › Coach*, on by default; Easy and
+**The coach** (round 6; *Help › Coach*, on by default; Easy and
 Assisted only). Nobody can test the game on you, so the game learns how you
 play and moves its help toward you, within fixed bounds
 (`src/game/coach.js`, `docs/dev/reports/coach-and-drills.md`):
@@ -165,7 +171,7 @@ play and moves its help toward you, within fixed bounds
 - After a game it may suggest moving up ("You're ready for more: Menu › Play
   style › Assisted") or down, never on its own. What it learnt is kept per
   Play style between sessions (fading 30 % toward neutral each time; *Reset
-  coach* forgets it), and the Session report's COACH row says what it moved
+  coach* forgets it), and the COACH row of *Your session › Details* says what it moved
   ("COACH  60 ms late · zone 1.2× · pace 0.9×"). Scripted players 200-250 ms
   late or early, with a 45 cm contact error or reacting only after the
   bounce all reach ≥ 88 % contact by their 21st-40th ball and win ≥ 55 % of
@@ -188,9 +194,9 @@ never into the handle. Each hand is one draw call and under 3k triangles
 (GPU-skinned: a finger movement or a tone change is a uniform update, no
 upload). No controller model is drawn.
 
-### The warm-up
+### The lesson
 
-On **Easy** (the default) the first session starts with a **quick start**
+On **Easy** (the default) the first session starts with a **lesson**
 of three steps, about half a minute when it goes well and never more than
 ~85 s, each moving on by itself:
 
@@ -233,37 +239,73 @@ turn after 40 s, the first and last cards after 25 and 20 s): it can never
 hold you up. On Easy the words follow Easy (press the trigger, it floats,
 swing when it turns green), and on the backhand step Auto-move takes you to
 a backhand. **Holding A / X** (0.8 s, a bar fills) skips a step and the
-pause menu has **End warm-up**; either way it is remembered and won't start
+pause menu has **End lesson**; either way it is remembered and won't start
 by itself again (the landing page's *More settings* can bring it back). It
-is in the pause menu at any time: *Help & report › Warm-up lesson*. Then the
-match starts with a card: who you play, the surface, the format, your Play
-style and who serves first.
+is in the pause menu at any time: *Help › Lesson*. Then the match starts
+with a card: who you play, the court, the format, your Play style and who
+serves first.
 
 **The pause menu** has an icon on every row, lights the row you point at,
 and a pulled row presses in (a shader effect, no repaint) with a soft click
-and a light tick in the controller. It is split into pages so its text stays large enough to
-read in the headset (at most 8 rows on a 0.9 m panel 1.2 m away: row labels
-are about 1.6° of type, the status line 1.25°):
+and a light tick in the controller. It is split into pages of at most seven
+rows, so everything on it reads at 1.2° or more from where you stand (the
+0.9 m panel 1.23 m away; cap heights: row labels 1.28-1.33°, the page title
+1.51°, the status line, the footer and the text rows 1.22°), and what a
+first-timer needs (Play style, Auto-move, Match length, the lesson, the ball
+machine, the racket hand, seated play) is at most two pulls from the first
+page:
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Play style (Easy / Assisted / Light / Simulation, with a few words: "Easy · start here") · Match › · Controls & comfort › · Sound & display › · Racket setup › · Help & report › · Exit VR; the session so far ("Aces 2–0 · winners 5–3 · top serve 131 km/h") at the top right, or a note for you (a controller gone) or the last error |
-| Paused, after match point | Play again · Next opponent (one level up) · Play style · Session report › · Controls › · Sound › · Racket setup › · Exit VR |
-| Help & report | Warm-up lesson · Coach (On / Off) · Reset coach (press twice) · Session report › |
-| Session report | What happened this session, in eight short rows (round 6 added COACH) to read out or photograph (serve, returns and their misses, Auto-move, the controllers, frame rate and eye height, the racket's angle, errors), one line of "Try: …", and a report code (`XXXX-XXXX`) in the title block; the same report is on the landing page after the session. See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
-| Match | Mode · Opponent · Surface · Match length · Toss assist (Simulation's toss; it reads "Ideal (Assisted)" or "On (Light)" while the Play style sets it) · Restart match (or practice); with the Ball machine: Mode · Pattern · Speed · Surface · Restart practice |
-| Controls & comfort | Racket hand · Backhand (One-handed / Two-handed) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Move speed · Comfort vignette · Body & movement › |
-| Body & movement | Measure me · Play (standing / seated) · Auto-move (Easy only / Easy & Assisted / Off) · Recover to centre (Assisted) · Auto side-step (Assisted) · Split-step tick |
-| Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm") and the toss's apex and the seated lift follow them. Cancel goes back. |
-| Sound & display | Volume · Umpire voice · Hands (skin tone) · Graphics · Time of day (Day / Golden hour / Night) |
-| Racket setup | Align to my hand · Grip roll · Racket tilt · Slide · Swing power · Reset |
+| Paused | Resume · Play style › (shows yours: "Easy") · Auto-move (On (blink) / On (glide) / Off; only on Easy and Assisted, where it works) · Match › · Settings › · Help › · Exit VR; the score at the top right ("You 3–2 Pemberton / 30–15 · your serve"), or the practice so far, or a note for you (a controller gone, "Something went wrong") |
+| Paused, during the lesson | Resume · Play style › · Auto-move · End lesson · Settings › · Help › · Exit VR |
+| Paused, after match point | Play again · Next opponent (one level up) · Play style › · Match › · Settings › · Help › · Exit VR (a tournament match: its own first rows, e.g. Next match · View the draw) |
+| Play style | Easy · start here · Assisted · Light · Simulation, each with one line on what it is and a tick on yours (a pull chooses that one) · Auto-move · Back |
+| Match | Tournament › · Mode (Match vs CPU / Rally practice / Serve practice / Ball machine) · Opponent · Court · Match length · Restart match · Back; with the Ball machine: Tournament › · Mode · Pattern · Speed · Court · Restart practice; in a tournament match: Tournament › · Mode · Match length · Court (this match's: the status line says so) · Restart match. The status line has the challenges left |
+| Tournament | No tournament on: the four events (with the level and what is next) · Trophies ›; one on: Play the next round · View the draw · Match length · Court · Leave tournament |
+| Settings | Controls › · Sound & display › · Racket setup › · Graphics ("Auto · Balanced") · Challenges (On / On + replays / Off: the line-call challenges and the replay of close calls nobody challenged) |
+| Controls | Racket hand · Backhand (One-handed / Two-handed) · Seated mode (Off / On) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Movement & comfort › |
+| Movement & comfort | Measure me · Move speed · Comfort vignette · Split-step tick; on Assisted also Recover to centre · Auto side-step (they only work there) |
+| Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm"); Assisted's toss and the seated lift follow them (Easy's floating toss goes to a fixed height over your eyes). Cancel goes back. |
+| Sound & display | Volume · Sound mix › (Ball & racket · Crowd · Umpire · Opponent breathing) · Umpire voice · Hands (skin tone) · Time of day (Day / Golden hour / Night) |
+| Racket setup | Align to my hand › · Grip roll · Racket tilt · Slide · Swing power · Reset |
+| Help | Lesson (1 min) · Coach (On / Off) · Reset coach · Toss assist (on Simulation only: the other styles set the toss themselves) · Your session › · New player: reset everything |
+| Your session | The session in words: points won, serves in, the longest rally, the fastest serve, clean hits, the frame rate ("Smooth", "Some stutter"), and one line of "Try: …"; **Details ›** holds the diagnostic rows (serve, returns and their misses, Auto-move, the controllers, frames, the racket, errors, the coach, graphics) and the report code (`XXXX-XXXX`) on as many pages as they need: what support asks you to read out. The same is on the landing page after the session (the details folded under *Details for support*). See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
 
 Choices step forward on a click and back on the left chevron; the racket
 setup values have explicit − and + buttons and stop at the ends. Nothing
-destructive happens on one pull: Restart, Exit VR and the racket Reset turn
-into "Restart? Press again to confirm" (and so on) for 4 seconds, and only a
-second pull in that time acts; Restart is on the Match page, so no pull on
-the first page can restart a match.
+destructive happens on one pull: Restart, Exit VR, the racket Reset, Reset
+coach and New player turn into "Restart? Press again to confirm" (and so
+on) for 4 seconds, and only a second pull in that time acts; Restart is on
+the Match page, so no pull on the first page can restart a match. Once a
+point of a match has been played, Mode, Match length and Opponent ask the
+same way ("Again to restart" with the value it would take), since each
+starts the match again.
+
+**New player: reset everything** (Help, and a button under the landing
+page's *More settings*): every setting back to its default (the racket setup
+with them), the coach's memory, the lesson's and the formats' "seen" marks
+and the ball machine's bests forgotten; your trophies stay. In the headset
+the lesson starts again.
+
+**The score in front of you.** Before each serve the umpire's call shows for
+1.6 s as a caption low in front of you ("15–30" over "Your serve",
+"Deuce · deciding point", "4–3 · tiebreak", at a new game "You 3–2
+Pemberton" over "Pemberton to serve", with "Break point", "Set point" or
+"Match point" when it is one): the boards are under 1° from the baseline
+and the umpire's voice may be off or, on a Quest Browser without a speech
+voice, only beeps. It is painted before the serve and fades at the toss
+like every caption.
+
+**When something goes wrong.** The first error in the headset shows
+"Something went wrong" with the way out (B / Y › Match › Restart match);
+the menu's status line says the same; the error itself is only in *Your
+session › Details* (ERRORS). If the game's logic fails 30 frames in a row,
+the match starts again behind a fade (your session goes on) and a caption
+says so. On the landing page a start-up that fails says "Couldn't load the
+game" with a Reload button, and an Enter VR the browser refuses says
+"Couldn't start VR. Allow VR for this site in the Quest Browser, then press
+Enter VR again." with the button ready for a second try.
 
 **Racket setup** is live: the racket keeps following your hand while the
 menu is open (nothing can be hit), and the laser moves to the off hand so
@@ -271,25 +313,24 @@ you can watch the racket change. **Align to my hand** asks you to hold the
 racket so the strings face the far wall, edge up (as if waving at your
 opponent, palm to the net, tip to the sky) and pull the racket-hand
 trigger: it sets the grip roll and racket tilt from how you hold the
-controller, saves them and confirms with a pulse. The defaults (roll 0°,
-tilt −25°, slide +30 mm) are worked out from the Quest Touch Plus grip pose
-for a handshake grip; the reasoning is in `src/ui/settings.js`. Every change
-is saved and also shows on the landing page's settings panel, which has the
-same trims as sliders.
+controller, saves them and confirms with a pulse. The defaults are worked
+out from the Quest Touch Plus grip pose for a handshake grip; the reasoning
+is in `src/ui/settings.js`. Every change is saved and also shows on the
+landing page's settings panel, which has the same trims as sliders.
 
-**Body & movement.** *Auto-move* (on with Easy; *Easy & Assisted* turns it
-on for Assisted too, *Off* turns it off): see [Play style](#play-style). The
-rest is off by default. *Auto side-step* (Assisted only, when Auto-move is
-not on): if you leave the stick alone while the opponent's ball comes, you
-glide sideways (at most 1.6 m/s, never forward or back, no turn) to put the
-ball at your forehand, or at your backhand if your racket is already
-prepared that side; any stick input takes over at once, and the comfort
-vignette covers the glide like any stick motion. *Split-step tick*: a 10 ms, 0.1 pulse in
-the off hand the moment the opponent hits the ball, the cue to split-step.
-*Measure me* stores your eye height and reach; the ideal toss then peaks
-where your racket meets it (eyes + reach + 35 cm, instead of a fixed 85 cm
-above the head), and *Play: Seated* lifts you to your measured standing
-height.
+**Movement & comfort.** *Auto-move* (first page, and the Play style page):
+see [Play style](#play-style); on Assisted its row turns it on or off for
+Assisted (Easy keeps its own). The rest is off by default. *Auto side-step*
+(Assisted only, when Auto-move is not on): if you leave the stick alone
+while the opponent's ball comes, you glide sideways (at most 1.6 m/s, never
+forward or back, no turn) to put the ball at your forehand, or at your
+backhand if your racket is already prepared that side; any stick input
+takes over at once, and the comfort vignette covers the glide like any
+stick motion. *Split-step tick*: a 10 ms, 0.1 pulse in the off hand the
+moment the opponent hits the ball, the cue to split-step. *Measure me*
+stores your eye height and reach; Assisted's ideal toss then peaks where
+your racket meets it (eyes + reach + 35 cm, instead of a fixed 85 cm above
+the head), and *Seated mode* lifts you to your measured standing height.
 
 ## Play on a Quest
 
@@ -325,23 +366,23 @@ tests, a scripted fake-XR mode and an emulated WebXR session (see
 looks and feels on a real Quest. These are the things to check, most
 important first:
 
-0. **The quick start** (Easy's three-step warm-up) runs by itself on your
-   first entry with Easy, even if you saw the older lesson (pause menu ›
-   Help & report › Warm-up lesson brings it back). Check that each step ticks
-   off when you do it, that the panel is easy to read and never in the way of
-   the ball. After a session, **B / Y › Help & report › Session report** (or
-   the landing page after you exit) shows what the game counted: read the
-   code and the rows out, or photograph them. A notification or the Meta
+0. **The lesson** (Easy's three steps) runs by itself on your first entry
+   with Easy, even if you saw the older lesson (B / Y › Help › Lesson brings
+   it back). Check that each step ticks off when you do it, that the panel
+   is easy to read and never in the way of the ball. After a session, **B /
+   Y › Help › Your session** (or the landing page after you exit) says how
+   it went; its **Details** (on the landing page: *Details for support*) is
+   what to read out to us: the code and the rows. A notification or the Meta
    menu over the game pauses it without the menu; it goes on by itself a
    second after ("Ready…").
-1. **Play style: start on Easy** (the default; first row of the pause menu).
+1. **Play style: start on Easy** (the default; B / Y › Play style).
    Swing at the ball when it turns green; the game walks you to it; press
    the ball hand's trigger and swing at the floating serve. Tell me, after
    one session: (a) do hits look like the ball meets your racket, or like it
    jumps onto it (and how far)? (b) did being carried feel natural, or
    queasy, and did it ever put you somewhere wrong? (c) when you missed, was
    the swing early or late, and did the green cue help? (d) is it too easy?
-   Assisted (you place the racket, it forgives ~15 cm) is one row away,
+   Assisted (you place the racket, it forgives ~15 cm) is one pull away,
    *Light* is half that, *Simulation* the strict physics. The numbers are
    one table in `src/game/assist.js` (`ASSIST.easy`).
    A few things were made safer for a real headset that the emulator never
@@ -358,7 +399,7 @@ important first:
    does not expect makes you swing past the ball however much help there is.
    If you whiff on Assisted, or the strings seem to meet the ball late or
    low, fix this first (the first-serve hint says where). Pause (B / Y) ›
-   Racket setup › **Align to my hand**: hold the controller as if waving the
+   Settings › Racket setup › **Align to my hand**: hold the controller as if waving the
    racket at your opponent (palm to the net, tip to the sky) and pull the
    racket-hand trigger. Then fine-tune live:
 
@@ -378,7 +419,8 @@ important first:
    was read wrong.
 3. **Frame rate.** Graphics is on *Auto*, so this should take care of
    itself: if the headset can't hold 90 Hz the game steps down and says
-   "Graphics adjusted for a smooth frame rate" once. Watch for judder
+   "Graphics adjusted" ("Lowered a step for a smooth frame rate: B / Y ›
+   Settings › Graphics.") once. Watch for judder
    anyway, especially at the moment the CPU commits to a shot: its planning
    is spread over frames now, but that is where a spike would show. To see what it decided, open the page with `?debug` and
    read `window.__tvr.perf` from the Quest Browser's remote inspector, or
@@ -389,8 +431,8 @@ important first:
    trigger click puts the ball where you would like to hit it (above and a
    little in front of your racket shoulder, about a second to fall to the
    contact height: `IDEAL_TOSS` in `src/game/assist.js`).
-5. **Comfort.** The vignette (on by default) and Snap 45° / Snap 30° /
-   Smooth turning are on the Comfort page. A sprint ramps up in 0.3 s. After
+5. **Comfort.** Snap 45° / Snap 30° / Smooth turning is on Settings ›
+   Controls, the vignette (on by default) on its Movement & comfort page. A sprint ramps up in 0.3 s. After
    each point you face the net unless you were within 25° of it already.
    Holding the Meta button (the headset's recenter) should put you back on
    your spot facing the net, like A / X; this was only checked in the
@@ -423,7 +465,8 @@ important first:
   default for a first session), Club, Pro or Legend, each a named fictional
   player (Pemberton, Adeyemi, Moretti, Sandoval). Beginner is a friendly
   hitting partner: slow, central, and it lands about nine balls in ten; on
-  the Assisted and Light play styles it feeds you (slow balls to your
+  the Easy, Assisted and Light play styles it feeds you (on Easy its serve
+  slower still, into your comfortable spot) (slow balls to your
   forehand, slow serves into the middle of the box) and still plays the
   point, missing when you move it around. Club
   is steady at moderate pace; Pro and Legend win points with pace, depth and
@@ -440,22 +483,24 @@ important first:
   strip catches up when the point ends.
   The umpire's and line judges' calls appear as a small broadcast-style
   caption low in front of you (see "The venue"). Each match starts with an
-  **intro card** (you vs the opponent, their level, the surface, the format,
-  your Play style, who serves first). At match point an **end
+  **match card** ("Match · Beginner": the opponent and their level, the
+  court, the format and, the first time you play one, how it works, your
+  Play style, who serves first) at the same size as the tournament's, until
+  you are ready (a trigger or A / X). At match point an **end
   screen** shows the winner on a banner, the final score set by set (with
-  tiebreak points), the longest rally, surface, level and match length, and
+  tiebreak points), the longest rally, the court, the level and the match's minutes, and
   the match stats side by side with bars: total points, aces, double
   faults, first serves in, points won on first and second serve, winners,
   unforced errors, break points and net points won (when there were any) and
-  the fastest serve; in the headset it stays until you act on it: **A / X
-  plays again**, B / Y opens the menu with *Play again* and *Next opponent*
-  (one level up) on top. The side scoreboard's strip keeps a short version
+  the fastest serve (a row with nothing on either side is left out); in the
+  headset it stays until you act on it: **A / X plays again**, B / Y opens
+  the menu with *Play again* and *Next opponent* (one level up) on top. The side scoreboard's strip keeps a short version
   until the restart. Between sets (when you play) the changeover lasts 8 s
   and a set card shows the set score and five numbers (aces, first serves,
   winners, unforced errors, break points).
 
-  **Line-call challenges** (Match vs CPU; *Challenges* on the Match page of
-  the pause menu, on by default). When a line call goes against you on a
+  **Line-call challenges** (Match vs CPU; *Challenges* on the Settings page
+  of the pause menu, on by default). When a line call goes against you on a
   close ball (its centre within 10 cm of the line: your shot called out,
   your serve called a fault, or the CPU's ace or winner called in when you
   never touched it), **CHALLENGE?** shows for about 3 s with a nudge in
@@ -467,8 +512,10 @@ important first:
   (9-13 cm long). The panel then gives the verdict: **OUT · 7 MM** or
   **IN**, with *CALL STANDS* or *OVERTURNED*. The umpire says it and the
   crowd reacts. A ball whose mark touches any part of the line is in.
-  - You get **3 incorrect challenges per set, plus 1 in a tiebreak**. A
-    correct one costs nothing, and unused ones don't carry over. The score
+  - You get **3 incorrect challenges per set, plus 1 in a tiebreak**, in
+    One set and Best of 3; **2, plus 1 in its tiebreak**, in Quick; **2** in
+    Tiebreak to 7 (`src/game/review.js` REVIEW.perFormat). A correct one
+    costs nothing, and unused ones don't carry over. The score
     bug shows each player's remaining challenges as small pips, and the
     pause menu's Match page shows them in its title.
   - **Overturned OUT (or FAULT) call:** the point is **replayed** from a
@@ -483,9 +530,9 @@ important first:
     it. We wrote them from memory and could not check them against the ITF
     text.
   - The CPU challenges now and then too, only on very close calls, and more
-    often when it is right. *Replay close calls* (Sound & display page, off
-    by default) shows an unchallenged call within 3 cm anyway, and that
-    call stands. The end screen counts *Challenges won* for each player
+    often when it is right. *Challenges: On + replays* (Settings; off by
+    default) shows an unchallenged call within 3 cm anyway, and that call
+    stands. The end screen counts *Challenges won* for each player
     once anyone has challenged. The replay only ever plays between points.
     On the Easy play style the prompt is just *CHALLENGE? · PRESS A / X*,
     for 1.5 s inside the usual pause, so it never holds up play. Only you
@@ -494,9 +541,11 @@ important first:
   docs/dev/reports/tournament.md). Four 8-player knockouts, one per level:
   the Club Open (Beginner, hard), the City Championship (Club, clay), the
   National Masters (Pro, grass) and the TennisVR Grand Final (Legend, hard).
-  Three matches to a trophy: a quarter-final (a tiebreak at the Club Open,
-  Quick elsewhere), a Quick semi-final at golden hour and a one-set final at
-  night; you can change a match's length and court before it starts. The
+  Three matches to a trophy: at the Club Open a quarter-final and a
+  semi-final that are each a tiebreak to 7 and a Quick final; elsewhere a
+  Quick quarter-final and semi-final and a one-set final. The semi-final is
+  at golden hour and the final at night; you can change a match's length and
+  court before it starts. The
   other entrants have names, a racket hand, a playing style (big server,
   counter-puncher, net-rusher, pusher, all-rounder: each within its level's
   strength) and their own kit; the other half of the draw is played out at
@@ -505,9 +554,9 @@ important first:
   (play it again, or leave: your best round is kept), and a trophy moment
   with the crowd, gold sparks and a gracious opponent for the champion. All
   four can be entered from the start (the menu says which one comes next).
-  Menu › Match › Tournament in the headset, or pick one on the landing page
-  before you enter VR; an unfinished tournament waits for you ("Continue:
-  semi-final vs …"), and practice in between keeps your place.
+  B / Y › Match › Tournament in the headset, or pick one on the landing page
+  before you enter VR; an unfinished tournament waits for you ("Semi-final
+  vs …"), and practice in between keeps your place.
 - **Rally practice.** A cooperative partner feeds you a ball and rallies.
   The board counts the rally and your best; the speed display shows every
   shot's speed and spin as you play.
@@ -524,7 +573,7 @@ important first:
   targets, hit %, best streak, pace, personal best): A / X again, B / Y to
   change the pattern. On Easy your swing's direction aims, its speed sets
   the depth (gentle: short, brisk: deep). Start it from the Match page, the
-  landing page, or by holding A / X on the warm-up's last card.
+  landing page, or by holding A / X on the lesson's last card.
 - **Serve practice.** You serve every point, alternating deuce and ad. The
   board shows the last speed, how many landed in, and your best; three
   targets in the box (wide, body, T) score the same way as the ball
@@ -662,8 +711,9 @@ offers) and raises the foveation at once; the framebuffer scale and the
 venue detail change the next time you enter VR, because three.js only reads
 the framebuffer scale when a session starts and rebuilding the venue takes
 far too long to do in front of you (it is rebuilt when the session ends,
-back on the 2D page). The first step shows "Graphics adjusted for a smooth
-frame rate" once per device, between points; nothing else is ever shown.
+back on the 2D page). The first step shows "Graphics adjusted" ("Lowered a
+step for a smooth frame rate: B / Y › Settings › Graphics.") once per
+device, between points; nothing else is ever shown.
 
 It never steps up within a session, because that oscillates. It remembers
 the lowest tier that held, in `localStorage` key `tennisvr.perf` (separate
@@ -680,7 +730,7 @@ three.js's `setSession` so this choice, framebuffer scale included, is made
 before the XR layer is created.
 
 You can also fix a tier: *Quality*, *Balanced* or *Performance* in the
-landing panel's Graphics section or on the pause menu's Game page. A fixed
+landing panel's Graphics section or on the pause menu's Settings page. A fixed
 tier never moves. The URL switches `?hz=`, `?fbscale=`, `?foveation=` and
 `?quality=` pin one value over any tier, and a session with any of them is
 not remembered.
@@ -741,7 +791,7 @@ which is one reason the governor exists. Re-measure with
 | Parameter | Effect |
 | --- | --- |
 | `?robot=1` | Puts **RobotHuman** on the near side of the desktop view. It is a scripted player that drives the *real* human pipeline: thumbstick through Locomotion, grip poses through the racket rig, sweep and impact, and the off hand and trigger through the serve toss. Add `&fp=1` to watch from its eyes. |
-| `?fakexr=1` | Runs main.js's XR frame handler with a scripted fake `XRFrame`. It walks, snap-turns, opens the pause menu, changes the surface on the Game page and the grip roll on Racket setup with the laser, then plays. |
+| `?fakexr=1` | Runs main.js's XR frame handler with a scripted fake `XRFrame`. It walks, snap-turns, opens the pause menu, changes the court on the Match page and the grip roll on Settings › Racket setup with the laser, then plays. |
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
 | `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
@@ -828,9 +878,9 @@ the backswing, ±120 ms and the follow-through, no tunnelling at 36 fps or
 through a clamped hitch), the aim (direction from the swing, ≥ 97 % in), the
 floating serve, Auto-move, the "swing now" cue, the real-headset fixes
 (tracking loss, controllers and hands, a resting trigger, a recenter, the
-warm-up never trapping you, a wrong floor), and the novice
+lesson never trapping you, a wrong floor), and the novice
 (`test/helpers/sloppyHuman.js` NoviceHuman) against the Beginner and Club,
-at 36 fps, and through the warm-up.
+at 36 fps, and through the lesson.
 `coach.test.js` and `drill.test.js` (round 6) cover the coach's rules and
 bounds, its persistence, its timing probe against the scripted timing, that
 it is off by default and never on Light / Simulation / AI vs AI, a late

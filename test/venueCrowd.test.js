@@ -218,6 +218,10 @@ test('no new shader program: the venue still makes the same materials, each patc
   // Serve practice, compiled by warmGPU at load: presenter.drillObjects)
   // glow.js: 1 since round 7 (the floodlights' glow at night: one instanced
   // draw, hidden otherwise, compiled by warmGPU at load: world.warmObjects)
-  assert.deepEqual(made, { 'ballMachine.js': 1, 'ballView.js': 3, 'court.js': 1, 'crowd.js': 1, 'drillTargets.js': 1, 'glow.js': 1, 'hawkEye.js': 2, 'marks.js': 1, 'net.js': 1, 'sky.js': 1, 'stadium.js': 2 });
+  // playerShadow.js: 1 since round 8 (your racket's shadow: a MeshBasicMaterial
+  // with a map, the players' blob shadows' program; compiled by warmGPU: presenter.drillObjects)
+  // ceremony.js: 1 since round 8 (the trophy and the confetti share it; hidden
+  // outside the champion's ceremony, compiled by warmGPU: presenter.drillObjects)
+  assert.deepEqual(made, { 'ballMachine.js': 1, 'ballView.js': 3, 'ceremony.js': 1, 'court.js': 1, 'crowd.js': 1, 'drillTargets.js': 1, 'glow.js': 1, 'hawkEye.js': 2, 'marks.js': 1, 'net.js': 1, 'playerShadow.js': 1, 'sky.js': 1, 'stadium.js': 2 });
   assert.equal(patchedMats, keyed, 'every onBeforeCompile material has its own program key');
 });

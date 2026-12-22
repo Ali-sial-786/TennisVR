@@ -283,11 +283,12 @@ function presenterSetup() {
 test('captions: small, depth-tested, never during your toss or with a ball coming at you', () => {
   const { presenter, game, camera } = presenterSetup();
   const c = presenter.callout;
-  // look: a lower-third 16 deg wide, its main line >= 0.6 deg, depth-tested (hands and racket in front)
+  // look: a lower-third at most 26 deg wide (round 8: only as wide as its words), every line >= 1.2 deg
+  // (cap height, 2 atan(h / 2d)), depth-tested (hands and racket in front)
   const labelDeg = (2 * Math.atan(CALLOUT.labelW / 2 / CALLOUT.dist)) / DEG;
-  assert.ok(labelDeg < 18, `${labelDeg.toFixed(1)} deg wide`);
-  const pxPerDeg = CALLOUT.canvas.w / labelDeg;
-  for (const k of ['main', 'sub', 'note']) assert.ok((CALLOUT.font[k] * 0.71) / pxPerDeg >= MIN_DEG, k);
+  assert.ok(labelDeg < 26, `${labelDeg.toFixed(1)} deg wide at most`);
+  const capOf = (px) => (2 * Math.atan((px * 0.71 * CALLOUT.labelW) / CALLOUT.canvas.labelW / 2 / CALLOUT.dist)) / DEG;
+  for (const k of ['main', 'sub', 'note']) assert.ok(capOf(CALLOUT.font[k]) >= 1.2, `${k}: ${capOf(CALLOUT.font[k]).toFixed(2)} deg`);
   assert.equal(c.material.depthTest, true);
   assert.ok(c.material.transparent && c.material.map.generateMipmaps === false);
   // the rule
@@ -350,7 +351,9 @@ test('captions: calls in capitals, notes in sentence case, the card on one grid'
   cam.updateMatrixWorld();
   c.show('Out', { sub: '8 cm out' });
   c.update(1 / 60, cam);
-  assert.ok(c.mesh.scale.x === CALLOUT.labelW);
+  // (round 8: as wide as its words, never wider than the caption's canvas)
+  assert.ok(c.mesh.scale.x > 0.2 && c.mesh.scale.x < CALLOUT.labelW, `${c.mesh.scale.x}`);
+  assert.ok(Math.abs(c.texture.repeat.x - c.mesh.scale.x / CALLOUT.labelW) < 1e-9, 'the texture shows the drawn part');
   c.clear();
   c.show('MATCH', { card: { title: 'x', rows: [['Points won', 1, 2]] } });
   c.update(1 / 60, cam);

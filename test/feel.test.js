@@ -82,14 +82,24 @@ test('haptics: a crisp tap for a clean hit, a ringing buzz off-centre, a double 
   const frame = impactHaptics(res('frame', 30, 1));
   const rescue = impactHaptics(res('sweet', 30, 0.05), { kind: 'rescue' });
   assert.ok(hard.intensity > soft.intensity, 'stronger with speed');
-  assert.equal(hard.pulses.length, 3, 'clean: one pulse');
-  assert.ok(hard.duration <= 25, `crisp (${hard.duration} ms)`);
+  // (round 8) a clean hit: a firm 35-50 ms tap at 0.5-1.0, then a 25 ms tail at ~0.15 (the string bed)
+  assert.equal(hard.pulses.length, 6, 'clean: the tap and its tail');
+  assert.ok(hard.pulses[2] >= 35 && hard.pulses[2] <= 50 && soft.pulses[2] >= 35 && soft.pulses[2] < hard.pulses[2], `a firm tap (${soft.pulses[2]}-${hard.pulses[2]} ms)`);
+  assert.ok(soft.pulses[1] >= 0.5 && hard.pulses[1] <= 1 && hard.pulses[1] > soft.pulses[1]);
+  assert.ok(hard.pulses[3] === hard.pulses[2] && hard.pulses[4] < 0.2 && hard.pulses[5] === 25, 'the tail straight after it');
   assert.equal(off.pulses.length, 6, 'off-centre: the tap and a buzz after it');
-  assert.ok(off.duration > hard.duration + 30);
-  assert.equal(frame.pulses.length, 6, 'frame: two pulses');
+  assert.ok(off.duration > hard.duration + 30 && off.pulses[4] >= 0.35);
+  assert.equal(frame.pulses.length, 9, 'frame: three pulses (rough)');
   const gap = frame.pulses[3] - (frame.pulses[0] + frame.pulses[2]);
   assert.ok(gap >= 15, `a gap you can feel (${gap} ms)`);
-  assert.ok(frame.intensity > 0.8 && frame.duration > 100);
+  assert.ok(frame.intensity > 0.8 && frame.duration > 150);
+  // (round 8) the floor: every pulse but the clean hit's tail at least 30 ms and 0.35
+  for (const h of [soft, hard, off, frame, rescue]) {
+    for (let i = 0; i < h.pulses.length; i += 3) {
+      const tail = h === soft || h === hard ? i === 3 : false;
+      if (!tail) assert.ok(h.pulses[i + 1] >= 0.35 && h.pulses[i + 2] >= 30, `pulse ${i / 3}: ${h.pulses[i + 1].toFixed(2)} for ${h.pulses[i + 2]} ms`);
+    }
+  }
   assert.equal(rescue.pulses.length, 3);
   assert.ok(rescue.intensity < hard.intensity * 0.75 && rescue.pulses[2] > hard.pulses[2], 'dull: softer and longer than the clean tap');
   assert.deepEqual(impactHaptics(res('frame', 30, 1), { kind: 'frame', converted: true }).pulses.length, 3, 'a converted frame touch is a rescue');
@@ -124,17 +134,23 @@ test('XRInput plays a haptic pattern frame-locked on the right controller, with 
       t += 1000 / 72;
       input.update(frame, {});
     }
-    assert.equal(log.length, 2, 'the second pulse from a later frame');
+    assert.equal(log.length, frameHit.pulses.length / 3, 'the later pulses from later frames (round 8: the frame rattles three times)');
     assert.ok(log.every((e) => e.hand === 'right'));
+    const n = log.length;
     // a plain pulse on the other hand's hapticActuators
     input.pulse('left', 0.3, 20);
-    assert.deepEqual(log[2], { hand: 'left', i: 0.3, ms: 20 });
+    assert.deepEqual(log[n], { hand: 'left', i: 0.3, ms: 20 });
+    // (round 8) hapticScale scales every pulse, 0 silences them
+    input.hapticScale = 0;
+    assert.equal(input.pulse('left', 0.5, 30), false);
+    assert.equal(log.length, n + 1);
+    input.hapticScale = 1;
     // a controller that goes away drops its queue
     input.pulse('right', 1, 40, [0, 1, 40, 60, 0.5, 40]);
     input.update(fakeFrame([fakeSource('left', log)]), {});
     t += 200;
     input.update(fakeFrame([fakeSource('left', log)]), {});
-    assert.equal(log.filter((e) => e.hand === 'right').length, 3);
+    assert.equal(log.filter((e) => e.hand === 'right').length, frameHit.pulses.length / 3 + 1);
   } finally {
     performance.now = realNow;
   }

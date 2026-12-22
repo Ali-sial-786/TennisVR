@@ -7,13 +7,22 @@ the main numbers in one line of a message.
 
 ## Where it is
 
-- **In the headset:** B / Y (or a stick click) › *Help & report* › *Session
-  report*. At match point it is on the first page itself (in the *Match*
-  row's place). The code is in the page's title block.
+Round 8: the player reads a summary in words ("Your session": points won,
+serves in, the longest rally, the fastest serve, clean hits, the frame rate
+as Smooth / Some stutter / Stutters a lot, and the Try line); the rows
+below, the graphics line and the code are its **Details**, what support asks
+the owner to read out. Nothing was dropped: the rows, the code and its
+decoder are as described here.
+
+- **In the headset:** B / Y (or a stick click) › *Help* › *Your session* ›
+  *Details* (as many pages as the rows need at the menu's 42 px type:
+  *More* goes on). The code is in the Details' title block.
 - **On the landing page:** after a session ends, *Your last session* (under
-  the Enter VR button) shows the same rows, the code and the advice; it is
+  the Enter VR button) shows the summary and the advice, and *Details for
+  support* (folded) the same rows, the graphics line and the code; it is
   kept in `localStorage['tennisvr.lastReport']`, so it is still there after a
-  reload.
+  reload. A start-up that failed (`tennisvr.bootError`) or an Enter VR the
+  browser refused adds a START or ENTER VR line there.
 
 ## The page
 

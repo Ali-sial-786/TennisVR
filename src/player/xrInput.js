@@ -74,8 +74,42 @@
 //   - the head pose comes from frame.getViewerPose, which main.js shares with
 //     three's own call of it in the same frame (src/app/viewerPoseShare.js),
 //     so it costs no second viewer pose.
+//
+// Round 8 (docs/dev/reports/vr.md, "Round 8: real-device hardening"):
+//   - a pose with a NaN or an infinity in it, or a quaternion of no length,
+//     is no pose this frame (the hand untracked, the head untracked), and
+//     every quaternion read is normalised: one bad grip pose used to poison
+//     the racket's filter for good;
+//   - `frameDt`: the real time between this frame and the last, from the
+//     frames' predictedDisplayTime when the runtime gives it (else the time
+//     main.js passes, else performance.now()), for the racket's velocity
+//     (HumanShell inp.frameDt, RacketRig);
+//   - whether the runtime gives XRPose.linearVelocity / angularVelocity
+//     (diag 'xr.poseVelocity': 'grip linear+angular', 'none', ...): only
+//     recorded, not used;
+//   - HAPTIC: every pulse the game plays, in one table, none under 30 ms or
+//     0.35 (Touch Plus barely shows a pulse shorter or weaker) but the menu
+//     hover (20 ms at 0.3) and the strings' tail after a clean hit;
+//     `hapticScale` (0 silences them, main.js) scales every pulse.
 import * as THREE from 'three';
 import { diag } from '../game/diag.js';
+
+// Every haptic pulse outside the racket's impacts (racketPhysics.js
+// impactHaptics): [intensity 0..1, duration ms]. See the header.
+export const HAPTIC = Object.freeze({
+  menuHover: Object.freeze([0.3, 20]), // the laser moves onto a menu button
+  menuPress: Object.freeze([0.4, 30]), // a menu button pressed
+  menuArmed: Object.freeze([0.4, 30]), // a press that must be repeated to confirm
+  done: Object.freeze([0.6, 40]), // a measurement / alignment taken
+  toss: Object.freeze([0.35, 30]), // the ball leaves your hand (the off hand)
+  point: Object.freeze([0.5, 30]), // a point won: twice, 0.12 s apart
+  challenge: Object.freeze([0.4, 30]), // a challenge on offer (both hands)
+  splitCue: Object.freeze([0.35, 30]), // the opponent hits (the split-step tick, off by default)
+  cheer: Object.freeze([0.5, 30]), // the lesson's "well done": twice
+  pauseHold: Object.freeze([0.35, 30]), // B / Y held long enough mid-rally: the menu opens
+  holdTick: Object.freeze([0.3, 20]), // a button hold has begun (A / X held for a challenge): as light as the hover
+});
+export const HAPTIC_FLOOR = Object.freeze({ ms: 30, intensity: 0.35, hoverMs: 20, hoverIntensity: 0.3 });
 
 export const BUTTON = Object.freeze({ trigger: 0, squeeze: 1, stick: 3, a: 4, b: 5 });
 const KEYS = ['trigger', 'squeeze', 'a', 'b', 'stick'];
@@ -286,12 +320,37 @@ function makeHand(handedness, input) {
   return h;
 }
 
+// Copy an XRPose into out; false (out untouched) when it is not a usable
+// pose (round 8: a NaN, an infinity, a quaternion of no length).
 function copyPose(xrPose, out) {
   const t = xrPose.transform;
-  out.position.set(t.position.x, t.position.y, t.position.z);
-  out.quaternion.set(t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w);
+  const p = t.position;
+  const o = t.orientation;
+  const px = p.x;
+  const py = p.y;
+  const pz = p.z;
+  const qx = o.x;
+  const qy = o.y;
+  const qz = o.z;
+  const qw = o.w;
+  const n2 = qx * qx + qy * qy + qz * qz + qw * qw;
+  if (!Number.isFinite(px + py + pz + n2) || !(n2 > 1e-8)) {
+    diag.count('track.badPose');
+    return false;
+  }
+  const k = Math.abs(n2 - 1) > 1e-6 ? 1 / Math.sqrt(n2) : 1;
+  out.position.set(px, py, pz);
+  out.quaternion.set(qx * k, qy * k, qz * k, qw * k);
   out.emulated = !!xrPose.emulatedPosition;
   out.valid = true;
+  return true;
+}
+// (round 8) Does the runtime give pose velocities? (recorded once a session, diag 'xr.poseVelocity')
+function poseVelocityKind(xrPose) {
+  const l = xrPose.linearVelocity;
+  const a = xrPose.angularVelocity;
+  const has = (v) => !!v && Number.isFinite(v.x);
+  return has(l) && has(a) ? 'linear+angular' : has(l) ? 'linear' : has(a) ? 'angular' : 'none';
 }
 
 // Radial dead zone with rescaling: output magnitude runs 0..1 over
@@ -323,6 +382,13 @@ export class XRInput {
     this._seen = { left: false, right: false };
     this._next = flags();
     this._hq = { left: hapticQueue(), right: hapticQueue() }; // pulse patterns in progress
+    this.hapticScale = 1; // (round 8) every pulse's intensity x this (0: none)
+    this.frameDt = 0; // (round 8) s between this frame and the last, as the runtime timed them (see the header)
+    // (round 8) a scripted device whose hands move in the game's time, not in real time (the emulator's
+    // driver, tools/xr-emu-driver.js, steps its robot by the clamped game step) caps frameDt at that step
+    this.frameDtCap = Infinity;
+    this._pdt = NaN; // the last frame's predictedDisplayTime (ms)
+    this._velSeen = false; // the pose velocities' kind is recorded (once a session: resetSession)
     this.handSources = 0; // bare-hand input sources this frame (ignored, but worth telling the player)
   }
 
@@ -336,6 +402,11 @@ export class XRInput {
       this._t = t;
     }
     this._dt = dt;
+    // (round 8) the real frame interval: the runtime's predicted display times when it has them
+    const pdt = frame && Number.isFinite(frame.predictedDisplayTime) ? frame.predictedDisplayTime : NaN;
+    const fd = (pdt - this._pdt) / 1000;
+    this.frameDt = Math.min(this.frameDtCap, fd > 0 && fd < 0.25 ? fd : dt);
+    this._pdt = pdt;
     this._stamp++;
     this._frame = frame && refSpace ? frame : null;
     this._ref = frame && refSpace ? refSpace : null;
@@ -361,8 +432,7 @@ export class XRInput {
         this._readSource(frame, refSpace, src, this._all[side]);
       }
       const vp = frame.getViewerPose(refSpace);
-      if (vp) {
-        copyPose(vp, this.head);
+      if (vp && copyPose(vp, this.head)) {
         _euler.setFromQuaternion(this.head.quaternion, 'YXZ');
         this.head.yaw = _euler.y;
         this.head.tracked = true;
@@ -389,10 +459,14 @@ export class XRInput {
     h.gamepad = gp;
 
     const g = src.gripSpace ? frame.getPose(src.gripSpace, refSpace) : null;
-    if (g) copyPose(g, h.grip);
-    else h.grip.valid = false;
+    const ok = !!g && copyPose(g, h.grip);
+    if (!ok) h.grip.valid = false;
+    else if (!this._velSeen) {
+      this._velSeen = true;
+      diag.set('xr.poseVelocity', `grip ${poseVelocityKind(g)}`);
+    }
     h._aimAt = -1; // the aim: read when first wanted this frame (the getter)
-    h.tracked = !!g;
+    h.tracked = ok;
 
     let sx = 0;
     let sy = 0;
@@ -473,8 +547,7 @@ export class XRInput {
     if (!frame || !src) return;
     try {
       const a = src.targetRaySpace ? frame.getPose(src.targetRaySpace, this._ref) : null;
-      if (a) copyPose(a, h._aim);
-      else h._aim.valid = false;
+      if (!a || !copyPose(a, h._aim)) h._aim.valid = false;
     } catch {
       /* the frame is over: keep the last pose */
     }
@@ -498,6 +571,13 @@ export class XRInput {
     for (const k of KEYS) h.buttons[k] = h.pressed[k] = h.released[k] = false;
     h.source = null;
     h.gamepad = null;
+  }
+
+  // A new session: the pose velocities are looked at again, the frame clock starts again.
+  resetSession() {
+    this._velSeen = false;
+    this._pdt = NaN;
+    this.frameDt = 0;
   }
 
   // Haptic pulse on one controller. intensity 0..1, ms milliseconds.
@@ -558,7 +638,7 @@ export class XRInput {
   _fire(hand, intensity, ms) {
     const gp = this._all[hand]?.gamepad;
     if (!gp) return false;
-    const i = Math.min(1, Math.max(0, intensity || 0));
+    const i = Math.min(1, Math.max(0, (intensity || 0) * this.hapticScale));
     const d = Math.max(0, ms || 0);
     if (i <= 0 || d <= 0) return false;
     try {

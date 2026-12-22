@@ -875,7 +875,10 @@ const SCENARIOS = {
           return true;
         });
         if (frozen) break;
-        if (Date.now() - t0 > 120000) throw new Error('no gap between points to show the summary card in');
+        // (closing pass, verification) this wait follows the machine like every other (WAIT_SCALE): at 13.8 real
+        // minutes for 3 simulated, 120 s of wall time is 26 s of play, and the scripted player's rallies on
+        // Assisted run to 30-40 shots (about 40 s) since its redesign
+        if (Date.now() - t0 > 120000 * WAIT_SCALE) throw new Error('no gap between points to show the summary card in');
         await P.sleep(100);
       }
       await P.sleep(600);

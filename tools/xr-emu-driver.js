@@ -106,6 +106,7 @@ export function installDriver({ seed = 104, script = true } = {}) {
     // card has been up OK.guard s), in every scenario; a scenario that wants to look at one first sets it false
     answerCards: true,
     cardsAnswered: 0,
+    _lastDown: {}, // the buttons down on the last frame ('left:upper': true)
     _cardSince: -1,
     _cardAt: -1,
     offOnHandle: false, // the off-hand controller on the racket handle above the racket hand (two-handed backhand)
@@ -429,6 +430,7 @@ export function installDriver({ seed = 104, script = true } = {}) {
       c.updateButtonValue(faceButton(side, 'upper'), pressed[`${side}:upper`] ? 1 : 0);
       c.updateButtonValue(faceButton(side, 'lower'), pressed[`${side}:lower`] ? 1 : 0);
       c.updateButtonValue(BUTTON.stick, pressed[`${side}:stick`] ? 1 : 0);
+      for (const b of ['upper', 'lower', 'stick']) drv._lastDown[`${side}:${b}`] = !!pressed[`${side}:${b}`];
     }
   }
 
@@ -438,7 +440,8 @@ export function installDriver({ seed = 104, script = true } = {}) {
   // go, with one frame let go between: two quick B / Y presses (each held 0.5 s, frames ~0.36 s apart on this
   // machine) used to merge into one hold, so the second never closed the menu (lefty)
   drv.press = (side, button, frames = 3, ms = 0) => {
-    const wait = drv.presses.some((q) => q.side === side && q.button === button);
+    // (also when the button was down on the last frame: its press just ended, or a scripted step held it)
+    const wait = drv.presses.some((q) => q.side === side && q.button === button) || !!drv._lastDown[`${side}:${button}`];
     drv.presses.push({ side, button, frames, ms, wait, gap: false, until: ms > 0 ? performance.now() + ms : 0 });
   };
   // B / Y (round 8: mid-rally the menu needs it held 0.3 s, so it is always held 0.5 s; in the menu only the press counts)

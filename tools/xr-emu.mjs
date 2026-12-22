@@ -618,7 +618,10 @@ const SCENARIOS = {
     await P.waitFor(`(t) => t.menu.isOpen`, 60000);
     const menuBy = await P.ev(() => ({ open: window.__tvr.menu.isOpen, pointerHand: window.__tvr.settings.hand }));
     await P.ev(() => window.__xremu.pressMenu());
-    await P.waitFor(`(t) => !t.menu.isOpen`, 60000);
+    await P.waitFor(`(t) => !t.menu.isOpen`, 60000).catch(async (err) => {
+      const st = await P.ev(() => ({ page: window.__tvr.pause.page, open: window.__tvr.menu.isOpen, presses: JSON.stringify(window.__xremu.presses), state: window.__tvr.game.state, opens: window.__tvr.counts }));
+      throw new Error(`${err.message}; ${JSON.stringify(st)}`);
+    });
     note(`lefty: toss tick on the ${toss && toss.hand} controller, serve contact pulse on the ${hit.last && hit.last.hand} (${hit.last && hit.last.intensity.toFixed(2)}), B on the right controller opened and closed the menu`);
     assert(toss && toss.hand === 'right', `lefty: the toss tick went to ${toss && toss.hand} (wanted right)`);
     assert(hit.last && hit.last.hand === 'left', `lefty: the contact pulse went to ${hit.last && hit.last.hand} (wanted left)`);

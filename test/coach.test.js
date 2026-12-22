@@ -141,7 +141,7 @@ test('suggestions: ready for more / want more help after a game, from the last 3
   const s = up.afterGame({ style: 'easy', difficulty: 'rookie' });
   assert.equal(s.dir, 'up');
   // round 8: on Easy "more" is the next opponent (Assisted only once Pro is beaten: test/round8FirstTen.test.js)
-  assert.equal(s.key, 'Menu › Match › Opponent › Club');
+  assert.equal(s.key, 'B / Y › Match › Opponent › Club');
   assert.equal(up.afterGame({ style: 'easy', difficulty: 'rookie' }), null, 'once a session');
   const a = new Coach();
   for (let i = 0; i < 30; i++) {
@@ -150,9 +150,9 @@ test('suggestions: ready for more / want more help after a game, from the last 3
   }
   // already on Assisted: the next opponent, where the menu has it (mid-match the Match page's
   // Opponent row; once the match is over the first page's Next opponent)
-  assert.equal(a.afterGame({ style: 'full', difficulty: 'rookie' }).key, 'Menu › Match › Opponent › Club', 'mid-match');
+  assert.equal(a.afterGame({ style: 'full', difficulty: 'rookie' }).key, 'B / Y › Match › Opponent › Club', 'mid-match');
   a.suggested.up = false;
-  assert.equal(a.afterGame({ style: 'full', difficulty: 'rookie', matchOver: true }).key, 'Menu › Next opponent › Club', 'the match over');
+  assert.equal(a.afterGame({ style: 'full', difficulty: 'rookie', matchOver: true }).key, 'B / Y › Next opponent › Club', 'the match over');
   const few = new Coach();
   for (let i = 0; i < 29; i++) few.notePoint(true);
   assert.equal(few.afterGame({ style: 'easy', difficulty: 'rookie' }), null, 'not before 30 points');
@@ -162,7 +162,7 @@ test('suggestions: ready for more / want more help after a game, from the last 3
     down.noteBall(false);
     down.notePoint(i % 10 === 0);
   }
-  assert.equal(down.afterGame({ style: 'full', difficulty: 'rookie' }).key, 'Menu › Play style › Easy');
+  assert.equal(down.afterGame({ style: 'full', difficulty: 'rookie' }).key, 'B / Y › Play style › Easy');
   const easy = new Coach();
   for (let i = 0; i < 30; i++) {
     easy.noteBall(false);

@@ -268,7 +268,9 @@ export const POPULATION = Object.freeze([
 
 // spec: a POPULATION entry; opts: {seed, fps, hitch (share of frames that
 // are 30-50 ms), difficulty, assist, lesson (true), drillBalls (20),
-// matchMinutes (cap), presenter (true), coach ('on'), autoMove}
+// matchMinutes (cap), presenter (true), coach ('on'), autoMove,
+// prepare(game) (round 9 final: after the game is built, e.g. a coach's
+// history), onFrame(game) (before each frame's step), drillPattern, drillSpeed}
 // The runtime (TennisGame, HumanShell, Warmup, Presenter) is passed in (rt)
 // so that the caller installs the fake DOM first.
 export function playSession(spec, rt, opts = {}) {
@@ -282,6 +284,7 @@ export function playSession(spec, rt, opts = {}) {
   const hand = spec.hand || 'right';
   const standHeight = spec.standHeight || 1.72;
   const game = new TennisGame({ seed, nearPlayer: 'human', mode: 'match', difficulty, surface: 'hard', format: opts.format || 'tiebreak', hand: 'right', assist, coach: opts.coach || 'on', drillPattern: 'forehand', drillSpeed: 'slow', firstServerOnce: NEAR });
+  if (opts.prepare) opts.prepare(game);
   const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right', autoMove: opts.autoMove || 'autoBlink', stance: 'standing' } });
   const hopts = { seed: seed * 7919 + 1000, hand, standHeight, sloppy: spec.traits, traits: spec.traits };
   const human = kind === 'robot' ? new RobotHuman({ seed: seed + 1000, hand, standHeight }) : kind === 'sloppy' ? new SloppyHuman({ seed: seed + 1000, hand, standHeight }) : new PopHuman(hopts);
@@ -347,6 +350,7 @@ export function playSession(spec, rt, opts = {}) {
     shell.setupKnown = !(w && w.active && w.step === 'ready');
     const inp = shell.update(dtReal, xr, game);
     game.paused = (w ? w.holding : false) || (shell.roomHolding && !(w && w.active));
+    if (opts.onFrame) opts.onFrame(game);
     const from = game.events.length;
     game.step(dt, inp);
     human.observe(game.events, from);
@@ -434,7 +438,7 @@ export function playSession(spec, rt, opts = {}) {
       if (drillBalls > 0) {
         seg = 'drill';
         segStats(seg);
-        game.configure({ mode: 'drill', drillPattern: 'forehand', drillSpeed: 'slow' });
+        game.configure({ mode: 'drill', drillPattern: opts.drillPattern || 'forehand', drillSpeed: opts.drillSpeed || 'slow' });
       }
     } else if (seg === 'drill' && (game.state === 'drillOver' || S.drill.feeds >= drillBalls) && !drillDone) {
       drillDone = true;

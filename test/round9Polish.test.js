@@ -386,7 +386,8 @@ test('officials: a ball kid fetches a ball from the net only when the run fits b
     assert.ok(life.rise[RIG.kid0 + kid] === 0 && life.leg[RIG.kid0 + kid] === 0);
     void K;
   }
-  // a point that starts early (never should): the kid is back at once, nothing waits for it
+  // a point that starts early (you skip the pause): nothing waits for the kid; (round 9 final) it eases
+  // back to the post over OFFICIALS.kid.back s (<= 0.35) instead of a jump in view
   const life = new OfficialsLife();
   const g = fakeGame();
   g.state = 'pointOver';
@@ -397,10 +398,22 @@ test('officials: a ball kid fetches a ball from the net only when the run fits b
   g.events.length = 0;
   life.update(0.3, g);
   assert.ok(life.runKid >= 0);
+  const r = RIG.kid0 + life.runKid;
+  let last = Math.abs(life.dx[r]);
+  assert.ok(last > 0.5);
   g.state = 'toss';
-  life.update(1 / 72, g);
+  let t = 0;
+  while (life.moving || t === 0) {
+    life.update(1 / 72, g);
+    t += 1 / 72;
+    const d = Math.abs(life.dx[r]);
+    assert.ok(d <= last + 1e-9 && last - d < 0.25, `no jump: ${last.toFixed(2)} -> ${d.toFixed(2)} m`);
+    last = d;
+    assert.ok(t < 0.36, 'back within 0.35 s');
+  }
   assert.equal(life.runKid, -1);
-  assert.ok(!life.moving);
+  assert.equal(life.dx[r], 0);
+  assert.ok(K.back <= 0.35);
 });
 
 test('officials: per frame, a few microseconds (budget 50 us)', () => {

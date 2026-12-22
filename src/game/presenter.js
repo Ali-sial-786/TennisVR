@@ -989,7 +989,7 @@ export class Presenter {
     this.targets.sync(D);
     // (the round over: the prompt for another stays on the board; Serve practice: no ball-machine best)
     const line = drill ? (game.state === 'drillOver' ? LINE_AGAIN : 1 + D.active) : 4 + D.active;
-    this.counter.set(D.score, D.streak > 1 ? D.multiplier : 1, drill ? Math.min(DRILL.balls, D.fed) : D.inCourt, drill ? DRILL.balls : Math.max(D.inCourt, game.stats.serves), drill ? D.best[D.pattern] || 0 : 0, line, !drill);
+    this.counter.set(D.score, D.streak > 1 ? D.multiplier : 1, drill ? Math.min(DRILL.balls, D.fed) : D.inCourt, drill ? DRILL.balls : Math.max(D.inCourt, game.stats.serves), drill ? D.bestNow : 0, line, !drill);
   }
 
   // Your own shadows (round 8, see the constructor): the blob under your head
@@ -1314,7 +1314,7 @@ export class Presenter {
           if (e.prompt) {
             // an instruction from the game ("To serve: press either trigger …"): drawn as one, its key line big
             const i = e.text.indexOf(': ');
-            const key = i > 0 ? e.text.charAt(i + 2).toUpperCase() + e.text.slice(i + 3) : e.text;
+            const key = e.key || (i > 0 ? e.text.charAt(i + 2).toUpperCase() + e.text.slice(i + 3) : e.text); // (e.key: its key line given, the coach's edge notice)
             // (round 8 integration) the coach's suggestion is advice (a notice: the next quiet gap, its full time,
             // after the point's calls; at match point it is a line on the end screen instead); the toss prompt is this moment's
             if (e.coach && e.coach.matchOver) {
@@ -1787,7 +1787,7 @@ export class Presenter {
     }
     if (g.mode === 'drill') {
       const D = g.drill;
-      return `Ball machine: score ${D.score} · ball ${Math.min(DRILL.balls, D.fed)}/${DRILL.balls} · best ${Math.max(D.score, D.best[D.pattern] || 0)}`;
+      return `Ball machine: score ${D.score} · ball ${Math.min(DRILL.balls, D.fed)}/${DRILL.balls} · best ${Math.max(D.score, D.bestNow)}`;
     }
     if (g.mode === 'serve') {
       const serves = s.serves + p.serves;

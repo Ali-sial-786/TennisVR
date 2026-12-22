@@ -23,7 +23,12 @@
 //                runs back — only when the run fits in the time before the
 //                next point can start (the game's own pause after the point,
 //                less a margin): play is never held for it. The ball is not
-//                drawn once picked up (presenter: ballTaken).
+//                drawn once picked up (presenter: ballTaken), until the
+//                pause is over (any state but pointOver) or the next decision
+//                (round 9 final: Rally practice and the ball machine have no
+//                restart / serveReady between balls). A run cut short (you
+//                skip the pause and toss at once) eases back to the post
+//                over OFFICIALS.kid.back s instead of a jump.
 //   everyone     is still during the serve's motion (state 'toss', the
 //                ball up to the contact): at rest (they are by then: the
 //                signals and the run end inside the pause after a point,
@@ -32,6 +37,7 @@
 // Rig indices (figures.js `rig`): 0 the umpire, 1-8 the line judges
 // (layout.js LINE_CHAIRS order), 9-16 the ball kids (BALL_KIDS order).
 import { COURT } from '../core/constants.js';
+import { hypot2 } from '../physics/hypot.js';
 import { LINE_CHAIRS, BALL_KIDS } from './layout.js';
 
 export const RIG = Object.freeze({ umpire: 0, judge0: 1, kid0: 1 + LINE_CHAIRS.length, count: 1 + LINE_CHAIRS.length + BALL_KIDS.length });
@@ -42,7 +48,7 @@ export const OFFICIALS = Object.freeze({
   out: Object.freeze({ raise: 0.85, swing: 1.25 }), // rad: the OUT arm raised level and swung out to the side
   safe: Object.freeze({ raise: 0.75, swing: -0.3 }), // rad: both arms level in front, crossing a little
   umpire: Object.freeze({ tablet: 0.42, lean: 0.12, tau: 0.3, up: 1.0 }), // rad (head pitch between points), rad, s, s
-  kid: Object.freeze({ speed: 5.0, pick: 0.5, margin: 0.3, rise: 0.17, lean: 0.5, stoop: 1.0, stride: 3.4, legSwing: 0.55, armSwing: 0.6, maxRun: 6.6 }),
+  kid: Object.freeze({ speed: 5.0, pick: 0.5, margin: 0.3, rise: 0.17, lean: 0.5, stoop: 1.0, stride: 3.4, legSwing: 0.55, armSwing: 0.6, maxRun: 6.6, back: 0.3 }), // back: s, a cut-short run's ease back to the post (<= 0.35)
 });
 
 const N = RIG.count;
@@ -107,6 +113,10 @@ export class OfficialsLife {
     this.runDur = 0;
     this.runs = 0;
     this.runsSkipped = 0;
+    // (round 9 final) a run cut short: that kid eases back to its post (-1 none), from x, its clock
+    this.backKid = -1;
+    this.backX = 0;
+    this.backT = 0;
     this.ballTaken = false; // the kid has the ball: it is not drawn
     this.still = false; // the serve: everyone still
     this.moving = false; // anything off its rest this frame (tests)
@@ -124,11 +134,18 @@ export class OfficialsLife {
     for (let i = 0; i < ev.length; i++) {
       const e = ev[i];
       if (e.type === 'bounce' && e.close && e.live) this._signal(e);
-      else if (e.type === 'decision' && e.decision && e.decision.reason === 'net') this._planRun(game);
-      else if (e.type === 'restart' || e.type === 'serveReady') this.ballTaken = false;
+      else if (e.type === 'decision') {
+        // (round 9 final) a new decision: a new ball to draw (the last one's pick-up is over)
+        this.ballTaken = false;
+        if (e.decision && e.decision.reason === 'net') this._planRun(game);
+      } else if (e.type === 'restart' || e.type === 'serveReady') this.ballTaken = false;
     }
+    // (round 9 final) the kid has the ball only in the pause after a point (Rally practice and the
+    // ball machine emit no restart / serveReady: their next ball was never drawn)
+    if (state !== 'pointOver') this.ballTaken = false;
     if (serving) {
       this._rest();
+      this._back(dt);
       this._write();
       return;
     }
@@ -140,7 +157,7 @@ export class OfficialsLife {
       const r = RIG.judge0 + j;
       let want = 0;
       if (live && ball) {
-        const d = Math.hypot(ball.x - WATCH[j].x, ball.z - WATCH[j].z);
+        const d = hypot2(ball.x - WATCH[j].x, ball.z - WATCH[j].z); // (allocation-free: Math.hypot boxes its arguments)
         const t = Math.min(1, Math.max(0, (L.far - d) / (L.far - L.near)));
         want = L.max * t * t * (3 - 2 * t);
       }
@@ -190,6 +207,7 @@ export class OfficialsLife {
     this.lean[RIG.umpire] += ((between ? 0 : U.lean) - this.lean[RIG.umpire]) * ku;
     // the ball kid's run
     this._run(dt, game);
+    this._back(dt);
     this._write();
   }
 
@@ -199,7 +217,7 @@ export class OfficialsLife {
     let best = -1;
     let bd = Infinity;
     for (let j = 0; j < LINE_CHAIRS.length; j++) {
-      const d = Math.hypot(p.x - WATCH[j].x, p.z - WATCH[j].z);
+      const d = hypot2(p.x - WATCH[j].x, p.z - WATCH[j].z);
       if (d < bd) {
         bd = d;
         best = j;
@@ -253,9 +271,9 @@ export class OfficialsLife {
     const K = OFFICIALS.kid;
     if (this.runKid < 0) return;
     const r = RIG.kid0 + this.runKid;
-    // a new point started (it never should first): back at once
+    // a new point started (you skipped the pause): back to the post, eased (_back), never holding play
     if (game.state === 'toss' || game.state === 'live') {
-      this._endRun();
+      this._startBack();
       return;
     }
     const legT = Math.abs(this.runX) / K.speed;
@@ -292,6 +310,52 @@ export class OfficialsLife {
     this.arms[o + 2] = run * K.armSwing * sw + stoop * 0.9;
   }
 
+  // A run cut short: that kid eases back from where it is (_back).
+  _startBack() {
+    const r = RIG.kid0 + this.runKid;
+    if (this.backKid >= 0 && this.backKid !== this.runKid) this._clearKid(this.backKid);
+    this.backKid = this.runKid;
+    this.backX = this.dx[r];
+    this.backT = 0;
+    this.runKid = -1;
+    if (this.backX === 0) {
+      this._clearKid(this.backKid);
+      this.backKid = -1;
+    }
+  }
+
+  // The kid easing back to its post: running, its stride fading, over OFFICIALS.kid.back s.
+  _back(dt) {
+    if (this.backKid < 0) return;
+    const K = OFFICIALS.kid;
+    this.backT += dt;
+    const u = Math.min(1, this.backT / K.back);
+    if (u >= 1) {
+      this._clearKid(this.backKid);
+      this.backKid = -1;
+      return;
+    }
+    const s = 1 - u * u * (3 - 2 * u);
+    const r = RIG.kid0 + this.backKid;
+    const sw = Math.sin(this.backT * K.stride * Math.PI * 2);
+    this.dx[r] = this.backX * s;
+    this.dz[r] = 0;
+    this.rise[r] = K.rise * s;
+    this.lean[r] = K.lean * s;
+    this.leg[r] = K.legSwing * sw * s;
+    const o = r * 4;
+    this.arms[o] = K.armSwing * -sw * s;
+    this.arms[o + 1] = 0;
+    this.arms[o + 2] = K.armSwing * sw * s;
+    this.arms[o + 3] = 0;
+  }
+
+  _clearKid(kid) {
+    const r = RIG.kid0 + kid;
+    this.dx[r] = this.dz[r] = this.rise[r] = this.lean[r] = this.leg[r] = 0;
+    this.arms.fill(0, r * 4, r * 4 + 4);
+  }
+
   _endRun() {
     const r = RIG.kid0 + this.runKid;
     this.dx[r] = this.dz[r] = this.rise[r] = this.lean[r] = this.leg[r] = 0;
@@ -299,9 +363,9 @@ export class OfficialsLife {
     this.runKid = -1;
   }
 
-  // the serve: everyone at rest at once (a run never reaches here: it ends first)
+  // the serve: everyone at rest at once (a run cut short eases back: _back after this)
   _rest() {
-    if (this.runKid >= 0) this._endRun();
+    if (this.runKid >= 0) this._startBack();
     this.signalJudge = -1;
     this.lean.fill(0);
     this.pitch.fill(0);
@@ -337,6 +401,8 @@ export class OfficialsLife {
   // a new game (a restart, another match): everyone at rest
   reset() {
     this._rest();
+    if (this.backKid >= 0) this._clearKid(this.backKid);
+    this.backKid = -1;
     this.ballTaken = false;
     this._write();
   }

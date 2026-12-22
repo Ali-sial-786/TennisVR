@@ -368,7 +368,7 @@ test('9. the counter redraws when the serves grow; Serve practice shows no ball-
   assert.match(counterText(c), /IN\.*1\/3/);
   // Serve practice: the counter's best is not the ball machine's
   const game = new TennisGame({ seed: 4, nearPlayer: 'human', mode: 'serve', assist: 'easy', firstServer: NEAR });
-  game.drill.best.forehand = 640;
+  game.drill.best['forehand/slow'] = 640; // (round 9 final: per pattern and speed)
   const p = presenterFor(game);
   p.update(dt, camera, null);
   assert.equal(p.counter.mesh.visible, true);

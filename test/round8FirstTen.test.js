@@ -457,14 +457,14 @@ test('4. the coach on Easy: "more" is the next opponent (Beginner -> Club -> Pro
   for (const d of LEVELS) {
     const s = good().afterGame({ style: 'easy', difficulty: d, matchOver: true });
     assert.equal(s.dir, 'up');
-    assert.equal(s.key, `Menu › Next opponent › ${NEXT[d]}`, d);
+    assert.equal(s.key, `B / Y › Next opponent › ${NEXT[d]}`, d);
     assert.ok(!s.style, 'not a Play style');
   }
   assert.equal(good().afterGame({ style: 'easy', difficulty: 'legend' }), null, 'Legend not beaten Pro: nothing yet');
   // Pro beaten on Easy: Assisted, playing Pro or Legend
   const c = good();
   c.noteMatch(false, 'pro', 'easy');
-  assert.equal(c.afterGame({ style: 'easy', difficulty: 'pro' }).key, 'Menu › Match › Opponent › Legend', 'a lost match is not beaten');
+  assert.equal(c.afterGame({ style: 'easy', difficulty: 'pro' }).key, 'B / Y › Match › Opponent › Legend', 'a lost match is not beaten');
   const c2 = good();
   c2.noteMatch(true, 'pro', 'easy');
   const s = c2.afterGame({ style: 'easy', difficulty: 'pro' });

@@ -10,7 +10,9 @@
 //      LAST frame's step (a hitch put it ~15 ms off): easyHit.js TimingProbe;
 //   3. the coach's edge: a player Easy no longer challenges (a club player
 //      won 100 % against every opponent, in 2-minute matches) keeps some of
-//      their own shot; never a struggler (coach.js edge, aimCfg);
+//      their own shot; never a struggler (coach.js edge, aimCfg); the final
+//      pass: never in a first match, only after beating the opponent, being
+//      told "ready for more" and staying (test/round9Fixes.test.js A);
 //   4. the suggestions at the first match's end (10 points, not 30), "more"
 //      at 65 %, "help" under 30 %, on Easy the opponent before;
 //   5. the first session of a few players of the population, and the same
@@ -132,28 +134,39 @@ const points = (c, n, wonEvery, hitShare = 1) => {
   }
 };
 
-test('3. the edge: a player who wins >= 70 % of points and returns everything gets it a step a point (to 1: Assisted\'s aim inside a narrower margin); losing takes it back; a struggler never gets it; never stored', () => {
+test('3. the edge (final pass: test/round9Fixes.test.js A): a player who beat this opponent on Easy, was told "ready for more" and stayed, wins >= 70 % and returns everything gets it a step a point, to at most 0.5; losing takes it back; a struggler never gets it; never stored', () => {
   const E = COACH.edge;
   const c = new Coach();
   assert.equal(c.aimCfg(ASSIST.easy), ASSIST.easy, 'none at first: the Play style itself');
-  points(c, E.after - 1, 5);
-  assert.equal(c.edge, 0, `not before ${E.after} points`);
-  points(c, 12, 5); // 80 % won, every ball returned
-  assert.equal(c.edge, 1);
+  // earned: beaten, told, Play again
+  points(c, 7, 100, 1);
+  c.noteMatch(true, 'rookie', 'easy');
+  assert.equal(c.afterGame({ style: 'easy', difficulty: 'rookie', matchOver: true }).dir, 'up');
+  c.matchStart();
+  const pts = (n, wonEvery, ok = true) => {
+    for (let i = 0; i < n; i++) {
+      c.noteBall(true);
+      c.notePoint(i % wonEvery !== 0, ok);
+    }
+  };
+  pts(E.points - 1, 1e9);
+  assert.equal(c.edge, 0, `not before ${E.points} points of this match`);
+  pts(12, 1e9);
+  assert.equal(c.edge, E.max);
   const a = c.aimCfg(ASSIST.easy);
   assert.notEqual(a, ASSIST.easy);
-  assert.equal(a.aim.strength, 1 - E.strength);
-  assert.equal(a.aim.margin, E.margin[1]);
+  assert.equal(a.aim.strength, 1 - E.strength * E.max);
+  assert.equal(a.aim.margin, E.margin[0] + (E.margin[1] - E.margin[0]) * E.max);
   assert.equal(a.contact, ASSIST.easy.contact, 'the contact is Easy\'s');
   assert.equal(c.aimCfg(ASSIST.easy), a, 'the same object while nothing changes (nothing per hit)');
   assert.equal(ASSIST.easy.aim.strength, 1, 'the Play style\'s table untouched');
-  // losing: twice as fast back
+  // losing: down a step a point once under 70 %, to 0 under 55 %
   for (let i = 0; i < 6; i++) {
     c.noteBall(true);
-    c.notePoint(false);
+    c.notePoint(false, true);
   }
-  assert.ok(c.edge < 1 - 2 * E.step + 1e-9, `losing points: ${c.edge}`);
-  // a player who returns everything but wins half: none
+  assert.equal(c.edge, 0, `losing points: ${c.edge}`);
+  // a player who returns everything but wins half, in a first match: none
   const half = new Coach();
   points(half, 30, 2);
   assert.equal(half.edge, 0);
@@ -161,7 +174,7 @@ test('3. the edge: a player who wins >= 70 % of points and returns everything ge
   const s = new Coach();
   for (let i = 0; i < 40; i++) {
     s.noteBall(i % 5 < 3);
-    s.notePoint(i % 4 !== 0);
+    s.notePoint(i % 4 !== 0, true);
   }
   assert.ok(s.widen > 1 && s.edge === 0, `widen ${s.widen}, edge ${s.edge}`);
   // not stored: a new session starts at 0
@@ -172,34 +185,59 @@ test('3. the edge: a player who wins >= 70 % of points and returns everything ge
   assert.equal(n.edge, 0);
 });
 
-test('3. before / after: the club player (10 cm, 50 ms, the stick) on Easy against the Beginner no longer wins every point (100 % -> the opponent takes >= 15 %); the novice is unchanged (wins >= 35 %)', () => {
-  const run = (name, coach) => {
+test('3. the club player (10 cm, 50 ms, the stick) on Easy against the Beginner: a first match is all theirs (Easy is for learning: the answer is the suggestion to move up, not a hidden handicap); once they beat it, were told and stayed, the edge takes some points (<= 95 %); the novice\'s first match is unchanged (wins >= 35 %)', () => {
+  const run = (name, prepare) => {
     let won = 0;
     let pts = 0;
+    let sug = 0;
     for (const seed of [1, 2]) {
-      const r = playSession(spec(name), RT, { seed, lesson: false, presenter: false, drillBalls: 0, format: 'three', points: 50, maxMinutes: 40, coach });
+      const r = playSession(spec(name), RT, { seed, lesson: false, presenter: false, drillBalls: 0, format: prepare ? 'three' : 'tiebreak', points: 50, maxMinutes: 40, prepare });
       won += r.match.won;
       pts += r.match.points;
+      if (r.match.suggest && r.match.suggest.dir === 'up') sug++;
     }
-    return won / pts;
+    return { won: won / pts, sug };
   };
-  const clubOff = run('club player (sloppy)', 'off');
-  const club = run('club player (sloppy)', 'on');
-  assert.ok(clubOff >= 0.95, `the club player without the coach: ${(100 * clubOff).toFixed(0)} % (the absurd case)`);
-  assert.ok(club <= 0.85 && club >= 0.6, `with the coach's edge: ${(100 * club).toFixed(0)} % (comfortable, not absurd)`);
-  const nov = run('novice', 'on');
-  assert.ok(nov >= 0.35, `the novice: ${(100 * nov).toFixed(0)} %`);
+  const first = run('club player (sloppy)');
+  assert.ok(first.won >= 0.95, `the club player's first match: ${(100 * first.won).toFixed(0)} % (no edge)`);
+  assert.equal(first.sug, 2, 'and "You\'re ready for more" at its end, both seeds');
+  const stayed = run('club player (sloppy)', (g) => {
+    g.coach.noteMatch(true, 'rookie', 'easy');
+    g.coach._upFor = 'rookie';
+    g.coach._upAt = g.coach._matches - 1;
+  });
+  assert.ok(stayed.won <= 0.95 && stayed.won >= 0.6, `stayed, with the edge: ${(100 * stayed.won).toFixed(0)} % (comfortable, not absurd)`);
+  const nov = run('novice');
+  assert.ok(nov.won >= 0.35, `the novice: ${(100 * nov.won).toFixed(0)} %`);
 });
 
-test('3. the edge never touches a serve, the ball machine or a coach that is off', () => {
+test('3. the edge never touches a serve or the ball machine, nor a coach that is off: a real match\'s serves and a real drill\'s hits with the edge forced to 0.5 every frame (the game\'s paths: assistShot gets the plain table)', () => {
   const g = new TennisGame({ seed: 3, nearPlayer: 'human', assist: 'easy', coach: 'off', mode: 'match' });
-  g.coach.edge = 1;
+  g.coach.edge = 0.5;
   assert.equal(g.coachActive, false);
-  const c = new Coach();
-  c.edge = 0.5;
-  const t = c.aimCfg(ASSIST.easy);
-  assert.equal(t.serve, ASSIST.easy.serve, 'the serve table is the Play style\'s');
-  assert.ok(t.aim.strength < 1 && t.aim.strength > 1 - COACH.edge.strength);
+  assert.equal(g.coachEdgeOn, false, 'a coach that is off: no edge');
+  const seen = { live: 0, other: [] };
+  const r = playSession(spec('club player (sloppy)'), RT, {
+    seed: 1,
+    lesson: false,
+    presenter: false,
+    drillBalls: 6,
+    maxMinutes: 20,
+    prepare: (game) => {
+      const aim = game.coach.aimCfg.bind(game.coach);
+      game.coach.aimCfg = (b) => {
+        if (game.state === 'live' && game.mode === 'match') seen.live++;
+        else seen.other.push(`${game.mode}/${game.state}`);
+        return aim(b);
+      };
+    },
+    onFrame: (game) => {
+      game.coach.edge = 0.5;
+    },
+  });
+  assert.ok(r.match.serveHits > 0 && r.drill.drillHits > 0, `serves ${r.match.serveHits}, drill hits ${r.drill.drillHits}`);
+  assert.ok(seen.live > 0, 'the match\'s groundstrokes did use it');
+  assert.deepEqual(seen.other, [], 'never a serve (toss) nor a drill ball');
 });
 
 // ------------------------------------------------------------------- 4 --
@@ -216,7 +254,7 @@ test('4. the suggestions at the first match\'s end (a tiebreak: 7+ points): read
   up2.notePoint(true); // 8 of 12: 67 %
   const s = up2.afterGame({ style: 'easy', difficulty: 'rookie', matchOver: true });
   assert.equal(s && s.dir, 'up');
-  assert.equal(s.key, 'Menu › Next opponent › Club');
+  assert.equal(s.key, 'B / Y › Next opponent › Club');
   const few = new Coach();
   points(few, COACH.matchPoints - 1, 10);
   assert.equal(few.afterGame({ style: 'easy', difficulty: 'rookie', matchOver: true }), null, `not before ${COACH.matchPoints} points`);
@@ -235,7 +273,7 @@ test('4. the suggestions at the first match\'s end (a tiebreak: 7+ points): read
   const d = down.afterGame({ style: 'easy', difficulty: 'club', matchOver: true });
   assert.equal(d && d.dir, 'down');
   assert.equal(d.difficulty, 'rookie');
-  assert.equal(d.key, 'Menu › Match › Opponent › Beginner');
+  assert.equal(d.key, 'B / Y › Match › Opponent › Beginner');
   assert.match(d.sub, /Want more help/);
   // against the Beginner on Easy there is nothing easier (the coach widens instead)
   const low = new Coach();

@@ -82,7 +82,7 @@ import { Vignette, FadeScreen, RoomMarker } from './player/comfort.js';
 import { alignTrims, measurePlayer } from './player/racketSetup.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
-import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE } from './ui/pauseMenu.js';
+import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE, AIM_REDUCED } from './ui/pauseMenu.js';
 import { scoreStatus } from './ui/scoreCall.js';
 import { SessionMode, keepsBests } from './app/sessionChoices.js';
 import { OkButton, swallowMenuPress } from './app/okButton.js';
@@ -96,12 +96,15 @@ import { frameStart, frameEnd, viewerPoseStats } from './app/viewerPoseShare.js'
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { COACH } from './game/coach.js';
+import { DRILL_BEST_KEY, loadBests } from './game/drill.js';
 import { Tournament, TOURNAMENT_KEY, eventById, trophyLine, continueLine } from './game/tournament.js';
 import { FORMATS_SEEN_KEY, markFormatSeen, formatSeen } from './ui/tournamentCards.js';
 import { tournamentMenu } from './ui/tournamentMenu.js';
 import { TourFlow, storeTournament } from './app/tourFlow.js';
 import { venueSetter } from './app/venue.js';
-const DRILL_BEST_KEY = 'tennisvr.drillBest'; // the drill's personal bests (main.js keeps them; presenter.onDrillBest)
+// the drill's personal bests (main.js keeps them; presenter.onDrillBest): round 9 final, per pattern and
+// speed under a new key (src/game/drill.js DRILL_BEST_KEY); the old per-pattern 'tennisvr.drillBest' is dropped silently
+const OLD_DRILL_BEST_KEY = 'tennisvr.drillBest';
 import { HumanShell, ROOM } from './game/humanShell.js';
 import { RobotHuman } from './game/robotHuman.js';
 import { Presenter } from './game/presenter.js';
@@ -362,14 +365,10 @@ function startGame(kind, extra = null, coach = null) {
   mode = kind;
   game = makeGame(kind, extra);
   // the coach starts each headset session from what it learned before, 30 % of the way back to neutral (coach.js restore)
-  if (coach) {
-    game.coach = coach;
-    coach.setStyle(game.assist);
-    game.configure({}); // (the feed's pace from the coach it now has)
-  } else if (kind === 'xr') game.coach.restore(loadJSON(COACH.storageKey));
-  // the drill's personal bests (per pattern; src/game/drill.js), kept across sessions
-  const bests = loadJSON(DRILL_BEST_KEY);
-  if (bests && typeof bests === 'object') for (const k of Object.keys(bests)) if (Number.isFinite(bests[k]) && bests[k] > 0) game.drill.best[k] = Math.min(1e6, Math.round(bests[k]));
+  if (coach) game.useCoach(coach); // (its edge back to 0: a new match, maybe a tournament's; game.js)
+  else if (kind === 'xr') game.coach.restore(loadJSON(COACH.storageKey));
+  // the drill's personal bests (per pattern and speed; src/game/drill.js loadBests), kept across sessions
+  Object.assign(game.drill.best, loadBests(loadJSON(DRILL_BEST_KEY)));
   presenter.setGame(game);
   uploadHint();
   presenter.vr = kind === 'xr';
@@ -396,6 +395,8 @@ const pause = new PauseMenu(menu, {
   sessionLine: () => presenter.sessionLine(),
   // the score on the first page's status (round 8: the boards are too small to read from the baseline)
   scoreLine: () => (game && game.mode === 'match' && game.nearIsHuman && game.score && !game.score.isOver ? scoreStatus(game.score, game.voiceNames || game.names) : ''),
+  // (round 9 final) the coach's edge on: said on the Paused page's status (coach.js, game.js coachEdgeOn)
+  aimLine: () => (game && game.coachEdgeOn ? AIM_REDUCED : ''),
   // a point of an ordinary match played: its Mode, Match length and Opponent ask first
   matchInProgress: () => !!(game && game.mode === 'match' && game.score && !game.score.isOver && game.score.pointsPlayed > 0),
   challengeLine: () => {
@@ -834,7 +835,7 @@ function onMenuAction(id, dir = 1) {
 // formats seen, the ball machine's bests, the Align offer, the one-time notices, a landing-page pick and the
 // tournament in progress. Kept: the trophies, and the graphics level this device holds (the device's, not
 // the player's).
-const FRESH_KEYS = () => [COACH.storageKey, WARMUP_STORAGE, FORMATS_SEEN_KEY, DRILL_BEST_KEY, ALIGN_OFFER_KEY];
+const FRESH_KEYS = () => [COACH.storageKey, WARMUP_STORAGE, FORMATS_SEEN_KEY, DRILL_BEST_KEY, OLD_DRILL_BEST_KEY, ALIGN_OFFER_KEY];
 function newPlayer() {
   sessionMode.end(); // (a session-only mode or pattern is not "yours" to keep either)
   practiseFirst = false;

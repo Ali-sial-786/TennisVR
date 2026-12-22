@@ -68,10 +68,17 @@ export const XR_TIERS = Object.freeze([
 // presenter applies a change between points (Presenter.setTierFx). The
 // footsteps (equal-power voices, src/audio/audio.js) and the swing cue's ring
 // (in the ball's own draw) cost too little to switch.
+// (polish pass 2, the venue) venueExtras: what the full venue adds over the light one the
+// Performance tier builds (its venue 'low', which the world reads as `quality`): the near crowd's
+// rigged figure, the skyline in the sky shader, the concourse's columns and parapet, the crowd's head
+// pitch; the Performance tier keeps its old cost. The shade lift, the partners' boards (atlas texels),
+// the silhouette shadow (the same quad and texture) and the ball's rim cost nothing to switch.
+// (polish pass 2) impactFx: the impact effects' share (src/world/impactFx.js: the main layer of each
+// event only, dimmer, at 0.5).
 export const TIER_FX = Object.freeze({
-  quality: Object.freeze({ racketShadow: true, confetti: 1 }),
-  balanced: Object.freeze({ racketShadow: true, confetti: 1 }),
-  performance: Object.freeze({ racketShadow: false, confetti: 0.5 }),
+  quality: Object.freeze({ racketShadow: true, confetti: 1, impactFx: 1, venueExtras: true }),
+  balanced: Object.freeze({ racketShadow: true, confetti: 1, impactFx: 1, venueExtras: true }),
+  performance: Object.freeze({ racketShadow: false, confetti: 0.5, impactFx: 0.5, venueExtras: false }),
 });
 export const tierFx = (id) => TIER_FX[id] || TIER_FX.quality;
 

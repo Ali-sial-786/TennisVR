@@ -183,15 +183,18 @@ export function athleticPose(p, ctx) {
   // (round 8: the arms swing RUN_ARMS.swing x as far as they did: from 24 m
   // the run read as "carrying a tray")
   const sw = ctx.armSwing * run * RUN_ARMS.swing;
-  const hx = 0.1 + (0.27 - 0.1) * run;
-  const hy = -0.25 + (-0.4 - -0.25) * run + 0.08 * Math.max(0, sw);
-  const hz = 0.36 + (0.08 - 0.36) * run + 0.26 * sw;
+  // (polish pass 2: the grip in front of the belly, elbows bent and the
+  // racket head up, the off hand at the throat - it hung at full stretch
+  // in front of the hips, the arms straight)
+  const hx = 0.06 + (0.27 - 0.06) * run;
+  const hy = -0.2 + (-0.4 - -0.2) * run + 0.08 * Math.max(0, sw);
+  const hz = 0.24 + (0.08 - 0.24) * run + 0.26 * sw;
   ARGS[0] = hx;
   ARGS[1] = hy + 0.02 * idle * Math.sin(ctx.time * 2.1);
   ARGS[2] = hz;
-  ARGS[3] = -0.32 + (0.15 - -0.32) * run;
-  ARGS[4] = 0.62 + (0.45 - 0.62) * run + 0.35 * sw;
-  ARGS[5] = 0.72 + (0.8 - 0.72) * run;
+  ARGS[3] = -0.3 + (0.15 - -0.3) * run;
+  ARGS[4] = 0.7 + (0.45 - 0.7) * run + 0.35 * sw;
+  ARGS[5] = 0.6 + (0.8 - 0.6) * run;
   ARGS[6] = 0.95 + (0.9 - 0.95) * run;
   ARGS[7] = 0.1;
   ARGS[8] = 0.3 + (-0.2 - 0.3) * run;
@@ -271,12 +274,33 @@ export function relaxedPose(p, ctx, walking) {
   p.offGripQuat.copy(GRIP.throat);
   if (!walking) {
     // (closing pass) standing still between points: the weight goes from leg to leg (more than the
-    // trace it was), the racket arm a little bent, the racket a little in front of the thigh
+    // trace it was)
     p.pelvis.x = 0.04 * sway;
     p.pelvisBend = -0.035 * sway;
     p.spineBend = 0.045 * sway;
-    shoulderOf(p, 1, _sh);
-    rp.set(0.07, -0.54, 0.1).applyQuaternion(_cq).add(_sh);
+    // (polish pass 2) ... and once settled (the idle life's weight, ~1 s
+    // standing still) the racket comes up in front of the hips, its head
+    // toward the off side, the off hand cradling the throat: the way
+    // players stand between points (both arms hung straight before)
+    const hold = ctx.idle || 0;
+    if (hold > 0) {
+      chestFrame(p, _cp, _cq);
+      _c.set(0.05, -0.36, 0.22).applyQuaternion(_cq).add(_cp);
+      N[0] = hold;
+      vLerp(rp, _c);
+      _a.set(-0.62, 0.3 + 0.03 * sway, 0.72).applyQuaternion(_cq);
+      _b.set(0.25, 0.85, -0.2).applyQuaternion(_cq);
+      quatFromYZ(_a, _b, _q);
+      N[0] = hold;
+      qSlerp(p.racketQuat, _q);
+      p.hitPole.x += (0.5 - p.hitPole.x) * hold;
+      p.hitPole.y += (-1 - p.hitPole.y) * hold;
+      p.hitPole.z += (-0.4 - p.hitPole.z) * hold;
+      p.offOnRacket = hold;
+      p.offPole.x += (-0.5 - p.offPole.x) * hold;
+      p.offPole.y += (-1 - p.offPole.y) * hold;
+      p.offPole.z += (-0.3 - p.offPole.z) * hold;
+    }
   }
 }
 

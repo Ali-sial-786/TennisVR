@@ -32,6 +32,15 @@ float tvrDither(vec2 fc) {
   return (TVR_BAYER4[q.y * 4 + q.x] + 0.5) / 16.0;
 }`;
 
+// A fine screen noise for a fade (polish pass 2: your forearm's): the
+// interleaved-gradient noise (Jimenez 2014) - no texture, no regular grid
+// for the eye to lock on to, so a fade reads as a soft grain, where the
+// 4 x 4 Bayer pattern read as a stipple at arm's length.
+export const NOISE_GLSL = /* glsl */ `
+float tvrNoise(vec2 fc) {
+  return fract(52.9829189 * fract(dot(floor(fc), vec2(0.06711056, 0.00583715))));
+}`;
+
 const VERT_PARS = /* glsl */ `
 varying vec3 vTodW;`;
 const VERT_MAIN = /* glsl */ `
@@ -55,6 +64,58 @@ export const RIM_GLSL = /* glsl */ `
   reflectedLight.indirectDiffuse += rimK * hemisphereLights[ 0 ].skyColor;
 }
 #endif`;
+
+// The bodies' skin and fabric (polish pass 2), per vertex from the aTvr
+// attribute (meshKit.js MAT: wrap, subsurface, sheen, gloss), in the bodies'
+// Lambert (its direct-light function replaced; same program, same key):
+//   a wrapped terminator: the light reaches SKIN.wrap x wrap past N.L = 0, so
+//   the shadow edge on a face or an arm is soft, and that wrapped light is
+//   tinted SKIN.warm by subsurface (light scattered under the skin reddens
+//   the edge); a Blinn-Phong sheen (sweat on skin, the eyes' glint, shoe
+//   leather) from the sun; and a glint of the sky in the eyes (sheen > 0.5),
+//   a catchlight that reads at 5 m even with the face in shadow.
+export const SKIN = Object.freeze({ wrap: 0.6, warm: Object.freeze([1.0, 0.45, 0.3]), sheen: 0.45, glint: 1.4 });
+const SKIN_VERT_PARS = /* glsl */ `
+attribute vec4 aTvr;
+varying vec4 vTvr;`;
+export const SKIN_LAMBERT_GLSL = /* glsl */ `
+varying vec3 vViewPosition;
+varying vec4 vTvr;
+struct LambertMaterial {
+	vec3 diffuseColor;
+	float specularStrength;
+};
+void RE_Direct_Lambert( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+	float nl = dot( geometryNormal, directLight.direction );
+	float lam = saturate( nl );
+	float w = vTvr.x * ${SKIN.wrap.toFixed(3)};
+	float wrapped = saturate( ( nl + w ) / ( 1.0 + w ) );
+	vec3 warm = mix( vec3( 1.0 ), vec3( ${SKIN.warm.map((v) => v.toFixed(3)).join(', ')} ), vTvr.y );
+	vec3 irradiance = ( lam + ( wrapped - lam ) * warm ) * directLight.color;
+	reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+	vec3 hv = normalize( directLight.direction + geometryViewDir );
+	float sp = pow( saturate( dot( geometryNormal, hv ) ), exp2( 2.0 + 9.0 * vTvr.w ) ) * vTvr.z * lam;
+	reflectedLight.directDiffuse += sp * ${SKIN.sheen.toFixed(3)} * directLight.color;
+}
+void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+	reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+}
+#define RE_Direct				RE_Direct_Lambert
+#define RE_IndirectDiffuse		RE_IndirectDiffuse_Lambert
+`;
+const GLINT_GLSL = /* glsl */ `
+#if NUM_HEMI_LIGHTS > 0
+{
+  vec3 glintH = normalize( normalize( vViewPosition ) + 0.55 * ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
+  float glint = pow( saturate( dot( normal, glintH ) ), 48.0 ) * step( 0.5, vTvr.z ) * ${SKIN.glint.toFixed(3)};
+  reflectedLight.indirectDiffuse += glint * hemisphereLights[ 0 ].skyColor;
+}
+#endif`;
+export function addBodySkin(shader) {
+  shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>${SKIN_VERT_PARS}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTvr = aTvr;');
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', SKIN_LAMBERT_GLSL).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${GLINT_GLSL}`);
+  return shader;
+}
 
 // Patch a Lambert / Standard shader (in onBeforeCompile). rim: add the sky rim.
 export function addCharShade(shader, { rim = false } = {}) {

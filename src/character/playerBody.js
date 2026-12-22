@@ -19,11 +19,11 @@
 // left-hand frame (the rig is scaled by -1 in x). update() allocates nothing.
 import * as THREE from 'three';
 import { STROKES } from './strokeSpec.js';
-import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, JUMP_HEEL, chestFrame, shoulderOf } from './skeleton.js';
+import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, JUMP_HEEL, RACKET_HEAD_Y, RACKET_GRIP_Y, chestFrame, shoulderOf } from './skeleton.js';
 import { Stepper, BaseLayer, FootRequest, slideRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
-import { quatPelvis, DEG, N, qAxisAngle, vNormalize, vLerp, vDistance, hypot2N } from './ik.js';
+import { quatPelvis, DEG, N, qAxisAngle, qSlerp, vNormalize, vLerp, vDistance, hypot2N } from './ik.js';
 
 // Body space <-> world for a player at `pos` facing `yaw`, mirrored for a
 // right-hander so body +x is always the hitting side.
@@ -219,6 +219,16 @@ const SLIDE_IN = 0.12;
 const SLIDE_OUT = 0.25;
 const SLIDE_MIN = 0.3;
 const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
+// The take-back (polish pass 2). Before PURSUE.window s from contact the
+// racket follows the stroke's take-back no faster than PURSUE.vmax m/s at
+// its head (body space): a stroke started late, its windup squeezed into
+// the time left and faded in from the ready pose, whipped the head round at
+// 12-15 m/s there (35 at a block). Whatever the racket is behind then, it
+// makes up on a smooth curve inside the swing window, all of it by the
+// forward swing's start (the stroke layer's tA): contact is untouched.
+// Ground strokes and volleys; the serve and the overhead keep their own.
+export const PURSUE = Object.freeze({ vmax: 8.5, window: -0.35 });
+const HEAD_G = RACKET_HEAD_Y - RACKET_GRIP_Y;
 
 export class PlayerBody {
   constructor({ handed = 'right', colors = {}, racketMesh = null } = {}) {
@@ -299,6 +309,15 @@ export class PlayerBody {
     // read the bones right after it). The presenter turns this off: three's
     // render updates the scene's matrices anyway, once a frame.
     this.updateWorld = true;
+    // the take-back's pursuit (pursueRacket): last frame's racket (body
+    // space), the lag behind the stroke's racket as the swing window opens
+    // (position, orientation as a rotation on the left), and its state
+    this.purPos = new THREE.Vector3();
+    this.purQ = new THREE.Quaternion();
+    this.purLagPos = new THREE.Vector3();
+    this.purLagQ = new THREE.Quaternion();
+    this.purState = 0; // 0 off, 1 pursuing, 2 making up the lag
+    this.purT0 = 0; // stroke time the make-up began
   }
 
   // The body's braking (smoothed) and this frame's footfalls to onStep.
@@ -341,6 +360,72 @@ export class PlayerBody {
       e.position.copy(st.feet[i].plant);
       this.onStep(e);
     }
+  }
+
+  // The racket head's speed cap before the swing window, and the make-up
+  // after it (PURSUE). On this.out, after the layers and the fade.
+  pursueRacket(s) {
+    const o = this.out;
+    const L = this.stroke;
+    const P = this.purPos;
+    const Q = this.purQ;
+    const on = this.strokeOn && this.started && L.def && !L.def.isJump && L.type !== 'serve' && this.dt > 0;
+    if (on && s.t < PURSUE.window) {
+      // the head now (last frame's racket) and where the stroke wants it
+      const q = o.racketQuat;
+      const tx = o.racketPos.x + HEAD_G * 2 * (q._x * q._y - q._w * q._z);
+      const ty = o.racketPos.y + HEAD_G * (1 - 2 * (q._x * q._x + q._z * q._z));
+      const tz = o.racketPos.z + HEAD_G * 2 * (q._y * q._z + q._w * q._x);
+      const px = P.x + HEAD_G * 2 * (Q._x * Q._y - Q._w * Q._z);
+      const py = P.y + HEAD_G * (1 - 2 * (Q._x * Q._x + Q._z * Q._z));
+      const pz = P.z + HEAD_G * 2 * (Q._y * Q._z + Q._w * Q._x);
+      const dx = tx - px;
+      const dy = ty - py;
+      const dz = tz - pz;
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const step = PURSUE.vmax * this.dt;
+      if (d > step) {
+        // part of the way (position and orientation alike; the head's path
+        // is near enough straight over a frame)
+        const f = step / d;
+        N[0] = f;
+        vLerp(P, o.racketPos);
+        W1[0] = f;
+        slerpNear(_qo[0], Q, q, Q);
+        Q.copy(_qo[0]);
+        o.racketPos.copy(P);
+        o.racketQuat.copy(Q);
+      }
+      this.purState = 1;
+    } else if (on && this.purState === 1) {
+      // the window opens: the lag the racket has (zero if none)
+      this.purLagPos.subVectors(P, o.racketPos);
+      this.purLagQ.copy(Q).multiply(_qinv.copy(o.racketQuat).invert());
+      this.purState = 2;
+      this.purT0 = s.t - this.dt;
+      this.applyLag(s.t, L.tA);
+    } else if (on && this.purState === 2) {
+      if (s.t >= L.tA) this.purState = 0;
+      else this.applyLag(s.t, L.tA);
+    } else this.purState = 0;
+    P.copy(o.racketPos);
+    Q.copy(o.racketQuat);
+  }
+
+  // The lag, fading out between purT0 and tA (smoothstep).
+  applyLag(t, tA) {
+    const o = this.out;
+    let u = (t - this.purT0) / Math.max(0.02, tA - this.purT0);
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const k = 1 - u * u * (3 - 2 * u);
+    if (k <= 0) return;
+    o.racketPos.x += this.purLagPos.x * k;
+    o.racketPos.y += this.purLagPos.y * k;
+    o.racketPos.z += this.purLagPos.z * k;
+    _qh.set(0, 0, 0, 1);
+    N[0] = k;
+    qSlerp(_qh, this.purLagQ);
+    o.racketQuat.premultiply(_qh);
   }
 
   // Remembers the stroke's inputs (for the release after it).
@@ -534,6 +619,8 @@ export class PlayerBody {
         slerpNear(O.offHandQuat, this.from.offHandQuat, target.offHandQuat, _qo[2]);
       }
     } else this.out.copy(target);
+    // --- the take-back at a human pace (polish pass 2: see PURSUE)
+    this.pursueRacket(s);
 
     // --- feet (landing spots stay within reach of where the pelvis is)
     const hip = this.req.hip;

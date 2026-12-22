@@ -35,7 +35,29 @@ export const REGION = Object.freeze({
   sections: { x: 0, y: 664, w: 1024, h: 64 }, // 8 section numbers, 128 px each
   wordDark: { x: 0, y: 736, w: 1024, h: 160 }, // logotype in navy on white (opaque)
   stripes: { x: 0, y: 904, w: 512, h: 48 }, // accent / white pinstripe band (seat backs)
+  // (polish pass 2) the event's partners: six fictional sponsor marks (SPONSORS), in the atlas's
+  // free strips (the top row beside the plain texels, the bottom row, beside the stripes)
+  sp0: { x: 100, y: 2, w: 460, h: 58 },
+  sp1: { x: 564, y: 2, w: 460, h: 58 },
+  sp2: { x: 0, y: 956, w: 340, h: 66 },
+  sp3: { x: 342, y: 956, w: 340, h: 66 },
+  sp4: { x: 684, y: 956, w: 340, h: 66 },
+  sp5: { x: 516, y: 906, w: 508, h: 46 },
 });
+// (Polish pass 2) The partners, obviously fictional: a simple mark and a
+// wordmark each, in their own colours (opaque panels) or white on the
+// surface's accent (accent: true). Real venues mix their boards like this
+// instead of repeating the event's name on every surface.
+export const SPONSORS = Object.freeze([
+  Object.freeze({ id: 'nordvik', name: 'NORDVIK', sub: 'TIMING', region: 'sp0', bg: '#0f3b2e', ink: '#ffffff', mark: '#d9b45a' }),
+  Object.freeze({ id: 'aurelia', name: 'aurelia', sub: 'sparkling water', region: 'sp1', bg: '#f6f7f9', ink: '#1d5fb8', mark: '#3c8ee0' }),
+  Object.freeze({ id: 'kestrel', name: 'KESTREL AIR', sub: '', region: 'sp2', accent: true }),
+  Object.freeze({ id: 'volta', name: 'VOLTA', sub: 'MOTORS', region: 'sp3', bg: '#121315', ink: '#ffffff', mark: '#e2343a' }),
+  Object.freeze({ id: 'peakline', name: 'PEAKLINE', sub: '', region: 'sp4', bg: '#f26a21', ink: '#ffffff', mark: '#ffffff' }),
+  Object.freeze({ id: 'coral', name: 'CORAL BANK', sub: '', region: 'sp5', accent: true }),
+]);
+export const sponsorRegion = (i) => REGION[SPONSORS[((i % SPONSORS.length) + SPONSORS.length) % SPONSORS.length].region];
+export const regionAspect = (r) => r.w / r.h;
 
 // uv (0..1, v up) of a canvas pixel position
 export const uvOf = (x, y) => [x / ATLAS, 1 - y / ATLAS];
@@ -208,6 +230,124 @@ export function segDigit(g, ch, x, y, w, h, on, off) {
   });
 }
 
+// A partner's board in region r: its colours (or white on the accent: g is the coverage canvas then).
+function paintSponsor(g, opaque, r, sp) {
+  const { x, y, w, h } = r;
+  const white = !opaque;
+  const ink = white ? '#fff' : sp.ink;
+  const mk = white ? '#fff' : sp.mark;
+  g.save();
+  if (opaque) {
+    opaque(r);
+    g.fillStyle = sp.bg;
+    g.fillRect(x, y, w, h);
+  }
+  g.beginPath();
+  g.rect(x + 1, y + 1, w - 2, h - 2);
+  g.clip();
+  const cy = y + h / 2;
+  const mr = h * 0.33; // the mark's radius
+  const mx = x + h * 0.62;
+  g.fillStyle = mk;
+  g.strokeStyle = mk;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  if (sp.id === 'nordvik') {
+    // a watch face: a ring, two hands
+    g.lineWidth = h * 0.07;
+    g.beginPath();
+    g.arc(mx, cy, mr, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(mx, cy);
+    g.lineTo(mx, cy - mr * 0.7);
+    g.moveTo(mx, cy);
+    g.lineTo(mx + mr * 0.5, cy + mr * 0.25);
+    g.stroke();
+  } else if (sp.id === 'aurelia') {
+    // a drop with a bubble
+    g.beginPath();
+    g.moveTo(mx, cy - mr * 1.15);
+    g.bezierCurveTo(mx + mr * 0.2, cy - mr * 0.6, mx + mr * 0.85, cy - mr * 0.05, mx + mr * 0.85, cy + mr * 0.3);
+    g.arc(mx, cy + mr * 0.3, mr * 0.85, 0, Math.PI);
+    g.bezierCurveTo(mx - mr * 0.85, cy - mr * 0.05, mx - mr * 0.2, cy - mr * 0.6, mx, cy - mr * 1.15);
+    g.fill();
+    g.fillStyle = sp.bg;
+    g.beginPath();
+    g.arc(mx + mr * 0.25, cy + mr * 0.25, mr * 0.2, 0, Math.PI * 2);
+    g.fill();
+  } else if (sp.id === 'kestrel') {
+    // a bird in two strokes (a swept chevron)
+    g.lineWidth = h * 0.09;
+    g.beginPath();
+    g.moveTo(mx - mr * 1.1, cy - mr * 0.2);
+    g.quadraticCurveTo(mx - mr * 0.3, cy + mr * 0.1, mx, cy + mr * 0.55);
+    g.quadraticCurveTo(mx + mr * 0.35, cy - mr * 0.5, mx + mr * 1.2, cy - mr * 0.75);
+    g.stroke();
+  } else if (sp.id === 'volta') {
+    // a bolt in a ring
+    g.lineWidth = h * 0.06;
+    g.beginPath();
+    g.arc(mx, cy, mr, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(mx + mr * 0.15, cy - mr * 0.8);
+    g.lineTo(mx - mr * 0.35, cy + mr * 0.1);
+    g.lineTo(mx + mr * 0.05, cy + mr * 0.1);
+    g.lineTo(mx - mr * 0.15, cy + mr * 0.8);
+    g.lineTo(mx + mr * 0.4, cy - mr * 0.15);
+    g.lineTo(mx, cy - mr * 0.15);
+    g.closePath();
+    g.fill();
+  } else if (sp.id === 'peakline') {
+    // two peaks
+    g.beginPath();
+    g.moveTo(mx - mr * 1.2, cy + mr * 0.7);
+    g.lineTo(mx - mr * 0.35, cy - mr * 0.75);
+    g.lineTo(mx + mr * 0.1, cy);
+    g.lineTo(mx + mr * 0.5, cy - mr * 0.45);
+    g.lineTo(mx + mr * 1.2, cy + mr * 0.7);
+    g.closePath();
+    g.fill();
+  } else {
+    // a shell: a fan of arcs
+    g.lineWidth = h * 0.05;
+    for (let k = 0; k < 3; k++) {
+      g.beginPath();
+      g.arc(mx, cy + mr * 0.7, mr * (0.55 + 0.45 * k), Math.PI * 1.05, Math.PI * 1.95);
+      g.stroke();
+    }
+  }
+  // the wordmark (and its line, smaller), left-aligned after the mark, fitted to the board
+  const tx = x + h * 1.35;
+  const room = w - h * 1.35 - h * 0.3;
+  const serif = sp.id === 'aurelia';
+  const capH = h * (sp.sub ? 0.5 : 0.56);
+  g.fillStyle = ink;
+  g.textBaseline = 'alphabetic';
+  g.textAlign = 'left';
+  const font = (px) => `${serif ? 'italic ' : ''}bold ${Math.round(px)}px ${serif ? 'Georgia, serif' : 'Helvetica, Arial, sans-serif'}`;
+  if ('letterSpacing' in g) g.letterSpacing = serif ? '0px' : `${Math.round(h * 0.06)}px`;
+  let px = capH * 1.35;
+  g.font = font(px);
+  let tw = g.measureText(sp.name).width;
+  const subW = sp.sub ? room * 0.42 : 0;
+  if (tw > room - subW) {
+    px *= (room - subW) / tw;
+    g.font = font(px);
+    tw = g.measureText(sp.name).width;
+  }
+  const base = cy + px * 0.36;
+  g.fillText(sp.name, tx, base);
+  if (sp.sub) {
+    g.fillStyle = white ? '#fff' : sp.mark;
+    if ('letterSpacing' in g) g.letterSpacing = `${Math.round(h * 0.04)}px`;
+    g.font = `bold ${Math.round(px * 0.42)}px Helvetica, Arial, sans-serif`;
+    g.fillText(sp.sub.toUpperCase(), tx + tw + h * 0.25, base);
+  }
+  g.restore();
+}
+
 export function createAtlas() {
   const N = ATLAS;
   const col = makeCanvas(N, N);
@@ -352,6 +492,8 @@ export function createAtlas() {
   }
   // pinstripe band
   for (let i = 0; i < 4; i++) a.fillRect(R.stripes.x, R.stripes.y + 8 + i * 11, R.stripes.w, 3);
+  // the partners' marks (polish pass 2)
+  for (const sp of SPONSORS) paintSponsor(sp.accent ? a : g, sp.accent ? null : opaque, R[sp.region], sp);
 
   // ---- combine: rgb from col, alpha from cov, rows flipped so v = 1 - y/N
   const ci = g.getImageData(0, 0, N, N).data;

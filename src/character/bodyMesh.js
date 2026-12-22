@@ -5,8 +5,10 @@
 // whose joint end-caps share the joint centre and radius, so elbows and
 // knees stay closed at any angle. Hands have a palm, thumb and four fingers,
 // built in three poses (grip / open / cup) that PlayerBody blends on the CPU.
-// One-piece head (chin to crown) with brow, eyes, nose, mouth, ears, hair
-// under the cap. Tennis kit (shirt with collar and sleeve hems hanging over
+// The head, face, hair and headwear are headMesh.js (polish pass 2: a
+// sculpted head, several cuts and cap / visor / headband looks per kit);
+// every vertex carries a shading class (meshKit.js MAT: skin, fabric, eyes,
+// hair...) for the material's soft terminator and sheen. Tennis kit (shirt with collar and sleeve hems hanging over
 // the shorts, shorts hems, socks with cuffs, shoes with soles and accents,
 // wristbands, cap) is painted in the vertex colours, with gentle shading
 // (limbs follow their muscle radius, fabric darker on flanks and low).
@@ -18,8 +20,9 @@
 import * as THREE from 'three';
 import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
-import { hypot3 } from '../physics/hypot.js';
-import { addCharShade, DITHER_GLSL } from './charShade.js';
+import { addCharShade, addBodySkin, DITHER_GLSL } from './charShade.js';
+import { Builder, MAT, lathe, capsule, ellipsoid, smoothstep, bell, surface, flipFrom } from './meshKit.js';
+import { head, lookFor } from './headMesh.js';
 
 const DEFAULT_COLORS = {
   shirt: 0x2e6fd8,
@@ -30,159 +33,32 @@ const DEFAULT_COLORS = {
   racket: 0x1d1d22,
 };
 
-class Builder {
-  constructor() {
-    this.pos = [];
-    this.nrm = [];
-    this.col = [];
-    this.si = [];
-    this.sw = [];
-    this.idx = [];
-  }
-  get count() {
-    return this.pos.length / 3;
-  }
-  vertex(p, c, bones, weights) {
-    this.pos.push(p.x, p.y, p.z);
-    this.nrm.push(0, 0, 0);
-    this.col.push(c.r, c.g, c.b);
-    this.si.push(bones[0], bones[1] ?? 0, bones[2] ?? 0, 0);
-    this.sw.push(weights[0], weights[1] ?? 0, weights[2] ?? 0, 0);
-    return this.count - 1;
-  }
-  tri(a, b, c) {
-    this.idx.push(a, b, c);
-  }
-  // Accumulates face normals for vertices [from, to)
-  normals(from, iFrom) {
-    const P = this.pos;
-    const N = this.nrm;
-    const I = this.idx;
-    const a = new THREE.Vector3();
-    const b = new THREE.Vector3();
-    const c = new THREE.Vector3();
-    for (let k = iFrom; k < I.length; k += 3) {
-      const i0 = I[k] * 3;
-      const i1 = I[k + 1] * 3;
-      const i2 = I[k + 2] * 3;
-      a.set(P[i1] - P[i0], P[i1 + 1] - P[i0 + 1], P[i1 + 2] - P[i0 + 2]);
-      b.set(P[i2] - P[i0], P[i2 + 1] - P[i0 + 1], P[i2 + 2] - P[i0 + 2]);
-      c.crossVectors(a, b);
-      for (const i of [i0, i1, i2]) {
-        N[i] += c.x;
-        N[i + 1] += c.y;
-        N[i + 2] += c.z;
-      }
-    }
-    for (let v = from; v < this.count; v++) {
-      const i = v * 3;
-      const l = hypot3(N[i], N[i + 1], N[i + 2]) || 1;
-      N[i] /= l;
-      N[i + 1] /= l;
-      N[i + 2] /= l;
-    }
-  }
+// The torso's lathe map (polish pass 2): a chest that stands a little
+// forward of the belly (two soft pectoral masses), shoulder blades at the
+// back, and the shirt's fabric over them.
+function chestShape(p) {
+  const ax = Math.abs(p.x);
+  const y = p.y;
+  if (p.z > 0) p.z += 0.011 * bell((ax - 0.07) / 0.085) * bell((y - 1.35) / 0.09) * Math.min(1, p.z / 0.06);
+  else p.z -= 0.007 * bell((ax - 0.085) / 0.07) * bell((y - 1.4) / 0.08) * Math.min(1, -p.z / 0.06);
+  return p;
 }
-
-const _p = new THREE.Vector3();
-
-// Generic lathe along an axis. rings: [{y, rx, rz, zc?, xc?, color}], with
-// rx/rz = 0 at a pole. `map(local) -> bind-space point` positions it, and
-// `skin(local, ring) -> [bones, weights]` binds it. Cross-section is a
-// superellipse (exponent e: 2 = ellipse, > 2 squarer).
-function lathe(B, rings, segs, map, skin, e = 2, colorFn = null) {
-  const v0 = B.count;
-  const i0 = B.idx.length;
-  const rowStart = [];
-  for (let r = 0; r < rings.length; r++) {
-    const R = rings[r];
-    rowStart.push(B.count);
-    const pole = R.rx < 1e-5 && R.rz < 1e-5;
-    const n = pole ? 1 : segs;
-    for (let s = 0; s < n; s++) {
-      const th = (s / segs) * Math.PI * 2;
-      const c = Math.cos(th);
-      const sn = Math.sin(th);
-      const ex = 2 / e;
-      const x = (R.xc ?? 0) + R.rx * Math.sign(c) * Math.pow(Math.abs(c), ex);
-      const z = (R.zc ?? 0) + R.rz * Math.sign(sn) * Math.pow(Math.abs(sn), ex);
-      _p.set(x, R.y, z);
-      const col = colorFn ? colorFn(R, th, _p) : R.color;
-      const [bones, weights] = skin(_p, R);
-      const q = map(_p.clone());
-      B.vertex(q, col, bones, weights);
-    }
-  }
-  for (let r = 0; r < rings.length - 1; r++) {
-    const a = rowStart[r];
-    const b = rowStart[r + 1];
-    const na = (r + 1 < rings.length ? rowStart[r + 1] : B.count) - a;
-    const nb = (r + 2 < rings.length ? rowStart[r + 2] : B.count) - b;
-    // counter-clockwise seen from outside
-    if (na === 1 && nb > 1) {
-      for (let s = 0; s < nb; s++) B.tri(a, b + s, b + ((s + 1) % nb));
-    } else if (nb === 1 && na > 1) {
-      for (let s = 0; s < na; s++) B.tri(a + s, b, a + ((s + 1) % na));
-    } else if (na > 1 && nb > 1) {
-      for (let s = 0; s < segs; s++) {
-        const s1 = (s + 1) % segs;
-        B.tri(a + s, b + s1, a + s1);
-        B.tri(a + s, b + s, b + s1);
-      }
-    }
-  }
-  B.normals(v0, i0);
+// A point on the torso's front at body-space (x, y) (rest pose; the lathe's
+// rings interpolated, its superellipse and chestShape).
+function torsoPoint(prof, k, x, y, out) {
+  let i = 0;
+  while (i < prof.length - 2 && prof[i + 1][0] * k < y) i++;
+  const t = Math.max(0, Math.min(1, (y - prof[i][0] * k) / ((prof[i + 1][0] - prof[i][0]) * k)));
+  const rx = (prof[i][1] + (prof[i + 1][1] - prof[i][1]) * t) * k;
+  const rz = (prof[i][2] + (prof[i + 1][2] - prof[i][2]) * t) * k;
+  const zc = (prof[i][3] + (prof[i + 1][3] - prof[i][3]) * t) * k;
+  // x = rx sgn(c)|c|^(2/e) -> c; z = zc + rz |s|^(2/e) (front)
+  const e = 2.3;
+  const c = Math.sign(x) * Math.pow(Math.min(1, Math.abs(x) / rx), e / 2);
+  const sn = Math.sqrt(Math.max(0, 1 - c * c));
+  out.set(x, y, zc + rz * Math.pow(sn, 2 / e));
+  return chestShape(out);
 }
-
-// Tapered capsule along local +Y from 0 (radius r0) to len (radius r1), with
-// an optional radius profile in between: mids = [[y, r, color], ...].
-// opts: sx/sz cross-section scale, sx1/sz1 for the far end cap, zc, color0 /
-// color1 for the caps, tone (default 0.12): colour follows the radius a
-// little (bulges lighter, narrow parts darker) so limbs read as muscle, not
-// uniform tubes; colorFn(ring, theta) paints per vertex (stripes).
-function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings = 4, opts = {}) {
-  const rings = [];
-  const sx = opts.sx ?? 1;
-  const sz = opts.sz ?? 1;
-  const sx1 = opts.sx1 ?? sx;
-  const sz1 = opts.sz1 ?? sz;
-  const zc = opts.zc ?? 0;
-  for (let k = 0; k <= capRings; k++) {
-    const a = -Math.PI / 2 + (k / capRings) * (Math.PI / 2);
-    const r = r0 * Math.cos(a);
-    rings.push({ y: r0 * Math.sin(a), rx: r * sx, rz: r * sz, zc, color: opts.color0 ?? color, r: r0 });
-  }
-  for (const m of mids) rings.push({ y: m[0], rx: m[1] * (m[3] ?? sx), rz: m[1] * (m[4] ?? sz), zc: m[5] ?? zc, color: m[2] ?? color, r: m[1] });
-  for (let k = 0; k <= capRings; k++) {
-    const a = (k / capRings) * (Math.PI / 2);
-    const r = r1 * Math.cos(a);
-    rings.push({ y: len + r1 * Math.sin(a), rx: r * sx1, rz: r * sz1, zc, color: opts.color1 ?? color, r: r1 });
-  }
-  // (relative to a reference radius shared by a limb's segments, so the
-  // joint caps of neighbouring segments get the same shade)
-  const tone = opts.tone ?? 0.12;
-  if (tone > 0) {
-    const rRef = opts.rRef ?? Math.max(...rings.map((R) => R.r));
-    for (const R of rings) if (R.color === color) R.color = R.color.clone().multiplyScalar(1 + tone * (Math.min(1.25, R.r / rRef) - 1));
-  }
-  lathe(B, rings, segs, (p) => p, () => [[bone], [1]], 2, opts.colorFn ?? null);
-}
-
-// Ellipsoid at centre c with radii, rigid on one bone (local coordinates).
-function ellipsoid(B, bone, c, rx, ry, rz, color, segs = 14, rings = 9, opts = {}) {
-  const list = [];
-  const yMin = opts.yMin ?? -1;
-  const yMax = opts.yMax ?? 1;
-  for (let k = 0; k <= rings; k++) {
-    const t = yMin + ((yMax - yMin) * k) / rings;
-    const a = Math.asin(Math.max(-1, Math.min(1, t)));
-    const r = Math.cos(a);
-    const pole = (k === 0 && yMin <= -1) || (k === rings && yMax >= 1);
-    list.push({ y: c[1] + ry * Math.sin(a), rx: pole ? 0 : rx * r, rz: pole ? 0 : rz * r, xc: c[0], zc: c[2], color });
-  }
-  lathe(B, list, segs, (p) => p, () => [[bone], [1]], opts.e ?? 2, opts.colorFn ?? null);
-}
-
 const YOKE = new THREE.Color(); // ring marker (torso colorFn)
 function torso(B, colors) {
   const restPelvis = DIM.pelvisHeight;
@@ -207,11 +83,15 @@ function torso(B, colors) {
     [0.995, 0.182, 0.124, -0.009, shirt],
     [1.02, 0.172, 0.117, -0.006, shirt],
     [1.04, 0.165, 0.113, -0.004, shirt],
-    [1.08, 0.152, 0.106, 0],
-    [1.14, 0.15, 0.105, 0.006],
-    [1.22, 0.162, 0.112, 0.012],
-    [1.3, 0.178, 0.123, 0.016],
-    [1.38, 0.19, 0.126, 0.014],
+    [1.08, 0.15, 0.106, 0],
+    [1.11, 0.147, 0.105, 0.003],
+    [1.14, 0.147, 0.105, 0.006],
+    [1.18, 0.152, 0.108, 0.009],
+    [1.22, 0.16, 0.112, 0.012],
+    [1.26, 0.168, 0.117, 0.014],
+    [1.3, 0.177, 0.122, 0.016],
+    [1.34, 0.185, 0.125, 0.016],
+    [1.38, 0.191, 0.126, 0.014],
     // (yoke seam across the back: a crisp piped line, see colorFn)
     [1.398, 0.192, 0.124, 0.011, shirt],
     [1.399, 0.192, 0.124, 0.011, YOKE],
@@ -245,6 +125,12 @@ function torso(B, colors) {
     if (R.color === shirt || R.color === YOKE) {
       f *= 0.93 + 0.1 * smoothstep(0.98, 1.4, y);
       if (side > 0.86 && y > 0.975 && y < 1.37) base = panel;
+      // fabric: soft folds across the belly and down from the armpits
+      // (baked), the armpits in shade, a little under the chest
+      f *= 1 - 0.05 * Math.max(0, Math.sin(y * 62 + 2.2 * c)) * smoothstep(1.3, 1.02, y);
+      f *= 1 - 0.07 * side * Math.max(0, Math.sin(y * 48 - 1.5)) * smoothstep(0.99, 1.2, y) * smoothstep(1.42, 1.25, y);
+      f *= 1 - 0.2 * Math.pow(side, 3) * bell((y - 1.425) / 0.075);
+      f *= 1 - 0.06 * Math.max(0, sn) * bell((y - 1.275) / 0.03) * bell((Math.abs(c) - 0.45) / 0.4);
     } else if (R.color === shorts) {
       f *= 0.9 + 0.1 * smoothstep(0.86, 0.95, y);
       if (side > 0.86 && y > 0.86) base = colors.shortsStripe;
@@ -262,7 +148,26 @@ function torso(B, colors) {
     if (s2 > 0) return three(BONE.spine, BONE.belly, BONE.chest, s2);
     return three(BONE.pelvis, BONE.waist, BONE.spine, s1);
   };
-  lathe(B, rings, 24, (p) => p, sk, 2.3, colorFn);
+  lathe(B, rings, 32, chestShape, sk, 2.3, colorFn);
+  // the chest logo: a small patch on the off side of the chest (crisp edges:
+  // its own few triangles just over the shirt)
+  const logoA = colors.logo;
+  const logoB = colors.logo.clone().lerp(shirt, 0.45);
+  const lp = new THREE.Vector3();
+  surface(
+    B,
+    BONE.chest,
+    5,
+    4,
+    (i, j) => {
+      const x = (-0.104 + 0.04 * (i / 4)) * k;
+      const y = (1.418 + 0.028 * (j / 3)) * k;
+      torsoPoint(prof, k, x, y, lp);
+      lp.z += 0.0025;
+      return { p: lp.clone(), c: i + j * 0.5 > 3.2 || (i === 1 && j === 2) ? logoB : logoA };
+    },
+    { wrap: false },
+  );
   // collar: a rolled rib round the base of the neck, lower at the front
   const yC = restChest + 0.256 * k;
   const collar = [];
@@ -273,93 +178,6 @@ function torso(B, colors) {
   }
   const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.1);
   lathe(B, collar, 18, (p) => p.applyQuaternion(tilt).add(new THREE.Vector3(0, yC, -0.024 * k)), () => [[BONE.chest], [1]], 2);
-}
-
-function smoothstep(a, b, x) {
-  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-}
-
-function head(B, colors) {
-  const k = DIM.pelvisHeight / 0.995;
-  const S = (v) => v * k;
-  const Hs = (v) => v * k * 1.08; // head parts: a touch larger reads better at distance
-  const skin = colors.skin;
-  const hair = colors.hair;
-  const cap = colors.cap;
-  const shade = skin.clone().multiplyScalar(0.9);
-  const lips = skin.clone().lerp(new THREE.Color(0x8a3b32), 0.35).multiplyScalar(0.85);
-  const sclera = new THREE.Color(0xe6e0d8);
-  const iris = new THREE.Color(0x2b1d15);
-  const brow = hair.clone().lerp(skin, 0.25);
-  const H = BONE.head;
-  // neck: thick, a little flattened front-to-back, darker under the jaw
-  capsule(B, BONE.neck, S(0.1), S(0.062), S(0.054), [[S(0.05), S(0.058), skin]], skin, 12, 3, { sz: 0.92, tone: 0.18 });
-  // head in one piece, chin to crown: the cross-section slides forward and
-  // narrows toward the jaw, so face, jaw and skull blend with no seams
-  // [y, halfWidth, zCentre, halfDepth]
-  const headProf = [
-    [-0.027, 0, 0.062, 0],
-    [-0.019, 0.022, 0.058, 0.03],
-    [0.0, 0.041, 0.047, 0.058],
-    [0.025, 0.056, 0.036, 0.072],
-    [0.05, 0.065, 0.026, 0.082],
-    [0.08, 0.073, 0.017, 0.09],
-    [0.11, 0.076, 0.012, 0.094],
-    [0.14, 0.074, 0.01, 0.092],
-    [0.17, 0.062, 0.008, 0.08],
-    [0.19, 0.04, 0.008, 0.052],
-    [0.2, 0, 0.008, 0],
-  ];
-  const headTone = new THREE.Color();
-  lathe(
-    B,
-    headProf.map(([y, w, zc, d]) => ({ y: Hs(y), rx: Hs(w), rz: Hs(d), zc: Hs(zc), color: skin })),
-    16,
-    (p) => p,
-    () => [[H], [1]],
-    2.15,
-    // a touch darker under the jaw and at the back
-    (R, th) => headTone.copy(skin).multiplyScalar(0.93 + 0.07 * smoothstep(Hs(-0.02), Hs(0.06), R.y) - 0.03 * Math.max(0, -Math.sin(th))).clone(),
-  );
-  // brow ridge (casts the eyes a little into shade), nose with nostrils
-  ellipsoid(B, H, [0, Hs(0.113), Hs(0.089)], Hs(0.058), Hs(0.012), Hs(0.02), shade, 12, 4);
-  ellipsoid(B, H, [0, Hs(0.075), Hs(0.104)], Hs(0.0095), Hs(0.02), Hs(0.014), skin, 8, 6);
-  ellipsoid(B, H, [0, Hs(0.06), Hs(0.105)], Hs(0.015), Hs(0.007), Hs(0.011), skin, 8, 4);
-  // mouth
-  ellipsoid(B, H, [0, Hs(0.034), Hs(0.104)], Hs(0.019), Hs(0.0034), Hs(0.006), lips, 10, 3);
-  const socket = skin.clone().lerp(new THREE.Color(0x5a3a2c), 0.3).multiplyScalar(0.84);
-  for (const sx of [-1, 1]) {
-    // eyes: small, set under the brow in a shaded socket (what reads of a
-    // face at 12-24 m: the dark band of brows and sockets); eyebrows; ears
-    ellipsoid(B, H, [sx * Hs(0.03), Hs(0.1), Hs(0.0905)], Hs(0.02), Hs(0.0125), Hs(0.0085), socket, 8, 4);
-    ellipsoid(B, H, [sx * Hs(0.029), Hs(0.097), Hs(0.093)], Hs(0.0105), Hs(0.0062), Hs(0.008), sclera, 8, 4);
-    ellipsoid(B, H, [sx * Hs(0.029), Hs(0.097), Hs(0.0995)], Hs(0.0056), Hs(0.0058), Hs(0.003), iris, 8, 3);
-    ellipsoid(B, H, [sx * Hs(0.03), Hs(0.1135), Hs(0.1035)], Hs(0.018), Hs(0.0046), Hs(0.006), brow, 8, 4);
-    ellipsoid(B, H, [sx * Hs(0.077), Hs(0.087), Hs(0.008)], Hs(0.0095), Hs(0.024), Hs(0.015), skin, 7, 4);
-  }
-  // hair at the back and sides, its top hidden inside the cap: a short cut
-  // that fades into the skin at the nape and thins to sideburns in front of
-  // the ears (not a dark helmet edge), with a little strand variation
-  const hairCol = new THREE.Color();
-  const hairFade = hair.clone().lerp(skin, 0.55);
-  const hy0 = Hs(0.098) - Hs(0.1) * 0.62;
-  ellipsoid(B, H, [0, Hs(0.098), Hs(-0.004)], Hs(0.0805), Hs(0.1), Hs(0.093), hair, 14, 7, {
-    yMin: -0.62,
-    yMax: 0.52,
-    colorFn: (R, th, p) => {
-      const front = Math.sin(th); // +1 toward the face
-      let fade = 1 - smoothstep(hy0, hy0 + Hs(0.035), R.y); // nape
-      fade = Math.max(fade, smoothstep(0.35, 0.75, front) * (1 - smoothstep(Hs(0.11), Hs(0.15), R.y))); // sideburns
-      const strand = 1 + 0.07 * Math.sin(th * 7 + R.y * 260) * Math.cos(th * 3 - R.y * 170);
-      return hairCol.copy(hair).lerp(hairFade, Math.min(1, fade)).multiplyScalar(strand).clone();
-    },
-  });
-  // cap: crown (deep enough to cover the hair line all round), brim, and a
-  // small contrast logo on the front
-  ellipsoid(B, H, [0, Hs(0.112), Hs(0.008)], Hs(0.085), Hs(0.1), Hs(0.108), cap, 16, 6, { yMin: 0.2, yMax: 1 });
-  ellipsoid(B, H, [0, Hs(0.134), Hs(0.118)], Hs(0.077), Hs(0.008), Hs(0.07), colors.capBrim, 14, 3, {});
-  ellipsoid(B, H, [0, Hs(0.16), Hs(0.1035)], Hs(0.015), Hs(0.009), Hs(0.005), colors.capLogo, 8, 3, {});
 }
 
 function arm(B, side, colors) {
@@ -377,15 +195,15 @@ function arm(B, side, colors) {
     B,
     up,
     L1,
-    S(0.05),
+    S(0.043),
     S(0.038),
     [
-      [S(0.02), S(0.054), shirt],
-      [S(0.1), S(0.054), shirt],
-      [S(0.118), S(0.0555), shirt],
-      [S(0.119), S(0.0555), colors.trim],
-      [S(0.128), S(0.055), colors.trim],
-      [S(0.1285), S(0.049), colors.shirtInner],
+      [S(0.022), S(0.0515), shirt],
+      [S(0.1), S(0.0515), shirt],
+      [S(0.118), S(0.052), shirt],
+      [S(0.119), S(0.052), colors.trim],
+      [S(0.128), S(0.0515), colors.trim],
+      [S(0.1285), S(0.0475), colors.shirtInner],
       [S(0.131), S(0.0458), skin],
       [S(0.19), S(0.046), skin, 1, 1.08, S(0.004)],
       [S(0.26), S(0.04), skin],
@@ -393,7 +211,7 @@ function arm(B, side, colors) {
     skin,
     14,
     4,
-    { color0: shirt, rRef: S(0.042) },
+    { color0: shirt, rRef: S(0.042), matOf: (c) => (c === skin ? MAT.skin : MAT.fabric) },
   );
   // forearm with a wristband; it rolls with the hand (pronation), so the
   // wrist end is flattened like a real wrist (wide thumb-to-little-finger)
@@ -415,7 +233,7 @@ function arm(B, side, colors) {
     skin,
     12,
     3,
-    { sx1: 1.2, sz1: 0.76, rRef: S(0.042) },
+    { sx1: 1.2, sz1: 0.76, rRef: S(0.042), matOf: (c) => (c === skin ? MAT.skin : MAT.knit) },
   );
   // (the hand is built separately: see hand())
 }
@@ -734,6 +552,7 @@ function leg(B, side, colors) {
     {
       color0: shorts,
       rRef: S(0.065),
+      matOf: (c) => (c === skin ? MAT.skin : MAT.fabric),
       // the side stripe down the outside (and inside) of each leg
       colorFn: (R, t) => (R.color === shorts && Math.cos(t) ** 2 > 0.86 ? colors.shortsStripe : R.color),
     },
@@ -761,7 +580,7 @@ function leg(B, side, colors) {
     skin,
     12,
     3,
-    { color1: sock, rRef: S(0.065) },
+    { color1: sock, rRef: S(0.065), matOf: (c) => (c === skin ? MAT.skin : MAT.knit) },
   );
   // shoe: a boxy sole (a touch wider, toe spring) and the upper on top,
   // both lathed along the foot (+Z toes, +Y up); accent stripe on the sides,
@@ -811,27 +630,13 @@ function leg(B, side, colors) {
   };
   // lathe builds rings along local Y; map (x, y, z) -> foot (x, z', y')
   const v0 = B.count;
+  B.m = MAT.sole;
   lathe(B, soleRings, 12, (p) => new THREE.Vector3(p.x, p.z, p.y), () => [[ft], [1]], 5);
+  B.m = MAT.shoe;
   lathe(B, upperRings, 14, (p) => new THREE.Vector3(p.x, p.z, p.y), () => [[ft], [1]], 2.6, upperColor);
   // the axis swap mirrors the winding: flip those triangles back
   flipFrom(B, v0);
-}
-
-function flipFrom(B, v0) {
-  const I = B.idx;
-  for (let k = 0; k < I.length; k += 3) {
-    if (I[k] >= v0) {
-      const t = I[k + 1];
-      I[k + 1] = I[k + 2];
-      I[k + 2] = t;
-    }
-  }
-  const N = B.nrm;
-  for (let v = v0; v < B.count; v++) {
-    N[v * 3] = -N[v * 3];
-    N[v * 3 + 1] = -N[v * 3 + 1];
-    N[v * 3 + 2] = -N[v * 3 + 2];
-  }
+  B.m = MAT.fabric;
 }
 
 function resolveColors(colors = {}) {
@@ -855,9 +660,15 @@ function resolveColors(colors = {}) {
     skin: col(c.skin),
     hair: col(c.hair),
     cap: col(c.cap ?? c.shirt),
+    headband: col(c.headband ?? c.cap ?? c.shirt),
+    eyes: c.eyes,
+    look: lookFor(colors),
     capBrim: col(c.capBrim ?? c.cap ?? c.shirt).multiplyScalar(0.85),
-    capLogo: lum(col(c.cap ?? c.shirt)) > 0.55 ? col(c.cap ?? c.shirt).multiplyScalar(0.4) : col(c.cap ?? c.shirt).lerp(col(0xffffff), 0.7),
+    // (a light cap carries the shirt's colour as its logo)
+    capLogo: lum(col(c.cap ?? c.shirt)) > 0.55 ? (c.cap !== undefined && c.cap !== c.shirt ? shirt.clone() : col(c.cap ?? c.shirt).multiplyScalar(0.4)) : col(c.cap ?? c.shirt).lerp(col(0xffffff), 0.7),
     wristband: col(c.wristband ?? c.shirt),
+    // the chest logo: white on a dark or saturated shirt, dark on a light one
+    logo: col(c.logo ?? (lum(shirt) > 0.6 ? 0x1c2230 : 0xf4f4f0)),
     palm: col(c.skin).lerp(new THREE.Color(0xf3d2bd), 0.28),
     nail: col(c.skin).lerp(new THREE.Color(0xf6e3da), 0.45),
     socks: col(c.socks ?? 0xf6f6f6),
@@ -917,6 +728,7 @@ function limbOcclusion(B) {
 export function buildBody(colorsIn) {
   const colors = resolveColors(colorsIn);
   const B = new Builder();
+  B.m = MAT.fabric;
   torso(B, colors);
   head(B, colors);
   arm(B, 1, colors);
@@ -924,6 +736,7 @@ export function buildBody(colorsIn) {
   leg(B, 1, colors);
   leg(B, -1, colors);
   limbOcclusion(B);
+  B.m = MAT.skin;
   // hands last: each a contiguous vertex range, built in every pose
   const hands = [];
   for (const side of [1, -1]) {
@@ -946,6 +759,8 @@ export function buildBody(colorsIn) {
   g.setAttribute('color', new THREE.Float32BufferAttribute(B.col, 3));
   g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(B.si, 4));
   g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(B.sw, 4));
+  // the shading class per vertex (meshKit.js MAT), 4 bytes: charShade.js addBodySkin
+  g.setAttribute('aTvr', new THREE.Uint8BufferAttribute(B.mat.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255)), 4, true));
   g.setIndex(B.idx);
 
   const bones = [];
@@ -957,9 +772,11 @@ export function buildBody(colorsIn) {
     inverses.push(restMatrix(i).invert());
   }
   const skeleton = new THREE.Skeleton(bones, inverses);
-  // Lambert with the session's shade and the sky rim (round 8, charShade.js)
+  // Lambert with the session's shade and the sky rim (round 8, charShade.js),
+  // and per vertex a soft terminator, the skin's warmth and a sheen (polish
+  // pass 2: charShade.js addBodySkin, the aTvr attribute; same program)
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  material.onBeforeCompile = (shader) => addCharShade(shader, { rim: true });
+  material.onBeforeCompile = (shader) => addBodySkin(addCharShade(shader, { rim: true }));
   material.customProgramCacheKey = () => 'tvr-body-shade-1';
   const mesh = new THREE.SkinnedMesh(g, material);
   mesh.name = 'playerBody';

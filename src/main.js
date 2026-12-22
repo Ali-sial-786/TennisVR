@@ -96,7 +96,7 @@ import { VisibilityPause, READY_S } from './app/visibility.js';
 import { frameStart, frameEnd, viewerPoseStats } from './app/viewerPoseShare.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
-import { COACH } from './game/coach.js';
+import { COACH, FIRST_MATCH, firstMatchComfortable } from './game/coach.js';
 import { DRILL_BEST_KEY, loadBests } from './game/drill.js';
 import { Tournament, TOURNAMENT_KEY, eventById, trophyLine, continueLine } from './game/tournament.js';
 import { FORMATS_SEEN_KEY, markFormatSeen, formatSeen } from './ui/tournamentCards.js';
@@ -460,6 +460,14 @@ const warmup = new Warmup({
       changeSetting('stance', st);
     },
     finish: (reason) => onWarmupEnd(reason),
+    // (polish pass 2) the lesson's end card: a first session's player who looks comfortable may start
+    // against the Club opponent instead (this session only: sessionMode); never in a tournament or off Easy
+    firstMatchOffer(rec) {
+      if (settings.mode !== 'match' || settings.difficulty !== 'rookie' || settings.assist !== 'easy' || flow.pending || flow.ownsGame()) return null;
+      const ok = firstMatchComfortable(rec);
+      diag.set('lesson.offer', ok ? 'club' : 'none');
+      return ok ? { level: FIRST_MATCH.level, label: FIRST_MATCH.label } : null;
+    },
   },
 });
 scene.add(warmup.object3D);
@@ -495,7 +503,7 @@ function startWarmup(opts = {}) {
   presenter.hintsEnabled = false; // the lesson teaches the serve
   const next = settings.mode === 'match' ? `your match against ${formatSetting('difficulty', settings.difficulty)}` : formatSetting('mode', settings.mode);
   const ready = opts.ready === undefined ? needsReady() : !!opts.ready;
-  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', ...(opts.lesson ? { lesson: opts.lesson } : {}) });
+  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', firstSession: !!opts.first, ...(opts.lesson ? { lesson: opts.lesson } : {}) });
 }
 
 // (round 8 integration) "Let's practise a few more first": the ball machine's
@@ -548,6 +556,13 @@ function onWarmupEnd(reason) {
   // Round 8: a lesson in which a step ended without a real success leads
   // there by itself (the trigger), with slow forehands.
   const drill = reason === 'done' && warmup.choice === 'drill';
+  // (polish pass 2) the end card's offer taken: the stronger opponent for this session only (the menu shows it;
+  // what is stored stays yours: sessionMode.toStore; choosing an opponent yourself makes it yours)
+  if (reason === 'done' && warmup.choice === 'up' && warmup.offer && sessionMode.useForSession(settings.mode, { difficulty: warmup.offer.level })) {
+    game.configure({ difficulty: warmup.offer.level });
+    diag.set('lesson.offer', 'taken');
+    panel?.refresh();
+  }
   // (round 8 integration) practise first: slow forehands for this session (the Match page shows them), and the
   // round's card then offers the match (trigger) or another round (A / X); a landing-page pick waits for that
   const practise = drill && warmup.practise;
@@ -868,7 +883,7 @@ function newPlayer() {
   if (typeof window.tennisRoles === 'function') window.tennisRoles();
   if (renderer.xr.isPresenting || FAKE_XR) {
     pause.setNote(NEW_PLAYER_NOTE, 'info');
-    startWarmup({ ready: true }); // (the first session's lesson, from its start: the ready step first)
+    startWarmup({ ready: true, first: true }); // (the first session's lesson, from its start: the ready step first)
   }
   // (after anything above that could mark the lesson seen: a mode change stops a lesson running, which re-adds it)
   lessonsThisLoad.clear();
@@ -879,7 +894,7 @@ function newPlayer() {
 function changeSetting(key, value) {
   if (value === undefined || value === settings[key]) return;
   if (key === 'mode') sessionMode.chosen(); // (your own choice: the one to keep)
-  if (key === 'drillPattern' || key === 'drillSpeed') sessionMode.chosen(key);
+  if (key === 'drillPattern' || key === 'drillSpeed' || key === 'difficulty') sessionMode.chosen(key); // (polish pass 2: the lesson's offered opponent too)
   if (key === 'mode' && practiseFirst) {
     practiseFirst = false;
     presenter.practiseFirst = false;
@@ -1578,8 +1593,10 @@ function xrFrame(dt, frame, refSpace) {
     presenter.callout.show(HOLD_NOTICE.key, { big: true, sub: HOLD_NOTICE.sub, color: '#dfe7f0', seconds: 4 });
   }
   if (menu.isOpen ? bPressed : bOpen) {
-    if (menu.isOpen) pause.back();
-    else {
+    if (menu.isOpen) {
+      pause.back();
+      audio.menuSound('back'); // (polish pass 2: the menu's sounds, one soft family)
+    } else {
       if (inPlay) input.pulse(settings.hand, HAPTIC.pauseHold[0], HAPTIC.pauseHold[1]); // (the hold made it)
       openMenu();
     }
@@ -1598,10 +1615,15 @@ function xrFrame(dt, frame, refSpace) {
     const aim = pointer ? xrShell.loco.poseToWorld(pointer.aim, _aim) : null;
     pause.tick();
     const id = menu.update(aim, !!(pointer && pointer.pressed.trigger), dt);
-    if (menu.hoverChanged && menu.hoveredId && pointer) input.pulse(pointer.handedness, HAPTIC.menuHover[0], HAPTIC.menuHover[1]);
+    if (menu.hoverChanged && menu.hoveredId && pointer) {
+      input.pulse(pointer.handedness, HAPTIC.menuHover[0], HAPTIC.menuHover[1]);
+      audio.menuSound('hover'); // (polish pass 2: a soft tick with the haptic one)
+    }
     if (id) {
       // a press: a click and a firmer tick (the button depresses on the panel)
-      audio.click(true);
+      // (polish pass 2: a setting's row toggles, a page or an action selects, back goes back)
+      const it = menu.items.find((x) => x.id === id);
+      audio.menuSound(it && it.value !== undefined && it.value !== '' ? 'toggle' : /back|resume|close/i.test(id) ? 'back' : 'select');
       if (pointer) input.pulse(pointer.handedness, HAPTIC.menuPress[0], HAPTIC.menuPress[1]);
       onMenuAction(id, menu.clickDir);
     }
@@ -2405,7 +2427,7 @@ function onSessionStart() {
   presenter.introEnabled = true;
   startGame('xr');
   // (round 8) the ready step first while the racket hand was never chosen: before the lesson, or alone
-  if (shouldWarmup()) startWarmup();
+  if (shouldWarmup()) startWarmup({ first: true });
   else if (needsReady()) startWarmup({ ready: true, lesson: 'none' });
   else flow.sessionStart(); // (an event picked on the landing page, or the tournament you are in: its draw)
   blinkNoticeDue = !!settings.blinkNotice; // (round 8: once, when nothing else is up)
@@ -2592,7 +2614,7 @@ if (FAKE_XR) {
     window.__tvr.robot = robot;
     window.__tvr.fake = fake;
   }
-  if (shouldWarmup()) startWarmup();
+  if (shouldWarmup()) startWarmup({ first: true });
   else if (needsReady()) startWarmup({ ready: true, lesson: 'none' });
   blinkNoticeDue = !!settings.blinkNotice && params.get('notice') === '1'; // (the fake headset: only when asked)
 } else startGame(ROBOT ? 'robot' : 'exhibition');

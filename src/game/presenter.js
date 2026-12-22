@@ -61,7 +61,7 @@
 // (sessionLine()).
 import * as THREE from 'three';
 import { NEAR, FAR, BALL, GRAVITY, kmh } from '../core/constants.js';
-import { SCOREBOARD, SIDE_BOARD } from '../world/layout.js';
+import { SCOREBOARD, SIDE_BOARD, LINE_CHAIRS } from '../world/layout.js';
 import { BallView, SHADOW_DIR, SHADOW_PER_M } from '../world/ballView.js';
 import { castPlayerShadow, restorePlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW, ShadowQuads } from '../world/playerShadow.js';
 import { planeLit } from '../world/timeOfDay.js';
@@ -76,10 +76,13 @@ import { Scoreboard } from '../ui/scoreboard.js';
 import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT } from '../ui/speedBoard.js';
 import { Callout, OK_KEY, CAPTION_CLASS } from '../ui/callout.js';
 import { SERVE_GATE, SERVE_HOLD } from './game.js';
-import { scoreCaption } from '../ui/scoreCall.js';
+import { scoreCaption, umpireCall } from '../ui/scoreCall.js';
 import { formatSetting } from '../ui/settings.js';
 import { MatchStats } from '../ui/matchStats.js';
 import { pointReaction } from '../audio/crowdCues.js';
+import { CrowdDirector } from '../audio/crowdDirector.js';
+import { callKind } from '../audio/speech.js';
+import { ImpactFx, onLine } from '../world/impactFx.js';
 import { footstepState, footstepSound, humanStepSound } from '../audio/footsteps.js';
 import { HawkEye, HAWK } from '../world/hawkEye.js';
 import { BallTrail, makeClip, syntheticClip } from './review.js';
@@ -155,6 +158,15 @@ export const CUE = Object.freeze({ lead: 0.45, warm: 0.35, after: 0.15, side: 0.
 // blink that moves you can flicker it for a frame).
 // (round 8 integration: 30 ms, the floor the device pass found perceptible: xrInput.js HAPTIC_FLOOR)
 export const CUE_TICK = Object.freeze({ haptic: 0.35, ms: 30, rearm: 0.3 });
+// (polish pass 2) your hit's drawn ball: flattened by `squash` x its strength for the first `flat` s
+// (a frame at 72-90 Hz), then stretched by up to `stretch` along its way out, back to round by `seconds`
+// (2-3 frames; never time dilation: the game's clock is untouched)
+export const SQUASH = Object.freeze({ squash: 0.22, stretch: 0.3, flat: 0.012, seconds: 0.04 });
+const SAY_NOW = Object.freeze({ now: true });
+const SAY_WAIT = 6; // s a score call waits for its caption at most
+const _judge = { x: 0, y: 0, z: 0 };
+const _sqA = new THREE.Matrix4();
+const _sqRS = new THREE.Matrix4();
 const _cueP = new THREE.Vector3();
 
 // Easy's contact takes the ball from where it is; the drawn ball starts on
@@ -337,6 +349,20 @@ export class Presenter {
     // the impact puff on your strings (src/racket/hitFlash.js): hidden, in
     // the scene from the start so warmGPU() prepares it
     this.hitFlash = new HitFlash();
+    // (polish pass 2) the impact effects (src/world/impactFx.js): one instanced draw while one is alive,
+    // compiled by warmGPU with the drillObjects; the crowd's director (src/audio/crowdDirector.js)
+    this.impactFx = new ImpactFx();
+    scene.add(this.impactFx.mesh);
+    this.crowd = new CrowdDirector(20262);
+    this._pointCtx = { kind: '', level: 0, reason: '', rally: 0, end: '', netCord: false, tapeFell: false, margin: null };
+    this._sayDue = null; // (polish pass 2) the umpire's score call, waiting to start with its caption
+    this._sayDueAt = 0;
+    this._lastBounceP = new THREE.Vector3(0, 0, 1e9);
+    this._lastBounceAt = -1e9;
+    this._squashT = -1; // (polish pass 2) s since your hit squashed the drawn ball (-1: none)
+    this._squashK = 0;
+    this._squashDir = new THREE.Vector3();
+    this._hangPhase = ''; // (polish pass 2) your floating toss's phase last frame: its rising tone starts with 'rise'
     scene.add(this.hitFlash.mesh);
     // your own shadows in first person (round 8, src/world/playerShadow.js): a
     // blob under your head and the racket's shadow (2 draws while you play,
@@ -412,9 +438,9 @@ export class Presenter {
     this._gateCapAt = -1;
     this._gateBlockedAt = -1e9;
     this._canAct = true;
-    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.shadows.mesh];
+    this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.shadows.mesh, this.impactFx.mesh];
     // (round 9) the graphics tier's extras (perfGovernor.js TIER_FX), changed between points (setTierFx)
-    this.tierFx = { racketShadow: true, confetti: 1 };
+    this.tierFx = { racketShadow: true, confetti: 1, impactFx: 1 };
     this._fxPending = null;
     this.drillRounds = 0;
     this.practiseFirst = false; // (round 8 integration, main.js) the ball machine after the lesson: its card offers the match
@@ -672,6 +698,7 @@ export class Presenter {
     this._camera = camera;
     this.feel.f[FEEL_SLOTS.dt] = dt < FEEL.maxDt ? dt : FEEL.maxDt; // (Easy's contact feel: this frame's step, clamped as the game's: the hit frame, the drawn ball)
     this.hitFlash.update(dt);
+    this.impactFx.update(dt);
     this.world.officials?.update(dt, game); // (round 9: reads this frame's events, so before _events)
     this._events(game);
     this._practiceSnapshot(game);
@@ -705,6 +732,7 @@ export class Presenter {
       if (rr.valid) {
         this.racket.matrix.copy(rr.pose.matrix);
         this.racket.matrixWorldNeedsUpdate = true;
+        this.impactFx.followRacket(this.racket.matrix); // (polish pass 2: the string bed's glow rides with the racket)
         this._poseGripHand(rr);
         const rig = this.gripHand.userData.rig;
         rig.readInput(humanInput && humanInput.racketButtons);
@@ -798,6 +826,7 @@ export class Presenter {
     this.ballView.update(pos, spin, dt, !!pos);
     this._record(game);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
+    this._squash(dt, pos);
     this._zoneCue(dt, game, pos, !!(humanInput && humanInput.blinking));
     this._ring(game);
     this._look(game, pos, camera);
@@ -834,6 +863,7 @@ export class Presenter {
     this._replay(dt, game, camera);
     this.world.update(dt, this.time);
     this._listener(camera);
+    this._crowdFrame(dt, game);
   }
 
   // The landing ring follows game.landing (a version counter: no work
@@ -890,6 +920,7 @@ export class Presenter {
   // it (where you are now is not where you will swing from; a cue read from
   // here lit up and buzzed early, then again after the blink).
   _swingCue(dt, game, pos, blinking = false) {
+    if (game.state !== 'toss' || game.server !== NEAR) this._hangPhase = '';
     let warm = 0;
     let now = 0;
     if (pos && game.ballHeld === null && !blinking) {
@@ -897,6 +928,10 @@ export class Presenter {
         const H = game._hang;
         if (H && H.phase === 'float') now = 1;
         else if (H && H.phase === 'rise') warm = 1;
+        // (polish pass 2) the float's soft rising tone from the toss; the "now" tick (below) cuts it on the frame it lights up
+        const ph = H ? H.phase : '';
+        if (ph === 'rise' && this._hangPhase !== 'rise' && this.vr && this.audio && this.audio.floatRise) this.audio.floatRise();
+        this._hangPhase = ph;
       } else if (game.state === 'live' && game.lastHitBy !== NEAR) {
         const h = game.headWorld;
         const side = game.hand === 'left' ? -1 : 1;
@@ -962,6 +997,7 @@ export class Presenter {
     if (now === 1) {
       if (this._cueOff >= CUE_TICK.rearm && this.vr) {
         this.cueTicks++;
+        if (this.audio && this.audio.floatNow) this.audio.floatNow(); // (polish pass 2: sound, haptic and light on the same frame)
         this._pulse(this._handName, CUE_TICK.haptic, CUE_TICK.ms);
         if (this.audio && this.audio.cueTick) this.audio.cueTick(pos);
       }
@@ -1215,10 +1251,14 @@ export class Presenter {
             this._snapT = 0;
           } else if (e.human && game.nearIsHuman && feelApplies(game)) this._snapFrom.copy(game.ball.state.position); // (Easy, nothing eased: the ball as drawn)
           this.feel.reset(); // (a new ball)
-          if (e.human && game.nearIsHuman) this.hitFlash.fire(this._snapFrom, e.speed, flashKind(e)); // (on the drawn ball at the hit frame)
+          if (e.human && game.nearIsHuman) {
+            this.hitFlash.fire(this._snapFrom, e.speed, flashKind(e)); // (on the drawn ball at the hit frame)
+            this._contactFx(game, e); // (polish pass 2: the string bed, the felt, the drawn ball's squash)
+          }
           // the split-step cue (setting splitCue): a faint tick in your off hand as the opponent hits
           else if (this.splitCue && e.by === FAR && !e.dead && game.nearIsHuman) this._pulse(this._handName === 'left' ? 'right' : 'left', SPLIT_CUE.intensity, SPLIT_CUE.ms);
           this.audio?.hit(e, e.snap ? this._snapAt : null);
+          this._rallyCrowd(game, e); // (polish pass 2: the murmur's tension, a lunging get's intake)
           break;
         case 'haptic':
           this.counters.haptics++;
@@ -1259,7 +1299,10 @@ export class Presenter {
           this._onDecision(game, e);
           // a near miss, a huge ace, a long rally lost to an error: the
           // crowd's "ooh" / "aww" ahead of the game's applause
-          const cue = this.audio && pointReaction(e, this._lastServeKmh);
+          // (polish pass 2) a point's reaction is the crowd director's (the game's 'crowd' event, below): here
+          // only a fault's near-miss "ooh"
+          this._notePoint(game, e);
+          const cue = this.audio && e.decision && e.decision.type === 'fault' && pointReaction(e, this._lastServeKmh);
           if (cue) this.audio.crowd(cue.kind, cue.level);
           break;
         }
@@ -1290,6 +1333,7 @@ export class Presenter {
           // tournament match: recorded now, not when the end screen comes 4 s later)
           if (this.onMatchDecided && e.events && e.events.some((x) => x.type === 'match')) this.onMatchDecided(game, e, this.match);
           this._setBreak(game, e);
+          this._scoreSting(game, e); // (polish pass 2: the point's sting, the end of a game, set or match)
           break;
         case 'restart':
           this._onRestart(e, game);
@@ -1309,12 +1353,19 @@ export class Presenter {
           this.counters.bounces++;
           this.counters.marks++;
           this.world.addBounceMark(e.position, e.speedIn, e.velocity);
+          // (polish pass 2) the bounce's transient (src/world/impactFx.js): a chalk puff off a line the ball is in on
+          this.impactFx.bounce(e.position, e.surface, e.velocity, e.speedIn, onLine(e.position.x, e.position.z) && (!e.live || e.inCourt));
+          if (e.live) {
+            this._lastBounceP.copy(e.position);
+            this._lastBounceAt = this.time;
+          }
           this.audio?.bounce(e);
           if (e.close) this._closeCall(e);
           if (e.close && e.live) this._markBounce(e);
           break;
         case 'net':
           this.audio?.net({ kind: e.kind, speed: e.speed, position: e.position });
+          this.impactFx.net(e.position, e.kind, e.speed); // (polish pass 2: the ripple, the tape's tick)
           break;
         case 'wall':
           this.audio?.wall(e);
@@ -1339,12 +1390,18 @@ export class Presenter {
           break;
         case 'say':
           this.counters.says++;
-          this.audio?.say(e.text);
+          this._umpire(game, e.text); // (polish pass 2: the line judges shout, the umpire's score call starts with its caption)
           break;
         case 'crowd':
-          if (e.kind === 'hush') this.audio?.hush(14);
-          else if (e.kind !== 'none') {
-            this.audio?.crowd(e.kind, e.level);
+          if (e.kind === 'hush') {
+            // (polish pass 2) the serve: a call still waiting is spoken now; a set or match point's hush is deeper
+            this._flushSay();
+            const sc = game.score;
+            const big = game.mode === 'match' && !!sc && !!(sc.matchPointFor || sc.setPointFor);
+            this.audio?.hush(14, big);
+            this.crowd.serve();
+          } else if (e.kind !== 'none') {
+            this._crowdReact(game, e);
             this.world.cheer(e.level ?? 0.5);
           }
           break;
@@ -1369,7 +1426,10 @@ export class Presenter {
     this._gateCapAt = -1;
     if (game.mode !== 'match' || !game.nearIsHuman || !this.vr || !this.calloutsEnabled || !game.score) return;
     const c = scoreCaption(game.score, game.voiceNames || game.names, e.serveNumber);
-    if (!c || c.key === this._scoreCallKey) return; // (a toss caught and served again: once)
+    if (!c || c.key === this._scoreCallKey) {
+      this._flushSay(); // (polish pass 2: no caption for this serve: the call now)
+      return; // (a toss caught and served again: once)
+    }
     this._scoreDue = c;
     this._scoreDueAt = this.time;
   }
@@ -1385,12 +1445,14 @@ export class Presenter {
     const gated = !!(game.serveGate && game.serveGate.on) && game.server === FAR;
     if (game.state !== 'ready' || (this.time - this._scoreDueAt > SCORE_CALL_WAIT && !gated) || !this.calloutsEnabled) {
       this._scoreDue = null;
+      this._flushSay(); // (polish pass 2: no caption after all: the call now)
       return;
     }
     if (this.menuOpen || !this._canAct || this.callout.current || this.callout.queue.length || this._calloutHold(game, camera)) return;
     if (this.callout.show(c.text, { sub: c.sub, color: '#ffffff', seconds: SCORE_CALL_S, now: true })) {
       this._scoreDue = null;
       this._scoreCallKey = c.key;
+      this._flushSay(); // (polish pass 2: the umpire's call starts with its caption)
       this._gateCapAt = this.time;
       this.counters.calls++;
     }
@@ -1427,6 +1489,181 @@ export class Presenter {
       } else if (this.time - this._gateReadyAt < SERVE_GATE.noCaption) m |= SERVE_HOLD.caption;
     }
     game.holdServe('presenter', m);
+  }
+
+  // ---------------------------------------------- polish pass 2: feel --
+
+  // The umpire and the line judges. text: the game's 'say' ("Out", "Fault",
+  // "Double fault", "Let", a score call). Out and Fault are shouted by the
+  // line judge nearest the ball's bounce (audio.lineCall: a short synthesised
+  // shout from that chair; the net judge's, from the umpire's chair, for a
+  // serve into the net); a let is the umpire's "Let. First service."; a
+  // score call is phrased as on tour (scoreCall.js umpireCall: "Game,
+  // Pemberton. Pemberton leads two games to one, first set.") and, where the
+  // score's caption is coming before the next serve, starts with it
+  // (_flushSay from _scoreDueFrame; at the latest the serve's hush).
+  _umpire(game, text) {
+    if (!this.audio) return;
+    const kind = callKind(text);
+    if (kind === 'line') {
+      if (/^let\b/i.test(text)) {
+        this.audio.say(`Let. ${game.serveNumber === 2 ? 'Second' : 'First'} service.`);
+        return;
+      }
+      const word = /fault/i.test(text) ? 'fault' : 'out';
+      const recent = this.time - this._lastBounceAt < 2.5;
+      this.audio.lineCall(word, recent ? this._judgeAt(this._lastBounceP) : null);
+      return;
+    }
+    const words = umpireCall(game.score, game.voiceNames || game.names, text);
+    const caption = (kind === 'score' || kind === 'game') && this.vr && this.calloutsEnabled && game.mode === 'match' && game.nearIsHuman && game.score && !game.score.isOver;
+    if (caption) {
+      this._sayDue = words;
+      this._sayDueAt = this.time;
+    } else {
+      this._sayDue = null;
+      this.audio.say(words);
+    }
+  }
+
+  _flushSay() {
+    if (!this._sayDue) return;
+    const t = this._sayDue;
+    this._sayDue = null;
+    this.audio?.say(t, SAY_NOW);
+  }
+
+  // The line judge's chair nearest a bounce at p (world): {x, y, z} (reused).
+  _judgeAt(p) {
+    let best = 0;
+    let bd = Infinity;
+    for (let i = 0; i < LINE_CHAIRS.length; i++) {
+      const c = LINE_CHAIRS[i];
+      const d = (c.x - p.x) * (c.x - p.x) + (c.z - p.z) * (c.z - p.z);
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    }
+    _judge.x = LINE_CHAIRS[best].x;
+    _judge.y = 1.25;
+    _judge.z = LINE_CHAIRS[best].z;
+    return _judge;
+  }
+
+  // A point is decided ('decision'): what the crowd will react to (the game's
+  // 'crowd' event follows in the same frame: _crowdReact).
+  _notePoint(game, e) {
+    const d = e.decision;
+    const c = this._pointCtx;
+    c.reason = d ? d.reason || '' : '';
+    c.rally = e.rallyLength || 0;
+    c.margin = Number.isFinite(e.margin) ? e.margin : null;
+    c.end = '';
+    const ref = game.referee;
+    const tape = !!(ref && ref.netTouched && ref.netKind === 'tape');
+    c.netCord = !!(d && d.type === 'point' && tape && d.winner === ref.lastHitter && d.reason !== 'net');
+    c.tapeFell = !!(d && d.type === 'point' && tape && d.reason === 'net');
+  }
+
+  // The game's crowd event for a point: the director's plan (crowdDirector.js).
+  _crowdReact(game, e) {
+    if (!this.audio) return;
+    if (game.mode !== 'match' && game.mode !== 'serve') {
+      this.audio.crowd(e.kind, e.level); // (practice: as before)
+      return;
+    }
+    const c = this._pointCtx;
+    c.kind = e.kind;
+    c.level = e.level ?? 0.5;
+    if (this.audio.crowdPlan) this.audio.crowdPlan(this.crowd.point(c));
+    else this.audio.crowd(e.kind, e.level);
+    c.end = '';
+  }
+
+  // The match's score changed (a point in a match): the sting (UI bus), for a
+  // person playing in a match; the end of a game, set or match its own.
+  _scoreSting(game, e) {
+    const ev = e.events || [];
+    let end = '';
+    let endWinner = null;
+    for (let i = 0; i < ev.length; i++) {
+      const t = ev[i].type;
+      if (t === 'match' || (t === 'set' && end !== 'match') || (t === 'game' && !end)) {
+        end = t;
+        endWinner = ev[i].winner;
+      }
+    }
+    this._pointCtx.end = end;
+    if (!this.audio || !this.audio.sting || !game.nearIsHuman) return;
+    const won = (end ? endWinner : e.winner) === NEAR;
+    this.audio.sting(won ? end || 'won' : 'lost');
+  }
+
+  // Each hit: the hushed murmur rises with a long rally; a CPU's lunging get draws a collective intake.
+  _rallyCrowd(game, e) {
+    if (!this.audio || !this.audio.tension || e.dead || game.mode !== 'match') return;
+    const n = e.rally || 0;
+    this.audio.tension(this.crowd.shot(n));
+    if (e.by === FAR && game.far && game.far.lastHit && game.far.lastHit.stretch >= 0.3) {
+      const lv = this.crowd.stretch(n);
+      if (lv > 0) this.audio.crowd('gasp', lv);
+    }
+  }
+
+  // Each frame: the living murmur between points (one person in one stand
+  // now and then), the crowd easing down while the menu is open, a waiting
+  // score call that has waited too long.
+  _crowdFrame(dt, game) {
+    if (!this.audio) return;
+    if (this.audio.menuAmbience) this.audio.menuAmbience(this.menuOpen);
+    if (this._sayDue && this.time - this._sayDueAt > SAY_WAIT) this._flushSay();
+    if (!this.audio.crowdPlan) return;
+    const between = game.mode === 'match' && !this.menuOpen && game.state !== 'live' && game.state !== 'toss' && game.state !== 'matchOver';
+    const plan = this.crowd.idle(dt, between);
+    if (plan) this.audio.crowdPlan(plan);
+  }
+
+  // Your contact (polish pass 2): the string bed's glow and a heavy hit's felt
+  // (impactFx), and the drawn ball squashes against the strings for a frame
+  // and stretches along its way out for two more (_squash), by its speed and
+  // how clean it was; a mishit's ball barely changes.
+  _contactFx(game, e) {
+    const kind = flashKind(e);
+    if (game.racket && game.racket.valid) this.impactFx.contact(this.racket.matrix, this._snapFrom, e.speed, kind, e.face || 1);
+    const v = e.velocity;
+    const sp = v ? v.length() : 0;
+    if (sp < 1) return;
+    this._squashDir.copy(v).multiplyScalar(1 / sp);
+    this._squashK = Math.min(1, sp / 40) * (kind === 'clean' ? 1 : kind === 'off' ? 0.5 : 0.2);
+    this._squashT = 0;
+  }
+
+  // The drawn ball's squash and stretch (SQUASH): its matrix composed here
+  // for those frames only (the ball's own pose, then a scale along its way
+  // out), the simulation and the shadow untouched.
+  _squash(dt, pos) {
+    const m = this.ballView.mesh;
+    if (this._squashT < 0) return;
+    const t = this._squashT;
+    this._squashT += dt;
+    if (!pos || t > SQUASH.seconds || this._squashK <= 0) {
+      this._squashT = -1;
+      m.matrixAutoUpdate = true;
+      return;
+    }
+    // the first SQUASH.flat s flattened against the strings, then stretched along the way out, easing back
+    const k = this._squashK;
+    const a = t < SQUASH.flat ? 1 - SQUASH.squash * k : 1 + SQUASH.stretch * k * (1 - (t - SQUASH.flat) / (SQUASH.seconds - SQUASH.flat));
+    const c = 1 / Math.sqrt(a); // (volume kept: wider as it flattens, thinner as it stretches)
+    const d = this._squashDir;
+    m.updateMatrix();
+    // M = T · (c I + (a - c) d dᵀ) · R S
+    const A = _sqA.set(c + (a - c) * d.x * d.x, (a - c) * d.x * d.y, (a - c) * d.x * d.z, 0, (a - c) * d.y * d.x, c + (a - c) * d.y * d.y, (a - c) * d.y * d.z, 0, (a - c) * d.z * d.x, (a - c) * d.z * d.y, c + (a - c) * d.z * d.z, 0, 0, 0, 0, 1);
+    _sqRS.copy(m.matrix).setPosition(0, 0, 0);
+    m.matrix.multiplyMatrices(A, _sqRS).setPosition(m.position);
+    m.matrixAutoUpdate = false;
+    m.matrixWorldNeedsUpdate = true;
   }
 
   _pulse(hand, intensity, ms, pulses = null) {
@@ -1777,7 +2014,7 @@ export class Presenter {
   // (round 9) The graphics tier's extras (perfGovernor.js TIER_FX: {racketShadow, confetti}).
   // A change waits for a gap between points (a shadow does not vanish mid-swing).
   setTierFx(fx) {
-    if (!fx || (fx.racketShadow === this.tierFx.racketShadow && fx.confetti === this.tierFx.confetti && !this._fxPending)) return;
+    if (!fx || (fx.racketShadow === this.tierFx.racketShadow && fx.confetti === this.tierFx.confetti && (fx.impactFx ?? 1) === this.tierFx.impactFx && !this._fxPending)) return;
     this._fxPending = fx;
     this._applyTierFx();
   }
@@ -1787,7 +2024,8 @@ export class Presenter {
     const g = this.game;
     if (!fx || (g && (g.state === 'live' || g.state === 'toss'))) return;
     this._fxPending = null;
-    this.tierFx = { racketShadow: !!fx.racketShadow, confetti: Math.max(0, Math.min(1, fx.confetti)) };
+    this.tierFx = { racketShadow: !!fx.racketShadow, confetti: Math.max(0, Math.min(1, fx.confetti)), impactFx: Math.max(0, Math.min(1, fx.impactFx ?? 1)) };
+    this.impactFx.setLevel(this.tierFx.impactFx); // (polish pass 2)
     // the confetti's pieces are drawn in order and placed at random: a share of them is a sparser fall
     const cg = this.ceremony.confetti.geometry;
     const pieces = cg.index.count / 6;

@@ -35,7 +35,8 @@ export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
 
 // nightSpec (round 8): the floodlight banks' glossy reflections at night
 // (NIGHT below), acrylic most, clay a trace, none on grass.
-// grit (closing pass, hard only): [fine octave's amplitude, its scale x
+// grit (closing pass, hard; polish pass 2: clay's grains and grass's blades, the octave only, at
+// about the detail map's scale so it shows at your feet): [fine octave's amplitude, its scale x
 // detailScale, roller streaks' amplitude, the satin lobe's strength]: the
 // acrylic's sand within 3 m (a second, finer octave of the detail map faded
 // out by its own pixel footprint, so it never shimmers), the squeegee's
@@ -44,8 +45,8 @@ export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
 // service T is painted (paintScuffs) and polishes the gloss there.
 export const SURFACE_LOOK = Object.freeze({
   hard: { detailScale: 2.6, detail: 0.16, detail2: 0.05, grit: Object.freeze([0.06, 3.1, 0.035, 0.07]), lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04], nightSpec: 0.15 },
-  clay: { detailScale: 1.4, detail: 0.15, detail2: 0.08, grit: Object.freeze([0, 3, 0, 0]), lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
-  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, grit: Object.freeze([0, 3, 0, 0]), lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
+  clay: { detailScale: 1.4, detail: 0.15, detail2: 0.08, grit: Object.freeze([0.14, 1.25, 0, 0]), lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
+  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, grit: Object.freeze([0.24, 1.15, 0, 0]), lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
 });
 
 // Night (round 8: it read as "day with a dark sky": the run-off was as bright
@@ -627,6 +628,34 @@ function acrylicSand(N, rng) {
   return t;
 }
 
+// (polish pass 2) fine blades along z, thin and short, light tips and dark roots, for grass's grit octave
+function grassBlades(N, rng) {
+  const f = new Float32Array(N * N).fill(0.5);
+  for (let k = 0; k < 9000; k++) {
+    const x = Math.floor(rng() * N);
+    const y = Math.floor(rng() * N);
+    const len = 2 + Math.floor(rng() * 5);
+    const v = rng();
+    const lean = (rng() - 0.5) * 0.8;
+    for (let j = 0; j < len; j++) {
+      const xx = (((x + Math.round(lean * j)) % N) + N) % N;
+      const yy = (y + j) % N;
+      f[yy * N + xx] = 0.5 + (v - 0.5) * 0.9 + 0.25 * (j / len - 0.5);
+    }
+  }
+  return f;
+}
+// (polish pass 2) brick dust: soft grains with a scatter of bright and dark specks, for clay's grit octave
+function clayGrains(N, rng) {
+  const f = new Float32Array(N * N);
+  for (let i = 0; i < N * N; i++) f[i] = rng();
+  const t = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) t[y * N + x] = 0.5 * f[y * N + x] + 0.25 * f[y * N + ((x + 1) % N)] + 0.25 * f[((y + 1) % N) * N + x];
+  for (let i = 0; i < N * N; i++) t[i] = 0.5 + (t[i] - 0.5) * 1.8;
+  for (let k = 0; k < 1400; k++) t[Math.floor(rng() * N * N)] = rng() < 0.5 ? 0.92 : 0.12;
+  return t;
+}
+
 // 256² tiling detail: R = fine grain around 0.5, G = medium-scale variation,
 // B = the hard court's finer grit octave (closing pass).
 function paintDetail(id) {
@@ -682,8 +711,10 @@ function paintDetail(id) {
     }
     for (let i = 0; i < N * N; i++) fine[i] = 0.5 + (t[i] - 0.5) * 1.6;
   }
-  // B (closing pass, hard): the grit's finer octave, its own sand (court.js uGrit; 128 elsewhere)
-  const grit = id === 'hard' ? acrylicSand(N, makeRng(15)) : null;
+  // B (closing pass, hard): the grit's finer octave, its own sand (court.js uGrit). (Polish pass 2)
+  // clay and grass get theirs: the brick dust's grains and the grass's fine blades (the feet-down view
+  // read as a blurry mosaic of the 256 tile's texels on both)
+  const grit = id === 'hard' ? acrylicSand(N, makeRng(15)) : id === 'grass' ? grassBlades(N, makeRng(16)) : clayGrains(N, makeRng(17));
   for (let i = 0; i < N * N; i++) {
     img.data[i * 4] = Math.max(0, Math.min(255, fine[i] * 255));
     img.data[i * 4 + 1] = Math.max(0, Math.min(255, (0.5 + (med[i] - 0.5) * 2.2) * 255));

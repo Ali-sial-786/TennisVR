@@ -1,0 +1,140 @@
+// Polish pass 2 (characters): heads and looks, the skin shading attribute,
+// the take-back's pace, the split step, the idle throat hold.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { PlayerBody, PURSUE } from '../src/character/playerBody.js';
+import { buildBody } from '../src/character/bodyMesh.js';
+import { LOOKS, lookFor, HAIR_STYLES, HEADWEAR } from '../src/character/headMesh.js';
+import { MAT } from '../src/character/meshKit.js';
+import { SKIN_LAMBERT_GLSL } from '../src/character/charShade.js';
+import { SPLIT } from '../src/character/locomotion.js';
+import { BODY, strokeStart, contactPointFor, forwardOf } from '../src/character/strokeSpec.js';
+import { BONE, DIM } from '../src/character/skeleton.js';
+import { KITS, STAR_KIT } from '../src/game/tournament.js';
+import { FAR_KIT, NEAR_KIT } from '../src/game/presenter.js';
+import { TennisGame } from '../src/game/game.js';
+import { NEAR } from '../src/core/constants.js';
+
+test('looks: every cut and headwear builds a closed, finite head; the house kits and every tournament entrant look different', () => {
+  for (const hair of HAIR_STYLES)
+    for (const headwear of HEADWEAR) {
+      const b = buildBody({ look: { hair, headwear, beard: 0.3 } });
+      const g = b.geometry;
+      for (const a of [g.attributes.position.array, g.attributes.normal.array]) for (const v of a) assert.ok(Number.isFinite(v), `${hair}/${headwear}: NaN`);
+      g.dispose();
+    }
+  const key = (l) => `${l.hair}/${l.headwear}`;
+  const far = lookFor(FAR_KIT);
+  assert.equal(key(far), 'crop/cap', 'the far CPU keeps its cap');
+  assert.notEqual(key(lookFor(NEAR_KIT)), key(far));
+  const entrants = KITS.map((k) => key(lookFor({ ...FAR_KIT, ...k })));
+  assert.equal(new Set(entrants).size, KITS.length, `entrants share a look: ${entrants}`);
+  assert.equal(key(lookFor({ ...FAR_KIT, ...STAR_KIT })), key(far));
+  assert.ok(LOOKS.length >= 8);
+});
+
+test('skin shading: one attribute (4 bytes a vertex) carries wrap, warmth, sheen, gloss; skin, eyes and fabric differ; the program key is unchanged', () => {
+  const b = buildBody({});
+  const a = b.geometry.getAttribute('aTvr');
+  assert.ok(a && a.itemSize === 4 && a.normalized && a.array instanceof Uint8Array);
+  const seen = new Set();
+  for (let i = 0; i < a.count; i++) seen.add(`${a.getX(i).toFixed(2)},${a.getZ(i).toFixed(2)}`);
+  const cls = (m) => `${(Math.round(m[0] * 255) / 255).toFixed(2)},${(Math.round(m[2] * 255) / 255).toFixed(2)}`;
+  for (const m of [MAT.skin, MAT.eye, MAT.fabric, MAT.hair]) assert.ok(seen.has(cls(m)), `no ${m} vertices`);
+  const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: THREE.ShaderLib.lambert.fragmentShader };
+  b.material.onBeforeCompile(sh);
+  assert.ok(sh.fragmentShader.includes(SKIN_LAMBERT_GLSL) && !sh.fragmentShader.includes('#include <lights_lambert_pars_fragment>'));
+  assert.ok(sh.vertexShader.includes('attribute vec4 aTvr;'));
+  assert.equal(b.material.customProgramCacheKey(), 'tvr-body-shade-1', 'one program for both bodies, as before');
+  b.geometry.dispose();
+});
+
+// a stroke started late, at 72 Hz: the racket head (body space) before the
+// swing window, and the miss at contact
+function lateStroke(type, t0) {
+  const DT = 1 / 72;
+  const body = new PlayerBody({ handed: 'right' });
+  const p = { position: new THREE.Vector3(1.2, 0, -11.2), velocity: new THREE.Vector3(), yaw: 0.15, lookAt: new THREE.Vector3(0, 1, 0), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
+  for (let i = 0; i < 90; i++) body.update(DT, p);
+  const C = contactPointFor(type, p.position, p.yaw, 'right', BODY.contact[type].idealY);
+  p.action = 'stroke';
+  p.stroke = { type, contactPoint: C, t: t0, swingDir: forwardOf(p.yaw).add(new THREE.Vector3(0, 0.1, 0)).normalize(), topspin: 0.5, power: 0.7 };
+  const h = new THREE.Vector3();
+  const prev = new THREE.Vector3();
+  let vmax = 0;
+  let err = 0;
+  const n = Math.round(-t0 / DT);
+  for (let i = 0; i <= n; i++) {
+    p.stroke.t = i === n ? 0 : t0 + i * DT;
+    body.update(DT, p);
+    body.frame.worldToBody(body.racketHead(h), h);
+    if (i > 0 && p.stroke.t < PURSUE.window) vmax = Math.max(vmax, h.distanceTo(prev) / DT);
+    prev.copy(h);
+  }
+  err = body.racketHead(h).distanceTo(C);
+  body.dispose();
+  return { vmax, err };
+}
+
+test('take-back: before the swing window the racket head never whips round (<= 9 m/s; PURSUE.vmax 8.5 at the target), started on time or late; contact exact', () => {
+  for (const type of ['forehand', 'backhand', 'slice'])
+    for (const t0 of [strokeStart(type), -0.6, -0.53, -0.45]) {
+      const r = lateStroke(type, t0);
+      assert.ok(r.vmax <= 9, `${type} from ${t0.toFixed(2)}: ${r.vmax.toFixed(1)} m/s`);
+      assert.ok(r.err < 0.01, `${type} from ${t0.toFixed(2)}: ${(r.err * 100).toFixed(1)} cm from the ball`);
+    }
+});
+
+test('split step: the feet leave the court by 80-130 mm and land as the opponent strikes', () => {
+  const g = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'pro', nearSkill: 'pro', surface: 'hard', sets: 1, seed: 7 });
+  const body = new PlayerBody({ handed: 'right' });
+  const DT = 1 / 90;
+  const tmp = new THREE.Vector3();
+  const hops = [];
+  let hop = null;
+  while (g.time < 150) {
+    g.step(DT, null);
+    const p = g.far.pose;
+    body.update(DT, p);
+    for (const e of g.events) if (e.type === 'hit' && e.by === NEAR && hop) hop.contact = g.time;
+    g.events.length = 0;
+    let lo = 9;
+    for (const bi of [BONE.footHit, BONE.footOff])
+      for (const z of [-DIM.heel, DIM.footBall, DIM.footBall + 0.06]) lo = Math.min(lo, body.bones[bi].localToWorld(tmp.set(0, -DIM.ankleHeight, z)).y);
+    if (p.splitStep !== null && p.splitStep < 0.02 && !hop) hop = { t: g.time, lift: 0, contact: null, landed: null };
+    if (hop) {
+      hop.lift = Math.max(hop.lift, lo);
+      if (hop.landed === null && hop.lift > 0.01 && lo < 0.003) hop.landed = g.time;
+      if (g.time - hop.t > 0.6) {
+        hops.push(hop);
+        hop = null;
+      }
+    }
+  }
+  body.dispose();
+  assert.ok(hops.length >= 10, `${hops.length} split steps`);
+  const lifts = hops.map((h) => h.lift).sort((a, b) => a - b);
+  const med = lifts[Math.floor(lifts.length / 2)];
+  assert.ok(med >= 0.08 && med <= 0.13, `median sole lift ${(med * 1000).toFixed(0)} mm`);
+  const land = hops.filter((h) => h.contact !== null && h.landed !== null).map((h) => h.landed - h.contact).sort((a, b) => a - b);
+  assert.ok(land.length >= 5 && Math.abs(land[Math.floor(land.length / 2)]) <= 0.05, `landing vs contact: ${land.map((x) => x.toFixed(2))}`);
+  assert.ok(SPLIT.flight >= 0.15);
+});
+
+test('between points, settled: the racket in front of the hips, the off hand on its throat; walking, it hangs at the side', () => {
+  const body = new PlayerBody({ handed: 'right' });
+  const p = { position: new THREE.Vector3(0, 0, -12), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(0, 1.4, 12), action: 'idle', stroke: null, splitStep: null, ballInHand: false };
+  for (let i = 0; i < 300; i++) body.update(1 / 90, p);
+  assert.ok(body.out.offOnRacket > 0.9, `off hand on the racket ${body.out.offOnRacket.toFixed(2)}`);
+  const hand = body.solver.racketOrigin;
+  assert.ok(hand.z > 0.1, `racket hand ${hand.z.toFixed(2)} m in front`);
+  p.action = 'walk';
+  for (let i = 0; i < 200; i++) {
+    p.velocity.set(0, 0, 1.2);
+    p.position.addScaledVector(p.velocity, 1 / 90);
+    body.update(1 / 90, p);
+  }
+  assert.ok(body.out.offOnRacket < 0.1, 'walking: the off hand is free');
+  body.dispose();
+});

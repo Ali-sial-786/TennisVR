@@ -1037,7 +1037,7 @@ export class TennisGame {
     const err = this._timing.finish(C ? C.minSwing : MISS_SWING);
     if (!this.coachActive || !(err === err)) return;
     const v = this.coach.version;
-    this.coach.noteSwing(err);
+    this.coach.noteSwing(err, this._timing.peak); // (polish pass 2: and its peak head speed: the lesson's end, the first match's suggestion)
     if (this.coach.version !== v) this._coachDiag();
   }
 

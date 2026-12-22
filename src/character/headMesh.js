@@ -1,0 +1,722 @@
+// The players' heads (polish pass 2): one sculpted surface from the chin to
+// the crown - a skull, a jaw, cheekbones, a brow ridge, a nose bridge and
+// tip, eye sockets, a mouth - on a grid that is denser across the face (the
+// columns crowd toward the front, the rows through the features), shaded in
+// its vertex colours (sockets, nostrils, the mouth line, under the chin).
+// Eyes are small eyeballs set in the sockets (a dark iris on a greyed
+// sclera, the material's sheen gives them a glint), eyebrows are thin raised
+// strips, ears are turned shells with a darker bowl. Hair is a shell over
+// the scalp that thins to nothing at an irregular hairline (temples, a
+// sideburn, the nape), so it has a silhouette and no helmet edge; a few cuts
+// (LOOKS). On top, a cap (a smooth crown with panel seams, a curved brim), a
+// visor, a headband or nothing. All rigid on the head bone; no texture.
+import * as THREE from 'three';
+import { BONE, DIM } from './skeleton.js';
+import { MAT, smoothstep, bell, surface, blob, capsule } from './meshKit.js';
+
+// [y, halfWidth, frontZ, backZ, front exponent] of the head's cross-sections
+// (head bone frame, metres at 1.85 m; +z the face): the front exponent < 2
+// gives the jaw its point toward the chin, > 2 flattens the face.
+const HEAD_ROWS = [
+  [-0.028, 0, 0.074, 0.05, 2],
+  [-0.025, 0.018, 0.09, 0.04, 2],
+  [-0.018, 0.032, 0.097, 0.012, 2.055],
+  [-0.008, 0.043, 0.1, -0.012, 2.11],
+  [0.002, 0.051, 0.102, -0.028, 2.165],
+  [0.014, 0.058, 0.103, -0.044, 2.22],
+  [0.027, 0.062, 0.104, -0.059, 2.275],
+  [0.04, 0.066, 0.105, -0.071, 2.302],
+  [0.055, 0.069, 0.106, -0.081, 2.33],
+  [0.07, 0.072, 0.107, -0.089, 2.33],
+  [0.085, 0.074, 0.107, -0.094, 2.302],
+  [0.1, 0.075, 0.106, -0.097, 2.248],
+  [0.115, 0.076, 0.104, -0.098, 2.192],
+  [0.13, 0.076, 0.099, -0.097, 2.138],
+  [0.145, 0.075, 0.093, -0.094, 2.11],
+  [0.158, 0.072, 0.085, -0.088, 2.055],
+  [0.17, 0.066, 0.072, -0.079, 2.027],
+  [0.183, 0.056, 0.054, -0.065, 2],
+  [0.193, 0.042, 0.034, -0.047, 2],
+  [0.2, 0.025, 0.016, -0.028, 2],
+  [0.205, 0, -0.006, -0.006, 2],
+];
+const HEAD_Y0 = HEAD_ROWS[0][0];
+const HEAD_Y1 = HEAD_ROWS[HEAD_ROWS.length - 1][0];
+// grid rows (y): dense through the features
+const GRID_Y = [
+  -0.028, -0.025, -0.02, -0.013, -0.005, 0.003, 0.01, 0.016, 0.021, 0.0255, 0.0285, 0.031, 0.0335, 0.0365, 0.04, 0.044, 0.0485, 0.0525, 0.0565, 0.061, 0.066, 0.072, 0.079, 0.085, 0.091, 0.096,
+  0.1, 0.104, 0.108, 0.112, 0.116, 0.1205, 0.126, 0.133, 0.142, 0.151, 0.161, 0.171, 0.181, 0.19, 0.198, 0.205,
+];
+export const HEAD_COLS = 40;
+const WARP = 0.55; // column crowding toward the face (a = s - WARP sin s)
+
+// Catmull-Rom through a table's column k at y (clamped at the ends).
+function spline(rows, k, y) {
+  const n = rows.length;
+  let i = 0;
+  while (i < n - 2 && rows[i + 1][0] < y) i++;
+  const y0 = rows[i][0];
+  const y1 = rows[i + 1][0];
+  const t = Math.max(0, Math.min(1, (y - y0) / (y1 - y0)));
+  const p0 = rows[Math.max(0, i - 1)][k];
+  const p1 = rows[i][k];
+  const p2 = rows[i + 1][k];
+  const p3 = rows[Math.min(n - 1, i + 2)][k];
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+}
+const spow = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
+
+// The skull and jaw at height y, angle a round the head (0 = the face, +pi/2
+// = +x): no features.
+function basePoint(y, a, out) {
+  const W = Math.max(0, spline(HEAD_ROWS, 1, y));
+  const F = spline(HEAD_ROWS, 2, y);
+  const Bk = spline(HEAD_ROWS, 3, y);
+  const c = Math.cos(a);
+  const e = c > 0 ? spline(HEAD_ROWS, 4, y) : 2;
+  const zc = (F + Bk) / 2;
+  const D = (F - Bk) / 2;
+  return out.set(W * spow(Math.sin(a), 2 / e), y, zc + D * spow(c, 2 / e));
+}
+
+// Nose profile along y: [y, projection, half-width]
+const NOSE = [
+  [0.041, 0, 0.011],
+  [0.0455, 0.002, 0.012],
+  [0.0495, 0.008, 0.0135],
+  [0.055, 0.0175, 0.014],
+  [0.061, 0.0205, 0.0112],
+  [0.068, 0.0175, 0.0093],
+  [0.078, 0.0125, 0.0085],
+  [0.09, 0.0068, 0.0085],
+  [0.102, 0.003, 0.0092],
+  [0.111, 0.0018, 0.011],
+  [0.12, 0, 0.012],
+];
+export const EYE = Object.freeze({ x: 0.032, y: 0.1005, socket: 0.0095, rx: 0.0125, ry: 0.0084, rz: 0.008, iris: 0.0062, out: 0.0028 });
+
+// The face's relief at (x, y) (forward, m); `parts` collects each feature's
+// share for the shading.
+function relief(x, y, parts = null) {
+  const ax = Math.abs(x);
+  let dz = 0;
+  // nose: bridge to tip, wings each side of the tip
+  if (y > 0.039 && y < 0.122) {
+    const P = spline(NOSE, 1, y);
+    const w = spline(NOSE, 2, y);
+    const n = Math.max(0, P) * bell(ax / w);
+    const wing = 0.0045 * bell((ax - 0.0135) / 0.007) * bell((y - 0.0525) / 0.0075);
+    dz += n + wing;
+    if (parts) {
+      parts.nose = n;
+      parts.nostril = bell((ax - 0.0085) / 0.006) * bell((y - 0.048) / 0.0035) * smoothstep(0.004, 0.012, n + wing);
+    }
+  }
+  // brow ridge (with a slight dip at the nose root)
+  const brow = 0.0048 * bell((y - 0.1185) / 0.0115) * bell(ax / 0.06) * (1 - 0.35 * bell(ax / 0.012));
+  dz += brow;
+  // eye sockets (deeper under the brow, shallower toward the cheek)
+  const ex = (ax - EYE.x) / 0.0205;
+  const ey = (y - EYE.y - 0.0025) / 0.0145;
+  const sock = bell(Math.sqrt(ex * ex + ey * ey)) * EYE.socket;
+  dz -= sock;
+  // either side of the nose the face falls back toward the eyes; the cheeks
+  // beside the mouth are full
+  dz -= 0.0035 * bell((ax - 0.0175) / 0.008) * bell((y - 0.082) / 0.022);
+  dz += 0.0038 * bell((ax - 0.04) / 0.02) * bell((y - 0.045) / 0.022);
+  // the muzzle (teeth and lips stand forward of the cheeks), lips, mouth line
+  dz += 0.0075 * bell(ax / 0.034) * bell((y - 0.028) / 0.03);
+  const upper = 0.0032 * bell(ax / 0.0225) * bell((y - 0.0365) / 0.006);
+  const lower = 0.0038 * bell(ax / 0.0195) * bell((y - 0.0245) / 0.0063);
+  const line = 0.0026 * bell(ax / 0.0235) * bell((y - 0.0305) / 0.0028);
+  dz += upper + lower - line;
+  // chin, the groove above it, the philtrum's ridges
+  dz += 0.0058 * bell(ax / 0.024) * bell((y + 0.003) / 0.017);
+  dz -= 0.0018 * bell(ax / 0.02) * bell((y - 0.0125) / 0.005);
+  dz += 0.0008 * bell((ax - 0.004) / 0.003) * bell((y - 0.042) / 0.005);
+  if (parts) {
+    parts.socket = sock / EYE.socket;
+    parts.lips = Math.min(1, (upper + lower) / 0.0025) * bell(ax / 0.024);
+    parts.line = line / 0.0026;
+    parts.brow = brow / 0.0048;
+  }
+  return dz;
+}
+// sideways relief: cheekbones out, temples in
+function reliefSide(x, y) {
+  const ax = Math.abs(x);
+  return 0.003 * bell((ax - 0.05) / 0.024) * bell((y - 0.079) / 0.017) - 0.0028 * bell((ax - 0.07) / 0.016) * bell((y - 0.127) / 0.018);
+}
+
+const _bp = new THREE.Vector3();
+// The head's surface point (features included) at height y, angle a.
+export function headPoint(y, a, out, parts = null) {
+  basePoint(y, a, out);
+  const c = Math.cos(a);
+  const front = smoothstep(0.15, 0.55, c);
+  if (front > 0) out.z += relief(out.x, y, parts) * front;
+  const sd = reliefSide(out.x, y) * smoothstep(0.0, 0.5, c) * smoothstep(-0.2, 0.6, Math.abs(Math.sin(a)));
+  out.x += sd * Math.sign(Math.sin(a));
+  return out;
+}
+// Outward normal of headPoint (finite differences).
+const _hp0 = new THREE.Vector3();
+const _hp1 = new THREE.Vector3();
+const _hp2 = new THREE.Vector3();
+const _hp3 = new THREE.Vector3();
+function headNormal(y0, a, out) {
+  // (near the crown the angle's derivative vanishes: up there, straight up)
+  const top = smoothstep(HEAD_Y1 - 0.012, HEAD_Y1, y0);
+  if (top >= 1) return out.set(0, 1, 0);
+  const y = Math.min(y0, HEAD_Y1 - 0.004);
+  const e = 0.002;
+  headPoint(y + e, a, _hp0);
+  headPoint(y - e, a, _hp1);
+  headPoint(y, a + e * 8, _hp2);
+  headPoint(y, a - e * 8, _hp3);
+  _hp0.sub(_hp1);
+  _hp2.sub(_hp3);
+  out.crossVectors(_hp0, _hp2).normalize();
+  // (y up x a toward +x at the face: (0,1,0) x (1,0,0) = (0,0,-1): flip)
+  out.negate();
+  if (top > 0) out.lerp(_hp0.set(0, 1, 0), top).normalize();
+  return out;
+}
+const colAngle = (i) => {
+  const s = -Math.PI + (i / HEAD_COLS) * Math.PI * 2;
+  return s - WARP * Math.sin(s);
+};
+
+// The hairline (y) at angle a, per cut: [|a| deg, y]
+const HAIRLINE = [
+  [0, 0.163],
+  [22, 0.16],
+  [42, 0.15],
+  [58, 0.147],
+  [68, 0.136],
+  [74, 0.112],
+  [79, 0.088],
+  [84, 0.098],
+  [90, 0.12],
+  [104, 0.125],
+  [118, 0.104],
+  [138, 0.07],
+  [160, 0.047],
+  [180, 0.042],
+];
+function hairline(a) {
+  const d = (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * 180) / Math.PI;
+  return spline(HAIRLINE, 1, d);
+}
+
+// Hair cuts and headwear. A body's look: colors.look, else one picked from
+// the kit (LOOKS, by the shirt colour), so each tournament entrant differs.
+export const HAIR_STYLES = Object.freeze(['crop', 'quiff', 'curly', 'ponytail', 'buzz']);
+export const HEADWEAR = Object.freeze(['cap', 'visor', 'headband', 'none']);
+export const LOOKS = Object.freeze([
+  Object.freeze({ hair: 'crop', headwear: 'cap', beard: 0.25 }),
+  Object.freeze({ hair: 'curly', headwear: 'headband', beard: 0 }),
+  Object.freeze({ hair: 'ponytail', headwear: 'visor', beard: 0 }),
+  Object.freeze({ hair: 'quiff', headwear: 'none', beard: 0.45 }),
+  Object.freeze({ hair: 'buzz', headwear: 'none', beard: 0.6 }),
+  Object.freeze({ hair: 'crop', headwear: 'visor', beard: 0.1 }),
+  Object.freeze({ hair: 'curly', headwear: 'none', beard: 0.2 }),
+  Object.freeze({ hair: 'quiff', headwear: 'cap', beard: 0 }),
+  Object.freeze({ hair: 'buzz', headwear: 'headband', beard: 0.35 }),
+  Object.freeze({ hair: 'ponytail', headwear: 'cap', beard: 0 }),
+]);
+// the house kits (src/game/presenter.js FAR_KIT / NEAR_KIT) and the
+// tournament's entrants (src/game/tournament.js KITS, by shirt) each keep a
+// look of their own; any other kit gets one by a hash of its shirt colour
+const HOUSE_LOOK = { 0xe4553f: 0, 0x1f4fa8: 1, 0x2f9e6e: 2, 0x7a4fd0: 3, 0xf0b429: 5, 0x1f8fd6: 7, 0xd23f7a: 6, 0x3c4655: 4, 0x15a3a3: 8, 0xb5512b: 9 };
+export function lookFor(colorsIn = {}) {
+  if (colorsIn.look) return { ...LOOKS[0], ...colorsIn.look };
+  const shirt = typeof colorsIn.shirt === 'number' ? colorsIn.shirt : 0x2e6fd8;
+  if (HOUSE_LOOK[shirt] !== undefined) return { ...LOOKS[HOUSE_LOOK[shirt]] };
+  // (a hash of the colour: deterministic, spread over the table)
+  let h = Math.imul(shirt | 0, 0x9e3779b1) >>> 0;
+  h = (h ^ (h >>> 15)) >>> 0;
+  return { ...LOOKS[h % LOOKS.length] };
+}
+
+// Hair thickness (m) over the scalp at (y, a) for a cut, before the edge taper.
+function hairDepth(style, y, a) {
+  const c = Math.cos(a);
+  const top = smoothstep(0.1, 0.2, y);
+  switch (style) {
+    case 'quiff':
+      return 0.005 + 0.005 * top + 0.016 * smoothstep(0.3, 0.95, c) * smoothstep(0.125, 0.18, y) * (1 - 0.4 * smoothstep(0.19, 0.205, y));
+    case 'curly':
+      return 0.013 + 0.006 * top + 0.0035 * Math.sin(a * 9 + y * 70) * Math.sin(y * 110 - a * 4);
+    case 'ponytail':
+      return 0.0045 + 0.0025 * top;
+    case 'buzz':
+      return 0;
+    default:
+      return 0.0055 + 0.0045 * top;
+  }
+}
+
+// The band a cap / visor / headband sits on: its lower edge (y) at angle a.
+function bandY(kind, a) {
+  const c = Math.cos(a);
+  if (kind === 'headband') return 0.138 - 0.014 * (1 - c) * 0.5;
+  return 0.137 - 0.036 * (1 - c) * 0.5;
+}
+
+// Builds the head, face, ears, eyes, brows, hair and headwear into B, and
+// the neck. colors: resolved body colours (bodyMesh resolveColors).
+export function head(B, colors) {
+  const k = DIM.pelvisHeight / 0.995;
+  const H = BONE.head;
+  const look = colors.look;
+  const skin = colors.skin;
+  const hair = colors.hair;
+  const tmp = new THREE.Color();
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+
+  // --- neck: thick, flattened a little front to back, flaring into the
+  // trapezius at the base, darker under the jaw
+  B.m = MAT.skin;
+  capsule(B, BONE.neck, 0.1 * k, 0.061 * k, 0.05 * k, [[0.025 * k, 0.058 * k, skin], [0.06 * k, 0.053 * k, skin]], skin, 14, 3, {
+    sz: 0.9,
+    tone: 0.1,
+    colorFn: (R, th) => (R.y > 0.06 * k && Math.sin(th) > 0.2 ? tmp.copy(skin).multiplyScalar(0.84).clone() : R.color),
+  });
+
+  // --- the head surface
+  const lips = skin.clone().lerp(new THREE.Color(0x9a4a40), 0.32).multiplyScalar(0.9);
+  const socketCol = skin.clone().lerp(new THREE.Color(0x3a221c), 0.55).multiplyScalar(0.6);
+  const blush = skin.clone().lerp(new THREE.Color(0xc0584a), 0.14);
+  const stubble = skin.clone().lerp(hair, 0.3).multiplyScalar(0.92);
+  const scalpHair = hair.clone().lerp(skin, look.hair === 'buzz' ? 0.42 : 0.12);
+  const parts = {};
+  const scalpFade = (y, a) => {
+    if (look.hair === 'buzz') {
+      // a buzz cut: a darker scalp with a crisp but soft line
+      return smoothstep(-0.004, 0.004, y - hairline(a) + 0.004);
+    }
+    return smoothstep(-0.006, 0.003, y - hairline(a));
+  };
+  const nv = GRID_Y.length;
+  const headFrom = B.count;
+  surface(
+    B,
+    H,
+    HEAD_COLS,
+    nv,
+    (i, j) => {
+      const y = GRID_Y[j] * k;
+      const a = colAngle(i);
+      for (const key in parts) parts[key] = 0;
+      headPoint(y, a, p, parts);
+      const c = tmp.copy(skin);
+      const ax = Math.abs(p.x);
+      const front = smoothstep(0.2, 0.6, Math.cos(a));
+      // warmth over the cheeks and nose, beard shadow on the jaw
+      c.lerp(blush, front * (bell((ax - 0.045) / 0.03) * bell((y - 0.068) / 0.025) + 0.6 * smoothstep(0.006, 0.02, parts.nose || 0)));
+      const beard = look.beard * smoothstep(0.07, 0.04, y) * (1 - 0.75 * bell((y - 0.03) / 0.011) * bell(ax / 0.025)) * smoothstep(-0.6, 0.3, Math.cos(a));
+      c.lerp(stubble, beard);
+      if (parts.lips) c.lerp(lips, Math.min(1, parts.lips) * 0.95 * front);
+      // sockets, nostrils, the mouth line: darker (occlusion in the colour)
+      if (parts.socket) c.lerp(socketCol, Math.pow(parts.socket, 1.15) * 0.95 * front);
+      if (parts.nostril) c.multiplyScalar(1 - 0.45 * parts.nostril * front);
+      if (parts.line) c.multiplyScalar(1 - 0.62 * parts.line * front);
+      // under the nose, the jaw's underside, the back of the jaw
+      c.multiplyScalar(1 - 0.12 * bell(ax / 0.014) * bell((y - 0.045) / 0.004) * front);
+      // scalp under the hair
+      const hf = scalpFade(y, a);
+      if (hf > 0) c.lerp(scalpHair, hf);
+      const m = hf > 0.5 ? MAT.hair : parts.lips > 0.4 ? MAT.lips : MAT.skin;
+      return { p: p.clone(), c: c.clone(), m };
+    },
+    { poles: [true, true] },
+  );
+  orientOutward(B, headFrom, new THREE.Vector3(0, 0.09, 0));
+  // under the chin and jaw: darker where the surface faces down
+  B.shade(headFrom, B.count, (v) => {
+    const ny = B.nrm[v * 3 + 1];
+    const y = B.pos[v * 3 + 1];
+    return y < 0.06 ? 1 - 0.22 * smoothstep(0.15, 0.85, -ny) : 1;
+  });
+
+  // --- eyes: an eyeball in each socket (greyed sclera, dark iris), a brow
+  const sclera = new THREE.Color(0xd8d0c6).lerp(skin, 0.25).multiplyScalar(0.6);
+  const iris = new THREE.Color(colors.eyes ?? 0x2a1c14);
+  const lidCol = skin.clone().lerp(new THREE.Color(0x4a2c24), 0.25).multiplyScalar(0.82);
+  const browCol = hair.clone().lerp(new THREE.Color(0x000000), 0.2).lerp(skin, 0.12);
+  const q = new THREE.Quaternion();
+  for (const sx of [-1, 1]) {
+    const ex = sx * EYE.x * k;
+    const ey = EYE.y * k;
+    // the face's surface there before the socket: the eyeball pokes out of the socket
+    const zFace = surfaceZ(ex, ey) + EYE.socket;
+    const zc = zFace - EYE.socket + EYE.out - EYE.rz;
+    B.m = MAT.eye;
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.2);
+    blob(B, H, new THREE.Vector3(ex, ey, zc), [EYE.rx, EYE.ry, EYE.rz], q, sclera, 12, 7, (d) => (d.y > 0.3 ? tmp.copy(sclera).multiplyScalar(0.55 + 0.3 * (1 - d.y)).clone() : sclera));
+    // iris + pupil: a dark lens on the eyeball's front, looking a little inward
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -sx * 0.05);
+    blob(B, H, new THREE.Vector3(ex - sx * 0.0008, ey + 0.0004, zc + EYE.rz - 0.0012), [EYE.iris, EYE.iris, 0.0022], q, iris, 8, 4);
+    // lids: the upper one over the top of the eyeball (an almond, not a disc), a thin lower one
+    B.m = MAT.skin;
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.35));
+    blob(B, H, new THREE.Vector3(ex, ey + 0.0082, zc + 0.0004), [EYE.rx + 0.0012, 0.0052, EYE.rz + 0.0008], q, lidCol, 12, 5);
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.3));
+    blob(B, H, new THREE.Vector3(ex, ey - 0.0068, zc), [EYE.rx + 0.0006, 0.0035, EYE.rz + 0.0004], q, lidCol, 10, 4);
+    // eyebrow: a thin strip on the brow ridge, its outer end lower
+    B.m = MAT.hair;
+    const bx = sx * 0.0315 * k;
+    const by = 0.1175 * k;
+    q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sx * 0.05).premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.32));
+    blob(B, H, new THREE.Vector3(bx, by, surfaceZ(bx, by) - 0.0022), [0.0175, 0.0034, 0.0045], q, browCol, 10, 4);
+  }
+
+  // --- ears: a shell turned out from the head, a darker bowl
+  B.m = MAT.skin;
+  const earDark = skin.clone().lerp(new THREE.Color(0x7a3a30), 0.25).multiplyScalar(0.72);
+  for (const sx of [-1, 1]) {
+    q.setFromEuler(new THREE.Euler(-0.2, -sx * 0.42, 0, 'YXZ'));
+    const ear = new THREE.Vector3(sx * 0.0745 * k, 0.086 * k, -0.013 * k);
+    blob(B, H, ear, [0.0085, 0.031, 0.0185], q, skin, 12, 8, (d) => (d.x * sx > 0.2 && Math.hypot(d.y, d.z) < 0.75 ? earDark : d.z < -0.6 ? tmp.copy(skin).multiplyScalar(0.92).clone() : skin));
+    // the lobe
+    blob(B, H, ear.clone().add(new THREE.Vector3(sx * 0.001, -0.024, 0.004)), [0.007, 0.009, 0.009], q, skin, 8, 5);
+  }
+
+  // --- hair: a shell over the scalp, thinning to nothing at the hairline
+  const style = look.hair;
+  const wear = look.headwear;
+  const hairCol = new THREE.Color();
+  if (style !== 'buzz') {
+    // under a cap only the hair below the band shows
+    const yCut = wear === 'cap' ? (a) => bandY('cap', a) + 0.012 : null;
+    const rows = 11;
+    const hFrom = B.count;
+    B.m = MAT.hair;
+    surface(
+      B,
+      H,
+      HEAD_COLS,
+      rows,
+      (i, j) => {
+        const a = colAngle(i);
+        const y0 = hairline(a);
+        const y1 = yCut ? Math.max(y0 + 0.0005, Math.min(HEAD_Y1 - 0.001, yCut(a))) : HEAD_Y1 - 0.0005;
+        const s = j / (rows - 1);
+        const y = j === rows - 1 && !yCut ? HEAD_Y1 : y0 + (y1 - y0) * (1 - (1 - s) * (1 - s) * 0.35 - 0.65 * (1 - s));
+        headPoint(y, a, p);
+        headNormal(y, a, n);
+        // thickness: 0.6 mm at the edge (no gap, no fight with the scalp),
+        // the cut's depth a little above it
+        // (under a cap the hair is pressed flat toward its edge, tucked under it)
+        const under = yCut ? smoothstep(yCut(a), bandY('cap', a) - 0.008, y) : 1;
+        const d = 0.0006 + hairDepth(style, y, a) * smoothstep(0, 0.012, y - y0) * under;
+        p.addScaledVector(n, d);
+        // strands: a little variation, darker at the roots of the edge
+        const strand = 1 + 0.08 * Math.sin(a * 23 + y * 310) * Math.cos(a * 7 - y * 190);
+        hairCol.copy(hair).multiplyScalar(strand * (0.82 + 0.18 * smoothstep(0, 0.02, y - y0)));
+        return { p: p.clone(), c: hairCol.clone() };
+      },
+      { poles: [false, !yCut] },
+    );
+    orientOutward(B, hFrom, new THREE.Vector3(0, 0.09, 0));
+    if (style === 'ponytail') {
+      // a tail from the back of the crown, down the nape
+      const tail = [];
+      const P0 = headPoint(0.125, Math.PI, new THREE.Vector3());
+      tail.push(P0.clone().add(new THREE.Vector3(0, 0.004, 0.012)));
+      tail.push(P0.clone().add(new THREE.Vector3(0, -0.014, -0.016)));
+      tail.push(P0.clone().add(new THREE.Vector3(0, -0.06, -0.026)));
+      tail.push(P0.clone().add(new THREE.Vector3(0, -0.11, -0.022)));
+      tail.push(P0.clone().add(new THREE.Vector3(0, -0.15, -0.012)));
+      hairTube(B, H, tail, [0.017, 0.021, 0.02, 0.014, 0.006], hair, 10);
+      // the band holding it
+      blob(B, H, P0.clone().add(new THREE.Vector3(0, -0.012, -0.012)), [0.0175, 0.0175, 0.008], new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.9), colors.cap, 10, 4);
+    }
+  }
+
+  // --- headwear
+  if (wear === 'cap') cap(B, colors, style);
+  else if (wear === 'visor') visor(B, colors, style);
+  else if (wear === 'headband') headband(B, colors, style);
+  B.m = MAT.fabric;
+}
+
+// z of the head's surface (features included) in front of (x, y), by a
+// search over the face's angle.
+function surfaceZ(x, y) {
+  let lo = -1.3;
+  let hi = 1.3;
+  for (let it = 0; it < 40; it++) {
+    const mid = (lo + hi) / 2;
+    headPoint(y, mid, _bp);
+    if (_bp.x < x) lo = mid;
+    else hi = mid;
+  }
+  return headPoint(y, (lo + hi) / 2, _bp).z;
+}
+
+// Makes sure the faces built from v0 on face away from `centre`.
+function orientOutward(B, v0, centre) {
+  let out = 0;
+  for (let v = v0; v < B.count; v++) {
+    const i = v * 3;
+    out += (B.pos[i] - centre.x) * B.nrm[i] + (B.pos[i + 1] - centre.y) * B.nrm[i + 1] + (B.pos[i + 2] - centre.z) * B.nrm[i + 2];
+  }
+  if (out < 0) {
+    const I = B.idx;
+    for (let t = 0; t < I.length; t += 3) {
+      if (I[t] >= v0) {
+        const s = I[t + 1];
+        I[t + 1] = I[t + 2];
+        I[t + 2] = s;
+      }
+    }
+    for (let v = v0 * 3; v < B.nrm.length; v++) B.nrm[v] = -B.nrm[v];
+  }
+}
+
+// A tube of hair along points (radii per point, closed ends).
+function hairTube(B, bone, pts, radii, color, segs) {
+  const v0 = B.count;
+  const i0 = B.idx.length;
+  const T = new THREE.Vector3();
+  const Nn = new THREE.Vector3(1, 0, 0);
+  const Bn = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  const c = new THREE.Color();
+  const rows = [];
+  const tip = (pt, dir) => {
+    rows.push(B.count);
+    B.vertex(pt, color, [bone], [1]);
+  };
+  tip(pts[0].clone().addScaledVector(T.subVectors(pts[1], pts[0]).normalize(), -radii[0] * 0.5));
+  for (let i = 0; i < pts.length; i++) {
+    if (i === 0) T.subVectors(pts[1], pts[0]);
+    else if (i === pts.length - 1) T.subVectors(pts[i], pts[i - 1]);
+    else T.subVectors(pts[i + 1], pts[i - 1]);
+    T.normalize();
+    Nn.addScaledVector(T, -Nn.dot(T)).normalize();
+    Bn.crossVectors(T, Nn);
+    rows.push(B.count);
+    for (let s = 0; s < segs; s++) {
+      const th = (s / segs) * Math.PI * 2;
+      v.copy(pts[i]).addScaledVector(Nn, Math.cos(th) * radii[i] * 0.85).addScaledVector(Bn, Math.sin(th) * radii[i]);
+      c.copy(color).multiplyScalar(1 + 0.1 * Math.sin(th * 5 + i));
+      B.vertex(v, c, [bone], [1]);
+    }
+  }
+  tip(pts[pts.length - 1].clone().addScaledVector(T, radii[radii.length - 1] * 0.6));
+  for (let r = 0; r < rows.length - 1; r++) {
+    const a = rows[r];
+    const b = rows[r + 1];
+    if (r === 0) for (let s = 0; s < segs; s++) B.tri(a, b + ((s + 1) % segs), b + s);
+    else if (r === rows.length - 2) for (let s = 0; s < segs; s++) B.tri(a + s, a + ((s + 1) % segs), b);
+    else
+      for (let s = 0; s < segs; s++) {
+        const s1 = (s + 1) % segs;
+        B.tri(a + s, a + s1, b + s1);
+        B.tri(a + s, b + s1, b + s);
+      }
+  }
+  B.normals(v0, i0);
+  // (winding: outward from the tube's axis)
+  let out = 0;
+  for (let k = v0; k < B.count; k++) out += B.nrm[k * 3] * (B.pos[k * 3] - pts[2].x) + B.nrm[k * 3 + 1] * (B.pos[k * 3 + 1] - pts[2].y) + B.nrm[k * 3 + 2] * (B.pos[k * 3 + 2] - pts[2].z);
+  if (out < 0) {
+    for (let t = i0; t < B.idx.length; t += 3) {
+      const s = B.idx[t + 1];
+      B.idx[t + 1] = B.idx[t + 2];
+      B.idx[t + 2] = s;
+    }
+    for (let k = v0 * 3; k < B.nrm.length; k++) B.nrm[k] = -B.nrm[k];
+  }
+}
+
+// The offset of headwear over the hair at (y, a).
+// (a cap presses the hair flat; a band sits on it)
+const overHair = (style, y, a, kind = 'cap') => (kind === 'cap' ? 0.35 : 1) * hairDepth(style, y, a) + (kind === 'cap' ? 0.0035 : 0.0025);
+
+// A brim along the band's front (a in [-span, span]), its outer edge
+// `reach` m out, curved down at the sides; top, bottom and the rim.
+function brim(B, colors, style, kind, reach, span, col) {
+  const H = BONE.head;
+  const nu = 17;
+  const nr = 4;
+  const top = new THREE.Color().copy(col);
+  const under = col.clone().multiplyScalar(0.55).lerp(new THREE.Color(0x203020), 0.25);
+  const pts = [];
+  const p = new THREE.Vector3();
+  const nrm = new THREE.Vector3();
+  for (let i = 0; i < nu; i++) {
+    const u = -1 + (2 * i) / (nu - 1);
+    const a = u * span;
+    const y = bandY(kind, a) + 0.003;
+    headPoint(y, a, p);
+    headNormal(y, a, nrm);
+    p.addScaledVector(nrm, overHair(style, y, a, kind === 'cap' ? 'cap' : 'band') + (kind === 'cap' ? 0 : 0.004));
+    const out = new THREE.Vector3(0.4 * Math.sin(a), 0, Math.cos(a)).normalize();
+    const L = reach * Math.pow(Math.max(0, 1 - u * u), 0.55);
+    const row = [];
+    for (let r = 0; r < nr; r++) {
+      const t = r / (nr - 1);
+      const q = p.clone().addScaledVector(out, L * t);
+      // pitched down a little, curved down at the sides
+      q.y -= L * t * 0.28 + 0.03 * u * u * t;
+      row.push(q);
+    }
+    pts.push(row);
+  }
+  const th = 0.0028;
+  B.m = MAT.fabric;
+  // top and underside
+  for (const side of [1, -1]) {
+    const v0 = B.count;
+    const i0 = B.idx.length;
+    for (let i = 0; i < nu; i++) for (let r = 0; r < nr; r++) B.vertex(pts[i][r].clone().add(new THREE.Vector3(0, side * th, 0)), side > 0 ? top : under, [H], [1]);
+    for (let i = 0; i < nu - 1; i++)
+      for (let r = 0; r < nr - 1; r++) {
+        const a = v0 + i * nr + r;
+        const b = a + nr;
+        if (side > 0) {
+          B.tri(a, a + 1, b + 1);
+          B.tri(a, b + 1, b);
+        } else {
+          B.tri(a, b + 1, a + 1);
+          B.tri(a, b, b + 1);
+        }
+      }
+    B.normals(v0, i0);
+    // (the up side faces up)
+    let up = 0;
+    for (let v = v0; v < B.count; v++) up += B.nrm[v * 3 + 1];
+    if ((up > 0) !== (side > 0)) {
+      for (let t = i0; t < B.idx.length; t += 3) {
+        const s = B.idx[t + 1];
+        B.idx[t + 1] = B.idx[t + 2];
+        B.idx[t + 2] = s;
+      }
+      for (let v = v0 * 3; v < B.nrm.length; v++) B.nrm[v] = -B.nrm[v];
+    }
+  }
+  // the rim: a strip round the outer edge
+  const v0 = B.count;
+  const i0 = B.idx.length;
+  const edge = col.clone().multiplyScalar(0.8);
+  for (let i = 0; i < nu; i++) {
+    const e = pts[i][nr - 1];
+    B.vertex(e.clone().add(new THREE.Vector3(0, th, 0)), edge, [H], [1]);
+    B.vertex(e.clone().add(new THREE.Vector3(0, -th, 0)), edge, [H], [1]);
+  }
+  for (let i = 0; i < nu - 1; i++) {
+    const a = v0 + i * 2;
+    B.tri(a, a + 1, a + 3);
+    B.tri(a, a + 3, a + 2);
+  }
+  B.normals(v0, i0);
+  let out = 0;
+  for (let v = v0; v < B.count; v++) out += B.nrm[v * 3 + 2] * B.pos[v * 3 + 2] + B.nrm[v * 3] * B.pos[v * 3];
+  if (out < 0) {
+    for (let t = i0; t < B.idx.length; t += 3) {
+      const s = B.idx[t + 1];
+      B.idx[t + 1] = B.idx[t + 2];
+      B.idx[t + 2] = s;
+    }
+    for (let v = v0 * 3; v < B.nrm.length; v++) B.nrm[v] = -B.nrm[v];
+  }
+}
+
+// A cap: a smooth crown from the band to the top (six panels, their seams a
+// shade darker, a logo block on the front, a button), and a brim.
+function cap(B, colors, style) {
+  const H = BONE.head;
+  const col = colors.cap;
+  const seam = col.clone().multiplyScalar(0.8);
+  const logo = colors.capLogo;
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const rows = 10;
+  const c = new THREE.Color();
+  B.m = MAT.fabric;
+  const v0 = B.count;
+  surface(
+    B,
+    H,
+    HEAD_COLS,
+    rows,
+    (i, j) => {
+      const a = colAngle(i);
+      const y0 = bandY('cap', a);
+      const s = j / (rows - 1);
+      const y = j === rows - 1 ? HEAD_Y1 : y0 + (HEAD_Y1 - y0) * (1 - Math.pow(1 - s, 1.6));
+      headPoint(Math.min(y, HEAD_Y1), a, p);
+      headNormal(Math.min(y, HEAD_Y1 - 0.0005), a, n);
+      // the crown stands a little proud of the head, more at the front
+      const lift = 0.004 * Math.sin(Math.PI * Math.min(1, s * 1.2)) * (0.6 + 0.4 * Math.max(0, Math.cos(a)));
+      p.addScaledVector(n, overHair(style, y, a) + lift);
+      c.copy(col);
+      // panel seams (at 0, +-60, +-120, 180 deg), the sweatband edge
+      const d = ((a / (Math.PI / 3)) % 1 + 1) % 1;
+      const sd = Math.min(d, 1 - d);
+      if (sd < 0.035 && s > 0.1) c.copy(seam);
+      if (j === 0) c.multiplyScalar(0.85);
+      // a logo block on the front panel
+      if (Math.abs(a) < 0.2 && y > y0 + 0.014 && y < y0 + 0.03) c.copy(logo);
+      return { p: p.clone(), c: c.clone() };
+    },
+    { poles: [false, true] },
+  );
+  orientOutward(B, v0, new THREE.Vector3(0, 0.12, 0));
+  // the button
+  blob(B, H, new THREE.Vector3(0, HEAD_Y1 + overHair(style, HEAD_Y1, 0) + 0.0045, -0.004), [0.007, 0.0025, 0.007], new THREE.Quaternion(), seam, 8, 3);
+  brim(B, colors, style, 'cap', 0.07, 0.98, colors.capBrim);
+}
+
+// A strip round the head (headband / visor band) between the band's lower
+// edge and `height` above it.
+function band(B, colors, style, kind, height, col, terry) {
+  const H = BONE.head;
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const c = new THREE.Color();
+  const rows = 4;
+  B.m = terry ? MAT.knit : MAT.fabric;
+  const v0 = B.count;
+  surface(
+    B,
+    H,
+    HEAD_COLS,
+    rows,
+    (i, j) => {
+      const a = colAngle(i);
+      const y0 = bandY(kind, a);
+      const s = j / (rows - 1);
+      const y = y0 + height * (0.15 + 0.7 * s) + (j === 0 ? -0.002 : j === rows - 1 ? 0.002 : 0);
+      headPoint(y, a, p);
+      headNormal(y, a, n);
+      const edge = j === 0 || j === rows - 1;
+      p.addScaledVector(n, overHair(style, y, a, 'band') + (edge ? 0.0015 : 0.004));
+      c.copy(col);
+      if (terry) c.multiplyScalar(1 + 0.06 * Math.sin(i * 2.7) * Math.cos(j * 3.1));
+      if (edge) c.multiplyScalar(0.88);
+      if (terry && Math.abs(a) < 0.22 && j > 0 && j < rows - 1) c.copy(colors.capLogo);
+      return { p: p.clone(), c: c.clone() };
+    },
+    {},
+  );
+  orientOutward(B, v0, new THREE.Vector3(0, 0.12, 0));
+}
+
+function visor(B, colors, style) {
+  band(B, colors, style, 'visor', 0.03, colors.cap, false);
+  brim(B, colors, style, 'visor', 0.066, 1.0, colors.capBrim);
+}
+
+function headband(B, colors, style) {
+  band(B, colors, style, 'headband', 0.028, colors.headband, true);
+}
+
+export { HEAD_Y0, HEAD_Y1, hairline, bandY };

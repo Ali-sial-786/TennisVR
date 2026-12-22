@@ -243,8 +243,9 @@ test('the shadows on the court are one draw: three quads that land where the thr
   // the atlas: the three alpha maps, each region's border clear (no bleed between them)
   const A = Q.mesh.material.map.image;
   assert.equal(A.width, SHADOW_ATLAS.size);
+  assert.equal(A.height, SHADOW_ATLAS.height);
   const alphaAt = (x, y) => A.data[(y * A.width + x) * 4 + 3];
-  for (const r of [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross]) {
+  for (const r of [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross, SHADOW_ATLAS.body]) {
     const [x0, y0, w, h] = r;
     for (const [x, y] of [[x0, y0], [x0 + w - 1, y0], [x0, y0 + h - 1], [x0 + w - 1, y0 + h - 1]]) assert.ok(alphaAt(x, y) < 8, `region ${r} corner clear`);
   }
@@ -252,7 +253,7 @@ test('the shadows on the court are one draw: three quads that land where the thr
   // a blob placed as the bodies place theirs: its corners where the mesh's are
   blob.position.set(1.2, 0.004, -11);
   blob.rotation.set(0, 0.4, 0);
-  blob.scale.set(0.9, 1, 1.8);
+  blob.scale.set(0.9, 1, 1.3); // (a round-ish blob: polish pass 2 draws a long one as the silhouette)
   blob.material.opacity = 0.5;
   blob.updateMatrixWorld();
   Q.setFromBlob(0, blob);
@@ -276,7 +277,7 @@ test('the shadows on the court are one draw: three quads that land where the thr
     for (let c = 0; c < 3; c++) assert.ok(Math.abs(Q.pos[24 + k * 3 + c] - v.getComponent(c)) < 1e-6, `racket corner ${k}`);
   }
   // uvs: each quad samples its own region, in PlaneGeometry's corner order
-  const uvOf = (q, k) => [Q.uv[q * 8 + k * 2] * SHADOW_ATLAS.size, Q.uv[q * 8 + k * 2 + 1] * SHADOW_ATLAS.size];
+  const uvOf = (q, k) => [Math.round(Q.uv[q * 8 + k * 2] * SHADOW_ATLAS.size * 1000) / 1000, Math.round(Q.uv[q * 8 + k * 2 + 1] * SHADOW_ATLAS.height * 1000) / 1000];
   assert.deepEqual(uvOf(0, 0), [SHADOW_ATLAS.blob[0], SHADOW_ATLAS.blob[1] + 64]);
   assert.deepEqual(uvOf(2, 3), [SHADOW_ATLAS.racket[0] + 64, SHADOW_ATLAS.racket[1]]);
   // night: the cross's region
@@ -301,9 +302,9 @@ test('the shadows on the court are one draw: three quads that land where the thr
 test('governor: the lowest tier drops the racket\'s shadow and half the confetti; the others keep them', async () => {
   const { XR_TIERS, tierFx } = await import('../src/app/perfGovernor.js');
   assert.deepEqual(XR_TIERS.map((t) => [t.id, tierFx(t.id)]), [
-    ['quality', { racketShadow: true, confetti: 1 }],
-    ['balanced', { racketShadow: true, confetti: 1 }],
-    ['performance', { racketShadow: false, confetti: 0.5 }],
+    ['quality', { racketShadow: true, confetti: 1, impactFx: 1, venueExtras: true }],
+    ['balanced', { racketShadow: true, confetti: 1, impactFx: 1, venueExtras: true }],
+    ['performance', { racketShadow: false, confetti: 0.5, impactFx: 0.5, venueExtras: false }], // (polish pass 2: the impact effects halved; the venue's extras off: its light venue)
   ]);
   assert.deepEqual(tierFx('nonsense'), tierFx('quality'));
 });
@@ -357,7 +358,8 @@ test('presenter: the tier\'s extras change between points only; at the lowest ti
   assert.equal(p.tierFx.racketShadow, true, 'not mid-point');
   game.state = 'pointOver';
   p.setTierFx(tierFx('performance'));
-  assert.deepEqual(p.tierFx, { racketShadow: false, confetti: 0.5 });
+  assert.deepEqual(p.tierFx, { racketShadow: false, confetti: 0.5, impactFx: 0.5 });
+  assert.equal(p.impactFx.level, 0.5, 'the impact effects halved (polish pass 2)');
   assert.equal(p.ceremony.confetti.geometry.drawRange.count, Math.round(pieces / 2) * 6);
   p.setTierFx(tierFx('quality'));
   assert.equal(p.ceremony.confetti.geometry.drawRange.count, pieces * 6);

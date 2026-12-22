@@ -19,6 +19,12 @@
 //     point (the match card is up then) and once the match is over.
 //   scoreStatus(score, names) -> 'You 3–2 Pemberton\n30–15 · your serve'
 //     (two lines for the pause menu's status; '' once over)
+//   umpireCall(score, names, call) -> the chair umpire's words as on tour
+//     (polish pass 2): call is the game's (score.callText); a game adds the
+//     games and the set ("Game, Pemberton. Pemberton leads two games to one,
+//     first set." / "Game to you. Two games all, first set."), a set its
+//     games ("Game and set, Pemberton, six games to four."); every other
+//     call as it is, a full stop at its end (the engine's cadence).
 import { NEAR, FAR } from '../core/constants.js';
 
 const DASH = '–';
@@ -84,4 +90,37 @@ export function scoreStatus(score, names) {
   const line1 = tbOnly ? `You ${score.points.near}${DASH}${score.points.far} ${W.far}` : `${gamesWords(score, names)}${sets}`;
   const pts = score.pointsInGame === 0 && !score.isTiebreak ? 'New game' : tbOnly ? 'Tiebreak' : pointsWords(score, names);
   return `${line1}\n${pts} · ${serveWords(score, names)}`;
+}
+
+// (polish pass 2) The chair umpire's words, as on tour (see the header).
+const ORDINAL = ['first', 'second', 'third', 'fourth', 'fifth'];
+const WORD = ['love', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen'];
+const num = (n) => WORD[n] ?? String(n);
+const plural = (n, w) => `${num(n)} ${n === 1 ? w : `${w}s`}`;
+export function umpireCall(score, names, call) {
+  const text = String(call || '').trim();
+  if (!text) return '';
+  const stop = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
+  if (!score) return stop(text);
+  const W = who(names);
+  const nameOf = (side) => (side === NEAR ? 'You' : W.far);
+  if (/^game and set\b/i.test(text)) {
+    const s = score.completedSets[score.completedSets.length - 1];
+    if (!s || score.format === 'tiebreak') return stop(text);
+    const g = Array.isArray(s) ? s : [s.near ?? s[0], s.far ?? s[1]];
+    const hi = Math.max(g[0], g[1]);
+    const lo = Math.min(g[0], g[1]);
+    return `${text}, ${num(hi)} games to ${num(lo)}.`;
+  }
+  if (/^game\b/i.test(text) && !/^game,? set/i.test(text)) {
+    const a = score.games.near;
+    const b = score.games.far;
+    const set = ORDINAL[score.completedSets.length] || `set ${score.completedSets.length + 1}`;
+    if (a === b) return `${stop(text)} ${cap(plural(a, 'game'))} all, ${set} set.`;
+    const lead = a > b ? NEAR : FAR;
+    const hi = Math.max(a, b);
+    const lo = Math.min(a, b);
+    return `${stop(text)} ${nameOf(lead)} ${lead === NEAR ? 'lead' : 'leads'} ${plural(hi, 'game')} to ${num(lo)}, ${set} set.`;
+  }
+  return stop(text);
 }

@@ -1113,6 +1113,7 @@ const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
 // brain's pose.exertion (0..1, a long rally, a lot of running). At rest
 // ~14 breaths a minute, barely visible; spent ~40, the trunk heaving
 // (more so bent over, hands on the knees).
+export const SPLIT = Object.freeze({ takeoff: 0.035, flight: 0.165, lift: 0.045, feet: 0.125 });
 export const BREATH = { rate: [0.24, 0.68], chest: [0.6 * DEG, 3.2 * DEG], lift: [0.003, 0.014], spine: 2.2 * DEG, follow: 1.5 };
 
 export class BaseLayer {
@@ -1311,15 +1312,17 @@ export class BaseLayer {
         // hop begins: take off after a short dip, feet land wide at ~0.2 s
         this.pendingHop = true;
       }
-      if (this.pendingHop && sp >= 0.05) {
+      // (polish pass 2: a clear hop - SPLIT: off the court SPLIT.flight s,
+      // the hips up SPLIT.lift, the feet tucked up under them, landing as
+      // the opponent strikes; it barely left the court before)
+      if (this.pendingHop && sp >= SPLIT.takeoff) {
         this.pendingHop = false;
         this.splitWiden = 0.18;
-        this.hopRequested = Math.max(0.08, 0.2 - sp);
+        this.hopRequested = Math.max(0.08, SPLIT.takeoff + SPLIT.flight - sp);
       }
-      const flight = (sp - 0.05) / 0.15;
-      // (0.15 s of flight is a ~3 cm hop: g t^2 / 8)
-      if (flight > 0 && flight < 1) splitLift = 0.035 * Math.sin(Math.PI * flight);
-      splitDip = 0.015 * Math.exp(-(((sp - 0.02) / 0.03) ** 2)) + 0.055 * Math.exp(-(((sp - 0.27) / 0.08) ** 2));
+      const flight = (sp - SPLIT.takeoff) / SPLIT.flight;
+      if (flight > 0 && flight < 1) splitLift = SPLIT.lift * Math.sin(Math.PI * flight);
+      splitDip = 0.018 * Math.exp(-(((sp - 0.012) / 0.025) ** 2)) + 0.06 * Math.exp(-(((sp - 0.27) / 0.08) ** 2));
     }
     this.lastSplit = sp;
     this.updateIdle(sp === null, root);
@@ -1332,7 +1335,7 @@ export class BaseLayer {
     if (this.hopRequested && this.slideOn) this.hopRequested = 0;
     if (this.hopRequested) {
       HOP_ARGS[0] = this.hopRequested;
-      HOP_ARGS[1] = 0.07;
+      HOP_ARGS[1] = SPLIT.feet;
       HOP_ARGS[2] = 0.18;
       HOP_ARGS[3] = 0.02;
       stepper.hopBuf(root, this.req);

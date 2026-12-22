@@ -393,10 +393,10 @@ test('no usable voice: the umpire becomes non-speech cues, not silence', () => {
   assert.deepEqual(sourcesSince(a, n0).map(bufName), ['beep']);
   n0 = c.created.length;
   a.say('Let');
-  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['beepShort']);
+  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['chime.let']); // (polish pass 2: the net-cord sensor's quick double note)
   n0 = c.created.length;
   a.say('Thirty–fifteen');
-  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'pa']); // (closing pass: the PA bed under it)
+  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'chime.score', 'pa']); // (closing pass: the PA bed under it; polish pass 2: a soft note after the click)
   n0 = c.created.length;
   a.say('Game, Moretti');
   assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'chime.game', 'pa']);
@@ -404,8 +404,13 @@ test('no usable voice: the umpire becomes non-speech cues, not silence', () => {
   a.say('Game, set and match to you');
   assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'chime.match', 'pa']);
   assert.equal(synth.spoken.length, 1, 'only the primer went to the engine');
-  // voice off: nothing at all
+  // (polish pass 2) voice off: the call is still an event you hear, its pattern without the PA bed
   a.setVoiceEnabled(false);
+  n0 = c.created.length;
+  a.say('Deuce');
+  assert.deepEqual(sourcesSince(a, n0).map(bufName), ['mic', 'chime.score']);
+  // muted (the umpire's level at 0): nothing at all
+  a.setBusVolume('voice', 0);
   n0 = c.created.length;
   a.say('Deuce');
   assert.equal(c.created.length, n0);
@@ -712,17 +717,19 @@ test('shot variety: volleys are drier (no brush), the CPU breathes out on big sh
   a.resume();
   const c = a.ctx;
   const isEffort = (s) => a.buffers.effort.includes(s.buffer);
+  // (polish pass 2: your own hits carry a body layer too; counted apart)
+  const layer = (s) => a.buffers['hit.thock.0'].includes(s.buffer) || a.buffers['hit.thock.1'].includes(s.buffer) || a.buffers['hit.crack'].includes(s.buffer);
   // a volley (no bounce since the last hit): pop only, a little lower
   a.hit({ speed: 25, position: NEAR_HIT, human: true });
   let n0 = c.created.length;
   a.hit({ speed: 25, topspin: 300, position: NEAR_HIT, human: true });
-  let src = sourcesSince(a, n0);
+  let src = sourcesSince(a, n0).filter((x) => !layer(x));
   assert.equal(src.length, 1, 'no brush on a volley');
   a._lastBounce = -1;
   a.bounce({ speedIn: 6, position: { x: 0, y: 0, z: 5 } });
   n0 = c.created.length;
   a.hit({ speed: 25, topspin: 300, position: NEAR_HIT, human: true });
-  assert.equal(sourcesSince(a, n0).length, 2, 'after a bounce the topspin brush is back');
+  assert.equal(sourcesSince(a, n0).filter((x) => !layer(x)).length, 2, 'after a bounce the topspin brush is back');
   let cpu = 0, you = 0;
   for (let i = 0; i < 40; i++) {
     n0 = c.created.length;
@@ -840,7 +847,11 @@ test('per event: two nodes per sound, no closure per event, the static graph nev
     sounds += 3;
   }
   const made = c.created.slice(n0);
+  // (polish pass 2: your own hit is its pop and its body layer, two sounds)
+  sounds += made.filter((n) => n.type === 'source').length - sounds;
+  assert.ok(made.filter((n) => n.type === 'source').length >= 150 + 25, 'your own hits are layered');
   assert.equal(made.length, sounds * 2, 'a source and a gain per sound, nothing else');
+  assert.ok(made.every((n) => n.type === 'source' || n.type === 'gain'));
   const srcs = made.filter((n) => n.type === 'source');
   assert.ok(srcs.every((s) => s.onended === srcs[0].onended), 'one shared end handler');
   // the handler releases the gain

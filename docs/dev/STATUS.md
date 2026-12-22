@@ -2104,3 +2104,73 @@ from the audit's own scripts, in the session scratchpad (`c2/`).
 - **Fingerprints**: unchanged (robotClub, robotRookie, aiPro pass as pinned).
 - **Tests**: `test/closingFixes.test.js`; `test/closingLadder.test.js` 6
   rewritten (the caption on screen through the real presenter).
+
+## Polish pass 2: characters
+
+After the independent audit (animation 6.5/10, graphics 5.5/10: "mannequin-like
+faces and a faceted cap", a stiff A-pose idle, a barely airborne split step,
+backswing whips). Evidence and before / after renders in the session scratchpad
+(`p2a/`: `before/`, `after/`, `cmp/`, `w1`-`w3/`; the audit's scripts re-run from
+`p2a/tools/`, the "before" numbers from a copy of the committed `src/`).
+
+- **Heads** (`src/character/headMesh.js`, new): one sculpted surface from the chin
+  to the crown on a grid crowded toward the face (skull, jaw, cheekbones, brow
+  ridge, nose bridge and tip with wings, eye sockets, muzzle, lips and the mouth
+  line, chin), its occlusion in the vertex colours (sockets, nostrils, mouth, under
+  the jaw), beard shadow per look; eyeballs in the sockets with upper and lower
+  lids, raised brows, turned ears with a darker bowl, a neck that flares into the
+  trapezius. Hair is a shell over the scalp that thins to nothing at an irregular
+  hairline (temples, sideburns, nape): cuts `crop`, `quiff`, `curly`, `ponytail`,
+  `buzz`; headwear `cap` (smooth crown, panel seams, logo, curved brim), `visor`,
+  `headband`, `none`. `LOOKS` / `lookFor()`: the far CPU keeps a white cap, the
+  exhibition's near player a headband, each tournament entrant a look of its own
+  (`colors.look` overrides).
+- **Skin and fabric shading** (`src/character/charShade.js` `addBodySkin`, `SKIN`;
+  `src/character/meshKit.js` `MAT`): a 4-byte `aTvr` attribute per vertex (wrap,
+  subsurface, sheen, gloss) read by the bodies' Lambert, whose direct-light
+  function is replaced: a wrapped, warm terminator on skin (softer on cloth), a
+  Blinn-Phong sheen (sweat, eyes, shoes) and a sky glint in the eyes. Same
+  material, same program key (`tvr-body-shade-1`), no texture.
+- **Kit and body** (`src/character/bodyMesh.js`): a chest that stands forward of
+  the belly and shoulder blades (`chestShape`), a slimmer waist, folds and armpit
+  shade baked in the shirt's colours, a crisp chest logo patch, slimmer sleeves.
+  Mesh helpers moved to `src/character/meshKit.js`.
+- **Ready position** (`src/character/poses.js` `athleticPose`, strokes.js
+  `READY_RACKET` to match): the grip in front of the belly, elbows bent, the racket
+  head up, the off hand on the throat (it hung at full stretch, arms straight).
+  **Between points** (`relaxedPose`): once settled (~1 s still) the racket comes up
+  in front of the hips with the off hand cradling the throat; walking it hangs at
+  the side. The earlier attempt broke three tests because the stroke's take-back
+  started from a pose ~half a turn away and its interpolation flipped; see below.
+- **Split step** (`src/character/locomotion.js` `SPLIT`): 0.165 s off the court,
+  hips up 3 cm, feet tucked: sole lift 44 → 99 mm (median, seed 7 pro hard),
+  landing at the opponent's contact (median 0 s), unchanged timing.
+- **Take-back** (`src/character/strokes.js`, `src/character/playerBody.js`
+  `PURSUE`): the ground strokes' and volleys' racket keys are interpolated as
+  orientations (a quaternion spline, `qTrack`), not as shaft and face vectors
+  rebuilt every frame (they passed near parallel between keys: a 50°-a-frame flip);
+  a block turns the face toward the contact always the same way round
+  (`blockSign`); before the swing window (t < -0.35 s) the racket head follows the
+  take-back at ≤ 8.5 m/s (body space) and makes up any lag on a smoothstep by the
+  forward swing's start (contact untouched); the follow-through's residual turn
+  ends at tB with no rate left; the volleys go back to ready over 0.32 s. Racket
+  head outside the swing window (72 Hz, seed 7 pro hard, 10 min, relative to the
+  body): > 9 m/s 253 → 59 frames (all the follow-through decelerating at
+  t = 0.2-0.28 s), > 12 m/s 11 → 0, max 15.4 → 10.8 m/s; the audit's world-space
+  count (`pops.mjs`, includes the run) > 12 m/s 46 → 3 (hard), 42 → 14 (clay).
+- **First person** (`src/player/hands.js` `FOREARM`): the forearm's fade starts
+  later, goes into shade as it goes, and is cut through a fine interleaved-gradient
+  noise (`NOISE_GLSL`), not the 4 x 4 Bayer grid that read as a stipple.
+- **Unchanged, measured**: racket at the ball at every contact (0.000 m, 3
+  surfaces); head tracking (p50 2.8-3.2°); pelvis pops 0; fingerprints pass.
+  Planted-foot slide by the audit's ankle measure 3.9 / 4.8 / 4.3 % (hard / clay /
+  grass, unchanged): it counts the heel peeling off in the walk and the forehand's
+  pivot; the drawn sole's contact point slides > 0.25 m/s in 0.5 % of planted
+  frames (`p2a/tools/feet.mjs`).
+- **Budget**: +5.7k triangles per player at most (9.6k → 13.4-15.3k with the
+  built-in racket, by look; +11.4k for both of 20k), the same three meshes per
+  body (no draw call), no texture, no program; `update()` allocation unchanged.
+- **Tests**: `test/polish2Characters.test.js` (looks, the shading attribute, the
+  take-back's pace, the split step, the idle throat hold); `test/character.test.js`
+  mesh budgets 12k → 16k and 9.75k → 15.5k (every look); `test/round8Art.test.js`
+  the forearm's fade through `tvrNoise`.

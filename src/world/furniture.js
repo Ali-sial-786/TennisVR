@@ -10,7 +10,7 @@
 // these shapes and move with them.
 import * as THREE from 'three';
 import { UMPIRE, BENCHES, LINE_CHAIRS } from './layout.js';
-import { REGION, uvRect, ACCENT_UV } from './branding.js';
+import { REGION, uvRect, ACCENT_UV, SPONSORS } from './branding.js';
 import { GLOSS } from './builder.js';
 
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -188,10 +188,13 @@ export function addBench(b, bench) {
     const uy = Math.cos(th);
     const cx = bc.x + nx * 0.037;
     const cyy = bc.y + ny * 0.037;
-    const lw = Math.min(L * 0.8, 0.29 * 6.4);
-    const lh = lw / 6.4;
+    // (polish pass 2) the far bench carries the water partner's board, the near one the event's
+    const sp = z < 0 ? REGION[SPONSORS[1].region] : null;
+    const asp = sp ? sp.w / sp.h : 6.4;
+    const lw = Math.min(L * 0.8, 0.29 * asp);
+    const lh = lw / asp;
     const P = (along, up) => V3(cx + ux * up, cyy + uy * up, z + along);
-    b.quad(P(lw / 2, -lh / 2), P(-lw / 2, -lh / 2), P(-lw / 2, lh / 2), P(lw / 2, lh / 2), 0xffffff, null, { uvRect: uvRect(REGION.word, 2) });
+    b.quad(P(lw / 2, -lh / 2), P(-lw / 2, -lh / 2), P(-lw / 2, lh / 2), P(lw / 2, lh / 2), 0xffffff, null, { uvRect: uvRect(sp || REGION.word, 2) });
   }
   // folded towels on the seat (one white, one in the event colour)
   b.roundBox(x + 0.02, 0.52, z - 0.38, 0.3, 0.045, 0.36, 0.018, COL.towel);

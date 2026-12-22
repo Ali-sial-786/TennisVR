@@ -282,9 +282,49 @@ const NIGHT_DOWN = Object.freeze([0, 1, 0]);
 // racket's on top, as their render orders had it). The presenter places the
 // old meshes as before (castPlayerShadow, racketShadowPose) and copies them in
 // with setFrom* each frame: no allocation.
-export const SHADOW_ATLAS = Object.freeze({ size: 128, racket: Object.freeze([0, 0, 64, 128]), blob: Object.freeze([64, 0, 64, 64]), cross: Object.freeze([64, 64, 64, 64]) });
-const REGIONS = [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross];
-export const REGION = Object.freeze({ racket: 0, blob: 1, cross: 2 });
+// (Polish pass 2) A fourth region, 64 x 128: a standing player's silhouette
+// (bodyShadowAlpha) for a sun shadow, which a stretched blob only suggested:
+// the feet's dark contact, the legs, the torso, the head at the far end,
+// softer the farther from the feet (the penumbra). The atlas is 192 x 128.
+export const SHADOW_ATLAS = Object.freeze({ size: 192, height: 128, racket: Object.freeze([0, 0, 64, 128]), blob: Object.freeze([64, 0, 64, 64]), cross: Object.freeze([64, 64, 64, 64]), body: Object.freeze([128, 0, 64, 128]) });
+const REGIONS = [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross, SHADOW_ATLAS.body];
+export const REGION = Object.freeze({ racket: 0, blob: 1, cross: 2, body: 3 });
+// the silhouette's feet in the region (texture v: the head at 0) and the
+// stretch (length / width) above which a blob is drawn as the silhouette
+export const BODY_SHADOW = Object.freeze({ feetV: 0.86, minStretch: 1.6 });
+const BW = 64;
+const BH = 128;
+export function bodyShadowAlpha() {
+  const data = new Uint8Array(BW * BH * 4);
+  const g = (x, s) => Math.exp(-(x * x) / (2 * s * s));
+  const F = BODY_SHADOW.feetV;
+  for (let j = 0; j < BH; j++) {
+    const v = (j + 0.5) / BH;
+    const t = (F - v) / F; // 0 at the feet .. 1 at the head's end
+    for (let i = 0; i < BW; i++) {
+      const u = (i + 0.5) / BW - 0.5;
+      const soft = 0.018 + 0.04 * Math.max(0, t);
+      // the feet's contact
+      let a = 0.95 * g(u, 0.11) * g(v - F, 0.035);
+      if (t > -0.02 && t < 1.04) {
+        // legs (two, a little apart, joining at the hips), the torso (narrow at the waist), the head
+        const lx = 0.045 + 0.035 * Math.max(0, 1 - t / 0.47);
+        const legs = t < 0.47 ? Math.max(g(Math.max(0, Math.abs(u - lx) - 0.035), soft), g(Math.max(0, Math.abs(u + lx) - 0.035), soft)) : 0;
+        const tw = t < 0.47 ? 0 : t < 0.58 ? 0.12 + (t - 0.47) * 0.4 : t < 0.8 ? 0.165 : 0.165 - (t - 0.8) * 1.2;
+        const torso = t >= 0.47 && t < 0.86 ? g(Math.max(0, Math.abs(u) - tw), soft) : 0;
+        const hr = Math.hypot(u / 0.08, (t - 0.935) / 0.065);
+        const head = hr < 1 ? 1 : g(hr - 1, 0.25 + 4 * soft);
+        a = Math.max(a, 0.78 * Math.max(legs, torso, Math.min(1, head)) * (1 - 0.25 * Math.max(0, t)));
+      }
+      const k = (j * BW + i) * 4;
+      data[k + 3] = Math.round(255 * Math.min(1, a));
+    }
+  }
+  // the region's border clear (no bleed into its neighbours at any mip)
+  for (let j = 0; j < BH; j++) for (const i of [0, BW - 1]) data[(j * BW + i) * 4 + 3] = 0;
+  for (let i = 0; i < BW; i++) for (const j of [0, BH - 1]) data[(j * BW + i) * 4 + 3] = 0;
+  return data;
+}
 // unit quads: the blob's plane is the court's (x, z), the racket's its own (x, y); corners in PlaneGeometry's order
 const QUAD_XZ = [-0.5, 0, -0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5];
 const QUAD_XY = [-0.5, 0.5, 0, 0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, -0.5, 0];
@@ -295,16 +335,18 @@ let _atlas = null;
 export function shadowAtlas(blob) {
   if (_atlas) return _atlas;
   const S = SHADOW_ATLAS.size;
-  const data = new Uint8Array(S * S * 4);
+  const SH = SHADOW_ATLAS.height;
+  const data = new Uint8Array(S * SH * 4);
   const put = (src, w, h, region) => {
     const [x0, y0] = region;
     for (let y = 0; y < h; y++) data.set(src.subarray(y * w * 4, (y + 1) * w * 4), ((y0 + y) * S + x0) * 4);
   };
+  put(bodyShadowAlpha(), BW, BH, SHADOW_ATLAS.body);
   put(racketShadowAlpha(), RW, RH, SHADOW_ATLAS.racket);
   put(blob.image.data, blob.image.width, blob.image.height, SHADOW_ATLAS.blob);
   const cross = crossShadowTexture();
   put(cross.image.data, cross.image.width, cross.image.height, SHADOW_ATLAS.cross);
-  const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(data, S, SH, THREE.RGBAFormat);
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
@@ -334,7 +376,7 @@ export class ShadowQuads {
     g.setAttribute('color', mk(this.col, 4));
     this.region = new Int8Array(n).fill(-1);
     this.alpha = new Float32Array(n);
-    this._a = new Float64Array(1); // the strength handed to _set (no double crosses a call: V8 boxes it)
+    this._a = new Float64Array(2); // the strength handed to _set, the silhouette's feet (no double crosses a call: V8 boxes it)
     const m = shadowMaterial(shadowAtlas(blob), 1, true);
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.name = 'shadows';
@@ -370,13 +412,25 @@ export class ShadowQuads {
       this.col[q * 16 + k * 4 + 3] = a;
     }
     this.alpha[q] = a;
-    if (this.region[q] !== r) {
+    if (r === REGION.body) {
+      // the silhouette's feet where the body stands: v from the feet's place in the quad (this._a[1])
+      const [x0, y0, w, h] = REGIONS[r];
+      const zf = this._a[1];
+      const kz = BODY_SHADOW.feetV / (0.5 - zf);
+      for (let k = 0; k < 4; k++) {
+        const z = k < 2 ? -0.5 : 0.5;
+        const v = Math.min(0.99, Math.max(0.01, BODY_SHADOW.feetV - (z - zf) * kz));
+        this.uv[q * 8 + k * 2] = (x0 + CORNER_UV[k * 2] * w) / SHADOW_ATLAS.size;
+        this.uv[q * 8 + k * 2 + 1] = (y0 + v * h) / SHADOW_ATLAS.height;
+      }
+      this.region[q] = r;
+      this.mesh.geometry.attributes.uv.needsUpdate = true;
+    } else if (this.region[q] !== r) {
       this.region[q] = r;
       const [x0, y0, w, h] = REGIONS[r];
-      const S = SHADOW_ATLAS.size;
       for (let k = 0; k < 4; k++) {
-        this.uv[q * 8 + k * 2] = (x0 + CORNER_UV[k * 2] * w) / S;
-        this.uv[q * 8 + k * 2 + 1] = (y0 + CORNER_UV[k * 2 + 1] * h) / S;
+        this.uv[q * 8 + k * 2] = (x0 + CORNER_UV[k * 2] * w) / SHADOW_ATLAS.size;
+        this.uv[q * 8 + k * 2 + 1] = (y0 + CORNER_UV[k * 2 + 1] * h) / SHADOW_ATLAS.height;
       }
       this.mesh.geometry.attributes.uv.needsUpdate = true;
     }
@@ -385,9 +439,18 @@ export class ShadowQuads {
 
   // A blob shadow mesh (buildShadow's: the court's plane), as it is placed
   // now: its world matrix, its map (the round blob, or night's cross), its opacity.
+  // (Polish pass 2) A sun's stretched blob is drawn as the silhouette (REGION.body), the feet at the
+  // body's place: the stretch is placed as castPlayerShadow / the presenter do (the blob's width,
+  // then the shadow's length beyond the feet, along the quad's +z).
   setFromBlob(q, sh, visible = true) {
     this._a[0] = visible && sh ? sh.material.opacity : 0;
-    this._set(q, visible && sh ? sh.matrixWorld.elements : null, QUAD_XZ, visible && sh && sh.material.map === _cross ? REGION.cross : REGION.blob);
+    let r = REGION.blob;
+    if (visible && sh && sh.material.map === _cross) r = REGION.cross;
+    else if (visible && sh && sh.scale.z > sh.scale.x * BODY_SHADOW.minStretch) {
+      r = REGION.body;
+      this._a[1] = -(0.5 * (sh.scale.z - sh.scale.x)) / sh.scale.z;
+    }
+    this._set(q, visible && sh ? sh.matrixWorld.elements : null, QUAD_XZ, r);
   }
 
   // The racket's shadow mesh (createRacketShadow's: racketShadowPose wrote its matrix).

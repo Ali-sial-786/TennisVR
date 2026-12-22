@@ -62,7 +62,7 @@ export const decelProfile = (u, m) => 1 - accelProfile(1 - u, m);
 
 const R = (t, sp, h, a, f, pole, w = [0, 0, 0]) => ({ t, sp, h, a, f, pole, w });
 const O = (t, on, sp, h, fing, palm, pole, body = 0) => ({ t, on, sp, h, fing, palm, pole, body });
-const READY_RACKET = { h: [0.1, -0.25, 0.36], a: [-0.32, 0.62, 0.72], f: [0.95, 0.1, 0.3] };
+const READY_RACKET = { h: [0.06, -0.2, 0.24], a: [-0.3, 0.7, 0.6], f: [0.95, 0.1, 0.3] }; // (= poses.js athleticPose)
 
 const forehand = {
   side: 1,
@@ -297,7 +297,9 @@ const forehandVolley = {
   ],
   post: [
     R(0.1, 'body', [0.36, 1.14, 0.62], [0.45, 0.7, 0.1], [-0.2, 0.3, 0.9], [0.5, -1, -0.4], [0.8, 0.8, 0.5]),
-    R(0.25, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
+    // (polish pass 2: back to ready over 0.32 s, the end of it played on by
+    // the body's release after `follow`: in 0.15 s it was a snap)
+    R(0.42, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
     O(-0.34, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
@@ -349,7 +351,7 @@ const backhandVolley = {
   ],
   post: [
     R(0.1, 'body', [-0.2, 1.14, 0.64], [-0.5, 0.75, 0.15], [0.2, 0.25, 0.95], [0.3, -1, 0.1], [0.8, 0.8, 0.5]),
-    R(0.25, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
+    R(0.42, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
     O(-0.34, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
@@ -667,6 +669,29 @@ function compile(def, type) {
     });
   def.preTrack = new Track(racketRows(def.pre));
   def.postTrack = new Track(racketRows(def.post));
+  // (polish pass 2) the racket's orientation between keys: the keys' own
+  // orientations (chest space, each on the same side of the quaternion
+  // sphere as the one before) on the same smooth spline, normalised. The
+  // shaft and face vectors interpolated on their own and rebuilt into an
+  // orientation every frame could pass near parallel between two keys, and
+  // the racket head whipped round there: 15 m/s in a forehand's take-back,
+  // 35 m/s in a late backhand's.
+  const quatTrack = (rows) => {
+    const out = [];
+    let prev = null;
+    for (const r of rows) {
+      const q = quatFromYZ(new THREE.Vector3(r[4], r[5], r[6]), new THREE.Vector3(r[7], r[8], r[9]), new THREE.Quaternion());
+      if (prev && prev.dot(q) < 0) q.set(-q.x, -q.y, -q.z, -q.w);
+      out.push([r[0], q.x, q.y, q.z, q.w]);
+      prev = q;
+    }
+    return new Track(out);
+  };
+  // (the ground strokes and volleys; the serve and the overhead, tuned and
+  // measured as they are, keep the vectors)
+  const qk = def.jump === undefined && type !== 'serve';
+  def.preTrack.qTrack = qk ? quatTrack(racketRows(def.pre)) : null;
+  def.postTrack.qTrack = qk ? quatTrack(racketRows(def.post)) : null;
   def.offTrack = new Track(
     def.off.map((k) => {
       const chest = k.sp === 'chest';
@@ -699,6 +724,8 @@ for (const [type, def] of Object.entries(STROKE_DEFS)) compile(def, type);
 
 // --- the stroke layer -----------------------------------------------------------
 const _pre = new Float64Array(15);
+const _qv = new Float64Array(4); // a racket key's orientation (racketKey)
+const _qk = new THREE.Quaternion();
 const _off = new Float64Array(18);
 const _one = new Float64Array(1);
 const _a = new THREE.Vector3();
@@ -731,6 +758,8 @@ export class StrokeLayer {
     this.firedUpTo = -Infinity;
     this.compact = 0; // 0..1 compact take-back (a late start), see begin()
     this.block = 0; // 0..1 a block (a very late start), see begin()
+    this.blockSign = 1; // which way round a block turns the face (setupSwing)
+    this.rawKey = false;
     this.look = new THREE.Vector3();
     this.lookWeightContact = 0;
     // contact solution (body space)
@@ -1043,19 +1072,57 @@ export class StrokeLayer {
     outH.x += _d.x * _pre[12];
     outH.y += _d.y * _pre[13];
     outH.z += _d.z * _pre[14];
-    _a.x = _pre[3];
-    _a.y = _pre[4];
-    _a.z = _pre[5];
-    _a.applyQuaternion(_cq);
-    _b.x = _pre[6];
-    _b.y = _pre[7];
-    _b.z = _pre[8];
-    _b.applyQuaternion(_cq);
-    quatFromYZ(_a, _b, outQ);
-    if (this.block > 0 && track === this.def.preTrack) {
-      // a block: the face is set toward the contact orientation early
-      N[0] = BLOCK_FACE * this.block;
-      qSlerp(outQ, this.Qc);
+    if (track.qTrack !== null) {
+      // (the keys' orientation spline, chest space -> body space)
+      track.qTrack.evalBuf(_T, _qv);
+      const ql = 1 / (Math.sqrt(_qv[0] * _qv[0] + _qv[1] * _qv[1] + _qv[2] * _qv[2] + _qv[3] * _qv[3]) || 1);
+      _qk._x = _qv[0] * ql;
+      _qk._y = _qv[1] * ql;
+      _qk._z = _qv[2] * ql;
+      _qk._w = _qv[3] * ql;
+      outQ.multiplyQuaternions(_cq, _qk);
+    } else {
+      _a.x = _pre[3];
+      _a.y = _pre[4];
+      _a.z = _pre[5];
+      _a.applyQuaternion(_cq);
+      _b.x = _pre[6];
+      _b.y = _pre[7];
+      _b.z = _pre[8];
+      _b.applyQuaternion(_cq);
+      quatFromYZ(_a, _b, outQ);
+    }
+    if (this.block > 0 && track === this.def.preTrack && !this.rawKey) {
+      // a block: the face is set toward the contact orientation early,
+      // always round the same way (the way the take-back's last key goes,
+      // setupSwing's blockSign): the shortest way from each frame's key
+      // flipped as the angle between them passed half a turn
+      const w = BLOCK_FACE * this.block;
+      const sg = this.blockSign;
+      const Qc = this.Qc;
+      const bx = Qc._x * sg;
+      const by = Qc._y * sg;
+      const bz = Qc._z * sg;
+      const bw = Qc._w * sg;
+      const dot = outQ._x * bx + outQ._y * by + outQ._z * bz + outQ._w * bw;
+      let s0 = 1 - w;
+      let s1 = w;
+      if (dot < 0.9995 && dot > -0.9995) {
+        const th = Math.acos(dot);
+        const si = Math.sin(th);
+        s0 = Math.sin((1 - w) * th) / si;
+        s1 = Math.sin(w * th) / si;
+      }
+      const x = outQ._x * s0 + bx * s1;
+      const y = outQ._y * s0 + by * s1;
+      const z = outQ._z * s0 + bz * s1;
+      const ww = outQ._w * s0 + bw * s1;
+      const l = 1 / (Math.sqrt(x * x + y * y + z * z + ww * ww) || 1);
+      outQ._x = x * l;
+      outQ._y = y * l;
+      outQ._z = z * l;
+      outQ._w = ww * l;
+      outQ._onChangeCallback();
     }
     if (outPole) {
       outPole.x = _pre[9];
@@ -1404,6 +1471,16 @@ export class StrokeLayer {
     const Tf = def.tB;
     // lag pose
     _T[0] = def.tA;
+    if (this.block > 0) {
+      // (the block's rotation: the take-back's last key onto the contact)
+      this.rawKey = true;
+      this.racketKey(def.preTrack, this.Hlag, this.Qlag, this.poleLag);
+      this.rawKey = false;
+      const Q = this.Qlag;
+      const Qc = this.Qc;
+      this.blockSign = Q._x * Qc._x + Q._y * Qc._y + Q._z * Qc._z + Q._w * Qc._w < 0 ? -1 : 1;
+      _T[0] = def.tA;
+    }
     this.racketKey(def.preTrack, this.Hlag, this.Qlag, this.poleLag);
     // twist of the lag about the swing axis, the rest is a residual that fades
     _q.copy(this.Qlag).multiply(_qi.copy(this.Qc).invert()); // D
@@ -1484,7 +1561,8 @@ export class StrokeLayer {
       m = this.pH;
       _sw[0] = m <= 3 ? u * u * (3 - 2 * u) + m * u * u * (u - 1) : Math.pow(u, m);
       bezierBuf(this.B, outH);
-      const r = (1 - u) * (1 - u);
+      const r1 = 1 - u;
+      const r = r1 * r1;
       _q3.identity();
       N[0] = r;
       qSlerp(_q3, this.Elag);
@@ -1503,7 +1581,10 @@ export class StrokeLayer {
       _sw[0] = 1 - (m <= 3 ? v * v * (3 - 2 * v) + m * v * v * (v - 1) : Math.pow(v, m));
       bezierBuf(this.BF, outH);
       _q3.identity();
-      N[0] = u * u;
+      // (the residual on a smoothstep: all of it at tB with no rate left,
+      // where u^2 ended at full rate and the follow-through keys took the
+      // racket on from rest - a step of up to 15 m/s at tB)
+      N[0] = u * u * (3 - 2 * u);
       qSlerp(_q3, this.Epost);
       N[0] = sig;
       qAxisAngle(_q, this.axis);

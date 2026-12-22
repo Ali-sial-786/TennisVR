@@ -70,6 +70,7 @@ uniform float uRingR;
 uniform float uCueGlow;
 uniform vec3 uCueAdd;
 uniform vec3 uRingColor;
+uniform float uRim;
 varying vec3 vCueC;
 varying float vCueR;
 `;
@@ -94,6 +95,13 @@ const cueFragEmissive = /* glsl */ `
 totalEmissiveRadiance += uCueAdd * uCueGlow;
 `;
 const cueFragOut = /* glsl */ `
+// (polish pass 2) the felt's fuzz at the limb: the fibres catch the light edge-on, a pale yellow rim.
+// The ball is brighter than every backdrop it crosses; the weakest at 24 m was a bright day sky
+// (11 L* apart): the rim lifts the edge pixels, which a small ball is mostly made of
+{
+  float rimV = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+  outgoingLight += uRim * 0.42 * rimV * rimV * vec3(0.92, 1.0, 0.62) * (1.0 - cueRing);
+}
 outgoingLight = mix(outgoingLight, uRingColor, cueRing);
 #include <opaque_fragment>
 `;
@@ -222,6 +230,7 @@ export class BallView {
       uCueGlow: { value: 0 },
       uCueAdd: { value: new THREE.Color().fromArray(CUE_LIGHT.add) },
       uRingColor: { value: new THREE.Color().fromArray(CUE_LIGHT.ring) },
+      uRim: { value: 1 }, // (polish pass 2) the felt's fuzz rim: the session's (timeOfDay.js ball.rim)
     };
     const cu = this.cueUniforms;
     this.material.onBeforeCompile = (sh) => {
@@ -304,6 +313,7 @@ export class BallView {
     this.shadow.rotation.y = Math.atan2(sh.dir[0], sh.dir[1]);
     this.glowBase = s.ball.emissive;
     this.cue = s.ball.cue;
+    this.cueUniforms.uRim.value = s.ball.rim ?? 1;
     this.setGlow(this._glow[0], this._glow[1]);
   }
 

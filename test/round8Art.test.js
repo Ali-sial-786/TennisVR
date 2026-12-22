@@ -227,7 +227,8 @@ test('hands: a forearm fading out toward the elbow (vertex alpha through a scree
     assert.equal(m.material.side, THREE.FrontSide);
     const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
     m.material.onBeforeCompile(sh);
-    assert.ok(sh.fragmentShader.includes('vColor.a <= tvrDither(gl_FragCoord.xy)) discard;'), 'the fade: a dither (works with MSAA off too)');
+    // (polish pass 2: through a fine noise, not the 4 x 4 Bayer grid that read as a stipple)
+    assert.ok(sh.fragmentShader.includes('vColor.a <= tvrNoise(gl_FragCoord.xy)) discard;'), 'the fade: a screen noise (works with MSAA off too)');
     const c = g.getAttribute('color');
     let zero = 0;
     let part = 0;

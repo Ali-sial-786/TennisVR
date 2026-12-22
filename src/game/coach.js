@@ -82,6 +82,19 @@
 //           Pro (or Legend) on Easy (noteMatch; remembered across sessions:
 //           save / restore `beaten`), as "Want more control? Try Assisted:
 //           you place the racket, the game still helps aim".
+//           Polish pass 2: at the end of a FIRST match won >= `strong.won`
+//           with contact >= `strong.contact` and full swings (the median
+//           peak of your last swings >= FIRST_MATCH.rallyPeak), "ready for
+//           more" goes one step further: "try Assisted: you aim your own
+//           shots" (still one suggestion a session).
+//   first   (polish pass 2) the lesson's end: firstMatchComfortable() reads
+//           what the Easy lesson saw (every step first time, the serve's and
+//           the rally's swing speeds, the rally contact's timing and how far
+//           Easy had to bring the ball to the strings) and says whether its
+//           end card may offer the Club opponent for this session
+//           (FIRST_MATCH; main.js, src/ui/tutorial.js). Thresholds from the
+//           population (test/helpers/population.js): see docs/dev/STATUS.md
+//           "Polish pass 2".
 //
 // Pure logic: no DOM, no three.js, no clock, no randomness (everything moves
 // on game events). Nothing allocates after construction except the
@@ -127,7 +140,43 @@ export const COACH = Object.freeze({
   decay: 0.3, // of the way back to neutral, each new session
   version: 2,
   storageKey: 'tennisvr.coach',
+  // (polish pass 2) the first match's "one step further" for the clearly strong (afterGame)
+  strong: { won: 0.85, contact: 0.95, swings: 4 },
 });
+
+// (polish pass 2) The lesson's end: is this player comfortable enough to be
+// offered the Club opponent for their first match? (see the header, `first`)
+// serveHead: m/s, the fastest moment of every serve swing that hit;
+// rallyHead / rallySnap: every rally contact's head speed (m/s) and how far
+// Easy brought the ball onto the strings (m); rallyErr / rallyPeak: every
+// rally swing's timing error (s, either way) and peak head speed (m/s).
+// From the population (test/helpers/population.js, 12 seeds a cell, the
+// lesson's records: scratch offer-pop.mjs): a novice swings 2-12 m/s, so
+// its lucky lessons reach a rally contact at 8-10.6 m/s with good timing;
+// the club player's, the able first-timer's and the robot's full swings
+// meet it at 11-25 m/s; a fast or wild swinger's are mistimed (> 90 ms) or
+// need Easy to bring the ball 33-90 cm. This rule: robot 12 / 12 lessons,
+// able first-timer 9 / 12, club player 4 / 12 (its random swing is often
+// a push), every other cell 0 / 12.
+export const FIRST_MATCH = Object.freeze({ serveHead: 7.5, rallyHead: 11, rallyPeak: 10, rallyErr: 0.09, rallySnap: 0.3, level: 'club', label: 'Club' });
+
+// rec: {firstTime (every step passed first time), serves: [{head}], rally:
+// [{head, snap}], swings: [{err, peak}]} (src/ui/tutorial.js lessonResult).
+export function firstMatchComfortable(rec) {
+  const F = FIRST_MATCH;
+  if (!rec || !rec.firstTime) return false;
+  const sv = rec.serves || [];
+  const ra = rec.rally || [];
+  const sw = rec.swings || [];
+  if (!sv.length || !ra.length || !sw.length) return false;
+  for (let i = 0; i < sv.length; i++) if (!(sv[i].head >= F.serveHead)) return false;
+  for (let i = 0; i < ra.length; i++) if (!(ra[i].head >= F.rallyHead) || !(ra[i].snap <= F.rallySnap)) return false;
+  for (let i = 0; i < sw.length; i++) if (!(Math.abs(sw[i].err) <= F.rallyErr) || !(sw[i].peak >= F.rallyPeak)) return false;
+  return true;
+}
+
+// (polish pass 2) "ready for more", one step further (afterGame: a first match, the clearly strong)
+export const STRONG_SUGGESTION = Object.freeze({ sub: "You're ready for more", key: 'Try Assisted: you aim your own shots', end: 'Try Assisted, you aim your own shots: B / Y › Play style › Assisted' });
 
 // The Play styles the coach works on, easiest first (the suggestions' ladder).
 export const COACH_STYLES = Object.freeze(['easy', 'full']);
@@ -146,6 +195,7 @@ export class Coach {
   constructor() {
     const C = COACH;
     this._err = new Float64Array(C.biasN);
+    this._peak = new Float64Array(C.biasN); // (polish pass 2) each swing's peak head speed (m/s; NaN: not known)
     this._sort = new Float64Array(C.biasN);
     this._hit = new Uint8Array(C.contactN);
     this._pw = new Uint8Array(C.points); // points: won
@@ -163,6 +213,7 @@ export class Coach {
     this._upFor = '';
     this._upAt = -1;
     this._matches = 0; // match starts this session (matchStart)
+    this._ended = 0; // (polish pass 2) matches ended this session (afterGame with matchOver): the first is a "first match"
     this._edgeN = 0; // points since the edge's last reset (its window counts only these)
     // the derived tables, mutated in place (never re-created)
     this._contact = {};
@@ -283,11 +334,13 @@ export class Coach {
 
   // ------------------------------------------------------------ inputs --
 
-  // A swing at an opponent's ball: its timing error (s, + = late; easyHit.js TimingProbe).
-  noteSwing(err) {
+  // A swing at an opponent's ball: its timing error (s, + = late; easyHit.js
+  // TimingProbe) and (polish pass 2) its peak head speed (m/s, optional).
+  noteSwing(err, peak = NaN) {
     if (!Number.isFinite(err)) return;
     const C = COACH;
     this._err[this._iErr] = err;
+    this._peak[this._iErr] = Number.isFinite(peak) ? peak : NaN;
     this._iErr = (this._iErr + 1) % C.biasN;
     if (this._nErr < C.biasN) this._nErr++;
     this.swings++;
@@ -315,6 +368,37 @@ export class Coach {
       if (Math.abs(this.shift) < 1e-9) this.shift = 0;
       this.version++;
     }
+  }
+
+  // (polish pass 2) The swings noted since the count was `since` (this.swings
+  // then), oldest first, at most biasN: [{err, peak}] (the lesson's end: allocates, once).
+  swingsSince(since) {
+    const k = Math.min(this.swings - since, this._nErr, COACH.biasN);
+    const out = [];
+    for (let j = k; j >= 1; j--) {
+      const i = (this._iErr - j + COACH.biasN) % COACH.biasN;
+      out.push({ err: this._err[i], peak: this._peak[i] });
+    }
+    return out;
+  }
+
+  // (polish pass 2) The median peak head speed of the last swings noted (NaN: fewer than n known).
+  medianPeak(n = COACH.strong.swings) {
+    const v = this._sort;
+    let k = 0;
+    for (let j = 1; j <= this._nErr; j++) {
+      const x = this._peak[(this._iErr - j + COACH.biasN) % COACH.biasN];
+      if (!Number.isFinite(x)) continue;
+      let q = k - 1;
+      while (q >= 0 && v[q] > x) {
+        v[q + 1] = v[q];
+        q--;
+      }
+      v[q + 1] = x;
+      k++;
+    }
+    if (k < n) return NaN;
+    return k % 2 ? v[(k - 1) / 2] : 0.5 * (v[k / 2 - 1] + v[k / 2]);
   }
 
   // An opponent's ball you could play is over: returned (hit) or not.
@@ -512,6 +596,9 @@ export class Coach {
   // nothing); a suggestion not shown is not used up.
   afterGame(ctx) {
     const C = COACH;
+    // (polish pass 2) this ends the session's first match (counted before anything returns)
+    const first = !!ctx.matchOver && this._ended === 0;
+    if (ctx.matchOver) this._ended++;
     const need = ctx.matchOver ? C.matchPoints : C.points;
     // (closing pass) on Assisted "back to Easy" may come after any game from downEarly points
     const needDown = ctx.style === 'full' && !ctx.matchOver ? Math.min(need, C.downEarly) : need;
@@ -532,8 +619,11 @@ export class Coach {
       const i = COACH_STYLES.indexOf(style);
       const L = LEVELS.indexOf(ctx.difficulty);
       let s = null;
+      // (polish pass 2) a first match won >= strong.won, contact >= strong.contact, full swings: one step further
+      const strong = first && !ctx.tournament && style === 'easy' && w >= C.strong.won && c >= C.strong.contact && this.medianPeak() >= FIRST_MATCH.rallyPeak;
+      if (strong) s = { dir: 'up', style: 'full', key: STRONG_SUGGESTION.key, sub: STRONG_SUGGESTION.sub, end: STRONG_SUGGESTION.end, strong: true };
       // (round 8) Easy: Assisted only once Pro is beaten on Easy and you are playing Pro or Legend; else the next opponent
-      if (style === 'easy' && this.beaten.easy >= PRO && (L >= PRO || L < 0)) s = { dir: 'up', style: 'full', key: ASSISTED_SUGGESTION.key, sub: ASSISTED_SUGGESTION.sub, end: ASSISTED_SUGGESTION.end };
+      else if (style === 'easy' && this.beaten.easy >= PRO && (L >= PRO || L < 0)) s = { dir: 'up', style: 'full', key: ASSISTED_SUGGESTION.key, sub: ASSISTED_SUGGESTION.sub, end: ASSISTED_SUGGESTION.end };
       else if (i >= 0 && L >= 0 && L < LEVELS.length - 1) {
         const next = LEVELS[L + 1];
         const where = ctx.matchOver ? 'Next opponent' : 'Match › Opponent';

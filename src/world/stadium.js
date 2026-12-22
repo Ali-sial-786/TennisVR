@@ -35,7 +35,7 @@ import {
   inSightBlock,
 } from './layout.js';
 import { SIDES, sunFactor, underRoof } from './sunlight.js';
-import { REGION, uvRect, uvSub, ACCENT_UV, DARK_UV } from './branding.js';
+import { REGION, uvRect, uvSub, ACCENT_UV, DARK_UV, SPONSORS, sponsorRegion, regionAspect } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
@@ -63,7 +63,7 @@ const COL = {
 // emission in the venue material (createVenueMaterial), and such a part
 // takes no direct sun (all of them are under the roof or are the lamps). canopy / structure: the light bounced up from the
 // sunlit court and stands onto the roof's underside; lamp: the floodlights.
-export const BOUNCE = Object.freeze({ canopy: 1.42, structure: 1.3, lamp: 2.6 });
+export const BOUNCE = Object.freeze({ canopy: 1.42, structure: 1.3, lamp: 2.6, concourse: 1.42 });
 // accent multipliers (vertex colour × per-surface accent)
 const ACC = { seat: 0xd2d2d2, seatBack: 0xb0b0b0, chair: 0x9a9a9a, panel: 0x8a8a8a, fascia: 0x9c9c9c, planter: 0x7a7a7a, housing: 0x5a5a5a };
 const acc = { uv: ACCENT_UV };
@@ -172,7 +172,13 @@ export const LOGO_TINT = Object.freeze({ side: 0.74, back: -0.9, panel: -0.5 });
 export function screenLogos(si) {
   const s = SIDES[si];
   if (!s.long) return [{ a0: -3.5, a1: 3.5, y0: 0.4, y1: 0.4 + 7 / 6.4, tint: LOGO_TINT.back }];
-  const words = [-11.3, 11.3].map((c) => ({ a0: c - 1.9, a1: c + 1.9, y0: 1.2, y1: 1.2 + 3.8 / 6.4, tint: LOGO_TINT.side }));
+  // (polish pass 2) one of the two a partner's board (its own aspect), the other the event's
+  const words = [-11.3, 11.3].map((c, k) => {
+    const sp = k === (si === 0 ? 1 : 0) ? SPONSORS[si === 0 ? 0 : 3] : null;
+    const asp = sp ? regionAspect(REGION[sp.region]) : 6.4;
+    const w = sp ? 3.4 : 3.8;
+    return { a0: c - w / 2, a1: c + w / 2, y0: 1.2, y1: 1.2 + w / asp, tint: sp ? 0.92 : LOGO_TINT.side, sponsor: sp ? sp.region : null };
+  });
   const marks = [-4.8, 4.8].map((c) => ({ a0: c - 0.55, a1: c + 0.55, y0: 1.05, y1: 2.15, tint: LOGO_TINT.panel, emblem: true }));
   return words.concat(marks);
 }
@@ -223,7 +229,7 @@ function createWindscreens(quality, atlas) {
         const y0 = ys[r];
         const y1 = ys[r + 1];
         const isLogo = logo && y0 === logo.y0;
-        const rc = logo && logo.emblem ? mark : word;
+        const rc = logo && logo.emblem ? mark : logo && logo.sponsor ? uvRect(REGION[logo.sponsor], 2) : word;
         const lu = (al, y) => (isLogo ? [rc[0] + ((al - logo.a0) / (logo.a1 - logo.a0)) * (rc[2] - rc[0]), rc[1] + ((y - logo.y0) / (logo.y1 - logo.y0)) * (rc[3] - rc[1])] : none);
         const base = pos.length / 3;
         const t = isLogo ? logo.tint : 0;
@@ -483,8 +489,29 @@ function addRoof(b, s, si, rng) {
     const yB1 = yAt(aB1, dB);
     const yC0 = yAt(aC0, dC);
     const yC1 = yAt(aC1, dC);
-    // back wall (stand top to roof top)
-    b.quad(P(s, aB0, dB, STAND_TOP), P(s, aB1, dB, STAND_TOP), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), 0x1a2028, COL.backWall);
+    // back wall (stand top to roof top). (Polish pass 2: it was a near-black
+    // slab, the stands' darkest thing by day.) A concrete parapet behind the
+    // top row, then the concourse behind it, open to the daylight under the
+    // roof: a pale band lit by the sky and the bounce (self-lit, so it dims
+    // with the session's bounce at golden hour and night)
+    // (behind the far baseline it stays dark: a lob at the far end is seen against it from your baseline)
+    const farEnd = !s.long && s.n[1] < 0;
+    const cTop = farEnd ? 0x1c2126 : 0x3c434b;
+    const cLow = farEnd ? 0x2c3238 : 0x7a8590;
+    if (b.lod === 'low') {
+      // the light venue (Performance): the one quad it had, in the concourse's tones (no extra triangles)
+      b.quad(P(s, aB0, dB, STAND_TOP), P(s, aB1, dB, STAND_TOP), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), farEnd ? 0x1a2028 : 0x4a5058, farEnd ? COL.backWall : 0x343a42);
+    } else {
+    const yP = STAND_TOP + 1.05;
+    b.quad(P(s, aB0, dB, STAND_TOP), P(s, aB1, dB, STAND_TOP), P(s, aB1, dB, yP), P(s, aB0, dB, yP), 0x55534f, 0x7a7770);
+    b.quad(P(s, aB0, dB, yP), P(s, aB1, dB, yP), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), cLow, cTop, { sun: BOUNCE.concourse });
+    // the concourse's columns at the bays and a rail along the parapet
+    const cp = P(s, aB0, dB - 0.12, 0);
+    b.box(cp.x, (yP + yB0 + ROOF.thick) / 2, cp.z, 0.4, yB0 + ROOF.thick - yP, 0.24, 0x4a4e53, { rotY: rot, skip: [3] });
+    const r0 = P(s, aB0, dB - 0.06, yP + 0.02);
+    const r1 = P(s, aB1, dB - 0.06, yP + 0.02);
+    b.beam(r0.x, r0.y, r0.z, r1.x, r1.y, r1.z, 0.06, COL.metal);
+    }
     // canopy underside (faces down): darker toward the back. Under a
     // bright sun a real roof's underside is lit by the court and the stands
     // below it and reads mid-grey, not black: a bounce term (aSun > 1 is
@@ -505,18 +532,24 @@ function addRoof(b, s, si, rng) {
     const fB = P(s, aC1, dC, yC1);
     const fC = P(s, aC1, dC, yC1 + ROOF.fascia);
     const fD = P(s, aC0, dC, yC0 + ROOF.fascia);
+    // (polish pass 2) every other logo bay a partner's board, each side starting at a different one
+    const j = (k - 1) / 2;
+    const sponsor = logo && j % 2 === 1 ? sponsorRegion(si * 2 + (j - 1) / 2) : null;
+    const bayUv = sponsor ? uvRect(sponsor, 2) : word;
+    const aspect = sponsor ? regionAspect(sponsor) : 6.4;
     if (logo) {
       // logotype centred in the bay at its natural aspect
       const bw = Math.hypot(fB.x - fA.x, fB.z - fA.z);
-      const lw = Math.min(bw * 0.9, ROOF.fascia * 0.82 * 6.4);
+      const lw = Math.min(bw * 0.9, ROOF.fascia * 0.82 * aspect);
       const m0 = (bw - lw) / 2 / bw;
       const m1 = 1 - m0;
       const lerp = (p, q, t) => p.clone().lerp(q, t);
       b.quad(fA, lerp(fA, fB, m0), lerp(fD, fC, m0), fD, ACC.fascia, null, acc);
       b.quad(lerp(fA, fB, m1), fB, fC, lerp(fD, fC, m1), ACC.fascia, null, acc);
-      const y0 = 0.09 / ROOF.fascia;
+      const lh = Math.min(ROOF.fascia * 0.82, lw / aspect);
+      const y0 = (ROOF.fascia - lh) / 2 / ROOF.fascia;
       const y1 = 1 - y0;
-      b.quad(lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y0), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y0), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y1), lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y1), ACC.fascia, null, { uvRect: word });
+      b.quad(lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y0), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y0), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y1), lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y1), sponsor ? 0xffffff : ACC.fascia, null, { uvRect: bayUv });
       b.quad(lerp(fA, fB, m0), lerp(fA, fB, m1), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y0), lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y0), ACC.fascia, null, acc);
       b.quad(lerp(lerp(fA, fB, m0), lerp(fD, fC, m0), y1), lerp(lerp(fA, fB, m1), lerp(fD, fC, m1), y1), lerp(fC, fD, 1 - m1), lerp(fC, fD, 1 - m0), ACC.fascia, null, acc);
     } else {
@@ -1042,6 +1075,7 @@ float todSunF = vSun > 1.0 ? 0.0 : vSun;
 if (todOn()) todSunF = vSun > 1.0 ? 0.0 : todDirect(vSun, vTodP);
 reflectedLight.directDiffuse *= todSunF;
 if (todOn()) reflectedLight.indirectDiffuse *= mix(1.0, todAmb(vTodP), uTod.x);
+reflectedLight.indirectDiffuse *= uShadeLift;
 `;
 const VENUE_TOD_EMISSIVE = /* glsl */ `
 if (todOn() || uTodLed > 0.0) {
@@ -1050,7 +1084,7 @@ if (todOn() || uTodLed > 0.0) {
   totalEmissiveRadiance += diffuseColor.rgb * todE * ((vSun > 2.0 ? uTod.w : uTod.z) - 1.0);
   // lit signage: the logotype rows, the clock, the tunnel header and the camera banner
   vec2 a = vMapUv;
-  float sign = (a.y > 0.783 && a.y < 0.936) || (a.x > 0.25 && a.x < 0.75 && a.y > 0.524 && a.y < 0.726) || (a.x > 0.75 && a.y > 0.36 && a.y < 0.515) ? 1.0 : 0.0;
+  float sign = (a.y > 0.783 && a.y < 0.936) || (a.x > 0.25 && a.x < 0.75 && a.y > 0.524 && a.y < 0.726) || (a.x > 0.75 && a.y > 0.36 && a.y < 0.515) || (a.y > 0.94 && a.x > 0.095) || a.y < 0.068 || (a.x > 0.5 && a.y > 0.068 && a.y < 0.116) ? 1.0 : 0.0;
   totalEmissiveRadiance += diffuseColor.rgb * sign * uTodLed;
 }
 `;
@@ -1082,6 +1116,7 @@ export function createVenueMaterial(atlas, look = null, tod = null, rig = null) 
     uLook: { value: look ? look.fast : new THREE.Vector3(0, 1, 0) },
     ...(tod || todUniforms()),
   };
+  if (!uniforms.uShadeLift) uniforms.uShadeLift = { value: 1 };
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -1183,7 +1218,7 @@ vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying vec3 vTodP;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying float vGloss;\n' + FACE_GLSL + TOD_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform float uShadeLift;\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying vec3 vTodP;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying float vGloss;\n' + FACE_GLSL + TOD_GLSL)
       .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }\nif (vFace > 0.5) diffuseColor.rgb *= facePaint(normalize(vFaceP));')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * max(vSun - 1.0, 0.0);\n' + VENUE_TOD_EMISSIVE)
       .replace('#include <aomap_fragment>', VENUE_TOD_LIGHT + VENUE_GLOSS + '#include <aomap_fragment>')

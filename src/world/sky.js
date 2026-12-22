@@ -55,6 +55,8 @@ uniform float uSunDisc;
 uniform vec3 uDome;
 uniform float uStars;
 uniform float uDither;
+uniform float uSkyline; // (polish pass 2) the city beyond the far end: 1 on, 0 off (the light venue)
+uniform float uNight;
 varying vec3 vDir;
 float starHash(vec3 p) {
   p = fract(p * 0.1031);
@@ -98,6 +100,37 @@ void main() {
     col = mix(col, cloud, dens * 0.93);
     if (uStars > 0.0) col += vec3(0.8, 0.85, 1.0) * (uStars * starField(d) * (1.0 - dens) * smoothstep(0.12, 0.45, h));
   }
+  // (polish pass 2) a city beyond the far end, its towers over the far roof (12-14 degrees up from the
+  // baseline): hazy blue-grey by day (the air between), warm on the sun's side at golden hour, dark with
+  // a few lit windows at night. Edges filtered by the pixel's footprint: no shimmer.
+  if (uSkyline > 0.0 && h > 0.0) {
+    float az = atan(d.x, -d.z);
+    float fz = abs(az + 0.18);
+    if (fz < 1.15) {
+      float x = az * 30.0;
+      float cell = floor(x);
+      float r = starHash(vec3(cell, 3.0, 7.0));
+      float r2 = starHash(vec3(cell, 11.0, 5.0));
+      float wx = fract(x);
+      float pw = fwidth(x);
+      float top = 0.16 + (0.05 + 0.2 * r * r * r) * smoothstep(1.15, 0.35, fz) + 0.03 * r2;
+      // a setback on some towers
+      top -= step(0.62, r2) * step(0.5, wx) * 0.03;
+      float ph = max(fwidth(h), 1e-4);
+      float inB = smoothstep(0.08 - pw, 0.08 + pw, wx) * smoothstep(0.94 + pw, 0.94 - pw, wx) * step(0.3, r);
+      float m = inB * smoothstep(top + ph, top - ph, h) * smoothstep(1.15, 0.9, fz);
+      if (m > 0.0) {
+        vec3 far = mix(horizon, uZenith, 0.42) * vec3(0.8, 0.86, 0.95);
+        vec3 lit = mix(far, uSunColor * 0.75 + horizon * 0.3, 0.35 * smoothstep(0.0, 0.6, d.x * uSunDir.x + d.z * uSunDir.z) * (1.0 - uNight));
+        vec3 bc = mix(lit, horizon, 0.25 * smoothstep(0.18, 0.12, h));
+        // night: dark towers, a scatter of warm windows
+        vec2 wq = vec2(x * 12.0, h * 520.0);
+        float win = step(0.86, starHash(vec3(floor(wq), cell))) * smoothstep(0.42, 0.2, abs(fract(wq.x) - 0.5)) * smoothstep(0.42, 0.2, abs(fract(wq.y) - 0.5));
+        bc = mix(bc, uZenith * 0.42 + vec3(0.012, 0.012, 0.018) + vec3(1.0, 0.8, 0.5) * win * 0.32 * smoothstep(0.003, 0.001, ph), uNight);
+        col = mix(col, bc, m);
+      }
+    }
+  }
   col += uSunColor * smoothstep(0.99955, 0.9998, sd) * uSunDisc;
   col += uDome * exp(-max(h, 0.0) * 5.0);
   gl_FragColor = vec4(col, 1.0);
@@ -135,6 +168,8 @@ export function createSky({ quality = 'high', sunDir } = {}) {
     uDome: { value: new THREE.Color(0x000000) },
     uStars: { value: 0 },
     uDither: { value: 0 },
+    uSkyline: { value: quality === 'low' ? 0 : 1 },
+    uNight: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: vert, fragmentShader: frag, side: THREE.BackSide, depthWrite: false });
   const geo = new THREE.SphereGeometry(150, 32, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
@@ -163,6 +198,7 @@ export function createSky({ quality = 'high', sunDir } = {}) {
       uniforms.uDome.value.set(k.dome);
       uniforms.uStars.value = k.stars * starLevel;
       uniforms.uDither.value = skyDither(k);
+      uniforms.uNight.value = k.stars > 0 ? 1 : 0;
     },
     update(dt) {
       uniforms.uCloudOffset.value.x += dt * 0.0016;

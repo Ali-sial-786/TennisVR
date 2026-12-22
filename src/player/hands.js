@@ -86,7 +86,7 @@ import * as THREE from 'three';
 import { BALL } from '../core/constants.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { paintEmblem } from '../world/branding.js';
-import { addCharShade, DITHER_GLSL } from '../character/charShade.js';
+import { addCharShade, DITHER_GLSL, NOISE_GLSL } from '../character/charShade.js';
 
 // Palm normal in grip space: -X for the right hand, +X for the left.
 export const palmSign = (hand) => (hand === 'left' ? 1 : -1);
@@ -485,13 +485,16 @@ function bandPart() {
 export const FOREARM = Object.freeze({
   cols: 16,
   length: 0.135, // m beyond the band's hem
+  // (polish pass 2: the fade starts later and goes into shade as it goes
+  // - the arm reads as leaving the light, not dissolving - through a fine
+  // noise, not the 4 x 4 grid: see handMaterial)
   profile: Object.freeze([
     [-0.06, 0.8, 1, 0.7],
     [-0.072, 0.83, 1, 0.82],
     [-0.095, 0.9, 1, 0.95],
-    [-0.125, 0.98, 0.85, 1],
-    [-0.165, 1.05, 0.4, 1],
-    [-0.205, 1.1, 0, 1],
+    [-0.14, 1.0, 0.8, 0.9],
+    [-0.175, 1.06, 0.35, 0.72],
+    [-0.205, 1.1, 0, 0.6],
   ]),
 });
 function forearmPart() {
@@ -1447,10 +1450,10 @@ function handMaterial(rig, tone) {
     // vertex colour = paint weights: palm, nail, shade; the band (texture
     // rows below the white skin texels) takes the band colour
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;' + DITHER_GLSL)
+      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;' + DITHER_GLSL + NOISE_GLSL)
       .replace(
         '#include <color_fragment>',
-        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\nif (vColor.a < 0.999 && vColor.a <= tvrDither(gl_FragCoord.xy)) discard;',
+        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\nif (vColor.a < 0.999 && vColor.a <= tvrNoise(gl_FragCoord.xy)) discard;',
       );
     addCharShade(shader); // round 8: the session's shade on your hands (no rim)
   };

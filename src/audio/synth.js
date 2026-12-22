@@ -212,7 +212,7 @@ function addBody(out, rng, f0, f1, glide, tau, amp, attack = 0.0015) {
 // "tok"), a felt crack on hard contact, and a lower body (ball compression
 // and frame) with a short string-bed ring on clean hits.
 export function synthHit(rng, { quality = 'sweet', energy = 0.6, serve = false } = {}) {
-  const n = Math.round(0.16 * SR);
+  const n = Math.round((quality === 'frame' ? 0.24 : 0.16) * SR); // (polish pass 2: the frame's ring needs the room)
   const out = new Float32Array(n);
   const e = clamp(energy, 0, 1);
   const j = () => 1 + 0.05 * rng.sym(); // per-variant spread
@@ -231,6 +231,12 @@ export function synthHit(rng, { quality = 'sweet', energy = 0.6, serve = false }
     biquad(lo, 'lowpass', 700, 0.7);
     mixInto(out, lo, 0.3);
     addBody(out, rng, 240 * j(), 170, 0.01, 0.012, 0.04);
+    // (polish pass 2) the dull clank's short ring: the frame's lowest bending
+    // modes, inharmonic, 25-40 ms, well under the clack (a frame hit reads
+    // at once as "not the strings", never as a bell)
+    const rf = 610 * j();
+    const RR = [1, 1.71, 2.62];
+    for (let i = 0; i < RR.length; i++) addRing(out, rf * RR[i] * (1 + 0.01 * rng.sym()), (0.04 - 0.008 * i) * j(), (0.055 - 0.015 * i) * (0.6 + 0.4 * e), rng.range(0, 6.28));
   } else {
     const strings = quality === 'strings';
     const att = serve ? 0.0005 : strings ? 0.0018 - 0.0006 * e : 0.0012 - 0.0005 * e;
@@ -1051,6 +1057,384 @@ export function* synthRoom(rng, { seconds = 1.3 } = {}) {
     for (let i = 0; i < n; i++) d[i] *= s;
   }
   return out;
+}
+
+// --------------------------------------------------- polish pass 2: feel --
+
+// The body of your own hit (polish pass 2, audio.js hit: played under your
+// contacts only, its level from the impact's speed and how near the sweet
+// spot it was): the ball squashing on the bed and the frame's lowest modes,
+// 200-600 Hz, a ~2.5 ms compression pulse and three noise-excited modes
+// (decay to -40 dB in ~70 ms), low-passed: the "thock" a clean hit has and
+// the pop alone lacks. energy 0..1: a harder hit is a little higher.
+export function synthThock(rng, { energy = 0.6 } = {}) {
+  const n = Math.round(0.11 * SR);
+  const out = new Float32Array(n);
+  const e = clamp(energy, 0, 1);
+  const j = () => 1 + 0.05 * rng.sym();
+  const pl = Math.round((0.0026 - 0.001 * e) * SR);
+  for (let i = 0; i < pl; i++) out[i] += Math.sin((Math.PI * i) / pl) * 0.3;
+  const exc = burst(rng, Math.round(0.008 * SR), 0.0004, 0.0014);
+  const f0 = (290 + 80 * e) * j();
+  const R = [1, 1.62, 2.31];
+  const A = [0.55, 0.36, 0.22];
+  const T = [0.014, 0.01, 0.007];
+  for (let i = 0; i < R.length; i++) addMode(out, exc, f0 * R[i] * j(), T[i] * j(), A[i]);
+  addBody(out, rng, f0 * 1.06, f0 * 0.93, 0.01, 0.013, 0.3, 0.0012);
+  biquad(out, 'lowpass', 1500, 0.7);
+  biquad(out, 'highpass', 110, 0.7);
+  dcBlock(out);
+  tailFade(out, 8);
+  return normPeak([out], 0.9)[0];
+}
+
+// The crack of a flat, hard hit (polish pass 2): the felt and the strings
+// snapping, 2-5 kHz, a 0.15 ms attack, gone in ~15 ms; two stiff string
+// modes give it its edge. Played over the pop of your flat drives and serves.
+export function synthCrack(rng) {
+  const n = Math.round(0.03 * SR);
+  const out = new Float32Array(n);
+  const c = burst(rng, n, 0.00015, 0.0009);
+  biquad(c, 'highpass', 2200, 0.7);
+  biquad(c, 'bandpass', rng.range(3000, 4000), 1.1);
+  biquad(c, 'lowpass', 5200, 0.7);
+  mixInto(out, c, 1);
+  const exc = burst(rng, Math.round(0.003 * SR), 0.0001, 0.0004);
+  addMode(out, exc, rng.range(3300, 4300), 0.0035, 0.35);
+  addMode(out, exc, rng.range(2300, 2900), 0.003, 0.25);
+  dcBlock(out);
+  tailFade(out, 4);
+  return normPeak([out], 0.9)[0];
+}
+
+// A cascade formant voice (polish pass 2): segments [seconds, {F: [f1..f4],
+// B: [b1..b4], voice 0..1, asp 0..1, f0, fric 0..1}] interpolated linearly;
+// a derivative-of-glottal-pulse source with a sharp closure, aspiration,
+// four resonators in series, a frication noise. Shouted calls (the line
+// judges, a fan) are short and loud: high F0, raised F1. Mono at SR.
+function formantVoice(rng, segs, fs = 1) {
+  let total = 0;
+  for (const sg of segs) total += sg[0];
+  const n = Math.round(total * SR);
+  const out = new Float32Array(n);
+  const st = new Float64Array(8);
+  let ph = 0;
+  let t0 = 0;
+  let si = 0;
+  let fricLP = 0;
+  let jit = 0;
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const co = new Float64Array(8);
+  for (let i = 0; i < n; i++) {
+    const t = i / SR;
+    while (si < segs.length - 1 && t >= t0 + segs[si][0]) {
+      t0 += segs[si][0];
+      si++;
+    }
+    const A = segs[si][1];
+    const B = (segs[si + 1] || segs[si])[1];
+    const k = Math.min(1, (t - t0) / segs[si][0]);
+    if ((i & 15) === 0) {
+      for (let f = 0; f < 4; f++) {
+        const F = lerp(A.F[f], B.F[f], k) * fs;
+        const Bw = lerp(A.B[f], B.B[f], k) * fs;
+        const r = Math.exp((-Math.PI * Bw) / SR);
+        co[f * 2] = -2 * r * Math.cos((TAU * F) / SR);
+        co[f * 2 + 1] = r * r;
+      }
+    }
+    if ((i & 15) === 0) jit = 0.7 * jit + 0.3 * rng.sym(); // (a slow pitch jitter: cheaper than a gauss a sample)
+    const f0 = lerp(A.f0, B.f0, k) * (1 + 0.02 * jit);
+    ph += f0 / SR;
+    if (ph >= 1) ph -= 1;
+    const oq = 0.55;
+    const glot = ph < oq ? Math.sin((Math.PI * ph) / oq) * 0.6 : ph < oq + 0.08 ? -Math.sin((Math.PI * (ph - oq)) / 0.08) * 1.6 : 0;
+    const voice = lerp(A.voice, B.voice, k);
+    const asp = lerp(A.asp, B.asp, k);
+    let y = glot * voice * (1 + 0.14 * rng.sym()) + rng.sym() * asp * (ph < oq ? 1 : 0.4);
+    for (let f = 0; f < 4; f++) {
+      const a1 = co[f * 2];
+      const a2 = co[f * 2 + 1];
+      const v = (1 + a1 + a2) * y - a1 * st[f * 2] - a2 * st[f * 2 + 1];
+      st[f * 2 + 1] = st[f * 2];
+      st[f * 2] = v;
+      y = v;
+    }
+    const fr = lerp(A.fric || 0, B.fric || 0, k);
+    if (fr > 0) {
+      const w = rng.sym();
+      fricLP = 0.6 * fricLP + 0.4 * w;
+      y += (w - fricLP) * fr;
+    }
+    out[i] = y;
+  }
+  biquad(out, 'highpass', 90, 0.7);
+  dcBlock(out);
+  return out;
+}
+const VS = (F, B, voice, asp, f0, fric = 0) => ({ F, B, voice, asp, f0, fric });
+
+// A line judge's shouted call (polish pass 2): 'out' ("Out!": a hard onset
+// /a/ gliding to /ʊ/, a stop, the /t/ burst) or 'fault' ("Fault!": /f/,
+// /ɔː/, a dark /l/, the stop and /t/). voice: 0 a lower (male) voice, 1 a
+// higher (female) one: F0 and the vocal tract's size. ~0.45 s, mono.
+export function synthShout(rng, word = 'out', voice = 0) {
+  const p = voice ? 1.55 : 1; // F0
+  const fs = voice ? 1.14 : 1; // formants (a shorter tract)
+  const v = 1 + 0.04 * rng.sym();
+  const P = (f) => f * p * v;
+  const segs =
+    word === 'fault'
+      ? [
+          [0.1, VS([400, 1200, 2500, 3500], [300, 300, 300, 400], 0, 0, P(230), 0.5)],
+          [0.04, VS([620, 950, 2550, 3500], [120, 110, 170, 250], 0.6, 0.08, P(270))],
+          [0.17, VS([600, 900, 2550, 3500], [100, 100, 170, 250], 1, 0.05, P(295))],
+          [0.07, VS([420, 850, 2500, 3400], [100, 120, 200, 250], 0.8, 0.03, P(250))],
+          [0.05, VS([400, 850, 2500, 3400], [200, 200, 300, 300], 0, 0, P(220))],
+          [0.012, VS([400, 1800, 2800, 4200], [300, 300, 300, 300], 0, 0, P(220), 0.9)],
+          [0.05, VS([500, 1800, 2700, 4000], [300, 300, 300, 400], 0, 0.25, P(220), 0.25)],
+        ]
+      : [
+          [0.03, VS([850, 1250, 2650, 3500], [140, 120, 180, 260], 0, 0.1, P(230))],
+          [0.09, VS([880, 1280, 2650, 3500], [110, 110, 170, 250], 1, 0.05, P(285))],
+          [0.16, VS([780, 1200, 2600, 3500], [100, 110, 170, 250], 1, 0.05, P(300))],
+          [0.05, VS([430, 950, 2400, 3400], [90, 110, 170, 250], 0.7, 0.05, P(250))],
+          [0.06, VS([400, 900, 2400, 3400], [200, 200, 300, 300], 0, 0, P(220))],
+          [0.012, VS([400, 1800, 2800, 4200], [300, 300, 300, 300], 0, 0, P(220), 0.9)],
+          [0.05, VS([500, 1800, 2700, 4000], [300, 300, 300, 400], 0, 0.25, P(220), 0.25)],
+          [0.03, VS([500, 1800, 2700, 4000], [300, 300, 300, 400], 0, 0, P(220), 0)],
+        ];
+  const out = formantVoice(rng, segs, fs);
+  biquad(out, 'peaking', 2800, 1.2, 4); // a shout's presence
+  tailFade(out, 12);
+  return normPeak([out], 0.85)[0];
+}
+
+// One person in the stand, isolated (polish pass 2: the living murmur
+// between points), into ONE channel of a stereo pair so that it comes from
+// one stand (audio.js: the left channel is the left stand; the mirrored bus
+// the right): 'clap' (3-6 claps of one pair of hands, slowing), 'cough' (one
+// or two coughs: a glottal burst through the vowel's formants), 'shout' (a
+// distant "come on!": the formant voice, far: dulled). Returns [L, R] with a
+// little of it in R (the stand is wide).
+export function synthStandOne(rng, kind = 'clap', grains = null) {
+  const n = Math.round((kind === 'shout' ? 0.9 : kind === 'cough' ? 0.7 : 1.6) * SR);
+  const m = new Float32Array(n);
+  if (kind === 'clap' && grains && grains.length) {
+    const g = grains[rng.int(grains.length)];
+    const k = 3 + rng.int(4);
+    let t = 0.02;
+    const rate = rng.range(3.2, 4.6);
+    for (let c = 0; c < k; c++) {
+      mixInto(m, g, rng.range(0.7, 1) * (1 - 0.08 * c), Math.round(t * SR));
+      t += (1 / rate) * (1 + 0.05 * rng.gauss()) * (1 + 0.04 * c);
+    }
+    biquad(m, 'lowpass', rng.range(4000, 6500), 0.7); // a few rows away
+  } else if (kind === 'cough') {
+    const k = 1 + rng.int(2);
+    let at = 0.01;
+    for (let c = 0; c < k; c++) {
+      const len = Math.round(rng.range(0.16, 0.24) * SR);
+      const b = new Float32Array(len);
+      const f1 = rng.range(480, 650);
+      const f2 = rng.range(1300, 1700);
+      for (let i = 0; i < len; i++) {
+        const tt = i / SR;
+        const env = (tt < 0.006 ? tt / 0.006 : Math.exp(-(tt - 0.006) / 0.045)) * (1 + 0.4 * Math.exp(-tt / 0.01));
+        b[i] = rng.sym() * env;
+      }
+      const b2 = b.slice();
+      biquad(b, 'bandpass', f1, 2.2);
+      biquad(b2, 'bandpass', f2, 2.5);
+      for (let i = 0; i < len; i++) b[i] = b[i] + 0.6 * b2[i];
+      mixInto(m, b, 1 - 0.3 * c, Math.round(at * SR));
+      at += rng.range(0.22, 0.32);
+    }
+    biquad(m, 'lowpass', 3500, 0.7);
+  } else {
+    // "come on!": /k/ burst, /ʌ/, /m/, /ɒ/, /n/ (a fan, high and keen)
+    const p = rng() < 0.5 ? 1 : 1.5;
+    const f = (x) => x * p * (1 + 0.04 * rng.sym());
+    const voice = formantVoice(rng, [
+      [0.02, VS([400, 1800, 2700, 3600], [300, 300, 300, 400], 0, 0.4, f(220), 0.7)],
+      [0.1, VS([680, 1200, 2600, 3500], [110, 120, 180, 260], 1, 0.06, f(240))],
+      [0.07, VS([300, 1100, 2500, 3400], [80, 200, 300, 300], 0.8, 0.02, f(250))],
+      [0.2, VS([620, 950, 2550, 3500], [100, 110, 170, 250], 1, 0.05, f(300))],
+      [0.12, VS([560, 900, 2500, 3400], [100, 110, 170, 250], 1, 0.05, f(250))],
+      [0.08, VS([300, 1500, 2500, 3400], [80, 250, 300, 300], 0.6, 0.02, f(200))],
+    ], p > 1 ? 1.12 : 1);
+    biquad(voice, 'lowpass', 2600, 0.7); // across the stadium
+    mixInto(m, voice, 1, Math.round(0.02 * SR));
+  }
+  dcBlock(m);
+  tailFade(m, 20);
+  const L = m;
+  const R = new Float32Array(n);
+  mixInto(R, m, 0.18);
+  return normPeak([L, R], 0.7);
+}
+
+// Whoops and whistles over a big cheer (polish pass 2): 4-7 fans, each a
+// rising-then-falling "whoo!" (the formant voice on /u/ gliding to /ʊ/ with
+// its pitch swept up an octave and back) or a two-finger whistle (a pure
+// 2-3.2 kHz tone with a slide), at their own moments in a ~2 s window,
+// panned across the stand. Returns [L, R].
+export function* synthWhoops(rng) {
+  const n = Math.round(2.4 * SR);
+  const L = new Float32Array(n);
+  const R = new Float32Array(n);
+  const k = 4 + rng.int(4);
+  for (let q = 0; q < k; q++) {
+    const at = Math.round(rng.range(0, 1.4) * SR);
+    let d;
+    if (rng() < 0.3) {
+      const len = Math.round(rng.range(0.35, 0.7) * SR);
+      d = new Float32Array(len);
+      const fA = rng.range(2000, 2600);
+      const fB = fA * rng.range(1.1, 1.3);
+      let ph = 0;
+      for (let i = 0; i < len; i++) {
+        const u = i / len;
+        const f = u < 0.3 ? fA + (fB - fA) * (u / 0.3) : fB - (fB - fA) * 0.4 * ((u - 0.3) / 0.7);
+        ph += (TAU * f * (1 + 0.004 * Math.sin(i * 0.002))) / SR;
+        const env = Math.min(1, u / 0.06) * Math.min(1, (1 - u) / 0.12);
+        d[i] = Math.sin(ph) * env * 0.5;
+      }
+    } else {
+      const p = rng() < 0.5 ? 1 : 1.6;
+      const f0 = rng.range(170, 230) * p;
+      d = formantVoice(rng, [
+        [0.05, VS([320, 800, 2300, 3300], [100, 120, 200, 300], 0.4, 0.15, f0)],
+        [0.22, VS([330, 850, 2350, 3300], [90, 110, 170, 260], 1, 0.06, f0 * 1.9)],
+        [0.22, VS([400, 1000, 2400, 3400], [90, 110, 170, 260], 1, 0.05, f0 * 2.1)],
+        [0.12, VS([420, 1000, 2400, 3400], [120, 130, 200, 300], 0.3, 0.08, f0 * 1.4)],
+      ], p > 1 ? 1.12 : 1);
+      tailFade(d, 30);
+    }
+    const pan = clamp(0.5 + 0.45 * rng.sym(), 0, 1);
+    const lvl = rng.range(0.5, 1) / (peakOf(d) || 1);
+    mixInto(L, d, Math.cos(pan * Math.PI * 0.5) * lvl, at);
+    mixInto(R, d, Math.sin(pan * Math.PI * 0.5) * lvl, at);
+    yield;
+  }
+  for (const c of [L, R]) {
+    biquad(c, 'lowpass', 5500, 0.7);
+    dcBlock(c);
+    tailFade(c, 60);
+  }
+  return normPeak([L, R], 0.7);
+}
+
+// Rhythmic clapping at the end of a set or match (polish pass 2): `people`
+// clappers who start out of step and lock onto a common beat (~2.3 Hz) over
+// a few seconds, each with their own hands, place and timing scatter that
+// shrinks as the stadium falls into step. Returns [L, R] (a generator).
+export function* synthRhythm(rng, grains, { seconds = 6, people = 260, bpm = 138 } = {}) {
+  const n = Math.round(seconds * SR);
+  const L = new Float32Array(n);
+  const R = new Float32Array(n);
+  const beat = 60 / bpm;
+  const G = grains.length;
+  const glen = grains[0].length;
+  for (let p = 0; p < people; p++) {
+    const dist = 4 + 56 * Math.sqrt(rng());
+    const lvl = (1 / (1 + dist / 9)) * rng.range(0.6, 1.2);
+    const pan = clamp(0.5 + 0.42 * rng.sym(), 0, 1);
+    const gl = Math.cos(pan * Math.PI * 0.5) * lvl;
+    const gr = Math.sin(pan * Math.PI * 0.5) * lvl;
+    const g = grains[rng.int(G)];
+    const join = rng.range(0, 1.6); // when this person joins in
+    const lag = dist / 343; // the far stand's claps arrive later
+    for (let b = Math.ceil(join / beat); b * beat < seconds; b++) {
+      const u = Math.min(1, (b * beat) / 3.5); // locking in over ~3.5 s
+      const sd = 0.045 * (1 - u) + 0.012;
+      const t = b * beat + lag + sd * rng.gauss();
+      const at = Math.round(t * SR);
+      if (at < 0 || at >= n) continue;
+      const a = rng.range(0.75, 1.1) * Math.min(1, 0.6 + 0.2 * (b * beat - join));
+      const m = Math.min(glen, n - at);
+      for (let i = 0; i < m; i++) {
+        L[at + i] += g[i] * a * gl;
+        R[at + i] += g[i] * a * gr;
+      }
+    }
+    if (p % 30 === 29) yield;
+  }
+  for (const d of [L, R]) {
+    biquad(d, 'lowpass', 5200, 0.6);
+    dcBlock(d);
+  }
+  yield;
+  scale([L, R], 0.1 / (rmsOf(L, R) || 1));
+  softCeil([L, R], 0.7);
+  // a fade in from the first claps and out at the end
+  const fi = Math.round(0.6 * SR);
+  for (let i = 0; i < fi; i++) {
+    L[i] *= i / fi;
+    R[i] *= i / fi;
+  }
+  tailFade(L, 600);
+  tailFade(R, 600);
+  return [L, R];
+}
+
+// A soft mallet sting (polish pass 2: a point won or lost, a game, a set, a
+// match): `notes` (Hz) `gap` s apart, each a struck bar (the fundamental,
+// its 4th and 10th partials, a 3 ms attack, `tau` s decay); bright 0..1
+// gives the upper partials. Quiet, under the umpire; mono.
+export function synthSting(rng, notes = [659.3, 830.6], { gap = 0.09, tau = 0.3, bright = 0.3 } = {}) {
+  const n = Math.round((gap * (notes.length - 1) + tau * 5) * SR);
+  const out = new Float32Array(n);
+  const parts = [1, 3.93, 9.5];
+  const amps = [1, 0.35 * bright + 0.05, 0.12 * bright];
+  const taus = [tau, tau * 0.35, tau * 0.12];
+  for (let k = 0; k < notes.length; k++) {
+    const at = Math.round(k * gap * SR);
+    for (let p = 0; p < parts.length; p++) {
+      const sub = new Float32Array(n - at);
+      addRing(sub, notes[k] * parts[p] * (1 + 0.002 * rng.sym()), taus[p], amps[p] * (k === notes.length - 1 ? 1 : 0.85), rng.range(0, 1));
+      mixInto(out, sub, 1, at);
+    }
+  }
+  dcBlock(out);
+  tailFade(out, 30);
+  return normPeak([out], 0.8)[0];
+}
+
+// Easy's floating toss (polish pass 2): a soft rising tone while it goes up
+// (a sine and a quiet octave, 440 -> 660 Hz over `seconds`, eased in and
+// held), cut by the "now" tick as it reaches the window (audio.js floatNow).
+export function synthRise(rng, seconds = 0.6) {
+  const n = Math.round(seconds * SR);
+  const out = new Float32Array(n);
+  let ph = rng() * 6.28;
+  const f0 = 440 * (1 + 0.01 * rng.sym());
+  for (let i = 0; i < n; i++) {
+    const u = i / n;
+    const f = f0 * Math.pow(1.5, u);
+    ph += (TAU * f) / SR;
+    const env = Math.min(1, u / 0.25) * (u > 0.92 ? (1 - u) / 0.08 : 1);
+    out[i] = (Math.sin(ph) + 0.12 * Math.sin(2 * ph)) * env * (0.6 + 0.4 * u);
+  }
+  return normPeak([out], 0.8)[0];
+}
+
+// The menu's sounds (polish pass 2), one family: 'back' (two soft falling
+// clicks), 'toggle' (a short bright blip a fifth up). The hover tick and the
+// select are synthClick's.
+export function synthUi(rng, kind = 'back') {
+  const n = Math.round(0.09 * SR);
+  const out = new Float32Array(n);
+  const exc = burst(rng, Math.round(0.002 * SR), 0.0002, 0.0004);
+  if (kind === 'toggle') {
+    addMode(out, exc, 1568, 0.012, 0.6);
+    addMode(out, exc, 2349, 0.008, 0.3, Math.round(0.035 * SR));
+  } else {
+    addMode(out, exc, 1250, 0.01, 0.6);
+    addMode(out, exc, 940, 0.012, 0.5, Math.round(0.04 * SR));
+  }
+  tailFade(out, 6);
+  return normPeak([out], 0.9)[0];
 }
 
 // --------------------------------------------------------------- analysis --

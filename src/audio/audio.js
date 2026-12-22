@@ -95,6 +95,15 @@ import {
   synthVocal,
   synthMurmur,
   synthRoom,
+  synthThock,
+  synthCrack,
+  synthShout,
+  synthStandOne,
+  synthWhoops,
+  synthRhythm,
+  synthSting,
+  synthRise,
+  synthUi,
 } from './synth.js';
 import { UmpireVoice, callKind } from './speech.js';
 
@@ -149,6 +158,24 @@ const LEVEL = { sfx: 0.93, crowd: 0.42, umpire: 0.5, room: 0.62, crowdSend: 0.12
 // the venue's convolution (LEVEL.paSend into the room); PA_BED.gain on it.
 export const PA_AT = Object.freeze({ x: -4, y: 14, z: -3 });
 export const PA_BED = Object.freeze({ gain: 0.7, seconds: 0.6 });
+// (polish pass 2) the murmur hushed before a serve (level), deeper before a set or match point (deep), and
+// how far a long rally's tension lifts it (tense); the whole crowd while the menu is open (MENU_DUCK)
+export const HUSH = Object.freeze({ level: 0.25, deep: 0.12, tense: 0.62 });
+export const MENU_DUCK = 0.35;
+const STING_GAIN = Object.freeze({ won: 0.2, lost: 0.13, game: 0.24, set: 0.28, match: 0.3 });
+
+// (polish pass 2) your own contact, layered (hit(): a person's hit, e.human):
+// under the pop, the body ("thock", 200-600 Hz) at `thock` x the hit's gain,
+// scaled by how clean it was (sweet 1, strings 0.55, frame and a rescued
+// near miss none / faint, less off-centre) and by its speed; over it, for a
+// flat (spin under `flatSpin` rad/s) hard (from `hardFrom` m/s, full
+// `hardSpan` later) clean hit, the crack at `crack`. A mishit keeps the
+// frame's clank (and its new short ring) alone: you hear at once which it was.
+// Levels set from offline renders (docs/dev/STATUS.md "Polish pass 2").
+export const OWN_HIT = Object.freeze({ thock: 0.22, crack: 0.6, flatSpin: 160, hardFrom: 24, hardSpan: 14 });
+// (polish pass 2) the line judges' shouts: level on the umpire bus (from the judge's chair, through an
+// equal-power spatial voice, never an HRTF one)
+export const SHOUT = Object.freeze({ gain: 1.2, headY: 1.25, send: 0.15 }); // (send: x roomSend(distance), the judge's room)
 
 // --------------------------------------------------------- event levels --
 
@@ -267,6 +294,7 @@ const TARGET_CHIMES = [
   [1396.9, 1760, 2093, 2637],
 ];
 const BOUNCE_TIERS = [0.25, 0.8];
+const GRAINS_LAST = 'applause.rhythm'; // the clap grains are dropped once this, the last job that uses them, is done
 function jobList(seed) {
   const jobs = [];
   const add = (name, make) => jobs.push({ name, make, seed: (seed * 7919 + jobs.length * 104729) >>> 0 });
@@ -320,6 +348,40 @@ function jobList(seed) {
   add('effort', variants(5, (r) => synthExhale(r)));
   // the ball machine's "out" (round 6 review): a soft falling third, under the target's chime
   add('chime.out', (r) => synthChime(r, [587.3, 466.2], 0.11));
+  // ---- polish pass 2 (added after every older job: their seeds stay the same) ----
+  // your own contact's layers (hit(): a human's hit): the body ("thock") by impact tier, the flat hard hit's crack
+  [0.35, 0.85].forEach((e, t) => add(`hit.thock.${t}`, variants(4, (r) => synthThock(r, { energy: e }))));
+  add('hit.crack', variants(4, (r) => synthCrack(r)));
+  // the line judges' shouts (two voices each: a lower and a higher one)
+  add('shout.out', variants(4, (r, i) => synthShout(r, 'out', i % 2)));
+  add('shout.fault', variants(4, (r, i) => synthShout(r, 'fault', i % 2)));
+  // the umpire's non-speech patterns (no voice, or the voice off): a score, a let
+  add('chime.score', (r) => synthChime(r, [659.3], 0)); // E5: one soft note after the mic's click
+  add('chime.let', (r) => synthChime(r, [1174.7, 1174.7], 0.12)); // D6 twice, quick: the net-cord sensor's
+  add('chime.rise', (r) => synthRise(r, 0.6)); // Easy's floating toss going up
+  add('clickBack', (r) => synthUi(r, 'back'));
+  add('clickToggle', (r) => synthUi(r, 'toggle'));
+  // the point's sting (UI bus): won (a rising third), lost (a falling minor third), game (a fifth), set (an octave), match (octave and fifth)
+  add('sting.won', (r) => synthSting(r, [659.3, 830.6], { gap: 0.085, tau: 0.22, bright: 0.35 }));
+  add('sting.lost', (r) => synthSting(r, [523.3, 440], { gap: 0.11, tau: 0.2, bright: 0.1 }));
+  add('sting.game', (r) => synthSting(r, [523.3, 784], { gap: 0.1, tau: 0.35, bright: 0.4 }));
+  add('sting.set', (r) => synthSting(r, [523.3, 1046.5], { gap: 0.12, tau: 0.5, bright: 0.5 }));
+  add('sting.match', (r) => synthSting(r, [392, 1174.7], { gap: 0.14, tau: 0.7, bright: 0.6 }));
+  // the living stands (crowdDirector.js): one person at a time, from one stand; whoops; rhythmic clapping
+  add('stand.clap', function* (r, store) {
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      out.push(synthStandOne(r, 'clap', store.grains));
+      yield;
+    }
+    return out;
+  });
+  add('stand.cough', variants(3, (r) => synthStandOne(r, 'cough')));
+  add('stand.shout', variants(3, (r) => synthStandOne(r, 'shout')));
+  add('vocal.whoops', function* (r) {
+    return [yield* synthWhoops(r), yield* synthWhoops(r), yield* synthWhoops(r)];
+  });
+  add('applause.rhythm', (r, store) => synthRhythm(r, store.grains));
   // (added last, so every other job keeps its seed; the order below is the work's)
   // what a rally needs first (round 6 review: ESSENTIAL): its banks are made
   // before the Enter VR button exists (main.js), the rest in idle time
@@ -382,6 +444,18 @@ export class GameAudio {
     // sounds (the rest came from the pool); playing: sources started and not yet ended
     this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '', steps: 0, gainsMade: 0, playing: 0, steals: 0, shadeUpdates: 0 };
     this._shadeAt = -1; // (round 9 final) the stands' front / back shade: last set at (ctx time)
+    // (polish pass 2) the hush's level now (0: not hushed), the tension's target, the menu's fade, the
+    // last crowd plan's signature, the rising tone's source, a plan's picked buffers (reused)
+    this._hushed = 0;
+    this._tension = 0;
+    this._menuOpen = false;
+    this._lastPlan = '';
+    this._rise = null;
+    this._planBufs = [null, null, null, null, null, null];
+    this._bufIds = new WeakMap();
+    this._bufN = 0;
+    this.stats.planFlips = 0;
+    this.stats.shouts = 0;
     this._gains = []; // the gain pool (releaseSource refills it)
     const auto = prepare ?? (typeof window !== 'undefined' && !this._offline);
     if (auto) this._scheduleIdle();
@@ -467,6 +541,7 @@ export class GameAudio {
     else {
       this.umpire.gain.setTargetAtTime(LEVEL.umpire * this.mix.voice, t, 0.03);
       if (this.pa) this.pa.gain.setTargetAtTime(LEVEL.pa * this.mix.voice, t, 0.03);
+      if (this.judge) this.judge.gain.setTargetAtTime(LEVEL.umpire * this.mix.voice, t, 0.03);
     }
   }
 
@@ -596,6 +671,19 @@ export class GameAudio {
     if (off > 0.25) {
       const f = this._pick('hit.frame.0');
       if (f) this._play(f, t + lead, gain * 0.3 * off, 1.08 + 0.03 * r.sym(), out);
+    }
+    // (polish pass 2) your own contact, layered: the body and, flat and hard, the crack (OWN_HIT)
+    if (e.human === true) {
+      const clean = (qual === 'sweet' ? 1 : qual === 'strings' ? 0.55 : 0) * (1 - 0.6 * off) * (rescued ? 0.35 : 1) * (volley ? 0.8 : 1);
+      if (clean > 0.05) {
+        const th = this._pick(`hit.thock.${energy < 0.5 ? 0 : 1}`);
+        if (th) this._play(th, t + lead, gain * OWN_HIT.thock * clean * (0.55 + 0.45 * energy), 1 + 0.02 * r.sym(), out);
+      }
+      const flat = qual === 'sweet' && !rescued ? clamp((speed - OWN_HIT.hardFrom) / OWN_HIT.hardSpan, 0, 1) * clamp(1 - spin / OWN_HIT.flatSpin, 0, 1) * (1 - off) : 0;
+      if (flat > 0.1) {
+        const c = this._pick('hit.crack');
+        if (c) this._play(c, t + lead, gain * OWN_HIT.crack * flat, 1 + 0.03 * r.sym(), out);
+      }
     }
     // the CPU player's breath on a big shot: an unvoiced "hhuh" from the
     // contact, starting just as the ball leaves (no grunt)
@@ -777,13 +865,15 @@ export class GameAudio {
   // Hush the murmur before a serve. It comes back with the next reaction,
   // unhush(), or after `seconds`.
   // A held score call is spoken now: the next point is about to start.
-  hush(seconds = 12) {
+  // (polish pass 2) deep: a set or match point's serve, the stadium holds its breath (HUSH.deep)
+  hush(seconds = 12, deep = false) {
     this.flushHeld();
     const t = this._now();
     if (t < 0) return;
+    this._hushed = deep ? HUSH.deep : HUSH.level;
     for (const n of [this.ambientDuck, this.ambientSwap]) {
       n.gain.cancelScheduledValues(t);
-      n.gain.setTargetAtTime(0.25, t, 0.6);
+      n.gain.setTargetAtTime(this._hushed, t, deep ? 0.35 : 0.6);
     }
     clearTimeout(this._hushTimer);
     if (!this._offline && seconds > 0) this._hushTimer = setTimeout(() => this.unhush(), seconds * 1000);
@@ -793,10 +883,156 @@ export class GameAudio {
     if (!this.ctx) return;
     const t = at ?? this.ctx.currentTime;
     clearTimeout(this._hushTimer);
+    this._hushed = 0;
     for (const n of [this.ambientDuck, this.ambientSwap]) {
       n.gain.cancelScheduledValues(t);
       n.gain.setTargetAtTime(1, t, 0.5);
     }
+  }
+
+  // (polish pass 2) The rally's tension (crowdDirector.js shot): the hushed
+  // murmur rises toward HUSH.tense as a long rally goes on (0 .. 1); nothing
+  // while the murmur is not hushed. A parameter move, nothing built.
+  tension(level) {
+    if (!this.ctx || !this._hushed) return;
+    const t = this.ctx.currentTime;
+    const k = clamp(num(level, 0), 0, 1);
+    const target = this._hushed + (HUSH.tense - this._hushed) * k;
+    if (Math.abs(target - this._tension) < 0.01) return;
+    this._tension = target;
+    for (const n of [this.ambientDuck, this.ambientSwap]) n.gain.setTargetAtTime(target, t, 0.8);
+  }
+
+  // (polish pass 2) The menu is open: the whole crowd (the murmur and any
+  // reaction) eases down to MENU_DUCK, and back up when it closes.
+  menuAmbience(open) {
+    if (!this.ctx || !this.crowdMenu || this._menuOpen === !!open) return;
+    this._menuOpen = !!open;
+    this.crowdMenu.gain.setTargetAtTime(open ? MENU_DUCK : 1, this.ctx.currentTime, open ? 0.25 : 0.4);
+  }
+
+  // (polish pass 2) A crowd plan (crowdDirector.js): each layer a buffer of
+  // its bank into the stands (side 0: as synthesised, the left stand first;
+  // 1: mirrored), at its delay (a start time: no timer) and rate. A plan the
+  // same as the last one (its banks' buffers and stands) is played from the
+  // other stands: never the same pattern twice in a row. Returns the number
+  // of sources started.
+  crowdPlan(plan) {
+    const t = this._now();
+    if (t < 0 || !plan || !plan.n) return 0;
+    let sig = '';
+    const pick = this._planBufs;
+    for (let i = 0; i < plan.n; i++) {
+      const L = plan.layers[i];
+      pick[i] = this._pick(L.name);
+      sig += `${L.name}:${pick[i] ? this._bufId(pick[i]) : -1}:${L.side}|`;
+    }
+    const flip = sig === this._lastPlan;
+    if (flip) {
+      sig = '';
+      for (let i = 0; i < plan.n; i++) sig += `${plan.layers[i].name}:${pick[i] ? this._bufId(pick[i]) : -1}:${1 - plan.layers[i].side}|`;
+    }
+    this._lastPlan = sig;
+    this.stats.planFlips += flip ? 1 : 0;
+    let started = 0;
+    const n0 = this.stats.nodes;
+    for (let i = 0; i < plan.n; i++) {
+      const L = plan.layers[i];
+      const buf = pick[i];
+      pick[i] = null;
+      if (!buf) continue;
+      const side = flip ? 1 - L.side : L.side;
+      const at = t + Math.max(0, num(L.delay, 0));
+      this._play(buf, at, num(L.gain, 0.5), num(L.rate, 1), side ? this.crowdSwap : this.crowdBus);
+      const settle = this._settle.get(buf);
+      if (settle !== undefined) this._crowdSettleAt = Math.max(this._crowdSettleAt, at + settle / num(L.rate, 1));
+      started++;
+    }
+    if (started && !/^stand\./.test(plan.layers[0].name)) this.unhush(t + 0.05); // (a reaction brings the murmur back; one person in the stands does not)
+    this.stats.lastEventNodes = this.stats.nodes - n0;
+    return started;
+  }
+
+  // a buffer's index in its bank (the plan's signature)
+  _bufId(b) {
+    let id = this._bufIds.get(b);
+    if (id === undefined) {
+      id = this._bufN++;
+      this._bufIds.set(b, id);
+    }
+    return id;
+  }
+
+  // (polish pass 2) The point's sting on the UI bus: 'won' | 'lost' | 'game' | 'set' | 'match'.
+  sting(kind) {
+    const t = this._now();
+    if (t < 0) return;
+    const b = this.buffers[`sting.${kind}`];
+    if (b) this._play(b, t, STING_GAIN[kind] || 0.2, 1, this.ui);
+  }
+
+  // (polish pass 2) Easy's floating toss: a soft rising tone from the toss
+  // (UI bus: it is right in front of you, no travel time), cut by floatNow()
+  // on the frame the ball reaches the window (with the presenter's tick, the
+  // haptic and the green: the same frame).
+  floatRise() {
+    const t = this._now();
+    if (t < 0) return;
+    this.floatNow();
+    const b = this.buffers['chime.rise'];
+    if (b) this._rise = this._play(b, t, 0.09, 1, this.ui);
+  }
+
+  floatNow() {
+    const s = this._rise;
+    this._rise = null;
+    if (!s || !s._g || !this.ctx) return;
+    const t = Math.max(0, this._now());
+    const g = s._g;
+    g._auto = true;
+    g.gain.setTargetAtTime(0, t, 0.006);
+    try {
+      s.stop(t + 0.04);
+    } catch {
+      /* ended */
+    }
+  }
+
+  // (polish pass 2) The menu's sounds, one soft family: 'hover' (the tick),
+  // 'select', 'back', 'toggle'. Not spatial, the UI bus.
+  menuSound(kind = 'hover') {
+    const t = this._now();
+    if (t < 0) return;
+    const name = kind === 'select' ? 'clickSelect' : kind === 'back' ? 'clickBack' : kind === 'toggle' ? 'clickToggle' : 'click';
+    const buf = this.buffers[name];
+    if (buf) this._play(buf, t, kind === 'hover' ? 0.1 : kind === 'select' ? 0.22 : 0.18, 1, this.ui);
+  }
+
+  // (polish pass 2) A line judge's call ('out' | 'fault'), shouted from the
+  // judge's chair at `position` (world; null: the umpire's): the formant
+  // shout (synth.js synthShout) through the judges' panner, on the umpire's
+  // level; with the umpire's voice off (or no shout synthesised yet) the
+  // electronic line-call beep instead. The crowd ducks under it.
+  lineCall(word = 'out', position = null) {
+    const t = this._now();
+    if (t < 0 || this.volume <= 0 || this.mix.voice <= 0) return;
+    const w = word === 'fault' ? 'fault' : 'out';
+    const buf = this.voiceEnabled ? this._pick(`shout.${w}`) : null;
+    if (!buf) {
+      const b = this.buffers.beep;
+      if (b) this._play(b, t, 0.42, 1, this.umpire);
+      this._duck(0, 0.35);
+      return;
+    }
+    const p = position && Number.isFinite(position.x) ? position : UMPIRE_AT;
+    setPos(this.judgePan, p.x, Number.isFinite(p.y) ? p.y : SHOUT.headY, p.z);
+    const dx = p.x - this._lx;
+    const dz = p.z - this._lz;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    this.judgeSend.gain.value = SHOUT.send * roomSend(d);
+    this._play(buf, t + d / SOUND_SPEED, SHOUT.gain * (1 + 0.06 * this._rng.sym()), 1 + 0.03 * this._rng.sym(), this.judge);
+    this.stats.shouts++;
+    this._duck(d / SOUND_SPEED, 0.45);
   }
 
   // ---------------------------------------------------------------- voice --
@@ -807,11 +1043,20 @@ export class GameAudio {
   // HOLD_MAX, until the crowd's latest reaction has died down (SETTLE_DB
   // under its peak), as a chair umpire does; the next serve's hush()
   // speaks it at once if it is still waiting. The crowd ducks under the call.
-  say(text) {
-    if (!this.voiceEnabled || !text || this.volume <= 0 || this.mix.voice <= 0) return;
+  // (polish pass 2) opts.now: speak at once, the crowd ducking under it (the
+  // presenter's score call starts with its caption, before the serve). With
+  // the umpire's voice turned off the call is still an event you hear: its
+  // non-speech pattern (cue: a chime per kind of call), never silence.
+  say(text, opts = null) {
+    if (!text || this.volume <= 0 || this.mix.voice <= 0) return;
     const kind = callKind(text);
+    if (!this.voiceEnabled) {
+      this._dropHeld();
+      this.cue(kind, text, 0);
+      return;
+    }
     this._dropHeld();
-    const wait = kind === 'line' || !this.ctx ? 0 : Math.min(HOLD_MAX, this._crowdSettleAt - this.ctx.currentTime);
+    const wait = kind === 'line' || !this.ctx || (opts && opts.now) ? 0 : Math.min(HOLD_MAX, this._crowdSettleAt - this.ctx.currentTime);
     if (wait > 0.08) {
       if (this._offline) return this._sayNow(text, kind, wait); // offline: the cue is scheduled ahead
       const held = { text, kind, timer: null };
@@ -895,18 +1140,19 @@ export class GameAudio {
     const t0 = this._now();
     if (t0 < 0) return;
     const t = t0 + Math.max(0, num(after, 0));
+    // (polish pass 2) a pattern per kind of call: a let is the net-cord sensor's quick double note,
+    // Out / Fault the line-call beep, a score the mic's click and one soft note, a game a ding-dong,
+    // a set a rising third and fifth, the match the arpeggio
     if (kind === 'line') {
-      const short = /^let\b/i.test(String(text));
-      const b = this.buffers[short ? 'beepShort' : 'beep'];
-      if (b) this._play(b, t, 0.42, 1, this.umpire);
+      const isLet = /^let\b/i.test(String(text));
+      const b = isLet ? this.buffers['chime.let'] || this.buffers.beepShort : this.buffers.beep;
+      if (b) this._play(b, t, isLet ? 0.36 : 0.42, 1, this.umpire);
       return;
     }
     const mic = this.buffers.mic;
     if (mic) this._play(mic, t, 0.5, 1, this.umpire);
-    if (kind === 'game' || kind === 'set' || kind === 'match') {
-      const c = this.buffers[`chime.${kind}`];
-      if (c) this._play(c, t + 0.22, 0.42, 1, this.umpire);
-    }
+    const c = this.buffers[`chime.${kind === 'score' ? 'score' : kind}`];
+    if (c) this._play(c, t + 0.22, kind === 'score' ? 0.3 : 0.42, 1, this.umpire);
   }
 
   // ------------------------------------------------------- the synthesis --
@@ -984,20 +1230,20 @@ export class GameAudio {
     let out;
     if (v instanceof Float32Array) out = make([v]);
     else if (name === 'grains') out = null; // only used by the applause synthesis
-    else if (name === 'room' || name === 'murmur' || name === 'applause.big' || /^vocal\./.test(name)) out = make(v); // one stereo buffer
-    else if (name === 'applause.good' || name === 'applause.polite') out = v.map((st) => make(st)); // stereo variants
+    else if (Array.isArray(v[0])) out = v.map((st) => make(st)); // stereo variants (applause, the stands' one-offs, whoops)
+    else if (name === 'room' || name === 'murmur' || name === 'applause.big' || name === 'applause.rhythm' || /^vocal\./.test(name)) out = make(v); // one stereo buffer
     else out = v.map((m) => make([m])); // mono variants
     if (name === 'murmur') this.buffers['murmur.rev'] = make(v.map((d) => d.slice().reverse()));
     if (out && /^applause\.|^vocal\./.test(name)) {
       // how long each crowd reaction takes to die down (held score calls)
-      if (Array.isArray(out)) out.forEach((b, i) => this._settle.set(b, settleSeconds(v[i])));
+      if (Array.isArray(out)) out.forEach((b, i) => this._settle.set(b, settleSeconds(Array.isArray(v[i]) ? v[i] : [v[i]])));
       else this._settle.set(out, settleSeconds(v));
     }
     if (name !== 'grains') delete this.pcm[name];
     if (out) this.buffers[name] = out;
     if (name === 'room' && this.convolver) this._setRoom(out);
     if (name === 'murmur' && this._wantAmbient) this._startAmbient(this.ctx.currentTime);
-    if (name === 'applause.big') delete this.pcm.grains;
+    if (name === GRAINS_LAST) delete this.pcm.grains; // (polish pass 2: the last job that claps)
     this.stats.buffersMs += now() - t0;
   }
 
@@ -1113,7 +1359,9 @@ export class GameAudio {
     this.crowdBus = c.createGain();
     this.crowdBus.gain.value = LEVEL.crowd * this.mix.crowd;
     this.crowdDuck = c.createGain();
-    this.crowdBus.connect(this.crowdDuck);
+    // (polish pass 2) the menu's fade of the whole crowd, before the umpire's duck
+    this.crowdMenu = c.createGain();
+    this.crowdBus.connect(this.crowdMenu).connect(this.crowdDuck);
     const cs = c.createGain();
     cs.gain.value = LEVEL.crowdSend;
     this.crowdDuck.connect(cs).connect(this.roomIn);
@@ -1199,6 +1447,27 @@ export class GameAudio {
     const ps = c.createGain();
     ps.gain.value = LEVEL.paSend;
     this.pa.connect(ps).connect(this.roomIn);
+    // (polish pass 2) the line judges: their shouts from the judge's chair (placed per call), on the umpire's
+    // level, an equal-power panner with distance (never an HRTF voice), a little dulled by the air, and the room
+    this.judge = c.createGain();
+    this.judge.gain.value = LEVEL.umpire * this.mix.voice;
+    const jAir = c.createBiquadFilter();
+    jAir.type = 'lowpass';
+    jAir.frequency.value = 9000;
+    jAir.Q.value = 0.5;
+    const jp = c.createPanner();
+    jp.panningModel = 'equalpower';
+    jp.distanceModel = 'inverse';
+    jp.refDistance = REF_DISTANCE;
+    jp.rolloffFactor = ROLLOFF;
+    jp.maxDistance = 80;
+    setPos(jp, UMPIRE_AT.x, UMPIRE_AT.y, UMPIRE_AT.z);
+    this.judge.connect(jAir).connect(jp).connect(this.master);
+    this.judgePan = jp;
+    const js = c.createGain();
+    js.gain.value = LEVEL.umpireSend;
+    this.judge.connect(js).connect(this.roomIn);
+    this.judgeSend = js; // (its level by the judge's distance, each call)
     this.ui = c.createGain();
     this.ui.gain.value = 0.5;
     this.ui.connect(this.master);
@@ -1285,6 +1554,11 @@ export class GameAudio {
     if (!g) {
       g = c.createGain();
       this.stats.gainsMade++;
+    }
+    if (g._auto) {
+      // (polish pass 2) a pooled gain that was faded (floatNow): its automation goes before reuse
+      if (g.gain.cancelScheduledValues) g.gain.cancelScheduledValues(0);
+      g._auto = false;
     }
     g.gain.value = gain;
     src.connect(g).connect(out);

@@ -17,6 +17,17 @@
 // without a real success ends on the ball machine (slow forehands: "Let's
 // practise a few more first"; a hold of A / X plays the match instead).
 //
+// Polish pass 2 (the right first match): the Easy lesson keeps what it saw
+// of you (lessonResult: every step first time, your serve swings' speed, the
+// rally contact's swing speed, timing and how far Easy brought the ball to
+// your strings). On a first session's lesson the end card asks the caller
+// (actions.firstMatchOffer, main.js; the rule is coach.js
+// firstMatchComfortable) and, for a player who looks comfortable, offers a
+// choice instead of only the match: "Trigger: play the Club opponent", "A /
+// X: start with the Beginner" (`choice` 'up' or 'match'); doing nothing is
+// the Beginner (WARMUP.offerIdle s). Nothing is hidden: main.js uses the
+// opponent for this session only (src/app/sessionChoices.js).
+//
 // The ready step (round 8), before either lesson on a first session, and
 // alone at the start of any session where the racket hand was never chosen
 // (main.js: settings.handChosen): "Pull the trigger of the hand holding your
@@ -174,6 +185,7 @@ export const WARMUP = Object.freeze({
   // the Easy lesson: every step moves on by itself (s); with the read and
   // success pauses the whole lesson is at most ~85 s
   easyIdle: Object.freeze({ serve: 30, rally: 35, done: 12 }),
+  offerIdle: 20, // (polish pass 2) s the end card's first-match choice waits before the Beginner's match starts by itself
   ghost: 0.18, // opacity while a ball is live
 });
 export const WARMUP_STEPS = Object.freeze(['welcome', 'move', 'turn', 'serve', 'forehand', 'backhand', 'done']);
@@ -203,6 +215,12 @@ export function doneChoices(next = '', practise = false) {
   const play = !n || /^your match/i.test(n) ? 'play a match' : n.toLowerCase();
   if (practise) return ['Trigger: ball machine, slow forehands', `Hold A / X: ${play}`];
   return [`Trigger: ${play}`, 'Hold A / X: ball machine practice'];
+}
+
+// (polish pass 2) The end card's choice for a player who looks comfortable
+// (offer: {label}): the trigger plays the stronger opponent, A / X the Beginner.
+export function offerChoices(offer) {
+  return [`Trigger: play the ${offer && offer.label ? offer.label : 'Club'} opponent`, 'A / X: start with the Beginner'];
 }
 
 // The ready step's words (round 8). phase: 'hand' | 'confirm' | 'seated'
@@ -258,6 +276,16 @@ export function easyStepText(id, ctx = {}) {
         ],
       };
     case 'done':
+      if (ctx.offer && !ctx.practise) {
+        // (polish pass 2) a player who looks comfortable: the Club opponent, or the Beginner as planned
+        return {
+          title: 'That’s it',
+          key: 'You look comfortable',
+          body: `The Beginner is for learning. The ${ctx.offer.label} opponent plays the ball back.`,
+          choices: offerChoices(ctx.offer),
+          next: ctx.next || '',
+        };
+      }
       if (ctx.practise) {
         return {
           title: 'That’s it',
@@ -483,6 +511,14 @@ export class Warmup {
     this.ctxText = { hand: 'right', assist: 'easy', turnMode: 'snap', next: '', lesson: 'classic' };
     this.paints = 0;
     this.dirty = false;
+    this.offer = null; // (polish pass 2: see start())
+    this.firstSession = false;
+    this.rec = { serves: [], rally: [], swings0: -1, notFirst: 0 };
+    this._game = null;
+    this._lastA = false;
+    this._swingMax = 0;
+    this._serveRec = null;
+    this._serveRecUntil = -1;
     this.completed = []; // ids ticked off this run
     this.passedSteps = []; // ...of them, the ones let go without the real thing (a backhand step of forehands)
     this.skipped = [];
@@ -534,13 +570,22 @@ export class Warmup {
     this.lesson = ctx.lesson === 'easy' || ctx.lesson === 'classic' || ctx.lesson === 'none' ? ctx.lesson : lessonFor(this.ctxText.assist);
     this.ctxText.lesson = this.lesson;
     this.ctxText.practise = false;
+    this.ctxText.offer = null;
     const lessonSteps = this.lesson === 'easy' ? EASY_STEPS : this.lesson === 'none' ? [] : WARMUP_STEPS;
     this.steps = ctx.ready || this.lesson === 'none' ? [READY_STEP, ...lessonSteps] : lessonSteps;
     this.readyHand = '';
     this.seated = null;
     this.eye = 0;
     this.practise = false;
-    this.choice = 'match'; // what the end card leads to: 'match' or 'drill' (the trigger: 'match', or 'drill' when it says practise first; A / X held: the other)
+    this.choice = 'match'; // what the end card leads to: 'match' or 'drill' (the trigger: 'match', or 'drill' when it says practise first; A / X held: the other); 'up': the offer's opponent (polish pass 2)
+    this.offer = null; // (polish pass 2) the end card's first-match offer ({level, label}), or null
+    this.firstSession = !!ctx.firstSession; // (polish pass 2) the lesson a first session starts with (main.js): only then the offer
+    this.rec = { serves: [], rally: [], swings0: -1, notFirst: 0 };
+    this._game = null;
+    this._lastA = false;
+    this._swingMax = 0;
+    this._serveRec = null;
+    this._serveRecUntil = -1;
     this._skipT = 0;
     this._skipArmed = false;
     this.skipBar.visible = false;
@@ -575,6 +620,7 @@ export class Warmup {
     // (A / X answers "Playing seated?"; round 8 integration: while it asks for the hand A / X does nothing:
     // a hold skipped the question silently and the hand stayed unchosen)
     if (this.step === READY_STEP) held = false;
+    if (this.step === 'done' && this.offer) held = false; // (polish pass 2: A / X answers the offer, a press is enough)
     if (!held) {
       this._skipT = 0;
       this._skipArmed = true;
@@ -611,8 +657,26 @@ export class Warmup {
   // The game's events this frame (before the presenter consumes them).
   // head: the head's world pose {position, quaternion} (forehand or backhand).
   observe(events, head = null) {
-    if (!this.active || this.phase !== 'try') return;
+    if (!this.active) return;
     const id = this.step;
+    for (let i = 0; i < events.length; i++) if (events[i].type === 'toss' && events[i].by === NEAR) this._swingMax = 0; // (polish pass 2: a serve swing starts)
+    // (polish pass 2) what the lesson saw of your contacts (lessonResult), whatever the step's phase
+    // (a serve's 'serveSpeed' ticks the step off before its 'hit' in the same frame)
+    if (id === 'serve' || id === 'rally' || id === 'forehand' || id === 'backhand') {
+      for (let i = 0; i < events.length; i++) {
+        const e = events[i];
+        if (e.type !== 'hit' || !e.human || e.dead) continue;
+        const a = e.assist;
+        const head = a && Number.isFinite(a.headSpeed) ? a.headSpeed : e.racketSpeed || 0;
+        if (e.serve) {
+          // the serve swing's speed: its fastest moment from the toss to just after the contact (update)
+          this._serveRec = { head: Math.max(head, this._swingMax) };
+          this._serveRecUntil = this.stepTime + 0.25;
+          this.rec.serves.push(this._serveRec);
+        } else this.rec.rally.push({ head, snap: a && (a.kind === 'rescue' || a.converted) ? 1 : a ? a.snap || 0 : 0 });
+      }
+    }
+    if (this.phase !== 'try') return;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
       if ((e.type === 'toss' && e.by === NEAR) || (e.type === 'hit' && e.human)) this._lastActive = this.stepTime; // (trying: round 8)
@@ -640,17 +704,24 @@ export class Warmup {
   update(dt, f) {
     if (!this.active) return;
     const game = f.game;
+    if (game && game !== this._game) {
+      this._game = game;
+      if (game.coach) this.rec.swings0 = game.coach.swings; // (polish pass 2: the swings from here are the lesson's)
+    }
     this.stepTime += dt;
     this.phaseTime += dt;
     const id = this.step;
     this._safe = isSafe(game);
     // (round 8) a swing is trying too: the racket head fast relative to your body (being carried is not a swing)
     const rk = game && game.racket;
-    if (rk && rk.valid && this.phase === 'try') {
+    if (rk && rk.valid) {
       let sp = 0;
       if (rk.bodyHeadVelocity) sp = rk.bodyHeadVelocity(_sw).length();
       else sp = rk.headSpeed || 0;
-      if (sp >= WARMUP.swingSpeed) this._lastActive = this.stepTime;
+      if (sp >= WARMUP.swingSpeed && this.phase === 'try') this._lastActive = this.stepTime;
+      // (polish pass 2) the serve swing's fastest moment (lessonResult)
+      if (sp > this._swingMax) this._swingMax = sp;
+      if (this._serveRec && this.stepTime <= this._serveRecUntil && sp > this._serveRec.head) this._serveRec.head = sp;
     }
     // a ball step is done: the practice partner ends the rally kindly (it lets your next ball go:
     // game.windDown), so the next step never waits for a long rally to end (round 7 review)
@@ -663,7 +734,16 @@ export class Warmup {
       else if (this.lesson === 'easy') {
         // Easy: a step moves on by itself only while you are not trying (round 8: a toss or a swing in the last activeS s)
         const idle = this.stepTime - this._lastActive > WARMUP.activeS;
-        if (id === 'done') {
+        if (id === 'done' && this.offer) {
+          // (polish pass 2) the offer: the trigger plays the stronger opponent; A / X, or nothing, the Beginner
+          if (f.trigger && !this._lastTrigger && this.stepTime > 0.6) {
+            this.choice = 'up';
+            this._next();
+          } else if ((f.aPressed && !this._lastA && this.stepTime > 0.6) || this.stepTime > WARMUP.offerIdle) {
+            this.choice = 'match';
+            this._next();
+          }
+        } else if (id === 'done') {
           if ((f.trigger && !this._lastTrigger && this.stepTime > 0.6) || this.stepTime > WARMUP.easyIdle.done) this._next();
         } else if (this.stepTime > WARMUP.easyIdle[id] && idle) this._pass('time');
         else if (this.stepTime > WARMUP.easyIdle[id] * 0.5 && !this._tipTime && idle) this._tip();
@@ -699,6 +779,7 @@ export class Warmup {
       this._next();
     }
     this._lastTrigger = !!f.trigger;
+    this._lastA = !!f.aPressed;
     if (!this.active) return;
 
     // repaint only at a safe moment (no upload in a rally)
@@ -727,6 +808,7 @@ export class Warmup {
     this._anchored = false;
     this._hitThisBall = false;
     this._woundDown = false;
+    this._serveRec = null; // (polish pass 2: a new step's clock)
     this.tipIndex = 0;
     this.offerSkip = false;
     this._lastActive = -1e9;
@@ -738,6 +820,10 @@ export class Warmup {
       this.practise = this.notDone.length > 0;
       this.ctxText.practise = this.practise;
       this.choice = this.practise ? 'drill' : 'match';
+      // (polish pass 2) a first session's Easy lesson, passed: may the end card offer a stronger first opponent?
+      this.offer = null;
+      if (!this.practise && this.lesson === 'easy' && this.firstSession && this.actions.firstMatchOffer) this.offer = this.actions.firstMatchOffer(this.lessonResult()) || null;
+      this.ctxText.offer = this.offer;
     }
     if (MODE_OF[id]) this.actions.setMode?.(MODE_OF[id]);
     if (id === 'forehand') this.actions.feedSide?.(1);
@@ -798,6 +884,7 @@ export class Warmup {
     this.phase = 'success';
     this.phaseTime = 0;
     this.detail = detail;
+    if (this.fails > 0 || this.passed) this.rec.notFirst++; // (polish pass 2: not first time)
     this.completed.push(this.step);
     if (this.passed) this.passedSteps.push(this.step);
     this.dirty = true;
@@ -838,6 +925,19 @@ export class Warmup {
       return;
     }
     this._tip();
+  }
+
+  // (polish pass 2) What the lesson saw of you (coach.js firstMatchComfortable):
+  // {firstTime, serves: [{head}], rally: [{head, snap}], swings: [{err, peak}]}.
+  // Allocates (once, at the end card).
+  lessonResult() {
+    const c = this._game && this._game.coach;
+    return {
+      firstTime: this.rec.notFirst === 0 && this.notDone.length === 0 && this.skipped.length === 0,
+      serves: this.rec.serves.slice(),
+      rally: this.rec.rally.slice(),
+      swings: c && c.swingsSince && this.rec.swings0 >= 0 ? c.swingsSince(this.rec.swings0) : [],
+    };
   }
 
   // Which stroke a hit was: +1 forehand, -1 backhand. The racket face that

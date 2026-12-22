@@ -93,6 +93,7 @@ const day = {
     bounce: 1, // the self-lit roof undersides and structure (stadium.js BOUNCE)
     lamp: 1, // the floodlight lenses
     led: 0, // the fascia signage, the clock and the banners lit from inside
+    lift: 1.3, // (polish pass 2) the bounce into the stands' and the roof's shade (todUniforms.js uShadeLift)
   },
   // golden hour's half-space: [ground dir x, z, tan(elevation), u0]
   plane: Object.freeze([0, 0, 0, 0]),
@@ -106,7 +107,7 @@ const day = {
   // the ball's own light (ballView.js): its emissive floor, and Easy's "swing
   // now" green (the emissive colour it turns to; kept clear of the drill's lit
   // lime targets under each session's light)
-  ball: { emissive: 0.32, cue: Object.freeze([0.28, 1, 0.55]) },
+  ball: { emissive: 0.32, cue: Object.freeze([0.28, 1, 0.55]), rim: 1 },
   // the emissive boards (presenter's scoreboard and speed display): a factor on their colour
   boards: 1,
   // the floodlights' glow sprites (glow.js): 0 = not drawn
@@ -128,11 +129,11 @@ const golden = {
     dome: 0x000000,
     stars: 0,
   },
-  venue: { haze: 0xd8c2b4, hazeRange: Object.freeze([28, 95, 0.17]), night: 0, plane: 1, bounce: 0.82, lamp: 1.6, led: 0.12 },
+  venue: { haze: 0xd8c2b4, hazeRange: Object.freeze([28, 95, 0.17]), night: 0, plane: 1, bounce: 0.82, lamp: 1.6, led: 0.12, lift: 1.45 },
   plane: GOLDEN_PLANE,
   sheen: 1.15,
   shadow: { dir: null, perM: null, stretch: null, opacity: 0.9, cross: false },
-  ball: { emissive: 0.36, cue: Object.freeze([0.1, 1, 0.68]) }, // (a bluer green: the warm sun adds red)
+  ball: { emissive: 0.36, cue: Object.freeze([0.1, 1, 0.68]), rim: 1 }, // (a bluer green: the warm sun adds red)
   boards: 1,
   glow: 0,
 };
@@ -152,11 +153,11 @@ const night = {
     dome: 0x2c2620,
     stars: 1,
   },
-  venue: { haze: 0x171c28, hazeRange: Object.freeze([24, 80, 0.32]), night: 1, plane: 0, bounce: 0.32, lamp: 4.0, led: 0.85 },
+  venue: { haze: 0x171c28, hazeRange: Object.freeze([24, 80, 0.32]), night: 1, plane: 0, bounce: 0.32, lamp: 4.0, led: 0.85, lift: 1.15 },
   plane: Object.freeze([0, 0, 0, 0]),
   sheen: 0.85,
   shadow: { dir: Object.freeze([0, 0]), perM: 0, stretch: 1, opacity: 0.8, cross: true },
-  ball: { emissive: 0.42, cue: Object.freeze([0.28, 1, 0.55]) },
+  ball: { emissive: 0.42, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7 },
   boards: 0.88,
   glow: 1,
 };

@@ -264,6 +264,8 @@ export const POPULATION = Object.freeze([
   // skilled references
   N('club player (sloppy)', 'skilled', {}, { kind: 'sloppy' }),
   N('skilled (robot)', 'skilled', {}, { kind: 'robot' }),
+  // (polish pass 2) a sporty first-timer: good timing, a good eye, full swings at every ball and serve
+  N('able first-timer', 'skilled', { timingSd: 0.06, wild: 0, contactSd: 0.12, swing: [10, 15], serveSwing: [10, 15] }),
 ]);
 
 // ------------------------------------------------------------- the session
@@ -275,7 +277,10 @@ export const POPULATION = Object.freeze([
 // onPresenter(presenter),
 // serveGate (true: the CPU's serve waits as in the headset, game.js SERVE_GATE),
 // prepare(game) (round 9 final: after the game is built, e.g. a coach's
-// history), onFrame(game) (before each frame's step), drillPattern, drillSpeed}
+// history), onFrame(game) (before each frame's step), drillPattern, drillSpeed,
+// offer (polish pass 2: the lesson is a first session's and its end card may
+// offer a stronger opponent: actions.firstMatchOffer, e.g. main.js's rule),
+// offerAnswer ('trigger' (default): take it, 'a': the Beginner, 'none': wait)}
 // The runtime (TennisGame, HumanShell, Warmup, Presenter) is passed in (rt)
 // so that the caller installs the fake DOM first.
 export function playSession(spec, rt, opts = {}) {
@@ -329,6 +334,7 @@ export function playSession(spec, rt, opts = {}) {
       setHand,
       setStance: (st) => shell.applySettings({ stance: st }),
       finish() {},
+      ...(opts.offer ? { firstMatchOffer: opts.offer } : {}),
     },
   });
   const f = { game, head: null, rigYaw: 0, spawning: false, trigger: false, triggerHand: null, aPressed: false, eye: standHeight, camera: cam };
@@ -351,6 +357,7 @@ export function playSession(spec, rt, opts = {}) {
   let drillFeeds = 0;
   let drillDone = false;
   let lessonPractise = false;
+  let lessonOffer = null;
   const drillBalls = opts.drillBalls ?? 20;
   const frame = (dtReal) => {
     const dt = Math.min(dtReal, 1 / 30);
@@ -417,8 +424,13 @@ export function playSession(spec, rt, opts = {}) {
         pressT = realT + 1.2 + 0.6 * hr();
       }
       if ((id === 'ready' || id === 'done') && realT >= pressT && pressT > 0) {
-        f.trigger = true;
-        f.triggerHand = hand;
+        // (polish pass 2) the offer's answer: the trigger takes it, A / X the Beginner, or nothing at all
+        const ans = id === 'done' && w.offer ? opts.offerAnswer || 'trigger' : 'trigger';
+        if (ans === 'a') f.aPressed = true;
+        else if (ans === 'trigger') {
+          f.trigger = true;
+          f.triggerHand = hand;
+        }
         pressT = realT + 0.8; // (again later if the card still waits: seated's question)
       }
       f.head = inp.head;
@@ -433,6 +445,8 @@ export function playSession(spec, rt, opts = {}) {
       if (!w.active) {
         // the lesson is over: main.js onWarmupEnd
         lessonPractise = w.practise;
+        lessonOffer = { offered: !!w.offer, choice: w.choice, rec: w.lessonResult() };
+        if (w.choice === 'up' && w.offer) game.configure({ difficulty: w.offer.level }); // (main.js onWarmupEnd: this session's opponent)
         coachAt.lesson = coachState(game.coach);
         st.minutes = (game.time - st.t0) / 60;
         st.shots1 = human.shots.length;
@@ -464,7 +478,7 @@ export function playSession(spec, rt, opts = {}) {
     frames++;
     realT += dtReal;
   };
-  if (w) w.start({ hand: 'right', assist, ready: true, blink: true, next: 'your match against Beginner' });
+  if (w) w.start({ hand: 'right', assist, ready: true, blink: true, next: 'your match against Beginner', firstSession: !!opts.offer });
   const fdt = 1 / fps;
   while (realT < maxReal) {
     let d = fdt;
@@ -523,7 +537,8 @@ export function playSession(spec, rt, opts = {}) {
     seed,
     fps,
     hitch,
-    lesson: w ? { steps, firstTime: steps.filter((x) => x.fails === 0 && !x.passed).length, practise: lessonPractise, row: segRow('lesson') } : null,
+    lesson: w ? { steps, firstTime: steps.filter((x) => x.fails === 0 && !x.passed).length, practise: lessonPractise, offer: lessonOffer, row: segRow('lesson') } : null,
+    difficulty: game.difficulty,
     match: { ...segRow('match'), suggestions: S.match.suggestions || [], result: matchOver ? (matchOver.won ? 'W' : 'L') : '-', suggest: S.match.suggest || null, score: game.score.scoreText ? game.score.scoreText(NEAR) : '' },
     drill: drillBalls > 0 ? segRow('drill') : null,
     coach: coachAt,

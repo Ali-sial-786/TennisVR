@@ -60,7 +60,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
 
   // ---- where the people in the venue look: the play (the ball), smoothed
   // here each frame (two uniforms shared by the venue and the crowd)
-  const look = { fast: new THREE.Vector3(0, 1, -6), slow: new THREE.Vector3(0, 1, -6), target: new THREE.Vector3(0, 1, -6) };
+  const look = { fast: new THREE.Vector3(0, 1, -6), slow: new THREE.Vector3(0, 1, -6), target: new THREE.Vector3(0, 1, -6), prev: new THREE.Vector3(0, 1, -6), hush: 0 };
 
   // ---- the time of day's session uniforms, shared by the court, the venue
   // and the crowd (timeOfDay.js TOD_GLSL): at Day (0, 0, 1, 1), nothing runs
@@ -149,6 +149,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     tod.uTod.value.set(V.night, V.plane, V.bounce, V.lamp);
     tod.uTodPlane.value.fromArray(session.plane);
     tod.uTodLed.value = V.led;
+    tod.uShadeLift.value = V.lift;
     court.setLight(L.sunDir, _sunColor.copy(sun.color).multiplyScalar(sun.intensity / Math.PI), session.sheen);
     glow.set(session.glow);
   }
@@ -225,6 +226,15 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
         look.slow.x += (t.x - look.slow.x) * ks;
         look.slow.y += (t.y - look.slow.y) * ks;
         look.slow.z += (t.z - look.slow.z) * ks;
+      }
+      // (polish pass 2) the crowd hushes while the ball is in play (the look target moving fast:
+      // a toss, a rally) and relaxes between points (a sip, a word to a neighbour)
+      if (dt > 0) {
+        const t = look.target;
+        const v = Math.hypot(t.x - look.prev.x, t.y - look.prev.y, t.z - look.prev.z) / dt;
+        look.prev.copy(t);
+        look.hush = v > 2.5 ? Math.min(1, look.hush + dt * 4) : Math.max(0, look.hush - dt * 0.35);
+        crowd.hush(look.hush);
       }
       crowd.update(dt, time);
       venueMat.uniforms.uTime.value = time;

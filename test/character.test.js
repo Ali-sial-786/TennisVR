@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { PlayerBody } from '../src/character/playerBody.js';
 import { STROKES, BODY, strokeStart, contactPointFor, forwardOf, hittingSideOf, serveReleasePoint } from '../src/character/strokeSpec.js';
 import { STROKE_DEFS } from '../src/character/strokes.js';
+import { LOOKS } from '../src/character/headMesh.js';
 
 const DT = 1 / 120;
 const DEG = 180 / Math.PI;
@@ -391,7 +392,7 @@ test('feet stay planted: no skating while standing or shuffling', () => {
   body.dispose();
 });
 
-test('mesh budget: <= 25 draw calls and <= 12k triangles per body', () => {
+test('mesh budget: <= 25 draw calls and <= 16k triangles per body', () => {
   const body = new PlayerBody({ handed: 'right', colors: { shirt: 0xcc2222 } });
   let calls = 0;
   let tris = 0;
@@ -403,7 +404,7 @@ test('mesh budget: <= 25 draw calls and <= 12k triangles per body', () => {
     }
   });
   assert.ok(calls <= 25, `${calls} draw calls`);
-  assert.ok(tris <= 12000, `${tris} triangles`);
+  assert.ok(tris <= 16000, `${tris} triangles`);
   body.dispose();
 });
 
@@ -568,9 +569,12 @@ test('wrist stays inside a real wrist range (elbow swivel / forearm roll / regri
 });
 
 // (9.5k until round 2 added ~0.5k of face and kit detail: eye sockets,
-// cap logo, back yoke seam, shorts hem band, sock stripe)
-test('mesh budget with the built-in racket: <= 6 draw calls, <= 9.75k triangles; update() is allocation-free-sized', () => {
-  for (const colors of [{}, { shirt: 0xf4f4f2, shorts: 0x1c2a4a, cap: 0x1c2a4a }, { shirt: 0xc8202a, shorts: 0x18181c }]) {
+// cap logo, back yoke seam, shorts hem band, sock stripe; 9.75k until polish
+// pass 2's sculpted head, eyes, ears, hair cuts and headwear, chest and
+// logo: +5.7k at most per player (the pass's budget: +20k for both), the
+// same draw calls)
+test('mesh budget with the built-in racket: <= 6 draw calls, <= 15.5k triangles; update() is allocation-free-sized', () => {
+  for (const colors of [{}, { shirt: 0xf4f4f2, shorts: 0x1c2a4a, cap: 0x1c2a4a }, { shirt: 0xc8202a, shorts: 0x18181c }, ...LOOKS.map((look) => ({ look }))]) {
     const body = new PlayerBody({ handed: 'left', colors });
     let calls = 0;
     let tris = 0;
@@ -582,7 +586,7 @@ test('mesh budget with the built-in racket: <= 6 draw calls, <= 9.75k triangles;
       if (o.material && o.material.map) assert.ok(o.material.map.image.width <= 512 && o.material.map.image.height <= 512);
     });
     assert.ok(calls <= 6, `${calls} draw calls`);
-    assert.ok(tris <= 9750, `${tris} triangles`);
+    assert.ok(tris <= 15500, `${tris} triangles`);
     body.dispose();
   }
   // hand blending touches only the hand range and keeps a single update range

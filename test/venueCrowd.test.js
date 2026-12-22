@@ -11,7 +11,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { installFakeDom } from './helpers/fakeDom.js';
 import { MeshBuilder, GLOSS } from '../src/world/builder.js';
-import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL, NEAR_TRIS, NEAR_ROWS } from '../src/world/crowd.js';
+import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL, NEAR_TRIS, NEAR_ROWS, NEAR_DIST, NEAR_PART, POSE, playDist } from '../src/world/crowd.js';
 import { createStadium, createVenueMaterial, screenLogos, LOGO_TINT } from '../src/world/stadium.js';
 import { addUmpireChair, addBench } from '../src/world/furniture.js';
 import { addNetHardware } from '../src/world/net.js';
@@ -41,31 +41,72 @@ test('crowd: 64 / 30 triangles a person, within +6k of the 62 / 28 it was, the P
   assert.ok(hi.mesh.isInstancedMesh && lo.mesh.isInstancedMesh);
 });
 
-test('crowd (closing pass): the near rows draw a round 250-320 triangle figure in one more instanced draw, the same material; +60k triangles at most; no painted sunglasses up close', () => {
+test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw the rigged figure in one more instanced draw, the same material; the crowd within +25k triangles of the closing pass', () => {
   const n = hi.nearMesh;
   assert.ok(n && n.isInstancedMesh && n.material === hi.mesh.material, 'one material, one program');
   assert.equal(n.geometry.attributes.position.count / 3, NEAR_TRIS);
-  assert.ok(NEAR_TRIS >= 250 && NEAR_TRIS <= 320);
-  const before = hi.count * CROWD_TRIS.full;
-  const after = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
-  assert.ok(after - before <= 60000, `+${after - before} triangles`);
-  assert.ok(n.count > 150, `${n.count} people in the first ${NEAR_ROWS} rows`);
-  // the same parts and body groups as the full figure (the one shader poses it)
+  assert.ok(NEAR_TRIS >= 450 && NEAR_TRIS <= 540, `${NEAR_TRIS}`);
+  // the closing pass drew 242 people x 284 triangles + the rest at 64
+  const closing = 242 * 284 + (hi.count - 242) * CROWD_TRIS.full;
+  const now = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
+  assert.ok(now - closing <= 25000, `+${now - closing} triangles`);
+  assert.ok(n.count > 140 && n.count < 200, `${n.count} people near you`);
+  // the same parts (offset by NEAR_PART) and body groups as the full figure, plus its own geometry:
+  // 9 bare arms, 10 sunglasses, 11 a cup, 12 a jacket's collar; arms in two segments
   const info = n.geometry.attributes.cInfo;
   const parts = new Set();
-  for (let i = 0; i < info.count; i++) parts.add(info.getX(i));
-  for (const p of [0, 1, 2, 3, 4, 5, 6, 7, 8]) assert.ok(parts.has(p), `part ${p}`);
-  const v = n.geometry.attributes.iVar;
-  for (let i = 0; i < n.count; i++) assert.equal(v.getZ(i) & TRAIT.sunglasses, 0);
-  // their seats: the first rows only
+  const segs = new Set();
+  for (let i = 0; i < info.count; i++) {
+    parts.add(info.getX(i) - NEAR_PART);
+    if (Math.abs(info.getY(i)) > 0.5) segs.add(Math.abs(info.getY(i)));
+  }
+  for (const p of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) assert.ok(parts.has(p), `part ${p}`);
+  assert.deepEqual([...segs].sort(), [1, 2], 'upper arm and forearm');
+  // their seats: near where you play (the far end's first rows keep the light figure)
   const m = new THREE.Matrix4();
   const pos = new THREE.Vector3();
   const byPos = new Map(seats.map((s) => [`${s.x.toFixed(3)},${s.z.toFixed(3)}`, s]));
   for (let i = 0; i < n.count; i++) {
     n.getMatrixAt(i, m);
     pos.setFromMatrixPosition(m);
-    assert.ok(byPos.get(`${pos.x.toFixed(3)},${pos.z.toFixed(3)}`).row < NEAR_ROWS);
+    const s = byPos.get(`${pos.x.toFixed(3)},${pos.z.toFixed(3)}`);
+    assert.ok(s.row < NEAR_ROWS && playDist(s.x, s.y + 1, s.z) < NEAR_DIST && s.z > -12);
   }
+  // poses and props up close: some hands to the chin, some drinks, some jackets
+  const pose = n.geometry.attributes.iPose;
+  const v = n.geometry.attributes.iVar;
+  const count = (f) => {
+    let k = 0;
+    for (let i = 0; i < n.count; i++) if (f(i)) k++;
+    return k;
+  };
+  assert.ok(count((i) => pose.getZ(i) === POSE.chin) >= 5, 'hands to the chin');
+  assert.ok(count((i) => pose.getZ(i) === POSE.drink) >= 5, 'drinks');
+  assert.ok(count((i) => v.getZ(i) & TRAIT.jacket) >= 5, 'jackets');
+  assert.ok(count((i) => v.getZ(i) & TRAIT.sunglasses) >= 5, 'sunglasses (geometry up close)');
+});
+
+test('crowd (polish pass 2): the near figure is posed by two-bone IK, looks up and down at the play, and hushes in a rally', () => {
+  const cs = patched(hi.mesh.material);
+  for (const k of ['nearArmIK(', 'nearWristTarget(', 'crowdHeadPitch()', 'uHush', 'crIK']) assert.ok(cs.vertexShader.includes(k), k);
+  assert.ok(cs.fragmentShader.includes('vFace > 5.5'), 'the soft face');
+  assert.ok(cs.uniforms.uHush && cs.uniforms.uShadeLift);
+  // the hair shell rides the head (body group 2), its lowest ring carries the long-hair weight
+  const info = hi.nearMesh.geometry.attributes.cInfo;
+  let shell = 0;
+  let weighted = 0;
+  for (let i = 0; i < info.count; i++) {
+    if (info.getX(i) !== NEAR_PART + 6) continue;
+    shell++;
+    assert.ok(info.getZ(i) >= 2 && info.getZ(i) < 3);
+    assert.ok(info.getY(i) >= 0 && info.getY(i) < 0.5, 'a weight, never an arm');
+    if (info.getY(i) > 0.01) weighted++;
+  }
+  assert.ok(shell === 210 && weighted > 20, `${shell} shell vertices, ${weighted} weighted`);
+  // the hush follows the ball: still while the look target moves fast, relaxed between points
+  const c = createCrowd(seats, { quality: 'high' });
+  c.hush(1);
+  assert.equal(c.uniforms.uHush.value, 1);
 });
 
 test('crowd: the torso is a sloped-shoulder prism wound outward, the shoulders below the neck', () => {
@@ -263,6 +304,8 @@ test('no new shader program: the venue still makes the same materials, each patc
   // with a map, the players' blob shadows' program; compiled by warmGPU: presenter.drillObjects)
   // ceremony.js: 1 since round 8 (the trophy and the confetti share it; hidden
   // outside the champion's ceremony, compiled by warmGPU: presenter.drillObjects)
-  assert.deepEqual(made, { 'ballMachine.js': 1, 'ballView.js': 3, 'ceremony.js': 1, 'court.js': 1, 'crowd.js': 1, 'drillTargets.js': 1, 'glow.js': 1, 'hawkEye.js': 2, 'marks.js': 1, 'net.js': 1, 'playerShadow.js': 1, 'sky.js': 1, 'stadium.js': 2 });
+  // impactFx.js: 1 since polish pass 2 (the impact effects: one instanced draw while one is alive,
+  // compiled by warmGPU at load: presenter.drillObjects)
+  assert.deepEqual(made, { 'ballMachine.js': 1, 'ballView.js': 3, 'ceremony.js': 1, 'court.js': 1, 'crowd.js': 1, 'drillTargets.js': 1, 'glow.js': 1, 'hawkEye.js': 2, 'impactFx.js': 1, 'marks.js': 1, 'net.js': 1, 'playerShadow.js': 1, 'sky.js': 1, 'stadium.js': 2 });
   assert.equal(patchedMats, keyed, 'every onBeforeCompile material has its own program key');
 });

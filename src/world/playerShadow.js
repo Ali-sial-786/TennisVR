@@ -11,6 +11,7 @@
 //                of its round blob (same format: no program change)
 import * as THREE from 'three';
 import { planeLit } from './timeOfDay.js';
+import { hypot2, hypot3 } from '../physics/hypot.js';
 
 const N = 64;
 let _cross = null;
@@ -198,8 +199,9 @@ export function racketShadowPose(out, racket, light, ground = 0, grow = 1) {
   let Xz = e[2] - (lz * e[1]) / ly;
   const Yx = e[4] - (lx * e[5]) / ly;
   const Yz = e[6] - (lz * e[5]) / ly;
-  const sx = Math.hypot(Xx, Xz) / Math.max(1e-6, Math.hypot(e[0], e[1], e[2]));
-  const sy = Math.hypot(Yx, Yz) / Math.max(1e-6, Math.hypot(e[4], e[5], e[6]));
+  // (round 9: hypot2 / hypot3, the builtin's results without its per-call allocation)
+  const sx = hypot2(Xx, Xz) / Math.max(1e-6, hypot3(e[0], e[1], e[2]));
+  const sy = hypot2(Yx, Yz) / Math.max(1e-6, hypot3(e[4], e[5], e[6]));
   // the quad faces up whichever way the racket turns (its texture is symmetric across)
   if (Xz * Yx - Xx * Yz < 0) {
     Xx = -Xx;

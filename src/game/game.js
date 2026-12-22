@@ -166,7 +166,7 @@ const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this cl
 const _assistOut = makeAssistOut();
 
 // The ball machine's round is over: what the board says until you choose (A / X, or the menu).
-export const DRILL_AGAIN = 'A / X: another round · Menu › Match › Pattern'; // (round 8 integration: the menu path as the menu has it)
+export const DRILL_AGAIN = 'A / X: another round · B / Y › Match › Pattern'; // (round 8 integration: the menu path as the menu has it)
 
 // Approach + volley with you still back (drill.js volleyFrom): an instruction, then another approach ball.
 export const MOVE_UP = Object.freeze({ text: 'Move up to the net', sub: 'Then volley the next ball before it bounces' });
@@ -179,7 +179,7 @@ export const TOSS_PROMPT = Object.freeze({
   after: 8,
   every: 8,
   seconds: 4,
-  easy: 'To serve: press either trigger (your index finger)',
+  easy: 'To serve: pull either trigger (your index finger)',
   sim: 'To serve: hold the ball-hand trigger, lift, let go',
   fromSide: 0.22,
   fromBelow: 0.45,
@@ -1160,7 +1160,8 @@ export class TennisGame {
       ai.opponentX = this.far && this.far.pose && this.mode !== 'drill' ? this.far.pose.position.x : NaN; // (Easy's bunt goes away from it; a drill has nobody there)
       ai.bunt = easy && !!(a && (a.bunt || a.block)); // a touch or a block: the soft deep ball
       // (a drill on Easy: the same aim, its depth over a wider span: drill.js EASY_DRILL_AIM)
-      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : cfg, ai, _assistOut);
+      // (round 9: in a match, the coach's edge for a player Easy no longer challenges, coach.js aimCfg; else cfg itself)
+      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : easy && this.coachActive && this.mode === 'match' && !ai.serve ? this.coach.aimCfg(cfg) : cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
       this.stats.assistedHits++;
@@ -1931,7 +1932,8 @@ export class TennisGame {
           const over = scoreEvents.some((x) => x.type === 'match');
           let sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: over });
           // in a tournament a level up is the next tournament, not a menu path that leaves this one (opts.nextEvent: its name, or none)
-          if (sug && sug.difficulty && this.opts.tournament) sug = this.opts.nextEvent ? { ...sug, key: `After this one, the ${this.opts.nextEvent}`, event: this.opts.nextEvent } : null;
+          // (round 9: an easier opponent, coach.js, is no suggestion in a tournament)
+          if (sug && sug.difficulty && this.opts.tournament) sug = sug.dir === 'up' && this.opts.nextEvent ? { ...sug, key: `After this one, the ${this.opts.nextEvent}`, event: this.opts.nextEvent } : null;
           if (sug) {
             diag.count('coach.suggest');
             this._coachSuggest = sug;

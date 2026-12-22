@@ -35,6 +35,7 @@ import { SESSIONS, normalizeTime } from './timeOfDay.js';
 import { createGlow } from './glow.js';
 import { crossShadowTexture } from './playerShadow.js';
 import { TOD_UNIFORMS } from './todUniforms.js';
+import { OfficialsLife, rigUniforms } from './officials.js';
 
 export function createWorld(scene, { surface = 'hard', quality = 'high', time: startTime = 'day' } = {}) {
   const group = new THREE.Group();
@@ -68,11 +69,14 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
 
   // ---- merged static venue (one draw), textured by the branding atlas
   const atlas = createAtlas();
-  const venueMat = createVenueMaterial(atlas, look, tod);
+  const rig = rigUniforms(); // (round 9) the officials' rig (officials.js), moved in the venue shader
+  const venueMat = createVenueMaterial(atlas, look, tod, rig);
   const b = new MeshBuilder({ plainUv: PLAIN_UV });
   const stadium = createStadium({ quality, atlas });
   const seats = [];
   stadium.build(b, seats);
+  stadium.rigs.forEach((r, i) => r && rig.uRigC.value[i].set(r.hip.x, r.hip.y, r.hip.z, r.yaw));
+  const officials = new OfficialsLife(rig);
   addNetHardware(b);
   const scoreboard = stadium.scoreboardAnchor(b);
   const sideBoard = stadium.sideBoardAnchor(b);
@@ -198,6 +202,9 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
       look.target.set(x, y, z);
     },
     look,
+    // (round 9) the umpire, the line judges and the ball kids between and during points:
+    // officials.update(dt, game) each frame before the game's events are consumed
+    officials,
     update(dt, time) {
       if (dt > 0) {
         const t = look.target;

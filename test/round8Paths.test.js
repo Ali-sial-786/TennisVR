@@ -159,7 +159,7 @@ test('every menu path in what the player reads leads somewhere in the real menu'
   const all = found.map((x) => x[1]).join('\n');
   assert.match(all, /B \/ Y › Settings › Racket setup › Align to my hand/);
   assert.match(all, /B \/ Y › Settings › Controls › Movement & comfort › Measure me/);
-  assert.match(all, /Menu › Settings › Controls › Move toward/);
+  assert.match(all, /B \/ Y › Settings › Controls › Move toward/); // (round 9: paths name the button)
 });
 
 test('the coach\'s suggestions name real rows (Menu › Match › Opponent › Club, Menu › Play style › Easy)', () => {

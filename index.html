@@ -19,7 +19,7 @@
         --ink: #eef2f6;
         --body: #c9d3df; /* running text: 11:1 on the panel */
         --muted: #9eabbc; /* labels: 7:1 */
-        --faint: #8593a7; /* hints: 5:1 (AA) */
+        --faint: #95a3b6; /* hints: 6:1 on the panel, 4.8:1 at its lightest over the court (AA) */
         --line: rgba(255, 255, 255, 0.1);
         --accent: #d9f23e; /* optic yellow */
         --accent-ink: #141a05;
@@ -348,6 +348,17 @@
 
       footer { margin-top: 22px; font-size: 12.5px; color: var(--faint); }
       footer p { margin: 4px 0; }
+      footer b { color: var(--body); }
+      footer .new { color: var(--body); }
+      footer .new b { color: var(--accent); }
+
+      /* ---- before you start: the three things a first-timer needs (round 9) ---- */
+      .basics { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+      .basics li { display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start; font-size: 13.5px; color: var(--body); }
+      .basics li b { color: var(--ink); }
+      .basics svg { width: 28px; height: 28px; padding: 5px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+      .summary-line { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+      .summary-line b { color: var(--ink); font-weight: 700; }
 
       /* ---- panel toggle ---- */
       #toggle {
@@ -381,10 +392,25 @@
         .pad dl { font-size: 12.5px; gap: 4px 6px; }
       }
       @media (max-width: 360px) { .grid, .pads { grid-template-columns: 1fr; } }
-      @media (prefers-reduced-motion: reduce) { #panel, #toggle, .seg label, details.more > summary::after { transition: none; } }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+      }
     </style>
   </head>
   <body data-xr="checking">
+    <script>
+      // (round 9) the cheap WebXR checks before the first paint, so the card
+      // under the title does not jump when the game script decides later:
+      // no WebXR at all, or a page that is not https, is known at once; the
+      // headset question is asked now too (main.js asks again and agrees)
+      (function () {
+        var b = document.body;
+        if (!('xr' in navigator)) b.dataset.xr = window.isSecureContext === false ? 'insecure' : 'none';
+        else if (navigator.xr && navigator.xr.isSessionSupported) {
+          navigator.xr.isSessionSupported('immersive-vr').then(function (ok) { if (b.dataset.xr === 'checking') b.dataset.xr = ok ? 'ok' : 'unsupported'; }, function () {});
+        }
+      })();
+    </script>
     <div id="app"></div>
 
     <button id="toggle" type="button" aria-controls="panel" aria-expanded="true" title="Hide panel">
@@ -436,6 +462,13 @@
             </div>
             <p id="status" role="status" aria-live="polite"></p>
           </div>
+
+          <ul class="basics" aria-label="Before you start">
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" /><circle cx="12" cy="12" r="2.5" fill="currentColor" /></svg><span><b>Clear a space</b> as wide as your arm and the racket in every direction: about 2&nbsp;×&nbsp;2&nbsp;m.</span></li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h7a5 5 0 0 1 0 10H9v6H7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></svg><span><b>The trigger is OK.</b> Pull it to start, to answer a card, to choose in the menu.</span></li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg><span><b><kbd>B</kbd> / <kbd>Y</kbd> is the menu.</b> During a point, hold it.</span></li>
+          </ul>
+          <p class="summary-line" id="settings-summary"></p>
 
           <section class="report" id="session-report" aria-labelledby="report-title" hidden>
             <h3 id="report-title">Your last session <small data-report="headline"></small></h3>
@@ -544,7 +577,7 @@
         <label class="switch"><span>Left-handed<small>The racket in your left hand: the cards above follow</small></span><input id="hand-left" type="checkbox" /></label>
         <h3 class="first">First time? What to do in the headset</h3>
         <ol class="flow">
-          <li><b>Serve:</b> press either trigger. The ball floats down: swing at it, any way you like.</li>
+          <li><b>Serve:</b> pull either trigger. The ball floats down: swing at it, any way you like.</li>
           <li><b>Rally:</b> the game moves you to the ball. Swing when it lights up (<b>green</b>).</li>
           <li><b>Menu:</b> <kbd>B</kbd> / <kbd>Y</kbd> or a stick click. Play style and Auto-move are on its first page; <i>Settings › Racket setup › Align to my hand</i> if the racket feels off; <i>Help › Your session</i> for how it went.</li>
         </ol>
@@ -735,7 +768,9 @@
         </details>
 
         <footer>
+          <p class="new"><b>What’s new:</b> bigger text on every card and panel in the headset, line judges who signal close calls, ball kids who fetch balls from the net, and the trophy on a table out of your swing’s way.</p>
           <p>Best in the Meta Quest Browser on Quest 3 or 3S. Your settings are saved on this device.</p>
+          <p><b>An honest note:</b> TennisVR was built and tested without a real headset, in an emulator. If something feels off, open <i>B / Y › Help › Your session › Details</i> in the headset (or <i>Details for support</i> above, after a session) and send the code it shows, with a line on what happened.</p>
         </footer>
       </div>
     </section>
@@ -794,7 +829,36 @@
           hand.dispatchEvent(new Event('change'));
         });
         hand.addEventListener('change', roles);
-        window.tennisRoles = roles; // main.js calls it once the saved settings are in
+
+        // (round 9) one line of what Enter VR will start: the Play style, the
+        // match (or the practice), the court; it follows the controls below
+        function summary() {
+          var el = document.getElementById('settings-summary');
+          if (!el) return;
+          var sel = function (id) {
+            var x = document.getElementById(id);
+            return x && x.selectedIndex >= 0 && x.options[x.selectedIndex] ? x.options[x.selectedIndex].text : '';
+          };
+          var st = document.querySelector('#assist input:checked');
+          var parts = [st ? st.parentNode.querySelector('span').textContent : 'Easy'];
+          var mode = document.getElementById('mode');
+          var m = mode ? mode.value : 'match';
+          if (m === 'match') parts.push(sel('difficulty'), sel('matchLength'));
+          else if (m === 'drill') parts.push('Ball machine', sel('drillPattern'));
+          else parts.push(sel('mode'));
+          var court = sel('surface');
+          if (court) parts.push(court + ' court');
+          el.textContent = 'Set to play: ';
+          var strong = document.createElement('b');
+          strong.textContent = parts.filter(Boolean).join(' · ');
+          el.appendChild(strong);
+        }
+        document.getElementById('panel').addEventListener('change', summary);
+        summary();
+        window.tennisRoles = function () {
+          roles();
+          summary();
+        }; // main.js calls it once the saved settings are in
 
         // forget that the lesson was done
         document.getElementById('replay-warmup').addEventListener('click', function (e) {

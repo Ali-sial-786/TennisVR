@@ -91,6 +91,7 @@ import { FORMAT_RULES } from './score.js';
 import { ContactFeel, FEEL, FEEL_SLOTS, feelStep, feelApplies } from './contactFeel.js';
 import { FUTURE_T } from './easyHit.js';
 import { HAPTIC } from '../player/xrInput.js';
+import { seedDoubles } from '../core/shape.js';
 
 // The trophy moment (startCeremony; round 8, src/world/ceremony.js): the cup
 // on a table in front of you and confetti falling round you for `seconds`,
@@ -119,7 +120,7 @@ export const NEAR_KIT = Object.freeze({ shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin:
 // (Easy: either trigger tosses; ServeToss / the other worker's racket-hand toss.)
 const ALIGN_HINT = 'Racket feels off? B / Y › Settings › Racket setup › Align to my hand';
 export const SERVE_HINTS = Object.freeze({
-  easy: `Press a trigger\nEither hand. The ball floats down: swing at it, any way you like. ${ALIGN_HINT}`,
+  easy: `Pull a trigger\nEither hand. The ball floats down: swing at it, any way you like. ${ALIGN_HINT}`,
   full: `Click to toss\nClick a trigger (either hand), then swing as the ball comes down. ${ALIGN_HINT}`,
   light: `Lift and let go\nLift the ball, let go, then swing up at it as it comes down. ${ALIGN_HINT}`,
   off: `Lift and let go\nLift the ball, let go, then swing up at it as it comes down. ${ALIGN_HINT}`,
@@ -211,7 +212,7 @@ export const DRILL_INTRO = Object.freeze({ key: 'Hit into the lit zone', sub: 'B
 export const DRILL_CARD_FOOTER = 'Trigger or A / X  another round   ·   B / Y › Match › Pattern';
 // once the round's card has gone (it waits 60 s): a quiet instruction that stays until you choose
 // (the counter says A/X: AGAIN, the side board's strip A / X: ANOTHER ROUND: no room there for the menu's path)
-export const DRILL_AGAIN_NOTE = Object.freeze({ key: 'Trigger or A / X: another round', sub: 'Pattern or speed: Menu › Match' });
+export const DRILL_AGAIN_NOTE = Object.freeze({ key: 'Trigger or A / X: another round', sub: 'Pattern or speed: B / Y › Match' });
 // (round 8 integration) after the lesson's "Let's practise a few more first" (presenter.practiseFirst, main.js):
 // the trigger plays your match, A / X another round
 export const PRACTISE_FOOTER = 'Trigger  play your match   ·   A / X  another round';
@@ -473,6 +474,7 @@ export class Presenter {
     scene.add(ring);
     this.ring = ring;
     this._ringT = 0;
+    seedDoubles(this, ['_ringT']); // (round 9: a double field from the start, src/core/shape.js)
 
     this.lastClose = null; // {position, margin, time}: the broadcast camera reads it
 
@@ -483,7 +485,8 @@ export class Presenter {
     this.trail = new BallTrail(256);
     this.clip = makeClip(256);
     this._clipDue = -1; // game time at which the clip round the last close bounce is cut
-    this._clipAt = { t: 0, x: 0, y: 0, z: 0 };
+    seedDoubles(this, ['_clipDue']); // (round 9, src/core/shape.js)
+    this._clipAt = seedDoubles({ t: 0, x: 0, y: 0, z: 0 }); // (round 9: doubles from the start, src/core/shape.js)
     this.hawkEye = new HawkEye();
     scene.add(this.hawkEye.object3D);
     this.renderer = null; // main.js: the replay renders its view with it (none in Node tests)
@@ -513,6 +516,7 @@ export class Presenter {
 
   setGame(game) {
     if (game !== this.game) this.stopCeremony(); // (round 8 integration: never on the next game's court)
+    if (game !== this.game) this.world.officials?.reset(); // (round 9: the officials at rest for a new game)
     this.game = game;
     if (game.nearIsHuman && game.assist) this.setAssist(game.assist);
     this._ringVersion = -1;
@@ -656,6 +660,7 @@ export class Presenter {
     this._camera = camera;
     this.feel.f[FEEL_SLOTS.dt] = dt < FEEL.maxDt ? dt : FEEL.maxDt; // (Easy's contact feel: this frame's step, clamped as the game's: the hit frame, the drawn ball)
     this.hitFlash.update(dt);
+    this.world.officials?.update(dt, game); // (round 9: reads this frame's events, so before _events)
     this._events(game);
     this._practiceSnapshot(game);
     this._haptics();
@@ -775,6 +780,7 @@ export class Presenter {
     // (the drawn ball never under the court, whatever moved it)
     if (pos && game.ballHeld === null && pos.y < BALL.radius) pos = _bp.set(pos.x, BALL.radius, pos.z);
     this.feel.noteDrawn(game.ballHeld === null ? pos : null);
+    if (pos && game.state === 'pointOver' && this.world.officials?.ballTaken) pos = null; // (round 9: a ball kid picked it up)
     this.ballView.update(pos, spin, dt, !!pos);
     this._record(game);
     this._scaleBall(dt, camera, pos, game.ballHeld !== null);
@@ -1585,9 +1591,9 @@ export class Presenter {
     // a tournament match: its banner, the next match and its own actions (main.js onMatchCard)
     const tour = this.onMatchCard ? this.onMatchCard(game, e, m) : null;
     const kmh = (v) => (v > 0 ? Math.round(v) : '–');
-    const mins = Math.max(1, Math.round((this.time - this._matchStartedAt) / 60));
-    // (round 8: one line at 42 px, >= 1.2 deg: the level, not the name, which is on the score's rows)
-    const facts = [`Longest rally ${m.longestRally}`, `${formatSetting('surface', game.surfaceId)} court`, human ? formatSetting('difficulty', game.difficulty).split(' · ')[0] : '', `${mins} min`].filter(Boolean).join(' · ');
+    // (round 8: one line, the level, not the name, which is on the score's rows; round 9: at 45 px,
+    // 1.22 deg, without the minutes, so it is never squeezed)
+    const facts = [`Longest rally ${m.longestRally}`, `${formatSetting('surface', game.surfaceId)} court`, human ? formatSetting('difficulty', game.difficulty).split(' · ')[0] : ''].filter(Boolean).join(' · ');
     // in the headset the screen waits for you (A / X plays again); the
     // exhibition's goes after 9 s
     const waits = human && this.vr;
@@ -1645,7 +1651,7 @@ export class Presenter {
   }
 
   // The trophy moment (a tournament won): the crowd's roar (its existing
-  // cues), the stands' cheer, the cup on its table 0.8 m in front of you and
+  // cues), the stands' cheer, the cup on its table out of your reach and
   // the confetti round you for CEREMONY.seconds (+2 draw calls while it lasts).
   startCeremony() {
     const c = this._ceremony;
@@ -1665,7 +1671,7 @@ export class Presenter {
         fz = -e[10] / l;
       }
     }
-    this.ceremony.show(_cerHead, fx, fz, this._ceremonyLight());
+    this.ceremony.show(_cerHead, fx, fz, this._ceremonyLight(), this.settings && this.settings.hand); // (round 9: out of reach, to your off-hand side)
     this.audio?.crowd('bigApplause', 1);
     this.world.cheer?.(1);
     this.ceremonies = (this.ceremonies || 0) + 1;

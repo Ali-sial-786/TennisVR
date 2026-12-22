@@ -260,7 +260,7 @@ test('2. the ready step: no racket until a trigger chooses its hand ("Left hand 
   assert.ok(w.holding, 'the game stands still');
   assert.ok(w.handsHidden, 'no racket, no hands');
   assert.equal(log.modes.length, 0, 'the ready step changes no mode');
-  assert.equal(readyText('hand').key, 'Pull the trigger of the hand holding your racket');
+  assert.equal(readyText('hand').key, 'Pull the trigger on your racket hand'); // (round 9: shorter, two lines at most on the bigger panel)
   for (let t = 0; t < 120; t += 0.5) step(0.5); // (it waits as long as it takes)
   assert.equal(w.step, READY_STEP);
   step(1 / 72, { triggerHand: 'left' });
@@ -656,7 +656,7 @@ test('7. Auto-move: the blink for new players; a stored "auto" (the old default)
   saveSettings(s1, { storage: st });
   const s2 = loadSettings({ storage: st, search: '' });
   assert.deepEqual([s2.autoMove, s2.blinkNotice], ['auto', false]);
-  assert.match(`${BLINK_NOTICE.key} — ${BLINK_NOTICE.sub}`, /^Auto-move now jumps you to the ball with a quick blink — Easier on the stomach\. Prefer gliding\? Menu › Auto-move$/);
+  assert.match(`${BLINK_NOTICE.key} — ${BLINK_NOTICE.sub}`, /^Auto-move now jumps you to the ball with a quick blink — Easier on the stomach\. Prefer gliding\? B \/ Y › Auto-move$/); // (round 9: paths name the button)
   // HumanShell from the settings
   assert.equal(new HumanShell(new THREE.Group(), { settings: fresh }).autoMoveStyle, 'blink');
 });

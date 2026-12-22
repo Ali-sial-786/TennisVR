@@ -323,8 +323,8 @@ racket-impact and net-cord constants rest on weaker sources.
 
 ## Where things are
 
-- `docs/dev/SPEC.md` — the module contract the build was coded against.
-- `docs/dev/INTEGRATION.md` — the game-flow design.
+- `docs/dev/archive/SPEC.md` — the module contract the build was first coded against (archived in round 9: stale).
+- `docs/dev/archive/INTEGRATION.md` — the first game-flow design (archived in round 9: stale).
 - `docs/dev/research/` — physics and biomechanics references.
 - `docs/dev/reports/` — each worker's API summary, findings and measurements
   (`vr.md` and `perf.md` are the most useful for further tuning).

@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { BODY } from './strokeSpec.js';
 import { RACKET } from '../racket/racketSpec.js';
+import { seedDoubles } from '../core/shape.js';
 import { quatFromYZ, quatYPR, quatYPRBuffered, YPR, quatPelvis, quatSpine, quatChest, N, qAxisAngle, qSlerp, qFromUnitVectors, vNormalize, vLerp, vDistance } from './ik.js';
 
 const H = BODY.height / 1.85; // everything below is for 1.85 m, scaled to BODY.height
@@ -584,6 +585,7 @@ export class SkeletonSolver {
       free: new THREE.Vector3(),
       ball: new THREE.Vector3(),
     }));
+    seedDoubles(this); // (round 9: pelvisVMax widened mid-session, src/core/shape.js)
   }
 
   // Ankle position for a foot (body space)

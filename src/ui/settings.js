@@ -40,8 +40,8 @@ export const SETTINGS_VERSION = 7;
 // it becomes 'court' once and `moveNotice` is set (main.js says so once,
 // between points); 'hand' was chosen and stays. Move speed's 100 % is now
 // 4 m/s (src/player/locomotion.js): its range reaches the old 6.5 at the top.
-export const MOVE_NOTICE = Object.freeze({ key: 'The stick now moves you on the court', sub: 'Forward is always toward the net. Prefer where you look? Menu › Settings › Controls › Move toward' });
-export const BLINK_NOTICE = Object.freeze({ key: 'Auto-move now jumps you to the ball with a quick blink', sub: 'Easier on the stomach. Prefer gliding? Menu › Auto-move' });
+export const MOVE_NOTICE = Object.freeze({ key: 'The stick now moves you on the court', sub: 'Forward is always toward the net. Prefer where you look? B / Y › Settings › Controls › Move toward' });
+export const BLINK_NOTICE = Object.freeze({ key: 'Auto-move now jumps you to the ball with a quick blink', sub: 'Easier on the stomach. Prefer gliding? B / Y › Auto-move' });
 
 // First-time defaults.
 //   difficulty 'rookie' (shown as "Beginner"): a first VR session against

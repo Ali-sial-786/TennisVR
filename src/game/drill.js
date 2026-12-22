@@ -57,7 +57,7 @@ export const DRILL = Object.freeze({
   // a feed never aims closer to a sideline or the baseline than this (m): a
   // ball you could not play that lands out would be nobody's
   feedInside: 0.4,
-  pace: Object.freeze({ slow: 0.85, medium: 1.0, fast: 1.18 }), // x each pattern's speed
+  pace: Object.freeze({ slow: 0.85, medium: 1.0, fast: 1.18 }), // x each pattern's speed (approach, volley; a ground ball goes by FEEDS.ground.bySpeed)
   // the machine: at the far baseline, its mouth this high
   machine: Object.freeze({ x: 0, z: -(HL + 0.8), mouthY: 1.0 }),
   points: Object.freeze({ target: 10, inCourt: 2 }),
@@ -69,10 +69,29 @@ export const DRILL = Object.freeze({
 // The feeds per pattern: where the ball bounces on your side (x across from
 // your hitting spot's side: + your forehand; z m from the net), its speed
 // (m/s, at medium) and topspin (rpm); `lob` a clearance instead of a speed.
+//
+// Round 9 (docs/dev/reports/playability.md "The ball machine"): a ground
+// feed of `speed` m/s cannot reach its bounce 21 m from the machine (the
+// solver had no solution at 14-17 m/s: every slow and medium ground ball fell
+// back to a 1 m net clearance, ~93 km/h, 0.31 s from its bounce to your
+// hitting spot; fast's 20 m/s did solve, as a 2.2 m-high loop: Fast was the
+// slowest). The approach ball and the ball to volley the same (volley: slow
+// and medium ~100 km/h knee-high, fast 64). Each is now solved by its net
+// clearance per speed (`bySpeed`, and the ground ball's bounce): ground slow
+// ~73 km/h bouncing 1.2 m shorter, ~0.53 s from its bounce to your hitting
+// spot (was 0.31), medium ~82, fast ~94; approach 61 / 64 / 68 km/h; volley
+// 82 / 90 / 100 km/h, reaching you at 1.14 / 0.96 / 0.80 m.
 export const FEEDS = Object.freeze({
-  ground: Object.freeze({ x: 1.6, z: 8.2, speed: 17, topspin: 1100 }),
-  approach: Object.freeze({ x: 1.2, z: 4.6, speed: 13, topspin: 600 }),
-  volley: Object.freeze({ side: 0.6, ahead: 2.6, speed: 15, topspin: 300 }), // aimed past you, chest high, to your forehand
+  ground: Object.freeze({
+    x: 1.6,
+    z: 8.2,
+    speed: 17,
+    topspin: 1100,
+    bySpeed: Object.freeze({ slow: Object.freeze({ z: 7.0, clear: 1.6 }), medium: Object.freeze({ z: 7.6, clear: 1.25 }), fast: Object.freeze({ z: 8.2, clear: 0.95 }) }),
+  }),
+  approach: Object.freeze({ x: 1.2, z: 4.6, speed: 13, topspin: 600, bySpeed: Object.freeze({ slow: Object.freeze({ clear: 1.3 }), medium: Object.freeze({ clear: 1.0 }), fast: Object.freeze({ clear: 0.8 }) }) }),
+  // aimed past you, chest high, to your forehand
+  volley: Object.freeze({ side: 0.6, ahead: 2.6, speed: 15, topspin: 300, bySpeed: Object.freeze({ slow: Object.freeze({ clear: 1.2 }), medium: Object.freeze({ clear: 0.9 }), fast: Object.freeze({ clear: 0.6 }) }) }),
   lob: Object.freeze({ x: 0.9, z: 8.6, clearance: 4.2, topspin: 900 }),
 });
 
@@ -272,15 +291,16 @@ export class Drill {
     let sol = null;
     if (kind === 'ground' || kind === 'approach') {
       const G = kind === 'ground' ? FEEDS.ground : FEEDS.approach;
-      t.set(courtSide * G.x + jitter, 0, G.z + (this.pattern === 'random' ? (r() - 0.5) * 2 : 0));
-      sol = solveShot({ from, target: t, speed: G.speed * pace, topspin: radPerSec(G.topspin), surface }) || solveShotByClearance({ from, target: t, clearance: 1.0, topspin: radPerSec(G.topspin), surface });
+      const B = G.bySpeed[this.speed]; // (round 9: by its clearance, see FEEDS)
+      t.set(courtSide * G.x + jitter, 0, (B.z || G.z) + (this.pattern === 'random' ? (r() - 0.5) * 2 : 0));
+      sol = solveShotByClearance({ from, target: t, clearance: B.clear, topspin: radPerSec(G.topspin), surface }) || solveShot({ from, target: t, speed: G.speed * pace, topspin: radPerSec(G.topspin), surface });
     } else if (kind === 'volley') {
       const V = FEEDS.volley;
       // past you, to your forehand, bouncing behind you: a ball to volley
       // (inside the singles court: with you out wide it would land out)
       const lim = HS - DRILL.feedInside;
       t.set(Math.max(-lim, Math.min(lim, player.x + hs * V.side + jitter * 0.5)), 0, Math.min(HL - 0.5, player.z + V.ahead));
-      sol = solveShot({ from, target: t, speed: V.speed * pace, topspin: radPerSec(V.topspin), surface, loft: 'low' }) || solveShotByClearance({ from, target: t, clearance: 0.6, topspin: radPerSec(V.topspin), surface });
+      sol = solveShotByClearance({ from, target: t, clearance: V.bySpeed[this.speed].clear, topspin: radPerSec(V.topspin), surface }) || solveShot({ from, target: t, speed: V.speed * pace, topspin: radPerSec(V.topspin), surface, loft: 'low' });
     } else {
       const L = FEEDS.lob;
       t.set(hs * L.x + jitter, 0, L.z);

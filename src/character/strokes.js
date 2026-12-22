@@ -29,6 +29,7 @@ import { DIM, PoseParams, FootState, SkeletonSolver, PELVIS_FLOOR, LEG_DROP, che
 import { FootRequest, STEP_ARGS, SLIDE_FOOT } from './locomotion.js';
 import { GRIP, OFF_GRIP_Y } from './poses.js';
 import { Track } from './tracks.js';
+import { seedDoubles } from '../core/shape.js';
 import { quatFromYZ, quatPelvis, clamp, lerp, DEG, N, qAxisAngle, qSlerp, vNormalize, vLerp, vLerpVectors, vDistance } from './ik.js';
 
 const REACH_G = RACKET_HEAD_Y - RACKET_GRIP_Y; // grip point to string-bed centre
@@ -785,6 +786,7 @@ export class StrokeLayer {
     this.curveRise = 0;
     this.curveFace = 0;
     this.curveDroop = 0;
+    seedDoubles(this); // (round 9: compact & co. widened mid-session, src/core/shape.js)
   }
 
   // Starts a new stroke instance from the PlayerPose stroke.

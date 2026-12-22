@@ -61,7 +61,7 @@
 //
 // Destructive rows (Restart, Exit VR, the racket Reset, Reset coach, New
 // player) never act on one pull: the first turns the row into "Restart?
-// Press again to confirm" for CONFIRM_S seconds and the second pull within
+// Pull again to confirm" for CONFIRM_S seconds and the second pull within
 // that time acts; anything else (another row, a page change, the timeout)
 // cancels it. A choice that would restart or leave a match in progress asks
 // the same way: Mode ("Again to leave match"), Match length and Opponent
@@ -142,13 +142,13 @@ export const CONFIRM_S = 4;
 export const COACH_RESET_NOTE = 'Coach reset: it starts fresh';
 export const NEW_PLAYER_NOTE = 'Reset: everything is new (your trophies stay)';
 export const DESTRUCTIVE = Object.freeze({
-  restart: 'Restart? Press again to confirm',
-  exit: 'Exit VR? Press again to confirm',
-  resetRacket: 'Reset? Press again to confirm',
-  resetCoach: 'Reset coach? Press again to confirm',
+  restart: 'Restart? Pull again to confirm',
+  exit: 'Exit VR? Pull again to confirm',
+  resetRacket: 'Reset? Pull again to confirm',
+  resetCoach: 'Reset coach? Pull again to confirm',
   newPlayer: 'Again to reset · trophies stay',
-  'tour:leave': 'Leave? Press again to confirm',
-  'tour:restart': 'Restart? Press again to confirm',
+  'tour:leave': 'Leave? Pull again to confirm',
+  'tour:restart': 'Restart? Pull again to confirm',
 });
 // a choice that restarts or leaves the match in progress (the tournament's say the same: tournamentMenu.js)
 export const ASKS = Object.freeze({ matchLength: 'Again to restart', difficulty: 'Again to restart', mode: 'Again to leave match' });

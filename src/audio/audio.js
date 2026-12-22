@@ -18,12 +18,17 @@
 // Everything you hear is placed in the world, not in your head: the listener
 // is the headset's pose (setListener, each frame the head moved), so turning
 // your head turns the court and the stands with it.
-//   - Ball sounds (hits, bounces, net, wall, breath) go through a pool of 12
-//     HRTF panners with distance attenuation, air absorption and a room send
-//     by distance, and arrive after the time sound takes to travel: the
-//     opponent's hit 24 m away is heard ~70 ms after it is seen.
+//   - Ball sounds (hits, bounces, net, wall, breath, the swing cue, the
+//     drill's chime) go through a pool of 6 HRTF voices with distance
+//     attenuation, air absorption and a room send by distance, and arrive
+//     after the time sound takes to travel: the opponent's hit 24 m away is
+//     heard ~70 ms after it is seen. Footsteps and the clay slide go through
+//     6 more voices, the same chain with an equal-power panner (round 9: at
+//     most 6 HRTF panners in the whole graph; the ball's sounds always get
+//     one, the steps never take one from them).
 //   - The crowd (reactions and the murmur bed) is four stand sections around
-//     you (left, right, ahead, behind; HRTF panners without distance loss,
+//     you (left, right, ahead, behind; equal-power panners without distance
+//     loss (round 9: they were HRTF; level the same, the HRTF EQ made it so),
 //     kept beside / ahead of / behind the listener as you move). The left
 //     and right channels of the crowd buffers feed the side stands, and the
 //     same channels 0.21 s later the end stands, so four independent
@@ -32,11 +37,12 @@
 //   - The umpire's cues come from the chair.
 //
 // Graph (built once in resume()):
-//   voice pool (12): lowpass (air) -> HRTF panner -> sfx ──────────┐
+//   ball voices (6): lowpass (air) -> HRTF panner -> HRTF EQ -> sfx ┐
+//   step voices (6): lowpass (air) -> equal-power panner ---> sfx ──┤
 //                        └-> send (by distance) -> sfx room -> room ┤
 //   crowd reactions (or the L/R-swapped input) -> crowd -> duck ─┬─> L/R -> side stands ─┐
 //   murmur bed (2 layers) -> ambient (hush / unhush) -> crowd    ├─> 0.21 s -> L/R -> end stands ┤
-//                                         (4 HRTF panners -> HRTF EQ -> master)  └─> room
+//                                         (4 equal-power panners -> master)  └─> room
 //   umpire cues -> umpire -> chair panner ─────────(+ room)────────┤
 //   room: ConvolverNode (1.3 s stadium IR) ────────────────────────┤
 //   master (volume) -> limiter (compressor, makeup compensated) -> ceiling
@@ -53,8 +59,11 @@
 //
 // Nothing touches WebAudio until resume() (call it from a user gesture or the
 // XR session start). Every method is a silent no-op when audio is missing.
-// No per-event closures: a finished source disconnects its gain through one
-// shared handler.
+// No per-event closures: a finished source disconnects itself and its gain
+// through one shared handler, and the gain goes back to a pool (round 9): an
+// event creates one AudioBufferSourceNode (single-use by the spec) and takes
+// a pooled GainNode, so the graph does not grow over a session and nothing is
+// created per frame (test/audio.test.js counts it over 10 minutes).
 
 import {
   SR,
@@ -85,6 +94,7 @@ const num = (v, d) => (Number.isFinite(v) ? v : d);
 const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 
 const VOICES = 12; // pooled spatial chains
+export const HRTF_VOICES = 6; // of them HRTF (the ball's sounds); the rest equal-power (steps)
 const REF_DISTANCE = 3; // m: full level inside this
 const ROLLOFF = 0.6; // inverse law: 24 m -> 3 / (3 + 0.6 * 21) = 0.19 (-14 dB)
 const SLICE_MS = 6; // idle synthesis budget per slice
@@ -203,8 +213,18 @@ function releaseSource() {
   const g = this._g;
   this._g = null;
   this.onended = null;
-  if (g) g.disconnect();
+  this.disconnect();
+  const st = this._stats;
+  if (st) st.playing--;
+  this._stats = null;
+  if (g) {
+    g.disconnect();
+    const pool = this._pool;
+    if (pool && pool.length < GAIN_POOL_MAX) pool.push(g);
+  }
+  this._pool = null;
 }
+const GAIN_POOL_MAX = 64; // gains kept for reuse (a busy moment: a hit, its brush, a bounce, a crowd roar, steps)
 
 function audioContextClass() {
   try {
@@ -340,7 +360,10 @@ export class GameAudio {
     this._idle = null;
     this.idleBudget = null; // () => ms for the next idle slice (0: not now); null: SLICE_MS always
     // missing: a bank asked for before it existed (silence); missingEssential: one a rally needs (never, once essentialsReady)
-    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '', steps: 0 };
+    // nodes: sounds' nodes taken (a source and a gain each); gainsMade: GainNodes ever created for
+    // sounds (the rest came from the pool); playing: sources started and not yet ended
+    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '', steps: 0, gainsMade: 0, playing: 0 };
+    this._gains = []; // the gain pool (releaseSource refills it)
     const auto = prepare ?? (typeof window !== 'undefined' && !this._offline);
     if (auto) this._scheduleIdle();
   }
@@ -554,7 +577,7 @@ export class GameAudio {
     // clay: a fast, flat ball skids and the grit hisses
     const v = e.velocity;
     if (surface === 'clay' && v && Number.isFinite(v.x) && Number.isFinite(v.z)) {
-      const h = Math.hypot(v.x, v.z);
+      const h = Math.sqrt(v.x * v.x + v.z * v.z); // (round 9: not Math.hypot, which allocates; a level, not an outcome)
       const slide = clamp((h - 10) / 16, 0, 1) * clamp(h / Math.max(1, speed) / 2.5 - 0.5, 0, 1);
       const s = slide > 0.05 && this._pick('slide');
       if (s) this._play(s, td + 0.002, gain * 0.55 * slide, 1 + 0.05 * r.sym(), out);
@@ -611,14 +634,14 @@ export class GameAudio {
     if (kd === 'slide') {
       const b = this._pick('slide');
       if (!b) return;
-      const out = this._voice(position);
+      const out = this._voice(position, true);
       this._play(b, t + this._delay, g, 0.92 + 0.06 * r.sym(), out);
       return;
     }
     const buf = this._pick(`step.${s}`);
     const sq = kd === 'squeak' ? this._pick('step.squeak') : null;
     if (!buf && !sq) return;
-    const out = this._voice(position);
+    const out = this._voice(position, true);
     const td = t + this._delay;
     // (a squeak keeps a light footfall under it; your own steps are duller: slower, lower)
     if (buf) this._play(buf, td, kd === 'squeak' ? g * 0.6 : g, (kd === 'soft' ? 0.86 : 1) + 0.05 * r.sym(), out);
@@ -1036,10 +1059,12 @@ export class GameAudio {
       const split = c.createChannelSplitter(2);
       this.crowdDuck.connect(split);
       const sec = [];
-      const secOut = this.hrtfActive ? hrtfEq(this.master) : this.master;
+      // (round 9: equal-power, not HRTF: four HRTF convolutions running all the time for a
+      // bed that is mostly left / right; the HRTF EQ had made the two the same level on average)
+      const secOut = this.master;
       for (let i = 0; i < 4; i++) {
         const p = c.createPanner();
-        p.panningModel = this.hrtfActive ? 'HRTF' : 'equalpower';
+        p.panningModel = 'equalpower';
         p.distanceModel = 'linear';
         p.refDistance = 1;
         p.maxDistance = 10000;
@@ -1093,28 +1118,30 @@ export class GameAudio {
     this.ui.gain.value = 0.5;
     this.ui.connect(this.master);
 
-    // spatial voice pool: air (lowpass) -> HRTF panner -> (HRTF EQ) -> sfx, and a room send
+    // spatial voice pool: air (lowpass) -> panner -> sfx, and a room send. The first
+    // HRTF_VOICES are the ball's (HRTF -> HRTF EQ), the rest the steps' (equal-power)
     const spatialOut = this.hrtfActive ? hrtfEq(this.sfx) : this.sfx;
     this.hrtfEq = this.hrtfActive ? spatialOut : null;
     this.voices = [];
     for (let i = 0; i < VOICES; i++) {
+      const hrtf = this.hrtfActive && i < HRTF_VOICES;
       const f = c.createBiquadFilter();
       f.type = 'lowpass';
       f.frequency.value = 19000;
       f.Q.value = 0.5;
       const p = c.createPanner();
-      p.panningModel = this.hrtfActive ? 'HRTF' : 'equalpower';
+      p.panningModel = hrtf ? 'HRTF' : 'equalpower';
       p.distanceModel = 'inverse';
       p.refDistance = REF_DISTANCE;
       p.rolloffFactor = ROLLOFF;
       p.maxDistance = 80;
       const s = c.createGain();
       s.gain.value = roomSend(0);
-      f.connect(p).connect(spatialOut);
+      f.connect(p).connect(hrtf ? spatialOut : this.sfx);
       f.connect(s).connect(this.sfxRoom);
       // x, y, z: where it last played (the next event takes the free voice
       // nearest its position, so an HRTF panner barely has to cross-fade)
-      this.voices.push({ input: f, filter: f, panner: p, send: s, busy: -1, x: 0, y: 1, z: 12 });
+      this.voices.push({ input: f, filter: f, panner: p, send: s, busy: -1, x: 0, y: 1, z: 12, hrtf });
     }
     // non-spatial one-shots
     const df = c.createGain();
@@ -1162,13 +1189,20 @@ export class GameAudio {
     const src = c.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = rate;
-    const g = c.createGain();
+    let g = this._gains.pop();
+    if (!g) {
+      g = c.createGain();
+      this.stats.gainsMade++;
+    }
     g.gain.value = gain;
     src.connect(g).connect(out);
     src.start(t);
     src._g = g;
+    src._pool = this._gains;
+    src._stats = this.stats;
     src.onended = releaseSource;
     this.stats.nodes += 2;
+    this.stats.playing++;
     return src;
   }
 
@@ -1176,7 +1210,10 @@ export class GameAudio {
   // free pooled voice that last played nearest `position` (else the one
   // freed soonest), places it, and sets this._delay to the sound's travel
   // time (less what the HRTF panner already delays it).
-  _voice(position) {
+  // (round 9) step: a footfall's voice, from the equal-power half of the pool;
+  // the ball's sounds take the HRTF half, so they always have an HRTF voice and
+  // never more than HRTF_VOICES HRTF panners exist.
+  _voice(position, step = false) {
     this._delay = 0;
     if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) return this.dry;
     const px = position.x, py = position.y, pz = position.z;
@@ -1184,8 +1221,10 @@ export class GameAudio {
     const V = this.voices;
     let best = -1;
     let bestD = Infinity;
-    let soonest = 0;
-    for (let i = 0; i < V.length; i++) {
+    const i0 = step ? HRTF_VOICES : 0;
+    const i1 = step ? V.length : HRTF_VOICES;
+    let soonest = i0;
+    for (let i = i0; i < i1; i++) {
       const w = V[i];
       if (w.busy > now) {
         if (w.busy < V[soonest].busy || V[soonest].busy <= now) soonest = i;
@@ -1209,19 +1248,35 @@ export class GameAudio {
     v.filter.frequency.value = airCutoff(d);
     v.send.gain.value = roomSend(d);
     // the HRTF panner is already 6 ms late: that much of the travel time is spent
-    this._delay = Math.max(0, d / SOUND_SPEED - (this.hrtfActive ? HRTF_LATENCY : 0));
+    this._delay = Math.max(0, d / SOUND_SPEED - (v.hrtf ? HRTF_LATENCY : 0));
     v.busy = now + this._delay + VOICE_BUSY;
     return v.input;
   }
 
   // The murmur bed: two layers of the 8 s loop, one played backwards (its
   // syllables are symmetric, so it sounds the same) and mirrored, at rates
-  // 4 % apart from random points, so the bed never repeats as one loop.
+  // 4 % apart from random points, so the bed never repeats as one loop. The
+  // two are uncorrelated and each at 1 / sqrt(2): an equal-power mix.
+  // (round 9) Never more than these two bed sources: 'stop' fades them out
+  // and leaves them looping silently, and 'ambient' fades the same two back
+  // in (before, a stop and a start within 2.5 s had four beds playing).
   _startAmbient(t) {
     this._wantAmbient = true;
+    const a = this._ambient;
+    if (a) {
+      if (a.off) {
+        a.off = false;
+        for (const l of a.layers) {
+          l.g.gain.cancelScheduledValues(t);
+          l.g.gain.setTargetAtTime(l.level, t, 0.6);
+        }
+      }
+      return;
+    }
     const buf = this.buffers.murmur;
     const rev = this.buffers['murmur.rev'];
-    if (this._ambient || !buf) return;
+    if (!buf) return;
+    const level = LEVEL.murmur * (rev ? Math.SQRT1_2 : 1);
     const layer = (b, rate, into) => {
       const src = this.ctx.createBufferSource();
       src.buffer = b;
@@ -1229,25 +1284,30 @@ export class GameAudio {
       src.playbackRate.value = rate;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(LEVEL.murmur * (rev ? Math.SQRT1_2 : 1), t + 2);
+      g.gain.linearRampToValueAtTime(level, t + 2);
       src.connect(g).connect(into);
       src.start(t, this._rng() * b.duration);
-      return { src, g };
+      return { src, g, level };
     };
-    this._ambient = [layer(buf, 0.98, this.ambientDuck)];
-    if (rev) this._ambient.push(layer(rev, 1.02, this.ambientSwap));
+    const layers = [layer(buf, 0.98, this.ambientDuck)];
+    if (rev) layers.push(layer(rev, 1.02, this.ambientSwap));
+    this._ambient = { layers, off: false };
   }
 
   _stopAmbient(t) {
     this._wantAmbient = false;
     const a = this._ambient;
-    if (!a) return;
-    this._ambient = null;
-    for (const l of a) {
+    if (!a || a.off) return;
+    a.off = true;
+    for (const l of a.layers) {
       l.g.gain.cancelScheduledValues(t);
       l.g.gain.setTargetAtTime(0, t, 0.4);
-      l.src.stop(t + 2.5);
     }
+  }
+
+  // The bed's sources now (tests: never more than two).
+  get ambientSources() {
+    return this._ambient ? this._ambient.layers.length : 0;
   }
 }
 

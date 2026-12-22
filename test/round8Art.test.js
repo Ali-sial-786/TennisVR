@@ -336,9 +336,9 @@ test('ceremony: the cup (< 800 triangles) and the confetti share one program, hi
   assert.equal(c.trophy.visible || c.confetti.visible, false, 'nothing drawn outside the ceremony');
   c.show(new THREE.Vector3(1, 1.7, 12), 0, -1, null);
   assert.ok(c.trophy.visible && c.confetti.visible);
-  // 0.8 m in front of you, on the court
-  close(c.trophy.position.x, 1, 1e-9, 'x');
-  close(c.trophy.position.z, 12 - CEREMONY_LOOK.table.ahead, 1e-9, 'z');
+  // (round 9: out of reach, to your off-hand side: test/round9Polish.test.js)
+  close(Math.hypot(c.trophy.position.x - 1, c.trophy.position.z - 12), CEREMONY_LOOK.table.dist, 1e-9, 'its distance');
+  assert.ok(c.trophy.position.x < 1 && c.trophy.position.z < 12, 'ahead, to a right-hander\'s left');
   // every piece starts within the fall and lands within the ceremony
   const p = c.confetti.geometry.getAttribute('aPiece');
   const y = c.confetti.geometry.getAttribute('position');

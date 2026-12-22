@@ -578,6 +578,7 @@ function openMenu() {
   presenter.keepCardForLater(); // the match summary comes back when the menu closes
   presenter.callout.clear(); // the toast would draw over the panel
   if (fade.blinking) fade.set(0); // (round 8 integration) the fade's overlay is drawn over the menu: a blink never darkens it
+  vignette.reset(); // (round 9) clear at once: no frame of the comfort ring over the menu (it is drawn under the menu too: comfort.js)
   pause.open(xrShell.input.head);
 }
 function closeMenu() {
@@ -1643,7 +1644,13 @@ function xrFrame(dt, frame, refSpace) {
     rig.updateMatrixWorld(true);
   }
   // (round 8) also on being carried (any glide you did not ask for) and on acceleration (comfort.js)
-  vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel);
+  // (round 9) none while the menu is open; behind a card that waits for you (the lesson's held steps, a
+  // waiting card) only your own speed and turning count, so a slow glide back to your spot does not ring it
+  const cc = presenter.callout.current;
+  const cardUp = (warmup.active && warmup.holding) || (!!cc && !!cc.card && cc.waits && presenter.callout.vis > 0.5);
+  if (menu.isOpen) vignette.reset();
+  else if (cardUp) vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, false, 0);
+  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel);
   fade.update(dt);
   if (warmup.active) {
     const w = _wf;

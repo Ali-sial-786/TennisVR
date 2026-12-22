@@ -9,7 +9,7 @@
 //   - small: a caption is at most 1.0 m x 0.25 m at 2.2 m and only as wide
 //     as its words (round 8: the plane hugs the text), its main word 1.56 deg
 //     tall (cap height), the second line 1.27 deg (every line a player reads
-//     is >= 1.2 deg); a card 0.96 x 0.6 m;
+//     is >= 1.2 deg); a card 1.12 m wide at 1.9 m (round 9);
 //   - low and out of the ball's way: 17 deg below eye level (the far court,
 //     the net and a serve toss are all above that), centred;
 //   - see-through: a dark translucent backing with an accent bar on the
@@ -29,7 +29,7 @@
 //     hold and is timed on real time while the game is paused.
 //
 // Uploads: a caption is one 640 x 160 canvas (no mipmaps: it is shown at
-// ~1:1, 400 KB per paint), a card its own 512 x 424 canvas (850 KB, only at
+// ~1:1, 400 KB per paint), a card its own 768 x 636 canvas (1.9 MB, only at
 // a match's start and end or a practice's end); each is painted only when it
 // starts, which only happens while the caller says it is safe. The serve
 // hint has its own canvas, painted once at construction (warmGPU uploads it
@@ -42,15 +42,19 @@
 // The end-of-match screen (a card with kind 'final', see paintFinal) is
 // bigger and closer: its own 1024 x 1280 canvas (5.2 MB, painted and
 // uploaded once, at match point) on a 1.3 m plane 1.9 m away, 6 deg below
-// eye level; its stats rows ~1.15 deg tall, its facts line and its actions
-// (round 8) >= 1.2 deg. It is pre-rendered blank and
+// eye level; its names, stats rows, facts line and actions >= 1.2 deg, its
+// kickers >= 1.0 deg (round 9). It is pre-rendered blank and
 // uploaded by warmGPU with the others, so its first show only re-uploads.
 import * as THREE from 'three';
 import { roundRect } from './scoreboard.js';
 import { FONT, COLORS } from './theme.js';
 
 const W = 512;
-const H = 424; // a card's canvas (8 stat rows and a footer)
+const H = 424; // a card's canvas (8 stat rows and a footer), in layout px
+// (round 9) the card's canvas is CARD_SCALE x its layout (768 x 636 px): the
+// card is bigger and nearer now (CALLOUT.cardW at CALLOUT.cardDist), so it
+// keeps ~23 px a degree, about the Quest 3's own
+export const CARD_SCALE = 1.5;
 const LABEL_W = 640; // a caption's canvas (round 8: wider, for 1.2 deg on every line)
 const LABEL_H = 160;
 const HINT_W = 640; // an instruction's canvas (the serve hint's, and the note canvas)
@@ -62,13 +66,17 @@ export const CALLOUT = Object.freeze({
   dropDeg: 17, // the caption's centre below eye level
   cardDropDeg: 13,
   labelW: 1.0, // m: the caption canvas's full width (a caption is as wide as its words)
-  cardW: 0.96,
+  // a card (the set break, the practice and ball-machine summaries; round 9:
+  // 1.12 m at 1.9 m, was 0.96 m at 2.2 m where its rows read at 0.90 deg)
+  cardW: 1.12,
+  cardDist: 1.9,
   canvas: { w: W, h: H, labelW: LABEL_W, labelH: LABEL_H, hintW: HINT_W, hintH: HINT_H },
   // round 8 (cap height 0.71 em, >= 1.2 deg for every line a player reads):
   // a caption's main 54 px (1.56 deg) and sub 44 px (1.27 deg) on 640 px over
-  // 1.0 m at 2.2 m; a card's footer (its actions) 36 px on 512 px over 0.96 m
-  // at 2.2 m (1.27 deg)
-  font: { main: 54, sub: 44, noteTitle: 46, note: 44, cardTitle: 32, cardSub: 20, cardRow: 26, cardHead: 24, cardFooter: 36, key: 48, body: 36 },
+  // 1.0 m at 2.2 m. Round 9, a card (512 layout px over 1.12 m at 1.9 m,
+  // 0.047 deg a px): its rows 26 px (1.22 deg), the kicker over the title
+  // 22 px (1.03 deg), the footer (its actions) 36 px (1.69 deg)
+  font: { main: 54, sub: 44, noteTitle: 46, note: 44, cardTitle: 32, cardSub: 22, cardRow: 26, cardFooter: 36, key: 48, body: 36 },
   // An instruction (the serve hint, a `big` note: what to do now, in the
   // first minutes of a session): bigger, nearer and higher than a call, so
   // its key line reads at 1.63 deg (48 px on 640 px over 0.96 m at 1.8 m)
@@ -125,8 +133,8 @@ export class Callout {
     this.texture = noMips(new THREE.CanvasTexture(this.canvas));
     // cards (match intro, match summary, practice bests)
     this.cardCanvas = document.createElement('canvas');
-    this.cardCanvas.width = W;
-    this.cardCanvas.height = H;
+    this.cardCanvas.width = W * CARD_SCALE;
+    this.cardCanvas.height = H * CARD_SCALE;
     this.cardCtx = this.cardCanvas.getContext('2d');
     this.cardTexture = noMips(new THREE.CanvasTexture(this.cardCanvas));
     // the end-of-match screen
@@ -470,7 +478,7 @@ export class Callout {
     const final = item.card && (item.card.kind === 'final' || typeof item.card.paint === 'function');
     const instruction = item.hint || item.big;
     const drop = ((final ? FINAL.dropDeg : item.card ? CALLOUT.cardDropDeg : instruction ? CALLOUT.hint.dropDeg : CALLOUT.dropDeg) * Math.PI) / 180;
-    const dist = final ? (item.card.dist || FINAL.dist) : instruction ? CALLOUT.hint.dist : CALLOUT.dist;
+    const dist = final ? (item.card.dist || FINAL.dist) : item.card ? CALLOUT.cardDist : instruction ? CALLOUT.hint.dist : CALLOUT.dist;
     const o = this.object3D;
     const horiz = dist * Math.cos(drop);
     o.position.set(_head.x + Math.sin(this.yaw) * horiz, _head.y - dist * Math.sin(drop) + lift, _head.z + Math.cos(this.yaw) * horiz);
@@ -646,7 +654,8 @@ export function paintInstruction(g, { key, body }, color) {
 // set (tiebreak points small), a line of facts, the two players' comparison
 // rows with bars, and the actions waiting for you as key chips.
 export const CARD_GRID = Object.freeze({ x: 24, colA: 372, colB: 488, rowY: 122, rowH: 31, headY: 94, factX: 196 });
-export const COMPARE = Object.freeze({ headY: 100, rowY: 136, rowH: 46, label: 22, value: 26, bar: 5, barMax: 150 });
+// (round 9: the row's label 24 px, 1.12 deg; its values 26 px, 1.22 deg; the names over the columns `name` 22 px, 1.03 deg)
+export const COMPARE = Object.freeze({ headY: 100, rowY: 136, rowH: 46, label: 24, value: 26, name: 22, bar: 5, barMax: 150 });
 export const FINAL = Object.freeze({
   w: 1024,
   h: 1280, // the canvas (round 8: room for the bigger actions under eleven stat rows); the mesh shows the drawn part
@@ -656,10 +665,11 @@ export const FINAL = Object.freeze({
   banner: 140,
   scoreRow: 60,
   rowH: 57,
-  // round 8: the facts line 42 px (1.14 deg) and the actions and their key
-  // chips 46 px (1.25 deg), as the tournament's (TOUR_FINAL); the stats rows'
-  // labels 42 px
-  font: { kicker: 34, banner: 72, name: 40, games: 46, tiebreak: 24, facts: 42, head: 30, label: 42, value: 44, key: 46, action: 46 },
+  // round 8: the actions and their key chips 46 px (1.25 deg), as the
+  // tournament's (TOUR_FINAL). Round 9 (0.0272 deg a px): the names, the
+  // facts line and the stats rows 45 px (1.22 deg), the kickers, the names
+  // over the stats and a tiebreak's points 38 px (1.03 deg)
+  font: { kicker: 38, banner: 72, name: 45, games: 46, tiebreak: 38, facts: 45, head: 38, label: 45, value: 45, key: 46, action: 46 },
   actionsH: 92,
 });
 // A tournament match's lines on the end screen (card.tourLines: its kicker,
@@ -672,6 +682,8 @@ export const TOUR_FINAL = Object.freeze({ kicker: 46, facts: 46, key: 46, action
 export const SIDE_COLORS = Object.freeze({ near: COLORS.accent, far: '#9ec5ff' });
 
 function cardBacking(g, ch, color) {
+  // (round 9) layout px to the canvas's own: a canvas CARD_SCALE x the layout
+  if (g.setTransform && g.canvas && g.canvas.width === W * CARD_SCALE) g.setTransform(CARD_SCALE, 0, 0, CARD_SCALE, 0, 0);
   g.clearRect(0, 0, W, H);
   g.textBaseline = 'middle';
   g.fillStyle = 'rgba(6, 10, 18, 0.84)';
@@ -804,7 +816,7 @@ function paintCompareCard(g, card) {
   const x0 = G.x + 4;
   const x1 = W - 22;
   // the names over the columns, each with its colour's dot
-  g.font = `800 ${C.value - 4}px ${FONT}`;
+  g.font = `800 ${C.name}px ${FONT}`;
   g.fillStyle = SIDE_COLORS.near;
   g.beginPath();
   g.arc(x0 + 6, C.headY, 6, 0, Math.PI * 2);

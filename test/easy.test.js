@@ -685,7 +685,7 @@ test('robustness: the warm-up can never trap you (every step passes or moves on)
   assert.ok(calls.includes('finish:done'));
   assert.ok(maxHeld <= Math.max(WARMUP.idle.welcome, WARMUP.idle.done, WARMUP.idle.move, WARMUP.idle.turn) + WARMUP.successS + 1, `a step held the game at most ${maxHeld.toFixed(1)} s`);
   // Easy's words
-  assert.match(stepText('serve', { hand: 'right', assist: 'easy' }).body, /Press its trigger.*floats down/);
+  assert.match(stepText('serve', { hand: 'right', assist: 'easy' }).body, /Pull its trigger.*floats down/); // (round 9: 'pull', the trigger's verb everywhere)
   assert.match(stepText('forehand', { hand: 'right', assist: 'easy' }).body, /moves you to it.*lights up \(green\)/); // (round 8: the cue's words)
 });
 

@@ -1,5 +1,7 @@
 // The trophy moment (round 8): a tournament won (presenter.startCeremony)
-// sets a small table with the cup on it 0.8 m in front of you and lets
+// sets a small table with the cup on it out of your reach (round 9: 2.0 m
+// away, 38 deg to your off-hand side, turned to you; at 0.8 m straight ahead
+// the racket in your hand passed through the cup) and lets
 // gold and white confetti fall round you for CEREMONY_LOOK.seconds. It
 // replaced round 7's "gold sparks" (the drill targets' burst reused), which
 // read as a clump of yellow balls in the sky, and there was no cup.
@@ -30,7 +32,11 @@ export const CEREMONY_LOOK = Object.freeze({
   fall: 1.05, // m/s (paper's terminal speed)
   start: 1.4, // s: the pieces start over this long (all of them down within the ceremony)
   size: Object.freeze([0.03, 0.045]), // m: a piece (w x h)
-  table: Object.freeze({ ahead: 0.8, height: 0.74, radius: 0.32 }),
+  // the table: its centre `dist` m from your head (its near edge 1.68 m), `sideDeg` to your
+  // off-hand side: beyond an arm and a racket (~1.4 m) standing or seated,
+  // clear of the end screen and the champion panel (1.3 m wide at 1.9 m:
+  // +-19 deg) and of the racket hand's side
+  table: Object.freeze({ dist: 2.0, sideDeg: 38, height: 0.74, radius: 0.32 }),
 });
 
 const GOLD = new THREE.Color(0xf0c050);
@@ -305,6 +311,21 @@ function mulberry(a) {
   };
 }
 
+// Where the table stands (x, z on the court) and its yaw (its -z, the
+// cup's front, toward you): `dist` m from your head, `sideDeg` toward your
+// off hand (a right-hander's left: forward (fx, fz) turned to the left is
+// (fz, -fx)).
+export function trophyPlace(head, fx, fz, hand = 'right') {
+  const T = CEREMONY_LOOK.table;
+  const a = (T.sideDeg * Math.PI) / 180;
+  const s = hand === 'left' ? -1 : 1; // +1: to the left of forward
+  const lx = fz;
+  const lz = -fx;
+  const dx = fx * Math.cos(a) + s * lx * Math.sin(a);
+  const dz = fz * Math.cos(a) + s * lz * Math.sin(a);
+  return { x: head.x + dx * T.dist, z: head.z + dz * T.dist, yaw: Math.atan2(dx, dz) };
+}
+
 // The ceremony's two meshes and their clock. show(head, forward, session
 // light) at the start, update(t) each frame, hide() at the end.
 export class Ceremony {
@@ -315,8 +336,9 @@ export class Ceremony {
     this.objects = [this.trophy, this.confetti];
   }
   // head: Vector3 (world); fx, fz: your horizontal forward (unit); light:
-  // { sky: Color, ground: Color, sunDir: [x, y, z], sun: Color } or null
-  show(head, fx, fz, light = null) {
+  // { sky: Color, ground: Color, sunDir: [x, y, z], sun: Color } or null;
+  // hand: your racket hand ('right' | 'left'): the cup goes to the other side
+  show(head, fx, fz, light = null, hand = 'right') {
     const u = this.material.uniforms;
     u.uOrigin.value.set(head.x, 0, head.z);
     u.uT.value = 0;
@@ -326,10 +348,10 @@ export class Ceremony {
       u.uSunDir.value.set(light.sunDir[0], light.sunDir[1], light.sunDir[2]).normalize();
       u.uSun.value.copy(light.sun);
     }
-    const T = CEREMONY_LOOK.table;
     const tr = this.trophy;
-    tr.position.set(head.x + fx * T.ahead, 0, head.z + fz * T.ahead);
-    tr.rotation.set(0, Math.atan2(fx, fz), 0);
+    const p = trophyPlace(head, fx, fz, hand);
+    tr.position.set(p.x, 0, p.z);
+    tr.rotation.set(0, p.yaw, 0);
     tr.updateMatrix();
     tr.updateMatrixWorld();
     tr.visible = true;

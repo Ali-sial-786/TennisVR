@@ -188,7 +188,7 @@ test('2: mid-match the Tournament page goes back to the match; a restart, a new 
   assert.equal(h.game, g, 'the same match');
   // Restart this match: the destructive confirm
   assert.deepEqual(M.pause.handle('tour:restart'), { type: 'confirm', id: 'tour:restart' });
-  assert.equal(M.item('tour:restart').label, 'Restart? Press again to confirm');
+  assert.equal(M.item('tour:restart').label, 'Restart? Pull again to confirm');
   assert.deepEqual(M.pause.handle('tour:restart'), { type: 'action', id: 'tour:restart' });
   // Length on the Tournament page: asks, shows the value it would take, then applies it (same step)
   const r1 = M.pause.handle('tour:matchLength', -1);

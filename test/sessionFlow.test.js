@@ -259,12 +259,12 @@ test('the serve hint and the big notes: their own canvases (warmGPU uploads them
   p.vr = true;
   p.update(1 / 72, camera, null);
   c.clear();
-  for (const text of ['To serve: press either trigger (your index finger)', 'To serve: hold the ball-hand trigger, lift, let go']) {
+  for (const text of ['To serve: pull either trigger (your index finger)', 'To serve: hold the ball-hand trigger, lift, let go']) {
     game.events.push({ type: 'call', text, sub: '', tone: 'info', seconds: 4, prompt: true });
     p.update(1 / 72, camera, null);
     const cur = c.current;
     assert.ok(cur && cur.big, `${text}: big`);
-    assert.match(cur.text, /^(Press|Hold) /);
+    assert.match(cur.text, /^(Pull|Hold) /);
     assert.equal(cur.sub, 'To serve');
     const { keys } = paintInstruction(fakeCanvas().getContext('2d'), { key: cur.text, body: cur.sub }, '#fff');
     assert.ok(keys.length <= 2, `${cur.text}: ${keys.length} key lines`);

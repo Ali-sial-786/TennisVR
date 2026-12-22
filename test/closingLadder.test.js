@@ -12,7 +12,8 @@
 //      ball, serves in and wins some points; the coach grows Assisted's zone
 //      for a struggler only, and offers "back to Easy" early;
 //   5. Easy passes or lobs an opponent at the net (assist.js NET_PLAY);
-//   6. the CPU serves sooner against a person (game.js _earlyServe, BRISK);
+//   6. the CPU serves sooner against a person (game.js _earlyServe, BRISK),
+//      once you can see it coming (game.js SERVE_GATE, closing fixes);
 //   7. the CPU comes to the net, and no longer sprints through its forehands.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +30,10 @@ import { AIPlayer } from '../src/ai/aiPlayer.js';
 import { HeadlessMatch } from './helpers/headlessMatch.js';
 import { STYLE_ROWS, autoMoveState } from '../src/ui/pauseMenu.js';
 import { DEFAULT_SETTINGS } from '../src/ui/settings.js';
-import { COURT } from '../src/core/constants.js';
+import { COURT, FAR } from '../src/core/constants.js';
+import { Presenter } from '../src/game/presenter.js';
+import { FadeScreen } from '../src/player/comfort.js';
+import { CAPTION_CLASS } from '../src/ui/callout.js';
 
 installFakeDom();
 const { playSession, POPULATION } = await import('./helpers/population.js');
@@ -175,48 +179,81 @@ test('5. Easy against an opponent at the net: a swing passes it down the open si
 
 // ------------------------------------------------------------------- 6 --
 
-test('6. the CPU serves sooner against a person: the point to its serve <= 6 s at the median (<= 4.5 s after A / X), the score up >= 2 s before its toss', () => {
-  const measure = (skip) => {
-    const g = new TennisGame({ nearPlayer: 'human', mode: 'match', difficulty: 'pro', surface: 'hard', sets: 1, seed: 5 });
-    const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right' } });
-    const h = new RobotHuman({ seed: 9 });
-    let tDec = null;
-    let tSay = null;
-    let tSkip = null;
-    const a = [];
-    const cap = [];
-    while (g.time < 500 && g.state !== 'matchOver' && a.length < 14) {
-      const xr = h.update(1 / 72, g, shell);
-      const inp = shell.update(1 / 72, xr, g);
-      g.step(1 / 72, inp);
-      h.observe(g.events, 0);
-      for (const e of g.events) {
-        if (e.type === 'decision' && e.decision.type === 'point') {
-          tDec = g.time;
-          tSkip = skip ? g.time + 0.4 : null;
-        }
-        if (e.type === 'say') tSay = g.time;
-        if (e.type === 'toss' && e.by === 'far' && tSay !== null) cap.push(g.time - tSay);
-        if (e.type === 'hit' && e.serve && e.by === 'far' && tDec !== null) {
-          a.push(g.time - tDec);
-          tDec = tSay = null;
-        }
-      }
-      g.events.length = 0;
-      if (tSkip !== null && g.time >= tSkip) {
-        g.skip();
-        tSkip = null;
-      }
+// (closing fixes) measured on screen, as the headset shows it: the real
+// Presenter (its score caption, its cards), the shell's fade, the serve gate
+// (game.js SERVE_GATE); the voice's 'say' event is not what you read.
+test('6. the CPU serves sooner against a person, once you can see it coming: the point to its serve <= 7.5 s at the median; every CPU toss >= 1.6 s after the score caption came up, none with a card up, its motion >= 1.0 s after the fade cleared (a re-centre included)', () => {
+  const RT6 = { TennisGame, HumanShell, Warmup, Presenter, fakeCanvas };
+  const run = (mode) => {
+    const rows = [];
+    for (const seed of [1, 2, 3]) {
+      const fade = new FadeScreen(null);
+      let P = null;
+      let shell = null;
+      let cur = null;
+      let key = '';
+      let lastPhase = 'idle';
+      let pressed = -1;
+      playSession(spec('novice'), RT6, {
+        seed,
+        lesson: false,
+        drillBalls: 0,
+        fade,
+        onShell: (s) => (shell = s),
+        onPresenter: (p) => (P = p),
+        prepare: (g) => {
+          const emit = g._emit.bind(g);
+          g._emit = (e) => {
+            if (e.type === 'decision' && e.decision.type === 'point') cur = { dec: g.time, cap: NaN, clear: NaN, motion: NaN, toss: NaN, card: '' };
+            if (cur && e.type === 'toss' && e.by === FAR && !(cur.toss >= 0)) {
+              cur.toss = g.time;
+              const c = P.callout.current;
+              cur.card = c && c.cls >= CAPTION_CLASS.card ? c.text : '';
+            }
+            if (cur && e.type === 'hit' && e.by === FAR && e.serve) {
+              if (cur.toss >= 0) rows.push({ ...cur, contact: g.time });
+              cur = null;
+            }
+            if (cur && e.type === 'state' && e.state === 'live' && g.server !== FAR) cur = null;
+            return emit(e);
+          };
+        },
+        onFrame: (g) => {
+          fade.update(1 / 72);
+          if (!cur || !P) return;
+          if (P._scoreCallKey !== key) {
+            key = P._scoreCallKey;
+            cur.cap = g.time; // the score's caption came up (presenter.js _scoreDueFrame)
+          }
+          if (lastPhase !== 'idle' && shell.spawnPhase === 'idle') cur.clear = g.time;
+          lastPhase = shell.spawnPhase;
+          if (g.far._serveStage === 'motion' && g.server === FAR && !(cur.motion >= 0)) cur.motion = g.time;
+          if (mode === 'skip' && g.state === 'pointOver' && g.stateTime > 0.3 && pressed !== cur.dec) {
+            pressed = cur.dec;
+            g.skip(true);
+          }
+          if (mode === 'recentre' && g.state === 'ready' && g.server === FAR && g.stateTime > 0.25 && shell.spawnPhase === 'idle' && pressed !== cur.dec && !(cur.motion >= 0)) {
+            pressed = cur.dec;
+            g.skip(); // A / X between points, or the headset's recentre (main.js)
+          }
+        },
+      });
     }
-    const med = (x) => [...x].sort((p, q) => p - q)[Math.floor((x.length - 1) / 2)];
-    return { med: med(a), n: a.length, capMin: Math.min(...cap) };
+    return rows;
   };
-  const plain = measure(false);
-  assert.ok(plain.n >= 6 && plain.med <= 6.0, `median ${plain.med.toFixed(2)} s over ${plain.n} serves (was 12.4 s)`);
-  assert.ok(plain.capMin >= 2.0, `the score's caption ${plain.capMin.toFixed(2)} s before the toss`);
-  const skipped = measure(true);
-  assert.ok(skipped.n >= 6 && skipped.med <= 4.5, `after A / X: median ${skipped.med.toFixed(2)} s`);
-  assert.ok(skipped.capMin >= 1.9, `after A / X the caption still ${skipped.capMin.toFixed(2)} s before the toss`);
+  const med = (x) => [...x].sort((p, q) => p - q)[Math.floor((x.length - 1) / 2)];
+  for (const mode of ['plain', 'skip', 'recentre']) {
+    const rows = run(mode);
+    const dec = rows.map((r) => r.contact - r.dec);
+    assert.ok(rows.length >= 8, `${mode}: ${rows.length} CPU serves`);
+    if (mode !== 'recentre') assert.ok(med(dec) <= 7.5, `${mode}: the point to the CPU's serve ${med(dec).toFixed(2)} s at the median (round 9: 12.4 s)`);
+    for (const r of rows) {
+      assert.ok(r.toss - r.cap >= 1.6, `${mode}: the score caption up ${(r.toss - r.cap).toFixed(2)} s before the CPU's toss`);
+      assert.equal(r.card, '', `${mode}: a card up at the CPU's toss`);
+      if (r.clear >= 0) assert.ok(r.motion - r.clear >= 1.0 - 1e-6, `${mode}: its serve motion ${(r.motion - r.clear).toFixed(2)} s after the fade cleared`);
+    }
+    if (mode === 'recentre') assert.ok(rows.filter((r) => r.clear > r.dec).length >= 8, 'the re-centres were made (and faded)');
+  }
 });
 
 // ------------------------------------------------------------------- 7 --

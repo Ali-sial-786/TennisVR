@@ -351,9 +351,14 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.deepEqual(ids(menu), ['measure', 'moveSpeed', 'vignette', 'splitCue', 'back']);
   settings.assist = 'full';
   pause.refresh();
+  // (closing fixes) under Auto-move (the default) Recover and Side-step do nothing: shown only with it off
+  assert.deepEqual(ids(menu), ['measure', 'moveSpeed', 'vignette', 'splitCue', 'back']);
+  settings.autoMove = 'off';
+  pause.refresh();
   assert.deepEqual(ids(menu), ['measure', 'moveSpeed', 'vignette', 'splitCue', 'recover', 'sidestep', 'back']);
   assert.equal(menu.items.find((it) => it.id === 'recover').label, 'Recover to centre', 'shown only where it works: no "(Assisted)"');
   settings.assist = 'easy';
+  settings.autoMove = DEFAULT_SETTINGS.autoMove;
   pause.refresh();
   assert.equal(menu.items[0].value, 'Not measured');
   pause.setNote('Measured: eyes 168 cm, reach 52 cm above them');

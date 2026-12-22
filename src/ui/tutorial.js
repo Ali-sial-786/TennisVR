@@ -280,7 +280,7 @@ export function easyStepText(id, ctx = {}) {
 }
 
 // The words of each step for a player: ctx {hand, assist, turnMode, next,
-// lesson} (next: what starts after the lesson, e.g. "your match against
+// lesson, autoMove (closing fixes: false when Auto-move is off)} (next: what starts after the lesson, e.g. "your match against
 // Pemberton"; lesson 'easy' gives easyStepText's). Each has a `key` line
 // (what to do, big on the panel) and a `body` (the rest).
 export function stepText(id, ctx = {}) {
@@ -326,19 +326,27 @@ export function stepText(id, ctx = {}) {
             ? 'Wait for the ball to light up (green), then swing at it: overhead, sideways or underarm all work.'
             : 'Toss, wait, then swing up at the ball, not before. Still missing? B / Y › Settings › Racket setup › Align to my hand.',
       };
-    case 'forehand':
+    case 'forehand': {
+      // (closing fixes) Assisted as it plays since the closing pass: the game moves you (Auto-move at its
+      // setting), the ball lights up when it is in reach (the swing cue), and you aim it yourself
+      const moved = ctx.autoMove !== false;
       return {
         title: 'Forehand',
-        key: ctx.assist === 'easy' ? 'Swing as it lights up' : 'Hit a forehand',
+        key: ctx.assist === 'easy' || ctx.assist === 'full' ? 'Swing as it lights up' : 'Hit a forehand',
         body:
           ctx.assist === 'easy'
             ? `Your partner feeds a ball to your ${racket} side, and the game moves you to it. When it lights up (green), swing.`
-            : `Your partner feeds a ball to your ${racket} side. Let it bounce, then swing through it toward the net.`,
+            : ctx.assist === 'full'
+              ? `Your partner feeds a ball to your ${racket} side${moved ? ', and the game moves you to it' : ''}. When it lights up (green), swing: you aim it.`
+              : `Your partner feeds a ball to your ${racket} side. Let it bounce, then swing through it toward the net.`,
         tip:
           ctx.assist === 'easy'
             ? 'Swing when it lights up (green), toward where you want it to go. Racket feels off? B / Y › Settings › Racket setup › Align to my hand.'
-            : 'Stand side-on and start the swing early. Racket feels off? B / Y › Settings › Racket setup › Align to my hand.',
+            : ctx.assist === 'full'
+              ? 'Swing when it lights up (green). Racket feels off? B / Y › Settings › Racket setup › Align to my hand.'
+              : 'Stand side-on and start the swing early. Racket feels off? B / Y › Settings › Racket setup › Align to my hand.',
       };
+    }
     case 'backhand':
       return {
         title: 'Backhand',
@@ -346,7 +354,9 @@ export function stepText(id, ctx = {}) {
         body:
           ctx.assist === 'easy'
             ? `Now one to your ${off} side. When it lights up (green), swing across your body with the back of the racket.`
-            : `Now one to your ${off} side. Turn your shoulders, reach across and swing through.`,
+            : ctx.assist === 'full'
+              ? `Now one to your ${off} side. When it lights up (green), swing across your body: you aim it.`
+              : `Now one to your ${off} side. Turn your shoulders, reach across and swing through.`,
         tip: `Let the ball come to your ${off} side and swing across your body.`,
         forehandTip: `That was a forehand! Stay put, let the ball come to your ${off} side, and hit it with the back of the racket.`,
       };

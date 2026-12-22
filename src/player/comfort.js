@@ -161,7 +161,11 @@ function overlayMesh(geometry, material, renderOrder) {
 //     HOLD.ball s of your reach or your racket head moves faster than
 //     HOLD.swing m/s (vignetteCap; main.js passes it as `cap`), easing down
 //     to it over HOLD.ease s: the ball and your racket are never in the dark.
-export const VIGNETTE = Object.freeze({ carry: 0.6, accelStart: 2, accelFull: 12, accelStrength: 0.5, easeIn: 0.2, easeOut: 0.3, rate: 2.5, riseMin: 0.5 });
+// (closing fixes) minDraw: under this strength the mesh is not drawn. Up to 0.2 (VIGNETTE_HOLD.cap: the
+// cap near your shot and on Auto-move's short glide) its soft edge starts 58 deg from the view's centre
+// and darkens only the Quest 3's extreme corners (~59 deg), by at most ~3 %: nobody sees it, and it was a
+// draw call an eye in the emulator's busiest rally frames (42 -> 40 stereo)
+export const VIGNETTE = Object.freeze({ carry: 0.6, accelStart: 2, accelFull: 12, accelStrength: 0.5, easeIn: 0.2, easeOut: 0.3, rate: 2.5, riseMin: 0.5, minDraw: 0.21 });
 export const VIGNETTE_HOLD = Object.freeze({ ball: 0.6, reach: 1.0, swing: 6, cap: 0.2, ease: 0.1 });
 
 // The vignette's ceiling now (see VIGNETTE_HOLD): HOLD.cap while the ball in
@@ -304,7 +308,7 @@ export class Vignette {
     u.uFeather.value = this.feather;
     u.uOpacity.value = this.maxOpacity * Math.min(1, this.strength * 1.5);
     u.uGrid.value = this.grid;
-    this.mesh.visible = this.strength > 0;
+    this.mesh.visible = this.strength >= VIGNETTE.minDraw; // (closing fixes: not at a strength nobody sees)
   }
 
   dispose() {

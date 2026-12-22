@@ -179,6 +179,7 @@ export class HeadlessMatch {
       }
     }
     for (const side of SIDES) {
+      if (this.players[side].netRushing) attempt.net[side] = true; // (coming in when the point ended)
       if (!attempt.net[side]) continue;
       st.netPoints[side].n++;
       if (winner === side) st.netPoints[side].won++;
@@ -352,7 +353,12 @@ export class HeadlessMatch {
       runSpeed: Math.hypot(ai.pose.velocity.x, ai.pose.velocity.z),
       speedMps: act.speed,
     };
-    if (ai.netRushing || h.kind === 'approach' || (!act.serve && (Math.abs(act.position.z) < COURT.serviceLine + 0.5 || act.stroke === 'forehandVolley' || act.stroke === 'backhandVolley'))) rec.net[side] = true;
+    // a net point: this shot taken at the net (or a volley), or a player at or on the way to the net as
+    // the other one plays (closing fixes: an approach is followed in only behind a good approach shot,
+    // aiPlayer.js APPROACH_OK, so the approach shot alone, at its contact, no longer counts: was
+    // `ai.netRushing || h.kind === 'approach'` here)
+    if (!act.serve && (Math.abs(act.position.z) < COURT.serviceLine + 0.5 || act.stroke === 'forehandVolley' || act.stroke === 'backhandVolley')) rec.net[side] = true;
+    for (const s of SIDES) if (s !== side && this.players[s].netRushing) rec.net[s] = true;
     if (h.ground && !act.serve) st.contactSpeed[side].push(h.runSpeed);
     spinComponents(act.velocity, act.spin, _sc);
     h.spin = rpm(_sc.topspin);

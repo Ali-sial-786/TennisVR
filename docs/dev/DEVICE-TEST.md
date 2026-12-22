@@ -29,16 +29,19 @@ about 2 × 2 m, and have the controllers charged.
    floats down and lights up. *Expect:* almost any swing near it serves it
    over; a tick, then the next step. *If not:* was the ball hard to see, too
    fast, or did the racket pass through it?
-6. **The lesson's rally.** *Do:* let the game move you to the ball (a slow
-   glide for a short move; a quick blink, just after your partner's hit,
-   for a long one), swing when the ball lights up. *Expect:* the ball goes
+6. **The lesson's rally.** *Do:* let the game move you to the ball (Auto-move:
+   short moves glide, long ones blink: a slow glide when there is time; else
+   one quick blink, just after your partner's hit), swing when the ball
+   lights up. *Expect:* the ball goes
    back over; never dark while the ball comes or you swing; the end card
    says *Trigger: play a match*. *If not:* what felt wrong (the glide, the
    blink, the timing of the light).
 7. **Your first match.** *Do:* pull the trigger on the end card. *Expect:*
    the match card shows; pull either trigger to toss your serve, then swing
    at the floating ball. Play the tiebreak against the Beginner. *Tell us:*
-   could you return the Beginner's balls, and what was the score? Did the end
+   could you return the Beginner's balls, and what was the score? Did the
+   opponent serve before you were ready (the score not yet read, a card still
+   up, the view still coming back after the move to your spot)? Did the end
    screen and its *Play again* / *Menu* line read without tilting your head
    far down? If it said "You're ready for more", did its path work?
 8. **Moving yourself.** *Do:* push the off-hand stick during a point.

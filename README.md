@@ -20,14 +20,19 @@ and its sound wait for *Watch the exhibition*: the panel covers the view.
 **At a glance**
 
 - *Play styles*: **Easy** (the default: swing near the ball and it goes in,
-  the game moves you to it, your serve floats down), **Assisted** (you aim;
-  a smaller swing zone that grows if you miss, Auto-move, the swing cue and
-  a quicker floating toss), **Light** (a bigger ball and a little aim help)
+  the game moves you to it, your serve floats down), **Assisted** (the middle
+  step: the game moves you to the ball and floats your toss, a little
+  quicker; swing when the ball lights up; you aim, and a smaller swing zone
+  grows if you miss; a player who had chosen Assisted before is told so once),
+  **Light** (a bigger ball and a little aim help)
   and **Simulation** (real physics; only the *Toss assist* helps). B / Y ›
   Play style.
 - *Modes*: a match against one of four CPU opponents (Beginner · Pemberton,
   a friendly hitting partner; Club · Adeyemi, steady; Pro · Moretti, pace,
-  depth and angles, comes to the net; Legend · Sandoval, a step above Pro),
+  depth and angles, comes to the net behind a good approach and covers the
+  line; Legend · Sandoval, a step above Pro), who serve once you have read
+  the score: never while a card is up, nor before the view is clear and
+  you are in place,
   rally practice, serve practice and the ball machine (patterns, speeds, lit
   targets). On Easy the opponents above the Beginner miss Easy's safe ball
   less, hit harder and deeper, and Auto-move only reaches a ball a quick
@@ -168,12 +173,14 @@ and a first-timer's swing is far rougher than anything we had tested with.
   your racket side between knee and chest, and back to the middle after your
   shot; the stick always takes over, and you are never moved while you
   swing. *Auto-move* on the menu's first page (and its Play style page)
-  turns it off, says how it moves you (*On (glide + blink)*, the default: a
-  slow glide for a short move, one quick blink right after the opponent's
-  hit for a long one, never while you swing; or *On (glide)*). It works on
-  Assisted too, at the same setting (closing pass). Against Club and up a
-  blink takes you only as far as a quick player runs in the time the ball
-  leaves (5 m/s, from the middle): a fast, wide ball can be out of reach.
+  turns it off, says how it moves you (*On (glide + blink)*, the default:
+  short moves glide, long ones blink: a slow glide when it has you there in
+  good time, else one quick blink right after the opponent's hit, never
+  while you swing and never for less than 0.8 m; or *On (glide)*). It works
+  on Assisted too, at the same setting. Against Club and up a blink takes
+  you only as far as a quick player runs in the time the ball leaves (5 m/s,
+  from the middle behind the baseline, from where you stand at the net): a
+  fast, wide ball can be out of reach.
 - *Cues:* the ring where the ball will bounce; the ball warms as it comes
   and lights up (**green**) when it is time to swing.
 - The Beginner's serve is slower (about 60 km/h) and comes to that
@@ -342,7 +349,7 @@ page:
 | Tournament | No tournament on: the four events (with the level and what is next) · Trophies ›; one on: Play the next round · View the draw · Match length · Court · Leave tournament |
 | Settings | Controls › · Sound & display › · Racket setup › · Graphics ("Auto · Balanced") · Challenges (On / On + replays / Off: the line-call challenges and the replay of close calls nobody challenged) |
 | Controls | Racket hand · Backhand (One-handed / Two-handed) · Seated mode (Off / On) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Movement & comfort › |
-| Movement & comfort | Measure me · Move speed · Comfort vignette · Split-step tick; on Assisted also Recover to centre · Auto side-step (they only work there) |
+| Movement & comfort | Measure me · Move speed · Comfort vignette · Split-step tick; on Assisted with Auto-move off also Recover to centre · Auto side-step (they only work there) |
 | Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm"); Assisted's toss and the seated lift follow them (Easy's floating toss goes to a fixed height over your eyes). Cancel goes back. |
 | Sound & display | Volume · Sound mix › (Ball & racket · Crowd · Umpire · Opponent breathing) · Umpire voice · Hands (skin tone) · Time of day (Day / Golden hour / Night) |
 | Racket setup | Align to my hand › · Grip roll · Racket tilt · Slide · Swing power · Reset |
@@ -396,9 +403,10 @@ is in `src/ui/settings.js`. Every change is saved and also shows on the
 landing page's settings panel, which has the same trims as sliders.
 
 **Movement & comfort.** *Auto-move* (first page, and the Play style page):
-see [Play style](#play-style); on Assisted its row turns it on or off for
-Assisted (Easy keeps its own). The rest is off by default. *Auto side-step*
-(Assisted only, when Auto-move is not on): if you leave the stick alone
+see [Play style](#play-style); the same setting on Easy and Assisted. The
+rest is off by default. *Recover to centre* and *Auto side-step* are shown
+only on Assisted with Auto-move off (under Auto-move they do nothing).
+*Auto side-step*: if you leave the stick alone
 while the opponent's ball comes, you glide sideways (at most 1.6 m/s, never
 forward or back, no turn) to put the ball at your forehand, or at your
 backhand if your racket is already prepared that side; any stick input

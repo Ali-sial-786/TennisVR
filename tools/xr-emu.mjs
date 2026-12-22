@@ -956,8 +956,16 @@ const SCENARIOS = {
       const n = Math.min(P_.n, P_.size);
       const calls = [];
       const tris = [];
+      const liveCalls = []; // (closing fixes: in a rally, live or toss)
       for (let i = 0; i < n; i++) if (P_.xr[i]) calls.push(P_.calls[i]), tris.push(P_.tris[i]);
+      for (let i = 0; i < n; i++) if (P_.xr[i] && (P_.state[i] === 1 || P_.state[i] === 2)) liveCalls.push(P_.calls[i]);
+      const sorted = [...calls].sort((x, y) => x - y);
+      const liveSorted = [...liveCalls].sort((x, y) => x - y);
       return {
+        callsMedian: sorted[sorted.length >> 1],
+        callsLive: liveSorted.length ? [liveSorted[0], liveSorted[liveSorted.length >> 1], liveSorted[liveSorted.length - 1]] : [],
+        maxDraw: P_.maxDraw,
+        maxDrawLive: P_.maxDrawLive,
         calls: r.info.render.calls,
         triangles: r.info.render.triangles,
         callsRange: [Math.min(...calls), Math.max(...calls)],
@@ -976,6 +984,10 @@ const SCENARIOS = {
       };
     });
     results.gl = gl;
+    // (closing fixes) the budget: typical (median) and in a rally (min / median / max), and what drew at the maxima
+    note(`draw calls (stereo): median ${gl.callsMedian}; in a rally (live / toss) min ${gl.callsLive[0]} median ${gl.callsLive[1]} max ${gl.callsLive[2]}`);
+    if (gl.maxDraw) note(`the frame with the most draws (${gl.maxDraw.calls} renderBufferDirect calls, ${gl.maxDraw.state}): ${JSON.stringify(gl.maxDraw.by)}`);
+    if (gl.maxDrawLive) note(`... in a rally (${gl.maxDrawLive.calls}, ${gl.maxDrawLive.state}): ${JSON.stringify(gl.maxDrawLive.by)}`);
     note(`gl (stereo, both eyes per frame): ${gl.calls} draw calls now (range ${gl.callsRange.join('-')}), ${gl.triangles} triangles (range ${gl.trisRange.join('-')}); ${gl.textures} textures, ${gl.textureMB} MB counted from the scene's materials; ${gl.geometries} geometries; ${gl.programs} shader programs; ${gl.objects} objects (${gl.auto} with matrixAutoUpdate), scene.updateMatrixWorld ${gl.updateMatrixWorldMs} ms`);
 
     // ---- uploads during the long play

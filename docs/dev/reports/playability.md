@@ -76,7 +76,7 @@ forehands ≥ 75 % contact for the weakest cells.
 | swings at a reachable ball → contact ≥ 80 % | 62 of 64 (fast 12-16 m/s 79 %, wild 16-20 m/s 77 %) | 62 of 64 (the same two: not fixed, the cause below) |
 | contacts → in ≥ 65 % | 64 of 64 (100 %: Easy's aim lands every contact in) | 64 of 64 (100 % in the first match; the edge below only touches a player who dominates) |
 | the typical novice wins ≥ 35 % | 75 % (21 / 28) | 72 % (21 / 29); the lowest non-skilled player 38 % (250 ms late, σ 120) |
-| the first match lasts 3-8 min | the novice 4.2 min (2.8-4.9) | 4.0 min (2.8-4.8); under 3 min only for players who win it 7-0 / 7-1 (fast and wild swingers, early 200 + wild, seated, left + late: 2.1-2.9 min) |
+| the first match lasts 3-8 min (closing fixes: 2.5-8 min, see "Closing fixes") | the novice 4.2 min (2.8-4.9) | 4.0 min (2.8-4.8); under 3 min only for players who win it 7-0 / 7-1 (fast and wild swingers, early 200 + wild, seated, left + late: 2.1-2.9 min) |
 | nobody < 50 % contact | ✓ (lowest 77 %) | ✓ (lowest 77 %) |
 | a skilled player: the opponent takes ≥ 15 % | ✗ club player 100 % in the first tiebreak and over 150 points against every opponent; robot 100 % | **final pass:** in a first match the club player wins 100 % again on Easy (✗ by design: the edge never touches a first match, see "Final pass" below; Easy is for learning, the answer for an able player is "You're ready for more"); once it has beaten the Beginner, been told and stayed, 91 % against it over 150 points (83 % against Club); the robot 100 % (✗: an oracle, it wins every point on every Play style, Simulation included) |
 | the ball machine's slow forehands ≥ 75 % | ✗ the slow reader 50 % (all others 79-100 %, mean 91.9 %) | ✓ every player 88-100 % (the slow reader 98 %, mean 93.7 %); final pass, the lower slow ball: the weakest cells 87-89 % (4 seeds: wild 20 m/s 87, early 200 + wild 88, fast 12-16 m/s 89), the slow reader 97 %, seated 99 % |
@@ -661,6 +661,175 @@ blink's reach; Assisted's middle step (contact, serves, points; the club
 player's band; what carries over); the coach on Assisted; Easy's pass and
 lob; the CPU's serve timing (with and without A / X); the CPU at the net and
 its forehands.
+
+## Closing fixes (after the closing pass's review)
+
+### The first match's length: 2.5-8 min
+
+The target is now **2.5-8 min** (was 3-8). Round 9's first matches were
+longer because of dead time between points: the CPU took ~7.6 s from
+'ready' to its serve. The closing pass removed that wait; the serve gate
+below puts back only what the player needs to read the score and get set.
+A 7-0 tiebreak played at a normal pace takes about 2.5 min. Measured (186
+first sessions, 3 seeds): median 3.42 min in round 9, 3.24 after the closing
+pass, **3.28** after these fixes. 30 sessions are under 2.5 min and 58 under
+3 min (round 9: 19 and 42). Every one of them is a quick win (7-0 / 7-1) by
+a player the game no longer holds up. The novice: 4.2 → 2.9 → 3.6 min. No
+code change: the median is not under 2.5 min.
+
+### The CPU's serve: the serve gate (game.js SERVE_GATE)
+
+With a person in a match, the CPU starts its serve motion only when all of
+these hold:
+- the spawn's fade has been clear for 1.0 s, a re-centre's included
+  (HumanShell `clearFor`);
+- no card the player reads is up: the match, intro, set-break and
+  tournament cards, an urgent caption such as "Ready…", or the lesson's
+  panel. A notice does not count;
+- the menu, a pause, a held panel or such a card has been gone for 1.0 s;
+- the score's caption has been up for 1.6 s. When no caption is shown for
+  this serve, serveReady was at least 2.0 s ago. A caption still waiting
+  behind a notice counts as none, because a notice does not hold the
+  serve. The caption no longer
+  shows behind the spawn's fade, and before a CPU serve it is never dropped
+  for waiting;
+- Auto-move has finished placing the player.
+
+The presenter and the shell set the gate's bits each frame
+(`game.holdServe`). The gate is off in headless runs, so the pinned
+fingerprints and AI vs AI are unchanged. It never holds a serve for more
+than 6 s, counted from the moment the CPU would have served. The routine
+still starts early, during the walk back (`_earlyServe`).
+
+A notice does not hold the serve, so a notice cut by the next point's call
+now comes back for what it had left, plus a second (`callout.js`
+NOTICE.resumeBack), not from its start. Before this, an 8 s one-time notice
+cut every ~6 s never finished, and its flag stayed due.
+
+A / X in 'ready' and the headset's recentre no longer hurry the CPU (no
+`hurryServe` there; it stays for the pause after a point) and restart the
+fade clock.
+
+Measured with `servetiming.mjs` on the real Presenter and a FadeScreen. Six
+players (novice, tiny, slow reader, walks ±0.5 m, left-handed, better eye)
+× 3 seeds, Easy against the Beginner; round 9 (28ab60d) → closing pass →
+closing fixes:
+
+| | round 9 | closing pass | closing fixes |
+| --- | --- | --- | --- |
+| point decided → CPU serve contact, p50 (p10-p90) | 11.07 s (10.25-11.94) | 6.07 s (5.29-7.81) | **6.65 s (6.24-9.78)** |
+| score caption up → CPU toss, min / p10 / p50 | 4.54 / 5.47 / 7.00 s | 0.06 / 1.68 / 2.37 s | **2.19 / 2.62 / 2.62 s** |
+| CPU serves with no score caption before the toss | 9 of 95 | 17 of 88 | **0 of 92** |
+| caption up < 2 s before the toss | 0 | 30 | **0** |
+| a card up at the CPU's toss (first CPU serve of each match) | 0 of 18 | 17 of 18 ("YOU vs PEMBERTON") | **0 of 18** |
+| fade clear → CPU serve motion, min / p50 | 4.86 / 6.06 s | 0.28 / 1.11 s | **1.01 / 1.64 s** |
+| A / X re-centre in 'ready': its fade clear → CPU motion, min / p50 | 4.47 / 5.61 s | 0.01 / 0.04 s | **1.01 / 1.19 s** |
+| A / X in the pause after a point: decision → contact, p50 | 8.62 s | 4.72 s | **5.56 s** (caption ≥ 2.03 s before every toss) |
+
+The tournament's intro card holds the game (flow.hold) until its trigger.
+After it the gate waits 1.0 s, then for the first point's no-caption rule:
+in all, about 2 s after the trigger (worked out from the code; it was ~1.1 s). A resume after "Ready…"
+or the menu closing waits ≥ 1.0 s the same way. Tests:
+`test/closingFixes.test.js` 1-2 and `test/closingLadder.test.js` 6. Test 6
+now measures the caption on screen through the real presenter, not the
+voice's `say` event.
+
+### Auto-move's hybrid (humanShell.js AUTO_MOVE_HYBRID, BLINK_REACH)
+
+- The closing pass's slow glide often still carried the player when they
+  had to start the swing: 329 "not settled at the commit" in 186 first
+  sessions, against 0 with the blink. That cost out-of-reach balls (276 →
+  349) and contact for tiny and the late lefties. The slow glide is now
+  chosen only when, at its own limits, it has the player there `early`
+  (0.25 s) before the moment the carry plans to have them set
+  (`arriveEarly`, 0.8 s before the ball), and it is planned so. Otherwise
+  the move blinks if a blink may start, or uses the ordinary glide.
+  (Measured against the ball's arrival instead, 0.25 s changed almost
+  nothing: 169 of 171 slow glides stayed slow, and so did the problem.)
+- A blink is never shorter than `minBlink` (0.8 m). A move that BLINK_REACH
+  shortens below that glides instead (blinks.mjs against the Pro: shortened
+  blinks under 0.6 m went from 9 to 0). At the net the reach is measured
+  from where the player stands, as the comment says; behind the baseline it
+  is still measured from the ready position.
+- HumanShell no longer calls `game._landingStep()` itself: it calls
+  `game.advanceLanding()`, a public method that only computes the
+  prediction sooner. A seeded run that calls it 4 extra times every frame
+  hashes the same.
+
+First session (`tools/style-stats.mjs --playability --seeds 3`; columns
+compared with `cmp.py`: round 9 → closing pass → closing fixes):
+
+| player (3 seeds) | contact % | points won % | returns hit % | first match, min | out of reach | aced |
+| --- | --- | --- | --- | --- | --- | --- |
+| novice | 95 → 94 → 93 | 75 → 78 → 70 | 100 → 92 → 93 | 4.2 → 2.9 → 3.6 | 7 → 1 → 3 | 0 → 1 → 1 |
+| timing +150ms sd120 | 95 → 93 → 94 | 66 → 61 → 68 | 94 → 85 → 94 | 5.3 → 4.2 → 4.8 | 4 → 6 → 2 | 1 → 2 → 2 |
+| timing +250ms sd40 | 87 → 85 → 86 | 66 → 54 → 54 | 58 → 57 → 47 | 3.4 → 4.0 → 3.7 | 4 → 9 → 3 | 6 → 7 → 10 |
+| timing +250ms sd120 | 83 → 87 → 87 | 38 → 54 → 54 | 71 → 75 → 69 | 3.7 → 3.7 → 4.2 | 4 → 9 → 10 | 6 → 3 → 7 |
+| wild 20 m/s | 77 → 78 → 77 | 75 → 75 → 75 | 70 → 70 → 73 | 2.3 → 2.0 → 2.0 | 7 → 7 → 6 | 3 → 3 → 3 |
+| fast 12-16 m/s | 79 → 81 → 85 | 68 → 68 → 78 | 75 → 82 → 90 | 2.5 → 2.3 → 1.9 | 6 → 6 → 6 | 3 → 2 → 1 |
+| plane -35cm | 91 → 90 → 92 | 75 → 70 → 75 | 100 → 93 → 86 | 3.1 → 3.2 → 2.9 | 4 → 12 → 3 | 0 → 1 → 2 |
+| plane +35cm | 89 → 88 → 87 | 62 → 57 → 57 | 88 → 95 → 88 | 4.6 → 4.7 → 3.9 | 4 → 4 → 3 | 2 → 1 → 2 |
+| short arms (0.95 m) | 90 → 87 → 90 | 68 → 57 → 67 | 94 → 88 → 94 | 3.5 → 3.7 → 3.7 | 0 → 0 → 0 | 1 → 2 → 1 |
+| seated 1.15 m | 94 → 93 → 93 | 81 → 81 → 75 | 92 → 92 → 93 | 2.9 → 2.4 → 3.1 | 0 → 0 → 0 | 1 → 1 → 1 |
+| left-handed | 96 → 97 → 97 | 84 → 88 → 91 | 83 → 100 → 92 | 3.2 → 3.4 → 2.5 | 2 → 5 → 1 | 2 → 0 → 1 |
+| left, late +150 | 92 → 88 → 91 | 81 → 70 → 78 | 92 → 87 → 77 | 2.8 → 3.0 → 2.8 | 3 → 2 → 2 | 1 → 2 → 3 |
+| swings at the bounce | 91 → 93 → 87 | 63 → 81 → 69 | 81 → 73 → 62 | 5.2 → 3.8 → 4.7 | 5 → 3 → 2 | 3 → 2 → 1 |
+| walks +-0.5 m | 92 → 94 → 91 | 52 → 58 → 46 | 85 → 93 → 100 | 3.6 → 3.8 → 3.4 | 12 → 18 → 18 | 3 → 6 → 6 |
+| dropout 100-300 ms | 93 → 93 → 94 | 72 → 75 → 75 | 85 → 91 → 85 | 4.0 → 3.4 → 3.3 | 3 → 10 → 2 | 2 → 1 → 2 |
+| tiny (45 cm error) | 89 → 82 → 85 | 59 → 44 → 49 | 83 → 79 → 89 | 4.7 → 3.4 → 4.2 | 5 → 5 → 7 | 3 → 3 → 2 |
+| seated lefty, late | 93 → 87 → 95 | 72 → 63 → 81 | 93 → 76 → 100 | 4.0 → 4.1 → 3.3 | 0 → 1 → 0 | 1 → 5 → 0 |
+| walker with dropouts | 88 → 91 → 87 | 61 → 46 → 44 | 92 → 92 → 93 | 3.8 → 3.1 → 3.5 | 13 → 16 → 13 | 2 → 6 → 2 |
+| everything a bit | 94 → 96 → 94 | 60 → 59 → 48 | 100 → 100 → 95 | 5.7 → 5.3 → 8.2 | 13 → 21 → 24 | 1 → 2 → 3 |
+| **all 62 players (186 sessions)** | 93.9 → 93.6 → 93.8 | 74.5 → 72.8 → 73.1 | 90.5 → 90.0 → 90.1 | 3.77 → 3.49 → 3.62 | 260 → 349 → 246 | 82 → 94 → 94 |
+
+Pooled: out-of-reach balls are back to round 9's level (246, against 260 in
+round 9 and 349 after the closing pass). Contact is back too (93.8 %), and
+points won are 73.1 % (round 9: 74.5 %; the opponents above the Beginner
+changed). Five cells × 2 seeds have 1.4 % "not settled" commits (closing
+pass: ~3 %; blink only: 0) and 20 out-of-reach balls (round 9: 20). Tiny is
+85 % (closing pass 82, round 9 89); the seated late lefty 95 % (87, 93); the
+late lefty 91 % (88, 92).
+
+### The CPU at the net (aiPlayer.js APPROACH_OK, profiles.js, shotMaker.js)
+
+The CPU follows an approach in only when the approach shot's flown
+prediction lands within `deep` m of the baseline, or within `wide` m of the
+sideline and `away` m from the opponent. Otherwise it stays back. An
+approach shot that lands out or in the net is never followed in. Other
+changes:
+- the approach shot is aimed 1.2-2.6 m inside the baseline with 0.25 m more
+  margin (it was 0.8-2.4 m, and a third of approach shots missed);
+- Pro's approachDepth is 5.2 and Legend's 5.0, so approaches come off a
+  shorter ball;
+- approachSpeed is 0.95, giving more time to get in. The run starts 0.05 s
+  after the shot (was 0.12), the split step keeps moving in at 2.2 m/s, and
+  the volley position is 2.6 / 2.5 m from the net;
+- the first volley is preferred on the way in (NET_VOLLEY_RUSH −1.3);
+- at the net the CPU stands `line` m toward the striker's side, covering
+  the line first;
+- serve-and-volley is 0.2 for both levels.
+
+`test/helpers/headlessMatch.js` now counts a net point only when the player
+was at or coming to the net while the other played, or when the point ended
+as they came in. An approach shot that is not followed in, or that misses,
+no longer counts on its own. AI vs AI, 3 seeds × 250 points
+(`netstats.mjs`):
+
+| | closing pass | closing fixes | closing fixes, approach-shot errors counted as lost net points | round 9 |
+| --- | --- | --- | --- | --- |
+| Pro: net player wins | 0.508 | **0.669** | 0.618 | 0.674 |
+| Legend: net player wins | 0.559 | **0.673** | 0.619 | 0.579 |
+| Pro / Legend: points with a net player | 0.160 / 0.303 | 0.177 / 0.273 | | 0.115 / 0.212 |
+| Pro / Legend: volleys + overheads, share of shots | 2.3 / 3.3 % | **1.9 / 3.9 %** (8 seeds: 2.8 / 3.2 %) | | 1.9 / 2.4 % |
+| Pro / Legend: mean rally | 3.54 / 4.40 | 3.46 / 4.41 | | 3.55 / 4.62 |
+| Pro / Legend: first-serve speed (km/h) | 183.6 / 196.3 | 183.9 / 196.6 | | |
+
+Both win shares are inside their targets (Pro 0.57-0.68, Legend 0.58-0.70),
+under either count. Rally length and serve speed are unchanged. The Pro's
+volleys + overheads fall short of 3 % of shots on these seeds (2.8 % over 8
+seeds). A re-plan that moves the contact no longer jumps the stroke's drawn
+clock (`_strokeClock`: a 60 ms jump snapped the off hand at 27 m/s in
+characterMotion's pro seed 7). The pinned fingerprints did not move.
 
 ## What scripted players cannot tell us (the owner's headset checks)
 

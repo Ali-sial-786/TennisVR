@@ -68,6 +68,22 @@ import { EASY_OPPONENT } from '../ai/profiles.js';
 // and the latest it waits for its own reaction to finish
 export const EARLY_SERVE = Object.freeze({ from: 2.2, cut: 1.8 });
 
+// (closing fixes) The serve gate: with a person in a match, the CPU starts its
+// serve motion only once that person can see it coming. The game is headless,
+// so the front end says what holds it, each frame (holdServe): the HumanShell
+// (the spawn's fade clear less than fadeClear s; an Auto-move carry, blink or
+// drift still going) and the Presenter (a card the player reads: the match,
+// intro, set-break and tournament cards, the lesson panel; not a notice; the menu, a pause or
+// a held panel gone less than menuClear s; the score's caption up less than
+// caption s, or, when no caption is shown for this serve, serveReady less than
+// noCaption s ago). Its walk to the stance and its routine run on meanwhile
+// (_earlyServe): only the motion waits. Never longer than `cap` s of holding
+// a serve (then it serves). Off unless a front end turns it on (serveGate.on:
+// main.js in a headset, test/helpers/population.js): headless runs, the
+// pinned fingerprints and AI vs AI are untouched.
+export const SERVE_GATE = Object.freeze({ cap: 6, fadeClear: 1.0, menuClear: 1.0, caption: 1.6, noCaption: 2.0 });
+export const SERVE_HOLD = Object.freeze({ fade: 1, move: 2, card: 4, menu: 8, caption: 16 });
+
 export const GAME = Object.freeze({
   maxDt: 1 / 30, // a longer frame is clamped (slow motion beats tunnelling)
   hitCooldown: 0.1, // s between two racket contacts
@@ -311,6 +327,9 @@ export class TennisGame {
     this.headWorld = new THREE.Vector3(0, 1.7, GAME.rallyHeadZ); // human head (world)
     this.headTracked = false;
     this.spawnRequest = null;
+    // (closing fixes) the serve gate (SERVE_GATE): on, the holds the shell and the presenter set
+    // this frame (SERVE_HOLD bits), the s this serve has been held (its cap), last step's mask
+    this.serveGate = { on: false, shell: 0, presenter: 0, held: 0, mask: 0 };
     this._spawnReq = { position: new THREE.Vector3(), yaw: 0, recentre: false }; // recentre: an explicit A/X re-centre
     this._boundsNormal = defaultBounds();
     this._boundsServe = { ...this._boundsNormal };
@@ -841,9 +860,31 @@ export class TennisGame {
       this._hurryFar = true;
     } else if (this.state === 'matchOver' || this.state === 'drillOver') this.restart(); // (a drill: another round)
     else if (this.state === 'ready' && this.nearIsHuman) {
+      // (closing fixes) a re-centre between points (A / X, the headset's recentre): no hurry for the
+      // CPU's serve (it served 0.01-0.04 s after the fade cleared); the gate's fade clock starts again
+      // (the shell's), and its cap leaves that clock its full second
       this._requestSpawn(this._spotFor(), true);
-      if (this.server === FAR) this.far.hurryServe?.();
+      const G = this.serveGate;
+      if (G.held > SERVE_GATE.cap - SERVE_GATE.fadeClear) G.held = SERVE_GATE.cap - SERVE_GATE.fadeClear;
     }
+  }
+
+  // (closing fixes) The serve gate (SERVE_GATE): who holds the CPU's serve
+  // this frame. source: 'shell' | 'presenter'; mask: SERVE_HOLD bits (0: ready).
+  // Set every frame by its owner; read by the next step.
+  holdServe(source, mask) {
+    if (source === 'shell') this.serveGate.shell = mask | 0;
+    else if (source === 'presenter') this.serveGate.presenter = mask | 0;
+  }
+
+  // (closing fixes) Advance the landing prediction (where the opponent's
+  // ball bounces, and with Auto-move `comfort`) by one more of its frame
+  // budgets now: HumanShell's hybrid blink asks for it in the first frames
+  // after the opponent's contact, so the spot is known in 1-2 frames. It
+  // only computes sooner what the next frames would have: no game state, no
+  // random number and no allocation (the predictor's buffers are its own).
+  advanceLanding() {
+    if (this.landing.active) this._landingStep();
   }
 
   // ---------------------------------------------------------------- step --
@@ -1597,6 +1638,13 @@ export class TennisGame {
       this.stateTime >= (this.nearIsHuman && this.mode === 'match' ? GAME.aiServeDelayVsHuman : GAME.aiServeDelay) &&
       (!human || human.canAct !== false) &&
       this._receiverReady(ai.side);
+    // (closing fixes) the serve gate (SERVE_GATE): the person can see it coming, or it has held cap s
+    const G = this.serveGate;
+    G.mask = G.on && ai.side === FAR && this.nearIsHuman && this.mode === 'match' ? G.shell | G.presenter : 0;
+    if (ctx.canServe && G.mask !== 0 && G.held < SERVE_GATE.cap) {
+      if (ai.serveDue !== false) G.held += dt; // (the cap counts from the moment it would have served)
+      ctx.canServe = false;
+    }
     const a = ai.update(dt, ctx);
     if (a) this._aiAction(ai, a);
   }
@@ -1762,6 +1810,7 @@ export class TennisGame {
 
   _enterReady() {
     this._windDown = -1;
+    this.serveGate.held = 0; // (closing fixes) a new serve: its own cap
     this._setState('ready');
     this.ball.stop();
     this.ballHeld = this.server;

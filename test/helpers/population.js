@@ -270,7 +270,10 @@ export const POPULATION = Object.freeze([
 
 // spec: a POPULATION entry; opts: {seed, fps, hitch (share of frames that
 // are 30-50 ms), difficulty, assist, lesson (true), drillBalls (20),
-// matchMinutes (cap), presenter (true), coach ('on'), autoMove,
+// matchMinutes (cap), presenter (true), coach ('on'), autoMove, fade (a
+// FadeScreen for the shell's spawns and blinks; none: at once), onShell(shell),
+// onPresenter(presenter),
+// serveGate (true: the CPU's serve waits as in the headset, game.js SERVE_GATE),
 // prepare(game) (round 9 final: after the game is built, e.g. a coach's
 // history), onFrame(game) (before each frame's step), drillPattern, drillSpeed}
 // The runtime (TennisGame, HumanShell, Warmup, Presenter) is passed in (rt)
@@ -287,7 +290,10 @@ export function playSession(spec, rt, opts = {}) {
   const standHeight = spec.standHeight || 1.72;
   const game = new TennisGame({ seed, nearPlayer: 'human', mode: 'match', difficulty, surface: 'hard', format: opts.format || 'tiebreak', hand: 'right', assist, coach: opts.coach || 'on', drillPattern: 'forehand', drillSpeed: 'slow', firstServerOnce: NEAR });
   if (opts.prepare) opts.prepare(game);
-  const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right', autoMove: opts.autoMove || 'onBlink', stance: 'standing' } });
+  const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right', autoMove: opts.autoMove || 'onBlink', stance: 'standing' }, fade: opts.fade || null });
+  if (opts.onShell) opts.onShell(shell);
+  // (closing fixes) the serve gate as in the headset (game.js SERVE_GATE): the shell's and the presenter's holds
+  if (opts.serveGate !== false && game.serveGate) game.serveGate.on = true;
   const hopts = { seed: seed * 7919 + 1000, hand, standHeight, sloppy: spec.traits, traits: spec.traits };
   const human = kind === 'robot' ? new RobotHuman({ seed: seed + 1000, hand, standHeight }) : kind === 'sloppy' ? new SloppyHuman({ seed: seed + 1000, hand, standHeight }) : new PopHuman(hopts);
   let presenter = null;
@@ -299,6 +305,7 @@ export function playSession(spec, rt, opts = {}) {
     presenter.setGame(game);
     presenter.vr = true;
     if (human.cueSrc !== undefined) human.cueSrc = presenter;
+    if (opts.onPresenter) opts.onPresenter(presenter);
   }
   const cam = new THREE.PerspectiveCamera(90, 1, 0.03, 250);
   // the hitch generator (its own stream: the same player at another frame rate meets the same game)

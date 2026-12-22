@@ -120,7 +120,9 @@ export const WAIT_MAX = 2.5; // s a held call may wait before it is dropped (car
 // cleared then, never when it is only queued). The slot ages on real time
 // (the presenter: whenever the pause menu is not open).
 export const CAPTION_CLASS = Object.freeze({ urgent: 4, card: 3, call: 2, notice: 1 });
-export const NOTICE = Object.freeze({ minS: 3, perWord: 0.35 });
+// (closing fixes) resumeBack: a notice cut by a higher class comes back for what it had left, and this
+// many s more (at least minS), not from its start (_requeueCurrent)
+export const NOTICE = Object.freeze({ minS: 3, perWord: 0.35, resumeBack: 1 });
 export function noticeSeconds(text, sub = '', seconds = 0) {
   const words = `${text} ${sub}`.split(/\s+/).filter(Boolean).length;
   return Math.max(seconds, NOTICE.minS, NOTICE.perWord * words);
@@ -274,12 +276,16 @@ export class Callout {
     return -1;
   }
 
-  // The current card or notice, cut by a higher class: back in the queue (from its start).
+  // The current card or notice, cut by a higher class: back in the queue (a card from its start;
+  // closing fixes: a notice for what it had left, NOTICE.resumeBack s more, at least NOTICE.minS: the CPU
+  // serves ~2 s after its point's call now, and an 8 s notice cut by every point's call never finished,
+  // so its one-time flag stayed due).
   _requeueCurrent() {
     const cur = this.current;
     if (!cur) return;
     cur.cut = true;
-    if (cur.waits && !cur.dismissed) this._enqueue({ ...cur, waited: 0, cut: false }, true); // (first of its class again)
+    const seconds = cur.cls === CAPTION_CLASS.notice ? Math.min(cur.seconds, Math.max(NOTICE.minS, cur.seconds - Math.max(0, this.age - NOTICE.resumeBack))) : cur.seconds;
+    if (cur.waits && !cur.dismissed) this._enqueue({ ...cur, seconds, waited: 0, cut: false }, true); // (first of its class again)
     this.current = null;
   }
 

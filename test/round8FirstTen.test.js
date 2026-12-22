@@ -637,15 +637,16 @@ test('6. Easy\'s challenge prompt says HOLD; the offer leaves time to hold', asy
 
 test('7. Auto-move: the blink for new players; a stored "auto" (the old default) moves to it once, with the notice; a real choice stays', () => {
   assert.equal(DEFAULT_SETTINGS.autoMove, 'autoBlink');
-  assert.equal(SETTINGS_VERSION, 7);
+  assert.equal(SETTINGS_VERSION, 8); // (closing fixes: version 8, Assisted's notice)
   const fresh = loadSettings({ storage: memoryStorage(), search: '' });
   assert.deepEqual([fresh.autoMove, fresh.blinkNotice, fresh.handChosen], ['autoBlink', false, false]);
   const v6 = (o) => memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 6, ...o }) });
   const m = loadSettings({ storage: v6({ autoMove: 'auto', hand: 'right' }), search: '' });
   assert.deepEqual([m.autoMove, m.blinkNotice, m.handChosen], ['autoBlink', true, false]);
-  for (const kept of ['on', 'off', 'onBlink', 'autoBlink']) {
+  // (closing fixes) the legacy 'on' / 'onBlink' load as their equivalents ('auto' / 'autoBlink': the same since the closing pass)
+  for (const [kept, as] of [['on', 'auto'], ['off', 'off'], ['onBlink', 'autoBlink'], ['autoBlink', 'autoBlink']]) {
     const k = loadSettings({ storage: v6({ autoMove: kept }), search: '' });
-    assert.deepEqual([k.autoMove, k.blinkNotice], [kept, false], kept);
+    assert.deepEqual([k.autoMove, k.blinkNotice], [as, false], kept);
   }
   assert.equal(loadSettings({ storage: v6({ hand: 'left' }), search: '' }).handChosen, true, 'a left-hander chose it');
   // saved as version 7: no second migration (a glide chosen after it stays)

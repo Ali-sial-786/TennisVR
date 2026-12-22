@@ -431,11 +431,11 @@ const BASE = {
     attackLand: [1.2, 3.0],
     defendSpeed: 1.0,
     defendShort: 1.5,
-    approachDepth: 4.8, // (closing pass: was 5.0)
-    approachSpeed: 1.05,
-    netDepth: 2.9,
-    netRush: 0.25, // (closing pass: was 0.16; with the approaches kept, APPROACH_OK)
-    serveVolley: 0.08, // (closing pass: was 0.05)
+    approachDepth: 5.2, // (closing fixes: 5.2, closing pass 4.8, round 9 5.0: only off a shorter ball, closer in)
+    approachSpeed: 0.95, // (closing fixes: was 1.05: a controlled approach, time to get in)
+    netDepth: 2.6, // (closing fixes: was 2.9: a proper volley position)
+    netRush: 0.32, // (closing fixes: 0.32, closing pass 0.25, round 9 0.16: followed in only behind a good approach, aiPlayer.js APPROACH_OK)
+    serveVolley: 0.2, // (closing fixes: 0.2, closing pass 0.08, round 9 0.05)
     dropRate: 0.12,
     dropBehind: 0.7,
     lobRate: 0.28,
@@ -539,11 +539,11 @@ const BASE = {
     attackLand: [1.2, 2.8],
     defendSpeed: 1.0,
     defendShort: 1.5,
-    approachDepth: 4.6, // (closing pass: was 4.8)
-    approachSpeed: 1.05,
-    netDepth: 2.8,
+    approachDepth: 5.0, // (closing fixes: 5.0, closing pass 4.6, round 9 4.8)
+    approachSpeed: 0.95, // (closing fixes: was 1.05)
+    netDepth: 2.5, // (closing fixes: was 2.8)
     netRush: 0.38, // (closing pass: was 0.24)
-    serveVolley: 0.1, // (closing pass: was 0.07)
+    serveVolley: 0.2, // (closing fixes: 0.2, closing pass 0.1, round 9 0.07)
     dropRate: 0.14,
     dropBehind: 0.6,
     lobRate: 0.28,

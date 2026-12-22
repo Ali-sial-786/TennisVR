@@ -97,7 +97,19 @@ test('rhythm: time between contacts in baseline rallies', () => {
   inBand(S('legend').between, 1.1, 1.6, 'legend');
   inBand(S('club').between, 1.2, 1.9, 'club');
   inBand(S('rookie').between, 1.4, 2.3, 'rookie');
-  assert.ok(S('proClay').between > S('proGrass').between, 'clay plays slower than grass');
+  // (closing fixes) on a 3-seed mean (16 / 116 / 216 against 17 / 117 / 217, 110 points each): one seed
+  // apiece spreads about as much as the difference (clay 1.32-1.41 s, grass 1.31-1.33 s since the
+  // closing fixes' net play; this seed pair read 1.315 against 1.326)
+  const gap = (surface, seeds) =>
+    seeds.reduce((a, seed) => {
+      if (seed < 100) return a + S(surface === 'clay' ? 'proClay' : 'proGrass').between;
+      const m = new HeadlessMatch({ near: { skill: 'pro' }, far: { skill: 'pro' }, surface, seed });
+      m.play(110);
+      return a + summarize(m.stats).between;
+    }, 0) / seeds.length;
+  const clay = gap('clay', [16, 116, 216]);
+  const grass = gap('grass', [17, 117, 217]);
+  assert.ok(clay > grass, `clay plays slower than grass (${clay.toFixed(3)} vs ${grass.toFixed(3)} s, 3 seeds)`);
 });
 
 test('rally length: mostly short points, as in real tennis', () => {

@@ -3,7 +3,7 @@
 The game is complete and plays end to end. See the top-level README for what
 it is, how to run it and what to check on a first headset session.
 
-## State of the game after round 9
+## State of the game after the closing pass
 
 **Done.** A full WebXR tennis game for Quest 3 / 3S in the browser: real
 ball physics (flight, bounce, net, racket impact), four Play styles from
@@ -32,6 +32,38 @@ of the blink and the glide; the feel of the haptics; whether the racket's
 default tilt matches a real grip; the swing cue's timing for a first-timer;
 whether the text is as readable in the lenses as its angle says; how the
 officials' signals and the ball kid's run read from the baseline.
+
+**Closing pass and its fixes** (details: "Closing pass" and "Closing fixes"
+at the end of this file; `docs/dev/reports/playability.md`).
+- *The ladder on Easy* is real: Club and up play better against a person on
+  Easy, so a novice wins about 3 points in 4 against the Beginner and fewer
+  against each level up (Legend about 2 in 5).
+- *Assisted* is the middle step between Easy and Light: the game moves you to
+  the ball (Auto-move at your setting), the toss floats, the ball lights up
+  when it is in reach, you aim, and a small swing zone grows for a
+  struggler. A player who had chosen Assisted is told once (settings v8);
+  Recover to centre and Auto side-step show only with Auto-move off.
+- *Auto-move* is a hybrid: short moves glide (slowly, when the glide has you
+  set 0.25 s before the moment a carry plans, AUTO_MOVE_HYBRID.early), long
+  ones blink once, right after the opponent's hit; never a blink under 0.8 m;
+  against Club and up a blink reaches a quick player's run (from where you
+  stand at the net). Out-of-reach balls in the first session are back at
+  round 9's level (246 vs 260 over 186 sessions; the closing pass 349).
+- *The serve gate*: the CPU starts its serve only once you can see it coming:
+  the fade clear >= 1 s (a re-centre included), no card up (match, intro,
+  set break, tournament, the lesson, "Ready…") and >= 1 s after one, the
+  menu or a pause, the score's caption up >= 1.6 s, you placed; at most 6 s
+  of holding. Its routine still runs during the walk back: the point to the
+  CPU's serve 6.65 s at the median (round 9: 11.1 s), every CPU toss >= 2 s
+  after the caption came up, none with a card up.
+- *The CPU at the net*: it follows an approach in only behind a shot that
+  lands deep or wide, gets to a volley position and covers the line: the net
+  player wins ~67 % (Pro, Legend; the closing pass 51 / 56 %).
+- *Visuals*: court detail, the CPU's strings, the near crowd, the serve's
+  racket drop, grass, the trophy, the PA cue, golden hour's fill; the
+  vignette capped near the shot (0.2) and not drawn at that cap, where it
+  is outside the view.
+- `npm test`: 799 tests after the closing fixes, all passing.
 
 **Final pass (two reviews of round 9).**
 - *The coach's edge* (Easy helping your aim a little less for a player it no
@@ -2007,3 +2039,68 @@ from the audit's own scripts, in the session scratchpad (`c2/`).
   `test/venueCrowd.test.js` (the near rows), and the updated budgets in
   `round8Art`, `round8Device`, `venueLook`. Fake headset (`?fakexr`, the
   robot on Easy, 7 minutes): 38 hits, the vignette 0 on every hit frame.
+
+## Closing fixes (after the closing pass's independent review; docs/dev/reports/playability.md "Closing fixes")
+
+- **The serve gate** (`src/game/game.js` SERVE_GATE / SERVE_HOLD,
+  `holdServe`; `presenter.js _serveGate`; `humanShell.js clearFor`): with a
+  person in a match the CPU starts its serve motion only once the fade has
+  been clear 1.0 s, no card the player reads is up (match, intro, set break,
+  tournament, "Ready…", the lesson; a notice does not count) and 1.0 s has
+  passed since one, the menu or a pause, the score's caption has been up
+  1.6 s (no caption, or one still waiting behind a notice: 2.0 s since
+  serveReady), and Auto-move has placed you;
+  never more than 6 s of holding. The caption waits for the spawn's fade and
+  is never dropped before a CPU serve. Off in headless runs (main.js turns it
+  on in the headset; `playSession` in tests): the fingerprints and AI vs AI
+  are untouched. Point decided → CPU serve 6.65 s at the median (round 9
+  11.1 s), every CPU toss ≥ 2.0 s after the caption came up, no toss with a
+  card up, the fade clear ≥ 1.0 s before its motion.
+- **Notices between quick points** (`src/ui/callout.js` NOTICE.resumeBack): a
+  notice cut by a point's call comes back for what it had left (plus a
+  second, at least 3 s), not from its start: with the CPU serving ~2 s after
+  each call, the 8 s blink notice never finished and its flag stayed due
+  (found by the smoke run's report scenario, whose expectation still waited
+  for round 8's "quick blink" words: updated).
+- **Re-centring** no longer makes the CPU serve at once: no `hurryServe` in
+  'ready' (kept for the pause after a point); a forced re-centre restarts the
+  fade clock (its motion ≥ 1.01 s after the re-centre's fade cleared, was
+  0.01 s).
+- **Auto-move's hybrid**: the slow glide only when it has you set in time
+  (AUTO_MOVE_HYBRID.early), else a blink or the ordinary glide; no blink under
+  0.8 m (minBlink; a BLINK_REACH-shortened one glides); the reach at the net
+  from where you stand; `game.advanceLanding()` (public) instead of the
+  private `_landingStep()`. First session: out of reach 246 (round 9 260,
+  closing pass 349), contact 93.8 %.
+- **Assisted, told once** (settings v8 `assistNotice`, a notice: "Assisted now
+  moves you to the ball and floats your toss · Change it: B / Y › Auto-move");
+  Recover to centre and Auto side-step only on Assisted with Auto-move off
+  (VR menu and landing page); Auto-move's list without its duplicates (the
+  legacy 'on' / 'onBlink' load as 'auto' / 'autoBlink'); the Assisted lesson
+  says what it does (moved to the ball, swing when it lights up, you aim).
+- **Tests restored**: round 9's "first serve worth more" and incident speed
+  ≤ 24.5 m/s; "Legend's neutral errors < Beginner's" strict on a 2-seed mean;
+  the net bands on 3-seed means; aiMatch's "clay slower than grass" on a
+  3-seed mean.
+- **The CPU at the net**: follows an approach in only behind a shot that lands
+  deep or wide (aiPlayer.js APPROACH_OK per level), a safer approach shot,
+  closer volley position, the line covered first; net player wins 0.669 /
+  0.673 (Pro / Legend, 3 seeds; closing pass 0.508 / 0.559). The Pro's
+  volleys + overheads 1.9 % of shots on those seeds (2.8 % over 8): short of
+  the asked 3 %. A re-plan no longer jumps the stroke's drawn clock
+  (`_strokeClock`).
+- **The vignette's extra draw** (the emulator's stereo range rose 26-38 → 28-42
+  in the closing pass): per-object draw counts at the busiest frames
+  (`__tvr.prof.maxDraw` / `maxDrawLive`, printed by `tools/xr-emu.mjs`) put the
+  +2 at the bottom of the range on the near crowd and the +2 at the top on the
+  comfort vignette, drawn in a rally at the 0.2 hold cap (with the hit flash
+  and the close-call marker, which were already transient). Under
+  `VIGNETTE.minDraw` (0.21) it is no longer drawn: at 0.2 its edge starts 58°
+  from the view's centre and darkens only the extreme corners of the Quest 3
+  view, by at most about 3 %. Budget (emulator play scenario, stereo): median
+  34, range 28-40, in a rally max 40 (closing pass: 28-42, rally max 42);
+  the busiest rally frame is now the venue, crowds, players, boards, the ball
+  and its shadow, the hit flash and the close-call marker.
+- **Fingerprints**: unchanged (robotClub, robotRookie, aiPro pass as pinned).
+- **Tests**: `test/closingFixes.test.js`; `test/closingLadder.test.js` 6
+  rewritten (the caption on screen through the real presenter).

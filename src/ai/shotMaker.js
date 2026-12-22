@@ -221,9 +221,11 @@ export function chooseIntent(s, intent) {
   switch (kind) {
     case 'approach':
       // deep and controlled, mostly down the line, then in
+      // (closing fixes: 1.2-2.6 m inside the baseline and 0.25 m more margin, was 0.8-2.4: a third of
+      // the approach shots missed; the CPU follows in only a good one, aiPlayer.js APPROACH_OK)
       dirs = [0.3, 0.6, 0.1];
-      depth = uniformPair(rng, [0.8, 2.4]);
-      margin = uniformPair(rng, prof.sideMargin);
+      depth = uniformPair(rng, [1.2, 2.6]);
+      margin = uniformPair(rng, prof.sideMargin) + 0.25;
       speedK *= prof.approachSpeed;
       intent.boost *= prof.approachSpeed;
       minClear = stroke === 'slice' ? 0.2 : 0.3;

@@ -40,6 +40,15 @@ const RUNS = [
   { key: 'proClay', skill: 'pro', surface: 'clay', points: 160 },
 ];
 const R = {};
+// (closing fixes) seeds 2 and 3 for pro and legend: the net bands on a 3-seed mean
+const R3 = { pro: [], legend: [] };
+for (const k of ['pro', 'legend']) {
+  for (const seed of [2, 3]) {
+    const m = new StatsMatch({ near: { skill: k }, far: { skill: k }, surface: 'hard', seed });
+    m.play(250);
+    R3[k].push(realism(m));
+  }
+}
 for (const r of RUNS) {
   const m = new StatsMatch({ near: { skill: r.skill }, far: { skill: r.skill }, surface: r.surface, seed: 1 });
   m.play(r.points);
@@ -96,9 +105,8 @@ test('serve: first serves in, second-serve points, placement variety', () => {
     // share good to about +-5 %: round 6's club, seed 1, 38 %; 50 % over
     // eight seeds)
     inBand(r.secondWon, 0.35, 0.62, `${k} points won behind the second serve`);
-    // (closing pass: within this one match's noise, ~+-5 % on the second-serve share: the deliberate
-    // AI changes reshuffled the seeded draws and club's seed now reads 0.6 points under)
-    assert.ok(r.firstWon > r.secondWon - 0.03, `${k}: the first serve is worth more (${r.firstWon.toFixed(3)} vs ${r.secondWon.toFixed(3)})`);
+    // (closing fixes: round 9's assertion again; the closing pass had loosened it by 0.03)
+    assert.ok(r.firstWon > r.secondWon, `${k}: the first serve is worth more (${r.firstWon.toFixed(3)} vs ${r.secondWon.toFixed(3)})`);
   }
   for (const k of ['pro', 'legend']) {
     const r = R[k];
@@ -153,12 +161,17 @@ test('position and choices: rally from behind the baseline, attack short balls, 
 test('net play: some approaches, and the net player wins most of them', () => {
   // tour ~10-15 % of points with a net approach, 65-70 % of them won
   // (round 2: pro 14 % / 57 %, legend 22 % / 62 %)
+  // (closing fixes) the share of points with a net player on a 3-seed mean (seeds 1-3, 250 points;
+  // a single seed spread 0.28-0.35 for the legend): the CPU comes in more since the closing pass (pro
+  // ~18 %, legend ~27 %; serve-and-volley and all-court players on the tour approach in 20-30 % of
+  // points), and only behind a good approach (aiPlayer.js APPROACH_OK); bands with the mean in the middle
+  const mean3 = (k, f) => (f(R[k]) + f(R3[k][0]) + f(R3[k][1])) / 3;
+  const BAND = { pro: [0.1, 0.25], legend: [0.18, 0.36] };
   for (const k of ['pro', 'legend']) {
-    const r = R[k];
-    // (closing pass: the CPU comes in more, as the audit asked: pro ~20 %, legend ~28 % here; serve-and-volley
-    // and all-court players on the tour approach in 20-30 % of points)
-    inBand(r.netPoints, 0.05, 0.32, `${k} points with a net approach`);
-    inBand(r.netWon, 0.5, 0.85, `${k} net points won`);
+    inBand(mean3(k, (r) => r.netPoints), BAND[k][0], BAND[k][1], `${k} points with a net approach (3 seeds)`);
+    // (closing fixes) the net player wins ~60-70 % (the tour's 60-65 %; the closing pass's ~50 %)
+    inBand(mean3(k, (r) => r.netWon), 0.57, 0.75, `${k} net points won (3 seeds)`);
+    inBand(R[k].netWon, 0.5, 0.85, `${k} net points won`);
   }
 });
 
@@ -167,8 +180,8 @@ test('in-play bounces: incidence, rebound and speed as measured on the tour', ()
     const r = R[k];
     inBand(r.bounceIn, 16, 24, `${k} incidence deg (LANE16 18.9)`);
     inBand(r.bounceOut - r.bounceIn, 0.5, 6, `${k} rebound steeper by deg (LANE16 ~4)`);
-    // (closing pass: 25, was 24.5: more volleys and overheads in a legend match, the CPU at the net)
-    inBand(r.bounceSpeedIn, 19, 25, `${k} incident speed m/s (CR19 21.6)`);
+    // (closing fixes: round 9's band again; the closing pass had widened it to 25)
+    inBand(r.bounceSpeedIn, 19, 24.5, `${k} incident speed m/s (CR19 21.6)`);
   }
   // slower, loopier balls land steeper at the lower levels
   assert.ok(R.rookie.bounceIn > R.club.bounceIn && R.club.bounceIn > R.legend.bounceIn, 'flatter, faster balls higher up');

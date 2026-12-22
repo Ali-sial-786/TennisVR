@@ -195,12 +195,14 @@ test('Auto-move: one row, On (blink) / On (glide) / Off for the style you are on
   assert.equal(autoMoveState(s('full', 'onBlink')), 'blink');
   // what a pull stores
   assert.equal(autoMoveValue(s('easy', 'autoBlink'), 'glide'), 'auto');
-  assert.equal(autoMoveValue(s('easy', 'onBlink'), 'glide'), 'on', 'keeps "on Assisted too"');
+  assert.equal(autoMoveValue(s('easy', 'onBlink'), 'glide'), 'auto', '(closing fixes) one family: the legacy "on" is "auto" since the closing pass');
   assert.equal(autoMoveValue(s('easy', 'auto'), 'off'), 'off');
   assert.equal(autoMoveValue(s('easy', 'off'), 'blink'), 'autoBlink');
   assert.equal(autoMoveValue(s('full', 'auto'), 'blink'), 'autoBlink', '(closing pass) the same on Assisted as on Easy');
   assert.equal(autoMoveValue(s('full', 'onBlink'), 'off'), 'off', '(closing pass) off is off on both');
-  for (const v of ['auto', 'autoBlink', 'on', 'onBlink', 'off']) assert.ok(SETTING_OPTIONS.autoMove.choices.some((c) => c.value === v));
+  // (closing fixes) the list without its duplicates; the legacy values still load (aliases)
+  for (const v of ['auto', 'autoBlink', 'off']) assert.ok(SETTING_OPTIONS.autoMove.choices.some((c) => c.value === v));
+  assert.deepEqual(SETTING_OPTIONS.autoMove.aliases, { on: 'auto', onBlink: 'autoBlink' });
   // the row cycles, and is shown only where it works
   const menu = new VRMenu({ items: [] });
   const settings = s('easy', 'autoBlink');

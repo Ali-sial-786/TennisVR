@@ -54,6 +54,7 @@ test('defaults match the contract', () => {
     sidestep: false,
     autoMove: 'autoBlink', // round 8: the blink by default (settings.js version 7)
     blinkNotice: false,
+    assistNotice: false, // (closing fixes, version 8)
     handChosen: false, // round 8: the ready step asks
     coach: 'on',
     splitCue: false,
@@ -273,7 +274,8 @@ test('Play style: Easy by default, four levels, validated, URL preset; every old
   assert.deepEqual(queryOverrides('?assist=off'), { assist: 'off' });
   assert.deepEqual(queryOverrides('?assist=easy'), { assist: 'easy' });
   // Auto-move: Easy only by default
-  assert.deepEqual(SETTING_OPTIONS.autoMove.choices.map((c) => c.value), ['auto', 'autoBlink', 'on', 'onBlink', 'off']); // (round 5b: the blink in the same row)
+  assert.deepEqual(SETTING_OPTIONS.autoMove.choices.map((c) => c.value), ['auto', 'autoBlink', 'off']); // (round 5b: the blink in the same row; closing fixes: the legacy 'on' / 'onBlink' load as aliases, not listed)
+  assert.equal(validateSetting('autoMove', 'onBlink'), 'autoBlink');
   assert.equal(validateSetting('autoMove', 'OFF'), 'off');
   // an install from before the Play style (version 2, and version 1) gets Easy ...
   const v2 = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ ...DEFAULT_SETTINGS, assist: undefined, v: 2, difficulty: 'club', gripPitchDeg: 0, surface: 'grass' }) });

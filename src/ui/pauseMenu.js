@@ -86,7 +86,7 @@
 //   {type:'page'}                 -> navigation only (already done)
 // tick(now) reverts an armed row when its time is up (call it each frame
 // while the menu is open).
-import { SETTING_OPTIONS, formatSetting, cycleSetting, stepSetting } from './settings.js';
+import { SETTING_OPTIONS, formatSetting, cycleSetting, stepSetting, ROW_SHOWN } from './settings.js';
 
 export const AIM_REDUCED = 'Aim help: reduced';
 export const PAGES = Object.freeze({
@@ -170,7 +170,8 @@ const PAGE_KEYS = Object.freeze({
   mix: ['sfxVolume', 'crowdVolume', 'voiceVolume', 'effort'],
   racket: ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale'],
 });
-// rows that only do something on one Play style (shown only there)
+// rows that only do something on one Play style (shown only there); (closing fixes) Recover and
+// Side-step only on Assisted with Auto-move off (settings.js ROW_SHOWN: under Auto-move they do nothing)
 const ONLY_ON = Object.freeze({ recover: 'full', sidestep: 'full', tossAssist: 'off' });
 const LABELS = Object.freeze({ gripOffsetMm: 'Slide', turn: 'Turn', recover: 'Recover to centre', sidestep: 'Auto side-step', stance: 'Seated mode', surface: 'Court', autoMove: 'Auto-move', challenges: 'Challenges' });
 
@@ -199,12 +200,10 @@ export function autoMoveState(s) {
   if (v === 'off') return 'off';
   return blink ? 'blink' : 'glide'; // (closing pass: on Assisted too, at your setting)
 }
+// (closing fixes: the legacy 'on' / 'onBlink' load as 'auto' / 'autoBlink', settings.js aliases: one family)
 export function autoMoveValue(s, step) {
-  const v = s.autoMove;
-  const both = v === 'on' || v === 'onBlink';
   if (step === 'off') return 'off';
-  if (step === 'blink') return both ? 'onBlink' : 'autoBlink';
-  return both ? 'on' : 'auto';
+  return step === 'blink' ? 'autoBlink' : 'auto';
 }
 export const autoMoveApplies = (s) => s.assist === 'easy' || s.assist === 'full';
 
@@ -551,6 +550,7 @@ export class PauseMenu {
           continue;
         }
         if (k in ONLY_ON && s.assist !== ONLY_ON[k]) continue;
+        if (k in ROW_SHOWN && !ROW_SHOWN[k](s)) continue;
         if (k === 'turn' || k in SETTING_OPTIONS) items.push(this._item(k));
         if (this.page === 'av' && k === 'volume') items.push({ id: 'page:mix', label: 'Sound mix', nav: true });
       }

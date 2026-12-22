@@ -41,6 +41,16 @@ const LADDER = [
 ];
 
 const R = {};
+// (closing fixes) more seeds for the bands that one seed could not hold: the net share of pro and
+// legend (3 seeds) and the neutral errors of rookie and legend (2 seeds)
+const R3 = {};
+for (const [k, pts, seeds] of [['rookie', 120, [141]], ['pro', 160, [143, 243]], ['legend', 160, [144, 244]]]) {
+  R3[k] = seeds.map((seed) => {
+    const m = new HeadlessMatch({ near: { skill: k }, far: { skill: k }, surface: 'hard', seed });
+    m.play(pts);
+    return m.stats;
+  });
+}
 for (const p of SAME) {
   const m = new HeadlessMatch({ near: { skill: p.skill }, far: { skill: p.skill }, surface: p.surface, seed: p.seed });
   m.play(p.points);
@@ -131,10 +141,12 @@ test('net play: approaches, volleys and passes by level, more on grass than on c
   assert.ok(netShare('rookie') <= 0.05, `rookie net points ${netShare('rookie')}`);
   assert.equal(R.rookie.kinds.approach?.n || 0, 0, 'a beginner never approaches on purpose');
   assert.ok(netShare('club') >= 0.02 && netShare('club') <= 0.12, `club net points ${netShare('club')}`);
-  // (closing pass: the CPU comes in more - approaches kept on a ball met moving up to 3.5 m/s,
-  // netRush 0.25 / 0.28 - pro ~22 %, legend ~25 % in this match; were 12 / 15 %)
-  assert.ok(netShare('pro') >= 0.06 && netShare('pro') <= 0.26, `pro net points ${netShare('pro')}`);
-  assert.ok(netShare('legend') >= 0.08 && netShare('legend') <= 0.32, `legend net points ${netShare('legend')}`);
+  // (closing fixes) pro and legend on a 3-seed mean (43 / 143 / 243 and 44 / 144 / 244, 160 points
+  // each): ~23 % and ~22 % since the CPU comes in more (round 9: 12 / 15 % in one match); a band with
+  // the mean in the middle (single seeds spread 0.19-0.25)
+  const ns3 = (k) => (netShare(k) + R3[k].reduce((a, st) => a + (st.netPoints.near.n + st.netPoints.far.n) / st.points, 0)) / 3;
+  assert.ok(ns3('pro') >= 0.15 && ns3('pro') <= 0.31, `pro net points ${ns3('pro')} (3 seeds)`);
+  assert.ok(ns3('legend') >= 0.15 && ns3('legend') <= 0.3, `legend net points ${ns3('legend')} (3 seeds)`);
   // (a beginner's net points are balls that drew it in; approaches are a choice)
   const appr = (k) => (R[k].kinds.approach?.n || 0) / R[k].points;
   assert.ok(appr('legend') >= appr('pro') && appr('pro') > appr('club') && appr('club') > 0, `approaches per point ${['club', 'pro', 'legend'].map(appr)}`);
@@ -168,9 +180,7 @@ test('errors: unforced errors in neutral rallies stay within the targets; a lege
   // (round 6: a pro's lines, changes of direction and pace carry their own
   // errors - shotMaker AMBITION - 9-12 % in one match, the tour's ~10 %)
   assert.ok(e('pro') >= 0.02 && e('pro') <= 0.125, `pro ${e('pro')}`);
-  // (closing pass: 0.13, was 0.125: the legend now comes in behind more balls, and an approach off a
-  // neutral ball carries its ambition; this match 12.7 %, within its +-1.5 %)
-  assert.ok(e('legend') >= 0.02 && e('legend') <= 0.13, `legend ${e('legend')}`);
+  assert.ok(e('legend') >= 0.02 && e('legend') <= 0.125, `legend ${e('legend')}`); // (closing fixes: round 9's bound again)
   // (a beginner's gentle rally balls are far easier than a pro's: going for
   // more off them, a Pro can miss about as many). One 120-point match holds
   // ~500 neutral shots, so a rate is good to about +-1.5%: over six seeds
@@ -181,10 +191,11 @@ test('errors: unforced errors in neutral rallies stay within the targets; a lege
   // miss the most (the pro goes for more), so this asserts only what holds:
   // the legend is cleaner than the beginner, and club and pro are within a
   // seed's noise of the beginner (averaging four seeds here would cost ~27 s).
-  // (closing pass: the legend now comes to the net and plants for a wide ball (intercept.js
-  // BRAKED_STRETCH), both with their own pressure: in this seed it misses 12.7 % to the beginner's
-  // 10.0 %, so it is held to the pro's tolerance; docs/dev/reports/playability.md "Closing pass: the CPU")
-  assert.ok(e('legend') <= e('rookie') + 0.03 && e('club') <= e('rookie') + 0.015 && e('pro') <= e('rookie') + 0.03, `rookie, club, pro, legend: ${['rookie', 'club', 'pro', 'legend'].map(e)}`);
+  // (closing fixes) the strict order again, on a 2-seed mean (41 / 141 and 44 / 144): the closing
+  // pass had held the legend to the pro's tolerance (legend <= rookie + 0.03) on one seed
+  const e2 = (k) => (e(k) + summarize(R3[k][0]).neutralErr) / 2;
+  assert.ok(e2('legend') < e2('rookie'), `legend ${e2('legend')} < rookie ${e2('rookie')} (2 seeds)`);
+  assert.ok(e('club') <= e('rookie') + 0.015 && e('pro') <= e('rookie') + 0.03, `rookie, club, pro, legend: ${['rookie', 'club', 'pro', 'legend'].map(e)}`);
 });
 
 test('ladder: every level beats the one below it, none is a cliff', () => {

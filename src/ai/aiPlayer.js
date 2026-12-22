@@ -69,10 +69,10 @@ export const AI_TUNING = {
   splitShow: 0.5, // s the split step stays reported in the pose
   splitSettle: 0, // s: slowed down this long before the hop starts ...
   splitSpeed: 1.0, // m/s: ... to at most this speed (a check step, not a run)
-  splitSpeedNet: 1.6, // m/s: closing in on the net: a check step, still moving in
+  splitSpeedNet: 2.2, // m/s: closing in on the net: a check step, still moving in (closing fixes: was 1.6)
   netReaction: 0.75, // reaction x this at the net (volleys are reflexes)
   returnReaction: 0.7, // reaction x this on a return of serve (timed off the toss)
-  approachGo: 0.12, // s after an approach shot before the run to the net
+  approachGo: 0.05, // s after an approach shot before the run to the net (closing fixes: was 0.12; in to a volley position)
   resyncTolerance: 0.05, // m: re-predict when the ball strays this far from the prediction
   predictTime: 4.5, // s of flight predicted
   feedToss: 0.55, // s from the feed toss to contact
@@ -128,7 +128,18 @@ export const ROUTINE = { lead: 1.35, cycle: 0.92, settle: 0.5, second: [1, 2] };
 // brisk false there): the player was waiting ~7.6 s from 'ready' to the serve;
 // A / X (hurryServe) cuts what is left to `hurry` s.
 // (closing pass) an approach is kept on a ball met moving at most vArr m/s and stretched at most `stretch` m
-export const APPROACH_OK = { vArr: 3.5, stretch: 0.35 };
+// (closing fixes) ... and followed in only behind an approach shot that makes the reply hard (the
+// closing pass's net player won about half its net points, the tour's 60-65 %): its predicted bounce
+// within `deep` m of the baseline, or within `wide` m of the sideline and `away` m from where the
+// opponent stands; else it stays back. At the net it stands `line` m toward the side the opponent
+// strikes from (the line covered first: the pass down the line is the short, fast one).
+export const APPROACH_OK = Object.freeze({
+  vArr: 3.5,
+  stretch: 0.35,
+  club: Object.freeze({ deep: 2.2, wide: 1.3, away: 2.0, line: 0.15 }),
+  pro: Object.freeze({ deep: 2.0, wide: 1.2, away: 2.5, line: 0.3 }),
+  legend: Object.freeze({ deep: 2.0, wide: 1.2, away: 2.5, line: 0.3 }),
+});
 export const BRISK = { lead: 0.2, bounces: 1, settle: 0, hurry: 0.45 };
 export const EXERTION = { run: 0.07, hit: 0.035, tau: 11 };
 export const ADJUST = { amp: 0.11, period: 2.3, after: 0.8, speed: 0.28 };
@@ -283,6 +294,8 @@ export class AIPlayer {
     this._oppContact = new THREE.Vector3();
     this._oppContactT = Infinity;
     this._netRush = false;
+    this._tLag = 0; // (closing fixes) s left of a re-plan's jump in the stroke's drawn clock (_strokeClock)
+    this._approachShot = false; // (closing fixes) the last shot was an approach (judged on its landing: _finishOwnShot)
     this._landing = new THREE.Vector3();
     this._landingUntil = -Infinity;
     this._burstUntil = -Infinity;
@@ -437,6 +450,11 @@ export class AIPlayer {
   // Server standing at the line with the ball, waiting for ctx.canServe.
   get readyToServe() {
     return this.mode === 'serve' && this._serveStage === 'pre';
+  }
+
+  // (closing fixes) ... and through its routine: it would start its serve motion now (game.js SERVE_GATE's cap counts from here)
+  get serveDue() {
+    return this.mode === 'serve' && this._serveStage === 'pre' && this.time >= this._preUntil;
   }
 
   // --- point flow ------------------------------------------------------------------
@@ -1145,6 +1163,14 @@ export class AIPlayer {
 
   _finishOwnShot() {
     const opp = other(this.side);
+    // (closing fixes) an approach shot that lands neither deep nor wide enough: stay back (APPROACH_OK)
+    if (this._netRush && this._approachShot) {
+      this._approachShot = false;
+      if (!this._approachGood()) {
+        this._netRush = false;
+        this.counters.approachStays = (this.counters.approachStays || 0) + 1;
+      }
+    }
     const tOpp = estimateOpponentContact(this._pred, this._pendOpp, opp, this._oppContact);
     if (tOpp > 0) {
       this._oppContactT = this._pendT0 + tOpp;
@@ -1155,13 +1181,35 @@ export class AIPlayer {
     this._computeBase(this._pendGauss);
   }
 
+  // (closing fixes) Does this player's approach shot (the own shot's prediction, flown) land deep or
+  // wide enough to force a stretched or defensive reply (APPROACH_OK for its level)?
+  _approachGood() {
+    const A = APPROACH_OK[this.skill];
+    if (!A) return true;
+    const ev = this._pred.events;
+    const zo = -zSign(this.side);
+    for (let i = 0; i < ev.length; i++) {
+      const e = ev[i];
+      if (e.type !== 'bounce') continue;
+      const b = e.position;
+      if (zo * b.z <= 0 || zo * b.z > COURT.halfLength || Math.abs(b.x) > COURT.singlesHalf) return false; // (into the net, or out: the point is over)
+      if (COURT.halfLength - zo * b.z <= A.deep) return true;
+      return COURT.singlesHalf - Math.abs(b.x) <= A.wide && Math.abs(b.x - this._pendOpp.x) >= A.away;
+    }
+    return false;
+  }
+
   // Recovery base from the opponent's contact; g = the standard normal draw
   // for the random offset (drawn by the caller unless net rushing).
   _computeBase(g) {
     const o = this._oppContact;
     const p = this.prof;
-    if (this._netRush) recoveryPosition(this.side, o.x, o.z, -(COURT.halfLength - p.netDepth), 1, this._base);
-    else {
+    if (this._netRush) {
+      recoveryPosition(this.side, o.x, o.z, -(COURT.halfLength - p.netDepth), 1, this._base);
+      // (closing fixes) the line first: a little toward the side the opponent strikes from
+      const A = APPROACH_OK[this.skill];
+      if (A && Math.abs(o.x) > 0.5) this._base.x += Math.sign(o.x) * A.line;
+    } else {
       recoveryPosition(this.side, o.x, o.z, p.baseDepth, p.positioning, this._base, p.angle || 0);
       this._base.x += 0.15 * (1 - p.positioning) * g;
     }
@@ -1346,14 +1394,30 @@ export class AIPlayer {
     // (where the run to this ball set off: a slide ends only a long one)
     if (this._planState === 'react') this._runFrom.copy(this.pose.position);
     this._planState = pl.feasible ? 'go' : 'chase';
+    const oldC = this._contactT;
     this._contactT = this._predT0 + pl.tRel;
     if (this._strokeOn && !this._hitDone) {
       if (pl.type !== oldType) this._beginStroke(now); // a different stroke: start it afresh
       else {
         this._stroke.contactPoint.copy(pl.ball);
         this._strokeYaw = pl.yaw;
+        // (closing fixes) the same stroke with a new contact time: its drawn clock goes on without a jump
+        // and catches up by the freeze (_strokeClock; a 60 ms jump snapped the off hand at 27 m/s)
+        if (!this._frozen && Number.isFinite(oldC)) this._tLag += this._contactT - oldC;
       }
     }
+  }
+
+  // (closing fixes) The stroke's drawn time (pose.stroke.t): the true one (now - contact) plus what is
+  // left of a re-plan's jump (_tLag), which shrinks linearly to 0 by the freeze (AI_TUNING.freezeLead
+  // before the contact); the play itself (the freeze, the contact) runs on the true time. No allocation.
+  _strokeClock(tTrue, dt) {
+    const lag = this._tLag;
+    if (lag === 0) return tTrue;
+    const left = -AI_TUNING.freezeLead - tTrue;
+    this._tLag = left > dt ? lag * (1 - dt / left) : 0;
+    if (Math.abs(this._tLag) < 1e-6) this._tLag = 0;
+    return tTrue + this._tLag;
   }
 
   _beginStroke(now) {
@@ -1363,6 +1427,7 @@ export class AIPlayer {
     s.type = pl.type;
     s.contactPoint.copy(pl.ball);
     s.t = now - this._contactT;
+    this._tLag = 0; // (closing fixes: a new stroke starts on its true clock)
     const full = -strokeStart(pl.type);
     this._strokeLate = Math.max(0, Math.min(1, (full - (this._contactT - now)) / STROKES[pl.type].windup));
     this._strokeYaw = pl.yaw;
@@ -1395,9 +1460,11 @@ export class AIPlayer {
     const now = this.time;
     const dt = this.dt;
     const s = this._stroke;
-    s.t = now - this._contactT;
-    if (!this._frozen && s.t >= -AI_TUNING.freezeLead - 1e-9) {
+    const tTrue = now - this._contactT;
+    s.t = this._strokeClock(tTrue, dt);
+    if (!this._frozen && tTrue >= -AI_TUNING.freezeLead - 1e-9) {
       this._freeze(now, dt);
+      this._tLag = 0;
       s.t = now - this._contactT;
     }
     if (now >= this._contactT - 0.5 * dt) {
@@ -1627,6 +1694,7 @@ export class AIPlayer {
     this._incoming = false;
     this._planState = 'none';
     this._netRush = it.netRush;
+    this._approachShot = it.kind === 'approach'; // (closing fixes: judged on its landing, _finishOwnShot)
     // an approach shot is hit moving forward: only the follow-through's
     // first moment before running in (by then the own shot's prediction,
     // which the net position needs, is normally flown: see the header)

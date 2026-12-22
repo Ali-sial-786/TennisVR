@@ -81,7 +81,7 @@ import { ControllerWatch, PauseHold } from './player/controllerWatch.js';
 import { ContactSpeedLog } from './racket/racketRig.js';
 import { Vignette, FadeScreen, RoomMarker, vignetteCap } from './player/comfort.js';
 import { alignTrims, measurePlayer } from './player/racketSetup.js';
-import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE } from './ui/settings.js';
+import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE, ASSIST_NOTICE } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE, AIM_REDUCED } from './ui/pauseMenu.js';
 import { scoreStatus } from './ui/scoreCall.js';
@@ -495,7 +495,7 @@ function startWarmup(opts = {}) {
   presenter.hintsEnabled = false; // the lesson teaches the serve
   const next = settings.mode === 'match' ? `your match against ${formatSetting('difficulty', settings.difficulty)}` : formatSetting('mode', settings.mode);
   const ready = opts.ready === undefined ? needsReady() : !!opts.ready;
-  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), ...(opts.lesson ? { lesson: opts.lesson } : {}) });
+  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', ...(opts.lesson ? { lesson: opts.lesson } : {}) });
 }
 
 // (round 8 integration) "Let's practise a few more first": the ball machine's
@@ -1659,6 +1659,7 @@ function xrFrame(dt, frame, refSpace) {
     presenter.callout.show('Height set for you', { big: true, sub: 'Your floor looked off. B / Y › Settings › Controls › Movement & comfort.', color: '#dfe7f0', seconds: 5 });
   }
   game.paused = menu.isOpen || vis.paused || warmup.holding || flow.hold || (xrShell.roomHolding && !warmup.active); // (flow.hold: a tournament panel waits for A / X; roomHolding: round 8, at most ROOM.hold s)
+  game.serveGate.on = true; // (closing fixes) the CPU serves once you can see it coming (game.js SERVE_GATE)
   const t0 = performance.now();
   game.step(Math.min(dt, 1 / 30), inp);
   stepMs = performance.now() - t0;
@@ -1710,6 +1711,7 @@ function xrFrame(dt, frame, refSpace) {
 // ------------------------------------------------------- desktop frame --
 const SUB = 1 / 90;
 function desktopFrame(dt) {
+  game.serveGate.on = false; // (the desktop views: nobody is reading the captions)
   const n = Math.min(4, Math.max(1, Math.ceil(dt / SUB - 1e-6)));
   const h = dt / n;
   const t0 = performance.now();
@@ -1775,6 +1777,8 @@ const PROF = DEBUG
       _small: 0,
       reset() {
         this.n = 0;
+        if (this.maxDraw) this.maxDraw = { calls: 0, state: '', at: -1, by: {} }; // (closing fixes)
+        if (this.maxDrawLive) this.maxDrawLive = { calls: 0, state: '', at: -1, by: {} };
         this.events.length = 0;
         this.bufferEvents.length = 0;
         this._small = 0;
@@ -1802,10 +1806,40 @@ function profFrame(frame, f0, r0) {
   P.state[i] = s < 0 ? 0 : s;
   P._up = 0;
   P._upBytes = 0;
+  // (closing fixes) the objects drawn in the headset frame with the most draw calls so far, in a rally
+  // (live / toss) and in all: __tvr.prof.maxDraw / maxDrawLive (tools/xr-emu.mjs prints them)
+  const D = P._draws;
+  if (frame && D.n > 0) {
+    const live = s === 1 || s === 2;
+    if (D.n > P.maxDraw.calls) P.maxDraw = drawList(D, game ? game.state : '');
+    if (live && D.n > P.maxDrawLive.calls) P.maxDrawLive = drawList(D, game.state);
+  }
+  D.n = 0;
   P.n++;
+}
+// (debug only: a list on a new maximum) what drew: "name (type)" x count, both eyes
+function drawList(D, state) {
+  const by = {};
+  for (let k = 0; k < D.n && k < D.objs.length; k++) {
+    const o = D.objs[k];
+    const key = `${o.name || (o.parent && o.parent.name ? `${o.parent.name}/` : '') + o.type}${o.isInstancedMesh ? ` x${o.count}` : ''}`;
+    by[key] = (by[key] || 0) + 1;
+  }
+  return { calls: D.n, state, at: PROF.n, by };
 }
 
 if (PROF) {
+  // (closing fixes) count the draws per object (renderBufferDirect: one call a draw, each eye)
+  PROF._draws = { n: 0, objs: new Array(256) };
+  PROF.maxDraw = { calls: 0, state: '', at: -1, by: {} };
+  PROF.maxDrawLive = { calls: 0, state: '', at: -1, by: {} };
+  const rbd = renderer.renderBufferDirect;
+  renderer.renderBufferDirect = function (camera, sc, geometry, material, object, group) {
+    const D = PROF._draws;
+    if (D.n < D.objs.length) D.objs[D.n] = object;
+    D.n++;
+    return rbd.call(this, camera, sc, geometry, material, object, group);
+  };
   const gl = renderer.getContext();
   const dims = (fn, a) => {
     // (target, level, x|internalformat, ...): the width/height arguments, or the source element's
@@ -2127,6 +2161,20 @@ function roomFrame(frame, refSpace) {
   if (visible !== roomMarker.visible || visible) roomMarker.show(visible, xrShell.roomCentre.x, xrShell.roomCentre.z, input.head.position.x, input.head.position.z);
   if (!between) roomShownAt = -1;
   if (!between || menu.isOpen || presenter.callout.active || warmup.active || game.state !== 'ready') return;
+  // (closing fixes) Assisted's changes, for a player who had chosen it (settings.js ASSIST_NOTICE, version 8): once, on Assisted, after the blink's note
+  if (settings.assistNotice && settings.assist === 'full' && !blinkNoticeDue && !flow.hold && !presenter.callout.pending(ASSIST_NOTICE.key)) {
+    presenter.callout.show(ASSIST_NOTICE.key, {
+      big: true,
+      sub: ASSIST_NOTICE.sub,
+      color: '#dfe7f0',
+      seconds: 7,
+      onDone: () => {
+        settings.assistNotice = false;
+        saveSettings(sessionMode.toStore());
+      },
+    });
+    return;
+  }
   // the stick's new 'court' direction, for a player moved to it (settings.js MOVE_NOTICE): once, after the blink's note
   if (settings.moveNotice && !blinkNoticeDue && !flow.hold && !presenter.callout.pending(MOVE_NOTICE.key)) {
     // (round 8 integration: the flag goes once the notice has been up its whole time)

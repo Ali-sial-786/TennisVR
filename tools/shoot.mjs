@@ -1343,15 +1343,29 @@ const SCENARIOS = {
       }
       await p3.page.waitForTimeout(5000);
     }
-    await waitFor(p3.page, `(t) => t.presenter.callout.current && /quick blink/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.9`, 3 * FAKE_WAIT);
+    // (closing fixes: the notice's words since the closing pass's hybrid, settings.js BLINK_NOTICE: "Auto-move now glides
+    // you a short way, or blinks you to a far ball"; this waited for "quick blink", round 8's, until its timeout)
+    await waitFor(p3.page, `(t) => t.presenter.callout.current && /blinks you to a far ball/.test(t.presenter.callout.current.text) && t.presenter.callout.material.opacity > 0.9`, 3 * FAKE_WAIT);
     await p3.page.evaluate(() => window.__tvr.freeze('notice'));
     await p3.page.waitForTimeout(500);
     await shot(p3.page, 'blink-notice-xr');
     // (round 8 integration: the one-time flag is cleared once the notice has been up its whole time, src/ui/callout.js onDone)
     await p3.page.evaluate(() => window.__tvr.resume());
-    await waitFor(p3.page, `(t) => !t.presenter.callout.pending('Auto-move now jumps you to the ball with a quick blink')`, FAKE_WAIT);
+    // (closing fixes) the CPU's serve no longer waits for a notice (game.js SERVE_GATE: a notice does not hold
+    // it): the notice is up only between points now, a few seconds a gap (cut by each point's call, it comes
+    // back for what it had left: callout.js NOTICE.resumeBack), over several points; the scripted rallies on
+    // Easy can be long, so as for the first point above a live point still going after 10 s is ended through
+    // the game's decision, for up to 72 x 5 s
+    for (let k = 0; k < 72; k++) {
+      const st = await p3.page.evaluate(() => ({ pending: window.__tvr.presenter.callout.pending('Auto-move now glides you a short way, or blinks you to a far ball'), state: window.__tvr.game.state }));
+      if (!st.pending) break;
+      if (st.state === 'live' && k % 2 === 1) await p3.page.evaluate(() => window.__tvr.game._decide({ type: 'point', winner: 'near', reason: 'winner' }, null));
+      await p3.page.waitForTimeout(5000);
+    }
+    await waitFor(p3.page, `(t) => !t.presenter.callout.pending('Auto-move now glides you a short way, or blinks you to a far ball')`, FAKE_WAIT);
     const nt = await p3.page.evaluate(() => ({ autoMove: window.__tvr.settings.autoMove, notice: window.__tvr.settings.blinkNotice, stored: JSON.parse(localStorage.getItem('tennisvr.settings')) }));
-    if (nt.autoMove !== 'autoBlink' || nt.notice !== false || nt.stored.blinkNotice !== false || nt.stored.v !== 7) failures.push(`report: the blink notice ${JSON.stringify(nt)}`);
+    // (closing fixes: settings version 8)
+    if (nt.autoMove !== 'autoBlink' || nt.notice !== false || nt.stored.blinkNotice !== false || nt.stored.v !== 8) failures.push(`report: the blink notice ${JSON.stringify(nt)}`);
     notes.push(`report: the blink notice: ${JSON.stringify({ autoMove: nt.autoMove, notice: nt.notice, storedV: nt.stored.v, storedNotice: nt.stored.blinkNotice })}`);
     await check('report-blink-notice', p3.page, p3.problems);
     await p3.page.close();

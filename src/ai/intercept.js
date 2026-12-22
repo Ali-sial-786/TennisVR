@@ -59,7 +59,8 @@ export const FULL_T0 = 0.4;
 export const FULL_T1 = 0.8;
 // (closing pass) the volley's preference (s) on the way in behind an approach (it was -0.45, as at the net:
 // an approacher let most balls bounce at its feet and played them as half-volley groundstrokes)
-export const NET_VOLLEY_RUSH = -0.8;
+// (closing fixes: -1.3, was -0.8: the first volley from the service line, not a half-volley at the feet)
+export const NET_VOLLEY_RUSH = -1.3;
 // (closing pass) a stretched ball: plant short and reach (planIntercept), not run through it
 export const BRAKED_STRETCH = true;
 // ... at most this much more pressure (shotMaker.pressureOf) than the run through it would have put on the shot

@@ -74,7 +74,8 @@ import { createHandMesh, setHandTone, disposeHandMesh, gripHandMount, DEFAULT_HA
 import { twoHandViewMatrix, nlerp, NLERP_W } from '../player/twoHand.js';
 import { Scoreboard } from '../ui/scoreboard.js';
 import { SpeedBoard, speedBoardSafe, serveReadout, shotReadout, boardName, BLANK_READOUT } from '../ui/speedBoard.js';
-import { Callout, OK_KEY } from '../ui/callout.js';
+import { Callout, OK_KEY, CAPTION_CLASS } from '../ui/callout.js';
+import { SERVE_GATE, SERVE_HOLD } from './game.js';
 import { scoreCaption } from '../ui/scoreCall.js';
 import { formatSetting } from '../ui/settings.js';
 import { MatchStats } from '../ui/matchStats.js';
@@ -405,6 +406,12 @@ export class Presenter {
     this._scoreDue = null; // the score caption waiting for its moment before the serve (_scoreDueFrame)
     this._scoreDueAt = 0;
     this._scoreCallKey = '';
+    // (closing fixes) the serve gate (game.js SERVE_GATE): this serve's serveReady, its caption shown
+    // (-1: not yet), the last frame the menu was open or the game held
+    this._gateReadyAt = -1e9;
+    this._gateCapAt = -1;
+    this._gateBlockedAt = -1e9;
+    this._canAct = true;
     this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.shadows.mesh];
     // (round 9) the graphics tier's extras (perfGovernor.js TIER_FX), changed between points (setTierFx)
     this.tierFx = { racketShadow: true, confetti: 1 };
@@ -814,6 +821,7 @@ export class Presenter {
     }
 
     this._updateRing(dt);
+    this._canAct = !(humanInput && humanInput.canAct === false); // (a spawn's fade: the score's caption waits for it)
     if (this._scoreDue) this._scoreDueFrame(game, calloutEye);
     // (round 8 integration) the slot ages on real time whenever the pause menu is not open (a room check
     // or a card holding the game included); a notice starts only between points
@@ -822,6 +830,7 @@ export class Presenter {
     const hold = this._calloutHold(game, calloutEye);
     this.callout.quiet = !hold && game.state !== 'live' && game.state !== 'toss';
     this.callout.update(this.menuOpen ? 0 : handDt, calloutEye, hold);
+    this._serveGate(game);
     this._replay(dt, game, camera);
     this.world.update(dt, this.time);
     this._listener(camera);
@@ -1355,6 +1364,9 @@ export class Presenter {
   // place (17 deg under your eyes), and it fades out at the toss like every
   // caption (_calloutHold).
   _scoreCall(game, e) {
+    // (closing fixes) the serve gate's clocks for this serve (_serveGate)
+    this._gateReadyAt = this.time;
+    this._gateCapAt = -1;
     if (game.mode !== 'match' || !game.nearIsHuman || !this.vr || !this.calloutsEnabled || !game.score) return;
     const c = scoreCaption(game.score, game.voiceNames || game.names, e.serveNumber);
     if (!c || c.key === this._scoreCallKey) return; // (a toss caught and served again: once)
@@ -1364,19 +1376,57 @@ export class Presenter {
 
   // ... shown once nothing else is up, still before the serve (a call from
   // the last point may still be fading), within SCORE_CALL_WAIT s, else dropped.
+  // (closing fixes) Never behind the spawn's fade (it waits for the view to
+  // come back), and before the CPU's serve it is not dropped for waiting:
+  // the serve gate holds the serve for it (its cap bounds the wait).
   _scoreDueFrame(game, camera) {
     const c = this._scoreDue;
     if (!c) return;
-    if (game.state !== 'ready' || this.time - this._scoreDueAt > SCORE_CALL_WAIT || !this.calloutsEnabled) {
+    const gated = !!(game.serveGate && game.serveGate.on) && game.server === FAR;
+    if (game.state !== 'ready' || (this.time - this._scoreDueAt > SCORE_CALL_WAIT && !gated) || !this.calloutsEnabled) {
       this._scoreDue = null;
       return;
     }
-    if (this.menuOpen || this.callout.current || this.callout.queue.length || this._calloutHold(game, camera)) return;
+    if (this.menuOpen || !this._canAct || this.callout.current || this.callout.queue.length || this._calloutHold(game, camera)) return;
     if (this.callout.show(c.text, { sub: c.sub, color: '#ffffff', seconds: SCORE_CALL_S, now: true })) {
       this._scoreDue = null;
       this._scoreCallKey = c.key;
+      this._gateCapAt = this.time;
       this.counters.calls++;
     }
+  }
+
+  // (closing fixes) The serve gate (game.js SERVE_GATE), for the CPU's serve
+  // to you in a match in the headset: what you are still reading or waiting
+  // for (SERVE_HOLD bits, game.holdServe). A card you read (the match,
+  // intro, set-break and tournament cards, an urgent caption such as
+  // "Ready…", the lesson's panel; a notice does not hold it); the menu, a
+  // pause, a held panel or such a card gone less than menuClear s ago; the
+  // score's caption not yet shown or up less than `caption` s (no caption
+  // for this serve, or one waiting behind a notice: serveReady less than
+  // noCaption s ago). Plain fields, no allocation.
+  _serveGate(game) {
+    const G = game.serveGate;
+    if (!G || !game.holdServe) return;
+    const co = this.callout;
+    let card = co.lessonActive || !!this._pendingCard || (!!co.current && co.current.cls >= CAPTION_CLASS.card);
+    for (let i = 0; !card && i < co.queue.length; i++) if (co.queue[i].cls >= CAPTION_CLASS.card) card = true;
+    // (a card gone counts as the menu closing: menuClear s to look up from it)
+    if (this.menuOpen || game.paused || card) this._gateBlockedAt = this.time;
+    let m = 0;
+    if (G.on && this.vr && game.nearIsHuman && game.mode === 'match' && game.server === FAR && game.state === 'ready') {
+      if (this.menuOpen || this.time - this._gateBlockedAt < SERVE_GATE.menuClear) m |= SERVE_HOLD.menu;
+      if (card) m |= SERVE_HOLD.card;
+      if (this._scoreDue) {
+        // (a notice up keeps the caption waiting, and a notice does not hold the serve: then it is
+        // a serve with no caption, noCaption s from serveReady)
+        const notice = !!co.current && co.current.cls === CAPTION_CLASS.notice;
+        if (!notice || this.time - this._gateReadyAt < SERVE_GATE.noCaption) m |= SERVE_HOLD.caption;
+      } else if (this._gateCapAt >= 0) {
+        if (this.time - this._gateCapAt < SERVE_GATE.caption) m |= SERVE_HOLD.caption;
+      } else if (this.time - this._gateReadyAt < SERVE_GATE.noCaption) m |= SERVE_HOLD.caption;
+    }
+    game.holdServe('presenter', m);
   }
 
   _pulse(hand, intensity, ms, pulses = null) {

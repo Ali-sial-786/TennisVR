@@ -32,7 +32,14 @@ export const STORAGE_KEY = 'tennisvr.settings';
 // chosen and stay. It also added `handChosen`: the racket hand as the player
 // chose it (the ready step's trigger, the menu or the landing page), apart
 // from the default 'right' every save wrote; a stored 'left' was chosen.
-export const SETTINGS_VERSION = 7;
+// Version 8 (closing fixes): Assisted changed in the closing pass (it moves
+// you to the ball, floats your toss, a small swing-to-hit zone; the Recover
+// and Side-step rows do nothing under Auto-move): a stored 'full' (chosen:
+// version 5 moved the old default to Easy) sets `assistNotice` once (main.js
+// says so once, between points: ASSIST_NOTICE). Auto-move's legacy 'on' /
+// 'onBlink' (the same as 'auto' / 'autoBlink' since the closing pass) load
+// as those (SETTING_OPTIONS.autoMove.aliases) and are no longer listed.
+export const SETTINGS_VERSION = 8;
 // The one-time card for a player moved to the blink (main.js, at the next session start)
 // (round 8, the same version) The stick's direction: 'court' (forward runs at
 // the net whatever you look at) became the default; a stored 'head' was the
@@ -42,6 +49,8 @@ export const SETTINGS_VERSION = 7;
 // 4 m/s (src/player/locomotion.js): its range reaches the old 6.5 at the top.
 export const MOVE_NOTICE = Object.freeze({ key: 'The stick now moves you on the court', sub: 'Forward is always toward the net. Prefer where you look? B / Y › Settings › Controls › Move toward' });
 // (closing pass: the blink style is a hybrid: a slow glide for a short move, a blink for a long one)
+// (closing fixes, version 8) the one-time notice for a player who had chosen Assisted (main.js, between points)
+export const ASSIST_NOTICE = Object.freeze({ key: 'Assisted now moves you to the ball and floats your toss', sub: 'Change it: B / Y › Auto-move' });
 export const BLINK_NOTICE = Object.freeze({ key: 'Auto-move now glides you a short way, or blinks you to a far ball', sub: 'Easier on the stomach. Prefer gliding all the way? B / Y › Auto-move' });
 
 // First-time defaults.
@@ -119,6 +128,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoMove: 'autoBlink',
   // (round 8) the one-time card about the blink is due (a migrated 'auto')
   blinkNotice: false,
+  // (closing fixes, version 8) the one-time notice about Assisted's changes is due (a stored 'full')
+  assistNotice: false,
   // (round 8) the racket hand was chosen by the player (not just the default)
   handChosen: false,
   // The coach (round 6, src/game/coach.js): on Easy and Assisted the game
@@ -292,7 +303,7 @@ export const SETTING_OPTIONS = Object.freeze({
     ],
   },
   moveNotice: { type: 'bool', label: 'Move notice due' }, // (round 8: kept, never shown as a row)
-  recover: { type: 'bool', label: 'Recover to centre (Assisted)' },
+  recover: { type: 'bool', label: 'Recover to centre (Assisted)' }, // (closing fixes: shown only on Assisted with Auto-move off: ASSISTED_NO_AUTO)
   backhand: {
     type: 'choice',
     label: 'Backhand',
@@ -310,14 +321,16 @@ export const SETTING_OPTIONS = Object.freeze({
     choices: [
       { value: 'auto', label: 'On (glide)' }, // (closing pass: on Easy and Assisted, as every value but 'off')
       { value: 'autoBlink', label: 'On (glide + blink)' }, // (closing pass: short moves glide, long ones blink)
-      { value: 'on', label: 'On (glide)' },
-      { value: 'onBlink', label: 'On (glide + blink)' },
       { value: 'off', label: 'Off' },
     ],
+    // (closing fixes) the legacy values ('on': Easy and Assisted, the same as 'auto' since the closing
+    // pass) load as their equivalents; not listed (the desktop list showed each label twice)
+    aliases: { on: 'auto', onBlink: 'autoBlink' },
   },
   splitCue: { type: 'bool', label: 'Split-step tick' },
   // (round 8: kept, never shown as rows)
   blinkNotice: { type: 'bool', label: 'Blink notice due' },
+  assistNotice: { type: 'bool', label: 'Assisted notice due' }, // (closing fixes)
   handChosen: { type: 'bool', label: 'Racket hand chosen' },
   coach: {
     type: 'choice',
@@ -391,6 +404,7 @@ export function validateSetting(key, raw) {
   for (const c of spec.choices) if (c.value === raw) return c.value;
   const s = String(raw).trim().toLowerCase();
   for (const c of spec.choices) if (String(c.value).toLowerCase() === s) return c.value;
+  if (spec.aliases) for (const k of Object.keys(spec.aliases)) if (k.toLowerCase() === s) return spec.aliases[k]; // (closing fixes: a legacy value)
   return undefined;
 }
 
@@ -524,7 +538,8 @@ function migrate(stored) {
   // version 7 (round 8): the blink is Auto-move's default; a stored 'auto' was the old default
   if (v < 7) {
     const a = out.autoMove === undefined ? undefined : validateSetting('autoMove', out.autoMove);
-    if (a === undefined || a === 'auto') {
+    const chosen = out.autoMove !== undefined && String(out.autoMove).trim().toLowerCase() === 'on'; // (closing fixes: 'on' loads as 'auto', but it was chosen)
+    if (a === undefined || (a === 'auto' && !chosen)) {
       out.autoMove = 'autoBlink';
       if (a === 'auto') out.blinkNotice = true; // (it glided before: say so once)
     }
@@ -535,6 +550,8 @@ function migrate(stored) {
     if (out.moveDir !== undefined) out.moveNotice = true; // (it ran where you looked: say so once)
     out.moveDir = 'court';
   }
+  // version 8 (closing fixes): a chosen Assisted changed under its player: say so once
+  if (v < 8 && out.assist === 'full') out.assistNotice = true;
   return out;
 }
 
@@ -591,6 +608,14 @@ export function stepSetting(key, value, dir = 1, step = null) {
   return validateSetting(key, next);
 }
 
+// (closing fixes) Rows that only do something in some settings: shown only
+// then (the VR menu, src/ui/pauseMenu.js, and the desktop panel below).
+// Recover to centre and Auto side-step are Assisted's glides for a player
+// without Auto-move: under Auto-move (Easy, or Assisted at its setting) they
+// do nothing (humanShell.js: Auto-move's carry takes their place).
+export const ASSISTED_NO_AUTO = (s) => s.assist === 'full' && s.autoMove === 'off';
+export const ROW_SHOWN = Object.freeze({ recover: ASSISTED_NO_AUTO, sidestep: ASSISTED_NO_AUTO });
+
 // Wire every control under `root` whose id is a setting key. Selects with no
 // options get them from SETTING_OPTIONS; ranges get min/max/step from it;
 // `<output id="<key>-out">` shows the formatted value. A button with
@@ -622,12 +647,21 @@ export function bindSettingsPanel(root, settings, onChange = () => {}) {
     if (el.type === 'range') paintRange(el);
     show(key);
   };
+  // (closing fixes) a row shown only where it does something (ROW_SHOWN): its label (the switch's row)
+  const rows = () => {
+    for (const key of Object.keys(ROW_SHOWN)) {
+      const el = find(key);
+      const row = el && typeof el.closest === 'function' ? el.closest('label') || el : el;
+      if (row) row.hidden = !ROW_SHOWN[key](settings);
+    }
+  };
   const commit = (key, raw) => {
     const v = validateSetting(key, raw);
     if (v === undefined || v === settings[key]) return;
     settings[key] = v;
     saveSettings(settings);
     onChange(key, v);
+    rows();
   };
 
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
@@ -680,9 +714,11 @@ export function bindSettingsPanel(root, settings, onChange = () => {}) {
     });
   }
 
+  rows();
   return {
     refresh() {
       for (const [key, el] of controls) sync(key, el);
+      rows();
     },
   };
 }

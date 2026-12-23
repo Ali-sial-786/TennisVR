@@ -37,7 +37,6 @@ import { crossShadowTexture } from './playerShadow.js';
 import { TOD_UNIFORMS } from './todUniforms.js';
 import { OfficialsLife, rigUniforms, setRigHip } from './officials.js';
 
-const GOLDEN_WALL = 0.13; // the walls' self-light at golden hour, x their colour
 export function createWorld(scene, { surface = 'hard', quality = 'high', time: startTime = 'day' } = {}) {
   const group = new THREE.Group();
   group.name = 'world';
@@ -130,10 +129,9 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     const look = SURFACE_LOOK[id];
     stadium.windscreens.material.color.set(look.windscreen);
     if (session.venue.night) stadium.windscreens.material.color.multiplyScalar(NIGHT.windscreen); // (round 8: night reads as night)
-    // (polish pass 2) golden hour: a floor under the walls in shade (they went to black); 0 otherwise
-    stadium.windscreens.material.emissive.copy(stadium.windscreens.material.color).multiplyScalar(session.venue.plane ? GOLDEN_WALL : 0);
     bounceColor(id, hemi.groundColor);
     if (session.light.ground !== 1) hemi.groundColor.multiplyScalar(session.light.ground);
+    stadium.windscreens.userData.setLight(time || 'day', hemi.color, hemi.groundColor); // (WALL_LIGHT; setTime comes through here too)
     venueMat.uniforms.uAccent.value.set(look.accent);
     marks.setSurface(id);
   }
@@ -163,7 +161,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     tod.uTod.value.set(V.night, V.plane, V.bounce, V.lamp);
     tod.uTodPlane.value.fromArray(session.plane);
     tod.uTodLed.value = V.led;
-    tod.uShadeLift.value = V.lift;
+    tod.uShadeLift.value.fromArray(V.lift);
     court.setLight(L.sunDir, _sunColor.copy(sun.color).multiplyScalar(sun.intensity / Math.PI), session.sheen);
     glow.set(session.glow);
   }

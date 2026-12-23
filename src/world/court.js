@@ -44,9 +44,9 @@ export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
 // tighter gloss that the grit breaks up; scuff wear at the baselines and the
 // service T is painted (paintScuffs) and polishes the gloss there.
 export const SURFACE_LOOK = Object.freeze({
-  hard: { detailScale: 2.6, detail: 0.16, detail2: 0.05, grit: Object.freeze([0.06, 3.1, 0.035, 0.07]), lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04], nightSpec: 0.15 },
-  clay: { detailScale: 1.4, detail: 0.15, detail2: 0.08, grit: Object.freeze([0.14, 1.25, 0, 0]), lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
-  grass: { detailScale: 2.3, detail: 0.5, detail2: 0.1, grit: Object.freeze([0.5, 0.8, 0, 0]), lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
+  hard: { detailScale: 2.6, detail: 0.16, detail2: 0.05, grit: Object.freeze([0.06, 3.1, 0.035, 0.07]), lineDust: 0.0, windscreen: 0x1d3461, accent: 0x33609f, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04], nightSpec: 0.15 },
+  clay: { detailScale: 1.4, detail: 0.3, detail2: 0.08, grit: Object.freeze([0.6, 1.35, 0, 0]), lineDust: 0.42, windscreen: 0x1f4239, accent: 0x32735e, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
+  grass: { detailScale: 2.3, detail: 0.5, detail2: 0.1, grit: Object.freeze([0.5, 0.8, 0, 0]), lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x377350, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
 });
 
 // Night (round 8: it read as "day with a dark sky": the run-off was as bright
@@ -545,7 +545,7 @@ function paintClay(g, s, rng) {
       g.save();
       g.translate(x, z);
       g.rotate(ang);
-      g.fillStyle = `rgba(${rng() < 0.5 ? '235,170,130' : '90,32,12'},${0.08 + rng() * 0.12})`;
+      g.fillStyle = `rgba(${rng() < 0.5 ? '235,170,130' : '90,32,12'},${0.05 + rng() * 0.08})`;
       g.beginPath();
       g.ellipse(0, 0, len / 2, 0.05 + rng() * 0.06, 0, 0, Math.PI * 2);
       g.fill();
@@ -554,7 +554,7 @@ function paintClay(g, s, rng) {
     // footprints
     for (let i = 0; i < 260; i++) {
       const [x, z] = baselineSpot(rng, end, 3.0, 2.4);
-      g.fillStyle = `rgba(95,32,12,${0.06 + rng() * 0.1})`;
+      g.fillStyle = `rgba(95,32,12,${0.04 + rng() * 0.06})`;
       g.beginPath();
       g.ellipse(x, z, 0.05, 0.11, rng() * Math.PI, 0, Math.PI * 2);
       g.fill();
@@ -568,7 +568,7 @@ function paintClay(g, s, rng) {
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = grainPattern(g, 128, rng, 0.07); // was 0.14: 2 cm blotches up close
+  g.fillStyle = grainPattern(g, 128, rng, 0.025); // 2 cm blotches up close; the grains are the detail map's
   g.fillRect(0, 0, g.canvas.width, g.canvas.height);
   g.restore();
 }
@@ -661,14 +661,29 @@ function grassBlades(N, rng) {
   }
   return f;
 }
-// (polish pass 2) brick dust: soft grains with a scatter of bright and dark specks, for clay's grit octave
+// (polish pass 2) crushed brick, for clay's grit octave (2 mm a texel): dust, and on it distinct grains
+// of 2-5 mm, each its own shade, some catching the light with a dark side under them
 function clayGrains(N, rng) {
   const f = new Float32Array(N * N);
   for (let i = 0; i < N * N; i++) f[i] = rng();
   const t = new Float32Array(N * N);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) t[y * N + x] = 0.5 * f[y * N + x] + 0.25 * f[y * N + ((x + 1) % N)] + 0.25 * f[((y + 1) % N) * N + x];
-  for (let i = 0; i < N * N; i++) t[i] = 0.5 + (t[i] - 0.5) * 1.8;
-  for (let k = 0; k < 1400; k++) t[Math.floor(rng() * N * N)] = rng() < 0.5 ? 0.92 : 0.12;
+  for (let i = 0; i < N * N; i++) t[i] = 0.5 + (t[i] - 0.5) * 0.9;
+  for (let k = 0; k < 6500; k++) {
+    const x = Math.floor(rng() * N);
+    const y = Math.floor(rng() * N);
+    const v = rng();
+    const light = v < 0.45;
+    const g = light ? 0.66 + rng() * 0.32 : 0.36 - rng() * 0.28;
+    const w = rng() < 0.3 ? 2 : 1;
+    const h = rng() < 0.2 ? 2 : 1;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) t[((y + j) % N) * N + ((x + i) % N)] = g;
+    if (light && w === 2) for (let i = 0; i < w; i++) t[((y + h) % N) * N + ((x + i) % N)] = 0.24; // its shade
+  }
+  let m = 0;
+  for (let i = 0; i < N * N; i++) m += t[i];
+  m = 0.5 - m / (N * N);
+  for (let i = 0; i < N * N; i++) t[i] += m; // (the mean stays 0.5: the court's colour does not move)
   return t;
 }
 
@@ -708,7 +723,15 @@ function paintDetail(id) {
         t[y * N + x] = sum / 9;
       }
     }
-    for (let i = 0; i < N * N; i++) fine[i] = 0.5 + (t[i] - 0.5) * 2.2;
+    for (let i = 0; i < N * N; i++) fine[i] = 0.5 + (t[i] - 0.5) * 1.4;
+    // (polish pass 2) the brush's bristles: long fine streaks across the court, light and dark by turns
+    for (let k = 0; k < 420; k++) {
+      const x = Math.floor(rng() * N);
+      const y = Math.floor(rng() * N);
+      const len = 25 + Math.floor(rng() * 90);
+      const v = (k % 2 ? 1 : -1) * (0.05 + rng() * 0.09);
+      for (let j = 0; j < len; j++) fine[((y + Math.round(j * 0.02 * (k % 3))) % N) * N + ((x + j) % N)] += v * Math.sin((Math.PI * (j + 0.5)) / len);
+    }
     for (let k = 0; k < 600; k++) {
       const x = Math.floor(rng() * N);
       const y = Math.floor(rng() * N);

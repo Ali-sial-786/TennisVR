@@ -2202,6 +2202,35 @@ backswing whips). Evidence and before / after renders in the session scratchpad
   12k -> 16k and 9.75k -> 16k; `test/round8Art.test.js` the forearm's fade is
   blended (it asserted the dither).
 
+Second review (defects seen in the close renders; where it differs from the list
+above, this holds). Sheets: `p2a/final/r3/sheet_before_after.png`,
+`finish_before_after.png`.
+
+- **Blotchy face**: the shading normals of the sculpted relief crossed the
+  terminator under a grazing sun, and Lambert's clamp gave the patches a hard edge
+  (not the vertex occlusion). `headMesh.js` `FACE_RELIEF`: skin is lit mostly as a
+  smooth egg (nose, mouth, brow keep more); `charShade.js`: the skin's N.L eases to
+  zero instead of being clamped. Sharpest turn of a cheek normal 37 -> 17 rad/m.
+- **Eyes** (`EYE`): off-white sclera under the upper lid's shade, iris, pupil, lash
+  line; thicker, closer brows. **Marks**: the ball emblem (`meshKit.js` `emblem`) on
+  chest and cap in place of the blank patches.
+- **Shoulders** (`sleeveMesh.js` `weldShoulder`): torso and sleeve vertices are moved
+  to their smooth union at build time and share normals. **Shirt** (`bodyMesh.js`
+  `SHIRT`, `clothFold`): one smooth outline, straight waist, loose hem, broad folds in
+  colour and normals. The elbow's torso avoidance (`skeleton.js` `TORSO`) follows it.
+- **Finishes** (`strokes.js`): the forehand's elbow was 13-19 cm above the chin with
+  the arm across the face; now at or below it, over spins, aims and heights, both
+  hands. `finishLift`: 20 cm between a flat drive and full topspin, the racket
+  pitching with the forearm. The backhand's off arm no longer crosses the face
+  except as it comes down (~0.64 s). The backhand take-back passes 2-3 cm further out
+  (wider shirt). Backhand volley: the off elbow no longer spins ~155 degrees in 0.1 s.
+  Contact and timing unchanged.
+- **Slump, strings**: breath, head and racket go on for as long as they are held.
+- **Body update**: the swivel search skips the chest test where it cannot win and
+  uses tabled angles (same result to the bit): trimmed mean about 11 % less than
+  before this review on the same poses. Triangles at most 15,905 a player; draw
+  calls, programs, geometries, textures as before.
+
 ## Polish pass 2: feel and sound
 
 After the independent audit (game feel and sound 6.5/10: plausible "pock"

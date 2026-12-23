@@ -13,6 +13,7 @@ installFakeDom();
 const { REGION, SPONSORS, ATLAS, regionAspect } = await import('../src/world/branding.js');
 const { screenLogos } = await import('../src/world/stadium.js');
 const { SESSIONS } = await import('../src/world/timeOfDay.js');
+const { bounceColor } = await import('../src/world/grade.js');
 const { TOD_UNIFORMS } = await import('../src/world/todUniforms.js');
 const { createSky } = await import('../src/world/sky.js');
 const { bodyShadowAlpha, BODY_SHADOW, SHADOW_ATLAS, ShadowQuads, REGION: SREGION } = await import('../src/world/playerShadow.js');
@@ -106,10 +107,24 @@ test('windscreens: every column of a side shares one set of rows (no T-junctions
 test('light: the stands in shade get the bounce (shade lift) at every session; the ball a fuzz rim', () => {
   for (const t of ['day', 'golden', 'night']) {
     const s = SESSIONS[t];
-    assert.ok(s.venue.lift >= 1 && s.venue.lift <= 1.5, `${t} lift ${s.venue.lift}`);
+    assert.equal(s.venue.lift.length, 4, `${t}: a colour, and the share where the sun reaches`);
+    assert.ok(s.venue.lift.every((v) => v >= 1), `${t} lift ${s.venue.lift}`);
     assert.ok(s.ball.rim > 0 && s.ball.rim <= 1, `${t} rim`);
   }
-  assert.ok(SESSIONS.day.venue.lift > 1.2 && SESSIONS.golden.venue.lift >= SESSIONS.day.venue.lift, 'day and golden lift the shade most');
+  // x the hemisphere, a surface facing the court: by day the shade has 0.7-1.3 of the albedo (it had 0.25:
+  // dusk under a bright sun), golden hour 55-85 % of the day's and warm, night less than both
+  const shade = (t) => {
+    const L = SESSIONS[t].light;
+    const sky = new THREE.Color(L.sky).multiplyScalar(L.skyIntensity);
+    const ground = bounceColor('hard').multiplyScalar(L.ground * L.skyIntensity);
+    const c = sky.add(ground).multiplyScalar(0.5 / Math.PI);
+    return [c.r * SESSIONS[t].venue.lift[0], c.g * SESSIONS[t].venue.lift[1], c.b * SESSIONS[t].venue.lift[2]];
+  };
+  const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const [d, g, n] = ['day', 'golden', 'night'].map(shade);
+  assert.ok(lum(d) > 0.5 && lum(d) < 1.3, `day ${lum(d).toFixed(2)}`);
+  assert.ok(lum(g) / lum(d) > 0.55 && lum(g) / lum(d) < 1.1 && g[0] > g[2], `golden ${(lum(g) / lum(d)).toFixed(2)} of the day, ${g.map((v) => v.toFixed(2))}`);
+  assert.ok(lum(n) < lum(d) * 0.85, `night ${lum(n).toFixed(2)}`);
   assert.ok(TOD_UNIFORMS.uShadeLift, 'one shared uniform (the venue and the crowd)');
 });
 
@@ -117,7 +132,8 @@ test('the world writes the shade lift per session and hushes the crowd while the
   // (createWorld needs a real canvas: its source holds the two writes)
   const fs = await import('node:fs');
   const src = fs.readFileSync(new URL('../src/world/world.js', import.meta.url), 'utf8');
-  assert.ok(src.includes('tod.uShadeLift.value = V.lift'), 'the session\'s lift');
+  assert.ok(src.includes('tod.uShadeLift.value.fromArray(V.lift)'), 'the session\'s lift');
+  assert.ok(src.includes("userData.setLight(time || 'day', hemi.color, hemi.groundColor)"), 'the walls\' light, on a session and on a surface');
   assert.ok(/look\.hush = v > 2\.5/.test(src) && src.includes('crowd.hush(look.hush)'), 'the hush from the look target\'s speed');
   const { createCrowd } = await import('../src/world/crowd.js');
   const c = createCrowd([{ x: 0, y: 3, z: -19, yaw: 0, row: 1, centre: 1, long: false, side: 3, section: 1, along: 0 }], { quality: 'high', tod: TOD_UNIFORMS });
@@ -159,4 +175,55 @@ test('shadows: a sun shadow is a standing player\'s silhouette, its feet where t
 
 test('tiers: the Performance tier\'s light venue leaves the venue\'s extras out (tierFx venueExtras)', () => {
   for (const t of XR_TIERS) assert.equal(tierFx(t.id).venueExtras, t.venue === 'high', t.id);
+});
+
+test('windscreens: the walls beside and behind you lit by the court, easing down to the far wall, which stays dark; white lettering under any light', async () => {
+  const { createStadium, WALL_LIGHT } = await import('../src/world/stadium.js');
+  const w = createStadium({ quality: 'high', atlas: null }).windscreens;
+  const g = w.geometry.attributes;
+  const lum = (i) => 0.2126 * g.color.getX(i) + 0.7152 * g.color.getY(i) + 0.0722 * g.color.getZ(i);
+  // the plain fabric at the top of the wall (no contact shade): the right wall level with you, at the far corner, the far wall
+  const at = (f) => {
+    const v = [];
+    for (let i = 0; i < g.position.count; i++) if (g.position.getY(i) > 3.19 && f(g.position.getX(i), g.position.getZ(i))) v.push(lum(i));
+    return v.reduce((a, b) => a + b, 0) / v.length;
+  };
+  for (const t of ['day', 'golden', 'night']) {
+    const count = g.color.version;
+    w.userData.setLight(t, new THREE.Color(0.4, 0.5, 0.8), new THREE.Color(0.3, 0.12, 0.05));
+    assert.ok(g.color.version > count, 'written when the session changes');
+    const right = at((x, z) => x > 9 && z > 4);
+    const corner = at((x, z) => x > 9 && z < -18.2);
+    const far = at((x, z) => z < -18.2 && Math.abs(x) < 4);
+    assert.ok(right > 6 * far, `${t}: right ${right.toFixed(1)}, far ${far.toFixed(1)}`);
+    assert.ok(corner < right * 0.4, `${t}: the far corner ${corner.toFixed(1)}`);
+    assert.ok(far < 1.8, `${t}: the ball's backdrop stays as dark as its fabric`);
+    // the event's lettering behind you: colour x ink x the light on it comes out as WALL_LIGHT's ink, not the bounce's
+    const L = WALL_LIGHT[t];
+    let seen = 0;
+    for (let i = 0; i < g.position.count; i++) {
+      if (g.position.getZ(i) < 18.2 || Math.abs(g.position.getX(i)) > 3 || g.logoTint.getX(i) <= 0) continue;
+      const k = [0.7, 0.62, 0.85].map((amb, c) => amb * g.color.array[i * 3 + c] * g.logoTint.array[i * 3 + c]);
+      assert.ok(Math.abs(k[0] / k[1] - L.ink[0] / L.ink[1]) < 0.02 && Math.abs(k[2] / k[1] - L.ink[2] / L.ink[1]) < 0.02, `${t}: ${k}`);
+      seen++;
+    }
+    assert.ok(seen >= 4);
+  }
+});
+
+test('stands: the front row shows its head and shoulders over the parapet from the court', async () => {
+  const { rowFloor, WALL } = await import('../src/world/layout.js');
+  const { createStadium } = await import('../src/world/stadium.js');
+  const { MeshBuilder } = await import('../src/world/builder.js');
+  const b = new MeshBuilder();
+  createStadium({ quality: 'high', atlas: null }).build(b, []);
+  // the highest thing on the parapet of the right wall away from the aisles' rails (z 2..5)
+  let top = 0;
+  for (let i = 0; i < b.pos.length; i += 3) if (b.pos[i] > WALL.x - 0.15 && b.pos[i] < WALL.x + 0.14 && b.pos[i + 2] > 0.7 && b.pos[i + 2] < 6.8 && b.pos[i + 1] < 4) top = Math.max(top, b.pos[i + 1]);
+  assert.ok(top <= WALL.height + 0.16, `the parapet's top ${top.toFixed(2)}`);
+  // from the middle of the court and from behind the baseline's end, the sight line over it to the seat (0.55 m behind)
+  for (const dist of [5, WALL.x]) {
+    const cut = top + ((top - 1.7) / dist) * 0.66;
+    assert.ok(rowFloor(0) + 0.9 > cut, `from ${dist} m: shoulders at ${(rowFloor(0) + 0.9).toFixed(2)}, cut at ${cut.toFixed(2)}`);
+  }
 });

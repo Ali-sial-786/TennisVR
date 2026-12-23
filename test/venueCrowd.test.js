@@ -25,7 +25,7 @@ const hi = createCrowd(seats, { quality: 'high' });
 const lo = createCrowd(seats, { quality: 'low' });
 const attr = (c, name) => c.mesh.geometry.attributes[name];
 
-test('crowd: 64 / 30 triangles a person, within +6k of the 62 / 28 it was, the Performance tier still under half', () => {
+test('crowd: 74 / 30 triangles a person (polish pass 2: +20 % at most on 64), the Performance tier still under half', () => {
   const tris = (c) => (c.mesh.geometry.attributes.position.count / 3) * c.count;
   assert.equal(attr(hi, 'position').count / 3, CROWD_TRIS.full);
   assert.equal(attr(lo, 'position').count / 3, CROWD_TRIS.lite);
@@ -34,7 +34,7 @@ test('crowd: 64 / 30 triangles a person, within +6k of the 62 / 28 it was, the P
   assert.equal(hi.mesh.count + hi.nearMesh.count, hi.count);
   assert.equal(lo.nearMesh, null, 'the Performance tier: the old figures only');
   assert.equal(lo.mesh.count, lo.count);
-  assert.ok(tris(hi) - hi.count * 62 <= 6000, `high +${tris(hi) - hi.count * 62}`);
+  assert.ok(CROWD_TRIS.full <= 64 * 1.2, `${CROWD_TRIS.full}`);
   assert.ok(tris(lo) - lo.count * 28 <= 6000, `low +${tris(lo) - lo.count * 28}`);
   assert.ok(tris(lo) < tris(hi) * 0.5, `low ${tris(lo)} vs high ${tris(hi)}`);
   // one instanced draw either way (high: one more for the near rows, the same material and program)
@@ -47,7 +47,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
   assert.equal(n.geometry.attributes.position.count / 3, NEAR_TRIS);
   assert.ok(NEAR_TRIS >= 450 && NEAR_TRIS <= 540, `${NEAR_TRIS}`);
   // the closing pass drew 242 people x 284 triangles + the rest at 64
-  const closing = 242 * 284 + (hi.count - 242) * CROWD_TRIS.full;
+  const closing = 242 * 284 + (hi.count - 242) * 64;
   const now = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
   assert.ok(now - closing <= 25000, `+${now - closing} triangles`);
   assert.ok(n.count > 110 && n.count < 200, `${n.count} people near you`);
@@ -191,14 +191,14 @@ test('crowd: everyone different (build, head, traits, patterns), props never in 
     const s = byPos.get(`${pos.x.toFixed(3)},${pos.z.toFixed(3)}`);
     if (!s) continue;
     const t = v.getZ(i);
-    if (inSightBlock(s.long, s.row)) {
+    if (inSightBlock(s.long, s.row, s.side !== 2)) { // (the far end's: behind you the clothes are anyone's)
       dark++;
       assert.equal(t & (TRAIT.phone | TRAIT.flag), 0, 'no phone or flag in the sight-screen rows');
       assert.ok(v.getW(i) === PATTERN.plain || v.getW(i) === PATTERN.open, 'dark rows: plain or open shirts');
     }
     if (t & TRAIT.flag) assert.ok(s.long, 'flags only on the side stands');
   }
-  assert.ok(dark > 50, `${dark} people in the dark rows`);
+  assert.ok(dark > 25, `${dark} people in the dark rows`);
 });
 
 test('crowd: a big point brings the standers up and back down; a normal one does not', () => {

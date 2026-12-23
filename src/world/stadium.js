@@ -44,15 +44,15 @@ import { RIG, rigUniforms } from './officials.js';
 import { addUmpireChair, addBench, addLineChair } from './furniture.js';
 
 const COL = {
-  concrete: 0x8e8a83,
-  concreteDark: 0x6b6862,
-  aisle: 0xa39f97,
+  concrete: 0xa09b93,
+  concreteDark: 0x827e77,
+  aisle: 0xb4b0a7,
   backWall: 0x2a3440,
   canopy: 0x7c838c,
   lamp: 0xfff3dc,
   lampHousing: 0x3a4048,
-  canopyBack: 0x4c535c,
-  purlin: 0x5d646d,
+  canopyBack: 0x69717b,
+  purlin: 0x747c86,
   cap: 0x2c3136,
   metal: 0x9aa0a4,
   steel: 0x7d848b,
@@ -63,7 +63,7 @@ const COL = {
 // emission in the venue material (createVenueMaterial), and such a part
 // takes no direct sun (all of them are under the roof or are the lamps). canopy / structure: the light bounced up from the
 // sunlit court and stands onto the roof's underside; lamp: the floodlights.
-export const BOUNCE = Object.freeze({ canopy: 1.42, structure: 1.3, lamp: 2.6, concourse: 1.42 });
+export const BOUNCE = Object.freeze({ canopy: 1.5, structure: 1.4, lamp: 2.6, concourse: 1.5 });
 // accent multipliers (vertex colour × per-surface accent)
 const ACC = { seat: 0xd2d2d2, seatBack: 0xb0b0b0, chair: 0x9a9a9a, panel: 0x8a8a8a, fascia: 0x9c9c9c, planter: 0x7a7a7a, housing: 0x5a5a5a };
 const acc = { uv: ACCENT_UV };
@@ -91,7 +91,7 @@ function windscreenTexture(quality) {
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
       const i = (y * N + x) * 4;
-      const weave = ((x + y) & 1 ? 8 : -8) + (rng() - 0.5) * 14;
+      const weave = ((x + y) & 1 ? 5 : -5) + (rng() - 0.5) * 7; // (polish pass 2: 8 and 14 sparkled once the walls were lit)
       img.data[i] += weave;
       img.data[i + 1] += weave;
       img.data[i + 2] += weave;
@@ -192,11 +192,30 @@ export function screenLogos(si) {
 const TUNNEL_ALONG = -TUNNEL.z;
 const tunnelGap = (si) => (si === 1 ? { a0: TUNNEL_ALONG - TUNNEL.width / 2, a1: TUNNEL_ALONG + TUNNEL.width / 2, y: TUNNEL.height } : null);
 
+// (polish pass 2) The light on the four walls (right, left, behind you, the far one), x the Lambert
+// lights: the bright court and the sky throw most of what a wall in the shade gets, and the fabric's dye
+// is dark, so the right and near walls were near-black slabs filling a turn of the head. fabric: the
+// plain fabric; letter: the event's light lettering; board: the partners' boards; ink and dye: the
+// colour of that light on each (golden hour's is warm: the sky alone made white lettering lavender).
+// The far wall is every incoming ball's backdrop: it stays as dark as it was, and the side walls ease
+// down to it (WALL_FADE) from the net to the far corner.
+export const WALL_LIGHT = Object.freeze({
+  day: { fabric: [16, 5.5, 13, 1], letter: [5, 1.3, 5, 1], board: [4.5, 1.3, 4.5, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74] },
+  golden: { fabric: [19, 2.6, 15, 1.6], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true },
+  night: { fabric: [13, 8, 11, 1.2], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84] },
+});
+export const WALL_FADE = Object.freeze({ from: 0, to: -WALL.z, end: 0.25, cuts: [0, -4.5, -9, -13.5] });
+const wallFade = (z) => {
+  const t = Math.max(0, Math.min(1, (z - WALL_FADE.from) / (WALL_FADE.to - WALL_FADE.from)));
+  return 1 + (WALL_FADE.end - 1) * t * t * (3 - 2 * t);
+};
+
 function createWindscreens(quality, atlas) {
   const pos = [];
   const uv = [];
   const luv = [];
   const tint = [];
+  const lit = []; // per vertex: side, 1 on a partner's board, the fade toward the far end (setLight)
   const col = [];
   const nor = [];
   const idx = [];
@@ -204,28 +223,25 @@ function createWindscreens(quality, atlas) {
   const word = uvRect(REGION.word, 2);
   const mark = uvRect(REGION.emblem, 3);
   const none = ACCENT_UV;
-  const push = (s, along, y, k, lu, t) => {
+  const push = (s, si, along, y, k, lu, t, kind) => {
     const p = P(s, along, 0, y);
     pos.push(p.x, p.y, p.z);
     uv.push(along / 3.2, y / 3.2);
     nor.push(-s.n[0], 0, -s.n[1]);
     col.push(k, k, k);
+    lit.push(si, kind, s.long ? wallFade(p.z) : 1);
     luv.push(lu[0], lu[1]);
-    tint.push(t);
+    tint.push(t, t, t);
   };
   // sky occlusion up the wall: dark in the corner with the court (contact),
   // then the fabric sees more of the sky the higher it is (0.84 -> 1 over the
   // screen), so a 3.2 m wall of one navy shades like a wall, not a flat card
   const ao = (y) => (y <= 0 ? 0.5 : y < 0.35 ? 0.5 + 0.34 * (y / 0.35) : 0.84 + 0.16 * Math.min(1, (y - 0.35) / (H - 0.35)));
-  // (polish pass 2) the light the bright court throws back onto each wall, baked per side: the right
-  // and near walls face away from the sun and were near-black slabs filling a turn of the head; the
-  // left one only needs it in the evening; the far one (every incoming ball's backdrop) stays dark
-  const BOUNCE_LIFT = [2.1, 1.15, 2.3, 1];
   SIDES.forEach((s, si) => {
-    const lift = BOUNCE_LIFT[si];
     const logos = screenLogos(si);
     const gap = tunnelGap(si);
     const cuts = new Set([-s.H, s.H]);
+    if (s.long) for (const z of WALL_FADE.cuts) cuts.add(s.t[1] * z); // (columns for the fade toward the far end)
     for (const l of logos) cuts.add(l.a0).add(l.a1);
     if (gap) cuts.add(gap.a0).add(gap.a1);
     const xs = [...cuts].sort((a, b) => a - b);
@@ -247,11 +263,11 @@ function createWindscreens(quality, atlas) {
         const lu = (al, y) => (isLogo ? [rc[0] + ((al - logo.a0) / (logo.a1 - logo.a0)) * (rc[2] - rc[0]), rc[1] + ((y - logo.y0) / (logo.y1 - logo.y0)) * (rc[3] - rc[1])] : none);
         const base = pos.length / 3;
         const t = isLogo ? logo.tint : 0;
-        const kk = isLogo && logo.sponsor ? Math.min(lift, 1.7) : lift; // (a pale board needs less)
-        push(s, a, y0, ao(y0) * kk, lu(a, y0), t);
-        push(s, b, y0, ao(y0) * kk, lu(b, y0), t);
-        push(s, b, y1, ao(y1) * kk, lu(b, y1), t);
-        push(s, a, y1, ao(y1) * kk, lu(a, y1), t);
+        const kind = isLogo && logo.sponsor ? 1 : 0;
+        push(s, si, a, y0, ao(y0), lu(a, y0), t, kind);
+        push(s, si, b, y0, ao(y0), lu(b, y0), t, kind);
+        push(s, si, b, y1, ao(y1), lu(b, y1), t, kind);
+        push(s, si, a, y1, ao(y1), lu(a, y1), t, kind);
         // face toward the court
         idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
@@ -262,7 +278,7 @@ function createWindscreens(quality, atlas) {
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setAttribute('logoUv', new THREE.Float32BufferAttribute(luv, 2));
-  geo.setAttribute('logoTint', new THREE.Float32BufferAttribute(tint, 1));
+  geo.setAttribute('logoTint', new THREE.Float32BufferAttribute(tint, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeBoundingSphere();
@@ -272,10 +288,10 @@ function createWindscreens(quality, atlas) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 logoUv;\nattribute float logoTint;\nvarying vec2 vLogoUv;\nvarying float vLogoTint;')
+      .replace('#include <common>', '#include <common>\nattribute vec2 logoUv;\nattribute vec3 logoTint;\nvarying vec2 vLogoUv;\nvarying vec3 vLogoTint;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLogoUv = logoUv;\nvLogoTint = logoTint;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nvarying vec2 vLogoUv;\nvarying float vLogoTint;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nvarying vec2 vLogoUv;\nvarying vec3 vLogoTint;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -284,19 +300,47 @@ function createWindscreens(quality, atlas) {
           diffuseColor.rgb *= 0.97 + 0.06 * fract(sin(floor(vMapUv.x + 1e-3) * 12.9898) * 43758.5453);
           // (plain fabric, most of the wall, has tint 0 and no lettering: no second fetch. A quad's tint is
           // one value, so its pixels all go the same way and the fetch keeps its derivatives)
-          if (vLogoTint != 0.0) {
+          if (vLogoTint.x != 0.0) {
             vec4 lg = texture2D(uAtlas, vLogoUv);
             // tint > 0: light lettering (white x tint); < 0: tone-on-tone
-            vec3 ink = vLogoTint > 0.0 ? lg.rgb * vLogoTint : diffuseColor.rgb * (1.0 - vLogoTint);
+            vec3 ink = vLogoTint.x > 0.0 ? lg.rgb * vLogoTint : diffuseColor.rgb * (1.0 - vLogoTint);
             diffuseColor.rgb = mix(diffuseColor.rgb, ink, lg.a);
           }
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'tennis-windscreen-v5';
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v6';
   mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
+  // the session's light on the walls (WALL_LIGHT), written into the vertices when it changes: no uniform,
+  // no arithmetic per pixel of what is a third of the view when you turn your head
+  const ao0 = Float32Array.from(col);
+  const tint0 = Float32Array.from(tint);
+  // (sky, ground: the hemisphere's colours; the lettering's ink is what it looks like, whatever they are:
+  // clay's red bounce made it pink, golden hour's blue sky lavender)
+  mesh.userData.setLight = (time, sky = null, ground = null) => {
+    const L = WALL_LIGHT[time] || WALL_LIGHT.day;
+    const amb = sky && ground ? [sky.r + ground.r, sky.g + ground.g, sky.b + ground.b] : [1, 1, 1];
+    const lum = 0.2126 * amb[0] + 0.7152 * amb[1] + 0.0722 * amb[2];
+    const C = geo.attributes.color.array;
+    const T = geo.attributes.logoTint.array;
+    for (let i = 0; i < ao0.length; i += 3) {
+      const side = lit[i];
+      const f = lit[i + 2];
+      const board = lit[i + 1] === 1;
+      for (let c = 0; c < 3; c++) {
+        const ink = side === 1 && L.warm ? 1 : (L.ink[c] * lum) / Math.max(1e-3, amb[c]); // (golden hour's left wall faces the sun: warm already)
+        const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 1 && L.warm ? 1 : L.dye[c]);
+        C[i + c] = ao0[i + c] * k;
+        // (light lettering keeps its own light, whatever the fabric's: the lift is for the dark dye)
+        T[i + c] = tint0[i + c] > 0 && !board ? (tint0[i + c] * L.letter[side] * ink) / k : tint0[i + c];
+      }
+    }
+    geo.attributes.color.needsUpdate = true;
+    geo.attributes.logoTint.needsUpdate = true;
+  };
+  mesh.userData.setLight('day');
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
   return mesh;
@@ -347,11 +391,11 @@ function addStands(b, seats, rng) {
         const a1 = clampAlong(s, g.lo, d1);
         const b1 = clampAlong(s, g.hi, d1);
         if (g.vom) return; // the vomitory pit is built separately
-        // the sight-screen rows, and the stairs behind each baseline all the way up
-        const dark = inSightBlock(s.long, i) || (!s.long && g.aisle);
-        const top = dark ? (g.aisle ? SIGHT.aisle : SIGHT.top) : g.aisle ? COL.aisle : i % 2 ? COL.concrete : 0x938f88;
+        // the sight-screen rows, and the stairs behind the far baseline all the way up
+        const dark = !s.long && s.n[1] < 0 && (inSightBlock(s.long, i) || g.aisle);
+        const top = dark ? (g.aisle ? SIGHT.aisle : SIGHT.top) : g.aisle ? COL.aisle : i % 2 ? COL.concrete : 0xa5a098;
         b.quad(P(s, a0, d0, y), P(s, b0, d0, y), P(s, b1, d1, y), P(s, a1, d1, y), shade(top, k0), shade(top, k1));
-        const riserTop = shade(dark ? SIGHT.riser : g.aisle ? 0x8a867f : 0x76736c, k0);
+        const riserTop = shade(dark ? SIGHT.riser : g.aisle ? 0x9a958d : 0x8c8880, k0);
         const riserBot = shade(dark ? SIGHT.riser : COL.concreteDark, k0 * 0.9);
         if (s.long && i === VOM.back) {
           // leave the vomitory openings out of this riser
@@ -376,18 +420,19 @@ function addStands(b, seats, rng) {
         const lo = Math.max(g.lo, -lim);
         const hi = Math.min(g.hi, lim);
         if (hi - lo < 0.4) return;
-        const mid = (lo + hi) / 2;
-        const len = hi - lo;
+        const rowOfSeats = b.lod !== 'low';
+        // (polish pass 2) whole seats only: what is left beside the aisle is the step, not a dark filler
+        const full = Math.floor((hi - lo + 0.05) / STANDS.seatSpacing);
+        const len = rowOfSeats ? Math.min(hi - lo, full * STANDS.seatSpacing) : hi - lo;
+        const mid = lo + len / 2;
         const cs = P(s, mid, d0 + 0.6, y + 0.21);
         const sk = dark ? SIGHT.seat : 1;
-        const rowOfSeats = b.lod !== 'low';
         b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, shade(ACC.seat, k0 * sk), { rotY: rot, aoBottom: 0.4, aoHeight: y + 0.42, ...acc, sunPerVertex: true, skip: rowOfSeats ? [3, 4] : [3] });
         const cb = P(s, mid, d0 + 0.79, y + 0.62);
         b.box(cb.x, cb.y, cb.z, len, 0.42, 0.05, shade(ACC.seatBack, k1 * sk), { rotY: rot, ...acc, sunPerVertex: true, skip: rowOfSeats ? [3, 4, 5] : [3, 5] });
         if (rowOfSeats) {
           // (polish pass 2) single seats, not a bench: the fronts of the backrests and the cushions
           // carry the atlas's strip of eight moulded seats (REGION.seats), one seat a place
-          const full = Math.floor((len + 0.05) / STANDS.seatSpacing);
           for (let q = 0; q < full; q += 8) {
             const n = Math.min(8, full - q);
             const u0 = lo + q * STANDS.seatSpacing;
@@ -396,11 +441,6 @@ function addStands(b, seats, rng) {
             b.quad(P(s, u0, d0 + 0.765, y + 0.41), P(s, u1, d0 + 0.765, y + 0.41), P(s, u1, d0 + 0.765, y + 0.83), P(s, u0, d0 + 0.765, y + 0.83), shade(0xffffff, k1 * sk * 0.72), shade(0xffffff, k1 * sk), { uvRect: uvB });
             b.quad(P(s, u0, d0 + 0.4, y), P(s, u1, d0 + 0.4, y), P(s, u1, d0 + 0.4, y + 0.42), P(s, u0, d0 + 0.4, y + 0.42), shade(0xffffff, k0 * sk * 0.35), shade(0xffffff, k0 * sk * 1.1), { uvRect: uvB });
           }
-          const rest = lo + full * STANDS.seatSpacing;
-          if (hi - rest > 0.02) {
-            b.quad(P(s, rest, d0 + 0.765, y + 0.41), P(s, hi, d0 + 0.765, y + 0.41), P(s, hi, d0 + 0.765, y + 0.83), P(s, rest, d0 + 0.765, y + 0.83), 0x303030, null, acc);
-            b.quad(P(s, rest, d0 + 0.4, y), P(s, hi, d0 + 0.4, y), P(s, hi, d0 + 0.4, y + 0.42), P(s, rest, d0 + 0.4, y + 0.42), 0x202020, 0x303030, acc);
-          }
         }
         // crowd seats along this run
         const section = si * 16 + gi;
@@ -408,7 +448,7 @@ function addStands(b, seats, rng) {
           const p = P(s, a + (rng() - 0.5) * 0.04, d0 + 0.4, y);
           const chest = P(s, a, d0 + 0.6, y + 1.0);
           const centre = 1 - Math.abs(a) / (s.H + d0); // 1 mid-stand, 0 corner
-          seats.push({ x: p.x, y: p.y, z: p.z, yaw, row: i, centre, long: s.long, side: si, section, along: a, sun: sunFactor(chest.x, chest.y, chest.z), ao: standAO(d0 + 0.5) });
+          seats.push({ x: p.x, y: p.y, z: p.z, yaw, row: i, centre, long: s.long, side: si, section, along: a, sun: sunFactor(chest.x, chest.y, chest.z), ao: standAO(d0 + 0.5) * (!s.long && s.n[1] < 0 ? 0.6 : 1) });
         }
       });
     }
@@ -436,7 +476,7 @@ function addVomitories(b, s) {
     // floor
     b.quad(P(s, a - h, dA, yF), P(s, a + h, dA, yF), P(s, a + h, dB, yF), P(s, a - h, dB, yF), 0x77736c, 0x5d5a55);
     // dark opening in the back riser, framed
-    b.quad(P(s, a - h + 0.2, dB, yF), P(s, a + h - 0.2, dB, yF), P(s, a + h - 0.2, dB, yTop), P(s, a - h + 0.2, dB, yTop), 0xffffff, null, { uv: DARK_UV, sun: 1 });
+    b.quad(P(s, a - h + 0.2, dB, yF), P(s, a + h - 0.2, dB, yF), P(s, a + h - 0.2, dB, yTop), P(s, a - h + 0.2, dB, yTop), 0x4a4843, 0x1d1e20, { sun: 0.2 }); // (a passage with some light on its floor, not a black hole)
     b.quad(P(s, a - h, dB, yF), P(s, a - h + 0.2, dB, yF), P(s, a - h + 0.2, dB, yTop), P(s, a - h, dB, yTop), 0x6f6b65);
     b.quad(P(s, a + h - 0.2, dB, yF), P(s, a + h, dB, yF), P(s, a + h, dB, yTop), P(s, a + h - 0.2, dB, yTop), 0x6f6b65);
     // front face (riser of the first cut row down to the pit floor)
@@ -514,19 +554,19 @@ function concourse(b, s, rng, { aB0, aB1, yB0, yB1, dB, farEnd, rot }) {
   const f = farEnd ? 0.4 : 1;
   const q = (a0, a1, d, y0, y1, c0, c1, o) => b.quad(P(s, a0, d, y0), P(s, a1, d, y0), P(s, a1, d, y1), P(s, a0, d, y1), c0, c1, o);
   const yP = STAND_TOP + 1.05;
-  q(aB0, aB1, dB, STAND_TOP, yP, shade(0x55534f, f), shade(0x7a7770, f));
+  q(aB0, aB1, dB, STAND_TOP, yP, shade(0x7d7a74, f), shade(0x9a968e, f));
   const top = Math.min(yB0, yB1) + ROOF.thick;
   const floor = 2.75;
   let y = yP;
   const glow = { sun: 2.02 }; // (above 2: the lamps' level, timeOfDay.js venue.lamp)
   while (y + floor <= top + 0.2) {
     const slab = P(s, (aB0 + aB1) / 2, dB - 0.1, y + 0.16);
-    b.box(slab.x, slab.y, slab.z, Math.abs(aB1 - aB0), 0.32, 0.3, shade(0x8d8a84, f), { rotY: rot, skip: [0, 1, 5] });
+    b.box(slab.x, slab.y, slab.z, Math.abs(aB1 - aB0), 0.32, 0.3, shade(0xa8a49c, f), { rotY: rot, skip: [0, 1, 5] });
     const g0 = y + 0.32;
     const g1 = y + floor;
     // some rooms are lit more than others, a few dark
     const lit = (0.4 + 0.6 * rng()) * (farEnd ? 0.16 : 1);
-    q(aB0, aB1, dB, g0, g1, shade(0x35383c, lit), shade(0x504b44, lit), glow);
+    q(aB0, aB1, dB, g0, g1, shade(farEnd ? 0x35383c : 0x56616b, lit), shade(farEnd ? 0x504b44 : 0x7a7872, lit), glow);
     const w = aB1 - aB0;
     const n = rng() < 0.6 ? 1 + Math.floor(rng() * 3) : 0;
     for (let i = 0; i < n; i++) {
@@ -541,13 +581,13 @@ function concourse(b, s, rng, { aB0, aB1, yB0, yB1, dB, farEnd, rot }) {
       b.quad(P(s, a - 0.055, D, g0 + h - 0.26), P(s, a + 0.055, D, g0 + h - 0.26), P(s, a + 0.09, D, g0 + h - 0.13), P(s, a - 0.09, D, g0 + h - 0.13), skin, skin);
       b.quad(P(s, a - 0.09, D, g0 + h - 0.13), P(s, a + 0.09, D, g0 + h - 0.13), P(s, a + 0.05, D, g0 + h - 0.02), P(s, a - 0.05, D, g0 + h - 0.02), shade(0x3a2b22, f), shade(0x2a1f19, f));
     }
-    for (let i = 0; i < 4; i++) q(aB0 + (w * i) / 4 - (i ? 0.03 : 0.11), aB0 + (w * i) / 4 + (i ? 0.03 : 0.11), dB - 0.06, g0, g1, shade(0x2e343b, f), shade(0x3a4149, f));
+    for (let i = 0; i < 4; i++) q(aB0 + (w * i) / 4 - (i ? 0.03 : 0.11), aB0 + (w * i) / 4 + (i ? 0.03 : 0.11), dB - 0.06, g0, g1, shade(0x59616a, f), shade(0x6a727b, f));
     // a balustrade in front of them, in the surface's colour, with a pale rail
-    q(aB0, aB1, dB - 0.09, g0, g0 + 0.92, shade(ACC.fascia, f), shade(ACC.fascia, f * 1.6), acc);
+    q(aB0, aB1, dB - 0.09, g0, g0 + 0.92, shade(ACC.fascia, f * 1.2), shade(ACC.fascia, f * 1.8), acc);
     q(aB0, aB1, dB - 0.09, g0 + 0.92, g0 + 0.98, shade(0x9aa0a4, f), null);
     y += floor;
   }
-  b.quad(P(s, aB0, dB, y), P(s, aB1, dB, y), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), shade(0x5b636b, f), shade(0x343a41, f), { sun: BOUNCE.concourse });
+  b.quad(P(s, aB0, dB, y), P(s, aB1, dB, y), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), shade(0x78818a, f), shade(0x565e67, f), { sun: BOUNCE.concourse });
 }
 
 // (polish pass 2) The city beyond the far end: towers 135-150 m out whose tops
@@ -802,16 +842,18 @@ function addWall(b, s, si) {
     const hi = edges[i + 1];
     if (hi - lo < 1) continue;
     const yb = WALL.height + 0.05;
-    const c = P(s, (lo + hi) / 2, 0.12, yb + 0.13);
-    b.box(c.x, c.y, c.z, hi - lo, 0.26, 0.44, ACC.planter, { rotY: rot, ...acc, skip: b.lod === 'low' ? [3] : [] });
+    // (polish pass 2: a low trough, 10 cm, not a 30 cm hedge: from the court it cut the front row to
+    // domes floating over it; its greenery trails over the wall's cap instead)
+    const c = P(s, (lo + hi) / 2, 0.12, yb + 0.03);
+    b.box(c.x, c.y, c.z, hi - lo, 0.06, 0.44, ACC.planter, { rotY: rot, ...acc, skip: b.lod === 'low' ? [3] : [] });
     // flower beds on top, front foliage spilling over the lip: 2 m tiles
     const n = Math.max(1, Math.round((hi - lo) / 2));
     for (let k = 0; k < n; k++) {
       const a0 = lo + 0.03 + ((hi - lo - 0.06) * k) / n;
       const a1 = lo + 0.03 + ((hi - lo - 0.06) * (k + 1)) / n;
-      const yt = yb + 0.3;
+      const yt = yb + 0.1;
       b.quad(P(s, a0, -0.112, yt), P(s, a1, -0.112, yt), P(s, a1, 0.32, yt), P(s, a0, 0.32, yt), 0xffffff, null, { uvRect: uvRect(flowers, 3) });
-      b.quad(P(s, a0, -0.112, yb + 0.15), P(s, a1, -0.112, yb + 0.15), P(s, a1, -0.112, yt), P(s, a0, -0.112, yt), 0xffffff, null, { uvRect: uvRect(fol, 3) });
+      b.quad(P(s, a0, -0.112, yb - 0.1), P(s, a1, -0.112, yb - 0.1), P(s, a1, -0.112, yt), P(s, a0, -0.112, yt), 0xffffff, null, { uvRect: uvRect(fol, 3) });
     }
   }
 }
@@ -950,13 +992,13 @@ function addCameraPlatform(b, casters) {
   const am = (a0 + a1) / 2;
   const dm = (C.d0 + C.d1) / 2;
   const deck = P(s, am, dm, C.deck - 0.1);
-  b.box(deck.x, deck.y, deck.z, a1 - a0, 0.2, C.d1 - C.d0, 0x4d535b, { rotY: rot });
+  b.box(deck.x, deck.y, deck.z, a1 - a0, 0.2, C.d1 - C.d0, 0xb0b6bd, { rotY: rot });
   // posts down to the stand
   for (const al of [a0 + 0.15, a1 - 0.15]) {
     for (const d of [C.d0 + 0.15, C.d1 - 0.15]) {
       const y0 = rowFloor(rowAt(d));
       const p = P(s, al, d, (y0 + C.deck - 0.2) / 2);
-      b.box(p.x, p.y, p.z, 0.12, C.deck - 0.2 - y0, 0.12, 0x3d434b, { skip: [2, 3] });
+      b.box(p.x, p.y, p.z, 0.12, C.deck - 0.2 - y0, 0.12, 0x7a828b, { skip: [2, 3] });
     }
   }
   // front rail with the banner (kept low: the game camera looks over it)
@@ -1207,7 +1249,7 @@ float todSunF = vSun > 1.0 ? 0.0 : vSun;
 if (todOn()) todSunF = vSun > 1.0 ? 0.0 : todDirect(vSun, vTodP);
 reflectedLight.directDiffuse *= todSunF;
 if (todOn()) reflectedLight.indirectDiffuse *= mix(1.0, todAmb(vTodP), uTod.x);
-reflectedLight.indirectDiffuse *= uShadeLift;
+reflectedLight.indirectDiffuse *= mix(uShadeLift.rgb, uShadeLift.aaa, clamp(todSunF, 0.0, 1.0));
 `;
 const VENUE_TOD_EMISSIVE = /* glsl */ `
 if (todOn() || uTodLed > 0.0) {
@@ -1248,7 +1290,7 @@ export function createVenueMaterial(atlas, look = null, tod = null, rig = null) 
     uLook: { value: look ? look.fast : new THREE.Vector3(0, 1, 0) },
     ...(tod || todUniforms()),
   };
-  if (!uniforms.uShadeLift) uniforms.uShadeLift = { value: 1 };
+  if (!uniforms.uShadeLift) uniforms.uShadeLift = { value: new THREE.Vector4(1, 1, 1, 1) };
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -1350,13 +1392,13 @@ vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uShadeLift;\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying vec3 vTodP;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying float vGloss;\n' + FACE_GLSL + TOD_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform vec4 uShadeLift;\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying vec3 vTodP;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying float vGloss;\n' + FACE_GLSL + TOD_GLSL)
       .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }\nif (vFace > 0.5) diffuseColor.rgb *= facePaint(normalize(vFaceP));')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * max(vSun - 1.0, 0.0);\n' + VENUE_TOD_EMISSIVE)
       .replace('#include <aomap_fragment>', VENUE_TOD_LIGHT + VENUE_GLOSS + '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v7-static' : 'tennis-venue-v7');
+  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v8-static' : 'tennis-venue-v8');
   mat.userData.textures = [atlas];
   // (round 9 final) the officials as statues: the program without the four rig arrays (68 uniform
   // vectors), when the rigged one fails to link on a device (main.js checkVenueShader, venueLinked)

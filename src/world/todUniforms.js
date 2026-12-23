@@ -12,5 +12,5 @@ export const TOD_UNIFORMS = Object.freeze({
   uTodLed: { value: 0 },
   // (polish pass 2) the sky and court bounce into the shade of the stands and the roof (the venue and
   // the crowd): the stands in shade read as people and seats, not black (timeOfDay.js venue.lift)
-  uShadeLift: { value: 1 },
+  uShadeLift: { value: new THREE.Vector4(1, 1, 1, 1) },
 });

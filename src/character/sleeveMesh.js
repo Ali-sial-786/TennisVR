@@ -197,14 +197,15 @@ export function weldShoulder(B, side, trunk, sl) {
       if (kind !== 'shirt') continue;
       const dO = dist(other, p.x, p.y, p.z);
       W = width(p.y);
-      // (just inside the other solid: only its normal, for the triangles that come out of it)
       if (dO < -0.09 || dO > W || W < 0.004) continue;
       const inside = dO < -0.006;
       if (inside && p.y < J.y - 0.02) continue;
       for (let it = 0; it < 4; it++) {
         const m = union(p.x, p.y, p.z);
         g.set(union(p.x + h, p.y, p.z) - union(p.x - h, p.y, p.z), union(p.x, p.y + h, p.z) - union(p.x, p.y - h, p.z), union(p.x, p.y, p.z + h) - union(p.x, p.y, p.z - h)).normalize();
-        if (it < 3 && !inside) p.addScaledVector(g, Math.max(-0.004, Math.min(0.012, -m)));
+        // (one just inside comes to 3 mm under the surface: left deep, the
+        // triangles from it to its pushed-out neighbour stood up as a step)
+        if (it < 3) p.addScaledVector(g, Math.max(-0.004, Math.min(0.012, (inside ? -0.003 : 0) - m)));
       }
       B.pos[o] = p.x;
       B.pos[o + 1] = p.y;

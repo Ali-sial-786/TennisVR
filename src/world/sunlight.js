@@ -4,7 +4,7 @@
 // The same list shades the stands, the crowd, the people on court and the
 // court surface, so a shadow on the ground matches the darkening of whatever
 // stands in it. Pure math on layout data: imports cleanly in Node.
-import { SUN_DIR, WALL, STAND_TOP, ROOF, roofY, rowFront, rowFloor } from './layout.js';
+import { SUN_DIR, WALL, STAND_TOP, ROOF, roofY, rowFront, STANDS } from './layout.js';
 
 // The four sides: n = outward normal (x, z), t = along-axis with t × n = +y.
 export const SIDES = [
@@ -40,7 +40,7 @@ export function occluders() {
     // windscreen wall, and the front row's heads/shoulders just behind it
     out.push(makeQuad(sidePoint(s, -e(0), 0, 0), sidePoint(s, e(0), 0, 0), sidePoint(s, e(0), 0, WALL.height), sidePoint(s, -e(0), 0, WALL.height)));
     const d1 = rowFront(0) + 0.45;
-    const yh = rowFloor(0) + 1.2;
+    const yh = STANDS.firstFloor + 1.2;
     out.push(makeQuad(sidePoint(s, -e(d1), d1, WALL.height), sidePoint(s, e(d1), d1, WALL.height), sidePoint(s, e(d1), d1, yh), sidePoint(s, -e(d1), d1, yh), 0.55, 'crowd'));
     // back wall and roof, in segments so the sweeping edge stays planar
     const dB = ROOF.outer;

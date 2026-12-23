@@ -37,8 +37,11 @@ export const STANDS = Object.freeze({
 // people in dark clothes in crowd.js), so no light concrete, white shirt or
 // stair nosing sits behind the opponent's contact.
 export const SIGHT_ROWS = 3;
-export const inSightBlock = (long, row) => !long && row < SIGHT_ROWS;
-export const rowFloor = (i) => STANDS.firstFloor + i * STANDS.riser;
+// (polish pass 2: only at the far end, farEnd: behind your own baseline there is nothing to track, and
+// charcoal steps under dark clothes were a black pit when you turned round)
+export const inSightBlock = (long, row, farEnd = true) => !long && farEnd && row < SIGHT_ROWS;
+// (polish pass 2: the front row on a plinth, 14 cm, so its heads and shoulders show over the parapet)
+export const rowFloor = (i) => STANDS.firstFloor + (i === 0 ? 0.14 : i * STANDS.riser);
 export const rowFront = (i) => STANDS.start + i * STANDS.rowDepth;
 export const STAND_TOP = rowFloor(STANDS.rows - 1);
 export const STAND_BACK = rowFront(STANDS.rows);

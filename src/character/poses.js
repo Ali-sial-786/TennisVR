@@ -188,8 +188,15 @@ export function athleticPose(p, ctx) {
   // (polish pass 2: the grip in front of the belly, elbows bent and the
   // racket head up, the off hand at the throat - it hung at full stretch
   // in front of the hips, the arms straight)
-  const hx = 0.06 + (0.27 - 0.06) * run;
-  const hy = -0.2 + (-0.4 - -0.2) * run + 0.08 * Math.max(0, sw);
+  // (the side shuffle: the shoulders and the racket ride each step, over to
+  // the side it goes and back; they slid along like a tray, second audit)
+  const sh = ctx.shuffleSway;
+  p.pelvisBend += 0.035 * sh;
+  p.spineBend += 0.035 * sh;
+  p.chestBend += 0.02 * sh;
+  p.chestYaw += 0.03 * sh;
+  const hx = 0.06 + (0.27 - 0.06) * run + 0.01 * sh;
+  const hy = -0.2 + (-0.4 - -0.2) * run + 0.08 * Math.max(0, sw) + 0.02 * Math.abs(sh);
   const hz = 0.24 + (0.08 - 0.24) * run + 0.26 * sw;
   ARGS[0] = hx;
   ARGS[1] = hy + 0.02 * idle * Math.sin(ctx.time * 2.1);
@@ -319,19 +326,25 @@ export function serveReadyPose(p, ctx) {
   // dm: the routine before it - racket at the right hip, the ball bounced
   // in front of the front foot with the off hand, knees soft
   const dm = ctx.dribMix || 0;
-  ARGS[0] = DIM.pelvisHeight - 0.04 - 0.02 * dm + 0.12 * Math.min(0, ctx.dribHand || 0) * dm;
-  ARGS[1] = (6 + 10 * dm) * DEG;
+  // (each player's own: how far they bend over the ball and into the knees,
+  // where they hold it; between bounces and toss the weight rocks slowly from
+  // foot to foot - second audit, one routine for everybody and frozen 1 s in 5)
+  const own = ctx.style;
+  const rock = Math.sin(ctx.time * (1.5 + 0.5 * own[1])) * (1 - dm);
+  ARGS[0] = DIM.pelvisHeight - 0.04 - (0.005 + 0.045 * own[0]) * dm + 0.12 * Math.min(0, ctx.dribHand || 0) * dm;
+  ARGS[1] = (4 + 4 * own[2] + (4 + 13 * own[0]) * dm + 1.2 * rock) * DEG;
   ARGS[2] = SERVE_STANCE.pelvisYaw - 14 * DEG * dm;
   ARGS[3] = SERVE_STANCE.chestYaw - 8 * DEG * dm;
   trunkA(p);
   p.pelvis.x = -0.02;
-  p.pelvis.z = -0.06;
+  p.pelvis.z = -0.06 + 0.03 * rock;
   // racket pointing at the target, ball held against the strings below the head
   // (lerp(a, b, dm) = a + (b - a) * dm, written out) (the arms a little
   // bent: held out straight it was ~5 % beyond the arm's reach)
   const rp = p.racketPos;
+  const ready = 1.12 + 0.09 * own[2] + 0.012 * rock;
   rp.x = 0.11 + (0.22 - 0.11) * dm;
-  rp.y = 1.05 + (0.9 - 1.05) * dm;
+  rp.y = ready - 0.12 + (0.9 - ready + 0.12) * dm;
   rp.z = 0.17 + (0.1 - 0.17) * dm;
   _a.x = -0.05 + (0.12 - -0.05) * dm;
   _a.y = 0.42 + (-0.35 - 0.42) * dm;
@@ -348,7 +361,7 @@ export function serveReadyPose(p, ctx) {
   p.offOnRacket = 0;
   const oh = p.offHandPos;
   oh.x = -0.06 + (-0.1 - -0.06) * dm;
-  oh.y = 1.17 + (1.0 - 1.17) * dm + (ctx.dribHand || 0) * dm;
+  oh.y = ready + (1.0 - ready) * dm + (ctx.dribHand || 0) * dm;
   oh.z = 0.53 + (0.46 - 0.53) * dm;
   _a.set(0.2, 0.3, 0.9);
   _b.set(0.1, 1, -0.3);
@@ -764,14 +777,24 @@ function fistPumpPose(p, ctx) {
   const t = ctx.celebrateTime % 2.6;
   // two sharp pumps (fist driven down to the hip), then a held fist
   // (pump(x) = exp(-((t - x) / 0.11)^2), written out)
-  const k = Math.max(Math.exp(-(((t - 0.4) / 0.11) ** 2)), Math.exp(-(((t - 0.85) / 0.11) ** 2))) * (t < 1.3 ? 1 : 0);
-  const crouch = 0.06 + 0.07 * k;
-  ARGS[0] = DIM.pelvisHeight - crouch;
-  ARGS[1] = (6 + 20 * k) * DEG;
-  ARGS[2] = 0;
-  ARGS[3] = -12 * DEG;
+  // (second audit: the arm alone did it. Now up out of the knees with the off
+  // shoulder forward, then the fist snapped down, the shoulder pulled back
+  // with it and the knees giving; slower out of it than in)
+  const u0 = (t - 0.4) / (t < 0.4 ? 0.09 : 0.15);
+  const u1 = (t - 0.9) / (t < 0.9 ? 0.09 : 0.19);
+  const k = Math.max(Math.exp(-u0 * u0), Math.exp(-u1 * u1));
+  const w0 = (t - 0.2) / 0.1;
+  const w1 = (t - 0.69) / 0.09;
+  const wind = (Math.exp(-w0 * w0) + 0.8 * Math.exp(-w1 * w1)) * (1 - k);
+  // (the held fist still shakes a little)
+  const held = sm(t, 1.25, 1.5) * (1 - sm(t, 2.3, 2.6)) * Math.sin((t - 1.25) * 9);
+  ARGS[0] = DIM.pelvisHeight - (0.05 + 0.1 * k - 0.025 * wind) - 0.006 * held;
+  ARGS[1] = (5 + 19 * k - 5 * wind) * DEG;
+  ARGS[2] = (-9 * k + 5 * wind) * DEG;
+  ARGS[3] = (-8 - 17 * k + 13 * wind) * DEG;
   trunkA(p);
-  p.headPitch = -14 * DEG * (1 - k) + 10 * DEG * k;
+  p.chestBend -= 5 * DEG * k;
+  p.headPitch = -14 * DEG * (1 - k) + 6 * DEG * k;
   p.lookWeight = 0.15;
   // racket arm relaxed, a little out to the side
   shoulderOf(p, 1, _sh);
@@ -785,7 +808,7 @@ function fistPumpPose(p, ctx) {
   // off arm: fist up at shoulder height, pulled down to the hip on each pump
   p.offOnRacket = 0;
   shoulderOf(p, -1, _sh);
-  const up = 1 - k;
+  const up = 1 - k + 0.12 * held + 0.15 * wind;
   const oh = p.offHandPos;
   oh.x = -0.1 + (-0.06 - -0.1) * up;
   oh.y = -0.36 + (0.2 - -0.36) * up;
@@ -977,12 +1000,21 @@ function crowdPose(p, ctx) {
 function kneesPose(p, ctx) {
   const t = ctx.dejectedTime;
   const k = sm(t, 0.1, 0.65) * (1 - sm(t, 2.7, 3.4));
-  ARGS[0] = DIM.pelvisHeight - 0.02 - 0.17 * k;
-  ARGS[1] = (4 + 50 * k) * DEG;
+  // (second audit: frozen a third of the time. The back heaves with the
+  // breath, the knees giving under it, the head drops between the arms and
+  // comes up for a look; the breath is BaseLayer.breathe's)
+  const b = ctx.breath * k;
+  const down = sm(t, 0.7, 1.1) * (1 - sm(t, 1.7, 2.2));
+  ARGS[0] = DIM.pelvisHeight - 0.02 - 0.17 * k + 0.012 * b;
+  ARGS[1] = (4 + 50 * k - 3.5 * b) * DEG;
   ARGS[2] = 0;
   ARGS[3] = 0;
   trunkA(p);
-  p.headPitch = -22 * DEG * k;
+  p.pelvis.x = 0.02 * k * Math.sin(t * 1.9);
+  p.spinePitch += 2 * DEG * b;
+  p.headPitch = (-22 + 20 * down - 3 * b) * DEG * k;
+  p.girdleHit.set(0, 0.012 * b, 0);
+  p.girdleOff.set(0, 0.012 * b, 0);
   p.lookWeight = 0.15;
   shoulderOf(p, 1, _sh);
   chestFrame(p, _cp, _cq);

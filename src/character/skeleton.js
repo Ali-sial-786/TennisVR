@@ -548,6 +548,10 @@ for (let k = 0; k <= 2 * SWIVEL_STEPS; k++) {
   SWIVEL_COS[k] = Math.cos(a);
   SWIVEL_SIN[k] = Math.sin(a);
 }
+// cost per rad the elbow is taken from where last frame had it (two swivels
+// about as good took turns from frame to frame); in a serve, where the
+// racket drop had it set off one way round and come back; from this clip time
+export const SW_STAY = Object.freeze([0.3, 1.2, -0.35]);
 const PSI_RATE = 9; // rad/s: regrip rate while searching nearby
 const PSI_FAST = 20; // rad/s: regrip rate toward a distant working grip
 const PSI_N = 3; // regrip candidates per side per frame
@@ -734,6 +738,8 @@ export class SkeletonSolver {
     this.dt = 1 / 60; // set by the owner before solve(): swivel smoothing
     this.headYaw = 0; // look direction relative to the chest (see solve)
     this.headPitch = 0;
+    this.swLast = new Float64Array(2); // rad: the swivel each arm chose last frame
+    this.swStay = new Float64Array([SW_STAY[0], 0]); // per arm (the owner raises the hitting one's in a serve; the off arm does without)
     this.psiPlan = 0; // rad: the regrip a serve's contact is planned with ...
     this.psiPull = 0; // ... and the cost per rad the hitting hand is away from it (0: the authored grip is home)
     this.gripHeld = false; // the hitting hand keeps its place on the handle (round a serve's hit: the contact is planned for it)
@@ -1370,8 +1376,11 @@ export class SkeletonSolver {
       // wrist is past its range, how deep the arm is in the chest. (It used
       // to be the first angle inside the range: an elbow thrown up level
       // with the shoulder to spare a wrist a few degrees)
-      const turn = a < 0 ? -a : a;
-      if (turn >= bestC) break; // (they only get further)
+      const away = a < 0 ? -a : a;
+      if (away >= bestC) break; // (they only get further)
+      const stay = a - this.swLast[i];
+      const turn = away + (stay < 0 ? -stay : stay) * this.swStay[i];
+      if (turn >= bestC) continue;
       _P[13] = a; // (doubles passed as arguments get boxed)
       _P[16] = SWIVEL_COS[k];
       _P[17] = s0 * SWIVEL_SIN[k];
@@ -1386,7 +1395,6 @@ export class SkeletonSolver {
         bestE = e;
         bestC = c;
       }
-      if (e <= 0) break;
     }
     if (best !== 0 && bestE <= 0) {
       // refine toward the authored elbow
@@ -1490,6 +1498,7 @@ export class SkeletonSolver {
       }
     }
     this.psi[i] = Math.atan2(Math.sin(bestPsi), Math.cos(bestPsi));
+    this.swLast[i] = bestSw;
     // smooth the swivel (elbowPole also limits how fast the elbow turns)
     // (the short way round, unless it leads through the chest: then the elbow
     // comes over the other way)

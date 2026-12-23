@@ -164,9 +164,9 @@ function torso(B, colors) {
     // was two cylinders with a dark wedge between them)
     [0.822, 0, 0, -0.008, shorts],
     [0.827, 0.042, 0.05, -0.008, shorts],
-    [0.848, 0.088, 0.062, -0.017, shorts],
-    [0.878, 0.146 * build.hip, 0.09 * build.hip, -0.018, shorts],
-    [0.912, 0.174 * build.hip, 0.112 * build.hip, -0.016, shorts],
+    [0.848, 0.088, 0.0605, 0.0005, shorts],
+    [0.878, 0.146 * build.hip, 0.0925 * build.hip, -0.0075, shorts],
+    [0.912, 0.174 * build.hip, 0.113 * build.hip, -0.011, shorts],
     [0.968, 0.18 * build.hip, 0.122 * build.hip, -0.011, shorts],
     [0.969, 0.18 * build.hip, 0.122 * build.hip, -0.011, under],
     ...SHIRT_ROWS.map(([y, c]) => [y, spline(OUTLINE, 1, y), spline(OUTLINE, 2, y), spline(OUTLINE, 3, y), c === 'yoke' ? YOKE : shirt]),
@@ -219,6 +219,16 @@ function torso(B, colors) {
   for (let v = t0; v < t1; v++) {
     const o = v * 3;
     const y = B.pos[o + 1] / k;
+    if (y < 0.968) {
+      // (the seat hangs from the hips as the legs' cloth does: with its true normals, facing down, it
+      // was a grey wedge between two white legs)
+      const ny = B.nrm[o + 1] * 0.25;
+      const l = Math.hypot(B.nrm[o], ny, B.nrm[o + 2]) || 1;
+      B.nrm[o] /= l;
+      B.nrm[o + 1] = ny / l;
+      B.nrm[o + 2] /= l;
+      continue;
+    }
     if (y < 1.0 || y > 1.46) continue;
     const c = Math.max(-1, Math.min(1, B.pos[o] / (spline(OUTLINE, 1, y) * k)));
     const sn = B.pos[o + 2];
@@ -740,19 +750,20 @@ function leg(B, side, colors) {
   const H = (v) => S(v) * (b.woman ? 0.95 : 1);
   const rings = fitted
     ? [
-        [S(0.03), S(0.096) * b.hip, shorts],
-        [S(0.135), R(0.097), shorts],
-        [S(0.1355), R(0.092), skin, 1, 1.06],
+        // (inside the skirt all the way: a wider pair came through it in specks)
+        [S(0.03), S(0.086) * b.hip, shorts],
+        [S(0.125), R(0.0885), shorts],
+        [S(0.1255), R(0.0865), skin, 1, 1.06],
       ]
     : [
         [S(0.03), S(0.1) * b.hip, shorts],
-        [S(0.09), H(0.104), shorts],
-        [S(0.15), H(0.107), shorts, 1, 1.02],
-        [S(hemY - 0.02), H(0.1105), shorts, 1, 1.03],
-        [S(hemY - 0.0195), H(0.111), colors.shortsBand, 1, 1.03],
-        [S(hemY), H(0.1125), colors.shortsBand, 1, 1.03],
-        [S(hemY + 0.0005), H(0.104), colors.shortsInner, 1, 1.03],
-        [S(hemY - 0.02), H(0.085), colors.shortsInner, 1, 1.03],
+        [S(0.09), H(0.1025), shorts],
+        [S(0.15), H(0.1015), shorts, 1, 1.03],
+        [S(hemY - 0.02), H(0.0975), shorts, 1, 1.05],
+        [S(hemY - 0.0195), H(0.098), colors.shortsBand, 1, 1.05],
+        [S(hemY), H(0.0965), colors.shortsBand, 1, 1.05],
+        [S(hemY + 0.0005), H(0.0935), colors.shortsInner, 1, 1.05],
+        [S(hemY - 0.02), H(0.083), colors.shortsInner, 1, 1.06],
         [S(hemY - 0.0195), R(0.0815), skin, 1, 1.06],
       ];
   const shade = new THREE.Color();
@@ -1022,6 +1033,13 @@ function flankColor(shorts, shirt, lum) {
   return !light && lum(c) < want ? c.multiplyScalar(want / lum(c)) : c;
 }
 
+// A palm or a nail: the same skin, a little paler (a fixed step toward a pale
+// one turned a dark player's hand white).
+function paler(skin, t) {
+  const l = 0.2126 * skin.r + 0.7152 * skin.g + 0.0722 * skin.b;
+  return skin.lerp(new THREE.Color(0xf3d2bd), t * Math.min(1, 0.35 + 1.6 * l));
+}
+
 function resolveColors(colors = {}) {
   const c = { ...DEFAULT_COLORS, ...colors };
   const col = (v) => new THREE.Color(v);
@@ -1055,9 +1073,9 @@ function resolveColors(colors = {}) {
     wristband: col(c.wristband ?? c.shirt),
     // the chest logo: white on a dark or saturated shirt, dark on a light one
     logo: col(c.logo ?? (lum(shirt) > 0.6 ? 0x1c2230 : 0xf4f4f0)),
-    palm: col(c.skin).lerp(new THREE.Color(0xf3d2bd), 0.28),
+    palm: paler(col(c.skin), 0.24),
     knuckle: warm(col(c.skin), 0.75),
-    nail: col(c.skin).lerp(new THREE.Color(0xf6e3da), 0.45),
+    nail: paler(col(c.skin), 0.26),
     socks: col(c.socks ?? 0xf6f6f6),
     shoes: col(c.shoes),
     sole: col(c.sole ?? 0x2a2a30),

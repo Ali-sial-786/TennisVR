@@ -2312,6 +2312,19 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
   shade. Night: lit. A running ball kid's baked sun changes with it (officials.js `kidSun`, uRigT.w).
 - Test: "last pass" in test/polish2Characters.test.js.
 
+### Characters: second animation audit
+
+- **Smash on the run** (`LEAP`, strokes.js): the running gait goes on to a last step aimed at the take-off; the jump
+  is ballistic, from under the hips, and the feet land ahead of where they will be. A contact in reach is hit from the court.
+- **Hips**: pelvis height is acceleration-limited (`PELVIS_ACC`), a foot lifts before its leg is stretched
+  (`FOOT_RISE`), the reach error is blended. Elbow swivel has hysteresis (`SW_STAY`); a serve's regrip is planned (`psiPlan`).
+- **Five forehand finishes** (`FINISH`: over the shoulder, round, low wrap, over the head, block), picked at contact by
+  `pickFinish` from height, stretch, run speed, time and shot; `shot` / `style` vary the off arm and timing per hit and per
+  opponent (hashes, no Math.random). Tests can force one with `stroke.finishHeld`.
+- **Backhand**: hands and elbows further from the chest (`across`, `clear`), the hips give way to a jammed ball (`ROOM`,
+  part of the solved lunge so that it moves no faster than one).
+- `STROKE_DEFS` share one hidden class (`oneShape`) and per-frame scalars live in typed arrays: anything else allocates.
+
 ## Polish pass 2: feel and sound
 
 After the independent audit (game feel and sound 6.5/10: plausible "pock"
@@ -2706,8 +2719,11 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
   limb fades where the trunk's shadow already is. Same mesh, same draw.
 - **Night** (`charShade.js`): players take 1.85 x the direct light and 1.3 x the
   fill (a red shirt's lit part 155 -> 191 of 255, 237 by day); the rim 0.5 -> 1.15.
-- **Clothes**: men's shorts are longer, flared and creased with a double hem and its shade
-  on the thigh; more shade under the cap and the jaw. The shirt hangs over the waistband. No weave: it
+  The rim takes the surface's own colour (`RIM.tint`, the root of its albedo): a white one drew pale
+  outlines on dark skin and dark shorts. A palm and a nail are a paler shade of
+  the same skin (`paler`), never a fixed pale pink.
+- **Clothes**: men's shorts are longer, creased, close to the thigh at a double hem with its shade
+  on the skin; a cap's crown is ten rows (six showed as facets); more shade under the cap and the jaw. The shirt hangs over the waistband. No weave: it
   would have cost a term per pixel.
 - **Venue**: the far stand is full (`END_FILL`; the seats behind you give the
   people back), a partner's panel replaces the painted clock, 26 loose groups

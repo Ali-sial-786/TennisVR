@@ -19,7 +19,7 @@
 // left-hand frame (the rig is scaled by -1 in x). update() allocates nothing.
 import * as THREE from 'three';
 import { STROKES } from './strokeSpec.js';
-import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, PELVIS_ACC, PELVIS_W, JUMP_HEEL, RACKET_HEAD_Y, RACKET_GRIP_Y, chestFrame, shoulderOf } from './skeleton.js';
+import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, SW_STAY, PELVIS_ACC, PELVIS_W, JUMP_HEEL, RACKET_HEAD_Y, RACKET_GRIP_Y, chestFrame, shoulderOf } from './skeleton.js';
 import { Stepper, BaseLayer, FootRequest, slideRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildOf, buildRacket, buildShadow } from './bodyMesh.js';
@@ -339,6 +339,18 @@ export class PlayerBody {
     this.stepper = new Stepper();
     this.base = new BaseLayer();
     this.stroke = new StrokeLayer();
+    // their own ways (second audit: every opponent moved the same): finishes,
+    // off arm, serve routine; from their looks, so the same each time you meet
+    {
+      let h = 2166136261;
+      for (const k of ['skin', 'hair', 'shirt', 'shorts', 'shoes']) h = Math.imul(h ^ (colors[k] ?? 0), 16777619) >>> 0;
+      h = (h ^ (h >>> 15)) >>> 0;
+      const y = this.stroke.style;
+      y[0] = (h & 1023) / 1023;
+      y[1] = ((h >>> 10) & 1023) / 1023;
+      y[2] = ((h >>> 20) & 1023) / 1023;
+      this.base.ctx.style.set(y);
+    }
     this.stroke.release.divideScalar(build.height); // (the toss leaves the hand where the game says)
     this.out = new PoseParams();
     this.from = new PoseParams();
@@ -575,6 +587,7 @@ export class PlayerBody {
         const fd = 0.85 * (-0.04 - s.t);
         N[0] = fd < 0.05 ? 0.05 : fd > 0.22 ? 0.22 : fd;
         this.startFadeN();
+        L.now = this.time;
         L.begin(s);
         this.strokeOn = true;
       }
@@ -893,6 +906,7 @@ export class PlayerBody {
     w[1] = Math.max(0, 1 - w[0] - w[2]);
     this.solver.offCup = F.cup * (1 - F.fist);
     const planned = this.strokeOn && this.stroke.def.regrip !== null && this.stroke.tau > SERVE_GRIP[0] && this.stroke.tau <= 0;
+    this.solver.swStay[0] = this.strokeOn && this.stroke.type === 'serve' && this.stroke.tau > SW_STAY[2] ? SW_STAY[1] : SW_STAY[0];
     this.solver.psiPlan = this.stroke.regrip;
     this.solver.psiPull = planned ? SERVE_GRIP[1] : 0;
     this.solver.gripHeld = this.strokeOn && this.stroke.type === 'serve' && this.stroke.tau > -0.045 && this.stroke.tau < 0.03;

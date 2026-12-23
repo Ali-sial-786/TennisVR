@@ -127,24 +127,6 @@ const forehand = {
   // PlayerBody's release). The first key only gives the second its direction of
   // travel: the keys take over from the swing between flowT and tB. Chest
   // space from the fold on: clear of the head, neck, chest and off arm.
-  // The finish (third review: the arm was held almost straight across the chest):
-  // the arm runs out after the ball, then folds: the elbow bent ~100 degrees at
-  // chest to chin height and pointing at the opponent, the hand past the off
-  // side of the neck, the racket head dropping behind the off shoulder; it
-  // settles while the trunk catches up and unwinds over the shoulder into the
-  // ready position by ~0.8 s (past `follow` the body plays the keys on by itself,
-  // PlayerBody's release). The first key only gives the second its direction of
-  // travel: the keys take over from the swing between flowT and tB. Chest
-  // space from the fold on: clear of the head, neck, chest and off arm.
-  // The finish (third review: the arm was held almost straight across the chest):
-  // the arm runs out after the ball, then folds: the elbow bent ~100 degrees at
-  // chest to chin height and pointing at the opponent, the hand past the off
-  // side of the neck, the racket head dropping behind the off shoulder; it
-  // settles while the trunk catches up and unwinds over the shoulder into the
-  // ready position by ~0.8 s (past `follow` the body plays the keys on by itself,
-  // PlayerBody's release). The first key only gives the second its direction of
-  // travel: the keys take over from the swing between flowT and tB. Chest
-  // space from the fold on: clear of the head, neck, chest and off arm.
   post: [
     // (heights ride on the chest, which a low ball has lowered already: following the
     // contact's height as well took the hand out of reach and the trunk dived after it)
@@ -164,6 +146,41 @@ const forehand = {
     R(0.38, 'chest', [-0.21, 0.18, 0.203], [-0.595, -0.501, -0.628], [-0.949, 0.242, 0.203], [0.365, 0.064, 0.929]),
     R(0.52, 'chest', [-0.291, 0.1, 0.26], [-0.757, 0.132, -0.64], [0.251, -0.519, 0.817], [0.681, 0.731, 0.036]),
     R(0.66, 'chest', [-0.069, -0.114, 0.256], [-0.578, 0.707, -0.407], [-0.445, -0.667, 0.598], [0.098, -0.385, 0.918]),
+    R(0.82, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
+  ],
+  // Low across the body (second audit: one finish for every forehand): the
+  // hand comes to the off hip, the racket past it. A flat ball off the front
+  // foot, a high one swatted down.
+  postWrap: [
+    R(0.05, 'body', [0.28, 1.122, 0.895], [-0.36, 0.346, 0.866], [-0.188, -0.327, 0.926], [0.534, -0.323, 0.782], [0.7, 0, 0.6]),
+    R(0.14, 'body', [-0.325, 1.179, 0.649], [-0.717, 0.609, -0.338], [0.349, -0.078, 0.934], [-0.606, -0.412, 0.68], [0.3, 0, 0.3]),
+    R(0.26, 'chest', [-0.219, -0.069, 0.274], [-0.931, -0.143, -0.337], [-0.295, 0.436, 0.85], [-0.003, -0.546, 0.838]),
+    R(0.38, 'chest', [-0.243, -0.095, 0.246], [-0.654, -0.644, -0.397], [-0.345, 0.535, 0.771], [0.232, 0.075, 0.97]),
+    R(0.52, 'chest', [-0.209, -0.057, 0.335], [-0.954, -0.237, -0.186], [-0.157, 0.393, 0.906], [-0.289, -0.63, 0.721]),
+    R(0.66, 'chest', [-0.169, -0.019, 0.295], [-0.971, 0.084, 0.223], [0.012, -0.096, 0.995], [-0.624, -0.527, 0.577]),
+    R(0.82, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
+  ],
+  // Over the head (the buggy whip), hit on the full run or dug out low and
+  // late: straight up the back of the ball, the racket whips round behind the
+  // head and comes back on the hitting side.
+  postWhip: [
+    R(0.05, 'body', [0.518, 1.322, 0.926], [-0.093, 0.992, 0.09], [-0.637, -0.285, 0.716], [-0.982, 0.048, 0.185], [0.7, 0, 0.6]),
+    R(0.14, 'body', [0.31, 1.517, 0.543], [-0.571, 0.793, -0.212], [0.343, -0.263, 0.902], [-0.291, -0.761, 0.58], [0.3, 0, 0.3]),
+    R(0.26, 'chest', [0.247, 0.629, 0.175], [-0.375, 0.361, -0.854], [-0.494, 0.605, 0.624], [0.654, 0.297, 0.696]),
+    R(0.38, 'chest', [0.249, 0.558, 0.043], [-0.199, 0.03, -0.979], [0.257, 0.966, 0.019], [0.032, -0.406, 0.913]),
+    R(0.52, 'chest', [0.511, 0.238, 0.226], [0.132, 0.647, -0.751], [0.669, 0.43, 0.607], [0.716, -0.506, 0.48]),
+    R(0.66, 'chest', [0.17, -0.12, 0.38], [0.093, 0.83, 0.551], [0.604, -0.018, 0.797], [0.488, -0.752, 0.442]),
+    R(0.82, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
+  ],
+  // A return blocked back: the racket goes on after the ball, face to the
+  // net, and stops in front.
+  postBlock: [
+    R(0.05, 'body', [0.534, 1.127, 0.824], [0.639, 0.721, 0.268], [-0.106, -0.18, 0.978], [0.298, -0.954, 0.016], [0.7, 0, 0.6]),
+    R(0.14, 'body', [0.155, 1.139, 0.77], [-0.176, 0.748, 0.64], [0.277, -0.569, 0.774], [0.364, -0.869, 0.335], [0.3, 0, 0.3]),
+    R(0.26, 'chest', [0.107, 0.048, 0.52], [0.387, 0.889, 0.245], [0.296, -0.501, 0.813], [0.118, -0.993, -0.012]),
+    R(0.38, 'chest', [0.014, 0.015, 0.541], [-0.116, 0.926, 0.358], [-0.076, -0.264, 0.962], [0.254, -0.967, -0.002]),
+    R(0.52, 'chest', [-0.01, -0.072, 0.442], [-0.557, 0.74, 0.376], [0.131, -0.328, 0.936], [-0.119, -0.983, -0.143]),
+    R(0.66, 'chest', [-0.023, -0.131, 0.456], [-0.596, 0.803, -0.011], [0.566, -0.166, 0.808], [0.372, -0.75, -0.548]),
     R(0.82, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
@@ -199,14 +216,14 @@ const backhand = {
   tB: 0.15,
   flowT: 0.06,
   clear: [0.1, 0.12],
-  across: 0.065,
+  across: 0.085,
   speed: [18, 31],
   handFrac: 0.32,
   rise: (ts) => (ts >= 0 ? lerp(8, 30, ts) : 8 + 16 * ts),
   face: (ts) => (ts >= 0 ? -lerp(1, 7, ts) : -4 * ts),
   droop: (y) => lerp(clamp(lerp(38, -4, (y - 0.35) / 1.1), -8, 40), -45, ramp(y, 1.2, 1.4)), // (as the forehand, from higher up: a two-hander takes a chest-high ball level)
   reach: [0.45, 0.54], // (the hands well out from the body: 0.38 had the elbow at 77 deg)
-  contactPole: [0, -0.9, 0],
+  contactPole: [-0.2, -0.9, -0.1],
   adapt: { lowDrop: 0.42, lowPitch: 20, highRise: 0.05, highBend: 8, highPitch: -12, highLift: 0.05 },
   trunk: [
     [-0.77, 0, 0, 16, 0, 0, 0.1, 0, 0],
@@ -214,10 +231,10 @@ const backhand = {
     [-0.45, -62, -50, 14, 0, 4, 0.12, -0.05, -0.02],
     [-0.3, -66, -52, 14, 0, 5, 0.145, -0.06, -0.02],
     [-0.22, -62, -55, 14, 0, 5, 0.16, -0.05, 0],
-    [-0.12, -44, -46, 14, 0, 3, 0.17, -0.08, 0.06],
-    [-0.05, -30, -34, 15, 0, 1, 0.17, -0.11, 0.1],
-    [0, -24, -24, 15, 0, 0, 0.16, -0.12, 0.12],
-    [0.1, -8, -4, 13, 0, -2, 0.145, -0.11, 0.12],
+    [-0.12, -44, -46, 14, 0, 3, 0.17, -0.05, 0.02],
+    [-0.05, -30, -34, 13, 0, 1, 0.17, -0.07, 0.04],
+    [0, -24, -24, 13, 0, 0, 0.16, -0.07, 0.05],
+    [0.1, -8, -4, 12, 0, -2, 0.145, -0.08, 0.07],
     // (the chest turns on past the net, so that the hands get to the hitting
     // shoulder without the off arm being drawn through the neck)
     [0.22, 11, 24, 11, 0, -3, 0.125, -0.09, 0.1],
@@ -710,9 +727,10 @@ const RUN_FOLD = 2;
 // hit, both ways; a contact they reach without that gets a hop of LEAP.hop s
 // each way, one lower than LEAP.from .. +0.06 m a step through on the court.
 // The push starts from LEAP.low m, the landing goes down to it; the running
-// player's last step comes down LEAP.stand s before the push (at rest, at 5
-// m/s), started LEAP.set s before; the other foot goes LEAP.lead s before.
+// player's last step starts at most LEAP.set s before the push and comes down
+// for it; the other foot goes LEAP.lead s before.
 const LEAP = Object.freeze({ top: 1.045, g: 14.5, hop: 0.14, from: 0.87, low: 0.84, set: 0.5, lead: 0.05 });
+const ROOM = 0.12; // m: most the hips give way to a ball too close (a backhand or slice, each axis)
 const PIVOT_RATE = 9; // rad/s: fastest a planted foot turns on its ball
 // Compact take-back of a late-started stroke (StrokeLayer.compact): it starts
 // with COMPACT_FROM of the windup's time missing and is full from
@@ -802,6 +820,13 @@ function compile(def, type) {
   def.postTrack = new Track(racketRows(def.post));
   // (a flat drive's own finish, where the stroke has one)
   def.flatTrack = def.postFlat ? new Track(racketRows(def.postFlat)) : def.postTrack;
+  def.wrapTrack = def.postWrap ? new Track(racketRows(def.postWrap)) : def.postTrack;
+  def.whipTrack = def.postWhip ? new Track(racketRows(def.postWhip)) : def.postTrack;
+  def.blockTrack = def.postBlock ? new Track(racketRows(def.postBlock)) : def.postTrack;
+  def.trunkTrack.eval(0, _tr);
+  def.finishes = def.postWrap !== undefined;
+  def.pYaw0 = _tr[TR.pYaw];
+  def.cYaw0 = _tr[TR.cYaw];
   // (polish pass 2) the racket's orientation between keys: the keys' own
   // orientations (chest space, each on the same side of the quaternion
   // sphere as the one before) on the same smooth spline, normalised. The
@@ -826,6 +851,9 @@ function compile(def, type) {
   def.preTrack.qTrack = qk ? quatTrack(racketRows(def.pre)) : null;
   def.postTrack.qTrack = qk ? quatTrack(racketRows(def.post)) : null;
   if (def.postFlat) def.flatTrack.qTrack = quatTrack(racketRows(def.postFlat));
+  if (def.postWrap) def.wrapTrack.qTrack = quatTrack(racketRows(def.postWrap));
+  if (def.postWhip) def.whipTrack.qTrack = quatTrack(racketRows(def.postWhip));
+  if (def.postBlock) def.blockTrack.qTrack = quatTrack(racketRows(def.postBlock));
   def.offTrack = new Track(
     def.off.map((k) => {
       const chest = k.sp === 'chest';
@@ -897,6 +925,13 @@ const _d = new THREE.Vector3();
 const _e = new THREE.Vector3();
 const _ph = new Float64Array(4); // searchShaft: [0] angle in, [1] violation / distance out, [2] phi0 in, [3] angle out
 const FLAT_FINISH = 0.5; // topspin (-1..1; 0.5 = 1500 rpm) below which a forehand finishes round the shoulder, not over it
+// The finishes of a forehand (StrokeLayer.finish): over the off shoulder, round
+// it, low across the body, over the head, blocked; and how much of the
+// trunk's turn through the ball each one keeps.
+export const FINISH = Object.freeze({ over: 0, round: 1, wrap: 2, whip: 3, block: 4 });
+const FINISH_TURN = new Float64Array([1, 1, 0.9, 0.55, 0.35]);
+const RETURN_IDLE = 6; // s without a stroke of one's own: the next one is a return (rally strokes are 2-4 s apart)
+const OFF_OWN = Object.freeze([-0.6, -0.42, -0.14, 0.035]); // clip time in, full, out from; s sooner or later
 const FINISH_PITCH = 3; // rad per m of the finish's lift (racketKey): about the forearm's length
 const _lb = new Float64Array(1);
 const _T = new Float64Array(1); // clip time for trunkAt / racketKey / swingAt / girdleAt / tracks
@@ -947,6 +982,15 @@ export class StrokeLayer {
     this.lungeV = new THREE.Vector3(); // x, z: the lunge; y: the drop
     this.serves = 0; // hit so far, and what is particular to this one (def.vary), each -1..1
     this.vary = new Float64Array(3);
+    // this ball's (from where it is met: a match plays back the same) and this player's (0..1 each)
+    this.shot = new Float64Array(4);
+    this.style = new Float64Array([0.5, 0.5, 0.5]);
+    this.finish = 0; // the finish this stroke plays (FINISH) ...
+    this.finishHeld = -1; // ... or the one it is to play (tests)
+    this.now = 0; // s, the owner's clock, and when the last stroke of one's own was
+    this.lastHit = -99;
+    this.isReturn = false;
+    this.turn = 1; // how much of the trunk's turn after the hit
     this.regrip = 0; // the hand's turn on the handle the contact is planned with (def.regrip)
     this.handTurn = 0; // ... and what it was last frame (PlayerBody, from the solver)
     this.lungeSet = false;
@@ -983,7 +1027,7 @@ export class StrokeLayer {
     this.run = 0;
     this.runSpeed = 0;
     this.footRun = 0; // 0..1 how far the feet keep the running gait (the stroke's own footwork: 1 - footRun)
-    this.leap = 0; // the overhead's jump: 0 not yet, 1 the push-off step on its way, 2 one foot gone, 3 off the court, 4 landed
+    this.leap = 0; // the overhead's jump: 0 not yet, 2 one foot gone, 3 off the court, 4 landed
     this.leapFoot = 1; // the foot that pushes off
     this.leapUp = 0; // s from the push-off to the hit, and from the hit to the landing
     this.leapW = 0; // 0..1 this contact takes a jump
@@ -1022,6 +1066,17 @@ export class StrokeLayer {
       y[1] = 2 * ((n * 0.7548777 + 0.3) % 1) - 1;
       y[2] = 2 * ((n * 0.5698403 + 0.6) % 1) - 1;
     }
+    // (from the contact point, whatever the frame rate: its decimals)
+    const c0 = stroke.contactPoint;
+    const h0 = Math.abs(Math.sin(c0.x * 127.1 + c0.z * 311.7 + c0.y * 74.7)) * 4375.85;
+    const r4 = this.shot;
+    r4[0] = h0 % 1;
+    r4[1] = (h0 * 7.13) % 1;
+    r4[2] = (h0 * 17.37) % 1;
+    r4[3] = (h0 * 29.71) % 1;
+    this.isReturn = type !== 'serve' && this.now - this.lastHit > RETURN_IDLE;
+    this.turn = 1;
+    this.finish = 0;
     this.active = true;
     this.def = def;
     this.post = def.postTrack;
@@ -1108,6 +1163,14 @@ export class StrokeLayer {
       _tr[TR.pYaw] *= k;
       _tr[TR.cYaw] *= k;
       _tr[TR.bend] *= k;
+    }
+    if (tau > 0 && this.turn !== 1) {
+      // (a finish that turns less through the ball)
+      let v = tau / 0.16;
+      v = v > 1 ? 1 : v;
+      const k = 1 - (1 - this.turn) * v * v * (3 - 2 * v);
+      _tr[TR.pYaw] = def.pYaw0 + (_tr[TR.pYaw] - def.pYaw0) * k;
+      _tr[TR.cYaw] = def.cYaw0 + (_tr[TR.cYaw] - def.cYaw0) * k;
     }
     // adaptEnvelope(tau)
     let a = def.start;
@@ -1335,13 +1398,13 @@ export class StrokeLayer {
     }
     outH.applyQuaternion(_cq).add(_cp);
     let pitch = 0; // of the racket, with the finish's height
-    if (track === this.post && this.def.finishLift > 0) {
+    if (track === this.post && this.def.finishLift > 0 && this.finish < 2) {
       // the finish follows the spin: heavy topspin ends over the shoulder, a
       // flat drive round it (nothing at the contact's side or at the ready end)
       let w = (_T[0] < 0.42 ? _T[0] - 0.12 : 0.66 - _T[0]) / (_T[0] < 0.42 ? 0.16 : 0.2);
       w = w < 0 ? 0 : w > 1 ? 1 : w;
       const ts = this.curveTs < 0 ? 0 : this.curveTs;
-      const lift = this.def.finishLift * (ts - (track === this.def.postTrack ? this.def.finishMid : 0.25)) * w * w * (3 - 2 * w);
+      const lift = this.def.finishLift * (ts - (track === this.def.postTrack ? this.def.finishMid : 0.25) + (this.def.side < 0 ? 0.5 : 0.4) * (this.shot[2] - 0.5)) * w * w * (3 - 2 * w);
       outH.y += lift;
       pitch = lift * FINISH_PITCH;
     }
@@ -1428,6 +1491,36 @@ export class StrokeLayer {
     }
   }
 
+  // The finish, chosen until the ball is struck (second audit: 111 forehands
+  // ended within 8 cm of each other). What the ball asks for first - blocked
+  // when it is a return hit softly, over the head on the full run or from
+  // down at the knees, round the shoulder or low across the body when it is
+  // hit flat or high - then the player's own taste and this shot's.
+  pickFinish(stroke) {
+    const def = this.def;
+    const ts = stroke.topspin ?? 0.5;
+    const r = this.shot;
+    const q = this.style;
+    let k = 0;
+    if (!def.finishes) {
+      this.turn = def.side < 0 && def.finishLift > 0 ? 0.96 + 0.14 * r[1] : 1;
+      return;
+    }
+    const y = this.C.y;
+    const run = this.runSpeed;
+    if (this.isReturn && r[0] < 0.45 + 0.3 * q[0] + 0.5 * this.compact) k = 4;
+    else if (run > 3.4 + 0.8 * q[1] || this.stretch > 0.5) k = r[0] < 0.75 ? 3 : 0;
+    else if (y < 0.72 + 0.12 * q[1] && ts > 0.6) k = r[0] < 0.45 ? 3 : 0;
+    else if (ts < FLAT_FINISH) k = r[0] < 0.5 ? 1 : 2;
+    else if (y > 1.22 - 0.12 * q[2]) k = r[0] < 0.6 ? 2 : 0;
+    else if (r[0] < 0.1 + 0.25 * q[2]) k = 2;
+    else if (r[0] > 0.97 - 0.12 * q[1]) k = 3;
+    if (this.finishHeld >= 0) k = this.finishHeld;
+    this.finish = k;
+    this.post = k === 0 ? def.postTrack : k === 1 ? def.flatTrack : k === 2 ? def.wrapTrack : k === 3 ? def.whipTrack : def.blockTrack;
+    this.turn = FINISH_TURN[k];
+  }
+
   // def.rise / face / droop are authored per stroke (a call V8 cannot inline:
   // boxed argument and result); they are pure, so they are evaluated only
   // when their input changes (the topspin, the contact height), mostly once
@@ -1436,8 +1529,6 @@ export class StrokeLayer {
   updateCurves(def, ts, y) {
     this.curveDef = def;
     this.curveTs = ts;
-    // over the shoulder or round it: chosen until the ball is struck
-    if (this.tau <= 0 || !this.phiValid) this.post = ts < FLAT_FINISH ? def.flatTrack : def.postTrack;
     this.curveY = y;
     this.curveRise = def.rise(ts);
     this.curveFace = def.face(ts);
@@ -1622,6 +1713,13 @@ export class StrokeLayer {
       best = _ph[3];
       if (eased) break;
       if (this.reachErr <= 0.002 || it === 4) {
+        if (def.clear !== null) {
+          // a ball right up against the body: the hips make room for the arms
+          let j = this.C.x - def.nominal.x;
+          this.lunge.x += j < 0 ? 0 : j > ROOM ? ROOM : j;
+          j = def.nominal.z - this.C.z;
+          this.lunge.z -= j < 0 ? 0 : j > ROOM ? ROOM : j;
+        }
         // the lunge as far as it gets this frame, and the arm for that
         this.easeLunge();
         eased = true;
@@ -2023,6 +2121,10 @@ export class StrokeLayer {
     const tau = this.tau;
     this.updateRun(root);
     this.solveContact(stroke, root, stepper);
+    if (tau <= 0) {
+      this.pickFinish(stroke);
+      this.lastHit = this.now;
+    }
     this.setupSwing();
     const p = this.params;
     _T[0] = tau;
@@ -2074,7 +2176,28 @@ export class StrokeLayer {
 
     // off hand
     _T[0] = tau;
+    let own = 0;
+    if (def.finishes && tau < 0 && tau > OFF_OWN[0]) {
+      // (a forehand's pointing arm: bent and raised by this player's habit
+      // and this shot's, out and back a little sooner or later)
+      let u = (tau - OFF_OWN[0]) / (OFF_OWN[1] - OFF_OWN[0]);
+      u = u > 1 ? 1 : u;
+      let v = tau / OFF_OWN[2];
+      v = v > 1 ? 1 : v;
+      own = u * u * (3 - 2 * u) * v * v * (3 - 2 * v);
+      _T[0] = tau + OFF_OWN[3] * (2 * this.shot[3] - 1) * own;
+    }
+    // (from over the head the racket comes back on the hitting side: the off
+    // hand waits for it, reaching across took the arm through the chest)
+    if (this.finish === 3 && tau > 0.44) _T[0] = 0.44 + (tau - 0.44) * 0.65;
     def.offTrack.evalBuf(_T, _off);
+    _T[0] = tau;
+    if (own > 0) {
+      const k = 1 - own * (0.02 + 0.16 * this.style[1] + 0.1 * this.shot[1]);
+      _off[1] = -0.19 + (_off[1] + 0.19) * k;
+      _off[2] = 0.13 + (_off[2] - 0.13) * k + own * (0.14 * (this.style[2] - 0.5) + 0.09 * (this.shot[2] - 0.5));
+      _off[3] *= k;
+    }
     this.trunkAt(_P);
     chestFrame(_P, _cp, _cq);
     p.offOnRacket = _off[0];

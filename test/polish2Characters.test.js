@@ -299,6 +299,7 @@ test('second review: the finish of the drives leaves the face clear: the forehan
   const run = (type, handed, ts, sx, y) => {
     const s = handed === 'right' ? 1 : -1;
     const body = new PlayerBody({ handed });
+    body.stroke.finishHeld = ts < 0.5 ? 1 : 0;
     const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(0, 1, 12), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
     for (let i = 0; i < 60; i++) body.update(1 / 72, p);
     p.stroke = { type, contactPoint: contactPointFor(type, p.position, 0, handed, y), t: 0, swingDir: new THREE.Vector3(sx * s, 0.12, 1).normalize(), topspin: ts, power: 0.75 };
@@ -372,7 +373,13 @@ test('second review: the slump and the look at the strings go on past the first 
 // two-handed or sliced contact close to the body the grip itself (the ball's
 // place, exact) is against the shirt.
 const FINISH = {
-  forehand: { bend: 70, from: 0.02 },
+  // (the two finishes over and round the shoulder; low across the body, over
+  // the head and blocked have their own bend - an arm out in front is no
+  // fold - and the block is there to stop)
+  forehand: { bend: 70, from: 0.02, held: -2 },
+  'forehand, low across the body': { bend: 50, from: 0.02, held: 2, tss: [0, 0.4, 0.8], ys: [0.75, 1, 1.45] },
+  'forehand, over the head': { bend: 50, from: 0.02, held: 3, tss: [0.6, 1], ys: [0.6, 0.85, 1.1], aims: [-0.3, 0, 0.3] },
+  'forehand, blocked': { bend: 15, from: 0.02, held: 4, tss: [0, 0.4, 0.7], slow: 0 },
   backhand: { bend: 70, from: 0.06 },
   slice: { bend: 0, from: 0.06 },
   // (the volleys are back at ready by ~0.35 s: `moves` is when the racket must
@@ -381,9 +388,11 @@ const FINISH = {
   backhandVolley: { bend: 0, from: 0.06, ys: [0.4, 0.75, 1.2, 1.65], tss: [-0.4, 0, 0.5], moves: [0.16, 0.28], slow: 0.8 },
   overhead: { bend: 0, from: 0.03, ys: [2.1, 2.4, 2.7], tss: [0, 0.5], moves: [0.2, 0.5], slow: 0.8 },
 };
-for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the finish${FINISH[type].bend ? ' folds,' : ''} keeps moving and stays out of the head, neck and torso (spins, aims, heights, both hands, running, open and closed stance)`, () => {
+const held2 = (name) => (FINISH[name].held > 0 ? [FINISH[name].tss.at(-1)] : null);
+for (const name of Object.keys(FINISH)) test(`third review: the ${name} at the finish${FINISH[name].bend > 20 ? ' folds,' : ''} keeps moving and stays out of the head, neck and torso (spins, aims, heights, both hands, running, open and closed stance)`, () => {
   const dt = 1 / 72;
-  const { moves = [0.2, 0.62], ys = [0.75, 1, 1.25] } = FINISH[type];
+  const type = name.split(',')[0];
+  const { moves = [0.2, 0.62], ys = [0.75, 1, 1.25] } = FINISH[name];
   const v = new THREE.Vector3();
   const u = new THREE.Vector3();
   const w = new THREE.Vector3();
@@ -415,6 +424,8 @@ for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the f
     const id = `${handed} ts ${ts} aim ${sx} y ${y} v ${vx}/${vz} yaw ${yaw}`;
     const s = handed === 'right' ? 1 : -1;
     const body = bodies[handed];
+    const held = FINISH[name].held ?? -1;
+    body.stroke.finishHeld = held === -2 ? (ts < 0.5 ? 1 : 0) : held;
     const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(vx * s, 0, vz), yaw, lookAt: new THREE.Vector3(0, 1, 12), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
     const step = () => {
       p.position.addScaledVector(p.velocity, dt);
@@ -438,14 +449,14 @@ for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the f
       if (t > 0.24 && t < 0.42) {
         const bend = (u.copy(el).sub(sh).angleTo(w.copy(ha).sub(el)) * 180) / Math.PI;
         worst.bend = Math.min(worst.bend, bend);
-        assert.ok(bend >= FINISH[type].bend, `${id}: the elbow bent ${bend.toFixed(0)} deg at ${t.toFixed(2)} s`);
+        assert.ok(bend >= FINISH[name].bend, `${id}: the elbow bent ${bend.toFixed(0)} deg at ${t.toFixed(2)} s`);
       }
       path.push([t, S.racketHead.clone()]);
       const m = path.length - 1;
       if (m > 6 && t > moves[0] && t < moves[1]) {
         const slow = path[m][1].distanceTo(path[m - 6][1]) / (6 * dt);
         worst.slow = Math.min(worst.slow, slow);
-        assert.ok(slow > (FINISH[type].slow ?? 1), `${id}: the racket stands still (${slow.toFixed(2)} m/s) at ${t.toFixed(2)} s`);
+        assert.ok(slow > (FINISH[name].slow ?? 1), `${id}: the racket stands still (${slow.toFixed(2)} m/s) at ${t.toFixed(2)} s`);
       }
       if (m > 1 && t > 0.15) {
         const jump = v.copy(path[m][1]).addScaledVector(path[m - 1][1], -2).add(path[m - 2][1]).length() / dt;
@@ -455,7 +466,7 @@ for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the f
       qc.copy(S.quat[BONE.chest]).invert();
       qh.copy(S.quat[BONE.head]).invert();
       neck.set(0, 0.235, -0.025).applyQuaternion(S.quat[BONE.chest]).add(S.pos[BONE.chest]);
-      if (t < FINISH[type].from) continue;
+      if (t < FINISH[name].from) continue;
       let d = 0;
       for (const [x, yy] of frame) {
         v.set(x, yy, 0).applyQuaternion(S.racketQuat).add(S.racketOrigin);
@@ -471,16 +482,16 @@ for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the f
     }
   };
   const spin = type === 'slice' ? -1 : 1;
-  const tss = FINISH[type].tss ?? [0, 0.2, 0.45, 0.55, 0.75, 1].map((ts) => ts * spin);
-  for (const ts of tss) for (const sx of [-0.35, 0, 0.12, 0.35]) for (const y of ys) run('right', ts, sx, y);
-  const mid = ys === FINISH[type].ys ? ys[1] : 1;
+  const tss = FINISH[name].tss ?? [0, 0.2, 0.45, 0.55, 0.75, 1].map((ts) => ts * spin);
+  for (const ts of tss) for (const sx of FINISH[name].aims ?? [-0.35, 0, 0.12, 0.35]) for (const y of ys) run('right', ts, sx, y);
+  const mid = ys === FINISH[name].ys ? ys[1] : 1;
   for (const handed of ['right', 'left'])
-    for (const ts of FINISH[type].tss ? [0] : [0.25 * spin, 0.8 * spin]) {
+    for (const ts of held2(name) ?? (FINISH[name].tss ? [0] : [0.25 * spin, 0.8 * spin])) {
       run(handed, ts, 0, mid);
       for (const [vx, vz] of [[2.6, 0.8], [-2.6, 0.5], [3.6, 0], [0, 2.5], [0, -2]]) run(handed, ts, 0, mid, vx, vz);
       for (const yaw of [-0.6, 0.6]) run(handed, ts, 0, mid, 0, 0, yaw);
     }
-  if (process.env.FACE_STATS) console.log('finish', type, JSON.stringify(worst));
+  if (process.env.FACE_STATS) console.log('finish', name, JSON.stringify(worst));
   bodies.right.dispose();
   bodies.left.dispose();
 });
@@ -708,4 +719,94 @@ test('last pass: the stand\'s shade crosses a player where it crosses the court 
   b.dispose();
   const src = placeSunLine.toString();
   assert.ok(!/new |\[[^\]]*,|=> /.test(src.replace(/\/\/.*/g, '')), 'nothing made per frame');
+});
+
+test('second animation audit: the forehand finishes vary, the hips ride smoothly, the backhand arms stay out of the shirt', () => {
+  const kinds = new Set();
+  const heads = [];
+  let kinks = 0;
+  let backhands = 0;
+  let sunk = 0;
+  for (const [seed, skill] of [[5, 'pro'], [9, 'club']]) {
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: skill, nearSkill: skill, surface: 'hard', sets: 1, seed });
+    const body = new PlayerBody({ handed: 'right' });
+    const S = body.solver;
+    const q = new THREE.Quaternion();
+    const x = new THREE.Vector3();
+    let last = 9;
+    let y0 = 0;
+    let v0 = 0;
+    let n = 0;
+    for (let f = 0; f < 90 * 60 * 5; f++) {
+      game.step(1 / 90, null);
+      game.events.length = 0;
+      const p = game.far.pose;
+      const s = p.stroke;
+      body.update(1 / 90, p);
+      const y = S.pos[BONE.pelvis].y;
+      const v = (y - y0) * 90;
+      // (a serve and a smash are thrown into the air)
+      if (f > 3 && !(s && /serve|overhead/.test(s.type)) && Math.abs(v - v0) > 0.7) kinks++;
+      y0 = y;
+      v0 = v;
+      if (s && s.type === 'forehand' && last < 0.3 && s.t >= 0.3) {
+        kinds.add(body.stroke.finish);
+        body.group.updateMatrixWorld(true);
+        const h = body.racketHead(new THREE.Vector3());
+        body.frame.worldToBody(h, h);
+        h.sub(S.pos[BONE.pelvis]);
+        heads.push(h);
+      }
+      if (s && s.type === 'backhand' && s.t > -0.2 && s.t < 0.1) {
+        q.copy(S.quat[BONE.chest]).invert();
+        let deep = false;
+        for (const [a, b] of [[BONE.upperArmHit, BONE.forearmHit], [BONE.forearmHit, BONE.handHit], [BONE.upperArmOff, BONE.forearmOff], [BONE.forearmOff, BONE.handOff]])
+          for (let u = 0.6; u <= 1; u += 0.2) {
+            x.lerpVectors(S.pos[a], S.pos[b], u).sub(S.pos[BONE.chest]).applyQuaternion(q);
+            if (x.y > -0.25 && x.y < 0.15 && Math.hypot(x.x / 0.15, x.z / 0.105) < 0.8) deep = true;
+          }
+        if (deep && ++n === 3) sunk++;
+      }
+      if (!s || s.t < last) n = 0;
+      if (s && s.type === 'backhand' && last < 0 && s.t >= 0) backhands++;
+      last = s ? s.t : 9;
+    }
+    body.dispose();
+  }
+  const m = heads.reduce((a, h) => a.add(h), new THREE.Vector3()).multiplyScalar(1 / heads.length);
+  const rms = Math.sqrt(heads.reduce((a, h) => a + h.distanceToSquared(m), 0) / heads.length);
+  assert.ok(heads.length > 15 && kinds.size >= 3, `${kinds.size} finishes in ${heads.length} forehands`);
+  assert.ok(rms > 0.2, `the racket 0.3 s after contact spreads ${(rms * 100).toFixed(0)} cm`);
+  assert.ok(kinks < 25, `${kinks} hip kinks in 10 minutes`);
+  assert.ok(backhands > 5 && sunk <= 1, `${sunk} of ${backhands} backhands with an arm in the chest`);
+});
+
+test('second animation audit: a smash hit on the run jumps from under the hips and lands under them', () => {
+  // (a legend's match: the smash 112 s in is met at 5.8 m/s)
+  const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'legend', nearSkill: 'legend', surface: 'hard', sets: 1, seed: 21 });
+  const body = new PlayerBody({ handed: 'right' });
+  const S = body.solver;
+  let air = 0;
+  let longest = 0;
+  let off = 0;
+  let fastest = 0;
+  while (game.time < 116) {
+    game.step(1 / 90, null);
+    game.events.length = 0;
+    const p = game.far.pose;
+    body.update(1 / 90, p);
+    if (!(p.stroke && p.stroke.type === 'overhead')) continue;
+    const a = S.pos[BONE.footHit];
+    const b = S.pos[BONE.footOff];
+    const h = S.pos[BONE.pelvis];
+    if (Math.abs(p.stroke.t) < 0.02) fastest = Math.max(fastest, Math.hypot(p.velocity.x, p.velocity.z));
+    if (Math.min(a.y, b.y) > DIM.ankleHeight + 0.06) {
+      longest = Math.max(longest, ++air / 90);
+      off = Math.max(off, Math.hypot((a.x + b.x) / 2 - h.x, (a.z + b.z) / 2 - h.z));
+    } else air = 0;
+  }
+  body.dispose();
+  assert.ok(fastest > 4, `met at ${fastest.toFixed(1)} m/s`);
+  assert.ok(longest > 0.2 && longest <= 0.52, `${longest.toFixed(2)} s off the court`);
+  assert.ok(off < 0.45, `the feet ${off.toFixed(2)} m from the hips`);
 });

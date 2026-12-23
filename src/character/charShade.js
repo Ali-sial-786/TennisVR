@@ -18,7 +18,10 @@ import { TOD_UNIFORMS } from '../world/todUniforms.js';
 import { SHADOW_LEVEL } from '../world/sunlight.js';
 import { NEAR_SUN } from './sunLine.js';
 
-export const RIM = Object.freeze({ gain: 0.35, power: 3, night: 1.15, below: 0.55 });
+// The rim is the surface's own colour in that light, not a white line round it (tint: the
+// floor every surface gets, and the share of the square root of its albedo): on dark skin and
+// dark cloth the same white light was a pale outline on knees, shins and hems.
+export const RIM = Object.freeze({ gain: 0.35, power: 3, night: 1.15, below: 0.55, tint: Object.freeze([0.05, 0.85]) });
 // Under the floodlights the players take this much more of the direct light
 // than the court does (venue pass 5: a show court's banks are aimed at them;
 // at the court's own level a red shirt fell from 222 by day to 109).
@@ -57,7 +60,7 @@ export const RIM_GLSL = /* glsl */ `
   float rimNV = clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 );
   float rimUp = inverseTransformDirection( normal, viewMatrix ).y;
   float rimK = pow( 1.0 - rimNV, ${RIM.power.toFixed(1)} ) * ${RIM.gain.toFixed(3)} * mix( 1.0, ${RIM.night.toFixed(3)}, uTod.x ) * mix( ${RIM.below.toFixed(3)}, 1.0, 0.5 + 0.5 * rimUp );
-  reflectedLight.indirectDiffuse += rimK * hemisphereLights[ 0 ].skyColor;
+  reflectedLight.indirectDiffuse += rimK * ( ${RIM.tint[0].toFixed(3)} + ${RIM.tint[1].toFixed(3)} * sqrt( diffuseColor.rgb ) ) * hemisphereLights[ 0 ].skyColor;
 }
 #endif`;
 

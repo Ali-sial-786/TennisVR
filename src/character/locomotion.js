@@ -1305,19 +1305,20 @@ const KICK_EARLY = 0.78; // a running step is highest at sk = 0.5, s = 0.5^(1 / 
 // the ground and met it at full speed: the knee jerked at both ends)
 const STEP_SOFT = 1.35; // the height over a step is a half sine to this power ...
 const KICK_SOFT = 1.3; // ... a running one
+const LAND_SOFT = 2; // ... and both coming down
 const STEP_MIN = 0.45; // a foot in the air goes on at no less than this share of its step's pace
-const LAND_SOFT = 2; // ... and coming down
 const TO_HOLD = 0.15; // s before it lands a foot's landing spot is settled
 const AIR_JOIN = 0.2; // s after its push a jump's foot is back under the body
 const AIR_STOP = 0.2;
 const AIR_LAND = 0.35; // rad: ... and it lands on the toes
 const AIR_LEAD = 0.03; // s of the body's travel a jump's foot lands ahead
 const CONTACT = 0.045; // s: a foot that lands stays down this long (unless the leg cannot reach it)
+const CATCH = 0.1; // ... one that caught a jump, this long
 const AIM = Object.freeze({ duty: 0.55, stance: 0.6, cycle: 0.32, ahead: 0.4, push: 0.05, land: 0.1, lift: 0.35, toe: 0.3, hold: 0.06 }); // the steps into a take-off
-const CATCH = 0.1; // ... one that caught a jump this long
 const STEP_RAMP = 0.24; // share of a running step that speeds up, and slows down
 export const SPLIT = Object.freeze({ takeoff: 0.035, flight: 0.165, lift: 0.045, feet: 0.125 });
-export const BREATH = { rate: [0.24, 0.68], chest: [0.6 * DEG, 3.2 * DEG], lift: [0.003, 0.014], spine: 2.2 * DEG, follow: 1.5 };
+export const BREATH = { rate: [0.24, 0.68], chest: [0.6 * DEG, 3.2 * DEG], lift: [0.003, 0.014], spine: 2.2 * DEG, follow: 1.5, knees: 0.75 }; // (knees: at least this out of breath with the hands on the knees)
+const SHUFFLE_SWAY = Object.freeze({ width: 0.42, range: 0.16, rate: 14 }); // m between the feet at mid-step, m either way for the full sway, 1/s
 
 export class BaseLayer {
   constructor() {
@@ -1368,6 +1369,9 @@ export class BaseLayer {
       armSwing: 0,
       runBlend: 0,
       shuffleBlend: 0,
+      shuffleSway: 0, // -1..1 the shoulders' and racket's ride over the side steps
+      style: new Float64Array([0.5, 0.5, 0.5]), // 0..1 this player's own ways (PlayerBody)
+      breath: 0, // -1..1 through each breath (BaseLayer.breathe)
       speed: 0,
       hipYaw: 0,
       bob: 0,
@@ -1568,6 +1572,14 @@ export class BaseLayer {
     u = (speed - 0.2) / (1.0 - 0.2); // ramp(speed, 0.2, 1.0)
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     c.armSwing = as * (u * u * (3 - 2 * u));
+    // the side shuffle: which way the hips are over the feet, pushed off and
+    // gathered in with every step, toward where it goes
+    {
+      let s = (Math.abs(f0.x - f1.x) - SHUFFLE_SWAY.width) / SHUFFLE_SWAY.range;
+      s = s < -1 ? -1 : s > 1 ? 1 : s;
+      s *= this.shuffle * (_vb.x < 0 ? -1 : 1);
+      c.shuffleSway += (s - c.shuffleSway) * (1 - Math.exp(-SHUFFLE_SWAY.rate * dt));
+    }
     // walking rides up over the planted leg; running dips through each stance
     // (lerp(0.012, -0.03, run * (1 - walkGait)) * ramp(speed, 0.3, 1.2))
     u = (speed - 0.3) / (1.2 - 0.3);
@@ -1619,8 +1631,9 @@ export class BaseLayer {
     // (the load eases: no step in the rate when a new point starts)
     const L = this.life;
     L[2] += (e - L[2]) * (1 - Math.exp(-BREATH.follow * dt));
-    const E = L[2];
     const B = BREATH;
+    const knees = this.ctx.dejectedVar === 3 ? this.weights.dejected : 0;
+    const E = Math.max(L[2], B.knees * knees);
     L[1] += dt * 2 * Math.PI * (B.rate[0] + (B.rate[1] - B.rate[0]) * E);
     if (L[1] > 2 * Math.PI) L[1] -= 2 * Math.PI;
     // (0..1 through each breath)
@@ -1633,7 +1646,7 @@ export class BaseLayer {
     p.girdleHit.y += lift * inhale;
     p.girdleOff.y += lift * inhale;
     // bent over (the hands on the knees), the whole trunk heaves
-    const knees = this.ctx.dejectedVar === 3 ? this.weights.dejected : 0;
+    this.ctx.breath = sn;
     if (knees > 0) p.spinePitch += B.spine * E * knees * sn;
   }
 

@@ -457,3 +457,49 @@ test('second audit: the far stand is the full one, the golden horizon warm, no p
   const at = src.indexOf('  setGame(game) {');
   assert.ok(src.slice(at, at + 2600).includes('this.scoreboard.draw();'));
 });
+
+test('second audit, after review: the crown is round, the palm is the player\'s own, the hem lies close to the thigh, the rim takes the surface\'s colour', async () => {
+  const { CAST } = await import('../src/character/cast.js');
+  const { buildBody, resolveColors } = await import('../src/character/bodyMesh.js');
+  const { RIM_GLSL } = await import('../src/character/charShade.js');
+  const { DIM, BONE } = await import('../src/character/skeleton.js');
+  assert.ok(/sqrt\( diffuseColor\.rgb \)/.test(RIM_GLSL), 'no white outline on dark skin');
+  const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  for (const k of Object.values(CAST)) {
+    const c = resolveColors(k);
+    for (const part of ['palm', 'nail']) {
+      const r = lum(c[part]) / lum(c.skin);
+      assert.ok(r > 1 && r < 2.1, `${k.name}: ${part} ${r.toFixed(2)} x the skin`);
+      assert.ok(c[part].r > c[part].g && c[part].g > c[part].b, `${k.name}: ${part} is skin`);
+    }
+  }
+  const b = buildBody({ look: { hair: 'crop', headwear: 'cap' } });
+  const P = b.geometry.attributes.position;
+  const SI = b.geometry.attributes.skinIndex;
+  // the crown's outline seen from the side (the head's hull behind the button): no corner to see
+  const pts = [];
+  for (let v = 0; v < P.count; v++) if (SI.getX(v) === BONE.head && Math.abs(P.getX(v)) < 1e-4 && P.getZ(v) < -0.012 && P.getY(v) > 0.1) pts.push([P.getZ(v), P.getY(v)]);
+  pts.sort((p, q) => q[0] - p[0] || q[1] - p[1]);
+  const hull = [];
+  const cross = (o, p, q) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  for (const p of pts) {
+    while (hull.length > 1 && cross(hull[hull.length - 2], hull[hull.length - 1], p) <= 0) hull.pop();
+    hull.push(p);
+  }
+  let corner = 0;
+  for (let i = 1; i < hull.length - 1; i++) {
+    const d = (p, q) => Math.atan2(q[1] - p[1], q[0] - p[0]);
+    const t = Math.abs(d(hull[i], hull[i + 1]) - d(hull[i - 1], hull[i]));
+    corner = Math.max(corner, Math.min(t, 2 * Math.PI - t));
+  }
+  assert.ok(hull.length >= 7 && corner < (20 * Math.PI) / 180, `the crown: ${hull.length} points, a corner of ${((corner * 180) / Math.PI).toFixed(0)} degrees`);
+  let widest = 0;
+  const k = DIM.pelvisHeight / 0.995;
+  for (let v = 0; v < P.count; v++) {
+    const y = P.getY(v) / k;
+    if ((SI.getX(v) !== BONE.thighHit && SI.getX(v) !== BONE.thighOff) || y < 0.2 || y > 0.24) continue;
+    widest = Math.max(widest, Math.hypot(P.getX(v), P.getZ(v)) / k);
+  }
+  assert.ok(widest > 0.09 && widest < 0.108, `the hem's radius ${widest.toFixed(4)} m (it was 0.12)`);
+  b.geometry.dispose();
+});

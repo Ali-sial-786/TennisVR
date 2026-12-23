@@ -446,7 +446,7 @@ export function head(B, colors) {
   if (style !== 'buzz') {
     // under a cap only the hair below the band shows
     const yCut = wear === 'cap' ? (a) => bandY('cap', a) + 0.012 : null;
-    const rows = 11;
+    const rows = yCut ? 7 : 11; // (under a cap: a short strip, the rest is the crown's triangles)
     const hFrom = B.count;
     B.m = MAT.hair;
     surface(
@@ -833,7 +833,7 @@ function cap(B, colors, style) {
   const logo = colors.capLogo;
   const p = new THREE.Vector3();
   const n = new THREE.Vector3();
-  const rows = 6;
+  const rows = 10; // (6 showed the crown's outline as facets)
   const c = new THREE.Color();
   B.m = MAT.fabric;
   const v0 = B.count;

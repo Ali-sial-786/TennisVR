@@ -1,7 +1,7 @@
 # Device test: the owner's 20 minutes on a Quest 3
 
 Nobody has played this build in a real headset yet: it was built and tested
-in an emulator. These thirteen checks, in order, take about 20 minutes. Each
+in an emulator. These fourteen checks, in order, take about 20 minutes. Each
 says **Do**, **Expect** and **If not** (what to tell us). Menu paths start
 with the button that opens the menu: *B / Y › Settings › …* means press B
 (or Y), then choose Settings, and so on. Point at a row with your racket hand
@@ -34,8 +34,11 @@ about 2 × 2 m, and have the controllers charged.
    one quick blink, just after your partner's hit), swing when the ball
    lights up. *Expect:* the ball goes
    back over; never dark while the ball comes or you swing; the end card
-   says *Trigger: play a match*. *If not:* what felt wrong (the glide, the
-   blink, the timing of the light).
+   says *Trigger: play a match* (or, if your swings were clean, full and on
+   time, *You look comfortable · Trigger: play the Club opponent · A / X:
+   start with the Beginner*). *If not:* what felt wrong (the glide, the
+   blink, the timing of the light). *Tell us:* which card you got, and
+   whether the choice it offered felt right for you.
 7. **Your first match.** *Do:* pull the trigger on the end card. *Expect:*
    the match card shows; pull either trigger to toss your serve, then swing
    at the floating ball. Play the tiebreak against the Beginner. *Tell us:*
@@ -53,8 +56,23 @@ about 2 × 2 m, and have the controllers charged.
    *Expect:* the tap does nothing (later a note: "Hold B / Y for the menu");
    the hold opens the menu. *If not:* did it open by accident, or not at all?
 10. **The feel of a hit.** *Do:* hit balls in the middle of the strings and on
-    the frame. *Expect:* a short crisp tap for a clean hit, a buzz off the
-    frame. *Tell us:* did hits look and feel like the ball met the strings?
+    the frame. *Expect:* a clean hit is a "pock" with a body under it (and a
+    crack on a flat, hard one), a buzz in the hand and a brief glow on the
+    strings; off the frame a dull clank with a short ring and a different
+    buzz. *Tell us:* **did a clean hit sound and feel different from a
+    mishit?** Did hits look and feel like the ball met the strings? Did the
+    glow or the ball's brief stretch ever hide the ball?
+10b. **Hearing the match.** *Do:* play a few games with the sound up.
+    *Expect:* the line judge shouts "Out!" / "Fault!" from their chair; the
+    umpire calls the score ("Fifteen–love.", "Game, Pemberton. Pemberton
+    leads two games to one, first set.") as the score's caption comes up,
+    before the serve; the crowd murmurs between points, hushes before the
+    serve (deeper at a set point), grows restless in a long rally and reacts
+    to the point (polite applause, a groan for a double fault, a cheer with
+    whoops for a winner off a long rally). *Tell us:* **could you hear the
+    score?** Was the umpire's voice clear over the crowd, and did the line
+    judges' shouts sound like people (or like a synthesiser)? If the umpire
+    was silent, did you hear its chimes instead?
 11. **The ball machine (2 minutes).** *Do:* *B / Y › Match › Mode: Ball
     machine*, then on the same page *Pattern: Forehands* and *Speed: Slow*;
     Resume and hit a round. *Tell us:* were the slow forehands too high, too

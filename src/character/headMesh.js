@@ -11,7 +11,7 @@
 // (LOOKS). On top, a cap (a smooth crown with panel seams, a curved brim), a
 // visor, a headband or nothing. All rigid on the head bone; no texture.
 import * as THREE from 'three';
-import { BONE, DIM } from './skeleton.js';
+import { BONE, BONE_COUNT, DIM } from './skeleton.js';
 import { MAT, smoothstep, bell, surface, blob, capsule } from './meshKit.js';
 
 // [y, halfWidth, frontZ, backZ, front exponent] of the head's cross-sections
@@ -82,20 +82,23 @@ function basePoint(y, a, out) {
 }
 
 // Nose profile along y: [y, projection, half-width]
+// (polish pass 2 review: a shorter, softer nose - the ridge only from the
+// lower half of the bridge, rounder and wider, the wings low and soft; the
+// long narrow wedge from the brow read as a mask's)
 const NOSE = [
-  [0.041, 0, 0.011],
-  [0.0455, 0.002, 0.012],
-  [0.0495, 0.008, 0.0135],
-  [0.055, 0.0175, 0.014],
-  [0.061, 0.0205, 0.0112],
-  [0.068, 0.0175, 0.0093],
-  [0.078, 0.0125, 0.0085],
-  [0.09, 0.0068, 0.0085],
-  [0.102, 0.003, 0.0092],
-  [0.111, 0.0018, 0.011],
+  [0.041, 0, 0.012],
+  [0.0455, 0.002, 0.013],
+  [0.0495, 0.0075, 0.0145],
+  [0.055, 0.0155, 0.015],
+  [0.061, 0.0175, 0.0135],
+  [0.068, 0.0145, 0.0118],
+  [0.077, 0.0095, 0.0112],
+  [0.088, 0.0048, 0.0115],
+  [0.1, 0.0018, 0.012],
+  [0.111, 0.0006, 0.012],
   [0.12, 0, 0.012],
 ];
-export const EYE = Object.freeze({ x: 0.032, y: 0.1005, socket: 0.0095, rx: 0.0125, ry: 0.0084, rz: 0.008, iris: 0.0062, out: 0.0028 });
+export const EYE = Object.freeze({ x: 0.032, y: 0.1005, socket: 0.0095, rx: 0.0125, ry: 0.0084, rz: 0.008, iris: 0.0074, out: 0.0024 });
 
 // The face's relief at (x, y) (forward, m); `parts` collects each feature's
 // share for the shading.
@@ -107,7 +110,7 @@ function relief(x, y, parts = null) {
     const P = spline(NOSE, 1, y);
     const w = spline(NOSE, 2, y);
     const n = Math.max(0, P) * bell(ax / w);
-    const wing = 0.0045 * bell((ax - 0.0135) / 0.007) * bell((y - 0.0525) / 0.0075);
+    const wing = 0.003 * bell((ax - 0.0135) / 0.009) * bell((y - 0.0525) / 0.0085);
     dz += n + wing;
     if (parts) {
       parts.nose = n;
@@ -124,7 +127,7 @@ function relief(x, y, parts = null) {
   dz -= sock;
   // either side of the nose the face falls back toward the eyes; the cheeks
   // beside the mouth are full
-  dz -= 0.0035 * bell((ax - 0.0175) / 0.008) * bell((y - 0.082) / 0.022);
+  dz -= 0.002 * bell((ax - 0.019) / 0.01) * bell((y - 0.078) / 0.014);
   dz += 0.0038 * bell((ax - 0.04) / 0.02) * bell((y - 0.045) / 0.022);
   // the muzzle (teeth and lips stand forward of the cheeks), lips, mouth line
   dz += 0.0075 * bell(ax / 0.034) * bell((y - 0.028) / 0.03);
@@ -213,6 +216,9 @@ function hairline(a) {
 
 // Hair cuts and headwear. A body's look: colors.look, else one picked from
 // the kit (LOOKS, by the shirt colour), so each tournament entrant differs.
+// The ponytail's bone (one past the solver's): its rest is the tail's pivot
+// in the head's frame (bodyMesh restMatrix), PlayerBody writes it each frame.
+export const TAIL_BONE = BONE_COUNT;
 export const HAIR_STYLES = Object.freeze(['crop', 'quiff', 'curly', 'ponytail', 'buzz']);
 export const HEADWEAR = Object.freeze(['cap', 'visor', 'headband', 'none']);
 export const LOOKS = Object.freeze([
@@ -249,7 +255,8 @@ function hairDepth(style, y, a) {
     case 'quiff':
       return 0.005 + 0.005 * top + 0.016 * smoothstep(0.3, 0.95, c) * smoothstep(0.125, 0.18, y) * (1 - 0.4 * smoothstep(0.19, 0.205, y));
     case 'curly':
-      return 0.013 + 0.006 * top + 0.0035 * Math.sin(a * 9 + y * 70) * Math.sin(y * 110 - a * 4);
+      // (review: closer to the head: a headband sits on it, not on a cushion)
+      return 0.0075 + 0.0035 * top + 0.0022 * Math.sin(a * 9 + y * 70) * Math.sin(y * 110 - a * 4);
     case 'ponytail':
       return 0.0045 + 0.0025 * top;
     case 'buzz':
@@ -344,9 +351,12 @@ export function head(B, colors) {
   });
 
   // --- eyes: an eyeball in each socket (greyed sclera, dark iris), a brow
-  const sclera = new THREE.Color(0xd8d0c6).lerp(skin, 0.25).multiplyScalar(0.6);
-  const iris = new THREE.Color(colors.eyes ?? 0x2a1c14);
+  // (review: off-white, and mostly in the lids' and socket's shade, so at 3 m
+  // the eye reads dark with a glint, not a white disc with a dot)
+  const sclera = new THREE.Color(0xd8d0c6).lerp(skin, 0.4).multiplyScalar(0.46);
+  const iris = new THREE.Color(colors.eyes ?? 0x1c120c);
   const lidCol = skin.clone().lerp(new THREE.Color(0x4a2c24), 0.25).multiplyScalar(0.82);
+  const lashCol = hair.clone().lerp(new THREE.Color(0x000000), 0.4).lerp(skin, 0.15); // the lash line
   const browCol = hair.clone().lerp(new THREE.Color(0x000000), 0.2).lerp(skin, 0.12);
   const q = new THREE.Quaternion();
   for (const sx of [-1, 1]) {
@@ -364,7 +374,7 @@ export function head(B, colors) {
     // lids: the upper one over the top of the eyeball (an almond, not a disc), a thin lower one
     B.m = MAT.skin;
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.35));
-    blob(B, H, new THREE.Vector3(ex, ey + 0.0082, zc + 0.0004), [EYE.rx + 0.0012, 0.0052, EYE.rz + 0.0008], q, lidCol, 12, 5);
+    blob(B, H, new THREE.Vector3(ex, ey + 0.0074, zc + 0.0004), [EYE.rx + 0.0012, 0.0052, EYE.rz + 0.0008], q, lidCol, 12, 5, (d) => (d.y < -0.25 ? lashCol : lidCol));
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.3));
     blob(B, H, new THREE.Vector3(ex, ey - 0.0068, zc), [EYE.rx + 0.0006, 0.0035, EYE.rz + 0.0004], q, lidCol, 10, 4);
     // eyebrow: a thin strip on the brow ridge, its outer end lower
@@ -389,6 +399,7 @@ export function head(B, colors) {
   // --- hair: a shell over the scalp, thinning to nothing at the hairline
   const style = look.hair;
   const wear = look.headwear;
+  let tailPivot = null;
   const hairCol = new THREE.Color();
   if (style !== 'buzz') {
     // under a cap only the hair below the band shows
@@ -432,9 +443,12 @@ export function head(B, colors) {
       tail.push(P0.clone().add(new THREE.Vector3(0, -0.06, -0.026)));
       tail.push(P0.clone().add(new THREE.Vector3(0, -0.11, -0.022)));
       tail.push(P0.clone().add(new THREE.Vector3(0, -0.15, -0.012)));
-      hairTube(B, H, tail, [0.017, 0.021, 0.02, 0.014, 0.006], hair, 10);
+      // (on its own bone, TAIL_BONE, pivoting at the band: PlayerBody lets
+      // it lag behind the head's turns)
+      hairTube(B, TAIL_BONE, tail, [0.011, 0.0135, 0.0125, 0.009, 0.0045], hair, 9);
+      tailPivot = P0.clone().add(new THREE.Vector3(0, -0.008, -0.01));
       // the band holding it
-      blob(B, H, P0.clone().add(new THREE.Vector3(0, -0.012, -0.012)), [0.0175, 0.0175, 0.008], new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.9), colors.cap, 10, 4);
+      blob(B, H, P0.clone().add(new THREE.Vector3(0, -0.01, -0.01)), [0.0125, 0.0125, 0.007], new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.9), colors.cap, 10, 4);
     }
   }
 
@@ -443,6 +457,7 @@ export function head(B, colors) {
   else if (wear === 'visor') visor(B, colors, style);
   else if (wear === 'headband') headband(B, colors, style);
   B.m = MAT.fabric;
+  return { tailPivot };
 }
 
 // z of the head's surface (features included) in front of (x, y), by a
@@ -538,7 +553,7 @@ function hairTube(B, bone, pts, radii, color, segs) {
 
 // The offset of headwear over the hair at (y, a).
 // (a cap presses the hair flat; a band sits on it)
-const overHair = (style, y, a, kind = 'cap') => (kind === 'cap' ? 0.35 : 1) * hairDepth(style, y, a) + (kind === 'cap' ? 0.0035 : 0.0025);
+const overHair = (style, y, a, kind = 'cap') => (kind === 'cap' ? 0.35 : 0.85) * hairDepth(style, y, a) + (kind === 'cap' ? 0.0035 : 0.0025);
 
 // A brim along the band's front (a in [-span, span]), its outer edge
 // `reach` m out, curved down at the sides; top, bottom and the rim.

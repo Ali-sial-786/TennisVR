@@ -138,3 +138,35 @@ test('between points, settled: the racket in front of the hips, the off hand on 
   assert.ok(body.out.offOnRacket < 0.1, 'walking: the off hand is free');
   body.dispose();
 });
+
+test('review: the ponytail lags the head on its own bone (no allocation, at most TAIL.max); the sleeve cap is skinned to the chest too', async () => {
+  const { TAIL } = await import('../src/character/playerBody.js');
+  const { SHOULDER } = await import('../src/character/bodyMesh.js');
+  const body = new PlayerBody({ colors: { look: { hair: 'ponytail', headwear: 'visor' } } });
+  const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(3, 1, 5), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
+  let lag = 0;
+  for (let i = 0; i < 120; i++) {
+    p.lookAt.x = Math.sin(i / 6) * 6;
+    body.update(1 / 60, p);
+    lag = Math.max(lag, body.tailBone.quaternion.angleTo(body.bones[BONE.head].quaternion));
+  }
+  assert.ok(lag > 0.05 && lag <= TAIL.max + 1e-6, `tail lag ${lag.toFixed(3)} rad`);
+  body.dispose();
+  // no tail: the bone rides the head
+  const b2 = new PlayerBody({ colors: { look: { hair: 'crop', headwear: 'cap' } } });
+  b2.update(1 / 60, p);
+  assert.ok(b2.tailBone.quaternion.angleTo(b2.bones[BONE.head].quaternion) < 1e-6);
+  // the upper arms' sleeve caps: chest weights, at most SHOULDER.cap
+  const g = b2.mesh.geometry;
+  const si = g.getAttribute('skinIndex');
+  const sw = g.getAttribute('skinWeight');
+  let blended = 0;
+  for (let i = 0; i < si.count; i++) {
+    if ((si.getX(i) === BONE.upperArmHit || si.getX(i) === BONE.upperArmOff) && si.getY(i) === BONE.chest && sw.getY(i) > 0) {
+      blended++;
+      assert.ok(sw.getY(i) <= Math.max(SHOULDER.cap, SHOULDER.chest) + 1e-6);
+    }
+  }
+  assert.ok(blended > 20, `${blended} sleeve vertices on the chest`);
+  b2.dispose();
+});

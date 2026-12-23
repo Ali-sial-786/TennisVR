@@ -1050,7 +1050,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       if (r2 < 0.16) {
         armPose = POSE.chin;
         lean2 = 0.2 + (r3 - 0.5) * 0.1;
-      } else if (r2 < 0.3 && !child) armPose = POSE.drink;
+      } else if (r2 < 0.34 && !child) armPose = POSE.drink;
     }
     if (!s.extra && !flag && !fan && r3 < (anim[i * 4 + 2] > 0.5 ? 0.07 : 0.16)) {
       traits |= TRAIT.jacket;
@@ -1115,13 +1115,13 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
   return crowdHandle(mesh, null, count, uniforms);
 }
 
-// The near rows (polish pass 2): the people within NEAR_DIST of where you
+// The near rows (polish pass 2): the people within NEAR_DIST (8.75 m: the first three rows) of where you
 // play (the court's near half, x within 4 m of the centre line, from the
 // net to behind the baseline, eye height) draw the rigged figure: the side
 // stands' first rows level with your half and the stand behind you; the
 // far end's first rows (30 m away) keep the 64-triangle figure. NEAR_ROWS:
 // the deepest row the rule reaches.
-export const NEAR_DIST = 9;
+export const NEAR_DIST = 8.75;
 export const NEAR_ROWS = 4;
 export const playDist = (x, y, z) => Math.hypot(x - Math.max(-4, Math.min(4, x)), y - 1.7, z - Math.max(1, Math.min(13, z)));
 const isNear = (s) => !s.extra && playDist(s.x, s.y + 1.0, s.z) < NEAR_DIST;

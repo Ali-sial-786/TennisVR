@@ -156,6 +156,10 @@ function strokeWindow(L, w) {
 // `ref` (last frame) and the long way does not (written out, no
 // allocation; see N in ik.js)
 const W1 = new Float64Array(1);
+// the ponytail's lag (writeTail)
+export const TAIL = Object.freeze({ follow: 9, share: 0.85, max: 0.5 });
+const _tl = new THREE.Quaternion();
+const _tq = new THREE.Quaternion();
 function slerpNear(out, a, b, ref) {
   const t = W1[0];
   const d = a._x * b._x + a._y * b._y + a._z * b._z + a._w * b._w;
@@ -254,6 +258,12 @@ export class PlayerBody {
     this.rig.add(this.mesh);
     this.ownRacket = !racketMesh;
     this.racketMesh = racketMesh || buildRacket(colors);
+    // the ponytail (polish pass 2): its bone follows the head with a lag
+    // (TAIL: a smoothed copy of the head's orientation, part of the
+    // difference applied), pivoting at the band; no tail, it rides the head
+    this.tailPivot = body.tailPivot;
+    this.tailBone = this.bones[BONE_COUNT];
+    this.tailQ = new THREE.Quaternion();
     this.racket = new THREE.Group();
     this.racket.name = 'racketMount';
     this.racket.add(this.racketMesh);
@@ -999,6 +1009,47 @@ export class PlayerBody {
     }
   }
 
+  // The ponytail's bone: the head's, turned back toward where the head was
+  // (TAIL.follow 1/s smoothing, TAIL.share of the difference, at most
+  // TAIL.max rad), about the band.
+  writeTail() {
+    const S = this.solver;
+    const tb = this.tailBone;
+    const hq = S.quat[BONE.head];
+    const hp = S.pos[BONE.head];
+    const q = tb.quaternion;
+    if (!this.tailPivot) {
+      tb.position.copy(hp);
+      q._x = hq._x;
+      q._y = hq._y;
+      q._z = hq._z;
+      q._w = hq._w;
+      return;
+    }
+    const T = this.tailQ;
+    if (!this.started || this.dt <= 0) T.copy(hq);
+    else {
+      N[0] = 1 - Math.exp(-TAIL.follow * this.dt);
+      qSlerp(T, hq);
+    }
+    // lag = hq^-1 * T, its share, clamped
+    _tl.copy(hq).invert().multiply(T);
+    if (_tl._w < 0) {
+      _tl._x = -_tl._x;
+      _tl._y = -_tl._y;
+      _tl._z = -_tl._z;
+      _tl._w = -_tl._w;
+    }
+    const ang = 2 * Math.acos(_tl._w > 1 ? 1 : _tl._w);
+    let k = TAIL.share;
+    if (ang * k > TAIL.max) k = TAIL.max / ang;
+    _tq.set(0, 0, 0, 1);
+    N[0] = k;
+    qSlerp(_tq, _tl);
+    q.copy(hq).multiply(_tq);
+    tb.position.copy(this.tailPivot).applyQuaternion(hq).add(hp);
+  }
+
   writeRig() {
     const S = this.solver;
     for (let i = 0; i < BONE_COUNT; i++) {
@@ -1014,6 +1065,7 @@ export class PlayerBody {
       q._z = s._z;
       q._w = s._w;
     }
+    this.writeTail();
     this.racket.position.copy(S.racketOrigin);
     this.racket.quaternion.copy(S.racketQuat);
     const f = this.frame;

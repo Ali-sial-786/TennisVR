@@ -289,7 +289,17 @@ at each miss) and *Hold A / X to skip* is offered; after twelve it lets you
 go on. A player doing nothing moves on after 30 s, 35 s and 12 s. A lesson
 in which a step ended without a real success ends on the ball machine
 (*Let's practise a few more first*: slow forehands), whose round card then
-offers your match (trigger) or another round (A / X). The panel is 1.15 m
+offers your match (trigger) or another round (A / X). **A player who
+looks comfortable** (every step passed first time, a full serve swing, and
+a rally swing that met the ball cleanly, on time and at full speed: see
+`docs/dev/STATUS.md`, "Polish pass 2: feel and sound") gets a choice on the
+last card instead: *You look comfortable · Trigger: play the Club opponent ·
+A / X: start with the Beginner*. Doing nothing (20 s) starts the Beginner's
+match, as for everyone else. The Club opponent is for this session only (the
+menu shows it; your saved opponent stays the Beginner; choosing an opponent
+in the menu makes that one yours), it is offered only on a first session's
+lesson (never from *Help › Lesson*, in a tournament or off Easy), and the
+coach's suggestions after the match work as before. The panel is 1.15 m
 wide at 1.9 m: its key line ("Pull either trigger") is 1.9° tall, the lines
 under it and the tips 1.22°, its kicker and footer 1.03°.
 "Seen" is remembered per lesson version (`tennisvr.warmup` holds e.g.

@@ -2174,3 +2174,174 @@ backswing whips). Evidence and before / after renders in the session scratchpad
   take-back's pace, the split step, the idle throat hold); `test/character.test.js`
   mesh budgets 12k → 16k and 9.75k → 15.5k (every look); `test/round8Art.test.js`
   the forearm's fade through `tvrNoise`.
+
+## Polish pass 2: feel and sound
+
+After the independent audit (game feel and sound 6.5/10: plausible "pock"
+shapes, a dry umpire outside the mix, a skilled player winning every point of
+a first match on Easy with nothing to notice until the end). Renders, the sound
+table, the population runs and the freeze frames are in the session scratchpad
+(`p2c/`: `sound-table.md`, `renders/before|after/*.wav`, `dry/*.wav`,
+`offer-pop12.jsonl`, `full-*.jsonl`; `shots/p2c/fx/`).
+
+- **1. The right first match** (`src/game/coach.js` `FIRST_MATCH`,
+  `firstMatchComfortable`, `STRONG_SUGGESTION`; `src/ui/tutorial.js`
+  `lessonResult`, `offerChoices`, the done step; `src/main.js`
+  `firstMatchOffer`, `onWarmupEnd`; `src/game/game.js` one line: the coach
+  hears each swing's peak speed). The Easy lesson keeps what it saw: every
+  step first time, each serve swing's fastest moment, each rally contact's
+  head speed and how far Easy had to bring the ball to the strings, each rally
+  swing's timing and peak (the coach's probe). A first session's lesson whose
+  every serve swing reached 7.5 m/s and every rally swing met the ball at
+  >= 11 m/s, peaked at >= 10 m/s, within 90 ms and within 30 cm, ends on
+  *You look comfortable · Trigger: play the Club opponent · A / X: start with
+  the Beginner* (doing nothing for 20 s: the Beginner). The opponent is this
+  session's (`SessionMode.useForSession`: stored settings keep the Beginner;
+  picking an opponent in the menu makes it yours); never from *Help ›
+  Lesson*, in a tournament or off Easy. From the population (12 seeds a cell,
+  the lesson's records):
+
+  | player | offered | its first match, taking it (Club) | declining (A / X: Beginner) |
+  | --- | --- | --- | --- |
+  | skilled (robot) | 12 / 12 | 84 / 85 points, 6.1 min | 84 / 84, 5.4 min |
+  | able first-timer (new cell: σ 60 ms, 12 cm, 10-15 m/s swings) | 9 / 12 | 63 / 63, 3.7 min | 63 / 66, 1.8 min |
+  | club player (sloppy; its 3-20 m/s swing is often a push) | 4 / 12 | 28 / 28, 3.7 min | 28 / 28, 2.0 min |
+  | every other cell (the novice, every struggling cell, their lucky lessons) | 0 / 12 each (63 cells) | – | – |
+
+  The rule's margins: a novice swings 2-12 m/s, so its luckiest lessons meet
+  the rally ball at 8-10.6 m/s with good timing (all excluded by the 11 m/s
+  contact); fast and wild swingers are mistimed (> 90 ms) or need Easy to
+  fetch the ball 33-90 cm. **"Ready for more", one step further**: at the end
+  of a session's first match won >= 85 % with contact >= 95 % and full swings
+  (the median peak of the last swings >= 10 m/s), the suggestion is *Try
+  Assisted: you aim your own shots* (*B / Y › Play style › Assisted*), still
+  one a session, never in a tournament: 25 / 25 of the offered sessions above,
+  7 / 8 of the club player's others; the novices keep *Next opponent › Club*.
+- **2. The contact** (`src/audio/audio.js` `OWN_HIT`, `hit()`;
+  `src/audio/synth.js` `synthThock`, `synthCrack`, the frame's ring;
+  `src/game/presenter.js` `_contactFx`, `_squash`, `SQUASH`;
+  `src/world/impactFx.js` `contact`). Your own hit (a person's: the CPU's are
+  as before) is layered: the pop, then 1.2 ms behind its transient a body
+  ("thock", 200-600 Hz, -40 dB in ~70 ms) by speed and how clean (sweet 1,
+  strings 0.55, less off-centre, a rescued near miss 0.35), and on a flat
+  (< 160 rad/s), hard (from 24 m/s) clean hit a 2-5 kHz crack; heavy spin
+  keeps its brush; a frame hit keeps its clack, now with a short ring (three
+  bending modes, 25-40 ms) and no body. Sound table (before → after, in-graph,
+  peak dB / attack / energy < 0.3, 0.3-1, 1-4, > 4 kHz): flat 35 m/s -7.4 →
+  -6.4 dB / 1.4 → 1.4 ms / -5.6 -7.3 -2.9 -15.7 → -7.3 -4.0 -4.1 -16.7 (the
+  body band up 3.3 dB, the pop still leading); serve 55 m/s -4.9 → -4.7 / 1.1
+  → 1.0 ms; sweet 20 m/s c60 2742 → 2353 Hz; frame 30 m/s -20 dB at 14 → 32 ms
+  (the ring), pitchiness 0.27 → 0.55; the opponent's drive, the bounces and
+  the applause unchanged. Haptics: already on the contact frame (tested: every
+  hit of yours has its 'haptic' in the same frame); no pre-contact tick (it
+  would read as the cue's). Sight: the drawn ball (never the simulation)
+  flattens against the strings for a frame (-22 % x its strength) and
+  stretches along its way out for two (+30 %, easing back by 40 ms; volume
+  kept; no time dilation); the string bed glows round the contact for ~0.12 s
+  (carried with the racket, just off the face toward you); a heavy hit (>= 28
+  m/s) throws a few felt motes. Freeze frames: `fx/bed-clean.png`,
+  `fx/own-hit.png` (the ball is never hidden).
+- **3. Bounces and the court** (`src/world/impactFx.js`, new: one instanced
+  draw of up to 32 quads, a ShaderMaterial, no texture; each event writes a
+  4-float range of five instance buffers, nothing per frame but a time
+  uniform; every effect gone in <= 0.36 s). Hard: a quick white scuff along
+  the skid; clay: a kick of grit motes and a low puff ahead of the venue's
+  slow cloud (marks.js, unchanged); grass: a skid sheen and green flecks; a
+  ball in on a line, any court: a chalk puff (the tell for "in"; never for a
+  ball out, tested over 2 minutes of grass); the net: a ripple out from the
+  impact clipped to the net, a tick of light on the cord and a streak along
+  the tape. Performance tier: `TIER_FX.impactFx` 0.5 (the chalk or the main
+  layer only, dimmer); 0 would be none. Freeze frames: `fx/clay-bounce.png`,
+  `fx/grass-bounce.png`, `fx/hard-bounce.png`, `fx/line-hit-grass.png`,
+  `fx/net-mesh.png`, `fx/net-cord.png`.
+- **4. The crowd as a director would mix it** (`src/audio/crowdDirector.js`,
+  new; `GameAudio.crowdPlan`, `tension`, `hush(s, deep)`, `menuAmbience`;
+  presenter `_crowdReact`, `_rallyCrowd`, `_crowdFrame`). A point's reaction
+  by its kind: polite applause; good for a winner; a cheer with whoops off a
+  long rally (>= 9); a groan and a ripple of applause for a double fault or a
+  ball that clipped the tape and fell back; a gasp then applause for a
+  let-cord winner; a groan then applause for a long rally lost; "ooh" first
+  for a ball out by <= 12 cm (and on Hawk-Eye reveals, as before); the end of
+  a set or the match: the big applause with whoops, a second wave from the
+  other stands at 2.1 s and rhythmic clapping that falls into step from 3.6
+  s. A plan identical to the last (its banks' buffers and stands) plays from
+  the other stands, and bank picks never repeat a variant: never the same
+  pattern twice (tested over 200 points). The hushed murmur rises from the 6th
+  shot (+7 dB at full tension); a CPU lunging get (>= 0.3 m stretch, shot 3
+  on) draws one quiet intake a point; the hush before a set or match point
+  serve is 6.4 dB deeper; between points one person in one stand now and then
+  (3-6 claps, a cough, a distant "come on!"; 2.5-7 s apart, never the same
+  kind from the same stand twice, from the left or right stand's channel);
+  the whole crowd eases to 0.35 while the menu is open; everything ducks under
+  the umpire and the line judges. New banks: `stand.clap|cough|shout`,
+  `vocal.whoops`, `applause.rhythm` (rhythm RMS -29.8 dB, the good applause's
+  -28.2).
+- **5. The umpire and the PA** (`src/audio/speech.js`; `src/ui/scoreCall.js`
+  `umpireCall`; presenter `_umpire`, `_flushSay`; `GameAudio.lineCall`,
+  `say(text, {now})`, `cue`). The voice is chosen once and remembered
+  (`tennisvr.umpireVoice`: the same umpire every session while that voice
+  exists), Apple's character voices, child and novelty voices never; rate
+  0.9, pitch 0.92 fixed. Calls as on tour: "Fifteen–love.", "Deuce.",
+  "Advantage, Pemberton.", "Game, Pemberton. Pemberton leads two games to
+  one, first set.", "Game to you. Two games all, first set.", "Game and set,
+  Pemberton, six games to four.", "Let. First service."; the score call now
+  **starts with its caption** (`_scoreDueFrame`; at the latest the serve's
+  hush, or 6 s), so it is always called before the server's toss (tested: no
+  score call while the ball is live). "Out" and "Fault" are the line judge's:
+  a formant shout (synth.js `synthShout`: four resonators on a glottal
+  source, two voices; measured F0 291-296 Hz and 432-449 Hz, "out" F1/F2
+  586-858 / 1155-1337 Hz, "fault" 492-561 / 870-897 Hz, 0.48 s) from the
+  chair nearest the bounce (the net judge's, the umpire's chair, for a net
+  serve), through its own equal-power panner with distance (never an HRTF
+  voice) and a room send by distance: -14 dBFS from the near judge, -22 dBFS
+  from the far one. **Not heard by a person**: the WAVs are `p2c/dry/` and
+  `p2c/renders/after/call_*.wav`; if they sound synthetic, `lineCall` falls
+  back to the line-call beep by setting the voice off (the fallback is in
+  place). No voice, or the voice turned off: a pattern per call so the event
+  is still heard (a score: the mic's click and one soft E5; a let: D6 twice; a
+  game G5-E5; a set C5-E5-G5; the match the arpeggio; Out / Fault the beep).
+- **6. Small feel items.** Easy's float: a soft rising tone from the toss
+  (440 → 660 Hz, `chime.rise`), cut on the frame the ball lights up, where
+  the "now" tick, its 30 ms haptic and the green already are (tested: the
+  same presenter frame). A two-note sting on the UI bus at each point of a
+  match you play (won: a rising third; lost: a falling minor third; a game: a
+  fifth; a set: an octave; the match: an octave and a fifth), 15-20 dB under
+  your hit. The end of the match: the ovation above (no handshake hook is
+  exposed by the characters yet: not blocked on it). The menu: one soft family
+  (hover tick 0.1, select 0.22, back and toggle 0.18 on the UI bus; a setting's
+  row toggles, a page selects, B / Y goes back).
+- **Budgets** (measured): draws +1 while an effect is alive (the impactFx
+  quad batch; the hit flash was there before); triangles +64 at most (32
+  quads); programs +1 (impactFx, in `presenter.drillObjects`, compiled by
+  warmGPU: 30 programs before and after a run of effects in the page, none
+  linked); textures none. Audio: HRTF panners still 6; +5 static nodes (the
+  menu fade's gain; the judges' gain, air filter, panner and send), per event
+  a source and a pooled gain (your own hit 2-5 sources, one voice), the graph
+  constant over 10 simulated minutes (`test/polishFeel.test.js`); synthesis
+  +170 ms in idle slices (+14 ms of it before Enter VR: the contact layers,
+  the chimes, the menu sounds). Mixes: worst case (a 58 m/s serve, its
+  bounce, the match ovation, the chime, a shout, a gasp, the sting) -4.5 dBFS
+  peak, -4.1 dBTP; stress (six serves, two applauses, the post, the chime,
+  two shouts) -3.3 dBFS: the limiter and the -1 dBFS ceiling unchanged and
+  never reached.
+- **Tests**: `test/polishFeel.test.js` (24: the rule and each of its
+  conditions, the card and its fit, the population (who is and is not
+  offered), both answers and doing nothing, the session-only opponent, the
+  strong suggestion, the layered contact and the layers' character, the
+  haptic frame and the squash, the effects (one draw, < 0.4 s, the chalk, the
+  tier), the reaction per point type, never the same pattern twice, the
+  living murmur, the tension / deep hush / ducking / menu fade, the umpire's
+  words, the shouts from the chairs, the patterns with no voice, the shouts'
+  voicing, the float on one frame and the stings, the menu sounds, the graph
+  over 10 minutes and the limiter, a contact never dropped, the remembered
+  voice); `test/audio.test.js` (a let is the double note, a score has its
+  note, the voice off is a pattern, your own hit counted with its layers);
+  `test/perfRound9.test.js` (the tier's `impactFx`); `test/venueCrowd.test.js`
+  (`impactFx.js`: one material). `test/assist.test.js` fingerprints untouched.
+- **What still feels weak**: on Easy even the Club opponent wins nothing
+  from a skilled player in a first match (Easy lands every contact in): the
+  offer makes the match longer and the rallies real (2 → 3.7 min), not
+  close; the shouts and the formant fan are measured to target formants and
+  pitch but nobody has listened to them; the crowd's one-off people are 3-4
+  variants per kind; the umpire still speaks through speechSynthesis outside
+  WebAudio (no room on the voice itself, only the PA bed under it).

@@ -161,6 +161,43 @@ test('1. the end card: "You look comfortable" with the two ways on (the trigger:
   assert.equal(practise.key, 'Let’s practise a few more first', 'never over a lesson that needs practice');
 });
 
+// (the round 9 text-size check's fake measure: 0.55 em a character; nothing squeezed under 80 %, nothing over the footer)
+test('1. the offer card fits the lesson panel (both hands, every next): no line condensed under 80 %, nothing over its choices', async () => {
+  const { fakeContext2D } = await import('./helpers/fakeDom.js');
+  for (const hand of ['right', 'left']) {
+    for (const next of ['your match against Beginner · Pemberton', '']) {
+      const ctx = fakeContext2D();
+      const log = [];
+      const g = new Proxy(ctx, {
+        get(t, k) {
+          if (k === 'fillText') {
+            return (text, x, y, maxW) => {
+              const px = Number(/(\d+(?:\.\d+)?)px/.exec(t.font)[1]);
+              const tw = String(text).length * px * 0.55;
+              log.push({ text: String(text), k: maxW !== undefined && tw > maxW ? maxW / tw : 1 });
+            };
+          }
+          return t[k];
+        },
+        set(t, k, v) {
+          t[k] = v;
+          return true;
+        },
+      });
+      const canvas = { width: 768, height: 464, style: {}, getContext: () => g, addEventListener() {}, toDataURL: () => '' };
+      const w = new Warmup({ canvas, actions: { firstMatchOffer: () => ({ level: 'club', label: 'Club' }) } });
+      w.start({ hand, assist: 'easy', lesson: 'easy', next, firstSession: true });
+      w._go(w.steps.indexOf('done'));
+      assert.ok(w.offer);
+      log.length = 0;
+      w._paint();
+      assert.ok(log.some((l) => l.text === 'Trigger: play the Club opponent'));
+      for (const l of log) assert.ok(l.k >= 0.8, `"${l.text}" condensed to ${l.k.toFixed(2)}`);
+      assert.ok(w.lastBottom <= WARMUP.canvas.h - 62 - (36 + WARMUP.font.choice / 2) + 1, `text to ${w.lastBottom}`);
+    }
+  }
+});
+
 const OFFER = (rec) => (firstMatchComfortable(rec) ? { level: FIRST_MATCH.level, label: FIRST_MATCH.label } : null);
 
 test('1. the population: offered to the skilled cells, never to a struggling one (the lesson only)', () => {
@@ -812,4 +849,38 @@ test('6. a contact is never dropped: with every ball voice busy with other sound
   assert.equal(into.size, 1, 'one voice');
   assert.ok(a.stats.steals >= 1);
   assert.ok(sourcesSince(a, n0).length > src.length, 'the bounce too');
+});
+
+test('5. the umpire\'s voice is chosen once and remembered; character and novelty voices never', async () => {
+  const { pickVoice, VOICE_STORAGE } = await import('../src/audio/speech.js');
+  const V = (name, lang, localService = true) => ({ name, lang, localService });
+  assert.equal(pickVoice([V('Rocko (English (UK))', 'en-GB'), V('Samantha', 'en-US')]).name, 'Samantha', 'a character voice loses to a plain one');
+  assert.equal(pickVoice([V('Grandma (English (US))', 'en-US'), V('Karen', 'en-AU')]).name, 'Karen');
+  const store = new Map();
+  const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) };
+  let voices = [V('Daniel', 'en-GB'), V('Samantha', 'en-US')];
+  const synth = { speaking: false, pending: false, getVoices: () => voices, speak() {}, cancel() {}, addEventListener() {} };
+  class U {
+    constructor(t) {
+      this.text = t;
+    }
+  }
+  const a = new UmpireVoice({ synth, Utterance: U, storage });
+  a._refreshVoice();
+  assert.equal(a.voice.name, 'Daniel');
+  assert.equal(store.get(VOICE_STORAGE), 'Daniel');
+  // a later session whose list ranks another voice first keeps the one chosen
+  voices = [V('Serena (Enhanced)', 'en-GB'), V('Daniel', 'en-GB')];
+  const b = new UmpireVoice({ synth, Utterance: U, storage });
+  b._refreshVoice();
+  assert.equal(b.voice.name, 'Daniel', 'the same umpire');
+  // gone from the list: the best again, remembered
+  voices = [V('Serena (Enhanced)', 'en-GB')];
+  const c = new UmpireVoice({ synth, Utterance: U, storage });
+  c._refreshVoice();
+  assert.equal(c.voice.name, 'Serena (Enhanced)');
+  assert.equal(store.get(VOICE_STORAGE), 'Serena (Enhanced)');
+  // the delivery is fixed
+  assert.equal(c.rate, 0.9);
+  assert.equal(c.pitch, 0.92);
 });

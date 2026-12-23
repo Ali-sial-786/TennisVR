@@ -50,7 +50,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
   const closing = 242 * 284 + (hi.count - 242) * CROWD_TRIS.full;
   const now = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
   assert.ok(now - closing <= 25000, `+${now - closing} triangles`);
-  assert.ok(n.count > 140 && n.count < 200, `${n.count} people near you`);
+  assert.ok(n.count > 110 && n.count < 200, `${n.count} people near you`);
   // the same parts (offset by NEAR_PART) and body groups as the full figure, plus its own geometry:
   // 9 bare arms, 10 sunglasses, 11 a cup, 12 a jacket's collar; arms in two segments
   const info = n.geometry.attributes.cInfo;
@@ -81,7 +81,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
     return k;
   };
   assert.ok(count((i) => pose.getZ(i) === POSE.chin) >= 5, 'hands to the chin');
-  assert.ok(count((i) => pose.getZ(i) === POSE.drink) >= 5, 'drinks');
+  assert.ok(count((i) => pose.getZ(i) === POSE.drink) >= 3, 'drinks');
   assert.ok(count((i) => v.getZ(i) & TRAIT.jacket) >= 5, 'jackets');
   assert.ok(count((i) => v.getZ(i) & TRAIT.sunglasses) >= 5, 'sunglasses (geometry up close)');
 });

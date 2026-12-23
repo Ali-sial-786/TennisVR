@@ -172,7 +172,7 @@ const STING_GAIN = Object.freeze({ won: 0.2, lost: 0.13, game: 0.24, set: 0.28, 
 // `hardSpan` later) clean hit, the crack at `crack`. A mishit keeps the
 // frame's clank (and its new short ring) alone: you hear at once which it was.
 // Levels set from offline renders (docs/dev/STATUS.md "Polish pass 2").
-export const OWN_HIT = Object.freeze({ thock: 0.22, crack: 0.6, flatSpin: 160, hardFrom: 24, hardSpan: 14 });
+export const OWN_HIT = Object.freeze({ thock: 0.22, crack: 0.6, flatSpin: 160, hardFrom: 24, hardSpan: 14, bodyLag: 0.0012 });
 // (polish pass 2) the line judges' shouts: level on the umpire bus (from the judge's chair, through an
 // equal-power spatial voice, never an HRTF one)
 export const SHOUT = Object.freeze({ gain: 1.2, headY: 1.25, send: 0.15 }); // (send: x roomSend(distance), the judge's room)
@@ -677,7 +677,7 @@ export class GameAudio {
       const clean = (qual === 'sweet' ? 1 : qual === 'strings' ? 0.55 : 0) * (1 - 0.6 * off) * (rescued ? 0.35 : 1) * (volley ? 0.8 : 1);
       if (clean > 0.05) {
         const th = this._pick(`hit.thock.${energy < 0.5 ? 0 : 1}`);
-        if (th) this._play(th, t + lead, gain * OWN_HIT.thock * clean * (0.55 + 0.45 * energy), 1 + 0.02 * r.sym(), out);
+        if (th) this._play(th, t + lead + OWN_HIT.bodyLag, gain * OWN_HIT.thock * clean * (0.55 + 0.45 * energy), 1 + 0.02 * r.sym(), out); // (just behind the pop's transient: the attack stays sharp)
       }
       const flat = qual === 'sweet' && !rescued ? clamp((speed - OWN_HIT.hardFrom) / OWN_HIT.hardSpan, 0, 1) * clamp(1 - spin / OWN_HIT.flatSpin, 0, 1) * (1 - off) : 0;
       if (flat > 0.1) {
@@ -895,7 +895,7 @@ export class GameAudio {
   // while the murmur is not hushed. A parameter move, nothing built.
   tension(level) {
     if (!this.ctx || !this._hushed) return;
-    const t = this.ctx.currentTime;
+    const t = Math.max(0, this._now());
     const k = clamp(num(level, 0), 0, 1);
     const target = this._hushed + (HUSH.tense - this._hushed) * k;
     if (Math.abs(target - this._tension) < 0.01) return;
@@ -908,7 +908,7 @@ export class GameAudio {
   menuAmbience(open) {
     if (!this.ctx || !this.crowdMenu || this._menuOpen === !!open) return;
     this._menuOpen = !!open;
-    this.crowdMenu.gain.setTargetAtTime(open ? MENU_DUCK : 1, this.ctx.currentTime, open ? 0.25 : 0.4);
+    this.crowdMenu.gain.setTargetAtTime(open ? MENU_DUCK : 1, Math.max(0, this._now()), open ? 0.25 : 0.4);
   }
 
   // (polish pass 2) A crowd plan (crowdDirector.js): each layer a buffer of

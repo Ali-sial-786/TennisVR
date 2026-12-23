@@ -10,8 +10,9 @@
 //   &size=320 (tile px)  &cols=4  &trail=0 (hide racket-head path)
 //   &t0=-0.3     start the stroke late (rushed) at this time
 //   &racket=real use createRacketMesh() from src/racket/racketModel.js
-//   &close=hit|off|head|feet|waist  close-up camera on that part (&dist=0.7 m)
-//   &kit=white|red  alternative colour sets (opponent / near-side AI)
+//   &close=hit|off|head|feet|waist|shoulder|shoulderOff  close-up camera on that part (&dist=0.7 m)
+//   &kit=white|red|far|near  alternative colour sets (far / near: the game's players)
+//   &ppd=25  camera field of view for that many pixels per degree (Quest 3: ~25)
 //   round 6 (between points, src/ai/aiPlayer.js ROUTINE / REACT / EXERTION):
 //   &react=fist|racketUp|quiet|apology|crowd (celebrate) or
 //          slump|lookUp|strings|knees|armsOut|swipe (dejected): the reaction
@@ -59,6 +60,9 @@ if (q.get('racket') === 'real') {
 const KITS = {
   white: { shirt: 0xf4f4f2, shorts: 0x1c2a4a, cap: 0x1c2a4a, wristband: 0x1c2a4a, shoeAccent: 0x1c2a4a, skin: 0xb98463, hair: 0x1d1612, racket: 0xc23b2a },
   red: { shirt: 0xc8202a, shorts: 0x18181c, cap: 0xf4f4f2, wristband: 0x18181c, socks: 0x18181c, shoes: 0x202024, sole: 0xe8e8e8, skin: 0x8d5a3c, hair: 0x120c08 },
+  // (polish pass 2) the game's two players (src/game/presenter.js FAR_KIT / NEAR_KIT)
+  far: { shirt: 0xe4553f, shorts: 0x23262e, skin: 0xc68a62, hair: 0x2b1d14, shoes: 0xf2f2f2, cap: 0xf4f1ea, racket: 0x202227 },
+  near: { shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin: 0xe0b08a, hair: 0x6b4a2b, shoes: 0xf6f6f6, racket: 0x1a1c20 },
 };
 const kit = KITS[q.get('kit')] || {};
 const closeQ = q.get('close');
@@ -128,6 +132,11 @@ function setCamera(name, focus, body) {
     camera.position.copy(t).addScaledVector(dir, distQ);
     camera.lookAt(t);
   }
+  // &ppd=25: the headset's pixel density (degrees of view per tile)
+  if (q.get('ppd')) {
+    camera.fov = Number(q.get('w') || 640) / Number(q.get('ppd'));
+    camera.updateProjectionMatrix();
+  }
 }
 
 function closeTarget(body, part) {
@@ -140,6 +149,9 @@ function closeTarget(body, part) {
   if (part === 'feet') return w(13).lerp(w(16), 0.5).setY(0.1);
   if (part === 'waist') return w(1);
   if (part === 'hands') return w(7).lerp(w(10), 0.5);
+  // (polish pass 2) the shoulders: hitting / off
+  if (part === 'shoulder') return w(5);
+  if (part === 'shoulderOff') return w(8);
   return w(2);
 }
 

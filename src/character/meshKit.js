@@ -158,7 +158,8 @@ export function lathe(B, rings, segs, map, skin, e = 2, colorFn = null) {
 // opts: sx/sz cross-section scale, sx1/sz1 for the far end cap, zc, color0 /
 // color1 for the caps, tone (default 0.12): colour follows the radius a
 // little (bulges lighter, narrow parts darker) so limbs read as muscle, not
-// uniform tubes; colorFn(ring, theta) paints per vertex (stripes).
+// uniform tubes; colorFn(ring, theta) paints per vertex (stripes); sy0
+// squashes the start cap along the limb (an oblate dome).
 export function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings = 4, opts = {}) {
   const rings = [];
   const sx = opts.sx ?? 1;
@@ -171,7 +172,7 @@ export function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings =
   for (let k = 0; k <= capRings; k++) {
     const a = -Math.PI / 2 + (k / capRings) * (Math.PI / 2);
     const r = r0 * Math.cos(a);
-    rings.push({ y: r0 * Math.sin(a), rx: r * sx, rz: r * sz, zc, color: opts.color0 ?? color, r: r0, m: mo(opts.color0 ?? color) });
+    rings.push({ y: r0 * Math.sin(a) * (opts.sy0 ?? 1), rx: r * sx, rz: r * sz, zc, color: opts.color0 ?? color, r: r0, m: mo(opts.color0 ?? color) });
   }
   for (const m of mids) rings.push({ y: m[0], rx: m[1] * (m[3] ?? sx), rz: m[1] * (m[4] ?? sz), zc: m[5] ?? zc, color: m[2] ?? color, r: m[1], m: mo(m[2] ?? color) });
   for (let k = 0; k <= capRings; k++) {

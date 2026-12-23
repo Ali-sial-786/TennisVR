@@ -315,3 +315,15 @@ test('third round: the ball kids\' shadows are in the shadow draw, not baked: th
   };
   assert.ok(at(-2).scale.z > 1.8 && at(6).scale.z < 1.1 && at(6).material.opacity < at(-2).material.opacity);
 });
+
+test('third round: at golden hour the people on the court are in the shade painted on it (per vertex, golden hour only)', async () => {
+  const { COURT_SHADE } = await import('../src/world/stadium.js');
+  const V = SESSIONS.golden.venue.lift;
+  // their shade's light: well under the stands', still over the bare sky's
+  for (let c = 0; c < 3; c++) assert.ok(COURT_SHADE[c] < 0.6 && COURT_SHADE[c] * V[c] > 1.5, `${c}`);
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../src/world/stadium.js', import.meta.url), 'utf8');
+  const at = src.indexOf('if (uTod.y > 0.0 && vSun <= 1.0');
+  assert.ok(at > src.indexOf('vSun = clamp(vSun + uRigT[rigK].w'), 'after a running kid\'s own sun');
+  assert.ok(at < src.indexOf('shader.fragmentShader', at), 'in the vertex shader');
+});

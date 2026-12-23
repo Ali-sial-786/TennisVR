@@ -700,8 +700,9 @@ export const FEEDING = Object.freeze({
 // nearer the lines (`wide` < 0), more often to the open court once you are
 // pulled out of the middle (`open`, `openX`: from |x| that much nearer the
 // middle), more attacks of a comfortable ball (`sitter`, `attack` m nearer
-// the lines) and more pace and depth when they have time (`risk`); Club hits
-// a fifth harder, Pro and Legend no harder than their own level or a little.
+// the lines) and more pace and depth when they have time (`risk`); Club swings
+// harder (audit pass, when your own hard swing became a harder ball: 1.42 x; its rally balls 76 / 110 / 134
+// km/h at p10 / p50 / p90 stay under Pro's 82 / 127 / 154), Pro and Legend as their own level or a little more.
 // Their legs, reach and reactions are the level's own, untouched.
 export const EASY_LADDER = Object.freeze({
   club: Object.freeze({ err: 0.63, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: -0.55, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0.5, attack: -0.3 }),

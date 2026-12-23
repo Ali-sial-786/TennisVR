@@ -34,7 +34,7 @@ import {
   OFFICIAL,
   inSightBlock,
 } from './layout.js';
-import { SIDES, sunFactor, underRoof } from './sunlight.js';
+import { SIDES, sunFactor, underRoof, SHADOW_LEVEL } from './sunlight.js';
 import { REGION, uvRect, uvSub, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
@@ -1261,6 +1261,9 @@ if (vGloss > 0.0) {
 // The session's light on the venue (see createVenueMaterial): the direct
 // factor is the baked sun's (vSun) unless a session is on, so at Day the
 // shader computes exactly what it did.
+// (third round) golden hour's shade on the people and the furniture on the court, of the stands' own: about the
+// light the ground around them has (three times as much made them glow in it)
+export const COURT_SHADE = Object.freeze([0.35, 0.41, 0.49]);
 const VENUE_TOD_LIGHT = /* glsl */ `
 float todSunF = vSun > 1.0 ? 0.0 : vSun;
 if (todOn()) todSunF = vSun > 1.0 ? 0.0 : todDirect(vSun, vTodP);
@@ -1329,6 +1332,8 @@ uniform vec4 uRigT[RIG_N];
 uniform vec4 uRigL[RIG_N];
 #endif
 varying float vSun;
+uniform vec4 uTod;
+uniform vec4 uTodPlane;
 varying vec3 vTodP;
 varying float vHaze;
 varying vec3 vFaceP;
@@ -1422,7 +1427,16 @@ vSun = abs(aSun);
 #ifndef RIG_STATIC
 if (rigK >= 0 && uRigT[rigK].w != 0.0) vSun = clamp(vSun + uRigT[rigK].w, 0.14, 1.0); // (a kid running into the stand's shade, or out of it)
 #endif
-vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+// golden hour, whatever stands on the court (inside the walls, below their top): the stand's shade is painted on the
+// ground there under the session's half-space (court.js), so it is on the people too, who glowed in it. The
+// place the pixel tests is lowered to where the half-space gives at most the baked share: nothing per pixel.
+if (uTod.y > 0.0 && vSun <= 1.0 && vTodP.y < ${WALL.height.toFixed(2)} && abs(vTodP.x) < ${(WALL.x - 0.02).toFixed(3)} && abs(vTodP.z) < ${(WALL.z - 0.02).toFixed(3)}) {
+  float todH = uTodPlane.z * (uTodPlane.x * vTodP.x + uTodPlane.y * vTodP.z - uTodPlane.w);
+  vTodP.y = min(vTodP.y, todH + ((vSun - ${SHADOW_LEVEL.toFixed(2)}) / ${(1 - SHADOW_LEVEL).toFixed(2)} - 0.5) / 1.43);
+  // and there they have the ground's shade, not the stands' (uShadeLift is for faces across the court)
+  vColor.rgb *= mix(vec3(${COURT_SHADE.join(', ')}), vec3(1.0), clamp(0.5 + (vTodP.y - todH) * 1.43, 0.0, 1.0));
+}`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
     shader.fragmentShader = shader.fragmentShader
@@ -1432,7 +1446,7 @@ vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       .replace('#include <aomap_fragment>', VENUE_TOD_LIGHT + VENUE_GLOSS + '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v10-static' : 'tennis-venue-v10');
+  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v11-static' : 'tennis-venue-v11');
   mat.userData.textures = [atlas];
   // (round 9 final) the officials as statues: the program without the five rig arrays (85 uniform
   // vectors), when the rigged one fails to link on a device (main.js checkVenueShader, venueLinked)

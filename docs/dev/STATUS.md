@@ -2667,6 +2667,9 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
 - **Net** (`net.js` `NET_FADE`): a blended grid, a soft weave under a pixel and
   an even dark veil from 0.2 px a cord (`NET_VEIL`); no alpha-to-coverage, no dither.
 - **Golden lines** (`court.js` `GOLDEN_LINE`): neutral-warm in the shade.
+- **Golden hour, people on the court** (`stadium.js` `COURT_SHADE`): the shade the
+  court has there (the stand's baked one under the session's), at the ground's
+  level instead of the stands' lift; per vertex, golden hour only.
 
 | measured | second round | third round |
 |---|---|---|

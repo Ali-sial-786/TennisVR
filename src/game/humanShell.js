@@ -240,8 +240,7 @@ export const AUTO_MOVE = Object.freeze({
 //     blinkOut + blinkIn (+ a frame) <= 120 ms, never while your own swing
 //     is on (the racket faster than AUTO_MOVE.holdSwing relative to you);
 //     when it may not blink (late, swinging, a second time), it glides;
-//   - no recovery after your shot (a slow glide back would carry you while
-//     you watch your own ball; the next ball's move places you anyway).
+//   - (until the audit pass, below: no recovery after your shot).
 // HumanShell.blinkGlide = 0 (tools) makes every move a blink, as before.
 // (closing fixes) The slow glide only when, at its own limits, it is there
 // `early` s before the ball (it was often late: more balls out of reach in a
@@ -281,8 +280,7 @@ export const AUTO_MOVE_HYBRID = Object.freeze({
 // (closing pass, docs/dev/reports/playability.md "Closing pass: the ladder")
 // Auto-move's blink against Club and up: it moves you at most `extra` m plus
 // `speed` m/s x the time the ball leaves (less `lead` s), measured from the
-// ready position you would have recovered to after your shot (the blink
-// style has no recovery): a quick player's run, not a teleport across the
+// ready position you would have recovered to after your shot: a quick player's run, not a teleport across the
 // court (it carried a novice 3.7 m in 0.84 s at the median against the
 // Legend, up to 11.6 m). A ball wide and fast enough is out of its reach, as
 // it is of the glide's. Against the Beginner: anywhere, as before.

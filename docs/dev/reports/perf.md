@@ -540,3 +540,22 @@ New: `tools/gpu-cost.mjs`, `tools/session-cost.mjs`, `tools/session-cost-page.js
 `src/game/game.js`, `humanShell.js`, `presenter.js`, `src/physics/ballSim.js`,
 `src/character/locomotion.js`; `tools/xr-emu.mjs` (`viewscale`),
 `tools/alloc-profile.mjs` (`--jit-warm`).
+
+## Browser or native app (decision, 2026-12-23)
+
+Decision: stay a WebXR page on GitHub Pages. Nothing here was measured on a headset.
+
+- The host does not affect the frame rate: the page downloads once, then all work is on the headset.
+- An installed (PWA) build uses the same rendering engine as Quest Browser (Meta's PWA docs): same
+  frame rate, plus an icon and quicker start.
+- The likely limit is pixels (docs above), and pixels cost the same chip the same time from a native app.
+  A native app is mainly cheaper per draw call and per line of logic; we make about 34 draws a frame
+  for both eyes.
+- App SpaceWarp (half rate, synthesised frames) exists for WebXR only behind a browser flag, and does not
+  work with translucent objects. In a game about judging a fast ball it is also a doubtful trade.
+- A native version is a rewrite of about 66,000 lines of JavaScript in another engine, cannot be tested here,
+  and would need developer mode or the store to install.
+
+Reopen this if a headset session report (GRAPHICS line) says **CPU-limited** at Balanced, or the game misses
+72 Hz at Performance with the view already at 0.8 and the report says GPU-limited. If Quest Browser enables
+space warp by default, or three's WebGLRenderer gains multiview, look at those first.

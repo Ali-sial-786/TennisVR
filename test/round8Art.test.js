@@ -218,7 +218,7 @@ test('players: the session shade behind todOn() (Day runs what it ran), the rim 
 
 // --- 5. the forearm -------------------------------------------------------------
 
-test('hands: a forearm fading out toward the elbow (vertex alpha through a screen dither), front faces only, < 4.5k triangles', () => {
+test('hands: a forearm fading out toward the elbow (vertex alpha, blended), front faces only, < 4.5k triangles', () => {
   for (const pose of ['grip', 'open']) {
     const m = createHandMesh('left', { pose }).userData.mesh;
     const g = m.geometry;
@@ -227,8 +227,11 @@ test('hands: a forearm fading out toward the elbow (vertex alpha through a scree
     assert.equal(m.material.side, THREE.FrontSide);
     const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
     m.material.onBeforeCompile(sh);
-    // (polish pass 2: through a fine noise, not the 4 x 4 Bayer grid that read as a stipple)
-    assert.ok(sh.fragmentShader.includes('vColor.a <= tvrNoise(gl_FragCoord.xy)) discard;'), 'the fade: a screen noise (works with MSAA off too)');
+    // (polish pass 2 review: blended, a real fade: the screen dither read as a stipple at arm's length)
+    assert.equal(m.material.transparent, true);
+    assert.equal(m.material.depthWrite, true, 'the hand itself still writes depth');
+    assert.ok(m.renderOrder > 11 && m.renderOrder < 898, 'after the blended things of the scene, before the interface');
+    assert.ok(sh.fragmentShader.includes('diffuseColor.a = vColor.a') && !/tvrDither|tvrNoise/.test(sh.fragmentShader));
     const c = g.getAttribute('color');
     let zero = 0;
     let part = 0;
@@ -252,10 +255,10 @@ test('night: the run-off darker, the windscreens darker, the banks reflected on 
   assert.ok(i > 0, 'behind the night switch');
   assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(pw', i) > i);
   assert.ok(/uniforms\.uNightSpec\.value = look\.nightSpec;/.test(src), 'per surface');
-  assert.ok(/tennis-ground-v6/.test(src), 'one program, a new key');
+  assert.ok(/tennis-ground-v7/.test(src), 'one program, a new key');
   assert.equal(SURFACE_LOOK.grass.nightSpec, 0);
   assert.ok(SURFACE_LOOK.clay.nightSpec < SURFACE_LOOK.hard.nightSpec * 0.25);
-  assert.ok(NIGHT.runOff >= 0.5 && NIGHT.runOff <= 0.75 && NIGHT.windscreen === 0.75);
+  assert.ok(NIGHT.runOff >= 0.5 && NIGHT.runOff <= 0.75 && NIGHT.windscreen >= 0.75 && NIGHT.windscreen < 1);
   // the windscreens: their surface colour, x NIGHT.windscreen only at night (world.js setSurface)
   assert.ok(/stadium\.windscreens\.material\.color\.set\(look\.windscreen\);\n\s*if \(session\.venue\.night\) stadium\.windscreens\.material\.color\.multiplyScalar\(NIGHT\.windscreen\)/.test(fs.readFileSync('src/world/world.js', 'utf8')));
   assert.equal(SESSIONS.day.venue.night, 0);

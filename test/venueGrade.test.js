@@ -149,11 +149,11 @@ test('furniture: real shapes within budget, lighter on the Performance venue, ou
     counts[lod] = tri.umpire + BENCHES.length * tri.bench + LINE_CHAIRS.length * tri.line;
     if (lod === 'high') {
       assert.ok(tri.umpire <= 1200, `umpire chair ${tri.umpire}`);
-      assert.ok(tri.bench <= 1250, `bench ${tri.bench}`);
+      assert.ok(tri.bench <= 1400, `bench ${tri.bench}`);
       assert.ok(tri.line <= 160, `line chair ${tri.line}`);
     }
   }
-  assert.ok(counts.high <= 5000, `all furniture ${counts.high}`);
+  assert.ok(counts.high <= 5300, `all furniture ${counts.high}`);
   assert.ok(counts.low <= counts.high * 0.5, `light venue ${counts.low} vs ${counts.high}`);
 });
 

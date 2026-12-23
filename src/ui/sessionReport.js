@@ -31,6 +31,13 @@
 // p95 frame CPU time) and the eye height moves to the end of the PADS row,
 // so FRAMES stays one menu line; without them both rows read as before.
 
+// Polish pass 2: the GRAPHICS line (graphicsText, from SessionStats.frameFacts)
+// answers "did it hold its frame rate, and what stopped it": the refresh rate
+// asked of the headset, the frames a second it really got, the share on time,
+// the worst 1 %, the longest, the tier and the viewport scale with the times
+// they changed, and whether the late frames were the GPU's or the JS's. The
+// eye buffer, the MSAA path and the foveation are the LAYER row.
+
 // Round 8: the player reads "Your session" (summary(): points won, serves
 // in, the longest rally, the fastest serve, clean hits, the frame rate in
 // words) and "Try: …"; the rows above, the code and the graphics line are
@@ -201,6 +208,24 @@ export function coachRow(n) {
 export function edgeRow(n) {
   if (!(n.coachEdge > 0) && !(n.coachEdgeOut > 0)) return null;
   return `COACH EDGE  ${(Math.round((n.coachEdge || 0) * 100) / 100).toString()} · aim help less · out/net ${n.coachEdgeOut || 0}`;
+}
+
+// "GRAPHICS  72 Hz · 71 fps · 98 % on time · worst 1 % 28 ms · longest 61 ms ·
+// Balanced · view 90 % (3:12) · GPU-limited". f: SessionStats.frameFacts() with
+// {hz, tier (the start's label), scale (now), changes: ['view 90 % 3:12', ...]}.
+export const LIMIT_WORDS = Object.freeze({ none: 'keeps up', GPU: 'GPU-limited', CPU: 'CPU-limited' });
+export function graphicsText(f) {
+  const parts = [`${Math.round(f.hz)} Hz`];
+  if (f.fps === null) parts.push('no frames counted yet');
+  else {
+    // (99.6 % reads 99, never a rounded-up 100)
+    parts.push(`${Math.round(f.fps)} fps`, `${Math.floor(f.onTime + 1e-9)} % on time`, `worst 1 % ${Math.round(f.worst)} ms`, `longest ${Math.round(f.longest)} ms`);
+  }
+  parts.push(f.tier || '–');
+  if (f.changes && f.changes.length) parts.push(`then ${f.changes.map((c) => c.replace(/ (\d+:\d\d)$/, ' ($1)')).join(', ')}`);
+  else parts.push(`view ${Math.round((f.scale ?? 1) * 100)} %`);
+  if (f.limit) parts.push(LIMIT_WORDS[f.limit]);
+  return `GRAPHICS  ${parts.join(' · ')}`;
 }
 
 const clip = (s, n = ROW_CHARS) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);

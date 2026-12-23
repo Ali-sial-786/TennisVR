@@ -357,6 +357,7 @@ export class HumanShell {
     this.autoMoving = false; // Auto-move carried you this frame
     this._autoArrivedN = 0; // carries that arrived before the ball / late (the coach reads them: inp.autoArrived)
     this._autoLateN = 0;
+    this.sprintLegs = false; // the robot's legs (setSprintLegs)
     this.blinked = false; // a blink moved you this frame
     this.floorAdjusted = 0; // m the last spawn lifted a standing player whose floor looked wrong (0: none)
     this.floorOff = 0; // (round 8) m your standing eye height has been off the measured one (0: not flagged)
@@ -397,6 +398,9 @@ export class HumanShell {
       carried: false, // Auto-move moved you this frame
       frameDt: 0, // (round 8) s between this frame and the last, as the headset timed them (RacketRig: the hand's real motion)
       blinking: false, // (round 8) an Auto-move blink is on its way (the "swing now" cue waits for it: presenter.js)
+      racketEmulated: false, // (set in update(); here so the object keeps one shape)
+      autoArrived: undefined,
+      autoLate: undefined,
     };
     this._racketW = makePose();
     this._offW = makePose();

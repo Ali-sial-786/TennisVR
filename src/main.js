@@ -13,12 +13,15 @@
 // ?nopanel (handled by index.html).
 // Headset tuning: ?fbscale=1.2 (framebuffer scale, 0.5-1.5), ?hz=90 (target
 // refresh rate if the headset offers it: 72 / 80 / 90 / 120), ?foveation=1,
-// ?quality=low|high (venue detail). Each one pins that value over the
-// graphics tier.
+// ?quality=low|high (venue detail), ?viewscale=0.8 (the drawn share of the
+// eye buffer, 0.5-1). Each one pins that value over the graphics tier.
 //
 // Graphics (settings.graphics, tiers in src/app/perfGovernor.js): 'auto'
 // starts each session at the tier stored for this device ('tennisvr.perf')
-// and the frame-rate governor steps it down when frames come late. A step
+// and the frame-rate governor answers late frames: first with a smaller
+// viewport in the same eye buffer (1 -> 0.9 -> 0.8, src/app/viewScale.js:
+// the pixels at once, no new layer; back up slowly, between points), then
+// with a step down. A step
 // lowers the refresh rate (updateTargetFrameRate) and raises the fixed
 // foveation at once; the framebuffer scale (three reads it only in
 // setSession) and the venue detail (rebuilding the world costs a few hundred
@@ -80,7 +83,7 @@ import { XRInput, HAPTIC } from './player/xrInput.js';
 import { ControllerWatch, PauseHold } from './player/controllerWatch.js';
 import { ContactSpeedLog } from './racket/racketRig.js';
 import { Vignette, FadeScreen, RoomMarker, vignetteCap } from './player/comfort.js';
-import { alignTrims, measurePlayer } from './player/racketSetup.js';
+import { RollCheck, alignTrims, measurePlayer } from './player/racketSetup.js';
 import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE, ASSIST_NOTICE } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE, AIM_REDUCED } from './ui/pauseMenu.js';
@@ -88,12 +91,15 @@ import { scoreStatus } from './ui/scoreCall.js';
 import { SessionMode, keepsBests } from './app/sessionChoices.js';
 import { OkButton, swallowMenuPress } from './app/okButton.js';
 import { Warmup, WARMUP_STORAGE, lessonFor, lessonSeen, lessonDue, markLessonSeen } from './ui/tutorial.js';
-import { buildReport } from './ui/sessionReport.js';
+import { buildReport, graphicsText } from './ui/sessionReport.js';
 import { diag } from './game/diag.js';
 import { SessionStats } from './app/sessionStats.js';
 import { ErrorLog, runFrame, ERROR_RESTART, ERROR_CAPTION } from './app/frameGuard.js';
 import { VisibilityPause, READY_S } from './app/visibility.js';
-import { frameStart, frameEnd, viewerPoseStats } from './app/viewerPoseShare.js';
+import { frameStart, frameEnd, viewerPoseStats, setPoseHook } from './app/viewerPoseShare.js';
+import { settleShapes } from './core/shape.js';
+import { ViewScale } from './app/viewScale.js';
+import { JitWarm, JIT_WARM } from './app/jitWarm.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { COACH, FIRST_MATCH, firstMatchComfortable } from './game/coach.js';
@@ -129,6 +135,9 @@ import {
   msaaPlan,
   MSAA_MODES,
   tierFx,
+  earnedTier,
+  recordQuality,
+  VIEW_SCALE,
 } from './app/perfGovernor.js';
 
 const params = new URLSearchParams(location.search);
@@ -148,6 +157,7 @@ const PERF_OVERRIDES = Object.freeze({
   fbScale: numParam('fbscale', 0.5, 1.5),
   foveation: numParam('foveation', 0, 1),
   venue: params.has('quality') ? (params.get('quality') === 'low' ? 'low' : 'high') : null,
+  viewScale: numParam('viewscale', 0.5, 1),
 });
 // a hand-tuned run says nothing about what the device holds: don't store it
 const PERF_PINNED = Object.values(PERF_OVERRIDES).some((v) => v !== null);
@@ -208,8 +218,12 @@ function pickXrTier(rates) {
   return { index: start.index, start };
 }
 const firstPick = pickXrTier(null);
-const xrGov = new PerfGovernor({ tiers: XR_TIERS, tier: firstPick.index, auto: settings.graphics === 'auto', ...XR_GOVERNOR });
-const currentXrTier = () => effectiveTier(xrGov.tier, PERF_OVERRIDES);
+const xrGov = new PerfGovernor({ tiers: XR_TIERS, tier: firstPick.index, auto: settings.graphics === 'auto', scales: VIEW_SCALE, ...XR_GOVERNOR });
+let qualityLevel = perfState.quality; // what Quality draws on this headset (QUALITY_LEVELS; read at a session's start)
+const currentXrTier = () => effectiveTier(earnedTier(xrGov.tier, qualityLevel), PERF_OVERRIDES);
+// the drawn share of the eye buffer (WebXR dynamic viewport scaling): asked for as three gets each frame's pose
+const viewScale = new ViewScale();
+setPoseHook((pose) => viewScale.request(pose));
 const DESK_TIERS = desktopTiers(typeof window !== 'undefined' ? window.devicePixelRatio : 1);
 const deskGov = new PerfGovernor({ tiers: DESK_TIERS, tier: desktopTierFor(settings.graphics, DESK_TIERS), auto: settings.graphics === 'auto', ...DESKTOP_GOVERNOR });
 let pixelRatio = deskGov.tier.pixelRatio;
@@ -270,6 +284,7 @@ presenter.onDrillBest = (best) => {
   if (keepsBests(mode, renderer.xr.isPresenting)) saveJSON(DRILL_BEST_KEY, best);
 };
 presenter.renderer = renderer; // the line-call replay renders its view into its own small target
+presenter.speedBoard.renderer = renderer; // (in bands too: src/ui/speedBoard.js)
 presenter.scoreboard.renderer = renderer; // a repaint goes up in bands, between points (src/ui/scoreboard.js)
 applyTimeExtras(); // the time of day's ball, shadows and boards (the world has its light already)
 await bootStep('presenter', 80);
@@ -294,6 +309,8 @@ function placeCalloutEye(cam, ahead, down) {
 // The human shells: one on the camera rig (headset / fake XR), one on a
 // detached rig for the desktop robot.
 const xrShell = new HumanShell(rig, { settings, fade });
+settleShapes(presenter); // (every field in its final form before anything is compiled for it: core/shape.js)
+settleShapes(xrShell);
 const scoreBug = new ScoreBug();
 const robotRig = new THREE.Group();
 const robotShell = new HumanShell(robotRig, { settings });
@@ -323,7 +340,8 @@ const REPORT_STORAGE = 'tennisvr.lastReport';
 function sessionReport() {
   sessionStats.flush(errors, xrShell.floorAdjusted);
   const r = buildReport(diag.snapshot());
-  r.gfx = graphicsLine(); // (the Details' last line, as on the landing page)
+  r.gfx = graphicsLine(); // (the Details' last lines, as on the landing page)
+  r.rows.push(layerLine());
   // (round 9 final) the match stats the end screen leaves out (at most 8 rows there): on the Details
   if (presenter && presenter.match && game && game.mode === 'match' && presenter.match.near.points + presenter.match.far.points > 0) r.rows.push(...moreStatsRows(presenter.match.rows()));
   return r;
@@ -535,6 +553,15 @@ const lessonsThisLoad = new Set();
 // The lesson ended: 'done' (all the way), 'skipped' (End warm-up) or
 // 'exit' (the session ended). The game goes back to your mode.
 function onWarmupEnd(reason) {
+  // (polish pass 2) the Align card: the game goes on where it stood; the trigger opens the menu on the existing Align page
+  if (warmup.alignOffer) {
+    diag.set('racket.alignOffer', warmup.choice === 'align' ? 'taken' : 'not now');
+    if (reason === 'done' && warmup.choice === 'align') {
+      openMenu();
+      pause.go('align');
+    }
+    return;
+  }
   presenter.introEnabled = true;
   presenter.hintsEnabled = true;
   presenter.handsHidden = false;
@@ -596,6 +623,7 @@ function shouldWarmup() {
 
 function openMenu() {
   if (menu.isOpen) return;
+  if (warmup.active && warmup.alignOffer) warmup.stop('menu'); // (polish pass 2: B / Y over the Align card: not now)
   presenter.keepCardForLater(); // the match summary comes back when the menu closes
   presenter.callout.clear(); // the toast would draw over the panel
   if (fade.blinking) fade.set(0); // (round 8 integration) the fade's overlay is drawn over the menu: a blink never darkens it
@@ -868,6 +896,7 @@ function newPlayer() {
     /* storage blocked */
   }
   alignOffered = false;
+  rollCheck.reset();
   holdNoticeShown = false;
   floorOffNoted = false;
   if (game) {
@@ -935,6 +964,7 @@ function captureAlignment(racketHand) {
   if (DEBUG) window.__tvr.lastAlign = r;
   pause.go('racket');
   markAlignOffered(); // (round 8: the player found Align: the hint is never needed)
+  rollCheck.reset();
   if (!r.ok) {
     pause.setNote(r.reason, 'danger');
     return;
@@ -1087,6 +1117,8 @@ let pendingRate = null; // (round 8) a step's refresh rate, applied between poin
 let msaa = null; // (round 8) this session's MSAA plan (perfGovernor.js msaaPlan; set as three makes the layer)
 let xrLayer = null; // what three built for this session (readXrLayer), read at its first frame
 let perfFrames = 0;
+let viewWaitFrom = -1; // the timestamp a smaller viewport was first wanted in a rally (VIEW_SCALE.maxWait)
+let lastCpuMs = 0; // the last XR frame's own JS time (ms): what made the interval that follows it
 let perfNotice = false; // a step happened: tell the player once, between points
 
 function readRates(session) {
@@ -1125,8 +1157,14 @@ function prepareSession(session) {
   xrBase = { ...perfState };
   xrStart = pick.start;
   xrGov.auto = settings.graphics === 'auto';
+  qualityLevel = perfState.quality;
   xrGov.setTier(pick.index);
   xrGov.startSession();
+  xrGov.setCanScale(PERF_OVERRIDES.viewScale === null); // (until a request turns out to do nothing)
+  viewScale.reset();
+  if (PERF_OVERRIDES.viewScale !== null) viewScale.set(PERF_OVERRIDES.viewScale);
+  viewWaitFrom = -1;
+  lastCpuMs = 0;
   perfFrames = 0;
   pendingFoveation = null;
   pendingRate = null;
@@ -1159,7 +1197,7 @@ function prepareSession(session) {
         try {
           const gl = renderer.getContext();
           const attr = gl.getContextAttributes ? gl.getContextAttributes() : null;
-          const info = { projection: true, samples: attr && attr.antialias ? 4 : 0, ignoreDepthValues: layer.ignoreDepthValues, rtt: renderer.extensions.has('WEBGL_multisampled_render_to_texture') };
+          const info = { projection: true, samples: attr && attr.antialias ? currentXrTier().msaa || 4 : 0, ignoreDepthValues: layer.ignoreDepthValues, rtt: renderer.extensions.has('WEBGL_multisampled_render_to_texture') };
           msaa = msaaPlan(info, MSAA_MODE);
           msaa.layerIgnoresDepth = layer.ignoreDepthValues;
           if (msaa.stripDepth && init && init.depthFormat) {
@@ -1227,11 +1265,45 @@ function prepareSession(session) {
 // The stored tier after (part of) this session: idempotent from the session
 // start, so a session the browser kills without 'sessionend' still counts.
 function storePerf() {
-  if (!xrStart || PERF_PINNED || !xrGov.auto) return;
+  if (PERF_PINNED) return;
+  if (!xrStart || !xrGov.auto) {
+    // (Graphics: Quality chosen by hand: it still shows what the headset can draw at Quality)
+    if (xrGov.tier.id !== 'quality' || settings.graphics !== 'quality') return;
+    perfState = { ...perfState, quality: recordQuality(xrBase.quality | 0, xrGov.report()) };
+    savePerfState(perfStorage, perfState);
+    return;
+  }
   const notified = perfState.notified;
-  perfState = recordSession(xrBase, xrStart, xrGov.report());
+  perfState = recordSession(xrBase, xrStart, { ...xrGov.report(), cpuP95: sessionStats.cpuQuantile(0.95) || 0 });
   perfState.notified = perfState.notified || notified;
   savePerfState(perfStorage, perfState);
+}
+
+// (polish pass 2) The drawn share of the eye buffer follows the governor: a step down at the
+// point's end, or after VIEW_SCALE.maxWait s of a rally that goes on (softer, no hitch); a step
+// up only between points.
+function applyViewScale(time, between) {
+  const want = PERF_OVERRIDES.viewScale ?? xrGov.scale;
+  if (!viewScale.check(renderer.xr.getCamera().cameras)) {
+    xrGov.setCanScale(false); // (this browser does not do it: the governor steps tiers instead)
+    diag.set('gfx.viewScale', 'not available');
+    console.info('perf: no viewport scaling in this browser');
+    return;
+  }
+  if (want === viewScale.target || (viewScale.available === false && PERF_OVERRIDES.viewScale === null)) {
+    viewWaitFrom = -1;
+    return;
+  }
+  if (!between) {
+    if (want > viewScale.target) return;
+    if (viewWaitFrom < 0) viewWaitFrom = time;
+    if (time - viewWaitFrom < VIEW_SCALE.maxWait * 1000) return;
+  }
+  viewWaitFrom = -1;
+  viewScale.set(want);
+  xrGov.hold(0.5); // (the frames before it takes say nothing about it)
+  sessionStats.change(`view ${Math.round(want * 100)} %`);
+  console.info(`perf: view ${Math.round(want * 100)} % (late frames ${Math.round(xrGov.lastWindow * 100)} %)`);
 }
 
 // One XR frame for the governor: time is the XRFrame callback's timestamp.
@@ -1239,7 +1311,7 @@ function xrPerfFrame(time) {
   if (!fade.isClear) xrGov.hold(1); // spawns, teleports and surface changes happen behind the fade
   const fr = xrSession ? xrSession.frameRate : 0;
   // (a step's rate still waiting for the point's end: its frames say nothing about the new rate)
-  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || vis.hidden || pendingRate !== null)) onXrStep();
+  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || vis.hidden || pendingRate !== null || viewWaitFrom >= 0, lastCpuMs)) onXrStep();
   // a step's stronger foveation (the edges of the view get coarser: visible) and (round 8) its
   // lower refresh rate (the compositor's switch is a visible hitch) wait for the point's end
   const between = menu.isOpen || !game || (game.state !== 'live' && game.state !== 'toss');
@@ -1252,6 +1324,7 @@ function xrPerfFrame(time) {
     pendingRate = null;
     xrGov.hold(1); // (the new rate settles)
   }
+  applyViewScale(time, between);
   if (!xrLayer && renderer.xr.isPresenting) xrLayer = readXrLayer();
   if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
   // (round 8 integration: a notice, never over the ready step or the lesson; "once per device" is kept once it has been read)
@@ -1284,6 +1357,7 @@ function onXrStep() {
   if (PERF_OVERRIDES.foveation === null && t.foveation > appliedFoveation) pendingFoveation = t.foveation;
   presenter.setTierFx(tierFx(t.id)); // (round 9: the racket's shadow and the confetti; applied between points)
   sessionStats.tier += `>${t.label.charAt(0)}`;
+  sessionStats.change(t.label);
   console.info(`perf: ${t.id} (late frames ${Math.round(xrGov.lastStep.value * 100)} %)`);
   if (!perfState.notified && !PERF_PINNED) perfNotice = true; // shown between points, the first time only
   storePerf();
@@ -1313,7 +1387,11 @@ function applyGraphics() {
     pendingRate = null;
     if (PERF_OVERRIDES.foveation === null) setFoveation(t.foveation);
     presenter.setTierFx(tierFx(t.id)); // (round 9)
-    if (!sessionStats.tier.endsWith(t.label.charAt(0))) sessionStats.tier += `>${t.label.charAt(0)}`;
+    xrGov.setCanScale(PERF_OVERRIDES.viewScale === null && viewScale.available !== false);
+    if (!sessionStats.tier.endsWith(t.label.charAt(0))) {
+      sessionStats.tier += `>${t.label.charAt(0)}`;
+      sessionStats.change(t.label);
+    }
   } else {
     xrGov.auto = auto;
     xrGov.setTier(pickXrTier(null).index);
@@ -1512,6 +1590,36 @@ function primeBuffers() {
     saved[i].visible = saved[i + 1];
     saved[i].frustumCulled = saved[i + 2];
   }
+}
+
+// (polish pass 2) The JIT warm-up (src/app/jitWarm.js): once the browser says it has a headset
+// (setXrState), a scripted rally on throwaway objects runs in slices of JIT_WARM.slice ms after the
+// landing page's own frames, so the code of the first serve is compiled before Enter VR. Never in a
+// session (sessionstart stops it), never while the page is hidden or still loading. ?nowarm: off.
+let jitWarm = null;
+let jitWarmDue = !params.has('nowarm') && !FAKE_XR;
+function pumpJitWarm() {
+  if (!jitWarm) {
+    if (!jitWarmDue || document.body.dataset.xr !== 'ok' || warmQueue || shadersPending || !window.__tvrReady) return;
+    jitWarmDue = false;
+    jitWarm = new JitWarm({ settings });
+    return; // (its first piece of work next frame)
+  }
+  if (document.hidden) return;
+  deskGov.hold(1); // (these frames are not the page's frame rate)
+  try {
+    if (!jitWarm.run(JIT_WARM.slice)) return;
+  } catch (err) {
+    console.warn('[TennisVR] the JIT warm-up stopped:', err); // (it only ever saves time)
+  }
+  stopJitWarm();
+}
+function stopJitWarm() {
+  jitWarmDue = false;
+  if (!jitWarm) return;
+  jitWarm.stop();
+  console.info(`perf: JIT warm-up ${jitWarm.frames} of ${jitWarm.total} frames, ${Math.round(jitWarm.spent)} ms`);
+  jitWarm = null;
 }
 
 // The landing panel's line under the Graphics choice.
@@ -1990,8 +2098,14 @@ function onFrame(timeMs, frame) {
   runFrame(frameLogic, frameRender, errors, timeMs, frame);
   if (frame) {
     frameEnd();
-    if (!vis.hidden) sessionStats.cpu(performance.now() - f0); // the frame's own CPU time (the report's frame.p95)
+    const ms = performance.now() - f0;
+    // the interval that ended with this frame, and the JS time of the frame before it (the one that made it)
+    const hz = xrSession && xrSession.frameRate > 0 ? xrSession.frameRate : currentXrTier().hz;
+    sessionStats.interval(raw * 1000, 1000 / hz, lastCpuMs, vis.hidden);
+    lastCpuMs = ms;
+    if (!vis.hidden) sessionStats.cpu(ms); // the frame's own CPU time (the report's frame.p95)
   }
+  else if (!renderer.xr.isPresenting) pumpJitWarm();
   if (errors.count !== lastErrorCount) noteErrors();
   if (errors.logicStreak >= ERROR_RESTART.frames) recoverFromErrors();
   if (!venueChecked && !shadersPending) checkVenueShader();
@@ -2219,14 +2333,26 @@ function roomFrame(frame, refSpace) {
     presenter.callout.show('Floor looks off', { big: true, sub: `Your eyes are ${cm} cm ${xrShell.floorOff > 0 ? 'higher' : 'lower'} than when you measured. To measure again: B / Y › Settings › Controls › Movement & comfort › Measure me.`, color: '#dfe7f0', seconds: 5 });
     return;
   }
-  // the racket's Align step: once ever, after the lesson, if the racket was never aligned
-  if (!alignOffered && game.time > 20 && (++alignChecks & 63) === 0 && !presenter.callout.pending('Racket looks tilted?') && lessonSeen(loadJSONText(WARMUP_STORAGE), lessonFor(settings.assist))) {
+  // (polish pass 2) your contacts say the strings are turned the same way each time (rollCheck, 12 deg or more):
+  // the Align step offered once ever, on a card that stands the game still between points; never changed silently
+  if (!alignOffered && rollCheck.verdict === 'off' && !flow.hold && mode === 'xr' && (settings.mode === 'match' || settings.mode === 'rally')) {
+    diag.count('racket.alignOffered');
+    diag.set('racket.roll', `${Math.round(rollCheck.median)} deg over ${rollCheck.count} hits`);
+    markAlignOffered();
+    warmup.start({ hand: settings.hand, assist: settings.assist, lesson: 'align', ready: false });
+    return;
+  }
+  // the racket's Align step as a note: once ever, after the lesson, if the racket was never aligned and your
+  // contacts have not said (polish pass 2: not when they are steady and upright: nothing to fix)
+  if (!alignOffered && rollCheck.verdict !== 'ok' && rollCheck.count >= 24 && game.time > 20 && (++alignChecks & 63) === 0 && !presenter.callout.pending('Racket looks tilted?') && lessonSeen(loadJSONText(WARMUP_STORAGE), lessonFor(settings.assist))) {
     diag.count('racket.alignOffered');
     presenter.callout.show('Racket looks tilted?', { big: true, sub: 'B / Y › Settings › Racket setup › Align to my hand', color: '#dfe7f0', seconds: 5, onDone: markAlignOffered });
   }
 }
 let roomShownAt = -1; // the room check whose marker is up (xrShell.room.shown)
-let alignChecks = 0; // (the lesson's storage is read every 64th frame between points, not every frame)
+let alignChecks = 0;
+const rollCheck = new RollCheck(); // (polish pass 2) your groundstroke contacts' roll, this session (noteOwnHits)
+//  // (the lesson's storage is read every 64th frame between points, not every frame)
 let alignOffered = (() => {
   try {
     return localStorage.getItem(ALIGN_OFFER_KEY) === '1';
@@ -2259,6 +2385,7 @@ function noteOwnHits(g) {
   for (let i = 0; i < ev.length; i++) {
     const e = ev[i];
     if (e.type !== 'hit' || e.by !== NEAR || !e.human || e.dead) continue;
+    if (!alignOffered && !e.serve) rollCheck.add(e.faceRoll);
     lastOwnHitMs = performance.now();
     const key = `${g.assist}${e.serve ? '.serve' : ''}`;
     contactSpeeds.add(key, (e.racketSpeed || 0) / (g.swingScale > 0 ? g.swingScale : 1));
@@ -2295,15 +2422,19 @@ function readXrLayer() {
     return null;
   }
 }
-// One line for the landing page's copy of the report: the tiers, the rate and
-// what three built (what only a real headset can say).
+// The report's GRAPHICS line (src/ui/sessionReport.js graphicsText): did the
+// frames come on time, and what limited them. The first thing to read out.
 function graphicsLine() {
+  const hz = xrSession && xrSession.frameRate > 0 ? xrSession.frameRate : requestedHz || currentXrTier().hz;
+  return graphicsText({ ...sessionStats.frameFacts(), hz, tier: sessionStats.startTier || currentXrTier().label, scale: viewScale.actual, changes: sessionStats.changes });
+}
+// ... and the LAYER line under it: what three built (what only a real headset can say).
+function layerLine() {
   const L = xrLayer;
-  const hz = requestedHz ? `${requestedHz} Hz asked` : 'rate not set';
+  if (!L) return 'LAYER  not read';
   // (round 8: the MSAA path as msaaPlan chose it: "MSAA 4 on tile (forced)", "MSAA 4 blit (no extension)", ...)
-  const ms = L ? (L.msaa ? (L.msaa.startsWith('MSAA') || L.msaa.startsWith('blit') ? L.msaa : `MSAA ${L.msaa}`) : `MSAA ${L.samples}${L.samples ? (L.tileMsaa ? ' on tile' : ' blit') : ''}`) : '';
-  const layer = L ? `${L.kind} ${L.width}x${L.height} · ${ms} · fov ${L.foveation !== null ? L.foveation : appliedFoveation}${L.depthToCompositor ? ' · depth out' : ''}` : 'no layer read';
-  return `GRAPHICS  ${sessionStats.tier || '–'} · ${hz} · ${layer}`;
+  const ms = L.msaa ? (L.msaa.startsWith('MSAA') || L.msaa.startsWith('blit') ? L.msaa : `MSAA ${L.msaa}`) : `MSAA ${L.samples}${L.samples ? (L.tileMsaa ? ' on tile' : ' blit') : ''}`;
+  return `LAYER  ${L.kind} ${L.width}x${L.height} · ${ms} · fov ${L.foveation !== null ? L.foveation : appliedFoveation}${L.depthToCompositor ? ' · depth out' : ''}${viewScale.available === false ? ' · no view scaling' : ''}`;
 }
 
 // The session's end: the Session report on the landing page and in storage
@@ -2384,6 +2515,7 @@ try {
 let sessionStarted = false;
 function onSessionStart() {
   sessionStarted = true;
+  stopJitWarm(); // (before the session's counters start: what it counted in diag goes with the reset)
   const session = renderer.xr.getSession();
   audio.prepareEssentials(); // (a session the browser offered before the page was done: the rally's sounds first, now)
   resetXRState();
@@ -2398,6 +2530,7 @@ function onSessionStart() {
   requestedHz = 0;
   perfNotice = false;
   const tier = currentXrTier();
+  sessionStats.startTier = tier.label;
   sessionStats.tier = tier.label.charAt(0); // the report's tier path ('Q', 'Q>B', ...)
   requestRate(tier.hz); // guarded: only a rate the session offers
   input.resetSession(); // (round 8: the frame clock, the pose-velocity check)
@@ -2484,6 +2617,7 @@ function onSessionEnd() {
   // what a step left for the next session: the venue now (back on the 2D
   // page, where the rebuild's pause doesn't matter), the framebuffer scale
   // in prepareSession
+  qualityLevel = perfState.quality;
   const tier = currentXrTier();
   if (tier.venue !== venueQuality) rebuildWorld(tier.venue);
   deskGov.startSession();
@@ -2560,7 +2694,9 @@ if (DEBUG) {
     // the frame-rate governors (perf is a fresh snapshot on each read)
     perfGov: { xr: xrGov, desktop: deskGov },
     xrPerfFrame,
-    graphicsLine, // (round 8: the report's GRAPHICS line, with the MSAA path)
+    graphicsLine, // the report's GRAPHICS line; layerLine: the eye buffer and the MSAA path
+    layerLine,
+    viewScale,
     roomMarker,
     pauseHold,
     rebuildWorld,
@@ -2588,6 +2724,8 @@ if (DEBUG) {
       pendingRate, // (round 8: a step's rate waiting for the point's end)
       msaa, // (round 8: perfGovernor.js msaaPlan for this session)
       msaaMode: MSAA_MODE,
+      view: { target: viewScale.target, actual: viewScale.actual, available: viewScale.available },
+      qualityLevel,
       start: xrStart,
       stored: { ...perfState },
       pinned: PERF_PINNED,

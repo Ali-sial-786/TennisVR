@@ -361,7 +361,7 @@ test('6-7. a first launch starts at Balanced; a step asks for its lower refresh 
   const step = MAIN.slice(MAIN.indexOf('function onXrStep'), MAIN.indexOf('function desktopPerfFrame'));
   assert.ok(!/requestRate\(/.test(step) && /pendingRate = t\.hz/.test(step));
   assert.match(MAIN, /if \(pendingRate !== null && between\) \{\s*requestRate\(pendingRate\);/);
-  assert.match(MAIN, /menu\.isOpen \|\| vis\.hidden \|\| pendingRate !== null\)/);
+  assert.match(MAIN, /menu\.isOpen \|\| vis\.hidden \|\| pendingRate !== null/);
 });
 
 // ------------------------------------------------------------ 8. haptics --

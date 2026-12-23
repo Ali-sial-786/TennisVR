@@ -40,7 +40,7 @@ export const CROWD = Object.freeze({
   tensionFrom: 5, // shots after which the murmur rises (the 6th on)
   tensionSpan: 8, // ... to its top this many shots later
   nearMissM: 0.12, // m out: "ooh"
-  idle: Object.freeze([2.5, 7]), // s between two isolated sounds in the stands
+  idle: Object.freeze([2.5, 5.5]), // s between two isolated sounds in the stands
   idleKinds: Object.freeze(['stand.clap', 'stand.clap', 'stand.cough', 'stand.shout']),
   stretchFrom: 3, // shots: a lunging get this deep in a rally draws the intake
 });

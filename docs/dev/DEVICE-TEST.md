@@ -21,7 +21,10 @@ about 2 × 2 m, and have the controllers charged.
    would a racket and look at it. *Expect:* it points the way a real racket
    would. *If not:* *B / Y › Settings › Racket setup › Align to my hand*,
    hold the racket upright, strings to the far wall, pull the trigger; tell
-   us the tilt and roll it shows and whether it said "at the limit".
+   us the tilt and roll it shows and whether it said "at the limit". (If your
+   first hits all meet the ball with the strings turned the same way, a card
+   asks *Racket looks tilted?* between points: trigger to align, A / X not
+   now. Tell us if it came, and if it was right.)
 4. **Read the panels.** *Do:* during the lesson, read the panel at your side
    without leaning in. *Expect:* every line readable at a glance. *If not:*
    which line was hard to read.
@@ -62,7 +65,7 @@ about 2 × 2 m, and have the controllers charged.
     buzz. *Tell us:* **did a clean hit sound and feel different from a
     mishit?** Did hits look and feel like the ball met the strings? Did the
     glow or the ball's brief stretch ever hide the ball?
-10b. **Hearing the match.** *Do:* play a few games with the sound up.
+11. **Hearing the match.** *Do:* play a few games with the sound up.
     *Expect:* the line judge shouts "Out!" / "Fault!" from their chair; the
     umpire calls the score ("Fifteen–love.", "Game, Pemberton. Pemberton
     leads two games to one, first set.") as the score's caption comes up,
@@ -73,19 +76,26 @@ about 2 × 2 m, and have the controllers charged.
     score?** Was the umpire's voice clear over the crowd, and did the line
     judges' shouts sound like people (or like a synthesiser)? If the umpire
     was silent, did you hear its chimes instead?
-11. **The ball machine (2 minutes).** *Do:* *B / Y › Match › Mode: Ball
+12. **The ball machine (2 minutes).** *Do:* *B / Y › Match › Mode: Ball
     machine*, then on the same page *Pattern: Forehands* and *Speed: Slow*;
     Resume and hit a round. *Tell us:* were the slow forehands too high, too
     low, too slow or too fast?
-12. **Life on the court.** *Do:* watch the line judges, the umpire and, after
+13. **Life on the court.** *Do:* watch the line judges, the umpire and, after
     a ball into the net, the ball kids. *Expect:* a judge signals close calls,
     a kid may fetch the ball and is back before the serve. *Tell us:* did the
     picture stutter when the ball came fast or the crowd cheered? Anything
     odd (a limb at a strange angle, someone floating)?
-13. **The report.** *Do:* open *B / Y › Help › Your session*, then *Details*
+14. **The report.** *Do:* open *B / Y › Help › Your session*, then *Details*
     (and the pages after it with *More*). **Read out the code** (like
-    `ABCD-EFGH`) **and the GRAPHICS line** to us; a photo of the page is fine.
-    The same report is on the landing page after you take the headset off.
+    `ABCD-EFGH`) **and the last line, GRAPHICS**, to us; a photo of the page
+    is fine. The same report is on the landing page after you take the
+    headset off. GRAPHICS is the one line that says whether the frame rate
+    held, for example: *72 Hz · 71 fps · 98 % on time · worst 1 % 28 ms ·
+    longest 61 ms · Balanced · then view 90 % (3:12) · GPU-limited*: the
+    screen's rate, the frames a second you really got, how many came on time,
+    how slow the slowest hundredth and the single longest were, the graphics
+    tier and when it changed, and what held it back (*keeps up*: nothing).
+    The LAYER line above it says how the headset draws; include it if you can.
 
 If anything else looked wrong (the racket jumping, the world sliding, a card
 you could not get rid of), tell us when it happened: the moment in the point,

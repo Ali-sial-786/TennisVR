@@ -41,7 +41,8 @@ test('partners: around the court, not the event on every surface (windscreens, f
     assert.equal(words.length, 2);
     assert.equal(words.filter((l) => l.sponsor).length, 1, `side ${si}`);
   }
-  for (const si of [2, 3]) assert.ok(screenLogos(si).every((l) => !l.sponsor && l.tint < 0), 'behind the baselines: tone on tone only');
+  assert.ok(screenLogos(3).every((l) => !l.sponsor && l.tint < 0), 'behind the far baseline: tone on tone only');
+  assert.equal(screenLogos(2).filter((l) => l.sponsor).length, 2, 'behind you: the event between two partners');
   // the merged venue samples every partner's region somewhere
   const { MeshBuilder } = await import('../src/world/builder.js');
   const { createStadium } = await import('../src/world/stadium.js');
@@ -59,16 +60,47 @@ test('partners: around the court, not the event on every surface (windscreens, f
   assert.ok(used.size >= 5, `partners on the venue: ${[...used]}`);
 });
 
-test('sky: a skyline beyond the far end on the full venue only; night windows', () => {
-  const hi = createSky({ quality: 'high', sunDir: { x: 0.5, y: 0.8, z: 0.3 } });
-  const lo = createSky({ quality: 'low', sunDir: { x: 0.5, y: 0.8, z: 0.3 } });
-  assert.equal(hi.uniforms.uSkyline.value, 1);
-  assert.equal(lo.uniforms.uSkyline.value, 0, 'the Performance venue: as before');
-  assert.ok(hi.mesh.material.fragmentShader.includes('uSkyline > 0.0'));
-  hi.setSession(SESSIONS.night.sky, SESSIONS.night.light.sunDir);
-  assert.equal(hi.uniforms.uNight.value, 1);
-  hi.setSession(SESSIONS.day.sky, SESSIONS.day.light.sunDir);
-  assert.equal(hi.uniforms.uNight.value, 0);
+test('backdrop: the skyline is geometry beyond the far end, on the full venue only; the sky shader computes nothing for it', async () => {
+  const { MeshBuilder } = await import('../src/world/builder.js');
+  const { createStadium } = await import('../src/world/stadium.js');
+  const far = {};
+  for (const quality of ['high', 'low']) {
+    const b = new MeshBuilder();
+    createStadium({ quality, atlas: null }).build(b, []);
+    let top = 0;
+    let n = 0;
+    for (let i = 0; i < b.pos.length; i += 3) {
+      const r = Math.hypot(b.pos[i], b.pos[i + 2]);
+      if (r < 100) continue;
+      n++;
+      assert.ok(r < 200 && b.pos[i + 2] < 0, 'inside every camera\'s far plane, beyond the far end');
+      top = Math.max(top, Math.atan2(b.pos[i + 1] - 1.7, Math.hypot(b.pos[i], b.pos[i + 2] - 12.6)));
+    }
+    far[quality] = { n, top: (top * 180) / Math.PI };
+  }
+  assert.equal(far.low.n, 0, 'the Performance venue: none');
+  assert.ok(far.high.n > 500 && far.high.top > 16 && far.high.top < 27, `towers up to ${far.high.top.toFixed(1)} deg, over the 12-14 deg roof`);
+  const sky = createSky({ quality: 'high', sunDir: { x: 0.5, y: 0.8, z: 0.3 } });
+  assert.ok(!/uSkyline|atan\(/.test(sky.mesh.material.fragmentShader));
+});
+
+test('windscreens: every column of a side shares one set of rows (no T-junctions, no pinholes)', async () => {
+  const { createStadium } = await import('../src/world/stadium.js');
+  const st = createStadium({ quality: 'high', atlas: null });
+  const p = st.windscreens.geometry.attributes.position;
+  const byX = new Map();
+  for (let i = 0; i < p.count; i++) {
+    const k = `${p.getX(i).toFixed(3)},${p.getZ(i).toFixed(3)}`;
+    if (!byX.has(k)) byX.set(k, new Map());
+    const m = byX.get(k);
+    const y = p.getY(i).toFixed(3);
+    m.set(y, (m.get(y) || 0) + 1);
+  }
+  for (const [k, ys] of byX) {
+    const n = [...ys.values()].filter((v) => v % 2 !== 0).length;
+    // an inner vertex is met from both sides: 4 uses inside, 2 at the top and foot (the tunnel gap aside)
+    if (!/,1[2-6]\./.test(k) && !/,-1[2-6]\./.test(k)) assert.equal(n, 0, k);
+  }
 });
 
 test('light: the stands in shade get the bounce (shade lift) at every session; the ball a fuzz rim', () => {

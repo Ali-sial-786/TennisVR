@@ -16,6 +16,7 @@
 // Additive and depth-tested (the racket's frame and your hand in front of
 // it hide it), no depth write, never fogged or tone mapped.
 import * as THREE from 'three';
+import { hitGrade } from '../game/hitGrade.js';
 
 export const HIT_FLASH = Object.freeze({
   life: 0.11, // s
@@ -141,10 +142,9 @@ export class HitFlash {
 }
 
 // What a hit event looks like: 'clean' | 'off' | 'frame' | 'rescue'.
+// (polish pass 2: src/game/hitGrade.js grades it once for the sound, the hand and the eye; a ball Easy fetched
+// is drawn as a rescued one: faint)
 export function flashKind(e) {
-  const a = e.assist;
-  if (a && (a.kind === 'rescue' || a.converted)) return 'rescue';
-  if (e.quality === 'frame' || e.quality === 'throat' || e.quality === 'handle') return 'frame';
-  if (e.quality === 'strings' && (e.offCentre || 0) > 0.06) return 'off';
-  return 'clean';
+  const g = hitGrade(e);
+  return g === 'reach' ? 'rescue' : g;
 }

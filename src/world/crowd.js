@@ -124,9 +124,9 @@ function torsoGeometry(lite) {
 //     jacket's collar (with long sleeves), a cup, a phone, a flag;
 //   - a soft shade baked per vertex (under the chin, the armpits, the lap).
 export const NEAR_PART = 16;
-export const NEAR_TRIS = 512;
+export const NEAR_TRIS = 522;
 // the rig's rest pose (x mirrored): shoulder joint, elbow, wrist (the shader has the same numbers)
-export const NEAR_RIG = Object.freeze({ shoulder: [0.185, 0.875, -0.215], elbow: [0.215, 0.635, -0.17], wrist: [0.165, 0.585, 0.1] });
+export const NEAR_RIG = Object.freeze({ shoulder: [0.185, 0.915, -0.215], elbow: [0.215, 0.655, -0.17], wrist: [0.165, 0.585, 0.1] });
 // a hand: a hexagonal bipyramid (12 triangles), smooth-shaded, rounder than an octahedron's diamond
 function mitten() {
   const p = [0, 0, 1, 0, 0, -1];
@@ -157,7 +157,7 @@ function jaw(v, r) {
 // flat faces never dip into the head's). Its lowest ring carries the
 // long-hair weight (0..LONG_W, the back) in cInfo.y.
 const LONG_W = 0.45;
-function hairShell(r) {
+export function hairShell(r, front = 0.35) {
   const SEG = 10;
   const R = 4;
   const pos = [0, r * 1.06, 0];
@@ -166,7 +166,7 @@ function hairShell(r) {
     for (let i = 0; i < SEG; i++) {
       const phi = (i / SEG) * Math.PI * 2;
       const back = (1 - Math.cos(phi)) / 2;
-      const thMax = Math.PI * (0.3 + 0.42 * back);
+      const thMax = Math.PI * (front + (0.72 - front) * back);
       const th = (thMax * j) / R;
       const rr = r * (1.045 + 0.05 * Math.sin(Math.PI * (j / R) * 0.85));
       const v = jaw(new THREE.Vector3(Math.sin(th) * Math.sin(phi) * rr, Math.cos(th) * rr * 1.04, Math.sin(th) * Math.cos(phi) * rr), r);
@@ -189,6 +189,18 @@ function hairShell(r) {
   g.setIndex(idx);
   return g;
 }
+// a flat octagon in the unit square (x, z), its two faces (12 triangles)
+function peakGeometry() {
+  const p = [];
+  for (const y of [0.5, -0.5]) for (let i = 0; i < 8; i++) p.push(Math.cos((i * Math.PI) / 4) * 0.5, y, Math.sin((i * Math.PI) / 4) * 0.5);
+  const idx = [];
+  for (let i = 1; i < 7; i++) idx.push(0, i + 1, i, 8, 8 + i, 8 + i + 1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
 function nearFigure(addRaw, m, t, q, s) {
   const add = (geo, matrix, part, arm, body, smooth, round, ao) => addRaw(geo, matrix, typeof part === 'function' ? (...a) => part(...a) + NEAR_PART : part + NEAR_PART, arm, body, smooth, round, ao);
   const [hx, hy, hz] = HEAD_PIVOT;
@@ -198,7 +210,7 @@ function nearFigure(addRaw, m, t, q, s) {
     return u * u * (3 - 2 * u);
   };
   // torso loft: [y, half width, front z, back z], 8 sides, a flat face to the front, cap under the neck
-  const rings = [[0.46, 0.15, -0.085, -0.3], [0.76, 0.172, -0.095, -0.3], [0.885, 0.172, -0.12, -0.288], [0.95, 0.1, -0.15, -0.262], [0.99, 0.062, -0.17, -0.245]];
+  const rings = [[0.46, 0.15, -0.085, -0.3], [0.79, 0.172, -0.095, -0.3], [0.925, 0.172, -0.12, -0.288], [0.99, 0.1, -0.15, -0.262], [1.03, 0.06, -0.168, -0.243]];
   const S = 8;
   const tp = [];
   for (const [y, hw, f, b] of rings) {
@@ -261,11 +273,13 @@ function nearFigure(addRaw, m, t, q, s) {
     m.compose(new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5), yq, s.set(1, 1, 1));
     add(g, m, part, arm, body, false, null, ao);
   };
-  tube(V3(0, 0.94, -0.205), V3(0, 1.08, -0.2), 0.06, 0.053, 6, 1, 0, 2, () => 0.2);
-  tube(V3(0, 0.955, -0.205), V3(0, 1.025, -0.2), 0.088, 0.072, 6, 12, 0, 1, () => 0.06);
+  tube(V3(0, 0.98, -0.205), V3(0, 1.09, -0.2), 0.057, 0.05, 6, 1, 0, 2, () => 0.24);
+  tube(V3(0, 0.99, -0.205), V3(0, 1.055, -0.2), 0.084, 0.07, 6, 12, 0, 1, () => 0.06);
   // cap brim (the shader turns it into a phone in the hand) and the flag's quads (collapsed unless a flag)
-  m.compose(t.set(0, hy + 0.055, hz + 0.1), q.identity(), s.set(0.19, 0.012, 0.13));
-  add(unitBox([0, 1, 2, 4, 5]), m, 4, 0, 2);
+  // (the peak: an octagon seen from both sides, so a cap's is round and a sun hat's a disc, not a
+  // mortarboard; the shader squares it for the phone)
+  m.compose(t.set(0, hy + 0.05, hz + 0.1), q.identity(), s.set(0.19, 0.012, 0.13));
+  add(peakGeometry(), m, 4, 0, 2);
   m.compose(t.set(0, hy - 0.08, hz - 0.035), q.identity(), s.set(0.2, 0.2, 0.12));
   add(unitBox([2, 3, 4, 5]), m, 5, 0, 2);
   // arms: segment 1 (upper: a deltoid over the joint, the sleeve, the bare upper arm), segment 2
@@ -634,6 +648,7 @@ const crowdVertMotion = /* glsl */ `
       transformed.z = -0.2 + (transformed.z + 0.2) * (1.0 + (iVar.x - 1.0) * 0.8);
       vFace = 2.0;
       vFaceP = position;
+      if (near) vFaceP.y -= 0.04; // (its shoulders sit 4 cm higher: the painted neckline with them)
     }
   }
   if (near) {
@@ -644,6 +659,7 @@ const crowdVertMotion = /* glsl */ `
         float vol = 1.0 + 0.07 * fract(ph * 13.7) * (1.0 - hat);
         vec3 r = transformed - headPivot;
         r *= vec3(vol, r.y > 0.0 ? vol : 1.0, vol);
+        if (hat > 0.5 && longHair < 0.5) r.y = max(r.y, 0.012); // a cap's rim is level, it does not cover the nape
         float w = cInfo.y / ${LONG_W} * longHair;
         transformed = headPivot + r * vec3(1.0 + 0.12 * w, 1.0, 1.0) + vec3(0.0, -0.16, -0.012) * w;
       }
@@ -657,6 +673,7 @@ const crowdVertMotion = /* glsl */ `
     // the cap brim (wide on a sun hat), else a phone or nothing
     if (phone > 0.5) {
       vec2 q = vec2(position.x / 0.19 + 0.5, (position.z + 0.1) / 0.13 + 0.5);
+      if (near) q = clamp((q - 0.5) * 1.42 + 0.5, 0.0, 1.0); // the near peak's octagon, squared
       transformed = vec3(0.165 + (q.x - 0.5) * 0.07, 0.605, 0.18 + (q.y - 0.5) * 0.14);
       arm = near ? 2.0 : 1.0;
       prop = true;
@@ -666,7 +683,7 @@ const crowdVertMotion = /* glsl */ `
     else if (crowdBit(${TRAIT.wideBrim}.0) > 0.5) {
       // a sun hat: the brim all round, drooping a little at the front and back
       float bz = (position.z + 0.1) / 0.13;
-      transformed = vec3(transformed.x * 1.3, transformed.y - 0.02 - 0.03 * abs(bz) * 2.0, -0.19 + bz * 0.25);
+      transformed = near ? vec3(transformed.x * 1.65, transformed.y - 0.03, -0.195 + bz * 0.33) : vec3(transformed.x * 1.3, transformed.y - 0.02 - 0.03 * abs(bz) * 2.0, -0.19 + bz * 0.25);
     }
   }
   if (part > 4.5 && part < 5.5) {
@@ -845,11 +862,11 @@ if (vFace > 0.5 && vFace < 1.5) {
     float socket = 1.0 - 0.16 * smoothstep(0.34, 0.06, length(e * vec2(1.0, 1.45)));
     float r = length(e * vec2(1.0, 1.7));
     float px = max(fwidth(r), 1e-4);
-    float eye = 1.0 - 0.42 * smoothstep(0.07, 0.025, px) * (1.0 - smoothstep(0.05 - px, 0.05 + px, r));
-    float brow = 1.0 + 0.06 * smoothstep(0.1, 0.0, abs(fp.y - 0.25)) * smoothstep(0.6, 0.3, abs(fp.x));
+    float eye = 1.0 - 0.62 * smoothstep(0.1, 0.03, px) * (1.0 - smoothstep(0.065 - px, 0.065 + px, r));
+    float brow = 1.0 - 0.3 * smoothstep(0.05 + px, 0.0, abs(fp.y - 0.23 + 0.12 * abs(abs(fp.x) - 0.33))) * smoothstep(0.26, 0.16, abs(abs(fp.x) - 0.33));
     float nose = (1.0 + 0.06 * smoothstep(0.1, 0.0, abs(fp.x)) * smoothstep(0.22, 0.0, abs(fp.y + 0.04))) * (1.0 - 0.13 * smoothstep(0.09, 0.0, abs(fp.x)) * smoothstep(0.07, 0.0, abs(fp.y + 0.24)));
     float my = abs(fp.y + 0.43 + 0.1 * fp.x * fp.x);
-    float mouth = 1.0 - 0.16 * smoothstep(0.035 + px, 0.0, my) * smoothstep(0.26, 0.14, abs(fp.x));
+    float mouth = 1.0 - 0.3 * smoothstep(0.035 + px, 0.0, my) * smoothstep(0.26, 0.14, abs(fp.x));
     diffuseColor.rgb *= mix(1.0, socket * eye * brow * nose * mouth, smoothstep(0.05, 0.4, fp.z));
     // a little warmth on the cheeks and lips
     float warm = smoothstep(0.25, 0.0, length(vec2(abs(fp.x) - 0.42, fp.y + 0.2))) * 0.5 + smoothstep(0.04, 0.0, my) * smoothstep(0.2, 0.1, abs(fp.x));

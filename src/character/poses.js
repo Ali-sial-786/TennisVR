@@ -40,7 +40,9 @@ export const GRIP = Object.freeze({
   twoHandBottom: grip(-1, 58, 30 + 180),
   // off hand on the racket
   twoHandTop: grip(1, 62, 10), // like a left-handed forehand grip
-  throat: grip(1, 78, 70),
+  // (polish pass 2 review: 78, 70 turned the palm so that the wrist's range
+  // swung the off elbow across the chest: the upper arm went through it)
+  throat: grip(1, 88, 0),
 });
 
 export const OFF_GRIP_Y = Object.freeze({ throat: 0.3, twoHand: 0.195 });
@@ -328,9 +330,9 @@ export function serveReadyPose(p, ctx) {
   // (lerp(a, b, dm) = a + (b - a) * dm, written out) (the arms a little
   // bent: held out straight it was ~5 % beyond the arm's reach)
   const rp = p.racketPos;
-  rp.x = 0.02 + (0.22 - 0.02) * dm;
-  rp.y = 1.06 + (0.9 - 1.06) * dm;
-  rp.z = 0.25 + (0.1 - 0.25) * dm;
+  rp.x = 0.11 + (0.22 - 0.11) * dm;
+  rp.y = 1.05 + (0.9 - 1.05) * dm;
+  rp.z = 0.17 + (0.1 - 0.17) * dm;
   _a.x = -0.05 + (0.12 - -0.05) * dm;
   _a.y = 0.42 + (-0.35 - 0.42) * dm;
   _a.z = 0.9 + (0.93 - 0.9) * dm;
@@ -363,8 +365,8 @@ export function serveReadyPose(p, ctx) {
 // personality (src/ai/aiPlayer.js REACT, pose.reaction); the index of each
 // is CELEBRATE_VAR / DEJECTED_VAR. Only the first three won reactions close
 // the off hand into a fist (CELEBRATE_FIST).
-export const CELEBRATE_VAR = Object.freeze({ fist: 0, racketUp: 1, quiet: 2, apology: 3, crowd: 4 });
-export const DEJECTED_VAR = Object.freeze({ slump: 0, lookUp: 1, strings: 2, knees: 3, armsOut: 4, swipe: 5 });
+export const CELEBRATE_VAR = Object.freeze({ fist: 0, racketUp: 1, quiet: 2, apology: 3, crowd: 4, tap: 5 });
+export const DEJECTED_VAR = Object.freeze({ slump: 0, lookUp: 1, strings: 2, knees: 3, armsOut: 4, swipe: 5, hips: 6 });
 export const CELEBRATE_FIST = 3; // variants below this one clench the off hand
 export function celebratePose(p, ctx) {
   const v = ctx.celebrateVar | 0;
@@ -372,6 +374,7 @@ export function celebratePose(p, ctx) {
   if (v === 2) return quietFistPose(p, ctx);
   if (v === 3) return apologyPose(p, ctx);
   if (v === 4) return crowdPose(p, ctx);
+  if (v === 5) return tapPose(p, ctx);
   return fistPumpPose(p, ctx);
 }
 export function dejectedPose(p, ctx) {
@@ -381,6 +384,7 @@ export function dejectedPose(p, ctx) {
   if (v === 3) return kneesPose(p, ctx);
   if (v === 4) return armsOutPose(p, ctx);
   if (v === 5) return swipePose(p, ctx);
+  if (v === 6) return hipsPose(p, ctx);
   return slumpPose(p, ctx);
 }
 
@@ -484,10 +488,11 @@ function racketUpPose(p, ctx) {
 // (already thinking about the next point).
 function quietFistPose(p, ctx) {
   const t = ctx.celebrateTime;
-  const k = Math.exp(-(((t - 0.45) / 0.16) ** 2));
+  // (polish pass 2 review: two clenches, bigger: from 24 m it was not seen)
+  const k = Math.max(Math.exp(-(((t - 0.45) / 0.15) ** 2)), 0.7 * Math.exp(-(((t - 0.95) / 0.13) ** 2)));
   const nod = sm(t, 0.2, 0.6) * (1 - sm(t, 1.4, 2.2));
-  ARGS[0] = DIM.pelvisHeight - 0.03 - 0.03 * k;
-  ARGS[1] = (5 + 8 * k) * DEG;
+  ARGS[0] = DIM.pelvisHeight - 0.03 - 0.05 * k;
+  ARGS[1] = (5 + 13 * k) * DEG;
   ARGS[2] = 0.05 * Math.sin(ctx.time * 0.8);
   ARGS[3] = -6 * DEG * k;
   trunkA(p);
@@ -500,8 +505,8 @@ function quietFistPose(p, ctx) {
   shoulderOf(p, -1, _sh);
   const oh = p.offHandPos;
   oh.x = 0.02;
-  oh.y = -0.26 - 0.16 * k;
-  oh.z = 0.2 - 0.02 * k;
+  oh.y = -0.1 - 0.3 * k - 0.3 * sm(t, 1.5, 2.2);
+  oh.z = 0.24 - 0.06 * k;
   oh.applyQuaternion(_cq).add(_sh);
   _a.x = 0.2;
   _a.y = 0.2 - 0.6 * k;
@@ -622,6 +627,122 @@ function stringsPose(p, ctx) {
   p.offPole.x = -1;
   p.offPole.y = -0.6;
   p.offPole.z = -0.2;
+}
+
+// Won: the off palm taps the strings two or three times, the racket held up
+// in front (the player's own applause), then the racket comes down.
+// (polish pass 2 review)
+function tapPose(p, ctx) {
+  const t = ctx.celebrateTime;
+  const r = sm(t, 0.1, 0.45) * (1 - sm(t, 1.9, 2.5));
+  // the taps: 0 the palm on the strings .. 1 drawn back
+  const w = (t - 0.5) * 3.4;
+  const on = sm(t, 0.42, 0.55) * (1 - sm(t, 1.55, 1.7));
+  const back = 0.5 - 0.5 * Math.cos(2 * Math.PI * w);
+  const off = on * Math.sqrt(back) + (1 - on);
+  ARGS[0] = DIM.pelvisHeight - 0.03 - 0.012 * on * (1 - back);
+  ARGS[1] = (4 + 2 * r) * DEG;
+  ARGS[2] = 0.05 * Math.sin(ctx.time * 0.9);
+  ARGS[3] = 5 * DEG * r;
+  trunkA(p);
+  p.headPitch = (2 + 5 * on * (1 - back)) * DEG;
+  p.lookWeight = 0.45;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  if (r > 0) {
+    // racket upright in front, its face toward the off hand
+    const rp = _c;
+    rp.x = 0.14;
+    rp.y = -0.14;
+    rp.z = 0.3;
+    rp.applyQuaternion(_cq).add(_cp);
+    N[0] = r;
+    vLerp(p.racketPos, rp);
+    _a.x = -0.12;
+    _a.y = 0.9;
+    _a.z = 0.42;
+    _a.applyQuaternion(_cq);
+    _b.x = 0.82;
+    _b.y = 0.05;
+    _b.z = 0.57;
+    _b.applyQuaternion(_cq);
+    quatFromYZ(_a, _b, _q);
+    N[0] = r;
+    qSlerp(p.racketQuat, _q);
+    p.hitPole.x = 0.6;
+    p.hitPole.y = -1;
+    p.hitPole.z = -0.3 - 0.7 * (1 - r);
+  }
+  offHandDefaults(p);
+  shoulderOf(p, -1, _sh);
+  const oh = p.offHandPos;
+  oh.x = -0.04;
+  oh.y = -0.55;
+  oh.z = 0.08;
+  oh.applyQuaternion(_cq).add(_sh);
+  _c.x = 0.08 - 0.2 * off;
+  _c.y = 0.24 - 0.03 * off;
+  _c.z = 0.5;
+  _c.applyQuaternion(_cq).add(_cp);
+  N[0] = r;
+  vLerp(oh, _c);
+  // fingers up and forward, the palm across toward the strings
+  _a.x = 0.1 * r;
+  _a.y = -1 + 1.7 * r;
+  _a.z = 0.15 + 0.6 * r;
+  _a.applyQuaternion(_cq);
+  _b.set(1, 0, 0.1).applyQuaternion(_cq);
+  quatFromYZ(_a, _b, p.offHandQuat);
+  p.offPole.x = -1;
+  p.offPole.y = -0.9;
+  p.offPole.z = -0.1;
+}
+
+// Lost after a long rally: upright, both hands on the hips, the racket
+// trailing from the hitting hand, chin up for air (the breathing is
+// BaseLayer.breathe's). (polish pass 2 review)
+function hipsPose(p, ctx) {
+  const t = ctx.dejectedTime;
+  const r = sm(t, 0.05, 0.5);
+  const sway = Math.sin(ctx.time * 0.8);
+  ARGS[0] = DIM.pelvisHeight - 0.02;
+  ARGS[1] = (4 - 5 * r) * DEG;
+  ARGS[2] = 0.06 * sway;
+  ARGS[3] = 0;
+  trunkA(p);
+  p.pelvis.x = 0.03 * sway;
+  p.headPitch = (18 - 30 * sm(t, 0.9, 1.4) + 24 * sm(t, 2.0, 2.6)) * DEG;
+  p.lookWeight = 0.15;
+  shoulderOf(p, 1, _sh);
+  chestFrame(p, _cp, _cq);
+  racketHanging(p);
+  const rp = _c;
+  rp.x = 0.29;
+  rp.y = p.pelvis.y + 0.04;
+  rp.z = 0.02;
+  N[0] = r;
+  vLerp(p.racketPos, rp);
+  _a.x = 0.55;
+  _a.y = -0.5;
+  _a.z = -0.65;
+  _b.x = 0.4;
+  _b.y = 0.85;
+  _b.z = -0.3;
+  quatFromYZ(_a, _b, _q);
+  N[0] = r;
+  qSlerp(p.racketQuat, _q);
+  p.hitPole.x = 0.3 + 0.8 * r;
+  p.hitPole.y = -0.3 + 0.3 * r;
+  p.hitPole.z = -1 + 0.4 * r;
+  offHandDefaults(p);
+  p.offHandPos.x = -0.22;
+  p.offHandPos.y = p.pelvis.y + 0.04;
+  p.offHandPos.z = 0.03;
+  _a.set(0.35, -0.9, 0.1);
+  _b.set(1, 0, 0.2);
+  quatFromYZ(_a, _b, p.offHandQuat);
+  p.offPole.set(-1, 0, -0.55);
 }
 
 // Fist pump with the off hand: two pumps then a clenched hold, repeating.

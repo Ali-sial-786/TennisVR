@@ -34,7 +34,7 @@ export const REGION = Object.freeze({
   camera: { x: 768, y: 568, w: 256, h: 88 }, // camera platform banner
   sections: { x: 0, y: 664, w: 1024, h: 64 }, // 8 section numbers, 128 px each
   wordDark: { x: 0, y: 736, w: 1024, h: 160 }, // logotype in navy on white (opaque)
-  stripes: { x: 0, y: 904, w: 512, h: 48 }, // accent / white pinstripe band (seat backs)
+  seats: { x: 0, y: 904, w: 512, h: 48 }, // (polish pass 2) eight moulded seats side by side, shaded over the accent
   // (polish pass 2) the event's partners: six fictional sponsor marks (SPONSORS), in the atlas's
   // free strips (the top row beside the plain texels, the bottom row, beside the stripes)
   sp0: { x: 100, y: 2, w: 460, h: 58 },
@@ -490,8 +490,35 @@ export function createAtlas() {
     a.fillText(String(101 + i), R.sections.x + 64 + i * 128, R.sections.y + 34);
     a.fillRect(R.sections.x + 34 + i * 128, R.sections.y + 58, 60, 3);
   }
-  // pinstripe band
-  for (let i = 0; i < 4; i++) a.fillRect(R.stripes.x, R.stripes.y + 8 + i * 11, R.stripes.w, 3);
+  // the seats: the accent colour shows through; black coverage darkens the gaps between them and
+  // under the lip, white coverage lights the moulded edge
+  {
+    const r = R.seats;
+    const w = r.w / 8;
+    g.fillStyle = '#000';
+    g.fillRect(r.x, r.y, r.w, r.h);
+    a.fillStyle = 'rgb(205,205,205)';
+    a.fillRect(r.x, r.y, r.w, r.h);
+    for (let i = 0; i < 8; i++) {
+      const x = r.x + i * w;
+      a.fillStyle = 'rgb(20,20,20)';
+      rr(a, x + 5, r.y + 3, w - 10, r.h + 12, 12);
+      a.save();
+      a.beginPath();
+      a.rect(r.x, r.y, r.w, r.h);
+      a.clip();
+      rr(a, x + 5, r.y + 3, w - 10, r.h + 12, 12);
+      a.fill();
+      // the scooped middle, a little deeper toward the seat
+      const gr = a.createLinearGradient(0, r.y + 10, 0, r.y + r.h);
+      gr.addColorStop(0, 'rgb(20,20,20)');
+      gr.addColorStop(1, 'rgb(95,95,95)');
+      a.fillStyle = gr;
+      rr(a, x + 12, r.y + 11, w - 24, r.h + 4, 9);
+      a.fill();
+      a.restore();
+    }
+  }
   // the partners' marks (polish pass 2)
   for (const sp of SPONSORS) paintSponsor(sp.accent ? a : g, sp.accent ? null : opaque, R[sp.region], sp);
 

@@ -144,9 +144,11 @@ export const BRISK = { lead: 0.2, bounces: 1, settle: 0, hurry: 0.45 };
 export const EXERTION = { run: 0.07, hit: 0.035, tau: 11 };
 export const ADJUST = { amp: 0.11, period: 2.3, after: 0.8, speed: 0.28 };
 export const REACT = {
-  calm: { won: 0.25, lost: 0.2 },
-  fiery: { won: 0.55, lost: 0.5 },
-  showman: { won: 0.6, lost: 0.35 },
+  // (polish pass 2 review: 0.25/0.2, 0.55/0.5, 0.6/0.35 - most points ended with the player just
+  // turning away)
+  calm: { won: 0.5, lost: 0.45 },
+  fiery: { won: 0.75, lost: 0.7 },
+  showman: { won: 0.8, lost: 0.6 },
   long: 9,
 };
 
@@ -336,6 +338,9 @@ export class AIPlayer {
     // stretch, the run, the pace - without what the player chose to go for)
     this.lastHit = { time: 0, stroke: '', kind: '', human: 0, humanKind: 0, pressure: 0, forcing: 0, quality: 1, reachError: 0, contactError: 0, stretch: 0, speedKmh: 0, spinRpm: 0, fallback: 0, mishit: false, intendedTarget: new THREE.Vector3() };
     this.lastMiss = null;
+    this._hitX = NaN; // where the opponent last made contact, how hard it was struck (km/h): every field from the start (src/core/shape.js)
+    this._launchKmh = NaN;
+    this._sit.feedPace = 1;
     this._rallyHits = 0; // own rally hits this point (prof.human's impatience; the body's breathing)
     // planWork counts the calls that did planning work (prediction, solving,
     // re-planning): for profiling (tools/bench.mjs)
@@ -612,7 +617,7 @@ export class AIPlayer {
         }
       } else if (r < R.won) {
         act = 'celebrate';
-        v = fiery ? (r < 0.3 ? 'fist' : 'racketUp') : show ? (r < 0.3 ? 'racketUp' : 'crowd') : 'quiet';
+        v = fiery ? (r < 0.4 ? 'fist' : r < 0.55 ? 'racketUp' : 'tap') : show ? (r < 0.3 ? 'racketUp' : r < 0.55 ? 'crowd' : 'tap') : r < 0.25 ? 'quiet' : 'tap';
       }
     } else if (netCord) {
       act = 'dejected';
@@ -623,9 +628,9 @@ export class AIPlayer {
     } else if (reason === 'double-fault' && mine) {
       act = 'dejected';
       v = fiery ? 'swipe' : show ? 'lookUp' : 'strings';
-    } else if (rally >= REACT.long && r < 0.75) {
+    } else if (rally >= REACT.long) {
       act = 'dejected';
-      v = 'knees'; // hands on the knees, getting the breath back
+      v = r < 0.6 ? 'knees' : 'hips'; // hands on the knees or the hips, getting the breath back
     } else if (breakPoint) {
       act = 'dejected';
       v = fiery ? 'swipe' : show ? 'lookUp' : 'slump';
@@ -637,7 +642,7 @@ export class AIPlayer {
       }
     } else if (r < R.lost) {
       act = 'dejected';
-      v = fiery ? (r < 0.25 ? 'swipe' : 'slump') : show ? 'lookUp' : r < 0.1 ? 'slump' : 'strings';
+      v = fiery ? (r < 0.25 ? 'swipe' : r < 0.5 ? 'slump' : 'strings') : show ? (r < 0.35 ? 'lookUp' : 'slump') : r < 0.2 ? 'slump' : 'strings';
     }
     this._overAction = act;
     this.pose.reaction = v;

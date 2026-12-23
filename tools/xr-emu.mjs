@@ -5,7 +5,7 @@
 //
 //   NO_SSL=1 npx vite --port 5251 &          (the dev server: the driver imports src/)
 //   node tools/xr-emu.mjs [--base http://localhost:5251] [--out shots/xr-emu]
-//                         [--only prologue,serve,lefty,play] [--minutes 3] [--throttle 4,6] [--quick]
+//                         [--only prologue,serve,lefty,viewscale,play] [--minutes 3] [--throttle 4,6] [--quick]
 //                         [--query '&time=night'] (appended to every scenario's URL)
 //   (XREMU_WAIT_SCALE=4 in the environment: every wait 4x longer, on a slow machine)
 //
@@ -53,6 +53,14 @@
 //   measure   Controls & comfort › Body & movement › Measure me by laser,
 //             standing tall with the racket arm up and the racket trigger:
 //             eye height and reach stored, the result line shown
+//   viewscale polish pass 2: the governor's first answer to late frames in a
+//             first session (Auto, Balanced): the viewports of both eyes go to
+//             0.9 and 0.8 of the same eye buffer (same size, inside the eye's
+//             half, no new layer, no program), only then the tier steps; back
+//             to 1 when the governor asks; the picture inside the viewport is
+//             the same view. The emulated runtime applies the scale the way
+//             Chromium does (INIT_SCRIPT); without that ('play') the game must
+//             find out that the request does nothing and step tiers
 //   play      a small canvas (software GL is slow) for minutes of play: points,
 //             rallies, the score, the match summary; GL counters; the
 //             per-frame CPU cost at 1x and under CPU throttling; texture
@@ -152,6 +160,33 @@ const INIT_SCRIPT = `${IWER_BUNDLE}
       if (String(new Error().stack).includes('ProjectionRenderer')) window.__xremuBlits.emulator++;
       else window.__xremuBlits.three++;
       return ob.apply(this, a);
+    };
+  }
+  // polish pass 2: iwer has XRView.requestViewportScale but it does nothing (the spec allows it: the game must
+  // notice and step tiers instead, as every scenario but 'viewscale' checks). With __xremuViewScale on, it works
+  // as Chromium's XRWebGLBinding::getViewSubImage does: the scale asked for before the frame's first sub-image
+  // of a view is that view's viewport from then on, floor(full x scale), at the full one's corner.
+  window.__xremuViewScale = false;
+  {
+    const asked = { left: 1, right: 1 };
+    const now = { left: 1, right: 1 };
+    window.__xremuViews = { asked, now, requests: 0 };
+    const o = IWER.XRView.prototype.requestViewportScale;
+    IWER.XRView.prototype.requestViewportScale = function (s) {
+      if (!window.__xremuViewScale) return o.call(this, s);
+      window.__xremuViews.requests++;
+      if (s > 0) asked[this.eye] = Math.min(1, s);
+    };
+    const B = window.XRWebGLBinding.prototype;
+    const g = B.getViewSubImage;
+    B.getViewSubImage = function (layer, view) {
+      const si = g.call(this, layer, view);
+      if (!window.__xremuViewScale) return si;
+      now[view.eye] = asked[view.eye];
+      const k = now[view.eye];
+      const v = (si.__full = si.__full || { ...si.viewport });
+      si.viewport = { x: v.x, y: v.y, width: Math.floor(v.width * k), height: Math.floor(v.height * k) };
+      return si;
     };
   }
   window.__xremuLinks = [];
@@ -803,6 +838,107 @@ const SCENARIOS = {
     await P.context.close();
   },
 
+  async viewscale(browser) {
+    const P = await openPage(browser, 'viewscale', `/?nopanel&debug&seed=${SEED}&server=far`, { viewport: PLAY_VIEW, howtoSeen: true });
+    await P.ev(() => {
+      window.__xremuViewScale = true;
+      window.__xremu.script = false;
+    });
+    await P.enterVR();
+    const f0 = await P.facts();
+    const read = () =>
+      P.ev(() => {
+        const t = window.__tvr;
+        return { views: t.renderer.xr.getCamera().cameras.map((c) => c.viewport.toArray()), rt: [t.renderer.getRenderTarget().width, t.renderer.getRenderTarget().height], scale: t.perf.view.actual, target: t.perf.view.target, available: t.perf.view.available, gov: t.perf.xr.scale, tier: t.perf.tier.id, links: window.__xremuLinks.filter((l) => !l.emulator && l.xr).length, asked: { ...window.__xremuViews.asked }, gfx: t.graphicsLine(), state: t.game.state };
+      });
+    // the eyes as drawn: each eye's viewport of the layer's texture, stretched to one size
+    const eyes = async (file, what) => {
+      const url = await P.ev(
+        () =>
+          new Promise((ok) => {
+            const t = window.__tvr;
+            const render = t.renderer.render;
+            t.renderer.render = function (...a) {
+              render.apply(this, a);
+              if (!this.xr.isPresenting) return;
+              t.renderer.render = render;
+              const gl = this.getContext();
+              const rt = this.getRenderTarget();
+              const cams = this.xr.getCamera().cameras;
+              // (after three's own resolve: a copy of the target through a second framebuffer)
+              const w = rt.width;
+              const h = rt.height;
+              const px = new Uint8Array(w * h * 4);
+              const fb = gl.createFramebuffer();
+              const was = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+              gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+              gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.properties.get(rt.texture).__webglTexture, 0);
+              gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+              gl.bindFramebuffer(gl.FRAMEBUFFER, was);
+              gl.deleteFramebuffer(fb);
+              const full = document.createElement('canvas');
+              full.width = w;
+              full.height = h;
+              const g = full.getContext('2d');
+              const img = g.createImageData(w, h);
+              for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+              for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+              g.putImageData(img, 0, 0);
+              const out = document.createElement('canvas');
+              out.width = 1608;
+              out.height = 840;
+              const o = out.getContext('2d');
+              cams.forEach((c, i) => o.drawImage(full, c.viewport.x, h - c.viewport.y - c.viewport.w, c.viewport.z, c.viewport.w, i * 808, 0, 800, 840));
+              ok(out.toDataURL('image/png'));
+            };
+          }),
+      );
+      const p = path.join(OUT, `${file}.png`);
+      fs.writeFileSync(p, Buffer.from(url.split(',')[1], 'base64'));
+      shots.push({ file: p, what, scenario: 'viewscale' });
+      note(`shot ${p}: ${what}`);
+    };
+    const checkViews = (tag, r, k) => {
+      const W = r.rt[0] / 2;
+      const [L, R] = r.views;
+      assert(L[2] === R[2] && L[3] === R[3] && L[1] === R[1], `viewscale ${tag}: the eyes differ (${JSON.stringify(r.views)})`);
+      assert(Math.abs(L[2] - Math.floor(W * k)) <= 1 && Math.abs(L[3] - Math.floor(r.rt[1] * k)) <= 1, `viewscale ${tag}: ${JSON.stringify(r.views)} is not ${k} of ${W} x ${r.rt[1]}`);
+      assert(L[0] >= 0 && L[0] + L[2] <= W && R[0] >= W && R[0] + R[2] <= 2 * W, `viewscale ${tag}: a viewport leaves its eye's half (${JSON.stringify(r.views)})`);
+      assert(r.rt[0] === f0.renderTarget.width && r.rt[1] === f0.renderTarget.height, `viewscale ${tag}: the eye buffer changed size`);
+    };
+    let r = await read();
+    checkViews('at the start', r, 1);
+    assert(r.tier === 'balanced', `viewscale: a first session starts at ${r.tier}`);
+    note(`viewscale: ${JSON.stringify(r)}`);
+    const seen = [];
+    for (const k of [0.9, 0.8]) {
+      await P.waitFor(`(t) => t.perf.view.actual <= ${k + 0.02}`, 180000);
+      r = await read();
+      checkViews(`at ${k}`, r, k);
+      assert(r.tier === 'balanced' && r.available === true, `viewscale: at ${k} the tier is ${r.tier} (wanted balanced: the picture first)`);
+      seen.push(r);
+      if (k === 0.8) await eyes('30-viewscale-0.8', 'both eyes at 0.8 of the eye buffer (each viewport stretched to 800 x 840)');
+    }
+    note(`viewscale: down to ${seen.map((x) => `${x.scale} (${x.views[0][2]} x ${x.views[0][3]})`).join(', then ')}`);
+    // back up (the governor's own minutes of clean play are unit-tested: here its wish is set), between points
+    await P.ev(() => {
+      const g = window.__tvr.perfGov.xr;
+      g.auto = false;
+      g.scaleIndex = 0;
+    });
+    await P.waitFor(`(t) => t.perf.view.actual === 1`, 240000);
+    r = await read();
+    checkViews('back at 1', r, 1);
+    await eyes('31-viewscale-1', 'both eyes at the full eye buffer again');
+    assert(r.links === 0, `viewscale: ${r.links} shader programs linked in the session`);
+    note(`viewscale: ${r.gfx}`);
+    results.viewscale = { seen, back: r };
+    await P.ev(() => window.__xrDevice.activeSession.end());
+    await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
+    await P.check();
+    await P.context.close();
+  },
+
   // minutes of play on a small canvas; GL counters; CPU budget; uploads; governor
   async play(browser) {
     // Assisted, not the default Easy: a perfect scripted player never misses on Easy, so its
@@ -1004,19 +1140,43 @@ const SCENARIOS = {
     // ~100 KB), which may update mid-rally, but only while your shot is on the far half going away
     // (speedBoardSafe): never near your own contact. Round 6: anything else in a live rally or a toss fails,
     // whatever its size.
-    const speedUp = (e) => e.w === 256 && e.h === 96;
+    // (polish pass 2: in 12-row bands of 12 KB, one a frame, so nothing of 16 KB or more goes up in a rally)
+    const speedUp = (e) => e.w === 256 && (e.h === 96 || e.h === 12);
     const boneUp = (e) => e.w <= 16 && e.h <= 16;
     const boardBands = up.filter((e) => e.w === 1024 && e.h < 512);
     note(`scoreboard band uploads in the session's play: ${boardBands.length} (${[...new Set(boardBands.map((e) => e.state))].join(', ') || 'none'}); whole 1024x512 uploads: ${up.filter((e) => e.w === 1024 && e.h === 512).length}`);
     const speedLive = live.filter(speedUp);
-    const speedBad = speedLive.filter((e) => !(e.state === 'live' && e.ballZ < -1 && e.ballVz < 0));
+    const speedBad = speedLive.filter((e) => e.h > 12 && !(e.state === 'live' && e.ballZ < -1 && e.ballVz < 0));
     note(`speed display uploads while a ball was in play: ${speedLive.length}, all with the ball on the far half going away: ${speedBad.length === 0}`);
     assert(speedBad.length === 0, `uploads: the speed display went up near your contact: ${JSON.stringify(speedBad.slice(0, 4))}`);
     const hitch = live.filter((e) => !speedUp(e) && !boneUp(e));
     assert(hitch.length === 0, `uploads: ${hitch.length} texture uploads other than the speed display while a ball was in play: ${JSON.stringify(hitch.slice(0, 4))}`);
+    const big = live.filter((e) => e.bytes >= 16384);
+    note(`uploads of 16 KB or more while a ball was in play: ${big.length}${big.length ? ` ${JSON.stringify(big.slice(0, 4))}` : ''}`);
+    assert(big.length === 0, `uploads: ${big.length} of 16 KB or more while a ball was in play`);
     const links = up.filter((e) => e.fn === 'linkProgram');
     note(`shader programs linked during the session's play: ${links.length}${links.length ? ' ' + JSON.stringify(links.slice(0, 4)) : ''}`);
     assert(links.length === 0, `shaders: ${links.length} programs were compiled in the middle of play`);
+
+    // ---- hitches (polish pass 2): headset frames whose own logic (input + step + presenter) took over twice
+    // the median and over 2 ms, by what the game was doing, and what they uploaded
+    const slow = await P.ev(() => {
+      const p = window.__tvr.prof;
+      const n = Math.min(p.n, p.size);
+      const names = ['other', 'live', 'toss', 'ready', 'pointOver', 'gameOver', 'matchOver'];
+      const ms = [];
+      for (let i = 0; i < n; i++) if (p.xr[i] && p.step[i] >= 0) ms.push([p.input[i] + p.step[i] + p.present[i], i]);
+      const med = ms.map((x) => x[0]).sort((a, b) => a - b)[ms.length >> 1];
+      const bad = ms.filter((x) => x[0] > 2 * med && x[0] > 2);
+      const by = {};
+      for (const [, i] of bad) {
+        const k = `${names[p.state[i]]}${i > 0 && p.state[i - 1] !== p.state[i] ? ' (its first frame)' : ''}`;
+        by[k] = (by[k] || 0) + 1;
+      }
+      return { frames: ms.length, median: med, slow: bad.length, by, worst: bad.sort((a, b) => b[0] - a[0]).slice(0, 12).map(([t, i]) => ({ ms: +t.toFixed(1), input: +p.input[i].toFixed(1), step: +p.step[i].toFixed(1), present: +p.present[i].toFixed(1), state: names[p.state[i]], before: i > 0 ? names[p.state[i - 1]] : '', uploads: p.uploadBytes[i], buffers: p.bufferBytes[i] })) };
+    });
+    results.slowFrames = slow;
+    note(`logic hitches: ${slow.slow} of ${slow.frames} frames over 2x the median (${slow.median.toFixed(2)} ms) and 2 ms: ${JSON.stringify(slow.by)}; the worst: ${slow.worst.slice(0, 6).map((x) => `${x.ms} ms (step ${x.step}, presenter ${x.present}; ${x.before}>${x.state})`).join(', ')}`);
 
     // ---- CPU budget at 1x and throttled
     results.cpu = [];

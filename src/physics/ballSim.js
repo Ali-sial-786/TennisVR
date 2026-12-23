@@ -102,7 +102,7 @@ export class BallSim {
     this._vin = new THREE.Vector3();
     this._hit = { kind: null, tau: 0, side: 1, post: 0, cap: false, nx: 0, ny: 0, nz: 0, gap: 0, rate: 0, speed: 0 };
     seedDoubles(this._hit, ['tau', 'post', 'nx', 'ny', 'nz', 'gap', 'rate', 'speed']); // (round 9: the first net cord widened them mid-session, src/core/shape.js)
-    this._info = {};
+    this._info = seedDoubles({ speedIn: 0, speedOut: 0, slid: false, angleIn: 0, angleOut: 0, cor: 0, normalSpeed: 0 }); // (every field from the start, src/core/shape.js)
     this._s = new Float64Array(S_N);
     this._wallAxis = 0; // 0 = x, 1 = z
     this._wallSign = 1;
@@ -519,7 +519,7 @@ function pushRow(pred, t, p, v) {
 
 // An empty Prediction to pass as `into`.
 export function makePrediction() {
-  return { samples: new Float64Array(0), count: 0, stride: STRIDE, events: [], duration: 0, final: {} };
+  return { samples: new Float64Array(0), count: 0, stride: STRIDE, events: [], duration: 0, final: { resting: false, out: false, active: false } };
 }
 
 // Resumable prediction on its own scratch BallSim: begin() sets it up,
@@ -555,7 +555,7 @@ export class Predictor {
     sim.launch(state.position, state.velocity, state.spin);
 
     const rows = Math.ceil(maxTime / sample) + 16;
-    const pred = opts.into ?? { samples: new Float64Array(rows * STRIDE), count: 0, stride: STRIDE, events: [], duration: 0, final: {} };
+    const pred = opts.into ?? { samples: new Float64Array(rows * STRIDE), count: 0, stride: STRIDE, events: [], duration: 0, final: { resting: false, out: false, active: false } };
     if (pred.samples.length < rows * STRIDE) pred.samples = new Float64Array(rows * STRIDE);
     pred.count = 0;
     pred.events.length = 0;

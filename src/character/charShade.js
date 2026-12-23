@@ -32,15 +32,6 @@ float tvrDither(vec2 fc) {
   return (TVR_BAYER4[q.y * 4 + q.x] + 0.5) / 16.0;
 }`;
 
-// A fine screen noise for a fade (polish pass 2: your forearm's): the
-// interleaved-gradient noise (Jimenez 2014) - no texture, no regular grid
-// for the eye to lock on to, so a fade reads as a soft grain, where the
-// 4 x 4 Bayer pattern read as a stipple at arm's length.
-export const NOISE_GLSL = /* glsl */ `
-float tvrNoise(vec2 fc) {
-  return fract(52.9829189 * fract(dot(floor(fc), vec2(0.06711056, 0.00583715))));
-}`;
-
 const VERT_PARS = /* glsl */ `
 varying vec3 vTodW;`;
 const VERT_MAIN = /* glsl */ `

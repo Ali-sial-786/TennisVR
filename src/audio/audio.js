@@ -106,6 +106,7 @@ import {
   synthUi,
 } from './synth.js';
 import { UmpireVoice, callKind } from './speech.js';
+import { reach, REACH } from '../game/hitGrade.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const num = (v, d) => (Number.isFinite(v) ? v : d);
@@ -635,8 +636,14 @@ export class GameAudio {
     const qual = e.quality === 'throat' || e.quality === 'handle' ? 'frame' : e.quality === 'strings' || e.quality === 'frame' ? e.quality : 'sweet';
     const serve = !!e.serve;
     const energy = clamp(speed / 50, 0, 1);
+    // (polish pass 2) a ball Easy had to fetch, or a near miss it turned into a hit, is not a clean one:
+    // the duller strings bank (its centroid is under half the clean pop's), no crack, hardly any body
+    const far = reach(e);
+    const saved = !!(e.human && e.assist && (e.assist.kind === 'rescue' || e.assist.converted));
+    const dull = qual === 'sweet' && (far >= REACH.dull || saved);
     let bank;
-    if (qual === 'sweet') bank = serve && speed > 30 ? 'hit.serve' : `hit.sweet.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`;
+    if (dull) bank = `hit.strings.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`;
+    else if (qual === 'sweet') bank = serve && speed > 30 ? 'hit.serve' : `hit.sweet.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`;
     else if (qual === 'strings') bank = `hit.strings.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`;
     else bank = `hit.frame.${energy < 0.5 ? 0 : 1}`;
     const buf = this._pick(bank);
@@ -649,7 +656,7 @@ export class GameAudio {
     // duller, softer pop than a clean one (the hand feels a dull thud too)
     const a = e.assist;
     const rescued = !!(a && (a.kind === 'rescue' || a.converted));
-    let gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym()) * (rescued ? 0.85 : 1);
+    let gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym()) * (rescued ? 0.85 : 1) * (1 - 0.15 * far);
     let rate = 1 + 0.025 * r.sym() + 0.03 * (energy - 0.5);
     if (volley) rate *= 0.965; // a blocked ball: shorter dwell, a lower, drier "pock"
     if (e.quality === 'handle') rate *= 0.86;
@@ -674,12 +681,12 @@ export class GameAudio {
     }
     // (polish pass 2) your own contact, layered: the body and, flat and hard, the crack (OWN_HIT)
     if (e.human === true) {
-      const clean = (qual === 'sweet' ? 1 : qual === 'strings' ? 0.55 : 0) * (1 - 0.6 * off) * (rescued ? 0.35 : 1) * (volley ? 0.8 : 1);
+      const clean = (qual === 'sweet' ? 1 : qual === 'strings' ? 0.55 : 0) * (1 - 0.6 * off) * (rescued ? 0.35 : 1) * (1 - 0.8 * far) * (volley ? 0.8 : 1);
       if (clean > 0.05) {
         const th = this._pick(`hit.thock.${energy < 0.5 ? 0 : 1}`);
         if (th) this._play(th, t + lead + OWN_HIT.bodyLag, gain * OWN_HIT.thock * clean * (0.55 + 0.45 * energy), 1 + 0.02 * r.sym(), out); // (just behind the pop's transient: the attack stays sharp)
       }
-      const flat = qual === 'sweet' && !rescued ? clamp((speed - OWN_HIT.hardFrom) / OWN_HIT.hardSpan, 0, 1) * clamp(1 - spin / OWN_HIT.flatSpin, 0, 1) * (1 - off) : 0;
+      const flat = qual === 'sweet' && !dull ? clamp((speed - OWN_HIT.hardFrom) / OWN_HIT.hardSpan, 0, 1) * clamp(1 - spin / OWN_HIT.flatSpin, 0, 1) * (1 - off) : 0;
       if (flat > 0.1) {
         const c = this._pick('hit.crack');
         if (c) this._play(c, t + lead, gain * OWN_HIT.crack * flat, 1 + 0.03 * r.sym(), out);

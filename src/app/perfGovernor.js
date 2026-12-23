@@ -6,12 +6,19 @@
 // tier it reports.
 //
 // Tiers (XR_TIERS, best first):
-//   quality      90 Hz  framebuffer x1.2  fixed foveation 0.5  venue 'high'
+//   quality      90 Hz  framebuffer x1.0  fixed foveation 1    venue 'high'
+//                (x1.1 / 0.75, then x1.2 / 0.5 once earned: QUALITY_LEVELS)
 //   balanced     72 Hz  framebuffer x1.1  fixed foveation 1    venue 'high'
-//   performance  72 Hz  framebuffer x1.0  fixed foveation 1    venue 'low'
+//   performance  72 Hz  framebuffer x1.0  fixed foveation 1    venue 'low'  2x MSAA
 // Fixed foveation only lowers resolution at the edges of the lenses, where
-// the optics blur anyway: it is the cheapest thing to give up, so even the
-// quality tier keeps some (0.5) and the others use the maximum.
+// the optics blur anyway: it is the cheapest thing to give up.
+//
+// (polish pass 2) The first answer to missed frames is the viewport scale
+// (VIEW_SCALE): the share of the eye buffer that is drawn, 1 -> 0.9 -> 0.8,
+// inside the session and without a new layer (WebXR's dynamic viewport
+// scaling, src/app/viewScale.js). Only at 0.8, on a browser without it, or
+// when the frame's own JS time is what is late (a smaller picture would not
+// help) does a tier step. See PerfGovernor.scale.
 //
 // How a step is judged (PerfGovernor.feed):
 //   - every frame interval (from the XRFrame callback's own `time`, not
@@ -55,10 +62,37 @@
 //     session's layer, and what main.js does about the costly way (below).
 
 export const XR_TIERS = Object.freeze([
-  Object.freeze({ id: 'quality', label: 'Quality', hz: 90, fbScale: 1.2, foveation: 0.5, venue: 'high' }),
-  Object.freeze({ id: 'balanced', label: 'Balanced', hz: 72, fbScale: 1.1, foveation: 1, venue: 'high' }),
-  Object.freeze({ id: 'performance', label: 'Performance', hz: 72, fbScale: 1.0, foveation: 1, venue: 'low' }),
+  Object.freeze({ id: 'quality', label: 'Quality', hz: 90, fbScale: 1.0, foveation: 1, venue: 'high', msaa: 4 }),
+  Object.freeze({ id: 'balanced', label: 'Balanced', hz: 72, fbScale: 1.1, foveation: 1, venue: 'high', msaa: 4 }),
+  Object.freeze({ id: 'performance', label: 'Performance', hz: 72, fbScale: 1.0, foveation: 1, venue: 'low', msaa: 2 }),
 ]);
+
+// (polish pass 2) What Quality draws, by what this headset has shown (perfState.quality, stored):
+// it starts at level 0, whose pixels a second (532 M for both eyes at the 1680 x 1760 an eye assumed
+// everywhere here) are within 3 % of Balanced's (515 M), so a headset that holds Balanced is asked
+// for a faster screen, not for more pixels. Each session of 3 minutes at Quality with under 1 % late
+// frames and the viewport never lowered earns the next level (644 M, 766 M); one that had to step or
+// shrink loses one (recordQuality). docs/dev/reports/perf.md "Tier defaults" has the arithmetic.
+export const QUALITY_LEVELS = Object.freeze([
+  Object.freeze({ fbScale: 1.0, foveation: 1 }),
+  Object.freeze({ fbScale: 1.1, foveation: 0.75 }),
+  Object.freeze({ fbScale: 1.2, foveation: 0.5 }),
+]);
+// A tier as this headset has earned it (level: 0-2, Quality only).
+export function earnedTier(tier, level = 0) {
+  if (tier.id !== 'quality') return tier;
+  const q = QUALITY_LEVELS[Math.max(0, Math.min(QUALITY_LEVELS.length - 1, level | 0))];
+  return { ...tier, fbScale: q.fbScale, foveation: q.foveation };
+}
+
+// The viewport scale (see PerfGovernor): the levels; the clean time (windows with at most `clean`
+// late frames, s) before one step up, doubled at every step down of the session and doubled again
+// when the step down comes within `trial` s of a step up (it could not hold it): over a session the
+// waits grow 60, 120 (240), ... s, so the picture cannot go back and forth. cpuShare: a window whose
+// frames' own JS time averages over this share of the frame budget is not the GPU's: no scaling.
+// maxWait: a step down asked for in a rally waits this long (s) for the point's end, then comes anyway
+// (0.9 is 10 % fewer pixels a side: a softer picture, no hitch); steps up only between points.
+export const VIEW_SCALE = Object.freeze({ levels: Object.freeze([1, 0.9, 0.8]), raiseAfter: 60, trial: 60, clean: 0.02, cpuShare: 0.8, maxWait: 3 });
 
 // Round 9 (docs/dev/reports/perf.md "Governor"): what the newer extras cost
 // at each tier (tierFx). racketShadow: your racket's shadow on the court (a
@@ -114,6 +148,7 @@ export function effectiveTier(tier, overrides = {}) {
     fbScale: o.fbScale ?? tier.fbScale,
     foveation: o.foveation ?? tier.foveation,
     venue: o.venue ?? tier.venue,
+    msaa: tier.msaa,
   };
 }
 
@@ -136,6 +171,7 @@ export class PerfGovernor {
     settle = 1, // s not counted after a step (the new rate / ratio settles)
     gapMs = 500,
     capacity = 512,
+    scales = null, // VIEW_SCALE, or null: no viewport scaling (the desktop)
   } = {}) {
     this.tiers = tiers;
     this.index = Math.min(tiers.length - 1, Math.max(0, tier | 0));
@@ -153,6 +189,10 @@ export class PerfGovernor {
     this._ringLate = new Uint8Array(capacity);
     this.steps = 0; // over the governor's life (all sessions)
     this.lastStep = null; // {from, to, value} of the last step, for logging
+    // the viewport scale: levels[scaleIndex] is what the session should draw (main.js applies it).
+    // canScale: the browser has it (main.js sets it false once a request changed nothing).
+    this.scales = scales;
+    this.canScale = !!scales;
     this.startSession();
   }
 
@@ -162,6 +202,17 @@ export class PerfGovernor {
 
   get atBottom() {
     return this.index >= this.tiers.length - 1;
+  }
+
+  // The viewport scale the session should draw at (1: all of the eye buffer).
+  get scale() {
+    return this.scales ? this.scales.levels[this.scaleIndex] : 1;
+  }
+
+  // The browser cannot (or can) change the viewport: without it every step is a tier's.
+  setCanScale(can) {
+    this.canScale = !!can && !!this.scales;
+    if (!this.canScale) this.scaleIndex = 0;
   }
 
   // A new session (or a new desktop run): warm-up, fresh windows and totals.
@@ -178,7 +229,17 @@ export class PerfGovernor {
     this.frames = 0; // intervals seen this session
     this.ignored = 0; // ...of which not counted
     this.sessionSteps = 0;
+    this.startIndex = this.index;
     this.targetHz = 0;
+    this.scaleIndex = 0;
+    this.scaleDowns = 0;
+    this.scaleUps = 0;
+    this.minScale = 1; // the smallest this session
+    this._cleanMs = 0; // clean time since the last change (or bad window)
+    this._raiseMs = this.scales ? this.scales.raiseAfter * 1000 : 0;
+    this._sinceUpMs = Infinity; // counted time since the last step up
+    this._failedUps = 0;
+    this.cpuBound = false; // the last window's frames spent most of their budget in JS
     this._ringN = 0;
     this._ringHead = 0;
     this._resetTierTotals();
@@ -202,8 +263,10 @@ export class PerfGovernor {
   // One frame. timeMs: the frame's timestamp (ms). targetHz: the session's
   // current target frame rate (0 / undefined: the tier's own rate).
   // ignore: true while the frame is known not to count (menu open, hidden).
-  // Returns true when this frame stepped the tier down.
-  feed(timeMs, targetHz = 0, ignore = false) {
+  // cpuMs: the JS time of the frame that made this interval (0: not known).
+  // Returns true when this frame stepped the tier down (a change of `scale`
+  // returns false: read it).
+  feed(timeMs, targetHz = 0, ignore = false, cpuMs = 0) {
     const last = this._last;
     this._last = timeMs;
     if (last < 0) {
@@ -229,6 +292,7 @@ export class PerfGovernor {
 
     this._wFrames++;
     this._wMs += dt;
+    this._wCpu += cpuMs;
     this._tFrames++;
     this._tMs += dt;
     if (late) {
@@ -242,12 +306,27 @@ export class PerfGovernor {
     const bad = this.criterion === 'late' ? value > this.lateFraction : value > this.meanLimitMs;
     this.lastWindow = value;
     this.windows++;
+    const wMs = this._wMs;
+    this.cpuBound = this._wCpu / this._wFrames > (this.scales ? this.scales.cpuShare : 0.8) * (1000 / hz);
     this._resetWindow();
     if (bad) {
       this.badWindows++;
       this.streak++;
     } else this.streak = 0;
-    if (!this.auto || this.streak < this.windowsToStep || this.atBottom) return false;
+    if (!this.auto) return false;
+    if (this.canScale) {
+      this._sinceUpMs += wMs;
+      if (this.streak >= this.windowsToStep && !this.cpuBound && this.scaleIndex < this.scales.levels.length - 1) {
+        this._scaleTo(this.scaleIndex + 1, timeMs);
+        return false;
+      }
+      this._cleanMs = value <= this.scales.clean ? this._cleanMs + wMs : 0;
+      if (this.scaleIndex > 0 && this._cleanMs >= this._raiseMs) {
+        this._scaleTo(this.scaleIndex - 1, timeMs);
+        return false;
+      }
+    }
+    if (this.streak < this.windowsToStep || this.atBottom) return false;
 
     // step down one tier
     const from = this.index;
@@ -256,9 +335,28 @@ export class PerfGovernor {
     this.sessionSteps++;
     this.lastStep = { from: this.tiers[from].id, to: this.tiers[this.index].id, value };
     this.streak = 0;
+    this._cleanMs = 0;
     this._resetTierTotals();
     this._holdUntil = timeMs + this.settleMs;
     return true;
+  }
+
+  // One level of the viewport scale down (index + 1) or up; the waits for a step up grow with every step down.
+  _scaleTo(index, timeMs) {
+    const down = index > this.scaleIndex;
+    this.scaleIndex = index;
+    if (down) {
+      this.scaleDowns++;
+      this._raiseMs = this.scales.raiseAfter * 1000 * 2 ** (this.scaleDowns - 1 + (this._failedUps += this._sinceUpMs < this.scales.trial * 1000 ? 1 : 0));
+      this._sinceUpMs = Infinity;
+      if (this.scale < this.minScale) this.minScale = this.scale;
+    } else {
+      this.scaleUps++;
+      this._sinceUpMs = 0;
+    }
+    this._cleanMs = 0;
+    this.streak = 0;
+    this._holdUntil = timeMs + this.settleMs;
   }
 
   // How the session went at the current tier (since the last step):
@@ -270,6 +368,8 @@ export class PerfGovernor {
       lateFraction: this._tFrames ? this._tLate / this._tFrames : 0,
       meanMs: this._tFrames ? this._tMs / this._tFrames : 0,
       stepped: this.sessionSteps > 0,
+      from: this.tiers[this.startIndex].id, // the tier the session started at
+      minScale: this.minScale,
     };
   }
 
@@ -297,6 +397,12 @@ export class PerfGovernor {
       steps: this.steps,
       sessionSteps: this.sessionSteps,
       lastStep: this.lastStep,
+      scale: this.scale,
+      canScale: this.canScale,
+      scaleDowns: this.scaleDowns,
+      scaleUps: this.scaleUps,
+      raiseAfter: this._raiseMs / 1000,
+      cpuBound: this.cpuBound,
       frames: this.frames,
       ignored: this.ignored,
       holding: this._last >= 0 && this._last < this._holdUntil,
@@ -309,6 +415,7 @@ export class PerfGovernor {
     this._wFrames = 0;
     this._wLate = 0;
     this._wMs = 0;
+    this._wCpu = 0;
   }
 
   _resetTierTotals() {
@@ -321,16 +428,22 @@ export class PerfGovernor {
 // --------------------------------------------------------- stored tier --
 // localStorage 'tennisvr.perf' (separate from the settings, which the player
 // chooses; this is what the device has shown it can hold):
-//   {tier, last: {tier, seconds, lateFraction}, backoff, notified}
+//   {tier, last: {tier, seconds, lateFraction, scale, cpu}, backoff, notified,
+//    quality}
+// scale: the smallest viewport scale of that session; cpu: the 95th percentile
+// of its frames' JS time (ms); quality: the QUALITY_LEVELS level it has earned.
 
 export const PERF_STORAGE_KEY = 'tennisvr.perf';
 export const FIRST_LAUNCH_TIER = 'balanced'; // (round 8, see the header)
-export const STEP_UP = Object.freeze({ minSeconds: 180, maxLateFraction: 0.01, backoffSessions: 3, proveSeconds: 60 });
+// The step from Balanced to Quality is earned: the last session ran at least minSeconds at Balanced
+// with under maxLateFraction late frames, never needed a smaller viewport, and its JS time leaves
+// room in Quality's 11.1 ms frame (its p95 under maxCpuMs). A failed try waits backoffSessions.
+export const STEP_UP = Object.freeze({ minSeconds: 180, maxLateFraction: 0.01, backoffSessions: 3, proveSeconds: 60, maxCpuMs: 8 });
 
 const validTier = (id) => (XR_TIERS.some((t) => t.id === id) ? id : null);
 
 export function loadPerfState(storage) {
-  const out = { tier: null, last: null, backoff: 0, notified: false };
+  const out = { tier: null, last: null, backoff: 0, notified: false, quality: 0 };
   try {
     const text = storage ? storage.getItem(PERF_STORAGE_KEY) : null;
     const s = text ? JSON.parse(text) : null;
@@ -338,9 +451,12 @@ export function loadPerfState(storage) {
     out.tier = validTier(s.tier);
     if (s.last && typeof s.last === 'object' && validTier(s.last.tier) && Number.isFinite(s.last.seconds) && Number.isFinite(s.last.lateFraction)) {
       out.last = { tier: s.last.tier, seconds: s.last.seconds, lateFraction: s.last.lateFraction };
+      if (Number.isFinite(s.last.scale)) out.last.scale = s.last.scale;
+      if (Number.isFinite(s.last.cpu)) out.last.cpu = s.last.cpu;
     }
     out.backoff = Number.isInteger(s.backoff) && s.backoff > 0 ? Math.min(10, s.backoff) : 0;
     out.notified = s.notified === true;
+    out.quality = Number.isInteger(s.quality) ? Math.max(0, Math.min(QUALITY_LEVELS.length - 1, s.quality)) : 0;
   } catch {
     /* bad JSON or blocked storage: a first launch */
   }
@@ -350,7 +466,7 @@ export function loadPerfState(storage) {
 export function savePerfState(storage, state) {
   if (!storage) return false;
   try {
-    storage.setItem(PERF_STORAGE_KEY, JSON.stringify({ tier: state.tier, last: state.last, backoff: state.backoff | 0, notified: !!state.notified }));
+    storage.setItem(PERF_STORAGE_KEY, JSON.stringify({ tier: state.tier, last: state.last, backoff: state.backoff | 0, notified: !!state.notified, quality: state.quality | 0 }));
     return true;
   } catch {
     return false;
@@ -374,7 +490,7 @@ export function chooseStartTier(state, supportedFrameRates = null) {
   let index = tierIndex(state.tier);
   if (no90 && XR_TIERS[index].hz === 90) index = tierIndex('balanced');
   const last = state.last;
-  const clean = last && last.tier === state.tier && last.seconds >= STEP_UP.minSeconds && last.lateFraction < STEP_UP.maxLateFraction;
+  const clean = last && last.tier === state.tier && last.seconds >= STEP_UP.minSeconds && last.lateFraction < STEP_UP.maxLateFraction && !(last.scale < 1) && !(XR_TIERS[index].id === 'balanced' && last.cpu > STEP_UP.maxCpuMs);
   if (clean && index > 0 && !(state.backoff > 0)) {
     const up = index - 1;
     if (!(no90 && XR_TIERS[up].hz === 90)) return { index: up, reason: 'step-up', probe: true };
@@ -387,7 +503,7 @@ export function chooseStartTier(state, supportedFrameRates = null) {
 // report() at the end (or at a checkpoint: this is idempotent, so a session
 // the browser kills without a 'sessionend' still counts).
 export function recordSession(base, start, report) {
-  const next = { tier: base.tier, last: base.last, backoff: base.backoff | 0, notified: !!base.notified };
+  const next = { tier: base.tier, last: base.last, backoff: base.backoff | 0, notified: !!base.notified, quality: recordQuality(base.quality | 0, report) };
   if (start.reason === 'stored' && next.backoff > 0) next.backoff--; // a session that did not probe uses up one backing-off session
   if (start.probe) {
     if (report.stepped) {
@@ -397,7 +513,18 @@ export function recordSession(base, start, report) {
     // a probe too short to tell keeps the old tier
   } else next.tier = report.tier; // the lowest tier that held (never higher than the start)
   next.last = { tier: report.tier, seconds: Math.round(report.seconds * 10) / 10, lateFraction: Math.round(report.lateFraction * 1e4) / 1e4 };
+  if (report.minScale < 1) next.last.scale = report.minScale;
+  if (report.cpuP95 > 0) next.last.cpu = Math.round(report.cpuP95 * 10) / 10;
   return next;
+}
+
+// The Quality level (QUALITY_LEVELS) after a session that started at `level`:
+// one up when it held Quality with room (as STEP_UP's clean session), one down
+// when it had to lower the viewport or left Quality; unchanged otherwise.
+export function recordQuality(level, report) {
+  if (report.from === 'quality' ? report.stepped || report.minScale < 1 : report.tier === 'quality' && report.minScale < 1) return Math.max(0, level - 1);
+  if (report.tier !== 'quality' || report.stepped || report.seconds < STEP_UP.minSeconds || !(report.lateFraction < STEP_UP.maxLateFraction)) return level;
+  return Math.min(QUALITY_LEVELS.length - 1, level + 1);
 }
 
 // ------------------------------------------------------------------ MSAA --

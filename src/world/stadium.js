@@ -148,7 +148,7 @@ function windscreenTexture(quality) {
     }
   }
   // stitching beside the seam: a dashed light thread
-  g.fillStyle = 'rgba(255,255,255,0.16)';
+  g.fillStyle = 'rgba(255,255,255,0.05)'; // (0.16 sparkled as a dotted line at 4-8 m)
   for (let y = hem + 2; y < N - 0.12 * ppm; y += Math.max(3, 0.025 * ppm)) g.fillRect(Math.max(4, 0.03 * ppm), y, 1, Math.max(1.5, 0.012 * ppm));
   g.fillStyle = 'rgba(0,0,0,0.18)';
   g.fillRect(0, N - 0.1 * ppm, N, 0.1 * ppm);
@@ -171,7 +171,13 @@ function windscreenTexture(quality) {
 export const LOGO_TINT = Object.freeze({ side: 0.74, back: -0.9, panel: -0.5 });
 export function screenLogos(si) {
   const s = SIDES[si];
-  if (!s.long) return [{ a0: -3.5, a1: 3.5, y0: 0.4, y1: 0.4 + 7 / 6.4, tint: LOGO_TINT.back }];
+  if (!s.long && s.n[1] < 0) return [{ a0: -3.5, a1: 3.5, y0: 0.4, y1: 0.4 + 7 / 6.4, tint: LOGO_TINT.back }];
+  if (!s.long) {
+    // (polish pass 2) behind your baseline no ball is ever tracked against the wall: a dressed back
+    // wall, the event's lock-up in light lettering between two partners' boards
+    const board = (c, sp) => ({ a0: c - 1.8, a1: c + 1.8, y0: 1.15, y1: 1.15 + 3.6 / regionAspect(REGION[sp.region]), tint: 0.92, sponsor: sp.region });
+    return [board(-6.3, SPONSORS[4]), { a0: -3, a1: 3, y0: 0.95, y1: 0.95 + 6 / 6.4, tint: LOGO_TINT.side }, board(6.3, SPONSORS[1])];
+  }
   // (polish pass 2) one of the two a partner's board (its own aspect), the other the event's
   const words = [-11.3, 11.3].map((c, k) => {
     const sp = k === (si === 0 ? 1 : 0) ? SPONSORS[si === 0 ? 0 : 3] : null;
@@ -211,32 +217,41 @@ function createWindscreens(quality, atlas) {
   // then the fabric sees more of the sky the higher it is (0.84 -> 1 over the
   // screen), so a 3.2 m wall of one navy shades like a wall, not a flat card
   const ao = (y) => (y <= 0 ? 0.5 : y < 0.35 ? 0.5 + 0.34 * (y / 0.35) : 0.84 + 0.16 * Math.min(1, (y - 0.35) / (H - 0.35)));
+  // (polish pass 2) the light the bright court throws back onto each wall, baked per side: the right
+  // and near walls face away from the sun and were near-black slabs filling a turn of the head; the
+  // left one only needs it in the evening; the far one (every incoming ball's backdrop) stays dark
+  const BOUNCE_LIFT = [2.1, 1.15, 2.3, 1];
   SIDES.forEach((s, si) => {
+    const lift = BOUNCE_LIFT[si];
     const logos = screenLogos(si);
     const gap = tunnelGap(si);
     const cuts = new Set([-s.H, s.H]);
     for (const l of logos) cuts.add(l.a0).add(l.a1);
     if (gap) cuts.add(gap.a0).add(gap.a1);
     const xs = [...cuts].sort((a, b) => a - b);
+    // one set of rows for the whole side, so every column shares its neighbours' vertices (a board
+    // beside plain fabric left T-junctions: a dotted line of bright pixels up the wall)
+    const rows = [...new Set([0, 0.35, H, ...logos.flatMap((l) => [l.y0, l.y1])])].sort((a, b) => a - b);
     for (let i = 0; i < xs.length - 1; i++) {
       const a = xs[i];
       const b = xs[i + 1];
       const mid = (a + b) / 2;
       const logo = logos.find((l) => mid > l.a0 && mid < l.a1);
       const inGap = gap && mid > gap.a0 && mid < gap.a1;
-      const ys = inGap ? [gap.y, H] : logo ? [0, 0.35, logo.y0, logo.y1, H] : [0, 0.35, H];
+      const ys = inGap ? [gap.y, H] : rows;
       for (let r = 0; r < ys.length - 1; r++) {
         const y0 = ys[r];
         const y1 = ys[r + 1];
-        const isLogo = logo && y0 === logo.y0;
+        const isLogo = logo && y0 >= logo.y0 && y1 <= logo.y1;
         const rc = logo && logo.emblem ? mark : logo && logo.sponsor ? uvRect(REGION[logo.sponsor], 2) : word;
         const lu = (al, y) => (isLogo ? [rc[0] + ((al - logo.a0) / (logo.a1 - logo.a0)) * (rc[2] - rc[0]), rc[1] + ((y - logo.y0) / (logo.y1 - logo.y0)) * (rc[3] - rc[1])] : none);
         const base = pos.length / 3;
         const t = isLogo ? logo.tint : 0;
-        push(s, a, y0, ao(y0), lu(a, y0), t);
-        push(s, b, y0, ao(y0), lu(b, y0), t);
-        push(s, b, y1, ao(y1), lu(b, y1), t);
-        push(s, a, y1, ao(y1), lu(a, y1), t);
+        const kk = isLogo && logo.sponsor ? Math.min(lift, 1.7) : lift; // (a pale board needs less)
+        push(s, a, y0, ao(y0) * kk, lu(a, y0), t);
+        push(s, b, y0, ao(y0) * kk, lu(b, y0), t);
+        push(s, b, y1, ao(y1) * kk, lu(b, y1), t);
+        push(s, a, y1, ao(y1) * kk, lu(a, y1), t);
         // face toward the court
         idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
@@ -267,14 +282,18 @@ function createWindscreens(quality, atlas) {
         {
           // each 3.2 m panel its own dye lot: +-3 % (no texture, no repeat)
           diffuseColor.rgb *= 0.97 + 0.06 * fract(sin(floor(vMapUv.x + 1e-3) * 12.9898) * 43758.5453);
-          vec4 lg = texture2D(uAtlas, vLogoUv);
-          // tint >= 0: light lettering (white x tint); < 0: tone-on-tone
-          vec3 ink = vLogoTint >= 0.0 ? lg.rgb * vLogoTint : diffuseColor.rgb * (1.0 - vLogoTint);
-          diffuseColor.rgb = mix(diffuseColor.rgb, ink, lg.a);
+          // (plain fabric, most of the wall, has tint 0 and no lettering: no second fetch. A quad's tint is
+          // one value, so its pixels all go the same way and the fetch keeps its derivatives)
+          if (vLogoTint != 0.0) {
+            vec4 lg = texture2D(uAtlas, vLogoUv);
+            // tint > 0: light lettering (white x tint); < 0: tone-on-tone
+            vec3 ink = vLogoTint > 0.0 ? lg.rgb * vLogoTint : diffuseColor.rgb * (1.0 - vLogoTint);
+            diffuseColor.rgb = mix(diffuseColor.rgb, ink, lg.a);
+          }
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'tennis-windscreen-v4';
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v5';
   mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
@@ -361,9 +380,28 @@ function addStands(b, seats, rng) {
         const len = hi - lo;
         const cs = P(s, mid, d0 + 0.6, y + 0.21);
         const sk = dark ? SIGHT.seat : 1;
-        b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, shade(ACC.seat, k0 * sk), { rotY: rot, aoBottom: 0.4, aoHeight: y + 0.42, ...acc, sunPerVertex: true, skip: [3] });
+        const rowOfSeats = b.lod !== 'low';
+        b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, shade(ACC.seat, k0 * sk), { rotY: rot, aoBottom: 0.4, aoHeight: y + 0.42, ...acc, sunPerVertex: true, skip: rowOfSeats ? [3, 4] : [3] });
         const cb = P(s, mid, d0 + 0.79, y + 0.62);
-        b.box(cb.x, cb.y, cb.z, len, 0.42, 0.05, shade(ACC.seatBack, k1 * sk), { rotY: rot, ...acc, sunPerVertex: true, skip: [3, 5] });
+        b.box(cb.x, cb.y, cb.z, len, 0.42, 0.05, shade(ACC.seatBack, k1 * sk), { rotY: rot, ...acc, sunPerVertex: true, skip: rowOfSeats ? [3, 4, 5] : [3, 5] });
+        if (rowOfSeats) {
+          // (polish pass 2) single seats, not a bench: the fronts of the backrests and the cushions
+          // carry the atlas's strip of eight moulded seats (REGION.seats), one seat a place
+          const full = Math.floor((len + 0.05) / STANDS.seatSpacing);
+          for (let q = 0; q < full; q += 8) {
+            const n = Math.min(8, full - q);
+            const u0 = lo + q * STANDS.seatSpacing;
+            const u1 = Math.min(hi, u0 + n * STANDS.seatSpacing);
+            const uvB = uvSub(REGION.seats, 0, 0, n / 8, 1);
+            b.quad(P(s, u0, d0 + 0.765, y + 0.41), P(s, u1, d0 + 0.765, y + 0.41), P(s, u1, d0 + 0.765, y + 0.83), P(s, u0, d0 + 0.765, y + 0.83), shade(0xffffff, k1 * sk * 0.72), shade(0xffffff, k1 * sk), { uvRect: uvB });
+            b.quad(P(s, u0, d0 + 0.4, y), P(s, u1, d0 + 0.4, y), P(s, u1, d0 + 0.4, y + 0.42), P(s, u0, d0 + 0.4, y + 0.42), shade(0xffffff, k0 * sk * 0.35), shade(0xffffff, k0 * sk * 1.1), { uvRect: uvB });
+          }
+          const rest = lo + full * STANDS.seatSpacing;
+          if (hi - rest > 0.02) {
+            b.quad(P(s, rest, d0 + 0.765, y + 0.41), P(s, hi, d0 + 0.765, y + 0.41), P(s, hi, d0 + 0.765, y + 0.83), P(s, rest, d0 + 0.765, y + 0.83), 0x303030, null, acc);
+            b.quad(P(s, rest, d0 + 0.4, y), P(s, hi, d0 + 0.4, y), P(s, hi, d0 + 0.4, y + 0.42), P(s, rest, d0 + 0.4, y + 0.42), 0x202020, 0x303030, acc);
+          }
+        }
         // crowd seats along this run
         const section = si * 16 + gi;
         for (let a = lo + 0.3; a <= hi - 0.25; a += STANDS.seatSpacing) {
@@ -379,6 +417,7 @@ function addStands(b, seats, rng) {
     addRoof(b, s, si, rng);
     addWall(b, s, si);
   });
+  if (b.lod !== 'low') addSkyline(b); // (polish pass 2; the light venue: none)
 }
 
 // Stair tunnels into the long stands: a pit cut through rows 2-4 with a
@@ -465,6 +504,110 @@ const WIND = new THREE.Vector3(0.94, 0, 0.34).normalize();
 
 // Back wall, canopy, fascia (logotype every other bay), floodlights, a truss
 // along the roof edge, ribs under the canopy, and flags on top.
+// The back of the stand above the top row (polish pass 2; it was one near-black
+// slab): a concrete parapet, then glazed hospitality levels, floor by floor up
+// to the roof: a slab edge, a run of windows warm inside (a self-lit colour on
+// the lamps' level: faint by day, glowing at night), mullions, a few people
+// standing at the glass, a wall panel above the last floor. Behind the far
+// baseline it is dim: a lob at the far end is seen against it.
+function concourse(b, s, rng, { aB0, aB1, yB0, yB1, dB, farEnd, rot }) {
+  const f = farEnd ? 0.4 : 1;
+  const q = (a0, a1, d, y0, y1, c0, c1, o) => b.quad(P(s, a0, d, y0), P(s, a1, d, y0), P(s, a1, d, y1), P(s, a0, d, y1), c0, c1, o);
+  const yP = STAND_TOP + 1.05;
+  q(aB0, aB1, dB, STAND_TOP, yP, shade(0x55534f, f), shade(0x7a7770, f));
+  const top = Math.min(yB0, yB1) + ROOF.thick;
+  const floor = 2.75;
+  let y = yP;
+  const glow = { sun: 2.02 }; // (above 2: the lamps' level, timeOfDay.js venue.lamp)
+  while (y + floor <= top + 0.2) {
+    const slab = P(s, (aB0 + aB1) / 2, dB - 0.1, y + 0.16);
+    b.box(slab.x, slab.y, slab.z, Math.abs(aB1 - aB0), 0.32, 0.3, shade(0x8d8a84, f), { rotY: rot, skip: [0, 1, 5] });
+    const g0 = y + 0.32;
+    const g1 = y + floor;
+    // some rooms are lit more than others, a few dark
+    const lit = (0.4 + 0.6 * rng()) * (farEnd ? 0.16 : 1);
+    q(aB0, aB1, dB, g0, g1, shade(0x35383c, lit), shade(0x504b44, lit), glow);
+    const w = aB1 - aB0;
+    const n = rng() < 0.6 ? 1 + Math.floor(rng() * 3) : 0;
+    for (let i = 0; i < n; i++) {
+      const a = aB0 + w * (0.1 + 0.8 * rng());
+      const h = 1.62 + rng() * 0.22;
+      const c = shade([0x1d2430, 0x4a4b50, 0x2a2320, 0x5a5650][Math.floor(rng() * 4)], f);
+      // a figure at the glass: from the waist up, shoulders sloping to the neck, a head
+      const D = dB - 0.03;
+      b.quad(P(s, a - 0.16, D, g0 + 0.8), P(s, a + 0.16, D, g0 + 0.8), P(s, a + 0.21, D, g0 + h - 0.36), P(s, a - 0.21, D, g0 + h - 0.36), c, c);
+      b.quad(P(s, a - 0.21, D, g0 + h - 0.36), P(s, a + 0.21, D, g0 + h - 0.36), P(s, a + 0.055, D, g0 + h - 0.24), P(s, a - 0.055, D, g0 + h - 0.24), c, c);
+      const skin = shade([0x6b4d3a, 0x8a6a54, 0x3f2c22][i % 3], f);
+      b.quad(P(s, a - 0.055, D, g0 + h - 0.26), P(s, a + 0.055, D, g0 + h - 0.26), P(s, a + 0.09, D, g0 + h - 0.13), P(s, a - 0.09, D, g0 + h - 0.13), skin, skin);
+      b.quad(P(s, a - 0.09, D, g0 + h - 0.13), P(s, a + 0.09, D, g0 + h - 0.13), P(s, a + 0.05, D, g0 + h - 0.02), P(s, a - 0.05, D, g0 + h - 0.02), shade(0x3a2b22, f), shade(0x2a1f19, f));
+    }
+    for (let i = 0; i < 4; i++) q(aB0 + (w * i) / 4 - (i ? 0.03 : 0.11), aB0 + (w * i) / 4 + (i ? 0.03 : 0.11), dB - 0.06, g0, g1, shade(0x2e343b, f), shade(0x3a4149, f));
+    // a balustrade in front of them, in the surface's colour, with a pale rail
+    q(aB0, aB1, dB - 0.09, g0, g0 + 0.92, shade(ACC.fascia, f), shade(ACC.fascia, f * 1.6), acc);
+    q(aB0, aB1, dB - 0.09, g0 + 0.92, g0 + 0.98, shade(0x9aa0a4, f), null);
+    y += floor;
+  }
+  b.quad(P(s, aB0, dB, y), P(s, aB1, dB, y), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), shade(0x5b636b, f), shade(0x343a41, f), { sun: BOUNCE.concourse });
+}
+
+// (polish pass 2) The city beyond the far end: towers 135-150 m out whose tops
+// stand over the far roof (12-20 degrees up from the baseline), as geometry in
+// the venue's mesh, pale with the air between; their sides and the sun shade
+// them at every session, and their window bands glow faintly at night (the
+// lamps' level). Nothing is computed for them per pixel of the sky.
+function addSkyline(b) {
+  const rng = makeRng(612);
+  const flat = { sun: 1 };
+  let az = -1.12;
+  while (az < 0.95) {
+    const w = 4.5 + rng() * 6;
+    const r = 134 + rng() * 14;
+    const tall = rng();
+    const edge = Math.min(1, Math.min(az + 1.3, 1.15 - az) / 0.5);
+    const h = 26 + (8 + 34 * tall * tall * tall) * edge;
+    const x = Math.sin(az) * r;
+    const z = -Math.cos(az) * r;
+    const yaw = -az + (rng() - 0.5) * 0.5;
+    const co = Math.cos(yaw);
+    const si = Math.sin(yaw);
+    const tone = 0.86 + rng() * 0.2;
+    const col = shade(rng() < 0.3 ? 0xb9b4b0 : 0x9fb0c2, tone);
+    const low = shade(0xb8c6d4, tone);
+    const face = (lx0, lx1, lz, y0, y1, c0, c1, o) => {
+      const at = (lx, y) => V3(x + lx * co + lz * si, y, z - lx * si + lz * co);
+      b.quad(at(lx0, y0), at(lx1, y0), at(lx1, y1), at(lx0, y1), c0, c1, o);
+    };
+    const d = w * (0.7 + rng() * 0.4);
+    const block = (bw, bd, y0, y1) => {
+      face(-bw / 2, bw / 2, bd / 2, y0, y1, low, col, flat);
+      for (const sg of [-1, 1]) {
+        const at = (lz, y) => V3(x + sg * (bw / 2) * co + lz * si, y, z - sg * (bw / 2) * si + lz * co);
+        const [p, q] = sg > 0 ? [bd / 2, -bd / 2] : [-bd / 2, bd / 2];
+        b.quad(at(p, y0), at(q, y0), at(q, y1), at(p, y1), low, col, flat);
+      }
+      // window bands on the front, close-set (a tower four times as far and as tall subtends the
+      // same: the fine floors are what say so), each in two or three runs, a few of them lit
+      const m = Math.min(0.5, bw * 0.08);
+      for (let y = Math.max(y0 + 0.7, 27); y < y1 - 1.1; y += 1.3) {
+        let u = -bw / 2 + m;
+        while (u < bw / 2 - m - 0.3) {
+          const u1 = Math.min(bw / 2 - m, u + bw * (0.3 + 0.4 * rng()));
+          const lit = rng() < 0.3;
+          face(u, u1, bd / 2 + 0.25, y, y + 0.7, lit ? shade(0x55504a, 0.7 + 0.5 * rng()) : shade(0x6f8093, tone), null, lit ? { sun: 2.02 } : flat);
+          u = u1;
+        }
+      }
+    };
+    if (tall > 0.7) {
+      const at = 0.72 + rng() * 0.18;
+      block(w, d, 0, h * at);
+      block(w * (0.5 + rng() * 0.3), d * 0.62, h * at, h);
+      if (tall > 0.9) b.beam(x, h, z, x, h + 5, z, 0.25, col, flat);
+    } else block(w, d, 0, h);
+    az += (w * (1.05 + rng() * rng() * 2.4)) / r;
+  }
+}
+
 function addRoof(b, s, si, rng) {
   const dB = ROOF.outer;
   const dC = ROOF.inner;
@@ -489,11 +632,7 @@ function addRoof(b, s, si, rng) {
     const yB1 = yAt(aB1, dB);
     const yC0 = yAt(aC0, dC);
     const yC1 = yAt(aC1, dC);
-    // back wall (stand top to roof top). (Polish pass 2: it was a near-black
-    // slab, the stands' darkest thing by day.) A concrete parapet behind the
-    // top row, then the concourse behind it, open to the daylight under the
-    // roof: a pale band lit by the sky and the bounce (self-lit, so it dims
-    // with the session's bounce at golden hour and night)
+    // the back of the stand, above the top row (concourse)
     // (behind the far baseline it stays dark: a lob at the far end is seen against it from your baseline)
     const farEnd = !s.long && s.n[1] < 0;
     const cTop = farEnd ? 0x1c2126 : 0x3c434b;
@@ -502,15 +641,7 @@ function addRoof(b, s, si, rng) {
       // the light venue (Performance): the one quad it had, in the concourse's tones (no extra triangles)
       b.quad(P(s, aB0, dB, STAND_TOP), P(s, aB1, dB, STAND_TOP), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), farEnd ? 0x1a2028 : 0x4a5058, farEnd ? COL.backWall : 0x343a42);
     } else {
-    const yP = STAND_TOP + 1.05;
-    b.quad(P(s, aB0, dB, STAND_TOP), P(s, aB1, dB, STAND_TOP), P(s, aB1, dB, yP), P(s, aB0, dB, yP), 0x55534f, 0x7a7770);
-    b.quad(P(s, aB0, dB, yP), P(s, aB1, dB, yP), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), cLow, cTop, { sun: BOUNCE.concourse });
-    // the concourse's columns at the bays and a rail along the parapet
-    const cp = P(s, aB0, dB - 0.12, 0);
-    b.box(cp.x, (yP + yB0 + ROOF.thick) / 2, cp.z, 0.4, yB0 + ROOF.thick - yP, 0.24, 0x4a4e53, { rotY: rot, skip: [3] });
-    const r0 = P(s, aB0, dB - 0.06, yP + 0.02);
-    const r1 = P(s, aB1, dB - 0.06, yP + 0.02);
-    b.beam(r0.x, r0.y, r0.z, r1.x, r1.y, r1.z, 0.06, COL.metal);
+      concourse(b, s, makeRng(701 + si * 40 + k), { aB0, aB1, yB0, yB1, dB, farEnd, rot });
     }
     // canopy underside (faces down): darker toward the back. Under a
     // bright sun a real roof's underside is lit by the court and the stands
@@ -648,7 +779,8 @@ function addWall(b, s, si) {
   const spans = gap ? [[-s.H - WALL.thickness, gap.a0], [gap.a1, s.H + WALL.thickness]] : [[-s.H - WALL.thickness, s.H + WALL.thickness]];
   for (const [a0, a1] of spans) {
     const c = P(s, (a0 + a1) / 2, WALL.thickness / 2, WALL.height + 0.025);
-    b.box(c.x, c.y, c.z, a1 - a0, 0.05, WALL.thickness + 0.02, COL.cap, { rotY: rot, skip: [3] });
+    // (closed underneath, as the planters: from the court you look up at them)
+    b.box(c.x, c.y, c.z, a1 - a0, 0.05, WALL.thickness + 0.02, COL.cap, { rotY: rot, skip: b.lod === 'low' ? [3] : [] });
     b.quad(P(s, a1, WALL.thickness, 0), P(s, a0, WALL.thickness, 0), P(s, a0, WALL.thickness, WALL.height), P(s, a1, WALL.thickness, WALL.height), 0x23282e);
   }
   if (gap) {
@@ -671,7 +803,7 @@ function addWall(b, s, si) {
     if (hi - lo < 1) continue;
     const yb = WALL.height + 0.05;
     const c = P(s, (lo + hi) / 2, 0.12, yb + 0.13);
-    b.box(c.x, c.y, c.z, hi - lo, 0.26, 0.44, ACC.planter, { rotY: rot, ...acc, skip: [3] });
+    b.box(c.x, c.y, c.z, hi - lo, 0.26, 0.44, ACC.planter, { rotY: rot, ...acc, skip: b.lod === 'low' ? [3] : [] });
     // flower beds on top, front foliage spilling over the lip: 2 m tiles
     const n = Math.max(1, Math.round((hi - lo) / 2));
     for (let k = 0; k < n; k++) {

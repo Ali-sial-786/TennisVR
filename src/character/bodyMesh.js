@@ -22,7 +22,8 @@ import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { addCharShade, addBodySkin, DITHER_GLSL } from './charShade.js';
 import { Builder, MAT, lathe, capsule, ellipsoid, smoothstep, bell, surface, flipFrom } from './meshKit.js';
-import { head, lookFor, TAIL_BONE } from './headMesh.js';
+import { head, lookFor } from './headMesh.js';
+import { sleeve, shoulderRest } from './sleeveMesh.js';
 
 const DEFAULT_COLORS = {
   shirt: 0x2e6fd8,
@@ -90,21 +91,20 @@ function torso(B, colors) {
     [1.22, 0.16, 0.112, 0.012],
     [1.26, 0.168, 0.117, 0.014],
     [1.3, 0.177, 0.122, 0.016],
-    [1.34, 0.185, 0.125, 0.016],
-    [1.38, 0.191, 0.126, 0.014],
+    [1.34, 0.188, 0.125, 0.016],
+    [1.38, 0.194, 0.126, 0.014],
     // (yoke seam across the back: a crisp piped line, see colorFn)
-    [1.398, 0.192, 0.124, 0.011, shirt],
-    [1.399, 0.192, 0.124, 0.011, YOKE],
+    [1.398, 0.194, 0.124, 0.011, shirt],
+    [1.399, 0.194, 0.124, 0.011, YOKE],
     [1.409, 0.193, 0.123, 0.009, YOKE],
     [1.41, 0.193, 0.123, 0.009, shirt],
-    [1.44, 0.199, 0.12, 0.004],
-    // shoulder line: the trapezius runs nearly flat from the neck out to the
-    // shoulder caps (inside the upper arm's cap sphere at any arm angle), so
-    // shoulders and sleeves read as one mass, not balls on a bottle neck
-    [1.495, 0.204, 0.112, -0.007],
-    [1.532, 0.197, 0.1, -0.014],
-    [1.553, 0.183, 0.088, -0.019],
-    [1.566, 0.124, 0.071, -0.023],
+    [1.44, 0.194, 0.12, 0.004],
+    // shoulder line: the trapezius slopes from the neck to where the sleeves'
+    // armholes come out of it (sleeveMesh.js: they make the shoulders' round)
+    [1.49, 0.187, 0.112, -0.007],
+    [1.525, 0.179, 0.1, -0.014],
+    [1.546, 0.16, 0.086, -0.019],
+    [1.562, 0.128, 0.07, -0.023],
     [1.575, 0.07, 0.056, -0.026],
     [1.585, 0, 0, -0.026],
   ];
@@ -186,33 +186,30 @@ function arm(B, side, colors) {
   const up = side > 0 ? BONE.upperArmHit : BONE.upperArmOff;
   const fo = side > 0 ? BONE.forearmHit : BONE.forearmOff;
   const skin = colors.skin;
-  const shirt = colors.shirt;
   const band = colors.wristband;
   const L1 = DIM.upperArm;
   const L2 = DIM.forearm;
-  // upper arm with a short sleeve
-  capsule(
-    B,
-    up,
-    L1,
-    S(0.05),
-    S(0.038),
-    [
-      [S(0.022), S(0.0515), shirt],
-      [S(0.1), S(0.0515), shirt],
-      [S(0.118), S(0.052), shirt],
-      [S(0.119), S(0.052), colors.trim],
-      [S(0.128), S(0.0515), colors.trim],
-      [S(0.1285), S(0.0475), colors.shirtInner],
-      [S(0.131), S(0.0458), skin],
-      [S(0.19), S(0.046), skin, 1, 1.08, S(0.004)],
-      [S(0.26), S(0.04), skin],
-    ],
-    skin,
-    14,
-    4,
-    { color0: shirt, rRef: S(0.042), sy0: 0.36, matOf: (c) => (c === skin ? MAT.skin : MAT.fabric) },
-  );
+  // the sleeve and the shoulder (sleeveMesh.js), then the bare arm from
+  // inside it: biceps in front, triceps behind, narrow above the elbow
+  sleeve(B, side, colors);
+  B.m = MAT.skin;
+  // (it starts 7.5 cm down, hidden in the sleeve: nothing at the joint itself,
+  // which moves in and forward with the shoulder blade, sleeveMesh GIRDLE)
+  const el = S(0.038);
+  const armRings = [
+    [S(0.072), 0, 0, 0],
+    [S(0.075), S(0.034), S(0.034), 0],
+    [S(0.1), S(0.0435), S(0.0435), 0],
+    [S(0.13), S(0.0458), S(0.0472), S(0.002)],
+    [S(0.175), S(0.0459), S(0.051), S(0.004)],
+    [S(0.225), S(0.0426), S(0.0457), S(0.002)],
+    [S(0.265), S(0.0395), S(0.0395), 0],
+    ...[0, 1, 2, 3, 4].map((i) => {
+      const a = (i / 4) * (Math.PI / 2);
+      return [L1 + el * Math.sin(a), i === 4 ? 0 : el * Math.cos(a), i === 4 ? 0 : el * Math.cos(a), 0];
+    }),
+  ].map(([y, rx, rz, zc]) => ({ y, rx, rz, zc, color: skin }));
+  lathe(B, armRings, 14, (p) => p, () => [[up], [1]]);
   // forearm with a wristband; it rolls with the hand (pronation), so the
   // wrist end is flattened like a real wrist (wide thumb-to-little-finger)
   capsule(
@@ -688,64 +685,7 @@ function restMatrix(bone) {
   else if (bone === BONE.spine) m.makeTranslation(0, y0 + DIM.pelvisToSpine, 0);
   else if (bone === BONE.chest || bone === BONE.belly) m.makeTranslation(0, y0 + DIM.pelvisToSpine + DIM.spineToChest, 0);
   else if (bone === BONE.waist) m.makeTranslation(0, y0 + DIM.pelvisToSpine, 0);
-  else if (bone === BONE.upperArmHit || bone === BONE.upperArmOff) {
-    // (polish pass 2) the upper arms rest hanging from the shoulders (bone +Y
-    // down the arm, +Z forward, +X toward the body's middle for the hitting
-    // arm: skeleton.js setLimb), so a sleeve cap can be skinned to the chest
-    // as well (shoulderCap)
-    const side = bone === BONE.upperArmHit ? 1 : -1;
-    m.makeBasis(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1));
-    m.setPosition(side * DIM.shoulder[0], y0 + DIM.pelvisToSpine + DIM.spineToChest + DIM.shoulder[1], DIM.shoulder[2]);
-  }
   return m;
-}
-
-// The shoulders (polish pass 2): the sleeve's cap round the shoulder joint
-// was a sphere on the arm bone alone, and with the arm forward, across the
-// body or up it stood out of the shoulder line as a ball. The upper arms'
-// geometry is moved into their rest (hanging) pose and the cap and the
-// sleeve's first few cm are skinned to the chest too, up to SHOULDER.chest
-// at the top of the cap, fading out by SHOULDER.to m down the arm: the cap
-// stays with the shoulder and the sleeve runs out of it, whatever the arm
-// does (at a large turn the blend pulls the cap in toward the joint, inside
-// the torso's shoulder, rather than out).
-export const SHOULDER = Object.freeze({ cap: 0.2, chest: 0.2, from: 0, to: 0.06 });
-function shoulderCap(B) {
-  const P = B.pos;
-  const Nn = B.nrm;
-  const SI = B.si;
-  const SW = B.sw;
-  const v = new THREE.Vector3();
-  const nrm = new THREE.Vector3();
-  for (const bone of [BONE.upperArmHit, BONE.upperArmOff]) {
-    const M = restMatrix(bone);
-    const R = new THREE.Matrix3().setFromMatrix4(M);
-    for (let i = 0; i < B.count; i++) {
-      if (SI[i * 4] !== bone || SW[i * 4] !== 1) continue;
-      v.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
-      // (bone frame: y down the arm; the cap is y < 0)
-      v.applyMatrix4(M);
-      nrm.set(Nn[i * 3], Nn[i * 3 + 1], Nn[i * 3 + 2]).applyMatrix3(R);
-      // (the outer and upper side keeps to the shoulder most; the armpit
-      // side goes with the arm)
-      const side = Math.sign(v.x) || 1;
-      const outer = Math.max(0, nrm.x * side + 0.5 * nrm.y);
-      const y = P[i * 3 + 1];
-      // (the cap itself, above the joint, stays with the shoulder: inside it)
-      const w = y < 0 ? SHOULDER.cap : SHOULDER.chest * smoothstep(SHOULDER.to, SHOULDER.from, y) * (0.45 + 0.55 * Math.min(1, outer));
-      P[i * 3] = v.x;
-      P[i * 3 + 1] = v.y;
-      P[i * 3 + 2] = v.z;
-      Nn[i * 3] = nrm.x;
-      Nn[i * 3 + 1] = nrm.y;
-      Nn[i * 3 + 2] = nrm.z;
-      if (w > 0.001) {
-        SI[i * 4 + 1] = BONE.chest;
-        SW[i * 4] = 1 - w;
-        SW[i * 4 + 1] = w;
-      }
-    }
-  }
 }
 
 // Baked occlusion (round 8): the inner faces of the upper arms and the
@@ -793,7 +733,6 @@ export function buildBody(colorsIn) {
   leg(B, 1, colors);
   leg(B, -1, colors);
   limbOcclusion(B);
-  shoulderCap(B);
   B.m = MAT.skin;
   // hands last: each a contiguous vertex range, built in every pose
   const hands = [];
@@ -836,6 +775,15 @@ export function buildBody(colorsIn) {
   bones.push(tail);
   const tailPivot = hd.tailPivot ? hd.tailPivot.clone() : new THREE.Vector3();
   inverses.push(new THREE.Matrix4().makeTranslation(-tailPivot.x, -tailPivot.y, -tailPivot.z));
+  // the sleeves' helpers (sleeveMesh.js SLEEVE_BONE), resting at the joints
+  const J = new THREE.Vector3();
+  for (const [name, side] of [['sleeveHitHalf', 1], ['sleeveHitFull', 1], ['sleeveOffHalf', -1], ['sleeveOffFull', -1]]) {
+    const b = new THREE.Bone();
+    b.name = name;
+    bones.push(b);
+    shoulderRest(side, J);
+    inverses.push(new THREE.Matrix4().makeTranslation(-J.x, -J.y, -J.z));
+  }
   const skeleton = new THREE.Skeleton(bones, inverses);
   // Lambert with the session's shade and the sky rim (round 8, charShade.js),
   // and per vertex a soft terminator, the skin's warmth and a sheen (polish

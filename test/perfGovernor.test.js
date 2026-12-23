@@ -47,13 +47,13 @@ const tierHz = (g) => g.tier.hz; // the session follows the tier's rate
 
 test('the tier table', () => {
   assert.deepEqual(XR_TIERS.map((t) => [t.id, t.hz, t.fbScale, t.foveation, t.venue]), [
-    ['quality', 90, 1.2, 0.5, 'high'],
+    ['quality', 90, 1.0, 1, 'high'],
     ['balanced', 72, 1.1, 1, 'high'],
     ['performance', 72, 1.0, 1, 'low'],
   ]);
   assert.equal(tierIndex('balanced'), 1);
   assert.equal(tierIndex('nonsense'), 0);
-  assert.deepEqual(effectiveTier(XR_TIERS[0], { hz: 72, fbScale: null, foveation: 1, venue: null }), { id: 'quality', label: 'Quality', hz: 72, fbScale: 1.2, foveation: 1, venue: 'high' });
+  assert.deepEqual(effectiveTier(XR_TIERS[0], { hz: 72, fbScale: null, foveation: 1, venue: null }), { id: 'quality', label: 'Quality', hz: 72, fbScale: 1.0, foveation: 1, venue: 'high', msaa: 4 });
   assert.deepEqual(effectiveTier(XR_TIERS[2]), { ...XR_TIERS[2] });
 });
 
@@ -229,7 +229,7 @@ test('a fixed (non-auto) governor measures but never steps', () => {
 
 test('first launch: balanced (round 8), and balanced when the headset has no 90 Hz', () => {
   const none = loadPerfState(null);
-  assert.deepEqual(none, { tier: null, last: null, backoff: 0, notified: false });
+  assert.deepEqual(none, { tier: null, last: null, backoff: 0, notified: false, quality: 0 });
   assert.deepEqual(chooseStartTier(none, [72, 80, 90, 120]), { index: 1, reason: 'default', probe: false });
   assert.deepEqual(chooseStartTier(none, null), { index: 1, reason: 'default', probe: false }, 'unknown rates: balanced');
   assert.deepEqual(chooseStartTier(none, []), { index: 1, reason: 'default', probe: false });
@@ -249,7 +249,7 @@ function session(state, rates, hz, seconds) {
 
 test('the stored tier across sessions: down sticks, a clean long session steps up once', () => {
   const rates = [72, 80, 90, 120];
-  let s = { tier: 'quality', last: null, backoff: 0, notified: false }; // (round 8: a first launch starts at balanced; this one was stored at quality)
+  let s = { tier: 'quality', last: null, backoff: 0, notified: false, quality: 0 }; // (round 8: a first launch starts at balanced; this one was stored at quality)
   // session 1: the headset can't hold 90 (45 Hz) but holds 72
   let st = session(s, rates, 45, 3 + 5.2);
   assert.equal(st.gov.tier.id, 'balanced');
@@ -300,7 +300,7 @@ test('a step-up probe too short to tell keeps the old tier', () => {
 });
 
 test('recordSession is idempotent from the session start (checkpoints)', () => {
-  const base = { tier: 'quality', last: null, backoff: 0, notified: false };
+  const base = { tier: 'quality', last: null, backoff: 0, notified: false, quality: 0 };
   const start = chooseStartTier(base, [90]);
   const g = xrGov(start.index);
   run(g, 0, 40, 90, 90);
@@ -315,15 +315,15 @@ test('recordSession is idempotent from the session start (checkpoints)', () => {
 test('perf storage: round trip, bad data, throwing storage', () => {
   const data = {};
   const storage = { getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => (data[k] = String(v)) };
-  const s = { tier: 'balanced', last: { tier: 'balanced', seconds: 200.5, lateFraction: 0.003 }, backoff: 2, notified: true };
+  const s = { tier: 'balanced', last: { tier: 'balanced', seconds: 200.5, lateFraction: 0.003 }, backoff: 2, notified: true, quality: 1 };
   assert.equal(savePerfState(storage, s), true);
   assert.ok(PERF_STORAGE_KEY in data);
   assert.notEqual(PERF_STORAGE_KEY, 'tennisvr.settings');
   assert.deepEqual(loadPerfState(storage), s);
   data[PERF_STORAGE_KEY] = '{oops';
-  assert.deepEqual(loadPerfState(storage), { tier: null, last: null, backoff: 0, notified: false });
+  assert.deepEqual(loadPerfState(storage), { tier: null, last: null, backoff: 0, notified: false, quality: 0 });
   data[PERF_STORAGE_KEY] = JSON.stringify({ tier: 'ultra', last: { tier: 'x', seconds: 'a' }, backoff: -3, notified: 'yes' });
-  assert.deepEqual(loadPerfState(storage), { tier: null, last: null, backoff: 0, notified: false });
+  assert.deepEqual(loadPerfState(storage), { tier: null, last: null, backoff: 0, notified: false, quality: 0 });
   const throwing = { getItem() { throw new Error('SecurityError'); }, setItem() { throw new Error('Quota'); } };
   assert.deepEqual(loadPerfState(throwing).tier, null);
   assert.equal(savePerfState(throwing, s), false);

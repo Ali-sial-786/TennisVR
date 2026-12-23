@@ -17,6 +17,7 @@
 // hip's world position.
 import * as THREE from 'three';
 import { READ_EYE } from './layout.js';
+import { hairShell } from './crowd.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // a rigged part's aMove.w: RIG_PART_BASE + 8 rig + part (stadium.js decodes it)
@@ -172,7 +173,31 @@ export function torsoGeo(bw, tw, dd, sides = 8) {
 // smooth-shaded (normals from the centre): a round head, not a faceted one
 // (closing pass: detail 2, 320 triangles, for the rigged officials near you: the umpire, the line
 // judges and the ball kids get a round head whose hairline is a curve, not a row of facets)
-const headGeos = [0, 1, 2].map((detail) => {
+// (polish pass 2: detail 1, 80 triangles, under hairShell's shells)
+const _shells = {};
+function shellGeo(kind) {
+  if (_shells[kind]) return _shells[kind];
+  const g = hairShell(1, kind === 'cap' ? 0.4 : 0.36);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let y = p.getY(i);
+    const k = kind === 'cap' ? 1.09 : kind === 'under' ? 1.025 : 1;
+    if (kind === 'cap') y = Math.max(y, 0.12); // a level rim
+    if (kind === 'under' && p.getZ(i) > -0.15) y = Math.max(y, 0.2); // short hair: only behind the ears
+    p.setXYZ(i, p.getX(i) * k, y * k, p.getZ(i) * k);
+  }
+  const n = p.clone();
+  const v = new THREE.Vector3();
+  for (let i = 0; i < n.count; i++) {
+    v.fromBufferAttribute(p, i).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.setAttribute('normal', n);
+  g.computeBoundingSphere();
+  _shells[kind] = g;
+  return g;
+}
+const headGeos = [0, 1].map((detail) => {
   const g = new THREE.IcosahedronGeometry(1, detail);
   g.attributes.normal.copy(g.attributes.position);
   g.computeBoundingSphere();
@@ -304,10 +329,12 @@ export function addFigure(b, f) {
       return p.z < -0.4 ? c.hair : c.skin;
     };
     if (!low && rig >= 0) {
-      // (closing pass) the rigged officials: a 320-triangle head coloured per vertex, so the hairline
-      // and the cap's edge blend across a triangle (a soft curve) instead of stepping along facets
-      const hc = new THREE.Color();
-      b.addGeometry(headGeos[2], _m, (lp) => hc.set(headColor(lp)), ho);
+      // (polish pass 2) the rigged officials: a skin head under a hair shell and, worn over it, a cap's
+      // crown (crowd.js hairShell): real edges where hair and cloth end, 80 + 70 (+ 70) triangles for
+      // the 320 the closing pass coloured per vertex (the cap bled into the face in a blur)
+      b.addGeometry(headGeos[1], _m, c.skin, ho);
+      b.addGeometry(shellGeo(hat != null ? 'under' : 'hair'), _m, c.hair, ho);
+      if (hat != null) b.addGeometry(shellGeo('cap'), _m, hat, ho);
     } else b.addFaceColored(headGeos[low ? 0 : 1], _m, headColor, ho);
     if (hat != null && f.brim !== false) {
       // cap brim, forward: a thin rounded peak

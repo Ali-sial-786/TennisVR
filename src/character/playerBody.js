@@ -23,7 +23,8 @@ import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, JUMP_HE
 import { Stepper, BaseLayer, FootRequest, slideRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
-import { quatPelvis, DEG, N, qAxisAngle, qSlerp, vNormalize, vLerp, vDistance, hypot2N } from './ik.js';
+import { SLEEVE_BONE, REST_DIR, GIRDLE } from './sleeveMesh.js';
+import { quatPelvis, DEG, N, qAxisAngle, qSlerp, qFromUnitVectors, vNormalize, vLerp, vDistance, hypot2N } from './ik.js';
 
 // Body space <-> world for a player at `pos` facing `yaw`, mirrored for a
 // right-hander so body +x is always the hitting side.
@@ -160,6 +161,9 @@ const W1 = new Float64Array(1);
 export const TAIL = Object.freeze({ follow: 9, share: 0.85, max: 0.5 });
 const _tl = new THREE.Quaternion();
 const _tq = new THREE.Quaternion();
+const _sr = new THREE.Vector3(); // writeSleeves
+const _sd = new THREE.Vector3();
+const _sj = new THREE.Vector3();
 function slerpNear(out, a, b, ref) {
   const t = W1[0];
   const d = a._x * b._x + a._y * b._y + a._z * b._z + a._w * b._w;
@@ -222,6 +226,8 @@ const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
 const SLIDE_IN = 0.12;
 const SLIDE_OUT = 0.25;
 const SLIDE_MIN = 0.3;
+const BRAKE_DIP = 0.06; // m the hips sink as a run is checked
+const FIX_LEAN = 0.68; // rad: most the trunk leans out for a ball beyond the arm (reachFixup)
 const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 // The take-back (polish pass 2). Before PURSUE.window s from contact the
 // racket follows the stroke's take-back no faster than PURSUE.vmax m/s at
@@ -328,6 +334,7 @@ export class PlayerBody {
     this.purLagQ = new THREE.Quaternion();
     this.purState = 0; // 0 off, 1 pursuing, 2 making up the lag
     this.purT0 = 0; // stroke time the make-up began
+    this.brakeW = 0; // 0..1 how hard a run is being checked
   }
 
   // The body's braking (smoothed) and this frame's footfalls to onStep.
@@ -548,6 +555,7 @@ export class PlayerBody {
     this.req.copyFrom(B.req);
     let target = B.params;
     L.slide = this.slideW;
+    L.acc.copy(B.acc);
     if (this.strokeOn) {
       L.dt = dt;
       L.update(s, f, this.stepper);
@@ -629,6 +637,19 @@ export class PlayerBody {
         slerpNear(O.offHandQuat, this.from.offHandQuat, target.offHandQuat, _qo[2]);
       }
     } else this.out.copy(target);
+    // --- checking a run: the hips sink over the braking leg (BRAKE_DIP), not
+    // round a hit nor in a jumping stroke
+    {
+      let u = (this.stepper.brake - 3) / 6;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      let q = 1;
+      if (this.strokeOn && L.def) {
+        q = L.def.isJump ? 0 : L.tau < 0 ? (-L.tau - 0.08) / 0.15 : (L.tau - 0.05) / 0.12;
+        q = q < 0 ? 0 : q > 1 ? 1 : q;
+      }
+      this.brakeW += (u * u * (3 - 2 * u) * q * (1 - this.slideW) - this.brakeW) * (1 - Math.exp(-12 * dt));
+      this.out.pelvis.y -= BRAKE_DIP * this.brakeW;
+    }
     // --- the take-back at a human pace (polish pass 2: see PURSUE)
     this.pursueRacket(s);
 
@@ -681,6 +702,7 @@ export class PlayerBody {
     this.updateHands(pose, s);
 
     // --- solve and write the rig
+    S.wristHard = this.strokeOn && L.type === 'backhand' && L.tau < 0.15;
     S.headYaw = this.headYaw;
     S.headPitch = this.headPitch;
     S.solve(this.out, this.stepper.out[0], this.stepper.out[1]);
@@ -891,7 +913,7 @@ export class PlayerBody {
     _wr.subVectors(p.racketPos, _wr); // wrist target
     const reach = (DIM.upperArm + DIM.forearm) * 0.994;
     let total = 0;
-    for (let it = 0; it < 4 && total < 0.55; it++) {
+    for (let it = 0; it < 5 && total < FIX_LEAN; it++) {
       quatPelvis(p, _qp);
       p.pelvis.y -= drop;
       shoulderOf(p, 1, _sh);
@@ -905,7 +927,7 @@ export class PlayerBody {
       _ax.crossVectors(_r, _dd);
       const lever = Math.sqrt(_ax.x * _ax.x + _ax.y * _ax.y + _ax.z * _ax.z);
       if (lever < 0.05) break;
-      const angle = Math.min(0.3, 0.55 - total, (e * 1.05) / lever) * w;
+      const angle = Math.min(0.3, FIX_LEAN - total, (e * 1.05) / lever) * w;
       total += angle;
       const il = 1 / lever;
       _ax.x *= il;
@@ -988,7 +1010,7 @@ export class PlayerBody {
     yaw = yaw < -NECK_YAW ? -NECK_YAW : yaw > NECK_YAW ? NECK_YAW : yaw;
     pitch = pitch < -45 * DEG ? -45 * DEG : pitch > 55 * DEG ? 55 * DEG : pitch;
     const w = this.out.lookWeight * (1 - 0.85 * this.lookAway);
-    yaw *= w;
+    yaw = yaw * w + (this.strokeOn ? 0 : this.base.headShake);
     pitch = pitch * w + this.out.headPitch + 12 * DEG * this.lookAway;
     const k = 1 - Math.exp(-(lock > 0.5 ? 22 : 10) * dt); // approach
     this.headYaw += (yaw - this.headYaw) * k;
@@ -1006,6 +1028,89 @@ export class PlayerBody {
       o.pelvisYaw += ty - add;
       o.spineYaw += 0.45 * add;
       o.chestYaw += 0.55 * add;
+    }
+  }
+
+  // The sleeves' helper bones (sleeveMesh.js): at each shoulder joint, the
+  // chest's orientation turned by half / all of the arm's swing from its rest
+  // direction (the shortest turn: the arm's own twist left out, so the cloth
+  // does not wring).
+  //
+  // The shoulder blade moves with the arm (GIRDLE): the joint is drawn
+  // further in and forward with the arm across the body, up with it
+  // overhead. Only the drawing: the elbow, the hand and the racket stay
+  // where the solver put them (the upper arm is drawn from the elbow back
+  // toward the moved joint; its spare length is inside the shoulder).
+  writeSleeves() {
+    const S = this.solver;
+    const cq = S.quat[BONE.chest];
+    const G = GIRDLE;
+    _tl.copy(cq).invert();
+    for (let i = 0; i < 2; i++) {
+      const up = i === 0 ? BONE.upperArmHit : BONE.upperArmOff;
+      const m = i === 0 ? 1 : -1;
+      const half = this.bones[SLEEVE_BONE.hitHalf + i * 2];
+      const full = this.bones[SLEEVE_BONE.hitFull + i * 2];
+      const elbow = S.pos[up + 1];
+      const J = S.pos[up];
+      // the arm in the chest's frame (outward +x on both sides)
+      _sd.copy(elbow).sub(J);
+      const len = Math.sqrt(_sd.x * _sd.x + _sd.y * _sd.y + _sd.z * _sd.z) || 1;
+      _sd.applyQuaternion(_tl);
+      const dx = (_sd.x * m) / len;
+      const dy = _sd.y / len;
+      const dz = _sd.z / len;
+      let u = (0.45 - dx) / 1.0; // across: smooth01
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      let f = dz * 1.5;
+      f = f < 0 ? 0 : f > 1 ? 1 : f;
+      // (less with the arm folded up tight: the elbow would close further)
+      _sr.copy(S.pos[up + 2]).sub(J);
+      let g = (Math.sqrt(_sr.x * _sr.x + _sr.y * _sr.y + _sr.z * _sr.z) - 0.19) / 0.13;
+      g = g < 0 ? 0 : g > 1 ? 1 : g;
+      const cross = u * u * (3 - 2 * u) * f * g;
+      u = (dy - 0.05) / 0.8; // overhead
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const over = u * u * (3 - 2 * u) * g;
+      u = (-dz - 0.15) / 0.7; // behind
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const back = u * u * (3 - 2 * u);
+      _sj.x = -m * (G.in * cross + G.upIn * over);
+      _sj.y = G.up * over;
+      _sj.z = G.fwd * cross - G.back * back;
+      _sj.applyQuaternion(cq).add(J);
+      // the arm as drawn: from the elbow back toward the joint
+      _sd.copy(elbow).sub(_sj);
+      const l2 = 1 / (Math.sqrt(_sd.x * _sd.x + _sd.y * _sd.y + _sd.z * _sd.z) || 1);
+      _sd.x *= l2;
+      _sd.y *= l2;
+      _sd.z *= l2;
+      const arm = this.bones[up];
+      _sr.x = 0;
+      _sr.y = 1;
+      _sr.z = 0;
+      _sr.applyQuaternion(S.quat[up]);
+      qFromUnitVectors(_tq, _sr, _sd);
+      arm.quaternion.multiplyQuaternions(_tq, S.quat[up]);
+      arm.position.x = elbow.x - _sd.x * len;
+      arm.position.y = elbow.y - _sd.y * len;
+      arm.position.z = elbow.z - _sd.z * len;
+      // the swing from the sleeve's rest, all of it and half
+      _sr.copy(REST_DIR);
+      if (i === 1) _sr.x = -_sr.x;
+      _sd.applyQuaternion(_tl);
+      qFromUnitVectors(_tq, _sr, _sd);
+      full.quaternion.multiplyQuaternions(cq, _tq);
+      // (half: normalize(q + identity))
+      _tq._w += 1;
+      const l = 1 / (Math.sqrt(_tq._x * _tq._x + _tq._y * _tq._y + _tq._z * _tq._z + _tq._w * _tq._w) || 1);
+      _tq._x *= l;
+      _tq._y *= l;
+      _tq._z *= l;
+      _tq._w *= l;
+      half.quaternion.multiplyQuaternions(cq, _tq);
+      half.position.copy(_sj);
+      full.position.copy(_sj);
     }
   }
 
@@ -1066,6 +1171,7 @@ export class PlayerBody {
       q._w = s._w;
     }
     this.writeTail();
+    this.writeSleeves();
     this.racket.position.copy(S.racketOrigin);
     this.racket.quaternion.copy(S.racketQuat);
     const f = this.frame;

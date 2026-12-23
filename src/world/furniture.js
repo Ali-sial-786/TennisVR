@@ -122,7 +122,7 @@ export function addUmpireChair(b) {
   // desk with the scoring tablet, and a microphone on a gooseneck
   b.roundBox(x1 - 0.02, U.seatY + 0.36, U.z, 0.26, 0.03, 0.56, 0.01, 0x2e3236, { rotZ: -0.35, gloss: GLOSS.plastic });
   b.box(x1 - 0.04, U.seatY + 0.4, U.z + 0.08, 0.16, 0.012, 0.22, 0x0e0f11, { rotZ: -0.35, gloss: GLOSS.glossy });
-  b.polyTube([[x1 - 0.06, U.seatY + 0.4, U.z - 0.18], [x1 - 0.1, U.seatY + 0.58, U.z - 0.16], [x1 - 0.2, U.seatY + 0.72, U.z - 0.12]], 0.007, 0x1a1a1a, { seg: 5, gloss: GLOSS.plastic });
+  b.polyTube([[x1 - 0.06, U.seatY + 0.4, U.z - 0.18], [x1 - 0.1, U.seatY + 0.58, U.z - 0.16], [x1 - 0.2, U.seatY + 0.72, U.z - 0.12]], 0.011, 0x1a1a1a, { seg: 5, gloss: GLOSS.plastic });
   b.box(x1 - 0.22, U.seatY + 0.74, U.z - 0.115, 0.045, 0.03, 0.03, 0x111111);
   // ladder at the back: two rails, round rungs, and a handrail loop each
   // side from the deck down along the ladder
@@ -199,6 +199,18 @@ export function addBench(b, bench) {
   // folded towels on the seat (one white, one in the event colour)
   b.roundBox(x + 0.02, 0.52, z - 0.38, 0.3, 0.045, 0.36, 0.018, COL.towel);
   b.roundBox(x + 0.02, 0.52, z + 0.4, 0.3, 0.045, 0.36, 0.018, COL.towel2);
+  if (b.lod !== 'low') {
+    // (polish pass 2) the player's racket bag on the ground by the bench: a long soft body, a coloured
+    // panel, the straps, two racket grips out of the end; and a kit bag under the seat
+    const bz = zA + 0.42;
+    const bx = x + 0.44;
+    const [c0, c1] = z < 0 ? [0x23262b, 0xd8452f] : [0xe9e6de, 0x2a62a8];
+    b.roundBox(bx, 0.17, bz, 0.3, 0.32, 0.8, 0.09, c0, { ...ao, gloss: GLOSS.vinyl });
+    b.roundBox(bx + 0.025, 0.2, bz + 0.02, 0.29, 0.13, 0.62, 0.05, c1, { gloss: GLOSS.vinyl });
+    for (const dz of [-0.2, 0.16]) b.polyTube([[bx - 0.1, 0.33, bz + dz], [bx - 0.02, 0.42, bz + dz + 0.03], [bx + 0.07, 0.42, bz + dz + 0.05], [bx + 0.12, 0.32, bz + dz + 0.06]], 0.012, 0x2a2c30, { seg: 5 });
+    for (const [dx, dy] of [[-0.05, 0.02], [0.06, -0.01]]) b.tube(bx + dx, 0.24 + dy, bz - 0.36, bx + dx, 0.27 + dy, bz - 0.6, 0.017, 0xf0efea, { seg: 6, caps: true });
+    b.roundBox(x - 0.02, 0.13, z + 0.32, 0.32, 0.25, 0.46, 0.08, 0x3a4350, { ...ao, gloss: GLOSS.vinyl });
+  }
   // sunshade: two posts behind, a stay each to the canopy's front
   const py = 2.12;
   for (const zz of [zA - 0.12, zB + 0.12]) {
@@ -284,9 +296,11 @@ function benchParts(bn) {
       [x - 0.15, x + 0.26, cz - 0.18, cz + 0.18, 0.0, 0.46, 0.25], // cooler
       [x - 0.15, x + 0.11, cz + 0.29, cz + 0.55, 0.0, 0.47, 0.3], // bin
       [x - 0.02, x + 0.06, tz - 0.22, tz + 0.22, 0.45, 0.96, 0.45], // towels on the rack
+      [x + 0.3, x + 0.58, zA + 0.04, zA + 0.8, 0, 0.32, 0.3], // the racket bag
     ],
     contact: [
       [x - 0.02, bn.z, 0.3, bn.length / 2 + 0.05, 0.62],
+      [x + 0.44, zA + 0.42, 0.2, 0.44, 0.45], // the racket bag
       [x + 0.05, cz, 0.24, 0.21, 0.45],
       [x - 0.02, cz + 0.42, 0.16, 0.16, 0.45],
       [x + 0.02, tz, 0.12, 0.28, 0.7],

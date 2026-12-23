@@ -19,6 +19,12 @@
 
 const memo = { frame: null, space: null, pose: null, hits: 0, calls: 0 };
 let patched = null; // the prototype wrapped
+let onPose = null; // (polish pass 2) called with each frame's first pose, before anyone has read its views' viewports
+
+// (src/app/viewScale.js asks for its viewport scale here; null: nobody)
+export function setPoseHook(fn) {
+  onPose = fn;
+}
 
 // Install the sharing (once) on this frame's prototype. A frame whose
 // prototype has no getViewerPose of its own (a test double) is left alone.
@@ -38,6 +44,7 @@ export function frameStart(frame) {
     memo.frame = this;
     memo.space = space;
     memo.pose = pose;
+    if (onPose !== null) onPose(pose);
     return pose;
   };
   patched = proto;

@@ -4,7 +4,7 @@
 // It exists because the big scoreboard (a 1024 x 512 canvas) only repaints
 // after the point when a person is playing: re-uploading it mid-rally was a
 // dropped frame on a headset. This board is its own 256 x 96 canvas
-// (~100 KB per upload instead of 2 MB), so it can update during play, at a
+// (~100 KB instead of 2 MB, in bands of 12 KB a frame), so it can update during play, at a
 // moment that cannot coincide with your own contact (speedBoardSafe).
 //
 // Layout (every letter >= 0.6 deg tall from the near baseline, 13.5 m
@@ -29,6 +29,10 @@ export const SPEED_BOARD_SIZE = Object.freeze({ width: 1.6, height: 0.6 });
 export const SPEED_HIT_GUARD = 0.2;
 // Below this many rpm a shot reads FLAT (the scoreboard's rule too)
 export const FLAT_RPM = 150;
+// (polish pass 2) Once the board is on the GPU a new readout goes up in bands of this many canvas rows,
+// one a frame (12 KB each, eight frames: the digits change from the top down, as a LED board scans),
+// never the whole 98 KB in one frame of a rally; the mipmaps come with the last band.
+export const SPEED_BAND_ROWS = 12;
 // Minimum time a readout stays up before a queued one replaces it (s)
 export const SPEED_HOLD = Object.freeze({ serve: 1.5, shot: 0.6, blank: 0 });
 
@@ -108,7 +112,49 @@ export class SpeedBoard {
     this.shown = BLANK_READOUT; // the readout on the board
     this.holdUntil = 0;
     this.paints = 0;
+    this.renderer = null; // main.js sets it: band uploads (without it, or before the first draw, the whole canvas)
+    this._band = -1; // the next row to upload (-1: nothing pending)
+    this.bandUploads = 0;
     paint(this.ctx, BLANK_READOUT);
+  }
+
+  // Part of the shown readout is not on the GPU yet (flush()).
+  get pending() {
+    return this._band >= 0;
+  }
+
+  // Uploads the next band, if any (the presenter calls it once a frame).
+  flush() {
+    if (this._band < 0) return false;
+    const W = SPEED_BOARD_PX.w;
+    const H = SPEED_BOARD_PX.h;
+    const h = SPEED_BAND_ROWS;
+    if (!this._bandCanvas) {
+      this._bandCanvas = document.createElement('canvas');
+      this._bandCanvas.width = W;
+      this._bandCanvas.height = h;
+      this._bandCtx = this._bandCanvas.getContext('2d');
+      this._bandTex = new THREE.Texture(this._bandCanvas); // only a source for copyTextureToTexture
+      this._bandAt = new THREE.Vector2();
+    }
+    const y0 = this._band;
+    this._band = y0 + h < H ? y0 + h : -1;
+    this._bandCtx.drawImage(this.canvas, 0, y0, W, h, 0, 0, W, h);
+    this.texture.mipmapsAutoUpdate = this._band < 0;
+    try {
+      // (flipY: canvas rows y0.. are texture rows H - y0 - h ..)
+      this.renderer.copyTextureToTexture(this._bandTex, this.texture, null, this._bandAt.set(0, H - y0 - h));
+    } finally {
+      this.texture.mipmapsAutoUpdate = true;
+    }
+    this.bandUploads++;
+    return true;
+  }
+
+  _uploaded() {
+    const r = this.renderer;
+    const p = r && r.properties ? r.properties.get(this.texture) : null;
+    return !!(p && p.__webglTexture && p.__version === this.texture.version);
   }
 
   // the newest readout, painted or not
@@ -152,12 +198,14 @@ export class SpeedBoard {
     this.shown = r;
     this.holdUntil = now + (SPEED_HOLD[r.kind] ?? 0);
     paint(this.ctx, r);
-    this.texture.needsUpdate = true;
+    if (this._uploaded()) this._band = 0;
+    else this.texture.needsUpdate = true;
     this.paints++;
     return true;
   }
 
   dispose() {
+    if (this._bandTex) this._bandTex.dispose();
     this.texture.dispose();
     this.material.dispose();
     this.mesh.geometry.dispose();

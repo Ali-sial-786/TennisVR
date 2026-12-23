@@ -186,7 +186,8 @@ test('backdrop: the wall behind the far court is plain dark at ball heights, its
   assert.ok(yMin <= 0.4 && yMax >= 3.2, `band ${yMin.toFixed(2)}-${yMax.toFixed(2)} m covers the wall`);
   for (const surf of Object.keys(SURFACE_LOOK)) {
     const wall = lum(lin(SURFACE_LOOK[surf].windscreen)) * fabric;
-    for (const si of [2, 3]) {
+    for (const si of [3]) { // (polish pass 2: the wall behind you, 2, is dressed: no ball is tracked against it)
+      assert.ok(SIDES[si].n[1] < 0, 'the far end');
       assert.equal(SIDES[si].long, false);
       for (const logo of screenLogos(si)) {
         assert.ok(logo.tint < 0, 'back-wall branding is tone-on-tone');

@@ -2158,22 +2158,49 @@ backswing whips). Evidence and before / after renders in the session scratchpad
   body): > 9 m/s 253 → 59 frames (all the follow-through decelerating at
   t = 0.2-0.28 s), > 12 m/s 11 → 0, max 15.4 → 10.8 m/s; the audit's world-space
   count (`pops.mjs`, includes the run) > 12 m/s 46 → 3 (hard), 42 → 14 (clay).
-- **First person** (`src/player/hands.js` `FOREARM`): the forearm's fade starts
-  later, goes into shade as it goes, and is cut through a fine interleaved-gradient
-  noise (`NOISE_GLSL`), not the 4 x 4 Bayer grid that read as a stipple.
-- **Unchanged, measured**: racket at the ball at every contact (0.000 m, 3
-  surfaces); head tracking (p50 2.8-3.2°); pelvis pops 0; fingerprints pass.
-  Planted-foot slide by the audit's ankle measure 3.9 / 4.8 / 4.3 % (hard / clay /
-  grass, unchanged): it counts the heel peeling off in the walk and the forehand's
-  pivot; the drawn sole's contact point slides > 0.25 m/s in 0.5 % of planted
-  frames (`p2a/tools/feet.mjs`).
-- **Budget**: +5.7k triangles per player at most (9.6k → 13.4-15.3k with the
-  built-in racket, by look; +11.4k for both of 20k), the same three meshes per
-  body (no draw call), no texture, no program; `update()` allocation unchanged.
-- **Tests**: `test/polish2Characters.test.js` (looks, the shading attribute, the
-  take-back's pace, the split step, the idle throat hold); `test/character.test.js`
-  mesh budgets 12k → 16k and 9.75k → 15.5k (every look); `test/round8Art.test.js`
-  the forearm's fade through `tvrNoise`.
+- **Sleeves and shoulders** (`src/character/sleeveMesh.js`, new; bodyMesh.js,
+  playerBody.js `writeSleeves`): the ball that showed at the shoulder in every arm
+  position was the sleeve's closed end cap. The sleeve is now one open tube from an
+  armhole inside the torso to the hem, on four helper bones (half and full swing
+  each side) with a small visual shoulder-blade shift; elbow, hand and racket are
+  untouched. Contact sheets: `p2a/final/cmp/2_shoulders_*.png`.
+- **Arms out of the chest** (`src/character/skeleton.js`): the elbow swivel also
+  weighs the chest's depth (`TORSO`). Before, arms went up to 12 cm inside the chest
+  in every stroke (`p2a/tools/pen.mjs`); now 2.9 cm at worst (backhand), and frames
+  with an arm in the torso over 10 min of play 7.6-7.9k -> 0.4-0.5k. (The first half
+  of this pass had raised that count to 12.9k and called it a measuring artefact; it
+  was real: the off hand's throat grip swung the elbow through the chest.
+  `GRIP.throat` fixed.)
+- **Faces**: darker, larger iris and shaded sclera, shorter softer nose, shorter
+  lower face, crisp logo patches; a slim ponytail on its own lagging bone
+  (`TAIL_BONE`); less curly volume.
+- **Gait** (locomotion.js `HEEL`): heel strike, roll, toe-off; brake steps. Lean
+  into starts and against stops, hips sink while braking (`BRAKE_DIP`).
+- **Volley** (strokes.js): the out-of-reach correction starts from rest; the worst
+  one-frame racket speed step at the forward swing's start +10 -> +6 m/s (in reach
+  +3 -> +2), contact still exact.
+- **Reactions** (poses.js `tapPose`, `hipsPose`; aiPlayer.js `REACT`, `_react`): the
+  off palm taps the strings, hands on the hips after a long rally, a bigger double
+  clench for the quiet fist, a rueful head shake, weight shifting in every held
+  reaction. Ordinary points get one more often: calm 0.25/0.2 -> 0.5/0.45, fiery
+  0.55/0.5 -> 0.75/0.7, showman 0.6/0.35 -> 0.8/0.6 (won/lost). Same single random
+  draw, same time between points.
+- **First person** (`src/player/hands.js`, `src/racket/racketModel.js`): the forearm
+  fades by blending, not by a screen dither (it read as dots); it draws after the
+  scene's blended things and before the interface (`renderOrder` 12). The grip's
+  wrap is shaded in its existing texture (overlap edges, bow, perforations, wear);
+  the frame's paint has edges and shade by the grommets and is glossier.
+- **Measured** (10 simulated min per surface, before = the code before this pass):
+  racket at the ball at every contact (0.000 m, 3 surfaces); fingerprints pass;
+  racket head > 9 m/s relative to the body outside the swing 253 -> 21 frames,
+  > 12 m/s 11 -> 0; planted-foot slide by the audit's ankle measure 5.0 -> 4.7 %
+  (hard), 7.8 -> 7.5 % (clay), 5.5 -> 5.3 % (grass): essentially unchanged.
+- **Budget**: 13.9-15.8k triangles per player with the built-in racket, by look
+  (was 9.6k; +12.4k for both at most, of 20k); draw calls, programs, geometries and
+  textures equal to before in the same frames (17 / 30 / 19 / 25, `count.cjs`).
+- **Tests**: `test/polish2Characters.test.js`; `test/character.test.js` mesh budgets
+  12k -> 16k and 9.75k -> 16k; `test/round8Art.test.js` the forearm's fade is
+  blended (it asserted the dither).
 
 ## Polish pass 2: feel and sound
 
@@ -2345,3 +2372,92 @@ table, the population runs and the freeze frames are in the session scratchpad
   pitch but nobody has listened to them; the crowd's one-off people are 3-4
   variants per kind; the umpire still speaks through speechSynthesis outside
   WebAudio (no room on the voice itself, only the PA bed under it).
+
+## Polish pass 2: venue
+
+After the audit's "good from a distance, amateur up close" (graphics 5.5/10),
+then a second walk of the venue as that auditor would: every view a player
+has (baseline ahead, left, right, behind, up; at the net the umpire, the bench,
+the near rows; at the feet), 20-25 px/deg, three courts, three times of day.
+Renders before (`9f87f8f`) and after, comparison sheets and tools are in the
+session scratchpad (`p2b/`). Everything new is baked vertex data in meshes
+that existed: no draw call, no program, no texture fetch added.
+
+- **The crowd near you** (`src/world/crowd.js`): the 129 people within
+  `NEAR_DIST` (8.75 m) of where you play draw a rigged 522-triangle figure in
+  the instanced draw and program they had: arms posed in the vertex shader by
+  two-bone IK toward a wrist target (`nearArmIK`, `nearWristTarget`), so the
+  joints meet in every pose (lap, crossed, between the knees, armrest, hand to
+  the chin, a drink with a sip, filming, clapping, waving); a smooth head under
+  a hair shell (hair, a cap's crown with a level rim, long hair, bald); the
+  face as soft shading that fades out under two pixels; round peaks and sun
+  hats, sunglasses, jackets with collars, cups as geometry. Heads follow the
+  ball in yaw and pitch; `uHush` holds the crowd still while the ball flies.
+  The far end's first rows (30 m) went back to the 64-triangle figure.
+- **Seats** (`stadium.js`, atlas region `seats`): rows of single moulded seats;
+  an empty row was one long blue box.
+- **Above the stands** (`stadium.js` `concourse`): glazed hospitality levels
+  with mullions, balustrades and people at the glass, lit from inside at night
+  (they sit on the lamps' level, `sun` 2.02), where a near-black slab was; dim
+  behind the far baseline, a lob's backdrop.
+- **Walls** (`createWindscreens`): the court's bounce baked per side
+  (`BOUNCE_LIFT`): the right and near walls were black slabs filling a turn of
+  the head; the far wall, every incoming ball's backdrop, is unchanged by day.
+  The wall behind you carries the event between two partners' boards. All
+  columns of a side share their rows: the T-junctions beside the boards showed
+  as dotted lines of bright pixels. The planters and wall caps are closed
+  underneath (you saw the crowd's legs through them). Golden hour: a floor
+  under the shaded walls (`GOLDEN_WALL`, the material's emissive).
+- **Shade** (`timeOfDay.js` `venue.lift`, `uShadeLift`): the stands' and
+  roof's shade gets sky and court bounce (1.3 / 1.45 / 1.5).
+- **Partners** (`branding.js` `SPONSORS`): six fictional sponsors in the
+  atlas's free strips: every other fascia logo bay, one board on each side
+  wall, two behind you, the far bench. The event keeps the far wall, the net,
+  the chair and the court.
+- **Skyline** (`stadium.js` `addSkyline`): towers 134-148 m out over the far
+  roof, geometry shaded by the session's sun, some windows lit at night. (Its
+  first version, in the sky shader, is gone: nothing is computed per sky pixel.)
+  The sun disc has a soft edge.
+- **People on court** (`figures.js`): hair shells and real cap crowns over an
+  80-triangle head for the 320-triangle head whose cap bled into the face; at
+  most 220 triangles a head.
+- **Players' shadows** (`playerShadow.js` `bodyShadowAlpha`): a sun shadow is a
+  standing silhouette with its feet under the body, long at golden hour, in the
+  one shadow draw; night keeps the four floodlight lobes.
+- **Ball** (`ballView.js` `uRim`): a pale fuzz rim.
+- **Courts** (`court.js`): grass has blades at your feet (the colour map's
+  per-texel noise, 2 cm squares up close, went from 0.12 to 0.03; finer blades
+  in the detail map's spare channel); clay has grains. Same fetches.
+- **Benches** (`furniture.js`): a racket bag and a kit bag at each, a thicker
+  microphone stem.
+
+| measured | before | after |
+|---|---|---|
+| draws, stereo, rally typical / maximum | 32 / 40 | 34 / 42 (2 of them the impact effects, not the venue) |
+| triangles, stereo | 341k | 374k (range 356k-383k, the players' new bodies included; +0.6k after the run) |
+| programs / linked in play | 29 / 0 | 30 / 0 (the one more is the impact effects') |
+| textures | 52 MB | 52.2 MB |
+| light venue (Performance tier), merged venue / crowd triangles | 24 832 / 29 250 | 24 832 / 29 250 |
+| pixels under 12/255: behind you / right, hard, day | 39 % / 50 % | 3 % / 7 % |
+| the same, clay, golden hour | 84 % / 82 % | 17 % / 15 % |
+| the same, grass, night | 88 % / 82 % | 18 % / 22 % |
+| ball at 24 m on its weakest backdrop (day sky), ΔL* mean / peak | 10.8 / 27.3 | 13.7 / 30.1 |
+| ball against the far crowd, day / golden, ΔL* | 57 / 55 | 48 / 41 |
+| far stand flicker, 6 frames of 1 cm (2nd temporal difference) | 0.884 | 0.921 |
+| side stand / stand behind you | 1.63 / 1.68 | 1.66 / 1.96 |
+| grass ground near / mid | 2.95 / 3.01 | 2.20 / 2.59 |
+
+- **Performance tier**: its light venue leaves all of it out (`tierFx`
+  `venueExtras` records it): the same triangles as before, no skyline, no
+  glazed levels, seats as before. The shade lift, the boards, the silhouette
+  shadow and the ball's rim cost the same as what they replaced.
+- **Tests**: `test/polishVenue.test.js` (new); `test/venueCrowd.test.js` (the
+  near figure), `test/venueLook.test.js` (venue budget 35k → 40k),
+  `test/venueGrade.test.js` (a bench 1250 → 1400), `test/venueUi.test.js` (the
+  tone-on-tone rule holds for the far wall only), `test/round8Art.test.js`
+  (night walls 0.75 → 0.95), `test/perfRound9.test.js` (the shadow atlas).
+- **Still weak**: people are low-poly under 3 m (mitten hands, no ears); the
+  crowd outside 8.75 m is the 64-triangle figure, visible as such at 9-12 m in
+  the side stands' upper rows; skin tones read a little grey in shade; clay's
+  colour map is soft at your feet; the net and its posts were checked (no moiré
+  at 5, 12 and 16 m) and left as they were.

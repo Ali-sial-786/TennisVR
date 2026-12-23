@@ -19,17 +19,32 @@
 // Round 8 ("Your session", the player's summary): serve.count (your serves:
 // 'serveSpeed' events), serve.in (those that were not a fault, a double
 // fault or a let), serve.fastest (km/h), rally.longest (shots).
+// Polish pass 2 (the report's GRAPHICS line): interval() takes every XR frame's
+// real interval and the JS time of the frame that made it: the average rate,
+// the share on time (under 1.5x the refresh interval), the worst 1 %, the
+// longest, and of the late ones how many had spent their time in JS (over
+// CPU_SHARE of the budget: "CPU") or not (the GPU, or the system: "GPU").
+// The first ENTRY_S seconds (the browser's fade, first uploads) and the frame
+// after an overlay are left out. change() notes when the tier or the viewport
+// scale changed.
 import { NEAR } from '../core/constants.js';
 
 const SAMPLE_EVERY = 1; // s between body / controller / racket samples
 // the CPU time histogram: CPU_BIN ms bins up to CPU_BINS * CPU_BIN ms (the last bin holds everything above)
 const CPU_BIN = 0.25;
 const CPU_BINS = 256;
+const INT_BIN = 0.5; // the intervals' histogram, ms (up to INT_BINS * INT_BIN; the last bin holds everything above)
+const INT_BINS = 400;
+const ENTRY_S = 4;
+const CPU_SHARE = 0.8;
+const GAP_MS = 3000; // longer: the headset was off or the app suspended, not a frame
+export const CHANGES_KEPT = 6;
 
 export class SessionStats {
   constructor(diag) {
     this.diag = diag;
     this._cpu = new Uint32Array(CPU_BINS);
+    this._int = new Uint32Array(INT_BINS);
     this.reset();
   }
 
@@ -54,6 +69,16 @@ export class SessionStats {
     this._cpu.fill(0);
     this.cpuFrames = 0;
     this.tier = ''; // the graphics tiers of this session (main.js)
+    this.startTier = ''; // the first one's label
+    this.changes = []; // 'view 90 % 3:12', 'Balanced 4:05' (the first and the latest)
+    this._int.fill(0);
+    this.intFrames = 0;
+    this.intMs = 0;
+    this.intLate = 0;
+    this.intLateCpu = 0;
+    this.longestMs = 0; // ms, the longest interval
+    this.longestAt = 0; // s
+    this._wasHidden = true; // (a session's first interval is no frame's)
     if (this.diag) this.diag.reset();
   }
 
@@ -63,6 +88,54 @@ export class SessionStats {
     const i = Math.floor(ms / CPU_BIN);
     this._cpu[i < CPU_BINS ? i : CPU_BINS - 1]++;
     this.cpuFrames++;
+  }
+
+  // One XR frame's real interval (ms), the refresh interval it should have been, and the JS time of
+  // the frame before it (which made it). hidden: under an overlay.
+  interval(ms, budgetMs, cpuMs, hidden = false) {
+    const skip = hidden || this._wasHidden;
+    this._wasHidden = hidden;
+    if (skip || this.time < ENTRY_S || !(ms > 0) || ms > GAP_MS) return;
+    const i = Math.floor(ms / INT_BIN);
+    this._int[i < INT_BINS ? i : INT_BINS - 1]++;
+    this.intFrames++;
+    this.intMs += ms;
+    if (ms > this.longestMs) {
+      this.longestMs = ms;
+      this.longestAt = this.time;
+    }
+    if (ms > 1.5 * budgetMs) {
+      this.intLate++;
+      if (cpuMs > CPU_SHARE * budgetMs) this.intLateCpu++;
+    }
+  }
+
+  // The graphics changed now ('Balanced', 'view 90 %'): kept with the session's time.
+  change(what) {
+    const s = Math.floor(this.time);
+    if (this.changes.length >= CHANGES_KEPT) this.changes.splice(CHANGES_KEPT - 2, 1); // (the first ones and the last)
+    this.changes.push(`${what} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+  }
+
+  // What the frames did (the GRAPHICS line): nulls before any was counted.
+  // {fps, onTime (%), worst (ms: 1 % of the frames took this long or longer), longest (ms),
+  //  limit: 'none' (under 1 % late) | 'GPU' | 'CPU' | null}
+  frameFacts() {
+    const n = this.intFrames;
+    if (!n) return { fps: null, onTime: null, worst: null, longest: null, limit: null };
+    let acc = 0;
+    let i = INT_BINS - 1;
+    for (; i > 0; i--) {
+      acc += this._int[i];
+      if (acc >= 0.01 * n) break;
+    }
+    return {
+      fps: (1000 * n) / this.intMs,
+      onTime: (100 * (n - this.intLate)) / n,
+      worst: Math.min(this.longestMs, (i + 1) * INT_BIN),
+      longest: this.longestMs,
+      limit: this.intLate < 0.01 * n ? 'none' : this.intLateCpu > 0.5 * this.intLate ? 'CPU' : 'GPU',
+    };
   }
 
   // The q-quantile of the CPU times (ms, the top of its bin), or null.

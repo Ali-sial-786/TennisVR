@@ -460,6 +460,23 @@ function frameTexture(colors) {
       g.fillRect(tx(t0 + 1.5), c + outer * w - (outer > 0 ? 3 : 0), tx(t1 - t0 - 3), 3);
     }
   }
+  // where the paint meets the graphite: a hairline shadow, so the band reads as
+  // a layer; the inner wall (by the grommets) in the strings' shade
+  // (polish pass 2 review)
+  for (const face of [90, -90]) {
+    const c = py(face);
+    const w = py(52) - py(0);
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.fillRect(0, c - w - 2, W, 2);
+    g.fillRect(0, c + w, W, 2);
+  }
+  for (const [y0, y1] of [[0, 26], [HH, HH - 26]]) {
+    const sh = g.createLinearGradient(0, y0, 0, y1);
+    sh.addColorStop(0, 'rgba(0,0,0,0.55)');
+    sh.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = sh;
+    g.fillRect(0, Math.min(y0, y1), W, 26);
+  }
   // outer-wall lettering at 3 and 9 o'clock (squeezed: u is 2.2 px/mm, v ~2.7)
   g.fillStyle = trim;
   g.textAlign = 'center';
@@ -516,32 +533,52 @@ function gripTexture(colors) {
   const g = cv.getContext('2d');
   g.fillStyle = hex(colors.grip);
   g.fillRect(0, 0, W, H);
-  // Helical overlap seams: the wrap advances 24 mm per turn over 0.19 m
+  // An overgrip, wrapped: each turn (24 mm of a 27 mm tape) lies over the one
+  // below, its free edge proud of it: the tape bows (lighter in the middle),
+  // the edge catches the light and throws a soft shadow on the turn it
+  // covers. (polish pass 2 review: the shading of a real wrap in the
+  // texture; it was thin grey lines on a flat white handle)
   const len = HD.length - 0.004 - HD.buttCap;
   const pitch = (0.024 / len) * H;
-  g.lineCap = 'butt';
+  const band = (y, h, style) => {
+    g.fillStyle = style;
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(W, y - pitch);
+    g.lineTo(W, y - pitch - h - 0.5);
+    g.lineTo(0, y - h - 0.5);
+    g.closePath();
+    g.fill();
+  };
   for (let k = -2; k < len / 0.024 + 2; k++) {
     const yA = H - k * pitch;
-    // shadow under the overlapping edge, then a soft highlight
-    g.strokeStyle = 'rgba(0,0,0,0.28)';
-    g.lineWidth = 5;
-    g.beginPath();
-    g.moveTo(0, yA);
-    g.lineTo(W, yA - pitch);
-    g.stroke();
-    g.strokeStyle = 'rgba(255,255,255,0.6)';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(0, yA - 5);
-    g.lineTo(W, yA - pitch - 5);
-    g.stroke();
-    // perforations
-    g.fillStyle = 'rgba(0,0,0,0.08)';
-    for (let i = 0; i < 18; i++) {
-      const u = (i + 0.5) / 18;
-      g.fillRect(u * W, yA - pitch * u - pitch * 0.5, 3, 3);
+    const N = 22;
+    for (let i = 0; i < N; i++) {
+      // from the edge that covers the turn below (i = 0) up to the next edge
+      const u = (i + 0.5) / N;
+      const bow = Math.sin(Math.PI * Math.min(1, u * 1.15)); // the tape's bow
+      const shadow = Math.exp(-(1 - u) / 0.1); // under the next turn's edge
+      const edge = Math.exp(-u / 0.035); // the free edge, rolled over
+      const d = 0.17 * (1 - bow) * 0.5 + 0.42 * shadow - 0.5 * edge;
+      band(yA - u * pitch + (0.5 / N) * pitch, pitch / N, d > 0 ? `rgba(40,42,50,${d.toFixed(3)})` : `rgba(255,255,255,${Math.min(0.9, -d).toFixed(3)})`);
     }
+    // perforations: two rows of fine holes
+    g.fillStyle = 'rgba(30,32,40,0.2)';
+    for (const row of [0.36, 0.62])
+      for (let i = 0; i < 26; i++) {
+        const u = (i + (row > 0.5 ? 0.5 : 0)) / 26;
+        g.beginPath();
+        g.ellipse(u * W, yA - pitch * u - pitch * row, 1.6, 2.2, 0, 0, Math.PI * 2);
+        g.fill();
+      }
   }
+  // the palm's wear: a little darker and warmer where the hand sits
+  const wear = g.createLinearGradient(0, H * 0.35, 0, H);
+  wear.addColorStop(0, 'rgba(120,100,80,0)');
+  wear.addColorStop(0.5, 'rgba(120,100,80,0.13)');
+  wear.addColorStop(1, 'rgba(120,100,80,0.05)');
+  g.fillStyle = wear;
+  g.fillRect(0, H * 0.35, W, H * 0.65);
   // finishing tape at the top
   g.fillStyle = hex(colors.gripTape);
   g.fillRect(0, 0, W, 0.06 * H);
@@ -667,9 +704,9 @@ export function createRacketMesh({ colors = {} } = {}) {
   group.name = 'racket';
   const { frameMap, gripMap } = racketMaps(col);
   const geometry = mergeParts([
-    { geometry: buildFrameGeometry(), color: frameMap ? 0xffffff : col.frame, roughness: 0.3, metalness: 0.1, texture: frameMap ? 1 : 0 },
+    { geometry: buildFrameGeometry(), color: frameMap ? 0xffffff : col.frame, roughness: 0.2, metalness: 0.12, texture: frameMap ? 1 : 0 },
     { geometry: buildBumperGeometry(), color: col.bumper, roughness: 0.75, metalness: 0, texture: 0 },
-    { geometry: buildStringGeometry(), color: col.strings, roughness: 0.5, metalness: 0, texture: 0 },
+    { geometry: buildStringGeometry(), color: col.strings, roughness: 0.32, metalness: 0, texture: 0 },
     { geometry: buildGripGeometry(), color: gripMap ? 0xffffff : col.grip, roughness: 0.85, metalness: 0, texture: gripMap ? 2 : 0 },
     { geometry: buildCapGeometry(), color: col.cap, roughness: 0.45, metalness: 0.05, texture: 0 },
   ]);

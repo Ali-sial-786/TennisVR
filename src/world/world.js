@@ -29,7 +29,7 @@ import { createCrowd } from './crowd.js';
 import { createSky } from './sky.js';
 import { createMarks } from './marks.js';
 import { createAtlas, PLAIN_UV } from './branding.js';
-import { SUN_DIR } from './layout.js';
+import { SUN_DIR, WALL } from './layout.js';
 import { LIGHT, bounceColor } from './grade.js';
 import { SESSIONS, normalizeTime } from './timeOfDay.js';
 import { createGlow } from './glow.js';
@@ -37,6 +37,7 @@ import { crossShadowTexture } from './playerShadow.js';
 import { TOD_UNIFORMS } from './todUniforms.js';
 import { OfficialsLife, rigUniforms, setRigHip } from './officials.js';
 
+const GOLDEN_WALL = 0.13; // the walls' self-light at golden hour, x their colour
 export function createWorld(scene, { surface = 'hard', quality = 'high', time: startTime = 'day' } = {}) {
   const group = new THREE.Group();
   group.name = 'world';
@@ -81,7 +82,8 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   const scoreboard = stadium.scoreboardAnchor(b);
   const sideBoard = stadium.sideBoardAnchor(b);
   const speedBoard = stadium.speedBoardAnchor(b);
-  const props = b.build(venueMat.material);
+  // (the triangles from the court outward: the walls and the lower rows hide what is behind them)
+  const props = b.build(venueMat.material, (x, y, z) => Math.max(0, Math.abs(x) - WALL.x, Math.abs(z) - WALL.z));
   props.name = 'venue';
   group.add(props, stadium.windscreens, scoreboard, sideBoard, speedBoard);
 
@@ -94,8 +96,18 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   const net = createNetMesh();
   group.add(net);
 
+  // (polish pass 2, perf.md "Pixel cost") the opaque draws nearest first, so what they hide is never
+  // shaded: whatever has no order (the ball, the rackets, the hands, the players: 0), the walls, the
+  // court, the net, the crowd, the rest of the venue, the sky (10)
+  stadium.windscreens.renderOrder = 1;
+  court.mesh.renderOrder = 2;
+  net.renderOrder = 3;
+  props.renderOrder = 5;
+
   const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value, look, tod });
   group.add(crowd.mesh);
+  crowd.mesh.renderOrder = 4;
+  if (crowd.nearMesh) crowd.nearMesh.renderOrder = 4;
   if (crowd.nearMesh) group.add(crowd.nearMesh); // (closing pass: the near rows' round figures, the same program)
 
   // the floodlights' glow (night only; hidden otherwise: no draw)
@@ -118,6 +130,8 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     const look = SURFACE_LOOK[id];
     stadium.windscreens.material.color.set(look.windscreen);
     if (session.venue.night) stadium.windscreens.material.color.multiplyScalar(NIGHT.windscreen); // (round 8: night reads as night)
+    // (polish pass 2) golden hour: a floor under the walls in shade (they went to black); 0 otherwise
+    stadium.windscreens.material.emissive.copy(stadium.windscreens.material.color).multiplyScalar(session.venue.plane ? GOLDEN_WALL : 0);
     bounceColor(id, hemi.groundColor);
     if (session.light.ground !== 1) hemi.groundColor.multiplyScalar(session.light.ground);
     venueMat.uniforms.uAccent.value.set(look.accent);

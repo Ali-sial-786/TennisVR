@@ -83,7 +83,7 @@ export function wristExcess(forearmDir, qHand) {
 // Hot-path variants write their number into _num instead of returning it
 // (a returned double is boxed: the search runs these hundreds of times a
 // frame and must not allocate).
-const _num = new Float64Array(2);
+const _num = new Float64Array(3);
 function wristExcessInto(forearmDir, qHand) {
   vNormalize(_wv.copy(forearmDir)).applyQuaternion(_wq.copy(qHand).invert());
   const a = Math.acos(_wv.y < -1 ? -1 : _wv.y > 1 ? 1 : _wv.y);
@@ -169,6 +169,127 @@ function twoBone(root, target, limb, pole, outMid, outEnd) {
 // the inverse hand rotation. evalSwivel() writes the wrist excess for an
 // elbow swivelled by _P[13] to _num[0] (same geometry as twoBone + wristExcess).
 const _P = new Float64Array(16);
+// The torso the arms must stay out of (polish pass 2 review: the upper arm or
+// the forearm went up to 12 cm through the chest in every stroke; the racket
+// pose does not depend on the elbow, so the swivel is free to avoid it). In
+// the chest's frame: half width, half depth, centre z every TORSO_DY m from
+// TORSO_Y0 up (bodyMesh.js torso's profile), swollen by TORSO_PAD (part of
+// the arm's own thickness).
+const TORSO_Y0 = -0.3;
+const TORSO_DY = 0.05;
+const TORSO_PAD = 0.018;
+const TORSO = new Float64Array([
+  0.165, 0.113, -0.004, 0.15, 0.106, 0, 0.147, 0.105, 0.006, 0.156, 0.11, 0.01, 0.166, 0.116, 0.014, 0.177, 0.122, 0.016, 0.188, 0.126, 0.015, 0.194, 0.125, 0.011, 0.192, 0.12, 0.004, 0.18, 0.113, -0.006, 0.155,
+  0.098, -0.015, 0.1, 0.075, -0.022, 0.07, 0.06, -0.026,
+]);
+const TORSO_TOP = TORSO_Y0 + TORSO_DY * 11.999;
+const PEN_SCALE = 1 / 0.02; // excess per m inside: a wrist a little past its range shows less than an arm in the chest
+// the swivel's circle in the chest's frame: [0..2] its centre (shoulder + k x),
+// [3..5] / [6..8] the elbow's offset at 0 / 90 deg, [9..11] the wrist
+const _PT = new Float64Array(12);
+const _PTS = new Float64Array(3); // the shoulder, chest frame
+// how far (m) the point _TP[0..2] (chest frame) is inside the torso, 0
+// outside: raises _num[2] to it (numbers through typed arrays, not arguments:
+// see N in ik.js)
+const _TP = new Float64Array(3);
+function torsoDepth() {
+  const y = _TP[1];
+  if (y <= TORSO_Y0 || y >= TORSO_TOP) return;
+  const f = (y - TORSO_Y0) / TORSO_DY;
+  const i = Math.floor(f);
+  const t = f - i;
+  const j = i * 3;
+  const a = TORSO[j] + (TORSO[j + 3] - TORSO[j]) * t + TORSO_PAD;
+  const b = TORSO[j + 1] + (TORSO[j + 4] - TORSO[j + 1]) * t + TORSO_PAD;
+  const u = _TP[0] / a;
+  const w = (_TP[2] - TORSO[j + 2] - (TORSO[j + 5] - TORSO[j + 2]) * t) / b;
+  const r2 = u * u + w * w;
+  if (r2 >= 1) return;
+  const d = (1 - Math.sqrt(r2)) * b;
+  if (d > _num[2]) _num[2] = d;
+}
+function prepareTorso(shoulder, qc, c) {
+  // pole offset perpendicular to the axis: u0, and v0 = k x u0
+  const kx = _P[0];
+  const ky = _P[1];
+  const kz = _P[2];
+  const kp = kx * _P[6] + ky * _P[7] + kz * _P[8];
+  let ux = _P[6] - kx * kp;
+  let uy = _P[7] - ky * kp;
+  let uz = _P[8] - kz * kp;
+  let l = Math.sqrt(ux * ux + uy * uy + uz * uz);
+  if (l < 1e-5 || _P[4] < 0.04) {
+    _PT[0] = 9; // (no pole to turn, or an arm all but straight: no check)
+    _PT[9] = 9;
+    for (let i = 3; i < 9; i++) _PT[i] = 0;
+    return;
+  }
+  l = _P[4] / l;
+  ux *= l;
+  uy *= l;
+  uz *= l;
+  _TP[0] = shoulder.x - c.x;
+  _TP[1] = shoulder.y - c.y;
+  _TP[2] = shoulder.z - c.z;
+  toChest(_PTS, 0, qc);
+  _TP[0] = ux;
+  _TP[1] = uy;
+  _TP[2] = uz;
+  toChest(_PT, 3, qc);
+  _TP[0] = ky * uz - kz * uy;
+  _TP[1] = kz * ux - kx * uz;
+  _TP[2] = kx * uy - ky * ux;
+  toChest(_PT, 6, qc);
+  _TP[0] = kx;
+  _TP[1] = ky;
+  _TP[2] = kz;
+  toChest(_PT, 0, qc); // the axis; then the circle's centre and the wrist along it
+  for (let i = 0; i < 3; i++) {
+    _PT[9 + i] = _PTS[i] + _PT[i] * _P[5];
+    _PT[i] = _PTS[i] + _PT[i] * _P[3];
+  }
+}
+// out[o..] = the vector in _TP turned by the inverse of qc
+function toChest(out, o, qc) {
+  const x = _TP[0];
+  const y = _TP[1];
+  const z = _TP[2];
+  const qx = -qc._x;
+  const qy = -qc._y;
+  const qz = -qc._z;
+  const qw = qc._w;
+  const tx = 2 * (qy * z - qz * y);
+  const ty = 2 * (qz * x - qx * z);
+  const tz = 2 * (qx * y - qy * x);
+  out[o] = x + qw * tx + qy * tz - qz * ty;
+  out[o + 1] = y + qw * ty + qz * tx - qx * tz;
+  out[o + 2] = z + qw * tz + qx * ty - qy * tx;
+}
+// The deepest of a few points of the arm at swivel _P[13] (rad) -> _num[2].
+function evalTorso() {
+  const c = Math.cos(_P[13]);
+  const s = Math.sin(_P[13]);
+  const ex = _PT[0] + _PT[3] * c + _PT[6] * s;
+  const ey = _PT[1] + _PT[4] * c + _PT[7] * s;
+  const ez = _PT[2] + _PT[5] * c + _PT[8] * s;
+  _num[2] = 0;
+  _TP[0] = ex;
+  _TP[1] = ey;
+  _TP[2] = ez;
+  torsoDepth();
+  // the forearm at 30 and 65 %, the upper arm at 70 % (from the shoulder)
+  for (let n = 0; n < 2; n++) {
+    const f = n === 0 ? 0.3 : 0.65;
+    _TP[0] = ex + (_PT[9] - ex) * f;
+    _TP[1] = ey + (_PT[10] - ey) * f;
+    _TP[2] = ez + (_PT[11] - ez) * f;
+    torsoDepth();
+  }
+  _TP[0] = _PTS[0] + (ex - _PTS[0]) * 0.7;
+  _TP[1] = _PTS[1] + (ey - _PTS[1]) * 0.7;
+  _TP[2] = _PTS[2] + (ez - _PTS[2]) * 0.7;
+  torsoDepth();
+}
 function prepareSwivel(shoulder, target, q, pole) {
   let kx = target.x - shoulder.x;
   let ky = target.y - shoulder.y;
@@ -420,6 +541,13 @@ const PSI_N = 3; // regrip candidates per side per frame
 const PSI_MOVE = 2; // cost per rad of regrip this frame
 const PSI_HOME = 0.08; // cost per rad away from the authored grip
 const SW_COST = 0.5; // cost per rad of elbow swivel
+// bestSwivel's weights, in rad of elbow turn: a wrist at twice its range,
+// more past WRIST_SOFT with wristHard on, an arm PEN_SCALE (2 cm) inside the chest.
+const WRIST_COST = 1.6;
+const WRIST_SOFT = 0.2;
+const WRIST_HARD = 10;
+const PEN_COST = 1.4;
+const SW_TURN = 0.6; // rad: a longer turn of the elbow is checked against the chest
 const SW_RATE = 90; // 1/s elbow swivel smoothing
 const ELBOW_MAX_SPEED = 24; // rad/s fastest turn of the elbow about the shoulder-wrist axis
 const FOLD_REACH = 0.5; // wrist closer to the shoulder than this (x arm length) costs
@@ -566,6 +694,9 @@ export class SkeletonSolver {
     // wrist limit state: smoothed elbow swivel (rad) per arm, and the excess
     // left after swivel (and, for a free off hand, re-aiming the hand)
     this.swivel = [0, 0];
+    // the two-handed backhand (set by the owner): both hands on the handle, the
+    // wrists first, whatever the elbows do
+    this.wristHard = false;
     this.wristExcess = [0, 0];
     this.dt = 1 / 60; // set by the owner before solve(): swivel smoothing
     this.headYaw = 0; // look direction relative to the chest (see solve)
@@ -1061,23 +1192,34 @@ export class SkeletonSolver {
   bestSwivel(i, shoulder, target, q) {
     setAxis(shoulder, target);
     prepareSwivel(shoulder, target, q, _pb);
+    prepareTorso(shoulder, this.quat[BONE.chest], this.pos[BONE.chest]);
     let best = 0;
     let bestE = Infinity;
+    let bestC = Infinity;
+    const hard = this.wristHard;
+    const wc = hard ? 4 : WRIST_COST;
+    const pc = hard ? 3 : PEN_COST;
     const s0 = this.swivel[i] >= 0 ? 1 : -1;
     for (let k = 0; k <= 2 * SWIVEL_STEPS; k++) {
       const a = k === 0 ? 0 : (k & 1 ? s0 : -s0) * Math.ceil(k / 2) * SWIVEL_STEP;
+      // the least of: how far the elbow leaves its authored side, how far the
+      // wrist is past its range, how deep the arm is in the chest. (It used
+      // to be the first angle inside the range: an elbow thrown up level
+      // with the shoulder to spare a wrist a few degrees)
+      const turn = a < 0 ? -a : a;
+      if (turn >= bestC) break; // (they only get further)
       _P[13] = a; // (doubles passed as arguments get boxed)
       evalSwivel();
-      const e = _num[0];
-      if (e <= 0) {
+      evalTorso();
+      const w = _num[0] > 0 ? _num[0] : 0;
+      const e = _num[0] <= 0 && _num[2] <= 0 ? _num[0] : w + _num[2] * PEN_SCALE;
+      const c = turn + w * wc + (hard && w > WRIST_SOFT ? (w - WRIST_SOFT) * WRIST_HARD : 0) + _num[2] * PEN_SCALE * pc;
+      if (c < bestC - 1e-6) {
         best = a;
         bestE = e;
-        break;
+        bestC = c;
       }
-      if (e < bestE - 0.02) {
-        best = a;
-        bestE = e;
-      }
+      if (e <= 0) break;
     }
     if (best !== 0 && bestE <= 0) {
       // refine toward the authored elbow
@@ -1087,7 +1229,8 @@ export class SkeletonSolver {
         const mid = (lo + hi) / 2;
         _P[13] = mid;
         evalSwivel();
-        if (_num[0] <= 0) hi = mid;
+        evalTorso();
+        if (_num[0] <= 0 && _num[2] <= 0) hi = mid;
         else lo = mid;
       }
       best = hi;
@@ -1168,7 +1311,30 @@ export class SkeletonSolver {
     }
     this.psi[i] = Math.atan2(Math.sin(bestPsi), Math.cos(bestPsi));
     // smooth the swivel (elbowPole also limits how fast the elbow turns)
-    this.swivel[i] += (bestSw - this.swivel[i]) * (1 - Math.exp(-SW_RATE * dt));
+    // (the short way round, unless it leads through the chest: then the elbow
+    // comes over the other way)
+    const sw0 = this.swivel[i];
+    let dsw = Math.atan2(Math.sin(bestSw - sw0), Math.cos(bestSw - sw0));
+    if ((dsw > SW_TURN || dsw < -SW_TURN) && dt < 0.5) {
+      _P[14] = this.psi[i];
+      this.handFor(i, _qc, _tc);
+      prepareSwivel(shoulder, _tc, _qc, _pb);
+      prepareTorso(shoulder, this.quat[BONE.chest], this.pos[BONE.chest]);
+      const lw = dsw > 0 ? dsw - 2 * Math.PI : dsw + 2 * Math.PI;
+      let near = 0;
+      let round = 0;
+      for (let n = 1; n < 6; n++) {
+        _P[13] = sw0 + (dsw * n) / 6;
+        evalTorso();
+        if (_num[2] > near) near = _num[2];
+        _P[13] = sw0 + (lw * n) / 6;
+        evalTorso();
+        if (_num[2] > round) round = _num[2];
+      }
+      if (near > 0.015 && round < 0.5 * near) dsw = lw > 2.4 ? 2.4 : lw < -2.4 ? -2.4 : lw;
+    }
+    const sw1 = sw0 + dsw * (1 - Math.exp(-SW_RATE * dt));
+    this.swivel[i] = Math.atan2(Math.sin(sw1), Math.cos(sw1));
     // 2. solve; a free hand gets the cup turn and re-aim passes
     const free = 1 - A.w;
     let reach = 0;

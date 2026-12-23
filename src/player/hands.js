@@ -86,7 +86,7 @@ import * as THREE from 'three';
 import { BALL } from '../core/constants.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { paintEmblem } from '../world/branding.js';
-import { addCharShade, DITHER_GLSL, NOISE_GLSL } from '../character/charShade.js';
+import { addCharShade } from '../character/charShade.js';
 
 // Palm normal in grip space: -X for the right hand, +X for the left.
 export const palmSign = (hand) => (hand === 'left' ? 1 : -1);
@@ -480,21 +480,19 @@ function bandPart() {
 // band's hem, which read as a hollow pipe with a dish inside): a cone of
 // skin from inside the band FOREARM.length toward the elbow, widening as a
 // forearm does, rigid on the wrist (bone 0) and fading out toward the elbow
-// in its vertex alpha (a 4 x 4 screen dither: charShade.js DITHER_GLSL). [y, scale of the band's section, alpha, shade]; FOREARM.cols
+// in its vertex alpha (blended: handMaterial). [y, scale of the band's section, alpha, shade]; FOREARM.cols
 // around: ~160 triangles.
 export const FOREARM = Object.freeze({
   cols: 16,
   length: 0.135, // m beyond the band's hem
-  // (polish pass 2: the fade starts later and goes into shade as it goes
-  // - the arm reads as leaving the light, not dissolving - through a fine
-  // noise, not the 4 x 4 grid: see handMaterial)
+  // (polish pass 2: it goes into shade a little as it goes)
   profile: Object.freeze([
     [-0.06, 0.8, 1, 0.7],
     [-0.072, 0.83, 1, 0.82],
     [-0.095, 0.9, 1, 0.95],
-    [-0.14, 1.0, 0.8, 0.9],
-    [-0.175, 1.06, 0.35, 0.72],
-    [-0.205, 1.1, 0, 0.6],
+    [-0.125, 0.98, 0.9, 0.95],
+    [-0.17, 1.05, 0.42, 0.85],
+    [-0.215, 1.1, 0, 0.75],
   ]),
 });
 function forearmPart() {
@@ -1424,11 +1422,12 @@ export class HandRig {
 // one program for both hands (customProgramCacheKey), its uniforms per
 // material.
 function handMaterial(rig, tone) {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: handTexture(), roughness: 0.64, metalness: 0 });
+  // (polish pass 2 review: blended, so the forearm fades out instead of
+  // breaking up into dots. Everything but the fade is at alpha 1 and writes
+  // depth; the hand is the nearest thing there is and draws after the
+  // opaque scene. One mesh, one draw, one program, as before)
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: handTexture(), roughness: 0.64, metalness: 0, transparent: true });
   mat.name = 'hand';
-  // (round 8) the forearm's fade: its vertex alpha through a screen dither
-  // (charShade.js DITHER_GLSL; no blending, no sorting: the rest of the hand
-  // at alpha 1 is opaque)
   const cols = toneColors(tone);
   const u = {
     uHandBones: { value: rig.bones },
@@ -1450,10 +1449,10 @@ function handMaterial(rig, tone) {
     // vertex colour = paint weights: palm, nail, shade; the band (texture
     // rows below the white skin texels) takes the band colour
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;' + DITHER_GLSL + NOISE_GLSL)
+      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;')
       .replace(
         '#include <color_fragment>',
-        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\nif (vColor.a < 0.999 && vColor.a <= tvrNoise(gl_FragCoord.xy)) discard;',
+        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\ndiffuseColor.a = vColor.a * vColor.a * (3.0 - 2.0 * vColor.a);\nif (diffuseColor.a < 0.01) discard;',
       );
     addCharShade(shader); // round 8: the session's shade on your hands (no rim)
   };
@@ -1489,6 +1488,10 @@ export function createHandMesh(hand = 'left', { pose = 'open', tone = DEFAULT_HA
   const mat = handMaterial(rig, color !== null ? color : tone);
   mat.userData.handUniforms.uHandBand.value.setHex(cuffColor);
   const mesh = new THREE.Mesh(geometry, mat);
+  // after the blended things of the scene (marks 1, shadows 1-3, ball streak
+  // 4, impacts, glow 11), before the interface (898+): the fading forearm
+  // writes depth and would otherwise cut them out behind it
+  mesh.renderOrder = 12;
   mesh.name = `hand-${hand}-${kind}`;
   const group = new THREE.Group();
   group.name = `hand-${hand}-${kind}-grip`;

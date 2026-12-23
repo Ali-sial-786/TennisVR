@@ -185,17 +185,28 @@ export const WARMUP = Object.freeze({
   // the Easy lesson: every step moves on by itself (s); with the read and
   // success pauses the whole lesson is at most ~85 s
   easyIdle: Object.freeze({ serve: 30, rally: 35, done: 12 }),
+  alignIdle: 20, // (polish pass 2) s the Align card waits before it goes (not now)
   offerIdle: 20, // (polish pass 2) s the end card's first-match choice waits before the Beginner's match starts by itself
   ghost: 0.18, // opacity while a ball is live
 });
 export const WARMUP_STEPS = Object.freeze(['welcome', 'move', 'turn', 'serve', 'forehand', 'backhand', 'done']);
 export const EASY_STEPS = Object.freeze(['serve', 'rally', 'done']);
 export const READY_STEP = 'ready';
+// (polish pass 2) the Align offer: a card of its own (lesson 'align'), not a step of a lesson: "Racket looks
+// tilted?", Trigger: align it now, A / X: not now; doing nothing for WARMUP.alignIdle s is "not now". The game
+// stands still behind it; main.js asks once ever, when your contacts say so (racketSetup.js RollCheck).
+export const ALIGN_STEP = 'align';
+export const alignText = () => ({
+  title: 'Your racket',
+  key: 'Racket looks tilted?',
+  body: 'The strings are turned the same way at every hit. Ten seconds to set it.',
+  choices: ['Trigger: align it now', 'A / X: not now'],
+});
 // the steps counted on the progress pills
 const COUNTED = Object.freeze(['move', 'turn', 'serve', 'forehand', 'backhand']);
 const MODE_OF = Object.freeze({ ready: null, welcome: 'rally', move: 'rally', turn: 'rally', serve: 'serve', forehand: 'rally', rally: 'rally', backhand: 'rally', done: 'rally' });
 // steps the game stands still for (nothing fed, no toss)
-const HELD = Object.freeze({ ready: true, welcome: true, move: true, turn: true, done: true });
+const HELD = Object.freeze({ align: true, ready: true, welcome: true, move: true, turn: true, done: true });
 // the steps whose success may start a rally (the partner then ends it: game.windDown)
 const WIND_DOWN = Object.freeze({ serve: true, forehand: true, backhand: true, rally: true });
 
@@ -552,6 +563,11 @@ export class Warmup {
     return this.lesson === 'none';
   }
 
+  // The Align offer's card (polish pass 2): no lesson, nothing to hand back when it goes.
+  get alignOffer() {
+    return this.lesson === 'align';
+  }
+
   // The game must stand still (main.js ORs it into game.paused).
   get holding() {
     if (!this.active) return false;
@@ -567,11 +583,11 @@ export class Warmup {
   // blink: Auto-move blinks rather than glides, for the words)
   start(ctx = {}) {
     Object.assign(this.ctxText, ctx);
-    this.lesson = ctx.lesson === 'easy' || ctx.lesson === 'classic' || ctx.lesson === 'none' ? ctx.lesson : lessonFor(this.ctxText.assist);
+    this.lesson = ctx.lesson === 'easy' || ctx.lesson === 'classic' || ctx.lesson === 'none' || ctx.lesson === 'align' ? ctx.lesson : lessonFor(this.ctxText.assist);
     this.ctxText.lesson = this.lesson;
     this.ctxText.practise = false;
     this.ctxText.offer = null;
-    const lessonSteps = this.lesson === 'easy' ? EASY_STEPS : this.lesson === 'none' ? [] : WARMUP_STEPS;
+    const lessonSteps = this.lesson === 'align' ? [ALIGN_STEP] : this.lesson === 'easy' ? EASY_STEPS : this.lesson === 'none' ? [] : WARMUP_STEPS;
     this.steps = ctx.ready || this.lesson === 'none' ? [READY_STEP, ...lessonSteps] : lessonSteps;
     this.readyHand = '';
     this.seated = null;
@@ -619,7 +635,7 @@ export class Warmup {
     if (!this.active) return;
     // (A / X answers "Playing seated?"; round 8 integration: while it asks for the hand A / X does nothing:
     // a hold skipped the question silently and the hand stayed unchosen)
-    if (this.step === READY_STEP) held = false;
+    if (this.step === READY_STEP || this.step === ALIGN_STEP) held = false;
     if (this.step === 'done' && this.offer) held = false; // (polish pass 2: A / X answers the offer, a press is enough)
     if (!held) {
       this._skipT = 0;
@@ -731,6 +747,10 @@ export class Warmup {
 
     if (this.phase === 'try') {
       if (id === READY_STEP) this._readyUpdate(dt, f);
+      else if (id === ALIGN_STEP) {
+        if (this.stepTime > 0.8 && f.trigger && !this._lastTrigger) this.choice = 'align';
+        if (this.choice === 'align' || (this.stepTime > 0.8 && f.aPressed && !this._lastA) || this.stepTime > WARMUP.alignIdle) this._next();
+      }
       else if (this.lesson === 'easy') {
         // Easy: a step moves on by itself only while you are not trying (round 8: a toss or a swing in the last activeS s)
         const idle = this.stepTime - this._lastActive > WARMUP.activeS;
@@ -989,7 +1009,7 @@ export class Warmup {
     // to the off-hand side: left for a right-hander (yaw grows to the left);
     // on the backhand step to the racket side, where the ball isn't coming
     const off = this.ctxText.hand === 'left' ? -1 : 1;
-    const sideYaw = this.step === READY_STEP ? 0 : (this.step === 'backhand' ? -off : off) * WARMUP.yawDeg * DEG; // (Easy's rally step: fed to the forehand, the panel on the off side; the ready step straight ahead)
+    const sideYaw = this.step === READY_STEP || this.step === ALIGN_STEP ? 0 : (this.step === 'backhand' ? -off : off) * WARMUP.yawDeg * DEG; // (Easy's rally step: fed to the forehand, the panel on the off side; the ready step straight ahead)
     if (this._sideYaw === null) this._sideYaw = sideYaw;
     else if (this._sideYaw !== sideYaw) {
       const v = this._sideYaw + (sideYaw - this._sideYaw) * (1 - Math.exp(-dt * 4));
@@ -1028,9 +1048,10 @@ export class Warmup {
     const F = WARMUP.font;
     const success = this.phase === 'success';
     const easy = this.lesson === 'easy';
-    const ready = id === READY_STEP;
+    const align = id === ALIGN_STEP;
+    const ready = id === READY_STEP || align; // (no lesson step: no count, no pills)
     const sid = this.passed ? (this.passReason === 'forehands' ? 'backhand-passed' : 'passed') : easy && id === 'serve' ? 'serve-easy' : id;
-    const t = success ? successText(sid, this.detail) : ready ? readyText(this.readyPhase, { hand: this.readyHand, seated: !!this.seated, nudge: this.readyNudge }) : stepText(id, this.ctxText);
+    const t = success ? successText(sid, this.detail) : align ? alignText() : ready ? readyText(this.readyPhase, { hand: this.readyHand, seated: !!this.seated, nudge: this.readyNudge }) : stepText(id, this.ctxText);
     g.clearRect(0, 0, W, H);
     g.textBaseline = 'middle';
     // panel
@@ -1050,7 +1071,7 @@ export class Warmup {
     g.textAlign = 'left';
     g.font = `800 ${F.kicker}px ${FONT}`;
     g.fillStyle = ACCENT;
-    g.fillText(ready ? 'GET READY' : easy ? `LESSON · ${n + 1} OF ${counted.length}` : n >= 0 ? `LESSON · STEP ${n + 1} OF ${counted.length}` : 'LESSON', x, 40);
+    g.fillText(align ? 'RACKET' : ready ? 'GET READY' : easy ? `LESSON · ${n + 1} OF ${counted.length}` : n >= 0 ? `LESSON · STEP ${n + 1} OF ${counted.length}` : 'LESSON', x, 40);
     for (let k = 0; k < (ready ? 0 : counted.length); k++) {
       const done = this.completed.includes(counted[k]);
       const skipped = this.skipped.includes(counted[k]);

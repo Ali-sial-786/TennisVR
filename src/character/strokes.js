@@ -488,8 +488,9 @@ const serve = {
     [0.7, -6, -4, 16, 0, 0, 0.1, 0.0, 0.5],
   ],
   pre: [
-    R(-2.0, 'body', [0.02, 1.06, 0.25], [-0.05, 0.42, 0.9], [-1, 0.1, 0], [0.6, -1, -0.2]),
-    R(-1.6, 'body', [0.14, 0.94, 0.06], [-0.05, -0.2, 0.98], [-1, 0.0, 0], [0.6, -1, -0.2]),
+    R(-2.0, 'body', [0.11, 1.05, 0.17], [-0.05, 0.42, 0.9], [-1, 0.1, 0], [0.6, -1, -0.2]),
+    // (polish pass 2 review: further from the belly, the arm went into it)
+    R(-1.6, 'body', [0.27, 0.93, -0.05], [-0.05, -0.2, 0.98], [-1, 0.0, 0], [0.6, -1, -0.2]),
     R(-1.25, 'body', [0.4, 0.96, -0.18], [0.1, -0.6, -0.8], [0.0, 0.8, -0.6], [0.7, -0.6, -0.4]),
     // the racket never parks: up into the trophy (tip rising through
     // vertical), on over the head, then falling behind the back into the drop
@@ -519,7 +520,7 @@ const serve = {
     // across the body (the hand ~0.55 m from the shoulder; it used to fold
     // back to the shoulder, elbow ~12 deg)
     R(0.17, 'body', [0.03, 1.3, 1.14], [-0.2, -0.7, 0.68], [-0.95, -0.2, 0.15], [0.6, -0.6, 0.3], [0.3, 0.3, 0.3]),
-    R(0.36, 'body', [-0.3, 0.92, 0.6], [-0.55, -0.7, -0.4], [-0.6, 0.4, 0.7], [0.3, -1, 0.3], [0.1, 0.1, 0.1]),
+    R(0.36, 'body', [-0.24, 0.95, 0.68], [-0.55, -0.7, -0.4], [-0.6, 0.4, 0.7], [0.3, -1, 0.3], [0.1, 0.1, 0.1]),
     R(0.7, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   // toss: down together, up together, release at serveReleasePoint, arm stays up
@@ -583,6 +584,7 @@ const STRETCH_STANCE = 0.12;
 // is out of reach (m, approached softly): the arm at full stretch and the
 // trunk leaning toward the ball.
 const REACH_STRETCH = 0.16;
+const REACH_STRETCH_SHORT = 0.13; // serves (the arm is overhead already: a lean gains less) and volleys (no time to lean)
 // Compact take-back of a late-started stroke (StrokeLayer.compact): it starts
 // with COMPACT_FROM of the windup's time missing and is full from
 // COMPACT_FULL; at full, the trunk turns COMPACT_TURN less and the hand is
@@ -808,6 +810,7 @@ export class StrokeLayer {
     this.runHip = 0;
     this.runLean = 0;
     this.runPitch = 0;
+    this.acc = new THREE.Vector3(); // the body's acceleration (body space, smoothed; set by the owner each frame)
     this.ankles = [new THREE.Vector3(), new THREE.Vector3()];
     this._footTmp = [new FootState(1), new FootState(-1)];
     // clay slide (0..1, set by the owner each frame): the stroke is played
@@ -1010,10 +1013,20 @@ export class StrokeLayer {
       this.runHip += (hipT - this.runHip) * k;
       let lx = _d.x / 4.5;
       lx = lx < -1 ? -1 : lx > 1 ? 1 : lx;
-      const lean = lx * 12 * DEG;
+      // (polish pass 2 review: into the start and against the stop, not with
+      // the speed alone - the trunk stood upright through both; quiet round
+      // the hit)
+      u = this.tau < 0 ? (-this.tau - 0.08) / 0.15 : (this.tau - 0.05) / 0.12;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const ak = u * u * (3 - 2 * u);
+      let ax = this.acc.x / 10;
+      ax = ax < -1 ? -1 : ax > 1 ? 1 : ax;
+      let az = this.acc.z / 10;
+      az = az < -1 ? -1 : az > 1 ? 1 : az;
+      const lean = (lx * (12 - 4 * ak) + ax * 13 * ak) * DEG;
       let pz = _d.z / 4.5;
       pz = pz < -0.6 ? -0.6 : pz > 1 ? 1 : pz;
-      const pitch = pz * 8 * DEG;
+      const pitch = (pz * (8 - 2 * ak) + az * 11 * ak) * DEG;
       this.runLean += (lean - this.runLean) * k;
       this.runPitch += (pitch - this.runPitch) * k;
     }
@@ -1286,7 +1299,8 @@ export class StrokeLayer {
       const d = _ph[1];
       const ex = d - def.reach[1];
       if (ex > 0 && d > 1e-6) {
-        const cut = ex - REACH_STRETCH * Math.tanh(ex / REACH_STRETCH);
+        const rs = this.type === 'serve' || def.tA > -0.15 ? REACH_STRETCH_SHORT : REACH_STRETCH;
+        const cut = ex - rs * Math.tanh(ex / rs);
         this.reachCut = cut;
         const k = cut / d;
         this.C.x -= (_e.x - _sh.x) * k;
@@ -1561,8 +1575,14 @@ export class StrokeLayer {
       m = this.pH;
       _sw[0] = m <= 3 ? u * u * (3 - 2 * u) + m * u * u * (u - 1) : Math.pow(u, m);
       bezierBuf(this.B, outH);
+      // the lag's leftover turn (beyond the twist about the swing's axis) goes
+      // from rest and is gone at contact with no rate left (polish pass 2
+      // review: (1 - u)^2 set off at full rate, and a volley's racket head
+      // stepped from ~3 to ~13 m/s in the first frame of the forward swing)
+      // ((1 - u)^2 (1 + 2u) and (1 - u)^3 (1 + 3u), half and half: most of it
+      // before the swing is fast)
       const r1 = 1 - u;
-      const r = r1 * r1;
+      const r = 0.5 * r1 * r1 * (1 + 2 * u + r1 * (1 + 3 * u));
       _q3.identity();
       N[0] = r;
       qSlerp(_q3, this.Elag);

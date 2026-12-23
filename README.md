@@ -818,49 +818,60 @@ half rate and repeats frames. So the headset's graphics come in three
 tiers, and by default (*Graphics: Auto*) the game picks and adjusts the
 tier by itself:
 
-| Tier | Refresh rate | Framebuffer scale | Fixed foveation | Venue |
-| --- | --- | --- | --- | --- |
-| Quality | 90 Hz | ×1.2 | 0.5 | full |
-| Balanced | 72 Hz | ×1.1 | 1 (maximum) | full |
-| Performance | 72 Hz | ×1.0 | 1 (maximum) | lighter (`quality: 'low'`: smaller textures, no clay dust, the same full crowd as cheaper figures) |
+| Tier | Refresh rate | Framebuffer scale | Fixed foveation | MSAA | Venue |
+| --- | --- | --- | --- | --- | --- |
+| Quality | 90 Hz | ×1.0, earned up to ×1.1 and ×1.2 | 1 (maximum), 0.75, 0.5 | 4× | full |
+| Balanced | 72 Hz | ×1.1 | 1 (maximum) | 4× | full |
+| Performance | 72 Hz | ×1.0 | 1 (maximum) | 2× | lighter (`quality: 'low'`: smaller textures, no clay dust, the same full crowd as cheaper figures) |
 
 Fixed foveation only lowers the resolution at the edges of the lenses,
-where the optics blur anyway, so it is the first thing given up.
+where the optics blur anyway. Why these numbers: `docs/dev/reports/perf.md`,
+"Tier defaults". None has been measured on a headset.
 
 **The governor** (`src/app/perfGovernor.js`) watches the interval between
 XR frames (the frame callback's own timestamps). A frame more than 1.5× the
-session's target interval is late. In windows of 2.5 s, more than 10 % late
-frames is a bad window, and two bad windows in a row step down one tier.
-It doesn't count the moments the game itself causes: the first 3 s of a
+session's target interval is late. In windows of 1 s, more than 10 % late
+frames is a bad window, and two bad windows in a row bring an answer:
+
+1. **A smaller viewport** in the same eye buffer, 0.9 and then 0.8 of its
+   width and height (81 % and 64 % of the pixels), through WebXR's dynamic
+   viewport scaling (`src/app/viewScale.js`): the next frame, nothing
+   reallocated. It comes at the point's end, or after 3 s of a rally that
+   goes on. After a minute of clean play it goes back up one step between
+   points; every step down doubles that wait, so it cannot go back and forth.
+2. **A tier down**, when 0.8 is not enough, when the browser has no viewport
+   scaling (found out by asking and looking), or when it is the game's own
+   JavaScript that is late (a smaller picture would not help). The lower
+   refresh rate (only one the headset offers) and the stronger foveation come
+   between points; the framebuffer scale, the MSAA and the venue detail
+   change the next time you enter VR, because three.js only reads the
+   framebuffer scale when a session starts and rebuilding the venue takes
+   far too long to do in front of you. The first step shows "Graphics
+   adjusted" ("Lowered a step for a smooth frame rate: B / Y › Settings ›
+   Graphics.") once per device, between points; nothing else is ever shown.
+
+It doesn't count the moments the game itself causes: the first 4 s of a
 session, anything during a fade and the second after it (spawns, teleports
 and surface changes all happen behind one), the pause menu, and the system
-menu being up. A step lowers the refresh rate (only to a rate the headset
-offers) and raises the foveation at once; the framebuffer scale and the
-venue detail change the next time you enter VR, because three.js only reads
-the framebuffer scale when a session starts and rebuilding the venue takes
-far too long to do in front of you (it is rebuilt when the session ends,
-back on the 2D page). The first step shows "Graphics adjusted" ("Lowered a
-step for a smooth frame rate: B / Y › Settings › Graphics.") once per
-device, between points; nothing else is ever shown.
+menu being up.
 
-It never steps up within a session, because that oscillates. It remembers
-the lowest tier that held, in `localStorage` key `tennisvr.perf` (separate
-from your settings), and starts the next session there. If a session ran at
-least 3 minutes with under 1 % late frames, the next one starts one tier
-higher; if that fails it steps down again and waits three sessions before
-trying once more.
+A tier never steps up within a session. The game remembers the lowest tier
+that held, in `localStorage` key `tennisvr.perf` (separate from your
+settings), and starts the next session there. **Quality is earned:** after a
+session of at least 3 minutes at Balanced with under 1 % late frames, no
+smaller viewport and room in the JavaScript time, the next one tries Quality,
+at ×1.0: 90 Hz with within 3 % of Balanced's pixels a second. Each such
+session at Quality earns the next scale (×1.1, ×1.2); one that had to shrink
+or step loses it. A try that fails waits three sessions before the next.
 
-**First launch.** With nothing stored, the only device hint used is the one
-the headset gives: if the session's `supportedFrameRates` has no 90 Hz (an
-older headset), it starts at Balanced; otherwise at Quality. Quest 3 and 3S
-offer 72, 80, 90 and 120 Hz, so they start at Quality. The game wraps
-three.js's `setSession` so this choice, framebuffer scale included, is made
-before the XR layer is created.
+**First launch.** With nothing stored a session starts at Balanced. The game
+wraps three.js's `setSession` so this choice, framebuffer scale included, is
+made before the XR layer is created.
 
 You can also fix a tier: *Quality*, *Balanced* or *Performance* in the
 landing panel's Graphics section or on the pause menu's Settings page. A fixed
-tier never moves. The URL switches `?hz=`, `?fbscale=`, `?foveation=` and
-`?quality=` pin one value over any tier, and a session with any of them is
+tier never moves. The URL switches `?hz=`, `?fbscale=`, `?foveation=`,
+`?viewscale=` and `?quality=` pin one value over any tier, and a session with any of them is
 not remembered.
 
 **On the desktop** the exhibition is gentle on weak machines too: the
@@ -921,7 +932,7 @@ which is one reason the governor exists. Re-measure with
 | `?robot=1` | Puts **RobotHuman** on the near side of the desktop view. It is a scripted player that drives the *real* human pipeline: thumbstick through Locomotion, grip poses through the racket rig, sweep and impact, and the off hand and trigger through the serve toss. Add `&fp=1` to watch from its eyes. |
 | `?fakexr=1` | Runs main.js's XR frame handler with a scripted fake `XRFrame`. It walks, snap-turns, opens the pause menu, changes the court on the Match page and the grip roll on Settings › Racket setup with the laser, then plays. |
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
-| `?hz=72` `?fbscale=1.0` `?foveation=1` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1) or the venue detail over the graphics tier. |
+| `?hz=72` `?fbscale=1.0` `?foveation=1` `?viewscale=0.8` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1), the drawn share of the eye buffer (0.5–1) or the venue detail over the graphics tier. `?nowarm`: no JIT warm-up on the landing page. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
 | `?surface=clay&time=night&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off&matchLength=quick …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `autoBlink` (the default: on Easy, a slow glide for a short move, a blink for a long one), `auto` (on Easy, a glide), `onBlink` / `on` (Easy and Assisted), `off`; `matchLength`: `tiebreak`, `quick`, `one`, `three`; `time`: `day`, `golden`, `night`). |
 | `?msaa=auto\|tile\|blit\|off` | The eye buffer's anti-aliasing path (`auto`, the default, picks the tiled path where the browser has it). |

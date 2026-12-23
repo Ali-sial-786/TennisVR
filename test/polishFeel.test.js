@@ -884,3 +884,174 @@ test('5. the umpire\'s voice is chosen once and remembered; character and novelt
   assert.equal(c.rate, 0.9);
   assert.equal(c.pitch, 0.92);
 });
+
+// ------------------------------------- 7. closing the audit's control risks --
+
+test('7. a clean hit and one Easy had to fetch are told apart in the sound, the hand and the eye; Easy\'s zone itself is untouched', async () => {
+  const { hitGrade, reach, reachPulses, REACH } = await import('../src/game/hitGrade.js');
+  const { impactHaptics } = await import('../src/racket/racketPhysics.js');
+  const { flashKind } = await import('../src/racket/hitFlash.js');
+  const { ASSIST } = await import('../src/game/assist.js');
+  const E = (snap, o = {}) => ({ human: true, speed: 32, quality: 'sweet', topspin: 20, assist: { kind: 'swing', converted: false, snap }, position: NEAR_HIT, ...o });
+  assert.equal(hitGrade(E(0.1)), 'clean');
+  assert.equal(hitGrade(E(0.27)), 'clean', 'the club player\'s furthest');
+  assert.equal(hitGrade(E(0.8)), 'reach');
+  assert.equal(hitGrade({ human: true, quality: 'frame' }), 'frame');
+  assert.equal(hitGrade({ human: true, quality: 'strings', offCentre: 0.08 }), 'off');
+  assert.ok(reach(E(0.4)) > 0 && reach(E(0.4)) < REACH.dull && reach(E(1)) === 1);
+  assert.equal(reach({ human: false, assist: { snap: 1 } }), 0);
+  assert.equal(flashKind(E(0.8)), 'rescue', 'a faint flash, no glow on the strings');
+  // the sound: another bank, under 60 % of the clean one's brightness, no crack
+  const a = sharedAudio();
+  const names = (e) => {
+    a.ctx.currentTime += 2;
+    a._lastBounce = -1;
+    a.bounce({ speedIn: 6, position: { x: 0, y: 0, z: 5 } });
+    const n0 = a.ctx.created.length;
+    a.hit(e);
+    return sourcesSince(a, n0).map((s) => bankOf(a, s.buffer));
+  };
+  const clean = names(E(0.1));
+  const far = names(E(0.8));
+  assert.ok(clean.some((n) => /^hit\.sweet/.test(n)) && clean.includes('hit.crack'));
+  assert.ok(far.some((n) => /^hit\.strings/.test(n)) && !far.includes('hit.crack') && !far.some((n) => /^hit\.sweet/.test(n)), far.join());
+  const r = S.makeRng(8);
+  assert.ok(centroid(S.synthHit(r, { quality: 'strings', energy: 0.6 })) < 0.6 * centroid(S.synthHit(r, { quality: 'sweet', energy: 0.6 })));
+  // the hand: a crisp tap, one soft longer thud, a rattle of three
+  const H = (region) => impactHaptics({ normalSpeed: 30, sting: 0.1, quality: { region } }).pulses;
+  const tap = H('sweet');
+  const thud = reachPulses(0.8);
+  const frame = H('frame');
+  assert.ok(thud.length === 3 && thud[1] < tap[1] * 0.75 && thud[2] > tap[2] * 1.4, `${thud} vs ${tap}`);
+  assert.ok(frame.length === 9);
+  // Easy's zone as it was
+  assert.ok(ASSIST.easy.contact.headR >= 0.5, `head radius ${ASSIST.easy.contact.headR}`);
+});
+
+test('7. through the presenter: the haptic of a fetched ball is the thud, on the hit\'s frame', () => {
+  const R = rig({ seed: 7 });
+  const P = R.P;
+  R.pulses.length = 0;
+  const pulses = [];
+  P.pulse = (hand, i, ms, p) => pulses.push(p);
+  const hit = (snap) => ({ type: 'hit', by: NEAR, human: true, serve: false, speed: 25, quality: 'sweet', offCentre: 0, face: 1, position: new THREE.Vector3(0.4, 1, 11), velocity: new THREE.Vector3(0, 4, -25), spin: new THREE.Vector3(), topspin: 20, sidespin: 0, rally: 2, assist: { kind: 'swing', converted: false, snap }, snap: null });
+  const tap = [0, 0.9, 25];
+  for (const [snap, want] of [[0.1, tap], [0.9, null]]) {
+    pulses.length = 0;
+    R.g.events.push({ type: 'haptic', intensity: 0.9, duration: 25, pulses: tap }, hit(snap));
+    P._events(R.g);
+    if (want) assert.equal(pulses[0], tap);
+    else assert.deepEqual(pulses[0], [0, 0.25 + 0.2 * 0.9, 85]);
+  }
+});
+
+test('7. the racket\'s roll from contacts: a trim off by 20 degrees is read as 20, both hands, both strokes; an overhead says nothing', async () => {
+  const { faceRoll } = await import('../src/player/racketSetup.js');
+  const { mountPose } = await import('../src/racket/racketRig.js');
+  const p = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  for (const hand of ['right', 'left']) {
+    const seen = [];
+    for (const faceYaw of [0, 180]) {
+      // the racket as it should be: handle level out to the side, strings upright; the grip that holds it so with the right trims
+      const want = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, (faceYaw * Math.PI) / 180, -Math.PI / 2));
+      mountPose(hand, { rollDeg: 0, pitchDeg: -30, offsetMm: 0 }, p, q);
+      const grip = want.clone().multiply(q.clone().invert());
+      const at = (rollDeg) => {
+        mountPose(hand, { rollDeg, pitchDeg: -30, offsetMm: 0 }, p, q);
+        return faceRoll(new THREE.Matrix4().makeRotationFromQuaternion(grip.clone().multiply(q)));
+      };
+      assert.ok(Math.abs(at(0)) < 1e-6);
+      assert.ok(Math.abs(Math.abs(at(20)) - 20) < 1e-6 && Math.abs(at(-20) + at(20)) < 1e-6, `${hand} ${at(20)}`);
+      seen.push(at(20));
+    }
+    assert.ok(Math.abs(seen[0] - seen[1]) < 1e-6, 'the same way in both strokes');
+  }
+  assert.ok(Number.isNaN(faceRoll(new THREE.Matrix4())), 'the handle upright');
+});
+
+test('7. "consistently off": steady and 12 degrees or more, never a scattered beginner; the population with a right mount is left alone', async () => {
+  const { RollCheck, ROLL_CHECK } = await import('../src/player/racketSetup.js');
+  const feed = (xs) => {
+    const c = new RollCheck();
+    for (const x of xs) c.add(x);
+    return c.verdict;
+  };
+  assert.equal(feed([15, 18, 14, 20, 17]), '', 'not before 6');
+  assert.equal(feed([15, 18, 14, 20, 17, 16]), 'off');
+  assert.equal(feed([-15, -18, -14, -20, -17, -16]), 'off');
+  assert.equal(feed([8, 9, 10, 9, 8, 10, 9, 10]), '', 'under 12: not asked');
+  assert.equal(feed([-26, 21, -2, 29, -90, 49, -1, 12, 40, 30]), '', 'a novice\'s scatter');
+  assert.equal(feed([1, -2, 3, 0, 2, -1, 1, 0, 2, 1]), 'ok');
+  const c = new RollCheck();
+  for (let i = 0; i < ROLL_CHECK.until; i++) c.add(i % 2 ? 40 : -40);
+  for (let i = 0; i < 10; i++) c.add(20);
+  assert.equal(c.verdict, '', 'not looked for for ever');
+  let asked = 0;
+  let robotOk = false;
+  for (const [name, seed] of [['novice', 1], ['novice', 2], ['tiny (45 cm error)', 1], ['wild 20 m/s', 1], ['left-handed', 1], ['club player (sloppy)', 1], ['skilled (robot)', 2]]) {
+    const R = new RollCheck();
+    let off = false;
+    playSession(spec(name), RT, { seed, drillBalls: 0, matchOnly: true, onPresenter: (P) => (P.onEvent = (e) => e.type === 'hit' && e.human && !e.serve && !e.dead && R.add(e.faceRoll) === 'off' && (off = true)) });
+    if (off) asked++;
+    if (name === 'skilled (robot)') robotOk = R.verdict === 'ok';
+  }
+  assert.equal(asked, 0);
+  assert.equal(robotOk, true, 'steady and upright: never asked');
+});
+
+test('7. the Align card: the game stands still, the trigger takes it, A / X or nothing leaves it; its words fit; main.js asks once, between points, and opens the existing page', async () => {
+  const { alignText } = await import('../src/ui/tutorial.js');
+  const fs = await import('node:fs');
+  const cam = new THREE.PerspectiveCamera();
+  cam.updateMatrixWorld();
+  const run = (act) => {
+    let ended = '';
+    const w = new Warmup({ canvas: fakeCanvas(), actions: { finish: (r) => (ended = r) } });
+    w.start({ hand: 'right', lesson: 'align', ready: false });
+    assert.ok(w.active && w.holding && w.alignOffer && !w.readyOnly && !w.handsHidden);
+    const f = { game: null, head: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }, trigger: true, aPressed: false, camera: cam };
+    w.update(1 / 72, f); // (a trigger held over from the point: nothing)
+    let t = 0;
+    while (w.active && t < 60) {
+      f.trigger = act === 'trigger' && t > 1.5;
+      f.aPressed = act === 'a' && t > 1.5;
+      w.holdSkip(1 / 72, f.aPressed);
+      w.update(1 / 72, f);
+      t += 1 / 72;
+    }
+    return { ended, choice: w.choice, t };
+  };
+  assert.equal(run('trigger').choice, 'align');
+  assert.notEqual(run('a').choice, 'align');
+  const none = run('');
+  assert.ok(none.choice !== 'align' && none.ended === 'done' && Math.abs(none.t - WARMUP.alignIdle) < 0.2);
+  assert.deepEqual(alignText().choices, ['Trigger: align it now', 'A / X: not now']);
+  const M = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const offer = M.slice(M.indexOf("rollCheck.verdict === 'off'"), M.indexOf("rollCheck.verdict === 'off'") + 700);
+  assert.match(offer, /markAlignOffered\(\);\s*warmup\.start\(\{[^}]*lesson: 'align'/);
+  assert.ok(M.indexOf("game.state !== 'ready') return;") < M.indexOf("rollCheck.verdict === 'off'"), 'only between points, nothing else up');
+  assert.match(M, /warmup\.choice === 'align'\) \{\s*openMenu\(\);\s*pause\.go\('align'\);/);
+});
+
+test('7. dead time: in a match on the serve gate nothing leaves you more than 7 s without a ball in play or a sound (24 points of a set)', () => {
+  const quiet = [];
+  let last = -1;
+  let g = null;
+  const note = () => {
+    if (last >= 0) quiet.push(g.time - last);
+    last = g.time;
+  };
+  const audio = {};
+  for (const m of ['hit', 'bounce', 'net', 'wall', 'crowd', 'crowdPlan', 'say', 'lineCall', 'sting', 'floatRise', 'cueTick', 'target', 'drillOut']) audio[m] = note;
+  for (const m of ['hush', 'step', 'tension', 'menuAmbience', 'setListener', 'floatNow', 'unhush']) audio[m] = () => {};
+  playSession(spec('novice'), RT, {
+    seed: 2, drillBalls: 0, lesson: false, points: 24, format: 'one', difficulty: 'club',
+    prepare: (x) => (g = x),
+    onPresenter: (P) => (P.audio = audio),
+    onFrame: (x) => (x.state === 'live' || x.state === 'toss') && note(),
+  });
+  assert.ok(quiet.length > 1000);
+  assert.ok(Math.max(...quiet) < 7, `longest ${Math.max(...quiet).toFixed(1)} s`);
+  assert.ok(CROWD.idle[1] <= 6);
+});

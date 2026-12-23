@@ -266,7 +266,7 @@ test('gloss: metal, paint and plastic props carry their class; flags and heads k
   assert.ok(heads > 1000 && sway > 50 && gloss > 1000, `heads ${heads}, flags ${sway}, glossy ${gloss}`);
 });
 
-test('windscreens: the side panels\' emblems are tone-on-tone; the back walls unchanged', () => {
+test('windscreens: the side panels\' emblems are tone-on-tone; the far wall unchanged', () => {
   assert.ok(LOGO_TINT.panel < 0 && LOGO_TINT.panel > LOGO_TINT.back, 'panel emblems: fainter than the back-wall branding');
   for (const si of [0, 1]) {
     const marks = screenLogos(si).filter((l) => l.emblem);
@@ -276,7 +276,9 @@ test('windscreens: the side panels\' emblems are tone-on-tone; the back walls un
       assert.ok(Math.abs(m.y1 - m.y0 - (m.a1 - m.a0)) < 1e-9, 'a square emblem');
     }
   }
-  for (const si of [2, 3]) assert.equal(screenLogos(si).length, 1);
+  // (polish pass 2) the far wall unchanged; behind you, never a ball's backdrop, the event between two partners
+  assert.equal(screenLogos(3).length, 1);
+  assert.equal(screenLogos(2).length, 3);
 });
 
 test('no new shader program: the venue still makes the same materials, each patched one keyed', () => {

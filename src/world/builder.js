@@ -327,7 +327,9 @@ export class MeshBuilder {
     return this;
   }
 
-  build(material) {
+  // depthKey(x, y, z), optional: the triangles are drawn in the order of their centres' keys, lowest
+  // first (insideOut).
+  build(material, depthKey = null) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
@@ -336,13 +338,42 @@ export class MeshBuilder {
     geo.setAttribute('aSun', new THREE.Float32BufferAttribute(this.sun, 1));
     geo.setAttribute('aMove', new THREE.Float32BufferAttribute(this.move, 4));
     const n = this.vertexCount;
-    geo.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
+    const idx = depthKey ? insideOut(this.pos, this.idx, depthKey) : this.idx;
+    geo.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, material);
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     return mesh;
   }
+}
+
+// (polish pass 2, docs/dev/reports/perf.md "Pixel cost") The index buffer of a merged mesh in the order
+// of a key that grows away from every place the camera can be: the nearer triangles first, so early
+// depth rejects the ones behind them before they are shaded (the venue shaded 3.3 fragments for every
+// one seen from the baseline). Buckets of 0.25, each in its old order (the vertex cache keeps its runs).
+export function insideOut(pos, idx, key) {
+  const n = idx.length / 3;
+  const buckets = new Map();
+  for (let t = 0; t < n; t++) {
+    const a = idx[t * 3] * 3;
+    const b = idx[t * 3 + 1] * 3;
+    const c = idx[t * 3 + 2] * 3;
+    const k = Math.round(4 * key((pos[a] + pos[b] + pos[c]) / 3, (pos[a + 1] + pos[b + 1] + pos[c + 1]) / 3, (pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3));
+    const list = buckets.get(k);
+    if (list) list.push(t);
+    else buckets.set(k, [t]);
+  }
+  const out = new Array(idx.length);
+  let o = 0;
+  for (const k of [...buckets.keys()].sort((x, y) => x - y)) {
+    for (const t of buckets.get(k)) {
+      out[o++] = idx[t * 3];
+      out[o++] = idx[t * 3 + 1];
+      out[o++] = idx[t * 3 + 2];
+    }
+  }
+  return out;
 }
 
 export function freeze(obj) {

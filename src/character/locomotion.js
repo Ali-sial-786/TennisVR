@@ -13,10 +13,10 @@
 // toward the travel while the chest stays on the ball, backpedal / drop step,
 // relaxed walk) and blends the base upper-body poses from poses.js.
 import * as THREE from 'three';
-import { PoseParams, FootState } from './skeleton.js';
+import { PoseParams, FootState, DIM } from './skeleton.js';
 import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, twirl, SERVE_STANCE, CELEBRATE_VAR, DEJECTED_VAR, CELEBRATE_FIST } from './poses.js';
 import { DEG, N, vNormalize, vLerp, vLerpVectors, hypot2N } from './ik.js';
-import { seedDoubles } from '../core/shape.js';
+import { seedDoubles, seedArray } from '../core/shape.js';
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -78,8 +78,11 @@ function gaitTimingBuf(out) {
   u = u < 0 ? 0 : u > 1 ? 1 : u;
   const lead = 0.5 + (0.4 - 0.5) * (u * u * (3 - 2 * u) * (1 - walk));
   const len = duty * L; // ground covered while the foot is planted
-  out.lead = len * lead; // landing spot ahead of the rest position
-  out.behind = len * (1 - lead); // how far behind its rest a planted foot gets before it lifts
+  // (a walk's stride centred on the middle of the foot, not on its ball: the
+  // heel strikes ahead of the hips)
+  const mid = speed < 0.5 ? 0 : 0.08 * walk * (speed < 1 ? (speed - 0.5) * 2 : 1);
+  out.lead = len * lead + mid; // landing spot ahead of the rest position
+  out.behind = len * (1 - lead) - mid; // how far behind its rest a planted foot gets before it lifts
   return out;
 }
 
@@ -112,8 +115,19 @@ class StepFoot {
     this.slideStep = false; // a step that lands sliding (its spot moves with the body)
     this.slideK = 0; // how fully a sliding foot goes with the body (eases in and out)
     this.slideV = 0; // the body's speed as a slide step lifted (its speed cap keeps it)
+    this.heel = 0; // rad the toes are up as this step lands on its heel (HEEL)
   }
 }
+
+// Heel strike, roll, toe-off (polish pass 2 review: every step landed flat
+// or toes first, and a walk read as sliding along). A step going the way the
+// foot points lands on its heel, the toes up `walk` rad at a walk and
+// `brake` rad for the long step that checks a run (the body slowing at
+// `decel` m/s^2 or more), and rolls flat about the heel at `roll` 1/s; the
+// heel peels up behind as before. Not a shuffle, a backpedal, a hop or a run
+// at speed (those land on the forefoot).
+export const HEEL = Object.freeze({ walk: 0.34, brake: 0.26, decel: 5, roll: 17 });
+const SOLE = DIM.footBall + DIM.heel; // heel to the ball of the foot
 
 // Support weight of a foot for the pelvis height: 1 planted, fading out
 // through the first 30% of a step and back in through the last 30%.
@@ -210,7 +224,7 @@ export class FootRequest {
   constructor() {
     this.rest = [new THREE.Vector3(0.3, 0, 0), new THREE.Vector3(-0.3, 0, 0)];
     this.restDir = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)];
-    this.restPitch = [0, 0]; // heel lift while planted
+    this.restPitch = seedArray([0, 0]); // heel lift while planted
     this.lat = new THREE.Vector3(1, 0, 0); // hip-frame lateral axis (anti-crossing)
     this.speed = 0;
     this.shuffle = 0;
@@ -279,7 +293,7 @@ export class Stepper {
   constructor() {
     this.feet = [new StepFoot(1), new StepFoot(-1)];
     this.out = [new FootState(1), new FootState(-1)];
-    this.support = [1, 1]; // per foot, for the pelvis height (see supportOf)
+    this.support = seedArray([1, 1]); // per foot, for the pelvis height (see supportOf)
     this.ready = false;
     this.bobPhase = 0; // swing progress of the stepping foot (for the pelvis bob)
     this.stepping = false;
@@ -288,7 +302,7 @@ export class Stepper {
     this.leadFoot = 0;
     this.maxStance = MAX_STANCE;
     this.req = null; // the last request (stepTo uses its hip)
-    this.reachErr = [0, 0]; // per foot: how far the drawn ankle missed its target last frame (solver)
+    this.reachErr = seedArray([0, 0]); // per foot: how far the drawn ankle missed its target last frame (solver)
     this.hipW = new THREE.Vector3(); // world position of the hip (req.hip) this frame
     this.dt = 0; // frame time, set by the owner before update()
     this.speed = 0; // body speed this frame (horizontal, m/s)
@@ -312,6 +326,8 @@ export class Stepper {
     this.landedHop = false;
     this.slideStarted = false;
     this.slideEntry = 0;
+    this.brake = 0; // m/s^2: the body's braking, smoothed (HEEL)
+    this.prevSpeed = 0;
   }
 
   reset(root, req) {
@@ -476,6 +492,11 @@ export class Stepper {
     hypot2N();
     const speed = N[3];
     this.speed = speed;
+    if (dt > 0) {
+      const dec = (this.prevSpeed - speed) / dt;
+      this.brake += ((dec > 0 ? (dec > 20 ? 20 : dec) : 0) - this.brake) * (1 - Math.exp(-14 * dt));
+    }
+    this.prevSpeed = speed;
     const g = req.gait;
     this.maxStance = req.maxStance;
     let bob = 0;
@@ -647,6 +668,25 @@ export class Stepper {
       let u = s * 1.6;
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       f.pitch = f.fromPitch + (0 - f.fromPitch) * (u * u * (3 - 2 * u)) + (0.18 + f.toePoint) * Math.sin(Math.PI * s);
+      if (!f.forced && !f.slideStep) {
+        // how much of a heel landing this step gets, now
+        let fw = speed > 0.05 ? (f.toDir.x * vel.x + f.toDir.z * vel.z) / speed : 0;
+        fw = (fw - 0.6) / 0.3;
+        fw = fw < 0 ? 0 : fw > 1 ? 1 : fw;
+        u = (speed - 0.35) / 0.7;
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        let jog = (speed - 1.9) / 0.8;
+        jog = jog < 0 ? 0 : jog > 1 ? 1 : jog;
+        let br = this.brake / HEEL.decel;
+        br = br < 0 ? 0 : br > 1 ? 1 : br;
+        const h = (HEEL.walk * req.walk * (1 - 0.7 * jog) + HEEL.brake * br * (1 - req.walk)) * fw * u * (1 - req.shuffle);
+        f.heel += (h - f.heel) * (1 - Math.exp(-20 * dt));
+        // the toes come up through the second half of the swing
+        u = (s - 0.4) / 0.5;
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        u = u * u * (3 - 2 * u);
+        f.pitch = f.pitch * (1 - u * (f.heel > 0.1 ? 1 : f.heel * 10)) - f.heel * u;
+      }
       bob = Math.max(bob, Math.sin(Math.PI * s));
       if (f.t >= 1) {
         f.swinging = false;
@@ -761,7 +801,9 @@ export class Stepper {
         push = v * v * (3 - 2 * v) * pushAmp * pushRamp;
       }
       const pt = Math.max(req.restPitch[i], push);
-      f.pitch = f.pitch + (pt - f.pitch) * kp;
+      // (down off the heel first: rolling onto the sole)
+      if (f.pitch < 0) f.pitch *= Math.exp(-HEEL.roll * dt);
+      if (f.pitch > -0.02) f.pitch = f.pitch + (pt - f.pitch) * kp;
       f.cur.copy(f.plant);
       f.cur.y += f.lift;
       f.curDir.copy(f.dir);
@@ -823,6 +865,11 @@ export class Stepper {
       root.dirWorldToBody(f.curDir, o.dir);
       o.dir.y = 0;
       vNormalize(o.dir);
+      if (f.pitch < 0) {
+        // on the heel: the ball of the foot up, over where it comes down (so
+        // the heel gives a centimetre as it rolls, and the planted spot holds)
+        o.ball.y -= SOLE * Math.sin(f.pitch);
+      }
       o.pitch = f.pitch;
       supportInto(f, this.support, i);
     }
@@ -842,6 +889,7 @@ export class Stepper {
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     f.kick = u * u * (3 - 2 * u) * (1 - req.shuffle);
     f.toePoint = 0;
+    f.heel = 0;
     f.from.copy(f.cur);
     f.fromDir.copy(f.dir);
     f.fromPitch = f.pitch;
@@ -1113,6 +1161,7 @@ const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
 // brain's pose.exertion (0..1, a long rally, a lot of running). At rest
 // ~14 breaths a minute, barely visible; spent ~40, the trunk heaving
 // (more so bent over, hands on the knees).
+const HEAD_SHAKE = 17 * DEG;
 export const SPLIT = Object.freeze({ takeoff: 0.035, flight: 0.165, lift: 0.045, feet: 0.125 });
 export const BREATH = { rate: [0.24, 0.68], chest: [0.6 * DEG, 3.2 * DEG], lift: [0.003, 0.014], spine: 2.2 * DEG, follow: 1.5 };
 
@@ -1149,6 +1198,7 @@ export class BaseLayer {
     this.still = 0; // s standing still (no split step, no stroke)
     this.idleW = 0;
     this.twirlT = -1; // racket twirl in progress (s), -1 none
+    this.headShake = 0; // rad the head is turned by a rueful shake
     this.nextTwirl = 2.6; // s of stillness before the next twirl
     this.drib = new Dribble();
     this.handBall = new THREE.Vector3(0, DRIB_HOLD, 0.4); // the off hand's ball point last frame (set by the owner)
@@ -1382,6 +1432,26 @@ export class BaseLayer {
         this.params.blendN(this.modeParams);
       }
       total += w;
+    }
+    // a reaction held is still alive (polish pass 2 review): the weight goes
+    // from leg to leg, and a lost point's head is shaken (HEAD_SHAKE; read by
+    // the owner's look)
+    {
+      const we = this.modeW[4] + this.modeW[5];
+      this.headShake = 0;
+      if (we > 0.05) {
+        const q = this.params;
+        const s1 = Math.sin(time * 1.9);
+        q.pelvis.x += 0.022 * s1 * we;
+        q.pelvisBend -= 0.025 * s1 * we;
+        q.spineBend += 0.035 * s1 * we;
+        q.chestYaw += 0.03 * Math.sin(time * 1.3 + 1) * we;
+        const dv = c.dejectedVar | 0;
+        if (this.modeW[5] > 0.05 && dv !== 3 && dv !== 2) {
+          const t = c.dejectedTime - 0.65;
+          if (t > 0 && t < 1.5) this.headShake = HEAD_SHAKE * Math.sin(t * 9.4) * Math.sin((Math.PI * t) / 1.5) * this.modeW[5];
+        }
+      }
     }
     if (c.twirl !== 0) twirl(this.params, c);
     this.breathe(pose);

@@ -9,7 +9,7 @@ import { LOOKS, lookFor, HAIR_STYLES, HEADWEAR } from '../src/character/headMesh
 import { MAT } from '../src/character/meshKit.js';
 import { SKIN_LAMBERT_GLSL } from '../src/character/charShade.js';
 import { SPLIT } from '../src/character/locomotion.js';
-import { BODY, strokeStart, contactPointFor, forwardOf } from '../src/character/strokeSpec.js';
+import { BODY, strokeStart, strokeEnd, contactPointFor, forwardOf } from '../src/character/strokeSpec.js';
 import { BONE, DIM } from '../src/character/skeleton.js';
 import { KITS, STAR_KIT } from '../src/game/tournament.js';
 import { FAR_KIT, NEAR_KIT } from '../src/game/presenter.js';
@@ -139,9 +139,9 @@ test('between points, settled: the racket in front of the hips, the off hand on 
   body.dispose();
 });
 
-test('review: the ponytail lags the head on its own bone (no allocation, at most TAIL.max); the sleeve cap is skinned to the chest too', async () => {
+test('review: the ponytail lags the head on its own bone (no allocation, at most TAIL.max); the sleeve is one open tube from the chest round the joint, no cap', async () => {
   const { TAIL } = await import('../src/character/playerBody.js');
-  const { SHOULDER } = await import('../src/character/bodyMesh.js');
+  const { SLEEVE_BONE, shoulderRest } = await import('../src/character/sleeveMesh.js');
   const body = new PlayerBody({ colors: { look: { hair: 'ponytail', headwear: 'visor' } } });
   const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(3, 1, 5), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
   let lag = 0;
@@ -156,17 +156,67 @@ test('review: the ponytail lags the head on its own bone (no allocation, at most
   const b2 = new PlayerBody({ colors: { look: { hair: 'crop', headwear: 'cap' } } });
   b2.update(1 / 60, p);
   assert.ok(b2.tailBone.quaternion.angleTo(b2.bones[BONE.head].quaternion) < 1e-6);
-  // the upper arms' sleeve caps: chest weights, at most SHOULDER.cap
+  // the sleeves: chest -> half swing -> full swing, and no vertex left on
+  // the bare arm's bone near the joint (the old cap: a ball on the shoulder)
   const g = b2.mesh.geometry;
   const si = g.getAttribute('skinIndex');
-  const sw = g.getAttribute('skinWeight');
-  let blended = 0;
+  const pos = g.getAttribute('position');
+  const seen = new Set();
+  const J = shoulderRest(1);
   for (let i = 0; i < si.count; i++) {
-    if ((si.getX(i) === BONE.upperArmHit || si.getX(i) === BONE.upperArmOff) && si.getY(i) === BONE.chest && sw.getY(i) > 0) {
-      blended++;
-      assert.ok(sw.getY(i) <= Math.max(SHOULDER.cap, SHOULDER.chest) + 1e-6);
+    const b = si.getX(i);
+    if (b >= SLEEVE_BONE.hitHalf || si.getY(i) >= SLEEVE_BONE.hitHalf) {
+      seen.add(si.getY(i) ? `${b}-${si.getY(i)}` : `${b}`);
+      if (b < SLEEVE_BONE.offHalf && si.getY(i) < SLEEVE_BONE.offHalf) assert.ok(Math.hypot(pos.getX(i) - J.x, pos.getY(i) - J.y, pos.getZ(i) - J.z) < 0.16);
     }
+    if (b === BONE.upperArmHit || b === BONE.upperArmOff) assert.ok(pos.getY(i) > 0.05, 'the bare arm starts inside the sleeve');
   }
-  assert.ok(blended > 20, `${blended} sleeve vertices on the chest`);
+  assert.ok(seen.has(`${BONE.chest}-${SLEEVE_BONE.hitHalf}`) && seen.has(`${SLEEVE_BONE.hitHalf}-${SLEEVE_BONE.hitFull}`) && seen.has(`${SLEEVE_BONE.offFull}`), [...seen].join(' '));
   b2.dispose();
+});
+
+// Arms through the chest (polish pass 2 review: up to 12 cm, in every
+// stroke): the elbow swivel keeps the arm's centre line out of the torso.
+test('review: no arm goes through the chest in any stroke', () => {
+  const q = new THREE.Quaternion();
+  const v = new THREE.Vector3();
+  const a = new THREE.Vector3();
+  // the torso's cross-sections (chest frame: y, half width, half depth, z)
+  const R = [[-0.2, 0.15, 0.105, 0.006], [-0.095, 0.16, 0.112, 0.012], [-0.015, 0.178, 0.122, 0.016], [0.065, 0.19, 0.126, 0.014], [0.125, 0.185, 0.12, 0.004], [0.175, 0.165, 0.11, -0.007], [0.21, 0.13, 0.095, -0.014]];
+  const inside = (S, p) => {
+    v.copy(p).sub(S.pos[BONE.chest]).applyQuaternion(q.copy(S.quat[BONE.chest]).invert());
+    if (v.y < R[0][0] || v.y > R[6][0]) return 0;
+    let i = 0;
+    while (i < 5 && R[i + 1][0] < v.y) i++;
+    const t = (v.y - R[i][0]) / (R[i + 1][0] - R[i][0]);
+    const m = (k) => R[i][k] + (R[i + 1][k] - R[i][k]) * t;
+    const r = Math.hypot(v.x / m(1), (v.z - m(3)) / m(2));
+    return r < 1 ? (1 - r) * m(2) : 0;
+  };
+  for (const type of ['forehand', 'backhand', 'slice', 'forehandVolley', 'backhandVolley', 'overhead', 'serve']) {
+    const body = new PlayerBody({ handed: 'right' });
+    const serve = type === 'serve';
+    const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(0, 1, 12), action: serve ? 'serve' : 'ready', stroke: null, splitStep: null, ballInHand: serve };
+    for (let i = 0; i < 150; i++) body.update(1 / 90, p);
+    const s = { type, contactPoint: contactPointFor(type, p.position, 0, 'right', BODY.contact[type].idealY), t: 0, swingDir: new THREE.Vector3(0, 0.1, 1).normalize(), topspin: 0.5, power: 0.75 };
+    p.stroke = s;
+    let deep = 0;
+    let at = 0;
+    for (let t = strokeStart(type); t < strokeEnd(type) + 0.4; t += 1 / 90) {
+      if (t < strokeEnd(type)) s.t = t;
+      else p.stroke = null;
+      body.update(1 / 90, p);
+      const S = body.solver;
+      for (const [f, h] of [[BONE.forearmHit, BONE.handHit], [BONE.forearmOff, BONE.handOff]])
+        for (let k = 0; k <= 4; k++) {
+          const d = inside(S, a.lerpVectors(S.pos[f], S.pos[h], k / 5));
+          if (d > deep) {
+            deep = d;
+            at = t;
+          }
+        }
+    }
+    body.dispose();
+    assert.ok(deep < 0.035, `${type}: an arm ${(deep * 100).toFixed(1)} cm inside the chest at t = ${at.toFixed(2)}`);
+  }
 });

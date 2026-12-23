@@ -83,6 +83,7 @@ import { pointReaction } from '../audio/crowdCues.js';
 import { CrowdDirector } from '../audio/crowdDirector.js';
 import { callKind } from '../audio/speech.js';
 import { ImpactFx, onLine } from '../world/impactFx.js';
+import { hitGrade, reachPulses } from './hitGrade.js';
 import { footstepState, footstepSound, humanStepSound } from '../audio/footsteps.js';
 import { HawkEye, HAWK } from '../world/hawkEye.js';
 import { BallTrail, makeClip, syntheticClip } from './review.js';
@@ -545,6 +546,7 @@ export class Presenter {
     // stats
     this.match = new MatchStats();
     this._matchStartedAt = 0;
+    this._coachEndLine = ''; // the coach's suggestion at match point
     this.summaryLine = ''; // the scoreboard's info strip after match point
     this.lastCard = null; // the last summary card shown (for tests / debug)
     this.introEnabled = true; // a match card at the start of each headset match (main.js turns it off during the warm-up)
@@ -844,7 +846,8 @@ export class Presenter {
     // its upload: in bands, one a frame, between points only (src/ui/scoreboard.js)
     if (this.scoreboard.pending && this._boardSafe(game)) this.scoreboard.flush(1);
     // the speed display: small enough to update mid-rally, never near your contact
-    if (this.speedBoard.ready(this.time) && speedBoardSafe(game, this.time - this._lastHitAt)) {
+    if (this.speedBoard.pending) this.speedBoard.flush(); // (a 12 KB band a frame)
+    else if (this.speedBoard.ready(this.time) && speedBoardSafe(game, this.time - this._lastHitAt)) {
       this.speedBoard.draw(this.time);
       this.speedRepaints++;
     }
@@ -1262,7 +1265,9 @@ export class Presenter {
           break;
         case 'haptic':
           this.counters.haptics++;
-          this._pulse(this._handName, e.intensity, e.duration, e.pulses || null);
+          // (polish pass 2) a ball Easy fetched: a soft thud, not the clean hit's crisp tap (its 'hit' follows in this frame)
+          if (this._fetchedNext(ev, i)) this._pulse(this._handName, e.intensity * 0.5, 85, reachPulses(e.intensity));
+          else this._pulse(this._handName, e.intensity, e.duration, e.pulses || null);
           break;
         case 'toss':
           // the ball leaves your off hand: a faint tick in it
@@ -1619,9 +1624,18 @@ export class Presenter {
     if (this.audio.menuAmbience) this.audio.menuAmbience(this.menuOpen);
     if (this._sayDue && this.time - this._sayDueAt > SAY_WAIT) this._flushSay();
     if (!this.audio.crowdPlan) return;
-    const between = game.mode === 'match' && !this.menuOpen && game.state !== 'live' && game.state !== 'toss' && game.state !== 'matchOver';
+    const between = game.mode === 'match' && !this.menuOpen && game.state !== 'live' && game.state !== 'toss'; // (the end screen too: the stands stay alive behind it)
     const plan = this.crowd.idle(dt, between);
     if (plan) this.audio.crowdPlan(plan);
+  }
+
+  // Is the hit this 'haptic' event (ev[i]) belongs to one Easy fetched (hitGrade.js 'reach')?
+  _fetchedNext(ev, i) {
+    for (let k = i + 1; k < ev.length; k++) {
+      const h = ev[k];
+      if (h.type === 'hit') return !!h.human && !h.dead && hitGrade(h) === 'reach';
+    }
+    return false;
   }
 
   // Your contact (polish pass 2): the string bed's glow and a heavy hit's felt

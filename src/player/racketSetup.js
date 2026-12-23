@@ -85,6 +85,90 @@ export function alignTrims(gripQuaternion, hand = 'right', { up = UP, facing = F
   };
 }
 
+// ------------------------------------------- the racket's roll, measured --
+// (polish pass 2) A roll trim that does not match your grip turns the strings
+// about the handle by the same angle in every stroke, forehand and backhand:
+// open or closed at each contact. faceRoll(m) is that angle for one contact
+// (m: the racket's world matrix there, strings' normal local Z): the turn
+// about the handle (deg, a rotation about racket Y, the smaller way) that
+// would stand the strings upright. NaN with the handle near vertical (an
+// overhead: turning it then does not open or close the face). A tilt (pitch)
+// error cannot be told from a hit: it only droops the head, and the player,
+// who sees the racket, lifts it.
+const ROLL_MAX_SHAFT = 0.7; // sin of the handle's elevation
+export function faceRoll(m) {
+  const e = m.elements;
+  if (!(Math.abs(e[5]) < ROLL_MAX_SHAFT)) return NaN;
+  let phi = Math.atan2(-e[9], e[1]);
+  if (phi > Math.PI / 2) phi -= Math.PI;
+  else if (phi < -Math.PI / 2) phi += Math.PI;
+  return phi * DEG;
+}
+
+// Is the racket's roll consistently off? The last `n` groundstroke contacts:
+// from `min` of them, a median of `off` deg or more with a spread (the median
+// distance from it) of at most `spread`, `share` of them to the same side,
+// within the first `until` contacts (looked at for ever, chance finds a run). A
+// beginner's face is all over the place (spread 20-40 deg, population of
+// test/helpers/population.js): that is the swing, not the mount, and says
+// nothing. `ok`: enough steady contacts near upright, no need to ask.
+// Tuned on 195 scripted first matches (65 players, 3 seeds): asked with a
+// right mount in 3; with 20 deg of error added, in 6 of 6 of the robot's and
+// the club player's, 3 of 6 of the novice's.
+export const ROLL_CHECK = Object.freeze({ n: 10, min: 6, off: 12, spread: 8, share: 0.9, fine: 8, until: 60 });
+export class RollCheck {
+  constructor() {
+    this._v = new Float64Array(ROLL_CHECK.n);
+    this._s = new Float64Array(ROLL_CHECK.n);
+    this.reset();
+  }
+
+  reset() {
+    this.count = 0;
+    this.settled = false; // steady and upright once: the mount is right, whatever a later run looks like
+    this.median = NaN;
+    this.spread = NaN;
+  }
+
+  // One contact's faceRoll (deg). Returns the verdict: '' (not known), 'off' or 'ok'.
+  add(deg) {
+    if (!Number.isFinite(deg) || this.count >= ROLL_CHECK.until) return this.verdict;
+    this._v[this.count++ % ROLL_CHECK.n] = deg;
+    const k = Math.min(this.count, ROLL_CHECK.n);
+    this.median = this._median(k, 0, false);
+    this.spread = this._median(k, this.median, true);
+    if (this.verdict === 'ok') this.settled = true;
+    return this.verdict;
+  }
+
+  get verdict() {
+    const R = ROLL_CHECK;
+    const k = Math.min(this.count, R.n);
+    if (this.settled) return 'ok';
+    if (k < R.min || !(this.spread <= R.spread)) return '';
+    if (Math.abs(this.median) < R.fine) return k >= R.n ? 'ok' : '';
+    if (Math.abs(this.median) < R.off) return '';
+    let same = 0;
+    for (let i = 0; i < k; i++) if (this._v[i] * this.median > 0) same++;
+    return same >= R.share * k ? 'off' : '';
+  }
+
+  // the median of the k values less c (abs: of their sizes); an insertion sort, nothing allocated
+  _median(k, c, abs) {
+    const s = this._s;
+    for (let i = 0; i < k; i++) {
+      const x = abs ? Math.abs(this._v[i] - c) : this._v[i] - c;
+      let j = i - 1;
+      while (j >= 0 && s[j] > x) {
+        s[j + 1] = s[j];
+        j--;
+      }
+      s[j + 1] = x;
+    }
+    return k % 2 ? s[(k - 1) / 2] : 0.5 * (s[k / 2 - 1] + s[k / 2]);
+  }
+}
+
 function clampRound(v, lim, min = -lim) {
   const r = Math.round(Math.min(lim, Math.max(min, v)));
   return r === 0 ? 0 : r; // no -0

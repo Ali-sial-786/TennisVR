@@ -1,7 +1,7 @@
 // Per-frame allocation of the live-rally path, in Node (round 9).
 //
 //   node tools/alloc-profile.mjs [--frames 6000] [--seed 7] [--assist easy] [--difficulty rookie]
-//                                [--top 25] [--no-sample] [--json out.json]
+//                                [--top 25] [--no-sample] [--json out.json] [--jit-warm]
 //
 // What runs, once a frame, exactly as main.js's xrFrame calls it (no WebGL,
 // no audio, a fake world and a fake 2D canvas: test/helpers/fakeDom.js):
@@ -179,6 +179,13 @@ function frame(measure) {
   }
 }
 
+// --jit-warm: the landing page's warm-up first (src/app/jitWarm.js: throwaway objects)
+if (args.includes('--jit-warm')) {
+  const { JitWarm } = await import('../src/app/jitWarm.js');
+  (await import('../src/core/shape.js')).settleShapes(presenter); // (as main.js does)
+  const w = new JitWarm({ settings });
+  while (!w.run(50));
+}
 for (let i = 0; i < WARM; i++) frame(false);
 globalThis.gc();
 

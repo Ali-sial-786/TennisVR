@@ -162,6 +162,8 @@ export function headPoint(y, a, out, parts = null) {
   if (front > 0) out.z += relief(out.x, y, parts) * front;
   const sd = reliefSide(out.x, y) * smoothstep(0.0, 0.5, c) * smoothstep(-0.2, 0.6, Math.abs(Math.sin(a)));
   out.x += sd * Math.sign(Math.sin(a));
+  // (review: the lower face a little shorter, the jaw nearer the mouth)
+  if (y < 0.05) out.y = 0.05 + (y - 0.05) * 0.85;
   return out;
 }
 // Outward normal of headPoint (finite differences).
@@ -393,7 +395,7 @@ export function head(B, colors) {
     const ear = new THREE.Vector3(sx * 0.0745 * k, 0.086 * k, -0.013 * k);
     blob(B, H, ear, [0.0085, 0.031, 0.0185], q, skin, 12, 8, (d) => (d.x * sx > 0.2 && Math.hypot(d.y, d.z) < 0.75 ? earDark : d.z < -0.6 ? tmp.copy(skin).multiplyScalar(0.92).clone() : skin));
     // the lobe
-    blob(B, H, ear.clone().add(new THREE.Vector3(sx * 0.001, -0.024, 0.004)), [0.007, 0.009, 0.009], q, skin, 8, 5);
+    blob(B, H, ear.clone().add(new THREE.Vector3(sx * 0.0005, -0.0215, 0.003)), [0.0055, 0.0085, 0.0085], q, skin, 8, 5);
   }
 
   // --- hair: a shell over the scalp, thinning to nothing at the hairline
@@ -679,15 +681,41 @@ function cap(B, colors, style) {
       if (sd < 0.035 && s > 0.1) c.copy(seam);
       if (j === 0) c.multiplyScalar(0.85);
       // a logo block on the front panel
-      if (Math.abs(a) < 0.2 && y > y0 + 0.014 && y < y0 + 0.03) c.copy(logo);
       return { p: p.clone(), c: c.clone() };
     },
     { poles: [false, true] },
   );
   orientOutward(B, v0, new THREE.Vector3(0, 0.12, 0));
   // the button
-  blob(B, H, new THREE.Vector3(0, HEAD_Y1 + overHair(style, HEAD_Y1, 0) + 0.0045, -0.004), [0.007, 0.0025, 0.007], new THREE.Quaternion(), seam, 8, 3);
+  blob(B, H, new THREE.Vector3(0, HEAD_Y1 + overHair(style, HEAD_Y1, 0) + 0.0008, -0.004), [0.007, 0.0025, 0.007], new THREE.Quaternion(), seam, 8, 3);
+  badge(B, style, 'cap', 0.018, 0.012, 0.0085, logo);
   brim(B, colors, style, 'cap', 0.07, 0.98, colors.capBrim);
+}
+
+// A small logo patch on the front of a cap or a headband (its own few
+// triangles: crisp edges), `up` m above the band's edge, half width hw, half
+// height hh.
+function badge(B, style, kind, up, hw, hh, col) {
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  B.m = MAT.fabric;
+  const v0 = B.count;
+  surface(
+    B,
+    BONE.head,
+    5,
+    3,
+    (i, j) => {
+      const a = ((i / 4) * 2 - 1) * (hw / 0.1);
+      const y = bandY(kind === 'cap' ? 'cap' : 'headband', 0) + up + (j - 1) * hh;
+      headPoint(y, a, p);
+      headNormal(y, a, n);
+      p.addScaledVector(n, overHair(style, y, a, kind) + (kind === 'cap' ? 0.0058 : 0.0052));
+      return { p: p.clone(), c: col };
+    },
+    { wrap: false },
+  );
+  orientOutward(B, v0, new THREE.Vector3(0, 0.12, 0));
 }
 
 // A strip round the head (headband / visor band) between the band's lower
@@ -717,7 +745,6 @@ function band(B, colors, style, kind, height, col, terry) {
       c.copy(col);
       if (terry) c.multiplyScalar(1 + 0.06 * Math.sin(i * 2.7) * Math.cos(j * 3.1));
       if (edge) c.multiplyScalar(0.88);
-      if (terry && Math.abs(a) < 0.22 && j > 0 && j < rows - 1) c.copy(colors.capLogo);
       return { p: p.clone(), c: c.clone() };
     },
     {},
@@ -732,6 +759,7 @@ function visor(B, colors, style) {
 
 function headband(B, colors, style) {
   band(B, colors, style, 'headband', 0.028, colors.headband, true);
+  badge(B, style, 'band', 0.0135, 0.01, 0.0065, colors.capLogo);
 }
 
 export { HEAD_Y0, HEAD_Y1, hairline, bandY };

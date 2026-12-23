@@ -46,7 +46,7 @@ export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
 export const SURFACE_LOOK = Object.freeze({
   hard: { detailScale: 2.6, detail: 0.16, detail2: 0.05, grit: Object.freeze([0.06, 3.1, 0.035, 0.07]), lineDust: 0.0, windscreen: 0x1d3461, accent: 0x24477e, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04], nightSpec: 0.15 },
   clay: { detailScale: 1.4, detail: 0.15, detail2: 0.08, grit: Object.freeze([0.14, 1.25, 0, 0]), lineDust: 0.42, windscreen: 0x1f4239, accent: 0x235243, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
-  grass: { detailScale: 2.3, detail: 0.3, detail2: 0.1, grit: Object.freeze([0.24, 1.15, 0, 0]), lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
+  grass: { detailScale: 2.3, detail: 0.5, detail2: 0.1, grit: Object.freeze([0.5, 0.8, 0, 0]), lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x244a32, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
 });
 
 // Night (round 8: it read as "day with a dark sky": the run-off was as bright
@@ -64,7 +64,7 @@ export const SURFACE_LOOK = Object.freeze({
 // 89-119 by day.
 export const GOLDEN_FILL = Object.freeze({ color: Object.freeze([0.56, 0.64, 0.95]), amount: 0.5 });
 
-export const NIGHT = Object.freeze({ runOff: 0.55, ease: Object.freeze([0.1, 1.4]), windscreen: 0.75, exp: 90 });
+export const NIGHT = Object.freeze({ runOff: 0.55, ease: Object.freeze([0.1, 1.4]), windscreen: 0.95, exp: 90 });
 
 // Line rectangles in |x|,|z| space (mirror symmetric). Lower bounds are
 // negative for lines that straddle an axis so the box filter stays exact.
@@ -89,6 +89,7 @@ const groundFragPars = /* glsl */ `
 ${TOD_GLSL}
 varying vec2 vCourt;
 uniform sampler2D uDetail;
+uniform sampler2D uDetailSoft; // the same, no anisotropy
 uniform sampler2D uShadow;
 uniform float uDetailScale;
 uniform vec3 uDetailAmt; // fine, medium, line dust
@@ -183,9 +184,7 @@ float boxCov(float p, float a, float b, float w) {
   float h = 0.5 * w;
   return clamp((min(p + h, b) - max(p - h, a)) / w, 0.0, 1.0);
 }
-float courtLines(vec2 p) {
-  vec2 dx = dFdx(p);
-  vec2 dy = dFdy(p);
+float courtLines(vec2 p, vec2 dx, vec2 dy) {
   // pixel footprint per axis, slightly widened to kill crawl at grazing angles
   vec2 w = max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))) * 1.25, vec2(1e-4));
   vec2 a = abs(p);
@@ -203,33 +202,44 @@ const groundFragMap = /* glsl */ `
 float courtWear = 0.5;
 float courtLineCov = 0.0;
 float courtGrit = 0.0;
+float courtScuff = 0.0;
+// (polish pass 2, perf.md "Pixel cost") The court fills half the view at a grazing angle, where an
+// anisotropic fetch is up to 8 fetches. Only the painted court and the grain take one; the soft layers
+// (d2, d3, the shadows: nothing in them finer than a few texels) take one trilinear fetch, a level or so
+// finer than its default (uDetailSoft: the same texture without anisotropy), and what has faded out is
+// not fetched at all.
+vec2 courtDx = dFdx(vCourt);
+vec2 courtDy = dFdy(vCourt);
+float courtFoot = sqrt(max(dot(courtDx, courtDx), dot(courtDy, courtDy))); // the pixel's long side on the ground (m)
 {
   vec2 cp = vCourt;
-  float d1 = texture2D(uDetail, cp * uDetailScale).r;
-  float d2 = texture2D(uDetail, cp * (uDetailScale * 0.137) + vec2(0.31, 0.77)).g;
+  float d1 = 0.5; // (its mean, where a pixel covers over 90 of its grains)
+  if (courtFoot * uDetailScale * 256.0 < 90.0) d1 = texture2D(uDetail, cp * uDetailScale).r;
+  float d2 = texture2D(uDetailSoft, cp * (uDetailScale * 0.137) + vec2(0.31, 0.77), -1.5).g;
   // the sheen's wear: the 2.8 m tile of d2 blended with a 7.6 m one at an
   // unrelated scale and angle, so no tile repeat or 3 m blotch shows from
   // up high (it read as cloudy patches in the broadcast view)
-  float d3 = texture2D(uDetail, mat2(0.8, -0.6, 0.6, 0.8) * cp * (uDetailScale * 0.051) + vec2(0.63, 0.12)).g;
+  float d3 = texture2D(uDetailSoft, mat2(0.8, -0.6, 0.6, 0.8) * cp * (uDetailScale * 0.051) + vec2(0.63, 0.12), -1.5).g;
   courtWear = 0.5 + (d2 - 0.5) * 0.45 + (d3 - 0.5) * 0.35;
-  float cov = courtLines(cp);
+  float cov = courtLines(cp, courtDx, courtDy);
   courtLineCov = cov;
   // (closing pass) the grit: a finer octave (uGrit.y x the detail scale, turned off the tile's axes, its
   // own noise in B) and the squeegee's streaks along z; each fades out once its cells are under ~1.5 px
   // (its own derivatives), so neither can shimmer; the painted lines are smoother (a third of the grit)
   vec2 gq = mat2(0.6, 0.8, -0.8, 0.6) * cp * (uDetailScale * uGrit.y) + vec2(0.17, 0.53);
-  float d4 = texture2D(uDetail, gq).b;
   vec2 gw = fwidth(gq) * 256.0;
   float gFade = 1.0 - smoothstep(0.5, 1.5, max(gw.x, gw.y));
+  float d4 = 0.5;
+  if (gFade > 0.0) d4 = texture2D(uDetailSoft, gq).b;
   float sx = cp.x * 14.0 + (d3 - 0.5) * 3.0;
   float sFade = 1.0 - smoothstep(0.25, 0.7, fwidth(sx));
-  float streak = (gritNoise(sx) * 0.65 + gritNoise(sx * 2.3 + 7.1) * 0.35 - 0.5) * (0.6 + 0.8 * d2);
+  float streak = 0.0;
+  if (uGrit.z * sFade > 0.0) streak = (gritNoise(sx) * 0.65 + gritNoise(sx * 2.3 + 7.1) * 0.35 - 0.5) * (0.6 + 0.8 * d2);
   courtGrit = (d1 - 0.5) + (d4 - 0.5) * gFade;
   float smooth1 = 1.0 - 0.66 * cov;
-  float aaM = length(fwidth(cp));
   if (uGrit.w > 0.0) {
-    float zone = courtScuffZone(cp);
-    if (zone > 0.04) diffuseColor.rgb *= 1.0 - rubberMarks(cp, zone, aaM, courtGrit) * (1.0 - cov * 0.5);
+    float zone = courtScuff = courtScuffZone(cp);
+    if (zone > 0.04) diffuseColor.rgb *= 1.0 - rubberMarks(cp, zone, length(abs(courtDx) + abs(courtDy)), courtGrit) * (1.0 - cov * 0.5);
   }
   diffuseColor.rgb *= 1.0 + ((d1 - 0.5) * uDetailAmt.x + (d4 - 0.5) * uGrit.x * gFade + streak * uGrit.z * sFade) * smooth1 + (d2 - 0.5) * uDetailAmt.y;
   // a soft gradient across the whole surface: a touch brighter toward the
@@ -243,7 +253,7 @@ float courtGrit = 0.0;
 const groundFragLight = /* glsl */ `
 {
   vec2 suv = vec2((vCourt.x + uHalf.x) / (2.0 * uHalf.x), 1.0 - (vCourt.y + uHalf.y) / (2.0 * uHalf.y));
-  vec3 sh = texture2D(uShadow, suv).rgb;
+  vec3 sh = texture2D(uShadow, suv, -1.0).rgb;
   // the time of day (timeOfDay.js): golden hour's half-space shade (and the
   // net's long shadow) over the baked sun; at night the floodlights' pool
   // and the net's two faint shadows instead of it
@@ -261,7 +271,11 @@ const groundFragLight = /* glsl */ `
   // the sun on the surface: a broad satin highlight, uneven with wear, and
   // the back-scatter glow around the antisolar point; only where the baked
   // sun reaches (sh.r), so both agree with the painted shadows
+#if NUM_DIR_LIGHTS > 0
+  vec3 Lv = directionalLights[0].direction; // (the sun, in view space already)
+#else
   vec3 Lv = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+#endif
   vec3 Vv = normalize(vViewPosition);
   vec3 Hv = normalize(Lv + Vv);
   // the painted lines are smoother than the textured surface: a tighter,
@@ -272,7 +286,7 @@ const groundFragLight = /* glsl */ `
   // (closing pass) the acrylic's gloss: a tighter lobe the grit breaks up (the sand's grains catch it or
   // not), polished a little where the players' soles have worn it (the baselines, the T's)
   if (uGrit.w > 0.0) {
-    float gl = clamp(1.0 + courtGrit * 3.2, 0.0, 2.0) * (1.0 + 0.6 * courtScuffZone(vCourt)) * (1.0 - 0.5 * courtLineCov);
+    float gl = clamp(1.0 + courtGrit * 3.2, 0.0, 2.0) * (1.0 + 0.6 * courtScuff) * (1.0 - 0.5 * courtLineCov);
     spec += pow(max(dot(normal, Hv), 0.0), 48.0) * uGrit.w * gl;
   }
   reflectedLight.directDiffuse += uSunCol * sh.r * (spec + opp * diffuseColor.rgb);
@@ -596,7 +610,9 @@ function paintGrass(g, s, rng) {
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = grainPattern(g, 128, rng, 0.12);
+  // (polish pass 2: 0.12 -> 0.03. At your feet one of these texels is 2 cm: strong per-texel noise read
+  // as a pixel mosaic; the blades are the detail map's)
+  g.fillStyle = grainPattern(g, 128, rng, 0.03);
   g.fillRect(0, 0, g.canvas.width, g.canvas.height);
   g.restore();
 }
@@ -609,7 +625,7 @@ function paintSurface(id, quality) {
   if (id === 'clay') paintClay(g, s, rng);
   else if (id === 'grass') paintGrass(g, s, rng);
   else paintHard(g, s, rng);
-  return canvasTexture(c, { anisotropy: quality === 'low' ? 4 : 8 });
+  return canvasTexture(c, { anisotropy: quality === 'low' ? 2 : 4 }); // (the lines are drawn by the shader: only wear and the logotypes)
 }
 
 // Acrylic sand: white noise, slightly softened (a grain's light spills into
@@ -722,7 +738,7 @@ function paintDetail(id) {
     img.data[i * 4 + 3] = 255;
   }
   g.putImageData(img, 0, 0);
-  return canvasTexture(c, { srgb: false, repeat: true, anisotropy: 8 });
+  return canvasTexture(c, { srgb: false, repeat: true, anisotropy: 2 }); // (the grain within a few metres of you)
 }
 
 // Baked lighting for the ground. R: sun visibility (1 lit, 0 shadow).
@@ -948,7 +964,7 @@ function paintShadows(quality, casters = []) {
   for (const c of casters) blob(g, c.x, c.z, c.r * 1.1, c.r * 1.1, 'rgba(255,255,175,A)', 1);
   if (hasFilter) g.filter = 'none';
   g.globalCompositeOperation = 'source-over';
-  return canvasTexture(c, { srgb: false, anisotropy: 4 });
+  return canvasTexture(c, { srgb: false, anisotropy: 1 }); // (soft: one trilinear fetch a level finer, groundFragLight)
 }
 
 // Convex hull (monotone chain) of [x, z] points.
@@ -979,6 +995,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   const uniforms = {
     uDetail: { value: null },
+    uDetailSoft: { value: null },
     uShadow: { value: paintShadows(quality, casters) },
     uDetailScale: { value: 1 },
     uDetailAmt: { value: new THREE.Vector3() },
@@ -1006,7 +1023,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       .replace('#include <map_fragment>', groundFragMap)
       .replace('#include <aomap_fragment>', groundFragLight);
   };
-  mat.customProgramCacheKey = () => 'tennis-ground-v6';
+  mat.customProgramCacheKey = () => 'tennis-ground-v7';
   mat.userData.textures = [uniforms.uShadow.value];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'court';
@@ -1020,7 +1037,11 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
     if (!SURFACES[id]) id = 'hard';
     if (id === current) return;
     current = id;
-    if (!cache[id]) cache[id] = { map: paintSurface(id, quality), detail: paintDetail(id) };
+    if (!cache[id]) {
+      cache[id] = { map: paintSurface(id, quality), detail: paintDetail(id) };
+      cache[id].soft = cache[id].detail.clone();
+      cache[id].soft.anisotropy = 1;
+    }
     const look = SURFACE_LOOK[id];
     // free the previous surface's GPU copy (its canvas stays cached, so a
     // switch back re-uploads without repainting)
@@ -1028,7 +1049,8 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
     mat.map = cache[id].map;
     mat.needsUpdate = true;
     uniforms.uDetail.value = cache[id].detail;
-    mat.userData.textures = [uniforms.uShadow.value, cache[id].detail];
+    uniforms.uDetailSoft.value = cache[id].soft;
+    mat.userData.textures = [uniforms.uShadow.value, cache[id].detail, cache[id].soft];
     uniforms.uDetailScale.value = look.detailScale;
     uniforms.uDetailAmt.value.set(look.detail, look.detail2, look.lineDust);
     uniforms.uGrit.value.fromArray(look.grit);

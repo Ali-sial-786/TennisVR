@@ -53,6 +53,7 @@ import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
 import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
 import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
+import { faceRoll } from '../player/racketSetup.js';
 import { EasyHit, FUTURE_T, MissTracker, TimingProbe, TossReach } from './easyHit.js';
 import { SWEET_SPOT_Y } from '../racket/racketSpec.js';
 import { ServeToss } from '../player/serveToss.js';
@@ -356,6 +357,10 @@ export class TennisGame {
     this._coachSweep = { contact: null }; // (Assisted's sweep options with the coach's contact table)
     this._timing = new TimingProbe(); // your swing's timing at each opponent ball (the coach's)
     this._feedPace = 1; // the pace the Beginner's feed was last given (coach)
+    this._overTime = 0; // s the point's end lasts, and what comes after it (every field from the start: src/core/shape.js)
+    this._next = '';
+    this._wasBreakPoint = false;
+    this._tossSim = null; // (_tossFly's, made at the first toss)
     // the ball-machine drill and the practice targets (src/game/drill.js, round 6): mode 'drill', and Serve practice's targets
     this.drill = new Drill({ seed: opts.seed ?? 7, pattern: opts.drillPattern, speed: opts.drillSpeed, hand: this.hand });
     this._drillScored = false; // the ball in play has been scored (its landing)
@@ -1298,6 +1303,7 @@ export class TennisGame {
       human: true,
       face: Math.abs(contact.normalLocal.z) > 0.3 ? Math.sign(contact.normalLocal.z) : 0, // the racket face the ball met (+1: +Z, -1: -Z, 0: the frame's edge); forehandSign() says which is the palm side
       assist: assisted ? this.lastAssist : null,
+      faceRoll: this.state === 'toss' || !contact.racketMatrix ? NaN : faceRoll(contact.racketMatrix), // (polish pass 2: deg about the handle to stand the strings upright, racketSetup.js RollCheck)
       snap: easy && contact.assist && contact.assist.snapVector ? contact.assist.snapVector : null, // Easy: ball -> strings, for the drawn ball's ease (presenter)
       at,
     });
@@ -1381,6 +1387,7 @@ export class TennisGame {
       rally: this.referee ? this.referee.rallyLength : 0,
       assist: info.assist || null,
       snap: info.snap || null,
+      faceRoll: info.faceRoll ?? NaN,
     });
     if (serve && this.mode === 'serve') this._refreshBoard(); // practice: the stats line, with this serve's speed
     else if (serve) {

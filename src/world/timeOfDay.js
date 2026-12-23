@@ -153,7 +153,7 @@ const night = {
     dome: 0x2c2620,
     stars: 1,
   },
-  venue: { haze: 0x171c28, hazeRange: Object.freeze([24, 80, 0.32]), night: 1, plane: 0, bounce: 0.32, lamp: 4.0, led: 0.85, lift: 1.15 },
+  venue: { haze: 0x171c28, hazeRange: Object.freeze([24, 80, 0.32]), night: 1, plane: 0, bounce: 0.32, lamp: 4.0, led: 0.85, lift: 1.5 },
   plane: Object.freeze([0, 0, 0, 0]),
   sheen: 0.85,
   shadow: { dir: Object.freeze([0, 0]), perM: 0, stretch: 1, opacity: 0.8, cross: true },

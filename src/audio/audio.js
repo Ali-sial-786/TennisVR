@@ -512,7 +512,7 @@ export class GameAudio {
     while (!this.essentialsReady) {
       const left = budgetMs - (now() - t0);
       if (!(left > 0)) break;
-      this.prepare(Math.min(left, 50));
+      this.prepare(Math.min(left, 50), true);
     }
     return this.essentialsReady;
   }
@@ -1188,11 +1188,15 @@ export class GameAudio {
   // ------------------------------------------------------- the synthesis --
 
   // Run synthesis until done or `budgetMs` spent (Infinity: all of it).
-  prepare(budgetMs = Infinity) {
+  // essentialOnly: stop once a rally's banks are made, before the first of the
+  // others is begun: the worker takes those whole, in order (a later one reads
+  // an earlier one's samples), so none may be half made or made here already.
+  prepare(budgetMs = Infinity, essentialOnly = false) {
     const t0 = now();
     if (this._worker) this._stopWorker(); // (asked for here and now: made here, as without a worker)
     while (this._job || this._jobs.length) {
       if (!this._job) {
+        if (essentialOnly && !this._jobs[0].essential) break;
         const j = this._jobs.shift();
         const m0 = now();
         const r = j.make(makeRng(j.seed), this.pcm);
@@ -1240,7 +1244,7 @@ export class GameAudio {
           if (this._arrived.length || !this._worker) this._scheduleIdle(); // (else: when the next one arrives)
         } else if (this._worker || (this._worker === null && !this._job && this.essentialsReady && this._startWorker())) {
           return;
-        } else if (!this.prepare(budget)) this._scheduleIdle();
+        } else if (!this.prepare(budget, this._worker === null)) this._scheduleIdle(); // (null: the worker is still to start)
       } catch {
         this._jobs.length = 0; // give up: the missing sounds stay silent
         this._job = null;

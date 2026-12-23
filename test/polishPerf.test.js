@@ -429,6 +429,7 @@ test('the crowd\'s sound banks from a worker: the same samples, taken only when 
     return x.length > 0 && x.length === y.length && x.every((p, i) => Buffer.from(p.buffer, p.byteOffset, p.byteLength).equals(Buffer.from(y[i].buffer, y[i].byteOffset, y[i].byteLength)));
   };
   const here = new GameAudio({ prepare: false });
+  here._bankOrder = here._jobs.map((j) => j.name);
   here.prepare(Infinity);
   const kept = { Worker: globalThis.Worker, self: globalThis.self };
   const sent = [];
@@ -450,7 +451,9 @@ test('the crowd\'s sound banks from a worker: the same samples, taken only when 
     };
     const a = new GameAudio({ prepare: false });
     a.prepareEssentials();
+    assert.equal(a._job, null, 'nothing but the essential banks begun here');
     const banks = a._jobs.map((j) => j.name);
+    assert.deepEqual(banks, here._bankOrder.filter((n) => !here.essentialNames.includes(n)), 'every other bank is left for the worker');
     assert.ok(banks.includes('murmur') && banks.includes('grains'));
     assert.equal(a._startWorker(), true);
     assert.deepEqual(sent.map((m) => m.name), banks, 'the same banks in the same order');

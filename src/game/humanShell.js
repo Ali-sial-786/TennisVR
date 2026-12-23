@@ -273,7 +273,7 @@ export const AUTO_MOVE_HYBRID = Object.freeze({
   early: 0.25,
   minBlink: 0.8,
   back: Object.freeze({ delay: 0.2, share: 0.9, max: 3, minDist: 0.6, speed: 2.0, accel: 5, jerk: 40, ownStep: 0.6 }),
-  long: Object.freeze({ max: 2.5, speed: 3.0, accel: 16, jerk: 300, settle: 0.3, settleSlow: 1.5, short: 0.45, shortAgain: 0.8, vignette: 0.45 }),
+  long: Object.freeze({ max: 2.5, speed: 3.0, accel: 16, jerk: 300, settle: 0.3, settleSpent: 0.1, settleSlow: 1.5, short: 0.45, shortAgain: 0.8, vignette: 0.45 }),
   lean: Object.freeze({ min: 0.7, max: 2.0, side: 0.55, back: 0.6 }),
 });
 
@@ -296,11 +296,13 @@ export const BLINK_REACH = Object.freeze({ speed: 5, extra: 0.5, lead: 0.05 });
 //   - less what your own legs do: a player who runs with the stick as the ball comes covers that part
 //     himself (his usual top speed x OWN_LEGS.k, at most `own` m/s), so both have about the same reach;
 //   - for a glide as for a blink (a shortened move that glided went all the way before).
+//   - (audit pass) `rest`: one blink a point against Pro; against Club and the Legend (a novice misses it most there)
+//     never for two balls running. The balls between are the glide's: it goes as far as it gets.
 // A serve keeps BLINK_REACH (always yours to return), as do Assisted, practice and the Beginner.
 export const EASY_REACH = Object.freeze({
-  club: Object.freeze({ speed: 2.42, extra: 0.8, lead: 0.2, recover: 3, own: 2.15 }),
-  pro: Object.freeze({ speed: 3.45, extra: 0.7, lead: 0.2, recover: 2.6, own: 2.0 }),
-  legend: Object.freeze({ speed: 3.9, extra: 0.7, lead: 0.2, recover: 2.6, own: 3.3 }),
+  club: Object.freeze({ speed: 2.42, extra: 0.8, lead: 0.2, recover: 3, own: 2.15, rest: 2 }),
+  pro: Object.freeze({ speed: 3.8, extra: 0.9, lead: 0.2, recover: 2.6, own: 2.9, rest: Infinity }),
+  legend: Object.freeze({ speed: 4.5, extra: 0.95, lead: 0.2, recover: 2.6, own: 4.5, rest: 2 }),
 });
 // A blink on nearly every ball breaks the ball's tracking, so none is spent on a ball you are beaten by: one
 // more than EASY_LOST m out of that reach (your own legs counted) moves you not at all.
@@ -1097,14 +1099,17 @@ export class HumanShell {
     const lightAvail = A.at - now - (strong ? AUTO_MOVE.arriveEarly + HY.early : LG.settleSlow - 0.2);
     const lightOk = hybrid && d <= this.blinkGlide && sCurve(this._planChk, d, HY.speed, Math.max(1.5, HY.accel - wa), HY.jerk) <= lightAvail;
     // (audit pass) the longer glide (HY.long): the whole way, or a little short of it, in time
-    const longAvail = A.at - now - (strong ? LG.settle : AUTO_MOVE.arriveEarly);
+    // (EASY_REACH.rest: the point's blink is spent: the glide goes as far as it gets, just in time)
+    const spent = !!easyR && A.blinkPt === this._pointNo(game) && A.version - A.blinkVer < easyR.rest;
+    const longAvail = A.at - now - (spent ? LG.settleSpent : strong ? LG.settle : AUTO_MOVE.arriveEarly);
     // (what the plan aims at: set earlier for a slow ball)
     const setBy = strong ? 0 : A.at - now - LG.settleSlow;
     let longOk = false;
     if (hybrid && !lightOk && d > 0) {
-      const spare = !strong ? 0 : game.assist !== 'easy' ? 0.5 * LG.short : A.blinkPt === this._pointNo(game) ? LG.shortAgain : LG.short;
-      for (let k = 0; k <= 3 && !longOk; k++) {
-        const dk = d - (spare * k) / 3;
+      const spare = !strong ? 0 : spent ? d : game.assist !== 'easy' ? 0.5 * LG.short : A.blinkPt === this._pointNo(game) ? LG.shortAgain : LG.short;
+      const steps = spent ? 10 : 3;
+      for (let k = 0; k <= steps && !longOk; k++) {
+        const dk = d - (spare * k) / steps;
         if (dk <= 0) break;
         if (dk <= LG.max && sCurve(this._planChk, dk, LG.speed, Math.max(1.5, LG.accel - wa), LG.jerk) <= longAvail) {
           longOk = true;
@@ -1121,7 +1126,7 @@ export class HumanShell {
       longOk = true;
     }
     const waiting = A.waitAt >= 0;
-    let blinkOk = this.autoMoveStyle === 'blink' && A.at - now >= AUTO_MOVE.blinkLead && (!hybrid || (!lightOk && !longOk && dist0 - Math.max(0, over) >= HY.minBlink && A.blinkVer !== A.version && this._blinkWindow(game) && !this._swinging(game, false)));
+    let blinkOk = this.autoMoveStyle === 'blink' && !spent && A.at - now >= AUTO_MOVE.blinkLead && (!hybrid || (!lightOk && !longOk && dist0 - Math.max(0, over) >= HY.minBlink && A.blinkVer !== A.version && this._blinkWindow(game) && !this._swinging(game, false)));
     // the blink's move: from where you are when a glide is still going (it stops under the blink's fade)
     let bd = easyR ? Math.max(0, dist0 - Math.max(0, over)) : d;
     let bux = A.ux;

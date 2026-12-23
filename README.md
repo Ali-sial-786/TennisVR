@@ -25,7 +25,7 @@ and its sound wait for *Watch the exhibition*: the panel covers the view.
   quicker; swing when the ball lights up; you aim, and a smaller swing zone
   grows if you miss; a player who had chosen Assisted before is told so once),
   **Light** (a bigger ball and a little aim help)
-  and **Simulation** (real physics; only the *Toss assist* helps). B / Y ›
+  and **Simulation** (real physics; only the *Toss assist* and, if you turn it on, the *Serve help* help). B / Y ›
   Play style.
 - *Modes*: a match against one of four CPU opponents (Beginner · Pemberton,
   a friendly hitting partner; Club · Adeyemi, steady; Pro · Moretti, pace,
@@ -174,14 +174,15 @@ and a first-timer's swing is far rougher than anything we had tested with.
   shot; the stick always takes over, and you are never moved while you
   swing. *Auto-move* on the menu's first page (and its Play style page)
   turns it off, says how it moves you (*On (glide + blink)*, the default:
-  short moves glide, long ones blink: a slow glide when it has you there in
-  good time, else one quick blink right after the opponent's hit, never
-  while you swing and never for less than 0.8 m; or *On (glide)*). It works
+  moves up to 2.5 m glide, the view narrowing a little more the further;
+  only a longer one, or one too late to glide, is one quick blink, never
+  within 0.15 s of the opponent's hit or the bounce, never while you swing;
+  or *On (glide)*). It works
   on Assisted too, at the same setting. Against Club and up a blink takes
   you only as far as a quick player runs in the time the ball leaves (5 m/s,
   from the middle behind the baseline, from where you stand at the net): a
   fast, wide ball can be out of reach. In a match on Easy against Club and up
-  a rally ball is reached as a person runs (2.6 / 3.5 / 3.4 m/s against Club /
+  a rally ball is reached as a person runs (2.4 / 3.8 / 4.5 m/s against Club /
   Pro / Legend, from where you have got back to since your last shot, less
   what you run yourself with the stick): moved about, you can be beaten.
 - *Cues:* the ring where the ball will bounce; the ball warms as it comes

@@ -2686,6 +2686,35 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
 - **Worse**: the side and far stands flicker a little more (stronger sun,
   more patterns). **Not verified**: nothing has been seen on a headset.
 
+### Venue: who you play, and the rest of the second audit (fourth round)
+
+- **The cast** (`src/character/cast.js`): 44 surnames (the four levels', the
+  exhibition's two, the tournaments' field), each always the same person:
+  skin, hair, cut, headwear, beard, kit, shoes, racket frame, height 0.95-1.05,
+  a build. 16 are women: narrower shoulders, chest, waist and limbs, a ponytail
+  or a bun, a pleated skirt, a dress or shorts. One mesh, one program, at most 16k
+  triangles with the racket (`test/polishVenue.test.js`). An unknown surname
+  hashes to one of them. The body is built when the opponent changes, behind the fade
+  (`main.js` `syncOpponent`, `setFarNow`), or at a session's or the page's start.
+- **Height** is one scale of the rig (`BodyFrame.scale`); the stroke solver
+  works in the scaled space, so contact stays exact. Under 0.95 a few low
+  stretches missed by 3 mm: that is the limit. Shoulders are drawn in by the
+  sleeves only (elbow, hand and racket stay the rig's).
+- **Shadows** (`playerShadow.js`): the silhouette is one smooth curve with a
+  head inside the texture; arms are soft bars (`setLimb`), yours from the
+  shoulder to the racket hand with the handle, both players' rackets cast one. A
+  limb fades where the trunk's shadow already is. Same mesh, same draw.
+- **Night** (`charShade.js`): players take 1.85 x the direct light and 1.3 x the
+  fill (a red shirt's lit part 155 -> 191 of 255, 237 by day); the rim 0.5 -> 1.15.
+- **Clothes**: men's shorts are longer, flared and creased with a double hem and its shade
+  on the thigh; more shade under the cap and the jaw. The shirt hangs over the waistband. No weave: it
+  would have cost a term per pixel.
+- **Venue**: the far stand is full (`END_FILL`; the seats behind you give the
+  people back), a partner's panel replaces the painted clock, 26 loose groups
+  of ball marks replace 360 even dabs, golden hour has a warm horizon
+  (`sky.horizonGlow`, in the night dome's own term) and the towers a lit side. The boards
+  have the score before the first picture (`setGame`).
+
 ## Polish pass 2: frame rate
 
 After the audit's 7.5/10 for frame rate. Nothing was measured on a headset: the
@@ -2774,3 +2803,98 @@ Not measured on a headset (docs/dev/reports/perf.md "Perf pass 3").
   spent on a beaten ball. Up only for skilled (person) v Club, 0.09 → 0.28 a
   ball: it is moved about now.
 - Tests: `test/easyContest.test.js` (bands wider than the aims).
+
+## The audit pass: controls and feel
+
+A blind audit scored controls 7.7 and feel 7.4. "Before" is the tree before
+this pass, with the same scripted players (see "Players" below).
+
+- **A harder swing is a harder ball** (`assist.js` swingPace, `knee` tables).
+  Easy's rally ball stood at 98 km/h from 10 m/s of head speed on, its serve
+  at 130 from 16. Past the knee the pace goes on, tapering; the ball lands in
+  by more topspin and a lower, deeper path, never by a cap. A hard slice is
+  driven, flatter and a third as much faster. Every one of 2160 swings from 36
+  places (2-40 m/s) lands in. km/h by head speed (m/s):
+
+  | | 8 | 12 | 15 | 18 | 22 | 26 | 40 |
+  |---|---|---|---|---|---|---|---|
+  | Easy, before | 94 | 98 | 98 | 98 | 98 | 98 | 98 |
+  | Easy | 94 | 107 | 116 | 123 | 131 | 137 | 152 |
+  | Assisted, before → after | 64 | 83 | 97 | 109 → 107 | 113 → 119 | 117 → 128 | 120 → 154 |
+
+  Easy's serve at 16 / 20 / 25 / 30 m/s: 129 / 130 / 130 / 130 → 129 / 144 / 158 / 168.
+- **Your own share of a clean hit** (`OWN_SHOT`, `ownShare`): 10-25 % of your
+  launch direction and spin when Easy brought the ball less than 0.35 m and
+  the head is over 8 m/s. A miss is possible only from 15 m/s, by at most
+  0.5 m, never against the Beginner (but with the coach's edge). Balls missed:
+  novice 0 %, able first-timer 0 %, skilled 0 %, club player 1.3 % (v Pro).
+- **Auto-move blinks** (`humanShell.js` AUTO_MOVE_HYBRID): glides up to 2.5 m,
+  back to the middle after your shot (not in the drill), and against Club and
+  up starts as the opponent swings; a stick pushed the way it goes helps and
+  no longer ends it (the glide-only setting is as before). A blink waits
+  0.15 s after the opponent's contact and is over 0.15 s before the bounce;
+  on Easy one a point against Pro, never for two balls running against Club
+  and the Legend.
+  Still full black (90-120 ms): whether a dim one hides the jump cannot be
+  judged without a headset. Blinks a point, 4 held-out seeds, before → after:
+
+  | | Beginner | Club | Pro | Legend |
+  |---|---|---|---|---|
+  | novice | 1.0 → 0.1 | 2.7 → 0.7 | 3.2 → 0.8 | 3.3 → 1.1 |
+  | able first-timer | 0.8 → 0.1 | 3.6 → 0.6 | 5.5 → 0.8 | 5.6 → 1.1 |
+  | club player | 1.0 → 0.1 | 3.4 → 0.5 | 5.6 → 0.7 | 4.6 → 1.1 |
+  | skilled (person) | 0.1 → 0.3 | 2.1 → 0.3 | 6.5 → 0.6 | 5.2 → 0.3 |
+
+  The price: with the blink spent, a glide goes as far as it gets, and
+  against Pro and Legend 14-18 % of the carries end late or short.
+- **The pull** (`coach.js` `tight`, `contactFeel.js` FEEL): while contact is
+  >= 95 % the limit comes in toward 0.6 m, never under 1.15 x the player's own
+  longest recent pull (without that a novice's contact fell to 89 %). The drawn
+  ball bends from 0.45 s before the hit (0.34), at most 26 m/s² across (30),
+  rising to 70 (90) over the last 0.2 s (0.12). Not earlier: the miss is known
+  only once the swing has begun, and moving the ball before it would move the
+  player's aim with it.
+  **Measured on held-out seeds, the pull itself did not get shorter**: the
+  scripted players miss by what they miss by, so the limit seldom comes in
+  far. Seeds 801-806, before → after, median / p90 m: novice v Beginner
+  0.44 / 0.84 → 0.45 / 0.79, v Club 0.44 / 0.84 → 0.44 / 0.86, v Pro
+  0.46 / 0.87 → 0.47 / 0.92; able first-timer v Pro 0.20 / 0.47 → 0.21 / 0.62.
+  What fell is the late kink: acceleration across the flight up to the hit,
+  p90, novice v Beginner 61 → 61, v Club 84 → 67, v Pro 86 → 68 m/s². It is
+  spread earlier (p90 before the last 0.12 s 30 → 38-50). Single balls still
+  pass the bound (largest 468 → 390 m/s²): not traced.
+- **Assisted in order**: the Beginner feeds an Assisted player too
+  (`profiles.js` FEEDING.ease, assistedServe). Novice, 600 points a cell:
+  Beginner / Club / Pro / Legend 36 / 55 / 40 / 36 → 49 / 46 / 30 / 23 %
+  (seeds 801-812; Beginner and Club are within the error of each other; the
+  novice's contact v the Beginner is 85 → 80 %).
+  **Light**: a slightly bigger zone, more aim and serve help: the club player
+  v the Beginner 14 → 43 %. No pinned fingerprint is on Light.
+  **Simulation**: *Serve help* (Play style page, off by default) gives your own
+  toss Light's help; offered once after three double faults in a match. Double
+  faults for the scripted club player: every serve point → none.
+- **Clean or fetched** (`hitGrade.js` REACH): from 0.2 m, full at 0.5 m (was
+  0.3, 0.7); the duller sound from ~0.42 m.
+- **Offers**: Two-handed, once ever, when the off hand joined the racket in two
+  rallies; the next opponent at a change of ends or the end after 7 of the last
+  8 points.
+- **The opponents again** (`EASY_LADDER`, `EASY_REACH`): the harder swing and
+  the glides changed every match on Easy, so Club, Pro and Legend were retuned
+  (seeds 1-25; two earlier held-out runs, 601-612 and 701-712, were each
+  followed by a change and count as tuning). Club swings 1.42 x its own pace: rally balls 76 / 110 / 134 km/h (p10
+  / 50 / 90), still under Pro's 82 / 127 / 154; legs untouched. Points won on
+  Easy, held-out seeds 801-812 (600 a cell, standard error ~2), before → after:
+
+  | | Beginner | Club | Pro | Legend |
+  |---|---|---|---|---|
+  | novice | 78 → 77 | 47 → 43 | 40 → 36 | 35 → 27 |
+  | able first-timer | 99 → 98 | 62 → 67 | 44 → 42 | 48 → 34 |
+  | club player | 100 → 100 | 64 → 66 | 48 → 51 | 40 → 40 |
+  | skilled (person) | 100 → 100 | 77 → 71 | 70 → 52 | 67 → 54 |
+
+  A skilled player finds the Legend no harder than Pro (54 and 52 %).
+- **Players** (`robotHuman.js` personLegs, `sloppyHuman.js`): both now look at
+  the ball again while the glide carries them and reckon with it; before, they
+  planned as if a blink had already placed them. The "before" columns use the
+  same players, so they differ from the tables above.
+- Tests: `test/auditPass.test.js`.

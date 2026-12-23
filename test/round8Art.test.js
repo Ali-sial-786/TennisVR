@@ -190,7 +190,9 @@ test('players: the stands\' shade on the direct light (by day too since the last
   const sh = lambert();
   body.material.onBeforeCompile(sh);
   assert.ok(sh.fragmentShader.includes(SHADE_GLSL) && sh.fragmentShader.includes(RIM_GLSL), 'body: shade and rim');
-  assert.ok(!/\bif\b|texture/.test(SHADE_GLSL) && !SHADE_GLSL.includes('indirect'), 'no branch, no fetch, the sky untouched (sunLine.js: a plane per player, taken per vertex)');
+  assert.ok(!/\bif\b|texture/.test(SHADE_GLSL), 'no branch, no fetch (sunLine.js: a plane per player, taken per vertex)');
+  // (second audit) at night they take more of the floodlights and of the fill; by day and at golden hour the sky's part is untouched
+  assert.deepEqual(SHADE_GLSL.match(/indirectDiffuse[^;]*;/g).map((l) => /\* uTod\.x;$/.test(l)), [true]);
   assert.equal(sh.uniforms.uSunLine.value.length, 4);
   assert.equal(sh.uniforms.uTod, TOD_UNIFORMS.uTod, 'the same uniform objects world.setTime writes');
   assert.equal(body.material.customProgramCacheKey(), 'tvr-body-shade-1');

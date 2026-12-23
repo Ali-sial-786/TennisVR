@@ -935,6 +935,10 @@ if (vFace > 0.5 && vFace < 1.5) {
 // a cheer at least this loud (a big point: game.js bigApplause) brings the standers up
 export const STAND_LEVEL = 0.8;
 export const CROWD_FILL = 0.82; // every tier: the Performance venue draws cheaper people, not fewer
+// (second audit) The ends: the stand behind the opponent is the one you face the whole match, so it
+// is nearly full; the seats behind you (that end and the sides' last blocks, from z `back`, their
+// share of them `side`) give the same number of people back: no triangle more.
+export const END_FILL = Object.freeze({ far: 1, near: 0.3, back: 12, side: 0.74 });
 export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242, hazeRange = null, look = null, tod = null } = {}) {
   const rng = makeRng(seed);
   const lite = quality === 'low';
@@ -953,12 +957,15 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
   const stay = 0.8;
   for (const s of seats) {
     const key = `${s.side}:${s.row}:${s.section}`;
-    if (key !== prevKey) prevOcc = rng() < 0.5;
+    const first = key !== prevKey ? rng() : -1;
     prevKey = key;
     let p = fill * secFill(s.section ?? 0) * (0.62 + 0.38 * s.centre) * (1 - 0.022 * s.row) * (s.long ? 1 : 0.93);
+    if (s.long && s.z > END_FILL.back) p *= END_FILL.side;
+    if (!s.long && s.side !== undefined) p = (s.z < 0 ? END_FILL.far : END_FILL.near) * (0.94 + 0.06 * secFill(s.section)) * (0.93 + 0.07 * s.centre);
     // the courtside box on the umpire side: a thinner front block
     if (s.side === 1 && s.row < 3 && Math.abs(s.along ?? 99) < 7) p *= 0.6;
     p = Math.min(0.97, p);
+    if (first >= 0) prevOcc = first < (s.long ? 0.5 : p);
     const start = Math.min(1, (p * (1 - stay)) / Math.max(1e-3, 1 - p));
     const occ = prevOcc ? rng() < stay : rng() < start;
     prevOcc = occ;

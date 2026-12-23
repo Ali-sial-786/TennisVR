@@ -82,6 +82,7 @@ const day = {
     cloudSun: 0.35,
     sunDisc: 3.0,
     dome: 0x000000, // the stadium's light dome over the horizon (added)
+    horizonGlow: Object.freeze([0, 0, 0]), // added to it (linear; it may take a colour away)
     stars: 0,
   },
   // the venue, crowd and court session uniforms (world.js)
@@ -121,8 +122,8 @@ const day = {
 const golden = {
   light: { sky: 0xa4b6e2, skyIntensity: 0.82, ground: 0.85, sun: 0xffc07e, sunIntensity: 4.5, sunDir: GOLDEN_SUN },
   sky: {
-    zenith: 0x3a69bd,
-    horizon: 0xf4c28e,
+    zenith: 0x2f68c2,
+    horizon: 0xf6b872,
     ground: 0x6a625e,
     sunColor: 0xffa95c,
     cloudCover: 0.5,
@@ -131,6 +132,7 @@ const golden = {
     cloudSun: 0.6,
     sunDisc: 2.4,
     dome: 0x000000,
+    horizonGlow: Object.freeze([0.95, 0.46, -0.38]), // (second audit) the low sun's glow along the horizon, warm where the blue made it lavender
     stars: 0,
   },
   venue: { haze: 0xd8c2b4, hazeRange: Object.freeze([28, 95, 0.17]), night: 0, plane: 1, bounce: 0.82, lamp: 1.6, led: 0.12, lift: Object.freeze([14, 9.7, 5.4, 2.9]) },
@@ -155,6 +157,7 @@ const night = {
     cloudSun: 0,
     sunDisc: 0,
     dome: 0x2c2620,
+    horizonGlow: Object.freeze([0, 0, 0]),
     stars: 1,
   },
   venue: { haze: 0x171c28, hazeRange: Object.freeze([24, 80, 0.32]), night: 1, plane: 0, bounce: 0.32, lamp: 3.0, led: 0.85, lift: Object.freeze([5, 4.9, 4.7, 1.3]) },

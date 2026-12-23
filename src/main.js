@@ -110,6 +110,7 @@ import { FORMATS_SEEN_KEY, markFormatSeen, formatSeen } from './ui/tournamentCar
 import { tournamentMenu } from './ui/tournamentMenu.js';
 import { TourFlow, storeTournament } from './app/tourFlow.js';
 import { venueSetter } from './app/venue.js';
+import { castKit } from './character/cast.js';
 // the drill's personal bests (main.js keeps them; presenter.onDrillBest): round 9 final, per pattern and
 // speed under a new key (src/game/drill.js DRILL_BEST_KEY); the old per-pattern 'tennisvr.drillBest' is dropped silently
 const OLD_DRILL_BEST_KEY = 'tennisvr.drillBest';
@@ -592,6 +593,7 @@ function onWarmupEnd(reason) {
   // what is stored stays yours: sessionMode.toStore; choosing an opponent yourself makes it yours)
   if (reason === 'done' && warmup.choice === 'up' && warmup.offer && sessionMode.useForSession(settings.mode, { difficulty: warmup.offer.level })) {
     game.configure({ difficulty: warmup.offer.level });
+    syncOpponent();
     diag.set('lesson.offer', 'taken');
     panel?.refresh();
   }
@@ -672,23 +674,35 @@ function storeTour() {
 // change still waiting for its fade).
 // The far player's new body (a tournament entrant's hand and kit) is built and
 // compiled behind the same fade, then the old one is freed (no program relinked).
+// (venue pass 5) Who that player is (src/character/cast.js): a tournament
+// gives its entrant's, any other game the one its opponent's name has.
+const opponentLook = (o) => (o.kit ? o : { ...o, kit: castKit(game && game.voiceNames ? game.voiceNames.far : null) });
+// ... and the body for an ordinary game's opponent: behind the fade in a
+// session (another level chosen), or at once (a session's or a page's start).
+function syncOpponent(atOnce = false) {
+  if (flow.ownsGame()) return;
+  const o = { handed: 'right', kit: null };
+  if (atOnce) setFarNow(o);
+  else setVenue(world.surface, world.time, o);
+}
 const setVenue = venueSetter({
   world: () => world,
   fade,
   presenting: () => renderer.xr.isPresenting || FAKE_XR,
   after: () => applyTimeExtras(),
-  farChanges: (o) => presenter.farPlayerChanges(o),
-  setFar: (o) => {
-    const t0 = performance.now();
-    const op = fade.opacity;
-    const l0 = PROF ? PROF.links : 0;
-    const built = presenter.setFarPlayer(o);
-    if (built) warmGPU();
-    presenter.releaseOldFar();
-    // (?debug: what it cost and whether the screen was dark: tools/shoot.mjs 'tournament')
-    if (DEBUG) window.__tvr.farLog.push({ built, ms: Math.round((performance.now() - t0) * 10) / 10, opacity: op, links: PROF ? PROF.links - l0 : 0 });
-  },
+  farChanges: (o) => presenter.farPlayerChanges(opponentLook(o)),
+  setFar: (o) => setFarNow(o),
 });
+function setFarNow(o) {
+  const t0 = performance.now();
+  const op = fade.opacity;
+  const l0 = PROF ? PROF.links : 0;
+  const built = presenter.setFarPlayer(opponentLook(o));
+  if (built) warmGPU();
+  presenter.releaseOldFar();
+  // (?debug: what it cost and whether the screen was dark: tools/shoot.mjs 'tournament')
+  if (DEBUG) window.__tvr.farLog.push({ built, ms: Math.round((performance.now() - t0) * 10) / 10, opacity: op, links: PROF ? PROF.links - l0 : 0 });
+}
 
 // The formats you have played (the first match in one explains it; tournamentCards.js FORMAT_EXPLAIN)
 function formatsSeen() {
@@ -1068,6 +1082,7 @@ function applySetting(key, value) {
     if (mode === 'xr' && (key === 'matchLength' || (key === 'mode' && value === 'match')) && !formatSeen(formatsSeen(), settings.matchLength)) game.serveFirstNext(NEAR);
     // mode, sets, difficulty, tossAssist, swingScale and the grip trims
     game.configure({ [key]: value });
+    if (key === 'difficulty') syncOpponent();
   }
 }
 
@@ -2592,6 +2607,7 @@ function onSessionStart() {
   presenter.resetSession();
   presenter.introEnabled = true;
   startGame('xr');
+  syncOpponent(true);
   // (round 8) the ready step first while the racket hand was never chosen: before the lesson, or alone
   if (shouldWarmup()) startWarmup({ first: true });
   else if (needsReady()) startWarmup({ ready: true, lesson: 'none' });
@@ -2676,6 +2692,7 @@ function onSessionEnd() {
   camera.fov = 34;
   layoutView();
   startGame(ROBOT ? 'robot' : 'exhibition');
+  syncOpponent(true);
 }
 
 
@@ -2790,6 +2807,7 @@ if (FAKE_XR) {
   mode = 'xr';
   game = makeGame('xr');
   presenter.setGame(game);
+  syncOpponent(true);
   uploadHint();
   presenter.vr = true;
   robot = new RobotHuman({ seed: SEED + 100, hand: settings.hand });
@@ -2806,7 +2824,10 @@ if (FAKE_XR) {
   if (shouldWarmup()) startWarmup({ first: true });
   else if (needsReady()) startWarmup({ ready: true, lesson: 'none' });
   blinkNoticeDue = !!settings.blinkNotice && params.get('notice') === '1'; // (the fake headset: only when asked)
-} else startGame(ROBOT ? 'robot' : 'exhibition');
+} else {
+  startGame(ROBOT ? 'robot' : 'exhibition');
+  syncOpponent(true);
+}
 
 // Enter VR button (three's VRButton, restyled by index.html). VRButton asks
 // for 'local-floor', 'bounded-floor' and 'layers' as optional features

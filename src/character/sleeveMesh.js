@@ -19,8 +19,10 @@ const k = DIM.pelvisHeight / 0.995;
 // down and a little forward, the middle of what a tennis player's arm does
 export const REST_DIR = new THREE.Vector3(0.62, -0.68, 0.39).normalize();
 // the joint at rest (body space, as the torso's bind pose)
-export function shoulderRest(side, out = new THREE.Vector3()) {
-  return out.set(side * DIM.shoulder[0], DIM.pelvisHeight + DIM.pelvisToSpine + DIM.spineToChest + DIM.shoulder[1], DIM.shoulder[2]);
+// (narrower or broader shoulders, bodyMesh DEFAULT_BUILD: the joint as drawn)
+export const shoulderIn = (build) => DIM.shoulder[0] * (1 - ((build && build.shoulder) ?? 1));
+export function shoulderRest(side, out = new THREE.Vector3(), build = null) {
+  return out.set(side * (DIM.shoulder[0] - shoulderIn(build)), DIM.pelvisHeight + DIM.pelvisToSpine + DIM.spineToChest + DIM.shoulder[1], DIM.shoulder[2]);
 }
 
 // The shoulder blade's share, as drawn (the solved arm keeps its elbow): the
@@ -52,7 +54,8 @@ const SEGS = 18;
 
 export function sleeve(B, side, colors) {
   const bones = side > 0 ? [SLEEVE_BONE.hitHalf, SLEEVE_BONE.hitFull] : [SLEEVE_BONE.offHalf, SLEEVE_BONE.offFull];
-  const J = shoulderRest(side);
+  const J = shoulderRest(side, undefined, colors.build);
+  const kr = k * (1 + colors.build.limb) * 0.5; // (the sleeve hangs looser on a thin arm)
   const d = new THREE.Vector3(side * REST_DIR.x, REST_DIR.y, REST_DIR.z);
   const outX = new THREE.Vector3(side, 0, 0);
   const T = new THREE.Vector3();
@@ -75,7 +78,7 @@ export function sleeve(B, side, colors) {
     if (F.z < 0) F.negate();
     c.copy(J).addScaledVector(s < 0 ? outX : d, s * k);
     c.addScaledVector(U, up * k).addScaledVector(F, fwd * k);
-    if (kind === 'shirt') path.push({ c: c.clone(), T: T.clone(), U: U.clone(), F: F.clone(), ru: ru * k, rf: rf * k });
+    if (kind === 'shirt') path.push({ c: c.clone(), T: T.clone(), U: U.clone(), F: F.clone(), ru: ru * kr, rf: rf * kr });
     const base = kind === 'trim' ? colors.trim : kind === 'inner' ? colors.shirtInner : colors.shirt;
     for (let i = 0; i < SEGS; i++) {
       const th = (i / SEGS) * Math.PI * 2;
@@ -84,7 +87,7 @@ export function sleeve(B, side, colors) {
       // (the underside is deeper round the joint: with the arm down it is
       // inside the torso, with the arm up it is the cloth under the shoulder)
       const under = kind === 'shirt' && cu < 0 ? 1 + 0.42 * bell((s - 0.004) / 0.066) : 1;
-      p.copy(c).addScaledVector(U, cu * ru * under * k).addScaledVector(F, sf * rf * k);
+      p.copy(c).addScaledVector(U, cu * ru * under * kr).addScaledVector(F, sf * rf * kr);
       // the armpit side in shade, a soft fold round the armhole
       let f = 1 - 0.24 * Math.max(0, -cu) * smoothstep(0.1, -0.01, s);
       if (kind === 'shirt' && s > 0.05) f *= 1 - 0.05 * Math.max(0, -cu);
@@ -123,7 +126,7 @@ export function sleeve(B, side, colors) {
     }
     for (let i = v0 * 3; i < B.nrm.length; i++) B.nrm[i] = -B.nrm[i];
   }
-  return { from: v0, to: B.count, path };
+  return { from: v0, to: B.count, path, J };
 }
 
 // The shoulder as one surface (second review: the sleeve stood up out of the
@@ -178,7 +181,7 @@ export function weldShoulder(B, side, trunk, sl) {
     const gz = f(x, y, z + h) - f(x, y, z - h);
     return (v * 2 * h) / Math.max(1e-3, Math.sqrt(gx * gx + gy * gy + gz * gz));
   };
-  const J = shoulderRest(side);
+  const J = sl.J;
   // (over the top of the shoulder only: under the arm the cloth folds, and a
   // fillet there would stand out as a bulge once the arm is raised)
   const width = (y) => Math.max(1e-4, WELD * smoothstep(J.y - 0.075, J.y - 0.005, y));

@@ -29,6 +29,7 @@
 //       0 out in the quarter-final, 1 the semi-final, 2 the final, 3 champion
 // A champion's `current` is dropped (the trophy is in `trophies`).
 import { FORMAT_IDS, FORMAT_LABEL } from './score.js';
+import { castKit } from '../character/cast.js';
 
 export const TOURNAMENT_KEY = 'tennisvr.tournament';
 export const STORE_VERSION = 1;
@@ -80,18 +81,6 @@ export const NAMES = Object.freeze([
   'Laurent', 'Mendez', 'Orsini', 'Pereira', 'Silvestre', 'Thorne', 'Vance', 'Wexler', 'Achterberg', 'Moreau',
 ]);
 const INITIALS = 'ABCDEFGHJKLMNPRSTVW';
-// Shirt colours (the far player's kit; shorts dark or white). The top seed wears the level's usual coral.
-export const KITS = Object.freeze([
-  Object.freeze({ shirt: 0x2f9e6e, shorts: 0xf2f2ee }),
-  Object.freeze({ shirt: 0x7a4fd0, shorts: 0x23262e }),
-  Object.freeze({ shirt: 0xf0b429, shorts: 0x23262e }),
-  Object.freeze({ shirt: 0x1f8fd6, shorts: 0xf2f2ee }),
-  Object.freeze({ shirt: 0xd23f7a, shorts: 0x23262e }),
-  Object.freeze({ shirt: 0x3c4655, shorts: 0xf2f2ee }),
-  Object.freeze({ shirt: 0x15a3a3, shorts: 0x23262e }),
-  Object.freeze({ shirt: 0xb5512b, shorts: 0xf2f2ee }),
-]);
-export const STAR_KIT = Object.freeze({ shirt: 0xe4553f, shorts: 0x23262e });
 
 // Playing styles within a level: a few numbers of the level's profile moved
 // one way and paid for another, so the level's strength stays in its band
@@ -207,16 +196,16 @@ export function makeDraw(id, seed) {
   const names = shuffle(rng, NAMES.filter((n) => n !== star)).slice(0, 6);
   const styles = shuffle(rng, ['bigServer', 'counter', 'netRusher', 'pusher', 'bigServer', 'counter']);
   styles[Math.floor(rng() * 6)] = pick(rng, STYLE_IDS); // (some draws have two of a kind, or an all-rounder)
-  const kits = shuffle(rng, KITS.map((_, i) => i));
+  for (let i = 0; i < 7; i++) rng(); // (a kit was drawn here: a stored event's seed must still give the same names)
   const out = [{ slot: 0, name: 'You', surname: 'You', board: 'YOU', handed: 'right', style: '', styleLabel: '', kit: null, rating: 0, you: true }];
   for (let i = 0; i < 6; i++) {
     const surname = names[i];
     const initial = INITIALS[Math.floor(rng() * INITIALS.length)];
     const handed = rng() < 0.22 ? 'left' : 'right';
-    out.push({ slot: i + 1, name: `${initial}. ${surname}`, surname, board: surname.toUpperCase(), handed, style: styles[i], styleLabel: STYLES[styles[i]].label, kit: KITS[kits[i]], rating: Math.round((rng() * 1.6 - 0.8) * 100) / 100 });
+    out.push({ slot: i + 1, name: `${initial}. ${surname}`, surname, board: surname.toUpperCase(), handed, style: styles[i], styleLabel: STYLES[styles[i]].label, kit: castKit(surname), rating: Math.round((rng() * 1.6 - 0.8) * 100) / 100 });
   }
   const initial = INITIALS[(seed >>> 3) % INITIALS.length];
-  out.push({ slot: 7, name: `${initial}. ${star}`, surname: star, board: star.toUpperCase(), handed: 'right', style: 'allround', styleLabel: STYLES.allround.label, kit: STAR_KIT, rating: 1, star: true });
+  out.push({ slot: 7, name: `${initial}. ${star}`, surname: star, board: star.toUpperCase(), handed: 'right', style: 'allround', styleLabel: STYLES.allround.label, kit: castKit(star), rating: 1, star: true });
   return out;
 }
 

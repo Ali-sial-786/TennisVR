@@ -19,19 +19,20 @@
 // left-hand frame (the rig is scaled by -1 in x). update() allocates nothing.
 import * as THREE from 'three';
 import { STROKES } from './strokeSpec.js';
-import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, JUMP_HEEL, RACKET_HEAD_Y, RACKET_GRIP_Y, chestFrame, shoulderOf } from './skeleton.js';
+import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, PELVIS_ACC, PELVIS_W, JUMP_HEEL, RACKET_HEAD_Y, RACKET_GRIP_Y, chestFrame, shoulderOf } from './skeleton.js';
 import { Stepper, BaseLayer, FootRequest, slideRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
-import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
+import { buildBody, buildOf, buildRacket, buildShadow } from './bodyMesh.js';
 import { sunLine } from './sunLine.js';
-import { SLEEVE_BONE, REST_DIR, GIRDLE } from './sleeveMesh.js';
+import { SLEEVE_BONE, REST_DIR, GIRDLE, shoulderIn } from './sleeveMesh.js';
 import { quatPelvis, DEG, N, qAxisAngle, qSlerp, qFromUnitVectors, vNormalize, vLerp, vDistance, hypot2N } from './ik.js';
 
 // Body space <-> world for a player at `pos` facing `yaw`, mirrored for a
 // right-hander so body +x is always the hitting side.
 class BodyFrame {
-  constructor(mirror) {
+  constructor(mirror, scale = 1) {
     this.pos = new THREE.Vector3();
+    this.scale = scale; // the player's height over the rig's 1.85 m (cast.js): body space is the rig's own metres
     this.yaw = 0;
     this.mirror = mirror;
     this.velocity = new THREE.Vector3();
@@ -52,10 +53,10 @@ class BodyFrame {
   // (the four below write the components rather than out.set(x, y, z): no
   // double crosses a call, see N in ik.js)
   bodyToWorld(b, out) {
-    const x = this.mirror * b.x;
-    const z = b.z;
+    const x = this.mirror * b.x * this.scale;
+    const z = b.z * this.scale;
     const ox = x * this.c + z * this.s + this.pos.x;
-    const oy = b.y + this.pos.y;
+    const oy = b.y * this.scale + this.pos.y;
     const oz = -x * this.s + z * this.c + this.pos.z;
     out.x = ox;
     out.y = oy;
@@ -63,10 +64,10 @@ class BodyFrame {
     return out;
   }
   worldToBody(w, out) {
-    const dx = w.x - this.pos.x;
-    const dz = w.z - this.pos.z;
+    const dx = (w.x - this.pos.x) / this.scale;
+    const dz = (w.z - this.pos.z) / this.scale;
     const ox = this.mirror * (dx * this.c - dz * this.s);
-    const oy = w.y - this.pos.y;
+    const oy = (w.y - this.pos.y) / this.scale;
     const oz = dx * this.s + dz * this.c;
     out.x = ox;
     out.y = oy;
@@ -137,6 +138,7 @@ const _tb = new THREE.Vector3();
 const _qo = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
 const V_PALM = new THREE.Vector3(DIM.palm[0], DIM.palm[1], DIM.palm[2]);
 const V_SPINE = new THREE.Vector3(0, DIM.pelvisToSpine, 0);
+const SERVE_GRIP = Object.freeze([-0.4, 3.5]); // from this clip time a serving hand turns to the grip its contact is planned with (SkeletonSolver.psiPull)
 const JUMP_STEP = 0.0148; // m: most the pelvis rises or falls in one frame in a jump
 // window4(L.tau, L.tA + w[0], L.tA + w[1], w[2], w[3]) -> N[3], for the stroke
 // layer L (written out: see N in ik.js)
@@ -280,6 +282,7 @@ const BRAKE_DIP = 0.06; // m the hips sink as a run is checked
 const FIX_RATE = 2.4; // rad/s each of the spine's two joints
 const FIX_LEAN = 0.68; // rad: most the trunk leans out for a ball beyond the arm (reachFixup)
 const LEAP_VMAX = 2.9; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
+const ACROSS_CLEAR = 0.1; // m: how far round the body a take-back to the off side carries the hand (from a run, the racket at the hip)
 // The take-back (polish pass 2). Before PURSUE.window s from contact the
 // racket follows the stroke's take-back no faster than PURSUE.vmax m/s at
 // its head (body space): a stroke started late, its windup squeezed into
@@ -295,11 +298,14 @@ export class PlayerBody {
   constructor({ handed = 'right', colors = {}, racketMesh = null, sun = sunLine() } = {}) {
     this.sun = sun; // where the stand's shade crosses them (sunLine.js; the presenter places it)
     this.handed = handed === 'left' ? 'left' : 'right';
-    this.frame = new BodyFrame(this.handed === 'left' ? 1 : -1);
+    // (venue pass 5) their build (cast.js): the whole rig to their height, the shoulders drawn in or out
+    const build = buildOf(colors);
+    this.frame = new BodyFrame(this.handed === 'left' ? 1 : -1, build.height);
+    this.shoulderIn = shoulderIn(build);
     this.group = new THREE.Group();
     this.group.name = 'playerBody';
     this.rig = new THREE.Group();
-    this.rig.scale.x = this.frame.mirror;
+    this.rig.scale.set(this.frame.mirror * build.height, build.height, build.height);
     this.group.add(this.rig);
 
     const body = buildBody(colors, sun);
@@ -333,6 +339,7 @@ export class PlayerBody {
     this.stepper = new Stepper();
     this.base = new BaseLayer();
     this.stroke = new StrokeLayer();
+    this.stroke.release.divideScalar(build.height); // (the toss leaves the hand where the game says)
     this.out = new PoseParams();
     this.from = new PoseParams();
     this.req = new FootRequest();
@@ -660,7 +667,7 @@ export class PlayerBody {
       // the gait keeps stepping through the stroke: a running forehand /
       // backhand, see StrokeLayer.run. The jumping strokes keep their own
       // footwork (scripted take-off and landing).
-      const own = 1 - L.run;
+      const own = 1 - L.footRun;
       N[2] = this.strokeW * own;
       this.req.blendN(L.req);
       if (this.strokeW > 0.5) {
@@ -698,6 +705,19 @@ export class PlayerBody {
         slerpNear(O.racketQuat, this.from.racketQuat, target.racketQuat, _qo[0]);
         slerpNear(O.gripQuat, this.from.gripQuat, target.gripQuat, _qo[1]);
         slerpNear(O.offHandQuat, this.from.offHandQuat, target.offHandQuat, _qo[2]);
+      }
+      if (this.strokeOn && L.def.clear !== null && L.tau < -0.25) {
+        // (the hand goes across to the other side in front of the body, not
+        // through it)
+        chestFrame(O, _v, _qh);
+        const m = 4 * w * (1 - w) * ACROSS_CLEAR;
+        _v.x = 0;
+        _v.y = 0;
+        _v.z = m;
+        _v.applyQuaternion(_qh);
+        O.racketPos.x += _v.x;
+        O.racketPos.y += _v.y;
+        O.racketPos.z += _v.z;
       }
     } else this.out.copy(target);
     // --- checking a run: the hips sink over the braking leg (BRAKE_DIP), not
@@ -738,8 +758,8 @@ export class PlayerBody {
       // ... except a leap for a ball at the top of the reach, when that
       // limit could not get the pelvis to its contact height in the time
       // left (a 0.3-0.4 m rise after take-off is ~2 m/s: physics, not a pop)
-      let jv = dt > 0 ? Math.min(L.def.jumpVMax, JUMP_STEP / dt) : L.def.jumpVMax;
-      if (L.tau < 0 && L.tau > L.tA - 0.3) {
+      let jv = L.def.leap !== null ? PELVIS_VMAX : dt > 0 ? Math.min(L.def.jumpVMax, JUMP_STEP / dt) : L.def.jumpVMax;
+      if (L.def.leap === null && L.tau < 0 && L.tau > L.tA - 0.3) {
         const need = (DIM.pelvisHeight + L.contactRise - S.pelvisY) / Math.max(0.04, -L.tau);
         if (need > jv) jv = Math.min(LEAP_VMAX, need * 1.1);
       }
@@ -747,6 +767,20 @@ export class PlayerBody {
       strokeWindow(L, W_VMAX);
       S.pelvisVMax = PELVIS_VMAX + (Math.max(PELVIS_VMAX, jv) - PELVIS_VMAX) * N[3];
     } else S.pelvisVMax = PELVIS_VMAX;
+    // (an overhead's jump is thrown and caught: the hips follow it closely)
+    let leap = jumpStroke ? L.leapW : 0;
+    if (leap > 0) {
+      let u = ((L.tau < 0 ? -L.tau : L.tau) - L.leapUp - 0.2) / 0.1;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      leap *= 1 - u;
+    }
+    if (jumpStroke && L.def.leap === null) {
+      strokeWindow(L, W_VMAX);
+      leap = N[3];
+    }
+    S.pelvisAcc = PELVIS_ACC + 92 * leap;
+    S.pelvisW = PELVIS_W * (1 + 5 * leap);
+    if (leap > 0 && L.def.leap !== null) S.pelvisVMax += (LEAP_VMAX + 0.4 - S.pelvisVMax) * leap;
     // through a jump's leg drive both feet rise onto their toes
     if (jumpStroke) {
       strokeWindow(L, W_HEEL);
@@ -858,6 +892,9 @@ export class PlayerBody {
     w[2] = (1 - on) * F.cup * (1 - F.fist);
     w[1] = Math.max(0, 1 - w[0] - w[2]);
     this.solver.offCup = F.cup * (1 - F.fist);
+    const planned = this.strokeOn && this.stroke.def.regrip !== null && this.stroke.tau > SERVE_GRIP[0] && this.stroke.tau <= 0;
+    this.solver.psiPlan = this.stroke.regrip;
+    this.solver.psiPull = planned ? SERVE_GRIP[1] : 0;
     this.solver.gripHeld = this.strokeOn && this.stroke.type === 'serve' && this.stroke.tau > -0.045 && this.stroke.tau < 0.03;
     this.solver.swinging = this.strokeOn && this.stroke.tau > -0.6 && this.stroke.tau < 0.45;
   }
@@ -1184,7 +1221,7 @@ export class PlayerBody {
       u = (-dz - 0.15) / 0.7; // behind
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       const back = u * u * (3 - 2 * u);
-      _sj.x = -m * (G.in * cross + G.upIn * over);
+      _sj.x = -m * (G.in * cross + G.upIn * over + this.shoulderIn);
       _sj.y = G.up * over;
       _sj.z = G.fwd * cross - G.back * back;
       _sj.applyQuaternion(cq).add(J);

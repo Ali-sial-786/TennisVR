@@ -198,13 +198,15 @@ const backhand = {
   tA: -0.22,
   tB: 0.15,
   flowT: 0.06,
+  clear: [0.1, 0.12],
+  across: 0.065,
   speed: [18, 31],
   handFrac: 0.32,
   rise: (ts) => (ts >= 0 ? lerp(8, 30, ts) : 8 + 16 * ts),
   face: (ts) => (ts >= 0 ? -lerp(1, 7, ts) : -4 * ts),
   droop: (y) => lerp(clamp(lerp(38, -4, (y - 0.35) / 1.1), -8, 40), -45, ramp(y, 1.2, 1.4)), // (as the forehand, from higher up: a two-hander takes a chest-high ball level)
   reach: [0.45, 0.54], // (the hands well out from the body: 0.38 had the elbow at 77 deg)
-  contactPole: [-0.052, -0.913, -0.405],
+  contactPole: [0, -0.9, 0],
   adapt: { lowDrop: 0.42, lowPitch: 20, highRise: 0.05, highBend: 8, highPitch: -12, highLift: 0.05 },
   trunk: [
     [-0.77, 0, 0, 16, 0, 0, 0.1, 0, 0],
@@ -245,8 +247,8 @@ const backhand = {
   off: [
     O(-1, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3]),
     O(-0.25, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3]),
-    O(-0.04, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.373, -0.508, -0.777]),
-    O(0.05, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.57, -0.78, -0.258]),
+    O(-0.04, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.8, -0.5, 0.1]),
+    O(0.05, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.57, -0.7, 0.1]),
     O(0.15, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [0.153, -0.902, 0.403]),
     O(0.28, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.013, -0.573, 0.819]),
     O(0.5, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.305, -0.671, 0.676]),
@@ -276,6 +278,7 @@ const slice = {
   tA: -0.24,
   tB: 0.16,
   flowT: 0.07,
+  clear: [0.1, 0],
   speed: [12, 22],
   handFrac: 0.42,
   rise: (ts) => -lerp(18, 30, clamp(-ts, 0, 1)),
@@ -507,13 +510,26 @@ const overhead = {
     steps: [
       { t: -0.8, foot: 0, to: [0.3, -0.34, 80], rel: 0.2, dur: 0.24, h: 0.07 },
       { t: -0.6, foot: 1, to: [-0.12, 0.16, 45], rel: 0.2, dur: 0.22, h: 0.05 },
-      // scissor kick: push off the back leg, the legs switch in the air,
-      // land on the off foot, then the hitting leg comes through
-      { t: -0.28, foot: 0, to: [0.22, 0.28, 30], rel: 0.1, dur: 0.72, h: 0.5, toe: 0.5, air: true },
-      { t: -0.24, foot: 1, to: [-0.16, -0.12, 40], rel: 0.1, dur: 0.48, h: 0.42, toe: 0.4, air: true },
     ],
+    // scissor kick: the legs switch in the air, land on the off foot, then the
+    // hitting leg comes through. (Second audit: two steps at fixed times to
+    // spots chosen at take-off, whatever the run and the ball's height: at
+    // 2-6 m/s the feet were left up to 0.8 m behind the hips and off the court
+    // for 0.9 s.) The jump is a jump now (LEAP): as high as the contact asks,
+    // off the court as long as that takes. Up to it the running steps go on
+    // (StrokeLayer.footRun), the last one put under the hips; `second` s after
+    // the off foot the other lands (a running player's sooner). A ball met
+    // without leaving the court gets a step through instead.
+    leap: {
+      second: [0.2, 0.13],
+      foot: [
+        { to: [0.2, 0.2, 30], h: 0.5, toe: 0.5 },
+        { to: [-0.15, -0.06, 40], h: 0.42, toe: 0.4 },
+      ],
+      through: { t: 0.03, foot: 0, to: [0.24, 0.3, 30], dur: 0.32, h: 0.12 },
+    },
     lock: [-0.4, 0.45],
-    heel: { hit: [[-0.3, 0], [-0.18, 30]], off: [[-0.3, 0], [-0.14, 25]] },
+    heel: { hit: [[-0.3, 0], [-0.18, 20]], off: [[-0.3, 0], [-0.14, 18]] },
     pivot: { hit: [-1, -1], off: [-1, -1] },
     pivotYaw: { hit: [[0, 0]], off: [[0, 0]] },
     recover: [],
@@ -687,7 +703,17 @@ const REACH_STRETCH_SHORT = 0.13; // serves (the arm is overhead already: a lean
 // RUN_DROP[2] m at RUN_DROP[3] m/s. The trunk folds at the hip for the rest,
 // RUN_FOLD rad per metre.
 const RUN_DROP = [0.42, 1, 0.1, 4];
+const CLEAR_BACK = Object.freeze([-0.84, -0.3]); // clip time of clearChest's take-back part
 const RUN_FOLD = 2;
+// The overhead's jump: the hips leave the legs' reach at LEAP.top m (up on
+// the toes) and are LEAP.g m/s^2 of fall away from the contact height at the
+// hit, both ways; a contact they reach without that gets a hop of LEAP.hop s
+// each way, one lower than LEAP.from .. +0.06 m a step through on the court.
+// The push starts from LEAP.low m, the landing goes down to it; the running
+// player's last step comes down LEAP.stand s before the push (at rest, at 5
+// m/s), started LEAP.set s before; the other foot goes LEAP.lead s before.
+const LEAP = Object.freeze({ top: 1.045, g: 14.5, hop: 0.14, from: 0.87, low: 0.84, set: 0.5, lead: 0.05 });
+const PIVOT_RATE = 9; // rad/s: fastest a planted foot turns on its ball
 // Compact take-back of a late-started stroke (StrokeLayer.compact): it starts
 // with COMPACT_FROM of the windup's time missing and is full from
 // COMPACT_FULL; at full, the trunk turns COMPACT_TURN less and the hand is
@@ -816,6 +842,9 @@ function compile(def, type) {
   def.heelTracks = [new Track(ft.heel.hit.map((r) => [r[0], r[1] * DEG])), new Track(ft.heel.off.map((r) => [r[0], r[1] * DEG]))];
   def.pivotYawTracks = [new Track(ft.pivotYaw.hit.map((r) => [r[0], r[1] * DEG])), new Track(ft.pivotYaw.off.map((r) => [r[0], r[1] * DEG]))];
   def.events = [...ft.steps, ...ft.recover].sort((a, b) => a.t - b.t);
+  def.leap = ft.leap ?? null;
+  def.clear ??= null;
+  def.across ??= 0;
   def.start = strokeStart(type);
   def.end = STROKES[type].follow;
   def.gripQ = GRIP[def.grip];
@@ -836,7 +865,24 @@ function compile(def, type) {
   def.offGripQ = GRIP[def.offGrip];
   return def;
 }
-for (const [type, def] of Object.entries(STROKE_DEFS)) compile(def, type);
+// (all of one shape: a field read from more than four hidden classes boxes
+// its number, ~400 B a frame in trunkAt alone)
+function oneShape(defs) {
+  const keys = new Set();
+  for (const d of defs) for (const k of Object.keys(d)) keys.add(k);
+  return defs.map((d) => {
+    const o = {};
+    for (const k of keys) o[k] = d[k];
+    return seedDoubles(o);
+  });
+}
+{
+  const types = Object.keys(STROKE_DEFS);
+  const defs = types.map((t) => compile(STROKE_DEFS[t], t));
+  const adapts = oneShape(defs.map((d) => d.adapt));
+  defs.forEach((d, i) => (d.adapt = adapts[i]));
+  oneShape(defs).forEach((d, i) => (STROKE_DEFS[types[i]] = d));
+}
 
 // --- the stroke layer -----------------------------------------------------------
 const _pre = new Float64Array(15);
@@ -852,6 +898,7 @@ const _e = new THREE.Vector3();
 const _ph = new Float64Array(4); // searchShaft: [0] angle in, [1] violation / distance out, [2] phi0 in, [3] angle out
 const FLAT_FINISH = 0.5; // topspin (-1..1; 0.5 = 1500 rpm) below which a forehand finishes round the shoulder, not over it
 const FINISH_PITCH = 3; // rad per m of the finish's lift (racketKey): about the forearm's length
+const _lb = new Float64Array(1);
 const _T = new Float64Array(1); // clip time for trunkAt / racketKey / swingAt / girdleAt / tracks
 const _sw = new Float64Array(1); // bezierBuf parameter
 const _q = new THREE.Quaternion();
@@ -884,6 +931,7 @@ export class StrokeLayer {
     this.C = new THREE.Vector3(); // contact point the racket meets (within reach)
     this.Cball = new THREE.Vector3(); // the brain's contact point (the ball)
     this.reachCut = 0; // m the contact point was pulled in toward the shoulder
+    this.release = SERVE_RELEASE_BODY.clone(); // where the toss leaves the hand (PlayerBody scales it with the player)
     this.V = new THREE.Vector3();
     this.Vh = new THREE.Vector3();
     this.VhDir = new THREE.Vector3();
@@ -934,6 +982,11 @@ export class StrokeLayer {
     // the trunk lean / hip heading it brings (body space, smoothed)
     this.run = 0;
     this.runSpeed = 0;
+    this.footRun = 0; // 0..1 how far the feet keep the running gait (the stroke's own footwork: 1 - footRun)
+    this.leap = 0; // the overhead's jump: 0 not yet, 1 the push-off step on its way, 2 one foot gone, 3 off the court, 4 landed
+    this.leapFoot = 1; // the foot that pushes off
+    this.leapUp = 0; // s from the push-off to the hit, and from the hit to the landing
+    this.leapW = 0; // 0..1 this contact takes a jump
     this.runPeak = 0; // ... held a while as the player brakes (RUN_DROP)
     this.runInit = false;
     this.runHip = 0;
@@ -980,6 +1033,7 @@ export class StrokeLayer {
     this.phiValid = false;
     this.lungeSet = false;
     this.struck = false;
+    this.leap = 0;
     // A rushed start compresses the windup; with less time than the forward
     // swing needs, the analytic swing itself is shortened (real time).
     const late = stroke.t > def.tA - 0.1;
@@ -1113,7 +1167,9 @@ export class StrokeLayer {
     }
     _tr[TR.sx] += lw * this.lunge.x;
     _tr[TR.sz] += lw * this.lunge.z;
+    _lb[0] = _tr[TR.drop];
     _tr[TR.drop] += ld * this.lungeDrop + SLIDE_FOOT.drop * this.slide;
+    if (def.leap !== null && this.leapW > 0) this.leapAt();
     if (run > 0) {
       // lean into the run (side bend toward it, a little forward), hips
       // opened toward the travel with the shoulders kept where the stroke
@@ -1178,10 +1234,19 @@ export class StrokeLayer {
     let u = (this.runSpeed - 1.3) / (2.8 - 1.3);
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     this.run = u * u * (3 - 2 * u) * (1 - this.slide);
+    this.footRun = this.run;
     if (this.def.isJump) {
       u = (this.tau - 0.28) / (0.42 - 0.28);
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       this.run *= u * u * (3 - 2 * u);
+      if (this.def.leap === null) this.footRun = this.run;
+      else {
+        u = (this.runSpeed - 0.8) / (1.8 - 0.8);
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        u = this.leap > 0 && this.leap < 4 ? 0 : u * u * (3 - 2 * u) * (1 - this.slide);
+        // (down again, the run is taken up over a tenth of a second)
+        this.footRun = this.leap < 4 ? u : Math.min(u, this.footRun + 10 * this.dt);
+      }
     }
     if (sp > 0.3) {
       const heading = Math.atan2(_d.x, _d.z); // + toward the hitting side
@@ -1212,6 +1277,13 @@ export class StrokeLayer {
   // serve/overhead: the shoulder girdle rises with the arm above the head;
   // a drive at a high ball: with the ball's height, round the hit (clip time
   // in _T[0])
+  // 0..1: the hitting arm lies across the chest (clip time in _T[0]; -> N[3])
+  acrossAt() {
+    let u = _T[0] < 0 ? (_T[0] + 0.34) / 0.2 : 1 - _T[0] / 0.16;
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    N[3] = u * u * (3 - 2 * u);
+  }
+
   girdleAt(out) {
     out.set(0, 0, 0);
     if (this.type === 'serve' || this.type === 'overhead') {
@@ -1232,6 +1304,13 @@ export class StrokeLayer {
       let u = _T[0] < 0 ? (_T[0] + 0.4) / 0.3 : 1 - (_T[0] - 0.1) / 0.3;
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       out.y = l * u * u * (3 - 2 * u);
+    }
+    if (this.def.across > 0) {
+      // an arm that swings across the body takes its shoulder forward with it
+      this.acrossAt();
+      const k = this.def.across * N[3];
+      out.x -= 0.6 * k;
+      out.z += k;
     }
     return out;
   }
@@ -1622,6 +1701,15 @@ export class StrokeLayer {
     _T[0] = 0;
     this.trunkAt(_P);
     this.contactRise = _P.pelvis.y - DIM.pelvisHeight; // > 0: in the air at contact
+    if (def.leap !== null && this.tau <= 0) {
+      const yC = DIM.pelvisHeight + this.contactRise;
+      const h = yC - LEAP.top;
+      let u = (yC - LEAP.from) / 0.06;
+      this.leapW = u < 0 ? 0 : u > 1 ? 1 : u;
+      u = (yC - LEAP.from - 0.03) / 0.08;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      this.leapUp = Math.max(0.09 + (LEAP.hop - 0.09) * u, h > 0 ? Math.sqrt((2 * h) / LEAP.g) : 0);
+    }
     quatFromYZ(this.aC, this.n, this.Qc);
     // this.Hc.copy(this.C).addScaledVector(this.aC, -REACH_G)
     this.Hc.x = this.C.x + this.aC.x * -REACH_G;
@@ -1943,6 +2031,10 @@ export class StrokeLayer {
     p.lookWeight = 1;
     this.girdleAt(p.girdleHit);
     p.girdleOff.set(0, 0, 0);
+    if (def.across > 0 && def.offGrip === 'twoHandTop') {
+      this.acrossAt();
+      p.girdleOff.z = def.across * N[3];
+    }
     if (this.type === 'serve') {
       // the shoulder line tips into the hit: the off shoulder down
       let u = this.tau < 0 ? (this.tau + 0.28) / 0.24 : 1 - (this.tau - 0.08) / 0.25;
@@ -1978,6 +2070,7 @@ export class StrokeLayer {
       this.racketKey(this.post, p.racketPos, p.racketQuat, p.hitPole);
     }
     p.gripQuat.copy(def.gripQ);
+    if (def.clear !== null && tau < 0) this.clearChest(p);
 
     // off hand
     _T[0] = tau;
@@ -1997,7 +2090,7 @@ export class StrokeLayer {
       _a.z = _off[16];
       if (this.type === 'serve') {
         // the toss is exact: release at serveReleasePoint (body space)
-        const R0 = SERVE_RELEASE_BODY;
+        const R0 = this.release;
         _T[0] = -STROKES.serve.release;
         def.offTrack.evalBuf(_T, _off);
         _a.x += R0.x - _off[14];
@@ -2051,6 +2144,146 @@ export class StrokeLayer {
     this.updateFeet(stroke, root, stepper);
     this.lastT = stroke.t;
     return stroke.t < def.end;
+  }
+
+  // The hands' straight way back from the ready position, and on to the ball,
+  // leads through the chest: round it, by up to def.clear m forward of it
+  // (take-back, forward swing), nothing and no speed of its own at the ends.
+  clearChest(p) {
+    const c = this.def.clear;
+    const tau = this.tau;
+    let k = 0;
+    if (tau > this.tA) {
+      const u = 1 - tau / this.tA;
+      k = c[1] * 45.56 * u * u * u * u * (1 - u) * (1 - u);
+    } else if (tau < CLEAR_BACK[1]) {
+      let u = (tau - CLEAR_BACK[0]) / (CLEAR_BACK[1] - CLEAR_BACK[0]);
+      u = u < 0 ? 0 : u;
+      k = c[0] * 28.93 * u * u * (1 - u) * (1 - u) * (1 - u);
+    }
+    if (k === 0) return;
+    chestFrame(p, _cp, _cq);
+    _a.x = 0;
+    _a.y = 0;
+    _a.z = k;
+    _a.applyQuaternion(_cq);
+    p.racketPos.x += _a.x;
+    p.racketPos.y += _a.y;
+    p.racketPos.z += _a.z;
+  }
+
+  // The overhead's jump (def.feet.leap).
+  updateLeap(root, stepper) {
+    const J = this.def.leap;
+    const tau = this.tau;
+    const F = stepper.feet;
+    const off = -this.leapUp; // the push-off
+    if (this.leapW < 0.5 && this.leap < 2) {
+      // from the court: the back foot steps through after the hit
+      const e = J.through;
+      if (tau >= e.t && this.leap < 1) {
+        this.leap = 4;
+        if (this.footRun < 0.5 && !F[e.foot].swinging) {
+          _a.x = e.to[0];
+          _a.y = 0;
+          _a.z = e.to[1];
+          _b.x = Math.sin(e.to[2] * DEG);
+          _b.y = 0;
+          _b.z = Math.cos(e.to[2] * DEG);
+          const S = STEP_ARGS;
+          S[0] = e.dur;
+          S[1] = e.h;
+          S[2] = 0;
+          S[3] = 0.4;
+          stepper.stepToBuf(e.foot, root, _a, _b);
+        }
+      }
+      return;
+    }
+    if (this.leap === 0) {
+      // the running steps are timed to it (Stepper.aim)
+      const go = off - LEAP.lead - tau;
+      if (go > 0) {
+        if (this.footRun > 0.3 && go < LEAP.set) stepper.aim = go;
+        return;
+      }
+      if (tau > 0) return;
+      // pushed off the foot on the court; the other one goes first
+      const vx = root.velocity.x;
+      const vz = root.velocity.z;
+      const ahead = (F[0].cur.x - F[1].cur.x) * vx + (F[0].cur.z - F[1].cur.z) * vz > 0 ? 0 : 1;
+      const a = F[0].swinging;
+      this.leapFoot = this.footRun < 0.3 ? 1 : a === F[1].swinging ? ahead : a ? 1 : 0;
+      this.leap = 2;
+      this.airStep(1 - this.leapFoot, root, stepper);
+    }
+    stepper.push = this.leap === 2 || this.leap === 3;
+    if (this.leap === 2 && tau >= off) {
+      this.leap = 3;
+      this.airStep(this.leapFoot, root, stepper);
+    } else if (this.leap === 3 && !(F[0].air && F[1].air)) {
+      this.leap = 4;
+    }
+    // (the jump's height is known better and better)
+    if (this.leap > 1) for (let i = 0; i < 2; i++) if (F[i].air) {
+      this.landing(i);
+      STEP_ARGS[0] = N[3] - tau;
+      stepper.airFor(i);
+    }
+  }
+
+  // the hips through the overhead's jump (clip time in _T[0]; the trunk row in
+  // _tr, _lb[0] the authored drop): pushed off, thrown and caught
+  leapAt() {
+    const tau = _T[0];
+    if (tau === 0) return; // (the contact's height is this row's)
+    const yC = DIM.pelvisHeight + this.contactRise;
+    const low = DIM.pelvisHeight - _lb[0];
+    const T = this.leapUp;
+    const v = LEAP.g * T;
+    const top = yC - 0.5 * v * T;
+    const t = tau < 0 ? -tau : tau;
+    let y = yC - 0.5 * LEAP.g * t * t;
+    if (t > T) {
+      let lo = top - 0.06;
+      lo = lo < LEAP.low ? lo : LEAP.low;
+      const te = (2 * (top - lo)) / v;
+      let q = T + te - t;
+      q = q > 0 ? q : 0;
+      y = lo + ((top - lo) * q * q) / (te * te);
+      y = q > 0 && y > low ? y : low;
+    }
+    _tr[TR.drop] += (DIM.pelvisHeight - y - _tr[TR.drop]) * this.leapW;
+  }
+
+  // clip time foot i comes down from the overhead's jump (-> N[3])
+  landing(i) {
+    const s = this.def.leap.second;
+    let u = this.runSpeed / 4;
+    u = u > 1 ? 1 : u;
+    N[3] = this.leapUp + 0.035 + (i === 1 ? 0 : s[0] + (s[1] - s[0]) * u);
+  }
+
+  airStep(i, root, stepper) {
+    const L = this.def.leap;
+    const J = L.foot[i];
+    // (tucked up as high as the jump has time for)
+    let k = 0.3 + (this.leapUp - 0.09) * 5;
+    k = k > 1.1 ? 1.1 : k;
+    _a.x = J.to[0] + 0.6 * this.lunge.x;
+    _a.y = 0;
+    _a.z = J.to[1] + 0.6 * this.lunge.z;
+    const yaw = J.to[2] * DEG;
+    _b.x = Math.sin(yaw);
+    _b.y = 0;
+    _b.z = Math.cos(yaw);
+    const S = STEP_ARGS;
+    this.landing(i);
+    S[0] = N[3] - this.tau;
+    S[1] = J.h * k;
+    S[2] = J.toe * k;
+    S[3] = 0;
+    stepper.airToBuf(i, root, _a, _b);
   }
 
   updateFeet(stroke, root, stepper) {
@@ -2107,7 +2340,7 @@ export class StrokeLayer {
     r.stepHeight = 0.07;
     // scripted steps whose time has come (running into the ball, the gait
     // keeps stepping instead)
-    const scripted = this.run < 0.5 && this.slide < 0.3;
+    const scripted = this.footRun < 0.5 && this.slide < 0.3;
     for (let k = 0; k < def.events.length; k++) {
       const ev = def.events[k];
       if (ev.t > this.firedUpTo && ev.t <= tau) {
@@ -2121,13 +2354,14 @@ export class StrokeLayer {
         _b.z = Math.cos(yaw);
         const S = STEP_ARGS;
         S[0] = ev.dur - (tau - ev.t);
-        S[1] = ev.air && def.airScale ? ev.h * def.airScale(this.C.y) : ev.h;
+        S[1] = ev.air ? ev.h * def.airScale(this.C.y) : ev.h;
         S[2] = ev.toe ?? 0;
         S[3] = 0.4;
         stepper.stepToBuf(ev.foot, root, _a, _b);
       }
     }
     this.firedUpTo = Math.max(this.firedUpTo, tau);
+    if (def.leap !== null) this.updateLeap(root, stepper);
     // pivot planted feet on the ball of the foot
     for (let i = 0; i < 2; i++) {
       const win = i === 0 ? ft.pivot.hit : ft.pivot.off;
@@ -2137,8 +2371,11 @@ export class StrokeLayer {
         def.pivotYawTracks[i].evalBuf(_T, _one);
         const target = _one[0];
         const prev = f.pivotAcc ?? 0;
-        const dYaw = (target - prev) * (def.side > 0 ? 1 : 1);
-        f.pivotAcc = target;
+        // (a foot that comes down with the pivot under way joins it, no snap)
+        const m = PIVOT_RATE * this.dt;
+        let dYaw = target - prev;
+        dYaw = dYaw > m ? m : dYaw < -m ? -m : dYaw;
+        f.pivotAcc = prev + dYaw;
         // rotate the world toe direction about +y (body handedness via the root)
         N[0] = dYaw;
         root.rotateWorldDirAboutUpN(f.dir);

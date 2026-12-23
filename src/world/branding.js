@@ -24,7 +24,7 @@ export const REGION = Object.freeze({
   word: { x: 0, y: 64, w: 1024, h: 160 }, // emblem + logotype, white on accent
   emblem: { x: 0, y: 232, w: 256, h: 256 }, // white on accent
   tape: { x: 256, y: 232, w: 768, h: 40 }, // navy print on the white net tape
-  clock: { x: 256, y: 280, w: 512, h: 208 }, // clock + serve speed readout (opaque)
+  clock: { x: 256, y: 280, w: 512, h: 208 }, // the partner's panel over the big board (opaque; once a clock)
   flowers: { x: 768, y: 280, w: 256, h: 104 }, // planter top (opaque, tiles 2 m)
   foliage: { x: 768, y: 392, w: 256, h: 96 }, // planter front: leaves over the lip
   flag0: { x: 0, y: 496, w: 256, h: 160 },
@@ -210,7 +210,7 @@ function rr(g, x, y, w, h, r) {
   g.closePath();
 }
 
-// Seven-segment digit (for the clock): segments a..g lit by mask.
+// Seven-segment digit (for the speed display): segments a..g lit by mask.
 const SEG = { 0: 0x3f, 1: 0x06, 2: 0x5b, 3: 0x4f, 4: 0x66, 5: 0x6d, 6: 0x7d, 7: 0x07, 8: 0x7f, 9: 0x6f, '-': 0x40 };
 export function segDigit(g, ch, x, y, w, h, on, off) {
   const t = w * 0.18;
@@ -385,40 +385,41 @@ export function createAtlas() {
   g.fillRect(R.tape.x, R.tape.y, R.tape.w, R.tape.h);
   paintWordmark(g, R.tape.x + 40, R.tape.y + 6, R.tape.w - 80, R.tape.h - 12, '#1b2d55', { emblem: true });
 
-  // clock + serve speed housing face
+  // the panel over the big board: a partner's (second audit: it was a painted clock that always said
+  // 16:24 over an empty speed readout; the serve speed is on the courtside display)
   {
     const r = R.clock;
     opaque(r);
-    g.fillStyle = '#15181d';
+    g.fillStyle = '#0c1a30';
     g.fillRect(r.x, r.y, r.w, r.h);
-    g.fillStyle = '#05070a';
-    rr(g, r.x + 12, r.y + 46, r.w / 2 - 18, r.h - 58, 10);
-    g.fill();
-    rr(g, r.x + r.w / 2 + 6, r.y + 46, r.w / 2 - 18, r.h - 58, 10);
-    g.fill();
-    g.fillStyle = '#c9ced6';
-    g.font = 'bold 26px sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('LOCAL TIME', r.x + r.w / 4, r.y + 24);
-    g.fillText('SERVE SPEED', r.x + (3 * r.w) / 4, r.y + 24);
-    const on = '#ffb547';
-    const off = 'rgba(255,181,71,0.08)';
-    const dw = 40;
-    const dh = 84;
-    const y0 = r.y + 80;
-    let x0 = r.x + 34;
-    for (const ch of '16') (segDigit(g, ch, x0, y0, dw, dh, on, off), (x0 += dw + 10));
-    g.fillStyle = on;
-    g.fillRect(x0 + 2, y0 + 22, 9, 9);
-    g.fillRect(x0 + 2, y0 + 54, 9, 9);
-    x0 += 20;
-    for (const ch of '24') (segDigit(g, ch, x0, y0, dw, dh, on, off), (x0 += dw + 10));
-    x0 = r.x + r.w / 2 + 30;
-    for (const ch of '888') (segDigit(g, ch, x0, y0, dw, dh, 'rgba(255,181,71,0.1)', 'rgba(255,181,71,0.08)'), (x0 += dw + 10));
-    g.fillStyle = '#8a9099';
-    g.font = 'bold 24px sans-serif';
-    g.fillText('KM/H', x0 + 36, y0 + dh - 12);
+    g.fillStyle = '#c9a24a';
+    g.fillRect(r.x, r.y + r.h - 10, r.w, 10);
+    // the kestrel (SPONSORS: a bird in two strokes), its name over what it is
+    const mx = r.x + 104;
+    const cy = r.y + r.h / 2 - 4;
+    const mr = 62;
+    g.save();
+    g.strokeStyle = '#ffffff';
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.lineWidth = 18;
+    g.beginPath();
+    g.moveTo(mx - mr * 1.1, cy - mr * 0.2);
+    g.quadraticCurveTo(mx - mr * 0.3, cy + mr * 0.1, mx, cy + mr * 0.55);
+    g.quadraticCurveTo(mx + mr * 0.35, cy - mr * 0.5, mx + mr * 1.2, cy - mr * 0.75);
+    g.stroke();
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+    const line = (text, y, px, room, ink) => {
+      g.fillStyle = ink;
+      g.font = `bold ${px}px Helvetica, Arial, sans-serif`;
+      const w = g.measureText(text).width;
+      if (w > room) g.font = `bold ${Math.floor((px * room) / w)}px Helvetica, Arial, sans-serif`;
+      g.fillText(text, r.x + 206, y);
+    };
+    line('KESTREL', cy - 4, 74, 290, '#ffffff');
+    line('AIR', cy + 66, 74, 290, '#ffffff');
+    g.restore();
   }
 
   // planter: flowers seen from above, and the leafy front lip

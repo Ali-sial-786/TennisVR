@@ -29,7 +29,7 @@ test('crowd: 72 / 30 triangles a person (polish pass 2: +20 % at most on 64), th
   const tris = (c) => (c.mesh.geometry.attributes.position.count / 3) * c.count;
   assert.equal(attr(hi, 'position').count / 3, CROWD_TRIS.full);
   assert.equal(attr(lo, 'position').count / 3, CROWD_TRIS.lite);
-  assert.equal(hi.count, 975);
+  assert.equal(hi.count, 974); // (second audit: END_FILL moves people from behind you to the far end; one fewer in all)
   // (closing pass) the near rows are their own mesh of the round figure: the far mesh has the rest
   assert.equal(hi.mesh.count + hi.nearMesh.count, hi.count);
   assert.equal(lo.nearMesh, null, 'the Performance tier: the old figures only');
@@ -50,7 +50,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
   const closing = 242 * 284 + (hi.count - 242) * 64;
   const now = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
   assert.ok(now - closing <= 25000, `+${now - closing} triangles`);
-  assert.ok(n.count > 85 && n.count < 200, `${n.count} people near you`);
+  assert.ok(n.count > 80 && n.count < 200, `${n.count} people near you`);
   // the same parts (offset by NEAR_PART) and body groups as the full figure, plus its own geometry:
   // 9 bare arms, 10 sunglasses, 11 a cup, 12 a jacket's collar; arms in two segments
   const info = n.geometry.attributes.cInfo;

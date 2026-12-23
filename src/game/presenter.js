@@ -63,11 +63,13 @@ import * as THREE from 'three';
 import { NEAR, FAR, BALL, GRAVITY, kmh } from '../core/constants.js';
 import { SCOREBOARD, SIDE_BOARD, LINE_CHAIRS, BALL_KIDS } from '../world/layout.js';
 import { BallView } from '../world/ballView.js';
-import { castPlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW, ShadowQuads, KidShadows, DAY_CAST } from '../world/playerShadow.js';
+import { castPlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW, ShadowQuads, KidShadows, DAY_CAST, LIMB } from '../world/playerShadow.js';
 import { planeLit } from '../world/timeOfDay.js';
 import { buildShadow } from '../character/bodyMesh.js';
 import { SESSIONS } from '../world/timeOfDay.js';
 import { PlayerBody } from '../character/playerBody.js';
+import { castKit } from '../character/cast.js';
+import { BONE } from '../character/skeleton.js';
 import { NEAR_SUN, placeSunLine, shadeDistance } from '../character/sunLine.js';
 import { createRacketMesh } from '../racket/racketModel.js';
 import { HitFlash, flashKind } from '../racket/hitFlash.js';
@@ -115,8 +117,9 @@ export const TONES = Object.freeze({
 });
 
 // Kit colours: the far CPU in coral, the exhibition's near player in navy.
-export const FAR_KIT = Object.freeze({ shirt: 0xe4553f, shorts: 0x23262e, skin: 0xc68a62, hair: 0x2b1d14, shoes: 0xf2f2f2, cap: 0xf4f1ea, racket: 0x202227 });
-export const NEAR_KIT = Object.freeze({ shirt: 0x1f4fa8, shorts: 0xf3f3f1, skin: 0xe0b08a, hair: 0x6b4a2b, shoes: 0xf6f6f6, racket: 0x1a1c20 });
+// the exhibition's two (cast.js: who every named player is); the far player's changes with the opponent (setFarPlayer)
+export const FAR_KIT = castKit('Okafor');
+export const NEAR_KIT = castKit('Halvorsen');
 
 // The serve hint, per Play style (the toss differs, see assist.js): its key
 // line, a newline, the rest (callout.js paintInstruction: the key line at
@@ -266,8 +269,12 @@ export const HUMAN_BLOB = Object.freeze({ across: 0.95, along: 0.7, back: 0.06, 
 
 // What a card waiting for you says you can do (the headset's buttons): the
 // menu that B / Y opens at match point has Play again and Next opponent on top.
-// the far player's body: its hand and kit (setFarPlayer rebuilds it when this changes)
-const farKey = (handed, kit) => `${handed === 'left' ? 'left' : 'right'}|${kit ? `${kit.shirt}:${kit.shorts}` : ''}`;
+const ARM_QUADS = 5; // a player's two arms (four limbs) and racket, in the shadows' mesh
+const _armA = new THREE.Vector3();
+const _armB = new THREE.Vector3();
+const _armM = new THREE.Matrix4();
+// the far player's body: its hand and who it is (setFarPlayer rebuilds it when this changes)
+const farKey = (handed, kit) => `${handed === 'left' ? 'left' : 'right'}|${JSON.stringify(kit || FAR_KIT)}`;
 // (round 8: B / Y opens the menu, whose first rows are Play again and Next opponent: "Menu" says it at the actions' size)
 // (round 8: the trigger is the OK on every waiting card too, main.js; OK_KEY says so on its chip)
 export const CARD_FOOTERS = Object.freeze({ matchOver: `${OK_KEY}  Play again   ·   B / Y  Menu` });
@@ -429,7 +436,9 @@ export class Presenter {
     this.racketShadow = createRacketShadow();
     // (round 9) the two above are only placed here; they are drawn, with the far player's
     // blob, as three quads of one mesh: one draw a frame for all three (playerShadow.js ShadowQuads)
-    this.shadows = new ShadowQuads(this.humanShadow.material.map, 3 + BALL_KIDS.length);
+    this.shadows = new ShadowQuads(this.humanShadow.material.map, 3 + BALL_KIDS.length + ARM_QUADS * 2);
+    this.farRacketShadow = createRacketShadow(); // (venue pass 5: their rackets' and arms' shadows, in the same draw)
+    this.nearRacketShadow = createRacketShadow();
     this.kidShadows = new KidShadows(buildShadow(), 3); // (the ball kids' run with them, in the same draw)
     scene.add(this.shadows.mesh);
     this._handName = null;
@@ -636,6 +645,13 @@ export class Presenter {
     if (this.gripHand) this.gripHand.visible = false;
     if (this.offGripHand) this.offGripHand.visible = false; // (left VR mid two-handed grip: not in the exhibition)
     this._boardVersion = -1;
+    if (!this.scoreboard.fullUploads && game.board && game.board.snapshot) {
+      // (second audit) the first game: the score on the boards from the first picture. Painted before the
+      // texture's first upload; it came some 16 frames later in bands, on a slow computer seconds of blank panels
+      const b = game.board;
+      this.scoreboard.set(b.snapshot, { names: b.names, info: b.info, sub: b.sub, mode: b.mode });
+      this.scoreboard.draw();
+    }
     this.speedBoard.set(BLANK_READOUT);
     this.summaryLine = '';
     this.callout.clear();
@@ -738,7 +754,7 @@ export class Presenter {
 
   // Would setFarPlayer build a new body?
   farPlayerChanges({ handed = 'right', kit = null } = {}) {
-    return farKey(handed, kit) !== (this._farKey || 'right|');
+    return farKey(handed, kit) !== (this._farKey || farKey('right', null));
   }
 
   // The replaced far body's GPU resources (main.js: after warmGPU compiled the new one).
@@ -1118,11 +1134,88 @@ export class Presenter {
     Q.setFromBlob(0, fs, fb.group.visible);
     const hs = this.humanShadow;
     if (hs.visible) hs.updateMatrixWorld();
-    Q.setFromBlob(1, hs, hs.visible);
-    Q.setFromRacket(2, this.racketShadow);
-    const cast = this.world.session ? this.world.session.shadow : null;
-    if (this.world.officials) this.kidShadows.update(Q, this.world.officials, cast && cast !== SESSIONS.day.shadow ? cast : DAY_CAST);
+    // (the desktop exhibition's near player takes your places)
+    const nb = this.nearBody;
+    const ns = nb.shadow;
+    ns.visible = false;
+    if (nb.group.visible) ns.updateWorldMatrix(true, false);
+    if (nb.group.visible) Q.setFromBlob(1, ns, true);
+    else Q.setFromBlob(1, hs, hs.visible);
+    const sc = this.world.session ? this.world.session.shadow : null;
+    const cast = sc && sc !== SESSIONS.day.shadow ? sc : DAY_CAST;
+    const on = this.tierFx.racketShadow && !cast.cross;
+    const first = 3 + BALL_KIDS.length;
+    this._armShadows(first, fb, this.farRacketShadow, on && fb.group.visible, cast);
+    Q.setFromRacket(first + 4, this.farRacketShadow);
+    this._armShadows(first + ARM_QUADS, nb, this.nearRacketShadow, on && nb.group.visible, cast);
+    if (nb.group.visible) Q.setFromRacket(2, this.nearRacketShadow);
+    else {
+      Q.setFromRacket(2, this.racketShadow);
+      if (on && hs.visible && this.racket.visible) {
+        // your arm, from the shoulder of the drawn shadow to the racket hand
+        const g = Q.seg;
+        const e = this.racket.matrix.elements;
+        const len = (hs.scale.z - hs.scale.x) * 0.5; // (the feet: half the cast back from the quad's middle)
+        const fx = hs.position.x - cast.dir[0] * len;
+        const fz = hs.position.z - cast.dir[1] * len;
+        g[3] = e[12] + e[4] * 0.06;
+        g[4] = e[13] + e[5] * 0.06;
+        g[5] = e[14] + e[6] * 0.06;
+        // (whichever shoulder is on the hand's side of the shadow)
+        const side = (g[3] - fx) * cast.dir[1] - (g[5] - fz) * cast.dir[0] >= 0 ? LIMB.shoulderX : -LIMB.shoulderX;
+        g[0] = fx + cast.dir[1] * side;
+        g[1] = LIMB.shoulderY;
+        g[2] = fz - cast.dir[0] * side;
+        // (it starts a little down the sleeve: over the trunk's own shadow it would show twice as dark)
+        for (let i = 0; i < 3; i++) g[i] += (g[i + 3] - g[i]) * 0.16;
+        Q.setLimb(first + ARM_QUADS, hs, cast);
+        // and the handle, from the hand to where the racket's own shadow begins (its throat)
+        for (let i = 0; i < 3; i++) {
+          g[i] = e[12 + i] + e[4 + i] * 0.04;
+          g[i + 3] = e[12 + i] + e[4 + i] * 0.3;
+        }
+        Q.setLimb(first + ARM_QUADS + 1, hs, cast, 0.8, 0.5);
+      }
+    }
+    if (this.world.officials) this.kidShadows.update(Q, this.world.officials, cast);
     Q.commit();
+  }
+
+  // A player's arms and racket on the court (four limbs from quad `first`, the racket's into `rs`).
+  _armShadows(first, body, rs, on, cast) {
+    const Q = this.shadows;
+    rs.visible = false;
+    if (!on) {
+      for (let i = 0; i < 4; i++) Q.hide(first + i);
+      return;
+    }
+    const g = Q.seg;
+    const P = body.solver.pos;
+    const f = body.frame;
+    const e = body.racketMatrix(_armM).elements;
+    for (let i = 0; i < 4; i++) {
+      const b = (i < 2 ? BONE.upperArmHit : BONE.upperArmOff) + (i & 1);
+      f.bodyToWorld(P[b], _armA);
+      f.bodyToWorld(P[b + 1], _armB);
+      g[0] = _armA.x;
+      g[1] = _armA.y;
+      g[2] = _armA.z;
+      g[3] = _armB.x;
+      g[4] = _armB.y;
+      g[5] = _armB.z;
+      if (i === 1) {
+        // (the racket hand and the handle to where the racket's own begins)
+        g[3] = e[12] + e[4] * 0.17;
+        g[4] = e[13] + e[5] * 0.17;
+        g[5] = e[14] + e[6] * 0.17;
+      }
+      Q.setLimb(first + i, body.shadow, cast);
+    }
+    const lit = (body.shadow.scale.z - body.shadow.scale.x) / (1.6 * cast.perM);
+    if (!(lit > 0.05)) return;
+    const k = racketShadowPose(rs.matrix, _armM, racketShadowLight(this.world.session || SESSIONS.day), 0, 1) * cast.opacity * (lit < 1 ? lit : 1);
+    rs.visible = k > 0.01;
+    rs.material.opacity = RACKET_SHADOW.opacity * k;
   }
 
   // A body's footfall: its sound, if any (footsteps.js), from the foot.

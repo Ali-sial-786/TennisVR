@@ -607,6 +607,8 @@ function concourse(b, s, rng, { aB0, aB1, yB0, yB1, dB, farEnd, rot }) {
 // the venue's mesh, pale with the air between; their sides and the sun shade
 // them at every session, and their window bands glow faintly at night (the
 // lamps' level). Nothing is computed for them per pixel of the sky.
+const SKYLINE_SIDE = Object.freeze({ sun: Object.freeze([1.22, 1.06, 0.86]), shade: Object.freeze([0.7, 0.76, 0.88]) });
+const mul = (c, k) => new THREE.Color(c.r * k[0], c.g * k[1], c.b * k[2]);
 function addSkyline(b) {
   const rng = makeRng(612);
   const flat = { sun: 1 };
@@ -619,7 +621,7 @@ function addSkyline(b) {
     const h = 26 + (8 + 34 * tall * tall * tall) * edge;
     const x = Math.sin(az) * r;
     const z = -Math.cos(az) * r;
-    const yaw = -az + (rng() - 0.5) * 0.5;
+    const yaw = -az - 0.34 + (rng() - 0.5) * 0.3; // (second audit: a corner toward you, its lit side to the sun's right: two tones, not one flat face)
     const co = Math.cos(yaw);
     const si = Math.sin(yaw);
     const tone = 0.86 + rng() * 0.2;
@@ -632,10 +634,14 @@ function addSkyline(b) {
     const d = w * (0.7 + rng() * 0.4);
     const block = (bw, bd, y0, y1) => {
       face(-bw / 2, bw / 2, bd / 2, y0, y1, low, col, flat);
+      // (second audit) the side toward the sun's half of the sky warm, the other cool: a tower has a lit
+      // side and a shaded one at any time of day, not one grey (baked: nothing per pixel)
       for (const sg of [-1, 1]) {
+        const wall = mul(col, sg > 0 ? SKYLINE_SIDE.sun : SKYLINE_SIDE.shade);
+        const foot = mul(low, sg > 0 ? SKYLINE_SIDE.sun : SKYLINE_SIDE.shade);
         const at = (lz, y) => V3(x + sg * (bw / 2) * co + lz * si, y, z - sg * (bw / 2) * si + lz * co);
         const [p, q] = sg > 0 ? [bd / 2, -bd / 2] : [-bd / 2, bd / 2];
-        b.quad(at(p, y0), at(q, y0), at(q, y1), at(p, y1), low, col, flat);
+        b.quad(at(p, y0), at(q, y0), at(q, y1), at(p, y1), foot, wall, flat);
       }
       // window bands on the front, close-set (a tower four times as far and as tall subtends the
       // same: the fine floors are what say so), each in two or three runs, a few of them lit
@@ -894,7 +900,7 @@ function addScoreboardMount(b, anchor) {
   const hy = height / 2 + 0.12 + 0.3;
   part(0, hy, -0.09, width + 0.24, 0.6, 0.14, ACC.housing, acc);
   face(0, hy, -0.008, 0.48 * 6.4, 0.48, uvRect(REGION.word, 2));
-  // clock / serve speed box
+  // the partner's panel (branding.js REGION.clock)
   const cy = hy + 0.3 + 0.06 + 0.47;
   part(0, cy, -0.1, 2.36, 0.98, 0.16, 0x1b1e23);
   face(0, cy, -0.008, 2.2, 0.894, uvRect(REGION.clock, 2));

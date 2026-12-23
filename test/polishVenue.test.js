@@ -147,9 +147,19 @@ test('shadows: a sun shadow is a standing player\'s silhouette, its feet where t
   const W = SHADOW_ATLAS.body[2];
   const H = SHADOW_ATLAS.body[3];
   const at = (u, v) => a[(Math.floor(v * H) * W + Math.floor(u * W)) * 4 + 3];
-  assert.ok(at(0.5, BODY_SHADOW.feetV) > 200, 'the feet\'s contact is dark');
+  // (second audit: no box and no cut-off head) v of a height above the feet, 0..1 of the body
+  const up = (h) => BODY_SHADOW.feetV - h * (BODY_SHADOW.feetV - BODY_SHADOW.headV);
+  const wide = (h) => {
+    let n = 0;
+    for (let i = 0; i < W; i++) if (at((i + 0.5) / W, up(h)) > 80) n++;
+    return (n / W) * BODY_SHADOW.width;
+  };
+  assert.ok(at(0.42, BODY_SHADOW.feetV) > 120, 'the feet\'s contact is dark');
+  assert.ok(wide(0.93) > 0.12 && wide(0.93) < 0.3, `a head ${wide(0.93)} m wide`);
+  assert.ok(wide(0.77) > wide(0.62) * 1.05 && wide(0.77) > wide(0.93) * 1.6, 'shoulders over a waist, wider than the head');
+  for (let h = 0.3; h < 0.76; h += 0.02) assert.ok(Math.abs(wide(h + 0.02) - wide(h)) < 0.05, `a ledge at ${h.toFixed(2)}`);
+  for (let i = 0; i < W; i++) assert.ok(at((i + 0.5) / W, 1.5 / H) < 12, 'the head fades out inside the texture, not at its edge');
   assert.ok(at(0.5, BODY_SHADOW.feetV * 0.45) > 60, 'the torso');
-  assert.ok(at(0.5, BODY_SHADOW.feetV * 0.07) > 40, 'the head');
   assert.ok(at(0.06, BODY_SHADOW.feetV * 0.45) < 10, 'narrower than the quad');
   for (let j = 0; j < H; j++) assert.equal(a[(j * W) * 4 + 3], 0, 'border clear');
   // a long blob (the presenter's / castPlayerShadow's) draws the silhouette; a round one the blob
@@ -163,9 +173,11 @@ test('shadows: a sun shadow is a standing player\'s silhouette, its feet where t
   assert.equal(Q.region[0], SREGION.body);
   // the feet: len / 2 behind the quad's centre; their v there is feetV
   const zf = -(len / 2) / (across + len);
-  const v0 = Q.uv[1] * SHADOW_ATLAS.height; // corner 0 (z = -0.5)
-  const v2 = Q.uv[5] * SHADOW_ATLAS.height; // corner 2 (z = +0.5)
-  const vAt = (z) => v0 + ((z + 0.5) * (v2 - v0));
+  const v0 = Q.uv[1] * SHADOW_ATLAS.height; // corner 0 (the quad is cut to the silhouette's own length)
+  const v2 = Q.uv[5] * SHADOW_ATLAS.height; // corner 2
+  const z0 = Q.pos[2];
+  const z2 = Q.pos[8];
+  const vAt = (z) => v0 + ((z * (across + len) - z0) / (z2 - z0)) * (v2 - v0);
   assert.ok(Math.abs(vAt(zf) - (SHADOW_ATLAS.body[1] + BODY_SHADOW.feetV * H)) < 1.5, `feet at ${vAt(zf)}`);
   blob.scale.set(0.6, 1, 0.7);
   blob.updateMatrixWorld();
@@ -326,4 +338,122 @@ test('third round: at golden hour the people on the court are in the shade paint
   const at = src.indexOf('if (uTod.y > 0.0 && vSun <= 1.0');
   assert.ok(at > src.indexOf('vSun = clamp(vSun + uRigT[rigK].w'), 'after a running kid\'s own sun');
   assert.ok(at < src.indexOf('shader.fragmentShader', at), 'in the vertex shader');
+});
+
+// ------------------------------------------------------------ the second blind audit (venue pass 5)
+
+const Lstar = (hex) => {
+  const c = new THREE.Color(hex);
+  const y = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  return y > 0.008856 ? 116 * Math.cbrt(y) - 16 : 903.3 * y;
+};
+
+test('second audit: every opponent is somebody (cast.js): fixed looks, women and men, shirts that read on every windscreen and are never the ball', async () => {
+  const { CAST, castKit } = await import('../src/character/cast.js');
+  const all = Object.values(CAST);
+  assert.ok(all.length >= 40 && all.filter((k) => k.build.woman).length >= 12);
+  assert.ok(new Set(all.map((k) => k.skin)).size >= 6 && new Set(all.map((k) => k.hair)).size >= 6);
+  // the four levels' opponents and the exhibition's two differ in more than the shirt
+  const named = ['Pemberton', 'Adeyemi', 'Moretti', 'Sandoval', 'Okafor', 'Halvorsen'].map(castKit);
+  for (let i = 0; i < named.length; i++)
+    for (let j = 0; j < i; j++) {
+      const a = named[i];
+      const b = named[j];
+      const n = [a.shirt !== b.shirt, a.skin !== b.skin, a.hair !== b.hair, a.look.hair !== b.look.hair, a.look.headwear !== b.look.headwear, a.build.height !== b.build.height, a.racket !== b.racket].filter(Boolean).length;
+      assert.ok(n >= 4, `${a.name} / ${b.name}: ${n} differences`);
+    }
+  for (const k of all) {
+    assert.ok(k.build.height >= 0.95 && k.build.height <= 1.05, `${k.name}: ${k.build.height}`);
+    // (the darkest of the windscreens' own colour is L* 13-20: hard navy, clay and grass green)
+    assert.ok(Lstar(k.shirt) > 45, `${k.name}: shirt L* ${Lstar(k.shirt)}`);
+    const hsl = new THREE.Color(k.shirt).getHSL({});
+    assert.ok(!(hsl.s > 0.5 && hsl.h > 0.13 && hsl.h < 0.3), `${k.name}: the ball's yellow`);
+  }
+});
+
+test('second audit: every body of the cast is finite, one material key, at most 16k triangles with its racket', async () => {
+  const { CAST } = await import('../src/character/cast.js');
+  const { buildBody, buildRacket } = await import('../src/character/bodyMesh.js');
+  for (const k of Object.values(CAST)) {
+    const b = buildBody(k);
+    let tris = b.triangles;
+    buildRacket(k).traverse((o) => o.geometry && (tris += (o.geometry.index || o.geometry.attributes.position).count / 3));
+    assert.ok(tris <= 16000, `${k.name}: ${tris}`);
+    assert.equal(b.material.customProgramCacheKey(), 'tvr-body-shade-1', k.name);
+    for (const a of ['position', 'normal', 'color']) assert.ok(b.geometry.attributes[a].array.every(Number.isFinite), `${k.name} ${a}`);
+    b.geometry.dispose();
+  }
+});
+
+test('second audit: a taller or a shorter player meets the ball as exactly as the rig itself, over a match\'s strokes', async () => {
+  const { PlayerBody } = await import('../src/character/playerBody.js');
+  const { TennisGame } = await import('../src/game/game.js');
+  const heights = [1, 0.95, 1.05];
+  const g = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'pro', nearSkill: 'pro', surface: 'clay', seed: 7 });
+  const bodies = heights.map((height) => new PlayerBody({ handed: 'right', colors: { build: { height } } }));
+  const v = new THREE.Vector3();
+  let n = 0;
+  for (let i = 0; i < 90 * 130; i++) {
+    g.step(1 / 90, null);
+    for (const b of bodies) b.update(1 / 90, g.far.pose);
+    for (const e of g.events)
+      if (e.type === 'hit' && e.by === 'far') {
+        n++;
+        bodies.forEach((b, k) => assert.ok(b.racketHead(v).distanceTo(e.position) < 0.002, `height ${heights[k]}: ${(b.racketHead(v).distanceTo(e.position) * 1000).toFixed(1)} mm`));
+      }
+    g.events.length = 0;
+  }
+  assert.ok(n >= 8, `${n} contacts`);
+});
+
+test('second audit: the arms\' shadows: a limb\'s bar falls where the sun puts it, fades over the trunk\'s own shadow, none at night', async () => {
+  const { castPlayerShadow, DAY_CAST: CAST_DAY, LIMB, limbShadowAlpha } = await import('../src/world/playerShadow.js');
+  const { buildShadow } = await import('../src/character/bodyMesh.js');
+  const a = limbShadowAlpha();
+  const W = SHADOW_ATLAS.limb[2];
+  const H = SHADOW_ATLAS.limb[3];
+  for (let i = 0; i < W; i++) assert.ok(a[i * 4 + 3] === 0 && a[((H - 1) * W + i) * 4 + 3] === 0, 'a clear border');
+  for (let j = 0; j < H; j++) assert.ok(a[j * W * 4 + 3] === 0 && a[(j * W + W - 1) * 4 + 3] === 0, 'a clear border');
+  const sh = buildShadow();
+  sh.position.set(-2, 0, 6);
+  sh.material.opacity = 0.42;
+  castPlayerShadow(sh, CAST_DAY);
+  const Q = new ShadowQuads(sh.material.map, 2);
+  const D = CAST_DAY;
+  // an arm held out across the sun, a metre from the body
+  Q.seg.set([-2 + D.dir[1] * 0.4, 1.4, 6 - D.dir[0] * 0.4, -2 + D.dir[1] * 1, 1.2, 6 - D.dir[0] * 1]);
+  Q.setLimb(0, sh, D);
+  assert.equal(Q.region[0], SREGION.limb);
+  const cx = (Q.pos[0] + Q.pos[3] + Q.pos[6] + Q.pos[9]) / 4;
+  assert.ok(Math.abs(cx - (-2 + D.dir[1] * 0.7 + D.dir[0] * D.perM * 1.3)) < 1e-3, `centre ${cx}`);
+  assert.ok(Q.alpha[0] > 0.3, `${Q.alpha[0]}`);
+  // the same arm in front of the chest: the trunk's shadow has the place already
+  Q.seg.set([-2, 1.35, 6, -2, 1.0, 6]);
+  Q.setLimb(1, sh, D);
+  assert.ok(Q.alpha[1] < Q.alpha[0] * 0.3, `${Q.alpha[1]}`);
+  Q.setLimb(1, sh, SESSIONS.night.shadow);
+  assert.equal(Q.alpha[1], 0, 'under the floodlights: the four-lobed blob only');
+  assert.ok(LIMB.half < 0.06);
+});
+
+test('second audit: the far stand is the full one, the golden horizon warm, no painted clock, the first score on the boards before the first picture', async () => {
+  const { END_FILL } = await import('../src/world/crowd.js');
+  assert.ok(END_FILL.far >= 0.9 && END_FILL.near < 0.5);
+  const sky = createSky({ quality: 'high', sunDir: { x: 0.5, y: 0.7, z: 0.3 } });
+  sky.setSession(SESSIONS.golden.sky, SESSIONS.golden.light.sunDir);
+  const d = sky.uniforms.uDome.value;
+  assert.ok(d.r > d.g && d.g > 0 && d.b < 0, 'the glow adds red and takes blue');
+  const z = sky.uniforms.uZenith.value;
+  const h = sky.uniforms.uHorizon.value;
+  for (let e = 0.1; e <= 1; e += 0.05) { // (lower down the stands hide the sky)
+    const m = Math.pow(e, 0.42);
+    assert.ok(h.b + (z.b - h.b) * m + d.b * Math.exp(-5 * e) > 0.02, `blue left at ${e}`);
+  }
+  sky.setSession(SESSIONS.night.sky, SESSIONS.night.light.sunDir);
+  assert.equal(d.getHex(), SESSIONS.night.sky.dome, 'night keeps its own');
+  const fs = await import('node:fs');
+  assert.ok(!/LOCAL TIME|'16'/.test(fs.readFileSync(new URL('../src/world/branding.js', import.meta.url), 'utf8')));
+  const src = fs.readFileSync(new URL('../src/game/presenter.js', import.meta.url), 'utf8');
+  const at = src.indexOf('  setGame(game) {');
+  assert.ok(src.slice(at, at + 2600).includes('this.scoreboard.draw();'));
 });

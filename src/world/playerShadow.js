@@ -81,7 +81,9 @@ export function castPlayerShadow(sh, cast, tall = 1.75) {
     // golden hour: in the stands' shade only the sky's soft blob under the feet
     const lit = cast.plane[2] > 0 ? planeLit(sh.position.x, 0, sh.position.z, cast.plane, 0.6) : cast.day ? courtSun(sh.position.x, sh.position.z) : 1;
     const len = tall * cast.perM * lit;
-    const across = Math.max(0.42, Math.min(sh.scale.x, sh.scale.z) * 0.9);
+    // (in the sun as wide as the silhouette is drawn, in the shade the blob's own)
+    const blob = Math.max(0.42, Math.min(sh.scale.x, sh.scale.z) * 0.9);
+    const across = blob + ((BODY_SHADOW.width * tall) / 1.75 - blob) * lit;
     sh.position.x += cast.dir[0] * len * 0.5;
     sh.position.z += cast.dir[1] * len * 0.5;
     sh.rotation.set(0, Math.atan2(cast.dir[0], cast.dir[1]), 0);
@@ -293,36 +295,66 @@ const NIGHT_DOWN = Object.freeze([0, 1, 0]);
 // (Polish pass 2) A fourth region, 64 x 128: a standing player's silhouette
 // (bodyShadowAlpha) for a sun shadow, which a stretched blob only suggested:
 // the feet's dark contact, the legs, the torso, the head at the far end,
-// softer the farther from the feet (the penumbra). The atlas is 192 x 128.
-export const SHADOW_ATLAS = Object.freeze({ size: 192, height: 128, racket: Object.freeze([0, 0, 64, 128]), blob: Object.freeze([64, 0, 64, 64]), cross: Object.freeze([64, 64, 64, 64]), body: Object.freeze([128, 0, 64, 128]) });
-const REGIONS = [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross, SHADOW_ATLAS.body];
-export const REGION = Object.freeze({ racket: 0, blob: 1, cross: 2, body: 3 });
-// the silhouette's feet in the region (texture v: the head at 0) and the
-// stretch (length / width) above which a blob is drawn as the silhouette
-export const BODY_SHADOW = Object.freeze({ feetV: 0.86, minStretch: 1.6 });
+// softer the farther from the feet (the penumbra). (Venue pass 5) And a fifth,
+// 64 x 128: a limb's soft bar, for the arms. The atlas is 256 x 128.
+export const SHADOW_ATLAS = Object.freeze({ size: 256, height: 128, racket: Object.freeze([0, 0, 64, 128]), blob: Object.freeze([64, 0, 64, 64]), cross: Object.freeze([64, 64, 64, 64]), body: Object.freeze([128, 0, 64, 128]), limb: Object.freeze([192, 0, 64, 128]) });
+const REGIONS = [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross, SHADOW_ATLAS.body, SHADOW_ATLAS.limb];
+export const REGION = Object.freeze({ racket: 0, blob: 1, cross: 2, body: 3, limb: 4 });
+// the silhouette's feet and the top of its head in the region (texture v, the
+// head's end at 0, clear margins past both), the width it is drawn across (m,
+// of a 1.75 m body) and the stretch (length / width) above which a blob is
+// drawn as the silhouette
+export const BODY_SHADOW = Object.freeze({ feetV: 0.86, headV: 0.1, width: 0.92, minStretch: 1.6 });
 const BW = 64;
 const BH = 128;
+// A standing body's outline as the sun draws it on the court (venue pass 5:
+// it was a box with a square head): [height 0..1, half-width m], one smooth
+// curve from the ankles over hips, waist and shoulders into the neck, a gap
+// between the legs that closes at the crotch, and the head, softer the
+// farther from the feet (the penumbra).
+const OUTLINE = [
+  [0, 0.15],
+  [0.1, 0.15],
+  [0.28, 0.165],
+  [0.42, 0.178],
+  [0.52, 0.176],
+  [0.61, 0.165],
+  [0.71, 0.186],
+  [0.785, 0.212],
+  [0.815, 0.19],
+  [0.845, 0.1],
+  [0.87, 0.062],
+  [1, 0.05],
+];
 export function bodyShadowAlpha() {
   const data = new Uint8Array(BW * BH * 4);
   const g = (x, s) => Math.exp(-(x * x) / (2 * s * s));
-  const F = BODY_SHADOW.feetV;
+  const { feetV: F, headV: T, width } = BODY_SHADOW;
+  const half = (h) => {
+    let i = 0;
+    while (i < OUTLINE.length - 2 && OUTLINE[i + 1][0] < h) i++;
+    const [h0, w0] = OUTLINE[i];
+    const [h1, w1] = OUTLINE[i + 1];
+    const u = Math.max(0, Math.min(1, (h - h0) / (h1 - h0)));
+    return w0 + (w1 - w0) * u * u * (3 - 2 * u);
+  };
   for (let j = 0; j < BH; j++) {
     const v = (j + 0.5) / BH;
-    const t = (F - v) / F; // 0 at the feet .. 1 at the head's end
+    const h = (F - v) / (F - T); // 0 at the feet .. 1 at the top of the head
     for (let i = 0; i < BW; i++) {
-      const u = (i + 0.5) / BW - 0.5;
-      const soft = 0.018 + 0.04 * Math.max(0, t);
+      const x = Math.abs((i + 0.5) / BW - 0.5) * width; // m
+      const soft = 0.012 + 0.03 * Math.max(0, h);
       // the feet's contact
-      let a = 0.95 * g(u, 0.11) * g(v - F, 0.035);
-      if (t > -0.02 && t < 1.04) {
-        // legs (two, a little apart, joining at the hips), the torso (narrow at the waist), the head
-        const lx = 0.045 + 0.035 * Math.max(0, 1 - t / 0.47);
-        const legs = t < 0.47 ? Math.max(g(Math.max(0, Math.abs(u - lx) - 0.035), soft), g(Math.max(0, Math.abs(u + lx) - 0.035), soft)) : 0;
-        const tw = t < 0.47 ? 0 : t < 0.58 ? 0.12 + (t - 0.47) * 0.4 : t < 0.8 ? 0.165 : 0.165 - (t - 0.8) * 1.2;
-        const torso = t >= 0.47 && t < 0.86 ? g(Math.max(0, Math.abs(u) - tw), soft) : 0;
-        const hr = Math.hypot(u / 0.08, (t - 0.935) / 0.065);
-        const head = hr < 1 ? 1 : g(hr - 1, 0.25 + 4 * soft);
-        a = Math.max(a, 0.78 * Math.max(legs, torso, Math.min(1, head)) * (1 - 0.25 * Math.max(0, t)));
+      let a = 0.95 * g(x, 0.1) * g(v - F, 0.035);
+      if (h > -0.05) {
+        const gap = 0.062 * (1 - Math.min(1, Math.max(0, h) / 0.45));
+        const across = h < 0.88 ? Math.max(0, x - half(h), gap - x) : 9;
+        const along = h < 0 ? -h * 1.75 : 0;
+        const trunk = g(Math.hypot(across, along), soft) * (h > 0.845 ? 1 - smooth01((h - 0.845) / 0.035) : 1);
+        // (an ellipse 0.17 x 0.25 m, its edge as soft as the shoulders')
+        const r = Math.hypot(x / 0.088, ((h - 0.928) * 1.75) / 0.122);
+        const head = r < 0.9 ? 1 : g((r - 0.9) * 0.1, soft);
+        a = Math.max(a, 0.78 * Math.max(trunk, head) * (1 - 0.22 * Math.max(0, h)));
       }
       const k = (j * BW + i) * 4;
       data[k + 3] = Math.round(255 * Math.min(1, a));
@@ -331,6 +363,23 @@ export function bodyShadowAlpha() {
   // the region's border clear (no bleed into its neighbours at any mip)
   for (let j = 0; j < BH; j++) for (const i of [0, BW - 1]) data[(j * BW + i) * 4 + 3] = 0;
   for (let i = 0; i < BW; i++) for (const j of [0, BH - 1]) data[(j * BW + i) * 4 + 3] = 0;
+  return data;
+}
+// A limb's shadow (REGION.limb): a soft bar down the region, its joint end
+// fading in (it lies over the shoulder's or the other half's shadow there).
+// Drawn LIMB.width m across, `cap` m past both ends.
+export const LIMB = Object.freeze({ width: 0.24, half: 0.04, cap: 0.09, shoulderY: 1.42, shoulderX: 0.17, trunk: 0.12 });
+export function limbShadowAlpha() {
+  const data = new Uint8Array(BW * BH * 4);
+  for (let j = 1; j < BH - 1; j++) {
+    const v = (j + 0.5) / BH;
+    const ends = smooth01((v - 0.02) / 0.3) * smooth01((0.98 - v) / 0.24);
+    for (let i = 1; i < BW - 1; i++) {
+      const x = Math.abs((i + 0.5) / BW - 0.5) * LIMB.width;
+      const d = Math.max(0, x - (LIMB.half - 0.01 * v) * Math.sqrt(ends)); // (round ends)
+      data[(j * BW + i) * 4 + 3] = Math.round(255 * 0.64 * ends * Math.exp(-(d * d) / (2 * 0.02 * 0.02)));
+    }
+  }
   return data;
 }
 // unit quads: the blob's plane is the court's (x, z), the racket's its own (x, y); corners in PlaneGeometry's order
@@ -350,6 +399,7 @@ export function shadowAtlas(blob) {
     for (let y = 0; y < h; y++) data.set(src.subarray(y * w * 4, (y + 1) * w * 4), ((y0 + y) * S + x0) * 4);
   };
   put(bodyShadowAlpha(), BW, BH, SHADOW_ATLAS.body);
+  put(limbShadowAlpha(), BW, BH, SHADOW_ATLAS.limb);
   put(racketShadowAlpha(), RW, RH, SHADOW_ATLAS.racket);
   put(blob.image.data, blob.image.width, blob.image.height, SHADOW_ATLAS.blob);
   const cross = crossShadowTexture();
@@ -421,6 +471,8 @@ export class ShadowQuads {
     this.region = new Int8Array(n).fill(-1);
     this.alpha = new Float32Array(n);
     this._a = new Float64Array(2); // the strength handed to _set, the silhouette's feet (no double crosses a call: V8 boxes it)
+    this.seg = new Float64Array(6); // a limb's two ends (world), for setLimb
+    this._m = new THREE.Matrix4();
     const m = shadowMaterial(shadowAtlas(blob), 1, true);
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.name = 'shadows';
@@ -445,10 +497,22 @@ export class ShadowQuads {
       }
       return;
     }
+    // the silhouette: its feet where the body stands (this._a[1], z in the
+    // quad), its head's top where the sun puts it (as far past the middle),
+    // and the quad only as long as the region, so nothing is stretched or cut
+    let z0 = -0.5;
+    let z1 = 0.5;
+    let kz = 0;
+    if (r === REGION.body) {
+      const zf = this._a[1];
+      kz = (BODY_SHADOW.feetV - BODY_SHADOW.headV) / (-2 * zf);
+      z1 = zf + BODY_SHADOW.feetV / kz;
+      z0 = zf - (1 - BODY_SHADOW.feetV) / kz;
+    }
     for (let k = 0; k < 4; k++) {
       const x = corners[k * 3];
       const y = corners[k * 3 + 1];
-      const z = corners[k * 3 + 2];
+      const z = kz > 0 ? (k < 2 ? z0 : z1) : corners[k * 3 + 2];
       const o = q * 12 + k * 3;
       P[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
       P[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
@@ -456,20 +520,7 @@ export class ShadowQuads {
       this.col[q * 16 + k * 4 + 3] = a;
     }
     this.alpha[q] = a;
-    if (r === REGION.body) {
-      // the silhouette's feet where the body stands: v from the feet's place in the quad (this._a[1])
-      const [x0, y0, w, h] = REGIONS[r];
-      const zf = this._a[1];
-      const kz = BODY_SHADOW.feetV / (0.5 - zf);
-      for (let k = 0; k < 4; k++) {
-        const z = k < 2 ? -0.5 : 0.5;
-        const v = Math.min(0.99, Math.max(0.01, BODY_SHADOW.feetV - (z - zf) * kz));
-        this.uv[q * 8 + k * 2] = (x0 + CORNER_UV[k * 2] * w) / SHADOW_ATLAS.size;
-        this.uv[q * 8 + k * 2 + 1] = (y0 + v * h) / SHADOW_ATLAS.height;
-      }
-      this.region[q] = r;
-      this.mesh.geometry.attributes.uv.needsUpdate = true;
-    } else if (this.region[q] !== r) {
+    if (this.region[q] !== r) {
       this.region[q] = r;
       const [x0, y0, w, h] = REGIONS[r];
       for (let k = 0; k < 4; k++) {
@@ -495,6 +546,49 @@ export class ShadowQuads {
       this._a[1] = -(0.5 * (sh.scale.z - sh.scale.x)) / sh.scale.z;
     }
     this._set(q, visible && sh ? sh.matrixWorld.elements : null, QUAD_XZ, r);
+  }
+
+  // A limb between this.seg's two ends (world x, y, z each), as the sun `cast`
+  // puts it on the court, as strong as its body's shadow `sh` is there (none
+  // in the shade, under the floodlights or in a round blob).
+  setLimb(q, sh, cast, k = 1, thick = 1) {
+    const lit = cast.cross ? 0 : (sh.scale.z - sh.scale.x) / (1.6 * cast.perM);
+    this._a[0] = lit > 0.05 ? sh.material.opacity * (lit < 1 ? lit : 1) * k : 0;
+    const g = this.seg;
+    const dx = cast.dir[0] * cast.perM;
+    const dz = cast.dir[1] * cast.perM;
+    const ax = g[0] + dx * g[1];
+    const az = g[2] + dz * g[1];
+    const bx = g[3] + dx * g[4];
+    const bz = g[5] + dz * g[4];
+    const l = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+    const ux = l > 1e-4 ? (bx - ax) / l : cast.dir[0];
+    const uz = l > 1e-4 ? (bz - az) / l : cast.dir[1];
+    const L = l + 2 * LIMB.cap;
+    // A limb in front of the trunk casts its shadow into the trunk's: drawn over it the place would be
+    // twice as dark, a box on the back. The share of it (at three places) over the trunk fades it.
+    const back = (sh.scale.z - sh.scale.x) * 0.5; // (the feet: half the cast back from the quad's middle)
+    let over = 0;
+    for (let i = 0; i < 3; i++) {
+      const t = 0.2 + 0.3 * i;
+      const x = ax + (bx - ax) * t - sh.position.x + cast.dir[0] * back;
+      const z = az + (bz - az) * t - sh.position.z + cast.dir[1] * back;
+      const side = Math.abs(x * cast.dir[1] - z * cast.dir[0]);
+      const up = (x * cast.dir[0] + z * cast.dir[1]) / cast.perM;
+      over += (1 - smooth01((side - LIMB.trunk) / 0.14)) * (1 - smooth01((up - 1.45) / 0.2));
+    }
+    this._a[0] *= 1 - 0.9 * (over / 3);
+    const e = this._m.elements;
+    e[0] = -uz * LIMB.width * thick;
+    e[2] = ux * LIMB.width * thick;
+    e[4] = 0;
+    e[5] = 1;
+    e[8] = -ux * L; // (v grows toward -z: the joint's end first)
+    e[10] = -uz * L;
+    e[12] = (ax + bx) / 2;
+    e[13] = 0.004;
+    e[14] = (az + bz) / 2;
+    this._set(q, e, QUAD_XZ, REGION.limb);
   }
 
   // The racket's shadow mesh (createRacketShadow's: racketShadowPose wrote its matrix).

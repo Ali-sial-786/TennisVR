@@ -229,7 +229,7 @@ function hairline(a) {
 // The ponytail's bone (one past the solver's): its rest is the tail's pivot
 // in the head's frame (bodyMesh restMatrix), PlayerBody writes it each frame.
 export const TAIL_BONE = BONE_COUNT;
-export const HAIR_STYLES = Object.freeze(['crop', 'quiff', 'curly', 'ponytail', 'buzz']);
+export const HAIR_STYLES = Object.freeze(['crop', 'quiff', 'curly', 'ponytail', 'buzz', 'bun']);
 export const HEADWEAR = Object.freeze(['cap', 'visor', 'headband', 'none']);
 export const LOOKS = Object.freeze([
   Object.freeze({ hair: 'crop', headwear: 'cap', beard: 0.25 }),
@@ -268,6 +268,7 @@ function hairDepth(style, y, a) {
       // (review: closer to the head: a headband sits on it, not on a cushion)
       return 0.0075 + 0.0035 * top + 0.0022 * Math.sin(a * 9 + y * 70) * Math.sin(y * 110 - a * 4);
     case 'ponytail':
+    case 'bun':
       return 0.0045 + 0.0025 * top;
     case 'buzz':
       return 0;
@@ -298,15 +299,19 @@ export function head(B, colors) {
   // --- neck: thick, flattened a little front to back, flaring into the
   // trapezius at the base, darker under the jaw
   B.m = MAT.skin;
-  capsule(B, BONE.neck, 0.1 * k, 0.061 * k, 0.05 * k, [[0.025 * k, 0.058 * k, skin], [0.06 * k, 0.053 * k, skin]], skin, 14, 2, {
+  const nk = colors.build.neck * k;
+  const jaw = colors.build.jaw;
+  capsule(B, BONE.neck, 0.1 * k, 0.061 * nk, 0.05 * nk, [[0.025 * k, 0.058 * nk, skin], [0.06 * k, 0.053 * nk, skin]], skin, 14, 2, {
     sz: 0.9,
     tone: 0.1,
-    colorFn: (R, th) => (R.y > 0.06 * k && Math.sin(th) > 0.2 ? tmp.copy(skin).multiplyScalar(0.84).clone() : R.color),
+    // (venue pass 5: the head's own shade on the throat, deepest under the jaw and all round it)
+    colorFn: (R, th) => tmp.copy(R.color).multiplyScalar(1 - (0.2 + 0.16 * smoothstep(-0.4, 0.5, Math.sin(th))) * smoothstep(0.02 * k, 0.07 * k, R.y)).clone(),
   });
 
   // --- the head surface
-  const lips = skin.clone().lerp(new THREE.Color(0x923431), 0.64).multiplyScalar(0.78);
+  const lips = skin.clone().lerp(new THREE.Color(colors.build.woman ? 0xa83038 : 0x923431), 0.64).multiplyScalar(colors.build.woman ? 0.86 : 0.78);
   const socketCol = skin.clone().lerp(new THREE.Color(0x3a221c), 0.55).multiplyScalar(0.6);
+  const peakShade = 0.17 + 0.13 * Math.min(1, (skin.r + skin.g + skin.b) / 1.1); // (a dark skin's eyes stay readable under a peak)
   const blush = skin.clone().lerp(new THREE.Color(0xc0463a), 0.3);
   const stubble = skin.clone().lerp(hair, 0.3).multiplyScalar(0.92);
   const scalpHair = hair.clone().lerp(skin, look.hair === 'buzz' ? 0.42 : 0.12);
@@ -331,6 +336,8 @@ export function head(B, colors) {
       const a = colAngle(i);
       for (const key in parts) parts[key] = 0;
       headPoint(y, a, p, parts);
+      // (a finer jaw: narrower toward the chin)
+      if (jaw !== 1) p.x *= 1 - (1 - jaw) * smoothstep(0.085, 0.03, p.y / k);
       const c = tmp.copy(skin);
       const ax = Math.abs(p.x);
       const front = smoothstep(0.2, 0.6, Math.cos(a));
@@ -345,6 +352,8 @@ export function head(B, colors) {
       if (parts.line) c.multiplyScalar(1 - 0.85 * parts.line * front);
       // under the nose, the jaw's underside, the back of the jaw
       c.multiplyScalar(1 - 0.12 * bell(ax / 0.014) * bell((y - 0.045) / 0.004) * front);
+      // the headwear's shade on the brow and the eyes (a peak's reaches the cheekbones)
+      if (look.headwear === 'cap' || look.headwear === 'visor') c.multiplyScalar(1 - peakShade * smoothstep(0.078, 0.122, y) * smoothstep(-0.1, 0.45, Math.cos(a)));
       // scalp under the hair
       const hf = scalpFade(y, a);
       if (hf > 0) c.lerp(scalpHair, hf);
@@ -388,7 +397,7 @@ export function head(B, colors) {
   B.shade(headFrom, B.count, (v) => {
     const ny = B.nrm[v * 3 + 1];
     const y = B.pos[v * 3 + 1];
-    return y < 0.06 ? 1 - 0.22 * smoothstep(0.15, 0.85, -ny) : 1;
+    return y < 0.06 ? 1 - 0.36 * smoothstep(0.1, 0.85, -ny) : 1;
   });
 
   // --- eyes and brows
@@ -406,7 +415,7 @@ export function head(B, colors) {
       (i, j) => {
         const u = i / 8; // 0 by the nose .. 1 at the temple
         const x = sx * (0.0135 + 0.0355 * u) * k;
-        const thick = 0.0052 * (0.72 + 0.5 * bell((u - 0.3) / 0.6)) * (1 - 0.72 * smoothstep(0.55, 1, u));
+        const thick = (colors.build.woman ? 0.0036 : 0.0052) * (0.72 + 0.5 * bell((u - 0.3) / 0.6)) * (1 - 0.72 * smoothstep(0.55, 1, u));
         const y = (0.1142 + 0.0042 * bell((u - 0.58) / 0.75) - 0.0042 * smoothstep(0.7, 1, u) + (j - 1) * thick) * k;
         p.set(x, y, surfaceZ(x, y) + (j === 1 ? 0.0026 : 0.0004));
         return { p: p.clone(), c: browCol };
@@ -476,12 +485,19 @@ export function head(B, colors) {
       tail.push(P0.clone().add(new THREE.Vector3(0, -0.06, -0.026)));
       tail.push(P0.clone().add(new THREE.Vector3(0, -0.11, -0.022)));
       tail.push(P0.clone().add(new THREE.Vector3(0, -0.15, -0.012)));
+      if (colors.build.woman) for (let i = 1; i < tail.length; i++) tail[i].y -= 0.016 * i; // (longer)
       // (on its own bone, TAIL_BONE, pivoting at the band: PlayerBody lets
       // it lag behind the head's turns)
-      hairTube(B, TAIL_BONE, tail, [0.011, 0.0135, 0.0125, 0.009, 0.0045], hair, 9);
+      hairTube(B, TAIL_BONE, tail, colors.build.woman ? [0.0115, 0.0155, 0.0155, 0.012, 0.0045] : [0.011, 0.0135, 0.0125, 0.009, 0.0045], hair, 9);
       tailPivot = P0.clone().add(new THREE.Vector3(0, -0.008, -0.01));
       // the band holding it
       blob(B, H, P0.clone().add(new THREE.Vector3(0, -0.01, -0.01)), [0.0125, 0.0125, 0.007], new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.9), colors.cap, 10, 4);
+    } else if (style === 'bun') {
+      // tied up at the back of the crown, clear of a cap's strap
+      const P0 = headPoint(0.142, Math.PI, new THREE.Vector3());
+      const q0 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.5);
+      blob(B, H, P0.clone().add(new THREE.Vector3(0, -0.004, -0.021)), [0.0265, 0.0245, 0.022], q0, hair, 9, 6, (d) => tmp.copy(hair).multiplyScalar(0.94 + 0.12 * Math.sin(7 * Math.atan2(d.y, d.x) + 5 * d.z)).clone());
+      blob(B, H, P0.clone().add(new THREE.Vector3(0, -0.002, -0.004)), [0.016, 0.016, 0.008], q0, colors.cap, 10, 4);
     }
   }
 
@@ -817,7 +833,7 @@ function cap(B, colors, style) {
   const logo = colors.capLogo;
   const p = new THREE.Vector3();
   const n = new THREE.Vector3();
-  const rows = 10;
+  const rows = 6;
   const c = new THREE.Color();
   B.m = MAT.fabric;
   const v0 = B.count;

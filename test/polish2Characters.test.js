@@ -12,7 +12,7 @@ import { SPLIT } from '../src/character/locomotion.js';
 import { BODY, strokeStart, strokeEnd, contactPointFor, forwardOf } from '../src/character/strokeSpec.js';
 import { DEJECTED_VAR } from '../src/character/poses.js';
 import { BONE, DIM } from '../src/character/skeleton.js';
-import { KITS, STAR_KIT } from '../src/game/tournament.js';
+import { CAST, castKit } from '../src/character/cast.js';
 import { FAR_KIT, NEAR_KIT } from '../src/game/presenter.js';
 import { TennisGame } from '../src/game/game.js';
 import { NEAR } from '../src/core/constants.js';
@@ -27,11 +27,13 @@ test('looks: every cut and headwear builds a closed, finite head; the house kits
     }
   const key = (l) => `${l.hair}/${l.headwear}`;
   const far = lookFor(FAR_KIT);
-  assert.equal(key(far), 'crop/cap', 'the far CPU keeps its cap');
+  assert.equal(key(far), 'buzz/cap', 'the far CPU keeps its cap');
   assert.notEqual(key(lookFor(NEAR_KIT)), key(far));
-  const entrants = KITS.map((k) => key(lookFor({ ...FAR_KIT, ...k })));
-  assert.equal(new Set(entrants).size, KITS.length, `entrants share a look: ${entrants}`);
-  assert.equal(key(lookFor({ ...FAR_KIT, ...STAR_KIT })), key(far));
+  // (second audit: src/character/cast.js) every surname its own person: no two share hair, headwear and shirt
+  const who = Object.values(CAST).map((k) => `${key(lookFor(k))}/${k.shirt}/${k.build.woman}`);
+  assert.equal(new Set(who).size, who.length, `two share a look: ${who.filter((w, i) => who.indexOf(w) !== i)}`);
+  assert.equal(castKit('OKAFOR'), castKit('Okafor'), 'by surname, whatever its case');
+  assert.equal(castKit('Nobody'), castKit('nobody'), 'a stranger is always the same stranger');
   assert.ok(LOOKS.length >= 8);
 });
 

@@ -8,7 +8,7 @@
 //          the court has. Per pixel a clamp and a multiply, no branch.
 //   rim    (bodies only, not your own hands) a fresnel sky rim:
 //          pow(1 - N.V, 3) x RIM.gain x the hemisphere's sky colour, more from
-//          above than below, x RIM.night at night (a floodlit backlight);
+//          above than below, x RIM.night at night (the banks behind them);
 //          it separates the far player's dark kit and hair from the navy
 //          windscreen behind them at 24 m. Additive light, not albedo: dark
 //          shorts get it too.
@@ -18,7 +18,12 @@ import { TOD_UNIFORMS } from '../world/todUniforms.js';
 import { SHADOW_LEVEL } from '../world/sunlight.js';
 import { NEAR_SUN } from './sunLine.js';
 
-export const RIM = Object.freeze({ gain: 0.35, power: 3, night: 0.5, below: 0.55 });
+export const RIM = Object.freeze({ gain: 0.35, power: 3, night: 1.15, below: 0.55 });
+// Under the floodlights the players take this much more of the direct light
+// than the court does (venue pass 5: a show court's banks are aimed at them;
+// at the court's own level a red shirt fell from 222 by day to 109).
+export const NIGHT_KEY_GAIN = 1.85;
+export const NIGHT_FILL_GAIN = 1.3; // ... and of the light from everywhere else: four banks, no black side
 
 // A 4 x 4 ordered dither on the screen (round 8: the forearm's fade, the far
 // strings' fill): a fragment is kept when its alpha is over the pixel's
@@ -42,9 +47,10 @@ uniform vec4 uTod;
 varying float vSunLine;`;
 // after lights_fragment_end: the direct light in the stands' shade (as much of it as the court there gets)
 export const SHADE_GLSL = /* glsl */ `
-float sunShade = ${SHADOW_LEVEL.toFixed(3)} + ${(1 - SHADOW_LEVEL).toFixed(3)} * clamp( vSunLine, 0.0, 1.0 );
+float sunShade = ( ${SHADOW_LEVEL.toFixed(3)} + ${(1 - SHADOW_LEVEL).toFixed(3)} * clamp( vSunLine, 0.0, 1.0 ) ) * ( 1.0 + ${(NIGHT_KEY_GAIN - 1).toFixed(3)} * uTod.x );
 reflectedLight.directDiffuse *= sunShade;
-reflectedLight.directSpecular *= sunShade;`;
+reflectedLight.directSpecular *= sunShade;
+reflectedLight.indirectDiffuse *= 1.0 + ${(NIGHT_FILL_GAIN - 1).toFixed(3)} * uTod.x;`;
 export const RIM_GLSL = /* glsl */ `
 #if NUM_HEMI_LIGHTS > 0
 {

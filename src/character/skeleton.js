@@ -629,14 +629,26 @@ const HEEL_MAX = 1.15; // rad: most a planted foot rolls up onto its toes
 const HEEL_REACH = 0.85; // rad: toe-off a trailing foot may use instead of the hips dropping
 const HEEL_RATE = 9; // rad/s: fastest the drawn heel lift changes
 const FOOT_DROP = 1.2; // m/s: fastest a foot held up out of reach comes back down
-const FOOT_RISE = 3.0; // m/s: ... and goes up (the stepper picks it up by then; with the heel rolling up on top, under 4 m/s)
+// A leg nears its full stretch softly (second audit: the knee is a sine of
+// how much is left, and the last centimetres of a trailing leg took it 7-12
+// cm in a frame): from LEG_SOFT m short of LEG_FULL the heel comes up, and
+// then the foot, so that hip and ankle only ever close in on it.
+const LEG_SOFT = 0.022;
+const FOOT_RISE = 1.9; // m/s: ... and goes up (the stepper picks it up by then; with the heel rolling up on top, under 4 m/s; a sliding foot under 2)
 // heel lift every supporting foot may use (the owner sets JUMP_HEEL[0]
 // through a jump's leg drive: up onto the toes before take-off)
 export const JUMP_HEEL = new Float64Array(1);
 // SkeletonSolver.legDropInto() writes its result here
 export const LEG_DROP = new Float64Array(1);
 const _feet = [null, null];
-export const PELVIS_VMAX = 1.0; // m/s: default pelvis rate limit (1.1 cm a frame at 90 Hz)
+export const PELVIS_VMAX = 1.07; // m/s: default pelvis rate limit (1.2 cm a frame at 90 Hz)
+// The pelvis follows its height like a weight on legs (second audit: with a
+// speed limit alone it went 0, -1, +1 m/s from one frame to the next, 4-6
+// hitches a second): a damped spring on the target and the target's own
+// speed (smoothed over PELVIS_LEAD s), at most PELVIS_ACC m/s^2.
+export const PELVIS_ACC = 28;
+export const PELVIS_W = 22; // rad/s
+const PELVIS_LEAD = 0.035; // s
 const _qPel = new THREE.Quaternion();
 const _kc = new THREE.Vector3();
 const _ku = new THREE.Vector3();
@@ -696,6 +708,10 @@ export class SkeletonSolver {
     this.pelvisY = DIM.pelvisHeight;
     this.pelvisTarget = DIM.pelvisHeight;
     this.pelvisInit = false;
+    this.pelvisV = 0; // m/s, now
+    this.pelvisTV = 0; // ... the target's, smoothed
+    this.pelvisAcc = PELVIS_ACC; // m/s^2 (the owner raises it for a jump)
+    this.pelvisW = PELVIS_W; // rad/s
     this.pelvisVMax = PELVIS_VMAX;
     this.prepared = false; // preparePelvis ran for this solve
     this.footPitch = [0, 0]; // foot pitch as drawn (heel lifted to reach)
@@ -718,6 +734,8 @@ export class SkeletonSolver {
     this.dt = 1 / 60; // set by the owner before solve(): swivel smoothing
     this.headYaw = 0; // look direction relative to the chest (see solve)
     this.headPitch = 0;
+    this.psiPlan = 0; // rad: the regrip a serve's contact is planned with ...
+    this.psiPull = 0; // ... and the cost per rad the hitting hand is away from it (0: the authored grip is home)
     this.gripHeld = false; // the hitting hand keeps its place on the handle (round a serve's hit: the contact is planned for it)
     this.swinging = false; // a swing is under way (PlayerBody): the hitting elbow may turn fast
     this.offHandQuat0 = new THREE.Quaternion(); // the authored free hand (solve)
@@ -831,15 +849,30 @@ export class SkeletonSolver {
     SkeletonSolver.legDropInto(p, this.ankles, _qPel, support, _feet);
     // (max, not `if (t < F) t = F`: a bare constant as a phi input is boxed)
     const target = Math.max(p.pelvis.y - LEG_DROP[0], PELVIS_FLOOR);
+    const last = this.pelvisTarget;
     this.pelvisTarget = target;
     if (snap || !this.pelvisInit || !(dt > 0)) {
-      if (snap || !this.pelvisInit) this.pelvisY = target;
+      if (snap || !this.pelvisInit) {
+        this.pelvisY = target;
+        this.pelvisV = this.pelvisTV = 0;
+      }
       this.pelvisInit = true;
       return;
     }
-    const lim = this.pelvisVMax * dt;
-    const d = target - this.pelvisY;
-    this.pelvisY += d > lim ? lim : d < -lim ? -lim : d;
+    const m = this.pelvisVMax;
+    let tv = (target - last) / dt;
+    tv = tv > m ? m : tv < -m ? -m : tv;
+    this.pelvisTV += (tv - this.pelvisTV) * (1 - Math.exp(-dt / PELVIS_LEAD));
+    // (the spring's speed for the next step, solved implicitly: steady at
+    // any frame rate)
+    const v0 = this.pelvisV;
+    const w = this.pelvisW;
+    let v = (v0 + dt * (w * w * (target - this.pelvisY) + 2 * w * this.pelvisTV)) / (1 + 2 * w * dt + w * w * dt * dt);
+    const a = this.pelvisAcc * dt;
+    v = v > v0 + a ? v0 + a : v < v0 - a ? v0 - a : v;
+    v = v > m ? m : v < -m ? -m : v;
+    this.pelvisV = v;
+    this.pelvisY += v * dt;
   }
 
   static footQuat(foot, out, pitch = foot.pitch) {
@@ -960,23 +993,27 @@ export class SkeletonSolver {
       let need = foot.pitch;
       const sup = this.support ? this.support[i] : 1;
       vDistance(_hip, a);
+      // (how long the leg is to be: its own length closed in on softly)
+      let len = N[3];
+      const soft = LEG_FULL - LEG_SOFT;
+      if (len > soft) len = soft + LEG_SOFT * (1 - Math.exp((soft - len) / LEG_SOFT));
       // (also a foot about to land: its heel comes up before it touches
       // down, so it lands on its toes instead of the ankle catching up -
       // sliding - after it is planted)
-      if (sup > 0.05 && N[3] > LEG_FULL && need < HEEL_MAX) {
+      if (sup > 0.05 && N[3] > len + 1e-5 && need < HEEL_MAX) {
         _fp.ball.copy(foot.ball);
         _fp.dir.copy(foot.dir);
         _fp.pitch = HEEL_MAX;
         SkeletonSolver.ankleOf(_fp, _ka);
         vDistance(_hip, _ka);
-        if (N[3] <= LEG_FULL) {
+        if (N[3] <= len) {
           let lo = need;
           let hi = _fp.pitch; // = HEEL_MAX (a bare constant as a phi input is boxed)
-          for (let it = 0; it < 7; it++) {
+          for (let it = 0; it < 9; it++) {
             _fp.pitch = (lo + hi) * 0.5;
             SkeletonSolver.ankleOf(_fp, _ka);
             vDistance(_hip, _ka);
-            if (N[3] > LEG_FULL) lo = _fp.pitch;
+            if (N[3] > len) lo = _fp.pitch;
             else hi = _fp.pitch;
           }
           need = hi;
@@ -998,10 +1035,11 @@ export class SkeletonSolver {
         }
       }
       let extra = need - foot.pitch;
+      if (sup < 0.6) extra *= sup / 0.6;
       if (this.dt < 0.5) {
         // clamp(extra, lo, hi), written out
         const lo = this.heelExtra[i] - HEEL_RATE * this.dt;
-        const hi = this.heelExtra[i] + 2.2 * HEEL_RATE * this.dt;
+        const hi = this.heelExtra[i] + 1.5 * HEEL_RATE * this.dt;
         extra = extra < lo ? lo : extra > hi ? hi : extra;
       }
       if (extra < 0) extra = 0;
@@ -1027,11 +1065,11 @@ export class SkeletonSolver {
       _at.copy(a);
       let lift = 0;
       vDistance(_hip, a);
-      if (N[3] > LEG_FULL) {
+      if (N[3] > len + 1e-5) {
         const hx = _hip.x - a.x;
         const hz = _hip.z - a.z;
         const h2 = hx * hx + hz * hz;
-        const r2 = LEG_FULL * LEG_FULL * 0.9999;
+        const r2 = len * len;
         if (h2 < r2) {
           const y = _hip.y - Math.sqrt(r2 - h2) - a.y;
           if (y > 0) lift = y;
@@ -1391,14 +1429,19 @@ export class SkeletonSolver {
     // 1. regrip angle and swivel
     const psi0 = this.psi[i];
     const step = A.w > 0 && !(i === 0 && this.gripHeld) ? Math.min(Math.PI, PSI_RATE * dt) / PSI_N : 0;
-    const home = Math.atan2(Math.sin(psi0), Math.cos(psi0)) > 0 ? -1 : 1; // try toward the authored grip first
+    // (try toward the authored grip first, or the one the contact is planned
+    // with: a serve's arm works with two, half a turn apart, but only one of
+    // them reaches the ball)
+    const plan = i === 0 && this.psiPull > 0 ? this.psiPlan : 0;
+    const pull = i === 0 && this.psiPull > 0 ? this.psiPull : PSI_HOME;
+    const home = Math.atan2(Math.sin(psi0 - plan), Math.cos(psi0 - plan)) > 0 ? -1 : 1;
     let bestCost = Infinity;
     let bestPsi = psi0;
     let bestSw = this.swivel[i];
     for (let k = 0; k <= (step > 0 ? 2 * PSI_N : 0); k++) {
       const d = k === 0 ? 0 : (k & 1 ? home : -home) * Math.ceil(k / 2) * step;
       const cand = psi0 + d;
-      const base = PSI_MOVE * Math.abs(d) + PSI_HOME * Math.abs(Math.atan2(Math.sin(cand), Math.cos(cand)));
+      const base = PSI_MOVE * Math.abs(d) + pull * Math.abs(Math.atan2(Math.sin(cand - plan), Math.cos(cand - plan)));
       if (base >= bestCost) continue;
       _P[14] = cand;
       this.handFor(i, _qc, _tc);
@@ -1419,17 +1462,24 @@ export class SkeletonSolver {
       }
     }
     if (bestCost >= 10 && A.w > 0 && dt > 0 && step > 0) {
-      // stuck outside the range: head for the nearest regrip that works
+      // stuck outside the range: head for the nearest regrip that works (the
+      // one nearest to the planned grip, on the way into a planned contact)
+      const goal = i === 0 && this.psiPull > 0 ? plan - psi0 : 0;
       let bestD = Infinity;
+      let bestG = Infinity;
       for (let k = 1; k < 12; k++) {
         const a = (k * Math.PI) / 6;
         const d = Math.atan2(Math.sin(a), Math.cos(a));
-        if (Math.abs(d) >= bestD) continue;
+        const g = Math.abs(Math.atan2(Math.sin(d - goal), Math.cos(d - goal)));
+        if (g >= bestG) continue;
         _P[14] = psi0 + d;
         this.handFor(i, _qc, _tc);
         vDistance(_tc, shoulder);
         if (N[3] > lmax) continue;
-        if (this.bestSwivel(i, shoulder, _tc, _qc)[1] <= 0) bestD = Math.abs(d) * Math.sign(d);
+        if (this.bestSwivel(i, shoulder, _tc, _qc)[1] <= 0) {
+          bestD = d;
+          bestG = g;
+        }
       }
       if (bestD < Infinity) {
         const mv = Math.sign(bestD) * Math.min(Math.abs(bestD), PSI_FAST * dt);

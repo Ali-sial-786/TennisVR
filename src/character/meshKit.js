@@ -151,7 +151,7 @@ export function lathe(B, rings, segs, map, skin, e = 2, colorFn = null) {
       _p.set(x, R.y, z);
       const col = colorFn ? colorFn(R, th, _p) : R.color;
       const [bones, weights] = skin(_p, R);
-      const q = map(_p.clone());
+      const q = map(_p.clone(), R);
       B.vertex(q, col, bones, weights);
     }
   }
@@ -181,7 +181,8 @@ export function lathe(B, rings, segs, map, skin, e = 2, colorFn = null) {
 // opts: sx/sz cross-section scale, sx1/sz1 for the far end cap, zc, color0 /
 // color1 for the caps, tone (default 0.12): colour follows the radius a
 // little (bulges lighter, narrow parts darker) so limbs read as muscle, not
-// uniform tubes; colorFn(ring, theta) paints per vertex (stripes); sy0
+// uniform tubes; colorFn(ring, theta) paints per vertex (stripes); warp(p,
+// ring) moves a vertex (creases in cloth); sy0
 // squashes the start cap along the limb (an oblate dome).
 export function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings = 4, opts = {}) {
   const rings = [];
@@ -210,7 +211,7 @@ export function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings =
     const rRef = opts.rRef ?? Math.max(...rings.map((R) => R.r));
     for (const R of rings) if (R.color === color) R.color = R.color.clone().multiplyScalar(1 + tone * (Math.min(1.25, R.r / rRef) - 1));
   }
-  lathe(B, rings, segs, (p) => p, () => [[bone], [1]], 2, opts.colorFn ?? null);
+  lathe(B, rings, segs, opts.warp ?? ((p) => p), () => [[bone], [1]], 2, opts.colorFn ?? null);
 }
 
 // Ellipsoid at centre c with radii, rigid on one bone (local coordinates).

@@ -5,7 +5,7 @@
 // after the opaque venue, so the stands' depth rejects most of its pixels.
 // The time of day (timeOfDay.js) sets its uniforms: the colours, the clouds'
 // shade and lit colours, the sun disc, the stadium's light dome over the
-// horizon at night and a few stars (a hashed cell per 0.36 degrees, about
+// horizon at night (at golden hour the low sun's glow there) and a few stars (a hashed cell per 0.36 degrees, about
 // 2 px wide in the headset, still: no twinkle; uStars 0 skips them).
 // A shallow gradient (night: zenith to horizon only ~14 / 8 / 2 levels of
 // 8 bits) is dithered (uDither 1: +-0.5 of the last bit, interleaved
@@ -164,7 +164,9 @@ export function createSky({ quality = 'high', sunDir } = {}) {
       uniforms.uCloudLit.value.fromArray(k.cloudLit);
       uniforms.uCloudSun.value = k.cloudSun;
       uniforms.uSunDisc.value = k.sunDisc;
-      uniforms.uDome.value.set(k.dome);
+      const glow = k.horizonGlow;
+      const dome = uniforms.uDome.value.set(k.dome);
+      dome.setRGB(dome.r + glow[0], dome.g + glow[1], dome.b + glow[2]);
       uniforms.uStars.value = k.stars * starLevel;
       uniforms.uDither.value = skyDither(k);
     },

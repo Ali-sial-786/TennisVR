@@ -421,40 +421,37 @@ function paintHard(g, s, rng) {
       g.stroke();
     }
   }
-  // ball fuzz scuffs: faint yellow-grey smudges where balls land
-  for (let i = 0; i < 220; i++) {
-    let x;
-    let z;
-    const t = rng();
-    if (t < 0.45) {
-      // serves: in the service boxes, biased toward the service line
-      x = (rng() * 2 - 1) * COURT.singlesHalf * 0.95;
-      z = (rng() < 0.5 ? -1 : 1) * (COURT.serviceLine - Math.pow(rng(), 1.8) * 4.5);
-    } else {
-      // rally balls: deep, between service line and baseline
-      x = (rng() + rng() - 1) * COURT.singlesHalf;
-      z = (rng() < 0.5 ? -1 : 1) * (7 + rng() * 4.8);
+  // Ball marks (second audit: 360 even dabs, all of a size, read as scattered rice): under half as
+  // many, half as strong, of every size, in loose groups where the balls of a match land: deep in the
+  // boxes for serves, deep in the court for rallies. A faint smudge of felt, now and then with its skid.
+  const spots = makeRng(73);
+  for (let c = 0; c < 26; c++) {
+    const end = c % 2 ? 1 : -1;
+    const serve = c % 13 < 6;
+    const cx = serve ? (spots() < 0.5 ? -1 : 1) * (0.5 + Math.abs(spots() + spots() - 1) * 3.2) : (spots() + spots() - 1) * COURT.singlesHalf * 0.95;
+    const cz = end * (serve ? COURT.serviceLine - 0.35 - spots() * 1.6 : 8 + spots() * 3.2);
+    const n = 2 + Math.floor(spots() * spots() * 9);
+    for (let i = 0; i < n; i++) {
+      const x = cx + (spots() + spots() - 1) * 0.75;
+      const z = cz + (spots() + spots() - 1) * 1.1;
+      const k = 0.55 + spots() * spots() * 1.5; // (most small, a few broad and faint)
+      const an = (spots() - 0.5) * 0.7;
+      blob(g, x, z, 0.03 * k, 0.06 * k * (1 + spots()), 'rgba(225,230,190,A)', (0.035 + spots() * 0.045) / Math.sqrt(k), an);
+      if (!serve || spots() < 0.45) continue;
+      // the skid of a serve: a thin streak along the ball's path, fading out
+      const len = 0.06 + spots() * spots() * 0.26;
+      g.save();
+      g.translate(x, z);
+      g.rotate(an * 0.5);
+      const gr = g.createLinearGradient(0, -len * end, 0, len * end);
+      const a = 0.03 + spots() * 0.06;
+      gr.addColorStop(0, 'rgba(214,224,170,0)');
+      gr.addColorStop(0.35, `rgba(214,224,170,${a})`);
+      gr.addColorStop(1, 'rgba(214,224,170,0)');
+      g.fillStyle = gr;
+      g.fillRect(-0.02, -len, 0.04, 2 * len);
+      g.restore();
     }
-    blob(g, x, z, 0.035 + rng() * 0.03, 0.08 + rng() * 0.1, 'rgba(225,230,190,A)', 0.04 + rng() * 0.07, (rng() - 0.5) * 0.6);
-  }
-  // felt fluff skids just inside the service lines: thin streaks along the
-  // ball's path (z), greenish-yellow, fading out
-  for (let i = 0; i < 140; i++) {
-    const end = rng() < 0.5 ? -1 : 1;
-    const x = (rng() * 2 - 1) * COURT.singlesHalf * 0.9;
-    const z = end * (COURT.serviceLine - 0.2 - Math.pow(rng(), 1.5) * 2.2);
-    const len = 0.12 + rng() * 0.22;
-    g.save();
-    g.translate(x, z);
-    g.rotate((rng() - 0.5) * 0.35);
-    const gr = g.createLinearGradient(0, -len * end, 0, len * end);
-    const a = 0.05 + rng() * 0.08;
-    gr.addColorStop(0, 'rgba(214,224,150,0)');
-    gr.addColorStop(0.35, `rgba(214,224,150,${a})`);
-    gr.addColorStop(1, 'rgba(214,224,150,0)');
-    g.fillStyle = gr;
-    g.fillRect(-0.025, -len, 0.05, 2 * len);
-    g.restore();
   }
   paintScuffs(g, makeRng(41)); // (closing pass: its own stream, the rest stays where it was)
   g.save();

@@ -249,11 +249,14 @@ test('windscreens: the far wall keeps the event\'s colour (navy, green) under ev
   }
 });
 
-test('third round: the net a blended grid that turns into an even tint before a cord is half a pixel; one draw, no depth', async () => {
-  const { createNetMesh, NET_FADE } = await import('../src/world/net.js');
+test('third round: the net a blended grid that turns into an even tint before a cord is a fifth of a pixel; one draw, no depth', async () => {
+  const { createNetMesh, NET_FADE, NET_VEIL } = await import('../src/world/net.js');
   const m = createNetMesh().material;
   assert.ok(m.transparent && !m.depthWrite && m.forceSinglePass && !m.alphaToCoverage);
-  assert.ok(NET_FADE.even >= 0.5 && NET_FADE.full <= 1.5 && NET_FADE.even < NET_FADE.full);
+  // (the filter keeps cords thinner than a pixel still; the tint a dark veil: about a third)
+  assert.ok(NET_FADE.even >= 0.15 && NET_FADE.full <= 1.5 && NET_FADE.even < NET_FADE.full && NET_FADE.soft >= 1.2);
+  const veil = 1 - (1 - 0.0032 / 0.042) ** (2 * NET_VEIL);
+  assert.ok(veil > 0.28 && veil < 0.45, `the veil covers ${veil.toFixed(2)}`);
 });
 
 test('third round: by day the right stand throws one shade edge over the right half of the court, no sun through the stand, and the sun is most of the light', async () => {
@@ -276,4 +279,39 @@ test('third round: white paint under golden hour\'s violet sky reads neutral-war
   const { GOLDEN_LINE } = await import('../src/world/court.js');
   const [r, g, b] = GOLDEN_LINE.color;
   assert.ok(r >= g && g > b && r / b < 1.4 && Math.abs(0.2126 * r + 0.7152 * g + 0.0722 * b - 1) < 0.02);
+});
+
+test('third round: the ball kids\' shadows are in the shadow draw, not baked: they run with the kid, and fade in the shade of the stand', async () => {
+  const { KidShadows, DAY_CAST, castPlayerShadow } = await import('../src/world/playerShadow.js');
+  const { OfficialsLife, RIG } = await import('../src/world/officials.js');
+  const { courtSun, sunVisibility } = await import('../src/world/sunlight.js');
+  const { BALL_KIDS } = await import('../src/world/layout.js');
+  const { buildShadow } = await import('../src/character/bodyMesh.js');
+  for (const [x, z] of [[-6.5, 1], [0, 0], [7, 1], [6, 9], [-8, -15]]) assert.ok(Math.abs(courtSun(x, z) - sunVisibility(x, 0.01, z)) < 0.25, `the table at ${x}, ${z}`);
+  const Q = new ShadowQuads(buildShadow().material.map, 3 + BALL_KIDS.length);
+  const K = new KidShadows(buildShadow(), 3);
+  const life = new OfficialsLife();
+  K.update(Q, life, DAY_CAST);
+  Q.commit();
+  for (let i = 0; i < BALL_KIDS.length; i++) assert.ok(Q.alpha[3 + i] > 0.2, `kid ${i} has a shadow`);
+  assert.ok(Q.alpha[3 + 2] > Q.alpha[3] + 0.1, 'the left one, in the sun, a darker one than the right one, in the shade');
+  const centre = (q) => (Q.pos[q * 12] + Q.pos[q * 12 + 3] + Q.pos[q * 12 + 6] + Q.pos[q * 12 + 9]) / 4;
+  const x0 = centre(5);
+  const v = Q.mesh.geometry.attributes.position.version;
+  K.update(Q, life, DAY_CAST);
+  Q.commit();
+  assert.equal(Q.mesh.geometry.attributes.position.version, v, 'at rest nothing is written');
+  life.dx[RIG.kid0 + 2] = 3;
+  K.update(Q, life, DAY_CAST);
+  Q.commit();
+  assert.ok(centre(5) - x0 > 2.7, 'it runs with the kid');
+  // a player in the shade of the stand by day: a soft blob, no sun shadow
+  const at = (x) => {
+    const sh = buildShadow();
+    sh.position.set(x, 0, 6);
+    sh.material.opacity = 0.42;
+    castPlayerShadow(sh, DAY_CAST);
+    return sh;
+  };
+  assert.ok(at(-2).scale.z > 1.8 && at(6).scale.z < 1.1 && at(6).material.opacity < at(-2).material.opacity);
 });

@@ -2644,8 +2644,8 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
   thumbs. The spectators nearest you have sloped shoulders, softer hairlines
   and ten shirt patterns, which fade to their mean before they would sparkle.
   `NEAR_DIST` went from 8.2 to 8 m (95 rigged people, was 114): that pays for it.
-- **Day**: the sun is lower (48 deg, was 54), warmer and stronger (4.3, was
-  2.95), the sky weaker (0.92, was 1.12). The right stand throws one crisp edge
+- **Day**: the sun is lower (48 deg, was 54), warmer and stronger (6.1, was
+  2.95; the baked shade keeps its level: `SHADOW_LEVEL` 0.14), the sky weaker (0.92, was 1.12). The right stand throws one crisp edge
   over the right half of the court; the stand itself now blocks the sun
   (`sunlight.js` `rows`), which leaked through it. Vertex occlusion between
   tread and riser and under the roof. The far wall is 34-38 % lighter by day (measured).
@@ -2654,9 +2654,12 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
   shifts and glances between points.
 - **Ball kids** (`officials.js` `OFFICIALS.fetch`): run for dead balls at the
   net and behind the baselines, with knees, a pick-up and a turn; never one
-  that would run into the next toss. The baked ground shadow stays at the post.
-- **Net** (`net.js` `NET_FADE`): a blended grid that becomes an even tint
-  between 1.15 and 0.5 px a cord; no alpha-to-coverage, no dither.
+  that would run into the next toss. Their ground shadows are
+  quads of the shadow draw (`playerShadow.js` `KidShadows`), no longer baked, so
+  they run too; by day a body in the shade of the stand has only a soft blob
+  (`DAY_CAST`, `courtSun`).
+- **Net** (`net.js` `NET_FADE`): a blended grid, a soft weave under a pixel and
+  an even dark veil from 0.2 px a cord (`NET_VEIL`); no alpha-to-coverage, no dither.
 - **Golden lines** (`court.js` `GOLDEN_LINE`): neutral-warm in the shade.
 
 | measured | second round | third round |
@@ -2666,8 +2669,9 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
 | emulator, stereo: triangles | about 398k | 374k (357k-384k) |
 | programs / linked in play / uploads >= 16 KB in play | 30 / 0 / 0 | 31 / 0 / 0 |
 | textures | 52.2 MB | 55.9 MB (all of the tree's changes, not only the venue's) |
-| ball on its weakest backdrop (day sky), mean / peak | 13.7 / 30.1 | 14.6 / 33.7 |
-| net flicker, 5 / 12 / 24 m | 13.5 / 5.44 / 4.73 | 6.5 / 1.58 / 2.41 |
+| ball on its weakest backdrop (day sky), mean / peak | 13.7 / 30.1 | 15.8 / 40.3 |
+| net flicker, 5 / 12 / 24 m | 13.5 / 5.44 / 4.73 | 11.6 / 2.52 / 1.41 |
+| sunlit court by day, L*: hard / clay / grass | 49.2 / 58.9 / 60.4 (the pass's first sun, 4.3) | 56.1 / 64.6 / 68.2 |
 | stand flicker, behind / side / far | 3.02 / 1.98 / 1.00 | 2.94 / 2.29 / 1.07 |
 
 - **Worse**: the side and far stands flicker a little more (stronger sun,
@@ -2702,6 +2706,17 @@ docs/dev/reports/perf.md "Polish pass 2: frame rate".
   longest hitch, tier and viewport with when they changed, and CPU- or
   GPU-limited; the LAYER line says what the browser built.
 - **Tests**: `test/polishPerf.test.js` (new).
+
+## Perf pass 3: ground, governor, light path
+
+Not measured on a headset (docs/dev/reports/perf.md "Perf pass 3").
+
+- **Ground**: 752 -> 253 instructions, 6 -> 4 textures (light program 209 / 3); in software GL -29 % a pixel from the
+  baseline, -33 % at your feet. Crisper sand underfoot, fewer and wider rubber marks, no sliver beside the lines.
+- **Governor**: when a smaller picture does not help it goes back to full size, says `not pixel-limited` and uses the other answers.
+- **Light path** (`src/app/lightPath.js`, `?light=`): cheaper drawing and half-rate far work inside a session, and back.
+- **Point's end**: one paint or upload a frame; median of that frame 4.3 -> 1.2-1.4 ms on this desktop.
+- **First 15 s**: 12.3 -> 9.2 KB of garbage a live frame.
 
 ## The contest on Easy (Club and up against a person)
 

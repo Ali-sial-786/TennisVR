@@ -541,6 +541,99 @@ New: `tools/gpu-cost.mjs`, `tools/session-cost.mjs`, `tools/session-cost-page.js
 `src/character/locomotion.js`; `tools/xr-emu.mjs` (`viewscale`),
 `tools/alloc-profile.mjs` (`--jit-warm`).
 
+# Perf pass 3: the ground's shader, a governor that tests its guess, a light path
+
+Same rules as above: nothing here was measured on a headset, no frame rate is
+claimed. "Cost" is `tools/gpu-cost.mjs`: GPU-process time of software GL in units
+of one unlit textured pixel. That renderer charges texture fetches and hardly any
+arithmetic, a mobile GPU charges both, so the instruction counts are given beside it.
+
+## 1. The ground (`src/world/court.js`)
+
+It was 60 % of the pixel cost. Now two short programs, both compiled at the warm-up:
+
+| | before | full | light |
+|---|---|---|---|
+| arithmetic instructions / textures | 752 / 6 | 253 / 4 | 209 / 3 |
+| hard, day, from the baseline: ground, a pixel | 9.11 | 6.48 (-29 %) | 5.65 (-38 %) |
+| ... the whole eye, M units | 20.7 | 17.1 (-18 %) | 15.6 (-25 %) |
+| hard, day, at your feet: ground, a pixel | 8.67 | 5.78 (-33 %) | 4.90 (-43 %) |
+| ... the whole eye | 27.3 | 18.9 (-31 %) | 16.2 (-41 %) |
+| hard, night, baseline: ground / eye (one run) | 11.5 / 24.2 | 6.0 / 16.1 | 5.5 / 15.7 |
+| clay, golden, baseline: ground / eye (one run) | 8.7 / 20.4 | 6.2 / 16.4 | 5.6 / 15.5 |
+
+Medians of three rounds, the versions taken in turn (spread of a version: up to 10 %).
+
+- Into the painted map: the medium noise, the squeegee's streaks, the sun-side gradient, the wear (alpha).
+- One grain tile for the two (512 x 512, one channel), faded out within 5-10 texels a pixel (light: half that).
+- The rubber marks: a painted 6 x 3 m tile, fewer and wider, in place of shader noise.
+- Low frequencies (night pool, run-off, bank reflections, worn zones) in the vertex shader, on a 0.45 m grid.
+- The same grid flags cells near a line; elsewhere the line arithmetic is skipped. The lines are analytic with a
+  footprint of at least 4 mm; the change of colour at the court's edge lies under the middle of the line, so no
+  sliver of the other colour shows beside it.
+
+The grid is 6,724 triangles and 3,486 vertices, on every tier. A coarser one was looked at for Performance:
+from the baseline the cells that evaluate lines hold 34 % of the ground's pixels at 0.45 m, 49 % at 0.6 m and
+72 % at 0.9 m (at your feet 36, 55, 67 %; computed by projection). 0.9 m would save about 2,600 vertices and cost the
+line arithmetic on about 500,000 more pixels an eye. The fine grid stays.
+
+Textures: +1.0 MB (the rubber marks 1.33 MB and one grain tile of 0.33 MB, less the noise and
+grain tiles they replace) and one program (`tennis-ground-v8-light`), counted against a copy from before this pass.
+Baking takes longer once per surface: `createCourt` 60-160 ms before, about 190-300 ms now on this (loaded)
+desktop. It happens while the page loads or behind the fade of a court change, never in play.
+
+## 2. The governor tests whether pixels are the problem (`src/app/perfGovernor.js`)
+
+It assumed so. A session with 15 ms frames whatever is drawn went to 0.9, 0.8, Performance, and stayed there, blurred,
+100 % late, reported as GPU-limited. Now, when the two scale steps together remove less than 20 % of the late frames
+(`PIXEL_TEST.cut`): back to full size at once, `not pixel-limited` in the report, and the other answers: the tier while
+it has a refresh rate to give (90 -> 72 Hz), the light path, the tiers left. When the last tier is late too the scale gets
+one more try. Simulated (constant 15 ms): 0.9, 0.8, full size and the light path at 12 s, at rest by 24 s, full size.
+A load that does shrink with the pixels still ends at the scale that holds it.
+
+## 3. The light path (`src/app/lightPath.js`)
+
+What a running session can stop spending, with nothing linked, uploaded or allocated:
+
+- level 1: the ground's light program, the front rows as the far crowd's figure, the Performance tier's small effects.
+  Counted in the page: 187,207 -> 146,547 triangles (mono), 16 draws both ways, 0 links, 0 uploads.
+- level 2 (the frame's own JavaScript is late, or pixels were not it): also the far body and the officials every other
+  frame (every frame while that body plays a stroke or holds the ball) and the opponent's planning in half slices, which
+  gives the same match (test/aiMatch.test.js).
+- Never: the ball, your racket and hands, contact, the simulation's step.
+- Taken back after a clean spell between points; the wait doubles every time, as for the scale. A session that needed it
+  does not try a higher tier next time.
+- The crowd's animation was not halved: it is a clock the vertex shader reads; at half rate it would cost the same and stutter.
+
+## 4. The point's end
+
+The frame a point ended did its events, sounds and score, painted the scoreboard and copied the first strip of it. Now a frame
+does one of: a caption's paint, a part of the board (rows, then the strip), one band's upload, and none of them when it has
+events. The speed display's 1,536 background dots are drawn once (they were redrawn in mid-rally with every readout).
+
+| that frame (30 point ends, 5 runs of one match, desktop) | before | after |
+|---|---|---|
+| median | 4.3 ms | 1.2-1.4 ms |
+| 90 % | 7.0 ms | 2.9-3.9 ms |
+
+The rest is spread over the next 12 frames, between points; the worst of those is the one that copies the first band after a
+paint (median 2.6 ms: the canvas is rasterised then). The machine was shared: single maxima (8-12 ms) moved from run to run and are not compared.
+Slow frames left in play are first runs of a function; taking the least of five runs (before the change above), one frame of 14,000 was over 1.5 ms after the first 5 s.
+
+## 5. Garbage in the first 15 s
+
+12.3 -> 9.2 KB a live frame (three runs each, `tools/session-cost.mjs`, after the warm-up): the swing cue's and the racket shadow's
+arithmetic now run in the JIT warm-up. Later seconds are unchanged (7.4, then 4.4 KB). What is left is spread thin.
+
+## 6. Checked by
+
+`test/perfPass3.test.js` (governor rules, light path there and back, half rate, the scoreboard in parts, the grid, the bake, the
+shaders' textures), `test/polishPerf.test.js`, and `tools/shoot.mjs --only graphics`, which follows the governor's whole order at
+36 Hz and back at 72 Hz. Pictures before and after were compared for the three surfaces at the three times of day from the
+baseline, at your feet and at the net.
+
+Only a headset can say what the ground costs there, and whether the grain reads well through the lenses.
+
 ## Browser or native app (decision, 2026-12-23)
 
 Decision: stay a WebXR page on GitHub Pages. Nothing here was measured on a headset.

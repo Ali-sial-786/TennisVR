@@ -184,13 +184,14 @@ test('footsteps: squeaks on hard stops and split steps, at most one per 0.35 s; 
 
 // --- 3, 4. the session's shade, the rim, the occlusion ----------------------------
 
-test('players: the session shade behind todOn() (Day runs what it ran), the rim on bodies only, one shared set of uniforms', () => {
+test('players: the stands\' shade on the direct light (by day too since the last character pass), the rim on bodies only, one shared set of uniforms', () => {
   const lambert = () => ({ uniforms: {}, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: THREE.ShaderLib.lambert.fragmentShader });
   const body = buildBody({});
   const sh = lambert();
   body.material.onBeforeCompile(sh);
   assert.ok(sh.fragmentShader.includes(SHADE_GLSL) && sh.fragmentShader.includes(RIM_GLSL), 'body: shade and rim');
-  assert.ok(SHADE_GLSL.trim().startsWith('if ( todOn() )'), 'the shade only when a session is on');
+  assert.ok(!/\bif\b|texture/.test(SHADE_GLSL) && !SHADE_GLSL.includes('indirect'), 'no branch, no fetch, the sky untouched (sunLine.js: a plane per player, taken per vertex)');
+  assert.equal(sh.uniforms.uSunLine.value.length, 4);
   assert.equal(sh.uniforms.uTod, TOD_UNIFORMS.uTod, 'the same uniform objects world.setTime writes');
   assert.equal(body.material.customProgramCacheKey(), 'tvr-body-shade-1');
   // your hands and your racket: the shade, no rim

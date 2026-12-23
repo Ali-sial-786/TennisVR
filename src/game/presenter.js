@@ -68,6 +68,7 @@ import { planeLit } from '../world/timeOfDay.js';
 import { buildShadow } from '../character/bodyMesh.js';
 import { SESSIONS } from '../world/timeOfDay.js';
 import { PlayerBody } from '../character/playerBody.js';
+import { NEAR_SUN, placeSunLine, shadeDistance } from '../character/sunLine.js';
 import { createRacketMesh } from '../racket/racketModel.js';
 import { HitFlash, flashKind } from '../racket/hitFlash.js';
 import { createHandMesh, setHandTone, disposeHandMesh, gripHandMount, DEFAULT_HAND_TONE } from '../player/hands.js';
@@ -424,7 +425,7 @@ export class Presenter {
     this.humanShadow = buildShadow();
     this.humanShadow.name = 'human-shadow';
     this.humanShadow.visible = false;
-    this._humanBody = { shadow: this.humanShadow }; // (_sunShadow's argument)
+    this._humanBody = { shadow: this.humanShadow, sun: NEAR_SUN }; // (_sunShadow's argument)
     this.racketShadow = createRacketShadow();
     // (round 9) the two above are only placed here; they are drawn, with the far player's
     // blob, as three quads of one mesh: one draw a frame for all three (playerShadow.js ShadowQuads)
@@ -447,7 +448,8 @@ export class Presenter {
     this.farBody = new PlayerBody({ handed: 'right', colors: FAR_KIT });
     this.farBody.group.name = 'far-player';
     scene.add(this.farBody.group);
-    this.nearBody = new PlayerBody({ handed: 'right', colors: NEAR_KIT, racketMesh: createRacketMesh() });
+    this.nearBody = new PlayerBody({ handed: 'right', colors: NEAR_KIT, racketMesh: createRacketMesh(), sun: NEAR_SUN });
+    shadeDistance(); // (the stand's shade on the players: its table, made here and not in play)
     this.nearBody.group.name = 'near-player';
     this.nearBody.group.visible = false;
     scene.add(this.nearBody.group);
@@ -1157,7 +1159,10 @@ export class Presenter {
     if (!sh) return;
     // the time of day (src/world/timeOfDay.js): golden hour's long shadow, night's four crossing ones
     const cast = this.world.session ? this.world.session.shadow : null;
-    if (cast && cast !== SESSIONS.day.shadow) return castPlayerShadow(sh, cast);
+    const day = !cast || cast === SESSIONS.day.shadow;
+    // and the stand's shade on the body itself (sunLine.js), from where it stands
+    placeSunLine(body.sun.value, sh.position.x, sh.position.z, day ? DAY_CAST : cast);
+    if (!day) return castPlayerShadow(sh, cast);
     // Day: the same, along Day's sun, and only a soft blob in the stand's shade (DAY_CAST).
     // the body sets 0.42 (fading in the air); spread over a longer shape it
     // needs more to read as a sun shadow, still lighter than the baked ones

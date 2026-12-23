@@ -645,3 +645,65 @@ test('last pass: a high ball is met with the racket head above the hand, the elb
         }
   assert.ok(lean[1.75] > lean[1.2] + 0.03, `the shoulder rises (${JSON.stringify(lean)})`);
 });
+
+test('last pass: the stand\'s shade crosses a player where it crosses the court (day, golden hour), smoothly, night all lit; each body its own line; no allocation', async () => {
+  const { placeSunLine, sunLine, NEAR_SUN } = await import('../src/character/sunLine.js');
+  const { sunVisibility } = await import('../src/world/sunlight.js');
+  const { DAY_CAST } = await import('../src/world/playerShadow.js');
+  const { SESSIONS, planeLit } = await import('../src/world/timeOfDay.js');
+  const L = sunLine().value;
+  const lit = (x, y, z) => Math.max(0, Math.min(1, L[0] * x + L[1] * y + L[2] * z + L[3]));
+  // day: against the traced sun, from the feet to a raised racket, half a metre either side
+  let n = 0;
+  let off = 0;
+  for (let x = -8; x <= 8; x += 0.4)
+    for (let z = -17; z <= 17; z += 0.7) {
+      placeSunLine(L, x, z, DAY_CAST);
+      for (const y of [0.05, 1, 1.9])
+        for (const dx of [-0.5, 0, 0.5]) {
+          n++;
+          if (Math.abs(lit(x + dx, y, z) - sunVisibility(x + dx, y, z)) > 0.9) off++;
+        }
+    }
+  assert.ok(off / n < 0.002, `${off} of ${n} points on the wrong side of the line`);
+  // the far baseline: in the sun, the line across the body (the legs in the shade first), in the shade
+  const at = (x, z, cast) => (placeSunLine(L, x, z, cast), [lit(x, 0.05, z), lit(x, 1.75, z)]);
+  assert.deepEqual(at(1.5, -12, DAY_CAST), [1, 1]);
+  assert.deepEqual(at(5.75, -12, DAY_CAST), [0, 1]);
+  assert.deepEqual(at(7.4, -12, DAY_CAST), [0, 0]);
+  // running across it at 6 m/s, 72 Hz: no step at any height
+  let worst = 0;
+  for (let z = -15; z <= 15; z += 1.5)
+    for (const y of [0.1, 1, 1.8]) {
+      let p = -1;
+      for (let x = 0; x < 8.5; x += 6 / 72) {
+        placeSunLine(L, x, z, DAY_CAST);
+        const v = lit(x, y, z);
+        if (p >= 0) worst = Math.max(worst, Math.abs(v - p));
+        p = v;
+      }
+    }
+  assert.ok(worst < 0.55, `${worst.toFixed(2)} in a frame`);
+  // golden hour: its half-space where only that shades, the stand's painted shade under it; night: lit
+  const G = SESSIONS.golden.shadow;
+  for (const [x, z] of [[-4, 11], [-1, 8], [0, 3]]) {
+    placeSunLine(L, x, z, G);
+    for (const y of [0.1, 1, 1.8]) assert.ok(Math.abs(lit(x, y, z) - planeLit(x, y, z)) < 0.02, `golden at ${x}, ${y}, ${z}`);
+  }
+  assert.ok(at(8.2, -12, G)[0] === 0 && planeLit(8.2, 0.05, -12) === 1, 'in the shade painted on the court');
+  assert.deepEqual(at(8.2, -12, SESSIONS.night.shadow), [1, 1]);
+  // a body and its racket share a line of their own; the near body's is your hands' and racket's
+  const a = new PlayerBody({});
+  const b = new PlayerBody({ sun: NEAR_SUN });
+  const line = (m) => {
+    const sh = { uniforms: {}, vertexShader: '', fragmentShader: '' };
+    m.onBeforeCompile(sh);
+    return sh.uniforms.uSunLine;
+  };
+  assert.ok(line(a.mesh.material) === a.sun && line(a.racketMesh.children[0].material) === a.sun && a.sun !== NEAR_SUN);
+  assert.equal(line(b.mesh.material), NEAR_SUN);
+  a.dispose();
+  b.dispose();
+  const src = placeSunLine.toString();
+  assert.ok(!/new |\[[^\]]*,|=> /.test(src.replace(/\/\/.*/g, '')), 'nothing made per frame');
+});

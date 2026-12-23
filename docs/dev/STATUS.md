@@ -2304,6 +2304,12 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
 - Touch-ups: the shoe's upper goes straight down into the sole, which follows its outline (no tray, no gap at the
   heel); a dark flank panel is lifted to a mid tone (`flankColor`, luminance ~0.08); the knee's two caps share one
   colour and radial normals (`kneeNormals`), so their crossing is not drawn; the tongue stands in front of the sock.
+- **The stand's shade on the players** (src/character/sunLine.js): each body (and your hands and racket together) has one
+  vec4, a plane in the world, placed each frame from a table of distances to the shade's outline (traced once at load from
+  sunlight.js's occluders). The vertex shader takes it, the fragment clamps and multiplies the direct light down to
+  `SHADOW_LEVEL`: no branch (it replaced golden hour's per-pixel one), same programs. The line crosses the body at its real
+  height and slant; not eased in time, it would trail the court's. Golden hour: its half-space and the stand's painted
+  shade. Night: lit. A running ball kid's baked sun changes with it (officials.js `kidSun`, uRigT.w).
 - Test: "last pass" in test/polish2Characters.test.js.
 
 ## Polish pass 2: feel and sound

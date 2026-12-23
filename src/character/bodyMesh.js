@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { addCharShade, addBodySkin } from './charShade.js';
+import { sunLine } from './sunLine.js';
 import { Builder, MAT, lathe, capsule, ellipsoid, surface, smoothstep, bell, emblem, spline, flipFrom } from './meshKit.js';
 import { head, lookFor } from './headMesh.js';
 import { sleeve, shoulderRest, weldShoulder } from './sleeveMesh.js';
@@ -1071,7 +1072,8 @@ function skinTones(B) {
   }
 }
 
-export function buildBody(colorsIn) {
+// sun: the player's line of shade (sunLine.js), a uniform of the body's and the racket's materials
+export function buildBody(colorsIn, sun = sunLine()) {
   const colors = resolveColors(colorsIn);
   const B = new Builder();
   B.m = MAT.fabric;
@@ -1140,7 +1142,7 @@ export function buildBody(colorsIn) {
   // and per vertex a soft terminator, the skin's warmth and a sheen (polish
   // pass 2: charShade.js addBodySkin, the aTvr attribute; same program)
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  material.onBeforeCompile = (shader) => addBodySkin(addCharShade(shader, { rim: true }));
+  material.onBeforeCompile = (shader) => addBodySkin(addCharShade(shader, { rim: true, sun }));
   material.customProgramCacheKey = () => 'tvr-body-shade-1';
   const mesh = new THREE.SkinnedMesh(g, material);
   mesh.name = 'playerBody';
@@ -1153,7 +1155,7 @@ export function buildBody(colorsIn) {
 }
 
 // --- racket -----------------------------------------------------------------
-export function buildRacket(colorsIn) {
+export function buildRacket(colorsIn, sun = sunLine()) {
   const colors = resolveColors(colorsIn);
   const group = new THREE.Group();
   group.name = 'racket';
@@ -1273,7 +1275,7 @@ export function buildRacket(colorsIn) {
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setAttribute('aStr', new THREE.BufferAttribute(str, 1));
   g.setIndex(B.idx);
-  const mesh = new THREE.Mesh(g, racketMaterial());
+  const mesh = new THREE.Mesh(g, racketMaterial(sun));
   mesh.name = 'racketParts';
   group.add(mesh);
   return group;
@@ -1320,7 +1322,7 @@ vec2 tvrStrInt( vec2 x ) {
 // The far racket's one material: Lambert with vertex colours for the frame;
 // the string vertices (aStr = 1) are the analytic grid above, blended by its
 // cover and not lit.
-function racketMaterial() {
+function racketMaterial(sun) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -1330,7 +1332,7 @@ function racketMaterial() {
       .replace('#include <common>', 'varying float vStr;\nvarying vec2 vStrUv;\n#include <common>\n' + STR_INT_GLSL)
       .replace('#include <map_fragment>', FAR_STRINGS_GLSL)
       .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) {\n\t\toutgoingLight = diffuseColor.rgb;\n\t\tdiffuseColor.a = 1.0 - pow( 1.0 - diffuseColor.a, 1.0 / max( abs( dot( normalize( vViewPosition ), normal ) ), 0.55 ) );\n\t}\n\t#include <opaque_fragment>');
-    addCharShade(shader); // (round 8: the session's shade)
+    addCharShade(shader, { sun });
   };
   mat.customProgramCacheKey = () => 'far-racket-v6';
   return mat;

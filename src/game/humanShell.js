@@ -300,7 +300,7 @@ export const BLINK_REACH = Object.freeze({ speed: 5, extra: 0.5, lead: 0.05 });
 //   - for a glide as for a blink (a shortened move that glided went all the way before).
 // A serve keeps BLINK_REACH (always yours to return), as do Assisted, practice and the Beginner.
 export const EASY_REACH = Object.freeze({
-  club: Object.freeze({ speed: 2.35, extra: 0.8, lead: 0.2, recover: 3, own: 2.15 }),
+  club: Object.freeze({ speed: 2.42, extra: 0.8, lead: 0.2, recover: 3, own: 2.15 }),
   pro: Object.freeze({ speed: 3.45, extra: 0.7, lead: 0.2, recover: 2.6, own: 2.0 }),
   legend: Object.freeze({ speed: 3.9, extra: 0.7, lead: 0.2, recover: 2.6, own: 3.3 }),
 });

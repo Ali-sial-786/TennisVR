@@ -1,12 +1,11 @@
 // The players' shading terms (round 8), patched into the bodies', the hands'
 // and the rackets' materials in their onBeforeCompile (their programs only
 // change key: no program is added):
-//   shade  the time of day's golden-hour half-space (timeOfDay.js TOD_GLSL,
-//          the same uniform objects world.setTime writes: todUniforms.js)
-//          multiplies the DIRECT light per fragment, from the fragment's world
-//          position, so a player walking into the stands' shade goes into it
-//          legs first, as the court does. Behind todOn() like the world's
-//          code: at Day the shaders run what they ran (pixel-identical).
+//   shade  the stands' shade (last character pass: by day too, not only
+//          golden hour's half-space) multiplies the DIRECT light: each player
+//          has a plane in the world (sunLine.js, one vec4 uniform), taken at
+//          every vertex, so they go into the shade legs first, along the line
+//          the court has. Per pixel a clamp and a multiply, no branch.
 //   rim    (bodies only, not your own hands) a fresnel sky rim:
 //          pow(1 - N.V, 3) x RIM.gain x the hemisphere's sky colour, more from
 //          above than below, x RIM.night at night (a floodlit backlight);
@@ -15,8 +14,9 @@
 //          shorts get it too.
 // The bodies' baked occlusion (inner arms and thighs next to the torso) is
 // in their vertex colours (bodyMesh.js limbOcclusion).
-import { TOD_GLSL } from '../world/timeOfDay.js';
 import { TOD_UNIFORMS } from '../world/todUniforms.js';
+import { SHADOW_LEVEL } from '../world/sunlight.js';
+import { NEAR_SUN } from './sunLine.js';
 
 export const RIM = Object.freeze({ gain: 0.35, power: 3, night: 0.5, below: 0.55 });
 
@@ -33,19 +33,18 @@ float tvrDither(vec2 fc) {
 }`;
 
 const VERT_PARS = /* glsl */ `
-varying vec3 vTodW;`;
+uniform vec4 uSunLine;
+varying float vSunLine;`;
 const VERT_MAIN = /* glsl */ `
-vTodW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;`;
+vSunLine = dot( uSunLine, modelMatrix * vec4( transformed, 1.0 ) );`;
 const FRAG_PARS = /* glsl */ `
-varying vec3 vTodW;
-${TOD_GLSL}`;
-// after lights_fragment_end: the direct light in the session's shade
+uniform vec4 uTod;
+varying float vSunLine;`;
+// after lights_fragment_end: the direct light in the stands' shade (as much of it as the court there gets)
 export const SHADE_GLSL = /* glsl */ `
-if ( todOn() ) {
-  float todShade = mix( 1.0, 0.15 + 0.85 * todPlaneLit( vTodW ), uTod.y );
-  reflectedLight.directDiffuse *= todShade;
-  reflectedLight.directSpecular *= todShade;
-}`;
+float sunShade = ${SHADOW_LEVEL.toFixed(3)} + ${(1 - SHADOW_LEVEL).toFixed(3)} * clamp( vSunLine, 0.0, 1.0 );
+reflectedLight.directDiffuse *= sunShade;
+reflectedLight.directSpecular *= sunShade;`;
 export const RIM_GLSL = /* glsl */ `
 #if NUM_HEMI_LIGHTS > 0
 {
@@ -111,9 +110,11 @@ export function addBodySkin(shader) {
   return shader;
 }
 
-// Patch a Lambert / Standard shader (in onBeforeCompile). rim: add the sky rim.
-export function addCharShade(shader, { rim = false } = {}) {
+// Patch a Lambert / Standard shader (in onBeforeCompile). rim: add the sky rim; sun: the player's
+// sunLine() (yours and the near body's by default).
+export function addCharShade(shader, { rim = false, sun = NEAR_SUN } = {}) {
   Object.assign(shader.uniforms, TOD_UNIFORMS);
+  shader.uniforms.uSunLine = sun;
   shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>${VERT_PARS}`).replace('#include <project_vertex>', `#include <project_vertex>${VERT_MAIN}`);
   shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${FRAG_PARS}`).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${SHADE_GLSL}${rim ? RIM_GLSL : ''}`);
   return shader;

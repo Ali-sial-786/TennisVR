@@ -23,6 +23,7 @@ import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, JUMP_HE
 import { Stepper, BaseLayer, FootRequest, slideRequest } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildRacket, buildShadow } from './bodyMesh.js';
+import { sunLine } from './sunLine.js';
 import { SLEEVE_BONE, REST_DIR, GIRDLE } from './sleeveMesh.js';
 import { quatPelvis, DEG, N, qAxisAngle, qSlerp, qFromUnitVectors, vNormalize, vLerp, vDistance, hypot2N } from './ik.js';
 
@@ -291,7 +292,8 @@ export const PURSUE = Object.freeze({ vmax: 8.5, window: -0.35 });
 const HEAD_G = RACKET_HEAD_Y - RACKET_GRIP_Y;
 
 export class PlayerBody {
-  constructor({ handed = 'right', colors = {}, racketMesh = null } = {}) {
+  constructor({ handed = 'right', colors = {}, racketMesh = null, sun = sunLine() } = {}) {
+    this.sun = sun; // where the stand's shade crosses them (sunLine.js; the presenter places it)
     this.handed = handed === 'left' ? 'left' : 'right';
     this.frame = new BodyFrame(this.handed === 'left' ? 1 : -1);
     this.group = new THREE.Group();
@@ -300,7 +302,7 @@ export class PlayerBody {
     this.rig.scale.x = this.frame.mirror;
     this.group.add(this.rig);
 
-    const body = buildBody(colors);
+    const body = buildBody(colors, sun);
     this.mesh = body.mesh;
     this.bones = body.bones;
     this.triangles = body.triangles;
@@ -313,7 +315,7 @@ export class PlayerBody {
     for (const b of this.bones) this.rig.add(b);
     this.rig.add(this.mesh);
     this.ownRacket = !racketMesh;
-    this.racketMesh = racketMesh || buildRacket(colors);
+    this.racketMesh = racketMesh || buildRacket(colors, sun);
     // the ponytail (polish pass 2): its bone follows the head with a lag
     // (TAIL: a smoothed copy of the head's orientation, part of the
     // difference applied), pivoting at the band; no tail, it rides the head

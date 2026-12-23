@@ -1419,6 +1419,9 @@ if (rigK >= 0) transformed = rigMove(transformed, 1.0, rigK, rigPart);
 // a static part (no sway, no head) carries its gloss in aMove.z (builder.js GLOSS)
 vGloss = aMove.x == 0.0 && aMove.y == 0.0 && aMove.w == 0.0 ? aMove.z : 0.0;
 vSun = abs(aSun);
+#ifndef RIG_STATIC
+if (rigK >= 0 && uRigT[rigK].w != 0.0) vSun = clamp(vSun + uRigT[rigK].w, 0.14, 1.0); // (a kid running into the stand's shade, or out of it)
+#endif
 vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');

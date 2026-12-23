@@ -42,7 +42,8 @@
 // (layout.js LINE_CHAIRS order), 9-16 the ball kids (BALL_KIDS order).
 import { COURT } from '../core/constants.js';
 import { hypot2 } from '../physics/hypot.js';
-import { LINE_CHAIRS, BALL_KIDS } from './layout.js';
+import { LINE_CHAIRS, BALL_KIDS, SUN_DIR } from './layout.js';
+import { courtSun, SHADOW_LEVEL } from './sunlight.js';
 import { kneelPose, standingPose, legAngles } from './figures.js';
 
 export const RIG = Object.freeze({ umpire: 0, judge0: 1, kid0: 1 + LINE_CHAIRS.length, count: 1 + LINE_CHAIRS.length + BALL_KIDS.length });
@@ -67,8 +68,9 @@ const N = RIG.count;
 // rigged figure, uRigC (its hip in the world, its yaw: set once the venue is
 // built), uRigP (lean, head pitch, rise, turn: rad, rad, m, rad), uRigA
 // (arm 0 raised forward, arm 0 swung out, the same for arm 1: rad), uRigT
-// (dx, dz: m, the figure carried along the court), uRigL (each leg's thigh about
-// the hip and shin about the knee, rad from the pose's rest).
+// (dx, dz: m, the figure carried along the court; w: how much more or less
+// day sun it has there than at its post), uRigL (each leg's thigh about the
+// hip and shin about the knee, rad from the pose's rest).
 // Each is a flat Float32Array of N vec4s (three uploads a flat array as it
 // is): writing a number into it allocates nothing, where a Vector4's
 // fields boxed a few doubles a frame.
@@ -106,12 +108,18 @@ const KIDS = BALL_KIDS.map((k) => {
   const p = POSES[k.pose];
   return { x: k.x, z: k.z, yaw: k.yaw, net: k.pose === 'kneel', legs: legAngles(p), hip: p.hip.y, lean: p.lean };
 });
+// a kid's sun is baked at the post: the change of it where they have run to, at the chest (the stand's shade)
+const CHEST = 0.8 / SUN_DIR.y;
+const sunAt = (x, z) => (1 - SHADOW_LEVEL) * courtSun(x - SUN_DIR.x * CHEST, z - SUN_DIR.z * CHEST);
+let KID_SUN = null; // (at each post: made with the officials, at load)
+const kidSun = (i, dx, dz) => sunAt(BALL_KIDS[i].x + dx, BALL_KIDS[i].z + dz) - KID_SUN[i];
 const KID_SCALE = 0.86;
 const TAU = Math.PI * 2;
 const wrap = (a) => a - TAU * Math.floor((a + Math.PI) / TAU);
 
 export class OfficialsLife {
   constructor(uniforms = rigUniforms()) {
+    KID_SUN ||= BALL_KIDS.map((k) => sunAt(k.x, k.z));
     this.u = uniforms;
     // the state (written to the uniforms each frame)
     this.lean = new Float32Array(N);
@@ -536,6 +544,7 @@ export class OfficialsLife {
       A[o + 3] = this.arms[o + 3];
       T[o] = this.dx[r];
       T[o + 1] = this.dz[r];
+      T[o + 3] = r >= RIG.kid0 && (this.dx[r] !== 0 || this.dz[r] !== 0) ? kidSun(r - RIG.kid0, this.dx[r], this.dz[r]) : 0;
       G[o] = this.legs[o];
       G[o + 1] = this.legs[o + 1];
       G[o + 2] = this.legs[o + 2];

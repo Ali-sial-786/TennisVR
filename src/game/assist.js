@@ -252,7 +252,7 @@ export const ASSIST = deepFreeze({
     cue: true, // (closing pass) the "swing now" cue on the ball, as on Easy (presenter)
   },
   light: {
-    contact: { ballScale: 2, grow: 0.09, growAcross: 0.1, plane: 0.08, minSpeed: 1.5, frame: 'rim', pull: 1, maxR: 0.92, lookBack: 0.045, lookAhead: 0.035, maxJump: 0.3 }, // frame touches and near misses: a hit near the rim (audit pass: the window was 20 + 10 ms, the jump 0.18 m: a club player won 12 % against the Beginner)
+    contact: { ballScale: 2, grow: 0.105, growAcross: 0.125, plane: 0.08, minSpeed: 1.5, frame: 'rim', pull: 1, maxR: 0.92, lookBack: 0.029, lookAhead: 0.029, maxJump: 0.28 }, // frame touches and near misses: a hit near the rim (audit pass: the window was 20 + 10 ms, the jump 0.18 m, 7 cm around the head: a club player won 12 % against the Beginner)
     aim: {
       strength: 0.6, // (audit pass: was 0.4)
       margin: 0.6,

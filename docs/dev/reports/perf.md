@@ -275,6 +275,9 @@ them at load).
 
 ## 5. Governor (`src/app/perfGovernor.js`)
 
+(Superseded in part by "Polish pass 2: frame rate" below: the first answer to
+missed frames is now the viewport scale, and the tiers' numbers changed.)
+
 Re-read against the final feature set: tiers only step down within a session
 (two bad 1 s windows in a row), never up; a short burst (a GC, a point's end)
 cannot make two bad windows. New: `TIER_FX` / `tierFx(id)`, the extras by
@@ -299,3 +302,180 @@ points only).
 local edits), `src/main.js` (three `setTierFx` calls), `src/audio/audio.js`,
 `src/app/perfGovernor.js`, `vite.config.js`, `test/perfRound9.test.js` (new),
 `test/audio.test.js` (the voice-pool assertions follow the new rules).
+
+
+---
+
+# Polish pass 2: frame rate
+
+Nothing here was measured on a headset. The browser available draws with
+software GL on a shared 4-core machine, so no absolute time below says
+anything about a Quest. What is valid: counts (pixels, fragments, draws,
+links, bytes), the relative cost of one material against another or of one
+version against another, and ratios of JavaScript time on this machine. No
+frame rate is claimed.
+
+An eye is taken as 1680 x 1760 px at framebuffer scale 1.0 (2.96 M px). That
+is an assumption: the LAYER line of the Session report says what a real
+headset gives.
+
+## 1. Pixel cost (`tools/gpu-cost.mjs`, new)
+
+**How.** The game's own page runs a seeded rally with its animation frames
+stepped by the tool, and is held at a live ball (game time 14.278 s). The
+scene is drawn from an eye with a Quest-like field of view with the programs a
+session uses, and each draw is measured in the frame's own order:
+
+- *fragments*: how many pass the depth test as it stood when the draw came, by
+  a counting variant of the draw's own program (exact);
+- *cost per fragment*: the CPU time software GL's threads spend on the draw at
+  full size against half size, divided by that of a plain unlit textured quad
+  timed next to it. "1" is one unlit textured pixel;
+- *share*: fragments x cost over the frame's sum.
+
+Not in it: MSAA's edge pixels, helper pixels of small triangles, binning,
+tile load and resolve, foveation. A GPU weighs texture fetches and arithmetic
+differently from a CPU, so read it as "where the work is" and "before against
+after". Fragment counts are the solid half; cost per fragment is the
+estimate.
+
+**Repeatability.** Three runs of the baseline view in one go: the frame's
+total spreads 3.5 %, its three largest materials 3-12 %. Between separate
+invocations, with other work on the machine, the total moved by up to 11 % for
+the same code: compare versions only side by side (`@AB@`).
+
+**What changed.** All of it in the shaders and the order of draws; the image is
+the same (below).
+
+- *Order* (`world.js` render orders, `builder.js` depth keys): windscreens,
+  court, net, crowd, venue, sky last; the venue's own triangles sorted near to
+  far. Fragments an eye 1.18x -> 1.07x its pixels at the baseline, venue 852 k
+  -> 452 k.
+- *Court* (`court.js`): anisotropy 8 -> 4 on the court map, 8 -> 2 on the
+  detail, 4 -> 1 on the shade map; two detail layers from an isotropic copy with
+  a sharper mip bias; layers skipped where the distance has faded them out;
+  derivatives and the scuff zone computed once.
+- *Sky*: a cloud is lit only where there is cloud. *Windscreens*: the logo atlas
+  is read only where a logo is.
+
+M unlit pixels an eye, one run each, the two versions run one after the other:
+
+| view | before | after | |
+|---|---|---|---|
+| baseline, hard, day | 31.1 | 20.2 | -35 % |
+| at the net | 28.4 | 20.9 | -27 % |
+| looking at the side stand | 26.3 | 18.2 | -31 % |
+| looking at your feet | 30.6 | 26.6 | -13 % |
+| baseline, hard, night | 35.4 | 25.0 | -29 % |
+| baseline, clay, golden hour | 30.3 | 20.6 | -32 % |
+| baseline, grass, day | 28.8 | 22.2 | -23 % |
+
+@AB@
+
+Baseline by material after: court 55-64 %, venue 13-16 %, sky 12-15 %, your
+racket 4-5 %, windscreens 4 %, crowd 2-4 %, the rest under 1 %.
+
+**The image.** The same frames as 4x MSAA PNGs, before against after: at most
+0.031 % of the pixels differ by more than 2/255 in any case (at your feet the
+largest difference of any pixel is 2). Enlarged crops side by side were looked
+at: no visible difference.
+
+**Your hand** (blended since the character pass, so the forearm fades out).
+With the hand held 0.4 m from the eyes and looked at (`--cases hands:hard:day`):
+65 k px an eye (2.2 %) at 4.7 unlit pixels each, 1.0 % of the frame. The depth
+test still removes what is behind the racket (74 k px without the racket, 65 k
+with it). Drawn opaque and early it would also hide 34 k px of court and 14 k
+of ring behind it: blending costs about 1.2 % of the frame there and nothing in
+the baseline view. Left as it is.
+
+## 2. Viewport scaling: the first answer to missed frames
+
+`src/app/viewScale.js`, `PerfGovernor` (`VIEW_SCALE`), wired in `main.js`.
+
+WebXR lets a session draw into a smaller part of the same eye buffer from one
+frame to the next (`XRView.requestViewportScale`; the compositor reads the same
+rectangle): no new layer, no allocation, no program. By the source,
+Chromium applies the request in `XRWebGLBinding.getViewSubImage`, which is what
+three uses. three never asks but reads the viewport every frame, so the request
+is made the moment three gets the pose.
+
+- Two bad seconds in a row: 1 -> 0.9 (81 % of the pixels), then 0.8 (64 %). A
+  step down waits for the point's end, at most 3 s. Only then does a tier step.
+- Back up after 60 clean seconds (at most 2 % late), between points. The wait
+  doubles with every step down, and again when a raise did not hold, so the
+  picture cannot go back and forth.
+- When the frame's own JavaScript averages over 80 % of the frame budget a
+  smaller picture would not help: the tier steps at once.
+- A browser may leave it out or ignore it. What came out is checked: a request
+  the viewports have not followed after 6 frames counts as "not available", the
+  governor steps tiers as before and the LAYER line says `no view scaling`.
+
+Verified in the emulator (`node tools/xr-emu.mjs --only viewscale`, whose
+viewports follow the request): 352x374 -> 316x336 -> 281x299 an eye, both eyes
+equal, the same eye buffer, the tier unchanged, back to full, no program
+linked; the pictures at 0.8 and 1 were looked at. The fallback is what the
+`play` scenario runs (its emulated headset ignores the request). `?viewscale=0.8`
+holds a scale by hand.
+
+## 3. Tier defaults
+
+Pixels a second, both eyes, at the assumed 1680 x 1760 (5.91 M px a frame):
+
+| tier | Hz | framebuffer | foveation | MSAA | M px/s | why |
+|---|---|---|---|---|---|---|
+| Balanced (first launch) | 72 | 1.1 | 1 | 4x | 515 | the owner's first session is judged on being steady |
+| Quality, at first | 90 | 1.0 | 1 | 4x | 532 | within 3 % of Balanced: a faster screen, not more pixels |
+| Quality, 1 clean session | 90 | 1.1 | 0.75 | 4x | 644 | +21 % |
+| Quality, 2 clean sessions | 90 | 1.2 | 0.5 | 4x | 766 | what Quality used to ask for at once |
+| Performance | 72 | 1.0 | 1 | 2x | 426 | -17 % against Balanced, half the MSAA samples to store and resolve |
+
+A clean session is 3 minutes at Quality with under 1 % late frames and the
+viewport never lowered; one that stepped or shrank loses a level
+(`recordQuality`). A Quality picked by hand follows the same levels. With the
+viewport at 0.8 every number above falls to 64 % of itself.
+
+A smaller crowd at Performance was considered and not done: the crowd is 1-4 %
+of the pixel cost, and that tier's venue already draws the cheaper figures.
+
+## 4. Allocation and the first minutes (`src/app/jitWarm.js`, `tools/session-cost.mjs`, new)
+
+The old "~8 KB a frame" was default tiering's average over a session's start:
+code that has not been optimised yet boxes its numbers, and objects whose
+fields change kind (integer to fraction) or arrive late throw optimised code
+away. Two changes:
+
+- *Shapes*: `settleShapes` and seeded fields (`src/core/shape.js`, the
+  presenter, shell, game, ball, AI): hidden-class changes in a cold session
+  about 150 -> 14.
+- *Warm-up*: on the landing page of a headset browser, a throwaway match (its
+  own game, shell and body; no sound, no storage) plays 5700 frames in slices of
+  about 6 ms between the page's frames, and stops when a session starts. Tests
+  check that the real game plays the same with and without it. `?nowarm` skips it.
+
+@SESSION@
+
+A second presenter was tried in the warm-up and dropped: building one costs
+144-220 ms in one piece and 9 MB.
+
+## 5. Hitches
+
+@HITCH@
+
+## 6. The Session report
+
+The GRAPHICS line now reads: rate, average fps, share on time, the worst 1 %,
+the longest hitch, the tier and the part of the eye buffer drawn with
+when each changed, and `keeps up`, `CPU-limited` or `GPU-limited` (a late
+frame whose own JavaScript took over 80 % of the budget is the CPU's). The
+LAYER line under it is what the browser built. The code's format is unchanged.
+
+## 7. What only a headset can settle
+
+- The frame rate, at any tier.
+- Whether Quest Browser applies the viewport scale (LAYER: `no view scaling`),
+  how 0.8 looks through the lenses, and whether fixed foveation stays centred
+  on the smaller picture.
+- How much of the draw order's gain is new there: Adreno rejects some hidden
+  pixels by itself. The shader savings do not depend on that.
+- The eye buffer's real size, and with it every M px/s above.
+- Whether 2x MSAA is acceptable on the net and the lines at Performance.

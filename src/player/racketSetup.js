@@ -112,9 +112,12 @@ export function faceRoll(m) {
 // beginner's face is all over the place (spread 20-40 deg, population of
 // test/helpers/population.js): that is the swing, not the mount, and says
 // nothing. `ok`: enough steady contacts near upright, no need to ask.
-// Tuned on 195 scripted first matches (65 players, 3 seeds): asked with a
-// right mount in 3; with 20 deg of error added, in 6 of 6 of the robot's and
-// the club player's, 3 of 6 of the novice's.
+// Measured on 390 scripted first matches (65 players, 6 seeds; tuned on the
+// first three): asked with a right mount in 2 of the tuning 195 and 8 of the
+// unseen 195 (all 8 on one seed). With 20 deg of error
+// added, on the unseen seeds: 6 of 6 of the robot's, 4 of 6 of the club
+// player's, none of the novice's or the able first-timer's (their scripted
+// face scatters too much to tell): it misses rather than guesses.
 export const ROLL_CHECK = Object.freeze({ n: 10, min: 6, off: 12, spread: 8, share: 0.9, fine: 8, until: 60 });
 export class RollCheck {
   constructor() {

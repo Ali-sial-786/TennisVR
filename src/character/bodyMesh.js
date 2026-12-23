@@ -21,9 +21,9 @@ import * as THREE from 'three';
 import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { addCharShade, addBodySkin, DITHER_GLSL } from './charShade.js';
-import { Builder, MAT, lathe, capsule, ellipsoid, smoothstep, bell, surface, flipFrom } from './meshKit.js';
+import { Builder, MAT, lathe, capsule, ellipsoid, smoothstep, bell, emblem, spline, flipFrom } from './meshKit.js';
 import { head, lookFor } from './headMesh.js';
-import { sleeve, shoulderRest } from './sleeveMesh.js';
+import { sleeve, shoulderRest, weldShoulder } from './sleeveMesh.js';
 
 const DEFAULT_COLORS = {
   shirt: 0x2e6fd8,
@@ -40,8 +40,15 @@ const DEFAULT_COLORS = {
 function chestShape(p) {
   const ax = Math.abs(p.x);
   const y = p.y;
-  if (p.z > 0) p.z += 0.011 * bell((ax - 0.07) / 0.085) * bell((y - 1.35) / 0.09) * Math.min(1, p.z / 0.06);
+  if (p.z > 0) p.z += 0.008 * bell((ax - 0.07) / 0.085) * bell((y - 1.35) / 0.09) * Math.min(1, p.z / 0.06);
   else p.z -= 0.007 * bell((ax - 0.085) / 0.07) * bell((y - 1.4) / 0.08) * Math.min(1, -p.z / 0.06);
+  // the untucked hem hangs loose, in a few soft waves
+  const w = smoothstep(1.05, 0.97, y) * smoothstep(0.9695, 0.972, y);
+  if (w > 0) {
+    const f = 1 + 0.018 * w * Math.sin(6 * Math.atan2(p.z, p.x) + 0.7);
+    p.x *= f;
+    p.z *= f;
+  }
   return p;
 }
 // A point on the torso's front at body-space (x, y) (rest pose; the lathe's
@@ -60,7 +67,47 @@ function torsoPoint(prof, k, x, y, out) {
   out.set(x, y, zc + rz * Math.pow(sn, 2 / e));
   return chestShape(out);
 }
+// The shirt's broad folds: how deep (0..1, below 0 a ridge) at height y and
+// round the body (c = across, +-1 the flanks; sn > 0 the front). From each
+// armpit down toward the middle of the belly, two gathering over the waist,
+// one across the chest from the off shoulder. Used for the baked shade and
+// for the shading normals (torso), so the light finds them.
+function clothFold(y, c, sn) {
+  const ax = Math.abs(c);
+  const k = sn > 0 ? 1 : 0.75;
+  const diag = y + 0.12 * (1 - ax);
+  let f = bell((diag - 1.35) / 0.04) * smoothstep(0.2, 0.6, ax) - 0.45 * bell((diag - 1.3) / 0.035) * smoothstep(0.2, 0.6, ax);
+  f += 0.9 * bell((y - 0.1 * (1 - ax) - 1.15) / 0.05) * smoothstep(0.08, 0.5, ax) * (c > 0 ? 1 : 0.65);
+  f += 0.9 * bell((y + 0.09 * (1 - ax) - 1.09) / 0.05) * smoothstep(0, 0.4, ax) * (c > 0 ? 0.7 : 1);
+  if (sn > 0) f += 0.7 * bell((y - 1.35 - 0.2 * (c + 0.35)) / 0.036) * bell((c + 0.4) / 0.45);
+  return f * k;
+}
+const FOLD_DEPTH = 0.0035; // m, as the light sees it
 const YOKE = new THREE.Color(); // ring marker (torso colorFn)
+// The shirt's outline [y, halfWidth, halfDepth, zCentre], one smooth curve
+// through these: it falls straight from the chest with a slight taper to the
+// waist and hangs loose over the hips; at the top the trapezius slopes from
+// the neck down into the shoulders (sleeveMesh.js weldShoulder rounds the
+// two into each other). (Second review: a pinched waist, and a step across
+// the chest where two rows had drifted apart.)
+export const SHIRT = Object.freeze([
+  [0.968, 0.189, 0.131, -0.012],
+  [1.0, 0.186, 0.129, -0.009],
+  [1.06, 0.178, 0.1235, -0.003],
+  [1.12, 0.172, 0.119, 0.003],
+  [1.18, 0.1705, 0.117, 0.008],
+  [1.24, 0.1735, 0.118, 0.012],
+  [1.3, 0.18, 0.121, 0.0145],
+  [1.36, 0.1865, 0.1235, 0.0135],
+  [1.42, 0.19, 0.122, 0.007],
+  [1.46, 0.1885, 0.118, 0],
+  [1.5, 0.182, 0.11, -0.008],
+  [1.53, 0.169, 0.099, -0.015],
+  [1.552, 0.147, 0.0855, -0.02],
+  [1.57, 0.116, 0.071, -0.024],
+  [1.584, 0.078, 0.058, -0.026],
+]);
+const SHIRT_ROWS = [0.9715, 0.985, 1.005, 1.03, 1.06, 1.09, 1.12, 1.15, 1.18, 1.21, 1.24, 1.27, 1.3, 1.33, 1.36, 1.38, 1.398, [1.3985, 'yoke'], [1.4085, 'yoke'], 1.409, 1.43, 1.45, 1.47, 1.49, 1.508, 1.525, 1.54, 1.552, 1.564, 1.575, 1.584].map((v) => (Array.isArray(v) ? v : [v, 'shirt']));
 function torso(B, colors) {
   const restPelvis = DIM.pelvisHeight;
   const restSpine = restPelvis + DIM.pelvisToSpine;
@@ -80,33 +127,8 @@ function torso(B, colors) {
     [0.95, 0.181, 0.123, -0.012, shorts],
     [0.968, 0.18, 0.122, -0.011, shorts],
     [0.969, 0.18, 0.122, -0.011, under],
-    [0.973, 0.187, 0.128, -0.011, shirt],
-    [0.995, 0.182, 0.124, -0.009, shirt],
-    [1.02, 0.172, 0.117, -0.006, shirt],
-    [1.04, 0.165, 0.113, -0.004, shirt],
-    [1.08, 0.15, 0.106, 0],
-    [1.11, 0.147, 0.105, 0.003],
-    [1.14, 0.147, 0.105, 0.006],
-    [1.18, 0.152, 0.108, 0.009],
-    [1.22, 0.16, 0.112, 0.012],
-    [1.26, 0.168, 0.117, 0.014],
-    [1.3, 0.177, 0.122, 0.016],
-    [1.34, 0.188, 0.125, 0.016],
-    [1.38, 0.194, 0.126, 0.014],
-    // (yoke seam across the back: a crisp piped line, see colorFn)
-    [1.398, 0.194, 0.124, 0.011, shirt],
-    [1.399, 0.194, 0.124, 0.011, YOKE],
-    [1.409, 0.193, 0.123, 0.009, YOKE],
-    [1.41, 0.193, 0.123, 0.009, shirt],
-    [1.44, 0.194, 0.12, 0.004],
-    // shoulder line: the trapezius slopes from the neck to where the sleeves'
-    // armholes come out of it (sleeveMesh.js: they make the shoulders' round)
-    [1.49, 0.187, 0.112, -0.007],
-    [1.525, 0.179, 0.1, -0.014],
-    [1.546, 0.16, 0.086, -0.019],
-    [1.562, 0.128, 0.07, -0.023],
-    [1.575, 0.07, 0.056, -0.026],
-    [1.585, 0, 0, -0.026],
+    ...SHIRT_ROWS.map(([y, c]) => [y, spline(SHIRT, 1, y), spline(SHIRT, 2, y), spline(SHIRT, 3, y), c === 'yoke' ? YOKE : shirt]),
+    [1.594, 0, 0, -0.026],
   ];
   const rings = prof.map(([y, a, b, zc, c]) => ({ y: y * k, rx: a * k, rz: b * k, zc: zc * k, color: c ?? shirt }));
   // shading: shirt a little darker low on the belly and on the flanks, the
@@ -125,12 +147,12 @@ function torso(B, colors) {
     if (R.color === shirt || R.color === YOKE) {
       f *= 0.93 + 0.1 * smoothstep(0.98, 1.4, y);
       if (side > 0.86 && y > 0.975 && y < 1.37) base = panel;
-      // fabric: soft folds across the belly and down from the armpits
-      // (baked), the armpits in shade, a little under the chest
-      f *= 1 - 0.05 * Math.max(0, Math.sin(y * 62 + 2.2 * c)) * smoothstep(1.3, 1.02, y);
-      f *= 1 - 0.07 * side * Math.max(0, Math.sin(y * 48 - 1.5)) * smoothstep(0.99, 1.2, y) * smoothstep(1.42, 1.25, y);
-      f *= 1 - 0.2 * Math.pow(side, 3) * bell((y - 1.425) / 0.075);
-      f *= 1 - 0.06 * Math.max(0, sn) * bell((y - 1.275) / 0.03) * bell((Math.abs(c) - 0.45) / 0.4);
+      // broad folds of the cloth: from the armpits down toward the middle of
+      // the belly, gathering over the waist, and one across the chest's off side
+      // (where the trunk turns from); the armpits in shade
+      f *= 1 - 0.2 * clothFold(y, c, sn);
+      f *= 1 - 0.1 * smoothstep(1.03, 0.975, y) * (0.5 + 0.5 * Math.sin(6 * th - 0.9));
+      f *= 1 - 0.16 * Math.pow(side, 3) * bell((y - 1.415) / 0.08);
     } else if (R.color === shorts) {
       f *= 0.9 + 0.1 * smoothstep(0.86, 0.95, y);
       if (side > 0.86 && y > 0.86) base = colors.shortsStripe;
@@ -148,28 +170,43 @@ function torso(B, colors) {
     if (s2 > 0) return three(BONE.spine, BONE.belly, BONE.chest, s2);
     return three(BONE.pelvis, BONE.waist, BONE.spine, s1);
   };
+  const t0 = B.count;
   lathe(B, rings, 32, chestShape, sk, 2.3, colorFn);
-  // the chest logo: a small patch on the off side of the chest (crisp edges:
-  // its own few triangles just over the shirt)
-  const logoA = colors.logo;
-  const logoB = colors.logo.clone().lerp(shirt, 0.45);
-  const lp = new THREE.Vector3();
-  surface(
+  const t1 = B.count;
+  // the folds in the shading normals
+  for (let v = t0; v < t1; v++) {
+    const o = v * 3;
+    const y = B.pos[o + 1] / k;
+    if (y < 1.0 || y > 1.46) continue;
+    const c = Math.max(-1, Math.min(1, B.pos[o] / (spline(SHIRT, 1, y) * k)));
+    const sn = B.pos[o + 2];
+    const d = (FOLD_DEPTH * (clothFold(y + 0.015, c, sn) - clothFold(y - 0.015, c, sn))) / 0.03;
+    const e = (FOLD_DEPTH * (clothFold(y, c + 0.1, sn) - clothFold(y, c - 0.1, sn))) / (0.2 * 0.18);
+    const nx = B.nrm[o] + e * Math.abs(B.nrm[o + 2]);
+    const ny = B.nrm[o + 1] + d;
+    const l = Math.hypot(nx, ny, B.nrm[o + 2]) || 1;
+    B.nrm[o] = nx / l;
+    B.nrm[o + 1] = ny / l;
+    B.nrm[o + 2] /= l;
+  }
+  // the chest mark: the event's ball emblem on the off side
+  const lv = B.count;
+  emblem(
     B,
     BONE.chest,
-    5,
-    4,
-    (i, j) => {
-      const x = (-0.104 + 0.04 * (i / 4)) * k;
-      const y = (1.418 + 0.028 * (j / 3)) * k;
-      torsoPoint(prof, k, x, y, lp);
-      lp.z += 0.0025;
-      return { p: lp.clone(), c: i + j * 0.5 > 3.2 || (i === 1 && j === 2) ? logoB : logoA };
+    0.0165 * k,
+    (u, v, lift, out) => {
+      torsoPoint(prof, k, -0.085 * k + u, 1.432 * k + v, out);
+      out.z += 0.0028 + lift;
+      return out;
     },
-    { wrap: false },
+    colors.logo,
+    shirt,
   );
+  // (faces front, whichever way it was laid)
+  if (B.nrm[lv * 3 + 2] < 0) flipFrom(B, lv);
   // collar: a rolled rib round the base of the neck, lower at the front
-  const yC = restChest + 0.256 * k;
+  const yC = restChest + 0.267 * k;
   const collar = [];
   for (let i = 0; i <= 6; i++) {
     const a = (i / 6) * Math.PI * 2;
@@ -177,10 +214,11 @@ function torso(B, colors) {
     collar.push({ y: r * Math.sin(a), rx: 0.078 * k + r * Math.cos(a), rz: 0.058 * k + r * Math.cos(a), zc: 0, color: colors.trim });
   }
   const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.1);
-  lathe(B, collar, 18, (p) => p.applyQuaternion(tilt).add(new THREE.Vector3(0, yC, -0.024 * k)), () => [[BONE.chest], [1]], 2);
+  lathe(B, collar, 28, (p) => p.applyQuaternion(tilt).add(new THREE.Vector3(0, yC, -0.024 * k)), () => [[BONE.chest], [1]], 2);
+  return { from: t0, to: t1, prof };
 }
 
-function arm(B, side, colors) {
+function arm(B, side, colors, trunk) {
   const k = DIM.pelvisHeight / 0.995;
   const S = (v) => v * k;
   const up = side > 0 ? BONE.upperArmHit : BONE.upperArmOff;
@@ -191,7 +229,8 @@ function arm(B, side, colors) {
   const L2 = DIM.forearm;
   // the sleeve and the shoulder (sleeveMesh.js), then the bare arm from
   // inside it: biceps in front, triceps behind, narrow above the elbow
-  sleeve(B, side, colors);
+  const sl = sleeve(B, side, colors);
+  weldShoulder(B, side, trunk, sl);
   B.m = MAT.skin;
   // (it starts 7.5 cm down, hidden in the sleeve: nothing at the joint itself,
   // which moves in and forward with the shoulder blade, sleeveMesh GIRDLE)
@@ -726,10 +765,10 @@ export function buildBody(colorsIn) {
   const colors = resolveColors(colorsIn);
   const B = new Builder();
   B.m = MAT.fabric;
-  torso(B, colors);
+  const trunk = torso(B, colors);
   const hd = head(B, colors);
-  arm(B, 1, colors);
-  arm(B, -1, colors);
+  arm(B, 1, colors, trunk);
+  arm(B, -1, colors, trunk);
   leg(B, 1, colors);
   leg(B, -1, colors);
   limbOcclusion(B);

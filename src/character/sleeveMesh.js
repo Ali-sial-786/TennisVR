@@ -10,7 +10,7 @@
 // volume from the take-back to a serve.
 import * as THREE from 'three';
 import { BONE, BONE_COUNT, DIM } from './skeleton.js';
-import { MAT, smoothstep } from './meshKit.js';
+import { MAT, smoothstep, bell } from './meshKit.js';
 
 // bones after the solver's and the ponytail's (headMesh TAIL_BONE)
 export const SLEEVE_BONE = Object.freeze({ hitHalf: BONE_COUNT + 1, hitFull: BONE_COUNT + 2, offHalf: BONE_COUNT + 3, offFull: BONE_COUNT + 4 });
@@ -27,23 +27,23 @@ export function shoulderRest(side, out = new THREE.Vector3()) {
 // joint slides `in` m toward the breastbone and `fwd` m forward as the arm
 // goes across the body, `up` m up (and `upIn` in) as it goes overhead and
 // `back` m back behind it.
-export const GIRDLE = Object.freeze({ in: 0.03, fwd: 0.018, up: 0.022, upIn: 0.02, back: 0.014 });
+export const GIRDLE = Object.freeze({ in: 0.03, fwd: 0.018, up: 0.026, upIn: 0.006, back: 0.014 });
 
 // Rings: [along, up, forward, radius up, radius forward, w, kind]. Up to the
 // joint the path runs outward from the chest (along = m short of the joint,
 // negative), from it down the arm. w: 0 chest .. 0.5 half swing .. 1 full.
 const RINGS = [
-  [-0.062, -0.024, 0.006, 0.054, 0.072, 0, 'shirt'],
-  [-0.045, -0.0205, 0.005, 0.053, 0.068, 0.04, 'shirt'],
-  [-0.028, -0.0175, 0.004, 0.0515, 0.0625, 0.16, 'shirt'],
-  [-0.012, -0.0145, 0.003, 0.05, 0.057, 0.34, 'shirt'],
-  [0.004, -0.0115, 0.002, 0.0485, 0.0535, 0.52, 'shirt'],
-  [0.022, -0.008, 0.001, 0.048, 0.0515, 0.72, 'shirt'],
-  [0.045, -0.004, 0, 0.048, 0.0505, 0.9, 'shirt'],
-  [0.075, 0, 0, 0.0485, 0.0505, 1, 'shirt'],
-  [0.118, 0, 0, 0.0515, 0.0525, 1, 'shirt'],
-  [0.1185, 0, 0, 0.0518, 0.0528, 1, 'trim'],
-  [0.128, 0, 0, 0.0514, 0.0524, 1, 'trim'],
+  [-0.062, -0.034, 0.004, 0.044, 0.066, 0, 'shirt'],
+  [-0.045, -0.0325, 0.004, 0.0445, 0.0635, 0.01, 'shirt'],
+  [-0.028, -0.0305, 0.003, 0.0455, 0.0595, 0.07, 'shirt'],
+  [-0.012, -0.0275, 0.002, 0.0465, 0.0555, 0.2, 'shirt'],
+  [0.004, -0.023, 0.001, 0.0475, 0.053, 0.42, 'shirt'],
+  [0.022, -0.017, 0.0005, 0.0485, 0.0515, 0.68, 'shirt'],
+  [0.045, -0.009, 0, 0.0495, 0.0508, 0.92, 'shirt'],
+  [0.075, -0.003, 0, 0.0505, 0.0512, 1, 'shirt'],
+  [0.118, 0, 0, 0.0525, 0.0535, 1, 'shirt'],
+  [0.1185, 0, 0, 0.0528, 0.0538, 1, 'trim'],
+  [0.128, 0, 0, 0.0524, 0.0534, 1, 'trim'],
   [0.1285, 0, 0, 0.0475, 0.048, 1, 'inner'],
   [0.122, 0, 0, 0.044, 0.044, 1, 'inner'],
 ];
@@ -62,6 +62,7 @@ export function sleeve(B, side, colors) {
   const col = new THREE.Color();
   const v0 = B.count;
   const i0 = B.idx.length;
+  const path = [];
   B.m = MAT.fabric;
   for (const [s, up, fwd, ru, rf, w, kind] of RINGS) {
     // the ring's axis turns from outward to down the arm round the joint
@@ -73,14 +74,18 @@ export function sleeve(B, side, colors) {
     if (F.z < 0) F.negate();
     c.copy(J).addScaledVector(s < 0 ? outX : d, s * k);
     c.addScaledVector(U, up * k).addScaledVector(F, fwd * k);
+    if (kind === 'shirt') path.push({ c: c.clone(), T: T.clone(), U: U.clone(), F: F.clone(), ru: ru * k, rf: rf * k });
     const base = kind === 'trim' ? colors.trim : kind === 'inner' ? colors.shirtInner : colors.shirt;
     for (let i = 0; i < SEGS; i++) {
       const th = (i / SEGS) * Math.PI * 2;
       const cu = Math.cos(th);
       const sf = Math.sin(th);
-      p.copy(c).addScaledVector(U, cu * ru * k).addScaledVector(F, sf * rf * k);
+      // (the underside is deeper round the joint: with the arm down it is
+      // inside the torso, with the arm up it is the cloth under the shoulder)
+      const under = kind === 'shirt' && cu < 0 ? 1 + 0.42 * bell((s - 0.004) / 0.066) : 1;
+      p.copy(c).addScaledVector(U, cu * ru * under * k).addScaledVector(F, sf * rf * k);
       // the armpit side in shade, a soft fold round the armhole
-      let f = 1 - 0.24 * Math.max(0, -cu) * smoothstep(0.1, -0.01, s) - 0.05 * smoothstep(0.02, -0.02, s) * Math.max(0, Math.cos(th * 3));
+      let f = 1 - 0.24 * Math.max(0, -cu) * smoothstep(0.1, -0.01, s);
       if (kind === 'shirt' && s > 0.05) f *= 1 - 0.05 * Math.max(0, -cu);
       col.copy(base).multiplyScalar(f);
       const b = w <= 0 ? [BONE.chest] : w < 0.5 ? [BONE.chest, bones[0]] : w < 1 ? [bones[0], bones[1]] : [bones[1]];
@@ -116,5 +121,100 @@ export function sleeve(B, side, colors) {
       B.idx[t + 2] = x;
     }
     for (let i = v0 * 3; i < B.nrm.length; i++) B.nrm[i] = -B.nrm[i];
+  }
+  return { from: v0, to: B.count, path };
+}
+
+// The shoulder as one surface (second review: the sleeve stood up out of the
+// shoulder line and met the chest in a crease): the torso and the sleeve are
+// two solids, and near where they meet the vertices of each are pushed out
+// to their smooth union (a fillet about WELD m wide) and take its normal, so
+// trapezius, deltoid and sleeve run into each other in one slope and the
+// shading has no edge. Vertices well inside the other solid stay hidden.
+export const WELD = 0.07;
+export function weldShoulder(B, side, trunk, sl) {
+  const { prof } = trunk;
+  const p = new THREE.Vector3();
+  const g = new THREE.Vector3();
+  const d = new THREE.Vector3();
+  const e = 2.3;
+  // about signed distances (m): the level function over its slope
+  const torsoF = (x, y, z) => {
+    const yy = y / k;
+    let i = 0;
+    while (i < prof.length - 2 && prof[i + 1][0] < yy) i++;
+    const t = Math.max(0, Math.min(1, (yy - prof[i][0]) / (prof[i + 1][0] - prof[i][0] || 1)));
+    const at = (c) => (prof[i][c] + (prof[i + 1][c] - prof[i][c]) * t) * k;
+    const rx = Math.max(0.004, at(1));
+    const rz = Math.max(0.004, at(2));
+    const over = Math.max(0, yy - prof[prof.length - 1][0]) * 10;
+    return Math.pow(Math.pow(Math.abs(x) / rx, e) + Math.pow(Math.abs(z - at(3)) / rz, e), 1 / e) - 1 + over;
+  };
+  const sleeveF = (x, y, z) => {
+    let best = Infinity;
+    const P = sl.path;
+    for (let i = 0; i < P.length - 1; i++) {
+      const A = P[i];
+      const C = P[i + 1];
+      const lx = C.c.x - A.c.x;
+      const ly = C.c.y - A.c.y;
+      const lz = C.c.z - A.c.z;
+      let t = ((x - A.c.x) * lx + (y - A.c.y) * ly + (z - A.c.z) * lz) / (lx * lx + ly * ly + lz * lz);
+      t = Math.max(0, Math.min(1, t));
+      d.set(x - A.c.x - lx * t, y - A.c.y - ly * t, z - A.c.z - lz * t);
+      const u = (d.dot(A.U) * (1 - t) + d.dot(C.U) * t) / (A.ru + (C.ru - A.ru) * t);
+      const f = (d.dot(A.F) * (1 - t) + d.dot(C.F) * t) / (A.rf + (C.rf - A.rf) * t);
+      const s = (d.dot(A.T) * (1 - t) + d.dot(C.T) * t) / 0.05;
+      best = Math.min(best, Math.sqrt(u * u + f * f + s * s) - 1);
+    }
+    return best;
+  };
+  const h = 0.0025;
+  const dist = (f, x, y, z) => {
+    const v = f(x, y, z);
+    const gx = f(x + h, y, z) - f(x - h, y, z);
+    const gy = f(x, y + h, z) - f(x, y - h, z);
+    const gz = f(x, y, z + h) - f(x, y, z - h);
+    return (v * 2 * h) / Math.max(1e-3, Math.sqrt(gx * gx + gy * gy + gz * gz));
+  };
+  const J = shoulderRest(side);
+  // (over the top of the shoulder only: under the arm the cloth folds, and a
+  // fillet there would stand out as a bulge once the arm is raised)
+  const width = (y) => Math.max(1e-4, WELD * smoothstep(J.y - 0.075, J.y - 0.005, y));
+  let W = 0; // (held while a vertex' gradient is taken)
+  const union = (x, y, z) => {
+    const a = dist(torsoF, x, y, z);
+    const b = dist(sleeveF, x, y, z);
+    const m = Math.max(W - Math.abs(a - b), 0) / W;
+    return Math.min(a, b) - (m * m * W) / 4;
+  };
+  for (const [from, to, other] of [[trunk.from, trunk.to, sleeveF], [sl.from, sl.to, torsoF]]) {
+    for (let v = from; v < to; v++) {
+      const o = v * 3;
+      p.set(B.pos[o], B.pos[o + 1], B.pos[o + 2]);
+      if (p.x * side < 0.05 || p.distanceTo(J) > 0.2) continue;
+      const kind = from === sl.from ? RINGS[Math.floor((v - from) / SEGS)][6] : 'shirt';
+      if (kind !== 'shirt') continue;
+      const dO = dist(other, p.x, p.y, p.z);
+      W = width(p.y);
+      // (just inside the other solid: only its normal, for the triangles that come out of it)
+      if (dO < -0.09 || dO > W || W < 0.004) continue;
+      const inside = dO < -0.006;
+      if (inside && p.y < J.y - 0.02) continue;
+      for (let it = 0; it < 4; it++) {
+        const m = union(p.x, p.y, p.z);
+        g.set(union(p.x + h, p.y, p.z) - union(p.x - h, p.y, p.z), union(p.x, p.y + h, p.z) - union(p.x, p.y - h, p.z), union(p.x, p.y, p.z + h) - union(p.x, p.y, p.z - h)).normalize();
+        if (it < 3 && !inside) p.addScaledVector(g, Math.max(-0.004, Math.min(0.012, -m)));
+      }
+      B.pos[o] = p.x;
+      B.pos[o + 1] = p.y;
+      B.pos[o + 2] = p.z;
+      // (its own normal back in toward the fillet's far edge)
+      const w = (1 - smoothstep(W * 0.6, W, dO)) * smoothstep(0, WELD * 0.4, W);
+      const l = Math.hypot(g.x * w + B.nrm[o] * (1 - w), g.y * w + B.nrm[o + 1] * (1 - w), g.z * w + B.nrm[o + 2] * (1 - w)) || 1;
+      B.nrm[o] = (g.x * w + B.nrm[o] * (1 - w)) / l;
+      B.nrm[o + 1] = (g.y * w + B.nrm[o + 1] * (1 - w)) / l;
+      B.nrm[o + 2] = (g.z * w + B.nrm[o + 2] * (1 - w)) / l;
+    }
   }
 }

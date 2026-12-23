@@ -65,7 +65,9 @@ export const RIM_GLSL = /* glsl */ `
 //   the edge); a Blinn-Phong sheen (sweat on skin, the eyes' glint, shoe
 //   leather) from the sun; and a glint of the sky in the eyes (sheen > 0.5),
 //   a catchlight that reads at 5 m even with the face in shadow.
-export const SKIN = Object.freeze({ wrap: 0.6, warm: Object.freeze([1.0, 0.45, 0.3]), sheen: 0.45, glint: 1.4 });
+//   On skin the light starts as a hyperbola (within `soft` of N.L = 0), not
+//   at saturate()'s corner, which drew the terminator as an edge.
+export const SKIN = Object.freeze({ wrap: 0.6, soft: 0.22, warm: Object.freeze([1.0, 0.45, 0.3]), sheen: 0.45, glint: 1.4 });
 const SKIN_VERT_PARS = /* glsl */ `
 attribute vec4 aTvr;
 varying vec4 vTvr;`;
@@ -78,7 +80,8 @@ struct LambertMaterial {
 };
 void RE_Direct_Lambert( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
 	float nl = dot( geometryNormal, directLight.direction );
-	float lam = saturate( nl );
+	float w0 = vTvr.y * ${SKIN.soft.toFixed(3)};
+	float lam = w0 > 0.0 ? 0.5 * ( nl + sqrt( nl * nl + w0 * w0 ) ) : saturate( nl );
 	float w = vTvr.x * ${SKIN.wrap.toFixed(3)};
 	float wrapped = saturate( ( nl + w ) / ( 1.0 + w ) );
 	vec3 warm = mix( vec3( 1.0 ), vec3( ${SKIN.warm.map((v) => v.toFixed(3)).join(', ')} ), vTvr.y );

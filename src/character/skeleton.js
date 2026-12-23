@@ -168,7 +168,7 @@ function twoBone(root, target, limb, pole, outMid, outEnd) {
 // (x) and from it (h), the reached wrist distance (dc), the pole offset and
 // the inverse hand rotation. evalSwivel() writes the wrist excess for an
 // elbow swivelled by _P[13] to _num[0] (same geometry as twoBone + wristExcess).
-const _P = new Float64Array(16);
+const _P = new Float64Array(18); // ([16], [17]: cos and sin of _P[13], swivelTrig)
 // The torso the arms must stay out of (polish pass 2 review: the upper arm or
 // the forearm went up to 12 cm through the chest in every stroke; the racket
 // pose does not depend on the elbow, so the swivel is free to avoid it). In
@@ -179,8 +179,8 @@ const TORSO_Y0 = -0.3;
 const TORSO_DY = 0.05;
 const TORSO_PAD = 0.018;
 const TORSO = new Float64Array([
-  0.165, 0.113, -0.004, 0.15, 0.106, 0, 0.147, 0.105, 0.006, 0.156, 0.11, 0.01, 0.166, 0.116, 0.014, 0.177, 0.122, 0.016, 0.188, 0.126, 0.015, 0.194, 0.125, 0.011, 0.192, 0.12, 0.004, 0.18, 0.113, -0.006, 0.155,
-  0.098, -0.015, 0.1, 0.075, -0.022, 0.07, 0.06, -0.026,
+  0.184, 0.128, -0.007, 0.177, 0.123, -0.002, 0.172, 0.119, 0.002, 0.17, 0.117, 0.007, 0.172, 0.117, 0.01, 0.176, 0.119, 0.013, 0.182, 0.122, 0.0145, 0.187, 0.124, 0.013, 0.19, 0.122, 0.008, 0.188, 0.117, -0.001, 0.177,
+  0.105, -0.011, 0.127, 0.076, -0.023, 0.07, 0.06, -0.026,
 ]);
 const TORSO_TOP = TORSO_Y0 + TORSO_DY * 11.999;
 const PEN_SCALE = 1 / 0.02; // excess per m inside: a wrist a little past its range shows less than an arm in the chest
@@ -265,10 +265,15 @@ function toChest(out, o, qc) {
   out[o + 1] = y + qw * ty + qz * tx - qx * tz;
   out[o + 2] = z + qw * tz + qx * ty - qy * tx;
 }
-// The deepest of a few points of the arm at swivel _P[13] (rad) -> _num[2].
+function swivelTrig() {
+  _P[16] = Math.cos(_P[13]);
+  _P[17] = Math.sin(_P[13]);
+}
+// The deepest of a few points of the arm at swivel _P[13] (rad; swivelTrig
+// first) -> _num[2].
 function evalTorso() {
-  const c = Math.cos(_P[13]);
-  const s = Math.sin(_P[13]);
+  const c = _P[16];
+  const s = _P[17];
   const ex = _PT[0] + _PT[3] * c + _PT[6] * s;
   const ey = _PT[1] + _PT[4] * c + _PT[7] * s;
   const ez = _PT[2] + _PT[5] * c + _PT[8] * s;
@@ -324,7 +329,6 @@ function prepareSwivel(shoulder, target, q, pole) {
   _P[12] = q.w;
 }
 function evalSwivel() {
-  const a = _P[13];
   const kx = _P[0];
   const ky = _P[1];
   const kz = _P[2];
@@ -332,8 +336,8 @@ function evalSwivel() {
   const py = _P[7];
   const pz = _P[8];
   // pole offset rotated about k (Rodrigues), then made perpendicular to k
-  const c = Math.cos(a);
-  const sn = Math.sin(a);
+  const c = _P[16];
+  const sn = _P[17];
   const kp = kx * px + ky * py + kz * pz;
   let bx = px * c + (ky * pz - kz * py) * sn + kx * kp * (1 - c);
   let by = py * c + (kz * px - kx * pz) * sn + ky * kp * (1 - c);
@@ -535,6 +539,14 @@ const _at = new THREE.Vector3();
 const _swOut = [0, 0];
 const SWIVEL_STEP = 12 * (Math.PI / 180);
 const SWIVEL_STEPS = 11; // search +-132 deg of elbow swivel
+// the search's angles in its order (0, +1, -1, +2 ... steps, + the current side)
+const SWIVEL_COS = new Float64Array(2 * SWIVEL_STEPS + 1);
+const SWIVEL_SIN = new Float64Array(2 * SWIVEL_STEPS + 1);
+for (let k = 0; k <= 2 * SWIVEL_STEPS; k++) {
+  const a = (k & 1 ? 1 : -1) * Math.ceil(k / 2) * SWIVEL_STEP;
+  SWIVEL_COS[k] = Math.cos(a);
+  SWIVEL_SIN[k] = Math.sin(a);
+}
 const PSI_RATE = 9; // rad/s: regrip rate while searching nearby
 const PSI_FAST = 20; // rad/s: regrip rate toward a distant working grip
 const PSI_N = 3; // regrip candidates per side per frame
@@ -1209,9 +1221,12 @@ export class SkeletonSolver {
       const turn = a < 0 ? -a : a;
       if (turn >= bestC) break; // (they only get further)
       _P[13] = a; // (doubles passed as arguments get boxed)
+      _P[16] = SWIVEL_COS[k];
+      _P[17] = s0 * SWIVEL_SIN[k];
       evalSwivel();
-      evalTorso();
       const w = _num[0] > 0 ? _num[0] : 0;
+      if (turn + w * wc >= bestC) continue; // (the chest can only add to it)
+      evalTorso();
       const e = _num[0] <= 0 && _num[2] <= 0 ? _num[0] : w + _num[2] * PEN_SCALE;
       const c = turn + w * wc + (hard && w > WRIST_SOFT ? (w - WRIST_SOFT) * WRIST_HARD : 0) + _num[2] * PEN_SCALE * pc;
       if (c < bestC - 1e-6) {
@@ -1228,6 +1243,7 @@ export class SkeletonSolver {
       for (let it = 0; it < 3; it++) {
         const mid = (lo + hi) / 2;
         _P[13] = mid;
+        swivelTrig();
         evalSwivel();
         evalTorso();
         if (_num[0] <= 0 && _num[2] <= 0) hi = mid;
@@ -1325,9 +1341,11 @@ export class SkeletonSolver {
       let round = 0;
       for (let n = 1; n < 6; n++) {
         _P[13] = sw0 + (dsw * n) / 6;
+        swivelTrig();
         evalTorso();
         if (_num[2] > near) near = _num[2];
         _P[13] = sw0 + (lw * n) / 6;
+        swivelTrig();
         evalTorso();
         if (_num[2] > round) round = _num[2];
       }

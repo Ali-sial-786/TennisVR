@@ -407,7 +407,9 @@ you can watch the racket change. **Align to my hand** asks you to hold the
 racket so the strings face the far wall, edge up (as if waving at your
 opponent, palm to the net, tip to the sky) and pull the racket-hand
 trigger: it sets the grip roll and racket tilt from how you hold the
-controller, saves them and confirms with a pulse. The defaults are worked
+controller, saves them and confirms with a pulse. If your strings are turned the
+same way at hit after hit, a card between points offers this once (it never
+changes the racket by itself). The defaults are worked
 out from the Quest Touch Plus grip pose for a handshake grip; the reasoning
 is in `src/ui/settings.js`. Every change is saved and also shows on the
 landing page's settings panel, which has the same trims as sliders.

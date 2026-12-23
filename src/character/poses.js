@@ -561,6 +561,15 @@ function lookUpPose(p, ctx) {
   p.offPole.z = -0.5 + 0.6 * hand;
 }
 
+// A deep breath in the chest and the shoulders (w: how much, 0..1): what is
+// left of the rally in a reaction that is held.
+function heave(p, time, w) {
+  const b = w * Math.sin(time * 3.4);
+  p.chestPitch -= 0.032 * b;
+  p.girdleHit.y += 0.007 * b;
+  p.girdleOff.y += 0.007 * b;
+}
+
 // Lost: eyes down on the strings, straightening them with the off hand
 // (the classic reset between points).
 function stringsPose(p, ctx) {
@@ -571,7 +580,12 @@ function stringsPose(p, ctx) {
   ARGS[2] = 0.03 * Math.sin(ctx.time * 0.6);
   ARGS[3] = 4 * DEG * r;
   trunkA(p);
-  p.headPitch = (14 + 20 * r) * DEG;
+  heave(p, ctx.time, r);
+  // (second review: it goes on: the eyes run over the strings, the racket is
+  // rolled in the fingers to look at the other half of the bed)
+  const live = sm(t, 0.7, 1.1);
+  const roll = live * (0.3 * Math.sin((t - 0.7) * 2.3) + 0.08 * Math.sin((t - 0.7) * 5.1));
+  p.headPitch = (14 + 20 * r - 5 * live * Math.sin((t - 0.7) * 1.7)) * DEG;
   p.lookWeight = 0.1;
   shoulderOf(p, 1, _sh);
   chestFrame(p, _cp, _cq);
@@ -589,9 +603,9 @@ function stringsPose(p, ctx) {
     _a.y = 0.45;
     _a.z = 0.82;
     _a.applyQuaternion(_cq);
-    _b.x = 0.1;
+    _b.x = 0.1 + roll;
     _b.y = 0.85;
-    _b.z = -0.5;
+    _b.z = -0.5 + 0.3 * roll;
     _b.applyQuaternion(_cq);
     quatFromYZ(_a, _b, _q);
     N[0] = r;
@@ -602,7 +616,7 @@ function stringsPose(p, ctx) {
   }
   offHandDefaults(p);
   // the fingers on the strings, straightening them (a small to and fro)
-  const strum = 0.018 * Math.sin(t * 6.5) * sm(t, 0.7, 0.9);
+  const strum = (0.02 * Math.sin(t * 6.5) + 0.022 * Math.sin(t * 1.9)) * sm(t, 0.7, 0.9);
   const oh = p.offHandPos;
   shoulderOf(p, -1, _sh);
   oh.x = -0.02;
@@ -801,16 +815,24 @@ function slumpPose(p, ctx) {
   trunkA(p);
   p.spinePitch = 6 * DEG;
   p.chestPitch = 12 * DEG;
-  p.headPitch = 38 * DEG;
+  // (second review: it goes on: a heavy breath, the head rolled slowly to a
+  // side and lifted for a glance, the racket swinging a little from the hand)
+  const t = ctx.dejectedTime;
+  const live = sm(t, 0.7, 1.2);
+  p.headPitch = (38 - 13 * live * sm(Math.sin((t - 0.7) * 1.5), 0.2, 0.9)) * DEG;
+  p.chestYaw += 5 * DEG * live * Math.sin((t - 0.7) * 1.1);
   p.lookWeight = 0.15;
   p.girdleHit.set(0, -0.025, 0.02);
   p.girdleOff.set(0, -0.025, 0.02);
+  heave(p, ctx.time, 1);
+  const swing = 0.16 * live * Math.sin((t - 0.7) * 2.6);
   shoulderOf(p, 1, _sh);
   chestFrame(p, _cp, _cq);
   // (the racket hangs down and a little forward and out: straight down it
   // lay along the thigh, the frame through the leg - round 6 test)
   p.racketPos.set(0.09, -0.59, 0.05).applyQuaternion(_cq).add(_sh);
   _a.set(0.32, -0.85, 0.42);
+  _a.z += swing;
   _b.set(0.9, 0.3, 0);
   quatFromYZ(_a, _b, p.racketQuat);
   p.gripQuat.copy(GRIP.eastern);

@@ -18,6 +18,7 @@ export const MAT = Object.freeze({
   skin: Object.freeze([0.7, 1, 0.06, 0.32]),
   lips: Object.freeze([0.7, 1, 0.16, 0.5]),
   eye: Object.freeze([0.15, 0, 0.85, 0.95]),
+  sclera: Object.freeze([0.5, 0.4, 0.05, 0.6]), // (under 0.5 sheen: no sky glint, the iris has it)
   hair: Object.freeze([0.3, 0, 0.12, 0.36]),
   shoe: Object.freeze([0.3, 0, 0.07, 0.42]),
   sole: Object.freeze([0.2, 0, 0.02, 0.3]),
@@ -100,6 +101,23 @@ export function smoothstep(a, b, x) {
 export function bell(u) {
   const t = 1 - u * u;
   return t > 0 ? t * t : 0;
+}
+
+// Catmull-Rom through a table's column k at y (clamped at the ends).
+export function spline(rows, k, y) {
+  const n = rows.length;
+  let i = 0;
+  while (i < n - 2 && rows[i + 1][0] < y) i++;
+  const y0 = rows[i][0];
+  const y1 = rows[i + 1][0];
+  const t = Math.max(0, Math.min(1, (y - y0) / (y1 - y0)));
+  const p0 = rows[Math.max(0, i - 1)][k];
+  const p1 = rows[i][k];
+  const p2 = rows[i + 1][k];
+  const p3 = rows[Math.min(n - 1, i + 2)][k];
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
 }
 
 const _p = new THREE.Vector3();
@@ -293,5 +311,31 @@ export function flipFrom(B, v0) {
     N[v * 3] = -N[v * 3];
     N[v * 3 + 1] = -N[v * 3 + 1];
     N[v * 3 + 2] = -N[v * 3 + 2];
+  }
+}
+
+// The event's emblem, a tennis ball (a disc with its two seams), laid on a
+// surface: place(u, v, lift, out) gives the point u right, v up of its
+// centre (m), `lift` m proud. Crisp at any distance: colour edges are
+// geometry. 84 triangles.
+export function emblem(B, bone, r, place, col, seamCol) {
+  const p = new THREE.Vector3();
+  const SEG = 20;
+  surface(B, bone, SEG, 3, (i, j) => {
+    const th = (i / SEG) * Math.PI * 2;
+    const q = (r * j) / 2;
+    return { p: place(q * Math.cos(th), q * Math.sin(th), 0, p).clone(), c: col };
+  }, { poles: [true, false] });
+  // the seams: arcs of a circle beside the ball, cut where they meet its edge
+  const D = 1.28; // centre, x r
+  const R = 0.86; // radius, x r
+  const half = 0.085 * r;
+  const aMax = Math.acos((D * D + R * R - 0.94 * 0.94) / (2 * D * R));
+  for (const sx of [-1, 1]) {
+    surface(B, bone, 7, 2, (i, j) => {
+      const a = (-1 + i / 3) * aMax;
+      const q = R * r + (j ? half : -half);
+      return { p: place(sx * (D * r - q * Math.cos(a)), q * Math.sin(a), 0.0008, p).clone(), c: seamCol };
+    }, { wrap: false, flip: sx > 0 });
   }
 }

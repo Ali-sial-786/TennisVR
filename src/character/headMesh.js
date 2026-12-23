@@ -3,16 +3,16 @@
 // tip, eye sockets, a mouth - on a grid that is denser across the face (the
 // columns crowd toward the front, the rows through the features), shaded in
 // its vertex colours (sockets, nostrils, the mouth line, under the chin).
-// Eyes are small eyeballs set in the sockets (a dark iris on a greyed
-// sclera, the material's sheen gives them a glint), eyebrows are thin raised
-// strips, ears are turned shells with a darker bowl. Hair is a shell over
+// Eyes are eyeballs behind an almond opening cut by two lids (a shaded
+// off-white sclera, an iris and a pupil, a dark lash line), eyebrows are thin
+// strips on the brow, ears are turned shells with a darker bowl. Hair is a shell over
 // the scalp that thins to nothing at an irregular hairline (temples, a
 // sideburn, the nape), so it has a silhouette and no helmet edge; a few cuts
 // (LOOKS). On top, a cap (a smooth crown with panel seams, a curved brim), a
 // visor, a headband or nothing. All rigid on the head bone; no texture.
 import * as THREE from 'three';
 import { BONE, BONE_COUNT, DIM } from './skeleton.js';
-import { MAT, smoothstep, bell, surface, blob, capsule } from './meshKit.js';
+import { MAT, smoothstep, bell, surface, blob, capsule, emblem, spline } from './meshKit.js';
 
 // [y, halfWidth, frontZ, backZ, front exponent] of the head's cross-sections
 // (head bone frame, metres at 1.85 m; +z the face): the front exponent < 2
@@ -50,22 +50,6 @@ const GRID_Y = [
 export const HEAD_COLS = 40;
 const WARP = 0.55; // column crowding toward the face (a = s - WARP sin s)
 
-// Catmull-Rom through a table's column k at y (clamped at the ends).
-function spline(rows, k, y) {
-  const n = rows.length;
-  let i = 0;
-  while (i < n - 2 && rows[i + 1][0] < y) i++;
-  const y0 = rows[i][0];
-  const y1 = rows[i + 1][0];
-  const t = Math.max(0, Math.min(1, (y - y0) / (y1 - y0)));
-  const p0 = rows[Math.max(0, i - 1)][k];
-  const p1 = rows[i][k];
-  const p2 = rows[i + 1][k];
-  const p3 = rows[Math.min(n - 1, i + 2)][k];
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
-}
 const spow = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
 
 // The skull and jaw at height y, angle a round the head (0 = the face, +pi/2
@@ -98,7 +82,31 @@ const NOSE = [
   [0.111, 0.0006, 0.012],
   [0.12, 0, 0.012],
 ];
-export const EYE = Object.freeze({ x: 0.032, y: 0.1005, socket: 0.0095, rx: 0.0125, ry: 0.0084, rz: 0.008, iris: 0.0074, out: 0.0024 });
+// The eye (m): the ball's radius r and how far its front stands out of the
+// socket; the opening between the lids (half width w, up / down from the
+// centre, the outer corner `cant` higher); iris and pupil radii; the lash
+// line's height. Seen from the front: the upper lid covers the iris' top,
+// the lower one touches it, the sclera shows either side.
+export const EYE = Object.freeze({ x: 0.032, y: 0.1, socket: 0.0085, r: 0.0145, out: 0.0042, w: 0.0142, up: 0.0056, down: 0.0046, cant: 0.0012, iris: 0.0062, pupil: 0.0029, lash: 0.0017 });
+// How much of the sculpted relief the skin's shading normals keep: the rest is
+// the plain egg of the skull. The sun grazes a face for most of a match, and
+// there every few-mm dip of the relief crossed the terminator: hard-edged
+// dark patches on the cheeks, the chin and beside the nose (polish pass 2,
+// second review). The features that should read keep more.
+export const FACE_RELIEF = Object.freeze({ skin: 0.16, nose: 0.55, mouth: 0.6, brow: 0.32 });
+// the egg's outward normal at p (head frame)
+function eggNormal(p, out) {
+  return out.set(p.x / (0.078 * 0.078), (p.y - 0.085) / (0.125 * 0.125), (p.z - 0.004) / (0.104 * 0.104)).normalize();
+}
+function reliefShare(p, a) {
+  const ax = Math.abs(p.x);
+  const F = FACE_RELIEF;
+  const f = smoothstep(0.1, 0.6, Math.cos(a));
+  const nose = bell(ax / 0.024) * smoothstep(0.042, 0.052, p.y) * smoothstep(0.112, 0.085, p.y);
+  const mouth = bell(ax / 0.034) * bell((p.y - 0.034) / 0.018);
+  const brow = bell(ax / 0.06) * bell((p.y - 0.116) / 0.016);
+  return F.skin + f * Math.max((F.nose - F.skin) * nose, (F.mouth - F.skin) * mouth, (F.brow - F.skin) * brow);
+}
 
 // The face's relief at (x, y) (forward, m); `parts` collects each feature's
 // share for the shading.
@@ -297,7 +305,7 @@ export function head(B, colors) {
   });
 
   // --- the head surface
-  const lips = skin.clone().lerp(new THREE.Color(0x9a4a40), 0.32).multiplyScalar(0.9);
+  const lips = skin.clone().lerp(new THREE.Color(0x963c36), 0.55).multiplyScalar(0.82);
   const socketCol = skin.clone().lerp(new THREE.Color(0x3a221c), 0.55).multiplyScalar(0.6);
   const blush = skin.clone().lerp(new THREE.Color(0xc0584a), 0.14);
   const stubble = skin.clone().lerp(hair, 0.3).multiplyScalar(0.92);
@@ -312,6 +320,7 @@ export function head(B, colors) {
   };
   const nv = GRID_Y.length;
   const headFrom = B.count;
+  const headTris = B.idx.length;
   surface(
     B,
     H,
@@ -331,9 +340,9 @@ export function head(B, colors) {
       c.lerp(stubble, beard);
       if (parts.lips) c.lerp(lips, Math.min(1, parts.lips) * 0.95 * front);
       // sockets, nostrils, the mouth line: darker (occlusion in the colour)
-      if (parts.socket) c.lerp(socketCol, Math.pow(parts.socket, 1.15) * 0.95 * front);
+      if (parts.socket) c.lerp(socketCol, Math.pow(parts.socket, 1.3) * 0.5 * front);
       if (parts.nostril) c.multiplyScalar(1 - 0.45 * parts.nostril * front);
-      if (parts.line) c.multiplyScalar(1 - 0.62 * parts.line * front);
+      if (parts.line) c.multiplyScalar(1 - 0.75 * parts.line * front);
       // under the nose, the jaw's underside, the back of the jaw
       c.multiplyScalar(1 - 0.12 * bell(ax / 0.014) * bell((y - 0.045) / 0.004) * front);
       // scalp under the hair
@@ -345,6 +354,36 @@ export function head(B, colors) {
     { poles: [true, true] },
   );
   orientOutward(B, headFrom, new THREE.Vector3(0, 0.09, 0));
+  // the scalp under the hair (or the cap) is never seen: its triangles go
+  if (look.hair !== 'buzz') {
+    const seen = (v) => {
+      const y = B.pos[v * 3 + 1];
+      return y < hairline(Math.atan2(B.pos[v * 3] / 0.074, (B.pos[v * 3 + 2] - 0.004) / 0.1)) + 0.014;
+    };
+    let w = headTris;
+    for (let t = headTris; t < B.idx.length; t += 3) {
+      if (!seen(B.idx[t]) && !seen(B.idx[t + 1]) && !seen(B.idx[t + 2])) continue;
+      B.idx[w++] = B.idx[t];
+      B.idx[w++] = B.idx[t + 1];
+      B.idx[w++] = B.idx[t + 2];
+    }
+    B.idx.length = w;
+  }
+  // the shading normals: mostly the smooth egg's (FACE_RELIEF)
+  for (let v = headFrom; v < B.count; v++) {
+    const o = v * 3;
+    p.set(B.pos[o], B.pos[o + 1], B.pos[o + 2]);
+    const w = reliefShare(p, Math.atan2(p.x, p.z));
+    eggNormal(p, n);
+    n.multiplyScalar(1 - w);
+    n.x += B.nrm[o] * w;
+    n.y += B.nrm[o + 1] * w;
+    n.z += B.nrm[o + 2] * w;
+    n.normalize();
+    B.nrm[o] = n.x;
+    B.nrm[o + 1] = n.y;
+    B.nrm[o + 2] = n.z;
+  }
   // under the chin and jaw: darker where the surface faces down
   B.shade(headFrom, B.count, (v) => {
     const ny = B.nrm[v * 3 + 1];
@@ -352,40 +391,31 @@ export function head(B, colors) {
     return y < 0.06 ? 1 - 0.22 * smoothstep(0.15, 0.85, -ny) : 1;
   });
 
-  // --- eyes: an eyeball in each socket (greyed sclera, dark iris), a brow
-  // (review: off-white, and mostly in the lids' and socket's shade, so at 3 m
-  // the eye reads dark with a glint, not a white disc with a dot)
-  const sclera = new THREE.Color(0xd8d0c6).lerp(skin, 0.4).multiplyScalar(0.46);
-  const iris = new THREE.Color(colors.eyes ?? 0x1c120c);
-  const lidCol = skin.clone().lerp(new THREE.Color(0x4a2c24), 0.25).multiplyScalar(0.82);
-  const lashCol = hair.clone().lerp(new THREE.Color(0x000000), 0.4).lerp(skin, 0.15); // the lash line
-  const browCol = hair.clone().lerp(new THREE.Color(0x000000), 0.2).lerp(skin, 0.12);
-  const q = new THREE.Quaternion();
+  // --- eyes and brows
+  const browCol = hair.clone().lerp(new THREE.Color(0x000000), 0.15).lerp(skin, 0.2);
   for (const sx of [-1, 1]) {
-    const ex = sx * EYE.x * k;
-    const ey = EYE.y * k;
-    // the face's surface there before the socket: the eyeball pokes out of the socket
-    const zFace = surfaceZ(ex, ey) + EYE.socket;
-    const zc = zFace - EYE.socket + EYE.out - EYE.rz;
-    B.m = MAT.eye;
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.2);
-    blob(B, H, new THREE.Vector3(ex, ey, zc), [EYE.rx, EYE.ry, EYE.rz], q, sclera, 12, 7, (d) => (d.y > 0.3 ? tmp.copy(sclera).multiplyScalar(0.55 + 0.3 * (1 - d.y)).clone() : sclera));
-    // iris + pupil: a dark lens on the eyeball's front, looking a little inward
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -sx * 0.05);
-    blob(B, H, new THREE.Vector3(ex - sx * 0.0008, ey + 0.0004, zc + EYE.rz - 0.0012), [EYE.iris, EYE.iris, 0.0022], q, iris, 8, 4);
-    // lids: the upper one over the top of the eyeball (an almond, not a disc), a thin lower one
-    B.m = MAT.skin;
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.35));
-    blob(B, H, new THREE.Vector3(ex, ey + 0.0074, zc + 0.0004), [EYE.rx + 0.0012, 0.0052, EYE.rz + 0.0008], q, lidCol, 12, 5, (d) => (d.y < -0.25 ? lashCol : lidCol));
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.3));
-    blob(B, H, new THREE.Vector3(ex, ey - 0.0068, zc), [EYE.rx + 0.0006, 0.0035, EYE.rz + 0.0004], q, lidCol, 10, 4);
-    // eyebrow: a thin strip on the brow ridge, its outer end lower
+    eye(B, sx, colors, k);
+    // eyebrow: a tapered strip on the brow, close over the eye, its outer end lower
     B.m = MAT.hair;
-    const bx = sx * 0.0315 * k;
-    const by = 0.1175 * k;
-    q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sx * 0.05).premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), sx * 0.32));
-    blob(B, H, new THREE.Vector3(bx, by, surfaceZ(bx, by) - 0.0022), [0.0175, 0.0034, 0.0045], q, browCol, 10, 4);
+    const b0 = B.count;
+    surface(
+      B,
+      H,
+      9,
+      3,
+      (i, j) => {
+        const u = i / 8; // 0 by the nose .. 1 at the temple
+        const x = sx * (0.0135 + 0.0355 * u) * k;
+        const thick = 0.0042 * (0.72 + 0.5 * bell((u - 0.3) / 0.6)) * (1 - 0.72 * smoothstep(0.55, 1, u));
+        const y = (0.1142 + 0.0042 * bell((u - 0.58) / 0.75) - 0.0042 * smoothstep(0.7, 1, u) + (j - 1) * thick) * k;
+        p.set(x, y, surfaceZ(x, y) + (j === 1 ? 0.0026 : 0.0004));
+        return { p: p.clone(), c: browCol };
+      },
+      { wrap: false },
+    );
+    orientOutward(B, b0, new THREE.Vector3(0, 0.09, -0.05));
   }
+  const q = new THREE.Quaternion();
 
   // --- ears: a shell turned out from the head, a darker bowl
   B.m = MAT.skin;
@@ -460,6 +490,137 @@ export function head(B, colors) {
   else if (wear === 'headband') headband(B, colors, style);
   B.m = MAT.fabric;
   return { tailPivot };
+}
+
+// One eye (EYE): the front of the ball (sclera), the iris and the pupil as a
+// cap just over it, and the two lids, each a small surface from its edge on
+// the ball to the skin of the socket's rim.
+function eye(B, sx, colors, k) {
+  const H = BONE.head;
+  const E = EYE;
+  const skin = colors.skin;
+  const cx = sx * E.x * k;
+  const cy = E.y * k;
+  const zc = surfaceZ(cx, cy) + (E.out - E.r) * k;
+  const C = new THREE.Vector3(cx, cy, zc);
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const col = new THREE.Color();
+  // (x toward the temple, y, on a ball of radius r about C)
+  const onBall = (u, v, r, out) => out.set(cx + sx * u * k, cy + v * k, zc + Math.sqrt(Math.max(1e-8, r * r - u * u - v * v)) * k);
+  // off-white, never pure: a little of the skin's light in it, in the upper
+  // lid's shade, pinker and darker into the corners
+  const white = new THREE.Color(0xddd5cb).lerp(skin, 0.18);
+  const v0 = B.count;
+  B.m = MAT.sclera;
+  surface(
+    B,
+    H,
+    9,
+    6,
+    (i, j) => {
+      const u = -1 + i / 4;
+      const v = j / 5;
+      const y = -E.down * 1.25 + (E.up + E.down) * 1.25 * v;
+      onBall(u * E.w * 0.95, y, E.r, p);
+      col.copy(white).multiplyScalar((0.62 - 0.36 * smoothstep(0.4, 0.95, v)) * (1 - 0.45 * smoothstep(0.55, 1, Math.abs(u))));
+      return { p: p.clone(), c: col.clone() };
+    },
+    { wrap: false },
+  );
+  orientOutward(B, v0, C);
+  // iris and pupil: crisp edges (ring pairs), a darker rim, lighter below
+  const i0 = B.count;
+  const iris = new THREE.Color(colors.eyes ?? 0x5a3a22);
+  const pupil = new THREE.Color(0x070605);
+  const SEG = 14;
+  const rings = [
+    [0, pupil, 1],
+    [E.pupil, pupil, 1],
+    [E.pupil, iris, 0.95],
+    [E.iris * 0.8, iris, 1.15],
+    [E.iris, iris, 0.4],
+  ];
+  B.m = MAT.eye;
+  surface(
+    B,
+    H,
+    SEG,
+    rings.length,
+    (i, j) => {
+      const [r, c, f] = rings[j];
+      const th = (i / SEG) * Math.PI * 2;
+      // (looking a little inward)
+      onBall(r * Math.cos(th) - 0.0004, r * Math.sin(th) + 0.0003, E.r + 0.0005, p);
+      col.copy(c).multiplyScalar(j < 2 ? 1 : f * (1 - 0.3 * Math.sin(th)));
+      return { p: p.clone(), c: col.clone() };
+    },
+    { poles: [true, false] },
+  );
+  orientOutward(B, i0, C);
+  // lids
+  const lidCol = skin.clone().lerp(new THREE.Color(0x6a3a2c), 0.14).multiplyScalar(0.92);
+  const crease = skin.clone().lerp(new THREE.Color(0x4a2a20), 0.3).multiplyScalar(0.78);
+  const lash = new THREE.Color(0x120c0a).lerp(colors.hair, 0.25);
+  const edge = (u, up) => {
+    const g = Math.pow(Math.max(0, 1 - u * u), up ? 0.62 : 0.8);
+    return (up ? E.up : -E.down) * g + E.cant * u;
+  };
+  for (const up of [true, false]) {
+    const l0 = B.count;
+    const s = up ? 1 : -1;
+    // [height past the edge, how far on to the skin (0 on the ball), colour]
+    const rows = up
+      ? [
+          [-0.0002, 0, lash],
+          [E.lash, 0, lash],
+          [E.lash, 0, lidCol],
+          [0.0036, 0.12, lidCol],
+          [0.0052, 0.62, crease],
+          [0.0085, 1, skin],
+        ]
+      : [
+          [-0.0002, 0, crease],
+          [0.0007, 0, lidCol],
+          [0.0026, 0.4, lidCol],
+          [0.0062, 1, skin],
+        ];
+    B.m = MAT.skin;
+    surface(
+      B,
+      H,
+      11,
+      rows.length,
+      (i, j) => {
+        const u = -1 + i / 5;
+        const [h, on, c] = rows[j];
+        // the lash line thins toward the nose; the outer rows reach round the corners
+        const hh = up && h === E.lash ? h * (0.45 + 0.55 * smoothstep(-1, 0.4, u)) : h;
+        const x = u * (E.w + 0.0035 * on + 0.0008);
+        const y = edge(u, up) + s * hh * (on > 0 ? 0.6 + 0.4 * (1 - u * u) : 1);
+        onBall(x, y, E.r + 0.0011, p);
+        const zs = surfaceZ(p.x, p.y) + 0.0003;
+        const z = on >= 1 ? zs : Math.max(zs, p.z + (zs - p.z) * on);
+        p.z = Math.abs(u) > 0.99 && on < 1 ? Math.max(zs, zc) : z;
+        return { p: p.clone(), c };
+      },
+      { wrap: false },
+    );
+    orientOutward(B, l0, new THREE.Vector3(cx, cy, zc - 0.03));
+    // shaded like the face round them
+    for (let v = l0; v < B.count; v++) {
+      const o = v * 3;
+      p.set(B.pos[o], B.pos[o + 1], B.pos[o + 2]);
+      eggNormal(p, n).multiplyScalar(0.65);
+      n.x += B.nrm[o] * 0.35;
+      n.y += B.nrm[o + 1] * 0.35;
+      n.z += B.nrm[o + 2] * 0.35;
+      n.normalize();
+      B.nrm[o] = n.x;
+      B.nrm[o + 1] = n.y;
+      B.nrm[o + 2] = n.z;
+    }
+  }
 }
 
 // z of the head's surface (features included) in front of (x, y), by a
@@ -688,32 +849,32 @@ function cap(B, colors, style) {
   orientOutward(B, v0, new THREE.Vector3(0, 0.12, 0));
   // the button
   blob(B, H, new THREE.Vector3(0, HEAD_Y1 + overHair(style, HEAD_Y1, 0) + 0.0008, -0.004), [0.007, 0.0025, 0.007], new THREE.Quaternion(), seam, 8, 3);
-  badge(B, style, 'cap', 0.018, 0.012, 0.0085, logo);
+  badge(B, style, 'cap', 0.021, 0.0135, logo, col);
   brim(B, colors, style, 'cap', 0.07, 0.98, colors.capBrim);
 }
 
-// A small logo patch on the front of a cap or a headband (its own few
-// triangles: crisp edges), `up` m above the band's edge, half width hw, half
-// height hh.
-function badge(B, style, kind, up, hw, hh, col) {
+// The event's ball emblem on the front of a cap or a headband (meshKit.js
+// emblem: crisp edges, its own few triangles), its centre `up` m above the
+// band's edge, radius r.
+function badge(B, style, kind, up, r, col, ground) {
   const p = new THREE.Vector3();
   const n = new THREE.Vector3();
   B.m = MAT.fabric;
+  const y0 = bandY(kind === 'cap' ? 'cap' : 'headband', 0) + up;
   const v0 = B.count;
-  surface(
+  emblem(
     B,
     BONE.head,
-    5,
-    3,
-    (i, j) => {
-      const a = ((i / 4) * 2 - 1) * (hw / 0.1);
-      const y = bandY(kind === 'cap' ? 'cap' : 'headband', 0) + up + (j - 1) * hh;
+    r,
+    (u, v, lift, out) => {
+      const a = u / 0.082;
+      const y = y0 + v;
       headPoint(y, a, p);
       headNormal(y, a, n);
-      p.addScaledVector(n, overHair(style, y, a, kind) + (kind === 'cap' ? 0.0058 : 0.0052));
-      return { p: p.clone(), c: col };
+      return out.copy(p).addScaledVector(n, overHair(style, y, a, kind) + (kind === 'cap' ? 0.0052 : 0.0048) + lift);
     },
-    { wrap: false },
+    col,
+    ground,
   );
   orientOutward(B, v0, new THREE.Vector3(0, 0.12, 0));
 }
@@ -759,7 +920,7 @@ function visor(B, colors, style) {
 
 function headband(B, colors, style) {
   band(B, colors, style, 'headband', 0.028, colors.headband, true);
-  badge(B, style, 'band', 0.0135, 0.01, 0.0065, colors.capLogo);
+  badge(B, style, 'band', 0.0135, 0.0082, colors.capLogo, colors.headband);
 }
 
 export { HEAD_Y0, HEAD_Y1, hairline, bandY };

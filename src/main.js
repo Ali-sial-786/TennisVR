@@ -623,7 +623,7 @@ function shouldWarmup() {
 
 function openMenu() {
   if (menu.isOpen) return;
-  if (warmup.active && warmup.alignOffer) warmup.stop('menu'); // (polish pass 2: B / Y over the Align card: not now)
+  if (warmup.active && warmup.alignOffer) warmup.stop('menu'); // not now
   presenter.keepCardForLater(); // the match summary comes back when the menu closes
   presenter.callout.clear(); // the toast would draw over the panel
   if (fade.blinking) fade.set(0); // (round 8 integration) the fade's overlay is drawn over the menu: a blink never darkens it

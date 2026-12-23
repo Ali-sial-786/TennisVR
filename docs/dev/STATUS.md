@@ -2297,7 +2297,7 @@ table, the population runs and the freeze frames are in the session scratchpad
   shot (+7 dB at full tension); a CPU lunging get (>= 0.3 m stretch, shot 3
   on) draws one quiet intake a point; the hush before a set or match point
   serve is 6.4 dB deeper; between points one person in one stand now and then
-  (3-6 claps, a cough, a distant "come on!"; 2.5-7 s apart, never the same
+  (3-6 claps, a cough, a distant "come on!"; 2.5-5.5 s apart, never the same
   kind from the same stand twice, from the left or right stand's channel);
   the whole crowd eases to 0.35 while the menu is open; everything ducks under
   the umpire and the line judges. New banks: `stand.clap|cough|shout`,
@@ -2337,6 +2337,33 @@ table, the population runs and the freeze frames are in the session scratchpad
   exposed by the characters yet: not blocked on it). The menu: one soft family
   (hover tick 0.1, select 0.22, back and toggle 0.18 on the UI bus; a setting's
   row toggles, a page selects, B / Y goes back).
+- **7. Met or fetched** (`src/game/hitGrade.js`, new; the second half of the
+  pass). Easy resolves every contact in its zone at the sweet spot, so a ball
+  it fetched 80 cm away sounded, felt and looked exactly like one met clean
+  (renders bit-identical). The hit's `assist.snap` now grades it, in sound,
+  hand and sight at once (presentation only; Easy's zone and results are
+  unchanged): from 0.3 to 0.7 m the crack goes, the body fades and past the
+  middle the strings' dull bank plays (30 m/s: c60 1791 → 753 Hz, -40 dB
+  decay 231 → 88 ms); one soft 85 ms thud in place of the crisp tap; a faint
+  flash, no bed glow, little squash. A near miss turned into a hit uses the
+  same dull bank (c60 1701 → 736 Hz). Scripted skilled players are ~95 %
+  "clean" in a first match, novices 60-65 %.
+- **8. Dead time.** Idle crowd people 2.5-5.5 s apart (was 7), and behind the
+  end card too. Over four set-ups, 3 seeds each (419 gaps, before that last
+  change): no ball in play p50 4.2-5.3 s, p90 7.1-7.8 s, longest 11.2 s;
+  nothing on court or in sound: p90 <= 1.4 s, longest 5.0 s.
+- **9. The Align offer** (`racketSetup.js` `faceRoll`, `RollCheck`; main.js;
+  tutorial.js `alignOffer`). Every groundstroke contact measures how far the
+  face is rolled from upright. A steady, one-sided error of 12 deg or more
+  over the last 6-10 contacts brings one card between points, once ever
+  (`tennisvr.alignOffered`), with the game held still: the trigger opens
+  Align to my hand, A / X, B / Y or 20 s is "not now"; it never changes the
+  racket by itself. Not in a tournament. On 390 scripted first matches with a
+  right mount: 2 false offers of the 195 it was tuned on, 8 of the 195 unseen
+  (all on one seed). With 20 deg of error added (unseen seeds): 6 of 6
+  robots, 4 of 6 club players, 0 of 12 novices and able first-timers, whose
+  scripted face scatters 20-30 deg: it misses rather than guesses. The old
+  tip is the fallback for them (24 contacts without a steady upright face).
 - **Budgets** (measured): draws +1 while an effect is alive (the impactFx
   quad batch; the hit flash was there before); triangles +64 at most (32
   quads); programs +1 (impactFx, in `presenter.drillObjects`, compiled by
@@ -2351,7 +2378,7 @@ table, the population runs and the freeze frames are in the session scratchpad
   peak, -4.1 dBTP; stress (six serves, two applauses, the post, the chime,
   two shouts) -3.3 dBFS: the limiter and the -1 dBFS ceiling unchanged and
   never reached.
-- **Tests**: `test/polishFeel.test.js` (24: the rule and each of its
+- **Tests**: `test/polishFeel.test.js` (30: the rule and each of its
   conditions, the card and its fit, the population (who is and is not
   offered), both answers and doing nothing, the session-only opponent, the
   strong suggestion, the layered contact and the layers' character, the
@@ -2361,7 +2388,8 @@ table, the population runs and the freeze frames are in the session scratchpad
   words, the shouts from the chairs, the patterns with no voice, the shouts'
   voicing, the float on one frame and the stings, the menu sounds, the graph
   over 10 minutes and the limiter, a contact never dropped, the remembered
-  voice); `test/audio.test.js` (a let is the double note, a score has its
+  voice, met or fetched in sound, hand and sight, the roll and its rule, the
+  Align card, no 7 s with nothing on court or in sound); `test/audio.test.js` (a let is the double note, a score has its
   note, the voice off is a pattern, your own hit counted with its layers);
   `test/perfRound9.test.js` (the tier's `impactFx`); `test/venueCrowd.test.js`
   (`impactFx.js`: one material). `test/assist.test.js` fingerprints untouched.
@@ -2371,7 +2399,9 @@ table, the population runs and the freeze frames are in the session scratchpad
   close; the shouts and the formant fan are measured to target formants and
   pitch but nobody has listened to them; the crowd's one-off people are 3-4
   variants per kind; the umpire still speaks through speechSynthesis outside
-  WebAudio (no room on the voice itself, only the PA bed under it).
+  WebAudio (no room on the voice itself, only the PA bed under it); the
+  Align rule is tuned on scripted players, seldom speaks up for a scattered
+  swing and cannot see a tilt (pitch) error.
 
 ## Polish pass 2: venue
 
@@ -2456,6 +2486,10 @@ that existed: no draw call, no program, no texture fetch added.
   `test/venueGrade.test.js` (a bench 1250 → 1400), `test/venueUi.test.js` (the
   tone-on-tone rule holds for the far wall only), `test/round8Art.test.js`
   (night walls 0.75 → 0.95), `test/perfRound9.test.js` (the shadow atlas).
+- **Not verified**: the emulator's play scenario gave all the figures above, then
+  my 45-minute limit cut it in a later stage (waiting for spawns), so that stage
+  was not seen to pass. The run ended before the last light and balustrade
+  tweaks. Nothing has been seen on a headset.
 - **Still weak**: people are low-poly under 3 m (mitten hands, no ears); the
   crowd outside 8.75 m is the 64-triangle figure, visible as such at 9-12 m in
   the side stands' upper rows; skin tones read a little grey in shade; clay's

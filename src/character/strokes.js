@@ -107,13 +107,18 @@ const forehand = {
   ],
   post: [
     R(0.14, 'body', [-0.03, 1.35, 0.56], [-0.75, 0.55, -0.35], [-0.1, -0.6, 0.6], [0.6, -0.3, 0.1], [0.2, 0.4, 0.2]),
-    R(0.26, 'body', [-0.26, 1.49, 0.3], [-0.35, -0.15, -0.92], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.3], [0.1, 0.2, 0]),
-    R(0.36, 'body', [-0.28, 1.47, 0.27], [-0.3, -0.25, -0.92], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.2]),
+    // (second review) the finish: hand and racket over the off shoulder, the
+    // elbow just below the chin and pointing at the opponent, the eyes over
+    // the arm. The keys had the elbow 13-19 cm above the chin, the upper arm
+    // across the face from 0.24 to 0.56. How high it ends follows the spin
+    // (finishLift).
+    R(0.26, 'body', [-0.42, 1.41, 0.22], [-0.106, 0.146, -0.984], [-0.998, -0.063, 0.018], [0.06, -0.22, 1.66], [0.1, 0.2, 0]),
+    R(0.36, 'body', [-0.43, 1.39, 0.19], [-0.106, 0.146, -0.984], [-0.998, -0.063, 0.018], [0.06, -0.22, 1.66]),
     // the finish is held; past `follow` the body plays the keys on by itself
     // (PlayerBody's release) while the base layer takes over: the racket
     // comes down round the off side, caught at the throat, to the ready
     // position at a human pace (not snapped back in 0.14 s)
-    R(0.5, 'body', [-0.26, 1.42, 0.3], [-0.3, -0.3, -0.9], [-0.9, -0.3, 0.2], [0.8, 0.3, 0.2]),
+    R(0.5, 'body', [-0.41, 1.34, 0.21], [-0.106, 0.096, -0.984], [-0.998, -0.063, 0.018], [0.06, -0.22, 1.66]),
     R(0.66, 'body', [-0.16, 1.18, 0.38], [-0.95, 0.05, 0.12], [-0.09, -0.3, 0.92], [0.5, -1, -0.2]),
     R(0.84, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
@@ -356,9 +361,11 @@ const backhandVolley = {
   off: [
     O(-0.34, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
     O(-0.1, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
-    O(0.04, 0, 'body', [-0.42, 1.2, -0.02], [-0.5, -0.2, -0.8], [-0.6, 0.3, 0.2], [-0.4, -1, 0.2]),
-    O(0.14, 0, 'body', [-0.52, 1.18, -0.16], [-0.5, -0.2, -0.8], [-0.6, 0.3, 0.2], [-0.4, -1, 0.2]),
-    O(0.25, 0, 'body', [-0.46, 1.14, -0.04], [-0.5, -0.3, -0.8], [-0.6, 0.3, 0.2], [-0.4, -1, 0.2]),
+    // (second review: the hand clear of the shoulder: folded against it, the
+    // elbow was thrown right round, through the chest, in a tenth of a second)
+    O(0.04, 0, 'body', [-0.5, 1.16, 0.12], [-0.5, -0.2, -0.8], [-0.6, 0.3, 0.2], [-0.3, -1, -0.5]),
+    O(0.14, 0, 'body', [-0.66, 1.12, -0.02], [-0.5, -0.2, -0.8], [-0.6, 0.3, 0.2], [-0.3, -1, -0.5]),
+    O(0.25, 0, 'body', [-0.52, 1.1, 0.06], [-0.5, -0.3, -0.8], [-0.6, 0.3, 0.2], [-0.3, -1, -0.5]),
     O(0.5, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
   ],
   offGripYs: [[-1, OFF_GRIP_Y.throat]],
@@ -715,6 +722,8 @@ function compile(def, type) {
   def.gripQ = GRIP[def.grip];
   // def.jump exists only on the jumping strokes: its polymorphic load (a
   // double on some maps, undefined on others) would be boxed per frame
+  // m of finish height between a flat drive (topspin 0) and full topspin (1)
+  def.finishLift = type === 'forehand' ? 0.2 : type === 'backhand' ? 0.08 : 0;
   def.isJump = def.jump !== undefined;
   def.jumpOr0 = def.jump ?? 0;
   def.jumpOr005 = def.jump ?? 0.05;
@@ -736,6 +745,7 @@ const _c = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _e = new THREE.Vector3();
 const _ph = new Float64Array(4); // searchShaft: [0] angle in, [1] violation / distance out, [2] phi0 in, [3] angle out
+const FINISH_PITCH = 3; // rad per m of the finish's lift (racketKey): about the forearm's length
 const _T = new Float64Array(1); // clip time for trunkAt / racketKey / swingAt / girdleAt / tracks
 const _sw = new Float64Array(1); // bezierBuf parameter
 const _q = new THREE.Quaternion();
@@ -1071,6 +1081,17 @@ export class StrokeLayer {
       outH.z += (READY_RACKET.h[2] - outH.z) * k;
     }
     outH.applyQuaternion(_cq).add(_cp);
+    let pitch = 0; // of the racket, with the finish's height
+    if (track === this.def.postTrack && this.def.finishLift > 0) {
+      // the finish follows the spin: heavy topspin ends over the shoulder, a
+      // flat drive round it (nothing at the contact's side or at the ready end)
+      let w = (_T[0] < 0.42 ? _T[0] - 0.12 : 0.66 - _T[0]) / (_T[0] < 0.42 ? 0.16 : 0.2);
+      w = w < 0 ? 0 : w > 1 ? 1 : w;
+      const ts = this.curveTs < 0 ? 0 : this.curveTs;
+      const lift = this.def.finishLift * (ts - 0.5) * w * w * (3 - 2 * w);
+      outH.y += lift;
+      pitch = lift * FINISH_PITCH;
+    }
     // follow part of the contact offset from the nominal contact (an offset
     // beyond KEY_FOLLOW is followed less and less: a ball on the far side
     // of the body would carry the take-back and the finish out of reach)
@@ -1094,6 +1115,15 @@ export class StrokeLayer {
       _qk._z = _qv[2] * ql;
       _qk._w = _qv[3] * ql;
       outQ.multiplyQuaternions(_cq, _qk);
+      if (pitch !== 0) {
+        // the racket pitches with the forearm, or the wrist would run out
+        // of range and the solver throw the elbow up to spare it
+        _qk._x = Math.sin(pitch / 2);
+        _qk._y = 0;
+        _qk._z = 0;
+        _qk._w = Math.cos(pitch / 2);
+        outQ.premultiply(_qk);
+      }
     } else {
       _a.x = _pre[3];
       _a.y = _pre[4];

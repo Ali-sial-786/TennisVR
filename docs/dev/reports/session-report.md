@@ -50,6 +50,23 @@ Try: Swing earlier: as the ball turns green.
 | RACKET | the median of `racket.angle` (the racket shaft's angle above level while you wait between points) and of `racket.rayDeg` (the angle between the racket hand's grip and pointer rays: how the controller sits in the hand) |
 | ERRORS | `err.count` and the last error's first ~60 characters (`err.last`) |
 
+Under the rows, in the Details and on the landing page (polish pass 2), two
+lines for the frame rate, e.g.
+
+```
+GRAPHICS  72 Hz · 71 fps · 98 % on time · worst 1 % 28 ms · longest 41 ms · Balanced · view 100 % · GPU-limited
+LAYER  XRProjectionLayer 3696x1936 · MSAA 4 on tile · fov 1
+```
+
+GRAPHICS (`graphicsText`, from `SessionStats.frameFacts`): the display's rate,
+the average, the share of frames on time, the worst 1 %, the longest gap; the
+tier the session started at, then what changed and when (`then view 90 % (3:12),
+Performance (4:40)`), or the part of the eye buffer drawn when nothing did; and
+`keeps up` (under 1 % late), or whether the late frames were the CPU's or the GPU's. LAYER: what
+the browser built, with `no view scaling` when it ignores the request
+(docs/dev/reports/perf.md "Viewport scaling"). Neither is in the code: its
+format is unchanged.
+
 The other worker's hit / serve / Auto-move code feeds the toss, contact,
 miss, swing, snap, Auto-move, tracking and rest keys; main.js feeds the
 rest through `src/app/sessionStats.js` (plain fields every frame, written

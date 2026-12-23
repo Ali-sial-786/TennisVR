@@ -59,13 +59,16 @@ try {
         if (SITES) sites = (await cdp.send('HeapProfiler.stopSampling')).profile;
         await page.context().close();
       }
+      // the same seed plays the same frames in every run: a frame's least time over the runs is what the code
+      // needs, without what else this machine was doing (an interruption hits a frame in one run, not in all)
+      const least = { ...runs[0], ms: runs[0].ms.map((_, i) => Math.min(...runs.map((r) => r.ms[i]))) };
       const w = runs[0].warm;
       console.log(`\n${rate}x CPU slowdown, ${warm ? `after the warm-up (${w.frames} frames, ${w.ms.toFixed(0)} ms in ${w.slices} slices: p50 ${w.p50.toFixed(1)}, p99 ${w.p99.toFixed(1)}, max ${w.max.toFixed(1)} ms)` : 'no warm-up'}`);
       console.log('  window         KB a frame: mean / p50    logic ms: p50 / p95 / p99 / max    frames over 2 ms');
-      const row = (label, a, z, every = false) => {
+      const row = (label, a, z, every = false, from = runs) => {
         const B = [];
         const T = [];
-        for (const r of runs) {
+        for (const r of from) {
           for (let i = Math.round(a / DT); i < Math.min(r.ms.length, Math.round(z / DT)); i++) {
             if (!every && !r.live[i]) continue;
             if (r.bytes[i] >= 0) B.push(r.bytes[i]);
@@ -82,6 +85,12 @@ try {
       for (const [a, z] of [[0, 15], [15, 30], [30, 60], [60, 120], [120, 300], [300, 900]]) if (z <= SECONDS) row(`live ${a}-${z} s`, a, z);
       row('live, all', 0, 1e9);
       row('every frame', 0, 1e9, true);
+      if (RUNS > 1) {
+        console.log(`  ... each frame's least time over the ${RUNS} runs:`);
+        for (const [a, z] of [[0, 15], [15, 60], [60, 1e9]]) if (a < SECONDS) row(`least ${a}-${Math.min(z, SECONDS)} s`, a, z, false, [least]);
+        row('least, live', 0, 1e9, false, [least]);
+        row('least, every', 0, 1e9, true, [least]);
+      }
       if (sites) {
         const by = new Map();
         const walk = (n, at) => {
@@ -95,7 +104,7 @@ try {
         for (const [k, v] of [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, SITES)) console.log(`  ${(v / n).toFixed(0).padStart(7)} B a frame  ${k}`);
       }
       if (args.includes('--slow')) {
-        const r = runs[0];
+        const r = least;
         const med = pct([...r.ms].sort((x, y) => x - y), 0.5);
         const idx = r.ms.map((_, i) => i).sort((x, y) => r.ms[y] - r.ms[x]).slice(0, 14).sort((x, y) => x - y);
         console.log(`  slowest frames (median ${med.toFixed(2)} ms): ${idx.map((i) => `${(i * DT).toFixed(1)} s ${r.ms[i].toFixed(1)} ms${r.what[i] ? ` (${r.what[i].trim()})` : ''}`).join(' · ')}`);

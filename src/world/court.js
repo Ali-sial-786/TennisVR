@@ -45,7 +45,7 @@ export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
 // service T is painted (paintScuffs) and polishes the gloss there.
 export const SURFACE_LOOK = Object.freeze({
   hard: { detailScale: 2.6, detail: 0.16, detail2: 0.05, grit: Object.freeze([0.06, 3.1, 0.035, 0.07]), lineDust: 0.0, windscreen: 0x1d3461, accent: 0x33609f, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04], nightSpec: 0.15 },
-  clay: { detailScale: 1.4, detail: 0.3, detail2: 0.08, grit: Object.freeze([0.6, 1.35, 0, 0]), lineDust: 0.42, windscreen: 0x1f4239, accent: 0x32735e, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
+  clay: { detailScale: 1.4, detail: 0.3, detail2: 0.08, grit: Object.freeze([0.62, 0.95, 0, 0]), lineDust: 0.42, windscreen: 0x1f4239, accent: 0x32735e, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
   grass: { detailScale: 2.3, detail: 0.5, detail2: 0.1, grit: Object.freeze([0.5, 0.8, 0, 0]), lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x377350, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
 });
 
@@ -661,8 +661,9 @@ function grassBlades(N, rng) {
   }
   return f;
 }
-// (polish pass 2) crushed brick, for clay's grit octave (2 mm a texel): dust, and on it distinct grains
-// of 2-5 mm, each its own shade, some catching the light with a dark side under them
+// (polish pass 2) crushed brick, for clay's grit octave (3 mm a texel: at 2 mm it was finer than a headset
+// pixel and filtered away): dust, and on it distinct grains, each its own shade, some catching the light
+// with a dark side under them
 function clayGrains(N, rng) {
   const f = new Float32Array(N * N);
   for (let i = 0; i < N * N; i++) f[i] = rng();

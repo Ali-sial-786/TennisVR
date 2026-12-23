@@ -355,6 +355,14 @@ export const NET_PLAY = Object.freeze({
   lob: Object.freeze({ depth: 2.5, pace: 18, minClear: 3, maxClear: 7, clearance: 4.5, topspin: 1200 }),
 });
 
+// (the contest pass) Easy in a match against Club and up: a gentle swing's groundstroke lands shorter (still
+// in, still past the service line, at the same pace), so a better opponent can step in to it; a full swing is
+// as deep as ever. Against the Beginner, and in practice, Easy's own table.
+const EASY_VS_AIM = deepFreeze({ ...ASSIST.easy, aim: { ...ASSIST.easy.aim, depth: [6.2, 2.0], swing: [3, 11] } });
+export function easyVs(cfg, difficulty) {
+  return cfg === ASSIST.easy && (difficulty === 'club' || difficulty === 'pro' || difficulty === 'legend') ? EASY_VS_AIM : cfg;
+}
+
 // 'easy' | 'full' | 'light' | 'off' from anything (unknown: 'off').
 export function assistLevel(x) {
   return x === 'easy' || x === 'full' || x === 'light' ? x : 'off';

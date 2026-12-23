@@ -372,7 +372,6 @@ function personGeometry({ lite = false, near = false } = {}) {
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const t = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
   if (near) {
     nearFigure(add, m, t, q, s);
     const geo = new THREE.BufferGeometry();
@@ -1154,13 +1153,13 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
   return crowdHandle(mesh, null, count, uniforms);
 }
 
-// The near rows (polish pass 2): the people within NEAR_DIST (8.75 m: the first three rows) of where you
+// The near rows (polish pass 2): the people within NEAR_DIST (8.55 m: the first three rows) of where you
 // play (the court's near half, x within 4 m of the centre line, from the
 // net to behind the baseline, eye height) draw the rigged figure: the side
 // stands' first rows level with your half and the stand behind you; the
 // far end's first rows (30 m away) keep the 74-triangle figure. NEAR_ROWS:
 // the deepest row the rule reaches.
-export const NEAR_DIST = 8.75;
+export const NEAR_DIST = 8.55;
 export const NEAR_ROWS = 4;
 export const playDist = (x, y, z) => Math.hypot(x - Math.max(-4, Math.min(4, x)), y - 1.7, z - Math.max(1, Math.min(13, z)));
 const isNear = (s) => !s.extra && playDist(s.x, s.y + 1.0, s.z) < NEAR_DIST;

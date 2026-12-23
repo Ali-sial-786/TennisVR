@@ -35,7 +35,7 @@ import {
   inSightBlock,
 } from './layout.js';
 import { SIDES, sunFactor, underRoof } from './sunlight.js';
-import { REGION, uvRect, uvSub, ACCENT_UV, DARK_UV, SPONSORS, sponsorRegion, regionAspect } from './branding.js';
+import { REGION, uvRect, uvSub, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
@@ -198,11 +198,13 @@ const tunnelGap = (si) => (si === 1 ? { a0: TUNNEL_ALONG - TUNNEL.width / 2, a1:
 // plain fabric; letter: the event's light lettering; board: the partners' boards; ink and dye: the
 // colour of that light on each (golden hour's is warm: the sky alone made white lettering lavender).
 // The far wall is every incoming ball's backdrop: it stays as dark as it was, and the side walls ease
-// down to it (WALL_FADE) from the net to the far corner.
+// down to it (WALL_FADE) from the net to the far corner. pure: how far the far wall and the left one (in
+// the sun at golden hour) are held to the event's own colour under that light, at the same brightness (dye
+// is for the walls that need lifting: on these two it turned the navy to charcoal).
 export const WALL_LIGHT = Object.freeze({
-  day: { fabric: [16, 5.5, 13, 1], letter: [5, 1.3, 5, 1], board: [4.5, 1.3, 4.5, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74] },
-  golden: { fabric: [19, 2.6, 15, 1.6], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true },
-  night: { fabric: [13, 8, 11, 1.2], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84] },
+  day: { fabric: [16, 5.5, 13, 1], letter: [5, 1.3, 5, 1], board: [4.5, 1.3, 4.5, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
+  golden: { fabric: [19, 2.6, 15, 1.25], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9 },
+  night: { fabric: [13, 8, 11, 1.2], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
 });
 export const WALL_FADE = Object.freeze({ from: 0, to: -WALL.z, end: 0.25, cuts: [0, -4.5, -9, -13.5] });
 const wallFade = (z) => {
@@ -325,13 +327,20 @@ function createWindscreens(quality, atlas) {
     const lum = 0.2126 * amb[0] + 0.7152 * amb[1] + 0.0722 * amb[2];
     const C = geo.attributes.color.array;
     const T = geo.attributes.logoTint.array;
+    // the event's colour held under the light: away from the light's own tint, toward the dye's, same luminance
+    const base = [mat.color.r, mat.color.g, mat.color.b];
+    const bl = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2];
+    const hold = [0, 1, 2].map((c) => Math.pow(lum / Math.max(1e-3, amb[c]), L.pure) * Math.pow(base[c] / Math.max(1e-4, bl), 0.3 * L.pure + 0.1));
+    const rich = L.warm && base[1] > base[2] ? [0, 1, 2].map((c) => Math.pow(base[c] / Math.max(1e-4, bl), 0.3)) : [1, 1, 1]; // (golden hour's red bounce greyed the greens; navy holds)
+    const seen = (h) => 0.2126 * base[0] * amb[0] * h[0] + 0.7152 * base[1] * amb[1] * h[1] + 0.0722 * base[2] * amb[2] * h[2];
+    const keep = seen([1, 1, 1]) / Math.max(1e-6, seen(hold));
     for (let i = 0; i < ao0.length; i += 3) {
       const side = lit[i];
       const f = lit[i + 2];
       const board = lit[i + 1] === 1;
       for (let c = 0; c < 3; c++) {
         const ink = side === 1 && L.warm ? 1 : (L.ink[c] * lum) / Math.max(1e-3, amb[c]); // (golden hour's left wall faces the sun: warm already)
-        const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 1 && L.warm ? 1 : L.dye[c]);
+        const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]);
         C[i + c] = ao0[i + c] * k;
         // (light lettering keeps its own light, whatever the fabric's: the lift is for the dark dye)
         T[i + c] = tint0[i + c] > 0 && !board ? (tint0[i + c] * L.letter[side] * ink) / k : tint0[i + c];

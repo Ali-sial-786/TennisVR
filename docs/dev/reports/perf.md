@@ -342,7 +342,7 @@ estimate.
 **Repeatability.** Three runs of the baseline view in one go: the frame's
 total spreads 3.5 %, its three largest materials 3-12 %. Between separate
 invocations, with other work on the machine, the total moved by up to 11 % for
-the same code: compare versions only side by side (`@AB@`).
+the same code: compare versions only side by side (the A/B below).
 
 **What changed.** All of it in the shaders and the order of draws; the image is
 the same (below).
@@ -358,19 +358,21 @@ the same (below).
 - *Sky*: a cloud is lit only where there is cloud. *Windscreens*: the logo atlas
   is read only where a logo is.
 
-M unlit pixels an eye, one run each, the two versions run one after the other:
+The baseline, M unlit pixels an eye, measured as A, B, A, B, A, B in one sitting, the
+number to quote: **29.3, 29.4, 28.8 before; 20.7, 20.8, 21.7 after: -28 %**
+(-25 to -30 %).
+
+The other views, M unlit pixels an eye, one run each, before and after within six
+minutes of each other (so good to about 10 %):
 
 | view | before | after | |
 |---|---|---|---|
-| baseline, hard, day | 31.1 | 20.2 | -35 % |
 | at the net | 28.4 | 20.9 | -27 % |
 | looking at the side stand | 26.3 | 18.2 | -31 % |
 | looking at your feet | 30.6 | 26.6 | -13 % |
 | baseline, hard, night | 35.4 | 25.0 | -29 % |
 | baseline, clay, golden hour | 30.3 | 20.6 | -32 % |
 | baseline, grass, day | 28.8 | 22.2 | -23 % |
-
-@AB@
 
 Baseline by material after: court 55-64 %, venue 13-16 %, sky 12-15 %, your
 racket 4-5 %, windscreens 4 %, crowd 2-4 %, the rest under 1 %.
@@ -452,14 +454,61 @@ away. Two changes:
   about 6 ms between the page's frames, and stops when a session starts. Tests
   check that the real game plays the same with and without it. `?nowarm` skips it.
 
-@SESSION@
+The headset's frame of logic (input, `game.step`, presenter; no drawing) in
+Chromium, 120 s of play from the first frame, seed 7. The same seed plays the
+same frames in every run, so a frame's *least* time over the runs is what the
+code needs, without what else the machine was doing (4 runs at 1x, 3 at 4x, on
+a busy machine; the plain percentiles are all runs together). 4x is Chromium's
+CPU throttling, which stops and starts the thread in slices: its p95 and above
+are coarse.
+
+| ball in play | KB a frame | p50 / p95 / p99 ms | least: p50 / p95 / p99 / max ms |
+|---|---|---|---|
+| 1x, no warm-up | 6.7 | 0.10 / 0.50 / 0.90 | 0.10 / 0.40 / 0.60 / 3.9 |
+| 1x, after it | 3.3 | 0.20 / 0.50 / 1.00 | 0.10 / 0.40 / 0.70 / 1.6 |
+| 4x, no warm-up | 6.2 | 0.60 / 3.30 / 7.70 | 0.10 / 1.10 / 2.70 / 15.4 |
+| 4x, after it | 3.2 | 0.50 / 3.00 / 7.50 | 0.10 / 1.10 / 2.40 / 9.2 |
+
+KB a frame by age of the session, no warm-up -> after it: 0-15 s 33 -> 12;
+15-30 s 12.5 -> 4.8; 30-60 s 3.9 -> 2.2; after a minute 2.8 -> 2.2. (Both columns
+have the seeded constructors; `settleShapes` is part of the warm-up column.) The
+percentiles do not move: the warm-up halves the garbage and shortens the first
+heavy frames (your first serve's contact 3.9 -> 1.6 ms).
+
+The opponent's shot solver was already spread over frames (1500 integration
+steps an update): at 1x no frame of the game's logic needs 2 ms after the
+warm-up, so its slice was left alone. The heaviest frames left are contacts of
+yours (the assisted shot has to be solved in that frame): 1 ms at 1x, 4-8 at 4x.
 
 A second presenter was tried in the warm-up and dropped: building one costs
 144-220 ms in one piece and 9 MB.
 
 ## 5. Hitches
 
-@HITCH@
+Looked for in two ways: a scripted match in the emulator (`--only play`: 5406
+frames, 3 simulated minutes, stereo), and the seeded runs above.
+
+- **Programs linked in the session's play: 0.** Uploads of 16 KB or more while
+  a ball was in play: **0**. Draws in a rally 34 median, 42 at most; 375 k
+  triangles, 30 programs, 52.6 MB of textures.
+- *Speed display* (`src/ui/speedBoard.js`): its new readout was one 98 KB upload
+  in a rally; now eight bands of 12 KB, one a frame.
+- *Sound banks* (`src/audio/synthWorker.js`, new): the crowd's, steps' and
+  stings' samples were synthesised on the page's thread between points when a
+  session started before they were done. The slices asked for 2 ms but single
+  steps took 10-34 ms here (murmur 34, rhythmic clapping 29, whoops 15). They
+  are made in a worker now, byte for byte the same samples; the page only makes
+  each into an audio buffer (one a slice, never in a rally: mostly under 3 ms here, the clapping's
+  was 40 with its die-away measured on the page). Without workers, or if it
+  fails, the old way.
+- *Scoreboard*: bands of 16-64 rows, only between points (as before).
+- *Captions* go up between points (400 KB); the match summary's card (5.8 MB)
+  once, after match point.
+- *Slow frames of logic.* The emulated match lists 282 of 6159 frames over
+  twice the median and 2 ms. That machine ran four people's work: in the seeded
+  runs, where a frame counts only if it is slow every time, none of 8185 live
+  frames is, after the warm-up (one of 8640 in all: the first frame, 2.5 ms).
+  Those are the frames to look at again on a headset.
 
 ## 6. The Session report
 
@@ -479,3 +528,15 @@ LAYER line under it is what the browser built. The code's format is unchanged.
   pixels by itself. The shader savings do not depend on that.
 - The eye buffer's real size, and with it every M px/s above.
 - Whether 2x MSAA is acceptable on the net and the lines at Performance.
+
+## Files
+
+New: `tools/gpu-cost.mjs`, `tools/session-cost.mjs`, `tools/session-cost-page.js`,
+`src/app/viewScale.js`, `src/app/jitWarm.js`, `src/audio/synthWorker.js`,
+`test/polishPerf.test.js`. Changed: `src/app/perfGovernor.js`, `sessionStats.js`,
+`viewerPoseShare.js`, `src/main.js`, `src/core/shape.js`, `src/world/court.js`,
+`sky.js`, `stadium.js`, `builder.js`, `world.js`, `src/ui/sessionReport.js`,
+`speedBoard.js`, `src/audio/audio.js`, field seeds in `src/ai/aiPlayer.js`,
+`src/game/game.js`, `humanShell.js`, `presenter.js`, `src/physics/ballSim.js`,
+`src/character/locomotion.js`; `tools/xr-emu.mjs` (`viewscale`),
+`tools/alloc-profile.mjs` (`--jit-warm`).

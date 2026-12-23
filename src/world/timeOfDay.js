@@ -133,7 +133,7 @@ const golden = {
     dome: 0x000000,
     stars: 0,
   },
-  venue: { haze: 0xd8c2b4, hazeRange: Object.freeze([28, 95, 0.17]), night: 0, plane: 1, bounce: 0.82, lamp: 1.6, led: 0.12, lift: Object.freeze([12.5, 9.7, 6.2, 2.9]) },
+  venue: { haze: 0xd8c2b4, hazeRange: Object.freeze([28, 95, 0.17]), night: 0, plane: 1, bounce: 0.82, lamp: 1.6, led: 0.12, lift: Object.freeze([14, 9.7, 5.4, 2.9]) },
   plane: GOLDEN_PLANE,
   sheen: 1.15,
   shadow: { dir: null, perM: null, stretch: null, opacity: 0.9, cross: false },

@@ -53,6 +53,7 @@ const ONE = new THREE.Vector3(1, 1, 1);
 export const ROBOT = Object.freeze({
   reaction: 0.12, // s before it starts to move after the opponent's hit
   runSpeed: 5.2, // m/s it plans with (the stick allows 6.5)
+  personSpeed: 3.6, // ... with a person's stick (opts.personLegs: 4 m/s)
   takeback: 0.42, // s from the ready pose to the top of the backswing
   plateau: 0.025, // s of constant racket speed either side of contact
   follow: 0.16, // s of follow-through deceleration
@@ -216,7 +217,9 @@ export class RobotHuman {
   // opts: {seed | rng, hand ('right'), standHeight, aimScatter (m),
   //        dropFirstToss (bool), cheatServe (bool: tries to walk in while serving),
   //        aimAt (game => {x, z} | null: where to aim its groundstrokes, e.g. a drill's lit target),
-  //        shapeSwing (plan, from, target, game: reshape an aimed swing's racket velocity)}
+  //        shapeSwing (plan, from, target, game: reshape an aimed swing's racket velocity),
+  //        personLegs (bool: the stick a person has, 4 m/s, not the old 6.5 m/s sprint; and a ball it
+  //        cannot run to at once is looked at again for 0.4 s, once Auto-move has carried it)}
   constructor(opts = {}) {
     this.rng = opts.rng || makeRng(opts.seed ?? 11);
     this.opts = { standHeight: 1.72, aimScatter: 0, dropFirstToss: false, cheatServe: false, ...opts };
@@ -258,7 +261,10 @@ export class RobotHuman {
     for (let i = from; i < events.length; i++) {
       const e = events[i];
       if (e.type === 'hit') {
-        if (e.by === FAR && !e.dead) this._wantPlan = true;
+        if (e.by === FAR && !e.dead) {
+          this._wantPlan = true;
+          if (this.opts.personLegs) this._lookUntil = this._now + 0.4;
+        }
         if (e.by === NEAR && e.human && !e.dead) {
           const shot = this.swing && !this.swing.hit ? this.swing.shot : null;
           if (this.swing) this.swing.hit = true;
@@ -313,7 +319,7 @@ export class RobotHuman {
     const t1 = game.time + dt;
     this._syncMount(game);
     // (round 8) its legs: the stick before round 8, toward where its head looks (its runs are planned for them)
-    if (this._legs !== shell && shell.useSprintLegs) {
+    if (this._legs !== shell && shell.useSprintLegs && !this.opts.personLegs) {
       this._legs = shell;
       shell.useSprintLegs();
     }
@@ -429,7 +435,7 @@ export class RobotHuman {
         const cz = THREE.MathUtils.clamp(hz, bounds.minZ, bounds.maxZ);
         if (Math.hypot(cx - hx, cz - hz) > 0.2) continue;
         const dist = Math.hypot(hx - head.x, hz - head.z);
-        const need = ROBOT.reaction + dist / ROBOT.runSpeed + 0.25 + ROBOT.takeback * 0.3;
+        const need = ROBOT.reaction + dist / (this.opts.personLegs ? ROBOT.personSpeed : ROBOT.runSpeed) + 0.25 + ROBOT.takeback * 0.3;
         const margin = t - need;
         if (margin < 0) continue;
         // it prefers forehands; opts.backhands (the warm-up test) the other side
@@ -438,6 +444,10 @@ export class RobotHuman {
       }
     }
     if (!best) {
+      if (this.opts.personLegs && game.time < this._lookUntil) {
+        this._wantPlan = true;
+        return;
+      }
       this.shots.push({ kind: 'ground', comfortable: false, reachable: false, hit: false, result: null });
       return;
     }

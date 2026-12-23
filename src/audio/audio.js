@@ -6,7 +6,8 @@
 // of applause, the crowd's vowels (ooh / gasp / groan), the murmur bed; a
 // generated stadium impulse response. That work starts in idle slices as
 // soon as the page loads (it needs no AudioContext), at most a few ms per
-// slice, so nothing long runs once the session has started (round 6: the
+// slice (polish pass 2: the banks after the essential ones in a worker,
+// synthWorker.js), so nothing long runs once the session has started (round 6: the
 // owner can set idleBudget, a function giving the next slice's budget in ms,
 // 0 for not now: main.js gives none while a ball is in play in a session and
 // 2 ms between points, so synthesis never runs in a rally). At play time an
@@ -117,6 +118,7 @@ export const HRTF_VOICES = 6; // of them HRTF (the ball's sounds); the rest equa
 const REF_DISTANCE = 3; // m: full level inside this
 const ROLLOFF = 0.6; // inverse law: 24 m -> 3 / (3 + 0.6 * 21) = 0.19 (-14 dB)
 const SLICE_MS = 6; // idle synthesis budget per slice
+const WORKER_WAIT = 15000; // ms without a bank from the synthesis worker before the page makes them itself
 const SOUND_SPEED = 343; // m/s: the far baseline's hit arrives ~70 ms after it is seen
 const VOICE_BUSY = 0.4; // s a pooled voice stays reserved after an event starts
 export const STEAL_RAMP = 0.005; // s (round 9 final) a busy ball voice taken for a contact: its sounds ramp out this fast
@@ -296,7 +298,7 @@ const TARGET_CHIMES = [
 ];
 const BOUNCE_TIERS = [0.25, 0.8];
 const GRAINS_LAST = 'applause.rhythm'; // the clap grains are dropped once this, the last job that uses them, is done
-function jobList(seed) {
+export function jobList(seed) {
   const jobs = [];
   const add = (name, make) => jobs.push({ name, make, seed: (seed * 7919 + jobs.length * 104729) >>> 0 });
   const variants = (k, f) =>
@@ -399,6 +401,20 @@ export const ESSENTIAL = /^(hit\.|brush$|bounce\.|net\.|wall$|click|mic$|chime\.
 // Is x a generator object?
 const isGen = (x) => x && typeof x.next === 'function' && typeof x[Symbol.iterator] === 'function';
 
+// How long each variant of a crowd bank takes to die down (s): its variants, or the one stereo buffer.
+export const settlesOf = (v, variants) => (variants ? v.map((x) => settleSeconds(Array.isArray(x) ? x : [x])) : [settleSeconds(v)]);
+export const backwards = (d) => d.slice().reverse(); // (the murmur's second layer)
+export const SETTLES = /^applause\.|^vocal\./;
+
+// One job of the list, start to finish (the worker's: synthWorker.js).
+export function runJob(j, store) {
+  const r = j.make(makeRng(j.seed), store);
+  if (!isGen(r)) return r;
+  let s = r.next();
+  while (!s.done) s = r.next();
+  return s.value;
+}
+
 export class GameAudio {
   // opts: {volume = 0.8, voice = true, context: an existing (Offline)AudioContext
   // (tests, offline renders), seed (buffer synthesis), speech: an UmpireVoice
@@ -435,7 +451,14 @@ export class GameAudio {
     this.speech = speech || new UmpireVoice();
     this.pcm = Object.create(null); // name -> synthesised PCM (dropped once in an AudioBuffer)
     this.buffers = Object.create(null); // name -> AudioBuffer | AudioBuffer[]
-    this._jobs = jobList(seed >>> 0);
+    this._seed = seed >>> 0;
+    this._jobs = jobList(this._seed);
+    // (polish pass 2, frame rate) the banks after the essential ones come from a worker where there is
+    // one (_startWorker); arrived: made there, not yet AudioBuffers. null: not started, false: not used
+    this._worker = null;
+    this._arrived = [];
+    this._reversed = null; // the murmur backwards (its second layer), from the worker
+    this._settles = Object.create(null); // crowd bank from the worker -> settlesOf its variants
     this.essentialNames = this._jobs.filter((j) => j.essential).map((j) => j.name);
     this._job = null;
     this._idle = null;
@@ -443,7 +466,7 @@ export class GameAudio {
     // missing: a bank asked for before it existed (silence); missingEssential: one a rally needs (never, once essentialsReady)
     // nodes: sounds' nodes taken (a source and a gain each); gainsMade: GainNodes ever created for
     // sounds (the rest came from the pool); playing: sources started and not yet ended
-    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '', steps: 0, gainsMade: 0, playing: 0, steals: 0, shadeUpdates: 0 };
+    this.stats = { buildMs: 0, sliceMaxMs: 0, slices: 0, fromWorker: 0, jobMs: Object.create(null), nodes: 0, lastEventNodes: 0, buffersMs: 0, missing: 0, missingEssential: 0, missingLast: '', steps: 0, gainsMade: 0, playing: 0, steals: 0, shadeUpdates: 0 };
     this._shadeAt = -1; // (round 9 final) the stands' front / back shade: last set at (ctx time)
     // (polish pass 2) the hush's level now (0: not hushed), the tension's target, the menu's fade, the
     // last crowd plan's signature, the rising tone's source, a plan's picked buffers (reused)
@@ -1167,6 +1190,7 @@ export class GameAudio {
   // Run synthesis until done or `budgetMs` spent (Infinity: all of it).
   prepare(budgetMs = Infinity) {
     const t0 = now();
+    if (this._worker) this._stopWorker(); // (asked for here and now: made here, as without a worker)
     while (this._job || this._jobs.length) {
       if (!this._job) {
         const j = this._jobs.shift();
@@ -1211,7 +1235,12 @@ export class GameAudio {
         return;
       }
       try {
-        if (!this.prepare(budget)) this._scheduleIdle();
+        if (this._arrived.length) {
+          this._take(); // one bank a slice
+          if (this._arrived.length || !this._worker) this._scheduleIdle(); // (else: when the next one arrives)
+        } else if (this._worker || (this._worker === null && !this._job && this.essentialsReady && this._startWorker())) {
+          return;
+        } else if (!this.prepare(budget)) this._scheduleIdle();
       } catch {
         this._jobs.length = 0; // give up: the missing sounds stay silent
         this._job = null;
@@ -1219,6 +1248,64 @@ export class GameAudio {
     };
     const ric = typeof requestIdleCallback === 'function' ? requestIdleCallback : null;
     this._idle = ric ? ric(run, { timeout: 250 }) : setTimeout(run, 16);
+  }
+
+  // The rest of the banks in a worker (synthWorker.js): the same jobs from the same seeds, so the same
+  // samples. Each arrives as a message and is taken in an idle slice, so its AudioBuffer (a copy) is never
+  // made in a rally. Without workers, or if it fails or says nothing for WORKER_WAIT ms, the banks are made
+  // here in slices, as before. Returns whether it started.
+  _startWorker() {
+    this._worker = false;
+    if (typeof Worker !== 'function' || this._offline) return false;
+    try {
+      const w = new Worker(new URL('./synthWorker.js', import.meta.url), { type: 'module' });
+      this._worker = w;
+      const quit = () => {
+        if (this._worker !== w) return;
+        this._stopWorker();
+        this._scheduleIdle();
+      };
+      let timer = setTimeout(quit, WORKER_WAIT);
+      w.onmessage = (e) => {
+        if (this._worker !== w) return;
+        clearTimeout(timer);
+        this._arrived.push(e.data);
+        if (this._arrived.length < this._jobs.length) timer = setTimeout(quit, WORKER_WAIT);
+        this._scheduleIdle();
+      };
+      w.onerror = (e) => {
+        if (e && e.preventDefault) e.preventDefault(); // (not the page's error: the banks are made here instead)
+        clearTimeout(timer);
+        quit();
+      };
+      w.postMessage({ seed: this._seed, names: this._jobs.map((j) => j.name) });
+      return true;
+    } catch {
+      this._worker = false;
+      return false;
+    }
+  }
+
+  // The worker is done with, or not to be waited for: what has arrived is kept.
+  _stopWorker() {
+    const w = this._worker;
+    this._worker = false;
+    if (w) w.terminate();
+    while (this._arrived.length) this._take();
+  }
+
+  // The oldest bank the worker has made: the head of the list, or it is not used.
+  _take() {
+    const { name, pcm, ms, settle, rev } = this._arrived.shift();
+    if (!this._jobs.length || this._jobs[0].name !== name) return;
+    this._jobs.shift();
+    if (settle) this._settles[name] = settle;
+    if (rev) this._reversed = rev;
+    this.pcm[name] = pcm;
+    this.stats.jobMs[name] = Math.round(ms * 10) / 10;
+    this.stats.fromWorker++;
+    if (this.ctx) this._toBuffer(name);
+    if (!this._jobs.length) this._worker = false; // (it has closed itself)
   }
 
   // PCM -> AudioBuffer(s) (a copy; the PCM is dropped).
@@ -1240,11 +1327,14 @@ export class GameAudio {
     else if (Array.isArray(v[0])) out = v.map((st) => make(st)); // stereo variants (applause, the stands' one-offs, whoops)
     else if (name === 'room' || name === 'murmur' || name === 'applause.big' || name === 'applause.rhythm' || /^vocal\./.test(name)) out = make(v); // one stereo buffer
     else out = v.map((m) => make([m])); // mono variants
-    if (name === 'murmur') this.buffers['murmur.rev'] = make(v.map((d) => d.slice().reverse()));
-    if (out && /^applause\.|^vocal\./.test(name)) {
+    if (name === 'murmur') this.buffers['murmur.rev'] = make(this._reversed || v.map(backwards));
+    if (name === 'murmur') this._reversed = null;
+    if (out && SETTLES.test(name)) {
       // how long each crowd reaction takes to die down (held score calls)
-      if (Array.isArray(out)) out.forEach((b, i) => this._settle.set(b, settleSeconds(Array.isArray(v[i]) ? v[i] : [v[i]])));
-      else this._settle.set(out, settleSeconds(v));
+      const s = this._settles[name] || settlesOf(v, Array.isArray(out)); // (the worker has measured its own)
+      delete this._settles[name];
+      if (Array.isArray(out)) out.forEach((b, i) => this._settle.set(b, s[i]));
+      else this._settle.set(out, s[0]);
     }
     if (name !== 'grains') delete this.pcm[name];
     if (out) this.buffers[name] = out;

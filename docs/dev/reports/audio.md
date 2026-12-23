@@ -204,6 +204,12 @@ copies finished PCM into AudioBuffers, about 19 ms in total, and builds the
 graph. Jobs that are still running finish in later idle slices, and each sound
 starts working as soon as its buffer exists.
 
+Polish pass 2: only the banks a rally needs first (`ESSENTIAL`) are made that way;
+the rest come from a worker (`src/audio/synthWorker.js`), the same jobs from the
+same seeds, byte for byte the same samples. The page takes one bank a slice,
+never in a rally. Without workers, or if it fails, they are made in idle slices
+as described here.
+
 Each job draws from its own seeded stream, so the samples do not depend on how
 the work was sliced (tested).
 

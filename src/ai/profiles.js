@@ -679,10 +679,21 @@ export const FEEDING = Object.freeze({
 // after a tournament style's): the game sets it (game.js _applyFeeding,
 // AIPlayer.setVsEasy) for a human on Easy in a match against Club and up
 // only: never the Beginner, another Play style or AI-vs-AI play.
+//
+// The contest pass (docs/dev/STATUS.md "The contest on Easy"): a player past
+// the novice still won 85-98 % against every level: he reached every ball
+// (humanShell.js EASY_REACH now is a person's run) and the opponent sent it
+// back to the middle until it missed. Club and up now play to win the point:
+// nearer the lines (`wide` < 0), more often to the open court once you are
+// pulled out of the middle (`open`, `openX`: from |x| that much nearer the
+// middle), more attacks of a comfortable ball (`sitter`, `attack` m nearer
+// the lines) and more pace and depth when they have time (`risk`); Club hits
+// a fifth harder, Pro and Legend no harder than their own level or a little.
+// Their legs, reach and reactions are the level's own, untouched.
 export const EASY_LADDER = Object.freeze({
-  club: Object.freeze({ err: 0.9, mishit: 0.9, speed: 1, deep: 0, away: 0.15, angle: 0.15, wide: 0 }),
-  pro: Object.freeze({ err: 0.66, mishit: 0.6, speed: 1.06, deep: 0.8, away: 0, angle: 0.1, wide: 0 }),
-  legend: Object.freeze({ err: 0.56, mishit: 0.5, speed: 1.12, deep: 1.2, away: 0, angle: 0, wide: 0 }),
+  club: Object.freeze({ err: 0.72, mishit: 0.9, speed: 1.2, deep: 0, away: 0.4, angle: 0.3, wide: -0.55, open: 0.4, openX: -0.8, risk: 0.55, sitter: 0.5, attack: -0.3 }),
+  pro: Object.freeze({ err: 0.57, mishit: 0.6, speed: 1, deep: 0.8, away: 0, angle: 0.1, wide: 0, open: 0, openX: 0, risk: 0.45, sitter: 0.3, attack: 0 }),
+  legend: Object.freeze({ err: 0.5, mishit: 0.5, speed: 1.04, deep: 1.2, away: 0, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.6, sitter: 0.3, attack: 0 }),
 });
 function easyEdit(L) {
   return (p) => {
@@ -695,8 +706,15 @@ function easyEdit(L) {
     for (const k of Object.keys(p.shots)) if (k !== 'drop' && k !== 'lob') p.shots[k].speed[0] *= L.speed;
     p.depth = p.depth.map((d) => Math.max(1.2, d - L.deep));
     p.awayRate = Math.max(0, Math.min(0.9, p.awayRate + L.away));
-    if (p.construct) p.construct.angle = Math.max(0, Math.min(0.8, p.construct.angle + L.angle));
-    if (L.wide) p.sideMargin = p.sideMargin.map((m) => m + L.wide);
+    if (p.construct) {
+      p.construct.angle = Math.max(0, Math.min(0.8, p.construct.angle + L.angle));
+      p.construct.open = Math.max(0, Math.min(0.9, p.construct.open + L.open));
+      p.construct.openX += L.openX;
+    }
+    p.sideMargin = p.sideMargin.map((m) => Math.max(0.8, m + L.wide));
+    p.attackMargin = p.attackMargin.map((m) => Math.max(0.8, m + L.attack));
+    p.risk += L.risk;
+    p.sitterRate += L.sitter;
   };
 }
 export const EASY_OPPONENT = Object.freeze({ club: easyEdit(EASY_LADDER.club), pro: easyEdit(EASY_LADDER.pro), legend: easyEdit(EASY_LADDER.legend) });

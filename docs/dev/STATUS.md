@@ -2525,3 +2525,33 @@ that existed: no draw call, no program, no texture fetch added.
   the side stands' upper rows; skin tones read a little grey in shade; clay's
   colour map is soft at your feet; the net and its posts were checked (no moiré
   at 5, 12 and 16 m) and left as they were.
+
+## Polish pass 2: frame rate
+
+After the audit's 7.5/10 for frame rate. Nothing was measured on a headset: the
+numbers are counts, relative costs and JavaScript time on a desktop, and no
+frame rate is claimed. Method, tables and what only a headset can settle:
+docs/dev/reports/perf.md "Polish pass 2: frame rate".
+
+- **Pixels** (`tools/gpu-cost.mjs`, new: every draw's fragments and cost, as a
+  session draws it): the estimated cost of the view from the baseline is down
+  28 % (three alternating runs), other views 13-31 %, with at most 0.031 % of the
+  pixels differing by more than 2/255. Draw order near to far with the sky last,
+  a cheaper court shader and lower anisotropy, clouds and logos shaded only
+  where they are.
+- **Missed frames shrink the viewport first** (`src/app/viewScale.js`): 0.9, then
+  0.8 of the same eye buffer, inside the session; only then a tier steps. A
+  browser that ignores the request is found out in 6 frames. Verified in the
+  emulator; whether Quest Browser does it is open.
+- **Tiers**: Quality starts at framebuffer 1.0 and earns 1.1 and 1.2 by clean
+  sessions; Performance uses 2x MSAA; Balanced is still the first launch.
+- **The first minutes** (`src/app/jitWarm.js`): a throwaway match on the landing
+  page. Garbage with the ball in play over the first two minutes 6.7 -> 3.3 KB a
+  frame, 2.2 once warm.
+- **Hitches**: no program linked and no upload of 16 KB or more while a ball is
+  in play (emulated match). The speed display goes up in 12 KB bands; the crowd's
+  sound banks are made in a worker (`src/audio/synthWorker.js`).
+- **Session report**: the GRAPHICS line says rate, fps, share on time, worst 1 %,
+  longest hitch, tier and viewport with when they changed, and CPU- or
+  GPU-limited; the LAYER line says what the browser built.
+- **Tests**: `test/polishPerf.test.js` (new).

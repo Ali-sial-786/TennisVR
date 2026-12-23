@@ -51,7 +51,7 @@ import { Referee, isIn, serviceBox, LINE_TOLERANCE } from './referee.js';
 import { MatchScore, formatId } from './score.js';
 import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
-import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes } from './assist.js';
+import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes, easyVs } from './assist.js';
 import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
 import { faceRoll } from '../player/racketSetup.js';
 import { EasyHit, FUTURE_T, MissTracker, TimingProbe, TossReach } from './easyHit.js';
@@ -1273,7 +1273,7 @@ export class TennisGame {
       // (final pass: never a serve, a drill, a tournament: coachEdgeOn)
       const edge = easy && !ai.serve && this.mode === 'match' && this.coachEdgeOn;
       this._edgeHit = edge;
-      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(cfg) : cfg, ai, _assistOut);
+      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.difficulty)) : this.mode === 'match' ? easyVs(cfg, this.difficulty) : cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
       this.stats.assistedHits++;

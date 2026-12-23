@@ -415,3 +415,70 @@ test('the warm-up runs in slices, ends, and changes nothing a real game computes
   assert.equal(s.run(8), true);
   assert.ok(JIT_WARM.slice <= 8);
 });
+
+test('the crowd\'s sound banks from a worker: the same samples, taken only when the page may, and made here if it fails', async () => {
+  const { GameAudio } = await import('../src/audio/audio.js');
+  const flat = (v, out = []) => {
+    if (ArrayBuffer.isView(v)) out.push(v);
+    else if (v && typeof v === 'object') for (const k of Object.keys(v)) flat(v[k], out);
+    return out;
+  };
+  const same = (a, b) => {
+    const x = flat(a);
+    const y = flat(b);
+    return x.length > 0 && x.length === y.length && x.every((p, i) => Buffer.from(p.buffer, p.byteOffset, p.byteLength).equals(Buffer.from(y[i].buffer, y[i].byteOffset, y[i].byteLength)));
+  };
+  const here = new GameAudio({ prepare: false });
+  here.prepare(Infinity);
+  const kept = { Worker: globalThis.Worker, self: globalThis.self };
+  const sent = [];
+  let live = null;
+  try {
+    globalThis.self = { postMessage: (m) => sent.push(m), close() {} };
+    await import('../src/audio/synthWorker.js');
+    const handle = globalThis.self.onmessage;
+    globalThis.Worker = class {
+      constructor() {
+        live = this;
+      }
+      postMessage(data) {
+        handle({ data });
+      }
+      terminate() {
+        this.over = true;
+      }
+    };
+    const a = new GameAudio({ prepare: false });
+    a.prepareEssentials();
+    const banks = a._jobs.map((j) => j.name);
+    assert.ok(banks.includes('murmur') && banks.includes('grains'));
+    assert.equal(a._startWorker(), true);
+    assert.deepEqual(sent.map((m) => m.name), banks, 'the same banks in the same order');
+    // in a rally (idleBudget 0) nothing is taken; between points one bank a slice
+    let budget = 0;
+    a.idleBudget = () => budget;
+    for (const m of sent) live.onmessage({ data: m });
+    await new Promise((ok) => setTimeout(ok, 60));
+    assert.equal(a.stats.fromWorker, 0);
+    budget = 2;
+    while (!a.prepared) await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal(a.stats.fromWorker, banks.length);
+    for (const n of Object.keys(here.pcm)) assert.ok(same(here.pcm[n], a.pcm[n]), n);
+    // it dies after two banks: those are kept, the page makes the rest, the same
+    const b = new GameAudio({ prepare: false });
+    b.prepareEssentials();
+    sent.length = 0;
+    b._startWorker();
+    live.onmessage({ data: sent[0] });
+    live.onmessage({ data: sent[1] });
+    live.onerror();
+    assert.equal(live.over, true);
+    b.prepare(Infinity);
+    assert.equal(b.stats.fromWorker, 2);
+    for (const n of banks) assert.ok(same(here.pcm[n], b.pcm[n]), n);
+  } finally {
+    globalThis.Worker = kept.Worker;
+    if (kept.self === undefined) delete globalThis.self;
+    else globalThis.self = kept.self;
+  }
+});

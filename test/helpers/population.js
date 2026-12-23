@@ -264,6 +264,9 @@ export const POPULATION = Object.freeze([
   // skilled references
   N('club player (sloppy)', 'skilled', {}, { kind: 'sloppy' }),
   N('skilled (robot)', 'skilled', {}, { kind: 'robot' }),
+  // (the contest pass) the same swings on the legs a person has: the stick's 4 m/s, and Auto-move
+  // (the robot above sprints at 6.5 m/s, which no player can, and gives up on a ball before it is carried to it)
+  N('skilled (person)', 'skilled', {}, { kind: 'robot', personLegs: true }),
   // (polish pass 2) a sporty first-timer: good timing, a good eye, full swings at every ball and serve
   N('able first-timer', 'skilled', { timingSd: 0.06, wild: 0, contactSd: 0.12, swing: [10, 15], serveSwing: [10, 15] }),
 ]);
@@ -300,7 +303,7 @@ export function playSession(spec, rt, opts = {}) {
   // (closing fixes) the serve gate as in the headset (game.js SERVE_GATE): the shell's and the presenter's holds
   if (opts.serveGate !== false && game.serveGate) game.serveGate.on = true;
   const hopts = { seed: seed * 7919 + 1000, hand, standHeight, sloppy: spec.traits, traits: spec.traits };
-  const human = kind === 'robot' ? new RobotHuman({ seed: seed + 1000, hand, standHeight }) : kind === 'sloppy' ? new SloppyHuman({ seed: seed + 1000, hand, standHeight }) : new PopHuman(hopts);
+  const human = kind === 'robot' ? new RobotHuman({ seed: seed + 1000, hand, standHeight, personLegs: !!spec.personLegs }) : kind === 'sloppy' ? new SloppyHuman({ seed: seed + 1000, hand, standHeight }) : new PopHuman(hopts);
   let presenter = null;
   if (opts.presenter !== false && Presenter) {
     const sb = new THREE.Object3D();

@@ -227,3 +227,24 @@ test('stands: the front row shows its head and shoulders over the parapet from t
     assert.ok(rowFloor(0) + 0.9 > cut, `from ${dist} m: shoulders at ${(rowFloor(0) + 0.9).toFixed(2)}, cut at ${cut.toFixed(2)}`);
   }
 });
+
+test('windscreens: the far wall keeps the event\'s colour (navy, green) under every session\'s light', async () => {
+  const { createStadium } = await import('../src/world/stadium.js');
+  const { SURFACE_LOOK } = await import('../src/world/court.js');
+  const w = createStadium({ quality: 'high', atlas: null }).windscreens;
+  const g = w.geometry.attributes;
+  let far = -1;
+  for (let i = 0; i < g.position.count; i++) if (g.position.getZ(i) < -18.2 && g.position.getY(i) > 3.19 && Math.abs(g.position.getX(i)) < 4) far = i;
+  for (const s of ['hard', 'clay', 'grass']) for (const t of ['day', 'golden', 'night']) {
+    const L = SESSIONS[t].light;
+    const sky = new THREE.Color(L.sky);
+    const ground = bounceColor(s).multiplyScalar(L.ground);
+    w.material.color.set(SURFACE_LOOK[s].windscreen);
+    w.userData.setLight(t, sky, ground);
+    const b = w.material.color;
+    const c = [b.r * (sky.r + ground.r) * g.color.getX(far), b.g * (sky.g + ground.g) * g.color.getY(far), b.b * (sky.b + ground.b) * g.color.getZ(far)];
+    const [top, next] = s === 'hard' ? [c[2], Math.max(c[0], c[1])] : [c[1], Math.max(c[0], c[2])];
+    const own = s === 'hard' ? b.b / Math.max(b.r, b.g) : b.g / Math.max(b.r, b.b);
+    assert.ok(top / next > own * 0.8, `${s} ${t}: ${(top / next).toFixed(2)} against the fabric's own ${own.toFixed(2)}`);
+  }
+});

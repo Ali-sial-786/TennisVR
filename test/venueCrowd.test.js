@@ -135,7 +135,7 @@ test('crowd: the torso is a sloped-shoulder prism wound outward, the shoulders b
       if (v.y > 0.8 && v.y < 0.95) topW = Math.max(topW, Math.abs(v.x));
     }
   }
-  assert.equal(torso, 14, 'front 4, sides 4, shoulder slopes 4, neck 2');
+  assert.equal(torso, 12, 'front 4, sides 4, shoulder slopes 4 (no neck plateau: every seat is above your eye)');
   assert.ok(neckW < topW * 0.5, `neck base ${neckW} against shoulders ${topW}`);
 });
 

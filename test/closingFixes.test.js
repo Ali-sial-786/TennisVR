@@ -232,7 +232,9 @@ test('3a. Auto-move hybrid in the default first session: a slow glide only when 
 test('3b. Auto-move hybrid: no blink under minBlink (a BLINK_REACH-shortened one glides); the reach is measured from you at the net, from the ready position behind the baseline', () => {
   const fade = new FadeScreen(null);
   const shell = new HumanShell(new THREE.Group(), { settings: { autoMove: 'autoBlink' }, fade });
-  const game = new TennisGame({ seed: 3, nearPlayer: 'human', assist: 'easy', mode: 'match', difficulty: 'pro' });
+  // (the contest pass: a rally ball in a match on Easy has a reach of its own, EASY_REACH, test/easyContest.test.js;
+  // BLINK_REACH is a serve's there, and every ball's on Assisted)
+  const game = new TennisGame({ seed: 3, nearPlayer: 'human', assist: 'full', mode: 'match', difficulty: 'pro' });
   game.state = 'live';
   game.lastHitBy = FAR;
   game.time = 10;

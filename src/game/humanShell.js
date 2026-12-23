@@ -258,6 +258,24 @@ export const AUTO_MOVE_HYBRID = Object.freeze({ glideMax: 1.2, speed: 2.0, accel
 // Legend, up to 11.6 m). A ball wide and fast enough is out of its reach, as
 // it is of the glide's. Against the Beginner: anywhere, as before.
 export const BLINK_REACH = Object.freeze({ speed: 5, extra: 0.5, lead: 0.05 });
+// (the contest pass, docs/dev/STATUS.md "The contest on Easy") That reach was no limit in a rally:
+// 5 m/s from the middle, wherever you really stood, met every ball, and on Easy every ball met lands
+// in: Club could only wait to miss (a skilled player won 97 % of the points). In a match on Easy
+// against Club and up the reach of a rally ball is a person's run instead:
+//   - from where you would have got back to by now: from your last contact toward the ready position
+//     at `recover` m/s (0.3 s after your shot), not from the middle for nothing: pulled wide twice in
+//     a row you may be beaten;
+//   - `speed` m/s x the time the ball leaves (less `lead` s) + `extra` m;
+//   - less what your own legs do: a player who runs with the stick as the ball comes covers that part
+//     himself (his usual top speed x OWN_LEGS.k, at most `own` m/s), so both have about the same reach;
+//   - for a glide as for a blink (a shortened move that glided went all the way before).
+// A serve keeps BLINK_REACH (always yours to return), as do Assisted, practice and the Beginner.
+export const EASY_REACH = Object.freeze({
+  club: Object.freeze({ speed: 2.55, extra: 0.8, lead: 0.2, recover: 3, own: 2.3 }),
+  pro: Object.freeze({ speed: 3.25, extra: 0.7, lead: 0.2, recover: 2.6, own: 2.2 }),
+  legend: Object.freeze({ speed: 3.45, extra: 0.7, lead: 0.2, recover: 2.6, own: 2.4 }),
+});
+export const OWN_LEGS = Object.freeze({ k: 1.65, minMove: 0.3, share: 0.3, settle: 0.3 });
 
 // The ball machine's Approach + volley (round 7): the next ball is the one to
 // volley / the ball in play is it (src/game/drill.js).
@@ -346,6 +364,9 @@ export class HumanShell {
     this.eyeHeight = settings.eyeHeight > 0 ? settings.eyeHeight : 0; // measured standing eye height (0: SEATED_EYE)
     this.sidestep = settings.sidestep === true;
     this.autoMoveStyle = 'glide';
+    // your own legs (OWN_LEGS): the usual top speed of your own steps to the opponent's ball (v), this ball's
+    // metres and top speed so far, when you last hit
+    this._legsOwn = { v: 0, m: 0, top: 0, hitAt: -9.5, shots: -1, seen: false };
     this.blinkGlide = AUTO_MOVE_HYBRID.glideMax; // (closing pass) the blink style glides moves up to this (m); 0: always a blink
     this._setAutoMove(settings.autoMove, settings.autoMoveStyle);
     this.autoSide = 1; // Auto-move puts the ball to your forehand (+1) or backhand (-1: the warm-up's backhand step)
@@ -656,6 +677,66 @@ export class HumanShell {
     return t < TURN_HOLD.ball && t > -0.3;
   }
 
+  // Your own running with the stick as the opponent's ball comes (OWN_LEGS), a ball at a time: at your contact the
+  // ball's top speed goes into the average (0 when you hardly moved). No allocation.
+  _noteLegs(game, live, deliberate, dt) {
+    const L = this._legsOwn;
+    const shots = game.stats ? game.stats.humanHits : 0;
+    if (shots !== L.shots) {
+      if (L.seen) L.v += OWN_LEGS.share * ((L.m > OWN_LEGS.minMove ? L.top : 0) - L.v);
+      L.shots = shots;
+      L.hitAt = game.time;
+      L.seen = false;
+    }
+    if (!live || game.lastHitBy !== FAR) return;
+    if (!L.seen) {
+      L.seen = true;
+      L.m = 0;
+      L.top = 0;
+    }
+    if (!deliberate) return;
+    const v = this.loco.velocity;
+    const s = Math.sqrt(v.x * v.x + v.z * v.z);
+    L.m += s * dt;
+    if (s > L.top) L.top = s;
+  }
+
+  // EASY_REACH's row for this ball: a rally ball in a match on Easy against Club and up, else null.
+  _easyReach(game) {
+    if (game.assist !== 'easy' || game.mode !== 'match' || (game.referee && game.referee.phase === 'serveFlight')) return null;
+    return EASY_REACH[game.difficulty] || null;
+  }
+
+  // How far (m) over your reach a carry from h to the spot (A.sx, A.sz) is, <= 0: within it
+  // (against Club and up only: BLINK_REACH, EASY_REACH).
+  _overReach(game, h) {
+    const A = this._auto;
+    const atNet = h.z < RECOVER.netZ;
+    let bx = atNet ? h.x : 0;
+    let bz = atNet ? h.z : COURT.halfLength + RECOVER.depth;
+    const E = this._easyReach(game);
+    const R = E || BLINK_REACH;
+    let speed = R.speed;
+    if (E) {
+      const L = this._legsOwn;
+      speed -= Math.min(E.own, OWN_LEGS.k * L.v);
+      if (!atNet) {
+        // where you would have got back to by now
+        const dx = bx - h.x;
+        const dz = bz - h.z;
+        const q = Math.sqrt(dx * dx + dz * dz);
+        const back = E.recover * Math.max(0, game.time - L.hitAt - OWN_LEGS.settle);
+        const f = q > back ? back / q : 1;
+        bx = h.x + dx * f;
+        bz = h.z + dz * f;
+      }
+    }
+    const can = R.extra + speed * Math.max(0, A.at - game.time - R.lead);
+    const ex = A.sx - bx;
+    const ez = A.sz - bz;
+    return Math.sqrt(ex * ex + ez * ez) - AUTO_MOVE.slack - can;
+  }
+
   // Auto-move (see the header): plans and runs the carry to the opponent's
   // ball, the recovery after your shot, their smooth stops and the blinks.
   // Sets this._drift and returns true while it glides you.
@@ -663,6 +744,7 @@ export class HumanShell {
     const A = this._auto;
     const now = game.time;
     const live = game.state === 'live';
+    this._noteLegs(game, live, deliberate, dt);
     // the stick on purpose: the ball is yours (any carry or recovery ends at once)
     if (deliberate) {
       if (A.mode !== 'none') {
@@ -850,7 +932,7 @@ export class HumanShell {
     A.then = 'none';
     A.on = false;
     if (d0 < AUTO_MOVE.skip && !moving) return; // it comes within your reach: stay
-    const d = d0 > AUTO_MOVE.skip ? d0 - AUTO_MOVE.slack : 0;
+    let d = d0 > AUTO_MOVE.skip ? d0 - AUTO_MOVE.slack : 0;
     A.ux = d0 > 1e-6 ? dx / d0 : 1;
     A.uz = d0 > 1e-6 ? dz / d0 : 0;
     A.d = d;
@@ -888,15 +970,17 @@ export class HumanShell {
       // (closing pass) against Club and up a blink reaches as far as a quick player runs (BLINK_REACH),
       // (closing fixes) measured from the ready position you would have recovered to after your shot (the
       // middle behind your baseline; at the net, where you stand: there is no way back to recover to)
-      const R = BLINK_REACH;
-      const can = R.extra + R.speed * Math.max(0, A.at - now - R.lead);
-      const atNet = h.z < RECOVER.netZ;
-      const ex = A.sx - (atNet ? h.x : 0);
-      const ez = A.sz - (atNet ? h.z : COURT.halfLength + RECOVER.depth);
-      const over = Math.sqrt(ex * ex + ez * ez) - AUTO_MOVE.slack - can;
+      // (the contest pass: on Easy in a match a person's run from where you really are: EASY_REACH, _overReach)
+      const over = this._overReach(game, h);
       if (over > 0) {
         short = true;
         bd = Math.max(0, bd - over);
+        if (bd < d && this._easyReach(game)) {
+          // (the glide that takes over from a blink too short goes no further than it)
+          d = bd;
+          A.d = d;
+          A.started = d > 0;
+        }
       }
     }
     // (closing fixes) a hybrid blink of a few cm is no blink: it glides

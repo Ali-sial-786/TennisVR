@@ -4,12 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { PlayerBody, PURSUE } from '../src/character/playerBody.js';
-import { buildBody } from '../src/character/bodyMesh.js';
-import { LOOKS, lookFor, HAIR_STYLES, HEADWEAR } from '../src/character/headMesh.js';
+import { buildBody, SHIRT } from '../src/character/bodyMesh.js';
+import { LOOKS, lookFor, HAIR_STYLES, HEADWEAR, EYE, HEAD_Y0, HEAD_Y1 } from '../src/character/headMesh.js';
 import { MAT } from '../src/character/meshKit.js';
 import { SKIN_LAMBERT_GLSL } from '../src/character/charShade.js';
 import { SPLIT } from '../src/character/locomotion.js';
 import { BODY, strokeStart, strokeEnd, contactPointFor, forwardOf } from '../src/character/strokeSpec.js';
+import { DEJECTED_VAR } from '../src/character/poses.js';
 import { BONE, DIM } from '../src/character/skeleton.js';
 import { KITS, STAR_KIT } from '../src/game/tournament.js';
 import { FAR_KIT, NEAR_KIT } from '../src/game/presenter.js';
@@ -218,5 +219,148 @@ test('review: no arm goes through the chest in any stroke', () => {
     }
     body.dispose();
     assert.ok(deep < 0.035, `${type}: an arm ${(deep * 100).toFixed(1)} cm inside the chest at t = ${at.toFixed(2)}`);
+  }
+});
+
+const FACE_TURN = 25; // rad/m: a sphere of the head's size turns 12, the relief-lit face it replaces 37
+// --- second review -------------------------------------------------------------
+test('second review: the face is lit as one smooth form (no relief dip crosses the terminator), with a sclera, iris and lids; at most 16k triangles', () => {
+  const b = buildBody({ look: { hair: 'crop', headwear: 'cap' } });
+  const g = b.geometry;
+  const pos = g.getAttribute('position');
+  const nrm = g.getAttribute('normal');
+  const tvr = g.getAttribute('aTvr');
+  const si = g.getAttribute('skinIndex');
+  const skin = Math.round(MAT.skin[0] * 255);
+  const gloss = Math.round(MAT.skin[3] * 255);
+  // neighbours on the cheeks, chin and jaw: the normal never turns abruptly
+  const idx = g.index.array;
+  const cheek = (i) => {
+    if (si.getX(i) !== BONE.head || tvr.array[i * 4] !== skin || tvr.array[i * 4 + 3] !== gloss) return false;
+    const y = pos.getY(i);
+    const x = Math.abs(pos.getX(i));
+    return nrm.getZ(i) > 0.3 && y > HEAD_Y0 && y < HEAD_Y1 && x > 0.022 && x < 0.06;
+  };
+  const lowest = { y: Infinity };
+  for (let i = 0; i < pos.count; i++) if (si.getX(i) === BONE.head) lowest.y = Math.min(lowest.y, pos.getY(i));
+  let n = 0;
+  let worst = 0;
+  for (let t = 0; t < idx.length; t += 3)
+    for (let k = 0; k < 3; k++) {
+      const a = idx[t + k];
+      const c = idx[t + ((k + 1) % 3)];
+      if (!cheek(a) || !cheek(c)) continue;
+      const y = Math.max(pos.getY(a), pos.getY(c));
+      if (y > EYE.y - 0.03) continue; // (below the sockets)
+      const d = Math.hypot(pos.getX(a) - pos.getX(c), pos.getY(a) - pos.getY(c), pos.getZ(a) - pos.getZ(c));
+      if (d < 0.002) continue;
+      const turn = Math.acos(Math.min(1, nrm.getX(a) * nrm.getX(c) + nrm.getY(a) * nrm.getY(c) + nrm.getZ(a) * nrm.getZ(c)));
+      n++;
+      worst = Math.max(worst, turn / d);
+    }
+  if (process.env.FACE_STATS) console.log('face', n, 'edges, worst', worst.toFixed(1), 'rad/m');
+  assert.ok(n > 60, `${n} cheek edges`);
+  assert.ok(worst < FACE_TURN, `a cheek's normal turns ${worst.toFixed(0)} rad/m`);
+  // the whites of the eyes: their own material, off-white, more than the iris
+  const scl = MAT.sclera.map((v) => Math.round(v * 255));
+  let whites = 0;
+  for (let i = 0; i < pos.count; i++) if (scl.every((v, k) => tvr.array[i * 4 + k] === v)) whites++;
+  assert.ok(whites >= 20, `${whites} sclera vertices`);
+  assert.ok(EYE.iris * 2 < EYE.w * 2 && EYE.pupil < EYE.iris, 'white on both sides of the iris');
+  g.dispose();
+  for (const look of LOOKS) {
+    const m = buildBody({ look });
+    assert.ok(m.geometry.index.count / 3 <= 16000, `${look.hair}/${look.headwear}: ${m.geometry.index.count / 3} triangles`);
+    m.geometry.dispose();
+  }
+});
+
+test('second review: the shirt falls straight (no step at the armpits, no pinched waist)', () => {
+  // rows [y, half width, ...]: chest to hem, 5 cm apart
+  const at = (y) => {
+    const r = [...SHIRT].sort((a, b) => a[0] - b[0]);
+    let i = 0;
+    while (i < r.length - 2 && r[i + 1][0] < y) i++;
+    return r[i][1] + ((r[i + 1][1] - r[i][1]) * (y - r[i][0])) / (r[i + 1][0] - r[i][0]);
+  };
+  const w = [];
+  for (let y = 1.0; y <= 1.38; y += 0.02) w.push(at(y));
+  const chest = Math.max(...w);
+  assert.ok(Math.min(...w) > 0.87 * chest, `waist ${(Math.min(...w) / chest).toFixed(2)} of the chest`);
+  for (let i = 2; i < w.length; i++) assert.ok(Math.abs(w[i] - 2 * w[i - 1] + w[i - 2]) < 0.004, `a step in the outline at ${(1 + i * 0.02).toFixed(2)} m`);
+});
+
+test('second review: the finish of the drives leaves the face clear: the forehand elbow at the chin or below it over spins, aims and heights; more topspin ends higher', () => {
+  const head = new THREE.Vector3();
+  const a = new THREE.Vector3();
+  const eye = new THREE.Vector3();
+  const run = (type, handed, ts, sx, y) => {
+    const s = handed === 'right' ? 1 : -1;
+    const body = new PlayerBody({ handed });
+    const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(0, 1, 12), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
+    for (let i = 0; i < 60; i++) body.update(1 / 72, p);
+    p.stroke = { type, contactPoint: contactPointFor(type, p.position, 0, handed, y), t: 0, swingDir: new THREE.Vector3(sx * s, 0.12, 1).normalize(), topspin: ts, power: 0.75 };
+    const out = { elbow: -9, covered: 0, n: 0, hand: 0 };
+    for (let t = strokeStart(type); t < strokeEnd(type); t += 1 / 72) {
+      p.stroke.t = t;
+      body.update(1 / 72, p);
+      if (t < 0.24) continue;
+      const S = body.solver;
+      const q = S.quat[BONE.head];
+      head.set(0, -0.03, 0.1).applyQuaternion(q).add(S.pos[BONE.head]); // the chin
+      out.elbow = Math.max(out.elbow, S.pos[BONE.forearmHit].y - head.y);
+      out.hand += S.pos[BONE.handHit].y;
+      out.n++;
+      let hidden = 0;
+      for (const ex of [-EYE.x, EYE.x]) {
+        eye.set(ex, EYE.y, 0.1).applyQuaternion(q).add(S.pos[BONE.head]);
+        let hit = false;
+        for (const [f, g] of [[BONE.upperArmHit, BONE.forearmHit], [BONE.forearmHit, BONE.handHit], [BONE.upperArmOff, BONE.forearmOff], [BONE.forearmOff, BONE.handOff]])
+          for (let k = 0; k <= 10; k++) {
+            a.lerpVectors(S.pos[f], S.pos[g], k / 10);
+            if (a.z > eye.z && Math.hypot(a.x - eye.x, a.y - eye.y) < 0.045) hit = true;
+          }
+        if (hit) hidden++;
+      }
+      if (hidden === 2) out.covered++;
+    }
+    body.dispose();
+    out.hand /= out.n;
+    return out;
+  };
+  for (const handed of ['right', 'left'])
+    for (const [ts, sx, y] of [[0.5, 0.12, 1.0], [0, 0, 0.8], [1, -0.3, 1.1], [0.6, 0.35, 1.2]]) {
+      const f = run('forehand', handed, ts, sx, y);
+      assert.ok(f.elbow < 0.05, `${handed} forehand ${ts}/${sx}/${y}: the elbow ${(f.elbow * 100).toFixed(0)} cm above the chin`);
+      assert.equal(f.covered, 0, `${handed} forehand ${ts}/${sx}/${y}: the face behind the arm on ${f.covered} frames`);
+      const b = run('backhand', handed, ts, sx, y);
+      assert.ok(b.covered <= 0.2 * b.n, `${handed} backhand ${ts}/${sx}/${y}: the face behind an arm on ${b.covered} of ${b.n} frames`);
+    }
+  assert.ok(run('forehand', 'right', 1, 0.1, 1).hand > run('forehand', 'right', 0, 0.1, 1).hand + 0.08, 'a topspin finish is higher than a flat one');
+});
+
+test('second review: the slump and the look at the strings go on past the first second', () => {
+  for (const variant of ['slump', 'strings']) {
+    assert.ok(DEJECTED_VAR[variant] !== undefined);
+    const body = new PlayerBody({ handed: 'right' });
+    const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(0, 1, 12), action: 'dejected', stroke: null, splitStep: null, ballInHand: false, reaction: variant };
+    const h = new THREE.Vector3();
+    const prev = new THREE.Vector3();
+    let path = 0;
+    let head = 0;
+    const q = new THREE.Quaternion();
+    for (let i = 0; i < 3 * 72; i++) {
+      body.update(1 / 72, p);
+      h.copy(body.solver.racketHead);
+      if (i > 1.2 * 72) {
+        path += h.distanceTo(prev);
+        head += q.angleTo(body.solver.quat[BONE.head]);
+      }
+      q.copy(body.solver.quat[BONE.head]);
+      prev.copy(h);
+    }
+    if (process.env.FACE_STATS) console.log('reaction', variant, path.toFixed(3), head.toFixed(3));
+    assert.ok(path > 0.05 && head > 0.05, `variant ${variant}: ${(path * 100).toFixed(1)} cm of racket, ${head.toFixed(3)} rad of head in 1.8 s`);
+    body.dispose();
   }
 });

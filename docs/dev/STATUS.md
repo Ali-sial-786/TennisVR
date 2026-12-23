@@ -2488,8 +2488,9 @@ that existed: no draw call, no program, no texture fetch added.
   (night walls 0.75 → 0.95), `test/perfRound9.test.js` (the shadow atlas).
 - **Not verified**: the emulator's play scenario gave all the figures above, then
   my 45-minute limit cut it in a later stage (waiting for spawns), so that stage
-  was not seen to pass. The run ended before the last light and balustrade
-  tweaks. Nothing has been seen on a headset.
+  was not seen to pass. It started before the last light and balustrade
+  tweaks and before the court shader's `tennis-ground-v7` was final (a second
+  256 px sampler copy of the detail map, about 0.35 MB more). Nothing has been seen on a headset.
 - **Still weak**: people are low-poly under 3 m (mitten hands, no ears); the
   crowd outside 8.75 m is the 64-triangle figure, visible as such at 9-12 m in
   the side stands' upper rows; skin tones read a little grey in shade; clay's

@@ -1510,6 +1510,11 @@ export class GameAudio {
       feed(splitLate, 0, sec[2]);
       feed(splitLate, 1, sec[3]);
       this.sections = sec;
+      // (polish pass 3) once now, facing the net: its first call makes the browser's
+      // automation timelines (4-6 ms profiled), which otherwise fell in the first rally
+      this._shadeStands(0, -1);
+      this._shadeAt = -1;
+      this.stats.shadeUpdates = 0;
       // the mirror input: a reaction (or murmur layer) led by the other stand
       const sw = c.createChannelSplitter(2);
       const mg = c.createChannelMerger(2);

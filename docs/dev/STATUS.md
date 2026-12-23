@@ -2670,7 +2670,7 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
 | programs / linked in play / uploads >= 16 KB in play | 30 / 0 / 0 | 31 / 0 / 0 |
 | textures | 52.2 MB | 55.9 MB (all of the tree's changes, not only the venue's) |
 | ball on its weakest backdrop (day sky), mean / peak | 13.7 / 30.1 | 15.8 / 40.3 |
-| net flicker, 5 / 12 / 24 m | 13.5 / 5.44 / 4.73 | 11.6 / 2.52 / 1.41 |
+| net flicker, 5 / 12 / 24 m | 13.5 / 5.44 / 4.73 | 11.2 / 2.44 / 1.39 |
 | sunlit court by day, L*: hard / clay / grass | 49.2 / 58.9 / 60.4 (the pass's first sun, 4.3) | 56.1 / 64.6 / 68.2 |
 | stand flicker, behind / side / far | 3.02 / 1.98 / 1.00 | 2.94 / 2.29 / 1.07 |
 

@@ -2633,30 +2633,33 @@ docs/dev/reports/perf.md "Polish pass 2: frame rate".
   - *your gentle swing* (`assist.js` easyVs) lands shorter: under 3 m/s about
     0.7 m short of the service line (was 1.5 m past it), a middling swing up
     to ~3 m/s slower. From 11 m/s the shot is the same. Still always in.
+    Club and Pro only: the Legend was too hard for a novice with it.
 - **Beginner**: bit-identical (6 seeds x 5 players). Assisted, Light,
   Simulation and practice do not use any of it.
-- **Measured** on seeds 401-408 (400 points a cell, standard error ~2.5
-  points), run once after the last change. Tuned on seeds 1-8; two earlier
-  held-out runs (201-208, 301-308) each led to another change, so they count
-  as tuning. Points won, before → after (median rally before → after):
+- **Measured** on seeds 501-516 (800 points a cell, standard error ~1.8
+  points; before: 400 points), run once after the last change. Tuned on seeds
+  1-8 and 11-18; three earlier held-out runs (201-208, 301-308, 401-408) each
+  led to another change, so they count as tuning. Points won, before → after
+  (median rally before → after):
 
   | | Club | Pro | Legend |
   |---|---|---|---|
-  | novice | 60 → 48 (11 → 5) | 53 → 33 (9 → 6) | 42 → 25 (8 → 6) |
-  | able first-timer | 98 → 67 (11 → 7) | 91 → 46 (17 → 11) | 86 → 40 (24 → 12) |
-  | club player (sloppy) | 99 → 64 (11 → 6) | 91 → 39 (14 → 9) | 77 → 27 (15 → 8) |
-  | skilled (person) | 100 → 71 (22 → 9) | 96 → 62 (24 → 14) | 95 → 53 (31 → 12) |
-  | skilled (robot) | 99 → 72 (23 → 9) | 95 → 27 (20 → 7) | 89 → 21 (18 → 5) |
+  | novice | 61 → 49 (10 → 5) | 48 → 38 (8 → 7) | 38 → 32 (9 → 7) |
+  | able first-timer | 96 → 62 (9 → 7) | 90 → 45 (16 → 11) | 90 → 46 (22 → 11) |
+  | club player (sloppy) | 98 → 65 (10 → 6) | 91 → 47 (18 → 8) | 80 → 38 (16 → 8) |
+  | skilled (person) | 100 → 72 (22 → 10) | 98 → 58 (26 → 15) | 93 → 52 (29 → 9) |
+  | skilled (robot) | 100 → 72 (20 → 9) | 98 → 25 (22 → 6) | 93 → 29 (19 → 6) |
 
 - **"Skilled (person)" is new** (`population.js`, `robotHuman.js` personLegs).
   The old robot sprints at 6.5 m/s, more than the game's stick gives, and
   gives up on a ball it cannot run to before Auto-move carries it there. The
   Pro and Legend figures were tuned on the new one; the old robot falls far
   under the 50-60 % aimed at.
-- **Off target**: skilled (person) v Pro 62 % (aim 50-60); its rallies v
-  Club 9 (aim 4-8), v Pro 14. Not tried by a person in a headset.
+- **What is not there**: for an able first-timer the Legend is no harder than
+  Pro (46 and 45 %, the same within the error); a skilled player's rallies v
+  Club are 10 (aim 4-8). Not tried by a person in a headset.
 - **Blinks** a ball (the novice of `closingPass.test.js`, 14 seeds): Beginner
-  0.29 → 0.29, Club 0.80 → 0.70, Pro 0.77 → 0.70, Legend 0.77 → 0.70: none is
+  0.29 → 0.29, Club 0.80 → 0.70, Pro 0.77 → 0.72, Legend 0.77 → 0.69: none is
   spent on a beaten ball. Up only for skilled (person) v Club, 0.09 → 0.28 a
   ball: it is moved about now.
 - Tests: `test/easyContest.test.js` (bands wider than the aims).

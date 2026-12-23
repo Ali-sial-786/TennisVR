@@ -181,7 +181,7 @@ and a first-timer's swing is far rougher than anything we had tested with.
   you only as far as a quick player runs in the time the ball leaves (5 m/s,
   from the middle behind the baseline, from where you stand at the net): a
   fast, wide ball can be out of reach. In a match on Easy against Club and up
-  a rally ball is reached as a person runs (2.6 / 3.3 / 3.5 m/s against Club /
+  a rally ball is reached as a person runs (2.6 / 3.5 / 3.4 m/s against Club /
   Pro / Legend, from where you have got back to since your last shot, less
   what you run yourself with the stick): moved about, you can be beaten.
 - *Cues:* the ring where the ball will bounce; the ball warms as it comes
@@ -207,7 +207,7 @@ face 35° off, a 2-12 m/s swing, never touching the move stick) against the
 Beginner: on **Easy** it touches 93 % of the balls it swings at, lands all of
 them, serves without a fault on every point, rallies 8.8 shots and wins 66 %
 of the points (67-71 % at 45 and 36 fps). (Contest pass, 50-point matches:
-on Easy 75 / 48 / 33 / 25 % against Beginner / Club / Pro / Legend. Closing
+on Easy 75 / 49 / 38 / 32 % against Beginner / Club / Pro / Legend. Closing
 pass: on Assisted against the Beginner it touches 85 %,
 serves in 93 % of its serve swings and wins 38 %, where it touched 29 % and
 won nothing before; Light 1 %, Simulation 0 %.) A competent player's

@@ -253,9 +253,9 @@ test('night: the run-off darker, the windscreens darker, the banks reflected on 
   const src = fs.readFileSync('src/world/court.js', 'utf8');
   const i = src.indexOf('  if (uTod.x > 0.0) {');
   assert.ok(i > 0, 'behind the night switch');
-  assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(pw', i) > i);
+  assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(p, vw', i) > i);
   assert.ok(/uniforms\.uNightSpec\.value = look\.nightSpec;/.test(src), 'per surface');
-  assert.ok(/tennis-ground-v7/.test(src), 'one program, a new key');
+  assert.ok(/'tennis-ground-v8' : 'tennis-ground-v8-light'/.test(src), 'two programs (perf pass 3), new keys');
   assert.equal(SURFACE_LOOK.grass.nightSpec, 0);
   assert.ok(SURFACE_LOOK.clay.nightSpec < SURFACE_LOOK.hard.nightSpec * 0.25);
   assert.ok(NIGHT.runOff >= 0.5 && NIGHT.runOff <= 0.75 && NIGHT.windscreen >= 0.75 && NIGHT.windscreen < 1);
@@ -317,7 +317,7 @@ test('run: the off hand lets go of the throat, the arms swing wider, the trunk l
 
 // (closing pass) the grid is analytic (no texture: the old one's mips went solid from 5 m) and the
 // see-through fill takes over below ~64 px (the head at ~10 m on a Quest 3)
-test('far racket strings: an analytic dithered grid, a see-through fill when the head is under ~64 px', () => {
+test('far racket strings: an analytic grid, blended by its cover (no screen dither), a see-through fill when the head is under ~64 px', () => {
   const body = new PlayerBody({ handed: 'right' });
   let mat = null;
   body.group.traverse((o) => {
@@ -328,9 +328,12 @@ test('far racket strings: an analytic dithered grid, a see-through fill when the
   const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: THREE.ShaderLib.lambert.fragmentShader };
   mat.onBeforeCompile(sh);
   assert.ok(sh.fragmentShader.includes(`mix( ${FAR_STRINGS.fill.toFixed(2)}`));
-  assert.ok(sh.fragmentShader.includes('if ( strA <= tvrDither( gl_FragCoord.xy ) ) discard;'));
+  // (polish pass 3: cut through an ordered dither it was a checkerboard at 12-24 m)
+  assert.ok(!/tvrDither\(|discard;/.test(sh.fragmentShader.replace(/#include[^\n]*/g, '')));
+  assert.ok(sh.fragmentShader.includes('diffuseColor.a = strA;'));
+  assert.ok(mat.transparent && mat.depthWrite, 'blended in one pass; the frame (alpha 1) still hides what is behind it');
   assert.ok(FAR_STRINGS.px[0] >= 24 && FAR_STRINGS.px[1] >= 48 && FAR_STRINGS.px[1] <= 80);
-  assert.ok(FAR_STRINGS.fill >= 0.35 && FAR_STRINGS.fill <= 0.55, 'see-through, never solid');
+  assert.ok(FAR_STRINGS.fill >= 0.25 && FAR_STRINGS.fill <= 0.35, 'see-through, never solid');
   assert.ok(!mat.map, 'no string texture');
   // the grid's average coverage (what the box filter tends to far away) is under the fill: never a solid bed
   const w = FAR_STRINGS.width;

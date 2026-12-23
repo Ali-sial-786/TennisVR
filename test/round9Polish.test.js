@@ -258,14 +258,14 @@ test('officials: rigged in the venue mesh (their parts carry a pivot and a code,
   const heads = new Set();
   for (let i = 3; i < mv.length; i += 4) {
     const w = mv[i];
-    if (w > 999.5) parts.add(Math.floor((w - 1000) / 8 + 0.01));
+    if (w > 999.5) parts.add(Math.floor((w - 1000) / 16 + 0.01));
     else if (w < -9.5) heads.add(Math.floor(-w / 10) - 1);
   }
   assert.equal(parts.size, RIG.count, 'every official has rigged parts');
   assert.equal(heads.size, RIG.count, 'and a rigged head');
   // the venue material declares the rig's uniforms
   const m = createVenueMaterial(null, null, null, rigUniforms());
-  for (const k of ['uRigC', 'uRigP', 'uRigA', 'uRigT']) assert.equal(m.uniforms[k].value.length, RIG.count * 4, 'a flat vec4 array');
+  for (const k of ['uRigC', 'uRigP', 'uRigA', 'uRigT', 'uRigL']) assert.equal(m.uniforms[k].value.length, RIG.count * 4, 'a flat vec4 array');
 });
 
 test('officials: a line judge signals a close call the way the game called it (OUT: one arm out; IN: both arms in front)', () => {
@@ -334,7 +334,7 @@ test('officials: nobody moves during a serve (the whole toss to the contact), in
   game.mode = 'match';
   let tossFrames = 0;
   let prev = null;
-  const snap = () => [...life.lean, ...life.pitch, ...life.rise, ...life.leg, ...life.arms, ...life.dx, ...life.dz].join(',');
+  const snap = () => [...life.lean, ...life.pitch, ...life.rise, ...life.leg, ...life.legs, ...life.yaw, ...life.arms, ...life.dx, ...life.dz].join(',');
   let signals = 0;
   for (let i = 0; i < 72 * 240; i++) {
     game.step(1 / 72);
@@ -353,12 +353,12 @@ test('officials: nobody moves during a serve (the whole toss to the contact), in
   void signals;
 });
 
-test('officials: a ball kid fetches a ball from the net only when the run fits before the next point, and is back before it', () => {
+test('officials: a ball kid fetches a dead ball by the net or the back wall when it can be in hand before the pause ends, and is home before anyone can serve', () => {
   const K = OFFICIALS.kid;
-  // a ball in the net 3 m from the right post: the run fits in the pause after a point
-  for (const [x, z, over, expectRun] of [[3.5, 0.3, GAME.pointOver, true], [-3.2, -0.2, GAME.pointOver, true], [0, 0.2, GAME.pointOver, false], [0, 0.2, GAME.gameOver, true], [6.0, 0.1, GAME.faultPause, true], [-1, 0.1, GAME.faultPause, false]]) {
+  for (const [x, z, over, expectRun] of [[3.5, 0.3, GAME.pointOver, true], [-3.2, -0.2, GAME.pointOver, true], [0, 0.2, GAME.pointOver, true], [0, 0.2, GAME.gameOver, true], [6.0, 0.1, GAME.faultPause, true], [-3, 0.4, GAME.faultPause, true], [0.2, 0.1, 1.2, false], [4, -17.5, GAME.pointOver, true], [-5, 17.8, GAME.pointOver, true], [2, 13, GAME.pointOver, false], [2, -8, GAME.gameOver, false]]) {
     const life = new OfficialsLife();
     const g = fakeGame();
+    g.mode = 'match';
     g.state = 'pointOver';
     g._overTime = over;
     g.stateTime = 0;
@@ -367,31 +367,39 @@ test('officials: a ball kid fetches a ball from the net only when the run fits b
     g.events.push({ type: 'decision', decision: { type: 'point', reason: 'net' } });
     life.update(1 / 72, g);
     g.events.length = 0;
-    assert.equal(life.runs, expectRun ? 1 : 0, `ball at x ${x}, ${over} s: ${expectRun ? 'a run' : 'no run'} (${life.runsSkipped} skipped)`);
+    assert.equal(life.runs, expectRun ? 1 : 0, `ball at ${x}, ${z}, ${over} s: ${expectRun ? 'a run' : 'no run'} (${life.runsSkipped} skipped)`);
     if (!expectRun) continue;
     const kid = life.runKid;
     assert.equal(Math.sign(BALL_KIDS[kid].z), Math.sign(z), 'the kid on the ball\'s side of the net');
-    assert.equal(BALL_KIDS[kid].pose, 'kneel');
+    assert.equal(BALL_KIDS[kid].pose, Math.abs(z) < 2 ? 'kneel' : 'stand');
     let reached = 0;
     let taken = false;
-    // the pause runs out: by then the kid is back at the post, at rest
-    while (g.stateTime < over) {
+    let prevX = 0;
+    // the ball is in hand by the end of the pause; K.after later, while the server gets ready, the kid is at the post, at rest
+    while (g.stateTime < over + K.after) {
+      if (g.stateTime >= over) g.state = 'ready';
       g.stateTime += 1 / 72;
       life.update(1 / 72, g);
-      reached = Math.max(reached, Math.abs(life.dx[RIG.kid0 + kid]));
+      const d = Math.abs(life.dx[RIG.kid0 + kid]);
+      assert.ok(Math.abs(d - prevX) <= (K.speed * 1.02) / 72 + 1e-6, 'no faster than a run');
+      prevX = d;
+      reached = Math.max(reached, d);
+      if (life.ballTaken && !taken) assert.ok(Math.abs(BALL_KIDS[kid].x + life.dx[RIG.kid0 + kid] - x) < 0.5, 'taken at the ball');
       taken = taken || life.ballTaken;
     }
     assert.ok(reached > Math.abs(BALL_KIDS[kid].x - x) - 0.5, `ran to the ball (${reached.toFixed(2)} m)`);
     assert.ok(taken, 'picked it up');
     assert.equal(life.runKid, -1, 'back before the next point');
     assert.equal(life.dx[RIG.kid0 + kid], 0);
-    assert.ok(life.rise[RIG.kid0 + kid] === 0 && life.leg[RIG.kid0 + kid] === 0);
+    assert.ok(life.rise[RIG.kid0 + kid] === 0 && life.leg[RIG.kid0 + kid] === 0 && life.yaw[RIG.kid0 + kid] === 0);
+    assert.ok(life.legs.slice((RIG.kid0 + kid) * 4, (RIG.kid0 + kid) * 4 + 4).every((v) => v === 0));
     void K;
   }
   // a point that starts early (you skip the pause): nothing waits for the kid; (round 9 final) it eases
   // back to the post over OFFICIALS.kid.back s (<= 0.35) instead of a jump in view
   const life = new OfficialsLife();
   const g = fakeGame();
+  g.mode = 'match';
   g.state = 'pointOver';
   g._overTime = GAME.gameOver;
   g.ball.state.position.set(1, 0.05, 0.2);
@@ -455,6 +463,7 @@ test('officials: a pause cut short (A / X skips the wait) sends the ball kid str
     life.update(1 / 72, g);
     t += 1 / 72;
   }
-  assert.ok(t <= out / OFFICIALS.kid.speed + 0.1, `back in ${t.toFixed(2)} s`);
+  const K = OFFICIALS.kid;
+  assert.ok(t <= out / K.speed + (2 * K.speed) / K.accel + K.settle + 0.1, `back in ${t.toFixed(2)} s`);
   assert.equal(life.dx[r], 0);
 });

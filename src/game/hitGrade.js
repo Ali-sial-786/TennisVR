@@ -7,10 +7,10 @@
 // the impact alone said "clean" even when the game had to bring the ball
 // 80 cm to the strings. The distance it was brought (assist.snap, m) says how
 // near the middle you really were: reach() is 0 up to REACH.from (the club
-// player's rally contacts are 5-27 cm) and 1 from REACH.to. The hit itself is
+// player's rally contacts are 5-27 cm: at most a trace of it) and 1 from REACH.to. The hit itself is
 // untouched (Easy's zone, its aim and the ball's flight are as they were):
 // only what you hear, feel and see changes.
-export const REACH = Object.freeze({ from: 0.3, to: 0.7, dull: 0.5 });
+export const REACH = Object.freeze({ from: 0.2, to: 0.5, dull: 0.8 }); // (audit pass: was 0.3 .. 0.7, dull from 0.5: a ball fetched 0.45 m sounded clean; now the duller sound starts at ~0.42 m)
 
 // 0 (met by the strings) .. 1 (fetched from REACH.to m away or more); 0 off Easy.
 export function reach(e) {

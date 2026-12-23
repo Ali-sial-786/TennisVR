@@ -139,6 +139,7 @@ test('1, 7. a novice on Easy with the blink default and a real fade: every blink
     const fade = new FadeScreen(null);
     const shell = new HumanShell(new THREE.Group(), { settings: { hand: 'right', autoMove: DEFAULT_SETTINGS.autoMove }, fade });
     assert.equal(shell.autoMoveStyle, 'blink');
+    shell.blinkGlide = 0; // (audit pass: the default hardly blinks at the Beginner any more; every move a blink here, the rule's worst case)
     const human = new NoviceHuman({ seed: 1007, hand: 'right' });
     const presenter = new Presenter({ scene: new THREE.Scene(), world: fakeWorld(), audio: null, pulse() {}, settings: { assist: 'easy' } });
     presenter.setGame(game);

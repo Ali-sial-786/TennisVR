@@ -192,7 +192,7 @@ const backhand = {
   rise: (ts) => (ts >= 0 ? lerp(8, 30, ts) : 8 + 16 * ts),
   face: (ts) => (ts >= 0 ? -lerp(1, 7, ts) : -4 * ts),
   droop: (y) => clamp(lerp(38, -4, (y - 0.35) / 1.1), -8, 40),
-  reach: [0.38, 0.54],
+  reach: [0.45, 0.54], // (the hands well out from the body: 0.38 had the elbow at 77 deg)
   contactPole: [-0.052, -0.913, -0.405],
   adapt: { lowDrop: 0.42, lowPitch: 20, highRise: 0.05, highBend: 8 },
   trunk: [
@@ -529,7 +529,12 @@ const serve = {
   rise: (ts) => lerp(4, 28, clamp(ts, 0, 1)),
   face: () => -3,
   droop: () => -76,
-  reach: [0.535, 0.568],
+  // (nearly straight, the elbow at ~160 deg; regrip: how far the hand has turned
+  // on the handle by the hit - the forearm's pronation - for a flat and per
+  // unit of topspin, rad: the wrist is ~5 cm elsewhere for it)
+  reach: [0.569, 0.572],
+  regrip: [-2.55, -0.9],
+  vary: 1,
   contactPole: [0.6, -0.2, -0.5],
   adapt: { lowDrop: 0.9, lowPitch: 0, highRise: 0.4, highBend: 0 },
   // knee bend to ~65 deg into the trophy, then one long, even leg drive into
@@ -544,14 +549,14 @@ const serve = {
     [-0.62, 79, 35, -2, -16, -21, 0.16, 0.11, 0.11],
     [-0.5, 80, 36, -2, -18, -22, 0.15, 0.12, 0.12],
     [-0.38, 77, 36, -2, -18, -22, 0.11, 0.12, 0.13],
-    [-0.26, 66, 35, -1, -17, -21, 0.03, 0.11, 0.16],
-    [-0.14, 49, 28, 2, -12, -19, -0.07, 0.085, 0.2],
-    [-0.06, 32, 17, 5, -6, -17, -0.145, 0.065, 0.26],
-    [0, 16, 6, 10, 0, -16, -0.185, 0.05, 0.3],
-    [0.1, -2, -8, 22, 7, -7, -0.16, 0.03, 0.4],
-    [0.2, -11, -14, 30, 9, -2, -0.08, 0.01, 0.48],
-    [0.32, -16, -16, 34, 10, 0, 0.02, 0.0, 0.54],
-    [0.45, -18, -16, 32, 6, 0, 0.08, 0.0, 0.56],
+    [-0.26, 66, 35, 0, -17, -23, 0.05, 0.11, 0.11],
+    [-0.14, 49, 28, 6, -12, -29, -0.03, 0.1, 0.09],
+    [-0.06, 32, 17, 12, -6, -31, -0.09, 0.095, 0.1],
+    [0, 16, 6, 18, 0, -31, -0.12, 0.09, 0.13],
+    [0.1, -2, -8, 28, 7, -20, -0.11, 0.06, 0.24],
+    [0.2, -11, -14, 33, 9, -6, -0.05, 0.02, 0.36],
+    [0.32, -16, -16, 35, 10, 0, 0.03, 0.0, 0.48],
+    [0.45, -18, -16, 32, 6, 0, 0.08, 0.0, 0.54],
     [0.7, -6, -4, 16, 0, 0, 0.1, 0.0, 0.5],
   ],
   pre: [
@@ -629,6 +634,7 @@ export const STROKE_DEFS = { forehand, backhand, slice, forehandVolley, backhand
 // --- trunk ------------------------------------------------------------------
 const TR = { pYaw: 0, cYaw: 1, pitch: 2, arch: 3, bend: 4, drop: 5, sx: 6, sz: 7 };
 const _tr = new Float64Array(8);
+const _lg = new Float64Array(3); // last frame's lunge x, drop, z (solveContact)
 // Knee drop (pelvis below standing) is soft-limited: linear up to DROP_SOFT,
 // then saturating at DROP_SOFT + DROP_RANGE (pelvis ~0.52 m, a full lunge).
 const DROP_SOFT = 0.33;
@@ -651,7 +657,25 @@ const STRETCH_STANCE = 0.12;
 // is out of reach (m, approached softly): the arm at full stretch and the
 // trunk leaning toward the ball.
 const REACH_STRETCH = 0.16;
+// The contact is solved for where the feet will be when the ball is met, not
+// for where they are now (polish pass 3: on the run the ball is a metre away
+// until the last tenths, so the lunge hung at its limit and then gave way as
+// fast as the player ran: the chest stopped dead for 0.1 s and jumped on).
+// The feet carry on at their speed, and the legs can still bend that toward
+// the comfortable place by 1/2 STEER t^2.
+const STEER = 7; // m/s^2
+const REGRIP_RATE = 20; // rad/s
+const LUNGE_VMAX = 1.2; // m/s the lunge moves the chest over the feet, at most
+const LUNGE_ACC = 14; // m/s^2
+const STRETCH_RATE = 5; // 1/s
 const REACH_STRETCH_SHORT = 0.13; // serves (the arm is overhead already: a lean gains less) and volleys (no time to lean)
+// On the run the hips stay up (polish pass 3: a low ball met at 3-6 m/s took
+// them down a full lunge, over feet still behind: the player ran on the
+// knees): at most RUN_DROP[0] m lower at RUN_DROP[1] m/s, easing to
+// RUN_DROP[2] m at RUN_DROP[3] m/s. The trunk folds at the hip for the rest,
+// RUN_FOLD rad per metre.
+const RUN_DROP = [0.42, 1, 0.1, 4];
+const RUN_FOLD = 2;
 // Compact take-back of a late-started stroke (StrokeLayer.compact): it starts
 // with COMPACT_FROM of the windup's time missing and is full from
 // COMPACT_FULL; at full, the trunk turns COMPACT_TURN less and the hand is
@@ -791,6 +815,8 @@ function compile(def, type) {
   def.finishMid = type === 'forehand' ? 0.75 : 0.5; // (the topspin the keys are set for)
   def.isJump = def.jump !== undefined;
   def.jumpOr0 = def.jump ?? 0;
+  def.regrip ??= null;
+  def.vary ??= 0;
   def.jumpOr005 = def.jump ?? 0.05;
   def.contactPoleV = new THREE.Vector3(def.contactPole[0], def.contactPole[1], def.contactPole[2]);
   def.offGripQ = GRIP[def.offGrip];
@@ -855,6 +881,15 @@ export class StrokeLayer {
     this.omega = 0;
     this.lunge = new THREE.Vector3();
     this.lungeDrop = 0;
+    // the lunge as solved (this.lunge follows it, see easeLunge) and its speed
+    this.lungeV = new THREE.Vector3(); // x, z: the lunge; y: the drop
+    this.serves = 0; // hit so far, and what is particular to this one (def.vary), each -1..1
+    this.vary = new Float64Array(3);
+    this.regrip = 0; // the hand's turn on the handle the contact is planned with (def.regrip)
+    this.handTurn = 0; // ... and what it was last frame (PlayerBody, from the solver)
+    this.lungeSet = false;
+    this.Cheld = new THREE.Vector3(); // the contact point in body space, once struck
+    this.struck = false;
     this.stretch = 0; // 0..1: how much of a full stretch this contact takes (STRETCH_*)
     // forward swing
     this.Hlag = new THREE.Vector3();
@@ -885,6 +920,7 @@ export class StrokeLayer {
     // the trunk lean / hip heading it brings (body space, smoothed)
     this.run = 0;
     this.runSpeed = 0;
+    this.runPeak = 0; // ... held a while as the player brakes (RUN_DROP)
     this.runInit = false;
     this.runHip = 0;
     this.runLean = 0;
@@ -912,6 +948,13 @@ export class StrokeLayer {
   begin(stroke) {
     const type = stroke.type;
     const def = STROKE_DEFS[type];
+    if (def.vary > 0) {
+      const n = ++this.serves;
+      const y = this.vary;
+      y[0] = 2 * ((n * 0.6180339) % 1) - 1;
+      y[1] = 2 * ((n * 0.7548777 + 0.3) % 1) - 1;
+      y[2] = 2 * ((n * 0.5698403 + 0.6) % 1) - 1;
+    }
     this.active = true;
     this.def = def;
     this.post = def.postTrack;
@@ -921,6 +964,8 @@ export class StrokeLayer {
     this.lastT = stroke.t;
     this.firedUpTo = -Infinity;
     this.phiValid = false;
+    this.lungeSet = false;
+    this.struck = false;
     // A rushed start compresses the windup; with less time than the forward
     // swing needs, the analytic swing itself is shortened (real time).
     const late = stroke.t > def.tA - 0.1;
@@ -1013,6 +1058,21 @@ export class StrokeLayer {
     const run = this.run;
     // running: a lighter knee bend, more of a low ball taken by the trunk
     if (_tr[TR.drop] > 0) _tr[TR.drop] *= 1 - 0.4 * run;
+    if (def.vary > 0) {
+      // no two serves alike: the turn, the side bend, the knee bend and how
+      // far the hips go out over the line differ a little (this.vary)
+      u = (tau + 1.5) / 0.6;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      r = (tau - 0.1) / 0.5;
+      r = r < 0 ? 0 : r > 1 ? 1 : r;
+      const w = def.vary * u * u * (3 - 2 * u) * (1 - r * r * (3 - 2 * r));
+      const y = this.vary;
+      _tr[TR.pYaw] += 6 * DEG * w * y[0];
+      _tr[TR.bend] += 4 * DEG * w * y[1];
+      _tr[TR.arch] += 4 * DEG * w * y[2];
+      _tr[TR.sz] += 0.03 * w * y[1];
+      if (_tr[TR.drop] > 0) _tr[TR.drop] *= 1 + 0.22 * w * y[2];
+    }
     _tr[TR.drop] += env * (ad.lowDrop * (1 - 0.3 * run) * low - ad.highRise * high);
     _tr[TR.pitch] += env * ad.lowPitch * (1 + 0.35 * run) * DEG * low;
     _tr[TR.bend] += env * ad.highBend * DEG * high;
@@ -1029,9 +1089,16 @@ export class StrokeLayer {
     u = (tau - a) / (b - a);
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     const lw = r * (1 - u * u * (3 - 2 * u));
+    let ld = lw;
+    if (def.isJump && tau < 0) {
+      // (a leap is asked for sooner than it is there: the legs follow, PlayerBody)
+      u = (tau - (def.tA - 0.6)) / (-0.19 - def.tA + 0.6);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      ld = u * u * (3 - 2 * u);
+    }
     _tr[TR.sx] += lw * this.lunge.x;
     _tr[TR.sz] += lw * this.lunge.z;
-    _tr[TR.drop] += lw * this.lungeDrop + SLIDE_FOOT.drop * this.slide;
+    _tr[TR.drop] += ld * this.lungeDrop + SLIDE_FOOT.drop * this.slide;
     if (run > 0) {
       // lean into the run (side bend toward it, a little forward), hips
       // opened toward the travel with the shoulders kept where the stroke
@@ -1067,6 +1134,18 @@ export class StrokeLayer {
     // the knees bend at most to a full lunge (pelvis ~0.52 m), reached softly
     const d = _tr[TR.drop];
     if (d > DROP_SOFT) _tr[TR.drop] = DROP_SOFT + DROP_RANGE * Math.tanh((d - DROP_SOFT) / DROP_RANGE);
+    if (!def.isJump && this.slide < 1) {
+      u = (this.runPeak - RUN_DROP[1]) / (RUN_DROP[3] - RUN_DROP[1]);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      if (u > 0) {
+        const cap = RUN_DROP[0] + (RUN_DROP[2] - RUN_DROP[0]) * u;
+        const over = (_tr[TR.drop] - cap) * (1 - this.slide);
+        if (over > 0) {
+          _tr[TR.drop] -= over;
+          _tr[TR.pitch] += RUN_FOLD * over;
+        }
+      }
+    }
     applyTrunk(p, _tr);
   }
 
@@ -1078,6 +1157,7 @@ export class StrokeLayer {
     const k = this.runInit ? 1 - Math.exp(-10 * dt) : 1;
     this.runInit = true;
     this.runSpeed += (sp - this.runSpeed) * k;
+    this.runPeak = Math.max(this.runSpeed, k === 1 ? 0 : this.runPeak - 2.5 * dt);
     // jumping strokes play their own footwork until they have landed
     // (ramp(this.runSpeed, 1.3, 2.8), ramp(this.tau, 0.28, 0.42))
     let u = (this.runSpeed - 1.3) / (2.8 - 1.3);
@@ -1263,11 +1343,86 @@ export class StrokeLayer {
     this.curveDroop = def.droop(y);
   }
 
+  // this.C (the contact in today's body space) -> in the body space of the
+  // moment of contact (see STEER). Once the ball is struck the stroke plays on
+  // from where it met it, carried along by the body.
+  predictContact(stroke, root) {
+    const C = this.C;
+    if (this.struck) {
+      C.x = this.Cheld.x;
+      C.y = this.Cheld.y;
+      C.z = this.Cheld.z;
+      return;
+    }
+    const t = -stroke.t;
+    root.dirWorldToBody(root.velocity, _d);
+    const sp = Math.sqrt(_d.x * _d.x + _d.z * _d.z);
+    C.x -= _d.x * t;
+    C.z -= _d.z * t;
+    if (t <= 0) {
+      this.struck = true;
+      this.Cheld.copy(C);
+      return;
+    }
+    if (this.type === 'serve') return;
+    // (a player who has arrived stays put; one yet to start will)
+    let u = sp / 1.2;
+    u = u > 1 ? 1 : u;
+    let w = u * u * (3 - 2 * u);
+    u = (t - 0.45) / 0.3;
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    w = Math.max(w, u * u * (3 - 2 * u));
+    const ex = C.x - this.def.nominal.x;
+    const ez = C.z - this.def.nominal.z;
+    const e = Math.sqrt(ex * ex + ez * ez);
+    if (e < 1e-6) return;
+    const k = (w * Math.min(e, 0.5 * STEER * t * t)) / e;
+    C.x -= ex * k;
+    C.z -= ez * k;
+  }
+
+  // The lunge moves the chest over the feet no faster than LUNGE_VMAX,
+  // setting off and stopping at LUNGE_ACC. In: the solved lunge (this.lunge,
+  // this.lungeDrop), last frame's in _lg.
+  easeLunge() {
+    const dt = this.dt;
+    const V = this.lungeV;
+    if (!this.lungeSet || !(dt > 0)) {
+      this.lungeSet = true;
+      V.set(0, 0, 0);
+      return;
+    }
+    const L = this.lunge;
+    const dv = LUNGE_ACC * dt;
+    for (let i = 0; i < 3; i++) {
+      if (i === 1 && this.def.isJump) continue; // (a leap's height is the legs' to make, see PlayerBody)
+      const from = _lg[i];
+      const to = i === 0 ? L.x : i === 1 ? this.lungeDrop : L.z;
+      const v0 = i === 0 ? V.x : i === 1 ? V.y : V.z;
+      const d = to - from;
+      // (slow enough to stop there)
+      let v = Math.min(LUNGE_VMAX, Math.sqrt(2 * LUNGE_ACC * 0.7 * Math.abs(d)), Math.abs(d) / dt);
+      if (d < 0) v = -v;
+      v = v > v0 + dv ? v0 + dv : v < v0 - dv ? v0 - dv : v;
+      const x = from + v * dt;
+      if (i === 0) {
+        L.x = x;
+        V.x = v;
+      } else if (i === 1) {
+        this.lungeDrop = x;
+        V.y = v;
+      } else {
+        L.z = x;
+        V.z = v;
+      }
+    }
+  }
+
   // --- contact solve -------------------------------------------------------
   solveContact(stroke, root, stepper) {
     const def = this.def;
     root.worldToBody(stroke.contactPoint, this.C);
-    this.Cball.copy(this.C); // (this.C may be pulled into reach below)
+    this.predictContact(stroke, root);
     // outgoing direction in body space
     root.dirWorldToBody(stroke.swingDir, _d);
     if (_d.x * _d.x + _d.y * _d.y + _d.z * _d.z < 1e-8) _d.set(0, 0, 1);
@@ -1306,9 +1461,24 @@ export class StrokeLayer {
     _b.crossVectors(this.n, _a).multiplyScalar(sideSign);
     if (_b.y < 0) _b.negate();
     const phi0 = -this.curveDroop * DEG;
+    if (def.regrip) {
+      // the hand's real turn on the handle once the swing is on its way
+      const want = def.regrip[0] + def.regrip[1] * ts;
+      let g = this.handTurn - want;
+      g = Math.atan2(Math.sin(g), Math.cos(g));
+      // (not for a ball nowhere near a serve's: two shaft angles about as good)
+      const far = this.phiPrev - phi0 > 0.7 || this.phiPrev - phi0 < -0.7;
+      g = this.tau < -0.1 || far ? 0 : g > 1.2 ? 1.2 : g < -1.2 ? -1.2 : g;
+      g = want + g - this.regrip;
+      const m = this.phiValid ? REGRIP_RATE * this.dt : 9;
+      if (this.tau <= 0 || !this.phiValid) this.regrip += g > m ? m : g < -m ? -m : g;
+    }
 
     // lunge: when no shaft angle keeps the wrist within reach, shift the
     // pelvis (and the whole upper body) toward the ball and try again
+    _lg[0] = this.lunge.x;
+    _lg[1] = this.lungeDrop;
+    _lg[2] = this.lunge.z;
     this.lunge.set(0, 0, 0);
     this.lungeDrop = 0;
     const maxRise = def.jumpOr005;
@@ -1316,14 +1486,21 @@ export class StrokeLayer {
     let st = ((this.C.x - def.nominal.x) * (def.nominal.x < 0 ? -1 : 1) - STRETCH_FROM) / STRETCH_SPAN;
     st = st < 0 ? 0 : st > 1 ? 1 : st;
     // (groundstrokes and volleys: a serve or a smash is reached by the leap)
-    this.stretch = def.jumpOr0 < 0.1 ? st * (1 - this.run) : 0;
+    st = def.jumpOr0 < 0.1 ? st * (1 - this.run) : 0;
+    if (this.lungeSet && this.dt > 0) {
+      const m = STRETCH_RATE * this.dt;
+      const ds = st - this.stretch;
+      st = this.stretch + (ds > m ? m : ds < -m ? -m : ds);
+    }
+    this.stretch = st;
     const lungeX = LUNGE_X + STRETCH_LUNGE * this.stretch;
     const dropMax = 0.15 + STRETCH_DROP * this.stretch;
     let best = phi0;
     _T[0] = 0;
     this.girdleAt(_P.girdleHit);
     const legAware = def.jumpOr0 < 0.1 && this.predictAnkles(root, stepper);
-    for (let it = 0; it < 5; it++) {
+    let eased = false;
+    for (let it = 0; it < 6; it++) {
       _T[0] = 0;
       this.trunkAt(_P);
       if (legAware) {
@@ -1342,7 +1519,13 @@ export class StrokeLayer {
       _ph[2] = phi0;
       this.searchShaftBuf(_a, _b);
       best = _ph[3];
-      if (this.reachErr <= 0.002) break;
+      if (eased) break;
+      if (this.reachErr <= 0.002 || it === 4) {
+        // the lunge as far as it gets this frame, and the arm for that
+        this.easeLunge();
+        eased = true;
+        continue;
+      }
       // wristAt(best, _a, _b, _w)
       _ph[0] = best;
       this._wristDistBuf(_a, _b);
@@ -1565,7 +1748,12 @@ export class StrokeLayer {
     _c.y = cy;
     _c.z = cz;
     quatFromYZ(_c, this.n, _q);
-    _q2.copy(_q).multiply(_qi.copy(this.def.gripQ).invert()); // hand
+    _q2.copy(_q);
+    if (this.def.regrip) {
+      N[0] = this.regrip;
+      _q2.multiply(qAxisAngle(_qi, UP));
+    }
+    _q2.multiply(_qi.copy(this.def.gripQ).invert()); // hand
     _palm.x = DIM.palm[0];
     _palm.y = DIM.palm[1];
     _palm.z = DIM.palm[2];
@@ -1733,6 +1921,12 @@ export class StrokeLayer {
     p.lookWeight = 1;
     this.girdleAt(p.girdleHit);
     p.girdleOff.set(0, 0, 0);
+    if (this.type === 'serve') {
+      // the shoulder line tips into the hit: the off shoulder down
+      let u = this.tau < 0 ? (this.tau + 0.28) / 0.24 : 1 - (this.tau - 0.08) / 0.25;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      p.girdleOff.y = -0.04 * u * u * (3 - 2 * u);
+    }
 
     // racket
     if (stroke.t < this.tA) {
@@ -1824,7 +2018,7 @@ export class StrokeLayer {
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     const lw = r * (1 - u * u * (3 - 2 * u));
     this.lookWeightContact = lw;
-    root.bodyToWorld(this.Cball, this.look); // eyes on the ball itself
+    this.look.copy(stroke.contactPoint); // eyes on the ball itself
     if (this.type === 'serve' || this.type === 'overhead') {
       // watch the ball fall onto the contact point
       let k = -tau / 0.6;

@@ -87,10 +87,10 @@ export function applyGrade(renderer) {
 // swap, nothing recompiles.
 export const LIGHT = Object.freeze({
   sky: 0xd7e6f7,
-  skyIntensity: 1.12,
+  skyIntensity: 0.92,
   ground: 0x5d6b52, // the old fixed bounce (its luminance is kept)
-  sun: 0xfff2de,
-  sunIntensity: 2.95,
+  sun: 0xffecd0,
+  sunIntensity: 4.3,
 });
 const _a = new THREE.Color();
 const _b = new THREE.Color();

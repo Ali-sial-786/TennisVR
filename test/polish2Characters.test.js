@@ -545,3 +545,68 @@ test('third review: after a low ball the player comes up once: the trunk does no
         assert.ok(bob < 0.055, `${type} at ${y} m, spin ${ts}: the head bobs ${(bob * 100).toFixed(1)} cm`);
       }
 });
+
+// Polish pass 3 (blind audit): a trunk that hitched on strokes hit on the run, running on the knees,
+// the serve hit with a bent arm, joints that changed sides within a frame.
+test('pass 3 audit: strokes on the run without a trunk hitch, no running on the knees, a straight serving arm, no joint flips', () => {
+  const V = () => new THREE.Vector3();
+  const J = [BONE.handOff, BONE.shinHit, BONE.shinOff, BONE.handHit];
+  let strokes = 0;
+  const elbows = [];
+  for (const [seed, skill, surface, minutes] of [
+    [5, 'pro', 'hard', 5],
+    [11, 'legend', 'clay', 5],
+  ]) {
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: skill, nearSkill: skill, surface, sets: 1, seed });
+    const body = new PlayerBody({ handed: 'right' });
+    const S = body.solver;
+    const c0 = V();
+    const c1 = V();
+    const v0 = V();
+    const v1 = V();
+    const last = J.map(V);
+    const step = J.map(V);
+    const d = V();
+    let f = 0;
+    let knees = 0;
+    let lastT = 9;
+    while (game.time < minutes * 60) {
+      game.step(1 / 90, null);
+      const p = game.far.pose;
+      const s = p.stroke;
+      body.update(1 / 90, p);
+      f++;
+      body.frame.bodyToWorld(S.pos[BONE.chest], c1);
+      v1.subVectors(c1, c0).multiplyScalar(90);
+      const dv = Math.hypot(v1.x - v0.x, v1.z - v0.z);
+      c0.copy(c1);
+      v0.copy(v1);
+      const at = `${skill} ${surface} at ${game.time.toFixed(2)} s`;
+      if (f > 3) assert.ok(dv < 2, `the trunk's speed steps ${dv.toFixed(1)} m/s in a frame, ${at}`);
+      if (s && s.t < lastT - 0.05 && s.type !== 'serve') strokes++;
+      lastT = s ? s.t : 9;
+      const low = Math.min(S.knees[0].y, S.knees[1].y) < 0.22 && s && !(p.slide >= 0) && body.slideW === 0;
+      knees = low ? knees + 1 : 0;
+      assert.ok(knees < 3, `a knee on the court for ${knees} frames, ${at}`);
+      J.forEach((b, i) => {
+        d.subVectors(S.pos[b], S.pos[BONE.chest]);
+        const e = v1.subVectors(d, last[i]).distanceTo(step[i]);
+        if (f > 4 && !(s && Math.abs(s.t) < 0.12)) assert.ok(e < 0.21, `joint ${b} steps ${(e * 100).toFixed(0)} cm, ${at}`);
+        step[i].copy(v1);
+        last[i].copy(d);
+      });
+      v1.copy(v0);
+      for (const e of game.events)
+        if (e.type === 'hit' && e.serve && s && s.type === 'serve') {
+          const a = d.subVectors(S.elbowHit, S.shoulderHit).angleTo(v1.subVectors(S.pos[BONE.handHit], S.elbowHit));
+          elbows.push(180 - (a * 180) / Math.PI);
+          assert.ok(body.racketHead(v1).distanceTo(e.position) < 0.002, `the serve is hit in the middle of the strings, ${at}`);
+        }
+      game.events.length = 0;
+    }
+    body.dispose();
+  }
+  elbows.sort((a, b) => a - b);
+  assert.ok(strokes > 30 && elbows.length > 12, `${strokes} strokes, ${elbows.length} serves`);
+  assert.ok(elbows[elbows.length >> 1] >= 155 && elbows[0] > 145, `the serving elbow at contact: median ${elbows[elbows.length >> 1].toFixed(0)}, least ${elbows[0].toFixed(0)} deg`);
+});

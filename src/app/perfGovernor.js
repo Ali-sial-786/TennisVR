@@ -20,6 +20,23 @@
 // when the frame's own JS time is what is late (a smaller picture would not
 // help) does a tier step. See PerfGovernor.scale.
 //
+// (perf pass 3) Two things the game can do inside a session besides:
+//   - whether pixels are the problem is measured, not assumed. When both scale
+//     steps together took away less than PIXEL_TEST.cut of the late frames, the
+//     picture goes back to full size, `notPixels` says so (the report's "not
+//     pixel-limited") and the governor takes the other route: the light path,
+//     a lower refresh rate, a lower tier. (It used to stay blurred at 0.8 with
+//     every frame late: a session held up by draw calls or by the browser.)
+//   - the light path (`light`, LIGHT; main.js applies it): 1 draws less (the
+//     ground's shorter program, the small effects), 2 also does the frame's far
+//     work every other frame. It is taken back after a clean spell, like the
+//     scale and with the same growing waits, so it cannot go back and forth.
+// The order (_remedy): the scale while pixels may be the problem; at a tier
+// that still has a refresh rate to give, the tier (each frame gets 25 % more
+// time); then the light path; then the tiers that are left. If the last tier
+// is late too, the scale gets one more try: a GPU so far over that 0.8 changed
+// nothing before may make it with everything else already lowered.
+//
 // How a step is judged (PerfGovernor.feed):
 //   - every frame interval (from the XRFrame callback's own `time`, not
 //     performance.now()) is compared with the session's current target
@@ -93,6 +110,11 @@ export function earnedTier(tier, level = 0) {
 // maxWait: a step down asked for in a rally waits this long (s) for the point's end, then comes anyway
 // (0.9 is 10 % fewer pixels a side: a softer picture, no hitch); steps up only between points.
 export const VIEW_SCALE = Object.freeze({ levels: Object.freeze([1, 0.9, 0.8]), raiseAfter: 60, trial: 60, clean: 0.02, cpuShare: 0.8, maxWait: 3 });
+
+// (perf pass 3) Both scale steps cut the late frames by less than this share: pixels are not the problem.
+export const PIXEL_TEST = Object.freeze({ cut: 0.2 });
+// The light path's levels (PerfGovernor.light).
+export const LIGHT = Object.freeze({ off: 0, draw: 1, work: 2 });
 
 // Round 9 (docs/dev/reports/perf.md "Governor"): what the newer extras cost
 // at each tier (tierFx). racketShadow: your racket's shadow on the court (a
@@ -193,6 +215,8 @@ export class PerfGovernor {
     // canScale: the browser has it (main.js sets it false once a request changed nothing).
     this.scales = scales;
     this.canScale = !!scales;
+    this.canLight = !!scales; // the light path exists (the desktop has none)
+    this.canDrawLess = true; // LIGHT.draw has something to leave out (main.js: not in a session that started with the light venue)
     this.startSession();
   }
 
@@ -215,6 +239,12 @@ export class PerfGovernor {
     if (!this.canScale) this.scaleIndex = 0;
   }
 
+  // What the light path should be at (LIGHT): the frame's work too when its JS is what is late, or when
+  // pixels were shown not to be.
+  get _lightWanted() {
+    return this.cpuBound || this.notPixels ? LIGHT.work : this.canDrawLess ? LIGHT.draw : LIGHT.off;
+  }
+
   // A new session (or a new desktop run): warm-up, fresh windows and totals.
   // The tier is kept (set it with setTier first if it should change).
   startSession() {
@@ -235,10 +265,17 @@ export class PerfGovernor {
     this.scaleDowns = 0;
     this.scaleUps = 0;
     this.minScale = 1; // the smallest this session
+    this.light = LIGHT.off;
+    this.lightMost = LIGHT.off; // the most this session
+    this.notPixels = false; // a smaller picture was tried and changed nothing (PIXEL_TEST)
+    this.pixelTests = 0; // how often that was found
+    this._before = 0; // the late share before the first scale step (0: no test running)
+    this._prevWindow = 0;
     this._cleanMs = 0; // clean time since the last change (or bad window)
     this._raiseMs = this.scales ? this.scales.raiseAfter * 1000 : 0;
     this._sinceUpMs = Infinity; // counted time since the last step up
     this._failedUps = 0;
+    this._downs = 0; // steps down of the scale and the light path
     this.cpuBound = false; // the last window's frames spent most of their budget in JS
     this._ringN = 0;
     this._ringHead = 0;
@@ -309,24 +346,62 @@ export class PerfGovernor {
     const wMs = this._wMs;
     this.cpuBound = this._wCpu / this._wFrames > (this.scales ? this.scales.cpuShare : 0.8) * (1000 / hz);
     this._resetWindow();
+    const recent = (value + this._prevWindow) / 2; // the late share of the last two windows (the ones a step answers)
+    this._prevWindow = value;
     if (bad) {
       this.badWindows++;
       this.streak++;
     } else this.streak = 0;
     if (!this.auto) return false;
-    if (this.canScale) {
+    if (this.scales) {
       this._sinceUpMs += wMs;
-      if (this.streak >= this.windowsToStep && !this.cpuBound && this.scaleIndex < this.scales.levels.length - 1) {
-        this._scaleTo(this.scaleIndex + 1, timeMs);
-        return false;
-      }
       this._cleanMs = value <= this.scales.clean ? this._cleanMs + wMs : 0;
-      if (this.scaleIndex > 0 && this._cleanMs >= this._raiseMs) {
-        this._scaleTo(this.scaleIndex - 1, timeMs);
+      // the headroom is back: the sharp picture first, then what the light path left out
+      if (this._cleanMs >= this._raiseMs && (this.scaleIndex > 0 || this.light > LIGHT.off)) {
+        if (this.scaleIndex > 0) this._scaleTo(this.scaleIndex - 1, timeMs);
+        else this._lightTo(LIGHT.off, timeMs);
         return false;
       }
     }
-    if (this.streak < this.windowsToStep || this.atBottom) return false;
+    if (this.streak < this.windowsToStep) return false;
+    return this._remedy(value, recent, timeMs);
+  }
+
+  // Two bad windows in a row: the next thing to give up (the header's order). True: the tier stepped.
+  _remedy(value, recent, timeMs) {
+    const scaling = this.canScale && !this.cpuBound && !this.notPixels;
+    const last = this.canScale ? this.scales.levels.length - 1 : 0;
+    if (scaling && this.scaleIndex < last) {
+      if (this.scaleIndex === 0) this._before = recent;
+      this._scaleTo(this.scaleIndex + 1, timeMs);
+      return false;
+    }
+    if (scaling && this._before > 0) {
+      // all of the scale is used and it is still late: did it do anything?
+      const helped = recent < this._before * (1 - PIXEL_TEST.cut);
+      this._before = 0;
+      if (!helped) {
+        this.notPixels = true;
+        this.pixelTests++;
+        this.scaleIndex = 0; // (sharp again: the blur bought nothing)
+      }
+    }
+    const want = this.canLight ? this._lightWanted : LIGHT.off;
+    // a lower rate first where the next tier has one (unless it is the JS that is late: the light path
+    // halves some of that and comes back, a tier does not)
+    const slower = !this.atBottom && this.tiers[this.index + 1].hz < this.tier.hz;
+    if (this.light < want && (!slower || this.cpuBound)) {
+      this._lightTo(want, timeMs);
+      return false;
+    }
+    if (this.atBottom) {
+      if (this.canScale && this.notPixels && !this.cpuBound && this.pixelTests < 2) {
+        this.notPixels = false; // (one more try with everything else lowered)
+        this._before = recent;
+        this._scaleTo(1, timeMs);
+      }
+      return false;
+    }
 
     // step down one tier
     const from = this.index;
@@ -336,27 +411,43 @@ export class PerfGovernor {
     this.lastStep = { from: this.tiers[from].id, to: this.tiers[this.index].id, value };
     this.streak = 0;
     this._cleanMs = 0;
+    this._before = 0; // (the late share at another tier is another number)
     this._resetTierTotals();
     this._holdUntil = timeMs + this.settleMs;
     return true;
   }
 
-  // One level of the viewport scale down (index + 1) or up; the waits for a step up grow with every step down.
+  // A step down (or up) of the scale or the light path: the wait for the next step up grows with every
+  // step down, and doubles again when it came within `trial` s of a step up.
+  _stepped(down, timeMs) {
+    if (down) {
+      this._raiseMs = this.scales.raiseAfter * 1000 * 2 ** (this._downs++ + (this._failedUps += this._sinceUpMs < this.scales.trial * 1000 ? 1 : 0));
+      this._sinceUpMs = Infinity;
+    } else this._sinceUpMs = 0;
+    this._cleanMs = 0;
+    this.streak = 0;
+    this._holdUntil = timeMs + this.settleMs;
+  }
+
+  _lightTo(level, timeMs) {
+    const down = level > this.light;
+    this.light = level;
+    if (level > this.lightMost) this.lightMost = level;
+    this._stepped(down, timeMs);
+  }
+
+  // One level of the viewport scale down (index + 1) or up.
   _scaleTo(index, timeMs) {
     const down = index > this.scaleIndex;
     this.scaleIndex = index;
     if (down) {
       this.scaleDowns++;
-      this._raiseMs = this.scales.raiseAfter * 1000 * 2 ** (this.scaleDowns - 1 + (this._failedUps += this._sinceUpMs < this.scales.trial * 1000 ? 1 : 0));
-      this._sinceUpMs = Infinity;
       if (this.scale < this.minScale) this.minScale = this.scale;
     } else {
       this.scaleUps++;
-      this._sinceUpMs = 0;
+      this._before = 0;
     }
-    this._cleanMs = 0;
-    this.streak = 0;
-    this._holdUntil = timeMs + this.settleMs;
+    this._stepped(down, timeMs);
   }
 
   // How the session went at the current tier (since the last step):
@@ -370,6 +461,8 @@ export class PerfGovernor {
       stepped: this.sessionSteps > 0,
       from: this.tiers[this.startIndex].id, // the tier the session started at
       minScale: this.minScale,
+      light: this.lightMost,
+      notPixels: this.pixelTests > 0,
     };
   }
 
@@ -402,6 +495,9 @@ export class PerfGovernor {
       scaleDowns: this.scaleDowns,
       scaleUps: this.scaleUps,
       raiseAfter: this._raiseMs / 1000,
+      light: this.light,
+      canLight: this.canLight,
+      notPixels: this.notPixels,
       cpuBound: this.cpuBound,
       frames: this.frames,
       ignored: this.ignored,

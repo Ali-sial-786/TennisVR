@@ -178,11 +178,12 @@ export class AIPlayer {
     this.handed = handed === 'left' ? 'left' : 'right';
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this.cooperative = !!cooperative;
+    this._feedEase = 0; // (FEEDING.ease)
     this.feeding = false; // the Beginner feeding a human who plays with help (setFeeding)
     this._vsEasy = null; // (closing pass) Club and up against a person on Easy (setVsEasy)
     this._brisk = false; // (closing pass) the short serve routine (beginPoint brisk)
     this._hurry = false; // (closing pass) A / X: the routine cut short (hurryServe)
-    this._feedOpp = { oppHanded: 'right', easy: false };
+    this._feedOpp = { oppHanded: 'right', easy: false, own: false };
     this.opponentHanded = opponentHanded === 'left' ? 'left' : 'right';
     this.skill = 'club';
     this.surface = SURFACES.hard;
@@ -401,9 +402,12 @@ export class AIPlayer {
   // their forehand at a friendly pace, slow serves into the middle of the box.
   // The game turns it on for the Beginner only; AI-vs-AI never.
   // easy: the Easy play style's slower serve into your comfortable zone (FEEDING.easyServe).
-  setFeeding(on, easy = false) {
+  // ease: the least chance of its own error on a rally ball (FEEDING.ease: Assisted, Light).
+  setFeeding(on, easy = false, ease = 0, assisted = false) {
     this.feeding = !!on;
+    this._feedEase = on ? ease || 0 : 0;
     this._feedOpp.easy = !!on && !!easy;
+    this._feedOpp.own = !!on && !!assisted; // (Assisted: FEEDING.assistedServe)
   }
 
   // The coach's pace for those rally feeds (src/game/coach.js, round 6): x k, 0.8..1 (1: as FEEDING).
@@ -1509,6 +1513,22 @@ export class AIPlayer {
     this._frozen = true;
   }
 
+  // (audit pass) The rally shot it has chosen and is about to play (the last ~0.26 s before its contact), into
+  // out: from (x, z) toward (tx, tz) in t s, ~speed m/s; false when there is none. Reads only (Auto-move's
+  // early start, HumanShell). No allocation.
+  shotAhead(out) {
+    if (!this._frozen || this._hitDone || !this._strokeOn || this.mode !== 'rally') return false;
+    const f = this._solveFrom;
+    const it = this._intent;
+    out.x = f.x;
+    out.z = f.z;
+    out.tx = it.target.x;
+    out.tz = it.target.z;
+    out.t = this._contactT - this.time;
+    out.speed = it.speed;
+    return out.t > 0;
+  }
+
   // The nominal shot: a solve generator spread over frames (from =
   // this._solveFrom). Until it is ready the stroke shows the intent.
   _startSolve(gen) {
@@ -1718,6 +1738,7 @@ export class AIPlayer {
     const depth = this._sit.incomingDepth;
     let pE = 0;
     let kind = 0; // 1 net, 2 long, 3 sitter
+    let ease = false; // (FEEDING.ease)
     if (depth >= H.short.depth && B.y < H.short.y) {
       pE = H.short.p;
       kind = 1;
@@ -1733,12 +1754,23 @@ export class AIPlayer {
     const n = this._rallyHits - H.impatience.from;
     if (n > 0) pE *= 1 + H.impatience.per * n;
     if (calm) pE *= FEEDING.calm.human;
+    const own = this._feedEase * (calm ? FEEDING.calmEase : 1);
+    if (own > pE) {
+      pE = own;
+      kind = B.y < 0.9 ? 1 : 2;
+      ease = true;
+    }
     const u = this.rng();
     this.lastHit.humanKind = 0;
     if (u >= pE) return 0;
     this.lastHit.humanKind = kind;
     // (a sitter: half overhit long, half off the frame)
     if (kind === 3 && u < 0.5 * pE) return 2;
+    if (ease) {
+      const m = kind === 1 ? FEEDING.easeMiss.net : FEEDING.easeMiss.long;
+      tilt(a.velocity, m[0], m[1]);
+      return 1;
+    }
     tilt(a.velocity, kind === 1 ? -H.short.elev : H.floater.elev, kind === 1 ? H.short.speed : H.floater.speed);
     return 1;
   }

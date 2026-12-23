@@ -39,6 +39,7 @@ import { REGION, uvRect, uvSub, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
+import { HEAD_R } from './people.js';
 import { TOD_GLSL } from './timeOfDay.js';
 import { RIG, rigUniforms } from './officials.js';
 import { addUmpireChair, addBench, addLineChair } from './furniture.js';
@@ -202,7 +203,7 @@ const tunnelGap = (si) => (si === 1 ? { a0: TUNNEL_ALONG - TUNNEL.width / 2, a1:
 // the sun at golden hour) are held to the event's own colour under that light, at the same brightness (dye
 // is for the walls that need lifting: on these two it turned the navy to charcoal).
 export const WALL_LIGHT = Object.freeze({
-  day: { fabric: [16, 5.5, 13, 1], letter: [5, 1.3, 5, 1], board: [4.5, 1.3, 4.5, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
+  day: { fabric: [19, 5, 15.5, 1.08], letter: [6, 1.1, 6, 1], board: [5.4, 1.1, 5.4, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
   golden: { fabric: [19, 2.6, 15, 1.25], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9 },
   night: { fabric: [13, 8, 11, 1.2], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
 });
@@ -379,7 +380,9 @@ function segments(s, row) {
 const SIGHT = { top: 0x30353c, aisle: 0x383d44, riser: 0x262a30, step: 0x2d3137, nosing: 0x5e5a44, seat: 0.42 };
 
 // ambient occlusion factor for stand surfaces: darker under the roof
-const standAO = (d) => 1 - 0.32 * underRoof(d);
+const standAO = (d) => 1 - 0.42 * underRoof(d);
+// and in the angle between a step and the riser behind it (baked in the vertices of both)
+const NOOK = 0.55;
 const shade = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
 
 function addStands(b, seats, rng) {
@@ -403,9 +406,9 @@ function addStands(b, seats, rng) {
         // the sight-screen rows, and the stairs behind the far baseline all the way up
         const dark = !s.long && s.n[1] < 0 && (inSightBlock(s.long, i) || g.aisle);
         const top = dark ? (g.aisle ? SIGHT.aisle : SIGHT.top) : g.aisle ? COL.aisle : i % 2 ? COL.concrete : 0xa5a098;
-        b.quad(P(s, a0, d0, y), P(s, b0, d0, y), P(s, b1, d1, y), P(s, a1, d1, y), shade(top, k0), shade(top, k1));
+        b.quad(P(s, a0, d0, y), P(s, b0, d0, y), P(s, b1, d1, y), P(s, a1, d1, y), shade(top, k0), shade(top, k1 * NOOK));
         const riserTop = shade(dark ? SIGHT.riser : g.aisle ? 0x9a958d : 0x8c8880, k0);
-        const riserBot = shade(dark ? SIGHT.riser : COL.concreteDark, k0 * 0.9);
+        const riserBot = shade(dark ? SIGHT.riser : COL.concreteDark, k0 * NOOK);
         if (s.long && i === VOM.back) {
           // leave the vomitory openings out of this riser
           let spans = [[a0, b0]];
@@ -492,7 +495,7 @@ function addVomitories(b, s) {
     b.quad(P(s, a - h, dA, yF), P(s, a + h, dA, yF), P(s, a + h, dA, rowFloor(r0)), P(s, a - h, dA, rowFloor(r0)), 0x6b6862, 0x7d7973);
     // parapet side walls (inner faces), stepped top approximated by a slope
     for (const sg of [-1, 1]) {
-      const x = a + sg * h;
+      const x = a + sg * (h - 0.015); // (clear of the end seats' sides, which end at the opening)
       const yt0 = rowFloor(r0) + 0.25;
       const yt1 = rowFloor(VOM.back - 1) + 0.25;
       const pts = [P(s, x, dA, yF), P(s, x, dB, yF), P(s, x, dB, yt1), P(s, x, dA, yt0)];
@@ -1104,8 +1107,9 @@ function addPeople(b, rng, casters, rigs = []) {
       feet: [V3(-0.14, 1.49 - (U.seatY + 0.04) + 0.085, 0.38), V3(0.14, 1.49 - (U.seatY + 0.04) + 0.085, 0.4)],
       hands: [V3(-0.1, 0.33, 0.43), V3(0.12, 0.35, 0.45)],
       kneePole: V3(0, 1, 1),
-      colors: { shirt: 0x1c2740, legs: 0x2a2d33, skin: 0xe6b48f, hair: 0x3a2c22, shoes: 0x16181b },
+      colors: { shirt: 0x1f2c4a, collar: 0x2b3a5e, legs: 0x3a3e46, skin: 0xe6b48f, hair: 0x3a2c22, shoes: 0x16181b, tie: 0x8a2a34 },
       longSleeves: true,
+      jacket: true,
     });
   }
   // line judges on their chairs
@@ -1119,7 +1123,9 @@ function addPeople(b, rng, casters, rigs = []) {
       z: c.z - Math.cos(c.yaw) * 0.02,
       yaw: c.yaw,
       ...sp,
-      colors: { shirt: 0x1d2a44, legs: 0x23262b, skin: pick(skins), hair: pick(hairs), shoes: 0x16181b, hat: hat ?? undefined },
+      // (polish pass 2: a navy polo with white at the collar and the sleeves, stone trousers)
+      colors: { shirt: 0x22345a, collar: 0xe8e6dc, trim: 0xe8e6dc, legs: 0x77715f, skin: pick(skins), hair: pick(hairs), shoes: 0x16181b, hat: hat ?? undefined },
+      bun: i % 3 === 1 || i === 6,
     });
     caster(c.x, c.z, 1.25, 0.25);
   });
@@ -1136,6 +1142,8 @@ function addPeople(b, rng, casters, rigs = []) {
       ...pose,
       colors: { ...KIT.ballkid, skin: pick(skins), hair: pick(hairs) },
       bareShins: true,
+      headScale: 1.06, // (children)
+      bun: i % 2 === 1,
     });
     caster(k.x, k.z, k.pose === 'kneel' ? 0.9 : 1.45, 0.2);
   });
@@ -1318,6 +1326,7 @@ uniform vec4 uRigC[RIG_N];
 uniform vec4 uRigP[RIG_N];
 uniform vec4 uRigA[RIG_N];
 uniform vec4 uRigT[RIG_N];
+uniform vec4 uRigL[RIG_N];
 #endif
 varying float vSun;
 varying vec3 vTodP;
@@ -1329,7 +1338,9 @@ vec3 rotYv(vec3 r, float a) { float c = cos(a), s = sin(a); return vec3(r.x * c 
 // (round 9: a rigged head's w is -(10 (rig + 1) + 2 + rest + pi); an unrigged one's -(2 + rest + pi))
 float headRest() { float hw = -aMove.w; return hw - 10.0 * floor(hw / 10.0) - 2.0 - 3.14159265; }
 vec3 rotAx(vec3 v, vec3 a, float t) { float c = cos(t), s = sin(t); return v * c + cross(a, v) * s + a * dot(a, v) * (1.0 - c); }
-// the rigged figure (-1 none) and part of this vertex: 0 torso and neck, 1-2 arms, 3-4 legs, 5 pelvis, 6 head
+// the rigged figure (-1 none) and part of this vertex: 0 torso and neck, 1-2 arms, 3-4 legs, 5 pelvis,
+// 6-7 the shoulders (half of their arm's turn: the sleeve's root bends between the torso and the arm), 8 head,
+// 9-10 the shins (about the knee, then with the thigh), 11-12 the knees (half of its bend)
 // (round 9 final: RIG_STATIC, the fallback when this program does not link on a device: statues, as before round 9)
 #ifdef RIG_STATIC
 void rigOf(out int k, out float part) {
@@ -1337,37 +1348,47 @@ void rigOf(out int k, out float part) {
   part = -1.0;
 }
 vec3 rigMove(vec3 v, float w, int k, float part) { return v; }
+float rigTurn(int k) { return 0.0; }
 #else
 void rigOf(out int k, out float part) {
   k = -1;
   part = -1.0;
   if (aMove.w > 999.5) {
     float c = aMove.w - 1000.0;
-    k = int(floor(c / 8.0 + 0.01));
-    part = c - 8.0 * float(k);
+    k = int(floor(c / 16.0 + 0.01));
+    part = c - 16.0 * float(k);
   } else if (aMove.w < -9.5) {
     k = int(floor(-aMove.w / 10.0)) - 1;
-    part = 6.0;
+    part = 8.0;
   }
 }
+float rigTurn(int k) { return k >= 0 ? uRigP[k].w : 0.0; }
 // v: a point (w 1) or a normal (w 0) of the part of rigged figure k (officials.js rigUniforms)
 vec3 rigMove(vec3 v, float w, int k, float part) {
   vec4 C = uRigC[k];
   vec4 P = uRigP[k];
   vec3 X = vec3(cos(C.w), 0.0, -sin(C.w));
   vec3 piv = aMove.xyz * w;
-  if (part > 0.5 && part < 2.5) {
+  if ((part > 0.5 && part < 2.5) || (part > 5.5 && part < 7.5)) {
     // an arm about its shoulder: raised forward (about the figure's x), then swung out (about y)
-    vec4 A = uRigA[k];
-    bool a1 = part > 1.5;
+    vec4 A = uRigA[k] * (part > 5.5 ? 0.5 : 1.0);
+    bool a1 = part > 5.5 ? part > 6.5 : part > 1.5;
     v = piv + rotAx(rotAx(v - piv, X, -(a1 ? A.z : A.x)), vec3(0.0, 1.0, 0.0), a1 ? A.w : -A.y);
-  } else if (part > 2.5 && part < 4.5) {
-    v = piv + rotAx(v - piv, X, part > 3.5 ? P.w : -P.w); // a leg about its hip
-  } else if (part > 5.5) {
+  } else if ((part > 2.5 && part < 4.5) || part > 8.5) {
+    // a leg: the shin about its knee, then all of it about the hip
+    vec4 L = uRigL[k];
+    vec2 hk = part > 8.5 ? (mod(part, 2.0) > 0.5 ? L.xy : L.zw) : (part > 3.5 ? L.zw : L.xy);
+    if (part > 8.5) {
+      v = piv + rotAx(v - piv, X, part > 10.5 ? 0.5 * hk.y : hk.y);
+      piv = (C.xyz - vec3(0.0, 0.0086, 0.0)) * w; // (the hip joints: 1 cm under the pelvis's middle)
+    }
+    v = piv + rotAx(v - piv, X, hk.x);
+  } else if (part > 7.5) {
     v = piv + rotAx(v - piv, X, P.y); // the head's pitch (down > 0)
   }
   // all but the legs and the pelvis lean about the hip
-  if (part < 2.5 || part > 5.5) v = C.xyz * w + rotAx(v - C.xyz * w, X, P.x);
+  if (part < 2.5 || (part > 5.5 && part < 8.5)) v = C.xyz * w + rotAx(v - C.xyz * w, X, P.x);
+  if (P.w != 0.0) v = C.xyz * w + rotYv(v - C.xyz * w, P.w); // the whole figure turned (a kid's run)
   if (w > 0.5) {
     vec4 T = uRigT[k];
     v += vec3(T.x, P.z, T.y);
@@ -1375,13 +1396,14 @@ vec3 rigMove(vec3 v, float w, int k, float part) {
   return v;
 }
 #endif
-float headTurn() {
-  float d = atan(uLook.x - aMove.x, uLook.z - aMove.z) - headRest();
+// (body: how far the figure itself has turned)
+float headTurn(float body) {
+  float d = atan(uLook.x - aMove.x, uLook.z - aMove.z) - headRest() - body;
   d = mod(d + 3.14159265, 6.2831853) - 3.14159265;
   return clamp(d, -1.22, 1.22);
 }`,
       )
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nint rigK;\nfloat rigPart;\nrigOf(rigK, rigPart);\nif (aMove.w < -1.5) objectNormal = rotYv(objectNormal, headTurn());\nif (rigK >= 0) objectNormal = rigMove(objectNormal, 0.0, rigK, rigPart);')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nint rigK;\nfloat rigPart;\nrigOf(rigK, rigPart);\nfloat rigBody = rigTurn(rigK);\nif (aMove.w < -1.5) objectNormal = rotYv(objectNormal, headTurn(rigBody));\nif (rigK >= 0) objectNormal = rigMove(objectNormal, 0.0, rigK, rigPart);')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -1389,14 +1411,14 @@ vFace = 0.0;
 vFaceP = vec3(0.0);
 if (aMove.w < -1.5) {
   vec3 rel = transformed - aMove.xyz;
-  vFaceP = rotYv(rel, -headRest());
-  vFace = 1.0;
-  transformed = aMove.xyz + rotYv(rel, headTurn());
+  vFaceP = rotYv(rel, -headRest()) * vec3(${(1 / HEAD_R[0]).toFixed(3)}, ${(1 / HEAD_R[1]).toFixed(3)}, ${(1 / HEAD_R[2]).toFixed(3)});
+  vFace = step(0.0, aSun); // (figures.js: negative on hair and hats)
+  transformed = aMove.xyz + rotYv(rel, headTurn(rigBody));
 } else if (aMove.w < 999.5) transformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);
 if (rigK >= 0) transformed = rigMove(transformed, 1.0, rigK, rigPart);
 // a static part (no sway, no head) carries its gloss in aMove.z (builder.js GLOSS)
 vGloss = aMove.x == 0.0 && aMove.y == 0.0 && aMove.w == 0.0 ? aMove.z : 0.0;
-vSun = aSun;
+vSun = abs(aSun);
 vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
@@ -1407,9 +1429,9 @@ vTodP = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       .replace('#include <aomap_fragment>', VENUE_TOD_LIGHT + VENUE_GLOSS + '#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v8-static' : 'tennis-venue-v8');
+  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v10-static' : 'tennis-venue-v10');
   mat.userData.textures = [atlas];
-  // (round 9 final) the officials as statues: the program without the four rig arrays (68 uniform
+  // (round 9 final) the officials as statues: the program without the five rig arrays (85 uniform
   // vectors), when the rigged one fails to link on a device (main.js checkVenueShader, venueLinked)
   mat.userData.setRigStatic = () => {
     if (mat.defines && 'RIG_STATIC' in mat.defines) return false;

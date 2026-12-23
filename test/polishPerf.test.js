@@ -22,14 +22,20 @@ const rng = (seed) => () => {
 function drive(g, t, seconds, miss, { cpu = 3, rnd = rng(1), log = [] } = {}) {
   const end = t + seconds * 1000;
   let scale = g.scale;
+  let light = g.light;
   while (t < end) {
     const hz = g.tier.hz;
     t += (1000 / hz) * (rnd() < (typeof miss === 'function' ? miss(t, g) : miss) ? 2 : 1);
     const stepped = g.feed(t, hz, false, cpu);
     if (stepped) log.push({ t, what: g.tier.id });
     if (g.scale !== scale) {
-      log.push({ t, what: g.scale, up: g.scale > scale });
+      // (verdict: back to full size because a smaller picture changed nothing, not because it holds)
+      log.push({ t, what: g.scale, up: g.scale > scale, verdict: g.notPixels && g.scale === 1 });
       scale = g.scale;
+    }
+    if (g.light !== light) {
+      log.push({ t, what: `light ${g.light}`, up: g.light < light });
+      light = g.light;
     }
   }
   return { t, log };
@@ -38,7 +44,8 @@ function drive(g, t, seconds, miss, { cpu = 3, rnd = rng(1), log = [] } = {}) {
 test('late frames: the viewport shrinks first (1, 0.9, 0.8), and only then a tier steps', () => {
   const g = gov();
   g.feed(0, 90);
-  const { log } = drive(g, 0, 14, 0.3);
+  // each step takes a third of the late frames, and it is still not enough
+  const { log } = drive(g, 0, 14, (t, q) => 0.6 * q.scale ** 6);
   assert.deepEqual(log.slice(0, 3).map((e) => e.what), [0.9, 0.8, 'balanced']);
   assert.ok(log[0].t < 8000, `the first answer ${(log[0].t / 1000).toFixed(1)} s in (4 s of warm-up, two bad windows)`);
   assert.equal(g.scale, 0.8, 'the smaller viewport stays with the lower tier until it is clean');
@@ -96,14 +103,14 @@ test('30 simulated minutes of random load: never oscillates (20 seeds, every tie
       return Math.max(0, load - (1 - q.scale * q.scale) * 0.4);
     };
     const { log } = drive(g, 0, 1800, miss, { rnd });
-    const scale = log.filter((e) => typeof e.what === 'number');
-    const ups = scale.filter((e) => e.up);
+    const scale = log.filter((e) => typeof e.what === 'number' && !e.verdict);
+    const ups = log.filter((e) => e.up && !e.verdict);
     assert.ok(ups.length <= 5, `seed ${seed}: ${ups.length} steps up in 30 minutes`);
     assert.ok(log.length <= 14, `seed ${seed}: ${log.length} changes in 30 minutes`);
     // any two steps up are at least a minute apart, and an up never follows a down within a minute
     for (let i = 0; i < scale.length; i++) if (scale[i].up && i > 0) assert.ok(scale[i].t - scale[i - 1].t >= 59000, `seed ${seed}: up ${((scale[i].t - scale[i - 1].t) / 1000).toFixed(0)} s after the last change`);
     // tiers only ever go down
-    const tiers = log.filter((e) => typeof e.what === 'string').map((e) => tierIndex(e.what));
+    const tiers = log.filter((e) => typeof e.what === 'string' && !e.what.startsWith('light')).map((e) => tierIndex(e.what));
     assert.deepEqual(tiers, [...tiers].sort((a, b) => a - b));
   }
 });
@@ -115,15 +122,15 @@ test('short bursts (a GC, a point end) change nothing', () => {
   assert.deepEqual(log, []);
 });
 
-test('without the API, and when the JS time is what is late, tiers step as before', () => {
+test('without the API, and when the JS time is what is late: the light path and the tiers', () => {
   const a = gov();
   a.setCanScale(false);
   a.feed(0, 90);
-  assert.deepEqual(drive(a, 0, 20, 0.3).log.map((e) => e.what), ['balanced', 'performance']);
+  assert.deepEqual(drive(a, 0, 20, 0.3).log.map((e) => e.what), ['balanced', 'light 1', 'performance']);
   assert.equal(a.scale, 1);
   const b = gov();
   b.feed(0, 90);
-  assert.equal(drive(b, 0, 8, 0.3, { cpu: 12 }).log[0].what, 'balanced', 'JS over the 11.1 ms budget: a smaller picture would not help');
+  assert.deepEqual(drive(b, 0, 11, 0.3, { cpu: 12 }).log.map((e) => e.what), ['light 2', 'balanced'], 'JS over the 11.1 ms budget: a smaller picture would not help; less work, then more time');
   // the browser turns out not to do it after a first try: back to full size, the tiers take over
   const c = gov();
   c.feed(0, 90);

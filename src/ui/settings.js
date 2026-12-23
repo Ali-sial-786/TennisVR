@@ -51,6 +51,7 @@ export const MOVE_NOTICE = Object.freeze({ key: 'The stick now moves you on the 
 // (closing pass: the blink style is a hybrid: a slow glide for a short move, a blink for a long one)
 // (closing fixes, version 8) the one-time notice for a player who had chosen Assisted (main.js, between points)
 export const ASSIST_NOTICE = Object.freeze({ key: 'Assisted now moves you to the ball and floats your toss', sub: 'Change it: B / Y › Auto-move' });
+export const TWO_HAND_NOTICE = Object.freeze({ key: 'B / Y › Settings › Controls › Backhand: Two-handed', sub: 'Two hands on the racket?' });
 export const BLINK_NOTICE = Object.freeze({ key: 'Auto-move now glides you a short way, or blinks you to a far ball', sub: 'Easier on the stomach. Prefer gliding all the way? B / Y › Auto-move' });
 
 // First-time defaults.
@@ -145,6 +146,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   gripOffsetMm: 30,
   swingScale: 1.0,
   tossAssist: true,
+  // (audit pass) Simulation only, off by default: your serve gets Light's help (a bigger ball at the
+  // contact, half the way to a serve in the box); offered once after repeated double faults (game.js SERVE_OFFER)
+  serveHelp: false,
+  // (audit pass) your off hand joined the racket in two rallies while Backhand is One-handed: said once
+  twoHandTold: false,
   // Line-call challenges (src/game/review.js): A / X after a close call
   // against you, three wrong ones per set; and an automatic replay of very
   // close calls nobody challenged (off: it holds the game ~5 s each time).
@@ -356,6 +362,8 @@ export const SETTING_OPTIONS = Object.freeze({
   gripOffsetMm: { type: 'range', label: 'Slide along handle', min: -60, max: 60, step: 2, format: (v) => signed(v, ' mm') },
   swingScale: { type: 'range', label: 'Swing power', min: 0.6, max: 1.2, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },
   tossAssist: { type: 'bool', label: 'Toss assist' },
+  serveHelp: { type: 'bool', label: 'Serve help' },
+  twoHandTold: { type: 'bool', label: 'Two-handed offer shown' }, // (kept, never shown as a row)
   challenges: { type: 'bool', label: 'Challenges' },
   autoReplay: { type: 'bool', label: 'Replay close calls' },
   volume: { type: 'range', label: 'Volume', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },

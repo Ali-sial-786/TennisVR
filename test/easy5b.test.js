@@ -380,7 +380,9 @@ test('finding 6: the carry is a jerk-limited S-curve; nothing when the ball come
   const cam = new THREE.Object3D();
   const fade = new FadeScreen(cam);
   const n0 = cam.children.length;
+  // (audit pass: 2.6 m glides now, AUTO_MOVE_HYBRID.long; blinkGlide 0: every move the blink itself)
   const B = carryWorld({ spot: V(2.6, 0, 12.3), at: 2.6, settings: { autoMove: 'autoBlink' }, fade });
+  B.shell.blinkGlide = 0;
   let moves = 0;
   let movedDark = 0;
   let prev = B.head().x;

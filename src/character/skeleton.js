@@ -562,7 +562,9 @@ const WRIST_HARD = 10;
 const PEN_COST = 1.4;
 const SW_TURN = 0.6; // rad: a longer turn of the elbow is checked against the chest
 const SW_RATE = 90; // 1/s elbow swivel smoothing
-const ELBOW_MAX_SPEED = 24; // rad/s fastest turn of the elbow about the shoulder-wrist axis
+const ELBOW_MAX_SPEED = 24; // rad/s fastest turn of the elbow about the shoulder-wrist axis: the hitting arm in a swing ...
+const ELBOW_CALM = 10; // ... and otherwise (polish pass 3: free elbows and knees changed sides within a frame)
+const HAND_TURN = 9; // rad/s: fastest a free hand's cup and wrist re-aim change
 const FOLD_REACH = 0.5; // wrist closer to the shoulder than this (x arm length) costs
 const CUP_TWIST = 100 * (Math.PI / 180); // most the forearm turns to cup a ball
 const CUP_TILT_OK = 25 * (Math.PI / 180); // palm this close to facing up is enough
@@ -642,6 +644,7 @@ const _kw = new THREE.Vector3();
 const _ka = new THREE.Vector3();
 const _fp = new FootState(1);
 const _kt = new THREE.Vector3();
+const KNEE_TURN = 10; // rad/s: fastest a knee swings round its leg's axis (steadyKnees)
 const KNEE_GAP = 0.16; // m between the knee joints (the knees are ~0.12 m thick)
 
 // Chest frame (origin + orientation, body space) for a pose, without the leg
@@ -702,6 +705,7 @@ export class SkeletonSolver {
     this.knees = [new THREE.Vector3(), new THREE.Vector3()];
     this.hips = [new THREE.Vector3(), new THREE.Vector3()];
     this.ends = [new THREE.Vector3(), new THREE.Vector3()];
+    this.kneeDir = [new THREE.Vector3(), new THREE.Vector3()]; // last frame's, from the hip-ankle axis to the knee (steadyKnees)
     this.poles = [new THREE.Vector3(), new THREE.Vector3()];
     this.ankleErr = [0, 0]; // how far each drawn ankle is from its target (leg too short)
     // wrist limit state: smoothed elbow swivel (rad) per arm, and the excess
@@ -714,6 +718,11 @@ export class SkeletonSolver {
     this.dt = 1 / 60; // set by the owner before solve(): swivel smoothing
     this.headYaw = 0; // look direction relative to the chest (see solve)
     this.headPitch = 0;
+    this.gripHeld = false; // the hitting hand keeps its place on the handle (round a serve's hit: the contact is planned for it)
+    this.swinging = false; // a swing is under way (PlayerBody): the hitting elbow may turn fast
+    this.offHandQuat0 = new THREE.Quaternion(); // the authored free hand (solve)
+    this.lastOff = new THREE.Quaternion(); // the off hand last frame
+    this.freeFix = new THREE.Quaternion(); // the free hand's cup and re-aim, last frame's
     this.offCup = 0; // 0..1 the off hand cups a ball: palm turned up about the ball
     this.psi = [0, 0]; // regrip angle per hand (hand turned about the racket axis)
     this.prevElbow = [new THREE.Vector3(), new THREE.Vector3()]; // last elbow - shoulder
@@ -920,6 +929,8 @@ export class SkeletonSolver {
     const A1 = this.arm[1];
     A1.w = w;
     A1.qFree.copy(p.offHandQuat);
+    this.offHandQuat0 = p.offHandQuat;
+    this.lastOff.copy(quat[BONE.handOff]);
     A1.ball.copy(p.offHandPos);
     A1.free.copy(p.offHandPos).sub(_v.copy(V_BALL_IN_HAND).applyQuaternion(A1.qFree));
     if (w > 0) {
@@ -1047,6 +1058,7 @@ export class SkeletonSolver {
     // the knees never meet: closer than KNEE_GAP, each turns about its own
     // hip-ankle axis away from the other (the feet stay where they are)
     this.separateKnees();
+    this.steadyKnees();
     for (let i = 0; i < 2; i++) {
       const foot = i === 0 ? footHit : footOff;
       const bT = i === 0 ? BONE.thighHit : BONE.thighOff;
@@ -1056,6 +1068,60 @@ export class SkeletonSolver {
       pos[bT + 2].copy(this.ends[i]);
       N[1] = this.footPitch[i];
       footQuatN(foot, quat[bT + 2]);
+    }
+  }
+
+  // The knees swing round their hip-ankle axes at most KNEE_TURN: whichever
+  // rule above moved one to the other side, it gets there like a leg.
+  steadyKnees() {
+    const lim = KNEE_TURN * this.dt;
+    for (let i = 0; i < 2; i++) {
+      const hip = this.hips[i];
+      const knee = this.knees[i];
+      const D = this.kneeDir[i];
+      _ka.subVectors(this.ends[i], hip);
+      vNormalize(_ka);
+      _kw.subVectors(knee, hip);
+      const s = _kw.x * _ka.x + _kw.y * _ka.y + _kw.z * _ka.z;
+      _kc.x = hip.x + _ka.x * s;
+      _kc.y = hip.y + _ka.y * s;
+      _kc.z = hip.z + _ka.z * s;
+      _kw.subVectors(knee, _kc);
+      const h = Math.sqrt(_kw.x * _kw.x + _kw.y * _kw.y + _kw.z * _kw.z);
+      if (h < 1e-5) continue;
+      let k = 1 / h;
+      _kw.x *= k;
+      _kw.y *= k;
+      _kw.z *= k;
+      // last frame's direction, square to today's axis
+      const da = D.x * _ka.x + D.y * _ka.y + D.z * _ka.z;
+      _ku.x = D.x - _ka.x * da;
+      _ku.y = D.y - _ka.y * da;
+      _ku.z = D.z - _ka.z * da;
+      const l = Math.sqrt(_ku.x * _ku.x + _ku.y * _ku.y + _ku.z * _ku.z);
+      if (l > 0.2 && this.dt < 0.5) {
+        k = 1 / l;
+        _ku.x *= k;
+        _ku.y *= k;
+        _ku.z *= k;
+        _kt.crossVectors(_ka, _ku);
+        const th = Math.atan2(_kw.x * _kt.x + _kw.y * _kt.y + _kw.z * _kt.z, _kw.x * _ku.x + _kw.y * _ku.y + _kw.z * _ku.z);
+        if (th > lim || th < -lim) {
+          const a = th > 0 ? lim : -lim;
+          const c = Math.cos(a);
+          const sn = Math.sin(a);
+          _kw.x = _ku.x * c + _kt.x * sn;
+          _kw.y = _ku.y * c + _kt.y * sn;
+          _kw.z = _ku.z * c + _kt.z * sn;
+          knee.x = _kc.x + _kw.x * h;
+          knee.y = _kc.y + _kw.y * h;
+          knee.z = _kc.z + _kw.z * h;
+          this.poles[i].copy(knee).add(_kw);
+        }
+      }
+      D.x = _kw.x;
+      D.y = _kw.y;
+      D.z = _kw.z;
     }
   }
 
@@ -1156,9 +1222,20 @@ export class SkeletonSolver {
       const a2 = base + off;
       const t1 = Math.atan2(Math.sin(a1), Math.cos(a1)); // wrapAngle
       const t2 = Math.atan2(Math.sin(a2), Math.cos(a2));
-      // prefer the solution that turns the knee outward (body +x side * side)
-      const x1 = side * (Math.cos(t1) * _ku.x + Math.sin(t1) * _kw.x);
-      const x2 = side * (Math.cos(t2) * _ku.x + Math.sin(t2) * _kw.x);
+      // the solution nearest to where the knee was (polish pass 3: the side
+      // changed from one frame to the next), else the one that turns it
+      // outward (body +x side * side)
+      const D = this.kneeDir[side > 0 ? 0 : 1];
+      const on = D.x * D.x + D.y * D.y + D.z * D.z > 0.5 && this.dt < 0.5;
+      const dx = on ? D.x : side;
+      const dy = on ? D.y : 0;
+      const dz = on ? D.z : 0;
+      const c1 = Math.cos(t1);
+      const s1 = Math.sin(t1);
+      const c2 = Math.cos(t2);
+      const s2 = Math.sin(t2);
+      const x1 = (c1 * _ku.x + s1 * _kw.x) * dx + (c1 * _ku.y + s1 * _kw.y) * dy + (c1 * _ku.z + s1 * _kw.z) * dz;
+      const x2 = (c2 * _ku.x + s2 * _kw.x) * dx + (c2 * _ku.y + s2 * _kw.y) * dy + (c2 * _ku.z + s2 * _kw.z) * dz;
       th = x1 >= x2 ? t1 : t2;
     }
     const hc = h * Math.cos(th);
@@ -1167,6 +1244,38 @@ export class SkeletonSolver {
     knee.y = _kc.y + _ku.y * hc + _kw.y * hs;
     knee.z = _kc.z + _ku.z * hc + _kw.z * hs;
     pole.copy(knee).sub(_kc).add(knee);
+  }
+
+  // q.slerp(b, N[0]), or the long way round when that lands nearer to the off
+  // hand of last frame
+  slerpHand(q, b) {
+    const w = N[0];
+    const L = this.lastOff;
+    const x = q._x;
+    const y = q._y;
+    const z = q._z;
+    const v = q._w;
+    const d = x * b._x + y * b._y + z * b._z + v * b._w;
+    qSlerp(q, b);
+    let n = q._x * L._x + q._y * L._y + q._z * L._z + q._w * L._w;
+    n = n < 0 ? -n : n;
+    if (n > 0.985 || d < -0.999 || d > 0.999) return;
+    const th = Math.acos(d < 0 ? d : -d);
+    const si = Math.sin(th);
+    const s0 = Math.sin((1 - w) * th) / si;
+    const s1 = ((d < 0 ? 1 : -1) * Math.sin(w * th)) / si;
+    const qx = x * s0 + b._x * s1;
+    const qy = y * s0 + b._y * s1;
+    const qz = z * s0 + b._z * s1;
+    const qw = v * s0 + b._w * s1;
+    let m = qx * L._x + qy * L._y + qz * L._z + qw * L._w;
+    m = m < 0 ? -m : m;
+    if (m <= n) return;
+    q._x = qx;
+    q._y = qy;
+    q._z = qz;
+    q._w = qw;
+    q._onChangeCallback();
   }
 
   // Hand orientation and wrist target of arm i for a regrip angle (the
@@ -1189,7 +1298,11 @@ export class SkeletonSolver {
         outT.add(A.free);
         _hq.copy(outQ);
         N[0] = w;
-        qSlerp(outQ.copy(A.qFree), _hq);
+        // (free and on the racket can be half a turn apart: whichever way
+        // round is nearer to last frame's hand, or it flips on the way)
+        outQ.copy(A.qFree);
+        if (i === 1 && this.dt < 0.5) this.slerpHand(outQ, _hq);
+        else qSlerp(outQ, _hq);
       }
     } else {
       outQ.copy(A.qFree);
@@ -1277,7 +1390,7 @@ export class SkeletonSolver {
     const dt = Math.max(0, this.dt);
     // 1. regrip angle and swivel
     const psi0 = this.psi[i];
-    const step = A.w > 0 ? Math.min(Math.PI, PSI_RATE * dt) / PSI_N : 0;
+    const step = A.w > 0 && !(i === 0 && this.gripHeld) ? Math.min(Math.PI, PSI_RATE * dt) / PSI_N : 0;
     const home = Math.atan2(Math.sin(psi0), Math.cos(psi0)) > 0 ? -1 : 1; // try toward the authored grip first
     let bestCost = Infinity;
     let bestPsi = psi0;
@@ -1305,7 +1418,7 @@ export class SkeletonSolver {
         bestSw = r[0];
       }
     }
-    if (bestCost >= 10 && A.w > 0 && dt > 0) {
+    if (bestCost >= 10 && A.w > 0 && dt > 0 && step > 0) {
       // stuck outside the range: head for the nearest regrip that works
       let bestD = Infinity;
       for (let k = 1; k < 12; k++) {
@@ -1431,6 +1544,32 @@ export class SkeletonSolver {
       A.qFree.multiply(_qa);
       A.free.copy(A.ball).sub(_hv.copy(V_BALL_IN_HAND).applyQuaternion(A.qFree));
     }
+    if (i === 1 && free > 0) {
+      // (what the passes above added to the authored hand eases: they change
+      // sides from one frame to the next)
+      _wq2.copy(this.freeFix);
+      _qa.copy(this.offHandQuat0).invert().premultiply(A.qFree); // total = fix x authored
+      const lim = HAND_TURN * dt;
+      if (dt < 0.5) {
+        const ang = 2 * Math.acos(Math.min(1, Math.abs(_wq2.x * _qa.x + _wq2.y * _qa.y + _wq2.z * _qa.z + _wq2.w * _qa.w)));
+        if (ang > lim) {
+          N[0] = lim / ang;
+          qSlerp(_wq2, _qa);
+          _qa.copy(_wq2);
+          A.qFree.copy(_qa).multiply(this.offHandQuat0);
+          A.free.copy(A.ball).sub(_hv.copy(V_BALL_IN_HAND).applyQuaternion(A.qFree));
+          this.handFor(i, qH, _tc);
+          setAxis(shoulder, _tc);
+          this.elbowPole(i, shoulder);
+          twoBone(shoulder, _tc, 0, _pt, outElbow, outWrist);
+          reach = _num[1];
+          _fd.subVectors(outWrist, outElbow);
+          wristExcessInto(_fd, qH);
+          this.wristExcess[i] = _num[0];
+        }
+      }
+      this.freeFix.copy(_qa);
+    } else if (i === 1) this.freeFix.identity();
     if (i === 0) this.hitReach = reach;
     else this.offReach = reach;
     this.prevElbow[i].copy(outElbow).sub(shoulder);
@@ -1477,7 +1616,7 @@ export class SkeletonSolver {
         vNormalize(_hv);
         _wv2.crossVectors(_hv, _e2);
         const ang = Math.atan2(_wv2.x * k.x + _wv2.y * k.y + _wv2.z * k.z, _hv.x * _e2.x + _hv.y * _e2.y + _hv.z * _e2.z);
-        const maxA = ELBOW_MAX_SPEED * dt;
+        const maxA = (i === 0 && this.swinging ? ELBOW_MAX_SPEED : ELBOW_CALM) * dt;
         if (Math.abs(ang) > maxA) {
           N[0] = Math.sign(ang) * maxA;
           qAxisAngle(_qs, k);

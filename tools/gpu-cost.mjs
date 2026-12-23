@@ -3,7 +3,7 @@
 //   NO_SSL=1 npx vite --port 5404 &
 //   node tools/gpu-cost.mjs [--base http://localhost:5404] [--runs 1] [--json out.json]
 //        [--cases "baseline:hard:day,net:hard:day,..."|all|quick] [--eye 1680x1760]
-//        (views: baseline, net, stand, feet, hands = your racket hand 0.4 m from the eyes)
+//        (views: baseline, net, stand, feet, line = the baseline and its wear at your feet, hands = your racket hand 0.4 m from the eyes)
 //        [--eval "t.world..."] (an experiment, in the page)
 //        [--heat <material>] (with --shots: how often each pixel of that draw was shaded)
 //        [--shots dir] (each case as a PNG, 4x MSAA) [--no-time] (counts only) [--query "&graphics=quality"]
@@ -155,7 +155,7 @@ function installMeter({ EW, EH, CPU_URL }) {
       cam.updateMatrixWorld();
       return;
     }
-    const at = { baseline: [head.x, 1.66, head.z, 0, -4], net: [0.4, 1.66, 1.6, 0, -4], stand: [head.x, 1.66, head.z, -78, 9], feet: [head.x, 1.66, head.z, 0, -58] }[view];
+    const at = { baseline: [head.x, 1.66, head.z, 0, -4], net: [0.4, 1.66, 1.6, 0, -4], stand: [head.x, 1.66, head.z, -78, 9], feet: [head.x, 1.66, head.z, 0, -58], line: [0.5, 1.66, 13.1, 0, -52] }[view];
     cam.position.set(at[0], at[1], at[2]);
     cam.rotation.set((at[4] * Math.PI) / 180, (at[3] * Math.PI) / 180, 0, 'YXZ');
     cam.updateMatrixWorld();

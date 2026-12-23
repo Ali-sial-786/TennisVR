@@ -72,6 +72,7 @@ const _Y = new THREE.Vector3();
 const _Z = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _p = new THREE.Vector3();
+const _ch = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _f = new THREE.Vector3();
 const _r = new THREE.Vector3();
@@ -108,7 +109,12 @@ export class SloppyHuman extends RobotHuman {
     if (this._planAt >= 0 && game.time >= this._planAt) {
       this._planAt = -1;
       if (game.state === 'live') this._wantPlan = true;
+      this._seen = game.time;
     }
+    // (audit pass) a ball it could not get to at once is looked at again while Auto-move glides it there (a blink had moved it by now)
+    this._carried = shell.autoMoving && !this.sl.stickShy && shell.loco.speed > 0.35 ? shell.loco.velocity : null;
+    if (this._again && this._carried && game.state === 'live' && game.time < this._seen + 0.5) this._wantPlan = true;
+    this._again = false;
     if (game.state !== 'live' && game.state !== 'toss') this._planAt = -1;
     // stick-shy: a ball it can't reach from where it stands (or was carried to) is let go
     const sw = this.swing;
@@ -155,8 +161,10 @@ export class SloppyHuman extends RobotHuman {
     const pred = predict(st, surface, { maxTime: 4, maxBounces: 2, sample: 1 / 240 });
     const bounces = pred.events.filter((e) => e.type === 'bounce');
     const b1 = bounces[0];
-    const rec = { time: game.time, reachable: false, out: false };
-    this.log.incoming.push(rec);
+    if (this._carried) head = _ch.copy(head).addScaledVector(this._carried, 0.3); // (as NoviceHuman: it reckons with the glide it feels)
+    const rec = this._rec && this._rec.time === this._seen ? this._rec : { time: game.time, reachable: false, out: false };
+    if (rec !== this._rec) this.log.incoming.push(rec);
+    this._rec = rec;
     if (!b1 || b1.position.z <= 0) {
       rec.notMine = true;
       return;
@@ -190,7 +198,10 @@ export class SloppyHuman extends RobotHuman {
         if (!best || score > best.score) best = { score, t, fh, y: _p.y };
       }
     }
-    if (!best) return;
+    if (!best) {
+      this._again = true;
+      return;
+    }
     rec.reachable = true;
     const contact = stateAfter(st, surface, best.t, this._st);
     const s = best.fh ? this.side : -this.side;

@@ -248,3 +248,32 @@ test('windscreens: the far wall keeps the event\'s colour (navy, green) under ev
     assert.ok(top / next > own * 0.8, `${s} ${t}: ${(top / next).toFixed(2)} against the fabric's own ${own.toFixed(2)}`);
   }
 });
+
+test('third round: the net a blended grid that turns into an even tint before a cord is half a pixel; one draw, no depth', async () => {
+  const { createNetMesh, NET_FADE } = await import('../src/world/net.js');
+  const m = createNetMesh().material;
+  assert.ok(m.transparent && !m.depthWrite && m.forceSinglePass && !m.alphaToCoverage);
+  assert.ok(NET_FADE.even >= 0.5 && NET_FADE.full <= 1.5 && NET_FADE.even < NET_FADE.full);
+});
+
+test('third round: by day the right stand throws one shade edge over the right half of the court, no sun through the stand, and the sun is most of the light', async () => {
+  const { sunVisibility } = await import('../src/world/sunlight.js');
+  const vis = (x, z) => sunVisibility(x, 0.01, z);
+  for (const z of [-11, -6, 3, 8, 11]) {
+    const row = [];
+    for (let x = -4; x <= 8.8; x += 0.2) row.push(vis(x, z));
+    const edge = -4 + 0.2 * row.findIndex((v) => v < 0.5);
+    assert.ok(row[0] === 1 && edge > 1 && edge < 5.4, `z ${z}: the edge at x ${edge.toFixed(1)}`);
+    assert.ok(row.slice(row.findIndex((v) => v < 0.5) + 4).every((v) => v < 0.05), `z ${z}: shade all the way to the wall`);
+  }
+  // on level ground: sun against sky
+  const L = SESSIONS.day.light;
+  const lum = (c, k) => { const q = new THREE.Color(c); return (0.2126 * q.r + 0.7152 * q.g + 0.0722 * q.b) * k; };
+  assert.ok((lum(L.sun, L.sunIntensity) * L.sunDir[1]) / lum(L.sky, L.skyIntensity) > 3);
+});
+
+test('third round: white paint under golden hour\'s violet sky reads neutral-warm', async () => {
+  const { GOLDEN_LINE } = await import('../src/world/court.js');
+  const [r, g, b] = GOLDEN_LINE.color;
+  assert.ok(r >= g && g > b && r / b < 1.4 && Math.abs(0.2126 * r + 0.7152 * g + 0.0722 * b - 1) < 0.02);
+});

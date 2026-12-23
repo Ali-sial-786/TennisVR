@@ -176,10 +176,10 @@ test('Auto-move hybrid: a long move blinks, a short one glides (when in time: cl
   game.state = 'live';
   game.lastHitBy = FAR;
   game.time = 10;
-  game.landing.hitAt = 9.99;
+  game.landing.hitAt = 9.8;
   game.ball.active = false;
   const A = shell._auto;
-  const go = (x, ver = 1, hitAt = 9.99, at = 11.8) => {
+  const go = (x, ver = 1, hitAt = 9.8, at = 11.1) => {
     shell._autoStop();
     game.landing.hitAt = hitAt;
     Object.assign(A, { version: ver, at, sx: x, sz: 12.3 });
@@ -187,17 +187,24 @@ test('Auto-move hybrid: a long move blinks, a short one glides (when in time: cl
     shell._startCarry(game);
     return A.mode;
   };
-  assert.equal(go(2.6), 'blink', 'a long move: a blink');
-  assert.equal(go(2.6), 'carry', 'the same ball again: no second blink');
+  // (audit pass) up to AUTO_MOVE_HYBRID.long.max it glides when that is in time; longer, or too late for it: a blink,
+  // from `after` s after the opponent's contact on (dark while you read it: it was)
+  assert.equal(go(2.6, 11, 9.8, 11.8), 'carry', 'a long move with time: a glide');
+  assert.ok(!shell.autoLight && shell.autoVignette > 0.35 && shell.autoVignette <= AUTO_MOVE_HYBRID.long.vignette && A.vmax <= AUTO_MOVE.speedMax, `its vignette grows with the distance (${shell.autoVignette.toFixed(2)})`);
+  assert.equal(go(3.4, 12, 9.99), 'carry', 'just after the contact: no blink yet, on its way by glide');
+  assert.ok(Math.abs(A.waitAt - (9.99 + AUTO_MOVE_HYBRID.after)) < 1e-9, '... decided `after` s after it');
+  assert.equal(go(3.4), 'blink', 'a long move: a blink');
+  assert.equal(go(3.4), 'carry', 'the same ball again: no second blink');
   assert.ok(!shell.autoLight, '(a long glide: not the light one)');
-  assert.equal(go(2.6, 2, 9.85), 'carry', '0.15 s after the contact: too late to blink');
+  assert.equal(go(3.4, 2, 9.65), 'carry', '0.35 s after the contact: too late to blink');
   // (closing fixes) the slow glide only when it is there in time (AUTO_MOVE_HYBRID.early before the
   // moment the carry plans to have you set): with 2.5 s to go it glides slowly ...
-  assert.equal(go(1.0, 3, 9.99, 12.5), 'carry', 'a short move with time: a glide');
+  assert.equal(go(1.0, 3, 9.8, 12.5), 'carry', 'a short move with time: a glide');
   assert.ok(shell.autoLight && A.vmax === AUTO_MOVE_HYBRID.speed, 'slow, the vignette held');
-  // ... with 1.8 s it would be late: a blink (it may), or, under AUTO_MOVE_HYBRID.minBlink, the ordinary glide
-  assert.equal(go(1.15, 5), 'blink', 'a short move the slow glide would be late for: a blink');
-  assert.equal(go(0.8, 6), 'carry', 'a move under minBlink is never a blink ...');
+  // ... with 1.8 s it would be late: the quicker one
+  assert.equal(go(1.15, 5, 9.8, 11.8), 'carry', 'a short move the slow glide would be late for: the quicker glide');
+  assert.ok(!shell.autoLight && A.vmax === AUTO_MOVE_HYBRID.long.speed);
+  assert.equal(go(0.8, 6, 9.8, 10.6), 'carry', 'a move under minBlink is never a blink ...');
   assert.ok(!shell.autoLight && A.vmax === AUTO_MOVE.speedMax, '... it glides at the ordinary glide\'s limits');
   shell.blinkGlide = 0;
   assert.equal(go(1.0, 4), 'blink', 'blinkGlide 0: every move a blink, as before');

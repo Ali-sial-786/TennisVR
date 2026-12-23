@@ -642,6 +642,13 @@ export const FEEDING = Object.freeze({
   // end a pusher's rallies (its soft floaters), so they stay
   calm: Object.freeze({ hits: 2, mishit: 0.4, human: 1 }),
   errScale: 0.45, // of the Beginner's execution error: it aims with care (its misses come under pressure, and on the balls that undo beginners: BASE.rookie.human)
+  // (audit pass) a person who aims for himself misses more, so a Beginner that sends nearly everything
+  // back was the hardest opponent on Assisted (a novice won 37 % against it, 51 % against Club), and a
+  // club player went from 75 % there to 12 % on Light: per Play style, on every rally ball at least this chance of its own beginner's error (netted or long: BASE.rookie.human). Easy: none
+  // (easeMiss: [deg, x speed], what such a miss does to its soft ball: into the net / long)
+  ease: Object.freeze({ full: 0.34, light: 0.36 }),
+  calmEase: 0.5, // (x that on the calm ones)
+  easeMiss: Object.freeze({ net: Object.freeze([-6, 0.92]), long: Object.freeze([8, 1.35]) }),
   serve: {
     speed: [[77, 4], [73, 3]], // km/h, first / second serve (the slow end of 70-95: more time to return it)
     spin: 900, // rpm, mostly topspin: it dips into the box
@@ -649,6 +656,12 @@ export const FEEDING = Object.freeze({
     margin: 0.8, // at least this far inside the box's side lines
     minClear: 0.45,
   },
+  // (audit pass) On Assisted, whose Auto-move puts you there too: the same line, a little slower than `serve`.
+  assistedServe: Object.freeze({
+    speed: Object.freeze([Object.freeze([72, 3]), Object.freeze([69, 3])]),
+    toForehand: 0.55,
+    inFront: 0.45,
+  }),
   // On the Easy play style (round 5, docs/dev/reports/easy-mode.md): the
   // serve slower still, and on the line to your comfortable zone (the ball
   // ~0.55 m to your forehand side, a little in front: where Easy's

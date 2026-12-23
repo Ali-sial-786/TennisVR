@@ -213,7 +213,7 @@ export function edgeRow(n) {
 // "GRAPHICS  72 Hz · 71 fps · 98 % on time · worst 1 % 28 ms · longest 61 ms ·
 // Balanced · view 90 % (3:12) · GPU-limited". f: SessionStats.frameFacts() with
 // {hz, tier (the start's label), scale (now), changes: ['view 90 % 3:12', ...]}.
-export const LIMIT_WORDS = Object.freeze({ none: 'keeps up', GPU: 'GPU-limited', CPU: 'CPU-limited' });
+export const LIMIT_WORDS = Object.freeze({ none: 'keeps up', GPU: 'GPU-limited', CPU: 'CPU-limited', notPixels: 'not pixel-limited' });
 export function graphicsText(f) {
   const parts = [`${Math.round(f.hz)} Hz`];
   if (f.fps === null) parts.push('no frames counted yet');

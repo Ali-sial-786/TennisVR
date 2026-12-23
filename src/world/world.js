@@ -90,7 +90,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   const sunDir = new THREE.Vector3(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z);
   const sunColor = sun.color.clone().multiplyScalar(sun.intensity / Math.PI);
   const court = createCourt({ surface, quality, casters: stadium.casters, sunDir, sunColor, tod });
-  group.add(court.mesh);
+  group.add(court.mesh, court.light); // (one of the two is drawn: setDetail)
 
   const net = createNetMesh();
   group.add(net);
@@ -99,6 +99,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   // shaded: whatever has no order (the ball, the rackets, the hands, the players: 0), the walls, the
   // court, the net, the crowd, the rest of the venue, the sky (10)
   stadium.windscreens.renderOrder = 1;
+  court.light.renderOrder = 2;
   court.mesh.renderOrder = 2;
   net.renderOrder = 3;
   props.renderOrder = 5;
@@ -106,8 +107,8 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value, look, tod });
   group.add(crowd.mesh);
   crowd.mesh.renderOrder = 4;
-  if (crowd.nearMesh) crowd.nearMesh.renderOrder = 4;
-  if (crowd.nearMesh) group.add(crowd.nearMesh); // (closing pass: the near rows' round figures, the same program)
+  if (crowd.nearMesh) crowd.nearMesh.renderOrder = crowd.nearLight.renderOrder = 4;
+  if (crowd.nearMesh) group.add(crowd.nearMesh, crowd.nearLight); // (closing pass: the near rows' round figures, the same program)
 
   // the floodlights' glow (night only; hidden otherwise: no draw)
   const glow = createGlow({ quality });
@@ -188,9 +189,16 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     },
     tod, // the session uniforms (todUniforms.js)
     setTime,
+    // (perf pass 3) 'high' | 'low', inside a session (src/app/lightPath.js): the ground's program and the
+    // first rows' figure; both of each are compiled and uploaded at the warm-up (warmObjects)
+    setDetail(d) {
+      court.setDetail(d);
+      crowd.setDetail(d);
+    },
     // hidden objects whose programs and buffers the warm-up must still prepare
     // (main.js warmGPU shows them for the compile): the night glow
-    warmObjects: [glow.mesh],
+    // and what setDetail('low') draws
+    warmObjects: quality === 'low' ? [glow.mesh] : [glow.mesh, court.light, crowd.nearLight],
     // the Play style's landing ring (one more instance of the marks' draw)
     showLandingRing(x, z, seconds) {
       marks.ring(x, z, seconds);

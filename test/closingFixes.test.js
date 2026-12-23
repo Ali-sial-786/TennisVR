@@ -242,7 +242,7 @@ test('3b. Auto-move hybrid: no blink under minBlink (a BLINK_REACH-shortened one
   const A = shell._auto;
   const go = (hx, hz, sx, sz, at, ver) => {
     shell._autoStop();
-    game.landing.hitAt = 9.99;
+    game.landing.hitAt = 9.8; // (audit pass: no blink within AUTO_MOVE_HYBRID.after s of the contact)
     Object.assign(A, { version: ver, at, sx, sz });
     shell.rig.position.set(hx, 0, hz);
     shell._startCarry(game);

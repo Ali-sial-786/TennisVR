@@ -5,9 +5,11 @@ import { BOUNDS, COURT } from '../core/constants.js';
 
 // Direction TOWARD the sun (unit). Bright late afternoon, sun high behind the
 // near player's right shoulder: the human never serves into it, the far
-// windscreen is front-lit, and shadows fall toward -x / -z.
+// windscreen is front-lit, and shadows fall toward -x / -z. 48 degrees up
+// (it was 54): the right stand's roof throws its edge across the right half of
+// the court, from the near baseline to the far tramline, as in a real bowl.
 const sx = 0.5;
-const sy = 0.8;
+const sy = Math.tan((48 * Math.PI) / 180) * Math.hypot(0.5, 0.3);
 const sz = 0.3;
 const sl = Math.hypot(sx, sy, sz);
 export const SUN_DIR = Object.freeze({ x: sx / sl, y: sy / sl, z: sz / sl });

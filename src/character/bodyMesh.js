@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
-import { addCharShade, addBodySkin, DITHER_GLSL } from './charShade.js';
+import { addCharShade, addBodySkin } from './charShade.js';
 import { Builder, MAT, lathe, capsule, ellipsoid, smoothstep, bell, emblem, spline, flipFrom } from './meshKit.js';
 import { head, lookFor } from './headMesh.js';
 import { sleeve, shoulderRest, weldShoulder } from './sleeveMesh.js';
@@ -120,9 +120,12 @@ function torso(B, colors) {
   // [y, halfWidth, halfDepth, zCentre, colour]: shorts up to the hip, then the
   // untucked shirt's hem as a lip over them (crisp colour edges: ring pairs)
   const prof = [
-    [0.85, 0, 0, -0.012, shorts],
-    [0.856, 0.08, 0.062, -0.012, shorts],
-    [0.88, 0.15, 0.105, -0.013, shorts],
+    // (polish pass 3: the seat comes down between the legs, one garment; it
+    // was two cylinders with a dark wedge between them)
+    [0.822, 0, 0, -0.008, shorts],
+    [0.827, 0.042, 0.05, -0.008, shorts],
+    [0.848, 0.088, 0.08, -0.01, shorts],
+    [0.878, 0.15, 0.105, -0.013, shorts],
     [0.91, 0.176, 0.12, -0.014, shorts],
     [0.95, 0.181, 0.123, -0.012, shorts],
     [0.968, 0.18, 0.122, -0.011, shorts],
@@ -154,7 +157,7 @@ function torso(B, colors) {
       f *= 1 - 0.1 * smoothstep(1.03, 0.975, y) * (0.5 + 0.5 * Math.sin(6 * th - 0.9));
       f *= 1 - 0.16 * Math.pow(side, 3) * bell((y - 1.415) / 0.08);
     } else if (R.color === shorts) {
-      f *= 0.9 + 0.1 * smoothstep(0.86, 0.95, y);
+      f *= 0.93 + 0.07 * smoothstep(0.8, 0.93, y);
       if (side > 0.86 && y > 0.86) base = colors.shortsStripe;
     }
     return tmp.copy(base).multiplyScalar(f).clone();
@@ -589,8 +592,8 @@ function leg(B, side, colors) {
       color0: shorts,
       rRef: S(0.065),
       matOf: (c) => (c === skin ? MAT.skin : MAT.fabric),
-      // the side stripe down the outside (and inside) of each leg
-      colorFn: (R, t) => (R.color === shorts && Math.cos(t) ** 2 > 0.86 ? colors.shortsStripe : R.color),
+      // the side stripe down the outside of each leg
+      colorFn: (R, t) => (R.color === shorts && Math.cos(t) * side < -0.927 ? colors.shortsStripe : R.color),
     },
   );
   // shin: calf bulge at the back, sock at the ankle
@@ -601,9 +604,9 @@ function leg(B, side, colors) {
     S(0.056),
     S(0.034),
     [
-      [S(0.08), S(0.06), skin, 1, 1.1, S(-0.012)],
-      [S(0.16), S(0.056), skin, 1, 1.06, S(-0.01)],
-      [S(0.28), S(0.041), skin],
+      [S(0.075), S(0.061), skin, 1, 1.13, S(-0.015)],
+      [S(0.15), S(0.059), skin, 1, 1.12, S(-0.016)],
+      [S(0.26), S(0.041), skin],
       [S(0.33), S(0.037), skin],
       [S(0.3305), S(0.0405), sock],
       [S(0.3385), S(0.041), sock],
@@ -973,15 +976,18 @@ export function buildRacket(colorsIn) {
 // mains and crosses (RACKET.stringBed) as a periodic box-filtered pulse
 // train in the bed's uv (fract + fwidth: the exact share of each pixel a
 // string covers, which tends to FAR_STRINGS.width per axis as the cells
-// shrink: never a moire, never solid), drawn through the screen dither
-// (charShade.js DITHER_GLSL: no blending, no sorting). When the head is
+// shrink: never a moire, never solid), blended (polish pass 3: the screen
+// dither it was cut through read as a checkerboard on the opponent's racket;
+// like the net, src/world/net.js, the material is a transparent one, in one
+// pass, but it writes depth: the frame is drawn first, opaque, and what the
+// strings cover is the opponent, drawn before). When the head is
 // under FAR_STRINGS.px[1] pixels across it blends toward a FAR_STRINGS.fill
 // see-through fill in the strings' colour (all of it under px[0]): at a
 // distance the head reads as its frame around a translucent bed, as on
-// broadcast footage. No texture. (Derivatives outside the branch: uniform
+// broadcast footage; seen along the bed the strings stack up. No texture. (Derivatives outside the branch: uniform
 // control flow.) The human's racket (src/racket/racketModel.js) has real
 // string geometry and is not affected.
-export const FAR_STRINGS = Object.freeze({ width: 0.15, fill: 0.45, px: Object.freeze([32, 64]) });
+export const FAR_STRINGS = Object.freeze({ width: 0.15, fill: 0.3, px: Object.freeze([32, 64]) });
 const FAR_STRINGS_GLSL = /* glsl */ `
 vec2 strG = vStrUv * vec2( ${(RACKET?.stringBed?.mains ?? 16).toFixed(1)}, ${(RACKET?.stringBed?.crosses ?? 19).toFixed(1)} );
 vec2 strF = max( fwidth( strG ), vec2( 1e-4 ) );
@@ -991,8 +997,8 @@ vec2 strC = min( ( tvrStrInt( strG + 0.5 * strF ) - tvrStrInt( strG - 0.5 * strF
 if ( vStr > 0.5 ) {
   float strCov = 1.0 - ( 1.0 - strC.x ) * ( 1.0 - strC.y );
   float strA = mix( ${FAR_STRINGS.fill.toFixed(2)}, strCov, smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
-  diffuseColor.rgb *= 0.94;
-  if ( strA <= tvrDither( gl_FragCoord.xy ) ) discard;
+  diffuseColor.rgb *= 0.8; // light grey, the shade of strings against the light
+  diffuseColor.a = strA;
 }`;
 // the integral of the strings' pulse train (width FAR_STRINGS.width, centred on whole cells)
 const STR_INT_GLSL = /* glsl */ `
@@ -1003,21 +1009,21 @@ vec2 tvrStrInt( vec2 x ) {
 }`;
 
 // The far racket's one material: Lambert with vertex colours for the frame;
-// the string vertices (aStr = 1) are the analytic grid above, cut through
-// the dither (FAR_STRINGS) and not lit.
+// the string vertices (aStr = 1) are the analytic grid above, blended by its
+// cover and not lit.
 function racketMaterial() {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', 'attribute float aStr;\nvarying float vStr;\nvarying vec2 vStrUv;\n#include <common>')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvStr = aStr;\n\tvStrUv = uv;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', 'varying float vStr;\nvarying vec2 vStrUv;\n#include <common>\n' + DITHER_GLSL + STR_INT_GLSL)
+      .replace('#include <common>', 'varying float vStr;\nvarying vec2 vStrUv;\n#include <common>\n' + STR_INT_GLSL)
       .replace('#include <map_fragment>', FAR_STRINGS_GLSL)
-      .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) outgoingLight = diffuseColor.rgb;\n\t#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) {\n\t\toutgoingLight = diffuseColor.rgb;\n\t\tdiffuseColor.a = 1.0 - pow( 1.0 - diffuseColor.a, 1.0 / max( abs( dot( normalize( vViewPosition ), normal ) ), 0.3 ) );\n\t}\n\t#include <opaque_fragment>');
     addCharShade(shader); // (round 8: the session's shade)
   };
-  mat.customProgramCacheKey = () => 'far-racket-v4';
+  mat.customProgramCacheKey = () => 'far-racket-v5';
   return mat;
 }
 

@@ -2259,6 +2259,32 @@ above, this holds). Sheets: `p2a/final/r3/sheet_before_after.png`,
   before this review on the same poses. Triangles at most 15,905 a player; draw
   calls, programs, geometries, textures as before.
 
+### Characters: pass 3 (the blind audit, animation 7.6)
+
+15-minute matches at 90 Hz (pro hard seed 5 / legend clay 11 / legend hard 14 /
+club hard 12); contact stays exact, stroke specs and fingerprints untouched.
+
+- **Trunk hitch on the run**: the lunge was solved every frame for the contact point as
+  seen from the moving body. It is solved for the root as it will be at contact
+  (`predictContact`: velocity, then braking toward the stroke's place), and it moves the
+  chest at most 1.2 m/s against the root (`easeLunge`); the reach lean and the turn after a stroke
+  are eased too. Strokes with a chest speed step over 2 m/s in a frame: 37/53/24/29 -> 0/0/0/0.
+- **Running on the knees**: the pelvis drop is capped by the run's speed (42 cm standing, 10 cm at
+  4 m/s; `RUN_DROP`), the rest is trunk hinge. Knee under 0.22 m for 3+ frames off clay slides:
+  3/3/4/4 -> 0.
+- **Serve**: elbow at contact 114-126 -> 159-162 deg (the contact is planned with the hand's
+  real turn on the handle, `regrip`; the hand holds still on it for the last 45 ms), shoulder line
+  26 -> 45 deg, ball 0.12 -> 0.29 m in front of the pelvis, lower leap; the turn, side bend, knee
+  bend and hips differ a little from serve to serve (`vary`).
+- **Strings**: blended by the grid's cover (`far-racket-v5`), no screen dither; fill 0.30.
+- **Joint pops** (a joint's step changing by more than 7 cm in a frame): 1492/1894/1954/1672 ->
+  ~690/890/900/910. Knees keep their side and turn at 10 rad/s, the free elbow too, the free
+  hand's cup and re-aim at 9 rad/s; the foot leaves the ground softly in a run; the shoulders no longer
+  jump 20 deg as each serve begins (the look was counted twice in the fade).
+- Two-handed backhand elbow at contact 77 -> ~96 deg; shorts one garment with the stripe
+  outside; fuller calves.
+- Test: "pass 3 audit" in test/polish2Characters.test.js.
+
 ## Polish pass 2: feel and sound
 
 After the independent audit (game feel and sound 6.5/10: plausible "pock"

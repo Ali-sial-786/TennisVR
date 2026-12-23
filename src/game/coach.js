@@ -22,6 +22,14 @@
 //           `maxWiden` x the Play style's; closing pass: on Assisted, whose zone
 //           starts small, COACH.full: under 85 %, 0.15 a step, up to 4 x); over `easeAbove` for
 //           `easeBalls` balls in a row, one step back. Never below 1.
+//   tight   (audit pass) the other way for the pull (how far from the strings
+//           a ball may be taken, assist.js contact.snap): while you meet
+//           >= `tight.contact` of the last balls (from `tight.minBalls`) and
+//           the zone is not widened, the limit comes in, `tight.step` of the
+//           way every `tight.every` balls, to `tight.room` x the longest of your
+//           last `tight.n` pulls, at least `tight.snap` m (a player whose
+//           strings are often far off keeps the limit); under that rate it goes back out twice as fast. Never stored: a session starts at
+//           the Play style's own.
 //   pace    on Easy against the Beginner: the feed's (and its serve's) pace
 //           x `pace.min`..1 from the same contact rate and Auto-move's
 //           arrived rate (a struggling player gets a slower ball), and from
@@ -122,6 +130,7 @@ export const COACH = Object.freeze({
   // (closing pass) on Assisted the zone starts small (assist.js ASSISTED_CONTACT, about the old
   // sweep's reach) and grows for a struggler, faster and further: up to `maxWiden` x, `widenStep` a step
   full: Object.freeze({ widenStep: 0.15, maxWiden: 4, widenBelow: 0.85, easeAbove: 0.95 }),
+  tight: Object.freeze({ contact: 0.95, minBalls: 10, every: 2, step: 0.125, snap: 0.6, n: 12, room: 1.15 }), // (audit pass: see the header)
   // k = 1 - (1 - min) x the struggle: the worst of (from - contact or arrived rate) / span, and of
   // (|timing bias| - biasFrom) / biasSpan (a bias the window's shift cannot take up: a slower ball is more time to be late in)
   pace: { min: 0.8, from: 0.9, span: 0.3, biasFrom: 0.1, biasSpan: 0.15, rate: 0.02 },
@@ -136,6 +145,7 @@ export const COACH = Object.freeze({
   matchPoints: 7, // (round 9) at a match's end, from this many points (a first tiebreak: 7 or more; it never had 30)
   up: { won: 0.65, contact: 0.9 }, // (round 9: was 0.7)
   down: { won: 0.3, contact: 0.95 }, // (round 9: was 0.2 / 0.6: a player losing 7 points in 10 wants help unless it returns nearly every ball)
+  quick: Object.freeze({ points: 7, of: 8 }), // (audit pass) after any game (or at the end) once you took all of the last 7, or 7 of the last 8: ready for more
   downEarly: 12, // (closing pass) on Assisted, "Want more help? Try Easy" after any game from this many points (not 30)
   decay: 0.3, // of the way back to neutral, each new session
   version: 2,
@@ -197,6 +207,7 @@ export class Coach {
     this._err = new Float64Array(C.biasN);
     this._peak = new Float64Array(C.biasN); // (polish pass 2) each swing's peak head speed (m/s; NaN: not known)
     this._sort = new Float64Array(C.biasN);
+    this._pulls = new Float64Array(C.tight.n);
     this._hit = new Uint8Array(C.contactN);
     this._pw = new Uint8Array(C.points); // points: won
     this._pb = new Uint16Array(C.points); // ... opponent balls played in it
@@ -248,6 +259,10 @@ export class Coach {
     this.bias = 0; // s, + = late (the estimate)
     this.shift = 0; // s, the window's centre now (+ = later)
     this.widen = 1;
+    this.tight = 0; // (audit pass) 0 .. 1: the pull limit in from the Play style's to COACH.tight.snap
+    this._sinceTight = 0;
+    this._nPull = 0;
+    this._iPull = 0;
     this.pace = 1;
     this.serveLevel = 0;
     this._unhit = 0;
@@ -435,6 +450,15 @@ export class Coach {
         this.version++;
       }
     } else this._goodRun = 0;
+    // (audit pass) the pull's limit: in while nearly every ball is met, back out when not
+    const G = C.tight;
+    const t0 = this.tight;
+    if (rate < G.contact - 1e-9 || this.widen > 1 + 1e-9) this.tight = Math.max(0, this.tight - 2 * G.step);
+    else if (this._nBall >= G.minBalls && this.tight < 1 && ++this._sinceTight >= G.every) {
+      this._sinceTight = 0;
+      this.tight = Math.min(1, this.tight + G.step);
+    }
+    if (this.tight !== t0) this.version++;
     // the pace (read by the game only where it applies)
     const P = C.pace;
     // (Auto-move's arrived rate counts only while the contact suffers too: a player who walks
@@ -445,6 +469,25 @@ export class Coach {
     const struggle = Math.max(clamp((P.from - worst) / P.span, 0, 1), clamp((tb - P.biasFrom) / P.biasSpan, 0, 1));
     const k = 1 - (1 - P.min) * struggle;
     this.pace += clamp(k - this.pace, -P.rate, P.rate);
+  }
+
+  // (audit pass) How far (m) the strings were from a ball you met (assist.js contact.snap): the last tight.n.
+  notePull(m) {
+    if (!(m >= 0)) return;
+    const G = COACH.tight;
+    this._pulls[this._iPull] = m;
+    this._iPull = (this._iPull + 1) % G.n;
+    if (this._nPull < G.n) this._nPull++;
+    if (this.tight > 0) this.version++;
+  }
+
+  // The least the pull's limit may come in to now.
+  _pullFloor(snap) {
+    const G = COACH.tight;
+    if (this._nPull < G.n) return snap;
+    let m = G.snap;
+    for (let i = 0; i < G.n; i++) if (this._pulls[i] * G.room > m) m = this._pulls[i] * G.room;
+    return m < snap ? m : snap;
   }
 
   // Auto-move's running totals (HumanShell: carries that arrived before the ball, and late ones).
@@ -587,6 +630,15 @@ export class Coach {
     if (this.edge !== old) this.version++;
   }
 
+  // (audit pass) The last points all but one yours (COACH.quick)?
+  _dominant() {
+    const Q = COACH.quick;
+    const n = Math.min(this._nPt, Q.of);
+    let won = 0;
+    for (let k = 1; k <= n; k++) won += this._pw[(this._iPt - k + COACH.points) % COACH.points];
+    return won >= Q.points;
+  }
+
   // After a game: a suggestion to move up or down, once a session each, or
   // null. ctx: {style, difficulty, matchOver} (matchOver: that game ended the
   // match, and the menu's first page offers the next opponent; mid-match the
@@ -602,7 +654,8 @@ export class Coach {
     const need = ctx.matchOver ? C.matchPoints : C.points;
     // (closing pass) on Assisted "back to Easy" may come after any game from downEarly points
     const needDown = ctx.style === 'full' && !ctx.matchOver ? Math.min(need, C.downEarly) : need;
-    if (this._nPt < Math.min(need, needDown)) return null;
+    const quick = this._dominant();
+    if (this._nPt < Math.min(need, needDown) && !quick) return null;
     let won = 0;
     let balls = 0;
     let hits = 0;
@@ -615,7 +668,7 @@ export class Coach {
     const c = balls > 0 ? hits / balls : 1;
     const style = ctx.style;
     const shown = (s) => !(ctx.tournament && s.difficulty && !(s.dir === 'up' && ctx.nextEvent));
-    if (this._nPt >= need && !this.suggested.up && w >= C.up.won && c >= C.up.contact) {
+    if ((quick || (this._nPt >= need && w >= C.up.won)) && !this.suggested.up && c >= C.up.contact) {
       const i = COACH_STYLES.indexOf(style);
       const L = LEVELS.indexOf(ctx.difficulty);
       let s = null;
@@ -639,7 +692,7 @@ export class Coach {
         return s;
       }
     }
-    if (!this.suggested.down && w < C.down.won && c < C.down.contact) {
+    if (this._nPt >= Math.min(need, needDown) && !this.suggested.down && w < C.down.won && c < C.down.contact) {
       const i = COACH_STYLES.indexOf(style);
       const L = LEVELS.indexOf(ctx.difficulty);
       let s = null;
@@ -685,6 +738,7 @@ export class Coach {
     c.handR = base.handR * w;
     c.armR = base.armR * w;
     c.window = base.window * w;
+    if (base.snap > 0) c.snap = base.snap + (this._pullFloor(base.snap) - base.snap) * this.tight; // (audit pass)
     c.centre = -this.shift; // easyHit: the ball's time offset at the centre (a late swing meets the ball's past)
     // the assisted sweep (Assisted): a bigger ball and near-miss band, and the
     // contact-time window stretched toward the bias

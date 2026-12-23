@@ -70,6 +70,7 @@ export class SessionStats {
     this.cpuFrames = 0;
     this.tier = ''; // the graphics tiers of this session (main.js)
     this.startTier = ''; // the first one's label
+    this.notPixels = false; // (perf pass 3) the governor tried a smaller picture and it changed nothing (main.js)
     this.changes = []; // 'view 90 % 3:12', 'Balanced 4:05' (the first and the latest)
     this._int.fill(0);
     this.intFrames = 0;
@@ -119,7 +120,8 @@ export class SessionStats {
 
   // What the frames did (the GRAPHICS line): nulls before any was counted.
   // {fps, onTime (%), worst (ms: 1 % of the frames took this long or longer), longest (ms),
-  //  limit: 'none' (under 1 % late) | 'GPU' | 'CPU' | null}
+  //  limit: 'none' (under 1 % late) | 'GPU' | 'CPU' | 'notPixels' (not the JS, and a smaller picture did
+  //  not help: draw calls, the browser, the system) | null}
   frameFacts() {
     const n = this.intFrames;
     if (!n) return { fps: null, onTime: null, worst: null, longest: null, limit: null };
@@ -134,7 +136,7 @@ export class SessionStats {
       onTime: (100 * (n - this.intLate)) / n,
       worst: Math.min(this.longestMs, (i + 1) * INT_BIN),
       longest: this.longestMs,
-      limit: this.intLate < 0.01 * n ? 'none' : this.intLateCpu > 0.5 * this.intLate ? 'CPU' : 'GPU',
+      limit: this.intLate < 0.01 * n ? 'none' : this.intLateCpu > 0.5 * this.intLate ? 'CPU' : this.notPixels ? 'notPixels' : 'GPU',
     };
   }
 

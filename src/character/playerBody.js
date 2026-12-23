@@ -239,7 +239,9 @@ function slerpRacket(out, a, b, ref) {
 // weight W1[0], round the front of the trunk axis `c`: on a straight line from
 // the off side to a hand pumping behind the hitting hip the racket went
 // through the body (~10 cm deep on most forehands hit on the move).
-function gripRound(out, a, b, c) {
+// (last: that angle last frame; a hand that swings across the back meanwhile
+// carries on instead of coming round the front in a frame)
+function gripRound(out, a, b, c, last) {
   const t = W1[0];
   const ax = a.x - c.x;
   const az = a.z - c.z;
@@ -247,7 +249,12 @@ function gripRound(out, a, b, c) {
   const bz = b.z - c.z;
   const ra = Math.sqrt(ax * ax + az * az);
   const r = ra + (Math.sqrt(bx * bx + bz * bz) - ra) * t;
-  const ha = Math.atan2(ax, az); // 0 in front, +-pi behind: never crossed
+  let ha = Math.atan2(ax, az); // 0 in front, +-pi behind: never crossed
+  if (last[0] < 9) {
+    if (ha - last[0] > Math.PI) ha -= 2 * Math.PI;
+    else if (last[0] - ha > Math.PI) ha += 2 * Math.PI;
+  }
+  last[0] = ha;
   const h = ha + (Math.atan2(bx, bz) - ha) * t;
   out.x = c.x + r * Math.sin(h);
   out.z = c.z + r * Math.cos(h);
@@ -269,8 +276,9 @@ const SLIDE_IN = 0.12;
 const SLIDE_OUT = 0.25;
 const SLIDE_MIN = 0.3;
 const BRAKE_DIP = 0.06; // m the hips sink as a run is checked
+const FIX_RATE = 2.4; // rad/s each of the spine's two joints
 const FIX_LEAN = 0.68; // rad: most the trunk leans out for a ball beyond the arm (reachFixup)
-const LEAP_VMAX = 2.4; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
+const LEAP_VMAX = 2.9; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 // The take-back (polish pass 2). Before PURSUE.window s from contact the
 // racket follows the stroke's take-back no faster than PURSUE.vmax m/s at
 // its head (body space): a stroke started late, its windup squeezed into
@@ -343,6 +351,12 @@ export class PlayerBody {
     // stroke release (see update): s into it, -1 none; the last stroke's
     // inputs, played on by the body alone
     this.relT = -1;
+    this.fixP = 0; // the reach fix-up's lean now (reachFixup)
+    this.fixB = 0;
+    this.relAng = new Float64Array(1); // gripRound's angle last frame (9: none)
+    this.lookAdd = new Float64Array(3); // what the look added to the trunk's pose (updateLook)
+    this.fixVP = 0; // ... and its last step
+    this.fixVB = 0;
     this.relStroke = { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(0, 0, 1), topspin: 0, power: 0 };
     this.relParams = new PoseParams();
     // clay slide: on, weight of its stance (0..1), travel direction (body
@@ -526,7 +540,9 @@ export class PlayerBody {
       // rather than snapping round at the brain's 8 rad/s; in play it keeps
       // up with the brain
       const act = pose.action;
-      const relaxed = !this.strokeOn && (act === 'walk' || act === 'idle' || act === 'celebrate' || act === 'dejected' || act === 'serve');
+      // (nor out of a stroke's finish: a server lands half a metre in front of
+      // the feet's place, and the turn at 14 rad/s threw the chest sideways)
+      const relaxed = !(this.strokeOn && pose.stroke) && (this.strokeOn || this.relT >= 0 || act === 'walk' || act === 'idle' || act === 'celebrate' || act === 'dejected' || act === 'serve');
       const rate = this.strokeOn ? 10 : relaxed ? 4.5 : 14;
       const lim = rate * dt;
       const step = relaxed ? dy * (1 - Math.exp(-9 * dt)) : dy;
@@ -565,6 +581,7 @@ export class PlayerBody {
         // held finish to the ready pose, nearly half a turn apart: the
         // short way round flips as the base pose moves.
         this.relT = 0;
+        this.relAng[0] = 9;
       } else {
         L.active = false;
         this.startFade(STROKE_RELEASE);
@@ -600,6 +617,7 @@ export class PlayerBody {
     L.acc.copy(B.acc);
     if (this.strokeOn) {
       L.dt = dt;
+      L.handTurn = this.solver.psi[0];
       L.update(s, f, this.stepper);
       target = L.params;
       this.strokeW = Math.min(1, this.strokeW + dt / 0.15);
@@ -626,7 +644,7 @@ export class PlayerBody {
           // last frame (base and clip can be ~half a turn apart while the
           // base pose moves: the short way round would flip)
           W1[0] = w;
-          gripRound(R.racketPos, B.params.racketPos, L.params.racketPos, R.pelvis);
+          gripRound(R.racketPos, B.params.racketPos, L.params.racketPos, R.pelvis, this.relAng);
           slerpRacket(R.racketQuat, B.params.racketQuat, L.params.racketQuat, this.out.racketQuat);
           slerpNear(R.gripQuat, B.params.gripQuat, L.params.gripQuat, this.out.gripQuat);
           slerpNear(R.offHandQuat, B.params.offHandQuat, L.params.offHandQuat, this.out.offHandQuat);
@@ -737,6 +755,7 @@ export class PlayerBody {
     S.preparePelvis(this.out, this.stepper.out[0], this.stepper.out[1], this.stepper.support, jumped);
     S.prepared = true;
     if (this.strokeOn) this.reachFixup();
+    else this.fixP = this.fixB = this.fixVP = this.fixVB = 0;
 
     // --- head look-at (body space, relative to the chest)
     this.updateLook(pose);
@@ -837,6 +856,8 @@ export class PlayerBody {
     w[2] = (1 - on) * F.cup * (1 - F.fist);
     w[1] = Math.max(0, 1 - w[0] - w[2]);
     this.solver.offCup = F.cup * (1 - F.fist);
+    this.solver.gripHeld = this.strokeOn && this.stroke.type === 'serve' && this.stroke.tau > -0.045 && this.stroke.tau < 0.03;
+    this.solver.swinging = this.strokeOn && this.stroke.tau > -0.6 && this.stroke.tau < 0.45;
   }
 
   // Blends the hand vertices (only when a weight changed).
@@ -891,6 +912,12 @@ export class PlayerBody {
   // startFade with the duration in N[0]
   startFadeN() {
     this.from.copy(this.out);
+    // (without what is added to every frame's pose after the blend: it was
+    // counted twice, and the shoulders jumped 20 deg as each serve began)
+    this.from.pelvisYaw -= this.lookAdd[0];
+    this.from.spineYaw -= this.lookAdd[1];
+    this.from.chestYaw -= this.lookAdd[2];
+    this.from.pelvis.y += BRAKE_DIP * this.brakeW;
     this.fade = 0;
     this.fadeDur = Math.max(0.03, N[0]);
   }
@@ -945,8 +972,12 @@ export class PlayerBody {
     const L = this.stroke;
     strokeWindow(L, W_FIX);
     const w = N[3];
-    if (w <= 0) return;
+    if (w <= 0 && this.fixP === 0 && this.fixB === 0) return;
     const p = this.out;
+    const p0 = p.spinePitch;
+    const p1 = p.chestPitch;
+    const b0 = p.spineBend;
+    const b1 = p.chestBend;
     // (the pelvis sits where preparePelvis put it this frame)
     const drop = p.pelvis.y - this.solver.pelvisY;
     // (with the solver's current regrip about the handle)
@@ -956,7 +987,7 @@ export class PlayerBody {
     _wr.subVectors(p.racketPos, _wr); // wrist target
     const reach = (DIM.upperArm + DIM.forearm) * 0.994;
     let total = 0;
-    for (let it = 0; it < 5 && total < FIX_LEAN; it++) {
+    for (let it = 0; it < 5 && w > 0 && total < FIX_LEAN; it++) {
       quatPelvis(p, _qp);
       p.pelvis.y -= drop;
       shoulderOf(p, 1, _sh);
@@ -986,6 +1017,34 @@ export class PlayerBody {
       p.spineBend += db * 0.5;
       p.chestBend += db * 0.5;
     }
+    // the lean comes and goes at FIX_RATE, except that it is all there at
+    // contact (polish pass 3: it came in one frame and threw the chest)
+    let tp = p.spinePitch - p0;
+    let tb = p.spineBend - b0;
+    const ep = tp - this.fixP;
+    const eb = tb - this.fixB;
+    const e = Math.sqrt(ep * ep + eb * eb);
+    let m = FIX_RATE * this.dt;
+    // (more of it, that is: what is not needed any more can go in its own time)
+    const more = L.tau <= 0 && L.tau > -0.13 && tp * tp + tb * tb > this.fixP * this.fixP + this.fixB * this.fixB;
+    if (more) m = Math.max(m, (e * this.dt) / Math.max(-L.tau, this.dt));
+    if (e > m && this.dt > 0) {
+      tp = this.fixP + (ep * m) / e;
+      tb = this.fixB + (eb * m) / e;
+    }
+    if (!more && w > 0) {
+      // (... and runs out rather than stopping dead)
+      tp += 0.4 * (this.fixVP - (tp - this.fixP));
+      tb += 0.4 * (this.fixVB - (tb - this.fixB));
+    }
+    this.fixVP = tp - this.fixP;
+    this.fixVB = tb - this.fixB;
+    this.fixP = tp;
+    this.fixB = tb;
+    p.spinePitch = p0 + tp;
+    p.chestPitch = p1 + tp;
+    p.spineBend = b0 + tb;
+    p.chestBend = b1 + tb;
   }
 
   updateLook(pose) {
@@ -1061,6 +1120,8 @@ export class PlayerBody {
     // the trunk's share of the look: the hips take 40 %, the waist the rest
     // within its range (hip-shoulder separation at most TORSO_SEP)
     const ty = this.torsoYaw;
+    const la = this.lookAdd;
+    la[0] = la[1] = la[2] = 0;
     if (ty > 1e-4 || ty < -1e-4) {
       const o = this.out;
       const sep = o.spineYaw + o.chestYaw;
@@ -1068,9 +1129,12 @@ export class PlayerBody {
       const hi = TORSO_SEP - sep;
       const lo = -TORSO_SEP - sep;
       add = add > hi ? (hi > 0 ? hi : 0) : add < lo ? (lo < 0 ? lo : 0) : add;
-      o.pelvisYaw += ty - add;
-      o.spineYaw += 0.45 * add;
-      o.chestYaw += 0.55 * add;
+      la[0] = ty - add;
+      la[1] = 0.45 * add;
+      la[2] = 0.55 * add;
+      o.pelvisYaw += la[0];
+      o.spineYaw += la[1];
+      o.chestYaw += la[2];
     }
   }
 

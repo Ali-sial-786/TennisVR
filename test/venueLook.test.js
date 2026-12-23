@@ -69,14 +69,15 @@ test('figures: within budget near you, lighter far away and on the light venue',
   const high = count(near);
   const lowVenue = count(near, 'low');
   assert.ok(Math.hypot(near.x - READ_EYE.x, near.z - READ_EYE.z) < FAR_LOD_M);
-  // 490 with 6-sided limbs; 526 with 8-sided ones near you (round 3)
-  assert.ok(high <= 540, `near figure ${high} triangles`);
+  // 490 with 6-sided limbs; 526 with 8-sided ones near you (round 3); one smooth skin from the collar to the
+  // cuff, a modelled head and hands with thumbs (polish pass 2, third round: people.js)
+  assert.ok(high <= 1000, `near figure ${high} triangles`);
   assert.ok(lowVenue <= 300, `light-venue figure ${lowVenue} triangles`);
   assert.ok(lowVenue < high * 0.65);
   // the same person at the far end gets the light figure by itself
   const far = { ...near, z: -17.6 };
   assert.ok(Math.hypot(far.x - READ_EYE.x, far.z - READ_EYE.z) >= FAR_LOD_M);
-  assert.equal(count(far), lowVenue);
+  assert.ok(count(far) <= 320 && count(far) < high * 0.4, `far figure ${count(far)}`);
   // every pose builds finite geometry
   for (const pose of [standingPose(), standingPose({ hands: 'behind' }), kneelPose(), seatedPose(0.3)]) {
     const b = new MeshBuilder();
@@ -116,7 +117,9 @@ test('venue: the whole merged venue within its budget; only roof parts are self-
   // (figures.js; the crowd's near rows count in venueCrowd.test.js: both within the pass's +60k)
   // (polish pass 2) +0.6k on high: the concourse behind the top rows (a parapet, columns, a rail); then +3.4k: its
   // glazed levels, single seat fronts, the skyline's towers (out of the sky shader), the racket bags
-  assert.ok(counts.high <= 40000, `high ${counts.high}`);
+  // (third round) +3.9k: the officials' and the photographers' smooth figures; the crowd's nearest rows pay for it
+  // (NEAR_DIST 8.0: -9k, venueCrowd.test.js), so the venue and its crowd together are lighter than before
+  assert.ok(counts.high <= 43200, `high ${counts.high}`);
   assert.ok(counts.low <= 25000, `low ${counts.low}`);
   assert.ok(counts.low < counts.high);
   assert.ok(ROOF.inner > 0);

@@ -442,6 +442,10 @@ export class Presenter {
     this.drillObjects = [this.machine, this.targets.mesh, this.counter.mesh, ...this.ceremony.objects, this.shadows.mesh, this.impactFx.mesh];
     // (round 9) the graphics tier's extras (perfGovernor.js TIER_FX), changed between points (setTierFx)
     this.tierFx = { racketShadow: true, confetti: 1, impactFx: 1 };
+    this.halfRate = false; // the light path's half rate (update)
+    this._halfOdd = false;
+    this._farDt = 0; // s of the far body's and the officials' frames not drawn yet
+    this._offDt = 0;
     this._fxPending = null;
     this.drillRounds = 0;
     this.practiseFirst = false; // (round 8 integration, main.js) the ball machine after the lesson: its card offers the match
@@ -701,7 +705,14 @@ export class Presenter {
     this.feel.f[FEEL_SLOTS.dt] = dt < FEEL.maxDt ? dt : FEEL.maxDt; // (Easy's contact feel: this frame's step, clamped as the game's: the hit frame, the drawn ball)
     this.hitFlash.update(dt);
     this.impactFx.update(dt);
-    this.world.officials?.update(dt, game); // (round 9: reads this frame's events, so before _events)
+    // (perf pass 3) the light path (src/app/lightPath.js): the far player's body and the officials every other
+    // frame, with the time of both; every frame while that body plays a stroke or holds the ball
+    this._halfOdd = !this._halfOdd;
+    this._offDt += dt;
+    if (!this.halfRate || this._halfOdd || game.events.length > 0) {
+      this.world.officials?.update(this._offDt, game); // (round 9: reads this frame's events, so before _events)
+      this._offDt = 0;
+    }
     this._events(game);
     this._practiceSnapshot(game);
     this._haptics();
@@ -718,8 +729,13 @@ export class Presenter {
     this._ceremonyFrame(dt);
     // bodies first: the held ball sits in their hands
     if (this.farBody.group.visible) {
-      this.farBody.update(dt, game.far.pose);
-      this._sunShadow(this.farBody);
+      const fp = game.far.pose;
+      this._farDt += dt;
+      if (!this.halfRate || !this._halfOdd || fp.stroke || fp.ballInHand) {
+        this.farBody.update(this._farDt, fp);
+        this._sunShadow(this.farBody);
+        this._farDt = 0;
+      }
     }
     if (!game.nearIsHuman) {
       this.nearBody.update(dt, game.nearAI.pose);
@@ -1405,9 +1421,10 @@ export class Presenter {
             const big = game.mode === 'match' && !!sc && !!(sc.matchPointFor || sc.setPointFor);
             this.audio?.hush(14, big);
             this.crowd.serve();
+            this.world.cheer(0); // (the applause settles)
           } else if (e.kind !== 'none') {
             this._crowdReact(game, e);
-            this.world.cheer(e.level ?? 0.5);
+            if (e.kind !== 'groan' && e.kind !== 'gasp') this.world.cheer(e.level ?? 0.5); // (nobody claps a double fault)
           }
           break;
         default:

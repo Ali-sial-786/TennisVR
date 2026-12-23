@@ -189,9 +189,10 @@ export const ASSIST = deepFreeze({
       margin: 0.9, // landing at least this far inside the singles sidelines
       depth: [6.0, 2.6], // landing m inside the far baseline, gentle .. hard swing
       swing: [3, 16], // head speed (m/s) mapped onto that range
-      pace: [13, 30], // ball speed floor (a push still lands in) .. cap (108 km/h)
-      paceBase: 8, // ball speed = paceBase + paceGain x head speed, clamped to `pace`
+      pace: [13, 42], // ball speed floor (a push still lands in) .. cap
+      paceBase: 8, // ball speed = paceBase + paceGain x head speed, clamped to `pace` ...
       paceGain: 1.25,
+      knee: { from: 16, add: 14, span: 18, top: 3800, depth: 2.0, minClear: 0.35 }, // ... and past a hard swing a soft knee (swingPace; audit pass: it stood at 108 km/h)
       minClear: 0.55, // net clearance of the assisted ball ...
       maxClear: 2.4, // ... and no moonballs
       topspin: [700, 2400], // a low-to-high swing's topspin range
@@ -251,9 +252,9 @@ export const ASSIST = deepFreeze({
     cue: true, // (closing pass) the "swing now" cue on the ball, as on Easy (presenter)
   },
   light: {
-    contact: { ballScale: 1.8, grow: 0.07, growAcross: 0.07, plane: 0.08, minSpeed: 1.5, frame: 'rim', pull: 1, maxR: 0.92, lookBack: 0.02, lookAhead: 0.01, maxJump: 0.18 }, // frame touches and near misses: a hit near the rim
+    contact: { ballScale: 2, grow: 0.09, growAcross: 0.1, plane: 0.08, minSpeed: 1.5, frame: 'rim', pull: 1, maxR: 0.92, lookBack: 0.045, lookAhead: 0.035, maxJump: 0.3 }, // frame touches and near misses: a hit near the rim (audit pass: the window was 20 + 10 ms, the jump 0.18 m: a club player won 12 % against the Beginner)
     aim: {
-      strength: 0.4,
+      strength: 0.6, // (audit pass: was 0.4)
       margin: 0.6,
       depth: [5.0, 2.2],
       swing: [3, 18],
@@ -266,13 +267,13 @@ export const ASSIST = deepFreeze({
       slice: [-1600, -300],
       flat: 250,
       check: 8, // a block or a push is solved again if it would miss ...
-      wild: 0.65, // ... a faster swing gets one blend this strong, then it is what it is
+      wild: 0.76, // ... a faster swing gets one blend this strong, then it is what it is
     },
     volley: { depth: [3.6, 2.2], keep: 0.6, pace: [13, 32], minClear: 0.25, maxClear: 1.5, spin: [-1100, 700] },
     smash: { minY: 1.95, minSwing: 7, depth: [4.0, 2.0], pace: [18, 42], paceBase: 6, paceGain: 1.7, minClear: 0.12, maxClear: 1.2, topspin: 300 },
-    serve: { strength: 0.5, margin: 0.35, depth: [2.0, 0.8], swing: [3, 24], pace: [15, 41.7], paceBase: 5, paceGain: 1.6, minClear: 0.15, maxClear: 2.6, topspin: 700, check: 10, wild: 0.8 },
+    serve: { strength: 0.65, margin: 0.35, depth: [2.0, 0.8], swing: [3, 24], pace: [15, 41.7], paceBase: 5, paceGain: 1.6, minClear: 0.15, maxClear: 2.6, topspin: 700, check: 12, wild: 0.85 },
     // the second serve: a safer blend (a real second serve trades pace for spin and margin)
-    second: { strength: 0.8, margin: 0.5, check: 24, wild: 0.95 },
+    second: { strength: 0.9, margin: 0.5, check: 24, wild: 0.97 },
     toss: 'assist', // serveToss.assistToss
     feed: true,
     ring: true,
@@ -289,9 +290,15 @@ export const ASSIST = deepFreeze({
       margin: 0.9, // landing at least this far inside the singles sidelines
       depth: [4.0, 2.0], // landing m inside the far baseline: always past the service line
       swing: [2, 12], // head speed (m/s) mapped onto that range
-      pace: [18, 31], // a push still clears the net and lands deep (65 km/h) .. 112 km/h
+      pace: [18, 46], // a push still clears the net and lands deep (65 km/h); the top is the knee's
       paceBase: 11,
       paceGain: 1.9,
+      // (audit pass) a harder swing is a harder ball all the way: from `from` m/s of head speed the pace
+      // goes on by up to `add` m/s more, ~1 m/s a m/s at first, tapering (swingPace: 20 m/s of head 128
+      // km/h, 30 143, 40 152; it stood at ~98 from 10 m/s on). It lands in by topspin, not by less pace: a ball that
+      // would clip the net gets more of it, up to `top` rpm; it goes deeper (`depth` m inside the
+      // baseline) and lower over the net (`minClear`)
+      knee: { from: 8, add: 20, span: 20, top: 4200, depth: 1.4, minClear: 0.4 },
       minClear: 0.8, // safely over the net ...
       maxClear: 2.6,
       topspin: [800, 2200],
@@ -305,16 +312,17 @@ export const ASSIST = deepFreeze({
       // opponent (`open` m from the middle on the side it is not on; the middle when it is there)
       bunt: { depth: 3.6, pace: 19, minClear: 0.9, open: 2.4 },
     },
-    volley: { depth: [3.4, 2.2], keep: 0.6, pace: [15, 28], minClear: 0.45, maxClear: 1.5, spin: [-800, 500] },
-    smash: { minY: 1.95, minSwing: 6, depth: [4.0, 2.4], pace: [18, 36], paceBase: 6, paceGain: 1.6, minClear: 0.3, maxClear: 1.2, topspin: 400 },
+    volley: { depth: [3.4, 2.2], keep: 0.6, pace: [15, 32], minClear: 0.45, maxClear: 1.5, spin: [-800, 500] },
+    smash: { minY: 1.95, minSwing: 6, depth: [4.0, 2.4], pace: [18, 46], paceBase: 6, paceGain: 1.6, minClear: 0.3, maxClear: 1.2, topspin: 400 },
     serve: {
       strength: 1,
       margin: 0.6, // well inside the box's lines
       depth: [2.2, 1.1], // landing m inside the service line, gentle .. hard
       swing: [2, 14],
-      pace: [17, 36], // a tap still reaches the box .. 130 km/h
+      pace: [17, 53], // a tap still reaches the box .. ~185 km/h (a 45 m/s head)
       paceBase: 7,
       paceGain: 1.8,
+      knee: { from: 16, add: 18, span: 15, top: 2600, depth: 0.7, minClear: 0.15 }, // (audit pass: it stood at 130 km/h from 16 m/s on)
       minClear: 0.3,
       maxClear: 2.6,
       topspin: 1000,
@@ -370,6 +378,9 @@ export function assistLevel(x) {
 }
 
 // The table of a level, or null for 'off'.
+// (audit pass) Simulation's optional serve help (settings serveHelp): Light's, for your own toss only.
+export const SERVE_HELP = deepFreeze({ contact: ASSIST.light.contact, serve: ASSIST.light.serve, second: ASSIST.light.second, toss: 'assist', feed: false, ring: false, zone: false });
+
 export function assistConfig(level) {
   return ASSIST[assistLevel(level)] || null;
 }
@@ -437,6 +448,17 @@ const _fl = {};
 const _target = new THREE.Vector3();
 const _dir = { x: 0, z: -1 };
 const ZERO3 = new THREE.Vector3();
+
+// Ball speed (m/s) for a head speed hs (m/s) on aim or serve table A: paceBase
+// + paceGain x hs up to the knee, then a soft one (A.knee: `add` m/s more at
+// most, 1 / e of it still to come `span` m/s later): never a flat top.
+export function swingPace(A, hs) {
+  const K = A.knee;
+  if (!K || hs <= K.from) return A.paceBase + A.paceGain * hs;
+  return A.paceBase + A.paceGain * K.from + K.add * (1 - Math.exp((K.from - hs) / K.span));
+}
+// How far past the knee (0 .. 1, at 2 spans): the depth, the spin and the clearance follow it.
+const pastKnee = (A, hs) => (A.knee && hs > A.knee.from ? Math.min(1, (hs - A.knee.from) / (1.5 * A.knee.span)) : 0);
 
 // The player's horizontal intent (unit x, z): for a clean strings hit the
 // way the physical shot goes (toward where it would land, when that is over
@@ -560,6 +582,80 @@ export function solveAssisted(from, target, speed, top, minClear, maxClear, quic
   );
 }
 
+// The topspin (rpm, from `top` up to `most`) with which a ball of `speed`
+// clears the net by minClear on its way to `target`: a hard ball dips in, it
+// is not slowed down.
+function spinForPace(from, target, speed, top, most, minClear) {
+  for (let k = 0; k < 4 && top < most; k++) {
+    const r = solveShot({ from, target, speed, topspin: radPerSec(top), sidespin: 0, loft: 'low', fine: false });
+    if (!r || r.netClearance >= minClear) return top; // (null: out of range at that pace, no more spin will help)
+    top = Math.min(most, top + Math.max(300, (minClear - r.netClearance) * 2500));
+  }
+  return top;
+}
+
+// (audit pass) Your own share of the shot on Easy: from the first match on, a
+// good contact (the ball met near the strings, `snap` m from them, a real
+// swing, `head` m/s and faster) turns the assisted ball by share[0] ..
+// share[1] (the harder the more) of the way to the one your racket really
+// sent: its direction, and its spin; `up` x that of its height (the part that
+// would cost points for a degree of the wrist). The pace is the swing's. A
+// ball that would then miss is solved to land where it was heading, just
+// inside the line; only a really hard swing (`risk` m/s; a novice's never
+// is one) that would land within `miss` m outside goes out: an error of yours.
+export const OWN_SHOT = Object.freeze({ snap: Object.freeze([0.15, 0.35]), head: Object.freeze([8, 16]), share: Object.freeze([0.1, 0.25]), up: 0.35, risk: 15, miss: 0.5, inside: 0.4 });
+export function ownShare(snap, hs) {
+  const O = OWN_SHOT;
+  if (!(hs > O.head[0]) || !(snap < O.snap[1])) return 0;
+  const near = clamp01((O.snap[1] - snap) / (O.snap[1] - O.snap[0]));
+  return near * lerp(O.share[0], O.share[1], clamp01((hs - O.head[0]) / (O.head[1] - O.head[0])));
+}
+
+const _own = new THREE.Vector3();
+const _spin0 = new THREE.Vector3();
+
+// out (a solved launch) turned toward the physical one (Vp, Wp) by `own`.
+function blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear) {
+  const O = OWN_SHOT;
+  const V = out.velocity;
+  const sp = V.length();
+  const ph = Math.sqrt(Vp.x * Vp.x + Vp.z * Vp.z);
+  if (!(Vp.z * zo > 0.5 * ph) || !(ph > 1)) return; // (it did not go forward: nothing to take from it)
+  const va = Math.sqrt(V.x * V.x + V.z * V.z);
+  const yaw = Math.atan2(V.x, V.z * zo);
+  const pitch = Math.atan2(V.y, va);
+  const y2 = yaw + own * (Math.atan2(Vp.x, Vp.z * zo) - yaw);
+  const p2 = pitch + own * O.up * (Math.atan2(Vp.y, ph) - pitch);
+  const c = Math.cos(p2);
+  _own.set(sp * c * Math.sin(y2), sp * Math.sin(p2), zo * sp * c * Math.cos(y2));
+  _spin0.copy(out.spin);
+  out.spin.lerp(Wp, own);
+  const fl = flyFirstBounce(from, _own, out.spin, _fl);
+  const over = fl.landed && fl.netClearance > 0.08 && fl.z * zo > 0.3;
+  if (over) {
+    const past = Math.max(Math.abs(fl.x) - COURT.singlesHalf, fl.z * zo - COURT.halfLength); // m outside the lines (< 0: inside)
+    if (past <= -0.1 || (hs >= O.risk && past > 0.05 && past <= O.miss)) {
+      V.copy(_own);
+      out.own = own;
+      return;
+    }
+  }
+  // it would miss: the same ball, landing where it was heading but inside
+  const M = O.inside;
+  const lx = clamp(over ? fl.x : out.target.x + (y2 - yaw) * 20, -COURT.singlesHalf + M, COURT.singlesHalf - M);
+  const lz = zo * clamp(over ? fl.z * zo : COURT.halfLength - 2.5, COURT.serviceLine, COURT.halfLength - M);
+  _own.set(lx, 0, lz);
+  const sol = solveAssisted(from, _own, sp, radPerSec(top), minClear, maxClear);
+  if (!sol) {
+    out.spin.copy(_spin0); // (the assisted ball as it was)
+    return;
+  }
+  V.copy(sol.velocity);
+  out.spin.copy(sol.spin);
+  out.target.copy(_own);
+  out.own = own;
+}
+
 // Is a first bounce (x, z) inside the far singles court (rally) or the box
 // (serve) with `margin` to spare?
 function landsIn(x, z, zo, box, margin) {
@@ -615,6 +711,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   const shot = serve ? 'serve' : bunt ? 'bunt' : S && from.y >= S.minY && hs >= S.minSwing && Hv.y <= 0.25 * hs ? 'smash' : o.volley && cfg.volley ? 'volley' : 'ground';
   const A = serve ? cfg.serve : cfg.aim;
   const sec = serve && o.serve.second && cfg.second ? cfg.second : null; // the second serve's safety (Light)
+  const own = easy && !serve && !bunt ? o.own || 0 : 0; // (audit pass) your own share of a well-hit ball (ownShare)
   const strength = sec ? sec.strength : A.strength;
   const Vp = o.velocity;
   const Wp = o.spin;
@@ -623,6 +720,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   out.headSpeed = hs;
   out.strength = strength;
   out.checked = false;
+  out.own = 0;
   out.shot = shot;
   out.serveKind = '';
   // (Easy: the open court, away from the opponent: the side it is not on, else cross-court)
@@ -635,16 +733,21 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   // where: the player's heading, as deep as the swing, inside the lines
   const f = clamp01((hs - A.swing[0]) / (A.swing[1] - A.swing[0]));
   // how hard: the swing, between a floor and a cap
-  let speed = clamp(A.paceBase + A.paceGain * hs, A.pace[0], A.pace[1]);
+  let speed = clamp(swingPace(A, hs), A.pace[0], A.pace[1]);
+  const kn = pastKnee(A, hs); // (audit pass) 0 .. 1: how much more than a normal swing
   let depthIn = lerp(A.depth[0], A.depth[1], f);
   let minClear = A.minClear;
+  if (kn > 0) {
+    depthIn = lerp(depthIn, A.knee.depth, kn);
+    minClear = lerp(minClear, A.knee.minClear, kn);
+  }
   let maxClear = A.maxClear;
   let bx = NaN; // (the bunt: its x, away from the opponent)
   const margin = sec ? sec.margin : A.margin;
   if (shot === 'volley') {
     // a block keeps some of the incoming pace, and every volley goes deep
     const V = cfg.volley;
-    speed = clamp(Math.max(A.paceBase + A.paceGain * hs, V.keep * (o.inSpeed || 0)), V.pace[0], V.pace[1]);
+    speed = clamp(Math.max(swingPace(A, hs), V.keep * (o.inSpeed || 0)), V.pace[0], V.pace[1]);
     depthIn = lerp(V.depth[0], V.depth[1], Math.max(f, clamp01((speed - V.pace[0]) / (V.pace[1] - V.pace[0]))));
     minClear = V.minClear;
     maxClear = V.maxClear;
@@ -727,6 +830,11 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     if (shot === 'volley') top = clamp(top, cfg.volley.spin[0], cfg.volley.spin[1]);
   }
 
+  if (kn > 0 && !side && (shot === 'ground' || shot === 'serve') && !pass && top > 0) {
+    // the hard swing's spin: more of it the harder you swing, and as much as keeps its pace in
+    top = Math.max(top, lerp(top, 0.7 * A.knee.top, kn));
+    top = spinForPace(from, _target, speed, top, A.knee.top, minClear);
+  }
   if (pass === 2) top = NET_PLAY.lob.topspin;
   let sol = pass === 2 ? solveShotByClearance({ from, target: _target, clearance: NET_PLAY.lob.clearance, topspin: radPerSec(top), fine: false }) || solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, 0) : solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, radPerSec(side));
   if (!sol && easy) {
@@ -744,6 +852,14 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     return out;
   }
   out.solved = true;
+  if (own > 0 && shot === 'ground' && !pass) {
+    // (the coach's edge, its share inside the same blend: never less yours after a win than before)
+    out.velocity.copy(sol.velocity);
+    out.spin.copy(sol.spin);
+    blendOwn(out, from, Vp, Wp, Math.max(own, 1 - strength), hs, zo, top, minClear, maxClear);
+    out.speed = out.velocity.length();
+    return out;
+  }
   // blend: V = Va + (1 - s)(Vp - Va), the spin likewise
   out.velocity.copy(sol.velocity).lerp(Vp, 1 - strength);
   out.spin.copy(sol.spin).lerp(Wp, 1 - strength);
@@ -776,7 +892,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
 }
 
 export function makeAssistOut() {
-  return { velocity: new THREE.Vector3(), spin: new THREE.Vector3(), target: new THREE.Vector3(), physicalSpeed: 0, speed: 0, headSpeed: 0, strength: 0, solved: false, checked: false, heading: 'none', shot: 'ground', serveKind: '', passing: 0 };
+  return { velocity: new THREE.Vector3(), spin: new THREE.Vector3(), target: new THREE.Vector3(), physicalSpeed: 0, speed: 0, headSpeed: 0, strength: 0, own: 0, solved: false, checked: false, heading: 'none', shot: 'ground', serveKind: '', passing: 0 };
 }
 
 // --------------------------------------------------------------------- toss

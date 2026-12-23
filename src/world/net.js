@@ -1,8 +1,10 @@
 // The net. The mesh is one quad strip whose cords are evaluated analytically
 // in the fragment shader (a box-filtered grid): sharp 3 mm cords at arm's
-// length, a smooth dark veil at 20 m, and no moiré in between. Its alpha goes
-// through alpha-to-coverage (MSAA) — no blending, no sorting, no overdraw
-// cost; without MSAA it falls back to an ordered-dither cut-out.
+// length, and an even dark tint where a cord would be under half a pixel
+// (NET_FADE). It is blended, after everything opaque (the one quad strip, no
+// depth written: what is on the ground in front of it never overlaps it):
+// alpha-to-coverage had four steps of cover to draw a third of a pixel with,
+// and its cords broke into dashes and speckle.
 // The top edge follows netHeightAt(x) exactly (straight from the centre
 // strap to the singles sticks, level out to the posts) because the physics
 // uses that function. Tape, strap, posts and sticks go into the shared
@@ -17,11 +19,15 @@ const CORD = 0.0032; // cord thickness (m)
 const BOTTOM = 0.025; // net hangs just clear of the ground
 const TAPE = NET.tapeWidth;
 
+// how wide a cord is on screen (px, per axis) where the grid is all there, and where it has turned into
+// its even tint: a cord well under a pixel is a row of dashes that crawl (in the headset: whole at 3 m,
+// a faint weave at 5 m, a tint from 8 m)
+export const NET_FADE = Object.freeze({ full: 1.15, even: 0.5 });
+
 const netPars = /* glsl */ `
 varying vec2 vNetUv;
 varying float vFromTop;
 uniform float uCordFrac;
-uniform float uDither;
 float gridCover(vec2 p, float frac) {
   // fraction of the pixel footprint covered by cords (IQ's filtered grid)
   vec2 w = max(abs(dFdx(p)), abs(dFdy(p))) + 1e-5;
@@ -29,11 +35,9 @@ float gridCover(vec2 p, float frac) {
   vec2 a = p + 0.5 * w;
   vec2 b = p - 0.5 * w;
   vec2 i = (floor(a) + min(fract(a) * N, 1.0) - floor(b) - min(fract(b) * N, 1.0)) / (N * w);
-  i = clamp(i, 0.0, 1.0);
+  i = mix(vec2(frac), clamp(i, 0.0, 1.0), smoothstep(${NET_FADE.even.toFixed(2)}, ${NET_FADE.full.toFixed(2)}, uCordFrac / w));
   return 1.0 - (1.0 - i.x) * (1.0 - i.y);
 }
-float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
-float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 `;
 const netFrag = /* glsl */ `
 {
@@ -42,12 +46,7 @@ const netFrag = /* glsl */ `
   float cover = gridCover(vNetUv, frac);
   // looking along the net the cords stack up: thicken with grazing angle
   float ndv = abs(dot(normalize(vViewPosition), normal));
-  cover = 1.0 - pow(1.0 - cover, 1.0 / max(ndv, 0.12));
-  diffuseColor.a = cover;
-  if (uDither > 0.5) {
-    if (cover < bayer4(gl_FragCoord.xy)) discard;
-    diffuseColor.a = 1.0;
-  } else if (cover < 0.03) discard;
+  diffuseColor.a = 1.0 - pow(1.0 - cover, 1.0 / max(ndv, 0.12));
 }
 `;
 
@@ -78,13 +77,11 @@ export function createNetMesh() {
   geo.computeBoundingSphere();
 
   const mat = new THREE.MeshLambertMaterial({ color: 0x101312, side: THREE.DoubleSide });
-  mat.alphaToCoverage = true;
-  const uniforms = { uCordFrac: { value: CORD / CELL }, uDither: { value: 0 } };
-  mat.onBeforeCompile = (shader, renderer) => {
-    // alpha-to-coverage needs MSAA; otherwise use the dithered cut-out
-    const attrs = renderer && renderer.getContext && renderer.getContext().getContextAttributes();
-    const msaa = !attrs || attrs.antialias !== false;
-    uniforms.uDither.value = msaa ? 0 : 1;
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.forceSinglePass = true; // (three draws a two-sided transparent mesh twice otherwise)
+  const uniforms = { uCordFrac: { value: CORD / CELL } };
+  mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 netUv;\nattribute float fromTop;\nvarying vec2 vNetUv;\nvarying float vFromTop;')
@@ -93,7 +90,7 @@ export function createNetMesh() {
       .replace('#include <common>', '#include <common>\n' + netPars)
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n' + netFrag);
   };
-  mat.customProgramCacheKey = () => 'tennis-net-v1';
+  mat.customProgramCacheKey = () => 'tennis-net-v2';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'net';
   mesh.matrixAutoUpdate = false;

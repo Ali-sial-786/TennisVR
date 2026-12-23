@@ -751,7 +751,7 @@ test('G. the venue\'s vertex shader stays within the headset\'s uniform budget (
       rows.push([time, fog, b.total]);
       assert.ok(b.total <= 200, `${time}${fog ? ' + fog' : ''}: ${b.total} vectors`);
       const rig = b.uniforms.filter((u) => /^uRig/.test(u.name));
-      assert.equal(rig.reduce((a, u) => a + u.vectors, 0), 68, 'the four rig arrays');
+      assert.equal(rig.reduce((a, u) => a + u.vectors, 0), 85, 'the five rig arrays');
       assert.ok(b.uniforms.some((u) => u.name === 'modelViewMatrix' && u.vectors === 4), 'three\'s built-ins counted');
     }
   }
@@ -764,7 +764,7 @@ test('G. the venue\'s vertex shader stays within the headset\'s uniform budget (
   assert.ok(m.version > 0, 'needsUpdate: three builds the new program');
   const s = vertexBudget(m, base);
   assert.ok(!s.uniforms.some((u) => /^uRig/.test(u.name)), 'no rig arrays');
-  assert.ok(s.total <= rows[0][2] - 68, `static: ${s.total}`);
+  assert.ok(s.total <= rows[0][2] - 85, `static: ${s.total}`);
   assert.equal(m.userData.setRigStatic(), false, 'once');
 });
 

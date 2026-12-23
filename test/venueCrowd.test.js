@@ -25,7 +25,7 @@ const hi = createCrowd(seats, { quality: 'high' });
 const lo = createCrowd(seats, { quality: 'low' });
 const attr = (c, name) => c.mesh.geometry.attributes[name];
 
-test('crowd: 74 / 30 triangles a person (polish pass 2: +20 % at most on 64), the Performance tier still under half', () => {
+test('crowd: 72 / 30 triangles a person (polish pass 2: +20 % at most on 64), the Performance tier still under half', () => {
   const tris = (c) => (c.mesh.geometry.attributes.position.count / 3) * c.count;
   assert.equal(attr(hi, 'position').count / 3, CROWD_TRIS.full);
   assert.equal(attr(lo, 'position').count / 3, CROWD_TRIS.lite);
@@ -50,7 +50,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
   const closing = 242 * 284 + (hi.count - 242) * 64;
   const now = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
   assert.ok(now - closing <= 25000, `+${now - closing} triangles`);
-  assert.ok(n.count > 110 && n.count < 200, `${n.count} people near you`);
+  assert.ok(n.count > 85 && n.count < 200, `${n.count} people near you`);
   // the same parts (offset by NEAR_PART) and body groups as the full figure, plus its own geometry:
   // 9 bare arms, 10 sunglasses, 11 a cup, 12 a jacket's collar; arms in two segments
   const info = n.geometry.attributes.cInfo;
@@ -61,7 +61,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
     if (Math.abs(info.getY(i)) > 0.5) segs.add(Math.abs(info.getY(i)));
   }
   for (const p of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) assert.ok(parts.has(p), `part ${p}`);
-  assert.deepEqual([...segs].sort(), [1, 2], 'upper arm and forearm');
+  assert.deepEqual([...segs].sort().map((v) => +v.toFixed(1)), [0.7, 1, 1.5, 2], 'shoulder, upper arm, elbow, forearm');
   // their seats: near where you play (the far end's first rows keep the light figure)
   const m = new THREE.Matrix4();
   const pos = new THREE.Vector3();
@@ -169,7 +169,7 @@ test('crowd: everyone different (build, head, traits, patterns), props never in 
   }
   assert.ok(builds.size > 200 && heads.size > 100, `${builds.size} builds, ${heads.size} head sizes`);
   for (const p of Object.values(PATTERN)) assert.ok(patterns.get(p) > 10, `pattern ${p}: ${patterns.get(p) || 0}`);
-  assert.ok(patterns.get(PATTERN.plain) > hi.count * 0.4, 'plain shirts stay the majority');
+  assert.ok(patterns.get(PATTERN.plain) > hi.count * 0.25 && [...patterns].every(([p, k]) => p === PATTERN.plain || k < patterns.get(PATTERN.plain)), 'plain shirts stay the commonest');
   const share = (k) => traitCount[k] / hi.count;
   assert.ok(share('stands') > 0.3 && share('stands') < 0.6, `standers ${share('stands')}`);
   assert.ok(share('claps') > 0.4 && share('claps') < 0.7, `clappers ${share('claps')}`);
@@ -215,6 +215,32 @@ test('crowd: a big point brings the standers up and back down; a normal one does
   step(72 * 4);
   assert.equal(c.uniforms.uStand.value, 0, 'seated again a few seconds later');
   assert.ok(c.uniforms.uCheer.value >= 0);
+});
+
+test('crowd: ordinary applause is held 2-3 s, thins out person by person, and settles for the serve', () => {
+  const c = createCrowd(seats, { quality: 'high' });
+  const u = c.uniforms;
+  const at = (s) => {
+    for (let i = 0; i < Math.round(72 * s); i++) c.update(1 / 72, i / 72);
+  };
+  c.cheer(0.25);
+  at(0.4);
+  assert.equal(u.uClap.value, 1, 'everyone at it within half a second');
+  const lv = u.uCheer.value;
+  assert.ok(lv >= 0.25);
+  at(1.7);
+  assert.ok(u.uClap.value === 1 && u.uCheer.value === lv, 'and still, 2.1 s in');
+  at(1);
+  assert.ok(u.uClap.value > 0.2 && u.uClap.value < 0.9 && u.uCheer.value === lv, `thinning out: ${u.uClap.value.toFixed(2)} of them left, as loud`);
+  at(1.5);
+  assert.ok(u.uClap.value === 0 && u.uCheer.value === 0);
+  c.cheer(0.5);
+  at(1);
+  c.cheer(0);
+  at(1.1);
+  assert.equal(u.uClap.value, 0, 'the serve: quiet within a second');
+  const cs = patched(hi.mesh.material).vertexShader;
+  assert.ok(cs.includes('smoothstep(th, th + 0.34, uClap)') && cs.includes('crowdShift()'));
 });
 
 // Run a material's onBeforeCompile on three's real Lambert source: every

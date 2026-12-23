@@ -175,12 +175,13 @@ export const VIGNETTE_HOLD = Object.freeze({ ball: 0.6, reach: 1.0, swing: 6, ca
 // too; else 1. head: your head in the world. No allocation.
 export function vignetteCap(game, head, light = false) {
   const H = VIGNETTE_HOLD;
-  if (light) return H.cap;
-  if (!game) return 1;
+  if (light === true) return H.cap;
+  const top = light > 0 ? light : 1; // (audit pass) a longer glide's own ceiling (HumanShell.autoVignette)
+  if (!game) return top;
   const rk = game.racket;
   if (rk && rk.valid && rk.headSpeed > H.swing) return H.cap;
   const b = game.ball;
-  if (!b || !b.active || !head || !b.state) return 1;
+  if (!b || !b.active || !head || !b.state) return top;
   const p = b.state.position;
   const v = b.state.velocity;
   const dx = p.x - head.x;
@@ -188,7 +189,7 @@ export function vignetteCap(game, head, light = false) {
   const d = Math.sqrt(dx * dx + dz * dz);
   if (d <= H.reach) return H.cap;
   const closing = -(dx * v.x + dz * v.z) / d; // m/s toward you
-  return closing > 0.5 && (d - H.reach) / closing < H.ball ? H.cap : 1;
+  return closing > 0.5 && (d - H.reach) / closing < H.ball ? H.cap : top;
 }
 
 export class Vignette {

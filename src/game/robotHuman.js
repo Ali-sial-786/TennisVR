@@ -93,6 +93,8 @@ const _qy = new THREE.Quaternion();
 const _p = new THREE.Vector3();
 const _p2 = new THREE.Vector3();
 const _v = new THREE.Vector3();
+const CARRY_LEAD = 0.3; // s (personLegs)
+const _look = new THREE.Vector3();
 const _h = new THREE.Vector3();
 const _f = new THREE.Vector3();
 const _r = new THREE.Vector3();
@@ -219,7 +221,8 @@ export class RobotHuman {
   //        aimAt (game => {x, z} | null: where to aim its groundstrokes, e.g. a drill's lit target),
   //        shapeSwing (plan, from, target, game: reshape an aimed swing's racket velocity),
   //        personLegs (bool: the stick a person has, 4 m/s, not the old 6.5 m/s sprint; and a ball it
-  //        cannot run to at once is looked at again for 0.4 s, once Auto-move has carried it)}
+  //        cannot run to at once is looked at again for 0.8 s, while Auto-move is carrying it: it reckons with
+  //        the glide it feels, as NoviceHuman does, and has already reacted)}
   constructor(opts = {}) {
     this.rng = opts.rng || makeRng(opts.seed ?? 11);
     this.opts = { standHeight: 1.72, aimScatter: 0, dropFirstToss: false, cheatServe: false, ...opts };
@@ -263,7 +266,10 @@ export class RobotHuman {
       if (e.type === 'hit') {
         if (e.by === FAR && !e.dead) {
           this._wantPlan = true;
-          if (this.opts.personLegs) this._lookUntil = this._now + 0.4;
+          if (this.opts.personLegs) {
+            this._seenAt = this._now;
+            this._lookUntil = this._now + 0.8;
+          }
         }
         if (e.by === NEAR && e.human && !e.dead) {
           const shot = this.swing && !this.swing.hit ? this.swing.shot : null;
@@ -329,7 +335,12 @@ export class RobotHuman {
 
     if (this._wantPlan) {
       this._wantPlan = false;
-      if (game.state === 'live') this._planReturn(game, head);
+      if (game.state === 'live') {
+        // (audit pass) a person being carried knows it: where the glide will have it in CARRY_LEAD s
+        _look.copy(head);
+        if (this.opts.personLegs && shell.autoMoving) _look.addScaledVector(loco.velocity, CARRY_LEAD);
+        this._planReturn(game, _look);
+      }
     }
     if (this._wantServePlan && game.state === 'toss' && game.server === NEAR) {
       this._wantServePlan = false;
@@ -424,6 +435,7 @@ export class RobotHuman {
     if (wall) tEnd = Math.min(tEnd, wall.t - 0.05);
     const bounds = game._boundsNormal;
     let best = null;
+    const react = this.opts.personLegs ? Math.max(0, ROBOT.reaction - (this._now - this._seenAt)) : ROBOT.reaction;
     for (let t = b1.t + 0.03; t < tEnd; t += 1 / 120) {
       sampleAt(pred, t, _p, _v);
       if (_p.y < ROBOT.minY || _p.y > ROBOT.maxY || _p.z < 1.5) continue;
@@ -435,7 +447,7 @@ export class RobotHuman {
         const cz = THREE.MathUtils.clamp(hz, bounds.minZ, bounds.maxZ);
         if (Math.hypot(cx - hx, cz - hz) > 0.2) continue;
         const dist = Math.hypot(hx - head.x, hz - head.z);
-        const need = ROBOT.reaction + dist / (this.opts.personLegs ? ROBOT.personSpeed : ROBOT.runSpeed) + 0.25 + ROBOT.takeback * 0.3;
+        const need = react + dist / (this.opts.personLegs ? ROBOT.personSpeed : ROBOT.runSpeed) + 0.25 + ROBOT.takeback * 0.3;
         const margin = t - need;
         if (margin < 0) continue;
         // it prefers forehands; opts.backhands (the warm-up test) the other side

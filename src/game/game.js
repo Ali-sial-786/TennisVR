@@ -51,7 +51,7 @@ import { Referee, isIn, serviceBox, LINE_TOLERANCE } from './referee.js';
 import { MatchScore, formatId } from './score.js';
 import { RacketRig } from '../racket/racketRig.js';
 import { sweepBall, sweepBallAssisted, resolveImpact, impactHaptics } from '../racket/racketPhysics.js';
-import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes, easyVs } from './assist.js';
+import { assistLevel, assistConfig, sweepOptions, adjustContact, assistShot, makeAssistOut, serveKind, contactAboveEyes, easyVs, ownShare, SERVE_HELP } from './assist.js';
 import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
 import { faceRoll } from '../player/racketSetup.js';
 import { EasyHit, FUTURE_T, MissTracker, TimingProbe, TossReach } from './easyHit.js';
@@ -63,7 +63,7 @@ import { LineReview } from './review.js';
 import { diag } from './diag.js';
 import { Coach } from './coach.js';
 import { Drill, DRILL, drillAssistCfg } from './drill.js';
-import { EASY_OPPONENT } from '../ai/profiles.js';
+import { EASY_OPPONENT, FEEDING } from '../ai/profiles.js';
 
 // (closing pass) the CPU's early start to its serve (_earlyServe): s before the pause after a point ends,
 // and the latest it waits for its own reaction to finish
@@ -183,7 +183,7 @@ const _acc = new THREE.Vector3();
 const _rv = new THREE.Vector3();
 const _spinOut = { topspin: 0, sidespin: 0, gyro: 0 };
 const _sweepOpts = {};
-const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, bunt: false, opponentX: NaN, opponentZ: NaN };
+const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, bunt: false, own: 0, opponentX: NaN, opponentZ: NaN };
 const _serveInfo = { server: NEAR, serveSide: 'deuce', second: false };
 const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this close to the net is a volley (the Play style's volley)
 const _assistOut = makeAssistOut();
@@ -250,6 +250,8 @@ export const EDGE_NOTICE = Object.freeze({
   sub: "You're playing well — Easy is helping your aim a little less",
   key: 'For a real test: B / Y › Match › Opponent',
 });
+// (audit pass) On Simulation, after `faults` double faults in a match: the serve help offered, once a session.
+export const SERVE_OFFER = Object.freeze({ faults: 3, text: 'Serves hard to land? B / Y › Help › Serve help', sub: 'Serves hard to land?', key: 'B / Y › Help › Serve help' });
 export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.0, accel: 20, jerk: 400, slack: 0.2 /* = humanShell AUTO_MOVE speedMax, accelMax, jerkMax, slack (no import: a cycle; round 8: 3 m/s, short ramps) */, react: 0.15 });
 const _cp = new THREE.Vector3();
 const _cv = new THREE.Vector3();
@@ -276,6 +278,8 @@ export class TennisGame {
     this.difficulty = opts.difficulty || 'club';
     this.hand = opts.hand === 'left' ? 'left' : 'right';
     this.tossAssist = opts.tossAssist !== false;
+    this.serveHelp = opts.serveHelp === true; // (audit pass) Simulation: help with your serve (assist.js SERVE_HELP)
+    this._serveTold = false; // (offered once a session: SERVE_OFFER)
     this.swingScale = opts.swingScale ?? 1;
     this.reach = opts.reach > 0 ? opts.reach : 0; // your measured overhead reach (m above the eyes; 0: not measured): the toss's contact height
     this.surfaceId = SURFACES[opts.surface] ? opts.surface : 'hard';
@@ -416,6 +420,7 @@ export class TennisGame {
     if (s.swingScale !== undefined) this.swingScale = s.swingScale;
     if (s.reach !== undefined) this.reach = s.reach > 0 ? s.reach : 0;
     if (s.tossAssist !== undefined) this.tossAssist = !!s.tossAssist;
+    if (s.serveHelp !== undefined) this.serveHelp = !!s.serveHelp;
     if (s.challenges !== undefined && !!s.challenges !== this.review.enabled) {
       this.review.enabled = !!s.challenges;
       this._refreshBoard(); // the score bug's pips go (or come) now
@@ -481,7 +486,7 @@ export class TennisGame {
   // The Beginner feeds a human who plays with help (src/ai/profiles.js FEEDING).
   _applyFeeding() {
     const on = this.nearIsHuman && this.difficulty === 'rookie' && this.mode !== 'rally' && this.mode !== 'drill' && !!(this.assistCfg && this.assistCfg.feed);
-    this.far.setFeeding?.(on, on && this.assist === 'easy'); // Easy: its serve slower, into your comfortable zone
+    this.far.setFeeding?.(on, on && this.assist === 'easy', FEEDING.ease[this.assist], this.assist === 'full'); // Easy: its serve slower, into your comfortable zone
     // (closing pass) Club and up against a person on Easy: a better player's execution (profiles.js EASY_OPPONENT)
     this.far.setVsEasy?.(this.nearIsHuman && this.assist === 'easy' && this.mode === 'match' ? EASY_OPPONENT[this.difficulty] || null : null);
     this._coachPace();
@@ -628,6 +633,7 @@ export class TennisGame {
     // (round 9 final) every match start, restart, mode change: the coach's edge back to 0, its window restarted
     this.coach.matchStart();
     this._edgeTold = false;
+    this._ownDoubles = 0; // (your double faults this match: SERVE_OFFER)
     this._edgeHit = false;
     this._missKind = '';
     this._emit({ type: 'restart', mode: this.mode });
@@ -971,7 +977,7 @@ export class TennisGame {
     const anyHand = !!hang || ideal; // Easy and Assisted: either hand's trigger
     const side = this.hand === 'right' ? 1 : -1;
     const O = this._tossOpts;
-    O.assist = this.assist === 'light' ? true : this.tossAssist;
+    O.assist = this.assist === 'light' || (this.serveHelp && this.assist === 'off') ? true : this.tossAssist;
     O.ideal = ideal;
     O.hang = hang;
     O.press = !!hang;
@@ -1173,7 +1179,7 @@ export class TennisGame {
 
   // Assisted's sweep table: the coach's when it is working (a bigger ball, a stretched window).
   _sweepCfg() {
-    if (!this.coachActive || this.state !== 'live') return this.assistCfg;
+    if (!this.coachActive || this.state !== 'live') return this._helpCfg();
     this._coachSweep.contact = this.coach.contactCfg(this.assistCfg.contact);
     return this._coachSweep;
   }
@@ -1210,11 +1216,16 @@ export class TennisGame {
     return c;
   }
 
+  // The Play style's table; on Simulation none, or for your serve its optional help.
+  _helpCfg() {
+    return this.assistCfg || (this.serveHelp && this.nearIsHuman && this.state === 'toss' ? SERVE_HELP : null);
+  }
+
   // Is the ball a rally or serve ball the Play style helps with? (A dead
   // ball after the decision is plain physics.)
   _assistBall() {
-    if (!this.assistCfg) return false;
-    if (this.state === 'live') return true;
+    if (!this._helpCfg()) return false;
+    if (this.state === 'live') return !!this.assistCfg;
     return this.state === 'toss' && this.server === NEAR && this.mode !== 'rally' && this._tossDeadAt < 0;
   }
 
@@ -1230,7 +1241,7 @@ export class TennisGame {
   // at = the game time of the contact (inside this frame's step)
   _humanContact(contact, bounced, at) {
     const st = this.ball.state;
-    const cfg = this._assistBall() ? this.assistCfg : null;
+    const cfg = this._assistBall() ? this._helpCfg() : null;
     const easy = !!(cfg && cfg.contact.zone);
     if (cfg && contact.assist && !contact.assist.zone) adjustContact(contact, cfg);
     // (Easy's zone contact carries the swing's own head velocity)
@@ -1273,6 +1284,8 @@ export class TennisGame {
       // (final pass: never a serve, a drill, a tournament: coachEdgeOn)
       const edge = easy && !ai.serve && this.mode === 'match' && this.coachEdgeOn;
       this._edgeHit = edge;
+      // (audit pass) a good contact on Easy keeps some of your own direction and spin (assist.js OWN_SHOT); a drill is all aim
+      ai.own = easy && a && a.zone && !ai.bunt && this.mode !== 'drill' ? ownShare(a.snap, ai.head.length()) : 0;
       assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.difficulty)) : this.mode === 'match' ? easyVs(cfg, this.difficulty) : cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
@@ -1280,9 +1293,10 @@ export class TennisGame {
       if (easy && a && a.zone) {
         diag.sample('swing.speed', a.headSpeed);
         diag.sample('snap.cm', a.snap * 100);
+        if (this.coachActive && !ai.serve) this.coach.notePull(a.snap);
       }
       if (a && (a.kind === 'rescue' || a.converted || (a.zone && a.snap > 0.08))) this.stats.rescuedHits++;
-      this.lastAssist = { kind: a ? (a.bunt ? 'bunt' : a.kind) : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, snap: a && a.zone ? a.snap : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve, shot: assisted.shot, serveKind: assisted.serveKind };
+      this.lastAssist = { own: assisted.own, kind: a ? (a.bunt ? 'bunt' : a.kind) : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, snap: a && a.zone ? a.snap : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve, shot: assisted.shot, serveKind: assisted.serveKind };
     }
     if (this.state === 'live') countContact(contact.assist, easy, this._carried);
     if (this.state === 'live' && this.lastHitBy === FAR) {
@@ -2061,6 +2075,11 @@ export class TennisGame {
     }
     const winner = d.winner;
     const humanWon = this.nearIsHuman && winner === NEAR;
+    if (d.reason === 'double-fault' && this.nearIsHuman && winner === FAR && this.assist === 'off' && !this.serveHelp && !this._serveTold && this.mode === 'match' && !this.opts.tournament && ++this._ownDoubles >= SERVE_OFFER.faults) {
+      this._serveTold = true;
+      diag.count('serve.helpOffer');
+      this._emit({ type: 'call', text: SERVE_OFFER.text, sub: SERVE_OFFER.sub, key: SERVE_OFFER.key, tone: 'info', seconds: 7, prompt: true, coach: { dir: 'serve' } });
+    }
     const { text, tone } = this._pointCall(d);
     const sub = closeSub;
     if (!said && (d.call === 'OUT' || d.reason === 'double-fault')) this._emit({ type: 'say', text: d.reason === 'double-fault' ? 'Double fault' : 'Out' });

@@ -42,6 +42,13 @@ export function occluders() {
     const d1 = rowFront(0) + 0.45;
     const yh = STANDS.firstFloor + 1.2;
     out.push(makeQuad(sidePoint(s, -e(d1), d1, WALL.height), sidePoint(s, e(d1), d1, WALL.height), sidePoint(s, e(d1), d1, yh), sidePoint(s, -e(d1), d1, yh), 0.55, 'crowd'));
+    // (kind: how soft the court paints its edge, court.js paintVenueShadows. The roof's falls 14-20 m: the
+    // sun's half a degree makes its edge 0.16 m wide from end to end; blurred over a metre it read as haze)
+    // the rows between the front row and the back wall, for whatever is on the court (rayVis: the stand's own
+    // points are under this plane): without them a stripe of sun came through the stand
+    const rows = makeQuad(sidePoint(s, -e(d1), d1, yh), sidePoint(s, e(d1), d1, yh), sidePoint(s, e(ROOF.outer), ROOF.outer, STAND_TOP + 0.05), sidePoint(s, -e(ROOF.outer), ROOF.outer, STAND_TOP + 0.05), 1, 'crowd');
+    rows.court = true;
+    out.push(rows);
     // back wall and roof, in segments so the sweeping edge stays planar
     const dB = ROOF.outer;
     const dC = ROOF.inner;
@@ -56,11 +63,11 @@ export function occluders() {
       const yB1 = roofY(cB1[0], cB1[2]) + ROOF.thick;
       const yC0 = roofY(cC0[0], cC0[2]);
       const yC1 = roofY(cC1[0], cC1[2]);
-      out.push(makeQuad([cB0[0], STAND_TOP, cB0[2]], [cB1[0], STAND_TOP, cB1[2]], [cB1[0], yB1, cB1[2]], [cB0[0], yB0, cB0[2]], 1, 'back'));
+      out.push(makeQuad([cB0[0], STAND_TOP, cB0[2]], [cB1[0], STAND_TOP, cB1[2]], [cB1[0], yB1, cB1[2]], [cB0[0], yB0, cB0[2]], 1, 'wall'));
       // canopy: underside at the fascia foot to the roof top at the back
-      out.push(makeQuad([cC0[0], yC0, cC0[2]], [cC1[0], yC1, cC1[2]], [cB1[0], yB1, cB1[2]], [cB0[0], yB0, cB0[2]], 1, 'roof'));
+      out.push(makeQuad([cC0[0], yC0, cC0[2]], [cC1[0], yC1, cC1[2]], [cB1[0], yB1, cB1[2]], [cB0[0], yB0, cB0[2]], 1, 'wall'));
       // fascia face
-      out.push(makeQuad([cC0[0], yC0, cC0[2]], [cC1[0], yC1, cC1[2]], [cC1[0], yC1 + ROOF.fascia, cC1[2]], [cC0[0], yC0 + ROOF.fascia, cC0[2]], 1, 'roof'));
+      out.push(makeQuad([cC0[0], yC0, cC0[2]], [cC1[0], yC1, cC1[2]], [cC1[0], yC1 + ROOF.fascia, cC1[2]], [cC0[0], yC0 + ROOF.fascia, cC0[2]], 1, 'wall'));
     }
   }
   _occ = out;
@@ -90,7 +97,7 @@ function rayVis(x, y, z, dir, occ) {
   let vis = 1;
   for (let i = 0; i < occ.length; i++) {
     const q = occ[i];
-    if (q.maxY <= y) continue; // the ray only rises
+    if (q.maxY <= y || (q.court && y > WALL.height)) continue; // the ray only rises
     const den = q.n[0] * dir[0] + q.n[1] * dir[1] + q.n[2] * dir[2];
     if (Math.abs(den) < 1e-9) continue;
     const t = (q.w - (q.n[0] * x + q.n[1] * y + q.n[2] * z)) / den;
@@ -109,9 +116,9 @@ function rayVis(x, y, z, dir, occ) {
 }
 
 // Soft sun visibility 0..1 at a world point: five rays across a sun disc of
-// ~2.3° radius (softer than the real 0.27°: the TV-soft look, and no aliasing
+// ~1.1° radius (the real one is 0.27°: a crisp line across a stand without aliasing
 // on vertex-resolution baking).
-const SOFT = 0.04;
+const SOFT = 0.02;
 const DIRS = (() => {
   const s = [SUN_DIR.x, SUN_DIR.y, SUN_DIR.z];
   // two tangents

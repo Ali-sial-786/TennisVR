@@ -65,20 +65,20 @@ import { RACKET, HEAD_CENTER_Y, SWEET_SPOT_Y } from '../racket/racketSpec.js';
 import { FUTURE_T, COACH_REACH } from './easyHit.js';
 
 export const FEEL = Object.freeze({
-  horizon: 0.4, // s: the forecast looks this far ahead ...
+  horizon: 0.5, // s: the forecast looks this far ahead ...
   step: 1 / 120, // ... in steps of this
-  engage: 0.34, // s: the drawn ball starts onto the strings at most this long before the forecast contact
-  lateral: 30, // m/s^2: the most the drawn ball's path bends across its motion (see the header) ...
+  engage: 0.45, // s: (audit pass: was 0.34) the drawn ball starts onto the strings at most this long before the forecast contact
+  lateral: 24, // m/s^2: (audit pass: was 30) the most the drawn ball's path bends across its motion (see the header) ...
   along: 60, // m/s^2: ... and speeds up or slows along it
   release: 14, // 1/s: no contact ahead: the offset eases back out (critically damped)
   maxOmega: 45, // rad/s: the forecast's racket never turns faster than this ...
   alpha: [-150, 400], // ... nor speeds up or slows faster than this (rad/s^2)
   bounceY: 0.06, // m: before the bounce the offset's horizontal part stays within this
   mid: true, // the target: the strings half a frame after the forecast contact (else at the first frame end after it)
-  lateralEnd: 90, // m/s^2: the lateral bound in the last endT[1] s (from FEEL.lateral at endT[0]: see the header)
+  lateralEnd: 55, // m/s^2: (audit pass: was 90) the lateral bound in the last endT[1] s (from FEEL.lateral at endT[0]: see the header)
   endT: [0.12, 0.05],
   bed: [0.12, 0.09], // m: the hit frame draws the ball on the string bed within this of its centre (along the racket, across) ...
-  jump: 0.3, // m: ... but never further than this from where its approach was taking it (no teleport: a wild miss turns short of the strings)
+  jump: 0.2, // m: (audit pass: was 0.3) ... but never further than this from where its approach was taking it (no teleport: a wild miss turns short of the strings)
   // round 7 fixes (docs/dev/reports/easy-mode.md "Round 7: contact feel", the review):
   // your own floating toss (and any ball moving slower than floatSpeed) is the ball you stare at while it hangs
   // still: its drawn offset is at most floatMax, only in the last floatT s, and it only grows (no out-back-out);

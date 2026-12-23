@@ -152,6 +152,7 @@ import { Locomotion, wrapAngle, yawFromQuaternion, sCurve, sAt, courtYawInto, SP
 import { GAME, SERVE_GATE, SERVE_HOLD } from './game.js';
 import { NEAR, FAR, COURT } from '../core/constants.js';
 import { TwoHandGrip } from '../player/twoHand.js';
+import { VIGNETTE_HOLD } from '../player/comfort.js';
 import { diag } from './diag.js';
 
 export const SPAWN_YAW_TOLERANCE = THREE.MathUtils.degToRad(25);
@@ -247,7 +248,35 @@ export const AUTO_MOVE = Object.freeze({
 // first session); else a blink when one may start, else the ordinary glide
 // (AUTO_MOVE's). A move under `minBlink` m is never a blink (BLINK_REACH
 // shortened some to a few cm): it glides.
-export const AUTO_MOVE_HYBRID = Object.freeze({ glideMax: 1.2, speed: 2.0, accel: 5, jerk: 40, window: 0.08, flight: 0.6, boost: 4, early: 0.25, minBlink: 0.8 });
+// (audit pass) The blinks were still 1-3 a point against Club and up, dark just as the opponent hit, when
+// you read the ball. Now a glide does nearly all of it:
+//   - `back`: after your shot the slow glide back to the middle, while your own ball flies (it is what a
+//     player does, and the next move is the shorter for it);
+//   - `long`: a move of up to long.max m glides, at up to long.speed m/s (AUTO_MOVE.speedMax is the comfort
+//     limit), there long.settle s before the ball (the Beginner's slower balls: settleSlow, when
+//     that is possible, as you get ready early for them); the vignette grows with the distance (long.vignette). It
+//     may stop up to long.short m short of the spot (Easy's zone reaches that; once you have been blinked
+//     in this point, long.shortAgain; half long.short on Assisted, whose zone is smaller);
+//   - `lean`: against Club and up it starts as the opponent swings, once its shot is chosen (~0.25 s before
+//     its contact: AIPlayer.shotAhead), toward the side the ball will go, as a player reads it: the time a
+//     run needs, and the glide is under way when the ball is struck;
+//   - a longer one blinks, never from the opponent's contact until `after` s after it (window: at the
+//     latest), and only when the view is clear again `after` s before the bounce.
+export const AUTO_MOVE_HYBRID = Object.freeze({
+  glideMax: 1.2,
+  speed: 2.0,
+  accel: 5,
+  jerk: 40,
+  after: 0.15,
+  window: 0.3,
+  flight: 0.6,
+  boost: 4,
+  early: 0.25,
+  minBlink: 0.8,
+  back: Object.freeze({ delay: 0.2, share: 0.9, max: 3, minDist: 0.6, speed: 2.0, accel: 5, jerk: 40, ownStep: 0.6 }),
+  long: Object.freeze({ max: 2.5, speed: 3.0, accel: 16, jerk: 300, settle: 0.3, settleSlow: 1.5, short: 0.45, shortAgain: 0.8, vignette: 0.45 }),
+  lean: Object.freeze({ min: 0.7, max: 2.0, side: 0.55, back: 0.6 }),
+});
 
 // (closing pass, docs/dev/reports/playability.md "Closing pass: the ladder")
 // Auto-move's blink against Club and up: it moves you at most `extra` m plus
@@ -303,6 +332,8 @@ const _h = new THREE.Vector3();
 const _h2 = new THREE.Vector3();
 const _h3 = new THREE.Vector3();
 const _bv = new THREE.Vector3();
+export const TWO_HAND_OFFER = Object.freeze({ hold: 0.25, rallies: 2 }); // (_twoHandWatch)
+const HELP_ACCEL = 14; // m/s^2: your stick on top of a carry (_stickHelp)
 const NO_STICK = Object.freeze({ x: 0, y: 0 });
 
 // Plan a move of d m into P (see sCurve) with the limits (speed, accel,
@@ -369,7 +400,7 @@ export class HumanShell {
     this.autoMoveStyle = 'glide';
     // your own legs (OWN_LEGS): the usual top speed of your own steps to the opponent's ball (v), this ball's
     // metres and top speed so far, when you last hit
-    this._legsOwn = { v: 0, m: 0, top: 0, hitAt: -9.5, shots: -1, seen: false };
+    this._legsOwn = { v: 0, m: 0, top: 0, back: 0, hitAt: -9.5, shots: -1, seen: false };
     this._ownPart = 0; // m of the last _overReach left to your own legs
     this.blinkGlide = AUTO_MOVE_HYBRID.glideMax; // (closing pass) the blink style glides moves up to this (m); 0: always a blink
     this._setAutoMove(settings.autoMove, settings.autoMoveStyle);
@@ -397,7 +428,11 @@ export class HumanShell {
     // 'blink' (waiting for the fade); the plan: from where the rig had your
     // head (cx, cz: the rig's own displacement of your head since then),
     // along (ux, uz) for d m over T s from t0, for the ball due at `at`
-    this._auto = { version: -1, cancelled: -1, on: false, mode: 'none', t0: 0, T: 0, d: 0, ux: 0, uz: 0, cx: 0, cz: 0, at: 0, sx: 0, sz: 0, metres: 0, vx: 0, vz: 0, ax: 0, az: 0, bt0: 0, bT: 0, bvx: 0, bvz: 0, bax: 0, baz: 0, then: 'none', recovered: -1, recoverAt: -1, blinks: 0, blinkX: 0, blinkZ: 0, kind: 'carry', started: false, wx: 0, wz: 0, wax: 0, waz: 0, own: 0, light: false, vmax: AUTO_MOVE.speedMax, blinkVer: -1 };
+    this._auto = { version: -1, cancelled: -1, on: false, mode: 'none', t0: 0, T: 0, d: 0, ux: 0, uz: 0, cx: 0, cz: 0, at: 0, sx: 0, sz: 0, metres: 0, vx: 0, vz: 0, ax: 0, az: 0, bt0: 0, bT: 0, bvx: 0, bvz: 0, bax: 0, baz: 0, then: 'none', recovered: -1, recoverAt: -1, blinks: 0, blinkX: 0, blinkZ: 0, kind: 'carry', started: false, wx: 0, wz: 0, wax: 0, waz: 0, own: 0, light: false, vmax: AUTO_MOVE.speedMax, blinkVer: -1, waitAt: -1, vig: 0, blinkPt: -1, leanShot: -1 };
+    this._ahead = { x: 0, z: 0, tx: 0, tz: 0, t: 0, speed: 0 }; // the opponent's chosen shot (AIPlayer.shotAhead)
+    this._thProbe = { grip: new TwoHandGrip(), t: 0, counted: false, rallies: 0 }; // (_twoHandWatch)
+    this.twoHandDue = false;
+    this._help = 0; // m/s: your stick going the carry's way (_stickHelp)
     this._dt = 0;
     this._stickT = 0; // s the move stick has been tilted (any amount)
     this._plan = new Float64Array(16); // the glide's S-curve (sCurve)
@@ -489,6 +524,21 @@ export class HumanShell {
     this.sprintLegs = true; // (round 8 integration: kept whatever the settings say later: applySettings)
   }
 
+  // (audit pass) Backhand on One-handed, the off hand on the handle all the same: TWO_HAND_OFFER.hold s of it in
+  // TWO_HAND_OFFER.rallies rallies, and main.js offers Two-handed (twoHandDue), once. Changes nothing itself.
+  _twoHandWatch(dt, game, rk) {
+    const P = this._thProbe;
+    const live = game.state === 'live' && !this.menuOpen && !!rk;
+    P.grip.update(dt, this.input.racketGrip, this.input.offGrip, rk ? rk.mountQuaternion : null, live);
+    if (!live) {
+      P.t = 0;
+      P.counted = false;
+    } else if (P.grip.engaged && !P.counted && (P.t += dt) >= TWO_HAND_OFFER.hold) {
+      P.counted = true;
+      if (++P.rallies >= TWO_HAND_OFFER.rallies) this.twoHandDue = true;
+    }
+  }
+
   // Is the point waiting for you to step back to the middle of your space (ROOM)?
   get roomHolding() {
     return this.room.active;
@@ -556,7 +606,7 @@ export class HumanShell {
       } else if (auto) {
         drift = this._autoMove(game, dt, deliberate);
         // while it carries you, a small tilt is not you taking over
-        if (drift && !deliberate) li.move = NO_STICK;
+        if (drift && (!deliberate || this._help > 0)) li.move = NO_STICK;
       } else {
         this._autoStop();
         drift = this._recoverDrift(game, false);
@@ -583,7 +633,9 @@ export class HumanShell {
       const he = this.loco.headWorld(_h);
       this._auto.cx += he.x - hax;
       this._auto.cz += he.z - haz;
-      this._auto.metres += Math.sqrt((he.x - hax) * (he.x - hax) + (he.z - haz) * (he.z - haz));
+      const m = Math.sqrt((he.x - hax) * (he.x - hax) + (he.z - haz) * (he.z - haz));
+      this._auto.metres += m;
+      if (back) this._legsOwn.back += m;
     }
     if (this.loco.jumped) game.rigJumped();
     // the rig's own motion this frame (RacketRig's body-relative velocity), none across a jump
@@ -616,6 +668,7 @@ export class HumanShell {
     th.update(dt, inp.racketGrip, inp.offGrip, rk ? rk.mountQuaternion : null, allowed);
     if (th.w > 0 && inp.racketGrip) inp.racketGrip = th.fuse(inp.racketGrip, inp.offGrip, this._fusedW);
     inp.twoHand = inp.racketGrip ? th.w : 0;
+    if (this.backhand === 'one' && !this.twoHandDue) this._twoHandWatch(dt, game, rk);
     inp.off.trigger = off ? off.trigger : 0;
     inp.off.squeeze = off ? off.squeeze : 0;
     inp.off.thumb = !!(off && off.thumb);
@@ -690,6 +743,7 @@ export class HumanShell {
       if (L.seen) L.v += OWN_LEGS.share * ((L.m > OWN_LEGS.minMove ? L.top : 0) - L.v);
       L.shots = shots;
       L.hitAt = game.time;
+      L.back = 0; // (audit pass) m glided back to the middle since
       L.seen = false;
     }
     if (!live || game.lastHitBy !== FAR) return;
@@ -703,6 +757,33 @@ export class HumanShell {
     const s = Math.sqrt(v.x * v.x + v.z * v.z);
     L.m += s * dt;
     if (s > L.top) L.top = s;
+  }
+
+  // The speed (m/s) of your own stick when it points the way the carry goes (within ~70 degrees), else 0.
+  _stickHelp(game, live) {
+    const A = this._auto;
+    const c = game.comfort;
+    let ux = A.ux;
+    let uz = A.uz;
+    if (live && game.lastHitBy === FAR && c && c.ready && c.version !== A.version) {
+      // (the carry about to start)
+      const h = this.loco.headWorld(_h3);
+      ux = c.x - h.x;
+      uz = c.z - h.z;
+    } else if (!(A.waitAt >= 0 || A.mode === 'blink' || (A.mode === 'carry' && A.kind === 'carry') || (A.mode === 'recover' && A.kind === 'lean'))) return 0;
+    const l = Math.sqrt(ux * ux + uz * uz);
+    const m = this._locoIn.move;
+    if (!m || !(l > 1e-6)) return 0;
+    const L = this.loco.settings;
+    const yaw = Number.isFinite(this._locoIn.moveYaw) ? this._locoIn.moveYaw : this.loco.headYawWorld();
+    const sn = Math.sin(yaw);
+    const cs = Math.cos(yaw);
+    // forward (-sin, -cos), right (cos, -sin), as Locomotion
+    const wx = cs * m.x + sn * m.y;
+    const wz = -sn * m.x + cs * m.y;
+    const mag = Math.sqrt(wx * wx + wz * wz);
+    if (!(mag > 1e-4) || wx * ux + wz * uz < 0.35 * mag * l) return 0;
+    return L.maxSpeed * L.moveSpeed * Math.pow(mag < 1 ? mag : 1, L.stickCurve);
   }
 
   // EASY_REACH's row for this ball: a rally ball in a match on Easy against Club and up, else null.
@@ -723,16 +804,18 @@ export class HumanShell {
     let speed = R.speed;
     const T = Math.max(0, A.at - game.time - R.lead);
     this._ownPart = 0;
+    this._ownCut = 0;
     if (E) {
       const own = Math.min(E.own, OWN_LEGS.k * this._legsOwn.v);
       speed -= own;
+      this._ownCut = own * T;
       this._ownPart = Math.max(own, this._legsOwn.v) * T; // (a fast runner's real speed: his ball is not beaten yet)
       if (!atNet) {
         // where you would have got back to by now
         const dx = bx - h.x;
         const dz = bz - h.z;
         const q = Math.sqrt(dx * dx + dz * dz);
-        const back = E.recover * Math.max(0, game.time - this._legsOwn.hitAt - OWN_LEGS.settle);
+        const back = Math.max(0, E.recover * Math.max(0, game.time - this._legsOwn.hitAt - OWN_LEGS.settle) - this._legsOwn.back); // (less what the glide back has really done)
         const f = q > back ? back / q : 1;
         bx = h.x + dx * f;
         bz = h.z + dz * f;
@@ -752,8 +835,11 @@ export class HumanShell {
     const now = game.time;
     const live = game.state === 'live';
     this._noteLegs(game, live, deliberate, dt);
-    // the stick on purpose: the ball is yours (any carry or recovery ends at once)
-    if (deliberate) {
+    // (audit pass) the stick on purpose, the way the carry goes (or would go): you run with it, at the
+    // faster of the two; it no longer ends the carry (a glide takes longer than the blink it replaces)
+    this._help = deliberate ? this._stickHelp(game, live) : 0;
+    // the stick on purpose, any other way: the ball is yours (any carry or recovery ends at once)
+    if (deliberate && !(this._help > 0)) {
       if (A.mode !== 'none') {
         if (A.mode === 'carry' || A.mode === 'blink' || A.then === 'carry') {
           A.cancelled = A.version;
@@ -792,12 +878,22 @@ export class HumanShell {
         this._dt = dt;
         this._startCarry(game);
       }
+    } else if (A.waitAt >= 0) {
+      // (audit pass) a blink waiting for the opponent's contact to be over (AUTO_MOVE_HYBRID.after)
+      if (!live || game.lastHitBy !== FAR) A.waitAt = -1;
+      else if (now >= A.waitAt) {
+        A.waitAt = -1;
+        this._dt = dt;
+        this._startCarry(game);
+      }
     }
+    // (audit pass) the opponent about to play: on the way already (AUTO_MOVE_HYBRID.lean)
+    if (live && game.lastHitBy === NEAR && A.leanShot !== (game.stats ? game.stats.humanHits : 0) && (A.mode === 'none' || A.mode === 'recover')) this._lean(game, dt);
     // your shot: part of the way back, a moment later (planned once a shot)
     const shot = game.stats ? game.stats.humanHits : 0;
     if (live && game.lastHitBy === NEAR && A.mode === 'none' && A.recovered !== shot) {
       const b = game.ball;
-      if (A.recoverAt < 0) A.recoverAt = now + AUTO_MOVE.recover.delay;
+      if (A.recoverAt < 0) A.recoverAt = now + this._backCfg().delay;
       else if (now >= A.recoverAt && b && b.active && b.state.velocity.z < 0 && !this._swinging(game, false)) {
         A.recovered = shot;
         A.recoverAt = -1;
@@ -812,7 +908,7 @@ export class HumanShell {
     if (A.mode === 'recover') {
       // never against you: a swing, or your own steps, end it
       const own = this._headOk && dt > 0 ? Math.sqrt((this.loco.headWorld(_h3).x - this._lastHead.x) ** 2 + (_h3.z - this._lastHead.z) ** 2) / dt : 0;
-      if (this._swinging(game, false) || own > AUTO_MOVE.recover.ownStep) this._brake(now, 'none', false, dt);
+      if (this._swinging(game, false) || own > this._backCfg().ownStep) this._brake(now, 'none', false, dt);
     } else if (A.mode === 'carry' && A.at - now < AUTO_MOVE.brakeLead && now - A.t0 < A.T - AUTO_MOVE.minBrake && this._swinging(game, true)) {
       // a real forward swing, the ball nearly here, the carry not about to end anyway: stop (smoothly)
       diag.count('automove.brakes');
@@ -894,15 +990,26 @@ export class HumanShell {
       return false;
     }
     let v = vRef + ev;
-    if (v > A.vmax) v = A.vmax; // (closing pass: the hybrid's short glide, AUTO_MOVE_HYBRID.speed)
+    let vmax = A.vmax;
+    if (this._help > 0 && A.kind !== 'recover') {
+      if (along >= A.d - 0.02) {
+        this._autoEnd(now <= A.at - 0.05); // there: the stick is yours again
+        return false;
+      }
+      const up = Math.sqrt(A.vx * A.vx + A.vz * A.vz) + HELP_ACCEL * dt;
+      const vh = this._help < up ? this._help : up;
+      if (vh > v) v = vh;
+      if (vh > vmax) vmax = vh;
+    }
+    if (v > vmax) v = vmax; // (closing pass: the hybrid's short glide, AUTO_MOVE_HYBRID.speed)
     else if (v < 0) v = 0; // (round 8) never back against you
     let dx = A.ux * v - A.uz * ep + bx;
     let dz = A.uz * v + A.ux * ep + bz;
     const dv = Math.sqrt(dx * dx + dz * dz);
-    if (dv > A.vmax) {
+    if (dv > vmax) {
       // (the cap holds for the corrections and the easing-out motion too)
-      dx *= A.vmax / dv;
-      dz *= A.vmax / dv;
+      dx *= vmax / dv;
+      dz *= vmax / dv;
     }
     this._drift.x = dx;
     this._drift.z = dz;
@@ -957,46 +1064,87 @@ export class HumanShell {
     const HY = AUTO_MOVE_HYBRID;
     // (closing fixes) the slow glide only when, at its own limits, it is there HY.early s before the
     // moment the carry plans to have you set (AUTO_MOVE.arriveEarly before the ball), and it is planned so
-    const lightAvail = A.at - now - AUTO_MOVE.arriveEarly - HY.early;
-    const lightOk = hybrid && d <= this.blinkGlide && sCurve(this._planChk, d, HY.speed, HY.accel, HY.jerk) <= lightAvail;
-    let blinkOk = this.autoMoveStyle === 'blink' && A.at - now >= AUTO_MOVE.blinkLead && (!hybrid || (!lightOk && d >= HY.minBlink && A.blinkVer !== A.version && this._blinkWindow(game) && !this._swinging(game, false)));
+    const LG = HY.long;
+    A.vig = 0;
+    A.waitAt = -1;
+    let over = 0;
+    const dist0 = d;
+    const strong = game.difficulty && game.difficulty !== 'rookie';
+    const easyR = hybrid && strong ? this._easyReach(game) : null;
+    if (easyR) {
+      // (the contest pass) on Easy in a match a person's run from where you really are, however you are moved
+      over = this._overReach(game, h);
+      if (over - this._ownPart > EASY_LOST) {
+        // beaten: the move would not bring the ball within your swing. No move for nothing
+        diag.count('automove.outOfReach');
+        d = 0;
+      } else {
+        // (a glide and your own run go on together, they do not add up as after a blink: your part stays in it)
+        const og = over - this._ownCut;
+        if (og > 0) d = Math.max(0, d - og);
+      }
+      A.d = d;
+      A.started = d > 0;
+      if (d <= 0 && !moving) return;
+    }
+    // (the easing-out motion's own deceleration, 1.5 v / blend at its peak, comes off the plan's)
+    let wa = (1.5 * Math.sqrt(A.wx * A.wx + A.wz * A.wz)) / B + Math.sqrt(A.wax * A.wax + A.waz * A.waz);
+    if (hybrid) {
+      // (audit pass: a motion already going your way takes nothing off it: its easing out and the plan's start cancel)
+      const wl = A.wx * A.ux + A.wz * A.uz;
+      const wc = A.wx * A.uz - A.wz * A.ux;
+      if (wl > 0) wa = (1.5 * Math.abs(wc)) / B + Math.sqrt(A.wax * A.wax + A.waz * A.waz) * 0.5;
+    }
+    const lightAvail = A.at - now - (strong ? AUTO_MOVE.arriveEarly + HY.early : LG.settleSlow - 0.2);
+    const lightOk = hybrid && d <= this.blinkGlide && sCurve(this._planChk, d, HY.speed, Math.max(1.5, HY.accel - wa), HY.jerk) <= lightAvail;
+    // (audit pass) the longer glide (HY.long): the whole way, or a little short of it, in time
+    const longAvail = A.at - now - (strong ? LG.settle : AUTO_MOVE.arriveEarly);
+    // (what the plan aims at: set earlier for a slow ball)
+    const setBy = strong ? 0 : A.at - now - LG.settleSlow;
+    let longOk = false;
+    if (hybrid && !lightOk && d > 0) {
+      const spare = !strong ? 0 : game.assist !== 'easy' ? 0.5 * LG.short : A.blinkPt === this._pointNo(game) ? LG.shortAgain : LG.short;
+      for (let k = 0; k <= 3 && !longOk; k++) {
+        const dk = d - (spare * k) / 3;
+        if (dk <= 0) break;
+        if (dk <= LG.max && sCurve(this._planChk, dk, LG.speed, Math.max(1.5, LG.accel - wa), LG.jerk) <= longAvail) {
+          longOk = true;
+          d = dk;
+          A.d = d;
+        }
+        if (spare === 0) break;
+      }
+    }
+    if (hybrid && !lightOk && !longOk && dist0 - Math.max(0, over) >= HY.minBlink && A.blinkVer !== A.version && game.landing && now - game.landing.hitAt < HY.after - 1e-6 && now >= game.landing.hitAt) {
+      // a blink, but not while you read the opponent's contact: in a moment (a glide back still going stops, eased)
+      // (meanwhile the glide is on its way: what is left then may no longer need one)
+      A.waitAt = game.landing.hitAt + HY.after;
+      longOk = true;
+    }
+    const waiting = A.waitAt >= 0;
+    let blinkOk = this.autoMoveStyle === 'blink' && A.at - now >= AUTO_MOVE.blinkLead && (!hybrid || (!lightOk && !longOk && dist0 - Math.max(0, over) >= HY.minBlink && A.blinkVer !== A.version && this._blinkWindow(game) && !this._swinging(game, false)));
     // the blink's move: from where you are when a glide is still going (it stops under the blink's fade)
-    let bd = d;
+    let bd = easyR ? Math.max(0, dist0 - Math.max(0, over)) : d;
     let bux = A.ux;
     let buz = A.uz;
     if (hybrid && blinkOk && moving) {
       const rx = A.sx - h.x;
       const rz = A.sz - h.z;
       const r0 = Math.sqrt(rx * rx + rz * rz);
-      bd = Math.max(0, r0 - AUTO_MOVE.slack);
+      bd = Math.max(0, r0 - AUTO_MOVE.slack - Math.max(0, over));
       bux = r0 > 1e-6 ? rx / r0 : 1;
       buz = r0 > 1e-6 ? rz / r0 : 0;
     }
     let short = false;
-    if (blinkOk && (hybrid || !moving) && game.difficulty && game.difficulty !== 'rookie') {
+    if (easyR) short = over > 0;
+    else if (blinkOk && (hybrid || !moving) && strong) {
       // (closing pass) against Club and up a blink reaches as far as a quick player runs (BLINK_REACH),
       // (closing fixes) measured from the ready position you would have recovered to after your shot (the
       // middle behind your baseline; at the net, where you stand: there is no way back to recover to)
-      // (the contest pass: on Easy in a match a person's run from where you really are: EASY_REACH, _overReach)
-      const over = this._overReach(game, h);
+      over = this._overReach(game, h);
       if (over > 0) {
         short = true;
         bd = Math.max(0, bd - over);
-        if (bd < d && this._easyReach(game)) {
-          // (the glide that takes over from a blink too short goes no further than it)
-          d = bd;
-          A.d = d;
-          A.started = d > 0;
-        }
-      }
-      if (hybrid && over - this._ownPart > EASY_LOST && this._easyReach(game)) {
-        // beaten: the move would not bring the ball within your swing. No blink for nothing
-        diag.count('automove.outOfReach');
-        blinkOk = false;
-        d = 0;
-        A.d = 0;
-        A.started = false;
-        if (!moving) return;
       }
     }
     // (closing fixes) a hybrid blink of a few cm is no blink: it glides
@@ -1005,11 +1153,13 @@ export class HumanShell {
       blinkOk = false;
     }
     if (hybrid && !blinkOk) {
-      if (lightOk) diag.count('automove.glides');
+      if (waiting) diag.count('automove.blinkWaits');
+      else if (lightOk || longOk) diag.count('automove.glides');
       else diag.count('automove.blinkWithheld');
     }
     if (blinkOk && (hybrid || !moving)) {
       A.blinkVer = A.version;
+      A.blinkPt = this._pointNo(game);
       if (hybrid && moving) {
         // (a glide still going: it stops under the blink's fade, the blink places you: from where you are)
         this._drift.x = this._drift.z = 0;
@@ -1029,11 +1179,13 @@ export class HumanShell {
     const lightGlide = lightOk;
     if (lightGlide) {
       A.light = true;
+      A.vig = VIGNETTE_HOLD.cap;
       A.vmax = AUTO_MOVE_HYBRID.speed;
+    } else if (longOk) {
+      A.vig = VIGNETTE_HOLD.cap + (LG.vignette - VIGNETTE_HOLD.cap) * Math.min(1, d / LG.max);
+      A.vmax = LG.speed;
     }
-    const avail = lightGlide ? lightAvail : A.at - now - AUTO_MOVE.arriveEarly;
-    // (the easing-out motion's own deceleration, 1.5 v / blend at its peak, comes off the plan's)
-    const wa = (1.5 * Math.sqrt(A.wx * A.wx + A.wz * A.wz)) / B + Math.sqrt(A.wax * A.wax + A.waz * A.waz);
+    const avail = lightGlide ? (strong ? lightAvail : setBy) : longOk ? (strong ? longAvail : setBy) : A.at - now - AUTO_MOVE.arriveEarly;
     const U = this._urgent;
     U[0] = AUTO_MOVE.speedMax;
     U[1] = Math.max(2, AUTO_MOVE.accelMax - wa);
@@ -1045,11 +1197,13 @@ export class HumanShell {
       U[0] = H.speed;
       U[1] = Math.max(2, AUTO_MOVE.accelMax - wa);
       U[2] = AUTO_MOVE.jerkMax;
-    }
+    } else if (longOk) U[0] = LG.speed;
     A.T = lightGlide
       ? Math.max(planMove(this._plan, d, avail, H.speed, Math.max(1.5, H.accel - wa), H.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0)
-      : Math.max(planMove(this._plan, d, avail, AUTO_MOVE.speed, Math.max(1.5, AUTO_MOVE.accel - wa), AUTO_MOVE.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0);
-    if (d > 0 && A.T > A.at - now + AUTO_MOVE.lost) {
+      : longOk
+        ? Math.max(planMove(this._plan, d, avail, LG.speed, Math.max(1.5, LG.accel - wa), LG.jerk, urgent, strong ? LG.settle : AUTO_MOVE.arriveEarly), moving ? B : 0)
+        : Math.max(planMove(this._plan, d, avail, AUTO_MOVE.speed, Math.max(1.5, AUTO_MOVE.accel - wa), AUTO_MOVE.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0);
+    if (d > 0 && !waiting && A.T > A.at - now + AUTO_MOVE.lost) {
       // the ball is out of reach: no carry (a long chase you cannot win is just motion; a glide still going eases out)
       diag.count('automove.outOfReach');
       A.started = false;
@@ -1057,20 +1211,71 @@ export class HumanShell {
       if (!moving) return;
       A.T = Math.max(sCurve(this._plan, 0, 1, 1, 1, 1), B);
     }
+    if (waiting) A.started = false; // (counted once, when it is decided)
     if (A.started) diag.count('automove.carries');
     A.t0 = now - this._dt; // (this frame is already a step into it: the motion goes on without a pause)
     A.mode = 'carry';
     A.on = true;
   }
 
+  // The start of the carry before the opponent's contact (AUTO_MOVE_HYBRID.lean): toward where its shot will
+  // pass, sideways only. The plan runs on into the carry's (_startCarry: `moving`).
+  _lean(game, dt) {
+    const L = AUTO_MOVE_HYBRID.lean;
+    if (this.autoMoveStyle !== 'blink' || !(this.blinkGlide > 0) ) return;
+    const S = this._ahead;
+    if (!game.far || !game.far.shotAhead || !game.far.shotAhead(S) || !(S.tz > S.z + 1)) return;
+    const A = this._auto;
+    const h = this.loco.headWorld(_h3);
+    if (h.z < RECOVER.netZ) return;
+    // its line, on to a little in front of you
+    const x = S.x + ((S.tx - S.x) * (h.z - L.back - S.z)) / (S.tz - S.z);
+    const dx = x - L.side * this.autoSide * (this.hand === 'left' ? -1 : 1) - h.x;
+    const s = dx < 0 ? -1 : 1;
+    if (s * dx < L.min) return;
+    const G = AUTO_MOVE_HYBRID.long;
+    const moving = A.mode === 'recover';
+    const B = AUTO_MOVE.blend;
+    A.wx = moving ? this._drift.x : 0;
+    A.wz = moving ? this._drift.z : 0;
+    A.wax = moving ? A.ax : 0;
+    A.waz = moving ? A.az : 0;
+    A.d = Math.min(L.max, s * dx - AUTO_MOVE.slack);
+    A.ux = s;
+    A.uz = 0;
+    A.cx = A.cz = 0;
+    A.own = 0;
+    A.metres = 0;
+    A.kind = 'lean';
+    A.leanShot = game.stats ? game.stats.humanHits : 0; // (once a shot)
+    A.started = false;
+    A.light = false;
+    A.vig = VIGNETTE_HOLD.cap;
+    A.vmax = G.speed;
+    A.recoverAt = -1;
+    A.recovered = game.stats ? game.stats.humanHits : 0;
+    A.T = Math.max(sCurve(this._plan, A.d, G.speed, Math.max(6, G.accel - (1.5 * Math.abs(A.wx)) / B), G.jerk, 1), moving ? B : 0);
+    A.t0 = game.time - dt;
+    A.mode = 'recover'; // (a swing or a step of yours ends it, as the glide back)
+    A.then = 'none';
+    A.on = false;
+    diag.count('automove.leans');
+  }
+
+  // The glide back after your shot: the hybrid's own (AUTO_MOVE_HYBRID.back), else AUTO_MOVE.recover.
+  _backCfg() {
+    return this.autoMoveStyle === 'blink' && this.blinkGlide > 0 ? AUTO_MOVE_HYBRID.back : AUTO_MOVE.recover;
+  }
+
   // The recovery after your shot (see AUTO_MOVE.recover): part of the way
   // toward the ready position, slowly (or a blink).
   _startRecover(game) {
     const A = this._auto;
-    const R = AUTO_MOVE.recover;
+    const R = this._backCfg();
     // (round 8 integration) the blink style: no recovery blink (a second dark moment while your ball is
-    // in flight); the carry blink for the opponent's ball places you anyway
-    if (this.autoMoveStyle === 'blink') return;
+    // in flight); (audit pass) the hybrid glides back, slowly (AUTO_MOVE_HYBRID.back)
+    const hybrid = R !== AUTO_MOVE.recover;
+    if (this.autoMoveStyle === 'blink' && !hybrid) return;
     const h = this.loco.headWorld(_h3);
     const tz = h.z < RECOVER.netZ ? h.z : COURT.halfLength + RECOVER.depth;
     const dx = -h.x;
@@ -1086,7 +1291,8 @@ export class HumanShell {
     A.kind = 'recover';
     A.started = false;
     A.light = false;
-    A.vmax = AUTO_MOVE.speedMax;
+    A.vig = hybrid ? VIGNETTE_HOLD.cap : 0;
+    A.vmax = hybrid ? R.speed : AUTO_MOVE.speedMax;
     A.wx = A.wz = A.wax = A.waz = 0;
     A.T = planMove(this._plan, d, 0, R.speed, R.accel, R.jerk);
     A.t0 = game.time;
@@ -1166,13 +1372,20 @@ export class HumanShell {
     if (this.fade && this.fade.blink) this.fade.blink(AUTO_MOVE.blinkOut);
   }
 
+  // The point in play (AUTO_MOVE_HYBRID.long.shortAgain: at most one blink in it where the glide will do).
+  _pointNo(game) {
+    return game.stats && game.stats.points !== undefined ? game.stats.points : game.version || 0;
+  }
+
   // (closing pass) may a hybrid blink start now? Within AUTO_MOVE_HYBRID.window s of the opponent's
   // contact (game.landing.hitAt) and within `flight` x the ball's flight to the net.
   _blinkWindow(game) {
     const L = game.landing;
     const now = game.time;
     const e = L && Number.isFinite(L.hitAt) ? now - L.hitAt : 0;
-    if (e > AUTO_MOVE_HYBRID.window + 1e-6) return false;
+    if (e > AUTO_MOVE_HYBRID.window + 1e-6 || e < AUTO_MOVE_HYBRID.after - 1e-6) return false;
+    // clear again `after` s before the bounce (your eyes are on it)
+    if (L && L.ready && L.bounceAt - now < AUTO_MOVE_HYBRID.after + AUTO_MOVE.blinkOut + AUTO_MOVE.blinkIn) return false;
     const b = game.ball;
     if (b && b.active && b.state) {
       const p = b.state.position;
@@ -1187,6 +1400,13 @@ export class HumanShell {
   get autoLight() {
     const A = this._auto;
     return A.light && (A.mode === 'carry' || A.mode === 'brake');
+  }
+
+  // (audit pass) the vignette's ceiling for the hybrid's glides now: 0 none of its own, VIGNETTE_HOLD.cap
+  // for a slow short one and the glide back, more the longer the glide (AUTO_MOVE_HYBRID.long.vignette)
+  get autoVignette() {
+    const A = this._auto;
+    return A.mode === 'carry' || A.mode === 'brake' || A.mode === 'recover' ? A.vig : 0;
   }
 
   _blinkStep(game) {
@@ -1243,6 +1463,7 @@ export class HumanShell {
   _autoStop() {
     const A = this._auto;
     if (A.mode === 'blink') this._clearBlink(); // (round 8 integration: never left dark)
+    A.waitAt = -1;
     A.started = false;
     A.mode = 'none';
     A.then = 'none';

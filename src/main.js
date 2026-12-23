@@ -14,7 +14,8 @@
 // Headset tuning: ?fbscale=1.2 (framebuffer scale, 0.5-1.5), ?hz=90 (target
 // refresh rate if the headset offers it: 72 / 80 / 90 / 120), ?foveation=1,
 // ?quality=low|high (venue detail), ?viewscale=0.8 (the drawn share of the
-// eye buffer, 0.5-1). Each one pins that value over the graphics tier.
+// eye buffer, 0.5-1), ?light=0|1|2 (the light path, src/app/lightPath.js).
+// Each one pins that value over the graphics tier.
 //
 // Graphics (settings.graphics, tiers in src/app/perfGovernor.js): 'auto'
 // starts each session at the tier stored for this device ('tennisvr.perf')
@@ -84,7 +85,7 @@ import { ControllerWatch, PauseHold } from './player/controllerWatch.js';
 import { ContactSpeedLog } from './racket/racketRig.js';
 import { Vignette, FadeScreen, RoomMarker, vignetteCap } from './player/comfort.js';
 import { RollCheck, alignTrims, measurePlayer } from './player/racketSetup.js';
-import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE, ASSIST_NOTICE } from './ui/settings.js';
+import { DEFAULT_SETTINGS, SETTING_OPTIONS, loadSettings, saveSettings, bindSettingsPanel, formatSetting, loadJSON, saveJSON, cycleSetting, BLINK_NOTICE, MOVE_NOTICE, ASSIST_NOTICE, TWO_HAND_NOTICE } from './ui/settings.js';
 import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE, AIM_REDUCED } from './ui/pauseMenu.js';
 import { scoreStatus } from './ui/scoreCall.js';
@@ -134,11 +135,12 @@ import {
   savePerfState,
   msaaPlan,
   MSAA_MODES,
-  tierFx,
   earnedTier,
   recordQuality,
   VIEW_SCALE,
 } from './app/perfGovernor.js';
+import { LightPath } from './app/lightPath.js';
+import { AI_TUNING } from './ai/aiPlayer.js';
 
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
@@ -158,6 +160,7 @@ const PERF_OVERRIDES = Object.freeze({
   foveation: numParam('foveation', 0, 1),
   venue: params.has('quality') ? (params.get('quality') === 'low' ? 'low' : 'high') : null,
   viewScale: numParam('viewscale', 0.5, 1),
+  light: numParam('light', 0, 2),
 });
 // a hand-tuned run says nothing about what the device holds: don't store it
 const PERF_PINNED = Object.values(PERF_OVERRIDES).some((v) => v !== null);
@@ -279,6 +282,7 @@ menu.renderer = renderer; // a hover change uploads only the rows whose look cha
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
+const lightPath = new LightPath({ presenter: () => presenter, world: () => world, tuning: AI_TUNING }); // (perf pass 3)
 // a new personal best at a round's end (src/game/drill.js): kept only from a real headset session (not the robot, not ?fakexr)
 presenter.onDrillBest = (best) => {
   if (keepsBests(mode, renderer.xr.isPresenting)) saveJSON(DRILL_BEST_KEY, best);
@@ -361,6 +365,7 @@ function makeGame(kind, extra = null) {
     format: human ? settings.matchLength : 'one', // (the exhibition keeps its one set)
     hand: settings.hand,
     tossAssist: settings.tossAssist,
+    serveHelp: settings.serveHelp,
     assist: human ? settings.assist : 'off', // the Play style (src/game/assist.js)
     coach: human ? settings.coach : 'off', // the coach (src/game/coach.js, round 6): Easy and Assisted, a person playing
     drillPattern: settings.drillPattern, // the ball machine (mode 'drill', src/game/drill.js)
@@ -1118,6 +1123,7 @@ let msaa = null; // (round 8) this session's MSAA plan (perfGovernor.js msaaPlan
 let xrLayer = null; // what three built for this session (readXrLayer), read at its first frame
 let perfFrames = 0;
 let viewWaitFrom = -1; // the timestamp a smaller viewport was first wanted in a rally (VIEW_SCALE.maxWait)
+let lightWaitFrom = -1; // ... and the light path
 let lastCpuMs = 0; // the last XR frame's own JS time (ms): what made the interval that follows it
 let perfNotice = false; // a step happened: tell the player once, between points
 
@@ -1164,6 +1170,8 @@ function prepareSession(session) {
   viewScale.reset();
   if (PERF_OVERRIDES.viewScale !== null) viewScale.set(PERF_OVERRIDES.viewScale);
   viewWaitFrom = -1;
+  lightWaitFrom = -1;
+  xrGov.canLight = PERF_OVERRIDES.light === null;
   lastCpuMs = 0;
   perfFrames = 0;
   pendingFoveation = null;
@@ -1173,8 +1181,10 @@ function prepareSession(session) {
   const t = currentXrTier();
   if (!renderer.xr.isPresenting) renderer.xr.setFramebufferScaleFactor(t.fbScale);
   setFoveation(t.foveation);
-  presenter.setTierFx(tierFx(t.id)); // (round 9: the tier's extras; between points)
+  lightPath.setTier(t.id); // (round 9: the tier's extras; between points)
   if (t.venue !== venueQuality && !renderer.xr.isPresenting) rebuildWorld(t.venue);
+  xrGov.canDrawLess = venueQuality === 'high';
+  lightPath.set(PERF_OVERRIDES.light ?? 0);
   if (xrStart && xrStart.reason !== 'stored') console.info(`perf: starting at ${t.id} (${xrStart.reason === 'step-up' ? 'the last session held a lower tier with room to spare' : xrStart.reason === 'no-90hz' ? 'this headset offers no 90 Hz' : 'first launch'})`);
 }
 // (round 8) The MSAA path (perfGovernor.js msaaPlan, from three r187's
@@ -1306,12 +1316,32 @@ function applyViewScale(time, between) {
   console.info(`perf: view ${Math.round(want * 100)} % (late frames ${Math.round(xrGov.lastWindow * 100)} %)`);
 }
 
+// (perf pass 3) The light path follows the governor the same way: less between points or after maxWait s
+// of a rally, everything back only between points.
+function applyLight(time, between) {
+  const want = PERF_OVERRIDES.light ?? xrGov.light;
+  if (want === lightPath.level) {
+    lightWaitFrom = -1;
+    return;
+  }
+  if (!between) {
+    if (want < lightPath.level) return;
+    if (lightWaitFrom < 0) lightWaitFrom = time;
+    if (time - lightWaitFrom < VIEW_SCALE.maxWait * 1000) return;
+  }
+  lightWaitFrom = -1;
+  lightPath.set(want);
+  xrGov.hold(0.5);
+  sessionStats.change(want ? 'light path' : 'full scene');
+  console.info(`perf: light path ${want} (late frames ${Math.round(xrGov.lastWindow * 100)} %)`);
+}
+
 // One XR frame for the governor: time is the XRFrame callback's timestamp.
 function xrPerfFrame(time) {
   if (!fade.isClear) xrGov.hold(1); // spawns, teleports and surface changes happen behind the fade
   const fr = xrSession ? xrSession.frameRate : 0;
   // (a step's rate still waiting for the point's end: its frames say nothing about the new rate)
-  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || vis.hidden || pendingRate !== null || viewWaitFrom >= 0, lastCpuMs)) onXrStep();
+  if (xrGov.feed(time, fr > 0 ? fr : 0, menu.isOpen || vis.hidden || pendingRate !== null || viewWaitFrom >= 0 || lightWaitFrom >= 0, lastCpuMs)) onXrStep();
   // a step's stronger foveation (the edges of the view get coarser: visible) and (round 8) its
   // lower refresh rate (the compositor's switch is a visible hitch) wait for the point's end
   const between = menu.isOpen || !game || (game.state !== 'live' && game.state !== 'toss');
@@ -1325,6 +1355,8 @@ function xrPerfFrame(time) {
     xrGov.hold(1); // (the new rate settles)
   }
   applyViewScale(time, between);
+  applyLight(time, between);
+  if (xrGov.notPixels) sessionStats.notPixels = true;
   if (!xrLayer && renderer.xr.isPresenting) xrLayer = readXrLayer();
   if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
   // (round 8 integration: a notice, never over the ready step or the lesson; "once per device" is kept once it has been read)
@@ -1355,7 +1387,7 @@ function onXrStep() {
     diag.count('perf.rateDeferred');
   }
   if (PERF_OVERRIDES.foveation === null && t.foveation > appliedFoveation) pendingFoveation = t.foveation;
-  presenter.setTierFx(tierFx(t.id)); // (round 9: the racket's shadow and the confetti; applied between points)
+  lightPath.setTier(t.id); // (round 9: the racket's shadow and the confetti; applied between points)
   sessionStats.tier += `>${t.label.charAt(0)}`;
   sessionStats.change(t.label);
   console.info(`perf: ${t.id} (late frames ${Math.round(xrGov.lastStep.value * 100)} %)`);
@@ -1386,7 +1418,7 @@ function applyGraphics() {
     pendingFoveation = null;
     pendingRate = null;
     if (PERF_OVERRIDES.foveation === null) setFoveation(t.foveation);
-    presenter.setTierFx(tierFx(t.id)); // (round 9)
+    lightPath.setTier(t.id); // (round 9)
     xrGov.setCanScale(PERF_OVERRIDES.viewScale === null && viewScale.available !== false);
     if (!sessionStats.tier.endsWith(t.label.charAt(0))) {
       sessionStats.tier += `>${t.label.charAt(0)}`;
@@ -1812,7 +1844,7 @@ function xrFrame(dt, frame, refSpace) {
   if (menu.isOpen) vignette.reset();
   else if (cardUp) vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, false, 0);
   // (closing pass) held at VIGNETTE_HOLD.cap near your shot (the ball within 0.6 s of your reach, a swing) and on Auto-move's short glide
-  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoLight));
+  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoLight || xrShell.autoVignette));
   fade.update(dt);
   if (warmup.active) {
     const w = _wf;
@@ -1829,6 +1861,7 @@ function xrFrame(dt, frame, refSpace) {
   }
   presenter.handsHidden = warmup.handsHidden; // (the ready step: no racket before you have chosen its hand)
   blinkNotice();
+  twoHandNotice();
   presenter.update(game.paused ? 0 : dt, camera, inp, camera, dt); // the fingers follow the buttons in the menu too
   if (PROF) {
     const i = PROF.n % PROF.size;
@@ -2588,6 +2621,22 @@ function blinkNotice() {
   });
 }
 
+// (audit pass) The off hand on the racket in two rallies, Backhand on One-handed (HumanShell.twoHandDue): said once, ever.
+function twoHandNotice() {
+  if (!xrShell.twoHandDue || settings.twoHandTold || blinkNoticeDue || warmup.active || menu.isOpen || !game || game.state !== 'pointOver' || presenter.callout.pending(TWO_HAND_NOTICE.key)) return;
+  presenter.callout.show(TWO_HAND_NOTICE.key, {
+    big: true,
+    sub: TWO_HAND_NOTICE.sub,
+    color: '#e8f5a8',
+    seconds: 7,
+    priority: 'notice',
+    onDone: () => {
+      settings.twoHandTold = true;
+      saveSettings(sessionMode.toStore());
+    },
+  });
+}
+
 // What the coach learned this session, for the next one (per Play style; src/game/coach.js save).
 function storeCoach() {
   if (game && mode === 'xr') saveJSON(COACH.storageKey, game.coach.save());
@@ -2617,6 +2666,7 @@ function onSessionEnd() {
   // what a step left for the next session: the venue now (back on the 2D
   // page, where the rebuild's pause doesn't matter), the framebuffer scale
   // in prepareSession
+  lightPath.set(0);
   qualityLevel = perfState.quality;
   const tier = currentXrTier();
   if (tier.venue !== venueQuality) rebuildWorld(tier.venue);
@@ -2725,6 +2775,7 @@ if (DEBUG) {
       msaa, // (round 8: perfGovernor.js msaaPlan for this session)
       msaaMode: MSAA_MODE,
       view: { target: viewScale.target, actual: viewScale.actual, available: viewScale.available },
+      light: lightPath.level,
       qualityLevel,
       start: xrStart,
       stored: { ...perfState },

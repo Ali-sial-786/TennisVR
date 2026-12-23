@@ -99,6 +99,7 @@ class StepFoot {
     this.height = 0.08;
     this.from = new THREE.Vector3();
     this.fromDir = new THREE.Vector3();
+    this.turn = 0; // which way round the swinging foot turns (+-1)
     this.fromPitch = 0;
     this.to = new THREE.Vector3();
     this.toDir = new THREE.Vector3();
@@ -372,6 +373,7 @@ export class Stepper {
     const f = this.feet[i];
     f.from.copy(f.cur);
     f.fromDir.copy(f.curDir);
+    f.turn = 0;
     f.fromPitch = f.pitch;
     root.bodyToWorld(targetBody, f.to);
     // land where the body will be (it may still be moving into the ball)
@@ -636,7 +638,14 @@ export class Stepper {
         }
       }
       const s = f.t < 0 ? 0 : f.t > 1 ? 1 : f.t;
-      const e = 0.5 - 0.5 * Math.cos(Math.PI * s);
+      let e = 0.5 - 0.5 * Math.cos(Math.PI * s);
+      if (f.kick > 0) {
+        // a running step: an even speed between its ends (the cosine's middle
+        // outran the safety limit below, and the foot landed at full speed)
+        const A = STEP_RAMP;
+        const q = s < A ? (s * s) / (2 * A * (1 - A)) : s > 1 - A ? 1 - ((1 - s) * (1 - s)) / (2 * A * (1 - A)) : (s - A / 2) / (1 - A);
+        e += (q - e) * f.kick;
+      }
       _curPrev.copy(f.cur);
       N[0] = e;
       vLerpVectors(f.cur, f.from, f.to);
@@ -657,13 +666,25 @@ export class Stepper {
         }
       }
       // running: the heel kicks up early in the swing, then the knee drives through
-      const sk = f.forced ? s : Math.pow(s, 1 + (0.62 - 1) * f.kick);
-      f.cur.y = f.from.y + (f.to.y - f.from.y) * e + f.height * Math.pow(Math.sin(Math.PI * sk), 0.85);
-      N[0] = e;
-      vLerpVectors(f.curDir, f.fromDir, f.toDir);
-      const cd = f.curDir;
-      if (cd.x * cd.x + cd.y * cd.y + cd.z * cd.z < 1e-6) cd.copy(f.toDir);
-      vNormalize(cd);
+      const sk = f.forced ? s : Math.pow(s, 1 + (KICK_EARLY - 1) * f.kick);
+      f.cur.y = f.from.y + (f.to.y - f.from.y) * e + f.height * Math.pow(Math.sin(Math.PI * sk), 0.85 + KICK_SOFT * f.kick);
+      // the foot turns by the angle (between opposite directions, mixing the
+      // vectors turned it round within a frame), the way it set off
+      {
+        const A = f.fromDir;
+        const T = f.toDir;
+        let a = Math.atan2(A.z * T.x - A.x * T.z, A.x * T.x + A.z * T.z);
+        if (f.turn === 0 || (a < 2.2 && a > -2.2)) f.turn = a < 0 ? -1 : 1;
+        else if (a * f.turn < 0) a += 2 * Math.PI * f.turn;
+        a *= e;
+        const c = Math.cos(a);
+        const sn = Math.sin(a);
+        f.curDir.x = A.x * c + A.z * sn;
+        f.curDir.y = 0;
+        f.curDir.z = A.z * c - A.x * sn;
+        if (f.curDir.x * f.curDir.x + f.curDir.z * f.curDir.z < 1e-6) f.curDir.copy(T);
+        vNormalize(f.curDir);
+      }
       // lerp(fromPitch, 0, smooth01(s * 1.6))
       let u = s * 1.6;
       u = u < 0 ? 0 : u > 1 ? 1 : u;
@@ -892,6 +913,7 @@ export class Stepper {
     f.heel = 0;
     f.from.copy(f.cur);
     f.fromDir.copy(f.dir);
+    f.turn = 0;
     f.fromPitch = f.pitch;
     f.to.copy(f.plant);
     f.toDir.copy(f.dir);
@@ -1162,6 +1184,10 @@ const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
 // ~14 breaths a minute, barely visible; spent ~40, the trunk heaving
 // (more so bent over, hands on the knees).
 const HEAD_SHAKE = 17 * DEG;
+// (polish pass 3: the foot rose 15 cm in the first frame of a running step)
+const KICK_EARLY = 0.78; // a running step is highest at sk = 0.5, s = 0.5^(1 / this)
+const KICK_SOFT = 0.45; // ... and leaves the ground this much softer
+const STEP_RAMP = 0.24; // share of a running step that speeds up, and slows down
 export const SPLIT = Object.freeze({ takeoff: 0.035, flight: 0.165, lift: 0.045, feet: 0.125 });
 export const BREATH = { rate: [0.24, 0.68], chest: [0.6 * DEG, 3.2 * DEG], lift: [0.003, 0.014], spine: 2.2 * DEG, follow: 1.5 };
 

@@ -776,7 +776,7 @@ export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver
 // bounce well inside the lines. The profile's second-serve error table.
 export function feedServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent, feeding) {
   const F = FEEDING.serve;
-  const E = feeding.easy ? FEEDING.easyServe : null; // the Easy play style: slower, to your comfortable zone
+  const E = feeding.easy ? FEEDING.easyServe : feeding.own ? FEEDING.assistedServe : null; // the Easy play style (and, audit pass, Assisted): slower, to your comfortable zone
   const box = serviceBox(side, serveSide);
   const zo = -zSign(side);
   const z = zo * (COURT.serviceLine - uniformPair(rng, F.depth));

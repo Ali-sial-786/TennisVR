@@ -172,7 +172,7 @@ const PAGE_KEYS = Object.freeze({
 });
 // rows that only do something on one Play style (shown only there); (closing fixes) Recover and
 // Side-step only on Assisted with Auto-move off (settings.js ROW_SHOWN: under Auto-move they do nothing)
-const ONLY_ON = Object.freeze({ recover: 'full', sidestep: 'full', tossAssist: 'off' });
+const ONLY_ON = Object.freeze({ recover: 'full', sidestep: 'full', tossAssist: 'off', serveHelp: 'off' });
 const LABELS = Object.freeze({ gripOffsetMm: 'Slide', turn: 'Turn', recover: 'Recover to centre', sidestep: 'Auto side-step', stance: 'Seated mode', surface: 'Court', autoMove: 'Auto-move', challenges: 'Challenges' });
 
 // The Measure me row's value: what is stored ("Eyes 168 · reach 52 cm")
@@ -491,6 +491,7 @@ export class PauseMenu {
       }
       // Toss assist is Simulation's toss (the other styles set the toss themselves)
       if ('tossAssist' in SETTING_OPTIONS && s.assist === ONLY_ON.tossAssist) items.push(this._item('tossAssist'));
+      if ('serveHelp' in SETTING_OPTIONS && s.assist === ONLY_ON.serveHelp) items.push(this._item('serveHelp')); // (audit pass)
       if (this.report) items.push({ id: 'page:report', label: 'Your session', nav: true });
       items.push({ ...this._destructive('newPlayer', 'New player: reset everything'), icon: 'person' });
       items.push(back);

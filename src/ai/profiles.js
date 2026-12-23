@@ -673,8 +673,8 @@ export const FEEDING = Object.freeze({
 // inside the sidelines). Coming in behind a short ball is its own level's
 // (netRush, raised in the closing pass for everyone). Auto-move's reach does
 // the rest (humanShell.js BLINK_REACH): a fast, wide ball can be out of it.
-// Measured (docs/dev/reports/playability.md "Closing pass: the ladder"): the
-// novice wins ~66 / 53 / 43 % against Club / Pro / Legend (was 72 / 70 / 65).
+// Measured after the contest pass (below): the novice wins ~50 / 38 / 27 %
+// against Club / Pro / Legend.
 // Each entry edits the level's profile copy (resolveProfile's style hook,
 // after a tournament style's): the game sets it (game.js _applyFeeding,
 // AIPlayer.setVsEasy) for a human on Easy in a match against Club and up

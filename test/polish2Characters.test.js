@@ -364,3 +364,142 @@ test('second review: the slump and the look at the strings go on past the first 
     body.dispose();
   }
 });
+
+test('third review: the forehand folds at the finish, keeps moving and stays out of the head, neck and torso (72 spins/aims/heights, both hands, running, open and closed stance)', () => {
+  const dt = 1 / 72;
+  const v = new THREE.Vector3();
+  const u = new THREE.Vector3();
+  const w = new THREE.Vector3();
+  const neck = new THREE.Vector3();
+  const qc = new THREE.Quaternion();
+  const qh = new THREE.Quaternion();
+  // depth (m) of a point with radius r inside the shirt (chest frame), the skull or the neck
+  const torso = (S) => {
+    u.copy(v).sub(S.pos[BONE.chest]).applyQuaternion(qc);
+    if (u.y < -0.3 || u.y > 0.23) return 0;
+    const taper = u.y > 0.125 ? 1 - 2.4 * (u.y - 0.125) : 1;
+    const e = Math.hypot(u.x / (0.175 * taper), u.z / (0.118 * taper));
+    return e < 1 ? (1 - e) * 0.118 * taper : 0;
+  };
+  const headNeck = (S, r) => {
+    u.copy(v).sub(S.pos[BONE.head]).applyQuaternion(qh);
+    const e = Math.hypot(u.x / (0.082 + r), (u.y - 0.09) / (0.128 + r), (u.z + 0.005) / (0.1 + r));
+    const skull = e < 1 ? (1 - e) * (0.082 + r) : 0;
+    w.copy(S.pos[BONE.head]).sub(neck);
+    const k = Math.max(0, Math.min(1, u.copy(v).sub(neck).dot(w) / w.lengthSq()));
+    return Math.max(skull, 0.055 + r - u.copy(neck).addScaledVector(w, k).distanceTo(v));
+  };
+  const frame = []; // the racket: handle, throat, hoop
+  for (const y of [0, 0.24, 0.31]) frame.push([0, y]);
+  for (let i = 0; i < 14; i++) frame.push([0.128 * Math.cos((i / 7) * Math.PI), 0.5105 + 0.172 * Math.sin((i / 7) * Math.PI)]);
+  const bodies = { right: new PlayerBody({ handed: 'right' }), left: new PlayerBody({ handed: 'left' }) };
+  const worst = { bend: 999, slow: 99, inside: 0, jump: 0 };
+  const run = (handed, ts, sx, y, vx = 0, vz = 0, yaw = 0) => {
+    const id = `${handed} ts ${ts} aim ${sx} y ${y} v ${vx}/${vz} yaw ${yaw}`;
+    const s = handed === 'right' ? 1 : -1;
+    const body = bodies[handed];
+    const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(vx * s, 0, vz), yaw, lookAt: new THREE.Vector3(0, 1, 12), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
+    const step = () => {
+      p.position.addScaledVector(p.velocity, dt);
+      body.update(dt, p);
+    };
+    for (let i = 0; i < 40; i++) step();
+    const n0 = Math.round(-strokeStart('forehand') / dt);
+    const at = p.position.clone().addScaledVector(p.velocity, n0 * dt);
+    p.stroke = { type: 'forehand', contactPoint: contactPointFor('forehand', at, yaw, handed, y), t: 0, swingDir: new THREE.Vector3(sx * s, 0.12, 1).normalize(), topspin: ts, power: 0.75 };
+    const path = [];
+    for (let i = -n0; i * dt < 0.8; i++) {
+      const t = i * dt;
+      if (p.stroke) p.stroke.t = t;
+      if (t >= strokeEnd('forehand')) p.stroke = null; // the body plays the finish on
+      if (t > 0) p.velocity.multiplyScalar(Math.exp(-4 * dt));
+      step();
+      const S = body.solver;
+      if (t < 0.02) continue;
+      const [sh, el, ha] = [S.pos[BONE.upperArmHit], S.pos[BONE.forearmHit], S.pos[BONE.handHit]];
+      if (t > 0.24 && t < 0.42) {
+        const bend = (u.copy(el).sub(sh).angleTo(w.copy(ha).sub(el)) * 180) / Math.PI;
+        worst.bend = Math.min(worst.bend, bend);
+        assert.ok(bend >= 70, `${id}: the elbow bent ${bend.toFixed(0)} deg at ${t.toFixed(2)} s`);
+      }
+      path.push([t, S.racketHead.clone()]);
+      const m = path.length - 1;
+      if (m > 6 && t > 0.2 && t < 0.62) {
+        const slow = path[m][1].distanceTo(path[m - 6][1]) / (6 * dt);
+        worst.slow = Math.min(worst.slow, slow);
+        assert.ok(slow > 1, `${id}: the racket stands still (${slow.toFixed(2)} m/s) at ${t.toFixed(2)} s`);
+      }
+      if (m > 1 && t > 0.15) {
+        const jump = v.copy(path[m][1]).addScaledVector(path[m - 1][1], -2).add(path[m - 2][1]).length() / dt;
+        worst.jump = Math.max(worst.jump, jump);
+        assert.ok(jump < 3.5, `${id}: the racket head jumps ${jump.toFixed(1)} m/s in a frame at ${t.toFixed(2)} s`);
+      }
+      qc.copy(S.quat[BONE.chest]).invert();
+      qh.copy(S.quat[BONE.head]).invert();
+      neck.set(0, 0.235, -0.025).applyQuaternion(S.quat[BONE.chest]).add(S.pos[BONE.chest]);
+      let d = 0;
+      for (const [x, yy] of frame) {
+        v.set(x, yy, 0).applyQuaternion(S.racketQuat).add(S.racketOrigin);
+        d = Math.max(d, torso(S), headNeck(S, 0.008));
+      }
+      for (const [A, B, from, r] of [[sh, el, 0.45, 0.045], [el, ha, 0, 0.036]])
+        for (let k = 0; k <= 5; k++) {
+          v.lerpVectors(A, B, from + ((1 - from) * k) / 5);
+          d = Math.max(d, torso(S), headNeck(S, r));
+        }
+      worst.inside = Math.max(worst.inside, d);
+      assert.ok(d < 0.015, `${id}: the arm or the racket ${(d * 100).toFixed(1)} cm inside the body at ${t.toFixed(2)} s`);
+    }
+  };
+  for (const ts of [0, 0.2, 0.45, 0.55, 0.75, 1]) for (const sx of [-0.35, 0, 0.12, 0.35]) for (const y of [0.75, 1, 1.25]) run('right', ts, sx, y);
+  for (const handed of ['right', 'left'])
+    for (const ts of [0.25, 0.8]) {
+      run(handed, ts, 0, 1);
+      for (const [vx, vz] of [[2.6, 0.8], [-2.6, 0.5], [3.6, 0], [0, 2.5], [0, -2]]) run(handed, ts, 0, 1, vx, vz);
+      for (const yaw of [-0.6, 0.6]) run(handed, ts, 0, 1, 0, 0, yaw);
+    }
+  if (process.env.FACE_STATS) console.log('finish', JSON.stringify(worst));
+  bodies.right.dispose();
+  bodies.left.dispose();
+});
+
+test('third review: in match play the racket comes back from the finish round the front of the body, not through it', () => {
+  const v = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  let strokes = 0;
+  let brushed = 0;
+  let worst = 0;
+  const g = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'club', nearSkill: 'club', surface: 'hard', sets: 1, seed: 7 });
+  const body = new PlayerBody({ handed: g.far.pose.handed || 'right' });
+  let since = 9;
+  let deep = 0;
+  for (let f = 0; f < 72 * 150; f++) {
+    g.step(1 / 72, null);
+    since += 1 / 72;
+    for (const e of g.events)
+      if (e.type === 'hit' && !e.serve && e.by === 'far' && g.far.pose.stroke?.type === 'forehand') {
+        since = 0;
+        deep = 0;
+        strokes++;
+      }
+    g.events.length = 0;
+    body.update(1 / 72, g.far.pose);
+    if (since < 0.15 || since > 0.9) continue;
+    const S = body.solver;
+    q.copy(S.quat[BONE.chest]).invert();
+    let d = 0;
+    for (let i = 0; i < 16; i++) {
+      const h = (i / 7) * Math.PI;
+      v.set(i < 14 ? 0.128 * Math.cos(h) : 0, i < 14 ? 0.5105 + 0.172 * Math.sin(h) : 0.24 + 0.07 * (i - 14), 0);
+      v.applyQuaternion(S.racketQuat).add(S.racketOrigin).sub(S.pos[BONE.chest]).applyQuaternion(q);
+      if (v.y > -0.3 && v.y < 0.2) d = Math.max(d, (1 - Math.hypot(v.x / 0.175, v.z / 0.118)) * 0.118);
+    }
+    if (d > 0.015 && deep <= 0.015) brushed++;
+    deep = Math.max(deep, d);
+    worst = Math.max(worst, d);
+  }
+  if (process.env.FACE_STATS) console.log('release', strokes, brushed, worst.toFixed(3));
+  assert.ok(strokes >= 8, `${strokes} forehands`);
+  assert.ok(worst < 0.05 && brushed <= 0.2 * strokes, `the racket up to ${(worst * 100).toFixed(1)} cm inside the torso, on ${brushed} of ${strokes} forehands`);
+  body.dispose();
+});

@@ -210,6 +210,48 @@ function slerpNear(out, a, b, ref) {
   out._w = bestW;
   out._onChangeCallback();
 }
+// The racket's orientation between the running base pose (a) and the clip
+// playing out (b): the shaft first, then the roll about
+// it (slerpNear). The two can hold the racket rolled half a turn apart: a
+// slerp of the whole orientation then swung the head through the torso
+// (~10 cm deep on most forehands hit on the move). Weight W1[0].
+const _ra = new THREE.Quaternion();
+const _rb = new THREE.Quaternion();
+const _rq = new THREE.Quaternion();
+const _ya = new THREE.Vector3();
+const _yb = new THREE.Vector3();
+const _ym = new THREE.Vector3();
+const OVER_TOP = 0.8;
+function slerpRacket(out, a, b, ref) {
+  _ya.set(0, 1, 0).applyQuaternion(a);
+  _yb.set(0, 1, 0).applyQuaternion(b);
+  // (over the top where the shafts point apart: opposite ones have no
+  // shorter arc)
+  const t = W1[0];
+  const up = OVER_TOP * 4 * t * (1 - t) * 0.5 * (1 - _ya.dot(_yb));
+  _ym.set(_ya.x + (_yb.x - _ya.x) * t, _ya.y + (_yb.y - _ya.y) * t + up, _ya.z + (_yb.z - _ya.z) * t);
+  vNormalize(_ym);
+  _ra.copy(a).premultiply(qFromUnitVectors(_rq, _ya, _ym));
+  _rb.copy(b).premultiply(qFromUnitVectors(_rq, _yb, _ym));
+  slerpNear(out, _ra, _rb, ref);
+}
+// The grip between the running base pose (a) and the clip playing out (b),
+// weight W1[0], round the front of the trunk axis `c`: on a straight line from
+// the off side to a hand pumping behind the hitting hip the racket went
+// through the body (~10 cm deep on most forehands hit on the move).
+function gripRound(out, a, b, c) {
+  const t = W1[0];
+  const ax = a.x - c.x;
+  const az = a.z - c.z;
+  const bx = b.x - c.x;
+  const bz = b.z - c.z;
+  const ra = Math.sqrt(ax * ax + az * az);
+  const r = ra + (Math.sqrt(bx * bx + bz * bz) - ra) * t;
+  const ha = Math.atan2(ax, az); // 0 in front, +-pi behind: never crossed
+  const h = ha + (Math.atan2(bx, bz) - ha) * t;
+  out.x = c.x + r * Math.sin(h);
+  out.z = c.z + r * Math.cos(h);
+}
 // Head on the chest: at most NECK_YAW; out of a stroke a look further round
 // than TORSO_FROM turns the trunk too, at most TORSO_MAX. A glance back
 // while walking lasts GLANCE_LEN.
@@ -584,7 +626,8 @@ export class PlayerBody {
           // last frame (base and clip can be ~half a turn apart while the
           // base pose moves: the short way round would flip)
           W1[0] = w;
-          slerpNear(R.racketQuat, B.params.racketQuat, L.params.racketQuat, this.out.racketQuat);
+          gripRound(R.racketPos, B.params.racketPos, L.params.racketPos, R.pelvis);
+          slerpRacket(R.racketQuat, B.params.racketQuat, L.params.racketQuat, this.out.racketQuat);
           slerpNear(R.gripQuat, B.params.gripQuat, L.params.gripQuat, this.out.gripQuat);
           slerpNear(R.offHandQuat, B.params.offHandQuat, L.params.offHandQuat, this.out.offHandQuat);
           target = R;

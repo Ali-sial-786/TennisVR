@@ -180,7 +180,10 @@ and a first-timer's swing is far rougher than anything we had tested with.
   on Assisted too, at the same setting. Against Club and up a blink takes
   you only as far as a quick player runs in the time the ball leaves (5 m/s,
   from the middle behind the baseline, from where you stand at the net): a
-  fast, wide ball can be out of reach.
+  fast, wide ball can be out of reach. In a match on Easy against Club and up
+  a rally ball is reached as a person runs (2.6 / 3.3 / 3.5 m/s against Club /
+  Pro / Legend, from where you have got back to since your last shot, less
+  what you run yourself with the stick): moved about, you can be beaten.
 - *Cues:* the ring where the ball will bounce; the ball warms as it comes
   and lights up (**green**) when it is time to swing.
 - The Beginner's serve is slower (about 60 km/h) and comes to that
@@ -203,9 +206,9 @@ each direction, 150 ms timing error and one swing in ten 300 ms off, the
 face 35° off, a 2-12 m/s swing, never touching the move stick) against the
 Beginner: on **Easy** it touches 93 % of the balls it swings at, lands all of
 them, serves without a fault on every point, rallies 8.8 shots and wins 66 %
-of the points (67-71 % at 45 and 36 fps); against Club 41 %. (Closing pass,
-50-point matches, 6 seeds: on Easy 77 / 62 / 48 / 44 % against Beginner /
-Club / Pro / Legend; on Assisted against the Beginner it touches 85 %,
+of the points (67-71 % at 45 and 36 fps). (Contest pass, 50-point matches:
+on Easy 75 / 50 / 38 / 27 % against Beginner / Club / Pro / Legend. Closing
+pass: on Assisted against the Beginner it touches 85 %,
 serves in 93 % of its serve swings and wins 38 %, where it touched 29 % and
 won nothing before; Light 1 %, Simulation 0 %.) A competent player's
 shots stay its own on Easy: within 7° of where it aimed (mean 2°), and pace

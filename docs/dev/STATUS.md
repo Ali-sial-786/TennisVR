@@ -2218,13 +2218,24 @@ above, this holds). Sheets: `p2a/final/r3/sheet_before_after.png`,
   to their smooth union at build time and share normals. **Shirt** (`bodyMesh.js`
   `SHIRT`, `clothFold`): one smooth outline, straight waist, loose hem, broad folds in
   colour and normals. The elbow's torso avoidance (`skeleton.js` `TORSO`) follows it.
-- **Finishes** (`strokes.js`): the forehand's elbow was 13-19 cm above the chin with
-  the arm across the face; now at or below it, over spins, aims and heights, both
-  hands. `finishLift`: 20 cm between a flat drive and full topspin, the racket
-  pitching with the forearm. The backhand's off arm no longer crosses the face
-  except as it comes down (~0.64 s). The backhand take-back passes 2-3 cm further out
-  (wider shirt). Backhand volley: the off elbow no longer spins ~155 degrees in 0.1 s.
-  Contact and timing unchanged.
+- **Finishes** (`strokes.js`; the forehand redone in a third review, where the arm was
+  held almost straight across the chest): after contact the arm runs out after the
+  ball, then folds with the elbow bent >= 75 degrees, below the chin and forward.
+  Two finishes, chosen before contact by topspin (`FLAT_FINISH` 0.5): over the off
+  shoulder (`post`), or lower round the upper arm (`postFlat`). The finish keys fade
+  in over the swing from `flowT` (0.05 s), the trunk catches up after the arm, and the
+  racket is back at ready by ~0.8 s; it never moves slower than ~1.5 m/s on the way
+  (0.2 before). Swept over 72 spins/aims/heights, both hands, running and
+  open/closed stances: at most 1 cm of arm in the shirt, nothing in head or neck.
+  Back to the running pose (`playerBody.js` `slerpRacket`, `gripRound`): the grip goes
+  round the front of the trunk and the head over the top. The old straight blend took
+  the racket ~10 cm through the torso on 48 of 67 forehands in match play; now 2 of 67,
+  up to 3.3 cm.
+  Known: the two-handed backhand still brings its arms tight against the neck at the
+  finish (up to ~12 cm by a capsule measure, as before this review), and an arm covers
+  the eyes for a few frames at ~0.22 s when running. The backhand take-back passes
+  2-3 cm further out (wider shirt). Backhand volley: the off elbow no longer spins
+  ~155 degrees in 0.1 s. Contact and timing unchanged.
 - **Slump, strings**: breath, head and racket go on for as long as they are held.
 - **Body update**: the swivel search skips the chest test where it cannot win and
   uses tabled angles (same result to the bit): trimmed mean about 11 % less than
@@ -2422,10 +2433,8 @@ table, the population runs and the freeze frames are in the session scratchpad
   note, the voice off is a pattern, your own hit counted with its layers);
   `test/perfRound9.test.js` (the tier's `impactFx`); `test/venueCrowd.test.js`
   (`impactFx.js`: one material). `test/assist.test.js` fingerprints untouched.
-- **What still feels weak**: on Easy even the Club opponent wins nothing
-  from a skilled player in a first match (Easy lands every contact in): the
-  offer makes the match longer and the rallies real (2 → 3.7 min), not
-  close; the shouts and the formant fan are measured to target formants and
+- **What still feels weak**: (Club winning nothing on Easy: see "The contest
+  on Easy" below); the shouts and the formant fan are measured to target formants and
   pitch but nobody has listened to them; the crowd's one-off people are 3-4
   variants per kind; the umpire still speaks through speechSynthesis outside
   WebAudio (no room on the voice itself, only the PA bed under it); the
@@ -2442,8 +2451,8 @@ Renders before (`9f87f8f`) and after, comparison sheets and tools are in the
 session scratchpad (`p2b/`). Everything new is baked vertex data in meshes
 that existed: no draw call, no program, no texture fetch added.
 
-- **The crowd near you** (`src/world/crowd.js`): the 129 people within
-  `NEAR_DIST` (8.75 m) of where you play draw a rigged 522-triangle figure in
+- **The crowd near you** (`src/world/crowd.js`): the 121 people within
+  `NEAR_DIST` (8.55 m) of where you play draw a rigged 514-triangle figure in
   the instanced draw and program they had: arms posed in the vertex shader by
   two-bone IK toward a wrist target (`nearArmIK`, `nearWristTarget`), so the
   joints meet in every pose (lap, crossed, between the knees, armrest, hand to
@@ -2452,7 +2461,7 @@ that existed: no draw call, no program, no texture fetch added.
   face as soft shading that fades out under two pixels; round peaks and sun
   hats, sunglasses, jackets with collars, cups as geometry. Heads follow the
   ball in yaw and pitch; `uHush` holds the crowd still while the ball flies.
-  The far end's first rows (30 m) went back to the 64-triangle figure.
+  The far end's first rows (30 m) have the far figure.
 - **Seats** (`stadium.js`, atlas region `seats`): rows of single moulded seats;
   an empty row was one long blue box.
 - **Above the stands** (`stadium.js` `concourse`): glazed hospitality levels
@@ -2460,15 +2469,14 @@ that existed: no draw call, no program, no texture fetch added.
   (they sit on the lamps' level, `sun` 2.02), where a near-black slab was; dim
   behind the far baseline, a lob's backdrop.
 - **Walls** (`createWindscreens`): the court's bounce baked per side
-  (`BOUNCE_LIFT`): the right and near walls were black slabs filling a turn of
+  (now `WALL_LIGHT`, below): the right and near walls were black slabs filling a turn of
   the head; the far wall, every incoming ball's backdrop, is unchanged by day.
   The wall behind you carries the event between two partners' boards. All
   columns of a side share their rows: the T-junctions beside the boards showed
   as dotted lines of bright pixels. The planters and wall caps are closed
-  underneath (you saw the crowd's legs through them). Golden hour: a floor
-  under the shaded walls (`GOLDEN_WALL`, the material's emissive).
+  underneath (you saw the crowd's legs through them).
 - **Shade** (`timeOfDay.js` `venue.lift`, `uShadeLift`): the stands' and
-  roof's shade gets sky and court bounce (1.3 / 1.45 / 1.5).
+  roof's shade gets sky and court bounce (levels below).
 - **Partners** (`branding.js` `SPONSORS`): six fictional sponsors in the
   atlas's free strips: every other fascia logo bay, one board on each side
   wall, two behind you, the far bench. The event keeps the far wall, the net,
@@ -2521,10 +2529,45 @@ that existed: no draw call, no program, no texture fetch added.
   tweaks and before the court shader's `tennis-ground-v7` was final (a second
   256 px sampler copy of the detail map, about 0.35 MB more). Nothing has been seen on a headset.
 - **Still weak**: people are low-poly under 3 m (mitten hands, no ears); the
-  crowd outside 8.75 m is the 64-triangle figure, visible as such at 9-12 m in
-  the side stands' upper rows; skin tones read a little grey in shade; clay's
-  colour map is soft at your feet; the net and its posts were checked (no moiré
+  crowd outside 8.55 m is the 74-triangle figure, still visibly faceted at 9-12 m in
+  the side stands' upper rows; the net and its posts were checked (no moiré
   at 5, 12 and 16 m) and left as they were.
+
+### Venue: daylight in the shade (second round)
+
+- **Light**: the shaded stands and walls were dusk under a bright sun.
+  `venue.lift` is a colour per session (day 5.9/5.4/4.9, golden 14/9.7/5.4,
+  night 5/4.9/4.7) x the hemisphere, its fourth value the share where the sun
+  reaches; per fragment in the venue, per vertex in the crowd. The walls' light
+  (`WALL_LIGHT`: fabric, lettering, boards per side) is written into vertex
+  colours by `windscreens.userData.setLight` when the surface or the session
+  changes: nothing per pixel. Lettering is normalised against the hemisphere, so
+  it is white (warm at golden hour) over any court. The side walls ease down to
+  the far wall (`WALL_FADE`), which keeps its darkness for the ball and is held
+  to the surface's own navy or green (`pure`).
+- **Far crowd figure**: 74 triangles (was 64): separate thighs sloping to the
+  knees, tapered forearms on them, narrower sloped shoulders. Performance keeps 30.
+- **Front row**: the first row is 14 cm higher, the planter a 6 cm trough with
+  its foliage over the cap: heads and shoulders show. Seat rows are whole seats.
+- **Clay at your feet**: 3 mm grains, light and dark, and brush streaks, in the grit octave it
+  already fetched; gone by about 2.5 m.
+
+| mean L*, published -> now | windscreen | crowd | structure |
+|---|---|---|---|
+| hard, day: right / left / behind | 4 / 13 / 4 -> 29 / 30 / 32 | 24 / 43 / 20 -> 50 / 45 / 50 | 5 / 14 / 5 -> 36 / 35 / 36 |
+| hard, golden hour | 2 / 14 / 2 -> 22 / 22 / 24 | 18 / 48 / 15 -> 41 / 50 / 37 | 3 / 17 / 3 -> 29 / 38 / 24 |
+| hard, night | 2 / 4 / 2 -> 20 / 20 / 22 | 15 / 19 / 10 -> 28 / 30 / 29 | 2 / 6 / 3 -> 23 / 24 / 20 |
+
+Clay and grass are within 4 of these. Ball on its weakest backdrop (day sky):
+13.7, unchanged; against the day crowd 31 (it was 48: the crowd is lighter).
+Baseline view, measured after this round: 392k triangles stereo.
+
+- **Flicker behind you went up, not down**: 1.68 published, 1.96 after the
+  first round, 3.02 now (target 1.75, not met). Most of it is not aliasing: the
+  same frames supersampled 4 x 4 give 2.72 (1.56 published), brighter people
+  moving past each other. What is aliasing is 0.74 (0.41 published): 0.9 %
+  of the picture's level against 1.8 %. Side stand 1.98 (1.63), far stand 1.00 (0.88),
+  clay ground from 3 m on 2.07 (2.55); clay within 1.5 m of your feet 4.2 (2.1), the grain.
 
 ## Polish pass 2: frame rate
 
@@ -2555,3 +2598,47 @@ docs/dev/reports/perf.md "Polish pass 2: frame rate".
   longest hitch, tier and viewport with when they changed, and CPU- or
   GPU-limited; the LAYER line says what the browser built.
 - **Tests**: `test/polishPerf.test.js` (new).
+
+## The contest on Easy (Club and up against a person)
+
+- **Why the player won everything.** On Easy every contact lands in, and
+  Auto-move's reach (BLINK_REACH: 5 m/s from the middle, wherever you really
+  stood) met 98-100 % of the balls. The opponent had no way to win a point:
+  it sent the ball back until it missed.
+- **What changed**, in a match on Easy against Club, Pro and Legend only:
+  - *reach* (`humanShell.js` EASY_REACH, OWN_LEGS, `_overReach`): a rally ball
+    is reached as a person runs, from where you have got back to since your
+    last shot, less what your own stick covers. Serves keep BLINK_REACH;
+  - *the opponent* (`profiles.js` EASY_LADDER): nearer the lines, the open
+    court, more attacks, fewer errors. Speed, reactions and reach untouched
+    (fastest seen 5.0 / 5.4 / 5.9 m/s, as before);
+  - *your gentle swing* (`assist.js` easyVs) lands shorter: under 3 m/s about
+    0.7 m short of the service line (was 1.5 m past it), a middling swing up
+    to ~3 m/s slower. From 11 m/s the shot is the same. Still always in.
+- **Beginner**: bit-identical (6 seeds x 5 players). Assisted, Light,
+  Simulation and practice do not use any of it.
+- **Measured** on seeds 301-308 (400 points a cell, standard error ~2.5
+  points), not used for tuning. Tuned on 1-8; a first unseen check on 201-208
+  missed two bands, so the numbers were adjusted once after it. Points won,
+  before → after (median rally before → after):
+
+  | | Club | Pro | Legend |
+  |---|---|---|---|
+  | novice | 63 → 50 (9 → 5) | 47 → 38 (8 → 6) | 43 → 27 (9 → 7) |
+  | able first-timer | 97 → 66 (10 → 7) | 90 → 44 (16 → 11) | 88 → 41 (23 → 12) |
+  | club player (sloppy) | 100 → 63 (11 → 7) | 93 → 49 (14 → 9) | 84 → 34 (17 → 7) |
+  | skilled (person) | 100 → 61 (23 → 9) | 97 → 55 (26 → 16) | 98 → 51 (35 → 10) |
+  | skilled (robot) | 99 → 68 (19 → 10) | 95 → 26 (23 → 6) | 93 → 21 (20 → 5) |
+
+- **"Skilled (person)" is new** (`population.js`, `robotHuman.js` personLegs).
+  The old robot sprints at 6.5 m/s, more than the game's stick gives, and
+  gives up on a ball it cannot run to before Auto-move carries it there. The
+  Pro and Legend figures were tuned on the new one; the old robot falls far
+  under the 50-60 % aimed at.
+- **Off target**: skilled (person) v Club 61 % (aim 65-78; 67.5 % on the
+  tuning seeds), so no better there than an able first-timer; its rallies v
+  Club 9 (aim 4-8), v Pro 16. Not tried by a person in a headset.
+- **Blinks** (the novice, 7 seeds): v Club 0.78 → 0.82 a ball, 4.2 → 2.4 a
+  point (shorter rallies). The 0.85 limit stands; `closingPass.test.js` now
+  takes it over 7 seeds (one seed of 42 balls gave 0.93).
+- Tests: `test/easyContest.test.js` (bands wider than the aims).

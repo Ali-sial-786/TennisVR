@@ -31,7 +31,7 @@ function over({ assist = 'easy', difficulty = 'club', mode = 'match', serve = fa
   g.state = 'live';
   g.lastHitBy = FAR;
   g.time = 10;
-  if (g.referee) g.referee.phase = serve ? 'serveFlight' : 'rally';
+  g.referee = { phase: serve ? 'serveFlight' : 'rally' };
   shell._legsOwn.hitAt = 10 - since;
   shell._legsOwn.v = own;
   Object.assign(shell._auto, { at: 10 + at, sx: 4, sz: Z });
@@ -74,7 +74,7 @@ test('1b. your own legs are learned a ball at a time, and forgotten', () => {
   assert.ok(shell._legsOwn.v < 0.05 && OWN_LEGS.minMove > 0, 'stands again: carried in full again');
 });
 
-test('2. against Club and up a gentle swing lands shorter (in, past the service line), a full one as deep, at the same pace; the Beginner and Assisted untouched', () => {
+test('2. against Club and up a gentle swing lands shorter (well over the net, within 1 m of the service line), a full one is the same shot; the Beginner and Assisted untouched', () => {
   assert.equal(easyVs(ASSIST.easy, 'rookie'), ASSIST.easy);
   for (const a of ['full', 'light']) assert.equal(easyVs(ASSIST[a], 'club'), ASSIST[a]);
   assert.equal(easyVs(null, 'club'), null);
@@ -86,7 +86,7 @@ test('2. against Club and up a gentle swing lands shorter (in, past the service 
   };
   const soft = hit(cfg, 3);
   assert.ok(soft.in > hit(ASSIST.easy, 3).in + 1.5, `shorter: ${soft.in.toFixed(2)} m inside the baseline`);
-  assert.ok(COURT.halfLength - soft.in > COURT.halfLength - (COURT.halfLength - COURT.serviceLine), 'past the service line');
+  assert.ok(Math.abs(COURT.halfLength - soft.in - COURT.serviceLine) < 1, `by the service line: ${(COURT.halfLength - soft.in).toFixed(2)} m past the net`);
   const full = hit(cfg, 13);
   assert.ok(Math.abs(full.in - hit(ASSIST.easy, 13).in) < 1e-9 && Math.abs(full.v - hit(ASSIST.easy, 13).v) < 1e-9, 'a full swing: the same shot');
 });

@@ -579,3 +579,11 @@ synthesised but never played. Now (src/audio/footsteps.js, presenter
 - Needs ears: whether 1.4 footfalls a second from a far player is audible at
   all under the crowd bed (it should be barely), and whether the squeak's
   2.1-2.7 kHz chirp reads as a shoe or a bird through Quest speakers.
+
+## Your own hit against the mix (2026-12-23, after the blind audit)
+
+The audit measured your clean 30 m/s hit at -22 dB peak, quieter over 50 ms than the opponent's. That is an artefact:
+Chromium's compressor attenuates the first ~50 ms of a new context, and your hit (0.9 m away) fell inside it while the
+opponent's arrives 70 ms later. With 0.4 s of lead-in (same positions, volume 0.8), peak / loudest 50 ms in dBFS:
+your hit at 20, 30, 45 m/s -12.8 / -31.6, -8.8 / -28.1, -6.0 / -26.3; the opponent's at 30 m/s -23.8 / -35.2; a near
+bounce -16.0 / -34.5; applause -12.7 / -25.4; big applause -10.9 / -21.8. The mix is unchanged. Always render with a lead-in.

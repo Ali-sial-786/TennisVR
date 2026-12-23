@@ -2301,6 +2301,9 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
   laces; stronger brows and lips. Colour edges are vertex pairs that share a normal (`smoothPairs`).
 - Same draws, programs (one key bumped) and per-pixel work; 13.5-14.9k triangles a body by look, + 1,052 the racket:
   at most 15,971 of 16k.
+- Touch-ups: the shoe's upper goes straight down into the sole, which follows its outline (no tray, no gap at the
+  heel); a dark flank panel is lifted to a mid tone (`flankColor`, luminance ~0.08); the knee's two caps share one
+  colour and radial normals (`kneeNormals`), so their crossing is not drawn; the tongue stands in front of the sock.
 - Test: "last pass" in test/polish2Characters.test.js.
 
 ## Polish pass 2: feel and sound

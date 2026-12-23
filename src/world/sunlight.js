@@ -18,7 +18,7 @@ export const sidePoint = (s, along, d, y) => [s.t[0] * along + s.n[0] * (s.D + d
 
 // Direct light kept inside a shadow (the sky still sees most of it): gentle
 // enough that a ball crossing a shadow edge never disappears.
-export const SHADOW_LEVEL = 0.2;
+export const SHADOW_LEVEL = 0.14;
 
 function makeQuad(a, b, c, d, opacity = 1, kind = 'wall') {
   // plane from a, b, d; inside test by the two triangles' edge functions
@@ -140,6 +140,27 @@ export function sunVisibility(x, y, z, occ = occluders()) {
   let v = 0;
   for (const d of DIRS) v += rayVis(x, y, z, d, occ);
   return v / DIRS.length;
+}
+
+// The day's sun on the court (0..1) at (x, z), from a table of half-metre cells (the sun's centre ray, blended
+// between cells): the moving shadows' (playerShadow.js), which fade in the shade of the stand. No allocation.
+const CELL = 0.5;
+const NX = Math.ceil((2 * WALL.x) / CELL) + 1;
+const NZ = Math.ceil((2 * WALL.z) / CELL) + 1;
+let _court = null;
+export function courtSun(x, z) {
+  if (!_court) {
+    _court = new Float32Array(NX * NZ);
+    const occ = occluders();
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) _court[j * NX + i] = rayVis(Math.min(WALL.x - 0.05, i * CELL - WALL.x + 0.05), 0.01, Math.min(WALL.z - 0.05, j * CELL - WALL.z + 0.05), DIRS[0], occ);
+  }
+  const u = Math.max(0, Math.min(NX - 1.001, (x + WALL.x) / CELL));
+  const v = Math.max(0, Math.min(NZ - 1.001, (z + WALL.z) / CELL));
+  const i = Math.floor(u);
+  const j = Math.floor(v);
+  const a = u - i;
+  const o = j * NX + i;
+  return (_court[o] * (1 - a) + _court[o + 1] * a) * (1 - v + j) + (_court[o + NX] * (1 - a) + _court[o + NX + 1] * a) * (v - j);
 }
 
 // Direct-light factor for a vertex: SHADOW_LEVEL in full shadow.

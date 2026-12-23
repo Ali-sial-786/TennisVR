@@ -152,6 +152,7 @@ export class OfficialsLife {
     this.ballTaken = false; // the kid has the ball: it is not drawn
     this.ballPicked = false; // (this run's kid has it, whatever is drawn)
     this.still = false; // the serve: everyone still
+    this.statues = false; // (world.js setOfficialsStatic: the shader without the rig)
     this.moving = false; // anything off its rest this frame (tests)
   }
 

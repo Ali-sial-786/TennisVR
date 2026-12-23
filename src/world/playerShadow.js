@@ -11,6 +11,9 @@
 //                of its round blob (same format: no program change)
 import * as THREE from 'three';
 import { planeLit } from './timeOfDay.js';
+import { SUN_DIR, BALL_KIDS } from './layout.js';
+import { courtSun } from './sunlight.js';
+import { RIG } from './officials.js';
 import { hypot2, hypot3 } from '../physics/hypot.js';
 
 const N = 64;
@@ -56,23 +59,28 @@ export function crossShadowTexture() {
 // banks about 40 degrees up.
 export const CROSS_REACH = 1.25;
 
+// Day's cast (the session's own has no values: the ball view keeps Day's): the
+// baked shadows' sun, and the stand's shade over the right of the court.
+const GROUND = Math.hypot(SUN_DIR.x, SUN_DIR.z);
+export const DAY_CAST = Object.freeze({ dir: Object.freeze([-SUN_DIR.x / GROUND, -SUN_DIR.z / GROUND]), perM: GROUND / SUN_DIR.y, plane: Object.freeze([0, 0, 0, 0]), opacity: 1, cross: false, day: true });
+
 // sh: the body's shadow mesh (its position, scale and opacity as the body
-// set them this frame); cast: the session's shadow values.
-export function castPlayerShadow(sh, cast) {
+// set them this frame); cast: the session's shadow values; tall: the body's height (m).
+export function castPlayerShadow(sh, cast, tall = 1.75) {
   const m = sh.material;
   if (!sh.userData.blobMap) sh.userData.blobMap = m.map;
   if (cast.cross) {
     const map = crossShadowTexture();
     if (m.map !== map) m.map = map;
-    const size = 2 * (CROSS_REACH + 0.25);
+    const size = 2 * (CROSS_REACH + 0.25) * (tall / 1.75);
     sh.rotation.set(0, 0, 0);
     sh.scale.set(size, 1, size);
     m.opacity = Math.min(0.95, m.opacity * 2.1 * cast.opacity);
   } else {
     if (m.map !== sh.userData.blobMap) m.map = sh.userData.blobMap;
     // golden hour: in the stands' shade only the sky's soft blob under the feet
-    const lit = cast.plane[2] > 0 ? planeLit(sh.position.x, 0, sh.position.z, cast.plane, 0.6) : 1;
-    const len = 1.75 * cast.perM * lit;
+    const lit = cast.plane[2] > 0 ? planeLit(sh.position.x, 0, sh.position.z, cast.plane, 0.6) : cast.day ? courtSun(sh.position.x, sh.position.z) : 1;
+    const len = tall * cast.perM * lit;
     const across = Math.max(0.42, Math.min(sh.scale.x, sh.scale.z) * 0.9);
     sh.position.x += cast.dir[0] * len * 0.5;
     sh.position.z += cast.dir[1] * len * 0.5;
@@ -353,6 +361,42 @@ export function shadowAtlas(blob) {
   tex.needsUpdate = true;
   _atlas = tex;
   return tex;
+}
+
+// The ball kids' shadows, in the same draw: they were painted into the court's baked shadow and stayed at the
+// post while the kid ran. Written when a kid moves or the light changes; at rest nothing is.
+const KID_TALL = Object.freeze({ kneel: 0.9, stand: 1.45 });
+export class KidShadows {
+  // sh: a body's shadow mesh of its own (buildShadow), only where each is placed; first: its quads' start
+  constructor(sh, first) {
+    this.sh = sh;
+    this.first = first;
+    this.cast = null;
+    this.at = new Float32Array(BALL_KIDS.length * 3);
+  }
+
+  update(Q, officials, cast) {
+    const all = cast !== this.cast;
+    this.cast = cast;
+    const { dx, dz, leg } = officials;
+    if (officials.statues && !all) return;
+    for (let i = 0; i < BALL_KIDS.length; i++) {
+      const r = RIG.kid0 + i;
+      const o = i * 3;
+      if (!all && this.at[o] === dx[r] && this.at[o + 1] === dz[r] && this.at[o + 2] === leg[r]) continue;
+      this.at[o] = dx[r];
+      this.at[o + 1] = dz[r];
+      this.at[o + 2] = leg[r];
+      const k = BALL_KIDS[i];
+      const sh = this.sh;
+      sh.position.set(k.x + dx[r], 0.004, k.z + dz[r]);
+      sh.rotation.set(0, 0, 0);
+      sh.scale.set(0.5, 1, 0.5);
+      sh.material.opacity = 0.4;
+      castPlayerShadow(sh, cast, KID_TALL[k.pose] + (KID_TALL.stand - KID_TALL[k.pose]) * leg[r]);
+      Q.setFromBlob(this.first + i, sh);
+    }
+  }
 }
 
 export class ShadowQuads {

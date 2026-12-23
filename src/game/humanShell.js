@@ -302,7 +302,7 @@ export const BLINK_REACH = Object.freeze({ speed: 5, extra: 0.5, lead: 0.05 });
 export const EASY_REACH = Object.freeze({
   club: Object.freeze({ speed: 2.6, extra: 0.8, lead: 0.2, recover: 3, own: 2.15 }),
   pro: Object.freeze({ speed: 3.45, extra: 0.7, lead: 0.2, recover: 2.6, own: 2.35 }),
-  legend: Object.freeze({ speed: 3.4, extra: 0.7, lead: 0.2, recover: 2.6, own: 2.6 }),
+  legend: Object.freeze({ speed: 3.9, extra: 0.7, lead: 0.2, recover: 2.6, own: 3.3 }),
 });
 // A blink on nearly every ball breaks the ball's tracking, so none is spent on a ball you are beaten by: one
 // more than EASY_LOST m out of that reach (your own legs counted) moves you not at all.

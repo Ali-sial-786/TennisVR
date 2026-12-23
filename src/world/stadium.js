@@ -203,7 +203,7 @@ const tunnelGap = (si) => (si === 1 ? { a0: TUNNEL_ALONG - TUNNEL.width / 2, a1:
 // the sun at golden hour) are held to the event's own colour under that light, at the same brightness (dye
 // is for the walls that need lifting: on these two it turned the navy to charcoal).
 export const WALL_LIGHT = Object.freeze({
-  day: { fabric: [19, 5, 15.5, 1.08], letter: [6, 1.1, 6, 1], board: [5.4, 1.1, 5.4, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
+  day: { fabric: [19, 4.2, 15.5, 0.83], letter: [6, 1.1, 6, 1], board: [5.4, 1.1, 5.4, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
   golden: { fabric: [19, 2.6, 15, 1.25], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9 },
   night: { fabric: [13, 8, 11, 1.2], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
 });
@@ -1145,7 +1145,7 @@ function addPeople(b, rng, casters, rigs = []) {
       headScale: 1.06, // (children)
       bun: i % 2 === 1,
     });
-    caster(k.x, k.z, k.pose === 'kneel' ? 0.9 : 1.45, 0.2);
+    // (no baked shadow: they run, and theirs with them, playerShadow.js KidShadows)
   });
   // photographers in the far-right corner: seated low, long lenses up
   PHOTOGRAPHERS.forEach((p, i) => {

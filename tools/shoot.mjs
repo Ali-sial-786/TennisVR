@@ -919,8 +919,27 @@ const SCENARIOS = {
       const steady = t.perf.tier.id;
       feed(10, 50); // 20 ms frames: late at 90 Hz, on time at 72 Hz
       const mid = t.perf.tier.id;
-      feed(10, 36);
+      // (perf pass 3) 36 Hz whatever is drawn: the governor finds out that pixels are not the problem before it
+      // steps a tier. Each change of what it asks for and of what is applied, in order
+      const path = [];
+      const state = () => {
+        const p = t.perf;
+        return `${p.tier.id} view ${p.xr.scale} light ${p.light}${p.xr.notPixels ? ' not-pixels' : ''}`;
+      };
+      path.push(state());
+      for (let k = 0; k < 60; k++) {
+        feed(0.5, 36);
+        const now = state();
+        if (now !== path[path.length - 1]) path.push(now);
+      }
       const low = t.perf;
+      // the frames on time again: everything the session can take back comes back, and stays
+      const back = [];
+      for (let k = 0; k < 160; k++) {
+        feed(10, 72);
+        const now = state();
+        if (now !== (back.length ? back[back.length - 1] : path[path.length - 1])) back.push(now);
+      }
       const notice = t.presenter.callout.current ? t.presenter.callout.current.text : '';
       // (round 8 integration: "once per device" is stored once the notice has been up its whole time)
       await new Promise((res) => setTimeout(res, 300));
@@ -929,7 +948,7 @@ const SCENARIOS = {
       const world0 = t.world;
       xr.dispatchEvent({ type: 'sessionend' });
       await new Promise((res) => setTimeout(res, 300));
-      return { before, steady, mid, tier: low.tier.id, stepped: low.xr.sessionSteps, pendingVenue: low.tier.venue, notice, rebuilt: t.world !== world0, venue: t.perf.venue, stored: JSON.parse(localStorage.getItem('tennisvr.perf') || '{}'), error: t.lastError };
+      return { before, steady, mid, path, back, tier: low.tier.id, stepped: low.xr.sessionSteps, pendingVenue: low.tier.venue, notice, rebuilt: t.world !== world0, venue: t.perf.venue, stored: JSON.parse(localStorage.getItem('tennisvr.perf') || '{}'), error: t.lastError };
     });
     await waitFor(page, `(t) => t.game.stats.serves >= 1`, 60000);
     await shot(page, 'graphics-venue-low');
@@ -949,13 +968,18 @@ const SCENARIOS = {
     if (r.before.graphics !== 'auto' || r.before.tier !== 'balanced' || r.before.venue !== 'high') failures.push(`graphics: first launch ${JSON.stringify(r.before)}`);
     if (r.steady !== 'balanced') failures.push(`graphics: steady 90 Hz moved to ${r.steady}`);
     if (r.mid !== 'balanced' || r.tier !== 'performance' || r.stepped !== 1) failures.push(`graphics: steps ${r.steady} -> ${r.mid} -> ${r.tier} (${r.stepped})`);
+    // smaller twice, back to full size (no better for it), then the light path, then the tier, once
+    const order = ['balanced view 1 light 0', 'balanced view 0.9 light 0', 'balanced view 0.8 light 0', 'balanced view 1 light 2 not-pixels', 'performance view 1 light 2 not-pixels'];
+    if (r.path.slice(0, order.length).join(' > ') !== order.join(' > ')) failures.push(`graphics: the governor's order ${r.path.join(' > ')}`);
+    if (r.path.some((x) => /^performance/.test(x) && !/light 2/.test(x)) || r.path[r.path.length - 1] !== order[4]) failures.push(`graphics: at the end of its answers it rests at ${r.path[r.path.length - 1]}`);
+    if (!r.back.length || !/^performance view 1 light 0/.test(r.back[r.back.length - 1]) || r.back.length > 2) failures.push(`graphics: with the frames on time again ${r.back.join(' > ')}`);
     if (!/Graphics adjusted/.test(r.notice)) failures.push(`graphics: no notice ("${r.notice}")`);
     if (!r.rebuilt || r.venue !== 'low') failures.push(`graphics: venue after session end ${r.venue} (rebuilt ${r.rebuilt})`);
     if (r.stored.tier !== 'performance' || r.stored.notified !== true) failures.push(`graphics: stored ${JSON.stringify(r.stored)}`);
     if (reload.tier !== 'performance' || reload.venue !== 'low') failures.push(`graphics: after reload ${JSON.stringify(reload)}`);
     if (fixed.tier !== 'quality' || fixed.venue !== 'high' || fixed.auto) failures.push(`graphics: fixed Quality ${JSON.stringify(fixed)}`);
     if (!infos.some((x) => /^perf: starting at balanced \(first launch\)$/.test(x)) || !infos.some((x) => /^perf: performance \(late frames \d+ %\)$/.test(x))) failures.push(`graphics: console lines ${JSON.stringify(infos)}`);
-    notes.push(`graphics: ${r.steady} -> ${r.mid} -> ${r.tier}; notice "${r.notice}"; venue ${r.venue} after the session; stored ${JSON.stringify(r.stored)}; reload ${JSON.stringify(reload)}; fixed ${JSON.stringify(fixed)}; ${infos.join(' | ')}`);
+    notes.push(`graphics: ${r.steady} -> ${r.mid} -> ${r.path.join(' > ')}; on time again ${r.back.join(' > ')}; notice "${r.notice}"; venue ${r.venue} after the session; stored ${JSON.stringify(r.stored)}; reload ${JSON.stringify(reload)}; fixed ${JSON.stringify(fixed)}; ${infos.join(' | ')}`);
     await check('graphics', page, problems);
     await page.close();
   },

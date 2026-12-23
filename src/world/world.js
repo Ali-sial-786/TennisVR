@@ -232,6 +232,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     venueMaterial: venueMat.material,
     setOfficialsStatic() {
       const changed = venueMat.material.userData.setRigStatic();
+      officials.statues = true; // (their shadows stay too, playerShadow.js)
       if (changed) officials.reset();
       return changed;
     },

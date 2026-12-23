@@ -741,7 +741,7 @@ function shoe(B, bone, S, colors) {
     const toe = smoothstep(0.15, 0.215, z) * S(0.009); // toe spring
     const g = ground + toe;
     const t = ground + S(0.022) + toe * 0.5;
-    return { y: S(z + (i === 0 ? -0.004 : pole ? 0.004 : 0)), rx: pole ? 0 : S(w + 0.0025), rz: pole ? 0 : (t - g) / 2, zc: (t + g) / 2, color: midsole };
+    return { y: S(z + (i === 0 ? -0.002 : pole ? 0.002 : 0)), rx: pole ? 0 : S(w + 0.0022), rz: pole ? 0 : (t - g) / 2, zc: (t + g) / 2, color: midsole };
   });
   const v0 = B.count;
   B.m = MAT.sole;
@@ -760,6 +760,8 @@ function shoe(B, bone, S, colors) {
     const g = ground + S(0.014);
     const c = Math.cos(th);
     const sn = Math.sin(th);
+    // (below its widest it goes straight down into the sole, no tuck under it)
+    if (sn < -0.01) return out.set(S(w) * 0.945 * Math.sign(c), g, S(z));
     return out.set((S(w) + lift) * Math.sign(c) * Math.pow(Math.abs(c), 2 / SHOE_E), (top + g) / 2 + ((top - g) / 2 + lift) * Math.sign(sn) * Math.pow(Math.abs(sn), 2 / SHOE_E), S(z));
   };
   const T1 = deg(54); // the tongue's edge
@@ -813,8 +815,18 @@ function shoe(B, bone, S, colors) {
   let out = 0;
   for (let v = u0; v < B.count; v++) out += B.nrm[v * 3] * B.pos[v * 3];
   if (out < 0) flipFrom(B, u0);
-  // the tongue's end, standing up against the sock, and the laces
-  ellipsoid(B, bone, [0, S(0.042), S(0.012)], S(0.021), S(0.015), S(0.0085), tongue, 8, 4);
+  // (its foot is inside the sole: the wall is lit as a wall down to the seam)
+  for (let v = u0; v < B.count; v++) {
+    const a = v * 3;
+    const l = Math.hypot(B.nrm[a], B.nrm[a + 2]);
+    if (B.nrm[a + 1] >= 0 || l < 0.05) continue;
+    B.nrm[a] /= l;
+    B.nrm[a + 1] = 0;
+    B.nrm[a + 2] /= l;
+  }
+  // the tongue's end, standing up in front of the sock (further back it came
+  // through the sock's front with the toes pointed), and the laces
+  ellipsoid(B, bone, [0, S(0.028), S(0.036)], S(0.021), S(0.015), S(0.0085), tongue, 8, 4);
   for (let n = 0; n < 5; n++) {
     const z = 0.016 + n * 0.0165;
     const l0 = B.count;
@@ -871,6 +883,17 @@ function flipRange(B, from, to) {
   for (let i = from * 3; i < to * 3; i++) B.nrm[i] = -B.nrm[i];
 }
 
+// The flanks' colour: the shorts' with a little of the shirt. Dark shorts' own
+// colour read as a hole between arm and shirt in the shade: a dark one is
+// lifted to PANEL_LUM (a mid tone, still under half the shirt's).
+const PANEL_LUM = 0.078;
+function flankColor(shorts, shirt, lum) {
+  const light = lum(shorts) > lum(shirt);
+  const c = shorts.lerp(shirt, light ? 0.08 : 0.2);
+  const want = Math.min(PANEL_LUM, 0.45 * lum(shirt));
+  return !light && lum(c) < want ? c.multiplyScalar(want / lum(c)) : c;
+}
+
 function resolveColors(colors = {}) {
   const c = { ...DEFAULT_COLORS, ...colors };
   const col = (v) => new THREE.Color(v);
@@ -887,7 +910,7 @@ function resolveColors(colors = {}) {
     shortsBand: col(c.shortsBand ?? c.shorts).multiplyScalar(0.82),
     // side panels / shorts stripe / sock stripe: the shirt and trim colours
     // (the second kit colour down the flanks; when it is all but the shirt's, a shade of it)
-    shirtPanel: Math.abs(lum(col(c.shorts)) - lum(shirt)) > 0.05 ? col(c.shorts).lerp(shirt, 0.08) : shirt.clone().multiplyScalar(lum(shirt) > 0.55 ? 0.72 : 0.6),
+    shirtPanel: Math.abs(lum(col(c.shorts)) - lum(shirt)) > 0.05 ? flankColor(col(c.shorts), shirt, lum) : shirt.clone().multiplyScalar(lum(shirt) > 0.55 ? 0.72 : 0.6),
     shortsStripe: col(c.shortsStripe ?? c.shirt).lerp(col(c.shorts), 0.15),
     sockStripe: col(c.sockStripe ?? c.shirt),
     sockShade: col(c.socks ?? 0xf6f6f6).multiplyScalar(0.7),
@@ -975,6 +998,7 @@ function warm(c, w) {
   return c;
 }
 const PALE = [0.1, 0.13, 0.17]; // added share at full
+const KNEE = 0.4; // the knee's warmth (an elbow's is 0.7)
 // [warm, pale] of a skin vertex at (x, y, z) in its limb's frame (+z: a leg's
 // front; an upper arm's biceps, a forearm's palm side)
 function skinToneAt(bone, x, y, z, out) {
@@ -983,6 +1007,7 @@ function skinToneAt(bone, x, y, z, out) {
   // (at a joint the two bones' tones are the same all round: their surfaces
   // cross there, turned against each other)
   let joint = 0;
+  let warmth = 0.7;
   if (bone === BONE.upperArmHit || bone === BONE.upperArmOff) {
     joint = smoothstep(DIM.upperArm - 0.06, DIM.upperArm - 0.02, y);
     q = 0.8 * smoothstep(-0.005, 0.035, z);
@@ -990,15 +1015,41 @@ function skinToneAt(bone, x, y, z, out) {
     joint = smoothstep(0.06, 0.02, y);
     q = 0.8 * smoothstep(-0.005, 0.03, z) - 0.35 * smoothstep(0.005, -0.03, z);
   } else if (bone === BONE.thighHit || bone === BONE.thighOff) {
-    joint = smoothstep(DIM.thigh - 0.09, DIM.thigh - 0.03, y);
+    joint = smoothstep(DIM.thigh - 0.16, DIM.thigh - 0.045, y);
+    warmth = KNEE;
     q = 0.4 * smoothstep(0, -0.05, z);
   } else if (bone === BONE.shinHit || bone === BONE.shinOff) {
-    joint = smoothstep(0.09, 0.035, y);
+    joint = smoothstep(0.16, 0.034, y);
+    warmth = KNEE;
     q = 0.45 * smoothstep(0.02, 0.05, z) * bell((y - 0.19) / 0.13);
   } else if (bone === BONE.neck) w = 0.3 * smoothstep(0.02, 0.05, z);
   const m = Math.sin(31 * y + 23 * x + bone) * Math.sin(27 * z - 19 * y + 2 * bone) + 0.5 * Math.sin(71 * y - 47 * z);
-  out[0] = (w + 0.12 * m) * (1 - joint) + 0.7 * joint;
+  out[0] = (w + 0.12 * m) * (1 - joint) + warmth * joint;
   out[1] = q * (1 - joint);
+}
+// The thigh's and the shin's caps cross at the knee in a jagged line, as two
+// spheres of flat facets do: with one colour (skinToneAt) and the joint's own
+// radial normals on both, the light does not draw it.
+function kneeNormals(B) {
+  const P = B.pos;
+  const N = B.nrm;
+  for (let v = 0; v < B.count; v++) {
+    const bone = B.si[v * 4];
+    const thigh = bone === BONE.thighHit || bone === BONE.thighOff;
+    if (!thigh && bone !== BONE.shinHit && bone !== BONE.shinOff) continue;
+    const a = v * 3;
+    const y = P[a + 1] - (thigh ? DIM.thigh : 0);
+    const d = Math.hypot(P[a], y, P[a + 2]);
+    const u = smoothstep(0.08, 0.062, d);
+    if (u === 0) continue;
+    const x1 = N[a] * (1 - u) + (P[a] / d) * u;
+    const y1 = N[a + 1] * (1 - u) + (y / d) * u;
+    const z1 = N[a + 2] * (1 - u) + (P[a + 2] / d) * u;
+    const l = Math.hypot(x1, y1, z1);
+    N[a] = x1 / l;
+    N[a + 1] = y1 / l;
+    N[a + 2] = z1 / l;
+  }
 }
 function skinTones(B) {
   const P = B.pos;
@@ -1032,6 +1083,7 @@ export function buildBody(colorsIn) {
   leg(B, -1, colors);
   limbOcclusion(B);
   skinTones(B);
+  kneeNormals(B);
   B.m = MAT.skin;
   // hands last: each a contiguous vertex range, built in every pose
   const hands = [];

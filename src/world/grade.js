@@ -90,7 +90,7 @@ export const LIGHT = Object.freeze({
   skyIntensity: 0.92,
   ground: 0x5d6b52, // the old fixed bounce (its luminance is kept)
   sun: 0xffecd0,
-  sunIntensity: 4.3,
+  sunIntensity: 6.1,
 });
 const _a = new THREE.Color();
 const _b = new THREE.Color();

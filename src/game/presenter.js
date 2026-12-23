@@ -61,9 +61,9 @@
 // (sessionLine()).
 import * as THREE from 'three';
 import { NEAR, FAR, BALL, GRAVITY, kmh } from '../core/constants.js';
-import { SCOREBOARD, SIDE_BOARD, LINE_CHAIRS } from '../world/layout.js';
-import { BallView, SHADOW_DIR, SHADOW_PER_M } from '../world/ballView.js';
-import { castPlayerShadow, restorePlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW, ShadowQuads } from '../world/playerShadow.js';
+import { SCOREBOARD, SIDE_BOARD, LINE_CHAIRS, BALL_KIDS } from '../world/layout.js';
+import { BallView } from '../world/ballView.js';
+import { castPlayerShadow, createRacketShadow, racketShadowPose, racketShadowLight, RACKET_SHADOW, ShadowQuads, KidShadows, DAY_CAST } from '../world/playerShadow.js';
 import { planeLit } from '../world/timeOfDay.js';
 import { buildShadow } from '../character/bodyMesh.js';
 import { SESSIONS } from '../world/timeOfDay.js';
@@ -259,12 +259,6 @@ const _lu = new THREE.Vector3();
 const _hand = new THREE.Vector3();
 const HAND_LOCAL = new THREE.Vector3(0, 0.1, 0); // the grip on the racket (RACKET.gripOriginY)
 
-// A player's blob shadow, cast by the venue's sun like the baked shadows:
-// the body's own blob (under the feet, spread with the stance) is stretched
-// along the sun's ground direction by the shadow of a 1.75 m body and moved
-// half that way, so it starts at the feet and falls with the umpire chair's.
-export const PLAYER_SHADOW_LEN = 1.75 * SHADOW_PER_M;
-const PLAYER_SHADOW_YAW = Math.atan2(SHADOW_DIR.x, SHADOW_DIR.z);
 // Your own blob in first person (round 8): a standing body's (playerBody.js:
 // feet ~0.3 m apart), its centre `back` m behind your eyes (toward your baseline)
 export const HUMAN_BLOB = Object.freeze({ across: 0.95, along: 0.7, back: 0.06, opacity: 0.42 });
@@ -434,7 +428,8 @@ export class Presenter {
     this.racketShadow = createRacketShadow();
     // (round 9) the two above are only placed here; they are drawn, with the far player's
     // blob, as three quads of one mesh: one draw a frame for all three (playerShadow.js ShadowQuads)
-    this.shadows = new ShadowQuads(this.humanShadow.material.map);
+    this.shadows = new ShadowQuads(this.humanShadow.material.map, 3 + BALL_KIDS.length);
+    this.kidShadows = new KidShadows(buildShadow(), 3); // (the ball kids' run with them, in the same draw)
     scene.add(this.shadows.mesh);
     this._handName = null;
     this.offHand = null;
@@ -1063,7 +1058,6 @@ export class Presenter {
     this.gripHand.matrixWorldNeedsUpdate = true;
   }
 
-  // The body's blob shadow along the sun (see PLAYER_SHADOW_LEN).
   // The drill's visuals follow the game (uniform writes and visibility only).
   _drillView(game) {
     const drill = game.mode === 'drill' && game.nearIsHuman;
@@ -1124,6 +1118,8 @@ export class Presenter {
     if (hs.visible) hs.updateMatrixWorld();
     Q.setFromBlob(1, hs, hs.visible);
     Q.setFromRacket(2, this.racketShadow);
+    const cast = this.world.session ? this.world.session.shadow : null;
+    if (this.world.officials) this.kidShadows.update(Q, this.world.officials, cast && cast !== SESSIONS.day.shadow ? cast : DAY_CAST);
     Q.commit();
   }
 
@@ -1155,23 +1151,17 @@ export class Presenter {
     this.audio.step(s);
   }
 
+  // A body's blob shadow, cast along the session's light (playerShadow.js castPlayerShadow).
   _sunShadow(body) {
     const sh = body.shadow;
     if (!sh) return;
     // the time of day (src/world/timeOfDay.js): golden hour's long shadow, night's four crossing ones
     const cast = this.world.session ? this.world.session.shadow : null;
     if (cast && cast !== SESSIONS.day.shadow) return castPlayerShadow(sh, cast);
-    if (sh.userData.blobMap) restorePlayerShadow(sh);
-    const across = Math.max(0.42, Math.min(sh.scale.x, sh.scale.z) * 0.9);
-    sh.position.x += SHADOW_DIR.x * PLAYER_SHADOW_LEN * 0.5;
-    sh.position.z += SHADOW_DIR.z * PLAYER_SHADOW_LEN * 0.5;
-    sh.rotation.set(0, PLAYER_SHADOW_YAW, 0);
-    sh.scale.set(across, 1, across + PLAYER_SHADOW_LEN);
+    // Day: the same, along Day's sun, and only a soft blob in the stand's shade (DAY_CAST).
     // the body sets 0.42 (fading in the air); spread over a longer shape it
     // needs more to read as a sun shadow, still lighter than the baked ones
-    sh.material.opacity = Math.min(0.62, sh.material.opacity * 1.45);
-    sh.updateMatrix();
-    sh.updateMatrixWorld();
+    castPlayerShadow(sh, DAY_CAST);
   }
 
   // Where the crowd and the officials look: the ball, else whoever serves.

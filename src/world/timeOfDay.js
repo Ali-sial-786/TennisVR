@@ -69,7 +69,7 @@ const NIGHT_KEY = unit(0.1, 0.9, 0.42);
 const day = {
   // the hemisphere and the directional light (grade.js LIGHT): ground is a
   // factor on the surface's bounce colour (grade.js bounceColor)
-  light: { sky: 0xd7e6f7, skyIntensity: 0.92, ground: 1, sun: 0xffecd0, sunIntensity: 4.3, sunDir: Object.freeze([SUN_DIR.x, SUN_DIR.y, SUN_DIR.z]) },
+  light: { sky: 0xd7e6f7, skyIntensity: 0.92, ground: 1, sun: 0xffecd0, sunIntensity: 6.1, sunDir: Object.freeze([SUN_DIR.x, SUN_DIR.y, SUN_DIR.z]) },
   // the sky shader (sky.js)
   sky: {
     zenith: 0x2a66bd,

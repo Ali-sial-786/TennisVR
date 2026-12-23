@@ -1,7 +1,7 @@
 // The net. The mesh is one quad strip whose cords are evaluated analytically
 // in the fragment shader (a box-filtered grid): sharp 3 mm cords at arm's
-// length, and an even dark tint where a cord would be under half a pixel
-// (NET_FADE). It is blended, after everything opaque (the one quad strip, no
+// length, a soft weave where a cord is under a pixel, and an even dark veil
+// where it is under a fifth of one (NET_FADE, NET_VEIL). It is blended, after everything opaque (the one quad strip, no
 // depth written: what is on the ground in front of it never overlaps it):
 // alpha-to-coverage had four steps of cover to draw a third of a pixel with,
 // and its cords broke into dashes and speckle.
@@ -20,9 +20,11 @@ const BOTTOM = 0.025; // net hangs just clear of the ground
 const TAPE = NET.tapeWidth;
 
 // how wide a cord is on screen (px, per axis) where the grid is all there, and where it has turned into
-// its even tint: a cord well under a pixel is a row of dashes that crawl (in the headset: whole at 3 m,
-// a faint weave at 5 m, a tint from 8 m)
-export const NET_FADE = Object.freeze({ full: 1.15, even: 0.5 });
+// its even tint (the filter's footprint, `soft` px wide, keeps a thin cord from crawling meanwhile)
+export const NET_FADE = Object.freeze({ full: 0.7, even: 0.2, soft: 1.3 });
+// The even tint of 3 mm cords covers 15 %: as a flat tint that is no net at all (thin black cords read far
+// darker than their mean). So the cover thickens as the cords thin out: 1 - (1 - cover)^NET_VEIL.
+export const NET_VEIL = 2.6;
 
 const netPars = /* glsl */ `
 varying vec2 vNetUv;
@@ -30,13 +32,15 @@ varying float vFromTop;
 uniform float uCordFrac;
 float gridCover(vec2 p, float frac) {
   // fraction of the pixel footprint covered by cords (IQ's filtered grid)
-  vec2 w = max(abs(dFdx(p)), abs(dFdy(p))) + 1e-5;
+  vec2 px = max(abs(dFdx(p)), abs(dFdy(p))) + 1e-5;
+  vec2 w = px * ${NET_FADE.soft.toFixed(2)};
   float N = 1.0 / frac;
   vec2 a = p + 0.5 * w;
   vec2 b = p - 0.5 * w;
   vec2 i = (floor(a) + min(fract(a) * N, 1.0) - floor(b) - min(fract(b) * N, 1.0)) / (N * w);
-  i = mix(vec2(frac), clamp(i, 0.0, 1.0), smoothstep(${NET_FADE.even.toFixed(2)}, ${NET_FADE.full.toFixed(2)}, uCordFrac / w));
-  return 1.0 - (1.0 - i.x) * (1.0 - i.y);
+  i = mix(vec2(frac), clamp(i, 0.0, 1.0), smoothstep(${NET_FADE.even.toFixed(2)}, ${NET_FADE.full.toFixed(2)}, uCordFrac / px));
+  float thin = 1.0 - smoothstep(0.3, 1.3, uCordFrac / min(px.x, px.y));
+  return 1.0 - pow((1.0 - i.x) * (1.0 - i.y), mix(1.0, ${NET_VEIL.toFixed(2)}, thin));
 }
 `;
 const netFrag = /* glsl */ `
@@ -90,7 +94,7 @@ export function createNetMesh() {
       .replace('#include <common>', '#include <common>\n' + netPars)
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n' + netFrag);
   };
-  mat.customProgramCacheKey = () => 'tennis-net-v2';
+  mat.customProgramCacheKey = () => 'tennis-net-v3';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'net';
   mesh.matrixAutoUpdate = false;

@@ -365,7 +365,16 @@ test('second review: the slump and the look at the strings go on past the first 
   }
 });
 
-test('third review: the forehand folds at the finish, keeps moving and stays out of the head, neck and torso (72 spins/aims/heights, both hands, running, open and closed stance)', () => {
+// The finishes of the drives and the slice: the elbows' bend (deg) at the
+// wrap, and from when on (s after contact) arms and racket are checked: at a
+// two-handed or sliced contact close to the body the grip itself (the ball's
+// place, exact) is against the shirt.
+const FINISH = {
+  forehand: { bend: 70, from: 0.02 },
+  backhand: { bend: 70, from: 0.06 },
+  slice: { bend: 0, from: 0.06 },
+};
+for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the finish${FINISH[type].bend ? ' folds,' : ''} keeps moving and stays out of the head, neck and torso (72 spins/aims/heights, both hands, running, open and closed stance)`, () => {
   const dt = 1 / 72;
   const v = new THREE.Vector3();
   const u = new THREE.Vector3();
@@ -404,23 +413,24 @@ test('third review: the forehand folds at the finish, keeps moving and stays out
       body.update(dt, p);
     };
     for (let i = 0; i < 40; i++) step();
-    const n0 = Math.round(-strokeStart('forehand') / dt);
+    const n0 = Math.round(-strokeStart(type) / dt);
     const at = p.position.clone().addScaledVector(p.velocity, n0 * dt);
-    p.stroke = { type: 'forehand', contactPoint: contactPointFor('forehand', at, yaw, handed, y), t: 0, swingDir: new THREE.Vector3(sx * s, 0.12, 1).normalize(), topspin: ts, power: 0.75 };
+    p.stroke = { type, contactPoint: contactPointFor(type, at, yaw, handed, y), t: 0, swingDir: new THREE.Vector3(sx * s, 0.12, 1).normalize(), topspin: ts, power: 0.75 };
     const path = [];
     for (let i = -n0; i * dt < 0.8; i++) {
       const t = i * dt;
       if (p.stroke) p.stroke.t = t;
-      if (t >= strokeEnd('forehand')) p.stroke = null; // the body plays the finish on
+      if (t >= strokeEnd(type)) p.stroke = null; // the body plays the finish on
       if (t > 0) p.velocity.multiplyScalar(Math.exp(-4 * dt));
       step();
       const S = body.solver;
       if (t < 0.02) continue;
+      const off = [S.pos[BONE.upperArmOff], S.pos[BONE.forearmOff], S.pos[BONE.handOff]];
       const [sh, el, ha] = [S.pos[BONE.upperArmHit], S.pos[BONE.forearmHit], S.pos[BONE.handHit]];
       if (t > 0.24 && t < 0.42) {
         const bend = (u.copy(el).sub(sh).angleTo(w.copy(ha).sub(el)) * 180) / Math.PI;
         worst.bend = Math.min(worst.bend, bend);
-        assert.ok(bend >= 70, `${id}: the elbow bent ${bend.toFixed(0)} deg at ${t.toFixed(2)} s`);
+        assert.ok(bend >= FINISH[type].bend, `${id}: the elbow bent ${bend.toFixed(0)} deg at ${t.toFixed(2)} s`);
       }
       path.push([t, S.racketHead.clone()]);
       const m = path.length - 1;
@@ -437,28 +447,30 @@ test('third review: the forehand folds at the finish, keeps moving and stays out
       qc.copy(S.quat[BONE.chest]).invert();
       qh.copy(S.quat[BONE.head]).invert();
       neck.set(0, 0.235, -0.025).applyQuaternion(S.quat[BONE.chest]).add(S.pos[BONE.chest]);
+      if (t < FINISH[type].from) continue;
       let d = 0;
       for (const [x, yy] of frame) {
         v.set(x, yy, 0).applyQuaternion(S.racketQuat).add(S.racketOrigin);
         d = Math.max(d, torso(S), headNeck(S, 0.008));
       }
-      for (const [A, B, from, r] of [[sh, el, 0.45, 0.045], [el, ha, 0, 0.036]])
+      for (const [A, B, from, r] of [[sh, el, 0.45, 0.045], [el, ha, 0, 0.036], [off[0], off[1], 0.45, 0.045], [off[1], off[2], 0, 0.036]])
         for (let k = 0; k <= 5; k++) {
           v.lerpVectors(A, B, from + ((1 - from) * k) / 5);
           d = Math.max(d, torso(S), headNeck(S, r));
         }
       worst.inside = Math.max(worst.inside, d);
-      assert.ok(d < 0.015, `${id}: the arm or the racket ${(d * 100).toFixed(1)} cm inside the body at ${t.toFixed(2)} s`);
+      assert.ok(d < 0.015, `${id}: an arm or the racket ${(d * 100).toFixed(1)} cm inside the body at ${t.toFixed(2)} s`);
     }
   };
-  for (const ts of [0, 0.2, 0.45, 0.55, 0.75, 1]) for (const sx of [-0.35, 0, 0.12, 0.35]) for (const y of [0.75, 1, 1.25]) run('right', ts, sx, y);
+  const spin = type === 'slice' ? -1 : 1;
+  for (const ts of [0, 0.2, 0.45, 0.55, 0.75, 1]) for (const sx of [-0.35, 0, 0.12, 0.35]) for (const y of [0.75, 1, 1.25]) run('right', ts * spin, sx, y);
   for (const handed of ['right', 'left'])
-    for (const ts of [0.25, 0.8]) {
+    for (const ts of [0.25 * spin, 0.8 * spin]) {
       run(handed, ts, 0, 1);
       for (const [vx, vz] of [[2.6, 0.8], [-2.6, 0.5], [3.6, 0], [0, 2.5], [0, -2]]) run(handed, ts, 0, 1, vx, vz);
       for (const yaw of [-0.6, 0.6]) run(handed, ts, 0, 1, 0, 0, yaw);
     }
-  if (process.env.FACE_STATS) console.log('finish', JSON.stringify(worst));
+  if (process.env.FACE_STATS) console.log('finish', type, JSON.stringify(worst));
   bodies.right.dispose();
   bodies.left.dispose();
 });
@@ -477,7 +489,7 @@ test('third review: in match play the racket comes back from the finish round th
     g.step(1 / 72, null);
     since += 1 / 72;
     for (const e of g.events)
-      if (e.type === 'hit' && !e.serve && e.by === 'far' && g.far.pose.stroke?.type === 'forehand') {
+      if (e.type === 'hit' && !e.serve && e.by === 'far' && ['forehand', 'backhand', 'slice'].includes(g.far.pose.stroke?.type)) {
         since = 0;
         deep = 0;
         strokes++;
@@ -499,7 +511,7 @@ test('third review: in match play the racket comes back from the finish round th
     worst = Math.max(worst, d);
   }
   if (process.env.FACE_STATS) console.log('release', strokes, brushed, worst.toFixed(3));
-  assert.ok(strokes >= 8, `${strokes} forehands`);
-  assert.ok(worst < 0.05 && brushed <= 0.2 * strokes, `the racket up to ${(worst * 100).toFixed(1)} cm inside the torso, on ${brushed} of ${strokes} forehands`);
+  assert.ok(strokes >= 8, `${strokes} strokes`);
+  assert.ok(worst < 0.05 && brushed <= 0.2 * strokes, `the racket up to ${(worst * 100).toFixed(1)} cm inside the torso, on ${brushed} of ${strokes} strokes`);
   body.dispose();
 });

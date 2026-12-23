@@ -13,7 +13,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { installFakeDom, fakeCanvas } from './helpers/fakeDom.js';
 import { TennisGame } from '../src/game/game.js';
-import { HumanShell, EASY_REACH, BLINK_REACH, OWN_LEGS, AUTO_MOVE, RECOVER } from '../src/game/humanShell.js';
+import { HumanShell, EASY_REACH, EASY_LOST, BLINK_REACH, OWN_LEGS, AUTO_MOVE, RECOVER } from '../src/game/humanShell.js';
+
 import { Warmup } from '../src/ui/tutorial.js';
 import { ASSIST, easyVs, assistShot, makeAssistOut } from '../src/game/assist.js';
 import { EASY_OPPONENT, resolveProfile } from '../src/ai/profiles.js';
@@ -52,6 +53,30 @@ test('1. Auto-move against Club and up on Easy: a rally ball is reached as a per
   for (const o of [{ serve: true }, { assist: 'full' }, { mode: 'rally' }]) assert.ok(Math.abs(over({ ...o, hx: -3.5, since: 0.1, own: 3 }) - old) < 1e-9, JSON.stringify(o));
   for (const d of ['club', 'pro', 'legend']) assert.ok(EASY_REACH[d].speed < BLINK_REACH.speed, d);
   assert.equal(EASY_REACH.rookie, undefined, 'never the Beginner');
+});
+
+test('1c. no blink for a ball you are beaten by: past EASY_LOST you are not moved; within it you are; on Assisted as before', () => {
+  const go = (sx, assist = 'easy') => {
+    const shell = new HumanShell(new THREE.Group(), { settings: { autoMove: 'autoBlink' }, fade: new FadeScreen(null) });
+    const g = new TennisGame({ seed: 3, nearPlayer: 'human', assist, mode: 'match', difficulty: 'club' });
+    g.state = 'live';
+    g.lastHitBy = FAR;
+    g.time = 10;
+    g.ball.active = false;
+    g.landing.hitAt = 9.99;
+    shell._legsOwn.hitAt = 5;
+    shell.rig.position.set(0, 0, Z);
+    Object.assign(shell._auto, { version: 1, at: 11.2, sx, sz: Z });
+    shell._startCarry(g);
+    return { mode: shell._auto.mode, d: shell._auto.d };
+  };
+  const R = EASY_REACH.club;
+  const can = AUTO_MOVE.slack + R.extra + R.speed * (1.2 - R.lead);
+  const near = go(can + EASY_LOST - 0.1);
+  assert.equal(near.mode, 'blink');
+  assert.ok(Math.abs(near.d - (can - AUTO_MOVE.slack)) < 0.01, `as far as you run: ${near.d.toFixed(2)} m`);
+  assert.deepEqual(go(can + EASY_LOST + 0.1), { mode: 'none', d: 0 });
+  assert.equal(go(can + EASY_LOST + 0.1, 'full').mode, 'blink');
 });
 
 test('1b. your own legs are learned a ball at a time, and forgotten', () => {

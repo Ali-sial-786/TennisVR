@@ -271,10 +271,13 @@ export const BLINK_REACH = Object.freeze({ speed: 5, extra: 0.5, lead: 0.05 });
 //   - for a glide as for a blink (a shortened move that glided went all the way before).
 // A serve keeps BLINK_REACH (always yours to return), as do Assisted, practice and the Beginner.
 export const EASY_REACH = Object.freeze({
-  club: Object.freeze({ speed: 2.55, extra: 0.8, lead: 0.2, recover: 3, own: 2.3 }),
+  club: Object.freeze({ speed: 2.6, extra: 0.8, lead: 0.2, recover: 3, own: 2.15 }),
   pro: Object.freeze({ speed: 3.25, extra: 0.7, lead: 0.2, recover: 2.6, own: 2.2 }),
   legend: Object.freeze({ speed: 3.45, extra: 0.7, lead: 0.2, recover: 2.6, own: 2.4 }),
 });
+// A blink on nearly every ball breaks the ball's tracking, so none is spent on a ball you are beaten by: one
+// more than EASY_LOST m out of that reach (your own legs counted) moves you not at all.
+export const EASY_LOST = 1.2;
 export const OWN_LEGS = Object.freeze({ k: 1.65, minMove: 0.3, share: 0.3, settle: 0.3 });
 
 // The ball machine's Approach + volley (round 7): the next ball is the one to
@@ -367,6 +370,7 @@ export class HumanShell {
     // your own legs (OWN_LEGS): the usual top speed of your own steps to the opponent's ball (v), this ball's
     // metres and top speed so far, when you last hit
     this._legsOwn = { v: 0, m: 0, top: 0, hitAt: -9.5, shots: -1, seen: false };
+    this._ownPart = 0; // m of the last _overReach left to your own legs
     this.blinkGlide = AUTO_MOVE_HYBRID.glideMax; // (closing pass) the blink style glides moves up to this (m); 0: always a blink
     this._setAutoMove(settings.autoMove, settings.autoMoveStyle);
     this.autoSide = 1; // Auto-move puts the ball to your forehand (+1) or backhand (-1: the warm-up's backhand step)
@@ -717,21 +721,24 @@ export class HumanShell {
     const E = this._easyReach(game);
     const R = E || BLINK_REACH;
     let speed = R.speed;
+    const T = Math.max(0, A.at - game.time - R.lead);
+    this._ownPart = 0;
     if (E) {
-      const L = this._legsOwn;
-      speed -= Math.min(E.own, OWN_LEGS.k * L.v);
+      const own = Math.min(E.own, OWN_LEGS.k * this._legsOwn.v);
+      speed -= own;
+      this._ownPart = Math.max(own, this._legsOwn.v) * T; // (a fast runner's real speed: his ball is not beaten yet)
       if (!atNet) {
         // where you would have got back to by now
         const dx = bx - h.x;
         const dz = bz - h.z;
         const q = Math.sqrt(dx * dx + dz * dz);
-        const back = E.recover * Math.max(0, game.time - L.hitAt - OWN_LEGS.settle);
+        const back = E.recover * Math.max(0, game.time - this._legsOwn.hitAt - OWN_LEGS.settle);
         const f = q > back ? back / q : 1;
         bx = h.x + dx * f;
         bz = h.z + dz * f;
       }
     }
-    const can = R.extra + speed * Math.max(0, A.at - game.time - R.lead);
+    const can = R.extra + speed * T;
     const ex = A.sx - bx;
     const ez = A.sz - bz;
     return Math.sqrt(ex * ex + ez * ez) - AUTO_MOVE.slack - can;
@@ -981,6 +988,15 @@ export class HumanShell {
           A.d = d;
           A.started = d > 0;
         }
+      }
+      if (hybrid && over - this._ownPart > EASY_LOST && this._easyReach(game)) {
+        // beaten: the move would not bring the ball within your swing. No blink for nothing
+        diag.count('automove.outOfReach');
+        blinkOk = false;
+        d = 0;
+        A.d = 0;
+        A.started = false;
+        if (!moving) return;
       }
     }
     // (closing fixes) a hybrid blink of a few cm is no blink: it glides

@@ -65,6 +65,7 @@ const O = (t, on, sp, h, fing, palm, pole, body = 0) => ({ t, on, sp, h, fing, p
 const READY_RACKET = { h: [0.06, -0.2, 0.24], a: [-0.3, 0.7, 0.6], f: [0.95, 0.1, 0.3] }; // (= poses.js athleticPose)
 
 const forehand = {
+  flowT: 0.05,
   side: 1,
   grip: 'semiWestern',
   offGrip: 'throat',
@@ -183,13 +184,14 @@ const backhand = {
   offGrip: 'twoHandTop',
   tA: -0.22,
   tB: 0.15,
+  flowT: 0.06,
   speed: [18, 31],
   handFrac: 0.32,
   rise: (ts) => (ts >= 0 ? lerp(8, 30, ts) : 8 + 16 * ts),
   face: (ts) => (ts >= 0 ? -lerp(1, 7, ts) : -4 * ts),
   droop: (y) => clamp(lerp(38, -4, (y - 0.35) / 1.1), -8, 40),
   reach: [0.38, 0.54],
-  contactPole: [-0.1, -1, -0.2],
+  contactPole: [-0.052, -0.913, -0.405],
   adapt: { lowDrop: 0.42, lowPitch: 20, highRise: 0.05, highBend: 8 },
   trunk: [
     [-0.77, 0, 0, 16, 0, 0, 0.1, 0, 0],
@@ -201,9 +203,11 @@ const backhand = {
     [-0.05, -30, -34, 15, 0, 1, 0.17, -0.11, 0.1],
     [0, -24, -24, 15, 0, 0, 0.16, -0.12, 0.12],
     [0.1, -8, -4, 13, 0, -2, 0.145, -0.11, 0.12],
-    [0.22, 4, 14, 11, 0, -3, 0.125, -0.09, 0.1],
-    [0.36, 6, 16, 12, 0, -3, 0.105, -0.07, 0.08],
-    [0.5, 0, 4, 16, 0, 0, 0.1, -0.02, 0.02],
+    // (the chest turns on past the net, so that the hands get to the hitting
+    // shoulder without the off arm being drawn through the neck)
+    [0.22, 11, 24, 11, 0, -3, 0.125, -0.09, 0.1],
+    [0.36, 21, 48, 12, 0, -3, 0.105, -0.07, 0.08],
+    [0.5, 17, 27, 15, 0, -1, 0.1, -0.02, 0.03],
   ],
   pre: [
     R(-0.77, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
@@ -211,23 +215,30 @@ const backhand = {
     R(-0.36, 'body', [-0.36, 1.02, -0.11], [-0.22, 0.55, -0.8], [0.5, 0.65, 0.55], [0.4, -1, 0.2]),
     R(-0.22, 'body', [-0.32, 0.92, -0.15], [-0.25, -0.35, -0.9], [0.3, -0.85, 0.35], [0.3, -1, 0], [0.3, 0.35, 0.2]),
   ],
+  // The finish (third review: the hands finished high beside the chin, the off
+  // arm in the neck): both arms out after the ball, then over the hitting
+  // shoulder, the hands beside and in front of it, the elbows bent and forward,
+  // the racket head behind the back; it settles and comes back round the front.
+  // The first key gives the second its direction of travel (see the forehand).
   post: [
-    R(0.15, 'body', [-0.08, 1.34, 0.5], [0.6, 0.65, -0.35], [0.4, -0.5, 0.75], [-0.1, -1, 0.3], [0.2, 0.4, 0.2]),
-    // (second review: the hands further round, both wrists in range, so that
-    // neither elbow is thrown up in front of the face)
-    R(0.28, 'body', [0.235, 1.625, 0.197], [0.425, 0.411, -0.806], [0.836, 0.195, 0.513], [-0.47, -0.623, 0.574], [0.1, 0.2, 0]),
-    R(0.38, 'body', [0.235, 1.605, 0.167], [0.425, 0.411, -0.806], [0.836, 0.195, 0.513], [-0.47, -0.623, 0.574]),
-    R(0.5, 'body', [0.225, 1.555, 0.187], [0.425, 0.361, -0.806], [0.836, 0.195, 0.513], [-0.47, -0.623, 0.574]),
-    R(0.66, 'body', [0.147, 1.356, 0.499], [1.0, 0.05, -0.03], [0.09, -0.3, 0.92], [0.3, -1, 0.1]),
-    R(0.75, 'body', [0.08, 1.16, 0.4], [0.3, 0.8, 0.5], [0.7, -0.45, 0.3], [0.4, -1, -0.1]),
-    R(0.86, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
+    R(0.05, 'body', [-0.168, 0.986, 0.741], [0.248, 0.639, 0.728], [0.17, -0.307, 0.936], [-0.545, -0.827, 0.138], [0.6, 0.7, 0.5]),
+    R(0.15, 'body', [-0.06, 1.241, 0.698], [0.183, 0.983, -0.019], [0.221, -0.384, 0.897], [-0.094, -0.935, 0.342], [0.25, 0.4, 0.2]),
+    R(0.27, 'chest', [0.244, 0.4, 0.197], [0.001, 0.497, -0.868], [0.68, 0.342, 0.648], [0.355, -0.243, 0.903]),
+    R(0.38, 'chest', [0.298, 0.359, 0.168], [-0.126, -0.153, -0.98], [0.9, 0.391, 0.192], [-0.494, -0.729, -0.474]),
+    R(0.52, 'chest', [0.274, 0.267, 0.287], [0.267, 0.496, -0.826], [0.937, 0.021, 0.349], [0.125, -0.553, 0.824]),
+    R(0.66, 'chest', [0.154, 0.01, 0.352], [0.361, 0.87, 0.335], [0.856, -0.303, -0.419], [0.304, -0.953, -0.009]),
+    R(0.84, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
     O(-1, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3]),
-    O(0.12, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3]),
-    O(0.28, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.421, -1.641, -0.566]),
-    O(0.56, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.421, -1.641, -0.566]),
-    O(0.78, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3]),
+    O(-0.25, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3]),
+    O(-0.04, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.373, -0.508, -0.777]),
+    O(0.05, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.57, -0.78, -0.258]),
+    O(0.15, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [0.153, -0.902, 0.403]),
+    O(0.28, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.013, -0.573, 0.819]),
+    O(0.5, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.305, -0.671, 0.676]),
+    O(0.66, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.669, -0.736, 0.103]),
+    O(0.82, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, -0.3]),
   ],
   offGripYs: [[-0.77, OFF_GRIP_Y.throat], [-0.55, OFF_GRIP_Y.twoHand], [0.5, OFF_GRIP_Y.twoHand], [0.84, OFF_GRIP_Y.throat]],
   feet: {
@@ -251,6 +262,7 @@ const slice = {
   offGrip: 'throat',
   tA: -0.24,
   tB: 0.16,
+  flowT: 0.07,
   speed: [12, 22],
   handFrac: 0.42,
   rise: (ts) => -lerp(18, 30, clamp(-ts, 0, 1)),
@@ -279,9 +291,10 @@ const slice = {
   // forward and rises to about shoulder height on the right, racket pointing
   // at the target, face still open (not wrapped like a topspin finish)
   post: [
-    R(0.16, 'body', [-0.1, 1.06, 0.72], [-0.45, 0.25, 0.86], [0.15, 0.85, 0.5], [0.4, -1, 0.2], [0.4, 0.6, 0.3]),
-    R(0.3, 'body', [0.36, 1.3, 0.5], [0.3, 0.72, 0.62], [-0.2, 0.65, -0.73], [0.7, -0.6, 0.1], [0.2, 0.3, 0.2]),
-    R(0.45, 'body', [0.32, 1.24, 0.48], [0.3, 0.68, 0.66], [-0.2, 0.65, -0.73], [0.7, -0.6, 0.1], [0.1, 0.15, 0.1]),
+    R(0.16, 'body', [0.06, 1.14, 0.7], [-0.45, 0.25, 0.86], [0.15, 0.85, 0.5], [0.4, -1, 0.2], [0.4, 0.6, 0.3]),
+    R(0.3, 'body', [0.38, 1.34, 0.5], [0.42, 0.74, 0.52], [-0.2, 0.65, -0.73], [0.7, -0.6, 0.1], [0.2, 0.3, 0.2]),
+    // (third review: it settles instead of standing still)
+    R(0.45, 'body', [0.34, 1.1, 0.44], [0, 0.62, 0.78], [-0.2, 0.65, -0.73], [0.7, -0.6, 0.1], [0.1, 0.15, 0.1]),
     R(0.75, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
@@ -766,7 +779,7 @@ function compile(def, type) {
   // double on some maps, undefined on others) would be boxed per frame
   // m of finish height between a flat drive (topspin 0) and full topspin (1)
   def.finishLift = type === 'forehand' ? 0.1 : type === 'backhand' ? 0.08 : 0;
-  def.flowT = type === 'forehand' ? 0.05 : def.tB; // from here to tB the swing hands over to the post keys
+  def.flowT ??= def.tB; // from here to tB the swing hands over to the post keys
   def.finishMid = type === 'forehand' ? 0.75 : 0.5; // (the topspin the keys are set for)
   def.isJump = def.jump !== undefined;
   def.jumpOr0 = def.jump ?? 0;

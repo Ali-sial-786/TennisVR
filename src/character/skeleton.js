@@ -181,8 +181,9 @@ const TORSO_PAD = 0.018;
 const TORSO = new Float64Array([
   0.184, 0.128, -0.007, 0.177, 0.123, -0.002, 0.172, 0.119, 0.002, 0.17, 0.117, 0.007, 0.172, 0.117, 0.01, 0.176, 0.119, 0.013, 0.182, 0.122, 0.0145, 0.187, 0.124, 0.013, 0.19, 0.122, 0.008, 0.188, 0.117, -0.001, 0.177,
   0.105, -0.011, 0.127, 0.076, -0.023, 0.07, 0.06, -0.026,
+  0.062, 0.064, -0.012, 0.066, 0.075, 0.004, // the neck, up to the chin
 ]);
-const TORSO_TOP = TORSO_Y0 + TORSO_DY * 11.999;
+const TORSO_TOP = TORSO_Y0 + TORSO_DY * 13.999;
 const PEN_SCALE = 1 / 0.02; // excess per m inside: a wrist a little past its range shows less than an arm in the chest
 // the swivel's circle in the chest's frame: [0..2] its centre (shoulder + k x),
 // [3..5] / [6..8] the elbow's offset at 0 / 90 deg, [9..11] the wrist

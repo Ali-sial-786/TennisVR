@@ -2231,9 +2231,16 @@ above, this holds). Sheets: `p2a/final/r3/sheet_before_after.png`,
   round the front of the trunk and the head over the top. The old straight blend took
   the racket ~10 cm through the torso on 48 of 67 forehands in match play; now 2 of 67,
   up to 3.3 cm.
-  Known: the two-handed backhand still brings its arms tight against the neck at the
-  finish (up to ~12 cm by a capsule measure, as before this review), and an arm covers
-  the eyes for a few frames at ~0.22 s when running. The backhand take-back passes
+  Two-handed backhand (`strokes.js`), same treatment: out through the ball, then over
+  the hitting shoulder, both hands on, elbows bent and below the chin, the racket head
+  behind the back; the chest turns on to ~50 degrees so the off arm need not cross the
+  neck (it was up to 11.7 cm in it on every one in match play; now at most 1.2 cm, and
+  1.9 cm in the shirt). The arm solver's torso profile (`skeleton.js` `TORSO`) includes
+  the neck. Slice: same shape, but the hand no longer stops at 0.1 s nor stands still
+  from 0.28 to 0.44 s. Known: on balls hit close to the body an arm or the grip is
+  still against the shirt within 0.05 s of contact (the ball's place decides it), and
+  the forehand volley's off arm rests in the shirt (not looked at here).
+  The backhand take-back passes
   2-3 cm further out (wider shirt). Backhand volley: the off elbow no longer spins
   ~155 degrees in 0.1 s. Contact and timing unchanged.
 - **Slump, strings**: breath, head and racket go on for as long as they are held.
@@ -2451,8 +2458,8 @@ Renders before (`9f87f8f`) and after, comparison sheets and tools are in the
 session scratchpad (`p2b/`). Everything new is baked vertex data in meshes
 that existed: no draw call, no program, no texture fetch added.
 
-- **The crowd near you** (`src/world/crowd.js`): the 121 people within
-  `NEAR_DIST` (8.55 m) of where you play draw a rigged 514-triangle figure in
+- **The crowd near you** (`src/world/crowd.js`): the 114 people within
+  `NEAR_DIST` (8.2 m) of where you play draw a rigged 514-triangle figure in
   the instanced draw and program they had: arms posed in the vertex shader by
   two-bone IK toward a wrist target (`nearArmIK`, `nearWristTarget`), so the
   joints meet in every pose (lap, crossed, between the knees, armrest, hand to
@@ -2529,7 +2536,7 @@ that existed: no draw call, no program, no texture fetch added.
   tweaks and before the court shader's `tennis-ground-v7` was final (a second
   256 px sampler copy of the detail map, about 0.35 MB more). Nothing has been seen on a headset.
 - **Still weak**: people are low-poly under 3 m (mitten hands, no ears); the
-  crowd outside 8.55 m is the 74-triangle figure, still visibly faceted at 9-12 m in
+  crowd outside 8.2 m is the 74-triangle figure, still visibly faceted at 9-12 m in
   the side stands' upper rows; the net and its posts were checked (no moiré
   at 5, 12 and 16 m) and left as they were.
 
@@ -2560,7 +2567,7 @@ that existed: no draw call, no program, no texture fetch added.
 
 Clay and grass are within 4 of these. Ball on its weakest backdrop (day sky):
 13.7, unchanged; against the day crowd 31 (it was 48: the crowd is lighter).
-Baseline view, measured after this round: 392k triangles stereo.
+Most triangles, an exhibition rally with both bodies in view: 398k stereo.
 
 - **Flicker behind you went up, not down**: 1.68 published, 1.96 after the
   first round, 3.02 now (target 1.75, not met). Most of it is not aliasing: the
@@ -2608,7 +2615,8 @@ docs/dev/reports/perf.md "Polish pass 2: frame rate".
 - **What changed**, in a match on Easy against Club, Pro and Legend only:
   - *reach* (`humanShell.js` EASY_REACH, OWN_LEGS, `_overReach`): a rally ball
     is reached as a person runs, from where you have got back to since your
-    last shot, less what your own stick covers. Serves keep BLINK_REACH;
+    last shot, less what your own stick covers. Serves keep BLINK_REACH. A
+    ball more than 1.2 m beyond that (EASY_LOST) moves you not at all;
   - *the opponent* (`profiles.js` EASY_LADDER): nearer the lines, the open
     court, more attacks, fewer errors. Speed, reactions and reach untouched
     (fastest seen 5.0 / 5.4 / 5.9 m/s, as before);
@@ -2617,28 +2625,28 @@ docs/dev/reports/perf.md "Polish pass 2: frame rate".
     to ~3 m/s slower. From 11 m/s the shot is the same. Still always in.
 - **Beginner**: bit-identical (6 seeds x 5 players). Assisted, Light,
   Simulation and practice do not use any of it.
-- **Measured** on seeds 301-308 (400 points a cell, standard error ~2.5
-  points), not used for tuning. Tuned on 1-8; a first unseen check on 201-208
-  missed two bands, so the numbers were adjusted once after it. Points won,
-  before → after (median rally before → after):
+- **Measured** on seeds 401-408 (400 points a cell, standard error ~2.5
+  points), run once after the last change. Tuned on seeds 1-8; two earlier
+  held-out runs (201-208, 301-308) each led to another change, so they count
+  as tuning. Points won, before → after (median rally before → after):
 
   | | Club | Pro | Legend |
   |---|---|---|---|
-  | novice | 63 → 50 (9 → 5) | 47 → 38 (8 → 6) | 43 → 27 (9 → 7) |
-  | able first-timer | 97 → 66 (10 → 7) | 90 → 44 (16 → 11) | 88 → 41 (23 → 12) |
-  | club player (sloppy) | 100 → 63 (11 → 7) | 93 → 49 (14 → 9) | 84 → 34 (17 → 7) |
-  | skilled (person) | 100 → 61 (23 → 9) | 97 → 55 (26 → 16) | 98 → 51 (35 → 10) |
-  | skilled (robot) | 99 → 68 (19 → 10) | 95 → 26 (23 → 6) | 93 → 21 (20 → 5) |
+  | novice | 60 → 48 (11 → 5) | 53 → 33 (9 → 6) | 42 → 25 (8 → 6) |
+  | able first-timer | 98 → 67 (11 → 7) | 91 → 46 (17 → 11) | 86 → 40 (24 → 12) |
+  | club player (sloppy) | 99 → 64 (11 → 6) | 91 → 39 (14 → 9) | 77 → 27 (15 → 8) |
+  | skilled (person) | 100 → 71 (22 → 9) | 96 → 62 (24 → 14) | 95 → 53 (31 → 12) |
+  | skilled (robot) | 99 → 72 (23 → 9) | 95 → 27 (20 → 7) | 89 → 21 (18 → 5) |
 
 - **"Skilled (person)" is new** (`population.js`, `robotHuman.js` personLegs).
   The old robot sprints at 6.5 m/s, more than the game's stick gives, and
   gives up on a ball it cannot run to before Auto-move carries it there. The
   Pro and Legend figures were tuned on the new one; the old robot falls far
   under the 50-60 % aimed at.
-- **Off target**: skilled (person) v Club 61 % (aim 65-78; 67.5 % on the
-  tuning seeds), so no better there than an able first-timer; its rallies v
-  Club 9 (aim 4-8), v Pro 16. Not tried by a person in a headset.
-- **Blinks** (the novice, 7 seeds): v Club 0.78 → 0.82 a ball, 4.2 → 2.4 a
-  point (shorter rallies). The 0.85 limit stands; `closingPass.test.js` now
-  takes it over 7 seeds (one seed of 42 balls gave 0.93).
+- **Off target**: skilled (person) v Pro 62 % (aim 50-60); its rallies v
+  Club 9 (aim 4-8), v Pro 14. Not tried by a person in a headset.
+- **Blinks** a ball (the novice of `closingPass.test.js`, 14 seeds): Beginner
+  0.29 → 0.29, Club 0.80 → 0.70, Pro 0.77 → 0.70, Legend 0.77 → 0.70: none is
+  spent on a beaten ball. Up only for skilled (person) v Club, 0.09 → 0.28 a
+  ball: it is moved about now.
 - Tests: `test/easyContest.test.js` (bands wider than the aims).

@@ -373,9 +373,15 @@ const FINISH = {
   forehand: { bend: 70, from: 0.02 },
   backhand: { bend: 70, from: 0.06 },
   slice: { bend: 0, from: 0.06 },
+  // (the volleys are back at ready by ~0.35 s: `moves` is when the racket must
+  // not stand still; the heights and spins they are really hit at)
+  forehandVolley: { bend: 0, from: 0.03, ys: [0.4, 0.75, 1.25, 1.7], tss: [-0.4, 0, 0.5], moves: [0.16, 0.28], slow: 0.8 },
+  backhandVolley: { bend: 0, from: 0.06, ys: [0.4, 0.75, 1.2, 1.65], tss: [-0.4, 0, 0.5], moves: [0.16, 0.28], slow: 0.8 },
+  overhead: { bend: 0, from: 0.03, ys: [2.1, 2.4, 2.7], tss: [0, 0.5], moves: [0.2, 0.5], slow: 0.8 },
 };
-for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the finish${FINISH[type].bend ? ' folds,' : ''} keeps moving and stays out of the head, neck and torso (72 spins/aims/heights, both hands, running, open and closed stance)`, () => {
+for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the finish${FINISH[type].bend ? ' folds,' : ''} keeps moving and stays out of the head, neck and torso (spins, aims, heights, both hands, running, open and closed stance)`, () => {
   const dt = 1 / 72;
+  const { moves = [0.2, 0.62], ys = [0.75, 1, 1.25] } = FINISH[type];
   const v = new THREE.Vector3();
   const u = new THREE.Vector3();
   const w = new THREE.Vector3();
@@ -434,10 +440,10 @@ for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the f
       }
       path.push([t, S.racketHead.clone()]);
       const m = path.length - 1;
-      if (m > 6 && t > 0.2 && t < 0.62) {
+      if (m > 6 && t > moves[0] && t < moves[1]) {
         const slow = path[m][1].distanceTo(path[m - 6][1]) / (6 * dt);
         worst.slow = Math.min(worst.slow, slow);
-        assert.ok(slow > 1, `${id}: the racket stands still (${slow.toFixed(2)} m/s) at ${t.toFixed(2)} s`);
+        assert.ok(slow > (FINISH[type].slow ?? 1), `${id}: the racket stands still (${slow.toFixed(2)} m/s) at ${t.toFixed(2)} s`);
       }
       if (m > 1 && t > 0.15) {
         const jump = v.copy(path[m][1]).addScaledVector(path[m - 1][1], -2).add(path[m - 2][1]).length() / dt;
@@ -463,12 +469,14 @@ for (const type of Object.keys(FINISH)) test(`third review: the ${type} at the f
     }
   };
   const spin = type === 'slice' ? -1 : 1;
-  for (const ts of [0, 0.2, 0.45, 0.55, 0.75, 1]) for (const sx of [-0.35, 0, 0.12, 0.35]) for (const y of [0.75, 1, 1.25]) run('right', ts * spin, sx, y);
+  const tss = FINISH[type].tss ?? [0, 0.2, 0.45, 0.55, 0.75, 1].map((ts) => ts * spin);
+  for (const ts of tss) for (const sx of [-0.35, 0, 0.12, 0.35]) for (const y of ys) run('right', ts, sx, y);
+  const mid = ys === FINISH[type].ys ? ys[1] : 1;
   for (const handed of ['right', 'left'])
-    for (const ts of [0.25 * spin, 0.8 * spin]) {
-      run(handed, ts, 0, 1);
-      for (const [vx, vz] of [[2.6, 0.8], [-2.6, 0.5], [3.6, 0], [0, 2.5], [0, -2]]) run(handed, ts, 0, 1, vx, vz);
-      for (const yaw of [-0.6, 0.6]) run(handed, ts, 0, 1, 0, 0, yaw);
+    for (const ts of FINISH[type].tss ? [0] : [0.25 * spin, 0.8 * spin]) {
+      run(handed, ts, 0, mid);
+      for (const [vx, vz] of [[2.6, 0.8], [-2.6, 0.5], [3.6, 0], [0, 2.5], [0, -2]]) run(handed, ts, 0, mid, vx, vz);
+      for (const yaw of [-0.6, 0.6]) run(handed, ts, 0, mid, 0, 0, yaw);
     }
   if (process.env.FACE_STATS) console.log('finish', type, JSON.stringify(worst));
   bodies.right.dispose();
@@ -514,4 +522,26 @@ test('third review: in match play the racket comes back from the finish round th
   assert.ok(strokes >= 8, `${strokes} strokes`);
   assert.ok(worst < 0.05 && brushed <= 0.2 * strokes, `the racket up to ${(worst * 100).toFixed(1)} cm inside the torso, on ${brushed} of ${strokes} strokes`);
   body.dispose();
+});
+
+test('third review: after a low ball the player comes up once: the trunk does not dive after the follow-through and bob back', () => {
+  for (const type of ['forehand', 'backhand', 'slice'])
+    for (const y of [0.42, 0.7])
+      for (const ts of type === 'slice' ? [-0.4, -0.8] : [0, 0.5, 1]) {
+        const body = new PlayerBody({ handed: 'right' });
+        const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(0, 1, 12), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
+        for (let i = 0; i < 40; i++) body.update(1 / 72, p);
+        p.stroke = { type, contactPoint: contactPointFor(type, p.position, 0, 'right', y), t: 0, swingDir: new THREE.Vector3(0.1, 0.1, 1).normalize(), topspin: ts, power: 0.75 };
+        const h = [];
+        for (let i = -55; i <= 25; i++) {
+          p.stroke.t = i / 72;
+          body.update(1 / 72, p);
+          if (i >= -3) h.push(body.solver.pos[BONE.head].y);
+        }
+        body.dispose();
+        // (how far the head is below where it was before and comes back to after)
+        let bob = 0;
+        for (let i = 0; i < h.length; i++) bob = Math.max(bob, Math.min(Math.max(...h.slice(0, i + 1)), Math.max(...h.slice(i))) - h[i]);
+        assert.ok(bob < 0.055, `${type} at ${y} m, spin ${ts}: the head bobs ${(bob * 100).toFixed(1)} cm`);
+      }
 });

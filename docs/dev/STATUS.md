@@ -2239,7 +2239,17 @@ above, this holds). Sheets: `p2a/final/r3/sheet_before_after.png`,
   the neck. Slice: same shape, but the hand no longer stops at 0.1 s nor stands still
   from 0.28 to 0.44 s. Known: on balls hit close to the body an arm or the grip is
   still against the shirt within 0.05 s of contact (the ball's place decides it), and
-  the forehand volley's off arm rests in the shirt (not looked at here).
+  a two-hander picked up below knee height has its off upper arm up to 3.4 cm in it
+  for a few frames at contact.
+  Volleys and smash, swept at the heights they are hit at: the forehand volley's off
+  hand opens in front of the chest (folded against its own shoulder it threw the elbow
+  up to 9 cm through the chest on low balls); the follow-through keys of both volleys
+  track the contact less, so a player running on past the ball no longer drags the arm
+  across the chest; the smash has a key at 0.24 s (the racket went 4 cm into the body
+  and its head jumped 12 m/s in a frame when moving in). All <= 1.5 cm now.
+  Low groundstrokes: the first finish keys followed the contact's height although the
+  chest they ride on is already lowered, so on a 0.42 m forehand the trunk dived 16 cm
+  after contact and came back; now 3 cm (backhand 7 -> 0), with a test.
   The backhand take-back passes
   2-3 cm further out (wider shirt). Backhand volley: the off elbow no longer spins
   ~155 degrees in 0.1 s. Contact and timing unchanged.

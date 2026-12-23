@@ -693,7 +693,7 @@ export const FEEDING = Object.freeze({
 export const EASY_LADDER = Object.freeze({
   club: Object.freeze({ err: 0.72, mishit: 0.9, speed: 1.2, deep: 0, away: 0.4, angle: 0.3, wide: -0.55, open: 0.4, openX: -0.8, risk: 0.55, sitter: 0.5, attack: -0.3 }),
   pro: Object.freeze({ err: 0.57, mishit: 0.6, speed: 1, deep: 0.8, away: 0, angle: 0.1, wide: 0, open: 0, openX: 0, risk: 0.45, sitter: 0.3, attack: 0 }),
-  legend: Object.freeze({ err: 0.5, mishit: 0.5, speed: 1.04, deep: 1.2, away: 0, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.6, sitter: 0.3, attack: 0 }),
+  legend: Object.freeze({ err: 0.6, mishit: 0.5, speed: 1.01, deep: 1.2, away: 0, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.6, sitter: 0.3, attack: 0 }),
 });
 function easyEdit(L) {
   return (p) => {

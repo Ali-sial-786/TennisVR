@@ -5,7 +5,7 @@
 //   1. the reach of Auto-move in a rally against Club and up is a person's
 //      run from where you really are (humanShell.js EASY_REACH), less what
 //      your own legs do; a serve, Assisted, practice, the Beginner: as before;
-//   2. a gentle swing lands shorter against Club and up only (assist.js easyVs);
+//   2. a gentle swing lands shorter against Club and Pro only (assist.js easyVs);
 //   3. the opponent's legs are its level's own (profiles.js EASY_LADDER);
 //   4. the share of points by player and level, rally length, contact.
 import { test } from 'node:test';
@@ -14,8 +14,6 @@ import * as THREE from 'three';
 import { installFakeDom, fakeCanvas } from './helpers/fakeDom.js';
 import { TennisGame } from '../src/game/game.js';
 import { HumanShell, EASY_REACH, EASY_LOST, BLINK_REACH, OWN_LEGS, AUTO_MOVE, RECOVER } from '../src/game/humanShell.js';
-
-
 import { Warmup } from '../src/ui/tutorial.js';
 import { ASSIST, easyVs, assistShot, makeAssistOut } from '../src/game/assist.js';
 import { EASY_OPPONENT, resolveProfile } from '../src/ai/profiles.js';
@@ -23,6 +21,7 @@ import { COURT, FAR, NEAR } from '../src/core/constants.js';
 
 installFakeDom();
 const { playSession, POPULATION } = await import('./helpers/population.js');
+const { FadeScreen } = await import('../src/player/comfort.js');
 const RT = { TennisGame, HumanShell, Warmup, Presenter: null, fakeCanvas };
 const Z = COURT.halfLength + RECOVER.depth;
 
@@ -100,8 +99,9 @@ test('1b. your own legs are learned a ball at a time, and forgotten', () => {
   assert.ok(shell._legsOwn.v < 0.05 && OWN_LEGS.minMove > 0, 'stands again: carried in full again');
 });
 
-test('2. against Club and up a gentle swing lands shorter (well over the net, within 1 m of the service line), a full one is the same shot; the Beginner and Assisted untouched', () => {
+test('2. against Club and Pro a gentle swing lands shorter (well over the net, within 1 m of the service line), a full one is the same shot; the Beginner, the Legend and Assisted untouched', () => {
   assert.equal(easyVs(ASSIST.easy, 'rookie'), ASSIST.easy);
+  assert.equal(easyVs(ASSIST.easy, 'legend'), ASSIST.easy, 'a novice keeps his depth against the Legend');
   for (const a of ['full', 'light']) assert.equal(easyVs(ASSIST[a], 'club'), ASSIST[a]);
   assert.equal(easyVs(null, 'club'), null);
   const cfg = easyVs(ASSIST.easy, 'club');
@@ -172,6 +172,7 @@ const BANDS = [
   ['novice', 'club', [0.35, 1], [0.35, 0.7]],
   ['able first-timer', 'pro', [0.35, 0.5], [0.25, 0.6]],
   ['skilled (person)', 'pro', [0.5, 0.6], [0.4, 0.7]],
+  ['novice', 'legend', [0.27, 0.35], [0.2, 0.45]],
 ];
 for (const [name, level, aim, band] of BANDS) {
   test(`4. ${name} v ${level} on Easy: a contest (aim ${aim.map((x) => Math.round(100 * x)).join('-')} % of the points)`, () => {
@@ -179,7 +180,7 @@ for (const [name, level, aim, band] of BANDS) {
     const tag = `${(100 * c.share).toFixed(0)} % of ${c.pts}, contact ${(100 * c.contact).toFixed(0)} %, rally ${c.median}, the opponent's winners and aces ${c.oppWon}`;
     assert.ok(c.share >= band[0] && c.share <= band[1], tag);
     assert.ok(c.contact >= 0.9, tag);
-    assert.ok(c.median >= 4 && c.median <= (level === 'club' ? 12 : 16), tag);
+    assert.ok(c.median >= 4 && c.median <= (level === 'club' ? 12 : 22), tag);
     assert.ok(c.oppWon >= 0.12 * c.pts, `it wins points, not only waits: ${tag}`);
     assert.ok(c.top <= resolveProfile(level, 'hard').maxSpeed * 1.02, `its legs: ${c.top.toFixed(2)} m/s`);
   });

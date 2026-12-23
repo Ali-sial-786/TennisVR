@@ -577,8 +577,10 @@ test('review 1b in play: a sidearm server (habitually 0.2 m further out, 0.4 m l
     const snaps = [];
     let swings = 0;
     let hits = 0;
-    for (let seed = 1; seed <= 6; seed++) {
-      const S = playCell({ assist: 'easy', difficulty: 'rookie', points: 1e9, maxMinutes: 3, seed, player: 'novice', variant: 'sidearmServer', mode: 'serve', coach, tweak: (game) => {
+    // (audit pass: 48 sessions of 1.9 minutes, was 6 of 3: the misses of ~18 serves have two humps (0.4 and 0.9 m) and
+    // their median was a coin flip: the same code gave 0.97, 0.52, 0.58, 0.96 m on seeds 1-6, 7-12, 13-18, 19-24)
+    for (let seed = 1; seed <= 48; seed++) {
+      const S = playCell({ assist: 'easy', difficulty: 'rookie', points: 1e9, maxMinutes: 1.9, seed, player: 'novice', variant: 'sidearmServer', mode: 'serve', coach, tweak: (game) => {
         const step = game.step.bind(game);
         let n = 0;
         game.step = (h, inp) => {

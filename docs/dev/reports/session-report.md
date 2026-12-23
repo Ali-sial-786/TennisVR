@@ -62,7 +62,10 @@ GRAPHICS (`graphicsText`, from `SessionStats.frameFacts`): the display's rate,
 the average, the share of frames on time, the worst 1 %, the longest gap; the
 tier the session started at, then what changed and when (`then view 90 % (3:12),
 Performance (4:40)`), or the part of the eye buffer drawn when nothing did; and
-`keeps up` (under 1 % late), or whether the late frames were the CPU's or the GPU's. LAYER: what
+`keeps up` (under 1 % late), or whether the late frames were the CPU's or the GPU's, or `not
+pixel-limited` (perf pass 3: the governor drew 64 % of the pixels and as many frames were late, so the
+fill rate was not the limit). `light path` / `full scene` in the changes: the cheaper court, front rows and
+far-player rate went on or off (docs/dev/reports/perf.md "Perf pass 3"). LAYER: what
 the browser built, with `no view scaling` when it ignores the request
 (docs/dev/reports/perf.md "Viewport scaling"). Neither is in the code: its
 format is unchanged.

@@ -549,6 +549,7 @@ export function loadPerfState(storage) {
       out.last = { tier: s.last.tier, seconds: s.last.seconds, lateFraction: s.last.lateFraction };
       if (Number.isFinite(s.last.scale)) out.last.scale = s.last.scale;
       if (Number.isFinite(s.last.cpu)) out.last.cpu = s.last.cpu;
+      if (Number.isFinite(s.last.light)) out.last.light = s.last.light;
     }
     out.backoff = Number.isInteger(s.backoff) && s.backoff > 0 ? Math.min(10, s.backoff) : 0;
     out.notified = s.notified === true;
@@ -576,7 +577,7 @@ export function savePerfState(storage, state) {
 //     balanced when the headset reports frame rates without 90 Hz).
 //   - otherwise the stored tier, or one tier higher ('step-up', probe: true)
 //     when the last session ran at the stored tier >= 3 min with < 1 % late
-//     frames and no failed step-up is backing off.
+//     frames, never drew the light scene (LIGHT) and no failed step-up is backing off.
 export function chooseStartTier(state, supportedFrameRates = null) {
   const rates = supportedFrameRates && supportedFrameRates.length ? Array.from(supportedFrameRates) : null;
   const no90 = !!rates && !rates.some((r) => Math.abs(r - 90) < 0.5);
@@ -586,7 +587,7 @@ export function chooseStartTier(state, supportedFrameRates = null) {
   let index = tierIndex(state.tier);
   if (no90 && XR_TIERS[index].hz === 90) index = tierIndex('balanced');
   const last = state.last;
-  const clean = last && last.tier === state.tier && last.seconds >= STEP_UP.minSeconds && last.lateFraction < STEP_UP.maxLateFraction && !(last.scale < 1) && !(XR_TIERS[index].id === 'balanced' && last.cpu > STEP_UP.maxCpuMs);
+  const clean = last && last.tier === state.tier && last.seconds >= STEP_UP.minSeconds && last.lateFraction < STEP_UP.maxLateFraction && !(last.scale < 1) && !(last.light > 0) && !(XR_TIERS[index].id === 'balanced' && last.cpu > STEP_UP.maxCpuMs);
   if (clean && index > 0 && !(state.backoff > 0)) {
     const up = index - 1;
     if (!(no90 && XR_TIERS[up].hz === 90)) return { index: up, reason: 'step-up', probe: true };
@@ -610,6 +611,7 @@ export function recordSession(base, start, report) {
   } else next.tier = report.tier; // the lowest tier that held (never higher than the start)
   next.last = { tier: report.tier, seconds: Math.round(report.seconds * 10) / 10, lateFraction: Math.round(report.lateFraction * 1e4) / 1e4 };
   if (report.minScale < 1) next.last.scale = report.minScale;
+  if (report.light > 0) next.last.light = report.light;
   if (report.cpuP95 > 0) next.last.cpu = Math.round(report.cpuP95 * 10) / 10;
   return next;
 }
@@ -619,7 +621,7 @@ export function recordSession(base, start, report) {
 // when it had to lower the viewport or left Quality; unchanged otherwise.
 export function recordQuality(level, report) {
   if (report.from === 'quality' ? report.stepped || report.minScale < 1 : report.tier === 'quality' && report.minScale < 1) return Math.max(0, level - 1);
-  if (report.tier !== 'quality' || report.stepped || report.seconds < STEP_UP.minSeconds || !(report.lateFraction < STEP_UP.maxLateFraction)) return level;
+  if (report.tier !== 'quality' || report.stepped || report.light > 0 || report.seconds < STEP_UP.minSeconds || !(report.lateFraction < STEP_UP.maxLateFraction)) return level;
   return Math.min(QUALITY_LEVELS.length - 1, level + 1);
 }
 

@@ -133,17 +133,35 @@ export class Scoreboard {
 
   // Repaint if set() changed something. With band uploads (see the header)
   // only the changed part is queued for flush(); otherwise the whole canvas
-  // goes up at the next render.
-  draw() {
+  // goes up at the next render. parts (perf pass 3, the presenter): one part of
+  // the board a call, the rows and then the strip (`dirty` until both are
+  // done), and only its own pixels: painting and rasterising all of it was the
+  // point's end's one long frame.
+  draw(parts = false) {
     if (!this.dirty) return false;
     this.dirty = false;
     const snap = this.snapshot;
     const x = this.extras;
     const rowsKey = JSON.stringify([snap, x.names]);
     const stripKey = JSON.stringify([x.info, x.sub, x.mode, snap ? [snap.isOver, snap.winner, snap.isTiebreak, (snap.sets || []).length] : null]);
-    this.lastStrip = paint(this.ctx, snap, x);
     const rows = rowsKey !== this._rowsKey;
     const strip = stripKey !== this._stripKey;
+    if (parts && (rows || strip) && this._uploaded()) {
+      const [y0, y1] = rows ? [0, ROWS_END] : [ROWS_END, H];
+      const g = this.ctx;
+      g.save();
+      g.beginPath();
+      g.rect(0, y0, W, y1 - y0);
+      g.clip();
+      this.lastStrip = paint(g, snap, x);
+      g.restore();
+      if (rows) this._rowsKey = rowsKey;
+      else this._stripKey = stripKey;
+      this.dirty = rows && strip;
+      this._queue(y0, y1);
+      return true;
+    }
+    this.lastStrip = paint(this.ctx, snap, x);
     this._rowsKey = rowsKey;
     this._stripKey = stripKey;
     if (!this._uploaded()) {
@@ -157,7 +175,12 @@ export class Scoreboard {
 
   // Bands still to upload (flush them between points).
   get pending() {
-    return this._bands.length > 0;
+    return this._bands.length > 0 || (this.dirty && this._uploaded());
+  }
+
+  // What is painted is all on the GPU: the next part may be painted.
+  get painted() {
+    return this._bands.length === 0;
   }
 
   // Upload up to `max` queued bands (the presenter calls this once a frame
@@ -189,7 +212,7 @@ export class Scoreboard {
       else g.clearRect(0, 0, W, h);
       g.drawImage(this.canvas, 0, y0, W, h, 0, 0, W, h);
       // the mipmaps once, with the last band (until then the board shows the old score whole)
-      tex.mipmapsAutoUpdate = bands.length === 0;
+      tex.mipmapsAutoUpdate = bands.length === 0 && !this.dirty;
       try {
         // flipY: canvas rows y0..y1 are texture rows H - y1 .. H - y0
         r.copyTextureToTexture(this._bandTex, tex, null, this._bandAt.set(0, H - y0 - h));

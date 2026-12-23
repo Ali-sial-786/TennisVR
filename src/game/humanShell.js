@@ -528,8 +528,8 @@ export class HumanShell {
   // TWO_HAND_OFFER.rallies rallies, and main.js offers Two-handed (twoHandDue), once. Changes nothing itself.
   _twoHandWatch(dt, game, rk) {
     const P = this._thProbe;
-    const live = game.state === 'live' && !this.menuOpen && !!rk;
-    P.grip.update(dt, this.input.racketGrip, this.input.offGrip, rk ? rk.mountQuaternion : null, live);
+    const live = game.state === 'live' && !this.menuOpen && !!rk && !!rk.mountQuaternion;
+    P.grip.update(dt, this.input.racketGrip, this.input.offGrip, live ? rk.mountQuaternion : null, live);
     if (!live) {
       P.t = 0;
       P.counted = false;
@@ -761,6 +761,7 @@ export class HumanShell {
 
   // The speed (m/s) of your own stick when it points the way the carry goes (within ~70 degrees), else 0.
   _stickHelp(game, live) {
+    if (this.autoMoveStyle !== 'blink' || !(this.blinkGlide > 0)) return 0; // (the hybrid only: the glide style's stick ends the carry, as before)
     const A = this._auto;
     const c = game.comfort;
     let ux = A.ux;
@@ -1276,6 +1277,7 @@ export class HumanShell {
     // in flight); (audit pass) the hybrid glides back, slowly (AUTO_MOVE_HYBRID.back)
     const hybrid = R !== AUTO_MOVE.recover;
     if (this.autoMoveStyle === 'blink' && !hybrid) return;
+    if (hybrid && game.mode === 'drill') return; // (the ball machine feeds the place where you stand: no way back, as before)
     const h = this.loco.headWorld(_h3);
     const tz = h.z < RECOVER.netZ ? h.z : COURT.halfLength + RECOVER.depth;
     const dx = -h.x;

@@ -844,6 +844,8 @@ frames is a bad window, and two bad windows in a row bring an answer:
    reallocated. It comes at the point's end, or after 3 s of a rally that
    goes on. After a minute of clean play it goes back up one step between
    points; every step down doubles that wait, so it cannot go back and forth.
+   If the two steps take away less than a fifth of the late frames, pixels are not
+   the problem: the picture goes back to full size and the answers below are used.
 2. **A tier down**, when 0.8 is not enough, when the browser has no viewport
    scaling (found out by asking and looking), or when it is the game's own
    JavaScript that is late (a smaller picture would not help). The lower
@@ -854,6 +856,12 @@ frames is a bad window, and two bad windows in a row bring an answer:
    far too long to do in front of you. The first step shows "Graphics
    adjusted" ("Lowered a step for a smooth frame rate: B / Y › Settings ›
    Graphics.") once per device, between points; nothing else is ever shown.
+3. **The light path** (`src/app/lightPath.js`), at 72 Hz, where there is no lower
+   refresh rate to take: a shorter shader for the ground, the front rows as the far
+   crowd's figures, fewer small effects; then the far player's body, the officials
+   and the opponent's planning at half rate (never the ball, your racket or the
+   contact). All of it is compiled before you enter, it changes between points, and it
+   is taken back like the viewport when the frames are on time again.
 
 It doesn't count the moments the game itself causes: the first 4 s of a
 session, anything during a fade and the second after it (spawns, teleports
@@ -864,7 +872,7 @@ A tier never steps up within a session. The game remembers the lowest tier
 that held, in `localStorage` key `tennisvr.perf` (separate from your
 settings), and starts the next session there. **Quality is earned:** after a
 session of at least 3 minutes at Balanced with under 1 % late frames, no
-smaller viewport and room in the JavaScript time, the next one tries Quality,
+smaller viewport, no light path and room in the JavaScript time, the next one tries Quality,
 at ×1.0: 90 Hz with within 3 % of Balanced's pixels a second. Each such
 session at Quality earns the next scale (×1.1, ×1.2); one that had to shrink
 or step loses it. A try that fails waits three sessions before the next.
@@ -937,7 +945,7 @@ which is one reason the governor exists. Re-measure with
 | `?robot=1` | Puts **RobotHuman** on the near side of the desktop view. It is a scripted player that drives the *real* human pipeline: thumbstick through Locomotion, grip poses through the racket rig, sweep and impact, and the off hand and trigger through the serve toss. Add `&fp=1` to watch from its eyes. |
 | `?fakexr=1` | Runs main.js's XR frame handler with a scripted fake `XRFrame`. It walks, snap-turns, opens the pause menu, changes the court on the Match page and the grip roll on Settings › Racket setup with the laser, then plays. |
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
-| `?hz=72` `?fbscale=1.0` `?foveation=1` `?viewscale=0.8` `?quality=low` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1), the drawn share of the eye buffer (0.5–1) or the venue detail over the graphics tier. `?nowarm`: no JIT warm-up on the landing page. |
+| `?hz=72` `?fbscale=1.0` `?foveation=1` `?viewscale=0.8` `?quality=low` `?light=1` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1), the drawn share of the eye buffer (0.5–1), the venue detail, or the light path (0 off, 1 cheaper drawing, 2 also less JavaScript) over the graphics tier. `?nowarm`: no JIT warm-up on the landing page. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
 | `?surface=clay&time=night&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off&matchLength=quick …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `autoBlink` (the default: on Easy, a slow glide for a short move, a blink for a long one), `auto` (on Easy, a glide), `onBlink` / `on` (Easy and Assisted), `off`; `matchLength`: `tiebreak`, `quick`, `one`, `three`; `time`: `day`, `golden`, `night`). |
 | `?msaa=auto\|tile\|blit\|off` | The eye buffer's anti-aliasing path (`auto`, the default, picks the tiled path where the browser has it). |

@@ -183,7 +183,7 @@ const _acc = new THREE.Vector3();
 const _rv = new THREE.Vector3();
 const _spinOut = { topspin: 0, sidespin: 0, gyro: 0 };
 const _sweepOpts = {};
-const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, bunt: false, own: 0, opponentX: NaN, opponentZ: NaN };
+const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, bunt: false, own: 0, ownErrs: false, opponentX: NaN, opponentZ: NaN };
 const _serveInfo = { server: NEAR, serveSide: 'deuce', second: false };
 const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this close to the net is a volley (the Play style's volley)
 const _assistOut = makeAssistOut();
@@ -251,7 +251,7 @@ export const EDGE_NOTICE = Object.freeze({
   key: 'For a real test: B / Y › Match › Opponent',
 });
 // (audit pass) On Simulation, after `faults` double faults in a match: the serve help offered, once a session.
-export const SERVE_OFFER = Object.freeze({ faults: 3, text: 'Serves hard to land? B / Y › Help › Serve help', sub: 'Serves hard to land?', key: 'B / Y › Help › Serve help' });
+export const SERVE_OFFER = Object.freeze({ faults: 3, text: 'Serves hard to land? B / Y › Play style › Serve help', sub: 'Serves hard to land?', key: 'B / Y › Play style › Serve help' });
 export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.0, accel: 20, jerk: 400, slack: 0.2 /* = humanShell AUTO_MOVE speedMax, accelMax, jerkMax, slack (no import: a cycle; round 8: 3 m/s, short ramps) */, react: 0.15 });
 const _cp = new THREE.Vector3();
 const _cv = new THREE.Vector3();
@@ -1286,6 +1286,7 @@ export class TennisGame {
       this._edgeHit = edge;
       // (audit pass) a good contact on Easy keeps some of your own direction and spin (assist.js OWN_SHOT); a drill is all aim
       ai.own = easy && a && a.zone && !ai.bunt && this.mode !== 'drill' ? ownShare(a.snap, ai.head.length()) : 0;
+      ai.ownErrs = edge || this.difficulty !== 'rookie'; // (the Beginner's matches: none, but with the coach's edge)
       assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.difficulty)) : this.mode === 'match' ? easyVs(cfg, this.difficulty) : cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
@@ -2110,10 +2111,13 @@ export class TennisGame {
           this._emit({ type: 'call', text: EDGE_NOTICE.text, sub: EDGE_NOTICE.sub, key: EDGE_NOTICE.key, tone: 'info', seconds: 7, prompt: true, coach: { dir: 'edge' } });
         }
         // after a game: ready for more, or want more help? (coach.js; once a session each, an instruction card)
-        if (scoreEvents.some((x) => x.type === 'game')) {
+        // (audit pass: and at a change of ends, a tiebreak's too: a player who takes nearly every point is offered the next opponent there)
+        const ends = scoreEvents.some((x) => x.type === 'change-ends');
+        const gameEnd = scoreEvents.some((x) => x.type === 'game');
+        if (gameEnd || ends) {
           // (where the next opponent is in the menu: the first page once the match is over, else Match › Opponent)
           const over = scoreEvents.some((x) => x.type === 'match');
-          let sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: over, tournament: !!this.opts.tournament, nextEvent: this.opts.nextEvent || '' });
+          let sug = this.coach.afterGame({ style: this.assist, difficulty: this.difficulty, matchOver: over, changeEnds: ends, midGame: !gameEnd, tournament: !!this.opts.tournament, nextEvent: this.opts.nextEvent || '' });
           // in a tournament a level up is the next tournament, not a menu path that leaves this one (opts.nextEvent: its name, or none)
           // (round 9: an easier opponent, coach.js, is no suggestion in a tournament)
           if (sug && sug.difficulty && this.opts.tournament) sug = sug.dir === 'up' && this.opts.nextEvent ? { ...sug, key: `After this one, the ${this.opts.nextEvent}`, event: this.opts.nextEvent } : null;

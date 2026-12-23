@@ -33,13 +33,14 @@
 //             With no contact ahead (no swing, the swing stopped, the ball out
 //             of reach) o eases back to 0, within the same bounds: the ball
 //             never curves without a cause.
-//   bounds    across the ball's motion FEEL.lateral = 30 m/s^2 (~3 g): a real
+//   bounds    across the ball's motion FEEL.lateral = 26 m/s^2 (~2.7 g): a real
 //             ball's strongest visible curve (heavy topspin's dip plus
-//             gravity) is ~15-20 m/s^2; this is about twice that, for at most
-//             ~0.3 s; it bends a 12 m/s ball at most ~0.7 m over 0.22 s, read
+//             gravity) is ~15-20 m/s^2; this is about 1.5 times that, for at most
+//             ~0.4 s; it bends a 12 m/s ball at most ~0.7 m over 0.23 s, read
 //             as the ball "coming onto the racket", never a swerve far out. In
-//             the last FEEL.endT s (0.12 -> 0.05) it rises to FEEL.lateralEnd =
-//             90 m/s^2: the ball is then within ~1.5 m, crossing the view at
+//             the last FEEL.endT s (0.2 -> 0.08) it rises to FEEL.lateralEnd =
+//             70 m/s^2 (audit pass: earlier and lower; it was 30, then 90 from
+//             0.12 -> 0.05 s): the ball is then within ~2 m, crossing the view at
 //             200-700 deg/s, far beyond what the eye can follow (players lose
 //             it 0.1-0.2 s before contact: Bahill & LaRitz 1984): a bend there
 //             is not seen as a curve, a jump is. Along the ball's way FEEL.along
@@ -68,17 +69,17 @@ export const FEEL = Object.freeze({
   horizon: 0.5, // s: the forecast looks this far ahead ...
   step: 1 / 120, // ... in steps of this
   engage: 0.45, // s: (audit pass: was 0.34) the drawn ball starts onto the strings at most this long before the forecast contact
-  lateral: 24, // m/s^2: (audit pass: was 30) the most the drawn ball's path bends across its motion (see the header) ...
+  lateral: 26, // m/s^2: (audit pass: was 30) the most the drawn ball's path bends across its motion (see the header) ...
   along: 60, // m/s^2: ... and speeds up or slows along it
   release: 14, // 1/s: no contact ahead: the offset eases back out (critically damped)
   maxOmega: 45, // rad/s: the forecast's racket never turns faster than this ...
   alpha: [-150, 400], // ... nor speeds up or slows faster than this (rad/s^2)
   bounceY: 0.06, // m: before the bounce the offset's horizontal part stays within this
   mid: true, // the target: the strings half a frame after the forecast contact (else at the first frame end after it)
-  lateralEnd: 55, // m/s^2: (audit pass: was 90) the lateral bound in the last endT[1] s (from FEEL.lateral at endT[0]: see the header)
-  endT: [0.12, 0.05],
+  lateralEnd: 70, // m/s^2: (audit pass: was 90) the lateral bound in the last endT[1] s (from FEEL.lateral at endT[0]: see the header)
+  endT: [0.2, 0.08], // s: (audit pass: was 0.12 .. 0.05: the bend is spread over the last fifth of a second, not kinked into the last tenth)
   bed: [0.12, 0.09], // m: the hit frame draws the ball on the string bed within this of its centre (along the racket, across) ...
-  jump: 0.2, // m: (audit pass: was 0.3) ... but never further than this from where its approach was taking it (no teleport: a wild miss turns short of the strings)
+  jump: 0.27, // m: (audit pass: was 0.3) ... but never further than this from where its approach was taking it (no teleport: a wild miss turns short of the strings)
   // round 7 fixes (docs/dev/reports/easy-mode.md "Round 7: contact feel", the review):
   // your own floating toss (and any ball moving slower than floatSpeed) is the ball you stare at while it hangs
   // still: its drawn offset is at most floatMax, only in the last floatT s, and it only grows (no out-back-out);

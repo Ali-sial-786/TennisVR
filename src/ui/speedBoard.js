@@ -250,14 +250,26 @@ function fitWord(g, forms, x, y, maxW) {
   g.restore();
 }
 
+// The LED matrix behind everything: faint dots. (perf pass 3: 1536 rectangles, drawn once: they were most
+// of a repaint, and a readout is repainted in the middle of a rally)
+let _back = null;
+function backdrop(W, H) {
+  if (_back) return _back;
+  _back = document.createElement('canvas');
+  _back.width = W;
+  _back.height = H;
+  const g = _back.getContext('2d');
+  g.fillStyle = '#05070a';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(255,255,255,0.035)';
+  for (let y = 2; y < H; y += 4) for (let x = 2; x < W; x += 4) g.fillRect(x, y, 1, 1);
+  return _back;
+}
+
 function paint(g, r) {
   const W = SPEED_BOARD_PX.w;
   const H = SPEED_BOARD_PX.h;
-  g.fillStyle = '#05070a';
-  g.fillRect(0, 0, W, H);
-  // the LED matrix behind everything: faint dots
-  g.fillStyle = 'rgba(255,255,255,0.035)';
-  for (let y = 2; y < H; y += 4) for (let x = 2; x < W; x += 4) g.fillRect(x, y, 1, 1);
+  g.drawImage(backdrop(W, H), 0, 0);
   // three digit cells, right-aligned, unlit segments faintly visible
   const L = SPEED_LAYOUT;
   const { w: dw, h: dh, gap, x: x0, y: y0 } = L.digit;

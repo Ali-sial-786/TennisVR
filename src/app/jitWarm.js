@@ -25,8 +25,14 @@ import { ContactFeel, FEEL_SLOTS, feelStep, feelApplies } from '../game/contactF
 import { PlayerBody } from '../character/playerBody.js';
 import { NEAR } from '../core/constants.js';
 import { settleShapes } from '../core/shape.js';
+import { cueTiming } from '../game/presenter.js';
+import { racketShadowPose } from '../world/playerShadow.js';
 
 const DT = 1 / 72;
+const LIGHT = [0.4, 0.8, 0.45]; // (any sun)
+const _racket = new THREE.Matrix4();
+const _shadow = new THREE.Matrix4();
+const _one = new THREE.Vector3(1, 1, 1);
 // frames of each stretch: Easy first (the default style: the longest), then a harder opponent (its
 // shot choice, runs and reactions), then a serve-heavy one (points cut short: the serve, the toss)
 export const JIT_WARM = Object.freeze({
@@ -111,6 +117,12 @@ export class JitWarm {
     const pos = game.ballHeld === null && game.ballInPlay ? game.ball.state.position : null;
     if (feel.active || (pos && feelApplies(game))) feelStep(feel, game, inp);
     feel.noteDrawn(pos);
+    // the presenter's own per-frame arithmetic (perf pass 3): the largest garbage of the first seconds
+    if (pos && game.state === 'live' && game.lastHitBy !== NEAR) cueTiming(game, pos);
+    if (inp.racketGrip) {
+      _racket.compose(inp.racketGrip.position, inp.racketGrip.quaternion, _one);
+      racketShadowPose(_shadow, _racket, LIGHT, 0, 1);
+    }
     this._point = game.state === 'live' ? this._point + DT : 0;
     if (game.state === 'matchOver') game.restart();
     else if (game.state === 'pointOver' && game.stateTime > (game.server === NEAR ? 0.4 : 1.2)) game.skip();

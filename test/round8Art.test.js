@@ -333,7 +333,8 @@ test('far racket strings: an analytic grid, blended by its cover (no screen dith
   assert.ok(sh.fragmentShader.includes('diffuseColor.a = strA;'));
   assert.ok(mat.transparent && mat.depthWrite, 'blended in one pass; the frame (alpha 1) still hides what is behind it');
   assert.ok(FAR_STRINGS.px[0] >= 24 && FAR_STRINGS.px[1] >= 48 && FAR_STRINGS.px[1] <= 80);
-  assert.ok(FAR_STRINGS.fill >= 0.25 && FAR_STRINGS.fill <= 0.35, 'see-through, never solid');
+  // (last character pass, asked for: 0.30 read as frosted glass at 5-12 m)
+  assert.ok(FAR_STRINGS.fill >= 0.15 && FAR_STRINGS.fill <= 0.18, 'see-through, never solid');
   assert.ok(!mat.map, 'no string texture');
   // the grid's average coverage (what the box filter tends to far away) is under the fill: never a solid bed
   const w = FAR_STRINGS.width;

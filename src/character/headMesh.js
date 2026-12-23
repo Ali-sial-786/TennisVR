@@ -298,16 +298,16 @@ export function head(B, colors) {
   // --- neck: thick, flattened a little front to back, flaring into the
   // trapezius at the base, darker under the jaw
   B.m = MAT.skin;
-  capsule(B, BONE.neck, 0.1 * k, 0.061 * k, 0.05 * k, [[0.025 * k, 0.058 * k, skin], [0.06 * k, 0.053 * k, skin]], skin, 14, 3, {
+  capsule(B, BONE.neck, 0.1 * k, 0.061 * k, 0.05 * k, [[0.025 * k, 0.058 * k, skin], [0.06 * k, 0.053 * k, skin]], skin, 14, 2, {
     sz: 0.9,
     tone: 0.1,
     colorFn: (R, th) => (R.y > 0.06 * k && Math.sin(th) > 0.2 ? tmp.copy(skin).multiplyScalar(0.84).clone() : R.color),
   });
 
   // --- the head surface
-  const lips = skin.clone().lerp(new THREE.Color(0x963c36), 0.55).multiplyScalar(0.82);
+  const lips = skin.clone().lerp(new THREE.Color(0x923431), 0.64).multiplyScalar(0.78);
   const socketCol = skin.clone().lerp(new THREE.Color(0x3a221c), 0.55).multiplyScalar(0.6);
-  const blush = skin.clone().lerp(new THREE.Color(0xc0584a), 0.14);
+  const blush = skin.clone().lerp(new THREE.Color(0xc0463a), 0.3);
   const stubble = skin.clone().lerp(hair, 0.3).multiplyScalar(0.92);
   const scalpHair = hair.clone().lerp(skin, look.hair === 'buzz' ? 0.42 : 0.12);
   const parts = {};
@@ -335,14 +335,14 @@ export function head(B, colors) {
       const ax = Math.abs(p.x);
       const front = smoothstep(0.2, 0.6, Math.cos(a));
       // warmth over the cheeks and nose, beard shadow on the jaw
-      c.lerp(blush, front * (bell((ax - 0.045) / 0.03) * bell((y - 0.068) / 0.025) + 0.6 * smoothstep(0.006, 0.02, parts.nose || 0)));
+      c.lerp(blush, front * (bell((ax - 0.045) / 0.03) * bell((y - 0.068) / 0.025) + 0.75 * smoothstep(0.006, 0.018, parts.nose || 0)));
       const beard = look.beard * smoothstep(0.07, 0.04, y) * (1 - 0.75 * bell((y - 0.03) / 0.011) * bell(ax / 0.025)) * smoothstep(-0.6, 0.3, Math.cos(a));
       c.lerp(stubble, beard);
       if (parts.lips) c.lerp(lips, Math.min(1, parts.lips) * 0.95 * front);
       // sockets, nostrils, the mouth line: darker (occlusion in the colour)
       if (parts.socket) c.lerp(socketCol, Math.pow(parts.socket, 1.3) * 0.5 * front);
       if (parts.nostril) c.multiplyScalar(1 - 0.45 * parts.nostril * front);
-      if (parts.line) c.multiplyScalar(1 - 0.75 * parts.line * front);
+      if (parts.line) c.multiplyScalar(1 - 0.85 * parts.line * front);
       // under the nose, the jaw's underside, the back of the jaw
       c.multiplyScalar(1 - 0.12 * bell(ax / 0.014) * bell((y - 0.045) / 0.004) * front);
       // scalp under the hair
@@ -392,7 +392,7 @@ export function head(B, colors) {
   });
 
   // --- eyes and brows
-  const browCol = hair.clone().lerp(new THREE.Color(0x000000), 0.15).lerp(skin, 0.2);
+  const browCol = hair.clone().lerp(new THREE.Color(0x000000), 0.25).lerp(skin, 0.08);
   for (const sx of [-1, 1]) {
     eye(B, sx, colors, k);
     // eyebrow: a tapered strip on the brow, close over the eye, its outer end lower
@@ -406,7 +406,7 @@ export function head(B, colors) {
       (i, j) => {
         const u = i / 8; // 0 by the nose .. 1 at the temple
         const x = sx * (0.0135 + 0.0355 * u) * k;
-        const thick = 0.0042 * (0.72 + 0.5 * bell((u - 0.3) / 0.6)) * (1 - 0.72 * smoothstep(0.55, 1, u));
+        const thick = 0.0052 * (0.72 + 0.5 * bell((u - 0.3) / 0.6)) * (1 - 0.72 * smoothstep(0.55, 1, u));
         const y = (0.1142 + 0.0042 * bell((u - 0.58) / 0.75) - 0.0042 * smoothstep(0.7, 1, u) + (j - 1) * thick) * k;
         p.set(x, y, surfaceZ(x, y) + (j === 1 ? 0.0026 : 0.0004));
         return { p: p.clone(), c: browCol };
@@ -419,13 +419,14 @@ export function head(B, colors) {
 
   // --- ears: a shell turned out from the head, a darker bowl
   B.m = MAT.skin;
+  const earCol = skin.clone().lerp(new THREE.Color(0xc0463a), 0.24);
   const earDark = skin.clone().lerp(new THREE.Color(0x7a3a30), 0.25).multiplyScalar(0.72);
   for (const sx of [-1, 1]) {
     q.setFromEuler(new THREE.Euler(-0.2, -sx * 0.42, 0, 'YXZ'));
     const ear = new THREE.Vector3(sx * 0.0745 * k, 0.086 * k, -0.013 * k);
-    blob(B, H, ear, [0.0085, 0.031, 0.0185], q, skin, 12, 8, (d) => (d.x * sx > 0.2 && Math.hypot(d.y, d.z) < 0.75 ? earDark : d.z < -0.6 ? tmp.copy(skin).multiplyScalar(0.92).clone() : skin));
+    blob(B, H, ear, [0.0085, 0.031, 0.0185], q, skin, 11, 7, (d) => (d.x * sx > 0.2 && Math.hypot(d.y, d.z) < 0.75 ? earDark : d.z < -0.6 ? tmp.copy(earCol).multiplyScalar(0.92).clone() : earCol));
     // the lobe
-    blob(B, H, ear.clone().add(new THREE.Vector3(sx * 0.0005, -0.0215, 0.003)), [0.0055, 0.0085, 0.0085], q, skin, 8, 5);
+    blob(B, H, ear.clone().add(new THREE.Vector3(sx * 0.0005, -0.0215, 0.003)), [0.0055, 0.0085, 0.0085], q, earCol, 6, 4);
   }
 
   // --- hair: a shell over the scalp, thinning to nothing at the hairline

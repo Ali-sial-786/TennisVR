@@ -250,3 +250,48 @@ test('the ground\'s shaders: short, the light one with three textures, both prep
   const world = fs.readFileSync(new URL('../src/world/world.js', import.meta.url), 'utf8');
   assert.match(world, /warmObjects: quality === 'low' \? \[glow\.mesh\] : \[glow\.mesh, court\.light, crowd\.nearLight\]/);
 });
+
+// ---- the point's end ---------------------------------------------------------
+test('the scoreboard in parts: its rows, then its strip, each queued for upload by itself', async () => {
+  const { installFakeDom } = await import('./helpers/fakeDom.js');
+  installFakeDom?.();
+  const { Scoreboard, BAND_ROWS } = await import('../src/ui/scoreboard.js');
+  const sb = new Scoreboard();
+  const p = {};
+  sb.renderer = { properties: { get: () => p }, copyTextureToTexture() {} };
+  const snap = (n) => ({ sets: [[n, 0]], points: { near: 0, far: 0 }, server: 'near', isOver: false });
+  sb.set(snap(0), { info: 'A' });
+  assert.equal(sb.draw(true), true);
+  assert.equal(sb.dirty, false, 'not on the GPU yet: all of it');
+  p.__webglTexture = {};
+  p.__version = sb.texture.version;
+  sb.set(snap(1), { info: 'B' });
+  assert.equal(sb.draw(true), true);
+  assert.deepEqual([sb.dirty, sb.pending, sb._bands.length / 2], [true, true, Math.ceil(336 / BAND_ROWS)]);
+  assert.equal(sb.draw(true), true);
+  assert.deepEqual([sb.dirty, sb._bands.length / 2], [false, Math.ceil(336 / BAND_ROWS) + Math.ceil(176 / BAND_ROWS)]);
+  assert.equal(sb.draw(true), false);
+  sb.set(snap(1), { info: 'C' }); // the strip alone
+  sb.draw(true);
+  assert.equal(sb.dirty, false);
+  while (sb.flush(1));
+  assert.equal(sb.pending, false);
+});
+
+test('a session that needed the light scene does not try a higher tier next time, and earns no Quality level', async () => {
+  const { chooseStartTier, recordSession, recordQuality } = await import('../src/app/perfGovernor.js');
+  const base = { tier: 'balanced', last: null, backoff: 0, notified: false, quality: 1 };
+  const report = { tier: 'balanced', from: 'balanced', seconds: 400, lateFraction: 0.002, stepped: false, minScale: 1, light: 0 };
+  const start = { reason: 'stored', probe: false };
+  assert.equal(chooseStartTier(recordSession(base, start, report)).reason, 'step-up');
+  const kept = recordSession(base, start, { ...report, light: 1 });
+  assert.equal(chooseStartTier(kept).reason, 'stored');
+  const { savePerfState, loadPerfState } = await import('../src/app/perfGovernor.js');
+  const m = new Map();
+  const storage = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
+  savePerfState(storage, kept);
+  assert.equal(chooseStartTier(loadPerfState(storage)).reason, 'stored', 'the light step outlives a reload');
+  const q = { ...report, tier: 'quality', from: 'quality' };
+  assert.equal(recordQuality(1, q), 2);
+  assert.equal(recordQuality(1, { ...q, light: 1 }), 1);
+});

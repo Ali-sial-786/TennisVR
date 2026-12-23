@@ -134,7 +134,7 @@ export const STYLE_ROWS = Object.freeze([
   Object.freeze({ value: 'easy', label: 'Easy · start here', desc: 'Swing near the ball and it goes in' }),
   Object.freeze({ value: 'full', label: 'Assisted', desc: 'You aim; a small zone helps you hit' }),
   Object.freeze({ value: 'light', label: 'Light', desc: 'A bigger ball and a little aim help' }),
-  Object.freeze({ value: 'off', label: 'Simulation', desc: 'Real physics; only the toss can help' }),
+  Object.freeze({ value: 'off', label: 'Simulation', desc: 'Real physics; help only on the serve' }),
 ]);
 
 // a tournament match's Match page: its Match length and Court are this match's (your saved ones stay)
@@ -472,6 +472,7 @@ export class PauseMenu {
         items.push({ id: `style:${r.value}`, label: r.label, desc: r.desc, icon: on ? 'check' : 'dot', tone: on ? 'primary' : undefined, current: on });
       }
       if (autoMoveApplies(s)) items.push(this._item('autoMove'));
+      if ('serveHelp' in SETTING_OPTIONS && s.assist === ONLY_ON.serveHelp) items.push(this._item('serveHelp')); // (audit pass)
       items.push(back);
       m.setTitle(PAGES.style, FOOTERS.page, '');
     } else if (this.page === 'settings') {
@@ -491,7 +492,6 @@ export class PauseMenu {
       }
       // Toss assist is Simulation's toss (the other styles set the toss themselves)
       if ('tossAssist' in SETTING_OPTIONS && s.assist === ONLY_ON.tossAssist) items.push(this._item('tossAssist'));
-      if ('serveHelp' in SETTING_OPTIONS && s.assist === ONLY_ON.serveHelp) items.push(this._item('serveHelp')); // (audit pass)
       if (this.report) items.push({ id: 'page:report', label: 'Your session', nav: true });
       items.push({ ...this._destructive('newPlayer', 'New player: reset everything'), icon: 'person' });
       items.push(back);

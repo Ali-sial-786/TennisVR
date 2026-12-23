@@ -35,6 +35,12 @@ import { quatFromYZ, quatPelvis, clamp, lerp, DEG, N, qAxisAngle, qSlerp, vNorma
 const REACH_G = RACKET_HEAD_Y - RACKET_GRIP_Y; // grip point to string-bed centre
 const UP = new THREE.Vector3(0, 1, 0);
 
+// 0 below a, 1 above b, smooth between
+const ramp = (x, a, b) => {
+  const u = clamp((x - a) / (b - a), 0, 1);
+  return u * u * (3 - 2 * u);
+};
+
 // --- profiles ---------------------------------------------------------------
 // f(0)=0, f(1)=1, f'(0)=0, f'(1)=m : accelerate into contact
 export function accelProfile(u, m) {
@@ -77,11 +83,16 @@ const forehand = {
   face: (ts) => (ts >= 0 ? -lerp(2, 8, ts) : -4 * ts),
   // a low ball is taken with the racket head well below the hand (and the
   // knees and trunk), not by crouching until the hand is at the ball
-  droop: (y) => clamp(lerp(42, -6, (y - 0.35) / 1.25), -10, 44),
+  // (last pass: from chest height up the head rises above the hand: held
+  // level, a ball over ~1.25 m had the hand up beside the face, the racket
+  // hanging from it and the elbow above the head)
+  droop: (y) => lerp(clamp(lerp(42, -6, (y - 0.35) / 1.25), -10, 44), -38, ramp(y, 0.9, 1.3)),
   reach: [0.43, 0.54],
   // elbow at contact: down and back, a little out
   contactPole: [0.35, -1, -0.35],
-  adapt: { lowDrop: 0.42, lowPitch: 22, highRise: 0.05, highBend: -10 },
+  // (highPitch, highLift: over a high ball the trunk leans back and the
+  // shoulder comes up, not the elbow)
+  adapt: { lowDrop: 0.42, lowPitch: 22, highRise: 0.05, highBend: -10, highPitch: -18, highLift: 0.07 },
   // (round 8: ~5 cm more knee drop round the contact, ~17 deg more knee
   // flexion: from 24 m the contact read upright on straight legs; the
   // backhand's likewise)
@@ -191,10 +202,10 @@ const backhand = {
   handFrac: 0.32,
   rise: (ts) => (ts >= 0 ? lerp(8, 30, ts) : 8 + 16 * ts),
   face: (ts) => (ts >= 0 ? -lerp(1, 7, ts) : -4 * ts),
-  droop: (y) => clamp(lerp(38, -4, (y - 0.35) / 1.1), -8, 40),
+  droop: (y) => lerp(clamp(lerp(38, -4, (y - 0.35) / 1.1), -8, 40), -45, ramp(y, 1.2, 1.4)), // (as the forehand, from higher up: a two-hander takes a chest-high ball level)
   reach: [0.45, 0.54], // (the hands well out from the body: 0.38 had the elbow at 77 deg)
   contactPole: [-0.052, -0.913, -0.405],
-  adapt: { lowDrop: 0.42, lowPitch: 20, highRise: 0.05, highBend: 8 },
+  adapt: { lowDrop: 0.42, lowPitch: 20, highRise: 0.05, highBend: 8, highPitch: -12, highLift: 0.05 },
   trunk: [
     [-0.77, 0, 0, 16, 0, 0, 0.1, 0, 0],
     [-0.6, -40, -36, 15, 0, 2, 0.11, -0.02, 0],
@@ -665,6 +676,7 @@ const REACH_STRETCH = 0.16;
 // the comfortable place by 1/2 STEER t^2.
 const STEER = 7; // m/s^2
 const REGRIP_RATE = 20; // rad/s
+const HIGH_LIFT_MAX = 0.045; // m, the shoulder's rise over a high ball (adapt.highLift per m)
 const LUNGE_VMAX = 1.2; // m/s the lunge moves the chest over the feet, at most
 const LUNGE_ACC = 14; // m/s^2
 const STRETCH_RATE = 5; // 1/s
@@ -816,6 +828,8 @@ function compile(def, type) {
   def.isJump = def.jump !== undefined;
   def.jumpOr0 = def.jump ?? 0;
   def.regrip ??= null;
+  def.adapt.highPitch ??= 0;
+  def.adapt.highLift ??= 0;
   def.vary ??= 0;
   def.jumpOr005 = def.jump ?? 0.05;
   def.contactPoleV = new THREE.Vector3(def.contactPole[0], def.contactPole[1], def.contactPole[2]);
@@ -1076,6 +1090,7 @@ export class StrokeLayer {
     _tr[TR.drop] += env * (ad.lowDrop * (1 - 0.3 * run) * low - ad.highRise * high);
     _tr[TR.pitch] += env * ad.lowPitch * (1 + 0.35 * run) * DEG * low;
     _tr[TR.bend] += env * ad.highBend * DEG * high;
+    _tr[TR.pitch] += env * ad.highPitch * DEG * high;
     // lungeEnvelope(tau)
     // (a jump for a high ball rises over a longer time: the pelvis may move
     // at most jumpVMax, see PlayerBody)
@@ -1194,8 +1209,9 @@ export class StrokeLayer {
     }
   }
 
-  // serve/overhead: the shoulder girdle rises with the arm above the head
-  // (clip time in _T[0])
+  // serve/overhead: the shoulder girdle rises with the arm above the head;
+  // a drive at a high ball: with the ball's height, round the hit (clip time
+  // in _T[0])
   girdleAt(out) {
     out.set(0, 0, 0);
     if (this.type === 'serve' || this.type === 'overhead') {
@@ -1210,6 +1226,12 @@ export class StrokeLayer {
       const up = r * (1 - u * u * (3 - 2 * u));
       out.y = 0.05 * up;
       out.z = 0.012 * up;
+    } else if (this.def.adapt.highLift > 0) {
+      let l = this.def.adapt.highLift * (this.C.y - this.def.ideal);
+      l = l < 0 ? 0 : l > HIGH_LIFT_MAX ? HIGH_LIFT_MAX : l;
+      let u = _T[0] < 0 ? (_T[0] + 0.4) / 0.3 : 1 - (_T[0] - 0.1) / 0.3;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      out.y = l * u * u * (3 - 2 * u);
     }
     return out;
   }

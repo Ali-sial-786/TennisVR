@@ -145,7 +145,7 @@ export const COACH = Object.freeze({
   matchPoints: 7, // (round 9) at a match's end, from this many points (a first tiebreak: 7 or more; it never had 30)
   up: { won: 0.65, contact: 0.9 }, // (round 9: was 0.7)
   down: { won: 0.3, contact: 0.95 }, // (round 9: was 0.2 / 0.6: a player losing 7 points in 10 wants help unless it returns nearly every ball)
-  quick: Object.freeze({ points: 7, of: 8 }), // (audit pass) after any game (or at the end) once you took all of the last 7, or 7 of the last 8: ready for more
+  quick: Object.freeze({ points: 7, of: 8 }), // (audit pass) at a change of ends or the end, once you took all of the last 7, or 7 of the last 8: ready for more
   downEarly: 12, // (closing pass) on Assisted, "Want more help? Try Easy" after any game from this many points (not 30)
   decay: 0.3, // of the way back to neutral, each new session
   version: 2,
@@ -654,7 +654,8 @@ export class Coach {
     const need = ctx.matchOver ? C.matchPoints : C.points;
     // (closing pass) on Assisted "back to Easy" may come after any game from downEarly points
     const needDown = ctx.style === 'full' && !ctx.matchOver ? Math.min(need, C.downEarly) : need;
-    const quick = this._dominant();
+    const quick = (ctx.changeEnds || ctx.matchOver) && this._dominant();
+    if (ctx.midGame && !quick) return null; // (a tiebreak's change of ends: only this)
     if (this._nPt < Math.min(need, needDown) && !quick) return null;
     let won = 0;
     let balls = 0;
@@ -685,7 +686,8 @@ export class Coach {
       if (s && shown(s)) {
         this.suggested.up = true;
         // (round 9 final) the edge's permission: told against this opponent (edgeEarned)
-        if (!ctx.tournament && L >= 0) {
+        // (audit pass: told again against the same one, now also at a change of ends: the first time counts)
+        if (!ctx.tournament && L >= 0 && this._upFor !== ctx.difficulty) {
           this._upFor = ctx.difficulty;
           this._upAt = this._matches;
         }

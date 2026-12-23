@@ -610,3 +610,38 @@ test('pass 3 audit: strokes on the run without a trunk hitch, no running on the 
   assert.ok(strokes > 30 && elbows.length > 12, `${strokes} strokes, ${elbows.length} serves`);
   assert.ok(elbows[elbows.length >> 1] >= 155 && elbows[0] > 145, `the serving elbow at contact: median ${elbows[elbows.length >> 1].toFixed(0)}, least ${elbows[0].toFixed(0)} deg`);
 });
+
+// --- last character pass --------------------------------------------------------
+test('last pass: a high ball is met with the racket head above the hand, the elbow below the face (the shoulder rises and the trunk leans back instead); contact exact', () => {
+  const dt = 1 / 72;
+  const head = new THREE.Vector3();
+  const lean = {};
+  for (const handed of ['right', 'left'])
+    for (const [type, ys] of [['forehand', [1.2, 1.3, 1.4, 1.5, 1.6, 1.75]], ['backhand', [1.3, 1.4, 1.5]]])
+      for (const y of ys)
+        for (const sx of [0, 0.35, -0.35]) {
+          const id = `${handed} ${type} at ${y} m, aim ${sx}`;
+          const body = new PlayerBody({ handed });
+          const s = handed === 'right' ? 1 : -1;
+          const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(0, 1, 12), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
+          for (let i = 0; i < 30; i++) body.update(dt, p);
+          const at = contactPointFor(type, p.position, 0, handed, y);
+          p.action = 'stroke';
+          p.stroke = { type, contactPoint: at, t: 0, swingDir: new THREE.Vector3(sx * s, 0.12, 1).normalize(), topspin: 0.5, power: 0.75 };
+          for (let i = -Math.round(-strokeStart(type) / dt); i * dt < 0.12; i++) {
+            p.stroke.t = i * dt;
+            body.update(dt, p);
+            const S = body.solver;
+            const elbow = S.pos[BONE.forearmHit].y;
+            if (i * dt > -0.1) assert.ok(elbow < S.pos[BONE.head].y + 0.03, `${id}: the elbow ${(100 * (elbow - S.pos[BONE.head].y)).toFixed(0)} cm over the chin at ${(i * dt).toFixed(2)} s`);
+            if (i === 0) {
+              body.racketHead(head);
+              assert.ok(head.distanceTo(at) < 0.002, `${id}: ${(1000 * head.distanceTo(at)).toFixed(1)} mm off the ball`);
+              if (sx === 0) assert.ok(head.y > S.pos[BONE.handHit].y + 0.08, `${id}: the racket hangs from the hand`);
+              if (type === 'forehand' && sx === 0) lean[y] = S.pos[BONE.upperArmHit].y;
+            }
+          }
+          body.dispose();
+        }
+  assert.ok(lean[1.75] > lean[1.2] + 0.03, `the shoulder rises (${JSON.stringify(lean)})`);
+});

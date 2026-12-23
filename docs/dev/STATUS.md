@@ -2276,7 +2276,7 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
   real turn on the handle, `regrip`; the hand holds still on it for the last 45 ms), shoulder line
   26 -> 45 deg, ball 0.12 -> 0.29 m in front of the pelvis, lower leap; the turn, side bend, knee
   bend and hips differ a little from serve to serve (`vary`).
-- **Strings**: blended by the grid's cover (`far-racket-v5`), no screen dither; fill 0.30.
+- **Strings**: blended by the grid's cover (`far-racket-v5`), no screen dither; fill 0.30 (0.17 since the last pass).
 - **Joint pops** (a joint's step changing by more than 7 cm in a frame): 1492/1894/1954/1672 ->
   ~690/890/900/910. Knees keep their side and turn at 10 rad/s, the free elbow too, the free
   hand's cup and re-aim at 9 rad/s; the foot leaves the ground softly in a run; the shoulders no longer
@@ -2284,6 +2284,24 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
 - Two-handed backhand elbow at contact 77 -> ~96 deg; shorts one garment with the stripe
   outside; fuller calves.
 - Test: "pass 3 audit" in test/polish2Characters.test.js.
+
+### Characters: last pass (close-up and the high ball)
+
+- **Strings** (`FAR_STRINGS`, `far-racket-v6`): width 0.085, far fill 0.17 (was 0.15 / 0.30), a
+  darker neutral, and less stacking seen edge-on; the shirt shows through at 5-24 m, the grid still reads
+  at 3-5 m. The fill limits in test/round8Art.test.js moved with it (0.15-0.18).
+- **High ball**: over ~1.25 m the forehand's hand was level with the face, the racket hanging from it and the
+  elbow up to 13 cm over the nose. From 0.9-1.3 m up the shaft now rises 38 deg out of the hand
+  (`droop`), the shoulder lifts (`adapt.highLift`) and the trunk leans back (`adapt.highPitch`):
+  elbow 9-29 cm below the nose for 1.1-1.75 m, aimed left, straight or right. The two-handed backhand has the same from 1.2-1.4 m.
+- **Body**: skin tones in the vertex colours (`skinTones`: warm elbows, knees, knuckles, cheeks, nose,
+  ears; paler inner arm and palm side), a broader sheen; deltoid, biceps, tapered forearm and
+  wrist, a fuller high calf; a sewn neckband that follows the shirt; the kit's second colour down the flanks
+  (the shorts'); crew socks with a cuff; shoes with outsole / midsole / line, a midfoot panel, heel tab, tongue and
+  laces; stronger brows and lips. Colour edges are vertex pairs that share a normal (`smoothPairs`).
+- Same draws, programs (one key bumped) and per-pixel work; 13.5-14.9k triangles a body by look, + 1,052 the racket:
+  at most 15,971 of 16k.
+- Test: "last pass" in test/polish2Characters.test.js.
 
 ## Polish pass 2: feel and sound
 
@@ -2611,6 +2629,46 @@ Most triangles, an exhibition rally with both bodies in view: 398k stereo.
   moving past each other. What is aliasing is 0.74 (0.41 published): 0.9 %
   of the picture's level against 1.8 %. Side stand 1.98 (1.63), far stand 1.00 (0.88),
   clay ground from 3 m on 2.07 (2.55); clay within 1.5 m of your feet 4.2 (2.1), the grain.
+
+### Venue: people, sun and shade (third round)
+
+After a blind audit (graphics 7.6: people like mannequins, daylight overcast,
+the crowd still, the net speckled, golden-hour lines lavender in the shade).
+
+- **People** (`src/world/people.js`, new; `figures.js`): officials are one skin
+  from the collar over the shoulder to the cuff, with collars, two-tone
+  clothes, a face with brow, eye sockets and nose, a soft hairline, hands with
+  thumbs. The spectators nearest you have sloped shoulders, softer hairlines
+  and ten shirt patterns, which fade to their mean before they would sparkle.
+  `NEAR_DIST` went from 8.2 to 8 m (95 rigged people, was 114): that pays for it.
+- **Day**: the sun is lower (48 deg, was 54), warmer and stronger (4.3, was
+  2.95), the sky weaker (0.92, was 1.12). The right stand throws one crisp edge
+  over the right half of the court; the stand itself now blocks the sun
+  (`sunlight.js` `rows`), which leaked through it. Vertex occlusion between
+  tread and riser and under the roof. The far wall is 34-38 % lighter by day (measured).
+- **Crowd** (`crowd.js` `CHEER`): applause holds 2.2 s (big points 3.4 s) and
+  ends person by person, settles for the serve (`cheer(0)` on `hush`); weight
+  shifts and glances between points.
+- **Ball kids** (`officials.js` `OFFICIALS.fetch`): run for dead balls at the
+  net and behind the baselines, with knees, a pick-up and a turn; never one
+  that would run into the next toss. The baked ground shadow stays at the post.
+- **Net** (`net.js` `NET_FADE`): a blended grid that becomes an even tint
+  between 1.15 and 0.5 px a cord; no alpha-to-coverage, no dither.
+- **Golden lines** (`court.js` `GOLDEN_LINE`): neutral-warm in the shade.
+
+| measured | second round | third round |
+|---|---|---|
+| venue + crowd triangles per eye, high / light | about 161.3k / 54.1k | 153.4k / 53.7k |
+| emulator, stereo: draws typical / maximum | - | 34 / 40 |
+| emulator, stereo: triangles | about 398k | 374k (357k-384k) |
+| programs / linked in play / uploads >= 16 KB in play | 30 / 0 / 0 | 31 / 0 / 0 |
+| textures | 52.2 MB | 55.9 MB (all of the tree's changes, not only the venue's) |
+| ball on its weakest backdrop (day sky), mean / peak | 13.7 / 30.1 | 14.6 / 33.7 |
+| net flicker, 5 / 12 / 24 m | 13.5 / 5.44 / 4.73 | 6.5 / 1.58 / 2.41 |
+| stand flicker, behind / side / far | 3.02 / 1.98 / 1.00 | 2.94 / 2.29 / 1.07 |
+
+- **Worse**: the side and far stands flicker a little more (stronger sun,
+  more patterns). **Not verified**: nothing has been seen on a headset.
 
 ## Polish pass 2: frame rate
 

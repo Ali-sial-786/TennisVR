@@ -326,6 +326,65 @@ function bakeSideBoard(board, side) {
   board.geometry = g;
 }
 
+// The live part of _swingCue: the ball at `pos` against your hitting spot. Writes [now, warm] into _cueOut
+// and returns it. (perf pass 3: by itself, so the JIT warm-up can run it, src/app/jitWarm.js)
+const _cueOut = new Float64Array(2);
+export function cueTiming(game, pos) {
+  let now = 0;
+  let warm = 0;
+  const h = game.headWorld;
+  const side = game.hand === 'left' ? -1 : 1;
+  const v = game.ball.state.velocity;
+  const rx = h.x + side * CUE.side - pos.x;
+  const rz = h.z - CUE.ahead - pos.z;
+  const v2 = v.x * v.x + v.z * v.z;
+  if (v2 > 1) {
+    let tc = (rx * v.x + rz * v.z) / v2; // s to its closest approach to your hitting spot
+    const mx = rx - v.x * tc;
+    const mz = rz - v.z * tc;
+    let m2 = mx * mx + mz * mz;
+    // (the coach moves the cue with its window: a late player sees it game.cueShift s earlier; src/game/coach.js)
+    const lead = CUE.lead + (game.cueShift || 0);
+    // (round 8) near the cue, the game's own forecast of the flight, bounce included: read from the
+    // ball's present speed, a ball that slows at its bounce lit up early, went dark, then lit again
+    if (tc > 0.05 && tc <= lead + CUE.warm + CUE.refine && game.ballFutureBuffered) {
+      const sx = h.x + side * CUE.side;
+      const sz = h.z - CUE.ahead;
+      let bd = Infinity;
+      let bt = tc;
+      let passed = false;
+      for (let k = 0; k <= CUE.scanN; k++) {
+        FUTURE_T[0] = game.time + k * CUE.scanDt;
+        if (!game.ballFutureBuffered(_cueP)) break;
+        if (k === CUE.scanN) passed = true; // (still coming at the end of the scan: not yet)
+        const dx = _cueP.x - sx;
+        const dz = _cueP.z - sz;
+        const d = dx * dx + dz * dz;
+        if (d < bd) {
+          bd = d;
+          bt = k * CUE.scanDt;
+        } else if (d > bd + 0.25) {
+          passed = true; // (past its nearest)
+          break;
+        }
+      }
+      // (a forecast that saw the ball go past its nearest, or still coming at the scan's end: its time;
+      // one that ended first (the predicted flight is over, or there is none): no sooner than its nearest)
+      if (passed) {
+        tc = bt;
+        m2 = bd;
+      } else if (bd < Infinity && bt > tc) tc = bt;
+    }
+    if (m2 <= CUE.miss * CUE.miss && tc > -CUE.after) {
+      if (tc <= lead) now = 1;
+      else if (tc <= lead + CUE.warm) warm = 1 - (tc - lead) / CUE.warm;
+    }
+  }
+  _cueOut[0] = now;
+  _cueOut[1] = warm;
+  return _cueOut;
+}
+
 export class Presenter {
   // opts: {scene, world, audio, pulse(hand, intensity, ms), settings, quality}
   constructor({ scene, world, audio = null, pulse = null, settings = {} }) {
@@ -705,6 +764,8 @@ export class Presenter {
     this.feel.f[FEEL_SLOTS.dt] = dt < FEEL.maxDt ? dt : FEEL.maxDt; // (Easy's contact feel: this frame's step, clamped as the game's: the hit frame, the drawn ball)
     this.hitFlash.update(dt);
     this.impactFx.update(dt);
+    const eventful = game.events.length > 0; // (_events empties the list)
+    const calloutPaints = this.callout.paints;
     // (perf pass 3) the light path (src/app/lightPath.js): the far player's body and the officials every other
     // frame, with the time of both; every frame while that body plays a stroke or holds the ball
     this._halfOdd = !this._halfOdd;
@@ -851,19 +912,27 @@ export class Presenter {
 
     // scoreboard: repaint when the board changed, but never while you have a
     // ball in play (a 1024 x 512 upload is a visible hitch on Quest)
-    if (game.board.version !== this._boardVersion && this._boardSafe(game)) {
+    // (perf pass 3) one of these a frame: a caption's paint (above), a board's paint, one band's upload. They
+    // used to fall together on the frame the point ended, with its events, sounds and score (docs/dev/
+    // reports/perf.md "The point's end"); a frame that has events or a new caption does none of them
+    let spare = !eventful && this.callout.paints === calloutPaints;
+    if (spare && game.board.version !== this._boardVersion && this._boardSafe(game)) {
       const b = game.board;
       this._boardVersion = b.version;
       const info = game.state === 'matchOver' && this.summaryLine ? this.summaryLine : b.info;
       this.scoreboard.set(b.snapshot, { names: b.names, info, sub: b.sub, mode: b.mode });
       this.boardRepaints++;
     }
-    this.scoreboard.draw();
+    // (its rows, their bands, then its strip: what is painted is rasterised at the first band's copy)
+    if (spare && this.scoreboard.dirty && this.scoreboard.painted && this._boardSafe(game)) spare = !this.scoreboard.draw(true);
     // its upload: in bands, one a frame, between points only (src/ui/scoreboard.js)
-    if (this.scoreboard.pending && this._boardSafe(game)) this.scoreboard.flush(1);
+    if (spare && this.scoreboard.pending && this._boardSafe(game)) {
+      this.scoreboard.flush(1);
+      spare = false;
+    }
     // the speed display: small enough to update mid-rally, never near your contact
-    if (this.speedBoard.pending) this.speedBoard.flush(); // (a 12 KB band a frame)
-    else if (this.speedBoard.ready(this.time) && speedBoardSafe(game, this.time - this._lastHitAt)) {
+    if (spare && this.speedBoard.pending) this.speedBoard.flush(); // (a 12 KB band a frame)
+    else if (spare && this.speedBoard.ready(this.time) && speedBoardSafe(game, this.time - this._lastHitAt)) {
       this.speedBoard.draw(this.time);
       this.speedRepaints++;
     }
@@ -952,54 +1021,9 @@ export class Presenter {
         if (ph === 'rise' && this._hangPhase !== 'rise' && this.vr && this.audio && this.audio.floatRise) this.audio.floatRise();
         this._hangPhase = ph;
       } else if (game.state === 'live' && game.lastHitBy !== NEAR) {
-        const h = game.headWorld;
-        const side = game.hand === 'left' ? -1 : 1;
-        const v = game.ball.state.velocity;
-        const rx = h.x + side * CUE.side - pos.x;
-        const rz = h.z - CUE.ahead - pos.z;
-        const v2 = v.x * v.x + v.z * v.z;
-        if (v2 > 1) {
-          let tc = (rx * v.x + rz * v.z) / v2; // s to its closest approach to your hitting spot
-          const mx = rx - v.x * tc;
-          const mz = rz - v.z * tc;
-          let m2 = mx * mx + mz * mz;
-          // (the coach moves the cue with its window: a late player sees it game.cueShift s earlier; src/game/coach.js)
-          const lead = CUE.lead + (game.cueShift || 0);
-          // (round 8) near the cue, the game's own forecast of the flight, bounce included: read from the
-          // ball's present speed, a ball that slows at its bounce lit up early, went dark, then lit again
-          if (tc > 0.05 && tc <= lead + CUE.warm + CUE.refine && game.ballFutureBuffered) {
-            const sx = h.x + side * CUE.side;
-            const sz = h.z - CUE.ahead;
-            let bd = Infinity;
-            let bt = tc;
-            let passed = false;
-            for (let k = 0; k <= CUE.scanN; k++) {
-              FUTURE_T[0] = game.time + k * CUE.scanDt;
-              if (!game.ballFutureBuffered(_cueP)) break;
-              if (k === CUE.scanN) passed = true; // (still coming at the end of the scan: not yet)
-              const dx = _cueP.x - sx;
-              const dz = _cueP.z - sz;
-              const d = dx * dx + dz * dz;
-              if (d < bd) {
-                bd = d;
-                bt = k * CUE.scanDt;
-              } else if (d > bd + 0.25) {
-                passed = true; // (past its nearest)
-                break;
-              }
-            }
-            // (a forecast that saw the ball go past its nearest, or still coming at the scan's end: its time;
-            // one that ended first (the predicted flight is over, or there is none): no sooner than its nearest)
-            if (passed) {
-              tc = bt;
-              m2 = bd;
-            } else if (bd < Infinity && bt > tc) tc = bt;
-          }
-          if (m2 <= CUE.miss * CUE.miss && tc > -CUE.after) {
-            if (tc <= lead) now = 1;
-            else if (tc <= lead + CUE.warm) warm = 1 - (tc - lead) / CUE.warm;
-          }
-        }
+        cueTiming(game, pos);
+        now = _cueOut[0];
+        warm = _cueOut[1];
       }
     }
     // the green comes on at once (it is the timing cue), the warm-up eases

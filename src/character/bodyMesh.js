@@ -21,7 +21,7 @@ import * as THREE from 'three';
 import { DIM, BONE, BONE_COUNT } from './skeleton.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { addCharShade, addBodySkin } from './charShade.js';
-import { Builder, MAT, lathe, capsule, ellipsoid, smoothstep, bell, emblem, spline, flipFrom } from './meshKit.js';
+import { Builder, MAT, lathe, capsule, ellipsoid, surface, smoothstep, bell, emblem, spline, flipFrom } from './meshKit.js';
 import { head, lookFor } from './headMesh.js';
 import { sleeve, shoulderRest, weldShoulder } from './sleeveMesh.js';
 
@@ -82,6 +82,24 @@ function clothFold(y, c, sn) {
   if (sn > 0) f += 0.7 * bell((y - 1.35 - 0.2 * (c + 0.35)) / 0.036) * bell((c + 0.4) / 0.45);
   return f * k;
 }
+// The kit's second colour down the flanks (last character pass: a flat red
+// shirt read as one block): |cos| of the angle round the body the panels
+// start at, and the angles the torso's rings are built at, evenly spread but
+// for a pair at each edge (the edges stay crisp).
+const PANEL = 0.8;
+const TORSO_ANGLES = (() => {
+  const e = Math.acos(PANEL);
+  const q = [0, 0.33, e - 0.004, e + 0.004, 0.86, 1.09, 1.33];
+  const out = [];
+  for (let n = 0; n < 4; n++) {
+    const l = q.map((a) => (n & 1 ? Math.PI / 2 - a : a) + (n * Math.PI) / 2);
+    if (n & 1) l.reverse();
+    // (0 and 180 deg belong to quadrants 0 and 2, 90 and 270 come with 1 and 3)
+    if (n & 1) l.unshift((n * Math.PI) / 2), l.pop();
+    out.push(...l);
+  }
+  return out;
+})();
 const FOLD_DEPTH = 0.0035; // m, as the light sees it
 const YOKE = new THREE.Color(); // ring marker (torso colorFn)
 // The shirt's outline [y, halfWidth, halfDepth, zCentre], one smooth curve
@@ -107,7 +125,7 @@ export const SHIRT = Object.freeze([
   [1.57, 0.116, 0.071, -0.024],
   [1.584, 0.078, 0.058, -0.026],
 ]);
-const SHIRT_ROWS = [0.9715, 0.985, 1.005, 1.03, 1.06, 1.09, 1.12, 1.15, 1.18, 1.21, 1.24, 1.27, 1.3, 1.33, 1.36, 1.38, 1.398, [1.3985, 'yoke'], [1.4085, 'yoke'], 1.409, 1.43, 1.45, 1.47, 1.49, 1.508, 1.525, 1.54, 1.552, 1.564, 1.575, 1.584].map((v) => (Array.isArray(v) ? v : [v, 'shirt']));
+const SHIRT_ROWS = [0.9715, 0.99, 1.03, 1.075, 1.12, 1.15, 1.18, 1.21, 1.24, 1.27, 1.3, 1.33, 1.365, 1.398, [1.3985, 'yoke'], [1.4085, 'yoke'], 1.409, 1.43, 1.45, 1.47, 1.49, 1.51, 1.53, 1.547, 1.564, 1.584].map((v) => (Array.isArray(v) ? v : [v, 'shirt']));
 function torso(B, colors) {
   const restPelvis = DIM.pelvisHeight;
   const restSpine = restPelvis + DIM.pelvisToSpine;
@@ -127,7 +145,6 @@ function torso(B, colors) {
     [0.848, 0.088, 0.08, -0.01, shorts],
     [0.878, 0.15, 0.105, -0.013, shorts],
     [0.91, 0.176, 0.12, -0.014, shorts],
-    [0.95, 0.181, 0.123, -0.012, shorts],
     [0.968, 0.18, 0.122, -0.011, shorts],
     [0.969, 0.18, 0.122, -0.011, under],
     ...SHIRT_ROWS.map(([y, c]) => [y, spline(SHIRT, 1, y), spline(SHIRT, 2, y), spline(SHIRT, 3, y), c === 'yoke' ? YOKE : shirt]),
@@ -137,8 +154,8 @@ function torso(B, colors) {
   // shading: shirt a little darker low on the belly and on the flanks, the
   // shorts darker at the crotch; fabric, not a flat tube. Kit detail that
   // reads at 12-24 m: darker side panels down the shirt's flanks, a piped
-  // yoke seam across the back, the shorts' side stripe (continued down the
-  // legs)
+  // yoke seam across the back (the shorts' side stripe is the legs': the
+  // seat's own end of it showed as a sliver behind the hip)
   const tmp = new THREE.Color();
   const colorFn = (R, th) => {
     const y = R.y / k;
@@ -149,7 +166,7 @@ function torso(B, colors) {
     let base = R.color === YOKE ? (sn < 0.3 ? colors.trim : shirt) : R.color;
     if (R.color === shirt || R.color === YOKE) {
       f *= 0.93 + 0.1 * smoothstep(0.98, 1.4, y);
-      if (side > 0.86 && y > 0.975 && y < 1.37) base = panel;
+      if (Math.abs(c) > PANEL && y > 0.975 && y < 1.37) base = panel;
       // broad folds of the cloth: from the armpits down toward the middle of
       // the belly, gathering over the waist, and one across the chest's off side
       // (where the trunk turns from); the armpits in shade
@@ -158,7 +175,6 @@ function torso(B, colors) {
       f *= 1 - 0.16 * Math.pow(side, 3) * bell((y - 1.415) / 0.08);
     } else if (R.color === shorts) {
       f *= 0.93 + 0.07 * smoothstep(0.8, 0.93, y);
-      if (side > 0.86 && y > 0.86) base = colors.shortsStripe;
     }
     return tmp.copy(base).multiplyScalar(f).clone();
   };
@@ -174,8 +190,9 @@ function torso(B, colors) {
     return three(BONE.pelvis, BONE.waist, BONE.spine, s1);
   };
   const t0 = B.count;
-  lathe(B, rings, 32, chestShape, sk, 2.3, colorFn);
+  lathe(B, rings, TORSO_ANGLES, chestShape, sk, 2.3, colorFn);
   const t1 = B.count;
+  smoothPairs(B, t0, t1, TORSO_ANGLES.length, 0.0022);
   // the folds in the shading normals
   for (let v = t0; v < t1; v++) {
     const o = v * 3;
@@ -208,17 +225,57 @@ function torso(B, colors) {
   );
   // (faces front, whichever way it was laid)
   if (B.nrm[lv * 3 + 2] < 0) flipFrom(B, lv);
-  // collar: a rolled rib round the base of the neck, lower at the front
+  // collar: a sewn neckband, lower at the front: from the seam (a stitched
+  // line in the shirt's shade) a flat rib stands up round the neck and turns
+  // in over its edge (last character pass: it was a round ring lying on the
+  // shoulders)
   const yC = restChest + 0.267 * k;
-  const collar = [];
-  for (let i = 0; i <= 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const r = 0.009 * k;
-    collar.push({ y: r * Math.sin(a), rx: 0.078 * k + r * Math.cos(a), rz: 0.058 * k + r * Math.cos(a), zc: 0, color: colors.trim });
-  }
-  const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.1);
-  lathe(B, collar, 28, (p) => p.applyQuaternion(tilt).add(new THREE.Vector3(0, yC, -0.024 * k)), () => [[BONE.chest], [1]], 2);
-  return { from: t0, to: t1, prof };
+  const seam = shirt.clone().multiplyScalar(0.7);
+  const inside = colors.trim.clone().multiplyScalar(0.55);
+  const band = [
+    // [y, out from the band's top edge, colour]
+    [-0.019, 0.0215, seam],
+    [0.0002, 0.0168, seam],
+    [0.0003, 0.0176, colors.trim],
+    [0.008, 0.0122, colors.trim],
+    [0.0155, 0.0055, colors.trim],
+    [0.0182, 0.0018, colors.trim],
+    [0.017, 0, colors.trim],
+    [0.0169, 0, inside],
+    [-0.004, 0.003, inside],
+  ].map(([y, o, color]) => ({ y: y * k, rx: (0.0645 + o) * k, rz: (0.0525 + o * 0.85) * k, zc: 0, color }));
+  const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.13);
+  const rib = new THREE.Color();
+  // (the seam follows the shirt it is sewn to: where the two only crossed,
+  // the edge wandered in and out of the cloth)
+  const onShirt = (x, z) => {
+    let i = prof.length - 2;
+    for (let y = 1.584; y > 1.5; y -= 0.001) {
+      while (i > 0 && prof[i][0] > y) i--;
+      const t = (y - prof[i][0]) / (prof[i + 1][0] - prof[i][0]);
+      const at = (c) => (prof[i][c] + (prof[i + 1][c] - prof[i][c]) * t) * k;
+      if (Math.pow(Math.abs(x) / at(1), 2.3) + Math.pow(Math.abs(z - at(3)) / at(2), 2.3) >= 1) continue;
+      return y * k;
+    }
+    return 1.5 * k;
+  };
+  const sew = (p) => {
+    const h = p.y / k;
+    p.applyQuaternion(tilt);
+    p.y += yC;
+    p.z -= 0.0235 * k;
+    const y = onShirt(p.x, p.z);
+    if (h < 0.001) p.y = y + (h < -0.01 ? -0.006 : h < 0.00025 ? 0.0034 : 0.0036) * k;
+    else if (p.y < y + 0.006 * k) p.y = y + 0.006 * k;
+    return p;
+  };
+  lathe(B, band, 28, sew, () => [[BONE.chest], [1]], 2, (R, th) => rib.copy(R.color).multiplyScalar(1 - 0.06 * Math.max(0, Math.sin(th - 0.4))).clone());
+  // (the shoulder's fillet, sleeveMesh.js weldShoulder, on the outline itself,
+  // finer than the rings)
+  const outline = [[0.95, 0.181, 0.123, -0.012]];
+  for (let y = 0.98; y < 1.5835; y += y < 1.49 ? 0.02 : 0.012) outline.push([y, spline(SHIRT, 1, y), spline(SHIRT, 2, y), spline(SHIRT, 3, y)]);
+  outline.push([1.584, 0.078, 0.058, -0.026], [1.594, 0, 0, -0.026]);
+  return { from: t0, to: t1, prof: outline };
 }
 
 function arm(B, side, colors, trunk) {
@@ -237,18 +294,21 @@ function arm(B, side, colors, trunk) {
   B.m = MAT.skin;
   // (it starts 7.5 cm down, hidden in the sleeve: nothing at the joint itself,
   // which moves in and forward with the shoulder blade, sleeveMesh GIRDLE)
-  const el = S(0.038);
+  // (last character pass: the deltoid's end, the biceps and the narrow above
+  // the elbow drawn apart: it was one tube)
+  const el = S(0.0375);
   const armRings = [
     [S(0.072), 0, 0, 0],
-    [S(0.075), S(0.034), S(0.034), 0],
-    [S(0.1), S(0.0435), S(0.0435), 0],
-    [S(0.13), S(0.0458), S(0.0472), S(0.002)],
-    [S(0.175), S(0.0459), S(0.051), S(0.004)],
-    [S(0.225), S(0.0426), S(0.0457), S(0.002)],
-    [S(0.265), S(0.0395), S(0.0395), 0],
-    ...[0, 1, 2, 3, 4].map((i) => {
-      const a = (i / 4) * (Math.PI / 2);
-      return [L1 + el * Math.sin(a), i === 4 ? 0 : el * Math.cos(a), i === 4 ? 0 : el * Math.cos(a), 0];
+    [S(0.075), S(0.036), S(0.036), 0],
+    [S(0.13), S(0.0448), S(0.0458), S(0.001)],
+    [S(0.155), S(0.0448), S(0.0495), S(0.0035)],
+    [S(0.185), S(0.0446), S(0.0518), S(0.005)],
+    [S(0.215), S(0.0424), S(0.0482), S(0.0035)],
+    [S(0.245), S(0.0394), S(0.0418), S(0.001)],
+    [S(0.275), S(0.0378), S(0.0375), 0],
+    ...[0, 1, 2, 3].map((i) => {
+      const a = (i / 3) * (Math.PI / 2);
+      return [L1 + el * Math.sin(a), i === 3 ? 0 : el * Math.cos(a), i === 3 ? 0 : el * Math.cos(a), 0];
     }),
   ].map(([y, rx, rz, zc]) => ({ y, rx, rz, zc, color: skin }));
   lathe(B, armRings, 14, (p) => p, () => [[up], [1]]);
@@ -261,13 +321,19 @@ function arm(B, side, colors, trunk) {
     S(0.038),
     S(0.0255),
     [
-      [S(0.05), S(0.044), skin, 1.08, 0.96],
-      [S(0.12), S(0.038), skin, 1.12, 0.88],
-      [S(0.19), S(0.0295), skin, 1.18, 0.8],
-      [S(0.1955), S(0.0295), skin, 1.18, 0.8],
-      [S(0.196), S(0.0335), band, 1.14, 0.86],
-      [S(0.255), S(0.0335), band, 1.14, 0.86],
-      [S(0.2555), S(0.0285), skin, 1.2, 0.78],
+      // (the bulge below the elbow stands out on the thumb's side, then a
+      // long taper to a flat, narrow wrist)
+      [S(0.03), S(0.0425), skin, 1.06, 0.98, 0, S(-0.002) * side],
+      [S(0.062), S(0.0452), skin, 1.1, 0.95, 0, S(-0.004) * side],
+      [S(0.1), S(0.0415), skin, 1.12, 0.9, 0, S(-0.0025) * side],
+      [S(0.145), S(0.0342), skin, 1.14, 0.86],
+      [S(0.19), S(0.0288), skin, 1.18, 0.8],
+      [S(0.1955), S(0.0284), skin, 1.18, 0.8],
+      [S(0.196), S(0.0325), band, 1.14, 0.86],
+      [S(0.2), S(0.0338), band, 1.14, 0.86],
+      [S(0.251), S(0.0332), band, 1.14, 0.86],
+      [S(0.255), S(0.0318), band, 1.14, 0.86],
+      [S(0.2555), S(0.0268), skin, 1.2, 0.76],
     ],
     skin,
     12,
@@ -496,7 +562,7 @@ function hand(B, side, pose, colors) {
     },
     () => [[bone], [1]],
     2.6,
-    (R, th) => (Math.sin(th) > 0.3 ? palmCol : skin),
+    (R, th) => (Math.sin(th) > 0.3 ? palmCol : R.y > S(0.08) && Math.sin(th) < -0.3 ? colors.knuckle : skin),
   );
   // finger centre lines
   const flexAxis = new THREE.Vector3(1, 0, 0); // + angle bends +Y toward +Z
@@ -527,7 +593,7 @@ function hand(B, side, pose, colors) {
       pts = chainPoints(K, d0, ax, fl, lens, sList);
       if (pose === 'cup') pushOutOfSphere(pts, radii, ball, BALL_R);
     }
-    tube(B, pts, radii, new THREE.Vector3(0, 0, -1), bone, (u, n) => (u > 0.93 && n.z < -0.2 ? nail : n.z > 0.4 ? palmCol : skin), 6);
+    tube(B, pts, radii, new THREE.Vector3(0, 0, -1), bone, (u, n) => (u > 0.93 && n.z < -0.2 ? nail : n.z > 0.4 ? palmCol : n.z < -0.2 && (u < 0.1 || Math.abs(u - 1 / 3) < 0.09) ? colors.knuckle : skin), 6);
   }
   // thumb: carpometacarpal (inside the thenar pad) -> MCP -> two phalanges
   {
@@ -568,7 +634,9 @@ function leg(B, side, colors) {
   const skin = colors.skin;
   const shorts = colors.shorts;
   const sock = colors.socks;
-  // thigh with the shorts leg
+  // thigh with the shorts leg (its stripe crisp: a pair of angles at each edge)
+  const v0 = B.count;
+  const round = [0, 28, 57, 90, 123, 160 - 0.6, 160 + 0.6, 180, 200 - 0.6, 200 + 0.6, 237, 270, 303, 332].map((a) => deg(side > 0 ? a : a + 180));
   capsule(
     B,
     th,
@@ -582,20 +650,23 @@ function leg(B, side, colors) {
       [S(0.212), S(0.101), colors.shortsBand],
       [S(0.2125), S(0.094), colors.shortsInner],
       [S(0.218), S(0.082), skin, 1, 1.06],
-      [S(0.32), S(0.072), skin, 1, 1.06],
-      [S(0.4), S(0.061), skin],
+      // (the thigh's front muscles end in a fuller part above the knee's inside)
+      [S(0.3), S(0.0745), skin, 1, 1.07, S(0.002)],
+      [S(0.36), S(0.067), skin, 1.02, 1.04, S(0.002)],
+      [S(0.405), S(0.0592), skin],
     ],
     skin,
-    14,
-    4,
+    round,
+    3,
     {
       color0: shorts,
       rRef: S(0.065),
       matOf: (c) => (c === skin ? MAT.skin : MAT.fabric),
       // the side stripe down the outside of each leg
-      colorFn: (R, t) => (R.color === shorts && Math.cos(t) * side < -0.927 ? colors.shortsStripe : R.color),
+      colorFn: (R, t) => (R.color === shorts && Math.cos(t) * side < -Math.cos(deg(20)) ? colors.shortsStripe : R.color),
     },
   );
+  smoothPairs(B, v0 + 1, B.count, round.length, 0.003);
   // shin: calf bulge at the back, sock at the ankle
   capsule(
     B,
@@ -604,78 +675,200 @@ function leg(B, side, colors) {
     S(0.056),
     S(0.034),
     [
-      [S(0.075), S(0.061), skin, 1, 1.13, S(-0.015)],
-      [S(0.15), S(0.059), skin, 1, 1.12, S(-0.016)],
-      [S(0.26), S(0.041), skin],
-      [S(0.33), S(0.037), skin],
-      [S(0.3305), S(0.0405), sock],
-      [S(0.3385), S(0.041), sock],
-      [S(0.339), S(0.041), colors.sockStripe],
-      [S(0.3465), S(0.041), colors.sockStripe],
-      [S(0.347), S(0.041), sock],
-      [S(0.36), S(0.038), sock],
-      [S(0.41), S(0.036), sock],
+      // (last character pass: a calf with a high, full belly that narrows
+      // into the tendon; a crew sock with a turned, striped cuff)
+      [S(0.03), S(0.0555), skin, 0.99, 1.03, S(-0.002)],
+      [S(0.068), S(0.0585), skin, 1, 1.13, S(-0.012)],
+      [S(0.112), S(0.0605), skin, 1.02, 1.19, S(-0.0195)],
+      [S(0.155), S(0.0572), skin, 1.02, 1.16, S(-0.0185)],
+      [S(0.2), S(0.0478), skin, 1.01, 1.09, S(-0.0115)],
+      [S(0.245), S(0.0405), skin, 1, 1.03, S(-0.005)],
+      [S(0.288), S(0.0368), skin],
+      [S(0.2885), S(0.0398), sock],
+      [S(0.292), S(0.0418), sock],
+      [S(0.2985), S(0.0418), sock],
+      [S(0.299), S(0.0418), colors.sockStripe],
+      [S(0.3065), S(0.0416), colors.sockStripe],
+      [S(0.307), S(0.0416), sock],
+      [S(0.321), S(0.0396), sock],
+      [S(0.3215), S(0.0372), colors.sockShade],
+      [S(0.33), S(0.0368), sock],
     ],
     skin,
     12,
     3,
-    { color1: sock, rRef: S(0.065), matOf: (c) => (c === skin ? MAT.skin : MAT.knit) },
+    { color1: sock, rRef: S(0.065), tone: 0.12, matOf: (c) => (c === skin ? MAT.skin : MAT.knit) },
   );
-  // shoe: a boxy sole (a touch wider, toe spring) and the upper on top,
-  // both lathed along the foot (+Z toes, +Y up); accent stripe on the sides,
-  // a lighter lace panel and a heel tab
-  const ground = -DIM.ankleHeight;
-  const shoe = colors.shoes;
-  const sole = colors.sole;
-  const accent = colors.shoeAccent;
-  const lace = shoe.clone().lerp(new THREE.Color(0xffffff), 0.5).multiplyScalar(0.96);
+  shoe(B, ft, S, colors);
+}
+
+// The shoe (last character pass: the accents were airbrushed smears on one
+// smooth shape): a boxy sole (an outsole, a pale midsole and the accent's line,
+// crisp round its side), and the upper: a coloured panel over the midfoot, a
+// heel tab, a lined opening, a tongue with laces across it.
+const SHOE = [
   // [z, halfWidth, top]
-  const prof = [
-    [-0.075, 0, 0.0],
-    [-0.072, 0.025, 0.006],
-    [-0.06, 0.04, 0.032],
-    [-0.035, 0.046, 0.042],
-    [0.0, 0.047, 0.036],
-    [0.05, 0.049, 0.01],
-    [0.1, 0.053, -0.02],
-    [0.15, 0.051, -0.034],
-    [0.185, 0.044, -0.042],
-    [0.205, 0.03, -0.05],
-    [0.215, 0, -0.056],
-  ];
-  const soleTop = S(0.02);
-  const solePole = (i) => i === 0 || i === prof.length - 1;
-  const soleRings = prof.map(([z, w], i) => {
-    const toe = smoothstep(S(0.15), S(0.215), S(z)) * S(0.009); // toe spring
+  [-0.075, 0, 0.0],
+  [-0.072, 0.025, 0.006],
+  [-0.06, 0.039, 0.032],
+  [-0.035, 0.044, 0.042],
+  [0.0, 0.0445, 0.036],
+  [0.05, 0.048, 0.01],
+  [0.1, 0.0525, -0.018],
+  [0.15, 0.0515, -0.034],
+  [0.185, 0.045, -0.042],
+  [0.202, 0.036, -0.048],
+  [0.212, 0.022, -0.054],
+  [0.2155, 0, -0.06],
+];
+const SHOE_E = 2.6; // its section's superellipse
+const EDGE = 0.012; // rad, half of a crisp edge
+const deg = (a) => (a * Math.PI) / 180;
+function shoe(B, bone, S, colors) {
+  const ground = -DIM.ankleHeight;
+  const { shoes, sole, shoeAccent: accent, shoeTongue: tongue, shoeLace: lace, midsole } = colors;
+  // --- the sole, lathed along the foot (its y is the foot's z): the angles
+  // that put its side's colour edges at their heights (-1 the ground .. 1)
+  const E = 5;
+  const at = (h) => Math.sign(h) * Math.asin(Math.pow(Math.abs(h), E / 2));
+  const h1 = 0.12; // outsole | midsole
+  const h2 = 0.66; // midsole | the line
+  const d = 0.0008;
+  const wall = [at(-0.92), at(h1) - d, at(h1) + d, at(h2) - d, at(h2) + d, at(0.92)];
+  const angles = [...wall.slice(2), ...wall.map((a) => Math.PI - a).reverse(), ...wall.slice(0, 2).map((a) => a + Math.PI * 2)];
+  const soleRings = SHOE.map(([z, w], i) => {
+    const pole = i === 0 || i === SHOE.length - 1;
+    const toe = smoothstep(0.15, 0.215, z) * S(0.009); // toe spring
     const g = ground + toe;
-    const t = ground + soleTop + toe * 0.5;
-    const ww = solePole(i) ? 0 : S(w) + S(0.004);
-    return { y: S(z + (i === 0 ? -0.004 : i === prof.length - 1 ? 0.004 : 0)), rx: ww, rz: solePole(i) ? 0 : (t - g) / 2, zc: (t + g) / 2, color: sole };
+    const t = ground + S(0.022) + toe * 0.5;
+    return { y: S(z + (i === 0 ? -0.004 : pole ? 0.004 : 0)), rx: pole ? 0 : S(w + 0.0025), rz: pole ? 0 : (t - g) / 2, zc: (t + g) / 2, color: midsole };
   });
-  const upperRings = prof.map(([z, w, top]) => {
-    const t = S(top);
-    const g = ground + S(0.012);
-    return { y: S(z), rx: S(w), rz: (t - g) / 2, zc: (t + g) / 2, color: shoe, top: t, g, zz: z };
-  });
-  const tmpC = new THREE.Color();
-  const upperColor = (R, th2, p) => {
-    const c = Math.cos(th2);
-    const sn = Math.sin(th2);
-    const h = (p.z - R.g) / Math.max(1e-6, R.top - R.g);
-    if (R.zz > -0.01 && R.zz < 0.13 && sn > 0.75 && Math.abs(p.x) < S(0.022)) return lace;
-    if (Math.abs(c) > 0.55 && h > 0.25 && h < 0.55 && R.zz > -0.05 && R.zz < 0.12) return accent;
-    if (R.zz < -0.055 && sn > 0.2) return accent;
-    return tmpC.copy(shoe).multiplyScalar(0.94 + 0.06 * h).clone();
-  };
-  // lathe builds rings along local Y; map (x, y, z) -> foot (x, z', y')
   const v0 = B.count;
   B.m = MAT.sole;
-  lathe(B, soleRings, 12, (p) => new THREE.Vector3(p.x, p.z, p.y), () => [[ft], [1]], 5);
+  lathe(B, soleRings, angles, (p) => new THREE.Vector3(p.x, p.z, p.y), () => [[bone], [1]], E, (R, th) => {
+    const h = Math.sign(Math.sin(th)) * Math.pow(Math.abs(Math.sin(th)), 2 / E);
+    return h < h1 ? sole : h > h2 ? accent : midsole;
+  });
+  // --- the upper: a point at z along the foot, angle th round it (90 deg the
+  // top), `lift` m proud
+  const upper = (z, th, lift, out) => {
+    let i = 0;
+    while (i < SHOE.length - 2 && SHOE[i + 1][0] < z) i++;
+    const u = Math.max(0, Math.min(1, (z - SHOE[i][0]) / (SHOE[i + 1][0] - SHOE[i][0])));
+    const w = SHOE[i][1] + (SHOE[i + 1][1] - SHOE[i][1]) * u;
+    const top = S(SHOE[i][2] + (SHOE[i + 1][2] - SHOE[i][2]) * u);
+    const g = ground + S(0.014);
+    const c = Math.cos(th);
+    const sn = Math.sin(th);
+    return out.set((S(w) + lift) * Math.sign(c) * Math.pow(Math.abs(c), 2 / SHOE_E), (top + g) / 2 + ((top - g) / 2 + lift) * Math.sign(sn) * Math.pow(Math.abs(sn), 2 / SHOE_E), S(z));
+  };
+  const T1 = deg(54); // the tongue's edge
+  const ths = [0, 20, 38].map(deg);
+  const half = [...ths, T1 - EDGE, T1 + EDGE];
+  const round = [...half, Math.PI / 2, ...half.map((a) => Math.PI - a).reverse(), deg(218), deg(322)];
+  const e = 0.0006;
+  // [z, colours of the sides, of the top]
+  const zs = [
+    [-0.075, accent, accent],
+    [-0.072, accent, accent],
+    [-0.05 - e, accent, accent],
+    [-0.05 + e, shoes, tongue],
+    [-0.022 - e, shoes, tongue],
+    [-0.022 + e, accent, tongue],
+    [0.046 - e, accent, tongue],
+    [0.046 + e, shoes, tongue],
+    [0.096 - e, shoes, tongue],
+    [0.096 + e, shoes, shoes],
+    [0.15, shoes, shoes],
+    [0.185, shoes, shoes],
+    [0.202, shoes, shoes],
+    [0.212, shoes, shoes],
+    [0.2155, shoes, shoes],
+  ];
+  const p = new THREE.Vector3();
+  const col = new THREE.Color();
   B.m = MAT.shoe;
-  lathe(B, upperRings, 14, (p) => new THREE.Vector3(p.x, p.z, p.y), () => [[ft], [1]], 2.6, upperColor);
-  // the axis swap mirrors the winding: flip those triangles back
-  flipFrom(B, v0);
+  const u0 = B.count;
+  surface(
+    B,
+    bone,
+    round.length,
+    zs.length,
+    (i, j) => {
+      const [z, sides, top] = zs[j];
+      const th = round[i];
+      upper(z, th, 0, p);
+      // (the panel's edges lean forward toward the laces)
+      const lean = 0.32 * smoothstep(-0.055, -0.022, z) * smoothstep(0.1, 0.046, z);
+      if (lean > 0) upper(z + lean * (p.y / S(1) + 0.03), th, 0, p);
+      const onTop = Math.abs(th - Math.PI / 2) < Math.PI / 2 - T1;
+      // (a seam's shade low down and round the toe cap)
+      const f = 0.9 + 0.1 * smoothstep(-0.07, -0.02, p.y / S(1));
+      return { p: p.clone(), c: col.copy(onTop ? top : sides).multiplyScalar(f).clone() };
+    },
+    { poles: [true, true] },
+  );
+  // (outward whichever way it was laid)
+  smoothPairs(B, u0, B.count, round.length, 0.0022);
+  let out = 0;
+  for (let v = u0; v < B.count; v++) out += B.nrm[v * 3] * B.pos[v * 3];
+  if (out < 0) flipFrom(B, u0);
+  // the tongue's end, standing up against the sock, and the laces
+  ellipsoid(B, bone, [0, S(0.042), S(0.012)], S(0.021), S(0.015), S(0.0085), tongue, 8, 4);
+  for (let n = 0; n < 5; n++) {
+    const z = 0.016 + n * 0.0165;
+    const l0 = B.count;
+    surface(
+      B,
+      bone,
+      5,
+      2,
+      (i, j) => {
+        const a = (i / 4) * 2 - 1;
+        upper(z + (j ? 0.0036 : -0.0036) + 0.0022 * (n & 1 ? a : -a), Math.PI / 2 - a * (Math.PI / 2 - T1) * 1.12, S(0.0022), p);
+        return { p: p.clone(), c: lace };
+      },
+      { wrap: false },
+    );
+    if (B.nrm[l0 * 3 + 1] < 0) flipFrom(B, l0);
+  }
+  // (the sole's axis swap mirrored its winding)
+  flipRange(B, v0, u0);
   B.m = MAT.fabric;
+}
+
+// A colour edge is a pair of vertices all but in one place, each with the
+// normal of its own side: the light would draw the edge as a crease too.
+// Within eps m of the next one round (v + 1) or along (v + n), they share one.
+function smoothPairs(B, from, to, n, eps) {
+  const P = B.pos;
+  const N = B.nrm;
+  for (const d of [1, n])
+    for (let v = from; v + d < to; v++) {
+      const a = v * 3;
+      const b = (v + d) * 3;
+      if (Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]) > eps) continue;
+      const x = N[a] + N[b];
+      const y = N[a + 1] + N[b + 1];
+      const z = N[a + 2] + N[b + 2];
+      const l = Math.hypot(x, y, z);
+      if (l < 1) continue;
+      N[a] = N[b] = x / l;
+      N[a + 1] = N[b + 1] = y / l;
+      N[a + 2] = N[b + 2] = z / l;
+    }
+}
+
+// flipFrom for the vertices [from, to) only
+function flipRange(B, from, to) {
+  const I = B.idx;
+  for (let t = 0; t < I.length; t += 3)
+    if (I[t] >= from && I[t] < to) {
+      const x = I[t + 1];
+      I[t + 1] = I[t + 2];
+      I[t + 2] = x;
+    }
+  for (let i = from * 3; i < to * 3; i++) B.nrm[i] = -B.nrm[i];
 }
 
 function resolveColors(colors = {}) {
@@ -693,9 +886,11 @@ function resolveColors(colors = {}) {
     shorts: col(c.shorts),
     shortsBand: col(c.shortsBand ?? c.shorts).multiplyScalar(0.82),
     // side panels / shorts stripe / sock stripe: the shirt and trim colours
-    shirtPanel: shirt.clone().multiplyScalar(lum(shirt) > 0.55 ? 0.8 : 0.72),
+    // (the second kit colour down the flanks; when it is all but the shirt's, a shade of it)
+    shirtPanel: Math.abs(lum(col(c.shorts)) - lum(shirt)) > 0.05 ? col(c.shorts).lerp(shirt, 0.08) : shirt.clone().multiplyScalar(lum(shirt) > 0.55 ? 0.72 : 0.6),
     shortsStripe: col(c.shortsStripe ?? c.shirt).lerp(col(c.shorts), 0.15),
     sockStripe: col(c.sockStripe ?? c.shirt),
+    sockShade: col(c.socks ?? 0xf6f6f6).multiplyScalar(0.7),
     skin: col(c.skin),
     hair: col(c.hair),
     cap: col(c.cap ?? c.shirt),
@@ -709,11 +904,16 @@ function resolveColors(colors = {}) {
     // the chest logo: white on a dark or saturated shirt, dark on a light one
     logo: col(c.logo ?? (lum(shirt) > 0.6 ? 0x1c2230 : 0xf4f4f0)),
     palm: col(c.skin).lerp(new THREE.Color(0xf3d2bd), 0.28),
+    knuckle: warm(col(c.skin), 0.75),
     nail: col(c.skin).lerp(new THREE.Color(0xf6e3da), 0.45),
     socks: col(c.socks ?? 0xf6f6f6),
     shoes: col(c.shoes),
     sole: col(c.sole ?? 0x2a2a30),
     shoeAccent: col(c.shoeAccent ?? c.shirt),
+    // (white shoes: a grey tongue under white laces; dark ones the other way round)
+    shoeTongue: lum(col(c.shoes)) > 0.3 ? col(c.shoes).multiplyScalar(0.42) : col(c.shoes).lerp(new THREE.Color(0xffffff), 0.14),
+    shoeLace: new THREE.Color(0xf4f4f2),
+    midsole: new THREE.Color(0xe9e7e1),
     racket: col(c.racket),
   };
 }
@@ -764,6 +964,62 @@ function limbOcclusion(B) {
   }
 }
 
+// Skin is not one colour (last character pass: evenly tinted, the limbs read
+// as plastic). Warmer where the blood is near (elbows, knees, knuckles, the
+// throat), paler where the sun does not get (inside the arms, the back of the
+// knee), and a slow, faint mottle; in the vertex colours, over any skin tone.
+function warm(c, w) {
+  c.r *= 1 + 0.05 * w;
+  c.g *= 1 - 0.17 * w;
+  c.b *= 1 - 0.2 * w;
+  return c;
+}
+const PALE = [0.1, 0.13, 0.17]; // added share at full
+// [warm, pale] of a skin vertex at (x, y, z) in its limb's frame (+z: a leg's
+// front; an upper arm's biceps, a forearm's palm side)
+function skinToneAt(bone, x, y, z, out) {
+  let w = 0;
+  let q = 0;
+  // (at a joint the two bones' tones are the same all round: their surfaces
+  // cross there, turned against each other)
+  let joint = 0;
+  if (bone === BONE.upperArmHit || bone === BONE.upperArmOff) {
+    joint = smoothstep(DIM.upperArm - 0.06, DIM.upperArm - 0.02, y);
+    q = 0.8 * smoothstep(-0.005, 0.035, z);
+  } else if (bone === BONE.forearmHit || bone === BONE.forearmOff) {
+    joint = smoothstep(0.06, 0.02, y);
+    q = 0.8 * smoothstep(-0.005, 0.03, z) - 0.35 * smoothstep(0.005, -0.03, z);
+  } else if (bone === BONE.thighHit || bone === BONE.thighOff) {
+    joint = smoothstep(DIM.thigh - 0.09, DIM.thigh - 0.03, y);
+    q = 0.4 * smoothstep(0, -0.05, z);
+  } else if (bone === BONE.shinHit || bone === BONE.shinOff) {
+    joint = smoothstep(0.09, 0.035, y);
+    q = 0.45 * smoothstep(0.02, 0.05, z) * bell((y - 0.19) / 0.13);
+  } else if (bone === BONE.neck) w = 0.3 * smoothstep(0.02, 0.05, z);
+  const m = Math.sin(31 * y + 23 * x + bone) * Math.sin(27 * z - 19 * y + 2 * bone) + 0.5 * Math.sin(71 * y - 47 * z);
+  out[0] = (w + 0.12 * m) * (1 - joint) + 0.7 * joint;
+  out[1] = q * (1 - joint);
+}
+function skinTones(B) {
+  const P = B.pos;
+  const C = B.col;
+  const M = B.mat;
+  const t = [0, 0];
+  const c = { r: 0, g: 0, b: 0 };
+  for (let v = 0; v < B.count; v++) {
+    const bone = B.si[v * 4];
+    if (M[v * 4 + 1] !== MAT.skin[1] || M[v * 4 + 2] !== MAT.skin[2] || bone === BONE.head) continue;
+    skinToneAt(bone, P[v * 3], P[v * 3 + 1], P[v * 3 + 2], t);
+    c.r = C[v * 3] * (1 + PALE[0] * t[1]);
+    c.g = C[v * 3 + 1] * (1 + PALE[1] * t[1]);
+    c.b = C[v * 3 + 2] * (1 + PALE[2] * t[1]);
+    warm(c, t[0]);
+    C[v * 3] = c.r;
+    C[v * 3 + 1] = c.g;
+    C[v * 3 + 2] = c.b;
+  }
+}
+
 export function buildBody(colorsIn) {
   const colors = resolveColors(colorsIn);
   const B = new Builder();
@@ -775,6 +1031,7 @@ export function buildBody(colorsIn) {
   leg(B, 1, colors);
   leg(B, -1, colors);
   limbOcclusion(B);
+  skinTones(B);
   B.m = MAT.skin;
   // hands last: each a contiguous vertex range, built in every pose
   const hands = [];
@@ -987,7 +1244,7 @@ export function buildRacket(colorsIn) {
 // broadcast footage; seen along the bed the strings stack up. No texture. (Derivatives outside the branch: uniform
 // control flow.) The human's racket (src/racket/racketModel.js) has real
 // string geometry and is not affected.
-export const FAR_STRINGS = Object.freeze({ width: 0.15, fill: 0.3, px: Object.freeze([32, 64]) });
+export const FAR_STRINGS = Object.freeze({ width: 0.085, fill: 0.17, px: Object.freeze([32, 64]) });
 const FAR_STRINGS_GLSL = /* glsl */ `
 vec2 strG = vStrUv * vec2( ${(RACKET?.stringBed?.mains ?? 16).toFixed(1)}, ${(RACKET?.stringBed?.crosses ?? 19).toFixed(1)} );
 vec2 strF = max( fwidth( strG ), vec2( 1e-4 ) );
@@ -997,7 +1254,7 @@ vec2 strC = min( ( tvrStrInt( strG + 0.5 * strF ) - tvrStrInt( strG - 0.5 * strF
 if ( vStr > 0.5 ) {
   float strCov = 1.0 - ( 1.0 - strC.x ) * ( 1.0 - strC.y );
   float strA = mix( ${FAR_STRINGS.fill.toFixed(2)}, strCov, smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
-  diffuseColor.rgb *= 0.8; // light grey, the shade of strings against the light
+  diffuseColor.rgb *= 0.45; // a neutral grey, the shade of strings against the light
   diffuseColor.a = strA;
 }`;
 // the integral of the strings' pulse train (width FAR_STRINGS.width, centred on whole cells)
@@ -1020,10 +1277,10 @@ function racketMaterial() {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', 'varying float vStr;\nvarying vec2 vStrUv;\n#include <common>\n' + STR_INT_GLSL)
       .replace('#include <map_fragment>', FAR_STRINGS_GLSL)
-      .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) {\n\t\toutgoingLight = diffuseColor.rgb;\n\t\tdiffuseColor.a = 1.0 - pow( 1.0 - diffuseColor.a, 1.0 / max( abs( dot( normalize( vViewPosition ), normal ) ), 0.3 ) );\n\t}\n\t#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) {\n\t\toutgoingLight = diffuseColor.rgb;\n\t\tdiffuseColor.a = 1.0 - pow( 1.0 - diffuseColor.a, 1.0 / max( abs( dot( normalize( vViewPosition ), normal ) ), 0.55 ) );\n\t}\n\t#include <opaque_fragment>');
     addCharShade(shader); // (round 8: the session's shade)
   };
-  mat.customProgramCacheKey = () => 'far-racket-v5';
+  mat.customProgramCacheKey = () => 'far-racket-v6';
   return mat;
 }
 

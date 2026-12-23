@@ -269,7 +269,7 @@ export const ASSIST = deepFreeze({
       check: 8, // a block or a push is solved again if it would miss ...
       wild: 0.76, // ... a faster swing gets one blend this strong, then it is what it is
     },
-    volley: { depth: [3.6, 2.2], keep: 0.6, pace: [13, 32], minClear: 0.25, maxClear: 1.5, spin: [-1100, 700] },
+    volley: { depth: [2.9, 2.0], keep: 0.65, pace: [13, 32], minClear: 0.25, maxClear: 1.5, spin: [-1100, 700] },
     smash: { minY: 1.95, minSwing: 7, depth: [4.0, 2.0], pace: [18, 42], paceBase: 6, paceGain: 1.7, minClear: 0.12, maxClear: 1.2, topspin: 300 },
     serve: { strength: 0.65, margin: 0.35, depth: [2.0, 0.8], swing: [3, 24], pace: [15, 41.7], paceBase: 5, paceGain: 1.6, minClear: 0.15, maxClear: 2.6, topspin: 700, check: 12, wild: 0.85 },
     // the second serve: a safer blend (a real second serve trades pace for spin and margin)
@@ -379,7 +379,7 @@ export function assistLevel(x) {
 
 // The table of a level, or null for 'off'.
 // (audit pass) Simulation's optional serve help (settings serveHelp): Light's, for your own toss only.
-export const SERVE_HELP = deepFreeze({ contact: ASSIST.light.contact, serve: ASSIST.light.serve, second: ASSIST.light.second, toss: 'assist', feed: false, ring: false, zone: false });
+export const SERVE_HELP = deepFreeze({ contact: ASSIST.light.contact, aim: ASSIST.light.aim, serve: ASSIST.light.serve, second: ASSIST.light.second, toss: 'assist', feed: false, ring: false, zone: false });
 
 export function assistConfig(level) {
   return ASSIST[assistLevel(level)] || null;
@@ -594,6 +594,16 @@ function spinForPace(from, target, speed, top, most, minClear) {
   return top;
 }
 
+// The most pace (m/s, `speed` at most) with which a ball of that spin clears the net by minClear.
+function paceForSpin(from, target, speed, top, minClear) {
+  let v = speed;
+  for (let k = 0; k < 8; k++, v *= 0.94) {
+    const r = solveShot({ from, target, speed: v, topspin: radPerSec(top), sidespin: 0, loft: 'low', fine: false });
+    if (r && r.netClearance >= minClear) return v;
+  }
+  return speed;
+}
+
 // (audit pass) Your own share of the shot on Easy: from the first match on, a
 // good contact (the ball met near the strings, `snap` m from them, a real
 // swing, `head` m/s and faster) turns the assisted ball by share[0] ..
@@ -602,7 +612,8 @@ function spinForPace(from, target, speed, top, most, minClear) {
 // would cost points for a degree of the wrist). The pace is the swing's. A
 // ball that would then miss is solved to land where it was heading, just
 // inside the line; only a really hard swing (`risk` m/s; a novice's never
-// is one) that would land within `miss` m outside goes out: an error of yours.
+// is one) that would land within `miss` m outside goes out: an error of yours
+// (ownErrs: never against the Beginner, game.js).
 export const OWN_SHOT = Object.freeze({ snap: Object.freeze([0.15, 0.35]), head: Object.freeze([8, 16]), share: Object.freeze([0.1, 0.25]), up: 0.35, risk: 15, miss: 0.5, inside: 0.4 });
 export function ownShare(snap, hs) {
   const O = OWN_SHOT;
@@ -615,7 +626,7 @@ const _own = new THREE.Vector3();
 const _spin0 = new THREE.Vector3();
 
 // out (a solved launch) turned toward the physical one (Vp, Wp) by `own`.
-function blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear) {
+function blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear, errs) {
   const O = OWN_SHOT;
   const V = out.velocity;
   const sp = V.length();
@@ -634,7 +645,7 @@ function blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear) {
   const over = fl.landed && fl.netClearance > 0.08 && fl.z * zo > 0.3;
   if (over) {
     const past = Math.max(Math.abs(fl.x) - COURT.singlesHalf, fl.z * zo - COURT.halfLength); // m outside the lines (< 0: inside)
-    if (past <= -0.1 || (hs >= O.risk && past > 0.05 && past <= O.miss)) {
+    if (past <= -0.1 || (errs && hs >= O.risk && past > 0.05 && past <= O.miss)) {
       V.copy(_own);
       out.own = own;
       return;
@@ -835,6 +846,12 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     top = Math.max(top, lerp(top, 0.7 * A.knee.top, kn));
     top = spinForPace(from, _target, speed, top, A.knee.top, minClear);
   }
+  else if (kn > 0 && !side && shot === 'ground' && !pass && top < 0) {
+    // a hard slice: driven, flatter the harder (a floating one only gets slower with the swing), a third of the knee's pace
+    speed = Math.min(speed, A.paceBase + A.paceGain * A.knee.from + 0.35 * (swingPace(A, hs) - A.paceBase - A.paceGain * A.knee.from));
+    top = spinForPace(from, _target, speed, top, A.flat, minClear);
+    speed = paceForSpin(from, _target, speed, top, minClear);
+  }
   if (pass === 2) top = NET_PLAY.lob.topspin;
   let sol = pass === 2 ? solveShotByClearance({ from, target: _target, clearance: NET_PLAY.lob.clearance, topspin: radPerSec(top), fine: false }) || solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, 0) : solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, radPerSec(side));
   if (!sol && easy) {
@@ -852,11 +869,11 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     return out;
   }
   out.solved = true;
-  if (own > 0 && shot === 'ground' && !pass) {
-    // (the coach's edge, its share inside the same blend: never less yours after a win than before)
+  if (own > 1 - strength && shot === 'ground' && !pass) {
+    // (the coach's edge, once it is the larger share, is the plain blend below, as before)
     out.velocity.copy(sol.velocity);
     out.spin.copy(sol.spin);
-    blendOwn(out, from, Vp, Wp, Math.max(own, 1 - strength), hs, zo, top, minClear, maxClear);
+    blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear, o.ownErrs === true);
     out.speed = out.velocity.length();
     return out;
   }

@@ -852,29 +852,39 @@ export function bakeSurface(px, w, h, look, med, N) {
   const XS = (2 * W * 14 + 8) / T;
   for (let i = 0; i < T; i++) table[i] = noise(X0 + i * XS) * 0.65 + noise((X0 + i * XS) * 2.3 + 7.1) * 0.35 - 0.5;
   const E = 1 / 2.2; // a factor on the light is this power of it on the stored (sRGB) value
+  const { detail2 } = look;
+  const streak = look.grit[2];
+  const last = T - 1;
+  const dn = new Float32Array(hw); // the two rows of the half-size maps a row of the map lies between, summed
+  const wn = new Float32Array(hw);
   for (let y = 0; y < h; y++) {
     const z = ((y + 0.5) / h) * 2 * L - L;
     const ya = Math.min(hh - 1, Math.max(0, (y - 1) >> 1)) * hw;
     const yb = Math.min(hh - 1, (y + 1) >> 1) * hw;
-    for (let x = 0; x < w; x++) {
-      const xa = Math.max(0, (x - 1) >> 1);
-      const xb = Math.min(hw - 1, (x + 1) >> 1);
-      const a = (d2[ya + xa] + d2[ya + xb] + d2[yb + xa] + d2[yb + xb]) * 0.25;
-      const q = (wear[ya + xa] + wear[ya + xb] + wear[yb + xa] + wear[yb + xb]) * 0.25;
+    for (let x = 0; x < hw; x++) {
+      dn[x] = d2[ya + x] + d2[yb + x];
+      wn[x] = wear[ya + x] + wear[yb + x];
+    }
+    const gz = (z / 18.3) * 0.45;
+    let i = y * w * 4;
+    for (let x = 0; x < w; x++, i += 4) {
+      const xa = x > 0 ? (x - 1) >> 1 : 0;
+      const xb = x < w - 1 ? (x + 1) >> 1 : hw - 1;
+      const a = (dn[xa] + dn[xb]) * 0.25;
+      const q = (wn[xa] + wn[xb]) * 0.25;
       const cx = ((x + 0.5) / w) * 2 * W - W;
-      let k = 1 + (a - 0.5) * look.detail2;
-      if (look.grit[2] > 0) {
-        const t = (cx * 14 + (q - 0.5) * 3 - X0) / XS;
-        k += table[t < 0 ? 0 : t >= T ? T - 1 : t | 0] * (0.6 + 0.8 * a) * look.grit[2];
+      let k = (a - 0.5) * detail2;
+      if (streak > 0) {
+        const t = ((cx * 14 + (q - 0.5) * 3 - X0) / XS) | 0;
+        k += table[t < 0 ? 0 : t > last ? last : t] * (0.6 + 0.8 * a) * streak;
       }
-      const grad = (cx / 9.1) * 0.55 + (z / 18.3) * 0.45;
-      k *= 1 + 0.04 * (grad < -1 ? -1 : grad > 1 ? 1 : grad);
-      const e = 1 + (k - 1) * E;
-      const i = (y * w + x) * 4;
-      px[i] = Math.min(255, px[i] * e + 0.5);
-      px[i + 1] = Math.min(255, px[i + 1] * e + 0.5);
-      px[i + 2] = Math.min(255, px[i + 2] * e + 0.5);
-      px[i + 3] = Math.max(0, Math.min(255, q * 255 + 0.5));
+      const g = (cx / 9.1) * 0.55 + gz;
+      const e = 1 + ((1 + k) * (1 + 0.04 * (g < -1 ? -1 : g > 1 ? 1 : g)) - 1) * E;
+      // (a Uint8ClampedArray rounds and clamps by itself)
+      px[i] *= e;
+      px[i + 1] *= e;
+      px[i + 2] *= e;
+      px[i + 3] = q * 255;
     }
   }
   return px;

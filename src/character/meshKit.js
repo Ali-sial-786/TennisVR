@@ -15,7 +15,8 @@ import { hypot3 } from '../physics/hypot.js';
 export const MAT = Object.freeze({
   fabric: Object.freeze([0.35, 0, 0, 0]),
   knit: Object.freeze([0.45, 0, 0, 0]), // socks, wristbands, headbands: fuzzier
-  skin: Object.freeze([0.7, 1, 0.06, 0.32]),
+  // (last character pass: a broader, softer highlight; at exponent 30 it was plastic's)
+  skin: Object.freeze([0.7, 1, 0.05, 0.17]),
   lips: Object.freeze([0.7, 1, 0.16, 0.5]),
   eye: Object.freeze([0.15, 0, 0.85, 0.95]),
   sclera: Object.freeze([0.5, 0.4, 0.05, 0.6]), // (under 0.5 sheen: no sky glint, the iris has it)
@@ -125,8 +126,12 @@ const _p = new THREE.Vector3();
 // Generic lathe along an axis. rings: [{y, rx, rz, zc?, xc?, color}], with
 // rx/rz = 0 at a pole. `map(local) -> bind-space point` positions it, and
 // `skin(local, ring) -> [bones, weights]` binds it. Cross-section is a
-// superellipse (exponent e: 2 = ellipse, > 2 squarer).
+// superellipse (exponent e: 2 = ellipse, > 2 squarer). segs: how many even
+// steps round, or the angles themselves (rad, rising from 0: a pair of all
+// but equal ones is a crisp colour edge along the axis).
 export function lathe(B, rings, segs, map, skin, e = 2, colorFn = null) {
+  const angles = Array.isArray(segs) ? segs : null;
+  if (angles) segs = angles.length;
   const v0 = B.count;
   const i0 = B.idx.length;
   const rowStart = [];
@@ -137,7 +142,7 @@ export function lathe(B, rings, segs, map, skin, e = 2, colorFn = null) {
     const pole = R.rx < 1e-5 && R.rz < 1e-5;
     const n = pole ? 1 : segs;
     for (let s = 0; s < n; s++) {
-      const th = (s / segs) * Math.PI * 2;
+      const th = angles ? angles[s] : (s / segs) * Math.PI * 2;
       const c = Math.cos(th);
       const sn = Math.sin(th);
       const ex = 2 / e;
@@ -172,7 +177,7 @@ export function lathe(B, rings, segs, map, skin, e = 2, colorFn = null) {
 }
 
 // Tapered capsule along local +Y from 0 (radius r0) to len (radius r1), with
-// an optional radius profile in between: mids = [[y, r, color, sx, sz, zc], ...].
+// an optional radius profile in between: mids = [[y, r, color, sx, sz, zc, xc], ...].
 // opts: sx/sz cross-section scale, sx1/sz1 for the far end cap, zc, color0 /
 // color1 for the caps, tone (default 0.12): colour follows the radius a
 // little (bulges lighter, narrow parts darker) so limbs read as muscle, not
@@ -192,7 +197,7 @@ export function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings =
     const r = r0 * Math.cos(a);
     rings.push({ y: r0 * Math.sin(a) * (opts.sy0 ?? 1), rx: r * sx, rz: r * sz, zc, color: opts.color0 ?? color, r: r0, m: mo(opts.color0 ?? color) });
   }
-  for (const m of mids) rings.push({ y: m[0], rx: m[1] * (m[3] ?? sx), rz: m[1] * (m[4] ?? sz), zc: m[5] ?? zc, color: m[2] ?? color, r: m[1], m: mo(m[2] ?? color) });
+  for (const m of mids) rings.push({ y: m[0], rx: m[1] * (m[3] ?? sx), rz: m[1] * (m[4] ?? sz), zc: m[5] ?? zc, xc: m[6] ?? 0, color: m[2] ?? color, r: m[1], m: mo(m[2] ?? color) });
   for (let k = 0; k <= capRings; k++) {
     const a = (k / capRings) * (Math.PI / 2);
     const r = r1 * Math.cos(a);

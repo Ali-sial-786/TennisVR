@@ -63,7 +63,7 @@ test('1c. no blink for a ball you are beaten by: past EASY_LOST you are not move
     g.lastHitBy = FAR;
     g.time = 10;
     g.ball.active = false;
-    g.landing.hitAt = 9.99;
+    g.landing.hitAt = 9.8; // (audit pass: a blink waits AUTO_MOVE_HYBRID.after s after the opponent's contact)
     shell._legsOwn.hitAt = 5;
     shell.rig.position.set(0, 0, Z);
     Object.assign(shell._auto, { version: 1, at: 11.2, sx, sz: Z });

@@ -181,8 +181,8 @@ test('5. Assisted: the novice wins less against each better opponent; Light: a c
   assert.ok(l >= 0.5 && l <= 0.75, `Light: ${(100 * l).toFixed(0)} % (was 47)`);
 });
 
-test('5b. Simulation\'s serve help: off by default, Light\'s table for your own toss only, offered once after three double faults', () => {
-  assert.equal(DEFAULT_SETTINGS.serveHelp, false);
+test('5b. Simulation\'s serve help: on until you turn it off, Light\'s table for your own toss only, offered once after three double faults', () => {
+  assert.equal(DEFAULT_SETTINGS.serveHelp, true); // (9 of 10 pass: was off)
   assert.equal(SERVE_HELP.serve, ASSIST.light.serve);
   const play = (help, seed = 1) => {
     let doubles = 0;
@@ -225,7 +225,8 @@ test('6. a fetched ball is told from a clean one: from 0.2 m, all of it at 0.5 m
   assert.equal(reach(E(0.19)), 0);
   assert.ok(reach(E(0.3)) > 0.2);
   assert.equal(reach(E(0.5)), 1);
-  assert.equal(hitGrade(E(0.45)), 'reach', 'it sounded clean (audit)');
+  assert.equal(hitGrade(E(0.45)), 'near', 'it sounded clean (audit), then fetched: a grade of its own now');
+  assert.equal(hitGrade(E(0.65)), 'reach');
   assert.equal(hitGrade(E(0.25)), 'clean');
 });
 

@@ -87,9 +87,14 @@ test("'off' (Simulation) is bit-identical to the game before the Play style", ()
   // APPROACH_OK, intercept.js NET_VOLLEY_RUSH) and (3) Club and up meet a
   // stretched ball planted instead of sprinting through it (intercept.js
   // BRAKED_STRETCH): robotClub and aiPro.
+  // Re-pinned in the 9 of 10 pass, robotRookie only (was
+  // d3367f06fe0b9600846e84f8): a CPU slice the solver could not fit went back
+  // with 400 rpm of TOPSPIN (shotMaker.js safeShotSteps); it keeps its
+  // backspin now. That fallback line is the only change behind it. (The other
+  // half, a lob off a slice underspun between two CPUs too, moves no pin.)
   const BEFORE = {
     robotClub: '2b8a77a4b4889c8d036a12c1',
-    robotRookie: 'd3367f06fe0b9600846e84f8',
+    robotRookie: 'd89e664d0f17f2e58631029b',
     aiPro: '10f4b16b9c7ba628007cb906',
   };
 

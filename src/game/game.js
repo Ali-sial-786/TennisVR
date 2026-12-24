@@ -64,7 +64,7 @@ import { diag } from './diag.js';
 import { hitGrade } from './hitGrade.js';
 import { Coach, COACH } from './coach.js';
 import { Drill, DRILL, drillAssistCfg } from './drill.js';
-import { EASY_OPPONENT, FEEDING } from '../ai/profiles.js';
+import { EASY_OPPONENT, ASSISTED_OPPONENT, FEEDING } from '../ai/profiles.js';
 
 // (closing pass) the CPU's early start to its serve (_earlyServe): s before the pause after a point ends,
 // and the latest it waits for its own reaction to finish
@@ -496,7 +496,10 @@ export class TennisGame {
     const on = this.nearIsHuman && this.difficulty === 'rookie' && this.mode !== 'rally' && this.mode !== 'drill' && !!(this.assistCfg && this.assistCfg.feed);
     this.far.setFeeding?.(on, on && this.assist === 'easy', FEEDING.ease[this.assist], this.assist !== 'easy', this.assist === 'light' ? FEEDING.steady : 1); // Easy: its serve slower, into your comfortable zone
     // (closing pass) Club and up against a person on Easy: a better player's execution (profiles.js EASY_OPPONENT)
-    this.far.setVsEasy?.(this.nearIsHuman && this.assist === 'easy' && this.mode === 'match' ? EASY_OPPONENT[this.difficulty] || null : null);
+    const ladder = this.assist === 'easy' ? EASY_OPPONENT : this.assist === 'full' ? ASSISTED_OPPONENT : null; // (9 of 10 pass: Assisted has its own)
+    this.far.setVsEasy?.(this.nearIsHuman && ladder && this.mode === 'match' ? ladder[this.difficulty] || null : null);
+    // (9 of 10 pass) Simulation with Serve help: the Beginner's serve is Light's too
+    this.far.setSoftServe?.(this.nearIsHuman && this.difficulty === 'rookie' && this.mode === 'match' && this.assist === 'off' && this.serveHelp);
     this.coach.setBeginner(this.difficulty === 'rookie');
     this._coachPace();
   }
@@ -511,7 +514,7 @@ export class TennisGame {
   // (feel pass) The coach's relief for a losing player: which points count (coach.js relief), in an ordinary match only.
   _reliefStep() {
     const T = this.mode === 'match' && !this.opts.tournament ? COACH.relief[this.assist] : null;
-    this.coach.reliefStep((T && T[this.difficulty]) || null, this.difficulty !== 'rookie');
+    this.coach.reliefStep((T && T[this.difficulty]) || null, this.difficulty !== 'rookie' && this.assist === 'easy');
     this.coach.stepStep(!!T && this.assist === 'easy' && this.difficulty === 'rookie');
     this._applyRelief();
   }

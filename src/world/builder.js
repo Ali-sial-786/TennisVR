@@ -365,6 +365,56 @@ function withRoom(geo, n, room) {
   geo.setDrawRange(0, old.length);
   geo.userData.tail = { v: n, i: old.length, room };
 }
+// (perf pass 6) The still triangles whose centre is `there` leave the mesh for one of their own: the same
+// vertex buffers and material, another index. Nothing that the shader moves (aMove: a rig, a head, a flag)
+// goes with them, so userData.box holds them all. Before setTail; null: there are none.
+export function splitOff(mesh, there) {
+  const geo = mesh.geometry;
+  const p = geo.attributes.position;
+  const mv = geo.attributes.aMove;
+  const T = geo.userData.tail;
+  const src = geo.index.array;
+  const n = T ? T.i : src.length;
+  const keep = [];
+  const away = [];
+  const box = new THREE.Box3();
+  for (let t = 0; t < n; t += 3) {
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    let still = true;
+    for (let k = 0; k < 3; k++) {
+      const i = src[t + k];
+      x += p.getX(i) / 3;
+      y += p.getY(i) / 3;
+      z += p.getZ(i) / 3;
+      if (mv.getX(i) !== 0 || mv.getY(i) !== 0 || mv.getW(i) !== 0) still = false;
+    }
+    const go = still && there(x, y, z);
+    for (let k = 0; k < 3; k++) {
+      (go ? away : keep).push(src[t + k]);
+      if (go) box.expandByPoint(_v.fromBufferAttribute(p, src[t + k]));
+    }
+  }
+  if (!away.length) return null;
+  const Index = src.constructor;
+  const idx = new Index(src.length - away.length);
+  idx.set(keep);
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  if (T) {
+    T.i = keep.length;
+    geo.setDrawRange(0, keep.length);
+  }
+  const g = new THREE.BufferGeometry();
+  for (const name of Object.keys(geo.attributes)) g.setAttribute(name, geo.attributes[name]);
+  g.setIndex(new THREE.BufferAttribute(new Index(away), 1));
+  const out = new THREE.Mesh(g, mesh.material);
+  out.userData.box = box;
+  out.matrixAutoUpdate = false;
+  out.updateMatrix();
+  return out;
+}
+
 // Writes builder b's parts into the room at the end of a mesh's buffers, in place of what was there: only
 // that part is uploaded again.
 export function setTail(mesh, b, depthKey = null) {

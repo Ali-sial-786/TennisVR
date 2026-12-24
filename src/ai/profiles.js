@@ -689,7 +689,9 @@ export const FEEDING = Object.freeze({
 // game sets it: AIPlayer.setRelief). At 1: Club and up play `speed` less pace and leave `aim` of their
 // placement away from you (the middle of their range instead), and miss more (`err` more of their execution error); the Beginner makes at least `miss` of its own errors.
 // Legs, reach, reactions and judgement are untouched.
-export const RELIEF = Object.freeze({ speed: 0.2, aim: 0.8, err: 0.7, miss: 0.5 });
+// (9 of 10 pass) Below 0, to -1 (Club on Assisted against a player who wins nearly every point: COACH.relief.full): it
+// digs in: `digErr` less of its execution error, `digSpeed` more pace.
+export const RELIEF = Object.freeze({ speed: 0.2, aim: 0.8, err: 0.7, miss: 0.8, digErr: 0.35, digSpeed: 0.1 });
 
 // (closing pass, docs/dev/reports/playability.md "Closing pass: the ladder")
 // Club and up against a person on the Easy play style. On Easy every one of
@@ -722,10 +724,13 @@ export const RELIEF = Object.freeze({ speed: 0.2, aim: 0.8, err: 0.7, miss: 0.5 
 // harder (audit pass, when your own hard swing became a harder ball: 1.42 x; its rally balls 76 / 110 / 134
 // km/h at p10 / p50 / p90 stay under Pro's 82 / 127 / 154), Pro and Legend as their own level or a little more.
 // Their legs, reach and reactions are the level's own, untouched.
+// (9 of 10 pass) Auto-move now blinks at most once a point and lets a ball go that is too far (humanShell.js
+// AUTO_MOVE_HYBRID.blinkMax, letGo): the opponents aim a little further inside the lines (`wide`) and miss a little more
+// (`err`; were 0.83 / 0.87 / 0.62), so that costs a novice nothing.
 export const EASY_LADDER = Object.freeze({
-  club: Object.freeze({ err: 0.83, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: -0.55, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0, attack: -0.3 }),
-  pro: Object.freeze({ err: 0.87, mishit: 0.35, speed: 1.03, deep: 0.8, away: -0.1, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.55, sitter: 0.3, attack: 0 }),
-  legend: Object.freeze({ err: 0.62, mishit: 0.5, speed: 1.05, deep: 1.2, away: 0, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.6, sitter: 0, attack: 0 }),
+  club: Object.freeze({ err: 0.99, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: -0.3, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0, attack: -0.3 }),
+  pro: Object.freeze({ err: 1.02, mishit: 0.35, speed: 1.03, deep: 0.8, away: -0.1, angle: 0, wide: 0.35, open: 0, openX: 0, risk: 0.55, sitter: 0.3, attack: 0 }),
+  legend: Object.freeze({ err: 0.75, mishit: 0.5, speed: 1.05, deep: 1.2, away: 0, angle: 0, wide: 0.35, open: 0, openX: 0, risk: 0.6, sitter: 0, attack: 0 }),
 });
 function easyEdit(L) {
   return (p) => {
@@ -750,6 +755,14 @@ function easyEdit(L) {
   };
 }
 export const EASY_OPPONENT = Object.freeze({ club: easyEdit(EASY_LADDER.club), pro: easyEdit(EASY_LADDER.pro), legend: easyEdit(EASY_LADDER.legend) });
+// (9 of 10 pass) The same against a person on Assisted, where the capped blink is the contest for a good player (he
+// won 96 points of 96 against Club while it carried him to everything): only what a weaker player lost by it is given back.
+export const ASSISTED_LADDER = Object.freeze({
+  club: Object.freeze({ err: 1.1, mishit: 1, speed: 0.97, deep: 0, away: 0, angle: 0, wide: 0.2, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.2 }),
+  pro: Object.freeze({ err: 1.55, mishit: 1, speed: 0.9, deep: 0, away: -0.1, angle: 0, wide: 0.7, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.3 }),
+  legend: Object.freeze({ err: 1.45, mishit: 1, speed: 0.88, deep: 0, away: -0.1, angle: 0, wide: 0.5, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.3 }),
+});
+export const ASSISTED_OPPONENT = Object.freeze({ club: easyEdit(ASSISTED_LADDER.club), pro: easyEdit(ASSISTED_LADDER.pro), legend: easyEdit(ASSISTED_LADDER.legend) });
 
 // (9 of 10 pass) Pro's and Legend's first serve against a person: with a tour serve's spin (medians ~2050 rpm; tour
 // first serves turn ~2000-2500 on average; it was ~1260 / 1580), at the same pace. The extra dip lands more of them,

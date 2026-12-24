@@ -23,7 +23,8 @@
 // pose changes faster than a grip allows (MAX_TWIST / MAX_SLIP: the hands
 // came apart mid-swing), and never engages while the off hand holds the
 // serve ball or the menu is open. Backhand on Automatic (the default since the
-// feel pass) engages once the off hand has rested there (TWO_HAND.autoHold);
+// feel pass) engages once the off hand has rested there (TWO_HAND.autoHold; sooner on the
+// backhand side once it has: autoAgain);
 // One-handed never does.
 //
 // Why not take the racket's direction from the line between the two hands
@@ -49,6 +50,8 @@ export const TWO_HAND = Object.freeze({
   // (within these of where it came to rest). A one-handed swing carries the racket past the off hand: 861 passes in
   // 27 h of scripted play, up to 0.46 s near the handle, but never still on it for more than 0.25 s.
   autoHold: 0.4, // s
+  // (9 of 10 pass) once it has engaged in this session (a two-hander, then), on the backhand side only: half that
+  autoAgain: 0.2, // s
   autoSlip: 0.03, // m
   autoTwist: 15, // deg
 });
@@ -95,6 +98,8 @@ export class TwoHandGrip {
     this.engagements = 0;
     this.auto = false; // engage only after the off hand has rested on the handle (TWO_HAND.autoHold)
     this._restT = 0; // s it has
+    this.known = false; // it has engaged that way in this session (TWO_HAND.autoAgain)
+    this.backSide = false; // the racket hand is across the body, on the backhand side (HumanShell, each frame)
     this.relPos = new THREE.Vector3(); // the off grip in the racket grip's frame
     this.relQuat = new THREE.Quaternion();
     this.distance = Infinity; // off grip origin to the spot on the handle (m), last frame
@@ -140,13 +145,14 @@ export class TwoHandGrip {
           rq.copy(_rq);
           this._restT = 1e-6;
         }
-        want = this._restT >= T.autoHold;
+        want = this._restT >= (this.known && this.backSide ? T.autoAgain : T.autoHold) - 1e-6;
       } else if (!want) this._restT = 0;
       if (want && !this.engaged) {
         this._restT = 0;
         this.relPos.copy(_r);
         this.relQuat.copy(_rq);
         this.engagements++;
+        if (this.auto) this.known = true;
       } else if (want) {
         // the hands came apart faster than any re-grip: let go
         const rp = this.relPos;

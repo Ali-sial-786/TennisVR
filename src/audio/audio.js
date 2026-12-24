@@ -58,7 +58,9 @@
 //   (soft clip, never above -1.4 dBFS) -> destination
 // Effects, crowd and umpire each have a level (the Sound mix settings).
 //
-// The umpire speaks through speechSynthesis (speech.js). A line call is
+// The umpire (9 of 10 pass) is a recorded one on the arena's loudspeakers: umpire.ogg, 350 KB, fetched and decoded a
+// moment after you start (_loadVoice), each call's parts played in a row (umpireClips.js); one it does not have, or a
+// call before it is there, goes on as before. The umpire speaks through speechSynthesis (speech.js). A line call is
 // immediate; a score call waits (at most HOLD_MAX) for the crowd's reaction
 // to die down, the way a chair umpire waits, and the crowd ducks 6 dB under
 // every call. Where no usable voice exists the calls become non-speech cues:
@@ -107,6 +109,7 @@ import {
   synthUi,
 } from './synth.js';
 import { UmpireVoice, callKind } from './speech.js';
+import { CLIPS, CLIP_GAP, clipsFor, clipsSeconds } from './umpireClips.js';
 import { reach, REACH } from '../game/hitGrade.js';
 import { VOCAL_GAIN } from './crowdDirector.js';
 
@@ -117,7 +120,7 @@ const now = () => (typeof performance !== 'undefined' && performance.now ? perfo
 const VOICES = 12; // pooled spatial chains
 export const HRTF_VOICES = 6; // of them HRTF (the ball's sounds); the rest equal-power (steps)
 const REF_DISTANCE = 3; // m: full level inside this
-const ROLLOFF = 0.6; // inverse law: 24 m -> 3 / (3 + 0.6 * 21) = 0.19 (-14 dB)
+const ROLLOFF = 0.25; // inverse law: 24 m -> 3 / (3 + 0.25 * 21) = 0.36 (-9 dB; it was 0.6, -14: the far half of a rally was hardly heard)
 const SLICE_MS = 6; // idle synthesis budget per slice
 const WORKER_WAIT = 15000; // ms without a bank from the synthesis worker before the page makes them itself
 const SOUND_SPEED = 343; // m/s: the far baseline's hit arrives ~70 ms after it is seen
@@ -155,12 +158,14 @@ export const HRTF_LATENCY = 0.006;
 // loudness it had through the HRTF path (offline renders: docs/dev/STATUS.md "Feel and controls pass").
 export const OWN_VOICE = Object.freeze({ gain: 1 });
 
-// Bus levels, set from offline renders at volume 1 (docs/dev/reports/audio.md):
-// a 55 m/s serve at the racket peaks near -5 dBFS, a 35 m/s drive -8, the
-// same drive from the far baseline about -22; a 6 m/s hard bounce at 6 m
-// -20; applause RMS -33 (polite) / -26 (good point) / -22 (set or match);
-// murmur RMS -42, hushed -50 (HUSH.level).
-const LEVEL = { sfx: 0.93, crowd: 0.42, umpire: 0.5, room: 0.62, crowdSend: 0.12, umpireSend: 0.35, murmur: 0.2, pa: 0.16, paSend: 0.55 };
+// Bus levels, set from offline renders of scripted scenes with a K-weighted, gated meter (BS.1770) at the
+// default volume, 0.8 (the last audit: a rally was at -35 LUFS, far under what other apps play at):
+//   a rally -24 LUFS (was -35), a whole stretch of play with its applause -21 (-27), applause -21 (-25), the big
+//   one -17 (-20.5), the murmur -29 (-42), hushed -37 (HUSH.level); own hits 10 .. 40 m/s rise by 9 dB (10).
+//   True peak at most -1.3 dBTP. The hits and bounces got it from their density (synth.js dense), not the limiter.
+const LEVEL = { sfx: 1.45, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.35, murmur: 0.6, pa: 0.32, paSend: 0.55, ui: 0.8 };
+// The recorded umpire's calls: their level, the slap off the far stand (s later, share), when they load (ms after the start).
+export const UMPIRE_CLIP = Object.freeze({ gain: 1, slapAt: 0.085, slap: 0.15, loadAfter: 1500 });
 // (closing pass) the PA bed under the umpire's calls (paCue): from the roof's
 // speakers over the umpire's side, equal-power (no distance loss), its tail
 // the venue's convolution (LEVEL.paSend into the room); PA_BED.gain on it.
@@ -198,7 +203,7 @@ export function hitGain(speed, quality = 'sweet', serve = false) {
 export function bounceGain(speed, surface = 'hard') {
   const s = clamp(num(speed, 5) / 10, 0, 1.2);
   const f = surface === 'grass' ? 0.8 : surface === 'clay' ? 0.85 : 1;
-  return (0.08 + 0.62 * Math.pow(s, 1.2)) * f;
+  return 1.15 * (0.08 + 0.62 * Math.pow(s, 1.2)) * f;
 }
 
 // Crowd reaction size and gain for a crowd(kind, level) call.
@@ -485,6 +490,10 @@ export class GameAudio {
     this._bufN = 0;
     this.stats.planFlips = 0;
     this.stats.shouts = 0;
+    this._voiceBuf = null; // (9 of 10 pass) the recorded umpire (_loadVoice)
+    this._voiceAsked = false;
+    this._saying = null; // the recorded call playing
+    this.voiceIn = null;
     this._gains = []; // the gain pool (releaseSource refills it)
     const auto = prepare ?? (typeof window !== 'undefined' && !this._offline);
     if (auto) this._scheduleIdle();
@@ -526,7 +535,11 @@ export class GameAudio {
   // Call it from a user gesture: it also primes the speech engine.
   resume() {
     try {
-      if (!this.ctx) this._init();
+      if (!this.ctx) {
+        this._init();
+        // (a moment later: not in the frames that enter VR)
+        if (this.ctx && !this._offline && typeof window !== 'undefined') setTimeout(() => this._loadVoice(), UMPIRE_CLIP.loadAfter)?.unref?.();
+      }
       if (this.ctx && !this._offline && this.ctx.state !== 'running' && this.ctx.resume) {
         const p = this.ctx.resume();
         if (p && p.catch) p.catch(() => {});
@@ -551,8 +564,9 @@ export class GameAudio {
     this.voiceEnabled = !!on;
     if (!on) {
       this._dropHeld();
+      this._stopClips();
       this.speech.cancel();
-    }
+    } else if (this.ctx && !this._offline) this._loadVoice();
   }
 
   // One bus of the Sound mix: 'sfx' | 'crowd' | 'voice' (or the setting keys
@@ -668,7 +682,8 @@ export class GameAudio {
     // the duller strings bank (its centroid is under half the clean pop's), no crack, hardly any body
     const far = reach(e);
     const saved = !!(e.human && e.assist && (e.assist.kind === 'rescue' || e.assist.converted));
-    const dull = qual === 'sweet' && (far >= REACH.dull || saved);
+    const near = far >= REACH.dull && e.assist.snap < REACH.fetched; // (hitGrade 'near': the clean bank, no crack, half the body)
+    const dull = qual === 'sweet' && ((far >= REACH.dull && !near) || saved);
     let bank;
     if (dull) bank = `hit.strings.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`;
     else if (qual === 'sweet') bank = serve && speed > 30 ? 'hit.serve' : `hit.sweet.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`;
@@ -709,12 +724,12 @@ export class GameAudio {
     }
     // (polish pass 2) your own contact, layered: the body and, flat and hard, the crack (OWN_HIT)
     if (e.human === true) {
-      const clean = (qual === 'sweet' ? 1 : qual === 'strings' ? 0.55 : 0) * (1 - 0.6 * off) * (rescued ? 0.35 : 1) * (1 - 0.8 * far) * (volley ? 0.8 : 1);
+      const clean = (qual === 'sweet' ? 1 : qual === 'strings' ? 0.55 : 0) * (1 - 0.6 * off) * (rescued ? 0.35 : 1) * (near ? 0.5 : 1 - 0.8 * far) * (volley ? 0.8 : 1);
       if (clean > 0.05) {
         const th = this._pick(`hit.thock.${energy < 0.5 ? 0 : 1}`);
         if (th) this._play(th, t + lead + OWN_HIT.bodyLag, gain * OWN_HIT.thock * clean * (0.55 + 0.45 * energy), 1 + 0.02 * r.sym(), out); // (just behind the pop's transient: the attack stays sharp)
       }
-      const flat = qual === 'sweet' && !dull ? clamp((speed - OWN_HIT.hardFrom) / OWN_HIT.hardSpan, 0, 1) * clamp(1 - spin / OWN_HIT.flatSpin, 0, 1) * (1 - off) : 0;
+      const flat = qual === 'sweet' && !dull && !near ? clamp((speed - OWN_HIT.hardFrom) / OWN_HIT.hardSpan, 0, 1) * clamp(1 - spin / OWN_HIT.flatSpin, 0, 1) * (1 - off) : 0;
       if (flat > 0.1) {
         const c = this._pick('hit.crack');
         if (c) this._play(c, t + lead, gain * OWN_HIT.crack * flat, 1 + 0.03 * r.sym(), out);
@@ -1126,7 +1141,16 @@ export class GameAudio {
   }
 
   _sayNow(text, kind, after) {
-    let spoken = false;
+    const parts = this._voiceBuf ? clipsFor(text) : null;
+    this._stopClips();
+    let spoken = !!parts && this._playClips(parts, after);
+    if (spoken) {
+      this._sayGen++; // (an older spoken call's end is not this one's)
+      this.speech.cancel();
+      if (kind !== 'line') this.paCue(after);
+      this._duck(after, clipsSeconds(parts));
+      return;
+    }
     if (after <= 0) {
       try {
         const gen = ++this._sayGen;
@@ -1140,6 +1164,65 @@ export class GameAudio {
     // device still leaves the call audible as an event); the line judges' calls are not on the PA
     if (kind !== 'line') this.paCue(after);
     this._duck(after, spoken ? speechSeconds(text) : kind === 'line' ? 0.35 : kind === 'score' ? 0.5 : 1.1);
+  }
+
+  // The parts of a recorded call, one after the other from `after` s from now; false when sound is off.
+  _playClips(ids, after) {
+    let t = this._now();
+    if (t < 0 || !this.voiceIn) return false;
+    t += Math.max(0, after);
+    const c = this.ctx;
+    const g = c.createGain(); // (one a call: a newer call fades it out)
+    g.gain.value = UMPIRE_CLIP.gain;
+    g.connect(this.voiceIn);
+    this._saying = { gain: g, sources: [], until: t + clipsSeconds(ids) };
+    for (const id of ids) {
+      const [at, len] = CLIPS[id];
+      const s = c.createBufferSource();
+      s.buffer = this._voiceBuf;
+      s.connect(g);
+      s.start(t, at, len);
+      this._saying.sources.push(s);
+      t += len + CLIP_GAP;
+    }
+    this.stats.calls = (this.stats.calls || 0) + 1;
+    return true;
+  }
+
+  _stopClips() {
+    const S = this._saying;
+    if (!S) return;
+    this._saying = null;
+    if (!this.ctx || S.until <= this.ctx.currentTime) return;
+    const t = this.ctx.currentTime;
+    S.gain.gain.setTargetAtTime(0, t, 0.02);
+    for (const s of S.sources) {
+      try {
+        s.stop(t + 0.1);
+      } catch {
+        /* over already */
+      }
+    }
+  }
+
+  // The recorded umpire: fetched once, decoded off this thread at its own 16 kHz (12 MB; at the device's rate it would
+  // be 35). Fails quietly: the calls are the browser's voice or the chimes then.
+  async _loadVoice() {
+    if (this._voiceAsked || !this.voiceEnabled) return;
+    this._voiceAsked = true;
+    try {
+      const Off = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+      const url = new URL('./umpire.ogg', import.meta.url);
+      if (!Off || !/^http/.test(url.protocol)) return;
+      const r = await fetch(url);
+      if (r.ok) this.setVoiceBuffer(await new Off(1, 1, 16000).decodeAudioData(await r.arrayBuffer()));
+    } catch {
+      /* no recorded voice */
+    }
+  }
+
+  setVoiceBuffer(b) {
+    this._voiceBuf = b || null;
   }
 
   // The crowd under the umpire: down 6 dB for the call, back over ~1 s.
@@ -1406,15 +1489,15 @@ export class GameAudio {
     this.master = c.createGain();
     this.master.gain.value = this.volume;
     const limiter = c.createDynamicsCompressor();
-    limiter.threshold.value = -6;
+    limiter.threshold.value = -3;
     limiter.knee.value = 0;
     limiter.ratio.value = 20;
     limiter.attack.value = 0.001;
     limiter.release.value = 0.1;
     // Chromium's compressor adds automatic makeup gain ((1/out@0dBFS)^0.6,
-    // +3.4 dB for these settings); take it back out so small signals pass at unity
+    // +1.7 dB for these settings); take it back out so small signals pass at unity
     const makeup = c.createGain();
-    makeup.gain.value = Math.pow(10, -3.42 / 20);
+    makeup.gain.value = Math.pow(10, -1.71 / 20);
     const ceiling = c.createWaveShaper();
     ceiling.curve = ceilingCurve();
     ceiling.oversample = 'none';
@@ -1546,6 +1629,18 @@ export class GameAudio {
     const us = c.createGain();
     us.gain.value = LEVEL.umpireSend;
     this.umpire.connect(us).connect(this.roomIn);
+    // (9 of 10 pass) the recorded calls: over their own band nothing (16 kHz clips), and the slap off the far stand
+    this.voiceIn = c.createBiquadFilter();
+    this.voiceIn.type = 'lowpass';
+    this.voiceIn.frequency.value = 7000;
+    this.voiceIn.connect(this.umpire);
+    if (c.createDelay) {
+      const slap = c.createDelay(0.2);
+      slap.delayTime.value = UMPIRE_CLIP.slapAt;
+      const sg = c.createGain();
+      sg.gain.value = UMPIRE_CLIP.slap;
+      this.voiceIn.connect(slap).connect(sg).connect(this.umpire);
+    }
     // (closing pass) the PA bed: from the roof's speakers, and mostly the room (built once)
     this.pa = c.createGain();
     this.pa.gain.value = LEVEL.pa * this.mix.voice;
@@ -1580,7 +1675,7 @@ export class GameAudio {
     this.judge.connect(js).connect(this.roomIn);
     this.judgeSend = js; // (its level by the judge's distance, each call)
     this.ui = c.createGain();
-    this.ui.gain.value = 0.5;
+    this.ui.gain.value = LEVEL.ui;
     this.ui.connect(this.master);
 
     // spatial voice pool: air (lowpass) -> panner -> sfx, and a room send. The first
@@ -1854,12 +1949,12 @@ export class GameAudio {
 }
 
 // Soft ceiling for the WaveShaper: unity up to 0.5 (-6 dBFS), then a tanh
-// knee toward 0.891 (-1 dBFS) that it never reaches; input beyond +-1 is
-// held at the curve's ends (about -1.6 dBFS), so the output cannot clip.
+// knee toward 0.82 (-1.7 dBFS: between the samples a peak goes ~0.5 dB higher) that it never reaches;
+// input beyond +-1 is held at the curve's ends, so the output cannot clip.
 export function ceilingCurve(n = 4096) {
   const curve = new Float32Array(n);
   const k = 0.5;
-  const top = 0.891;
+  const top = 0.82;
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1;
     const a = Math.abs(x);

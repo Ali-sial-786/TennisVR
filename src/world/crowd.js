@@ -61,7 +61,12 @@ const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xa99c80, 0xb5ac99, 0x3a3530, 0x5d6b
 //     faces that face the court (no back or underside, no neck, brim or long
 //     hair, an octahedral head with the same painted face), so that tier
 //     keeps every seat filled for fewer triangles than it drew at 30 %.
-export const CROWD_TRIS = Object.freeze({ full: 76, lite: 30 });
+//   end (34, perf pass 6; the far end of the full venue, 30 m from you): the
+//     lite figure's torso, head and legs, the full one's sleeves and forearms
+//     (bare arms, and hands that clap).
+//   side (48, perf pass 6; all but the near rows at light level 2): the end figure
+//     with the full one's round head and the neck.
+export const CROWD_TRIS = Object.freeze({ full: 76, lite: 30, end: 34, side: 48 });
 export const HEAD_PIVOT = Object.freeze([0, 1.15, -0.2]);
 // the shoulder joint (x mirrored), where the sloped shoulder meets the arm
 const SHOULDER = [0.182, 0.9, -0.215];
@@ -278,7 +283,9 @@ function nearFigure(addRaw, addSkin, m, t, q, s) {
   }
 }
 
-function personGeometry({ lite = false, near = false } = {}) {
+function personGeometry({ lite = false, near = false, end = false, side = false } = {}) {
+  if (side) end = true;
+  if (end) lite = true;
   const pos = [];
   const nor = [];
   const info = [];
@@ -370,7 +377,7 @@ function personGeometry({ lite = false, near = false } = {}) {
   const [hx, hy, hz] = HEAD_PIVOT;
   // head: smooth-shaded, the hair or the hat, the face and the nape painted by the fragment
   // shader. Full: icosahedron (20); lite: octahedron (8).
-  if (lite) {
+  if (lite && !side) {
     // turned so a face looks at the court: from the front its outline is a
     // hexagon (a rounder head than the diamond a vertex-on octahedron shows)
     const head = new THREE.OctahedronGeometry(0.11, 0);
@@ -380,7 +387,7 @@ function personGeometry({ lite = false, near = false } = {}) {
     const v0 = new THREE.Vector3(1, 0, 0).applyQuaternion(toFront);
     head.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 3 - Math.atan2(v0.y, v0.x)));
     m.compose(t.set(hx, hy, hz), q.identity(), s.set(0.92, 1.08, 1));
-    add(head, m, (x, y, z) => (y > 0.035 ? 6 : 7), 0, 2, true);
+    add(head, m, end ? 7 : (x, y, z) => (y > 0.035 ? 6 : 7), 0, 2, true);
   } else {
     const head = new THREE.IcosahedronGeometry(0.105, 0);
     m.compose(t.set(hx, hy, hz), q.identity(), s.set(0.9, 1.1, 1));
@@ -389,6 +396,7 @@ function personGeometry({ lite = false, near = false } = {}) {
     // neck (skin): its front (the head and the shoulder slopes hide the sides)
     m.compose(t.set(0, 1.02, -0.205), q.identity(), s.set(0.108, 0.1, 0.092));
     add(unitBox([0, 1, 2, 3, 5]), m, 1, 0, 2, false, ['y', 0.8], () => 0.26);
+    if (!lite) {
     // cap brim: a hexagon, its underside, which is what the court sees (collapsed when no hat)
     m.compose(t.set(0, hy + 0.05, hz + 0.1), q.identity(), s.set(0.19, 0.012, 0.13));
     const peak = new THREE.BufferGeometry();
@@ -418,6 +426,7 @@ function personGeometry({ lite = false, near = false } = {}) {
         info.push(5, code, 2 + (k[1] < hy - 0.15 ? 0.3 : k[1] < hy - 0.05 ? 0.2 : 0.02));
       }
     }
+    }
   }
   // (polish pass 2) arms and legs as tapered limbs with rounded normals, four corners a face: the old
   // boxes read as square shoulders, and the one slab across both thighs as a laptop on every lap.
@@ -443,14 +452,17 @@ function personGeometry({ lite = false, near = false } = {}) {
     const arm = (p, nn, part, ao) => mir(sgn, p, nn, part, sgn, 1, ao);
     const thigh = (p, nn, ao) => mir(sgn, p, nn, 3, 0, 0, ao);
     const shin = (p, nn, ao) => mir(sgn, p, nn, 8, 0, 0, ao);
-    if (lite) {
+    const legs = () => {
+      // a thigh sloping to its knee, a tapering shin (3 a leg)
+      thigh([[0.01, 0.59, -0.1], [0.045, 0.5, 0.31], [0.165, 0.49, 0.3], [0.15, 0.58, -0.1]], [[-0.3, 1, 0.3], [-0.4, 0.7, 0.9], [0.6, 0.6, 0.8], [0.6, 0.8, 0.2]], [0.34, 0.12, 0.06, 0.3]);
+      shin([[0.045, 0.5, 0.31], [0.1, -0.4, 0.24], [0.165, 0.49, 0.3]], [[-0.4, 0.2, 1], [0, 0, 1], [0.6, 0.1, 0.8]], [0.1, 0.44, 0.1]);
+    };
+    if (lite && !end) {
       // one segment, shoulder to hand: its front and its outer side (4)
       const n0 = torsoN(0.13, 0.91, -0.147).toArray();
       arm([[0.13, 0.91, -0.147], [0.118, 0.6, 0.1], [0.195, 0.58, 0.1], [0.208, 0.895, -0.17]], [n0, [0.5, 0.5, 0.7], [0.8, 0.4, 0.5], [0.8, 0.45, 0.35]], 0, [0.06, 0.24, 0.06, 0]);
       arm([[0.208, 0.895, -0.17], [0.195, 0.58, 0.1], [0.205, 0.54, 0.03], [0.216, 0.865, -0.27]], [[0.8, 0.45, 0.35], [0.8, 0.4, 0.5], [1, 0, 0.1], [1, 0.3, -0.2]], 0, [0, 0.06, 0.24, 0.1]);
-      // a thigh sloping to its knee, a tapering shin (3 a leg)
-      thigh([[0.01, 0.59, -0.1], [0.045, 0.5, 0.31], [0.165, 0.49, 0.3], [0.15, 0.58, -0.1]], [[-0.3, 1, 0.3], [-0.4, 0.7, 0.9], [0.6, 0.6, 0.8], [0.6, 0.8, 0.2]], [0.34, 0.12, 0.06, 0.3]);
-      shin([[0.045, 0.5, 0.31], [0.1, -0.4, 0.24], [0.165, 0.49, 0.3]], [[-0.4, 0.2, 1], [0, 0, 1], [0.6, 0.1, 0.8]], [0.1, 0.44, 0.1]);
+      legs();
       continue;
     }
     // the upper arm (6): front, outer side, and the shoulder sloping down onto it from the neck
@@ -460,11 +472,15 @@ function personGeometry({ lite = false, near = false } = {}) {
     const [nei, neo, neb] = [[0.74, 0.12, 0.62], [0.94, 0.05, 0.25], [0.8, 0, -0.6]];
     arm([si, ei, eo, so], [nsi, nei, neo, nso], 0, [0.05, 0.36, 0.22, 0.02]);
     arm([so, eo, eb, sb], [nso, neo, neb, nsb], 0, [0.02, 0.22, 0.36, 0.1]);
-    arm([si, so, sb, st], [nsi, nso, nsb, nst], 0, [0.05, 0, 0.08, 0.12]);
+    if (!end) arm([si, so, sb, st], [nsi, nso, nsb, nst], 0, [0.05, 0, 0.08, 0.12]);
     // the forearm and hand (4), lying along the thigh: its top and its outer side
     const [fi, fo, fb] = [[0.164, 0.665, -0.13], [0.225, 0.65, -0.13], [0.231, 0.6, -0.13]];
     const [hi, ho, hb] = [[0.072, 0.602, 0.112], [0.122, 0.592, 0.146], [0.142, 0.56, 0.13]];
     arm([fi, hi, ho, fo], [[0, 1, 0.3], [-0.2, 1, 0.4], [0.5, 0.85, 0.4], [0.55, 0.85, 0.25]], 1, [0.3, 0.1, 0.04, 0.12]);
+    if (end) {
+      legs();
+      continue;
+    }
     arm([fo, ho, hb, fb], [[0.55, 0.85, 0.25], [0.5, 0.85, 0.4], [0.95, 0.1, 0.3], [0.95, 0.1, 0.1]], 1, [0.12, 0.04, 0.26, 0.3]);
     // (sixth audit: its sides down to the cushion: from below you saw the shirt under it, a lap of slats)
     // a thigh with a ridge, sloping to a rounded knee, apart from the other (5), a shin (2)
@@ -1232,64 +1248,77 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     pose[i * 4 + 2] = armPose;
     pose[i * 4 + 3] = (hatOn ? 1 : 0) + (longHair ? 2 : 0);
   }
-  // the near rows: their own mesh (one more draw, the same material and program); the far one keeps the rest
-  let nearMesh = null;
-  if (nearGeo) {
-    const near = [];
-    const far = [];
-    for (let i = 0; i < all.length; i++) (isNear(all[i]) ? near : far).push(i);
-    const split = (g, idx) => {
-      for (const [name, size] of [['iSkin', 3], ['iHair', 3], ['iHat', 3], ['iLegs', 3], ['iAnim', 4], ['iPose', 4], ['iVar', 4]]) {
-        const src = geo.attributes[name].array;
+  // the full venue: the near rows draw the round figure, the far end the lite one, everyone else the far
+  // figure; each by where they sit (crowdZone), so what is behind you is not drawn (zones.js)
+  if (nearGeo && count) {
+    // idx's people in this figure, or (from) another mesh's people: the same instance buffers
+    const people = (name, figure, material, idx, from = null) => {
+      const g = new THREE.BufferGeometry();
+      for (const n of ['position', 'normal', 'cInfo']) g.setAttribute(n, figure.attributes[n]);
+      if (figure.index) g.setIndex(figure.index);
+      for (const [n, size] of INSTANCE) {
+        if (from) {
+          g.setAttribute(n, from.geometry.attributes[n]);
+          continue;
+        }
+        const src = geo.attributes[n].array;
         const dst = new Float32Array(idx.length * size);
         for (let j = 0; j < idx.length; j++) for (let k = 0; k < size; k++) dst[j * size + k] = src[idx[j] * size + k];
-        g.setAttribute(name, new THREE.InstancedBufferAttribute(dst, size));
+        g.setAttribute(n, new THREE.InstancedBufferAttribute(dst, size));
       }
-    };
-    const fill = (target, idx) => {
+      const mm = new THREE.InstancedMesh(g, material, from ? 0 : idx.length);
+      mm.name = name;
+      mm.matrixAutoUpdate = false;
+      if (from) {
+        mm.count = from.count;
+        mm.instanceMatrix = from.instanceMatrix;
+        mm.instanceColor = from.instanceColor;
+        return mm;
+      }
       for (let j = 0; j < idx.length; j++) {
         mesh.getMatrixAt(idx[j], m);
-        target.setMatrixAt(j, m);
+        mm.setMatrixAt(j, m);
         mesh.getColorAt(idx[j], c);
-        target.setColorAt(j, c);
+        mm.setColorAt(j, c);
       }
+      return mm;
     };
-    split(nearGeo, near);
-    // (polish pass 2: the near figure's sunglasses are geometry, its face is not painted)
-    nearMesh = new THREE.InstancedMesh(nearGeo, mat, near.length);
-    nearMesh.name = 'crowd-near';
-    nearMesh.frustumCulled = false;
-    fill(nearMesh, near);
-    const farGeo = geo;
-    const farMesh = new THREE.InstancedMesh(farGeo.clone(), mat, far.length);
-    split(farMesh.geometry, far);
-    fill(farMesh, far);
-    farMesh.name = 'crowd';
-    farMesh.frustumCulled = false;
-    mesh.dispose();
-    for (const mm of [nearMesh, farMesh]) {
-      mm.instanceMatrix.needsUpdate = true;
-      if (mm.instanceColor) mm.instanceColor.needsUpdate = true;
-      mm.matrixAutoUpdate = false;
-      mm.updateMatrix();
+    const groups = { near: {}, far: {} };
+    const rows = [];
+    const ahead = [];
+    for (let i = 0; i < all.length; i++) {
+      const near = isNear(all[i]);
+      const g = groups[near ? 'near' : 'far'];
+      const z = crowdZone(all[i], near);
+      (g[z] = g[z] || []).push(i);
+      if (near) rows.push(i);
+      else if (z !== 'behind') ahead.push(i);
     }
-    // (perf pass 3) the light path's near rows (setDetail): the same people, the far crowd's figure
-    const g = farGeo.clone();
-    for (const name of ['iSkin', 'iHair', 'iHat', 'iLegs', 'iAnim', 'iPose', 'iVar']) g.setAttribute(name, nearGeo.attributes[name]);
-    const nearLight = new THREE.InstancedMesh(g, mat, 0);
-    nearLight.count = near.length;
-    nearLight.instanceMatrix = nearMesh.instanceMatrix;
-    nearLight.instanceColor = nearMesh.instanceColor;
-    nearLight.name = 'crowd-near-light';
-    nearLight.frustumCulled = nearLight.visible = false;
-    nearLight.matrixAutoUpdate = false;
-    return crowdHandle(farMesh, nearMesh, count, uniforms, nearLight);
+    const zones = [];
+    const boxOf = (idx) => seatBox(idx.map((i) => all[i]));
+    const zoned = (mm, box) => {
+      zones.push([mm, box]);
+      return mm;
+    };
+    const near = Object.entries(groups.near).map(([k, idx]) => zoned(people(`crowd-near-${k}`, nearGeo, mat, idx), boxOf(idx)));
+    const endGeo = personGeometry({ end: true });
+    const far = Object.entries(groups.far).map(([k, idx]) => zoned(people(`crowd-${k}`, k === 'end' ? endGeo : geo, mat, idx), boxOf(idx)));
+    // the light path (LIGHT): from level 1 the near rows as the far figure; at 2 the sides and the end as the
+    // light figure, and those behind you. One draw each: a session that is late for its draws gets some back
+    const nearLight = rows.length ? [zoned(people('crowd-near-light', geo, mat, rows), boxOf(rows))] : [];
+    const sideGeo = personGeometry({ side: true });
+    const back = far.find((f) => f.name === 'crowd-behind');
+    const farLight = [];
+    if (ahead.length) farLight.push(zoned(people('crowd-light', sideGeo, mat, ahead), boxOf(ahead)));
+    if (back) farLight.push(zoned(people('crowd-light-behind', sideGeo, mat, null, back), boxOf(groups.far.behind)));
+    mesh.dispose();
+    return crowdHandle({ far, near, nearLight, farLight, zones }, count, uniforms);
   }
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
-  return crowdHandle(mesh, null, count, uniforms);
+  return crowdHandle({ far: [mesh], near: [], nearLight: [], farLight: [], zones: [] }, count, uniforms);
 }
 
 // The near rows (polish pass 2): the people within NEAR_DIST (8.2 m: the first rows) of where you
@@ -1302,27 +1331,51 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
 export const NEAR_DIST = 8.2;
 export const NEAR_ROWS = 4;
 export const playDist = (x, y, z) => Math.hypot(x - Math.max(-4, Math.min(4, x)), y - 1.7, z - Math.max(6, Math.min(13, z)));
+// (perf pass 6) The far end's people (END_DIST or more from where you play: about 30 m, some 17
+// pixels across the shoulders) draw the lite figure, and the crowd is drawn by zone: the stand behind
+// you, the sides, the far end; the near rows too. A zone out of view is not drawn at all (zones.js).
+export const END_DIST = 22;
+export function crowdZone(s, near = false) {
+  if (!near && s.z < 0 && playDist(s.x, s.y + 1.0, s.z) >= END_DIST) return 'end';
+  return s.z > 17 ? 'behind' : 'sides'; // (not left and right: facing the net you see both)
+}
+const INSTANCE = [['iSkin', 3], ['iHair', 3], ['iHat', 3], ['iLegs', 3], ['iAnim', 4], ['iPose', 4], ['iVar', 4]];
+// The box these people stay in: standing, arms or a flag up.
+function seatBox(seats) {
+  const b = new THREE.Box3();
+  for (const s of seats) b.expandByPoint(new THREE.Vector3(s.x, s.y + 1.2, s.z));
+  return b.expandByVector(new THREE.Vector3(1.3, 1.4, 1.3));
+}
 const isNear = (s) => !s.extra && playDist(s.x, s.y + 1.0, s.z) < NEAR_DIST;
 
 // Applause: up in a quarter of a second, held (CHEER.hold for an ordinary point, bigHold for a big one),
 // then CHEER.fade for the whole crowd to stop, each person at their own moment; the serve settles it (cheer(0)).
 export const CHEER = Object.freeze({ hold: 2.2, bigHold: 3.4, fade: 1.9, settle: 1.0, least: 0.32 });
 
-function crowdHandle(mesh, nearMesh, count, uniforms, nearLight = null) {
+// parts: far, near (at full detail), nearLight (the near rows from light level 1), farLight (the others at
+// level 2), zones ([mesh, box]: zones.js)
+function crowdHandle(parts, count, uniforms) {
+  const { far, near, nearLight, farLight, zones } = parts;
+  const setDetail = (level) => {
+    for (const m of near) m.visible = level < 1;
+    for (const m of nearLight) m.visible = level >= 1;
+    if (!farLight.length) return;
+    for (const m of far) m.visible = level < 2;
+    for (const m of farLight) m.visible = level >= 2;
+  };
+  setDetail(0);
   let level = 0; // current excitement
   let target = 0;
   let hold = 0; // seconds of applause left before it thins out
   let fade = CHEER.fade;
   let standFor = 0; // seconds the standers stay up after a big point
   return {
-    mesh,
-    nearMesh, // (closing pass) the near rows' round figures: null on the Performance tier
-    nearLight, // (perf pass 3) the same rows as the far crowd's figure, hidden until setDetail('low')
-    setDetail(d) {
-      if (!nearLight) return;
-      nearLight.visible = d === 'low';
-      nearMesh.visible = !nearLight.visible;
-    },
+    far,
+    near, // (closing pass) the near rows' round figures: none on the Performance tier
+    zones,
+    meshes: [...far, ...near, ...nearLight, ...farLight],
+    hidden: [...nearLight, ...farLight], // (the warm-up: world.js warmObjects)
+    setDetail, // (LIGHT's levels) flags only: every mesh was drawn once at the warm-up
     count,
     uniforms,
     // lv 0..1: applause at that excitement; 0: the serve, quiet please

@@ -39,7 +39,9 @@ export const STORAGE_KEY = 'tennisvr.settings';
 // says so once, between points: ASSIST_NOTICE). Auto-move's legacy 'on' /
 // 'onBlink' (the same as 'auto' / 'autoBlink' since the closing pass) load
 // as those (SETTING_OPTIONS.autoMove.aliases) and are no longer listed.
-export const SETTINGS_VERSION = 9;
+// Version 10 (9 of 10 pass): Serve help is on until you turn it off; a stored 'false' was the default every save
+// wrote, so it is on now for a player who has not chosen Simulation yet (one who plays it already keeps his serve).
+export const SETTINGS_VERSION = 10;
 // The one-time card for a player moved to the blink (main.js, at the next session start)
 // (round 8, the same version) The stick's direction: 'court' (forward runs at
 // the net whatever you look at) became the default; a stored 'head' was the
@@ -146,9 +148,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   gripOffsetMm: 30,
   swingScale: 1.0,
   tossAssist: true,
-  // (audit pass) Simulation only, off by default: your serve gets Light's help (a bigger ball at the
-  // contact, half the way to a serve in the box); offered once after repeated double faults (game.js SERVE_OFFER)
-  serveHelp: false,
+  // (audit pass) Simulation only: your serve gets Light's help (a bigger ball at the contact, half the way to a serve
+  // in the box); (9 of 10 pass) on until you turn it off, and with it the Beginner serves softly to you there:
+  // half of a club player's points on Simulation were double faults, and a novice was aced on 46 % of the returns.
+  // Off, it is offered once after repeated double faults (game.js SERVE_OFFER)
+  serveHelp: true,
   // (audit pass) your off hand joined the racket in two rallies while Backhand is One-handed: said once
   twoHandTold: false,
   // Line-call challenges (src/game/review.js): A / X after a close call
@@ -565,6 +569,8 @@ function migrate(stored) {
   // version 9 (feel pass): the two-handed grip is Automatic; a stored 'one' was the old default, unless you were
   // offered Two-handed and stayed with it
   if (v < 9 && out.backhand !== undefined && validateSetting('backhand', out.backhand) === 'one' && out.twoHandTold !== true) out.backhand = 'auto';
+  if (v < 10 && out.assist !== 'off') delete out.serveHelp;
+  else if (v < 10 && out.serveHelp === undefined) out.serveHelp = false;
   return out;
 }
 

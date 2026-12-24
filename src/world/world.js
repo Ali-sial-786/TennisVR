@@ -21,7 +21,8 @@
 // boards' values from it).
 import * as THREE from 'three';
 import { SURFACES } from '../core/constants.js';
-import { MeshBuilder, setTail } from './builder.js';
+import { MeshBuilder, setTail, splitOff } from './builder.js';
+import { ViewZones } from './zones.js';
 import { createCourt, SURFACE_LOOK, NIGHT } from './court.js';
 import { createNetMesh, addNetHardware } from './net.js';
 import { createStadium, createVenueMaterial } from './stadium.js';
@@ -39,6 +40,9 @@ import { OfficialsLife, rigUniforms, setRigHip } from './officials.js';
 
 // vertices kept for the surface's own tops (crowns.js; the largest is the hard court's)
 const CROWN_ROOM = 21500;
+// (perf pass 6) the venue's still parts beyond this (the stand behind you) are a draw of their own, left out
+// while they are out of view
+const BEHIND_Z = 17;
 
 export function createWorld(scene, { surface = 'hard', quality = 'high', time: startTime = 'day' } = {}) {
   const group = new THREE.Group();
@@ -98,6 +102,12 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     setTail(props, c, outward);
   }
   props.name = 'venue';
+  const behind = quality === 'low' ? null : splitOff(props, (x, y, z) => z > BEHIND_Z);
+  if (behind) {
+    behind.name = 'venue-behind';
+    behind.renderOrder = 5;
+    group.add(behind);
+  }
   group.add(props, stadium.windscreens, scoreboard, sideBoard, speedBoard);
 
   // the court after the venue: its baked shadows include the people on court
@@ -119,10 +129,13 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   props.renderOrder = 5;
 
   const crowd = createCrowd(seats, { quality, hazeRange: venueMat.uniforms.uHazeRange.value, look, tod });
-  group.add(crowd.mesh);
-  crowd.mesh.renderOrder = 4;
-  if (crowd.nearMesh) crowd.nearMesh.renderOrder = crowd.nearLight.renderOrder = 4;
-  if (crowd.nearMesh) group.add(crowd.nearMesh, crowd.nearLight); // (closing pass: the near rows' round figures, the same program)
+  for (const m of crowd.meshes) {
+    m.renderOrder = 4;
+    group.add(m); // (the near rows' round figures, the far end's lite ones: one program)
+  }
+  const zones = new ViewZones(); // (perf pass 6) what is behind you is not drawn
+  for (const [m, box] of crowd.zones) zones.add(m, box);
+  if (behind) zones.add(behind, behind.userData.box);
 
   // the floodlights' glow (night only; hidden otherwise: no draw)
   const glow = createGlow({ quality });
@@ -204,16 +217,21 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     },
     tod, // the session uniforms (todUniforms.js)
     setTime,
-    // (perf pass 3) 'high' | 'low', inside a session (src/app/lightPath.js): the ground's program and the
-    // first rows' figure; both of each are compiled and uploaded at the warm-up (warmObjects)
-    setDetail(d) {
-      court.setDetail(d);
-      crowd.setDetail(d);
+    // (perf pass 3) LIGHT's levels, inside a session (src/app/lightPath.js): 1 the ground's program and the
+    // first rows' figure, 2 (perf pass 6) the rest of the crowd as the side figure in one draw; all of it is
+    // compiled and uploaded at the warm-up (warmObjects)
+    setDetail(level) {
+      court.setDetail(level > 0 ? 'low' : 'high');
+      crowd.setDetail(level);
+    },
+    // before each draw of the scene, with the camera it is drawn with (main.js: scene.onBeforeRender)
+    cull(camera) {
+      zones.cull(camera);
     },
     // hidden objects whose programs and buffers the warm-up must still prepare
     // (main.js warmGPU shows them for the compile): the night glow
-    // and what setDetail('low') draws
-    warmObjects: quality === 'low' ? [glow.mesh] : [glow.mesh, court.light, crowd.nearLight],
+    // and what setDetail's levels draw
+    warmObjects: quality === 'low' ? [glow.mesh] : [glow.mesh, court.light, ...crowd.hidden],
     // the Play style's landing ring (one more instance of the marks' draw)
     showLandingRing(x, z, seconds) {
       marks.ring(x, z, seconds);

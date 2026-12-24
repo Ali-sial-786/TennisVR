@@ -146,5 +146,5 @@ export class HitFlash {
 // is drawn as a rescued one: faint)
 export function flashKind(e) {
   const g = hitGrade(e);
-  return g === 'reach' ? 'rescue' : g;
+  return g === 'reach' ? 'rescue' : g === 'near' ? 'off' : g;
 }

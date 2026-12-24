@@ -141,6 +141,7 @@ import {
   VIEW_SCALE,
 } from './app/perfGovernor.js';
 import { LightPath } from './app/lightPath.js';
+import { pickDetail } from './app/farDetail.js';
 import { AI_TUNING } from './ai/aiPlayer.js';
 
 const params = new URLSearchParams(location.search);
@@ -256,6 +257,11 @@ scene.add(rig);
 await bootStep('renderer', 5);
 let venueQuality = currentXrTier().venue;
 let world = createWorld(scene, { surface: settings.surface, quality: venueQuality, time: settings.time });
+// (perf pass 6) what this view does not need: the stands out of view (world/zones.js), the far player's finest triangles
+scene.onBeforeRender = (r, s, cam) => {
+  world.cull(cam);
+  if (presenter) pickDetail(presenter.farBody.mesh, cam);
+};
 await bootStep('world', 55);
 const audio = new GameAudio({ volume: settings.volume, voice: settings.voice, sfxVolume: settings.sfxVolume, crowdVolume: settings.crowdVolume, voiceVolume: settings.voiceVolume, effort: settings.effort });
 // the sound banks still being synthesised (idle slices from the page's load): never in a headset

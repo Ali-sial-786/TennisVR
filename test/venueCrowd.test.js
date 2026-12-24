@@ -23,32 +23,49 @@ const seats = [];
 createStadium({ quality: 'high', atlas: null }).build(new MeshBuilder(), seats);
 const hi = createCrowd(seats, { quality: 'high' });
 const lo = createCrowd(seats, { quality: 'low' });
-const attr = (c, name) => c.mesh.geometry.attributes[name];
+// (perf pass 6) the crowd is drawn by zone: the far figure's mesh (the sides), and everyone's attribute
+const zone = (c, name) => c.meshes.find((m) => m.name === name);
+const far = (c) => zone(c, 'crowd-sides') || c.far[0];
+const attr = (c, name) => far(c).geometry.attributes[name];
+const people = (list) => list.reduce((n, m) => n + m.count, 0);
+// several zones' people as one mesh would hold them
+function everyone(c, list) {
+  const at = [];
+  for (const m of list) for (let i = 0; i < m.count; i++) at.push([m, i]);
+  const attributes = { cInfo: list[0].geometry.attributes.cInfo };
+  for (const name of ['iVar', 'iPose']) {
+    const out = new Float32Array(at.length * 4);
+    at.forEach(([m, i], k) => out.set(m.geometry.attributes[name].array.subarray(i * 4, i * 4 + 4), k * 4));
+    attributes[name] = new THREE.InstancedBufferAttribute(out, 4);
+  }
+  return { count: at.length, geometry: { attributes }, getMatrixAt: (k, m4) => at[k][0].getMatrixAt(at[k][1], m4) };
+}
+const tri = (m) => m.geometry.attributes.position.count / 3;
+const drawn = (c, list = c.meshes) => list.filter((m) => m.visible).reduce((n, m) => n + m.count * tri(m), 0);
 
 test('crowd: 72 / 30 triangles a person (polish pass 2: +20 % at most on 64), the Performance tier still under half', () => {
-  const tris = (c) => (c.mesh.geometry.attributes.position.count / 3) * c.count;
+  const tris = (c) => tri(far(c)) * c.count;
   assert.equal(attr(hi, 'position').count / 3, CROWD_TRIS.full);
   assert.equal(attr(lo, 'position').count / 3, CROWD_TRIS.lite);
   assert.equal(hi.count, 974); // (second audit: END_FILL moves people from behind you to the far end; one fewer in all)
   // (closing pass) the near rows are their own mesh of the round figure: the far mesh has the rest
-  assert.equal(hi.mesh.count + hi.nearMesh.count, hi.count);
-  assert.equal(lo.nearMesh, null, 'the Performance tier: the old figures only');
-  assert.equal(lo.mesh.count, lo.count);
+  assert.equal(people(hi.far) + people(hi.near), hi.count);
+  assert.deepEqual([lo.near.length, lo.meshes.length], [0, 1], 'the Performance tier: the old figures only');
+  assert.equal(lo.far[0].count, lo.count);
   assert.ok(CROWD_TRIS.full <= 64 * 1.2, `${CROWD_TRIS.full}`);
   assert.ok(tris(lo) - lo.count * 28 <= 6000, `low +${tris(lo) - lo.count * 28}`);
   assert.ok(tris(lo) < tris(hi) * 0.5, `low ${tris(lo)} vs high ${tris(hi)}`);
-  // one instanced draw either way (high: one more for the near rows, the same material and program)
-  assert.ok(hi.mesh.isInstancedMesh && lo.mesh.isInstancedMesh);
+  assert.ok([...hi.meshes, ...lo.meshes].every((m) => m.isInstancedMesh));
 });
 
-test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw the rigged figure in one more instanced draw, the same material; the crowd within +25k triangles of the closing pass', () => {
-  const n = hi.nearMesh;
-  assert.ok(n && n.isInstancedMesh && n.material === hi.mesh.material, 'one material, one program');
-  assert.equal(n.geometry.attributes.position.count / 3, NEAR_TRIS);
+test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw the rigged figure, the same material; the crowd within +25k triangles of the closing pass', () => {
+  assert.ok(hi.near.length && hi.meshes.every((m) => m.material === far(hi).material), 'one material, one program');
+  for (const m of hi.near) assert.equal(tri(m), NEAR_TRIS);
+  const n = everyone(hi, hi.near);
   assert.ok(NEAR_TRIS >= 450 && NEAR_TRIS <= 620, `${NEAR_TRIS}`);
   // the closing pass drew 242 people x 284 triangles + the rest at 64
   const closing = 242 * 284 + (hi.count - 242) * 64;
-  const now = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
+  const now = n.count * NEAR_TRIS + people(hi.far) * CROWD_TRIS.full;
   assert.ok(now - closing <= 25000, `+${now - closing} triangles`);
   assert.ok(n.count > 65 && n.count < 200, `${n.count} people near you`);
   // the same parts (offset by NEAR_PART) and body groups as the full figure, plus its own geometry:
@@ -87,12 +104,12 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
 });
 
 test('crowd (polish pass 2): the near figure is posed by two-bone IK, looks up and down at the play, and hushes in a rally', () => {
-  const cs = patched(hi.mesh.material);
+  const cs = patched(far(hi).material);
   for (const k of ['nearArmIK(', 'nearWristTarget(', 'crowdHeadPitch()', 'uHush', 'crIK']) assert.ok(cs.vertexShader.includes(k), k);
   assert.ok(cs.fragmentShader.includes('vFace > 5.5'), 'the soft face');
   assert.ok(cs.uniforms.uHush && cs.uniforms.uShadeLift);
   // the hair shell rides the head (body group 2), its lowest ring carries the long-hair weight
-  const info = hi.nearMesh.geometry.attributes.cInfo;
+  const info = hi.near[0].geometry.attributes.cInfo;
   let shell = 0;
   let weighted = 0;
   let fall = 0;
@@ -146,17 +163,9 @@ test('crowd: the torso is a sloped-shoulder prism wound outward, the shoulders b
 });
 
 test('crowd: everyone different (build, head, traits, patterns), props never in the dark rows', () => {
-  // (closing pass: both meshes, the far one and the near rows')
-  const both = (name) => {
-    const a = hi.mesh.geometry.attributes[name];
-    const b = hi.nearMesh.geometry.attributes[name];
-    const out = new Float32Array(a.array.length + b.array.length);
-    out.set(a.array);
-    out.set(b.array, a.array.length);
-    return new THREE.InstancedBufferAttribute(out, a.itemSize);
-  };
-  const v = both('iVar');
-  const pose = both('iPose');
+  const E = everyone(hi, [...hi.far, ...hi.near]);
+  const v = E.geometry.attributes.iVar;
+  const pose = E.geometry.attributes.iPose;
   const builds = new Set();
   const heads = new Set();
   const patterns = new Map();
@@ -191,8 +200,7 @@ test('crowd: everyone different (build, head, traits, patterns), props never in 
   const byPos = new Map(seats.map((s) => [`${s.x.toFixed(3)},${s.z.toFixed(3)}`, s]));
   let dark = 0;
   for (let i = 0; i < hi.count; i++) {
-    if (i < hi.mesh.count) hi.mesh.getMatrixAt(i, m);
-    else hi.nearMesh.getMatrixAt(i - hi.mesh.count, m);
+    E.getMatrixAt(i, m);
     pos.setFromMatrixPosition(m);
     const s = byPos.get(`${pos.x.toFixed(3)},${pos.z.toFixed(3)}`);
     if (!s) continue;
@@ -254,7 +262,7 @@ test('crowd: ordinary applause is held 2-3 s, thins out person by person, and se
   c.cheer(0);
   at(1.1);
   assert.equal(u.uClap.value, 0, 'the serve: quiet within a second');
-  const cs = patched(hi.mesh.material).vertexShader;
+  const cs = patched(far(hi).material).vertexShader;
   assert.ok(cs.includes('smoothstep(th, th + 0.34, uClap)') && cs.includes('crowdShift()'));
 });
 
@@ -267,7 +275,7 @@ function patched(mat) {
 }
 
 test('crowd and venue shaders: every patch lands, the gloss lives in the venue program', () => {
-  const cs = patched(hi.mesh.material);
+  const cs = patched(far(hi).material);
   for (const s of ['crowdStand()', 'clapW', 'filming', 'iVar', 'uStand']) assert.ok(cs.vertexShader.includes(s), `crowd vertex: ${s}`);
   for (const s of ['vPaint', 'facePaint(fp)', 'fract(tp.y * 13.0)']) assert.ok(cs.fragmentShader.includes(s), `crowd fragment: ${s}`);
   assert.ok(!/\$\{/.test(cs.vertexShader + cs.fragmentShader), 'no unexpanded template');

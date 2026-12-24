@@ -6,12 +6,13 @@
 //   level 1 (LIGHT.draw)  the ground's lighter program (world/court.js), the
 //                         first rows' people as the far crowd's figure, the
 //                         Performance tier's small effects (TIER_FX)
-//   level 2 (LIGHT.work)  also: the far player's body and the officials every
-//                         other frame, and the CPU player's planning in half
-//                         slices
+//   level 2 (LIGHT.work)  also: everyone but the first rows as a 48-triangle
+//                         figure in one draw (perf pass 6), the far player's
+//                         body and the officials every other frame, and the
+//                         CPU player's planning in half slices
 //
 // Everything a level draws was compiled and uploaded by the warm-up (world.js
-// warmObjects), so a change is two visibility flags and a few fields: nothing
+// warmObjects), so a change is visibility flags and a few fields: nothing
 // is linked, uploaded or allocated in play.
 //
 // Never touched: the ball, your racket and hands, contact, the simulation's
@@ -44,7 +45,7 @@ export class LightPath {
   set(level) {
     this.level = level;
     const half = level >= LIGHT.work;
-    this.world().setDetail(level > LIGHT.off ? 'low' : 'high');
+    this.world().setDetail(level);
     this.presenter().halfRate = half;
     this.tuning.predictSlice = half ? this.predictSlice / 2 : this.predictSlice;
     this.tuning.solveSlice = half ? this.solveSlice / 2 : this.solveSlice;

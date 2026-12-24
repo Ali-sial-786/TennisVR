@@ -624,7 +624,8 @@ test('third audit, second pass: a far figure\'s sleeve starts with the torso\'s 
   createStadium({ quality: 'high', atlas: null }).build(new MeshBuilder(), seats);
   for (const quality of ['high', 'low']) {
     const c = createCrowd(seats, { quality });
-    const { position: P, normal: N, cInfo: I } = c.mesh.geometry.attributes;
+    const figure = c.far.find((m) => m.name === 'crowd-sides') || c.far[0];
+    const { position: P, normal: N, cInfo: I } = figure.geometry.attributes;
     const v = (a, i) => new THREE.Vector3().fromBufferAttribute(a, i);
     // the sleeve's inner edge against the torso's normal function (an ellipse about its axis): under 30 degrees apart
     let worst = 0;
@@ -650,8 +651,7 @@ test('third audit, second pass: a far figure\'s sleeve starts with the torso\'s 
     assert.ok(worst < Math.PI / 6, `${quality}: ${((worst * 180) / Math.PI).toFixed(0)} degrees`);
     assert.ok(shaded > P.count * 0.4, `${quality}: ${shaded} of ${P.count} vertices carry a shade`);
     if (quality === 'high') assert.ok(low.x < top * 0.75, `hair ${low.x.toFixed(3)} wide at its end, ${top.toFixed(3)} at the top`);
-    for (const g of [c.mesh.geometry, c.nearMesh && c.nearMesh.geometry]) {
-      if (!g) continue;
+    for (const { geometry: g } of c.meshes) {
       const { iPose, iHair } = g.attributes;
       for (let i = 0; i < iPose.count; i++) {
         if (iPose.getW(i) < 1.5) continue;

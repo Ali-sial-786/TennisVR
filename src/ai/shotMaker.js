@@ -69,12 +69,11 @@ export function makeSituation() {
     oppIn: 0, // m/s the opponent is moving toward the net
     approach: false, // the player decided to come in behind this ball
     rushing: false, // the player is on its way to the net
-    underspun: false, // a lob off a slice has backspin (SLICE_LOB)
     feeding: false, // the Beginner feeding a human who plays with help (profiles.js FEEDING)
   };
 }
 
-// A lob off a slice is underspun: this x the topspin lob's spin (against a person: aiPlayer.js setVsPerson).
+// A lob off a slice is underspun: this x the topspin lob's spin.
 const SLICE_LOB = -0.35;
 
 // Which profile shot table a stroke uses.
@@ -217,7 +216,7 @@ export function chooseIntent(s, intent) {
   const tab = prof.shots[key];
   let speedK = drawPair(rng, tab.speed);
   let spinR = drawPair(rng, tab.spin);
-  if (kind === 'lob' && stroke === 'slice' && s.underspun) spinR *= SLICE_LOB;
+  if (kind === 'lob' && stroke === 'slice') spinR *= SLICE_LOB;
   intent.meanSpeed = mps(tab.speed[0]);
   let dirs = prof.dirs;
   let depth = uniformPair(rng, prof.depth);
@@ -352,6 +351,7 @@ export function chooseIntent(s, intent) {
   intent.target.set(tx, 0, tz);
   intent.margin = Math.min(HALF - Math.abs(tx), depth);
   if (s.relief > 0) speedK *= 1 - RELIEF.speed * s.relief;
+  else if (s.relief < 0) speedK *= 1 - RELIEF.digSpeed * s.relief;
   intent.speed = mps(Math.max(25, speedK));
   // topspin positive, slice / volley / drop backspin from the table sign
   intent.topspin = radPerSec(spinR);
@@ -477,7 +477,8 @@ export function safeShot(intent, from, surface) {
 function* safeShotSteps(intent, from, surface, c) {
   const zo = from.z > 0 ? -1 : 1;
   const tgt = c.target.set(0, 0, zo * (COURT.halfLength - 4));
-  const top = intent.topspin > 0 ? intent.topspin * 0.7 : radPerSec(400);
+  const under = intent.stroke === 'slice' && intent.topspin < 0; // (a slice stays one: it went back with 400 rpm of topspin)
+  const top = intent.topspin > 0 || under ? intent.topspin * 0.7 : radPerSec(400);
   let r = yield* solveShotByClearanceSteps({ from, target: tgt, clearance: 1.2, topspin: top, surface }, c);
   if (!r) r = yield* solveShotSteps({ from, target: tgt, speed: 16, topspin: top, surface, loft: 'any' }, c);
   if (!r) r = yield* solveShotSteps({ from, target: tgt, speed: 22, topspin: 0, surface, loft: 'high' }, c);

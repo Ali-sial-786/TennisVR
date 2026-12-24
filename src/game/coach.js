@@ -154,15 +154,17 @@ export const COACH = Object.freeze({
   full: Object.freeze({ widenStep: 0.15, maxWiden: 4, widenBelow: 0.85, easeAbove: 0.95 }),
   // (feel pass) on Light: the real strings with a small near-miss band; the coach may grow it (more than Easy's
   // zone, less than Assisted's) for a player who meets under 80 %
-  light: Object.freeze({ widenStep: 0.25, maxWiden: 3.5, widenBelow: 0.8, easeAbove: 0.92 }),
-  start: Object.freeze({ full: 2.5, light: 2, serve: 6, n: 10, contact: 0.9 }), // (feel pass: _startZone)
+  // (9 of 10 pass: and faster, from under 85 %: a novice who won most points on Assisted won 1 in 4 here)
+  light: Object.freeze({ widenStep: 0.6, maxWiden: 5.5, widenBelow: 0.85, easeAbove: 0.92 }),
+  start: Object.freeze({ full: 2.5, light: 3.5, serve: 6, n: 10, contact: 0.9 }), // (feel pass: _startZone)
   relief: Object.freeze({
     n: 14,
     min: 4,
     rate: 0.2,
     ret: Object.freeze([0.86, 0.74]), // return rate (contactRate): none .. all of it
     easy: Object.freeze({ rookie: Object.freeze([0.72, 0.25]), club: Object.freeze([0.6, 0.2]), pro: Object.freeze([0.45, 0.2]), legend: Object.freeze([0.45, 0.2]) }), // [from, span] of the points won
-    full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]) }),
+    // (9 of 10 pass: from Club up too: Auto-move's capped blink is the contest for a good player, not for one who is losing already)
+    full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]), club: Object.freeze([0.74, 0.3, 0.74, 0.16]), pro: Object.freeze([0.5, 0.25]), legend: Object.freeze([0.42, 0.25]) }), // ([.., from, span]: over that share won it digs in, down to -1)
     light: Object.freeze({ rookie: Object.freeze([0.5, 0.25]) }),
   }),
   step: Object.freeze({ n: 8, min: 5, up: 0.86, down: 0.75, rate: 0.25, pull: 0.3, pulls: 6, contact: 0.95 }),
@@ -397,6 +399,7 @@ export class Coach {
       let won = 0;
       for (let i = 1; i <= n; i++) won += this._pw[(this._iPt - i + COACH.points) % COACH.points];
       k = clamp((R[0] - won / n) / R[1], 0, 1);
+      if (R.length > 2 && won / n > R[2]) k = -clamp((won / n - R[2]) / R[3], 0, 1);
       if (returns) k *= clamp((L.ret[0] - this.contactRate) / (L.ret[0] - L.ret[1]), 0, 1);
     }
     this.relief = clamp(k, this.relief - L.rate, this.relief + L.rate);

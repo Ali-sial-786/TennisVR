@@ -10,7 +10,10 @@
 // player's rally contacts are 5-27 cm: at most a trace of it) and 1 from REACH.to. The hit itself is
 // untouched (Easy's zone, its aim and the ball's flight are as they were):
 // only what you hear, feel and see changes.
-export const REACH = Object.freeze({ from: 0.2, to: 0.5, dull: 0.8 }); // (audit pass: was 0.3 .. 0.7, dull from 0.5: a ball fetched 0.45 m sounded clean; now the duller sound starts at ~0.42 m)
+// (9 of 10 pass) Half of a novice's hits were "fetched" then: half of the first match sounded wrong. Between ~0.42 m and
+// `fetched` m a hit is 'near' now: the clean hit's own sound without its crack and with half its body, the hand's
+// ordinary tap; the dull one is for the ball Easy really had to fetch (a fifth of a novice's).
+export const REACH = Object.freeze({ from: 0.2, to: 0.5, dull: 0.8, fetched: 0.62 }); // (audit pass: was 0.3 .. 0.7, dull from 0.5: a ball fetched 0.45 m sounded clean; now the duller sound starts at ~0.42 m)
 
 // 0 (met by the strings) .. 1 (fetched from REACH.to m away or more); 0 off Easy.
 export function reach(e) {
@@ -20,13 +23,13 @@ export function reach(e) {
   return u * u * (3 - 2 * u);
 }
 
-// 'clean' | 'reach' (Easy fetched it) | 'off' (off-centre strings) | 'rescue' (a near miss turned into a hit) | 'frame'
+// 'clean' | 'near' (a little off your racket: it still sounds a good hit) | 'reach' (Easy fetched it) | 'off' (off-centre strings) | 'rescue' (a near miss turned into a hit) | 'frame'
 export function hitGrade(e) {
   const a = e.assist;
   if (a && (a.kind === 'rescue' || a.converted)) return 'rescue';
   if (e.quality === 'frame' || e.quality === 'throat' || e.quality === 'handle') return 'frame';
   if (e.quality === 'strings' && (e.offCentre || 0) > 0.06) return 'off';
-  return reach(e) >= REACH.dull ? 'reach' : 'clean';
+  return !(reach(e) >= REACH.dull) ? 'clean' : a.snap < REACH.fetched ? 'near' : 'reach';
 }
 
 // The hand's pattern for a fetched ball: one soft, longer thud in place of

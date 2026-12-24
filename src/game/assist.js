@@ -613,9 +613,9 @@ export function solveAssisted(from, target, speed, top, minClear, maxClear, quic
 // The topspin (rpm, from `top` up to `most`) with which a ball of `speed`
 // clears the net by minClear on its way to `target`: a hard ball dips in, it
 // is not slowed down.
-function spinForPace(from, target, speed, top, most, minClear) {
+function spinForPace(from, target, speed, top, most, minClear, side = 0) {
   for (let k = 0; k < 4 && top < most; k++) {
-    const r = solveLow(from, target, speed, radPerSec(top), 0);
+    const r = solveLow(from, target, speed, radPerSec(top), side);
     if (!r || r.netClearance >= minClear) return top; // (null: out of range at that pace, no more spin will help)
     top = Math.min(most, top + Math.max(300, (minClear - r.netClearance) * 2500));
   }
@@ -625,20 +625,20 @@ function spinForPace(from, target, speed, top, most, minClear) {
 // The most pace (m/s, `speed` at most) with which a ball of that spin clears the net by minClear: down in steps of
 // 0.88, as solveAssisted slows one, then three halvings back up, to within 1.5 % (so that a little more swing is a
 // little more pace, not a step of 12 %).
-function paceForSpin(from, target, speed, top, minClear) {
+function paceForSpin(from, target, speed, top, minClear, side = 0, halvings = 3) {
   let v = speed;
   let over = 0; // the slowest pace that did not clear
   for (let k = 0; k < 6; k++, v *= 0.88) {
-    const r = solveLow(from, target, v, radPerSec(top), 0);
+    const r = solveLow(from, target, v, radPerSec(top), side);
     if (!r) break; // (out of range already)
     if (r.netClearance < minClear) {
       over = v;
       continue;
     }
     if (!(over > 0)) return v;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < halvings; i++) {
       const m = 0.5 * (v + over);
-      const q = solveLow(from, target, m, radPerSec(top), 0);
+      const q = solveLow(from, target, m, radPerSec(top), side);
       if (q && q.netClearance >= minClear) v = m;
       else over = m;
     }
@@ -650,7 +650,8 @@ function paceForSpin(from, target, speed, top, minClear) {
 // A hard slice stays a slice: the least backspin (rpm) a swing past the knee's pace may leave on it, reached over
 // `over` m/s of swing past the knee. (It could rise to the flat ball's topspin at once: 73 km/h at -1200 rpm from
 // an 8 m/s swing on Easy, 96 km/h at +222 rpm from 9 m/s.)
-export const HARD_SLICE = Object.freeze({ least: -600, over: 3 });
+// (9 of 10 pass: -1000 rpm at least, was -600: that was a flat drive with a little underspin; a little less pace for it)
+export const HARD_SLICE = Object.freeze({ least: -1050, over: 3 });
 
 // (audit pass) Your own share of the shot on Easy: from the first match on, a
 // good contact (the ball met near the strings, `snap` m from them, a real
@@ -738,8 +739,14 @@ function landsIn(x, z, zo, box, margin) {
 export const SERVE_SPIN = Object.freeze({
   flatMax: 1100, // less total spin than this: a flat serve (the level's `topspin`)
   kickRatio: 0.9, // topspin at least this x |sidespin|: a kick, else a slice
-  kick: Object.freeze({ top: [2200, 3400], side: 0.35, pace: 0.82, minClear: 0.45 }), // side: share of your sidespin kept
-  slice: Object.freeze({ side: [1400, 2600], top: 500, pace: 0.9, minClear: 0.3 }),
+  kick: Object.freeze({ top: [2200, 3400], side: 0.35, pace: 0.82, minClear: 0.45, most: 3800 }), // side: share of your sidespin kept
+  slice: Object.freeze({ side: [1400, 2600], top: 500, pace: 0.9, minClear: 0.3, most: 2400 }),
+  // (9 of 10 pass) A faster serve swing is never a slower serve. The brush takes pace off by its angle (rpm of spin for
+  // each m/s of head: none at brush[0], the kind's `pace` x at brush[1]), not all at once at flatMax, and a hard one that
+  // would clip the net gets more topspin (up to `most` rpm), then only the pace it must lose, not steps of 12 %.
+  // (On Easy 20 m/s of head served 127 km/h, 17 m/s 133.)
+  brush: Object.freeze([30, 90]),
+  flatTop: 2200, // the most topspin (rpm) a flat one gets to clear the net at its pace (Easy: its knee's)
 });
 
 // 'flat' | 'kick' | 'slice' from a serve's spin components (rpm).
@@ -748,6 +755,14 @@ export function serveKind(topRpm, sideRpm) {
   if (topRpm > 0 && topRpm >= SERVE_SPIN.kickRatio * Math.abs(sideRpm)) return 'kick';
   return Math.abs(sideRpm) > 300 ? 'slice' : 'flat';
 }
+
+// How much of its pace a serve's brush leaves it (SERVE_SPIN.brush): 1 for a flat one.
+function brushPace(topRpm, sideRpm, k) {
+  if (!(k > 0)) return 1;
+  if (topRpm > 0 && topRpm >= SERVE_SPIN.kickRatio * Math.abs(sideRpm)) return lerp(1, SERVE_SPIN.kick.pace, k);
+  return lerp(1, SERVE_SPIN.slice.pace, (k * Math.abs(sideRpm)) / Math.sqrt(topRpm * topRpm + sideRpm * sideRpm));
+}
+const brushOf = (topRpm, sideRpm, hs) => (hs > 1 ? clamp01((Math.sqrt(topRpm * topRpm + sideRpm * sideRpm) / hs - SERVE_SPIN.brush[0]) / (SERVE_SPIN.brush[1] - SERVE_SPIN.brush[0])) : 0);
 
 // The assisted launch for a human contact.
 //   cfg: assistConfig(level); o: {from (ball centre at contact), velocity,
@@ -869,21 +884,21 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     const topP = rpm(_sc.topspin);
     const sideP = rpm(_sc.sidespin);
     const kind = serveKind(topP, sideP);
+    const brush = brushOf(topP, sideP, hs); // 0 .. 1
     out.serveKind = kind;
     top = A.topspin;
     if (kind === 'kick') {
       const K = SERVE_SPIN.kick;
       top = clamp(topP, K.top[0], K.top[1]);
       side = clamp(sideP * K.side, -1200, 1200);
-      speed = Math.max(A.pace[0], speed * K.pace);
-      minClear = Math.max(minClear, K.minClear);
+      minClear = Math.max(minClear, lerp(minClear, K.minClear, brush));
     } else if (kind === 'slice') {
       const L = SERVE_SPIN.slice;
       side = Math.sign(sideP) * clamp(Math.abs(sideP), L.side[0], L.side[1]);
       top = L.top;
-      speed = Math.max(A.pace[0], speed * L.pace);
-      minClear = Math.max(minClear, L.minClear);
+      minClear = Math.max(minClear, lerp(minClear, L.minClear, brush));
     }
+    speed = Math.max(A.pace[0], speed * brushPace(topP, sideP, brush));
   } else if (shot === 'smash') top = S.topspin;
   else {
     const topP = rpm(_sc.topspin);
@@ -897,7 +912,12 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     if (shot === 'volley') top = clamp(top, cfg.volley.spin[0], cfg.volley.spin[1]);
   }
 
-  if (kn > 0 && !side && (shot === 'ground' || shot === 'serve') && !pass && top > 0) {
+  if (serve) {
+    const spun = out.serveKind !== 'flat';
+    if (spun) top = lerp(top, Math.max(top, SERVE_SPIN[out.serveKind].most), clamp01((speed - 24) / 10));
+    else top = spinForPace(from, _target, speed, kn > 0 ? Math.max(top, lerp(top, 0.7 * A.knee.top, kn)) : top, A.knee ? A.knee.top : SERVE_SPIN.flatTop, minClear);
+    speed = paceForSpin(from, _target, speed, top, minClear, radPerSec(side), 5);
+  } else if (kn > 0 && !side && shot === 'ground' && !pass && top > 0) {
     // the hard swing's spin: more of it the harder you swing, and as much as keeps its pace in
     top = Math.max(top, lerp(top, 0.7 * A.knee.top, kn));
     top = spinForPace(from, _target, speed, top, A.knee.top, minClear);

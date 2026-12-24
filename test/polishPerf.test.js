@@ -362,7 +362,9 @@ test('the venue\'s triangles go from the court outward, none lost; the opaque dr
   // (createWorld needs a real canvas: its source holds the orders)
   const src = fs.readFileSync(new URL('../src/world/world.js', import.meta.url), 'utf8');
   const order = (n) => Number(src.match(new RegExp(`${n.replace('.', '\\.')}\\.renderOrder = (\\d+);`))[1]);
-  const seq = ['stadium.windscreens', 'court.mesh', 'net', 'crowd.mesh', 'props', 'sky.mesh'].map(order);
+  assert.match(src, /for \(const m of crowd\.meshes\) \{\s*m\.renderOrder = 4;/);
+  assert.equal(order('behind'), order('props'), 'the venue behind you, with the rest of it');
+  const seq = [...['stadium.windscreens', 'court.mesh', 'net'].map(order), 4, order('props'), order('sky.mesh')];
   assert.deepEqual(seq, [...seq].sort((a, b) => a - b), 'the walls, the court, the net, the crowd, the venue, the sky');
   assert.ok(seq[0] > 0 && new Set(seq).size === seq.length);
 });

@@ -203,6 +203,16 @@ function addBody(out, rng, f0, f1, glide, tau, amp, attack = 0.0015) {
 
 // ------------------------------------------------------------ racket hits --
 
+// (9 of 10 pass) A hit or a bounce is a click of a few ms: at a peak the limiter allows, 17 dB under it on average, so
+// it stayed quiet however loud it was set. A soft saturation of the finished sound (not of the mix: nothing pumps)
+// brings its body up ~6 dB under the same peak; the attack stays.
+const DENSE = 3.1;
+function dense(x) {
+  const pk = Math.max(1e-6, peakOf(x));
+  const t = Math.tanh(DENSE);
+  for (let i = 0; i < x.length; i++) x[i] = (pk * Math.tanh((DENSE * x[i]) / pk)) / t;
+}
+
 // One racket-on-ball impact, mono.
 //   quality: 'sweet' | 'strings' | 'frame'
 //   energy: 0..1 (impact speed tier: 0 = a block / soft feed, 1 = a big serve)
@@ -231,6 +241,7 @@ export function synthHit(rng, { quality = 'sweet', energy = 0.6, serve = false }
     biquad(lo, 'lowpass', 700, 0.7);
     mixInto(out, lo, 0.3);
     addBody(out, rng, 240 * j(), 170, 0.01, 0.012, 0.04);
+    dense(out); // (before its ring, which has to die fast)
     // (polish pass 2) the dull clank's short ring: the frame's lowest bending
     // modes, inharmonic, 25-40 ms, well under the clack (a frame hit reads
     // at once as "not the strings", never as a bell)
@@ -269,6 +280,7 @@ export function synthHit(rng, { quality = 'sweet', energy = 0.6, serve = false }
     addBody(out, rng, ring, ring * 0.985, 0.03, strings ? 0.012 : 0.02, strings ? 0.03 : 0.035, 0.001);
     if (strings) addBody(out, rng, ring * 1.07, ring * 1.06, 0.03, 0.01, 0.015, 0.001);
   }
+  if (quality !== 'frame') dense(out);
   dcBlock(out);
   tailFade(out, 8);
   return normPeak([out], 0.9)[0];
@@ -340,6 +352,7 @@ export function synthBounce(rng, { surface = 'hard', energy = 0.5 } = {}) {
       mixInto(out, c, 0.2 * (e - 0.4));
     }
   }
+  dense(out);
   dcBlock(out);
   tailFade(out, 8);
   return normPeak([out], 0.9)[0];

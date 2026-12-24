@@ -203,6 +203,8 @@ export class AIPlayer {
     this._brisk = false; // (closing pass) the short serve routine (beginPoint brisk)
     this._hurry = false; // (closing pass) A / X: the routine cut short (hurryServe)
     this._feedOpp = { oppHanded: 'right', easy: false, own: false, light: false };
+    this._softServe = false; // (setSoftServe)
+    this._softOpp = { oppHanded: 'right', easy: false, own: true, light: true };
     this.opponentHanded = opponentHanded === 'left' ? 'left' : 'right';
     this.skill = 'club';
     this.surface = SURFACES.hard;
@@ -441,13 +443,19 @@ export class AIPlayer {
     this._feedOpp.own = !!on && !!assisted; // (Assisted: FEEDING.assistedServe)
   }
 
+  // (9 of 10 pass) The Beginner's serve alone as on Light (FEEDING.lightServe), its rally its own: Simulation with
+  // Serve help on.
+  setSoftServe(on) {
+    this._softServe = !!on;
+  }
+
   // (feel pass) How far it eases off for a player who is losing, 0 .. 1 (the coach's relief; profiles.js RELIEF).
   setRelief(k) {
     this._relief = k;
   }
 
   // (9 of 10 pass) Against a person (the game, once): Pro's and Legend's first serves have a tour serve's spin
-  // (profiles.js PERSON_SERVE), and a lob off a slice is underspun (shotMaker.js SLICE_LOB). Not between two CPUs:
+  // (profiles.js PERSON_SERVE). Not between two CPUs:
   // their matches are pinned bit for bit (test/assist.test.js).
   setVsPerson(on) {
     if (this.vsPerson === !!on) return;
@@ -926,8 +934,8 @@ export class AIPlayer {
     s.type = 'serve';
     contactPointFor('serve', pose.position, this._serveYaw, this.handed, y, s.contactPoint);
     s.t = now - this._contactT;
-    this._feedOpp.oppHanded = this.opponentHanded;
-    chooseServe(p, this.side, this._serveSide, this._serveNumber, this.handed, this._oppPos, this.rng, this._intent, this.feeding ? this._feedOpp : null);
+    this._feedOpp.oppHanded = this._softOpp.oppHanded = this.opponentHanded;
+    chooseServe(p, this.side, this._serveSide, this._serveNumber, this.handed, this._oppPos, this.rng, this._intent, this.feeding ? this._feedOpp : this._softServe ? this._softOpp : null);
     this._startSolve(solveServeSteps(this._intent, this._solveFrom.copy(s.contactPoint), this.surface, this._job.ctx));
     this._strokeYaw = this._serveYaw;
     this._strokeOn = true;
@@ -1678,7 +1686,6 @@ export class AIPlayer {
     s.handed = this.handed;
     s.prof = this.prof;
     s.rng = this.rng;
-    s.underspun = this.vsPerson;
     s.stroke = pl.type;
     s.contact = pl.ball;
     s.incomingKmh = kmh(pl.ballVel.length());
@@ -1799,9 +1806,9 @@ export class AIPlayer {
       sd.dir *= this._steady;
       sd.elev *= this._steady;
       sd.speed *= this._steady;
-    } else if (this._relief > 0 && !coop) {
+    } else if (this._relief !== 0 && !coop) {
       // (feel pass) easing off for a player who is losing: it misses more (profiles.js RELIEF.err)
-      const k = 1 + RELIEF.err * this._relief;
+      const k = 1 + (this._relief > 0 ? RELIEF.err : RELIEF.digErr) * this._relief;
       sd.dir *= k;
       sd.elev *= k;
       sd.speed *= k;

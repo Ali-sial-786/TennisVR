@@ -100,6 +100,7 @@ import { ContactFeel, FEEL, FEEL_SLOTS, feelStep, feelApplies } from './contactF
 import { FUTURE_T } from './easyHit.js';
 import { HAPTIC } from '../player/xrInput.js';
 import { seedDoubles } from '../core/shape.js';
+import { addFarDetail } from '../app/farDetail.js';
 
 // The trophy moment (startCeremony; round 8, src/world/ceremony.js): the cup
 // on a table in front of you and confetti falling round you for `seconds`,
@@ -456,6 +457,7 @@ export class Presenter {
 
     this.farBody = new PlayerBody({ handed: 'right', colors: FAR_KIT });
     this.farBody.group.name = 'far-player';
+    addFarDetail(this.farBody.mesh); // (perf pass 6: fewer triangles from the other end, main.js picks)
     scene.add(this.farBody.group);
     this.nearBody = new PlayerBody({ handed: 'right', colors: NEAR_KIT, racketMesh: createRacketMesh(), sun: NEAR_SUN });
     shadeDistance(); // (the stand's shade on the players: its table, made here and not in play)
@@ -737,6 +739,7 @@ export class Presenter {
     const old = this.farBody;
     const body = new PlayerBody({ handed: h, colors: kit ? { ...FAR_KIT, ...kit } : FAR_KIT });
     body.group.name = 'far-player';
+    addFarDetail(body.mesh);
     body.updateWorld = false;
     body.onSlide = old.onSlide;
     body.onStep = old.onStep;

@@ -944,7 +944,7 @@ function surfaceTextures(id, quality) {
   const px = bakeSurface(img.data, w, h, SURFACE_LOOK[id], med, N);
   c.width = c.height = 0; // (the canvas has done its work: its 8 MB go back)
   return {
-    map: dataTexture(new Uint8Array(px.buffer, px.byteOffset, px.length), w, h, THREE.RGBAFormat, { srgb: true, anisotropy: quality === 'low' ? 2 : 4 }), // (the lines are drawn by the shader: only wear and the logotypes)
+    map: dataTexture(new Uint8Array(px.buffer, px.byteOffset, px.length), w, h, THREE.RGBAFormat, { srgb: true, anisotropy: 2 }), // (perf pass 6: was 4 on the full venue; the lines are drawn by the shader: only wear and the logotypes)
     grain: paintGrain(id),
   };
 }

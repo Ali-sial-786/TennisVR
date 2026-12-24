@@ -106,7 +106,7 @@ test('time of day: the shaders carry the session code behind todOn(), Day untouc
   assert.ok(v.vertexShader.includes('vTodP = (modelMatrix'), 'venue: the world position for the session');
   assert.ok(v.uniforms.uTod && v.uniforms.uTodPlane && v.uniforms.uTodLed);
   const crowd = createCrowd([{ x: 0, y: 3, z: -19, yaw: 0, row: 1, centre: 1, long: false, side: 3, section: 1, along: 0, sun: 0.6, ao: 0.8 }], { quality: 'high' });
-  const c = patch(crowd.mesh.material);
+  const c = patch(crowd.meshes[0].material);
   assert.match(c.vertexShader, /crDirect = iAnim\.z;\s*vec3 crFill = vec3\(iAnim\.w\);\s*if \(todOn\(\)\)/, 'crowd: the baked light unless a session is on');
   for (const s of [v, c]) assert.ok(!/\$\{/.test(s.vertexShader + s.fragmentShader), 'no unexpanded template');
   // the shared chunk: declared once per shader, the wall distance from layout.js

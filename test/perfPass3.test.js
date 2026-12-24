@@ -141,13 +141,13 @@ test('the light path: what each level leaves out, and all of it comes back', () 
   lp.setTier('balanced');
   assert.equal(p.fx, TIER_FX.balanced);
   lp.set(LIGHT.draw);
-  assert.deepEqual([w.d, p.halfRate, p.fx, tuning.solveSlice], ['low', false, TIER_FX.performance, 1500]);
+  assert.deepEqual([w.d, p.halfRate, p.fx, tuning.solveSlice], [1, false, TIER_FX.performance, 1500]);
   lp.set(LIGHT.work);
-  assert.deepEqual([w.d, p.halfRate, tuning.predictSlice, tuning.solveSlice], ['low', true, 20, 750]);
+  assert.deepEqual([w.d, p.halfRate, tuning.predictSlice, tuning.solveSlice], [2, true, 20, 750]);
   lp.setTier('quality');
   assert.equal(p.fx, TIER_FX.performance, 'a tier change does not bring the extras back');
   lp.set(LIGHT.off);
-  assert.deepEqual([w.d, p.halfRate, p.fx, tuning.predictSlice, tuning.solveSlice], ['high', false, TIER_FX.quality, 40, 1500]);
+  assert.deepEqual([w.d, p.halfRate, p.fx, tuning.predictSlice, tuning.solveSlice], [0, false, TIER_FX.quality, 40, 1500]);
 });
 
 test('the presenter\'s half rate: officials and the far body only, with the whole time; never a stroke or a held ball', () => {
@@ -248,7 +248,7 @@ test('the ground\'s shaders: short, the light one with three textures, both prep
   assert.equal((light.match(/texture2D\(/g) || []).length, 3);
   assert.ok(!/textureGrad|textureLod|texture2DLod/.test(frag));
   const world = fs.readFileSync(new URL('../src/world/world.js', import.meta.url), 'utf8');
-  assert.match(world, /warmObjects: quality === 'low' \? \[glow\.mesh\] : \[glow\.mesh, court\.light, crowd\.nearLight\]/);
+  assert.match(world, /warmObjects: quality === 'low' \? \[glow\.mesh\] : \[glow\.mesh, court\.light, \.\.\.crowd\.hidden\]/);
 });
 
 // ---- the point's end ---------------------------------------------------------

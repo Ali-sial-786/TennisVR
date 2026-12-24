@@ -224,10 +224,10 @@ export function athleticPose(p, ctx) {
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
   const os = -ctx.armSwing * (1 + (RUN_ARMS.swing - 1) * run);
-  const fwd = os > 0 ? os : 0;
+  const fwd = 0.5 * (os + Math.sqrt(os * os + 0.04)) - 0.1; // (max(0, os) without its corner)
   ARGS[0] = -0.25 + 0.07 * fwd * run;
   ARGS[1] = -0.3 + 0.06 * Math.abs(os) + 0.09 * fwd * run;
-  ARGS[2] = 0.12 + (0.22 + 0.09 * run) * os;
+  ARGS[2] = 0.12 + (0.22 + 0.07 * run) * os;
   ARGS[3] = 0.15;
   ARGS[4] = 0.5 + 0.3 * os;
   ARGS[5] = 0.8;

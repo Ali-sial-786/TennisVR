@@ -623,6 +623,7 @@ export class PlayerBody {
     // --- layers
     const B = this.base;
     B.strokeOn = this.strokeOn;
+    B.closing = (this.strokeOn ? L.tau > 0 : this.relT >= 0) && L.def !== null && !L.def.isJump;
     B.slideW = this.slideW;
     B.slideOn = this.slideOn;
     B.ballInHand = !!pose.ballInHand;

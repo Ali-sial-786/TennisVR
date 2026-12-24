@@ -1385,6 +1385,7 @@ export class BaseLayer {
     this.action = 'idle';
     // idle life between points (see updateIdle)
     this.strokeOn = false; // set by the owner each frame
+    this.closing = false; // (likewise: a ball just hit, no jump)
     this.ballInHand = false;
     this.bounces = 3; // the serve routine's bounces (set by the owner from pose.bounces)
     this.slideW = 0; // clay slide: weight of its low, braced posture (set by the owner each frame) ...
@@ -1992,7 +1993,7 @@ export class BaseLayer {
     r.auto = 1;
     r.tol = 0.09;
     r.yawTol = 32 * DEG;
-    r.maxStance = 0.86;
+    r.maxStance = this.closing ? 0.86 : 1.0; // (after a ball met wide the feet come in)
     if (mode === 'serveReady') {
       const s = SERVE_STANCE;
       const r0 = r.rest[0];

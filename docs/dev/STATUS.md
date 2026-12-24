@@ -2347,6 +2347,17 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
     the swing starts with that speed (`flow`, under 1). The planned shaft of a serve turns at most `PHI_RATE` a second.
   - Return blocked back (`postBlock`, `CHIP_*`): short take-back, 11 m/s at the hit, back by ~0.35 s; only a return under
     power 0.6. The brain shows the shot ~0.24 s before the hit, so the compact take-back is chosen by taste beforehand.
+- **Round for 9 out of 10** (tests: `swingSpeed.test.js`, last one; the grids in `polish2Characters.test.js`):
+  - Longer forward swing: the keys before the hit lay the racket well back, hips first; `handle` is how far `swingPath` leaves along the
+    take-back's direction. `TURN_MAX`: a handle of more than half a turn goes round the other way (the head reversed in one frame).
+    The finishes' keys at 0.05 to 0.66 s are fitted by search on speed left, extension, arm length, elbow flicks and distance to head, neck
+    and shirt together: change one by hand only with all of the grids at hand. In the forehand the shaft must not point back at 0.45-0.66 s
+    (the release would draw the racket through the neck).
+  - Trunk: `INTO` / `FOLLOW` (lean into the ball, spine and head late), `LEAN_LOW` caps a low ball's pitch, `LEAN_RATE` limits how fast a
+    corrected contact may move it; the shoulder reaches (`adapt.reach`).
+  - Feet: `BaseLayer.closing` (a ball just hit) brings the stance in after a block or a wide ball; not on the run to a smash.
+  - Waiting: weight on one hip, feet apart and turned out, brow wipe added to `HABIT`. Run: the free arm swings more than the racket's.
+  - Your hand (hands.js): knuckles, tendons, creases, nails and gaps are vertices and vertex shading; `SKIN_LIGHT` is one light for hand and forearm.
 
 ## Polish pass 2: feel and sound
 

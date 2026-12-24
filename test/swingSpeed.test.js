@@ -137,8 +137,58 @@ test('match strokes: the racket head comes in over a tenth of a second and goes 
     assert.ok(med(done.map((c) => c.reach), 0.9) < 1.03, `the racket out of the hand's reach: ${med(done.map((c) => c.reach), 0.9).toFixed(2)} arm lengths`);
     for (const type of ['forehand', 'backhand']) {
       const b = med(done.filter((c) => c.type === type).map((c) => c.before));
-      assert.ok(b > 3.8, `${handed} ${type}: ${b.toFixed(1)} m/s a tenth of a second before the hit`);
+      assert.ok(b > 7, `${handed} ${type}: ${b.toFixed(1)} m/s a tenth of a second before the hit`);
     }
     body.dispose();
+  }
+});
+
+test('a groundstroke is one long swing: lag, extension, the racket still fast past the ball, and no reversal where the take-back becomes the swing', () => {
+  const p0 = new THREE.Vector3();
+  const p1 = new THREE.Vector3();
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  for (const handed of ['right', 'left']) {
+    for (const [type, finish] of [['forehand', 0], ['forehand', 1], ['forehand', 2], ['backhand', -1]]) {
+      for (const y of [0.7, 1, 1.3]) {
+        const body = new PlayerBody({ handed });
+        body.stroke.finishHeld = finish;
+        const p = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0, lookAt: new THREE.Vector3(0, 1, 12), action: 'ready', stroke: null, splitStep: null, ballInHand: false };
+        for (let i = 0; i < 40; i++) body.update(DT, p);
+        p.stroke = { type, contactPoint: contactPointFor(type, p.position, 0, handed, y), t: 0, swingDir: new THREE.Vector3(0, 0.12, 1).normalize(), topspin: 0.6, power: 0.8 };
+        const v = [];
+        let turn = 0;
+        let hit = 0;
+        let ahead = 0;
+        let path = 0;
+        for (let i = Math.round(strokeStart(type) / DT); i * DT < 0.2; i++) {
+          p.stroke.t = i * DT;
+          body.update(DT, p);
+          head(body, p1);
+          v1.subVectors(p1, p0).multiplyScalar(HZ);
+          const t = i * DT;
+          // (the change of the head's velocity from one frame to the next, before the arm whips through)
+          if (t > -0.3 && t < -0.12) turn = Math.max(turn, v1.distanceTo(v0));
+          if (t > -0.25 && t <= 0) path += v1.length() * DT;
+          if (i === 0) hit = p1.z;
+          if (i >= 0) {
+            v[i] = v1.length();
+            ahead = Math.max(ahead, p1.z - hit);
+          }
+          v0.copy(v1);
+          p0.copy(p1);
+        }
+        const share = (t) => v[Math.round(t * HZ)] / v[0];
+        const id = `${handed} ${type}${finish >= 0 ? ` finish ${finish}` : ''} y ${y}`;
+        if (process.env.SWING_STATS) console.log(id, 'turn', turn.toFixed(2), 'path', path.toFixed(2), 'ahead', ahead.toFixed(2), share(0.05).toFixed(2), share(0.1).toFixed(2));
+        else {
+          assert.ok(turn < 2, `${id}: the racket jerks by ${turn.toFixed(1)} m/s in a frame of the take-back`);
+          assert.ok(path > 1.9, `${id}: ${path.toFixed(2)} m of forward swing`);
+          assert.ok(ahead > 0.4, `${id}: goes ${ahead.toFixed(2)} m on through the ball`);
+          assert.ok(share(0.05) > 0.61 && share(0.1) > 0.36, `${id}: ${(100 * share(0.05)).toFixed(0)} % and ${(100 * share(0.1)).toFixed(0)} % of the speed left 0.05 and 0.1 s after the hit`);
+        }
+        body.dispose();
+      }
+    }
   }
 });

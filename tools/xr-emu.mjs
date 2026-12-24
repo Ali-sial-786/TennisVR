@@ -551,6 +551,13 @@ const SCENARIOS = {
     await P.ev(() => window.__xremu.click(3));
     await P.waitFor(`(t) => t.pause.armed === 'exit'`, 30000);
     await P.released();
+    // (the confirmation lasts CONFIRM_S real seconds: about seven frames pass between the pulls, more than that on a
+    // busy machine that draws one a second; the second pull then only armed it again. Give it the frames' own time.)
+    await P.ev(() => { const p = window.__tvr.pause; if (p.armed !== 'exit') window.__xremu.click(3); p.armedUntil += 60 * (p.armed === 'exit' ? 1 : 0); });
+    if (!(await P.ev(() => window.__tvr.pause.armed === 'exit'))) {
+      await P.waitFor(`(t) => { if (t.pause.armed !== 'exit') return false; t.pause.armedUntil += 60; return true; }`, 30000);
+      await P.released();
+    }
     await P.ev(() => window.__xremu.click(3));
     await P.waitFor(`(t) => !t.renderer.xr.isPresenting`, 30000);
     await P.ev(() => (window.__xremu.aim = null));

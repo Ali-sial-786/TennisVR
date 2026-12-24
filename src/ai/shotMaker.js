@@ -69,9 +69,13 @@ export function makeSituation() {
     oppIn: 0, // m/s the opponent is moving toward the net
     approach: false, // the player decided to come in behind this ball
     rushing: false, // the player is on its way to the net
+    underspun: false, // a lob off a slice has backspin (SLICE_LOB)
     feeding: false, // the Beginner feeding a human who plays with help (profiles.js FEEDING)
   };
 }
+
+// A lob off a slice is underspun: this x the topspin lob's spin (against a person: aiPlayer.js setVsPerson).
+const SLICE_LOB = -0.35;
 
 // Which profile shot table a stroke uses.
 export function shotKey(stroke, kind) {
@@ -213,6 +217,7 @@ export function chooseIntent(s, intent) {
   const tab = prof.shots[key];
   let speedK = drawPair(rng, tab.speed);
   let spinR = drawPair(rng, tab.spin);
+  if (kind === 'lob' && stroke === 'slice' && s.underspun) spinR *= SLICE_LOB;
   intent.meanSpeed = mps(tab.speed[0]);
   let dirs = prof.dirs;
   let depth = uniformPair(rng, prof.depth);

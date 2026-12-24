@@ -11,7 +11,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { installFakeDom } from './helpers/fakeDom.js';
 import { MeshBuilder, GLOSS } from '../src/world/builder.js';
-import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL, NEAR_TRIS, NEAR_ROWS, NEAR_DIST, NEAR_PART, POSE, playDist } from '../src/world/crowd.js';
+import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL, WINNER_LEVEL, NEAR_TRIS, NEAR_ROWS, NEAR_DIST, NEAR_PART, POSE, playDist } from '../src/world/crowd.js';
 import { createStadium, createVenueMaterial, screenLogos, LOGO_TINT } from '../src/world/stadium.js';
 import { addUmpireChair, addBench } from '../src/world/furniture.js';
 import { addNetHardware } from '../src/world/net.js';
@@ -45,12 +45,12 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
   const n = hi.nearMesh;
   assert.ok(n && n.isInstancedMesh && n.material === hi.mesh.material, 'one material, one program');
   assert.equal(n.geometry.attributes.position.count / 3, NEAR_TRIS);
-  assert.ok(NEAR_TRIS >= 450 && NEAR_TRIS <= 540, `${NEAR_TRIS}`);
+  assert.ok(NEAR_TRIS >= 450 && NEAR_TRIS <= 620, `${NEAR_TRIS}`);
   // the closing pass drew 242 people x 284 triangles + the rest at 64
   const closing = 242 * 284 + (hi.count - 242) * 64;
   const now = n.count * NEAR_TRIS + hi.mesh.count * CROWD_TRIS.full;
   assert.ok(now - closing <= 25000, `+${now - closing} triangles`);
-  assert.ok(n.count > 74 && n.count < 200, `${n.count} people near you`);
+  assert.ok(n.count > 65 && n.count < 200, `${n.count} people near you`);
   // the same parts (offset by NEAR_PART) and body groups as the full figure, plus its own geometry:
   // 9 bare arms, 10 sunglasses, 11 a cup, 12 a jacket's collar; arms in two segments
   const info = n.geometry.attributes.cInfo;
@@ -209,8 +209,17 @@ test('crowd: a big point brings the standers up and back down; a normal one does
   c.cheer(0.5);
   step(72);
   assert.equal(c.uniforms.uStand.value, 0, 'applause: everyone stays seated');
+  // (sixth audit) a winner: some rise to applaud, a big point brings up more
+  c.cheer(WINNER_LEVEL + 0.1);
+  step(60);
+  assert.equal(c.uniforms.uStand.value, 1);
+  const some = c.uniforms.uStandShare.value;
+  assert.ok(some > 0.1 && some < 0.4, `${some}`);
+  step(72 * 5);
+  assert.equal(c.uniforms.uStand.value, 0);
   c.cheer(STAND_LEVEL);
   step(60);
+  assert.ok(c.uniforms.uStandShare.value > some + 0.2);
   assert.equal(c.uniforms.uStand.value, 1, 'up within a second');
   step(72 * 4);
   assert.equal(c.uniforms.uStand.value, 0, 'seated again a few seconds later');

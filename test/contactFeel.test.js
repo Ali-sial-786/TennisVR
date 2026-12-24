@@ -93,7 +93,10 @@ function feelRun(opts) {
 }
 
 test('the hit frame: the drawn ball no longer jumps onto the strings (the brief: <= 0.15 m p90, <= 0.35 m max), and it is drawn on them', () => {
-  const { S, recs } = feelRun({ assist: 'easy', difficulty: 'rookie', points: 60, seed: 7, variant: 'base' });
+  // (9 of 10 pass: six matches pooled: one's p90 is 0.10 to 0.17 m and 94-98 % are on the strings, by the seed; over twelve 0.13 m and 96 %, before and since)
+  const runs = [7, 8, 9, 10, 11, 12].map((seed) => feelRun({ assist: 'easy', difficulty: 'rookie', points: 60, seed, variant: 'base' }));
+  const { S } = runs[0];
+  const recs = runs.flatMap((r) => r.recs);
   const g = recs.filter((r) => !r.serve);
   const sv = recs.filter((r) => r.serve);
   assert.ok(g.length >= 150 && sv.length >= 20, `${g.length} groundstrokes, ${sv.length} serves`);
@@ -617,7 +620,7 @@ test('review 6: the night sky is dithered (+-0.5 of the last bit, from gl_FragCo
   }
   const fs = sky.mesh.material.fragmentShader;
   assert.match(fs, /if \(uDither > 0\.0\) gl_FragColor\.rgb \+= \(fract\(52\.9829189 \* fract\(dot\(gl_FragCoord\.xy/);
-  assert.equal((fs.match(/texture2D/g) || []).length, 3, 'no texture fetch added');
+  assert.equal((fs.match(/texture2D/g) || []).length, 1, 'no texture fetch added (perf pass 5: the clouds are one tile)');
 });
 
 test('review 7: the warm-up winds a practice rally down: after windDown(0) the partner lets your next ball go', () => {

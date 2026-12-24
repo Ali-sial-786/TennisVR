@@ -38,15 +38,25 @@
 //                signals and the run end inside the pause after a point,
 //                the umpire looks up while the server gets ready) and held.
 //
+//   the stance   (sixth audit: they held one pose for five seconds and more) under all of it, each in their own
+//                time: a slow shift of weight, a turn of the body, held a while, back again; the line judges
+//                lean in while the server gets ready and look along their line, not at the ball, for the serve
+//                and whenever the ball comes near it; the photographers hold the camera at the eye through a
+//                point and let it down between points, one after the other. During the serve's motion the
+//                stance is held as it is: nothing moves.
+//
 // Rig indices (figures.js `rig`): 0 the umpire, 1-8 the line judges
-// (layout.js LINE_CHAIRS order), 9-16 the ball kids (BALL_KIDS order).
+// (layout.js LINE_CHAIRS order), 9-16 the ball kids (BALL_KIDS order),
+// 17-19 the photographers, 20 the steward by the tunnel.
 import { COURT } from '../core/constants.js';
 import { hypot2 } from '../physics/hypot.js';
-import { LINE_CHAIRS, BALL_KIDS, SUN_DIR } from './layout.js';
+import { LINE_CHAIRS, BALL_KIDS, PHOTOGRAPHERS, SUN_DIR } from './layout.js';
 import { courtSun, SHADOW_LEVEL } from './sunlight.js';
 import { kneelPose, standingPose, legAngles } from './figures.js';
 
-export const RIG = Object.freeze({ umpire: 0, judge0: 1, kid0: 1 + LINE_CHAIRS.length, count: 1 + LINE_CHAIRS.length + BALL_KIDS.length });
+const PHOTO0 = 1 + LINE_CHAIRS.length + BALL_KIDS.length;
+const TAU = Math.PI * 2;
+export const RIG = Object.freeze({ umpire: 0, judge0: 1, kid0: 1 + LINE_CHAIRS.length, photo0: PHOTO0, steward: PHOTO0 + PHOTOGRAPHERS.length, count: PHOTO0 + PHOTOGRAPHERS.length + 1 });
 
 export const OFFICIALS = Object.freeze({
   lean: Object.freeze({ max: 0.32, near: 2.5, far: 8, tau: 0.22 }), // rad; m from the watched corner (full / none); s
@@ -62,13 +72,28 @@ export const OFFICIALS = Object.freeze({
   fetch: Object.freeze({ net: 1.9, far: 14.2, near: 15.2, slowNet: 4, slowBack: 2.8, reach: 0.3 }),
 });
 
+// The stance: lean and turn (rad) of the weight shifts, per role; their slowest period (s); how far a judge leans in
+// for the serve; how far a photographer's arms come down with the camera and the head after it (rad)
+export const STANCE = Object.freeze({
+  lean: Object.freeze({ umpire: 0.06, judge: 0.085, kid: 0.07, photo: 0.045, steward: 0.075 }),
+  turn: Object.freeze({ umpire: 0.06, judge: 0.13, kid: 0.17, photo: 0.08, steward: 0.3 }),
+  period: 7.5,
+  serve: 0.2,
+  camera: Object.freeze({ down: 0.95, pitch: 0.34, tau: 0.16, after: 0.7, apart: 0.55 }),
+});
+// A weight shift: from one side to the other and held there (-1..1, a sine with flat tops).
+const shift = (a) => {
+  const s = Math.sin(a);
+  return (1.35 * s) / (0.35 + Math.abs(s));
+};
+
 const N = RIG.count;
 
 // The venue material's rig uniforms (stadium.js createVenueMaterial): per
 // rigged figure, uRigC (its hip in the world, its yaw: set once the venue is
 // built), uRigP (lean, head pitch, rise, turn: rad, rad, m, rad), uRigA
 // (arm 0 raised forward, arm 0 swung out, the same for arm 1: rad), uRigT
-// (dx, dz: m, the figure carried along the court; w: how much more or less
+// (dx, dz: m, the figure carried along the court; z: where the head is held, headHold; w: how much more or less
 // day sun it has there than at its post), uRigL (each leg's thigh about the
 // hip and shin about the knee, rad from the pose's rest).
 // Each is a flat Float32Array of N vec4s (three uploads a flat array as it
@@ -101,6 +126,17 @@ function outArm(chair) {
   return lx > 0 ? 0 : 1; // the middle on its +x side: the arm on -x points away
 }
 const OUT_ARM = LINE_CHAIRS.map(outArm);
+// where along its line each judge looks, from the way its chair faces (rad)
+const LINE_YAW = LINE_CHAIRS.map((c, j) => {
+  const a = Math.atan2(WATCH[j].x - c.x, WATCH[j].z - c.z) - c.yaw;
+  return Math.max(-1.1, Math.min(1.1, Math.atan2(Math.sin(a), Math.cos(a))));
+});
+const ROLE = Array.from({ length: N }, (_, r) => (r === RIG.umpire ? 'umpire' : r < RIG.kid0 ? 'judge' : r < RIG.photo0 ? 'kid' : r < RIG.steward ? 'photo' : 'steward'));
+const SWAY_LEAN = Float64Array.from(ROLE, (k) => STANCE.lean[k]);
+const SWAY_TURN = Float64Array.from(ROLE, (k) => STANCE.turn[k]);
+// uRigT.z: 0 the head follows the play; else 100 x how much of it is held (0..1, whole steps) + where, from the
+// figure's own front (rad / 2 pi + 0.5) (stadium.js headTurn)
+const headHold = (w, yaw) => (w < 0.005 ? 0 : Math.round(w * 100) + Math.min(0.99, Math.max(0.01, yaw / TAU + 0.5)));
 
 // a ball kid: which way its pose faces, how high its hip is, its lean and its legs' angles at rest
 const POSES = { kneel: kneelPose(), stand: standingPose({ hands: 'behind', spread: 0.13 }) }; // (as stadium.js poses them)
@@ -114,7 +150,6 @@ const sunAt = (x, z) => (1 - SHADOW_LEVEL) * courtSun(x - SUN_DIR.x * CHEST, z -
 let KID_SUN = null; // (at each post: made with the officials, at load)
 const kidSun = (i, dx, dz) => sunAt(BALL_KIDS[i].x + dx, BALL_KIDS[i].z + dz) - KID_SUN[i];
 const KID_SCALE = 0.86;
-const TAU = Math.PI * 2;
 const wrap = (a) => a - TAU * Math.floor((a + Math.PI) / TAU);
 
 export class OfficialsLife {
@@ -162,6 +197,15 @@ export class OfficialsLife {
     this.still = false; // the serve: everyone still
     this.statues = false; // (world.js setOfficialsStatic: the shader without the rig)
     this.moving = false; // anything off its rest this frame (tests)
+    // the stance (over the state above, _stance): lean, turn, how much of the head is held to the line or the camera,
+    // the camera down (0 at the eye .. 1)
+    this.sLean = new Float32Array(N);
+    this.sTurn = new Float32Array(N);
+    this.held = new Float32Array(N);
+    this.camera = new Float32Array(PHOTOGRAPHERS.length);
+    this.stanceT = 0;
+    this.ready = 0; // the judges set for the serve, 0..1
+    this.quietT = 0; // s since the point ended
   }
 
   // Each frame, before the presenter consumes the game's events.
@@ -249,11 +293,55 @@ export class OfficialsLife {
     this.pitch[RIG.umpire] += ((between ? U.tablet : 0) - this.pitch[RIG.umpire]) * ku;
     this.lean[RIG.umpire] += ((between ? 0 : U.lean) - this.lean[RIG.umpire]) * ku;
     // the ball kids: a run, and small movements between points
+    this._stance(dt, state, ball);
     if (this.watch) this._planRun(game);
     this._run(dt, game);
     this._idle(dt, state);
     this._back(dt);
     this._write();
+  }
+
+  // The slow movements under everything else (not during the serve's motion: update returns before it).
+  _stance(dt, state, ball) {
+    if (!(dt > 0)) return;
+    this.stanceT += dt;
+    const t = (this.stanceT * TAU) / STANCE.period;
+    const live = state === 'live';
+    const between = state === 'pointOver' || state === 'matchOver' || state === 'drillOver';
+    this.quietT = between ? this.quietT + dt : 0;
+    const k = 1 - Math.exp(-dt / 0.45);
+    // set for the serve; in the rally half of it (leaning in is then the ball's, above)
+    this.ready += ((state === 'ready' ? 1 : live ? 0.35 : 0) - this.ready) * k;
+    const calm = live ? 0.55 : 1; // (behind a ball in play: smaller)
+    for (let r = 0; r < N; r++) {
+      const a = t * (0.72 + 0.083 * ((r * 5) % 7)) + r * 2.4;
+      let lean = SWAY_LEAN[r] * calm * shift(a);
+      let turn = SWAY_TURN[r] * calm * shift(0.61 * a + 1.3 * r);
+      if (r >= RIG.judge0 && r < RIG.kid0) {
+        lean = lean * (1 - 0.7 * this.ready) + STANCE.serve * this.ready;
+        turn *= 1 - this.ready;
+        // the head: along the line for the serve and with the ball near it
+        const j = r - RIG.judge0;
+        let w = state === 'ready' ? 1 : 0;
+        if (live && ball) {
+          const d = hypot2(ball.x - WATCH[j].x, ball.z - WATCH[j].z);
+          w = d < 3 ? 1 : d < 5.5 ? (5.5 - d) / 2.5 : 0;
+        }
+        this.held[r] += (w - this.held[r]) * (1 - Math.exp(-dt / 0.12));
+      } else if (r >= RIG.photo0 && r < RIG.steward) {
+        // down some time after the point, each in turn, up again as the next one is about to be served; one of them
+        // keeps shooting (another every point or so)
+        const C = STANCE.camera;
+        const i = r - RIG.photo0;
+        const down = between && i !== Math.floor(this.stanceT / 11) % PHOTOGRAPHERS.length && this.quietT > C.after + i * C.apart ? 1 : 0;
+        this.camera[i] += (down - this.camera[i]) * (1 - Math.exp(-dt / C.tau));
+        this.held[r] = 1 - this.camera[i];
+      }
+      if (r >= RIG.kid0 && (r === RIG.kid0 + this.runKid || r === RIG.kid0 + this.backKid)) lean = turn = 0;
+      // (eased: a kid back from a run, a new state)
+      this.sLean[r] += (lean - this.sLean[r]) * k;
+      this.sTurn[r] += (turn - this.sTurn[r]) * k;
+    }
   }
 
   // a close call: the judge nearest the mark signals the call the game made
@@ -534,17 +622,30 @@ export class OfficialsLife {
     let moving = false;
     for (let r = 0; r < N; r++) {
       const o = r * 4;
-      P[o] = this.lean[r];
+      P[o] = this.lean[r] + this.sLean[r];
       P[o + 1] = this.pitch[r];
       P[o + 2] = this.rise[r];
-      P[o + 3] = this.yaw[r];
+      P[o + 3] = this.yaw[r] + this.sTurn[r];
       A[o] = this.arms[o];
       A[o + 1] = this.arms[o + 1];
       A[o + 2] = this.arms[o + 2];
       A[o + 3] = this.arms[o + 3];
       T[o] = this.dx[r];
       T[o + 1] = this.dz[r];
-      T[o + 3] = r >= RIG.kid0 && (this.dx[r] !== 0 || this.dz[r] !== 0) ? kidSun(r - RIG.kid0, this.dx[r], this.dz[r]) : 0;
+      if (r >= RIG.judge0 && r < RIG.kid0) {
+        T[o + 2] = headHold(this.held[r], LINE_YAW[r - RIG.judge0]);
+        // (the hands stay on the knees as the body leans over them; an arm that signals has let go)
+        if (A[o] === 0 && A[o + 1] === 0) A[o] = P[o];
+        if (A[o + 2] === 0 && A[o + 3] === 0) A[o + 2] = P[o];
+      } else T[o + 2] = 0;
+      if (r >= RIG.photo0 && r < RIG.steward) {
+        const c = this.camera[r - RIG.photo0];
+        A[o] -= STANCE.camera.down * c;
+        A[o + 2] -= STANCE.camera.down * c;
+        P[o + 1] += STANCE.camera.pitch * c;
+        T[o + 2] = headHold(this.held[r], 0);
+      }
+      T[o + 3] = r >= RIG.kid0 && r < RIG.photo0 && (this.dx[r] !== 0 || this.dz[r] !== 0) ? kidSun(r - RIG.kid0, this.dx[r], this.dz[r]) : 0;
       G[o] = this.legs[o];
       G[o + 1] = this.legs[o + 1];
       G[o + 2] = this.legs[o + 2];
@@ -560,6 +661,11 @@ export class OfficialsLife {
     if (this.backKid >= 0) this._clearKid(this.backKid);
     this.backKid = -1;
     this.ballTaken = false;
+    this.sLean.fill(0);
+    this.sTurn.fill(0);
+    this.held.fill(0);
+    this.camera.fill(0);
+    this.ready = 0;
     this._write();
   }
 }

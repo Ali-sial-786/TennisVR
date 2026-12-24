@@ -590,7 +590,7 @@ export function addFigure(b, f) {
   const elbowPoles = f.elbowPoles || [V(-0.3, -0.2, -1), V(0.3, -0.2, -1)];
 
   const hipW = toWorld(hip);
-  if (rig >= 0 && f.onRig) f.onRig(rig, hipW, f.yaw || 0);
+  if (rig >= 0 && f.onRig) f.onRig(rig, hipW, f.yaw || 0, [toWorld(shoulderL), toWorld(shoulderR)]);
   // the head turns toward the play in the venue shader (unless f.look is false: photographers and
   // camera operators keep their eye on the viewfinder): aMove carries the head's centre and its rest
   // yaw (stadium.js createVenueMaterial); a rigged head's w also its rig: -(10 (rig + 1) + 2 + rest yaw + pi)

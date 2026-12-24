@@ -36,12 +36,13 @@ import {
 } from './layout.js';
 import { SIDES, sunFactor, underRoof, SHADOW_LEVEL } from './sunlight.js';
 import { REGION, uvRect, uvSub, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect, ATLAS } from './branding.js';
-import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
+import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT, RIG_PART_BASE } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
 import { HEAD_R } from './people.js';
 import { TOD_GLSL } from './timeOfDay.js';
 import { RIG, rigUniforms } from './officials.js';
+import { addCrown, crownOf } from './crowns.js';
 import { addUmpireChair, addBench, addLineChair } from './furniture.js';
 
 const COL = {
@@ -228,7 +229,7 @@ export const WALL_LIGHT = Object.freeze({
 });
 // (Last pass) the walls beside and behind you up their height: x low at the foot .. top at the top, and the
 // court's own colour thrown up at the foot, `bounce` of the light there, down to 1/e in `reach` m
-export const WALL_RISE = Object.freeze({ low: 0.8, top: 1.07, bounce: 0.75, reach: 0.75 });
+export const WALL_RISE = Object.freeze({ low: 0.8, top: 1.07, bounce: 0.75, reach: 0.75, far: 0.28, farReach: 0.35, farDim: 1.25 });
 const SUN_INK = [0.85, 1.0, 1.42]; // by day the left wall's lettering is in the warm sun: white to an adapted eye
 export const WALL_FADE = Object.freeze({ from: 0, to: -WALL.z, end: 0.25, cuts: [0, -4.5, -9, -13.5] });
 const wallFade = (z) => {
@@ -286,14 +287,15 @@ function createWindscreens(quality, atlas) {
   SIDES.forEach((s, si) => {
     const logos = screenLogos(si);
     const gap = tunnelGap(si);
-    const cuts = new Set([-s.H, s.H]);
+    const over = s.long ? 0 : 0.03; // (the end walls run on behind the side walls: their shared edge showed bright pixels)
+    const cuts = new Set([-s.H - over, s.H + over]);
     if (s.long) for (const z of WALL_FADE.cuts) cuts.add(s.t[1] * z); // (columns for the fade toward the far end)
     for (const l of logos) cuts.add(l.a0).add(l.a1);
     if (gap) cuts.add(gap.a0).add(gap.a1);
     const xs = [...cuts].sort((a, b) => a - b);
     // one set of rows for the whole side, so every column shares its neighbours' vertices (a board
     // beside plain fabric left T-junctions: a dotted line of bright pixels up the wall)
-    const rows = [...new Set([0, 0.35, H, ...logos.flatMap((l) => [l.y0, l.y1])])].sort((a, b) => a - b);
+    const rows = [...new Set([0, 0.35, 0.9, H, ...logos.flatMap((l) => [l.y0, l.y1])])].sort((a, b) => a - b);
     for (let i = 0; i < xs.length - 1; i++) {
       const a = xs[i];
       const b = xs[i + 1];
@@ -412,10 +414,12 @@ function createWindscreens(quality, atlas) {
       const board = lit[i + 1] === 1;
       const y = pos[i + 1];
       const rise = side === 3 ? 1 : R.low + ((R.top - R.low) * y) / H;
-      const foot = side === 3 ? 0 : R.bounce * Math.exp(-y / R.reach) * f;
+      // (sixth audit: the far wall too, low and short, and only its colour, no lighter:
+      // it is what a ball at the far end is seen against)
+      const foot = side === 3 ? R.far * Math.exp(-y / R.farReach) : R.bounce * Math.exp(-y / R.reach) * f;
       for (let c = 0; c < 3; c++) {
         const ink = side === 1 && L.warm ? 1 : ((L.ink[c] * lum) / Math.max(1e-3, amb[c])) * (side === 1 && time === 'day' ? SUN_INK[c] : 1); // (golden hour's left wall faces the sun: warm already)
-        const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]) * (rise + foot * court[c]);
+        const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]) * (rise + foot * (side === 3 ? court[c] - R.farDim : court[c]));
         C[i + c] = ao0[i + c] * k;
         // (light lettering keeps its own light, whatever the fabric's: the lift is for the dark dye)
         T[i + c] = tint0[i + c] > 0 && !board ? (tint0[i + c] * L.letter[side] * ink) / k : tint0[i + c];
@@ -500,7 +504,7 @@ function addStands(b, seats, rng) {
           b.quad(P(s, am, dm, ym), P(s, bm, dm, ym), P(s, clampAlong(s, g.hi, d1), d1, ym), P(s, clampAlong(s, g.lo, d1), d1, ym), shade(dark ? SIGHT.aisle : COL.aisle, k1));
           b.quad(P(s, am, dm, y), P(s, bm, dm, y), P(s, bm, dm, ym), P(s, am, dm, ym), shade(dark ? SIGHT.step : 0x7d7973, k0));
           const nz = P(s, g.centre, d0 + 0.02, y + 0.005);
-          b.box(nz.x, nz.y, nz.z, 2 * STANDS.aisleHalf, 0.012, 0.05, dark ? SIGHT.nosing : 0xd8c56a, { rotY: rot });
+          b.box(nz.x, nz.y, nz.z, 2 * STANDS.aisleHalf, 0.012, 0.05, dark ? SIGHT.nosing : 0xd8c56a, { rotY: rot, skip: [0, 1, 3, 5] });
           return;
         }
         // seat run: cushion block + backrest, stopping short of the mitre
@@ -515,7 +519,7 @@ function addStands(b, seats, rng) {
         const mid = lo + len / 2;
         const cs = P(s, mid, d0 + 0.6, y + 0.21);
         const sk = dark ? SIGHT.seat : 1;
-        b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, shade(ACC.seat, k0 * sk), { rotY: rot, aoBottom: 0.4, aoHeight: y + 0.42, ...acc, sunPerVertex: true, skip: rowOfSeats ? [3, 4] : [3] });
+        b.box(cs.x, cs.y, cs.z, len, 0.42, 0.4, shade(ACC.seat, k0 * sk), { rotY: rot, aoBottom: 0.4, aoHeight: y + 0.42, ...acc, sunPerVertex: true, skip: rowOfSeats ? [3, 4, 5] : [3] });
         const cb = P(s, mid, d0 + 0.79, y + 0.62);
         b.box(cb.x, cb.y, cb.z, len, 0.42, 0.05, shade(ACC.seatBack, k1 * sk), { rotY: rot, ...acc, sunPerVertex: true, skip: rowOfSeats ? [3, 4, 5] : [3, 5] });
         if (rowOfSeats) {
@@ -542,10 +546,9 @@ function addStands(b, seats, rng) {
     }
     addVomitories(b, s, si);
     addAisleRails(b, s);
-    addRoof(b, s, si, rng);
+    for (let k = 0; k < (s.long ? 6 : 3); k++) rng(); // (the roof is the surface's own, crowns.js; the seats after it stay who they were)
     addWall(b, s, si);
   });
-  if (b.lod !== 'low') addSkyline(b); // (polish pass 2; the light venue: none)
 }
 
 // Stair tunnels into the long stands: a pit cut through rows 2-4 with a
@@ -678,110 +681,6 @@ function concourse(b, s, rng, { aB0, aB1, yB0, yB1, dB, farEnd, rot }) {
   b.quad(P(s, aB0, dB, y), P(s, aB1, dB, y), P(s, aB1, dB, yB1 + ROOF.thick), P(s, aB0, dB, yB0 + ROOF.thick), shade(0x78818a, f), shade(0x565e67, f), { sun: BOUNCE.concourse });
 }
 
-// (polish pass 2) The city beyond the far end: towers 135-150 m out whose tops
-// stand over the far roof (12-20 degrees up from the baseline), as geometry in
-// the venue's mesh, pale with the air between; their sides and the sun shade
-// them at every session, and their window bands glow faintly at night (the
-// lamps' level). Nothing is computed for them per pixel of the sky.
-const SKYLINE_SIDE = Object.freeze({ sun: Object.freeze([1.22, 1.06, 0.86]), shade: Object.freeze([0.7, 0.76, 0.88]) });
-const mul = (c, k) => new THREE.Color(c.r * k[0], c.g * k[1], c.b * k[2]);
-function addSkyline(b) {
-  const rng = makeRng(612);
-  const win = makeRng(613); // (the windows: a stream of their own)
-  const flat = { sun: 1 };
-  let az = -1.12;
-  while (az < 0.95) {
-    const w = 4.5 + rng() * 6;
-    const r = 134 + rng() * 14;
-    const tall = rng();
-    const edge = Math.min(1, Math.min(az + 1.3, 1.15 - az) / 0.5);
-    const h = 26 + (8 + 34 * tall * tall * tall) * edge;
-    const x = Math.sin(az) * r;
-    const z = -Math.cos(az) * r;
-    const yaw = -az - 0.34 + (rng() - 0.5) * 0.3; // (second audit: a corner toward you, its lit side to the sun's right: two tones, not one flat face)
-    const co = Math.cos(yaw);
-    const si = Math.sin(yaw);
-    const tone = 0.86 + rng() * 0.2;
-    const col = shade(rng() < 0.3 ? 0xb9b4b0 : 0x9fb0c2, tone);
-    const low = shade(0xb8c6d4, tone);
-    const face = (lx0, lx1, lz, y0, y1, c0, c1, o) => {
-      const at = (lx, y) => V3(x + lx * co + lz * si, y, z - lx * si + lz * co);
-      b.quad(at(lx0, y0), at(lx1, y0), at(lx1, y1), at(lx0, y1), c0, c1, o);
-    };
-    const d = w * (0.7 + rng() * 0.4);
-    const block = (bw, bd, y0, y1) => {
-      face(-bw / 2, bw / 2, bd / 2, y0, y1, low, col, flat);
-      // (second audit) the side toward the sun's half of the sky warm, the other cool: a tower has a lit
-      // side and a shaded one at any time of day, not one grey (baked: nothing per pixel)
-      for (const sg of [-1, 1]) {
-        const wall = mul(col, sg > 0 ? SKYLINE_SIDE.sun : SKYLINE_SIDE.shade);
-        const foot = mul(low, sg > 0 ? SKYLINE_SIDE.sun : SKYLINE_SIDE.shade);
-        const at = (lz, y) => V3(x + sg * (bw / 2) * co + lz * si, y, z - sg * (bw / 2) * si + lz * co);
-        const [p, q] = sg > 0 ? [bd / 2, -bd / 2] : [-bd / 2, bd / 2];
-        b.quad(at(p, y0), at(q, y0), at(q, y1), at(p, y1), foot, wall, flat);
-      }
-      // the floors on the front, close-set (a tower four times as far and as tall subtends the same: the
-      // fine floors are what say so). (Fourth audit: at night the runs of lit windows read as white
-      // stripes on plain boxes.) A floor is one band of glass a little darker than the wall, piers cross
-      // them into a grid, and people are in here and there: single windows, warm or cool, dim or
-      // bright, on the front and on the side you see
-      const m = Math.min(0.5, bw * 0.08);
-      const bays = Math.max(3, Math.round((bw - 2 * m) / 0.95));
-      const bay = (bw - 2 * m) / bays;
-      const glass = shade(0x78899b, tone);
-      const lamp = () => ({ c: shade([0x6b5636, 0x5e4d34, 0x4c4f52, 0x705a3c][Math.floor(win() * 4)], 0.35 + 0.9 * win() * win()), o: { sun: 2.02 } });
-      const y0w = Math.max(y0 + 0.7, 27);
-      for (let y = y0w; y < y1 - 1.1; y += 1.42) {
-        face(-bw / 2 + m, bw / 2 - m, bd / 2 + 0.2, y, y + 0.72, glass, null, flat);
-        for (let q = win() < 0.6 ? 1 : 0; q >= 0; q--) {
-          if (win() < 0.22) continue;
-          const l = lamp();
-          const k = Math.floor(win() * bays);
-          if (win() < 0.72) face(-bw / 2 + m + (k + 0.14) * bay, -bw / 2 + m + (k + 0.86) * bay, bd / 2 + 0.3, y + 0.08, y + 0.66, l.c, null, l.o);
-          else {
-            const z1 = bd / 2 - 0.5 - win() * Math.max(0.1, bd - 1.8);
-            const at = (lz, yy) => V3(x + (bw / 2 + 0.2) * co + lz * si, yy, z - (bw / 2 + 0.2) * si + lz * co);
-            b.quad(at(z1, y + 0.08), at(z1 - 0.75, y + 0.08), at(z1 - 0.75, y + 0.66), at(z1, y + 0.66), l.c, l.c, l.o);
-          }
-        }
-      }
-      if (y1 - y0w > 3) for (let q = 1; q < bays; q += bays > 6 ? 2 : 1) face(-bw / 2 + m + (q - 0.09) * bay, -bw / 2 + m + (q + 0.09) * bay, bd / 2 + 0.25, y0w - 0.3, y1 - 0.9, low, col, flat);
-    };
-    if (tall > 0.7) {
-      const at = 0.72 + rng() * 0.18;
-      block(w, d, 0, h * at);
-      block(w * (0.5 + rng() * 0.3), d * 0.62, h * at, h);
-      if (tall > 0.9) b.beam(x, h, z, x, h + 5, z, 0.25, col, flat);
-    } else {
-      block(w, d, 0, h);
-      // (third audit: plain boxes) their own tops: a lift house and plant rooms set back on the roof, a
-      // pitched crown, or a stepped parapet with a mast
-      const top = Math.floor(rng() * 4);
-      const cap = (lx, bw, bd, y1, hh, lean = 0) => {
-        // a small block on the roof (its front and its two sides; lean: how far its top leans in)
-        const at = (x1, z1, y) => V3(x + (lx + x1) * co + z1 * si, y, z - (lx + x1) * si + z1 * co);
-        const [hw, hd] = [bw / 2, bd / 2];
-        const [tw, td] = [hw * (1 - lean), hd * (1 - lean)];
-        b.quad(at(-hw, hd, y1), at(hw, hd, y1), at(tw, td, y1 + hh), at(-tw, td, y1 + hh), col, col, flat);
-        const sunny = mul(col, SKYLINE_SIDE.sun);
-        const dim = mul(col, SKYLINE_SIDE.shade);
-        b.quad(at(hw, hd, y1), at(hw, -hd, y1), at(tw, -td, y1 + hh), at(tw, td, y1 + hh), sunny, sunny, flat);
-        b.quad(at(-hw, -hd, y1), at(-hw, hd, y1), at(-tw, td, y1 + hh), at(-tw, -td, y1 + hh), dim, dim, flat);
-      };
-      if (top === 0) cap(0, w, d, h, 2.2 + rng() * 2.6, 0.55 + rng() * 0.4);
-      else if (top === 1) {
-        cap(-w * 0.2, w * 0.34, d * 0.5, h, 1.5);
-        cap(w * 0.22, w * 0.22, d * 0.4, h, 0.9);
-      } else if (top === 2) {
-        cap(0, w * 0.74, d * 0.74, h, 1.6);
-        cap(0, w * 0.46, d * 0.46, h + 1.6, 1.6);
-        b.beam(x, h + 3.2, z, x, h + 6.5, z, 0.2, col, flat);
-      } else cap(w * 0.1, w * 0.5, d * 0.6, h, 1.2);
-    }
-    az += (w * (1.05 + rng() * rng() * 2.4)) / r;
-  }
-}
-
 function addRoof(b, s, si, rng) {
   const dB = ROOF.outer;
   const dC = ROOF.inner;
@@ -872,19 +771,7 @@ function addRoof(b, s, si, rng) {
       b.beam(r0.x, r0.y, r0.z, r1.x, r1.y, r1.z, 0.14, COL.purlin, { sun: BOUNCE.structure });
     }
   }
-  // floodlight housings along the fascia foot, their lenses lit (the match
-  // lights are on for the late-afternoon session): a dark housing and a
-  // self-lit panel on its underside, angled toward the court
-  const nl = Math.floor((2 * s.H) / 4.2);
-  for (let k = 0; k <= nl; k++) {
-    const a = -s.H + (k / nl) * 2 * s.H;
-    const y = yAt(a, dC) - 0.12;
-    const p = P(s, a, dC - 0.12, y);
-    b.box(p.x, p.y, p.z, 0.7, 0.22, 0.18, COL.lampHousing, { rotY: rot, skip: [3] });
-    const hw = 0.3;
-    const lo = y - 0.115;
-    b.quad(P(s, a - hw, dC - 0.04, lo + 0.02), P(s, a + hw, dC - 0.04, lo + 0.02), P(s, a + hw, dC - 0.22, lo), P(s, a - hw, dC - 0.22, lo), COL.lamp, null, { sun: BOUNCE.lamp });
-  }
+  addLamps(b, s);
   // truss along the roof edge: bottom chord on the fascia top, top chord
   // behind and above it, zigzag diagonals; visible against the sky
   const trussH = 1.25;
@@ -916,7 +803,41 @@ function addRoof(b, s, si, rng) {
   }
 }
 
+// Floodlight housings along the fascia foot (or the rail in its place, crowns.js), their lenses lit (the match
+// lights are on for the late-afternoon session): a dark housing and a self-lit panel on its underside,
+// angled toward the court.
+function addLamps(b, s) {
+  const dC = ROOF.inner;
+  const rot = alongRot(s);
+  const nl = Math.floor((2 * s.H) / 4.2);
+  for (let k = 0; k <= nl; k++) {
+    const a = -s.H + (k / nl) * 2 * s.H;
+    const e = P(s, a, dC, 0);
+    const y = roofY(e.x, e.z) - 0.12;
+    const p = P(s, a, dC - 0.12, y);
+    b.box(p.x, p.y, p.z, 0.7, 0.22, 0.18, COL.lampHousing, { rotY: rot, skip: [3] });
+    const hw = 0.3;
+    const lo = y - 0.115;
+    b.quad(P(s, a - hw, dC - 0.04, lo + 0.02), P(s, a + hw, dC - 0.04, lo + 0.02), P(s, a + hw, dC - 0.22, lo), P(s, a - hw, dC - 0.22, lo), COL.lamp, null, { sun: BOUNCE.lamp });
+  }
+}
+
+// Someone standing at the back of the stand: from the waist up, shoulders sloping to the neck, a head (12 triangles).
+function onlooker(b, s, a, D, floor, rng, f = 1) {
+  const h = 1.62 + rng() * 0.22;
+  const pick = (l) => l[Math.floor(rng() * l.length)];
+  const c = shade(pick([0x2b3a52, 0x8a3f38, 0xd8d2c4, 0x3e5a48, 0x6a6f78, 0xb8a27a]), f);
+  const skin = shade(pick([0xd9a27a, 0xa86e4a, 0x6b3f26, 0xe6b48f]), f);
+  const at = (da, y) => P(s, a + da, D, floor + y);
+  const o = { sun: f < 1 ? 0.5 : 1 };
+  b.quad(at(-0.16, 0.8), at(0.16, 0.8), at(0.21, h - 0.36), at(-0.21, h - 0.36), c, c, o);
+  b.quad(at(-0.21, h - 0.36), at(0.21, h - 0.36), at(0.055, h - 0.24), at(-0.055, h - 0.24), c, c, o);
+  b.quad(at(-0.055, h - 0.26), at(0.055, h - 0.26), at(0.09, h - 0.13), at(-0.09, h - 0.13), skin, skin, o);
+  b.quad(at(-0.09, h - 0.13), at(0.09, h - 0.13), at(0.05, h - 0.01), at(-0.05, h - 0.01), shade(0x3a2b22, f), shade(0x2a1f19, f), o);
+}
+
 function addFlag(b, base, region, phase) {
+  if (typeof region === 'number') region = [REGION.flag0, REGION.flag1, REGION.flag2][region % 3];
   const poleH = 2.1;
   b.beam(base.x, base.y, base.z, base.x, base.y + poleH + 0.05, base.z, 0.045, 0xd8d8d4, { sun: 1 });
   const fw = 1.25;
@@ -1221,12 +1142,19 @@ export function hairFor(h, skin, child = false) {
 // Everyone on court and around it (posed; round 9: the umpire, the line
 // judges and the ball kids rigged, officials.js). rigs[i] = {hip, yaw}.
 function addPeople(b, rng, casters, rigs = []) {
-  const onRig = (i, hip, yaw) => (rigs[i] = { hip, yaw });
+  const onRig = (i, hip, yaw, shoulders) => (rigs[i] = { hip, yaw, shoulders });
   const skins = PEOPLE_SKINS;
   const hairs = PEOPLE_HAIRS;
   const pick = (a) => a[Math.floor(rng() * a.length)];
   const hairOf = (skin, child = false) => hairFor(pick(hairs), skin, child);
   const caster = (x, z, h, r = 0.22) => casters.push({ x, z, h, r });
+  // (sixth audit) their feet on the ground: a tight dark patch under each shoe (d: how far ahead, w: apart) and,
+  // for those who sit, the shade under the seat
+  const planted = (x, z, yaw, d, w, seat = 0) => {
+    const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+    for (const sg of [-1, 1]) for (const e of [-0.05, 0.07]) caster(x + sg * w * cos + (d + e) * sin, z - sg * w * sin + (d + e) * cos, 0.02, 0.085);
+    if (seat) caster(x, z, 0.02, seat);
+  };
 
   // chair umpire: on the seat, leaning in over the tablet
   {
@@ -1269,6 +1197,7 @@ function addPeople(b, rng, casters, rigs = []) {
       close: Math.abs(c.z) < 10 && c.z > 0,
     });
     caster(c.x, c.z, 1.25, 0.25);
+    planted(c.x, c.z, c.yaw, 0.4, 0.13, 0.3);
   });
   // ball kids
   BALL_KIDS.forEach((k, i) => {
@@ -1284,7 +1213,7 @@ function addPeople(b, rng, casters, rigs = []) {
       scale: 0.86,
       ...pose,
       colors: { ...KIT.ballkid, skin, hair },
-      close: k.pose === 'kneel',
+      close: k.pose === 'kneel' && k.z > 0,
       headPitch: k.pose === 'kneel' ? -0.2 : 0, // (they look up at the play, not at the ground)
       bareShins: true,
       headScale: 1.06, // (children)
@@ -1303,7 +1232,8 @@ function addPeople(b, rng, casters, rigs = []) {
     const headY = h + 0.1 + 0.52 * Math.cos(lean) + 0.13;
     const headZ = -0.06 + 0.65 * Math.sin(lean);
     addFigure(b, {
-      look: false, // eye at the camera
+      rig: RIG.photo0 + i, // (sixth audit: the camera comes down between points, officials.js)
+      onRig,
       x: p.x,
       z: p.z,
       yaw: p.yaw,
@@ -1316,8 +1246,11 @@ function addPeople(b, rng, casters, rigs = []) {
     });
     // camera body at the eye and a long lens toward the court
     const L = (lx, ly, lz) => V3(p.x + lx * cos + lz * sin, ly, p.z - lx * sin + lz * cos);
+    // (the camera is held: it goes with the right arm)
+    const sh = rigs[RIG.photo0 + i].shoulders[1];
+    const held = { move: () => [sh.x, sh.y, sh.z, RIG_PART_BASE + 16 * (RIG.photo0 + i) + 2] };
     const body = L(0.02, headY - 0.02, headZ + 0.14);
-    b.roundBox(body.x, body.y, body.z, 0.15, 0.12, 0.1, 0.02, 0x111214, { rotY: p.yaw, gloss: GLOSS.plastic });
+    b.roundBox(body.x, body.y, body.z, 0.15, 0.12, 0.1, 0.02, 0x111214, { rotY: p.yaw, ...held });
     // the long lens: a round barrel (white telephoto, or black), a darker
     // focus ring and a hood
     const lensCol = i === 2 ? 0x1b1c1f : 0xdedcd4;
@@ -1326,17 +1259,20 @@ function addPeople(b, rng, casters, rigs = []) {
     const lr = L(0.02, headY - 0.05, headZ + 0.3);
     const lr2 = L(0.02, headY - 0.05, headZ + 0.36);
     const lh = L(0.02, headY - 0.05, headZ + 0.6);
-    b.tube(la.x, la.y, la.z, lb.x, lb.y, lb.z, 0.052, lensCol, { gloss: GLOSS.glossy });
-    b.tube(lr.x, lr.y, lr.z, lr2.x, lr2.y, lr2.z, 0.056, 0x202124, { gloss: GLOSS.plastic });
-    b.tube(lb.x, lb.y, lb.z, lh.x, lh.y, lh.z, 0.062, 0x141518, { caps: true, gloss: GLOSS.plastic });
+    b.tube(la.x, la.y, la.z, lb.x, lb.y, lb.z, 0.052, lensCol, held);
+    b.tube(lr.x, lr.y, lr.z, lr2.x, lr2.y, lr2.z, 0.056, 0x202124, held);
+    b.tube(lb.x, lb.y, lb.z, lh.x, lh.y, lh.z, 0.062, 0x141518, { caps: true, ...held });
     caster(p.x, p.z, 1.0, 0.25);
+    planted(p.x, p.z, p.yaw, 0.33, 0.17, 0.3);
   });
   // court-level TV camera in the far-left corner
   addTvCamera(b, TV_CAMERA);
   caster(TV_CAMERA.x, TV_CAMERA.z, 1.6, 0.3);
+  caster(TV_CAMERA.x, TV_CAMERA.z, 0.02, 0.42);
   // an official by the tunnel
-  addFigure(b, { x: OFFICIAL.x, z: OFFICIAL.z, yaw: OFFICIAL.yaw, ...standingPose({ hands: 'front' }), colors: { shirt: 0x24324f, legs: 0x2a2d33, skin: 0xd9a27a, hair: 0x9a9690, shoes: 0x16181b }, longSleeves: true });
+  addFigure(b, { rig: RIG.steward, onRig, x: OFFICIAL.x, z: OFFICIAL.z, yaw: OFFICIAL.yaw, ...standingPose({ hands: 'front' }), colors: { shirt: 0x24324f, legs: 0x2a2d33, skin: 0xd9a27a, hair: 0x9a9690, shoes: 0x16181b }, longSleeves: true });
   caster(OFFICIAL.x, OFFICIAL.z, 1.75, 0.25);
+  planted(OFFICIAL.x, OFFICIAL.z, OFFICIAL.yaw, 0.04, 0.12);
 
   // spectators walking the aisles
   const SHIRTS = [0xf2f2ee, 0x9fc0e0, 0x1e2a44, 0xd8604c, 0xe8dcc0, 0x6f93c7, 0x2f6b4f, 0xd99ab0];
@@ -1363,6 +1299,7 @@ function addPeople(b, rng, casters, rigs = []) {
       ...pose,
       colors: { shirt: pick(SHIRTS), legs: pick([0x2c3a55, 0xb9ab8c, 0x23262c, 0xd6d0c2]), skin: pick(skins), hair: pick(hairs), shoes: pick([0xf0f0ec, 0x2a2a2a]), hat: rng() < 0.4 ? pick([0xf4f4f0, 0xe8dcc0, 0x1e2a44]) : undefined },
       bareShins: rng() < 0.5,
+      lod: Math.hypot(p.x, p.z - 12.6) > 12 ? 'low' : undefined, // (among the crowd's 76-triangle people)
     });
   }
 }
@@ -1547,13 +1484,21 @@ vec3 rigMove(vec3 v, float w, int k, float part) {
 }
 #endif
 // (body: how far the figure itself has turned)
-float headTurn(float body) {
+// k: the rig (its head may be held to a line or a camera: officials.js headHold)
+float headTurn(float body, int k) {
   float d = atan(uLook.x - aMove.x, uLook.z - aMove.z) - headRest() - body;
   d = mod(d + 3.14159265, 6.2831853) - 3.14159265;
-  return clamp(d, -1.22, 1.22);
+  d = clamp(d, -1.22, 1.22);
+#ifndef RIG_STATIC
+  if (k >= 0) {
+    float h = uRigT[k].z;
+    d = mix(d, (fract(h) - 0.5) * 6.2831853, h > 0.5 ? floor(h) * 0.01 : 0.0);
+  }
+#endif
+  return d;
 }`,
       )
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nint rigK;\nfloat rigPart;\nrigOf(rigK, rigPart);\nfloat rigBody = rigTurn(rigK);\nif (aMove.w < -1.5) objectNormal = rotYv(objectNormal, headTurn(rigBody));\nif (rigK >= 0) objectNormal = rigMove(objectNormal, 0.0, rigK, rigPart);')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nint rigK;\nfloat rigPart;\nrigOf(rigK, rigPart);\nfloat rigBody = rigTurn(rigK);\nif (aMove.w < -1.5) objectNormal = rotYv(objectNormal, headTurn(rigBody, rigK));\nif (rigK >= 0) objectNormal = rigMove(objectNormal, 0.0, rigK, rigPart);')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -1563,7 +1508,7 @@ if (aMove.w < -1.5) {
   vec3 rel = transformed - aMove.xyz;
   vFaceP = rotYv(rel, -headRest()) * vec3(${(1 / HEAD_R[0]).toFixed(3)}, ${(1 / HEAD_R[1]).toFixed(3)}, ${(1 / HEAD_R[2]).toFixed(3)});
   vFace = step(0.0, aSun); // (figures.js: negative on hair and hats)
-  transformed = aMove.xyz + rotYv(rel, headTurn(rigBody));
+  transformed = aMove.xyz + rotYv(rel, headTurn(rigBody, rigK));
 } else if (aMove.w < 999.5) transformed.xz += aMove.xy * sin(uTime * aMove.w + aMove.z);
 if (rigK >= 0) transformed = rigMove(transformed, 1.0, rigK, rigPart);
 // a static part (no sway, no head) carries its gloss in aMove.z (builder.js GLOSS)
@@ -1645,7 +1590,8 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
     windscreens: createWindscreens(quality, atlas),
     casters,
     rigs, // (round 9) the rigged officials' hips and yaws, once built (officials.js)
-    build(b, seats) {
+    // crown: which top the far and the left stand get (crowns.js; null: none, world.js adds it itself)
+    build(b, seats, crown = 'hard') {
       sectionNo = 0;
       b.sunFn = sunFactor;
       b.figureLod = quality === 'low' ? 'low' : 'high'; // figures.js: lighter people on the light venue
@@ -1657,6 +1603,12 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
       addTunnel(b);
       addCameraPlatform(b, casters);
       addPeople(b, makeRng(1234), casters, rigs);
+      if (crown) this.crown(b, crown);
+    },
+    crown(b, surface) {
+      b.sunFn = sunFactor;
+      b.lod = quality === 'low' ? 'low' : 'high';
+      addCrown(b, crownOf(surface), { P, alongRot, BOUNCE, addRoof, addLamps, addFlag, onlooker });
     },
     scoreboardAnchor(b) {
       const anchor = new THREE.Object3D();

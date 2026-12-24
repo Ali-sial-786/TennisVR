@@ -288,19 +288,22 @@ export const ASSIST = deepFreeze({
     aim: {
       strength: 1, // the assisted launch, nothing else
       margin: 0.9, // landing at least this far inside the singles sidelines
-      depth: [4.0, 2.0], // landing m inside the far baseline: always past the service line
+      depth: [4.6, 2.0], // landing m inside the far baseline: always past the service line
       swing: [2, 12], // head speed (m/s) mapped onto that range
-      pace: [18, 46], // a push still clears the net and lands deep (65 km/h); the top is the knee's
-      paceBase: 11,
-      paceGain: 1.9,
+      // (9 of 10 pass) softer at the soft end, and steeper there: 63 km/h from a push, 69 at 6 m/s of head, 92 at 10
+      // (it was 65-71, 81 and 101; a real 10 m/s swing's ball does ~71), the hard end as it was. The opponents were eased by
+      // what the slower ball gave them (profiles.js EASY_LADDER, FEEDING.ease.easy): the ladder stands
+      pace: [17.5, 46], // a push still clears the net and lands deep; the top is the knee's
+      paceBase: 7.2,
+      paceGain: 2,
       // (audit pass) a harder swing is a harder ball all the way: from `from` m/s of head speed the pace
-      // goes on by up to `add` m/s more, ~1 m/s a m/s at first, tapering (swingPace: 20 m/s of head 128
-      // km/h, 30 143, 40 152; it stood at ~98 from 10 m/s on). It lands in by topspin, not by less pace: a ball that
+      // goes on by up to `add` m/s more, ~1 m/s a m/s at first, tapering (swingPace: 20 m/s of head 123
+      // km/h, 30 143, 40 156; it stood at ~98 from 10 m/s on). It lands in by topspin, not by less pace: a ball that
       // would clip the net gets more of it, up to `top` rpm; it goes deeper (`depth` m inside the
       // baseline) and lower over the net (`minClear`)
-      knee: { from: 8, add: 20, span: 20, top: 4200, depth: 1.4, minClear: 0.4 },
+      knee: { from: 8, add: 26, span: 22, top: 4200, depth: 1.4, minClear: 0.4 },
       minClear: 0.8, // safely over the net ...
-      maxClear: 2.6,
+      maxClear: 3,
       topspin: [800, 2200],
       slice: [-1200, -400],
       flat: 500,
@@ -536,6 +539,31 @@ function easyHeading(from, Hv, look, zo, A, out, openX = NaN) {
   return out;
 }
 
+// (perf pass 5) The solves of one contact, kept while it lasts: the search for a hard swing's spin or pace
+// (spinForPace, paceForSpin) ends on the very solve solveAssisted starts with, so a shot was flown twice in the
+// frame of your hit. Same arguments, same answer: only the second flight is saved. from and target are the
+// contact's own (newContact forgets the last one's).
+const MEMO = 12;
+const _memoArg = new Float64Array(MEMO * 5);
+const _memoSol = new Array(MEMO).fill(null);
+let _memoN = 0;
+function newContact() {
+  _memoN = 0;
+  _memoSol.fill(null);
+}
+function solveLow(from, target, speed, topspin, sidespin) {
+  const A = _memoArg;
+  for (let i = 0, k = 0; i < _memoN; i++, k += 5) {
+    if (A[k] === speed && A[k + 1] === topspin && A[k + 2] === sidespin && A[k + 3] === target.x && A[k + 4] === target.z) return _memoSol[i];
+  }
+  const sol = solveShot({ from, target, speed, topspin, sidespin, loft: 'low', fine: false });
+  if (_memoN < MEMO) {
+    A.set([speed, topspin, sidespin, target.x, target.z], _memoN * 5);
+    _memoSol[_memoN++] = sol;
+  }
+  return sol;
+}
+
 // A launch from `from` landing on `target` at about `speed` with `top`
 // (rad/s) topspin, clearing the net by minClear..maxClear. The speed gives
 // way first, a little (too flat: slower; a moonball: faster). A target out of
@@ -550,7 +578,7 @@ export function solveAssisted(from, target, speed, top, minClear, maxClear, quic
   let v = speed;
   let last = null;
   for (let k = 0; k < (quick ? 2 : 3); k++) {
-    const r = solveShot({ from, target, speed: v, topspin: top, sidespin: side, loft: 'low', fine: false });
+    const r = solveLow(from, target, v, top, side);
     if (!r) {
       if (quick) return null;
       if (k === 0) {
@@ -587,7 +615,7 @@ export function solveAssisted(from, target, speed, top, minClear, maxClear, quic
 // is not slowed down.
 function spinForPace(from, target, speed, top, most, minClear) {
   for (let k = 0; k < 4 && top < most; k++) {
-    const r = solveShot({ from, target, speed, topspin: radPerSec(top), sidespin: 0, loft: 'low', fine: false });
+    const r = solveLow(from, target, speed, radPerSec(top), 0);
     if (!r || r.netClearance >= minClear) return top; // (null: out of range at that pace, no more spin will help)
     top = Math.min(most, top + Math.max(300, (minClear - r.netClearance) * 2500));
   }
@@ -601,7 +629,7 @@ function paceForSpin(from, target, speed, top, minClear) {
   let v = speed;
   let over = 0; // the slowest pace that did not clear
   for (let k = 0; k < 6; k++, v *= 0.88) {
-    const r = solveShot({ from, target, speed: v, topspin: radPerSec(top), sidespin: 0, loft: 'low', fine: false });
+    const r = solveLow(from, target, v, radPerSec(top), 0);
     if (!r) break; // (out of range already)
     if (r.netClearance < minClear) {
       over = v;
@@ -610,7 +638,7 @@ function paceForSpin(from, target, speed, top, minClear) {
     if (!(over > 0)) return v;
     for (let i = 0; i < 3; i++) {
       const m = 0.5 * (v + over);
-      const q = solveShot({ from, target, speed: m, topspin: radPerSec(top), sidespin: 0, loft: 'low', fine: false });
+      const q = solveLow(from, target, m, radPerSec(top), 0);
       if (q && q.netClearance >= minClear) v = m;
       else over = m;
     }
@@ -641,6 +669,12 @@ export function ownShare(snap, hs) {
   const near = clamp01((O.snap[1] - snap) / (O.snap[1] - O.snap[0]));
   return near * lerp(O.share[0], O.share[1], clamp01((hs - O.head[0]) / (O.head[1] - O.head[0])));
 }
+
+// (9 of 10 pass) A wild swing, well past a comfortable one, is not safe either from Club up (ownErrs): from
+// head[0] m/s of head speed at the contact on it keeps up to `share` of your own shot wherever the strings were, and
+// it may go out as a clean one may (OWN_SHOT.miss). Nothing under head[0]: no gentle or normal swing.
+export const WILD_SWING = Object.freeze({ head: Object.freeze([16, 26]), share: 0.16 });
+export const wildness = (hs) => clamp01((hs - WILD_SWING.head[0]) / (WILD_SWING.head[1] - WILD_SWING.head[0]));
 
 const _own = new THREE.Vector3();
 const _spin0 = new THREE.Vector3();
@@ -731,6 +765,7 @@ export function serveKind(topRpm, sideRpm) {
 // 'none'), shot ('ground' | 'volley' | 'smash' | 'serve' | 'bunt'),
 // serveKind ('flat' | 'kick' | 'slice' for a serve, else '')}.
 export function assistShot(cfg, o, out = makeAssistOut()) {
+  newContact();
   const serve = !!o.serve;
   const easy = !!(cfg.contact && cfg.contact.zone) && !cfg.ownAim; // Easy: swing direction, safe everything (see the header; Assisted's zone keeps your aim: ownAim)
   const bunt = easy && !serve && !!o.bunt; // Easy: a touch without a swing
@@ -742,7 +777,8 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   const shot = serve ? 'serve' : bunt ? 'bunt' : S && from.y >= S.minY && hs >= S.minSwing && Hv.y <= 0.25 * hs ? 'smash' : o.volley && cfg.volley ? 'volley' : 'ground';
   const A = serve ? cfg.serve : cfg.aim;
   const sec = serve && o.serve.second && cfg.second ? cfg.second : null; // the second serve's safety (Light)
-  const own = easy && !serve && !bunt ? o.own || 0 : 0; // (audit pass) your own share of a well-hit ball (ownShare)
+  // (audit pass) your own share of a well-hit ball (ownShare); from Club up a wild swing's too (WILD_SWING)
+  const own = easy && !serve && !bunt ? Math.max(o.own || 0, o.ownErrs === true ? WILD_SWING.share * wildness(hs) : 0) : 0;
   const strength = sec ? sec.strength : A.strength;
   const Vp = o.velocity;
   const Wp = o.spin;

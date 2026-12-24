@@ -177,14 +177,13 @@ const forehand = {
     R(0.82, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   // A return blocked back: the racket goes on after the ball, face to the
-  // net, and stops in front.
+  // net, ~0.45 m, and comes back to the ready position from there. (Final
+  // pass: it hung in front for 0.3 s after a full swing at 25 m/s.)
   postBlock: [
     R(0.05, 'body', [0.36, 1.12, 0.62], [0.3, 0.74, 0.6], [-0.05, -0.55, 0.83], [0.298, -0.954, 0.016], [0.7, 0, 0.6]),
-    R(0.14, 'body', [0.2, 1.16, 0.66], [-0.1, 0.8, 0.6], [0.1, -0.59, 0.8], [0.364, -0.869, 0.335], [0.3, 0, 0.3]),
-    R(0.26, 'chest', [0.05, 0.02, 0.5], [-0.2, 0.86, 0.46], [0.05, -0.45, 0.89], [0.18, -0.98, -0.01]),
-    R(0.38, 'chest', [0.02, -0.02, 0.49], [-0.3, 0.87, 0.39], [0.03, -0.4, 0.92], [0.2, -0.975, -0.03]),
-    R(0.52, 'chest', [0, -0.07, 0.44], [-0.45, 0.82, 0.35], [0.12, -0.34, 0.93], [0.05, -0.98, -0.1]),
-    R(0.66, 'chest', [-0.023, -0.131, 0.456], [-0.596, 0.803, -0.011], [0.566, -0.166, 0.808], [0.372, -0.75, -0.548]),
+    R(0.14, 'body', [0.22, 1.16, 0.68], [0.02, 0.77, 0.63], [0.1, -0.59, 0.8], [0.364, -0.869, 0.335], [0.3, 0, 0.3]),
+    R(0.24, 'chest', [0.09, -0.07, 0.4], [-0.16, 0.78, 0.6], [0.4, -0.3, 0.85], [0.3, -0.98, -0.1]),
+    R(0.36, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
     R(0.82, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
@@ -521,9 +520,14 @@ const overhead = {
   pre: [
     R(-0.9, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
     R(-0.6, 'body', [0.2, 1.66, -0.1], [0.05, 0.9, -0.4], [0.25, 0.4, 0.9], [0.9, 0.0, -0.4]),
-    R(-0.3, 'body', [0.22, 1.72, -0.14], [0.1, 0.95, -0.3], [0.3, 0.3, 0.9], [0.9, 0.0, -0.3]),
-    R(-0.13, 'body', [0.22, 1.62, -0.22], [0.0, -0.75, -0.66], [0.9, 0.1, -0.2], [0.8, 0.3, -0.4], [0.2, 0.3, 0]),
+    R(-0.33, 'body', [0.22, 1.72, -0.14], [0.1, 0.95, -0.3], [0.3, 0.3, 0.9], [0.9, 0.0, -0.3]),
+    R(-0.2, 'body', [0.2, 1.7, -0.17], [0.55, 0.0, -0.8], [0.9, 0.2, 0.3], [0.85, 0.2, -0.35], [0.1, 0.15, 0]),
+    R(-0.13, 'body', [0.22, 1.62, -0.22], [0.15, -0.85, -0.5], [0.9, 0.1, -0.2], [0.8, 0.3, -0.4], [0.2, 0.3, 0]),
   ],
+  // (final pass: a loop, like the serve's: it stood still at the bottom)
+  preRound: 0,
+  preOn: R(-0.06, 'body', [0.2, 1.72, -0.24], [-1.3, 0, -1.0], [0.9, 0.1, -0.2], [0.8, 0.3, -0.4], [0.2, 0.3, 0]),
+  flow: 0.9,
   post: [
     // (third review: down past the off hip in one arc; without the key at 0.24 the
     // racket went into the body and its head jumped on a smash hit moving in)
@@ -535,10 +539,12 @@ const overhead = {
   ],
   off: [
     O(-0.9, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
-    O(-0.7, 0.2, 'body', [0.08, 1.9, 0.42], [0.1, 0.95, 0.2], [0.3, 0, 1], [-0.6, -0.4, -0.2]),
-    O(-0.4, 0, 'body', [0.16, 2.08, 0.5], [0.15, 0.95, 0.2], [0.3, 0, 1], [-0.6, -0.4, -0.2]),
+    O(-0.6, 0, 'body', [-0.02, 1.4, 0.7], [0.2, 0.8, 0.5], [0.3, 0, 1], [-1, -0.6, 0]),
+    O(-0.4, 0, 'body', [0.16, 2.08, 0.5], [0.15, 0.95, 0.2], [0.3, 0, 1], [-1, -0.5, 0]),
     O(-0.14, 0, 'body', [0.14, 2.0, 0.5], [0.15, 0.95, 0.2], [0.3, 0, 1], [-0.6, -0.4, -0.2]),
-    O(0.02, 0, 'body', [-0.18, 1.3, 0.3], [0.1, -0.5, 0.8], [0.8, 0, -0.3], [-0.554, -0.831, -0.049]),
+    // (final pass: down in front of the face, not past the cap)
+    O(-0.06, 0, 'body', [0.02, 1.72, 0.66], [0.3, 0.6, 0.6], [0.7, -0.3, -0.5], [-0.8, -0.8, 0.2]),
+    O(0.02, 0, 'body', [-0.14, 1.34, 0.44], [0.4, 0.1, 0.8], [0.8, 0, -0.4], [-0.554, -0.831, -0.049]),
     O(0.2, 0, 'body', [-0.3, 1.0, 0.14], [0.1, -0.8, 0.4], [0.8, 0, -0.3], [-0.338, -0.889, -0.308]),
     O(0.5, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
   ],
@@ -608,7 +614,7 @@ const serve = {
     [-2.0, 62, 22, 6, 0, 0, 0.04, -0.02, -0.06],
     [-1.6, 66, 22, 10, 0, 2, 0.05, -0.04, -0.1],
     [-1.25, 68, 24, 4, -2, -4, 0.06, 0.02, 0.0],
-    [-1.0, 72, 28, 0, -6, -12, 0.09, 0.06, 0.06],
+    [-1.0, 72, 28, 0, -6, -7, 0.09, 0.06, 0.06],
     [-0.78, 77, 33, -2, -12, -19, 0.145, 0.09, 0.09],
     [-0.62, 79, 35, -2, -16, -21, 0.16, 0.11, 0.11],
     [-0.5, 80, 36, -2, -18, -22, 0.15, 0.12, 0.12],
@@ -647,10 +653,15 @@ const serve = {
     // at -0.30, and at the lowest point, tA, the racket hangs straight down
     // behind the back (head ~1.2 m), the elbow up at head height; the
     // analytic swing from tA throws it up with the pronation into contact)
-    R(-0.3, 'body', [0.05, 1.8, -0.1], [0.0, 0.3, -0.95], [0.88, 0.1, 0.45], [0.25, 0.35, -0.9]),
-    R(-0.21, 'body', [0.08, 1.73, -0.1], [0.02, -0.6, -0.8], [0.95, 0.0, 0.25], [0.25, 0.65, -0.7]),
-    R(-0.12, 'body', [0.12, 1.63, -0.1], [0.02, -0.99, -0.13], [0.97, 0.0, 0.18], [0.2, 0.88, 0.42], [0.3, 0.3, 0.2]),
+    R(-0.29, 'body', [0.05, 1.8, -0.1], [0.15, 0.2, -0.95], [0.88, 0.1, 0.45], [0.25, 0.35, -0.9]),
+    R(-0.21, 'body', [0.08, 1.75, -0.1], [0.6, -0.5, -0.6], [0.966, 0.0, 0.259], [0.25, 0.65, -0.7]),
+    R(-0.12, 'body', [0.14, 1.6, -0.16], [0.02, -0.97, -0.2], [0.887, 0.0, -0.462], [0.6, 0.6, -0.4], [0.3, 0.3, 0.2]),
   ],
+  // (final pass: the racket stood still for ~45 ms at the bottom of the drop
+  // and went back the way it came. A loop: down on the hitting side, through
+  // the lowest point at speed across the back, and up from there)
+  preOn: R(-0.06, 'body', [0.12, 1.72, -0.16], [-1, -0.3, -0.8], [0.887, 0.0, -0.462], [0.6, 0.6, -0.4], [0.3, 0.3, 0.2]),
+  flow: 0.7,
   post: [
     // past contact the arm stays long, pronated, sweeping forward and down
     // across the body (the hand ~0.55 m from the shoulder; it used to fold
@@ -665,12 +676,15 @@ const serve = {
     O(-2.0, 0, 'body', [-0.06, 1.17, 0.53], [0.2, 0.3, 0.9], [0.1, 1, -0.3], [-0.6, -1, -0.3], 1),
     O(-1.6, 0, 'body', [-0.08, 0.94, 0.42], [0.1, -0.4, 0.9], [0.1, 1, 0.3], [-0.5, -1, -0.5], 1),
     O(-1.3, 0, 'body', [-0.1, 1.24, 0.44], [0.1, 0.7, 0.7], [0.2, -0.2, 1], [-0.6, -1, -0.4], 1),
-    O(-SR - 0.12, 0, 'body', [-0.09, 1.58, 0.41], [0.1, 0.9, 0.4], [0.2, -0.2, 1], [-0.6, -1, -0.3], 1),
-    O(-SR, 0, 'body', [-0.08, 1.95, 0.38], [0.1, 0.95, 0.25], [0.2, 0.2, 1], [-0.7, -0.6, -0.3], 1),
-    O(-SR + 0.2, 0, 'body', [-0.04, 2.18, 0.4], [0.1, 0.98, 0.15], [0.3, 0.2, 1], [-0.8, -0.3, -0.3], 1),
-    O(-0.3, 0, 'body', [0.0, 2.16, 0.42], [0.1, 0.98, 0.15], [0.3, 0.2, 1], [-0.8, -0.3, -0.3], 0.6),
-    O(-0.12, 0, 'body', [-0.12, 1.62, 0.42], [0.2, 0.2, 0.95], [0.8, 0, -0.3], [-0.7, -1, -0.2], 0),
-    O(0.04, 0, 'body', [-0.3, 1.26, 0.26], [0.1, -0.6, 0.8], [0.8, 0, -0.3], [-0.6, -1, -0.2], 0),
+    O(-SR - 0.12, 0, 'body', [-0.09, 1.58, 0.41], [0.1, 0.9, 0.4], [0.2, -0.2, 1], [-0.6, -1, 0.3], 1),
+    O(-SR, 0, 'body', [-0.08, 1.95, 0.38], [0.1, 0.95, 0.25], [0.2, 0.2, 1], [0, -0.3, 1], 1),
+    O(-SR + 0.2, 0, 'body', [0.04, 2.08, 0.66], [0.1, 0.98, 0.15], [0.3, 0.2, 1], [0, -0.3, 1], 1),
+    O(-0.34, 0, 'body', [0.08, 2.0, 0.7], [0.1, 0.98, 0.15], [0.3, 0.2, 1], [-1, -0.5, 0.1], 0.6),
+    // (final pass: the hand came straight down through the cap and the face.
+    // It folds on the net's side of the head, the elbow first, onto the chest)
+    O(-0.19, 0, 'body', [0.16, 1.6, 0.84], [0.1, 0.6, 0.8], [0.6, -0.5, 0.3], [-1, -0.8, 0.2], 0.2),
+    O(-0.12, 0, 'body', [0.12, 1.38, 0.62], [0.6, 0.75, -0.1], [0.1, -0.2, -1], [-0.7, -1, 0.1], 0),
+    O(0.04, 0, 'body', [-0.2, 1.2, 0.44], [0.6, -0.1, 0.7], [0.7, -0.1, -0.6], [-0.6, -1, -0.2], 0),
     O(0.3, 0, 'body', [-0.32, 1.0, 0.32], [0.1, -0.9, 0.3], [0.8, 0, -0.3], [-0.5, -1, -0.3], 0),
     O(0.7, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5], 0),
   ],
@@ -725,6 +739,7 @@ const STRETCH_DROP = 0.08;
 const STRETCH_FOOT = 0.22;
 const STRETCH_STANCE = 0.12;
 const PHI_JUMP = 0.4; // rad in a frame: the shaft at the hit going from up to down (solveContact)
+const PHI_RATE = 7; // rad/s: a serve's other shaft angle, taken with the racket on its way
 const PHI_LATE = -0.4; // s: no more of that after
 // Most the wrist target lies beyond the stroke's reach window when the ball
 // is out of reach (m, approached softly): the arm at full stretch and the
@@ -784,6 +799,13 @@ const BLOCK_TURN = 0.3;
 const BLOCK_HAND = 0.35;
 const BLOCK_FACE = 0.8;
 const BLOCK_SPEED = 0.35;
+// A return that may be blocked is taken back short (compact, CHIP_COMPACT);
+// if the shot then chosen (the brain shows it ~0.24 s before the hit) is slower
+// than CHIP_POWER of the player's own full pace it is one: CHIP_SPEED less racket speed.
+const CHIP_COMPACT = 0.85;
+const CHIP_POWER = 0.6;
+const CHIP_FROM = -0.25;
+const CHIP_SPEED = 0.55;
 // The racket keys follow the contact's offset from the nominal contact up to
 // KEY_FOLLOW (m), then saturate KEY_FOLLOW_SOFT further out.
 const KEY_FOLLOW = 0.45;
@@ -859,8 +881,9 @@ function compile(def, type) {
       const pole = chest ? k.pole : toChest(t, k.pole, false);
       return [k.t, ...h, ...a, ...f, ...pole, ...k.w];
     });
-  def.preTrack = new Track(racketRows(def.pre));
+  def.preTrack = new Track(racketRows(def.pre), def.preRound, def.preOn ? racketRows([def.preOn])[0] : null);
   // the nominal contact as a key
+  def.flow ??= 0;
   def.hand ??= 0.15; // how much the hand's own way counts in the swing's length, beside the racket head's
   def.arm = Math.max(ARM_LONG, def.reach[1] - 0.01);
   const hitKey = () => {
@@ -1026,6 +1049,8 @@ export class StrokeLayer {
     this.firedUpTo = -Infinity;
     this.compact = 0; // 0..1 compact take-back (a late start), see begin()
     this.block = 0; // 0..1 a block (a very late start), see begin()
+    this.mayChip = false; // a return that may be blocked, and how much this one is (0..1)
+    this.chip = 0;
     this.blockSign = 1; // which way round a block turns the face (setupSwing)
     this.rawKey = false;
     this.look = new THREE.Vector3();
@@ -1058,7 +1083,7 @@ export class StrokeLayer {
     this.finish = 0; // the finish this stroke plays (FINISH) ...
     this.finishHeld = -1; // ... or the one it is to play (tests)
     this.now = 0; // s, the owner's clock, and when the last stroke of one's own was
-    this.lastHit = -99;
+    this.lastHit = 0;
     this.isReturn = false;
     this.turn = 1; // how much of the trunk's turn after the hit
     this.regrip = 0; // the hand's turn on the handle the contact is planned with (def.regrip)
@@ -1071,6 +1096,8 @@ export class StrokeLayer {
     this.Hlag = new THREE.Vector3();
     this.Qlag = new THREE.Quaternion();
     this.Elag = new THREE.Quaternion();
+    this.vLag = new THREE.Vector3(); // def.flow: the hand's speed into the swing, and the racket's turn beside the swing's own
+    this.wLag = new THREE.Vector3();
     this.lam = 1;
     this.pExp = 2;
     this.B = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
@@ -1205,6 +1232,9 @@ export class StrokeLayer {
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       this.block = u * u * (3 - 2 * u);
     }
+    this.chip = 0;
+    this.mayChip = def.finishes && (this.finishHeld >= 0 ? this.finishHeld === FINISH.block : this.isReturn && r4[0] < 0.5 + 0.3 * this.style[0] + 0.5 * this.compact);
+    if (this.mayChip && this.compact < CHIP_COMPACT) this.compact = CHIP_COMPACT;
   }
 
   // PlayerPose time -> authored clip time (this.tau). From this.tA on the
@@ -1621,7 +1651,13 @@ export class StrokeLayer {
     const y = this.C.y;
     const run = this.runSpeed;
     const lift = y < 1.15; // (from a high ball the way over the head is short: the racket would stop on it)
-    if (this.isReturn && r[0] < 0.45 + 0.3 * q[0] + 0.5 * this.compact) k = 4;
+    if (this.mayChip && this.tau > CHIP_FROM) {
+      // (not a fast shot out)
+      const m = 14 * this.dt;
+      const d = ((stroke.power ?? 0.7) < CHIP_POWER || this.finishHeld >= 0 ? 1 : 0) - this.chip;
+      this.chip += d > m ? m : d < -m ? -m : d;
+    }
+    if (this.chip > 0.5) k = 4;
     else if (run > 3.4 + 0.8 * q[1] || this.stretch > 0.5) k = r[0] < 0.75 && lift ? 3 : 0;
     else if (y < 0.72 + 0.12 * q[1] && ts > 0.6) k = r[0] < 0.45 ? 3 : 0;
     else if (ts < FLAT_FINISH) k = r[0] < 0.5 ? 1 : 2;
@@ -1746,7 +1782,7 @@ export class StrokeLayer {
     const gamma = elev + this.curveFace * DEG;
     const pw = stroke.power ?? 0.7;
     // (a block is a shorter, slower swing: the ball's pace is the game's)
-    const speed = (def.speed[0] + (def.speed[1] - def.speed[0]) * (pw < 0 ? 0 : pw > 1 ? 1 : pw)) * (1 - BLOCK_SPEED * this.block);
+    const speed = (def.speed[0] + (def.speed[1] - def.speed[0]) * (pw < 0 ? 0 : pw > 1 ? 1 : pw)) * (1 - BLOCK_SPEED * this.block) * (1 - CHIP_SPEED * this.chip);
     const vs = Math.cos(beta) * speed;
     this.V.x = _e.x * vs;
     this.V.y = _e.y * vs;
@@ -1904,6 +1940,19 @@ export class StrokeLayer {
         }
         best = ph;
       }
+    }
+    if (def.regrip && this.phiValid && this.tau > this.tA - 0.12 && this.tau < 0) {
+      // (final pass: where the arm runs out of reach at the one, going to the
+      // other took the hand 12-20 cm across in a frame: over the time left)
+      let d = best - this.phiPrev;
+      const left = -this.tau - this.dt;
+      let m = 1.3 * Math.abs(d) * (left > this.dt ? this.dt / left : 1);
+      m = m > PHI_RATE * this.dt ? m : PHI_RATE * this.dt;
+      d = d > m ? m : d < -m ? -m : d;
+      best = this.phiPrev + d;
+      _ph[0] = best;
+      this._violationBuf(_a, _b);
+      if (_ph[1] > this.reachErr) this.reachErr = _ph[1];
     }
     this.phiPrev = best;
     this.phiValid = true;
@@ -2163,6 +2212,26 @@ export class StrokeLayer {
     qAxisAngle(_q2, this.axisR);
     this.Elag.copy(_q2).multiply(_q);
     this.pExp = (w * T) / lam;
+    const a = def.flow;
+    if (a > 0) {
+      // the racket comes into it moving (def.preOn): the swing sets off at a
+      // part `flow` of its mean speed, and what the take-back's last speed
+      // has besides runs out in it (swingAt)
+      this.pExp = (this.pExp - a) / (1 - a);
+      const h = 0.004;
+      _T[0] = def.tA - h;
+      this.racketKey(def.preTrack, _w, _q3, null);
+      const v = this.vLag;
+      v.x = (this.Hlag.x - _w.x) / h;
+      v.y = (this.Hlag.y - _w.y) / h;
+      v.z = (this.Hlag.z - _w.z) / h;
+      _qi.copy(_q3).invert().premultiply(this.Qlag);
+      const k = (_qi._w < 0 ? -2 : 2) / h;
+      const s = (lam * a) / T;
+      this.wLag.x = _qi._x * k - this.axisR.x * s;
+      this.wLag.y = _qi._y * k - this.axisR.y * s;
+      this.wLag.z = _qi._z * k - this.axisR.z * s;
+    }
     // hand path
     const vh = Math.sqrt(Vh.x * Vh.x + Vh.y * Vh.y + Vh.z * Vh.z);
     const vd = this.VhDir.copy(Vh);
@@ -2335,7 +2404,9 @@ export class StrokeLayer {
       quatBezier(this.Qa, outQ);
       return;
     }
-    const ap = m <= 3 ? u * u * (3 - 2 * u) + m * u * u * (u - 1) : Math.pow(u, m);
+    let ap = m <= 3 ? u * u * (3 - 2 * u) + m * u * u * (u - 1) : Math.pow(u, m);
+    const fl = this.def.flow;
+    ap = fl * u + (1 - fl) * ap;
     const sig = -this.lam * (1 - ap);
     m = this.pH;
     _sw[0] = m <= 3 ? u * u * (3 - 2 * u) + m * u * u * (u - 1) : Math.pow(u, m);
@@ -2354,6 +2425,16 @@ export class StrokeLayer {
     N[0] = sig;
     qAxisAngle(_q, this.axisR);
     outQ.copy(_q).multiply(_q3).multiply(this.Qc);
+    if (fl > 0) {
+      const g = T * u * r1 * r1;
+      outH.x += this.vLag.x * g;
+      outH.y += this.vLag.y * g;
+      outH.z += this.vLag.z * g;
+      _b.x = this.wLag.x * g;
+      _b.y = this.wLag.y * g;
+      _b.z = this.wLag.z * g;
+      turnBy(outQ, _b, _q.copy(outQ));
+    }
   }
 
   // --- follow-through ----------------------------------------------------------
@@ -2678,6 +2759,7 @@ export class StrokeLayer {
     // (from over the head the racket comes back on the hitting side: the off
     // hand waits for it, reaching across took the arm through the chest)
     if (this.finish === 3 && tau > 0.44) _T[0] = 0.44 + (tau - 0.44) * 0.65;
+    if (this.finish === 4 && tau > 0.2) _T[0] = 0.2 + (tau - 0.2) * 2; // (back on the racket as it comes back)
     def.offTrack.evalBuf(_T, _off);
     _T[0] = tau;
     if (this.finish === 2 && tau > 0.08) {

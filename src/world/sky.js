@@ -1,8 +1,15 @@
 // Sky dome: zenith-to-horizon gradient, sun disc and glow matching the
-// directional light, and a drifting cloud layer from one tileable fbm canvas
-// texture projected onto a virtual cloud plane (perspective toward the
-// horizon for free). One draw call, one texture fetch per pixel; it is drawn
-// after the opaque venue, so the stands' depth rejects most of its pixels.
+// directional light, and a drifting cloud layer from one tileable texture
+// projected onto a virtual cloud plane (perspective toward the horizon for
+// free). One draw call, one texture fetch per pixel; it is drawn after the
+// opaque venue, so the stands' depth rejects most of its pixels.
+// (Perf pass 5: it was three fetches and a dozen pow / exp a pixel for a
+// nearly still image. The clouds' two octaves and how lit they are toward
+// each time of day's sun are baked into the one tile (cloudTexture), so a
+// change of the time of day still uploads nothing; the gradient, the haze and
+// the wide glow come from the dome's vertices, its rings closer together
+// toward the horizon (RINGS); the tight glow and the disc are only worked out
+// near the sun, the stars only at night.)
 // The time of day (timeOfDay.js) sets its uniforms: the colours, the clouds'
 // shade and lit colours, the sun disc, the stadium's light dome over the
 // horizon at night (at golden hour the low sun's glow there) and a few stars (a hashed cell per 0.36 degrees, about
@@ -12,50 +19,132 @@
 // gradient noise from gl_FragCoord, no texture, the same program): no bands.
 // Day and golden hour keep uDither 0 and the very same pixels (SKY_DITHER).
 import * as THREE from 'three';
-import { makeRng, makeCanvas, fbmTile, canvasTexture } from './textures.js';
+import { makeRng, fbmTile } from './textures.js';
+import { SESSIONS } from './timeOfDay.js';
 
-function cloudTexture(size) {
-  const rng = makeRng(2024);
-  const f = fbmTile(size, 4, size >= 512 ? 6 : 5, rng, 0.52);
-  const c = makeCanvas(size, size);
-  const g = c.getContext('2d');
-  const img = g.createImageData(size, size);
-  for (let i = 0; i < size * size; i++) {
-    const v = Math.max(0, Math.min(255, (f[i] - 0.18) * 1.6 * 255));
-    img.data[i * 4] = v;
-    img.data[i * 4 + 1] = v;
-    img.data[i * 4 + 2] = v;
-    img.data[i * 4 + 3] = 255;
+// The clouds' tile: r the two octaves' sum, g, b, a how lit that spot is with the sun of LIT_BY's sessions (one
+// tap toward it: denser there = this side is in the cloud's shade). OCTAVE: a whole number, so the sum tiles too.
+const OCTAVE = 3;
+const LIT_BY = ['day', 'golden', 'night'];
+const toSun = (d) => {
+  const l = Math.hypot(d[0], d[2]) || 1;
+  return [d[0] / l, d[2] / l];
+};
+function cloudTexture(size, n) { // (n: the noise's own size, a power of two)
+  const f = fbmTile(n, 4, n >= 512 ? 6 : 5, makeRng(2024), 0.52);
+  for (let i = 0; i < f.length; i++) f[i] = Math.max(0, Math.min(1, (f[i] - 0.18) * 1.6));
+  const m = n - 1;
+  const at = (u, v) => {
+    const x = u * n - 0.5;
+    const y = (1 - v) * n - 0.5;
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const a = (y0 & m) * n;
+    const b = ((y0 + 1) & m) * n;
+    const i = x0 & m;
+    const j = (x0 + 1) & m;
+    const p = f[a + i] + (f[a + j] - f[a + i]) * (x - x0);
+    return p + (f[b + i] + (f[b + j] - f[b + i]) * (x - x0) - p) * (y - y0);
+  };
+  const suns = LIT_BY.map((id) => toSun(SESSIONS[id].light.sunDir));
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0, o = 0; y < size; y++) {
+    const v = (y + 0.5) / size;
+    for (let x = 0; x < size; x++, o += 4) {
+      const u = (x + 0.5) / size;
+      const c = at(u, v);
+      data[o] = Math.round((c * 0.75 + at(u * OCTAVE + 0.37, v * OCTAVE + 0.37) * 0.25) * 255);
+      for (let k = 0; k < 3; k++) {
+        const lit = 0.62 + (c - at(u + suns[k][0] * 0.035, v + suns[k][1] * 0.035)) * 0.75 * 3.2;
+        data[o + 1 + k] = Math.round(Math.max(0.25, Math.min(1, lit)) * 255);
+      }
+    }
   }
-  g.putImageData(img, 0, 0);
-  return canvasTexture(c, { srgb: false, repeat: true, anisotropy: 1 }); // (soft clouds: nothing for it to sharpen)
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true; // (soft clouds: nothing for anisotropy to sharpen)
+  t.needsUpdate = true;
+  return t;
+}
+
+// The dome: elevations of its rings (degrees), where the gradient bends most.
+const RINGS = Object.freeze([90, 70, 54, 42, 32, 24, 17.5, 12.5, 8.8, 6, 4, 2.5, 1.4, 0.6, 0, -2.5, -5.8, -21.6]);
+const SECTORS = 32;
+function dome(radius) {
+  const pos = [];
+  const idx = [];
+  for (const e of RINGS) {
+    const c = Math.cos((e * Math.PI) / 180) * radius;
+    for (let i = 0; i <= SECTORS; i++) {
+      const a = (i / SECTORS) * Math.PI * 2;
+      pos.push(c * Math.cos(a), Math.sin((e * Math.PI) / 180) * radius, c * Math.sin(a));
+    }
+  }
+  const w = SECTORS + 1;
+  for (let j = 0; j < RINGS.length - 1; j++) {
+    for (let i = 0; i < SECTORS; i++) {
+      const a = j * w + i;
+      if (j > 0) idx.push(a, a + 1, a + w);
+      idx.push(a + 1, a + w + 1, a + w);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
 }
 
 const vert = /* glsl */ `
-varying vec3 vDir;
-void main() {
-  vDir = position;
-  vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  gl_Position = p.xyww; // on the far plane
-}
-`;
-const frag = /* glsl */ `
 uniform vec3 uZenith;
 uniform vec3 uHorizon;
 uniform vec3 uGround;
 uniform vec3 uSunColor;
 uniform vec3 uSunDir;
+uniform float uCloudSun;
+varying vec3 vDir;
+varying vec3 vSky; // the clear sky
+varying vec3 vHaze; // what far clouds melt into
+varying vec3 vGlow; // the sun through the clouds
+varying vec3 vLayer; // the clouds' share, the haze's share of them, the dome of light
+void main() {
+  vDir = position;
+  vec3 d = normalize(position);
+  float h = d.y;
+  float up = max(h, 0.0);
+  float sd = max(dot(d, uSunDir), 0.0);
+  // sky: deep zenith, a wide milky band at the horizon, warmer toward the sun
+  vec3 horizon = mix(uHorizon, uHorizon * vec3(1.06, 1.0, 0.9), pow(sd, 3.0));
+  vSky = mix(horizon, uZenith, pow(up, 0.42));
+  vSky = mix(vSky, horizon * 1.04, exp(-up * 22.0) * 0.6);
+  vSky = mix(vSky, uGround, smoothstep(0.0, -0.1, h));
+  vSky += uSunColor * (pow(sd, 6.0) * 0.16);
+  vHaze = horizon * 1.05;
+  vGlow = uSunColor * (pow(sd, 5.0) * uCloudSun);
+  vLayer = vec3(smoothstep(0.01, 0.25, h), exp(-up * 9.0) * 0.55, exp(-up * 5.0));
+  vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = p.xyww; // on the far plane
+}
+`;
+const frag = /* glsl */ `
+uniform vec3 uSunColor;
+uniform vec3 uSunDir;
 uniform sampler2D uClouds;
 uniform vec2 uCloudOffset;
+uniform vec3 uCloudSide; // which of the tile's three suns
 uniform float uCloudCover;
 uniform vec3 uCloudShade;
 uniform vec3 uCloudLit;
-uniform float uCloudSun;
 uniform float uSunDisc;
 uniform vec3 uDome;
 uniform float uStars;
 uniform float uDither;
 varying vec3 vDir;
+varying vec3 vSky;
+varying vec3 vHaze;
+varying vec3 vGlow;
+varying vec3 vLayer;
 float starHash(vec3 p) {
   p = fract(p * 0.1031);
   p += dot(p, p.zyx + 31.32);
@@ -73,37 +162,26 @@ float starField(vec3 d) {
 }
 void main() {
   vec3 d = normalize(vDir);
-  float h = d.y;
-  float sd = max(dot(d, uSunDir), 0.0);
-  // sky: deep zenith, a wide milky band at the horizon, warmer toward the sun
-  vec3 horizon = mix(uHorizon, uHorizon * vec3(1.06, 1.0, 0.9), pow(sd, 3.0));
-  vec3 col = mix(horizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.42));
-  col = mix(col, horizon * 1.04, exp(-max(h, 0.0) * 22.0) * 0.6);
-  col = mix(col, uGround, smoothstep(0.0, -0.1, h));
-  col += uSunColor * (pow(sd, 6.0) * 0.16 + pow(sd, 90.0) * 0.6);
-  if (h > 0.005) {
-    vec2 uv = d.xz / (h + 0.1) * 0.16 + uCloudOffset;
-    float c = texture2D(uClouds, uv).r;
-    float c2 = texture2D(uClouds, uv * 2.7 + 0.37).r;
-    float v = c * 0.75 + c2 * 0.25;
-    float dens = smoothstep(uCloudCover, uCloudCover + 0.3, v) * smoothstep(0.01, 0.25, h);
+  float sd = dot(d, uSunDir);
+  vec3 col = vSky;
+  if (sd > 0.9) col += uSunColor * (pow(sd, 90.0) * 0.6);
+  if (vLayer.x > 0.0) {
+    vec4 tile = texture2D(uClouds, d.xz / (max(d.y, 0.0) + 0.1) * 0.16 + uCloudOffset);
+    float k = clamp((tile.r - uCloudCover) / 0.3, 0.0, 1.0);
+    float dens = k * k * (3.0 - 2.0 * k) * vLayer.x;
     if (dens > 0.0) { // (clear sky: nothing to shade)
-    // one tap toward the sun: denser there = this side is in the cloud's shade
-    vec2 toSun = normalize(uSunDir.xz + 1e-4) * 0.035;
-    float vs = texture2D(uClouds, uv + toSun).r * 0.75 + c2 * 0.25;
-    float lit = clamp(0.62 + (v - vs) * 3.2, 0.25, 1.0);
-    vec3 cloud = mix(uCloudShade, uCloudLit, lit * smoothstep(uCloudCover, uCloudCover + 0.5, v + 0.12));
-    cloud += uSunColor * pow(sd, 5.0) * uCloudSun;
-    // far clouds melt into the horizon haze
-    cloud = mix(cloud, horizon * 1.05, exp(-h * 9.0) * 0.55);
-    col = mix(col, cloud, dens * 0.93);
+      vec3 cloud = mix(uCloudShade, uCloudLit, dot(tile.gba, uCloudSide) * smoothstep(uCloudCover, uCloudCover + 0.5, tile.r + 0.12)) + vGlow;
+      // far clouds melt into the horizon haze
+      col = mix(col, mix(cloud, vHaze, vLayer.y), dens * 0.93);
     }
-    if (uStars > 0.0) col += vec3(0.8, 0.85, 1.0) * (uStars * starField(d) * (1.0 - dens) * smoothstep(0.12, 0.45, h));
+    if (uStars > 0.0) col += vec3(0.8, 0.85, 1.0) * (uStars * starField(d) * (1.0 - dens) * smoothstep(0.12, 0.45, d.y));
   }
   // the sun: a small bright core with a soft edge (polish pass 2: it was a hard-edged flat disc)
-  float core = smoothstep(0.9986, 0.99992, sd);
-  col += uSunColor * (core * core * uSunDisc);
-  col += uDome * exp(-max(h, 0.0) * 5.0);
+  if (sd > 0.9986) {
+    float core = smoothstep(0.9986, 0.99992, sd);
+    col += uSunColor * (core * core * uSunDisc);
+  }
+  col += uDome * vLayer.z;
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -129,8 +207,9 @@ export function createSky({ quality = 'high', sunDir } = {}) {
     uGround: { value: new THREE.Color(0x6f7a72) },
     uSunColor: { value: new THREE.Color(0xfff1d6) },
     uSunDir: { value: new THREE.Vector3(sunDir.x, sunDir.y, sunDir.z).normalize() },
-    uClouds: { value: cloudTexture(quality === 'low' ? 256 : 512) },
+    uClouds: { value: quality === 'low' ? cloudTexture(384, 256) : cloudTexture(768, 512) },
     uCloudOffset: { value: new THREE.Vector2(0.13, 0.41) },
+    uCloudSide: { value: new THREE.Vector3(1, 0, 0) },
     uCloudCover: { value: 0.47 },
     uCloudShade: { value: new THREE.Vector3(0.58, 0.63, 0.72) },
     uCloudLit: { value: new THREE.Vector3(1.0, 0.99, 0.97) },
@@ -141,8 +220,7 @@ export function createSky({ quality = 'high', sunDir } = {}) {
     uDither: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: vert, fragmentShader: frag, side: THREE.BackSide, depthWrite: false });
-  const geo = new THREE.SphereGeometry(150, 32, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
-  const mesh = new THREE.Mesh(geo, mat);
+  const mesh = new THREE.Mesh(dome(150), mat);
   mesh.name = 'sky';
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
@@ -159,6 +237,9 @@ export function createSky({ quality = 'high', sunDir } = {}) {
       uniforms.uGround.value.set(k.ground);
       uniforms.uSunColor.value.set(k.sunColor);
       uniforms.uSunDir.value.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
+      // (the session whose sun this is, in the tile)
+      const side = LIT_BY.findIndex((id) => SESSIONS[id].sky === k);
+      uniforms.uCloudSide.value.set(side <= 0 ? 1 : 0, side === 1 ? 1 : 0, side === 2 ? 1 : 0);
       uniforms.uCloudCover.value = k.cloudCover;
       uniforms.uCloudShade.value.fromArray(k.cloudShade);
       uniforms.uCloudLit.value.fromArray(k.cloudLit);

@@ -195,7 +195,7 @@ export const AUTO_MOVE = Object.freeze({
   speedMax: 3.0,
   accelMax: 20,
   jerkMax: 400,
-  stretch: 2, // the plan takes up to this x the shortest time the limits allow, when the ball leaves the time (a slower cruise: planMove)
+  stretch: 1.2, // (9 of 10 pass: was 2: a third of the live play against Club and up spent being moved) the plan takes up to this x the shortest time the limits allow, when the ball leaves the time (a slower cruise: planMove)
   minT: 0.5, // s: the shortest carry
   arriveEarly: 0.8, // s: a carry ends this long before the ball reaches the spot (time to set up, as you would)
   skip: 0.4, // m: the spot this close: no carry (the ball comes within your reach)
@@ -251,7 +251,8 @@ export const AUTO_MOVE = Object.freeze({
 // you read the ball. Now a glide does nearly all of it:
 //   - `back`: after your shot a short glide back toward the middle, while your own ball flies, only when you were
 //     pulled well out of it (feel pass: 1.6 m, at most 1.2 m back; it was 0.6 m and 90 % of the way, a quarter of all
-//     live play against Club and up spent being moved); `skip`: on Easy against them a spot this near is no move;
+//     live play against Club and up spent being moved; 9 of 10 pass: only from 4 m out: nearer, the carry to the next
+//     ball is as good without it, the same balls returned and points won, and it was half of all the gliding); `skip`: on Easy against them a spot this near is no move;
 //   - `long`: a move of up to long.max m glides, at up to long.speed m/s (AUTO_MOVE.speedMax is the comfort
 //     limit), there long.settle s before the ball (the Beginner's slower balls: settleSlow, when
 //     that is possible, as you get ready early for them); the vignette grows with the distance (long.vignette). It
@@ -273,8 +274,8 @@ export const AUTO_MOVE_HYBRID = Object.freeze({
   boost: 4,
   early: 0.25,
   minBlink: 0.8,
-  backEasy: Object.freeze({ delay: 0.2, share: 0.9, max: 3, minDist: 0.6, speed: 2.0, accel: 5, jerk: 40, ownStep: 0.6 }), // (against the Beginner: slow balls, there early)
-  back: Object.freeze({ delay: 0.2, share: 0.45, max: 1.2, minDist: 1.6, speed: 2.8, accel: 8, jerk: 60, ownStep: 0.6 }),
+  backEasy: Object.freeze({ delay: 0.2, share: 0.5, max: 2, minDist: 4, speed: 2.0, accel: 5, jerk: 40, ownStep: 0.6 }), // (against the Beginner: slow balls, there early)
+  back: Object.freeze({ delay: 0.2, share: 0.45, max: 1.2, minDist: 4, speed: 2.8, accel: 8, jerk: 60, ownStep: 0.6 }),
   long: Object.freeze({ max: 2.5, speed: 3.0, accel: 16, jerk: 300, settle: 0.3, settleSpent: 0.1, settleSlow: 1.5, short: 0.45, shortAgain: 0.8, vignette: 0.45 }),
   skip: 0.6,
   lean: Object.freeze({ min: 1.1, max: 2.0, side: 0.55, back: 0.6 }),
@@ -315,6 +316,9 @@ export const EASY_REACH = Object.freeze({
 // more than EASY_LOST m out of that reach (your own legs counted) moves you not at all.
 export const EASY_LOST = 1.2;
 export const OWN_LEGS = Object.freeze({ k: 1.65, minMove: 0.3, share: 0.3, settle: 0.3 });
+
+// The opponent as it plays now (game.js playLevel: a Beginner that has stepped up half way to Club is one).
+const levelOf = (game) => game.playLevel || game.difficulty;
 
 // The ball machine's Approach + volley (round 7): the next ball is the one to
 // volley / the ball in play is it (src/game/drill.js).
@@ -805,7 +809,7 @@ export class HumanShell {
   // EASY_REACH's row for this ball: a rally ball in a match on Easy against Club and up, else null.
   _easyReach(game) {
     if (game.assist !== 'easy' || game.mode !== 'match' || (game.referee && game.referee.phase === 'serveFlight')) return null;
-    return EASY_REACH[game.difficulty] || null;
+    return EASY_REACH[levelOf(game)] || null;
   }
 
   // How far (m) over your reach a carry from h to the spot (A.sx, A.sz) is, <= 0: within it
@@ -1057,7 +1061,7 @@ export class HumanShell {
     const dx = A.sx - h.x - A.wx * hb - A.wax * ha;
     const dz = A.sz - h.z - A.wz * hb - A.waz * ha;
     const d0 = Math.sqrt(dx * dx + dz * dz);
-    const easyBlink = this.autoMoveStyle === 'blink' && this.blinkGlide > 0 && game.assist === 'easy' && !!game.difficulty && game.difficulty !== 'rookie';
+    const easyBlink = this.autoMoveStyle === 'blink' && this.blinkGlide > 0 && game.assist === 'easy' && !!game.difficulty && levelOf(game) !== 'rookie';
     if (A.mode === 'blink') this._clearBlink(); // (a new plan mid-blink: the view comes back first)
     A.mode = 'none';
     A.then = 'none';
@@ -1087,7 +1091,7 @@ export class HumanShell {
     A.waitAt = -1;
     let over = 0;
     const dist0 = d;
-    const strong = game.difficulty && game.difficulty !== 'rookie';
+    const strong = game.difficulty && levelOf(game) !== 'rookie';
     const easyR = (hybrid || this.blinkOnly) && strong ? this._easyReach(game) : null;
     if (easyR) {
       // (the contest pass) on Easy in a match a person's run from where you really are, however you are moved
@@ -1218,7 +1222,7 @@ export class HumanShell {
     U[0] = AUTO_MOVE.speedMax;
     U[1] = Math.max(2, AUTO_MOVE.accelMax - wa);
     U[2] = AUTO_MOVE.jerkMax;
-    const urgent = game.difficulty && game.difficulty !== 'rookie' ? U : null; // (the Beginner: always gentle, a late arrival rather)
+    const urgent = game.difficulty && levelOf(game) !== 'rookie' ? U : null; // (the Beginner: always gentle, a late arrival rather)
     const H = HY;
     if (lightGlide) {
       // (at most H.speed, eased; when that is late for the ball the urgent ramps, never a faster cruise)
@@ -1293,7 +1297,7 @@ export class HumanShell {
   // The glide back after your shot: the hybrid's own (AUTO_MOVE_HYBRID.back), else AUTO_MOVE.recover.
   _backCfg(game) {
     if (!(this.autoMoveStyle === 'blink' && this.blinkGlide > 0)) return AUTO_MOVE.recover;
-    return game.difficulty === 'rookie' ? AUTO_MOVE_HYBRID.backEasy : AUTO_MOVE_HYBRID.back;
+    return levelOf(game) === 'rookie' ? AUTO_MOVE_HYBRID.backEasy : AUTO_MOVE_HYBRID.back;
   }
 
   // The recovery after your shot (see AUTO_MOVE.recover): part of the way

@@ -416,8 +416,14 @@ test('the warm-up runs in slices, ends, and changes nothing a real game computes
   // a budget is kept to about a frame, a stop is final
   let t = 0;
   const s = new JitWarm({ settings });
+  // (perf pass 5: the parts are made one a turn, then come the tour's frames, then play: all count against the budget)
   s.run(8, () => (t += 3));
-  assert.ok(s.frames >= 2 && s.frames <= 4, `${s.frames} frames in an 8 ms budget at 3 ms each`);
+  assert.ok(t >= 9 && t <= 15, `${t} ms spent of an 8 ms budget at 3 ms a turn`);
+  while (!s.toured && !s.done) s.run(0);
+  const at = s.toured;
+  t = 0;
+  s.run(8, () => (t += 3));
+  assert.ok(s.toured - at >= 2 && s.toured - at <= 4, `${s.toured - at} frames in an 8 ms budget at 3 ms each`);
   s.stop();
   assert.equal(s.run(8), true);
   assert.ok(JIT_WARM.slice <= 8);

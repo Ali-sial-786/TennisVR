@@ -43,11 +43,12 @@ const DEFAULT_COLORS = {
 export const DEFAULT_BUILD = Object.freeze({ height: 1, woman: false, wear: 'shorts', shoulder: 1, chest: 1, waist: 1, hip: 1, limb: 1, leg: 1, neck: 1, jaw: 1 });
 export const buildOf = (colors) => ({ ...DEFAULT_BUILD, ...((colors && colors.build) || {}) });
 // The trunk's width at body height y (m at 1.85), over the usual one's.
+const neckOf = (b) => 0.35 + 0.65 * b.neck; // the collar's share of the neck
 function trunkWidth(b, y) {
   if (y < 1.16) return b.hip + (b.waist - b.hip) * smoothstep(0.955, 1.16, y);
   if (y < 1.36) return b.waist + (b.chest - b.waist) * smoothstep(1.17, 1.36, y);
   if (y < 1.47) return b.chest + (b.shoulder - b.chest) * smoothstep(1.36, 1.47, y);
-  return b.shoulder + ((1 + b.neck) / 2 - b.shoulder) * smoothstep(1.51, 1.584, y);
+  return b.shoulder + (neckOf(b) - b.shoulder) * smoothstep(1.52, NECK_Y, y);
 }
 
 // The torso's lathe map (polish pass 2): a chest that stands a little
@@ -97,6 +98,11 @@ function clothFold(y, c, sn) {
   f += 0.9 * bell((y - 0.1 * (1 - ax) - 1.15) / 0.05) * smoothstep(0.08, 0.5, ax) * (c > 0 ? 1 : 0.65);
   f += 0.9 * bell((y + 0.09 * (1 - ax) - 1.09) / 0.05) * smoothstep(0, 0.4, ax) * (c > 0 ? 0.7 : 1);
   if (sn > 0) f += 0.7 * bell((y - 1.35 - 0.2 * (c + 0.35)) / 0.036) * bell((c + 0.4) / 0.45);
+  // (sixth audit: from the opponent's baseline the shirts were smooth: the cloth hangs from the chest and
+  // the shoulder blades in long folds, deeper toward the hem, and pulls from the shoulder to the breastbone)
+  const hang = smoothstep(1.34, 1.12, y) * (0.75 + 0.25 * smoothstep(1.12, 1.0, y));
+  f += 0.5 * hang * (sn > 0 ? Math.sin(8.2 * c + 0.9 + 4 * (y - 1.1)) : Math.sin(7.4 * c - 0.6 - 3 * (y - 1.1)));
+  f += 0.55 * bell((y - 1.475 + 0.17 * (1 - ax)) / 0.03) * bell((ax - 0.55) / 0.4) * (sn > 0 ? 1 : 0.7);
   return f * k;
 }
 // The kit's second colour down the flanks (last character pass: a flat red
@@ -125,6 +131,7 @@ const YOKE = new THREE.Color(); // ring marker (torso colorFn)
 // the neck down into the shoulders (sleeveMesh.js weldShoulder rounds the
 // two into each other). (Second review: a pinched waist, and a step across
 // the chest where two rows had drifted apart.)
+const NECK_Y = 1.6; // the shirt's top edge, under the collar
 export const SHIRT = Object.freeze([
   [0.968, 0.197, 0.143, -0.012],
   [1.0, 0.192, 0.1365, -0.009],
@@ -137,12 +144,13 @@ export const SHIRT = Object.freeze([
   [1.42, 0.19, 0.122, 0.007],
   [1.46, 0.1885, 0.118, 0],
   [1.5, 0.182, 0.11, -0.008],
-  [1.53, 0.169, 0.099, -0.015],
-  [1.552, 0.147, 0.0855, -0.02],
-  [1.57, 0.116, 0.071, -0.024],
-  [1.584, 0.078, 0.058, -0.026],
+  // (sixth audit: the trapezius runs up to the neck, which stood on a flat shoulder line as on a shelf)
+  [1.532, 0.1695, 0.1, -0.015],
+  [1.557, 0.146, 0.087, -0.02],
+  [1.58, 0.1135, 0.0745, -0.024],
+  [NECK_Y, 0.0815, 0.0625, -0.026],
 ]);
-const SHIRT_ROWS = [0.9715, 0.99, 1.03, 1.075, 1.12, 1.15, 1.18, 1.21, 1.24, 1.27, 1.315, 1.366, 1.3675, 1.398, [1.3985, 'yoke'], [1.4085, 'yoke'], 1.409, 1.43, 1.45, 1.47, 1.49, 1.51, 1.53, 1.547, 1.564, 1.584].map((v) => (Array.isArray(v) ? v : [v, 'shirt']));
+const SHIRT_ROWS = [0.9715, 0.99, 1.03, 1.075, 1.12, 1.158, 1.196, 1.234, 1.27, 1.315, 1.366, 1.3675, 1.398, [1.3985, 'yoke'], [1.4085, 'yoke'], 1.409, 1.43, 1.45, 1.47, 1.49, 1.51, 1.531, 1.553, 1.576, NECK_Y].map((v) => (Array.isArray(v) ? v : [v, 'shirt']));
 function torso(B, colors) {
   const restPelvis = DIM.pelvisHeight;
   const restSpine = restPelvis + DIM.pelvisToSpine;
@@ -157,6 +165,7 @@ function torso(B, colors) {
   const shirt = colors.shirt;
   const shorts = colors.shorts;
   const under = colors.shirtInner;
+  const foot = colors.skin.clone().multiplyScalar(0.62);
   const panel = colors.shirtPanel;
   // [y, halfWidth, halfDepth, zCentre, colour]: shorts up to the hip, then the
   // untucked shirt's hem as a lip over them (crisp colour edges: ring pairs)
@@ -174,7 +183,9 @@ function torso(B, colors) {
     [0.996, (skirted ? 0.183 : 0.172) * build.hip, (skirted ? 0.126 : 0.116) * build.hip, -0.0095, under],
     [0.9712, spline(OUTLINE, 1, 0.9715) - 0.0015, spline(OUTLINE, 2, 0.9715) - 0.0015, spline(OUTLINE, 3, 0.9715), under],
     ...SHIRT_ROWS.map(([y, c]) => [y, spline(OUTLINE, 1, y), spline(OUTLINE, 2, y), spline(OUTLINE, 3, y), c === 'yoke' ? YOKE : shirt]),
-    [1.594, 0, 0, -0.026],
+    // (the neck's foot, seen inside the collar: skin in its shade)
+    [NECK_Y + 0.0002, spline(OUTLINE, 1, NECK_Y), spline(OUTLINE, 2, NECK_Y), -0.026, foot],
+    [NECK_Y + 0.01, 0, 0, -0.026, foot],
   ];
   const rings = prof.map(([y, a, b, zc, c]) => ({ y: y * k, rx: a * k, rz: b * k, zc: zc * k, color: c ?? shirt }));
   // shading: shirt a little darker low on the belly and on the flanks, the
@@ -191,12 +202,12 @@ function torso(B, colors) {
     let f = 1 - 0.07 * side;
     let base = R.color === YOKE ? (sn < 0.3 ? colors.trim : shirt) : R.color;
     if (R.color === shirt || R.color === YOKE) {
-      f *= 0.93 + 0.1 * smoothstep(0.98, 1.4, y);
+      f *= 0.86 + 0.18 * smoothstep(0.98, 1.4, y);
       if (Math.abs(c) > PANEL && y > 0.965 && y < 1.367) base = panel;
       // broad folds of the cloth: from the armpits down toward the middle of
       // the belly, gathering over the waist, and one across the chest's off side
       // (where the trunk turns from); the armpits in shade
-      f *= 1 - 0.27 * clothFold(y, c, sn);
+      f *= 1 - 0.33 * clothFold(y, c, sn);
       f *= 1 - 0.1 * smoothstep(1.03, 0.975, y) * (0.5 + 0.5 * Math.sin(6 * th - 0.9));
       f *= 1 - 0.3 * Math.pow(side, 3) * bell((y - 1.395) / 0.1);
       if (sn > 0) {
@@ -204,7 +215,7 @@ function torso(B, colors) {
         const ax = Math.abs(c);
         const yb = y - 1.523 - 0.03 * ax;
         f *= 1 + (0.1 * bell(yb / 0.016) - 0.13 * bell((yb + 0.026) / 0.02)) * bell((ax - 0.5) / 0.42);
-        f *= 1 - 0.12 * bell((ax - 0.4) / 0.36) * bell((y - 1.3) / 0.035);
+        f *= 1 - 0.2 * bell((ax - 0.4) / 0.4) * bell((y - 1.295) / 0.045);
       } else f *= 1 - 0.14 * bell(c / 0.2) * bell((y - 1.3) / 0.2); // the hollow of the back
 
     } else if (R.color === shorts) {
@@ -284,10 +295,10 @@ function torso(B, colors) {
   // line in the shirt's shade) a flat rib stands up round the neck and turns
   // in over its edge (last character pass: it was a round ring lying on the
   // shoulders)
-  const yC = restChest + 0.267 * k;
+  const yC = restChest + 0.28 * k;
   const seam = shirt.clone().multiplyScalar(0.7);
   const inside = colors.trim.clone().multiplyScalar(0.55);
-  const collar = (1 + build.neck) / 2;
+  const collar = neckOf(build);
   const band = [
     // [y, out from the band's top edge, colour]
     [-0.019, 0.0215, seam],
@@ -299,14 +310,14 @@ function torso(B, colors) {
     [0.017, 0, colors.trim],
     [0.0169, 0, inside],
     [-0.004, 0.003, inside],
-  ].map(([y, o, color]) => ({ y: y * k, rx: (0.0645 * collar + o) * k, rz: (0.0525 * collar + o * 0.85) * k, zc: 0, color }));
+  ].map(([y, o, color]) => ({ y: y * k, rx: (0.068 * collar + o) * k, rz: (0.0565 * collar + o * 0.85) * k, zc: 0, color }));
   const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.13);
   const rib = new THREE.Color();
   // (the seam follows the shirt it is sewn to: where the two only crossed,
   // the edge wandered in and out of the cloth)
   const onShirt = (x, z) => {
     let i = prof.length - 2;
-    for (let y = 1.584; y > 1.5; y -= 0.001) {
+    for (let y = NECK_Y; y > 1.5; y -= 0.001) {
       while (i > 0 && prof[i][0] > y) i--;
       const t = (y - prof[i][0]) / (prof[i + 1][0] - prof[i][0]);
       const at = (c) => (prof[i][c] + (prof[i + 1][c] - prof[i][c]) * t) * k;
@@ -329,8 +340,8 @@ function torso(B, colors) {
   // (the shoulder's fillet, sleeveMesh.js weldShoulder, on the outline itself,
   // finer than the rings)
   const outline = [[0.95, 0.181 * build.hip, 0.123 * build.hip, -0.012]];
-  for (let y = 0.98; y < 1.5835; y += y < 1.49 ? 0.02 : 0.012) outline.push([y, spline(OUTLINE, 1, y), spline(OUTLINE, 2, y), spline(OUTLINE, 3, y)]);
-  outline.push(OUTLINE[OUTLINE.length - 1], [1.594, 0, 0, -0.026]);
+  for (let y = 0.98; y < NECK_Y - 0.0005; y += y < 1.49 ? 0.02 : 0.012) outline.push([y, spline(OUTLINE, 1, y), spline(OUTLINE, 2, y), spline(OUTLINE, 3, y)]);
+  outline.push(OUTLINE[OUTLINE.length - 1], [NECK_Y + 0.01, 0, 0, -0.026]);
   const sk0 = B.count;
   if (skirted) skirt(B, colors, k);
   return { from: t0, to: t1, prof: outline, skirt: [sk0, B.count], hem: SHIRT_ROWS[0][0] * k };
@@ -785,7 +796,7 @@ function leg(B, side, colors) {
   const edge = fitted ? 0.285 : hemY; // (a skirt's hem is lower)
   const crease = (y, t) => smoothstep(0.05, hemY, y) * (0.62 * Math.sin(4 * t + 0.6 * side + 5 * y) + 0.38 * Math.sin(7 * t + 1.9 + 9 * y));
   const cloth = (c) => c === shorts || c === colors.shortsBand || c === colors.shortsInner;
-  const H = (v) => S(v) * (b.woman ? 0.95 : 1);
+  const H = (v) => S(v) * (b.woman ? 0.95 : 1) * (b.leg > 1 ? b.leg : 1 - (1 - b.leg) * 0.6);
   const rings = fitted
     ? [
         // (inside the skirt all the way: a wider pair came through it in specks)
@@ -835,7 +846,7 @@ function leg(B, side, colors) {
         const c = R0.color;
         if (!cloth(c)) return y < edge + 0.06 ? shade.copy(c).multiplyScalar(1 - 0.34 * smoothstep(edge + 0.05, edge - 0.02, y)).clone() : c;
         const base = !fitted && c === shorts && Math.cos(t) * side < -Math.cos(deg(20)) ? colors.shortsStripe : c;
-        return fitted ? base : shade.copy(base).multiplyScalar((1 + 0.26 * crease(y, t)) * (1 - HEM_SHADE * smoothstep(0.095, 0.035, y))).clone();
+        return fitted ? base : shade.copy(base).multiplyScalar((1 + 0.36 * crease(y, t)) * (1 - HEM_SHADE * smoothstep(0.095, 0.035, y))).clone();
       },
       warp: (p, R0) => {
         if (fitted || (R0.color !== shorts && R0.color !== colors.shortsBand && R0.color !== colors.shortsInner)) return cloth(R0.color) ? p : form(p);

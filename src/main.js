@@ -483,6 +483,10 @@ const warmup = new Warmup({
     setStance(st) {
       changeSetting('stance', st);
     },
+    // (9 of 10 pass) the same card's comfort question: Auto-move by blinks only, never a glide
+    setBlinkOnly(on) {
+      changeSetting('autoMove', on ? 'blinkOnly' : 'autoBlink');
+    },
     finish: (reason) => onWarmupEnd(reason),
     // (polish pass 2) the lesson's end card: a first session's player who looks comfortable may start
     // against the Club opponent instead (this session only: sessionMode); never in a tournament or off Easy
@@ -527,7 +531,7 @@ function startWarmup(opts = {}) {
   presenter.hintsEnabled = false; // the lesson teaches the serve
   const next = settings.mode === 'match' ? `your match against ${formatSetting('difficulty', settings.difficulty)}` : formatSetting('mode', settings.mode);
   const ready = opts.ready === undefined ? needsReady() : !!opts.ready;
-  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', firstSession: !!opts.first, ...(opts.lesson ? { lesson: opts.lesson } : {}) });
+  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', askMotion: settings.autoMove === 'autoBlink' && (settings.assist === 'easy' || settings.assist === 'full'), firstSession: !!opts.first, ...(opts.lesson ? { lesson: opts.lesson } : {}) });
 }
 
 // (round 8 integration) "Let's practise a few more first": the ball machine's
@@ -1649,7 +1653,7 @@ function pumpJitWarm() {
   if (!jitWarm) {
     if (!jitWarmDue || document.body.dataset.xr !== 'ok' || warmQueue || shadersPending || !window.__tvrReady) return;
     jitWarmDue = false;
-    jitWarm = new JitWarm({ settings });
+    jitWarm = new JitWarm({ settings, from: presenter.nearBody });
     return; // (its first piece of work next frame)
   }
   if (document.hidden) return;

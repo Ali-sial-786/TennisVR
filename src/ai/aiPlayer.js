@@ -45,14 +45,24 @@
 // bit-identical however the work is sliced. So a seeded match plays exactly
 // as before at any frame rate; only the pose shows the chosen shot's swing
 // a frame or two after the freeze.
+//
+// (perf pass 5) Against a person (spread, set by the game) even the first
+// look at a new ball waits: the frame of the contact already solves your
+// shot, sounds it and shows it, so there this player only starts its clock
+// (reaction, first step) and the flight to the first bounce, the in/out
+// judgement and the read come with the next updates (_pendIn, _readIncoming),
+// 2-3 frames on, long before the reaction ends. The random draws keep their
+// order (nobody else draws while a ball is in the air to this player) and
+// what the read needs of the moment of the hit is kept, so the match is the
+// same bit for bit (test/perfPass5.test.js).
 import * as THREE from 'three';
 import { NEAR, FAR, BALL, COURT, GRAVITY, SURFACES, other, zSign, kmh, rpm } from '../core/constants.js';
 import { STROKES, BODY, strokeStart, strokeEnd, contactPointFor, serveReleasePoint, hittingSideOf, forwardOf } from '../character/strokeSpec.js';
 import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from '../physics/ballSim.js';
-import { solveToss, SolveJob } from '../physics/shotSolver.js';
+import { solveToss, SolveJob, flyFirstBounce } from '../physics/shotSolver.js';
 import { spinComponents } from '../physics/flight.js';
 import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
-import { resolveProfile, surfaceId, COOPERATIVE, FEEDING, RELIEF } from './profiles.js';
+import { resolveProfile, surfaceId, COOPERATIVE, FEEDING, RELIEF, STEP_UP, stepUpEdit, personServe } from './profiles.js';
 import { steer, makeSteer, clampTarget, timeToReachInto, BRAKE_USE } from './movement.js';
 import { planIntercept, makePlan, judgeLanding, heightNorm, stretchLimit, slideShare, OVERHEAD_REACH } from './intercept.js';
 import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, tilt, pressureOf, ambitionOf, aimOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
@@ -84,6 +94,7 @@ export const AI_TUNING = {
   // docs/dev/reports/performance.md; at 72 Hz and below every slice, and so
   // every seeded result, is as before):
   predictSlice: 40, // 1/60 s intervals of ball prediction (~1.7 us each here)
+  spreadLead: 0.05, // s: with `spread`, a reaction that could end sooner than this after the hit is read at once
   solveSlice: 1500, // RK4 steps of shot solving (~0.17-0.3 us each here)
 };
 
@@ -168,6 +179,7 @@ const _r = new THREE.Vector3();
 const _hs = new THREE.Vector3();
 const _zero = new THREE.Vector3();
 const _sc = {};
+const _land = {};
 const _ttr = new Float64Array(1);
 const _prevFeet = new THREE.Vector3();
 
@@ -180,6 +192,11 @@ export class AIPlayer {
     this.cooperative = !!cooperative;
     this._feedEase = 0; // (FEEDING.ease)
     this._relief = 0; // (setRelief)
+    this.vsPerson = false; // (setVsPerson)
+    this._step = 0; // (setStep) quarters, 0 .. 1
+    this._stepEdit = null;
+    this._stepAcc = 0;
+    this._ownBall = false; // this rally ball is its own shot, not the feed (setStep)
     this._steady = 1; // (FEEDING.steady)
     this.feeding = false; // the Beginner feeding a human who plays with help (setFeeding)
     this._vsEasy = null; // (closing pass) Club and up against a person on Easy (setVsEasy)
@@ -257,6 +274,13 @@ export class AIPlayer {
     this._pendOpp = new THREE.Vector3(); // opponent position at the hit
     this._pendT0 = 0;
     this._pendGauss = 0; // the recovery base's random offset, drawn at the hit
+
+    // an incoming ball not looked at yet (spread, see the header)
+    this.spread = false; // (the game: true against a person)
+    this._pendIn = false;
+    this._pendFresh = false; // hit in this very frame
+    this._pendX = 0; // where this player stood at the hit
+    this._pendBurst = 0;
 
     // incoming ball
     this._incoming = false;
@@ -364,9 +388,9 @@ export class AIPlayer {
     if (this._predictor) this._settle();
     this.skill = ['rookie', 'club', 'pro', 'legend'].includes(skill) ? skill : 'club';
     // (closing pass: against a person on Easy, the level's EASY_OPPONENT edit after the style's)
-    const ve = this._vsEasy;
+    const ve = this._stepEdit || this._vsEasy;
     const st = this.style;
-    this.prof = resolveProfile(this.skill, surfaceId(this.surface), ve ? (p) => (st && st(p), ve(p)) : st);
+    this.prof = resolveProfile(this.skill, surfaceId(this.surface), ve || this.vsPerson ? (p) => (this.vsPerson && personServe(p, this.skill), st && st(p), ve && ve(p)) : st);
     if (this._me) this._me.prof = this.prof;
     if (this.pose) this.pose.personality = this.prof.personality || 'calm';
     // the legs' limits as the steering brakes (for "can it still stop there?")
@@ -422,10 +446,32 @@ export class AIPlayer {
     this._relief = k;
   }
 
+  // (9 of 10 pass) Against a person (the game, once): Pro's and Legend's first serves have a tour serve's spin
+  // (profiles.js PERSON_SERVE), and a lob off a slice is underspun (shotMaker.js SLICE_LOB). Not between two CPUs:
+  // their matches are pinned bit for bit (test/assist.test.js).
+  setVsPerson(on) {
+    if (this.vsPerson === !!on) return;
+    this.vsPerson = !!on;
+    this.setSkill(this.skill);
+  }
+
+  // (9 of 10 pass) The Beginner steps up for a player who wins nearly every point: k 0 .. 1 (profiles.js
+  // STEP_UP; the game, between points). Allocates when the quarter changes.
+  setStep(k) {
+    const q = Math.round(k * STEP_UP.levels) / STEP_UP.levels;
+    if (q === this._step) return;
+    this._step = q;
+    this._stepEdit = q > 0 ? stepUpEdit(q) : null;
+    this._stepAcc = 0;
+    this._ownBall = false;
+    this.setFeedPace(this._feedPace || 1);
+    this.setSkill(this.skill);
+  }
+
   // The coach's pace for those rally feeds (src/game/coach.js, round 6): x k, 0.8..1 (1: as FEEDING).
   setFeedPace(k) {
     this._feedPace = k;
-    this._feedOpp.pace = k; // (its Easy serve too: feedServe)
+    this._feedOpp.pace = k * (1 + STEP_UP.serve * this._step); // (its Easy serve too: feedServe)
   }
 
   // (closing pass) Club and up against a person on Easy (profiles.js
@@ -564,6 +610,8 @@ export class AIPlayer {
     else this._onIncoming(t0, !!serve);
     // a first slice now (an incoming ball has already been flown to its
     // first bounce); update() flies the remainder
+    this._pendFresh = this.spread;
+    if (this.spread) return; // (... or all of it)
     const P = this._predictor;
     if (P.steps < AI_TUNING.predictSlice) P.advance(AI_TUNING.predictSlice - P.steps);
     if (P.done) this._settle();
@@ -687,8 +735,10 @@ export class AIPlayer {
 
     // planning spread over frames: the prediction's next slice (this frame's share, see AI_TUNING)
     const share = dt * 72 < 0.9 ? 0.9 : dt * 72 < 1 ? dt * 72 : 1;
-    if (!this._predictor.done) {
+    if (this._pendFresh) this._pendFresh = false; // (your contact's own frame: from the next one on)
+    else if (!this._predictor.done) {
       this._predictor.advance(Math.max(1, Math.round(AI_TUNING.predictSlice * share)));
+      if (this._pendIn && (this._predictor.done || this._predictor.sim.bounces > 0)) this._readIncoming();
       if (this._predictor.done) this._settle();
       this.counters.planWork++;
     }
@@ -1155,6 +1205,7 @@ export class AIPlayer {
 
   // Finish the prediction and the work that waits for it.
   _settle() {
+    if (this._pendIn) this._readIncoming();
     if (!this._predictor.done) {
       this._predictor.advance(Infinity);
       this.counters.planWork++;
@@ -1267,6 +1318,35 @@ export class AIPlayer {
     this._frozen = false;
     if (this._strokeOn && !this._hitDone) this._endStroke();
     this._cancelSolve();
+    this._pendX = this.pose.position.x;
+    this._pendBurst = this._burstUntil;
+    this._pendIn = true;
+    // the rest can wait a few frames, unless the read could start it off before then
+    const read = serve ? 0 : ANTICIPATION.read * p.anticipation;
+    if (this.spread && this._reactAt - read > t0 + AI_TUNING.spreadLead && this._burstKnown(serve)) return;
+    this._readIncoming();
+  }
+
+  // A beginner's slowness to a short or a wide ball (H.slow) holds back a burst its legs would be in from
+  // this frame on: a coarse flight says which it is (true: known; false: a ball near the net, look now).
+  _burstKnown(serve) {
+    const H = this.prof.human;
+    if (!H || serve || this.cooperative || !(this._burstUntil > -Infinity)) return true;
+    const st = this._predictor.sim.state; // (not flown yet: the ball at the hit)
+    const F = flyFirstBounce(st.position, st.velocity, st.spin, _land);
+    const z = zSign(this.side) * F.z;
+    if (!F.landed || !(F.netClearance > 0.05) || !(z > 0)) return false;
+    if (COURT.halfLength - z >= H.slow.depth || Math.abs(F.x - this._pendX) >= H.slow.wide) this._burstUntil = -Infinity;
+    return true;
+  }
+
+  // The rest of _onIncoming: in or out, what it can read of it, this ball's draws.
+  _readIncoming() {
+    this._pendIn = false;
+    const p = this.prof;
+    const serve = this._predServe;
+    const burst = this._burstUntil; // (a slide that ended since the hit has set its own)
+    this._burstUntil = this._pendBurst;
     // the in/out judgement needs the first bounce: fly that far now
     const P = this._predictor;
     while (!P.done && P.sim.bounces === 0) P.advance(1);
@@ -1278,7 +1358,7 @@ export class AIPlayer {
     const jp = this._judge.position;
     if (H && !serve && !this.cooperative && this._judge.lands && jp) {
       const short = COURT.halfLength - zSign(this.side) * jp.z >= H.slow.depth;
-      const wide = Math.abs(jp.x - this.pose.position.x) >= H.slow.wide;
+      const wide = Math.abs(jp.x - this._pendX) >= H.slow.wide;
       if (short || wide) {
         this._reactAt += H.slow.delay;
         this._burstUntil = -Infinity;
@@ -1289,6 +1369,7 @@ export class AIPlayer {
     this._approachRoll = this.rng();
     this._approach = false;
     this._approachDecided = false;
+    if (burst !== this._pendBurst) this._burstUntil = Math.max(this._burstUntil, burst);
   }
 
   // Anticipation: a good player reads the reply from the striker's body,
@@ -1309,7 +1390,7 @@ export class AIPlayer {
     if (COURT.halfLength - zs * j.position.z > ANTICIPATION.maxDepth) return;
     const hx = this._hitX;
     const lx = j.position.x;
-    const mx = this.pose.position.x;
+    const mx = this._pendX;
     let k = 0;
     if (Math.abs(mx) > ANTICIPATION.wide) {
       // pulled out wide: the open court is where it will go
@@ -1519,6 +1600,9 @@ export class AIPlayer {
     }
     pl.heightN = heightNorm(pl.type, pl.ball.y);
     this._stroke.contactPoint.copy(pl.ball);
+    // (setStep: every so many-th ball is its own, evenly spread: no draw)
+    this._ownBall = this.feeding && this._step > 0 && (this._stepAcc += this._step) >= 1;
+    if (this._ownBall) this._stepAcc -= 1;
     this._fillSituation();
     chooseIntent(this._sit, this._intent);
     // solved over the next frames (update), finished at contact if need be
@@ -1594,6 +1678,7 @@ export class AIPlayer {
     s.handed = this.handed;
     s.prof = this.prof;
     s.rng = this.rng;
+    s.underspun = this.vsPerson;
     s.stroke = pl.type;
     s.contact = pl.ball;
     s.incomingKmh = kmh(pl.ballVel.length());
@@ -1612,7 +1697,7 @@ export class AIPlayer {
     s.serveReturn = this._predServe;
     s.serveNumber = this._serveNumber;
     s.cooperative = this.cooperative;
-    s.feeding = this.feeding && !this.cooperative;
+    s.feeding = this.feeding && !this._ownBall && !this.cooperative;
     s.feedPace = this._feedPace || 1; // (the coach's, setFeedPace)
     s.relief = this._relief;
   }
@@ -1671,7 +1756,8 @@ export class AIPlayer {
     pr.ret = this._predServe;
     // (a practice or feeding ball goes for nothing: none of the ambition)
     const coop = this.cooperative || this._feedHit;
-    const plays = !coop && !this.feeding;
+    const feeds = this.feeding && !this._ownBall;
+    const plays = !coop && !feeds;
     // (a lob or a drop shot is a touch shot: its pace is whatever carries it
     // there, not ambition; a volley or a smash is aimed at the open court,
     // not a line - their pressure is their own)
@@ -1699,16 +1785,16 @@ export class AIPlayer {
     const pressure = pressureOf(p, pr) + it.press;
     this._feedHit = false;
     const gain = coop ? COOPERATIVE.pressureGain : p.pressureGain;
-    const mult = (1 + gain * pressure) * (coop ? COOPERATIVE.errScale : this.feeding ? FEEDING.errScale : 1);
+    const mult = (1 + gain * pressure) * (coop ? COOPERATIVE.errScale : feeds ? FEEDING.errScale : 1);
     const sd = this._sd;
     // (club and up, playing to win: pressure spreads the length of the ball
     // more than its line - prof.errSplit)
-    const es = coop || this.feeding ? null : p.errSplit;
+    const es = coop || feeds ? null : p.errSplit;
     sd.dir = p.err.dir * (es ? 1 + gain * (es.dir * pressure + (es.aim || 0) * aimOf(pr)) : mult);
     sd.elev = p.err.elev * (es ? 1 + gain * es.elev * pressure : mult);
     sd.speed = p.err.speed * (es ? 1 + gain * es.speed * pressure : mult);
     sd.spin = p.err.spin * mult;
-    if (this.feeding) {
+    if (feeds) {
       // (feel pass: FEEDING.steady; 1 but on Light)
       sd.dir *= this._steady;
       sd.elev *= this._steady;
@@ -1730,7 +1816,7 @@ export class AIPlayer {
     // (feeding a person who plays with help: its first two rally balls - the
     // rally's shots 2-5 - are the cooperative feed, reliable: fewer frame hits
     // (FEEDING.calm; the draws stay in their place in the stream)
-    const calm = this.feeding && this._rallyHits <= FEEDING.calm.hits;
+    const calm = feeds && this._rallyHits <= FEEDING.calm.hits;
     const hum = p.human && !coop && !this._predServe ? this._humanError(B, pr.incomingKmh, a, calm) : 0;
     // now and then the ball comes off the frame - more often under pressure
     const pMis = coop ? 0 : p.mishit * (1 + 1.5 * pressure) * (calm ? FEEDING.calm.mishit : 1) * (this.feeding ? this._steady : 1);

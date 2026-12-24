@@ -79,12 +79,21 @@ const DEG = Math.PI / 180;
 //   - a pose with a NaN or infinity in it is no pose (null), and a filter
 //     whose state stops being finite starts again (one NaN grip pose kept the
 //     racket hidden for good, and a hit then put NaN into the ball).
+//
+// The velocity at the contact (contactVelocity): one frame's screw is the swing's average over that frame, a fast
+// one turns up to 30 degrees in it, and shoulder, forearm and wrist do not turn as one screw: at a contact near the
+// frame's end the direction was 6 to 8 degrees off at 25 to 35 m/s. The screws of this frame and the one before (each
+// the motion at its frame's middle) give the change over a frame: the velocity at the contact's own moment.
 const HOLD_TIME = 2.0; // s: the racket is kept (drawn, held still) this long without a pose
 const EXTRAPOLATE = 0.06; // s: a swing carries on this long into a dropout
 const EXTRAP_MIN = 3; // m/s of head speed: below it a dropout just holds
 const MAX_JUMP = 1.5; // m of head travel in one frame: a teleport, not a swing
 const MAX_HEAD_SPEED = 60; // m/s: faster than any swing: a tracking jump
 export const SWITCH = Object.freeze({ tol: 0.06, rel: 0.5, max: 0.3 }); // m, x travel, m (see above)
+
+// contactVelocity: from this head speed (m/s) on, fully from the second (tremor is not a swing's change); the change it
+// adds is at most `max` x the velocity
+export const CONTACT_V = Object.freeze({ from: 5, full: 12, max: 0.35 });
 
 const handSign = (hand) => (hand === 'left' ? 1 : -1);
 
@@ -224,6 +233,13 @@ export class RacketRig {
     this._keptO = new THREE.Vector3();
     this._hasKept = false;
     this.switchFrame = false; // this frame's velocity is the carried one (a kept switch)
+    // the frame before's velocity, for contactVelocity (_hasTwo: this frame and it are one tracked motion)
+    this._befV = new THREE.Vector3();
+    this._befW = new THREE.Vector3();
+    this._befO = new THREE.Vector3();
+    this._hasTwo = false;
+    this._frame = 1 / 72; // s: this frame ...
+    this._frameWas = 1 / 72; // ... and the one before
     this.hand = hand;
     this.trims = { rollDeg: 0, pitchDeg: 0, offsetMm: 0, ...trims };
     this._remount();
@@ -240,6 +256,7 @@ export class RacketRig {
     this.jumps = 0; // discontinuities seen (regains, tracked <-> emulated switches, jumps)
     this._carry = 0; // head speed the dropout carries on with
     this._hasKept = false;
+    this._hasTwo = false;
     this.switchFrame = false;
     this.linearVelocity.set(0, 0, 0);
     this.angularVelocity.set(0, 0, 0);
@@ -275,7 +292,10 @@ export class RacketRig {
   // when the game's step was clamped shorter (see the header).
   update(gripPoseWorld, dt, emulated = false, rig = null, frameDt = dt) {
     dt = Math.min(1 / 20, Math.max(1 / 240, dt || 1 / 72));
+    this._frameWas = this._frame;
+    this._frame = frameDt > dt * 1.1 && frameDt < LONG_FRAME ? frameDt : dt;
     this.switchFrame = false;
+    this._hasTwo = false;
     // (round 8) a pose that is not a number is no pose
     if (gripPoseWorld && !finitePose(gripPoseWorld.position, gripPoseWorld.quaternion)) {
       diag.count('track.nonFinite');
@@ -407,6 +427,11 @@ export class RacketRig {
     this.hasPrev = true;
     this.valid = true;
     if (!this.switchFrame) {
+      // (_kept*: still the frame before's here)
+      this._befV.copy(this._keptV);
+      this._befW.copy(this._keptW);
+      this._befO.copy(this._keptO);
+      this._hasTwo = hadPrev && this._hasKept;
       // (round 8) this tracked frame's velocity, for a switch that comes next
       this._keptV.copy(this.linearVelocity);
       this._keptW.copy(this.angularVelocity);
@@ -448,10 +473,43 @@ export class RacketRig {
     return err < SWITCH.max && err < SWITCH.tol + SWITCH.rel * travel;
   }
 
+  // Velocity (world) of a racket point (world) at fraction tau of this frame, a contact's (see the header). out may
+  // not be pointWorld.
+  contactVelocity(pointWorld, tau, out = new THREE.Vector3()) {
+    this.pointVelocity(pointWorld, out);
+    if (!this._hasTwo || !(tau >= 0 && tau <= 1)) return out;
+    const v = Math.sqrt(out.x * out.x + out.y * out.y + out.z * out.z);
+    if (v <= CONTACT_V.from) return out;
+    // the frame before's velocity field there
+    _t.subVectors(pointWorld, this._befO);
+    _h.crossVectors(this._befW, _t).add(this._befV);
+    const x = out.x - _h.x;
+    const y = out.y - _h.y;
+    const z = out.z - _h.z;
+    // (the change is over half of each of the two frames)
+    let k = (((tau - 0.5) * 2 * this._frame) / (this._frame + this._frameWas)) * Math.min(1, (v - CONTACT_V.from) / (CONTACT_V.full - CONTACT_V.from));
+    const add = Math.abs(k) * Math.sqrt(x * x + y * y + z * z);
+    if (add > CONTACT_V.max * v) k *= (CONTACT_V.max * v) / add;
+    out.x += x * k;
+    out.y += y * k;
+    out.z += z * k;
+    return out;
+  }
+
+  // ... relative to your body
+  bodyContactVelocity(pointWorld, tau, out = new THREE.Vector3()) {
+    this.contactVelocity(pointWorld, tau, out);
+    return this._offRig(pointWorld, out);
+  }
+
   // Velocity of a racket point (world) relative to your body: the world
   // velocity minus the rig's own motion this frame (see the header).
   bodyPointVelocity(pointWorld, out = new THREE.Vector3()) {
     this.pointVelocity(pointWorld, out);
+    return this._offRig(pointWorld, out);
+  }
+
+  _offRig(pointWorld, out) {
     out.x -= this._rvx + this._rw * (pointWorld.z - this._roz);
     out.z -= this._rvz - this._rw * (pointWorld.x - this._rox);
     return out;

@@ -44,6 +44,14 @@
 //           plays a slower ball nearer to you, the Beginner misses more
 //           (profiles.js RELIEF, aiPlayer.js setRelief). Its legs, reach and
 //           judgement never change. Not in a tournament; never stored.
+//   step    (9 of 10 pass) on Easy against the Beginner, the other way: 0 .. 1 of the way to Club (profiles.js
+//           STEP_UP, aiPlayer.js setStep) for a player who wins nearly every point, so it stays a match without
+//           another opponent chosen. After a point, over the last `step.n` of them (from `step.min`): a won one with `up`
+//           won or more is `rate` up, a lost one with `down` or fewer `rate` down: it settles where you win 8 or 9
+//           in 10. It starts only for a player who meets the ball: contact at `contact`, no help in use, and the
+//           strings within `pull` m of it at the median of the last pulls (Easy brings it the rest: a
+//           novice's 0.45-0.55 m, an able player's 0.13-0.25), so a novice's lucky run never does. Not in a
+//           tournament; kept from match to match, never stored, never announced.
 //   aim     (feel pass) on Light only, whose aim help is a blend: from the
 //           share of your last `aim.n` rally balls that landed in, the blend
 //           goes up toward `aim.strength` / `wild` / `check` for a player
@@ -157,7 +165,9 @@ export const COACH = Object.freeze({
     full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]) }),
     light: Object.freeze({ rookie: Object.freeze([0.5, 0.25]) }),
   }),
-  aim: Object.freeze({ n: 12, min: 2, from: 0.92, span: 0.3, rate: 0.35, strength: 0.92, wild: 0.96, check: 18 }),
+  step: Object.freeze({ n: 8, min: 5, up: 0.86, down: 0.75, rate: 0.25, pull: 0.3, pulls: 6, contact: 0.95 }),
+  // (9 of 10 pass: from .92, span .3, rate .35: a sloppy club player lands 82 % and got a third of it: 83 % of the points on Assisted, 47 % here)
+  aim: Object.freeze({ n: 12, min: 1, from: 0.96, span: 0.15, rate: 1, strength: 0.96, wild: 0.98, check: 18 }),
   tight: Object.freeze({ contact: 0.95, minBalls: 10, every: 2, step: 0.125, snap: 0.6, n: 12, room: 1.15 }), // (audit pass: see the header)
   // k = 1 - (1 - min) x the struggle: the worst of (from - contact or arrived rate) / span, and of
   // (|timing bias| - biasFrom) / biasSpan (a bias the window's shift cannot take up: a slower ball is more time to be late in)
@@ -306,6 +316,7 @@ export class Coach {
     this._edgeN = 0;
     this.relief = 0; // (feel pass) see the header
     this._reliefN = 0;
+    this.step = 0; // (9 of 10 pass) see the header
     this.aim = 0;
     this._nIn = 0;
     this._iIn = 0;
@@ -337,6 +348,42 @@ export class Coach {
   reliefReset() {
     this._reliefN = 0;
     this.relief = 0;
+    this.step = 0;
+  }
+
+  // (9 of 10 pass) After a point (reliefStep counted it): the Beginner's step up; on: it may have one here.
+  stepStep(on) {
+    const S = COACH.step;
+    const n = Math.min(this._reliefN, this._nPt, S.n);
+    if (!on) this.step = 0;
+    if (!on || n < S.min) return;
+    let won = 0;
+    for (let i = 1; i <= n; i++) won += this._pw[(this._iPt - i + COACH.points) % COACH.points];
+    const last = this._pw[(this._iPt - 1 + COACH.points) % COACH.points]; // (down after a lost point only, up after a won one)
+    if (!last) {
+      if (won / n <= S.down) this.step = Math.max(0, this.step - S.rate);
+    } else if (won / n >= S.up && (this.step > 0 || this._able())) this.step = Math.min(1, this.step + S.rate);
+  }
+
+  // Meets nearly every ball, near the strings, without the coach's help?
+  _able() {
+    const S = COACH.step;
+    return this.contactRate >= S.contact - 1e-9 && this.widen <= 1 + 1e-9 && this.pace > 0.995 && this._nPull >= S.pulls && this._medianPull() <= S.pull;
+  }
+
+  _medianPull() {
+    const v = this._sort; // (tight.n <= biasN)
+    const n = this._nPull;
+    for (let i = 0; i < n; i++) {
+      const x = this._pulls[i];
+      let j = i - 1;
+      while (j >= 0 && v[j] > x) {
+        v[j + 1] = v[j];
+        j--;
+      }
+      v[j + 1] = x;
+    }
+    return n % 2 ? v[(n - 1) / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
   }
 
   // (feel pass) After a point (notePoint counted it): R = COACH.relief's [from, span] for this Play style and

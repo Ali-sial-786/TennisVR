@@ -33,7 +33,11 @@ export const REGION = Object.freeze({
   players: { x: 768, y: 496, w: 256, h: 64 }, // tunnel header
   camera: { x: 768, y: 568, w: 256, h: 88 }, // camera platform banner
   sections: { x: 0, y: 664, w: 1024, h: 64 }, // 8 section numbers, 128 px each
-  wordDark: { x: 0, y: 736, w: 1024, h: 160 }, // logotype in navy on white (opaque)
+  // (sixth audit, crowns.js; in the place of a logotype nothing used) four building fronts side by side, leaves,
+  // roof slates: opaque, pale, for the vertex colour to tint
+  city: { x: 0, y: 736, w: 512, h: 160 },
+  leaves: { x: 514, y: 736, w: 340, h: 160 },
+  slates: { x: 856, y: 736, w: 168, h: 160 },
   seats: { x: 0, y: 904, w: 512, h: 48 }, // (polish pass 2) eight moulded seats side by side, shaded over the accent
   // (polish pass 2) the event's partners: six fictional sponsor marks (SPONSORS), in the atlas's
   // free strips (the top row beside the plain texels, the bottom row, beside the stripes)
@@ -348,6 +352,71 @@ function paintSponsor(g, opaque, r, sp) {
   g.restore();
 }
 
+// The skyline's fronts, leaves and slates (crowns.js).
+function paintCrownArt(g, opaque, R) {
+  const rng = makeRng(4242); // (a stream of its own)
+  const px = (v) => `rgb(${v | 0},${v | 0},${v | 0})`;
+  {
+    const r = R.city;
+    opaque(r);
+    const w = r.w / 4;
+    for (let k = 0; k < 4; k++) {
+      const x0 = r.x + k * w;
+      // (glass, stone with windows, concrete bands, piers)
+      g.fillStyle = px([176, 236, 232, 238][k]);
+      g.fillRect(x0, r.y, w, r.h);
+      for (let j = 0; j < 8; j++)
+        for (let i = 0; i < 8; i++) {
+          const v = 150 + 46 * rng();
+          const [x, y] = [x0 + i * 16, r.y + j * 20];
+          if (k === 0) {
+            g.fillStyle = `rgb(${v + 30},${v + 46},${v + 62})`;
+            g.fillRect(x + 1, y + 1, 14, 15);
+          } else if (k === 1) {
+            g.fillStyle = `rgb(${v - 14},${v - 4},${v + 8})`;
+            g.fillRect(x + 4, y + 5, 8, 11);
+          } else if (k === 2) {
+            g.fillStyle = `rgb(${v - 6},${v + 4},${v + 14})`;
+            g.fillRect(x, y + 6, 16, 9);
+          } else {
+            g.fillStyle = `rgb(${v - 10},${v - 2},${v + 6})`;
+            g.fillRect(x + 4, y + 1, 9, 18);
+          }
+        }
+    }
+  }
+  {
+    const r = R.leaves;
+    opaque(r);
+    g.fillStyle = '#8f8f8f';
+    g.fillRect(r.x, r.y, r.w, r.h);
+    for (let i = 0; i < 6200; i++) {
+      // (sprays first, dark in the hollows between them; the single leaves over them)
+      const spray = i < 260;
+      const v = spray ? 90 + 110 * rng() : 100 + 155 * rng();
+      g.fillStyle = `rgba(${v * 0.98 | 0},${v | 0},${v * 0.86 | 0},${spray ? 0.55 : 0.8})`;
+      const s = spray ? 7 + rng() * 9 : 1.5 + rng() * 2.2;
+      g.beginPath();
+      g.ellipse(r.x + s + rng() * (r.w - 2 * s), r.y + s + rng() * (r.h - 2 * s), s, s * 0.6, rng() * 3, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  {
+    const r = R.slates;
+    opaque(r);
+    g.fillStyle = '#8c8c8c';
+    g.fillRect(r.x, r.y, r.w, r.h);
+    for (let j = 0; j < 10; j++)
+      for (let i = -1; i < 14; i++) {
+        g.fillStyle = px(172 + 70 * rng());
+        const x = r.x + i * 12 + (j % 2) * 6;
+        const x0 = Math.max(r.x, x + 0.6);
+        const x1 = Math.min(r.x + r.w, x + 11.4);
+        if (x1 > x0) g.fillRect(x0, r.y + j * 16, x1 - x0, 14);
+      }
+  }
+}
+
 export function createAtlas() {
   const N = ATLAS;
   const col = makeCanvas(N, N);
@@ -373,11 +442,7 @@ export function createAtlas() {
   paintWordmark(a, R.word.x + 24, R.word.y + 18, R.word.w - 48, R.word.h - 36, '#fff');
   paintEmblem(a, R.emblem.x + 128, R.emblem.y + 128, 104, '#fff');
 
-  // dark logotype on white (opaque): bench backs seen up close, tunnel
-  opaque(R.wordDark);
-  g.fillStyle = '#f3f3ef';
-  g.fillRect(R.wordDark.x, R.wordDark.y, R.wordDark.w, R.wordDark.h);
-  paintWordmark(g, R.wordDark.x + 24, R.wordDark.y + 18, R.wordDark.w - 48, R.wordDark.h - 36, '#13254a');
+  paintCrownArt(g, opaque, R);
 
   // net tape print
   opaque(R.tape);

@@ -165,19 +165,20 @@ and a first-timer's swing is far rougher than anything we had tested with.
   frame or a shank.
 - *Your shot* goes where you swing (where you look breaks a tie), 0.9 m
   inside the lines, past the service line, well over the net, faster the
-  faster you swing (65-152 km/h).
+  faster you swing (63 km/h from a push, 92 from a 10 m/s swing, up to 156).
 - *Serve:* press the ball hand's trigger; the ball floats down slowly (1.6 s
   in the hitting zone); any swing that meets it serves into the box. Not hit,
   it comes back to your hand: no fault, ever.
 - *Auto-move:* when the opponent hits, the game carries you (eased) to where the ball will pass ~0.55 m to
-  your racket side between knee and chest, and back to the middle after your
-  shot; the stick always takes over, and you are never moved while you
+  your racket side between knee and chest (after your shot you stay where you
+  are, unless you were 4 m out: then part of the way back); the stick always takes over, and you are never moved while you
   swing. *Auto-move* on the menu's first page (and its Play style page)
   turns it off, says how it moves you (*On (glide + blink)*, the default:
   moves up to 2.5 m glide, the view narrowing a little more the further;
   only a longer one, or one too late to glide, is one quick blink, never
   within 0.15 s of the opponent's hit or the bounce, never while you swing;
-  or *On (glide)*). It works
+  *On (blink only)*, never a glide, also A / X on the very first card; or
+  *On (glide)*). It works
   on Assisted too, at the same setting. Against Club and up a blink takes
   you only as far as a quick player runs in the time the ball leaves (5 m/s,
   from the middle behind the baseline, from where you stand at the net): a
@@ -188,7 +189,11 @@ and a first-timer's swing is far rougher than anything we had tested with.
 - *Cues:* the ring where the ball will bounce; the ball warms as it comes
   and lights up (**green**) when it is time to swing.
 - The Beginner's serve is slower (about 60 km/h) and comes to that
-  comfortable spot.
+  comfortable spot. If you meet nearly every ball and win nearly every
+  point, it steps up within the match, part of the way to Club, and back
+  down when you lose a few (with the *Coach* on).
+- From Club up a wild swing (over ~16 m/s of racket head at the contact) can
+  miss now and then; a gentle or normal one never does.
 
 | | Assisted | Light | Simulation |
 | --- | --- | --- | --- |

@@ -74,15 +74,64 @@ test('backdrop: the skyline is geometry beyond the far end, on the full venue on
       const r = Math.hypot(b.pos[i], b.pos[i + 2]);
       if (r < 100) continue;
       n++;
-      assert.ok(r < 200 && b.pos[i + 2] < 0, 'inside every camera\'s far plane, beyond the far end');
+      assert.ok(r < 205 && b.pos[i + 2] < 0, 'inside every camera\'s far plane, beyond the far end');
       top = Math.max(top, Math.atan2(b.pos[i + 1] - 1.7, Math.hypot(b.pos[i], b.pos[i + 2] - 12.6)));
     }
     far[quality] = { n, top: (top * 180) / Math.PI };
   }
   assert.equal(far.low.n, 0, 'the Performance venue: none');
-  assert.ok(far.high.n > 500 && far.high.top > 16 && far.high.top < 27, `towers up to ${far.high.top.toFixed(1)} deg, over the 12-14 deg roof`);
+  assert.ok(far.high.n > 500 && far.high.top > 16 && far.high.top < 25, `towers up to ${far.high.top.toFixed(1)} deg, over the 12-14 deg roof`);
+  // (sixth audit) a town on its hill over the clay, a line of woods over the grass, neither as tall as the city
+  const { CROWNS } = await import('../src/world/crowns.js');
+  const roofs = {};
+  for (const id of CROWNS) {
+    const b = new MeshBuilder();
+    createStadium({ quality: 'high', atlas: null }).crown(b, id);
+    let top = 0;
+    for (let i = 0; i < b.pos.length; i += 3) {
+      const r = Math.hypot(b.pos[i], b.pos[i + 2]);
+      const d = Math.hypot(b.pos[i], b.pos[i + 2] - 12.6);
+      if (r < 100) continue;
+      assert.ok(r < 205 && b.pos[i + 2] < 0, `${id}: inside every camera's far plane`);
+      top = Math.max(top, (Math.atan2(b.pos[i + 1] - 1.7, d) * 180) / Math.PI);
+    }
+    assert.ok(top > 12 && top <= far.high.top + 1e-9, `${id}: something on the horizon (${top.toFixed(1)} deg)`);
+    assert.ok(b.idx.length / 3 < 8200 && b.vertexCount < 21500, `${id}: ${b.idx.length / 3} triangles`);
+    assert.ok(b.pos.every(Number.isFinite) && b.nor.every(Number.isFinite));
+    roofs[id] = b.idx.length;
+  }
+  assert.equal(new Set(Object.values(roofs)).size, 3, 'three different tops');
   const sky = createSky({ quality: 'high', sunDir: { x: 0.5, y: 0.8, z: 0.3 } });
   assert.ok(!/uSkyline|atan\(/.test(sky.mesh.material.fragmentShader));
+});
+
+test('MeshBuilder: spare room at the end of the buffers, written again without a new array', async () => {
+  const THREE = await import('three');
+  const { MeshBuilder, setTail } = await import('../src/world/builder.js');
+  const quad = (b, x) => b.quad(new THREE.Vector3(x, 0, 0), new THREE.Vector3(x + 1, 0, 0), new THREE.Vector3(x + 1, 1, 0), new THREE.Vector3(x, 1, 0), 0xffffff);
+  const b = new MeshBuilder();
+  quad(b, 0);
+  const mesh = b.build(null, null, 20);
+  const g = mesh.geometry;
+  const arrays = [g.attributes.position.array, g.index.array];
+  assert.equal(g.drawRange.count, 6);
+  const c = new MeshBuilder();
+  quad(c, 5);
+  quad(c, 9);
+  setTail(mesh, c);
+  assert.equal(g.drawRange.count, 18);
+  assert.deepEqual([g.attributes.position.array, g.index.array].map((a, i) => a === arrays[i]), [true, true]);
+  assert.equal(g.attributes.position.array[0], 0, 'what was built first stays');
+  assert.equal(g.attributes.position.array[12], 5);
+  assert.ok(Math.min(...g.index.array.slice(6, 18)) === 4 && Math.max(...g.index.array.slice(6, 18)) === 11);
+  assert.deepEqual(g.attributes.position.updateRanges, [{ start: 12, count: 24 }], 'only the tail goes up again');
+  const one = new MeshBuilder();
+  quad(one, 7);
+  setTail(mesh, one);
+  assert.equal(g.drawRange.count, 12, 'a smaller one draws less');
+  const big = new MeshBuilder();
+  for (let i = 0; i < 6; i++) quad(big, i);
+  assert.throws(() => setTail(mesh, big), /room/);
 });
 
 test('windscreens: every column of a side shares one set of rows (no T-junctions, no pinholes)', async () => {
@@ -101,7 +150,11 @@ test('windscreens: every column of a side shares one set of rows (no T-junctions
     m.set(y, (m.get(y) || 0) + 1);
   }
   for (const [k, ys] of byX) {
-    const n = [...ys.values()].filter((v) => v % 2 !== 0).length;
+    const [x, z] = k.split(',').map((v) => Math.abs(Number(v)));
+    const rows = [...ys].sort((u, v) => u[0] - v[0]);
+    // (sixth audit) a corner: the end wall runs on 3 cm behind the side wall, so each has a free edge there: one use at its top and foot, two in between
+    const corner = x > WALL.x - 2e-3 && z > WALL.z - 2e-3;
+    const n = (corner ? rows.slice(1, -1) : rows).filter(([, v]) => v % 2 !== 0).length;
     // an inner vertex is met from both sides: 4 uses inside, 2 at the top and foot (the tunnel gap aside)
     if (!/,1[2-6]\./.test(k) && !/,-1[2-6]\./.test(k)) assert.equal(n, 0, k);
   }

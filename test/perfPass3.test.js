@@ -180,7 +180,7 @@ test('the ground\'s grid: every line lies in cells that look for lines, and a pi
   const idx = g.index.array;
   assert.ok(idx.length / 3 < 8000, `${idx.length / 3} triangles`);
   const flag = (x, z) => {
-    // the triangle under (x, z), its flag as the rasteriser interpolates it
+    // the triangle under (x, z), its flag: flat, its last vertex's (perf pass 5; it was interpolated)
     for (let k = 0; k < idx.length; k += 3) {
       const [a, b, c] = [idx[k], idx[k + 1], idx[k + 2]];
       const ax = pos[a * 3];
@@ -193,7 +193,7 @@ test('the ground\'s grid: every line lies in cells that look for lines, and a pi
       const d = e1x * e2z - e2x * e1z;
       const u = ((x - ax) * e2z - e2x * (z - az)) / d;
       const v = (e1x * (z - az) - (x - ax) * e1z) / d;
-      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return near[a] * (1 - u - v) + near[b] * u + near[c] * v;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return near[c];
     }
     return NaN;
   };

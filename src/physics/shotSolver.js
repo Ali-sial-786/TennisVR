@@ -382,6 +382,21 @@ function finite(...xs) {
 const LOW_SCAN = [-60, -40, -25, -15, -9, -5, -2, 1, 4, 7, 10, 14, 18, 23, 28, 34, 40, 47, 55].map((d) => d * DEG);
 const HIGH_SCAN = [86, 80, 74, 68, 62, 56, 50, 45, 40, 35, 30, 25, 20, 15].map((d) => d * DEG);
 
+// Where solveBranch's lean scan starts: just under the vacuum parabola's low root (the air adds a few degrees),
+// 0: scan it all.
+const SCAN_LEAN_MAX = 18 * DEG;
+function scanFrom(aim, speed) {
+  const h = aim.from.y - R;
+  const v2 = speed * speed;
+  const disc = v2 * v2 - GRAVITY * (GRAVITY * aim.d * aim.d - 2 * h * v2);
+  if (!(disc > 0)) return 0;
+  const th = Math.atan((v2 - Math.sqrt(disc)) / (GRAVITY * aim.d));
+  if (!(th < 12 * DEG)) return 0;
+  let i = 1;
+  while (i < LOW_SCAN.length - 1 && LOW_SCAN[i + 1] <= th + 2 * DEG) i++;
+  return i;
+}
+
 // Solve elevation (and azimuth) for one branch at fixed speed. On success
 // returns {theta, psi} with c.F holding the verified 2 ms flight.
 function* solveBranch(c, aim, speed, branch, fine = true) {
@@ -392,8 +407,16 @@ function* solveBranch(c, aim, speed, branch, fine = true) {
   let psi = 0;
   // the azimuth follows the lateral miss as we go: an uncorrected sidespin
   // curve would understate the reachable range (by ~ d * dpsi^2 / 2)
+  // (perf pass 5) The coarse solves (fine: false, a contact's own frame) skip flights whose result is known:
+  // the scan's first angles when no spin turns the ball (scanFrom), and the polish's of the root just flown.
+  // The same numbers come out, bit for bit (test/perfPass5.test.js); the AI's solves are left as they are.
+  const lean = !fine;
+  let flownT = NaN;
+  let flownPsi = NaN;
   const fwdAt = function* (th) {
     yield* shoot(c, aim, speed, th, psi, dt);
+    flownT = th;
+    flownPsi = psi;
     const f = aim.fwd;
     if (F.landed && Math.abs(aim.lat) >= T.landTol) psi -= aim.lat / Math.max(1, aim.d + f);
     return f;
@@ -402,7 +425,37 @@ function* solveBranch(c, aim, speed, branch, fine = true) {
   let a = NaN, fa = 0, b = NaN, fb = 0;
   let prevT = NaN, prevF = 0;
   let bestT = NaN, bestF = -Infinity;
-  for (let i = 0; i < scan.length; i++) {
+  if (lean && branch === 'low' && aim.sidespin === 0 && aim.gyro === 0) {
+    // the bracket the scan would find: the landing point moves out with the angle up to the longest shot
+    let i = scanFrom(aim, speed);
+    if (i > 0) {
+      let f = yield* fwdAt(scan[i]);
+      if (f >= 0) {
+        while (i > 1) {
+          const g = yield* fwdAt(scan[i - 1]);
+          if (g < 0) {
+            a = scan[i - 1]; fa = g; b = scan[i]; fb = f;
+            break;
+          }
+          f = g;
+          i--;
+        }
+      } else {
+        while (scan[i + 1] <= SCAN_LEAN_MAX) {
+          const g = yield* fwdAt(scan[i + 1]);
+          if (g >= 0) {
+            a = scan[i]; fa = f; b = scan[i + 1]; fb = g;
+            break;
+          }
+          f = g;
+          i++;
+        }
+      }
+      if (psi !== 0) a = NaN; // (never seen: something did turn it)
+    }
+    if (Number.isNaN(a)) psi = 0; // (out of range, or straight down: the whole scan)
+  }
+  for (let i = 0; i < scan.length && Number.isNaN(a); i++) {
     const th = scan[i];
     const f = yield* fwdAt(th);
     if (f > bestF) {
@@ -458,7 +511,7 @@ function* solveBranch(c, aim, speed, branch, fine = true) {
     let pt = NaN;
     let pf = 0;
     for (let i = 0; i <= iters; i++) {
-      yield* shoot(c, aim, speed, theta, psi, stepDt);
+      if (!(lean && i === 0 && theta === flownT && psi === flownPsi)) yield* shoot(c, aim, speed, theta, psi, stepDt);
       if (Math.abs(aim.fwd) < T.landTol && Math.abs(aim.lat) < T.landTol) return true;
       if (i === iters) break;
       if (!Number.isNaN(pt) && theta !== pt) {

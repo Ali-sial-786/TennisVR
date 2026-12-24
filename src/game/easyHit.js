@@ -734,14 +734,14 @@ export class EasyHit {
 
   // The contact at sub-step fraction tau: a sweet-spot strings hit on the
   // face leading the swing; ballCenter is where the ball really is then.
-  // headV: the head velocity to use (null: the racket's own at that point).
+  // headV: the head velocity to use (null: the racket's own at that point and moment, racketRig.js contactVelocity).
   _make(ball, acc, racket, tau, shift, headV, speed) {
     const dt = this._f[F_DT];
     screwPoseAt(this._S, tau, _p, _q);
     const racketQuaternion = _q.clone();
     const racketMatrix = new THREE.Matrix4().compose(_p, _q, ONE);
     _hc.set(0, HEAD_CENTER_Y, 0).applyMatrix4(racketMatrix);
-    const vel = headV ? headV.clone() : racket.bodyPointVelocity ? racket.bodyPointVelocity(_hc, new THREE.Vector3()) : racket.pointVelocity(_hc, new THREE.Vector3());
+    const vel = headV ? headV.clone() : racket.bodyContactVelocity ? racket.bodyContactVelocity(_hc, tau, new THREE.Vector3()) : racket.bodyPointVelocity ? racket.bodyPointVelocity(_hc, new THREE.Vector3()) : racket.pointVelocity(_hc, new THREE.Vector3());
     // the ball, where it is at that instant
     const t = tau * dt;
     const p = ball.position;

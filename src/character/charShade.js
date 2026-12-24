@@ -21,12 +21,18 @@ import { NEAR_SUN } from './sunLine.js';
 // The rim is the surface's own colour in that light, not a white line round it (tint: the
 // floor every surface gets, and the share of the square root of its albedo): on dark skin and
 // dark cloth the same white light was a pale outline on knees, shins and hems.
-export const RIM = Object.freeze({ gain: 0.35, power: 3, night: 1.15, below: 0.55, tint: Object.freeze([0.05, 0.85]) });
+export const RIM = Object.freeze({ gain: 0.5, power: 3, night: 1.45, below: 0.55, tint: Object.freeze([0.05, 0.85]) });
 // Under the floodlights the players take this much more of the direct light
 // than the court does (venue pass 5: a show court's banks are aimed at them;
 // at the court's own level a red shirt fell from 222 by day to 109).
 export const NIGHT_KEY_GAIN = 1.85;
 export const NIGHT_FILL_GAIN = 1.3; // ... and of the light from everywhere else: four banks, no black side
+// (sixth audit: large surfaces read flat) The court's light on whoever stands on it: the lit ground's own colour
+// from below (the hemisphere's ground light, which only the undersides had), from the feet up, gone at `top`
+// metres; per vertex, one varying (feet on the world's floor: y is the height over the court). And the light that
+// is left in the stands' shade is the sky's: cooler than in the sun, where the court's warm light joins it.
+export const BOUNCE_UP = Object.freeze({ gain: 1.15, top: 1.35, side: 0.62, shade: 0.45 });
+export const SHADE_TINT = Object.freeze({ cool: Object.freeze([0.86, 0.97, 1.16]), warm: Object.freeze([1.05, 1.0, 0.93]) });
 
 // A 4 x 4 ordered dither on the screen (round 8: the forearm's fade, the far
 // strings' fill): a fragment is kept when its alpha is over the pixel's
@@ -42,18 +48,40 @@ float tvrDither(vec2 fc) {
 
 const VERT_PARS = /* glsl */ `
 uniform vec4 uSunLine;
-varying float vSunLine;`;
+varying float vSunLine;
+#ifdef TVR_BOUNCE
+varying float vBounce;
+#endif`;
 const VERT_MAIN = /* glsl */ `
-vSunLine = dot( uSunLine, modelMatrix * vec4( transformed, 1.0 ) );`;
+vec4 tvrWorld = modelMatrix * vec4( transformed, 1.0 );
+vSunLine = dot( uSunLine, tvrWorld );
+#ifdef TVR_BOUNCE
+{
+  float low = clamp( 1.0 - tvrWorld.y / ${BOUNCE_UP.top.toFixed(2)}, 0.0, 1.0 );
+  vBounce = ${BOUNCE_UP.gain.toFixed(2)} * low * low * clamp( ${BOUNCE_UP.side.toFixed(2)} - 0.5 * dot( transformedNormal, viewMatrix[ 1 ].xyz ), 0.0, 1.0 );
+}
+#endif`;
 const FRAG_PARS = /* glsl */ `
 uniform vec4 uTod;
-varying float vSunLine;`;
+varying float vSunLine;
+#ifdef TVR_BOUNCE
+varying float vBounce;
+#endif`;
 // after lights_fragment_end: the direct light in the stands' shade (as much of it as the court there gets)
 export const SHADE_GLSL = /* glsl */ `
 float sunShade = ( ${SHADOW_LEVEL.toFixed(3)} + ${(1 - SHADOW_LEVEL).toFixed(3)} * clamp( vSunLine, 0.0, 1.0 ) ) * ( 1.0 + ${(NIGHT_KEY_GAIN - 1).toFixed(3)} * uTod.x );
 reflectedLight.directDiffuse *= sunShade;
 reflectedLight.directSpecular *= sunShade;
 reflectedLight.indirectDiffuse *= 1.0 + ${(NIGHT_FILL_GAIN - 1).toFixed(3)} * uTod.x;`;
+const v3 = (a) => `vec3( ${a.map((v) => v.toFixed(3)).join(', ')} )`;
+export const BOUNCE_GLSL = /* glsl */ `
+#if NUM_HEMI_LIGHTS > 0
+{
+  float inSun = clamp( vSunLine, 0.0, 1.0 );
+  reflectedLight.indirectDiffuse *= mix( ${v3(SHADE_TINT.cool)}, ${v3(SHADE_TINT.warm)}, max( inSun, uTod.x ) );
+  reflectedLight.indirectDiffuse += vBounce * mix( ${BOUNCE_UP.shade.toFixed(2)}, 1.0, inSun ) * diffuseColor.rgb * hemisphereLights[ 0 ].groundColor;
+}
+#endif`;
 export const RIM_GLSL = /* glsl */ `
 #if NUM_HEMI_LIGHTS > 0
 {
@@ -125,6 +153,7 @@ export function addCharShade(shader, { rim = false, sun = NEAR_SUN } = {}) {
   Object.assign(shader.uniforms, TOD_UNIFORMS);
   shader.uniforms.uSunLine = sun;
   shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>${VERT_PARS}`).replace('#include <project_vertex>', `#include <project_vertex>${VERT_MAIN}`);
-  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${FRAG_PARS}`).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${SHADE_GLSL}${rim ? RIM_GLSL : ''}`);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${FRAG_PARS}`).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${SHADE_GLSL}${rim ? BOUNCE_GLSL + RIM_GLSL : ''}`);
+  if (rim) for (const k of ['vertexShader', 'fragmentShader']) shader[k] = `#define TVR_BOUNCE\n${shader[k]}`;
   return shader;
 }

@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import { playCell, summarizeCell, incomingSummary, pearson, stats } from './helpers/assistStats.js';
 
 const pct = (x) => `${(100 * x).toFixed(0)}%`;
-const club = playCell({ assist: 'full', difficulty: 'club', points: 160, seed: 7 });
+// (9 of 10 pass: four matches, not one: a single 160-point one wins 40-52 % of its points, their mean 46 % before and since)
+const clubs = [7, 8, 9, 10].map((seed) => playCell({ assist: 'full', difficulty: 'club', points: 160, seed }));
+const club = clubs[0];
 const robot = playCell({ assist: 'full', difficulty: 'club', points: 60, seed: 5, player: 'robot' });
 const lefty = playCell({ assist: 'full', difficulty: 'rookie', points: 120, seed: 9, hand: 'left' });
 {
@@ -22,7 +24,8 @@ test('Assisted against Club: you still hit and land it, and Club plays properly 
   assert.ok(m.contact >= 0.8, `contact ${pct(m.contact)}`);
   assert.ok(m.landedIn >= 0.8, `in ${pct(m.landedIn)}`);
   assert.ok(m.serveIn >= 0.9, `serve in ${pct(m.serveIn)}`);
-  assert.ok(m.won < 0.5, `Club still wins: you won ${pct(m.won)}`);
+  const won = clubs.reduce((s, c) => s + summarizeCell(c).won, 0) / clubs.length;
+  assert.ok(won < 0.5, `Club still wins: you won ${pct(won)}`);
   const f = incomingSummary(club);
   assert.ok(f.within1m <= 0.45, `Club places the ball: ${pct(f.within1m)} within 1 m of your forehand`);
   assert.ok(f.serveKmh[1] >= 110, `Club serves at ${f.serveKmh[1].toFixed(0)} km/h`);

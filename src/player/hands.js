@@ -489,29 +489,52 @@ function bandPart() {
 // skin from inside the band FOREARM.length toward the elbow, widening as a
 // forearm does, aimed at the elbow (bone 16, HandRig.aimArm; rigid on the
 // wrist it stuck out wherever a cocked wrist pointed it, across the racket)
-// and fading out toward the elbow in its vertex alpha (blended: handMaterial). [y, scale of the band's section, alpha, shade]; FOREARM.cols
-// around: ~160 triangles.
+// going on past the band for `length` before it fades out over `fade`, toward
+// the elbow (blended: handMaterial. Final pass: it faded from the hem on, and
+// from the eye, which looks nearly down the arm, all there was to see was the
+// flat end of it inside the band: a cut-off wrist). [y, scale of the band's
+// section, shade]; FOREARM.cols around: ~350 triangles.
 export const FOREARM = Object.freeze({
   cols: 16,
-  length: 0.135, // m beyond the band's hem
+  length: 0.13, // m of solid arm beyond the band's hem
+  fade: 0.11, // m it fades out over
   // (polish pass 2: it goes into shade a little as it goes)
   profile: Object.freeze([
-    [-0.06, 0.8, 1, 0.7],
-    [-0.072, 0.83, 1, 0.82],
-    [-0.095, 0.9, 1, 0.95],
-    [-0.125, 0.98, 0.9, 0.95],
-    [-0.17, 1.05, 0.42, 0.85],
-    [-0.215, 1.1, 0, 0.75],
+    [-0.06, 0.8, 0.7],
+    [-0.072, 0.83, 0.82],
+    [-0.095, 0.9, 0.95],
+    [-0.125, 0.99, 1],
+    [-0.16, 1.08, 1],
+    [-0.2, 1.17, 0.98],
+    [-0.237, 1.22, 0.94],
+    [-0.273, 1.24, 0.9],
+    [-0.31, 1.24, 0.86],
   ]),
+  // Looking straight down the arm there is nothing but its open end: a
+  // rounded one, inside where the fade starts, shows then and only then
+  // (cosines of the angle between the arm and the line of sight, handMaterial)
+  end: Object.freeze([[-0.185, 0.98], [-0.198, 0.9], [-0.209, 0.7], [-0.216, 0.4]]),
+  endShows: Object.freeze([0.965, 0.992]),
+  // a hand turned further than a wrist bends: the solid part this much shorter (m)
+  short: 0.07,
 });
-const ARM_SKIN = [ARM_BONE, ARM_BONE, 0]; // (weight 0: fades with the bone's last element)
-const CAP_SKIN = [ARM_BONE, ARM_BONE, 1];
+const ARM_SKIN = [ARM_BONE, ARM_BONE, 0]; // (weight 0: the walls of the arm, 1: its end)
+const END_SKIN = [ARM_BONE, ARM_BONE, 1];
 function forearmPart() {
   const part = new Part();
   part.flip = true;
   const { a, b, cx, cz, n } = BAND;
-  const cols = FOREARM.cols;
-  for (const [y, k, al, sh] of FOREARM.profile) {
+  const { cols, profile, end, fade } = FOREARM;
+  const last = profile[profile.length - 1][0];
+  const scaleAt = (y) => {
+    let i = 1;
+    while (i < profile.length - 1 && profile[i][0] > y) i++;
+    const [y0, k0] = profile[i - 1];
+    const [y1, k1] = profile[i];
+    return k0 + ((k1 - k0) * (y - y0)) / (y1 - y0);
+  };
+  const ring = (y, k, sh, al, skin) => {
+    const at = part.p.length / 3;
     for (let j = 0; j < cols; j++) {
       const th = (j / cols) * Math.PI * 2;
       const cs = Math.cos(th);
@@ -519,18 +542,20 @@ function forearmPart() {
       // the inside of the forearm (palm side, -z) a little lighter, like the palm
       const pt = paint(0.35 * smooth(-sn * 1.2), 0, sh);
       pt.a = al;
-      part.vert(V(cx + a * k * seN(cs, n), y, cz + b * k * 0.92 * seN(sn, n)), pt, SKIN_UV[0], SKIN_UV[1], ARM_SKIN);
+      part.vert(V(cx + a * k * seN(cs, n), y, cz + b * k * 0.92 * seN(sn, n)), pt, SKIN_UV[0], SKIN_UV[1], skin);
     }
-  }
-  // the end of the arm inside the band's hem (seen where the arm has faded out)
-  const [y0, k0] = FOREARM.profile[0];
-  const cap = part.p.length / 3;
-  for (let j = 0; j < cols; j++) {
-    const th = (j / cols) * Math.PI * 2;
-    part.vert(V(cx + a * k0 * seN(Math.cos(th), n), y0 - 0.004, cz + b * k0 * 0.92 * seN(Math.sin(th), n)), paint(0, 0, 0.8), SKIN_UV[0], SKIN_UV[1], CAP_SKIN);
-  }
-  part.fan(cap, cols, part.vert(V(cx, y0 - 0.006, cz), paint(0, 0, 0.8), SKIN_UV[0], SKIN_UV[1], CAP_SKIN));
-  part.grid(0, FOREARM.profile.length, cols, true);
+    return at;
+  };
+  // (the end first: the fading walls blend over it)
+  const e0 = part.p.length / 3;
+  let e1 = e0;
+  for (const [y, k] of end) e1 = ring(y, k * scaleAt(end[0][0]), 0.95, 1, END_SKIN);
+  part.grid(e0, end.length, cols, true);
+  part.fan(e1, cols, part.vert(V(cx, end[end.length - 1][0] - 0.002, cz), paint(0, 0, 0.95), SKIN_UV[0], SKIN_UV[1], END_SKIN));
+  // the walls; alpha: how far from where nothing is left, in fades (over 1: solid)
+  const w0 = part.p.length / 3;
+  for (const [y, k, sh] of profile) ring(y, k, sh, (y - last) / fade, ARM_SKIN);
+  part.grid(w0, profile.length, cols, true);
   return part.normals();
 }
 
@@ -1441,7 +1466,7 @@ export class HandRig {
   // to where the hand is), the elbow is where two arm bones meet between it
   // and the wrist, below and to the side, and rather where the hand's own
   // direction puts it. The wrist bends no further than a wrist does; from
-  // there on (a controller held some other way) the arm fades out behind the
+  // there on (a controller held some other way) the arm ends sooner behind the
   // band. No allocation, no doubles passed.
   aimArm(hand, head) {
     const A = this.arm;
@@ -1579,6 +1604,21 @@ export class HandRig {
 // MeshStandardMaterial with the skinning and the tone in onBeforeCompile:
 // one program for both hands (customProgramCacheKey), its uniforms per
 // material.
+// Vertex: the bones; and how solid the arm is (bone 16's last element: 1, or
+// less where its hand is turned further than a wrist: then it ends sooner)
+const f3 = (x) => x.toFixed(4);
+const ARM_GLSL = `
+float armShort = uHandBones[${ARM_BONE}][3].w;
+bool isArm = handSkin.x > ${ARM_BONE - 1}.5;
+if (isArm && handSkin.z > 0.5) transformed.y -= (1.0 - armShort) * ${f3(FOREARM.short)};
+transformed = (handM * vec4(transformed, 1.0)).xyz;
+if (isArm) {
+  if (handSkin.z > 0.5) {
+    vec3 armAxis = normalize((modelViewMatrix * vec4(handM[1].xyz, 0.0)).xyz);
+    vec3 armEye = normalize((modelViewMatrix * vec4(transformed, 1.0)).xyz);
+    vColor.a = smoothstep(${f3(FOREARM.endShows[0])}, ${f3(FOREARM.endShows[1])}, -dot(armAxis, armEye));
+  } else vColor.a = clamp(vColor.a - (1.0 - armShort) * ${f3(FOREARM.short / FOREARM.fade)}, 0.0, 1.0);
+}`;
 function handMaterial(rig, tone) {
   // (polish pass 2 review: blended, so the forearm fades out instead of
   // breaking up into dots. Everything but the fade is at alpha 1 and writes
@@ -1603,7 +1643,7 @@ function handMaterial(rig, tone) {
         '#include <beginnormal_vertex>',
         '#include <beginnormal_vertex>\nmat4 handM = uHandBones[int(handSkin.x + 0.5)] * handSkin.z + uHandBones[int(handSkin.y + 0.5)] * (1.0 - handSkin.z);\nobjectNormal = mat3(handM) * objectNormal;',
       )
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (handM * vec4(transformed, 1.0)).xyz;\nvColor.a *= mix(uHandBones[int(handSkin.x + 0.5)][3].w, 1.0, handSkin.z);');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + ARM_GLSL);
     // vertex colour = paint weights: palm, nail, shade; the band (texture
     // rows below the white skin texels) takes the band colour
     shader.fragmentShader = shader.fragmentShader
@@ -1614,7 +1654,7 @@ function handMaterial(rig, tone) {
       );
     addCharShade(shader); // round 8: the session's shade on your hands (no rim)
   };
-  mat.customProgramCacheKey = () => 'tvr-hand-skin-3';
+  mat.customProgramCacheKey = () => 'tvr-hand-skin-4';
   return mat;
 }
 
@@ -1711,7 +1751,7 @@ function setBounds(rig) {
   rig.setInput(saved[0], saved[1], false);
   rig.setHolding(saved[2]);
   rig.snap();
-  box.expandByScalar(0.1); // (the forearm swings about the wrist)
+  box.expandByScalar(0.3); // (the forearm swings about the wrist)
   g.boundingBox = box;
   g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
 }

@@ -282,11 +282,16 @@ export function relaxedPose(p, ctx, walking) {
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
   if (!walking) {
+    // (final pass: stood on one leg, changing over every ~8 s: through the
+    // middle of a sine the player stood as square as a doll)
+    const s = Math.sin(ctx.time * 0.38 + 6 * ctx.style[0]);
+    const leg = s / Math.sqrt(s * s + 0.09);
     // (closing pass) standing still between points: the weight goes from leg to leg (more than the
     // trace it was)
-    p.pelvis.x = 0.04 * sway;
-    p.pelvisBend = -0.035 * sway;
-    p.spineBend = 0.045 * sway;
+    p.pelvis.x = 0.055 * leg;
+    p.pelvisBend = -0.055 * leg;
+    p.spineBend = 0.07 * leg;
+    p.chestYaw += 0.05 * leg;
     // (polish pass 2) ... and once settled (the idle life's weight, ~1 s
     // standing still) the racket comes up in front of the hips, its head
     // toward the off side, the off hand cradling the throat: the way

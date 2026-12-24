@@ -17,12 +17,24 @@
 // (SessionStats.reset), and stop() comes before that. run(ms) plays whole
 // frames until the budget is spent; main.js calls it after a landing-page
 // frame, never in a session, and drops the object when it is done.
+//
+// (perf pass 5) V8 bets on what a function has met so far: the first leap, net
+// ball or reaction of a session took a branch the optimised code had left out,
+// threw that code away and cost ~3000 calls of slow, littering code again. So
+// the first frames are a tour of what is rare (tourFrames: every stroke low,
+// high, near and far, every reaction, a slide, a split step), then two short,
+// mixed stretches of play, then the long ones. The parts are made one a call,
+// and the body borrows a drawn one's mesh data: building its own was one stop
+// of half a second at a Quest's speed.
 import * as THREE from 'three';
 import { TennisGame } from '../game/game.js';
 import { HumanShell } from '../game/humanShell.js';
 import { RobotHuman } from '../game/robotHuman.js';
 import { ContactFeel, FEEL_SLOTS, feelStep, feelApplies } from '../game/contactFeel.js';
 import { PlayerBody } from '../character/playerBody.js';
+import { STROKES, strokeStart, strokeEnd, contactPointFor } from '../character/strokeSpec.js';
+import { CELEBRATE_VAR, DEJECTED_VAR } from '../character/poses.js';
+import { BallSim } from '../physics/ballSim.js';
 import { NEAR } from '../core/constants.js';
 import { settleShapes } from '../core/shape.js';
 import { cueTiming } from '../game/presenter.js';
@@ -38,22 +50,131 @@ const _one = new THREE.Vector3(1, 1, 1);
 export const JIT_WARM = Object.freeze({
   slice: 6, // ms of work per landing-page frame
   stretches: Object.freeze([
+    Object.freeze({ tour: true }),
+    Object.freeze({ frames: 500, assist: 'easy', difficulty: 'legend', cut: 5 }),
+    Object.freeze({ frames: 500, assist: 'easy', difficulty: 'pro', cut: 3 }),
     Object.freeze({ frames: 4200, assist: 'easy', difficulty: 'rookie', cut: 0 }),
     Object.freeze({ frames: 1500, assist: 'easy', difficulty: 'club', cut: 4 }),
   ]),
 });
 
+const _feet = new THREE.Vector3();
+const LOOK = new THREE.Vector3(0, 1.2, -11);
+// The tour: calls frame(pose) for each frame of a list of short scenes, as a generator of one frame a step.
+export function* tourFrames() {
+  const stroke = { type: 'forehand', contactPoint: new THREE.Vector3(), t: 0, swingDir: new THREE.Vector3(0, 0.1, -1), topspin: 0, power: 0.7 };
+  const pose = { side: 'far', handed: 'right', position: new THREE.Vector3(0.1, 0, 11.7), velocity: new THREE.Vector3(), yaw: Math.PI, lookAt: LOOK.clone(), action: 'ready', stroke: null, splitStep: null, ballInHand: false, slide: -1, personality: 'fiery', reaction: '', big: 0, bounces: 3, exertion: 0.2 };
+  const rest = (action) => {
+    pose.action = action;
+    pose.stroke = null;
+    pose.slide = -1;
+    pose.splitStep = null;
+    pose.ballInHand = false;
+    pose.velocity.set(0, 0, 0);
+  };
+  // every stroke: where it is met (out to the side, height 0..1 of its range, ahead), how it is run to and hit
+  const met = [[0, 0.5, 0, 0, 0.4], [0.5, 0.05, 0.1, 3.5, 1], [-0.45, 0.95, -0.2, 0, -0.6], [1.3, 0.3, 0.3, -4, 0.1], [-0.2, 1.15, 0.3, 1.5, 0.8]];
+  for (const [out, high, ahead, run, spin] of met) {
+    for (const type of Object.keys(STROKES)) {
+      const lo = type === 'overhead' ? 2 : type === 'serve' ? 2.6 : 0.35;
+      const hi = type === 'overhead' ? 2.95 : type === 'serve' ? 2.85 : 1.6;
+      const y = Math.min(hi + 0.15, lo + (hi - lo) * high);
+      contactPointFor(type, _feet.set(pose.position.x, 0, pose.position.z), pose.yaw, 'right', y, stroke.contactPoint);
+      const s = Math.sign(stroke.contactPoint.x - pose.position.x) || 1;
+      if (type !== 'serve') stroke.contactPoint.x += s * out;
+      stroke.contactPoint.z -= ahead;
+      stroke.type = type;
+      stroke.topspin = spin;
+      stroke.power = 0.35 + 0.6 * high;
+      stroke.swingDir.set(0.3 * s * spin, 0.25 * spin, -1).normalize();
+      rest(type === 'serve' ? 'serve' : 'stroke');
+      pose.stroke = stroke;
+      for (let t = strokeStart(type) * (high > 0.9 ? 0.6 : 1); t < strokeEnd(type); t += 1 / 30) {
+        stroke.t = t;
+        if (high > 0.9) stroke.contactPoint.y -= t < -0.1 ? 0.05 : 0; // (planned again and again, lower: the shaft turns over)
+        pose.velocity.x = t < 0 ? run : 0;
+        pose.position.x += pose.velocity.x / 30;
+        pose.slide = run < -3 && t > -0.3 && t < 0.2 ? t + 0.3 : -1;
+        yield pose;
+      }
+      rest('move');
+      pose.splitStep = 0;
+      for (let k = 0; k < 6; k++, pose.splitStep += 1 / 30) yield pose;
+      pose.position.x = 0.1;
+    }
+  }
+  // every reaction, small and big, and the walk back
+  for (const [action, vars] of [['celebrate', CELEBRATE_VAR], ['dejected', DEJECTED_VAR]]) {
+    for (const reaction of Object.keys(vars)) {
+      rest(action);
+      pose.reaction = reaction;
+      pose.big = vars[reaction] & 1;
+      pose.personality = vars[reaction] % 3 ? 'showman' : 'calm';
+      for (let k = 0; k < 40; k++) yield pose;
+      rest('walk');
+      pose.velocity.set(0.9, 0, 0.6);
+      for (let k = 0; k < 12; k++) yield pose;
+    }
+  }
+  // the serve's routine, ball in hand
+  rest('serve');
+  pose.ballInHand = true;
+  for (let k = 0; k < 130; k++) yield pose;
+  rest('idle');
+  for (let k = 0; k < 60; k++) yield pose;
+}
+
+// The ball's own rare turns: into the net, dead and rolling, into the fence, dropped on the tape (some 10 s of flight).
+export function* tourBalls() {
+  const p = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  const w = new THREE.Vector3();
+  const ball = new BallSim();
+  const ev = [];
+  for (const [x, y, z, vx, vy, vz, spin] of [[0.5, 0.8, 6, 0.3, 1, -22, 40], [1, 0.5, 9, 4, 2, 9, -60], [2, 1, 3, 12, 6, 2, 0], [0, 1.6, 1.2, 0, 1.2, -2.2, 0]]) {
+    ball.launch(p.set(x, y, z), v.set(vx, vy, vz), w.set(-spin, 3, 0));
+    for (let i = 0; i < 60 * 9 && ball.active; i++) {
+      ev.length = 0;
+      ball.step(1 / 60, ev);
+      ball.acceleration(v);
+      if (i % 20 === 19) yield null;
+    }
+  }
+}
+
+// A body like `body`, its mesh the same numbers in arrays of its own (only the hands' shapes are written).
+function likeBody(body) {
+  const g = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal']) g.setAttribute(k, body.mesh.geometry.attributes[k].clone());
+  const bones = body.bones.map((b) => {
+    const c = new THREE.Bone();
+    c.name = b.name;
+    return c;
+  });
+  const mesh = new THREE.SkinnedMesh(g, body.mesh.material);
+  mesh.skeleton = new THREE.Skeleton(bones, body.mesh.skeleton.boneInverses);
+  return new PlayerBody({ handed: 'right', racketMesh: new THREE.Object3D(), made: { mesh, bones, triangles: 0, hands: body.hands, tailPivot: body.tailPivot } });
+}
+
 export class JitWarm {
-  constructor({ settings, seed = 90001, plan = JIT_WARM.stretches } = {}) {
+  // from: a PlayerBody already made (never written), or null: the warm-up builds its own
+  constructor({ settings, seed = 90001, plan = JIT_WARM.stretches, from = null } = {}) {
+    this.from = from;
+    this._body = null;
+    this._feel = null;
+    this._tour = null;
+    this._todo = []; // what is still to be made for the next stretch
     this.settings = { ...settings, hand: settings.hand === 'left' ? 'left' : 'right', handChosen: true };
     this.seed = seed;
     this.plan = plan;
     this.frames = 0;
-    this.total = plan.reduce((n, p) => n + p.frames, 0);
+    this.total = plan.reduce((n, p) => n + (p.frames || 0), 0); // (of play; the tour's come on top)
     this.spent = 0; // ms
     this.done = false;
     this._at = -1; // the stretch running
     this._left = 0;
+    this._settled = false;
+    this.toured = 0; // frames of the tour
     this._parts = null;
     this._point = 0; // s of the running point
   }
@@ -63,8 +184,10 @@ export class JitWarm {
     if (this.done) return true;
     const t0 = now();
     do {
-      if (this._left <= 0 && !this._next()) break;
-      this._frame();
+      if (this._tour) this._tourFrame();
+      else if (this._todo.length) this._todo.shift()(); // (one part a turn)
+      else if (this._left > 0) this._frame();
+      else if (!this._next()) break;
     } while (now() - t0 < ms);
     this.spent += now() - t0;
     return this.done;
@@ -74,6 +197,11 @@ export class JitWarm {
   stop() {
     this.done = true;
     this._parts = null;
+    this._body = null;
+    this._feel = null;
+    this._tour = null;
+    this._todo = [];
+    this.from = null;
   }
 
   _next() {
@@ -82,26 +210,51 @@ export class JitWarm {
       return false;
     }
     const p = this.plan[this._at];
+    const first = !this._body;
+    const todo = this._todo;
+    // (every field in its final form first, for these and every later one of their kind: what is compiled from here on
+    // is not thrown away by the first fraction a field gets, core/shape.js)
+    if (first) {
+      todo.push(() => {
+        this._body = this.from ? likeBody(this.from) : new PlayerBody({ handed: 'right' });
+        this._body.updateWorld = false;
+      });
+      todo.push(() => settleShapes(this._body));
+      todo.push(() => settleShapes((this._feel = new ContactFeel())));
+    }
+    if (p.tour) {
+      todo.push(() => (this._tour = tourBalls()), () => (this._tour = tourFrames()));
+      return true;
+    }
     this._left = p.frames;
     const settings = { ...this.settings, assist: p.assist, difficulty: p.difficulty };
-    const old = this._parts;
-    const game = new TennisGame({ seed: this.seed + this._at, sets: 3, difficulty: p.difficulty, assist: p.assist, hand: settings.hand });
-    this._parts = {
-      game,
-      shell: new HumanShell(new THREE.Group(), { settings }),
-      robot: new RobotHuman({ seed: this.seed + 100 + this._at, hand: settings.hand }),
-      body: old ? old.body : new PlayerBody({ handed: 'right' }), // (the one costly piece: kept)
-      feel: old ? old.feel : new ContactFeel(),
-      cut: p.cut,
-    };
-    this._parts.body.updateWorld = false;
-    if (!old) {
-      // every field in its final form first, for these and every later one of their kind: what is
-      // compiled from here on is not thrown away by the first fraction a field gets (core/shape.js)
-      for (const k of ['game', 'shell', 'body', 'feel']) settleShapes(this._parts[k]);
+    const parts = { game: null, shell: null, robot: null, body: null, feel: null, cut: p.cut };
+    this._parts = parts;
+    todo.push(() => {
+      parts.game = new TennisGame({ seed: this.seed + this._at, sets: 3, difficulty: p.difficulty, assist: p.assist, hand: settings.hand });
+    });
+    todo.push(() => {
+      parts.shell = new HumanShell(new THREE.Group(), { settings });
+      parts.robot = new RobotHuman({ seed: this.seed + 100 + this._at, hand: settings.hand });
+      parts.body = this._body;
+      parts.feel = this._feel;
+    });
+    if (!this._settled) {
+      this._settled = true;
+      todo.push(() => settleShapes(parts.game));
+      todo.push(() => settleShapes(parts.shell));
     }
     this._point = 0;
     return true;
+  }
+
+  _tourFrame() {
+    const r = this._tour.next();
+    if (r.done) this._tour = null;
+    else {
+      this.toured++;
+      if (r.value) this._body.update(1 / 30, r.value);
+    }
   }
 
   _frame() {

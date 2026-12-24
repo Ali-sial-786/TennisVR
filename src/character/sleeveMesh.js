@@ -55,7 +55,7 @@ const SEGS = 18;
 export function sleeve(B, side, colors) {
   const bones = side > 0 ? [SLEEVE_BONE.hitHalf, SLEEVE_BONE.hitFull] : [SLEEVE_BONE.offHalf, SLEEVE_BONE.offFull];
   const J = shoulderRest(side, undefined, colors.build);
-  const kr = k * (1 + colors.build.limb) * 0.5; // (the sleeve hangs looser on a thin arm)
+  const kr = k * (1 + (colors.build.limb - 1) * (colors.build.limb > 1 ? 0.92 : 0.5)); // (the sleeve hangs looser on a thin arm)
   const d = new THREE.Vector3(side * REST_DIR.x, REST_DIR.y, REST_DIR.z);
   const outX = new THREE.Vector3(side, 0, 0);
   const T = new THREE.Vector3();
@@ -89,9 +89,9 @@ export function sleeve(B, side, colors) {
       const under = kind === 'shirt' && cu < 0 ? 1 + 0.42 * bell((s - 0.004) / 0.066) : 1;
       p.copy(c).addScaledVector(U, cu * ru * under * kr).addScaledVector(F, sf * rf * kr);
       // the armpit side in shade, a soft fold round the armhole
-      let f = 1 - 0.24 * Math.max(0, -cu) * smoothstep(0.1, -0.01, s);
-      if (kind === 'shirt') f *= 1 - 0.13 * bell((s - 0.012) / 0.032) * Math.abs(sf) + 0.05 * bell((s - 0.06) / 0.05) * Math.max(0, sf);
-      if (kind === 'shirt' && s > 0.05) f *= 1 - 0.05 * Math.max(0, -cu);
+      let f = 1 - 0.34 * Math.max(0, -cu) * smoothstep(0.1, -0.01, s);
+      if (kind === 'shirt') f *= 1 - 0.22 * bell((s - 0.012) / 0.032) * Math.abs(sf) + 0.07 * bell((s - 0.058) / 0.04) * Math.max(0, sf) - 0.2 * bell((s - 0.092 - 0.014 * Math.sin(th * 2 + 0.7)) / 0.017) * (0.45 + 0.55 * Math.sin(th * 3 + side)); // (and creases over the hem)
+      if (kind === 'shirt' && s > 0.05) f *= 1 - 0.14 * Math.max(0, -cu);
       col.copy(base).multiplyScalar(f);
       const b = w <= 0 ? [BONE.chest] : w < 0.5 ? [BONE.chest, bones[0]] : w < 1 ? [bones[0], bones[1]] : [bones[1]];
       const wt = w <= 0 || w >= 1 ? [1] : w < 0.5 ? [1 - 2 * w, 2 * w] : [2 - 2 * w, 2 * w - 1];

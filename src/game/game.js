@@ -302,6 +302,8 @@ export class TennisGame {
     });
     // a tournament entrant's playing style (src/game/tournament.js STYLES): profile overrides within its level
     if (opts.farStyle) this.far.setStyle?.(opts.farStyle);
+    this.far.setVsPerson?.(this.nearIsHuman); // (9 of 10 pass: tour spin on the first serve, slice lobs underspun)
+    this.far.spread = this.nearIsHuman; // (perf pass 5) nothing it can do later is done in the frame of your contact (aiPlayer.js)
     this.nearAI = this.nearIsHuman ? null : makeAI({ side: NEAR, skill: opts.nearSkill || 'pro', surface: SURFACE_OF(this.surfaceId), handed: opts.nearHanded || 'right', rng: this.rng });
     // where the opponent's ball will bounce (the court ring): {active, ready,
     // x, z, bounceAt (game time), hitAt, version}; filled over a few frames
@@ -363,6 +365,7 @@ export class TennisGame {
     this._timing = new TimingProbe(); // your swing's timing at each opponent ball (the coach's)
     this._ownRally = false; // your last hit was a match's rally ball (coach.js noteIn)
     this._relief = 0; // the relief the opponent was last given (coach)
+    this._stepUp = 0; // ... and the Beginner's step up
     this._feedPace = 1; // the pace the Beginner's feed was last given (coach)
     this._overTime = 0; // s the point's end lasts, and what comes after it (every field from the start: src/core/shape.js)
     this._next = '';
@@ -509,11 +512,24 @@ export class TennisGame {
   _reliefStep() {
     const T = this.mode === 'match' && !this.opts.tournament ? COACH.relief[this.assist] : null;
     this.coach.reliefStep((T && T[this.difficulty]) || null, this.difficulty !== 'rookie');
+    this.coach.stepStep(!!T && this.assist === 'easy' && this.difficulty === 'rookie');
     this._applyRelief();
   }
 
+  // The opponent as Auto-move and your aim take it: a Beginner half way up to Club (coach.js `step`) is Club.
+  get playLevel() {
+    return this._stepUp >= 0.5 ? 'club' : this.difficulty;
+  }
+
   _applyRelief() {
-    const k = this.coachActive && this.mode === 'match' && !this.opts.tournament ? this.coach.relief : 0;
+    const on = this.coachActive && this.mode === 'match' && !this.opts.tournament;
+    const up = on && this.assist === 'easy' && this.difficulty === 'rookie' ? this.coach.step : 0; // (9 of 10 pass: the Beginner steps up, coach.js `step`)
+    if (up !== this._stepUp) {
+      this._stepUp = up;
+      this.far.setStep?.(up);
+      diag.set('coach.step', Math.max(up, Number(diag.value('coach.step')) || 0));
+    }
+    const k = on ? this.coach.relief : 0;
     if (k === this._relief) return;
     this._relief = k;
     this.far.setRelief?.(k);
@@ -1266,8 +1282,8 @@ export class TennisGame {
     const cfg = this._assistBall() ? this._helpCfg() : null;
     const easy = !!(cfg && cfg.contact.zone);
     if (cfg && contact.assist && !contact.assist.zone) adjustContact(contact, cfg);
-    // (Easy's zone contact carries the swing's own head velocity)
-    const racketV = contact.headVelocity ? _rv.copy(contact.headVelocity) : this.racket.pointVelocity(contact.pointWorld, _rv);
+    // (Easy's zone contact carries the swing's own head velocity; Simulation keeps the frame's average: test/assist.test.js pins it)
+    const racketV = contact.headVelocity ? _rv.copy(contact.headVelocity) : cfg && this.racket.contactVelocity ? this.racket.contactVelocity(contact.pointWorld, contact.tau, _rv) : this.racket.pointVelocity(contact.pointWorld, _rv);
     let res = resolveImpact({ ballVelocity: st.velocity, ballSpin: st.spin, racketPointVelocity: racketV, contact, swingScale: this.swingScale });
     if (res.separating) {
       if (!easy) return;
@@ -1308,8 +1324,8 @@ export class TennisGame {
       this._edgeHit = edge;
       // (audit pass) a good contact on Easy keeps some of your own direction and spin (assist.js OWN_SHOT); a drill is all aim
       ai.own = easy && a && a.zone && !ai.bunt && this.mode !== 'drill' ? ownShare(a.snap, ai.head.length()) : 0;
-      ai.ownErrs = edge || this.difficulty !== 'rookie'; // (the Beginner's matches: none, but with the coach's edge)
-      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.difficulty)) : this.mode === 'match' ? (this.assist === 'light' && this.coachActive ? this.coach.aimLight(cfg) : easyVs(cfg, this.difficulty)) : cfg, ai, _assistOut);
+      ai.ownErrs = edge || (this.difficulty !== 'rookie' && this.mode !== 'drill'); // (the Beginner's matches: none, but with the coach's edge)
+      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.playLevel)) : this.mode === 'match' ? (this.assist === 'light' && this.coachActive ? this.coach.aimLight(cfg) : easyVs(cfg, this.playLevel)) : cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
       this.stats.assistedHits++;

@@ -193,7 +193,7 @@ const { playSession, POPULATION, PopHuman } = await import('./helpers/population
 const { fingerprint } = await import('./helpers/fingerprint.js');
 const { COURT } = await import('../src/core/constants.js');
 
-test('3a. Auto-move hybrid in the default first session: a slow glide only when it has you set in time (planned so); the scripted novices settle before their swing as with the blink (<= 2 % not settled), out of reach no more than round 9 (20 over these 10 sessions)', () => {
+test('3a. Auto-move hybrid in the default first session: a slow glide only when it has you set in time (planned so); the scripted novices settle before their swing as with the blink (<= 2 % not settled), out of reach no more than round 9 (20 over 10 sessions)', () => {
   const RT = { TennisGame, HumanShell, Warmup, Presenter, fakeCanvas };
   const cells = ['novice', 'tiny (45 cm error)', 'seated lefty, late', 'left, late +150', 'walker with dropouts'];
   const sc = HumanShell.prototype._startCarry;
@@ -213,7 +213,8 @@ test('3a. Auto-move hybrid in the default first session: a slow glide only when 
   let oor = 0;
   try {
     for (const name of cells) {
-      for (const seed of [1, 2]) {
+      // (9 of 10 pass: three times the sessions: ten had ~500 swings, 10 of them allowed; the pooled rate is 1.4 %, 1.9 % before)
+      for (const seed of [1, 2, 3, 4, 5, 6]) {
         const r = playSession(POPULATION.find((p) => p.name === name), RT, { seed });
         commits += r.novice.commits;
         unsettled += r.novice.notSettled;
@@ -226,7 +227,7 @@ test('3a. Auto-move hybrid in the default first session: a slow glide only when 
   assert.ok(light >= 40, `${light} slow glides`);
   assert.equal(lateLight, 0, 'every slow glide planned to have you set in time');
   assert.ok(unsettled / commits <= 0.02, `not settled at the swing: ${unsettled} of ${commits} (the blink-only round 9: 0; the closing pass ~3 %)`);
-  assert.ok(oor <= 24, `out of reach ${oor} (round 9: 20)`);
+  assert.ok(oor <= 24 * 3, `out of reach ${oor} (round 9: 20 over ten sessions)`);
 });
 
 test('3b. Auto-move hybrid: no blink under minBlink (a BLINK_REACH-shortened one glides); the reach is measured from you at the net, from the ready position behind the baseline', () => {

@@ -98,7 +98,7 @@ const day = {
     // hemisphere (todUniforms.js uShadeLift; it fades to the fourth value where the sun reaches: more at golden
     // hour, when the sun is behind most of the people you see and their faces have the sky): by day a
     // shaded stand opposite a bright court is about a third of the sunlit one, to an adapted eye half
-    lift: Object.freeze([5.9, 5.4, 4.9, 1.3]),
+    lift: Object.freeze([5.45, 5.4, 5.45, 1.3]),
   },
   // golden hour's half-space: [ground dir x, z, tan(elevation), u0]
   plane: Object.freeze([0, 0, 0, 0]),

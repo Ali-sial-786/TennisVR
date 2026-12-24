@@ -245,8 +245,25 @@ test('hands: a forearm fading out toward the elbow (vertex alpha, blended), fron
     }
     assert.equal(zero, FOREARM.cols, 'the elbow end fully faded');
     assert.equal(part, 2 * FOREARM.cols, 'two rings fading');
+    // (final pass: solid well past the band - looking down the arm all one
+    // saw was a flat disc of skin inside it - and only then fading; nothing closes the
+    // arm nearer than the start of the fade, and that end shows only end on)
+    const sk = g.getAttribute('handSkin');
+    const pos = g.getAttribute('position');
+    let ends = 0;
+    let hem = 9; // (the arm starts 1 cm inside the band; + y: toward the elbow)
+    for (let i = 0; i < c.count; i++) if (sk.getX(i) === 16) hem = Math.min(hem, pos.getY(i) + 0.01);
+    for (let i = 0; i < c.count; i++) {
+      if (sk.getX(i) !== 16) continue;
+      const past = pos.getY(i) - hem;
+      if (sk.getZ(i) > 0.5) {
+        ends++;
+        assert.ok(past > 0.11, `the arm is closed ${(past * 100).toFixed(1)} cm past the band`);
+      } else if (past < 0.125) assert.ok(c.getW(i) >= 1, `the arm fades ${(past * 100).toFixed(1)} cm past the band`);
+    }
+    assert.ok(ends > 0 && FOREARM.endShows[0] > 0.95, 'the end shows within ~15 deg of the line of sight only');
   }
-  assert.ok(FOREARM.length >= 0.12 && FOREARM.length <= 0.15);
+  assert.ok(FOREARM.length >= 0.12 && FOREARM.length <= 0.15 && FOREARM.fade >= 0.1 && FOREARM.fade <= 0.12);
 });
 
 // --- 6. night ---------------------------------------------------------------------
@@ -258,7 +275,7 @@ test('night: the run-off darker, the windscreens darker, the banks reflected on 
   assert.ok(i > 0, 'behind the night switch');
   assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(p, vw', i) > i);
   assert.ok(/uniforms\.uNightSpec\.value = look\.nightSpec;/.test(src), 'per surface');
-  assert.ok(/'tennis-ground-v9' : 'tennis-ground-v9-light'/.test(src), 'two programs (perf pass 3), new keys');
+  assert.ok(/'tennis-ground-v10' : 'tennis-ground-v10-light'/.test(src), 'two programs (perf pass 3), new keys (perf pass 5)');
   assert.equal(SURFACE_LOOK.grass.nightSpec, 0);
   assert.ok(SURFACE_LOOK.clay.nightSpec < SURFACE_LOOK.hard.nightSpec * 0.25);
   assert.ok(NIGHT.runOff >= 0.4 && NIGHT.runOff <= 0.75 && NIGHT.windscreen >= 0.75 && NIGHT.windscreen < 1);

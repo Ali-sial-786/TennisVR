@@ -129,7 +129,7 @@ function torsoGeometry(lite) {
 //     jacket's collar (with long sleeves), a cup, a phone, a flag;
 //   - a soft shade baked per vertex (under the chin, the sleeves, the arms, the lap).
 export const NEAR_PART = 16;
-export const NEAR_TRIS = 500;
+export const NEAR_TRIS = 600;
 // the rig's rest pose (x mirrored): shoulder joint, elbow, wrist (the shader has the same numbers)
 export const NEAR_RIG = Object.freeze({ shoulder: [0.17, 0.893, -0.208], elbow: [0.212, 0.634, -0.17], wrist: [0.162, 0.585, 0.09] });
 // the hair's lowest ring: cInfo.y = HAIR_EDGE + the long-hair weight x LONG_W (the ring above it, where a
@@ -214,7 +214,7 @@ function nearFigure(addRaw, addSkin, m, t, q, s) {
   // the head: the face, the jaw and the ears; the hair (a cap's crown, long hair, a bald crown: the shader)
   m.makeTranslation(hx, hy - 0.02, hz);
   const head = new Skin();
-  faceSkin(head, { detail: 'light' });
+  faceSkin(head, { detail: 'fine' }); // (sixth audit: 11 columns, 10 rows; they were 9 and 8)
   for (const g of head.t) g.arm = g.k === 'face' ? 0.45 * g.rim : 0.2; // (0.2: an ear)
   skin(head, m, 2);
   const hair = new Skin();
@@ -253,18 +253,24 @@ function nearFigure(addRaw, addSkin, m, t, q, s) {
     const leg = new Skin();
     const D = Math.PI;
     const inner = (a) => 0.2 * (0.5 - 0.5 * Math.sin(a)) + 0.12 * Math.max(0, -Math.cos(a) * sgn);
-    const t0 = arc([sgn * 0.09, 0.525, -0.16], 0.078, 'legs', -0.2, D + 0.2, 4, (a) => 0.14 + inner(a));
-    const t1 = arc([sgn * 0.1, 0.522, 0.24], 0.066, 'legs', -0.2, D + 0.2, 4, inner);
+    // (sixth audit: a round thigh, dark between the two and where the body sits on it, a rounded knee)
+    const N = 5;
+    const t0 = arc([sgn * 0.088, 0.522, -0.16], 0.084, 'legs', -0.2, D + 0.2, N, (a) => 0.2 + inner(a));
+    const t1 = arc([sgn * 0.1, 0.522, 0.215], 0.067, 'legs', -0.2, D + 0.2, N, inner);
     // (the knee: the thigh's last ring turned down over the shin's first)
-    const k1 = [0, 1, 2, 3, 4].map((i) => {
-      const a = -0.2 + ((D + 0.4) * i) / 4;
-      return leg.v(V3(sgn * 0.1 + Math.cos(a) * 0.058, 0.478, 0.262 + Math.max(0, Math.sin(a)) * 0.06), { k: 'legs', ao: 0.05 });
-    });
+    const knee = (y, z, r, bulge, ao) =>
+      Array.from({ length: N + 1 }, (_, i) => {
+        const a = -0.2 + ((D + 0.4) * i) / N;
+        return leg.v(V3(sgn * 0.1 + Math.cos(a) * r, y + Math.max(0, Math.sin(a)) * bulge, z + Math.max(0, Math.sin(a)) * 0.03), { k: 'legs', ao });
+      });
+    const k0 = knee(0.505, 0.27, 0.064, 0.052, 0.02);
+    const k1 = knee(0.474, 0.295, 0.055, 0.008, 0.1);
     leg.strip(t0, t1, false);
-    leg.strip(t1, k1, false);
+    leg.strip(t1, k0, false);
+    leg.strip(k0, k1, false);
     // (feet tucked back a little: a tall person's shins came through the wall in front of the first row)
-    const s0 = arc([sgn * 0.1, 0.49, 0.262, 1], 0.054, 'shin', 0, D, 2, 0.05);
-    const s1 = arc([sgn * 0.1, 0.03, 0.19, 1], 0.042, 'shin', 0, D, 2, 0.25);
+    const s0 = arc([sgn * 0.1, 0.49, 0.262, 1], 0.054, 'shin', 0, D, 3, 0.05);
+    const s1 = arc([sgn * 0.1, 0.03, 0.19, 1], 0.042, 'shin', 0, D, 3, 0.25);
     leg.strip(s0, s1, false);
     skin(leg, m.identity(), 0);
   }
@@ -489,6 +495,7 @@ uniform float uTime;
 uniform float uCheer;
 uniform float uClap; // 0..1: how much of the crowd is applauding (crowdCheer())
 uniform float uStand; // 0..1: a big point brings the standers to their feet
+uniform float uStandShare; // ... and how many of the crowd (cheer)
 uniform float uHush; // (polish pass 2) 0 between points .. 1 while the ball is in play: still, eyes on it
 uniform float uLite; // 1 on the Performance tier's lite figure (a uniform, not a define: one program)
 uniform vec3 uHazeRange;
@@ -558,7 +565,9 @@ float crowdHeadPitch() {
 // How far up this person is (0 seated .. 1 standing): only the standers,
 // each at their own point of the ovation, so the stand rises in a ripple.
 float crowdStand() {
-  if (crowdBit(${TRAIT.stands}.0) < 0.5) return 0.0;
+  // (sixth audit) who: after a winner some of those who stand easily, on a big point all of them and more
+  float eager = fract(iAnim.x * 3.71) * 0.5 + (crowdBit(${TRAIT.stands}.0) > 0.5 ? 0.0 : 0.5);
+  if (uStandShare < eager || uStand <= 0.0) return 0.0;
   float th = 0.04 + 0.5 * fract(iAnim.x * 7.13);
   return smoothstep(th, th + 0.3, uStand);
 }
@@ -568,6 +577,8 @@ float crowdStand() {
 const vec3 NR_S = vec3(${NEAR_RIG.shoulder.join(', ')});
 const vec3 NR_E = vec3(${NEAR_RIG.elbow.join(', ')});
 const vec3 NR_W = vec3(${NEAR_RIG.wrist.join(', ')});
+// a big point's arms up (not a winner's applause, on their feet or not)
+float crowdBig() { return smoothstep(0.0, 0.3, uStand) * smoothstep(0.35, 0.6, uStandShare); }
 vec3 nearWristTarget(float side) {
   float v = iPose.z;
   float ph = iAnim.x;
@@ -586,13 +597,15 @@ vec3 nearWristTarget(float side) {
   float ch = crowdCheer();
   float flag = crowdBit(${TRAIT.flag}.0) * (1.0 - step(1.5, iPose.w));
   // (an ordinary point: everyone claps; a big one: half the stand throws its arms up)
-  float clapping = max(crowdBit(${TRAIT.claps}.0), 1.0 - smoothstep(0.0, 0.3, uStand)) * (1.0 - flag);
+  float clapping = max(crowdBit(${TRAIT.claps}.0), 1.0 - crowdBig()) * (1.0 - flag);
   bool filming = crowdBit(${TRAIT.phone}.0) * (1.0 - hat) > 0.5 && side > 0.0;
   if (filming) return vec3(0.07, 0.96, 0.06);
   // clapping in front of the chest (higher on your feet), else both arms up
   float clapW = clapping * smoothstep(0.02, 0.14, ch);
-  float beat = 0.5 + 0.5 * sin(uTime * (18.0 + 7.0 * fract(ph * 3.3)) + ph * 5.0);
-  tgt = mix(tgt, vec3(side * (0.012 + 0.07 * beat), 0.8 + 0.14 * crowdStand(), 0.03), clapW);
+  float beat = 0.5 + 0.5 * sin(uTime * (17.0 + 7.0 * fract(ph * 3.3)) + ph * 5.0);
+  // (each their own way: small and quick at the chest, or wide, slower and higher; the hands part 5-32 cm)
+  float big = fract(ph * 5.9);
+  tgt = mix(tgt, vec3(side * (0.012 + (0.05 + 0.11 * big) * beat), 0.8 + 0.12 * big + 0.14 * crowdStand() - 0.03 * beat, 0.03 + 0.05 * big), clapW);
   float wave = sin(uTime * 9.0 + ph * 3.0);
   float up = smoothstep(0.12, 0.45, ch * (1.0 - clapping));
   return mix(tgt, vec3(side * (0.3 + 0.07 * wave), 1.42 + 0.06 * wave, -0.12), up);
@@ -746,7 +759,7 @@ const crowdVertMotion = /* glsl */ `
       float v = (position.z + 0.295) / 0.12;
       bool cloth = position.x > 0.0;
       if (!near) { u = step(1.1, position.y); v = step(0.0, position.x); cloth = cInfo.y < 0.25; if (cInfo.y > 0.25) v = u; if (cInfo.y > 0.25) u = cInfo.y > 0.35 ? 0.0 : step(-0.2, position.z); if (cInfo.y > 0.35) v = 0.0; }
-      float raise = smoothstep(0.3, 0.55, ch) * smoothstep(0.0, 0.4, uStand); // big points only
+      float raise = smoothstep(0.3, 0.55, ch) * crowdBig(); // big points only
       vec3 hand = vec3(0.165, 0.6, 0.15);
       if (cloth) {
         transformed = hand + vec3((1.0 - u) * 0.46, -0.8 + v * 0.3, 0.07 * (1.0 - u) * sin(uTime * 7.0 + u * 4.0 + ph)) * raise;
@@ -784,7 +797,7 @@ const crowdVertMotion = /* glsl */ `
     else if (v > 1.5 && v < 2.5) tgt = vec3(arm * 0.06, 0.53, 0.2);          // hands between the knees
     else if (v > 2.5 && v < 3.5 && arm > 0.0) tgt = vec3(0.43, 0.62, -0.08); // arm on the armrest
     bool filming = phone > 0.5 && arm > 0.0;
-    float clapping = max(claps, 1.0 - smoothstep(0.0, 0.3, uStand)) * (1.0 - flag) * (1.0 - uLite); // the lite figure has no forearms: it waves
+    float clapping = max(claps, 1.0 - crowdBig()) * (1.0 - flag) * (1.0 - uLite); // the lite figure has no forearms: it waves
     float up = filming ? 0.0 : ch * (1.0 - clapping);
     // clapping: hands together in front of the chest, about 3.5 a second
     float clapW = clapping * smoothstep(0.02, 0.14, ch);
@@ -801,7 +814,7 @@ const crowdVertMotion = /* glsl */ `
     // in front of the chest about 3.5 times a second
     if (clapW > 0.0 && part > 0.5 && part < 1.5) {
       vec3 elb = vec3(arm * 0.22, 0.645, -0.165);
-      vec3 clapT = vec3(arm * (0.02 + 0.06 * (0.5 + 0.5 * sin(uTime * (18.0 + 7.0 * fract(ph * 3.3)) + ph * 5.0))), 0.8, 0.06);
+      vec3 clapT = vec3(arm * (0.02 + (0.06 + 0.12 * fract(ph * 5.9)) * (0.5 + 0.5 * sin(uTime * (17.0 + 7.0 * fract(ph * 3.3)) + ph * 5.0))), 0.8 + 0.1 * fract(ph * 5.9), 0.06);
       transformed = mix(transformed, elb + rotTo(transformed - elb, normalize(lap - elb), normalize(clapT - elb)), clapW);
     }
   }
@@ -842,9 +855,11 @@ const crowdVertColor = /* glsl */ `
   float part = mod(cInfo.x, ${NEAR_PART}.0);
   float hat = mod(iPose.w, 2.0);
   vec3 shirtC = vColor.rgb;
+  // (sixth audit) skin in the stand's shade keeps its blood: under the light of the sky and the court alone it went olive
+  vec3 skinC = iSkin * mix(vec3(1.36, 0.98, 0.84), vec3(1.0), clamp(iAnim.z, 0.0, 1.0));
   vec3 crown = hat > 0.5 ? iHat : iHair;
   vCrown = crown;
-  vSkin = iSkin;
+  vSkin = skinC;
   if (part > 6.5 && part < 7.5 && cInfo.x < 15.5) vSkin = iHair; // (the far head's hair under a hat, below)
   if (part < 0.5) {
     // a shirt's second colour (stripes, prints, collars, blocks), against the first: light on dark, dark on light
@@ -853,7 +868,7 @@ const crowdVertColor = /* glsl */ `
     vCrown = l > 0.22 ? (h < 0.45 ? vec3(0.012, 0.022, 0.065) : h < 0.65 ? vec3(0.3, 0.03, 0.03) : h < 0.82 ? vec3(0.02, 0.09, 0.05) : vec3(0.03, 0.12, 0.26)) : (h < 0.55 ? vec3(0.78, 0.78, 0.74) : h < 0.75 ? vec3(0.65, 0.42, 0.1) : h < 0.9 ? vec3(0.36, 0.55, 0.78) : vec3(0.72, 0.28, 0.22));
   }
   float flagged = crowdBit(${TRAIT.flag}.0) * step(iPose.w, 1.5);
-  vColor.rgb = part < 0.5 ? vColor.rgb : part < 1.5 ? iSkin : part < 2.5 ? iHair : part < 3.5 ? iLegs : part < 4.5 ? iHat : part < 5.5 ? (flagged > 0.5 ? ((cInfo.x > 15.5 ? position.x > 0.0 : cInfo.y < 0.25) ? iHat : vec3(0.3)) : iHair) : part < 6.5 ? crown : part < 7.5 ? iSkin : iLegs;
+  vColor.rgb = part < 0.5 ? vColor.rgb : part < 1.5 ? skinC : part < 2.5 ? iHair : part < 3.5 ? iLegs : part < 4.5 ? iHat : part < 5.5 ? (flagged > 0.5 ? ((cInfo.x > 15.5 ? position.x > 0.0 : cInfo.y < 0.25) ? iHat : vec3(0.3)) : iHair) : part < 6.5 ? crown : part < 7.5 ? skinC : iLegs;
   if (part < 0.5 && abs(cInfo.y) > 0.5 && iVar.w > ${PATTERN.raglan - 0.5} && iVar.w < ${PATTERN.raglan + 0.5}) vColor.rgb = vCrown;
   if (cInfo.x > ${NEAR_PART - 0.5}) {
     // (polish pass 2) the near figure's own parts: long hair below a cap, bare arms (a jacket's
@@ -862,7 +877,7 @@ const crowdVertColor = /* glsl */ `
     else if (part > 6.5 && part < 7.5) {
       vCrown = iHair;
     }
-    else if (part > 8.5 && part < 9.5) vColor.rgb = crowdBit(${TRAIT.jacket}.0) > 0.5 ? shirtC : iSkin;
+    else if (part > 8.5 && part < 9.5) vColor.rgb = crowdBit(${TRAIT.jacket}.0) > 0.5 ? shirtC : skinC;
     else if (part > 9.5 && part < 10.5) vColor.rgb = vec3(0.03, 0.034, 0.04);
     else if (part > 10.5 && part < 11.5) vColor.rgb = fract(iAnim.x * 7.7) < 0.5 ? vec3(0.92, 0.91, 0.88) : vec3(0.86, 0.6, 0.22);
     else if (part > 11.5) vColor.rgb = shirtC * 0.92;
@@ -979,6 +994,7 @@ if (vFace > 0.5 && vFace < 1.5) {
 // frame toward the ball), so the officials and the crowd follow the same play.
 // a cheer at least this loud (a big point: game.js bigApplause) brings the standers up
 export const STAND_LEVEL = 0.8;
+export const WINNER_LEVEL = 0.55; // (sixth audit) from here some stand to applaud (a winner is 0.45 and up)
 export const CROWD_FILL = 0.82; // every tier: the Performance venue draws cheaper people, not fewer
 // (second audit) The ends: the stand behind the opponent is the one you face the whole match, so it
 // is nearly full; the seats behind you (that end and the sides' last blocks, from z `back`, their
@@ -1039,6 +1055,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     uCheer: { value: 0 },
     uClap: { value: 0 },
     uStand: { value: 0 },
+    uStandShare: { value: 1 },
     uHush: { value: 0 },
     uLite: { value: lite ? 1 : 0 },
     uHaze: { value: new THREE.Color(0xc4d4e4) },
@@ -1254,14 +1271,14 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
   return crowdHandle(mesh, null, count, uniforms);
 }
 
-// The near rows (polish pass 2): the people within NEAR_DIST (8.7 m: the first rows) of where you
+// The near rows (polish pass 2): the people within NEAR_DIST (8.2 m: the first rows) of where you
 // play most (x within 4 m of the centre line, from the service line to
 // behind the baseline, eye height; not from the net any more: those seats
 // are 15 m from you in a rally) draw the rigged figure: the side
 // stands' first rows level with your half and the stand behind you; the
 // far end's first rows (30 m away) keep the 74-triangle figure. NEAR_ROWS:
 // the deepest row the rule reaches.
-export const NEAR_DIST = 8.7;
+export const NEAR_DIST = 8.2;
 export const NEAR_ROWS = 4;
 export const playDist = (x, y, z) => Math.hypot(x - Math.max(-4, Math.min(4, x)), y - 1.7, z - Math.max(6, Math.min(13, z)));
 const isNear = (s) => !s.extra && playDist(s.x, s.y + 1.0, s.z) < NEAR_DIST;
@@ -1297,7 +1314,12 @@ function crowdHandle(mesh, nearMesh, count, uniforms, nearLight = null) {
       target = Math.max(hold > 0 ? target : 0, CHEER.least, Math.min(1, lv));
       hold = Math.max(hold, lv >= STAND_LEVEL ? CHEER.bigHold : CHEER.hold);
       fade = CHEER.fade;
-      if (lv >= STAND_LEVEL) standFor = Math.max(standFor, 3.2);
+      if (lv >= WINNER_LEVEL) {
+        const big = lv >= STAND_LEVEL;
+        const share = big ? 0.55 + 1.5 * (Math.min(1, lv) - STAND_LEVEL) : 0.1 + (0.35 * (lv - WINNER_LEVEL)) / (STAND_LEVEL - WINNER_LEVEL);
+        uniforms.uStandShare.value = uniforms.uStand.value > 0 ? Math.max(uniforms.uStandShare.value, share) : share;
+        standFor = Math.max(standFor, big ? 3.2 : 1.9);
+      }
     },
     // (polish pass 2) 0..1, how still the crowd sits (world.js: the ball in play)
     hush(v) {

@@ -383,8 +383,8 @@ export function limbShadowAlpha() {
   return data;
 }
 // unit quads: the blob's plane is the court's (x, z), the racket's its own (x, y); corners in PlaneGeometry's order
-const QUAD_XZ = [-0.5, 0, -0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5];
-const QUAD_XY = [-0.5, 0.5, 0, 0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, -0.5, 0];
+const QUAD_XZ = new Float64Array([-0.5, 0, -0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5]);
+const QUAD_XY = new Float64Array([-0.5, 0.5, 0, 0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, -0.5, 0]);
 const CORNER_UV = [0, 1, 1, 1, 0, 0, 1, 0];
 
 let _atlas = null;

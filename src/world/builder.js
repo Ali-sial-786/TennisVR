@@ -329,7 +329,8 @@ export class MeshBuilder {
 
   // depthKey(x, y, z), optional: the triangles are drawn in the order of their centres' keys, lowest
   // first (insideOut).
-  build(material, depthKey = null) {
+  // room: spare vertices at the end of the buffers for a part that is written later and again (setTail).
+  build(material, depthKey = null, room = 0) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
@@ -337,15 +338,57 @@ export class MeshBuilder {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     geo.setAttribute('aSun', new THREE.Float32BufferAttribute(this.sun, 1));
     geo.setAttribute('aMove', new THREE.Float32BufferAttribute(this.move, 4));
-    const n = this.vertexCount;
+    const n = this.vertexCount + room;
     const idx = depthKey ? insideOut(this.pos, this.idx, depthKey) : this.idx;
     geo.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
+    if (room > 0) withRoom(geo, this.vertexCount, room);
     const mesh = new THREE.Mesh(geo, material);
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     return mesh;
   }
+}
+
+// Longer buffers: the mesh as built, then `room` vertices (and twice as many indices) not drawn yet.
+function withRoom(geo, n, room) {
+  for (const name of Object.keys(geo.attributes)) {
+    const a = geo.attributes[name];
+    const arr = new Float32Array((n + room) * a.itemSize);
+    arr.set(a.array);
+    geo.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize));
+  }
+  const old = geo.index.array;
+  const idx = new old.constructor(old.length + room * 2);
+  idx.set(old);
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.setDrawRange(0, old.length);
+  geo.userData.tail = { v: n, i: old.length, room };
+}
+// Writes builder b's parts into the room at the end of a mesh's buffers, in place of what was there: only
+// that part is uploaded again.
+export function setTail(mesh, b, depthKey = null) {
+  const geo = mesh.geometry;
+  const T = geo.userData.tail;
+  const n = b.vertexCount;
+  const idx = depthKey ? insideOut(b.pos, b.idx, depthKey) : b.idx;
+  if (n > T.room || idx.length > T.room * 2) throw new Error(`the venue's top: ${n} vertices, ${idx.length} indices in a room of ${T.room}`);
+  const put = (a, src, from) => {
+    a.array.set(src, from);
+    a.clearUpdateRanges();
+    a.addUpdateRange(from, src.length);
+    a.needsUpdate = true;
+  };
+  const A = geo.attributes;
+  put(A.position, b.pos, T.v * 3);
+  put(A.normal, b.nor, T.v * 3);
+  put(A.color, b.col, T.v * 3);
+  put(A.uv, b.uv, T.v * 2);
+  put(A.aSun, b.sun, T.v);
+  put(A.aMove, b.move, T.v * 4);
+  put(geo.index, idx.map((i) => i + T.v), T.i);
+  geo.setDrawRange(0, T.i + idx.length);
+  for (let v = 0; v < n; v++) geo.boundingSphere.expandByPoint(_v.fromArray(b.pos, v * 3));
 }
 
 // (polish pass 2, docs/dev/reports/perf.md "Pixel cost") The index buffer of a merged mesh in the order

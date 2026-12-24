@@ -2139,8 +2139,8 @@ backswing whips). Evidence and before / after renders in the session scratchpad
   `READY_RACKET` to match): the grip in front of the belly, elbows bent, the racket
   head up, the off hand on the throat (it hung at full stretch, arms straight).
   **Between points** (`relaxedPose`): once settled (~1 s still) the racket comes up
-  in front of the hips with the off hand cradling the throat; walking it hangs at
-  the side. The earlier attempt broke three tests because the stroke's take-back
+  in front of the hips with the off hand cradling the throat, the weight on one
+  leg and changed over every ~8 s; walking it hangs at the side. The earlier attempt broke three tests because the stroke's take-back
   started from a pose ~half a turn away and its interpolation flipped; see below.
 - **Split step** (`src/character/locomotion.js` `SPLIT`): 0.165 s off the court,
   hips up 3 cm, feet tucked: sole lift 44 → 99 mm (median, seed 7 pro hard),
@@ -2340,7 +2340,13 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
     hit. Both stay within the arm's length (`withinArm`; `solver.hitReach` over 1 = the hand is off the handle).
   - Head on the ball: less trunk turn in the take-back, `NECK_YAW` 74 deg, the neck gives back what the trunk turned.
   - Your own forearm (hands.js): bone 16, aimed at an elbow guessed from head and hand (`HandRig.aimArm`, from the hand's
-    `onBeforeRender`), bent no further than `WRIST_RANGE`, fading out behind the band beyond it. `hands-preview.html?set=swing`.
+    `onBeforeRender`), bent no further than `WRIST_RANGE`. Solid 13 cm past the band, gone 11 cm later (`FOREARM`); beyond the wrist's range
+    the solid part gets up to 7 cm shorter. A rounded end shows only looking straight down the arm. `hands-preview.html?set=swing`.
+  - Serve and smash (`test/serveArms.test.js`): the off arm folds to the chest beside the head (its poles are in the chest's
+    frame), the racket's drop is a loop: the take-back passes its last key moving (`preOn`, the Track's third argument) and
+    the swing starts with that speed (`flow`, under 1). The planned shaft of a serve turns at most `PHI_RATE` a second.
+  - Return blocked back (`postBlock`, `CHIP_*`): short take-back, 11 m/s at the hit, back by ~0.35 s; only a return under
+    power 0.6. The brain shows the shot ~0.24 s before the hit, so the compact take-back is chosen by taste beforehand.
 
 ## Polish pass 2: feel and sound
 
@@ -3037,3 +3043,27 @@ standard error 1-2.4; tuning used 1-24, 31-35 and 41-64. The table is in the REA
   times the blinks of the default against Club, same results. Glides over 1.5 m/s have a light vignette (GLIDE_VIGNETTE).
 - **Your serve's ball** is drawn at most 12 cm on at the hit frame (FEEL.jumpServe, was 27), the flash on it, the bed's
   glow on the strings. Murmur in a rally +4 dB (HUSH.level 0.4), still 16-20 dB under a hit.
+
+## Three grounds, a cast of people, a venue that moves (sixth audit)
+
+- **Each surface its own ground** (`src/world/crowns.js`): everything over the stands and beyond them is the surface's own.
+  Hard: the arena's roof, truss and banner, a skyline of about 70 towers in three depths, paler with distance (four window
+  fronts in the atlas, `REGION.city`). Clay: an open terrace with a balustrade, parasols and plane trees on the left and
+  far sides, striped awnings on the two sides that shade the court, a hillside town. Grass: a low slate roof over ivy and
+  white windows, gables, a clock turret, trees and woods. One at a time: `MeshBuilder.build(..., room)` leaves spare
+  vertices at the end of the venue's buffers and `setTail` writes the new top there when `world.setSurface` runs (behind
+  the fade): no draw, program or texture more. **The roof edge on the right and near sides must stay at `ROOF.inner` /
+  `roofY`**: it is the edge of the baked shade on the court (`sunlight.js`); the lamps hang there too (`floodlights()`).
+  What a lob is seen against at the far end (the clay's balustrade) stays dark: a cream one cost a third of the ball's contrast.
+- **The cast** (`headMesh.js` FACE_TYPES, MOODS, BEARDS; `cast.js` FACES, BODIES): seven face shapes, seven expressions,
+  ages, three new hair styles, seven builds; thicker, shorter necks into a trapezius; folds and hems in the vertex
+  colours. No joint or bone moved. `kitFit.test.js` holds the triangles and the cloth's clearance.
+- **Light**: `charShade.js` BOUNCE_UP (the court's colour up the legs, one varying), SHADE_TINT (cooler light in the shade, warmer
+  in the sun), a stronger rim (RIM 0.5, night 1.45). Same program and key. The far wall has the court's colour in its lowest
+  0.4 m (`WALL_RISE.far`), its hue only, no lighter: a ball at the far end is seen against it. Tight patches under shoes, seats and tripods (`stadium.js` `planted`: casters 2 cm high).
+- **Officials** (`officials.js` STANCE): slow weight shifts for all, the judges lean in before the serve with their eyes on
+  their line (`uRigT.z`, `headHold`), the photographers let the camera down between points (they and the steward are rigs 17-20 now:
+  five arrays of 21 vectors). During the toss all of it is held: the rule that nobody moves then is tested on the uniforms.
+- **Crowd**: a winner brings up 10-45 % of the easy standers (`WINNER_LEVEL`, `uStandShare`), a big point more; claps part
+  5-32 cm; the nearest rows have 11 x 10 faces and round thighs (600 triangles, 70 people within 8.2 m), paid for by the
+  aisle walkers, the far net kids and hidden faces of the seats.

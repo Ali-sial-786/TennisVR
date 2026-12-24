@@ -454,7 +454,7 @@ const BASE = {
         inPct: 0.615,
         types: { flat: 0.6, slice: 0.4 },
         speed: { flat: [190, 6], slice: [174, 6] },
-        spin: { flat: 1200, slice: 2200 },
+        spin: { flat: 1200, slice: 2200 }, // (against a person: PERSON_SERVE)
         depth: [0.45, 1.3],
         side: [0.35, 0.85],
         dirs: [0.45, 0.15, 0.4],
@@ -562,7 +562,7 @@ const BASE = {
         inPct: 0.63,
         types: { flat: 0.6, slice: 0.4 },
         speed: { flat: [203, 6], slice: [186, 6] },
-        spin: { flat: 1300, slice: 2400 },
+        spin: { flat: 1300, slice: 2400 }, // (against a person: PERSON_SERVE)
         depth: [0.4, 1.2],
         side: [0.4, 0.85],
         dirs: [0.48, 0.12, 0.4],
@@ -645,8 +645,9 @@ export const FEEDING = Object.freeze({
   // (audit pass) a person who aims for himself misses more, so a Beginner that sends nearly everything
   // back was the hardest opponent on Assisted (a novice won 37 % against it, 51 % against Club), and a
   // club player went from 75 % there to 12 % on Light: per Play style, on every rally ball at least this chance of its own beginner's error (netted or long: BASE.rookie.human). Easy: none
+  // (9 of 10 pass: a little, for the softer ball a gentle swing now sends: assist.js ASSIST.easy.aim.pace)
   // (easeMiss: [deg, x speed], what such a miss does to its soft ball: into the net / long)
-  ease: Object.freeze({ full: 0.18, light: 0.21 }),
+  ease: Object.freeze({ easy: 0.16, full: 0.18, light: 0.21 }),
   steady: 0.2, // (feel pass) on Light, where nothing carries you to the ball: x its error, rally (and serve: sideways) (half its balls passed out of your reach)
   calmEase: 0.5, // (x that on the calm ones)
   easeMiss: Object.freeze({ net: Object.freeze([-6, 0.92]), long: Object.freeze([8, 1.35]) }),
@@ -722,9 +723,9 @@ export const RELIEF = Object.freeze({ speed: 0.2, aim: 0.8, err: 0.7, miss: 0.5 
 // km/h at p10 / p50 / p90 stay under Pro's 82 / 127 / 154), Pro and Legend as their own level or a little more.
 // Their legs, reach and reactions are the level's own, untouched.
 export const EASY_LADDER = Object.freeze({
-  club: Object.freeze({ err: 0.74, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: -0.55, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0, attack: -0.3 }),
-  pro: Object.freeze({ err: 0.79, mishit: 0.35, speed: 1.03, deep: 0.8, away: -0.1, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.55, sitter: 0.3, attack: 0 }),
-  legend: Object.freeze({ err: 0.56, mishit: 0.5, speed: 1.05, deep: 1.2, away: 0, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.6, sitter: 0, attack: 0 }),
+  club: Object.freeze({ err: 0.83, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: -0.55, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0, attack: -0.3 }),
+  pro: Object.freeze({ err: 0.87, mishit: 0.35, speed: 1.03, deep: 0.8, away: -0.1, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.55, sitter: 0.3, attack: 0 }),
+  legend: Object.freeze({ err: 0.62, mishit: 0.5, speed: 1.05, deep: 1.2, away: 0, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.6, sitter: 0, attack: 0 }),
 });
 function easyEdit(L) {
   return (p) => {
@@ -749,6 +750,48 @@ function easyEdit(L) {
   };
 }
 export const EASY_OPPONENT = Object.freeze({ club: easyEdit(EASY_LADDER.club), pro: easyEdit(EASY_LADDER.pro), legend: easyEdit(EASY_LADDER.legend) });
+
+// (9 of 10 pass) Pro's and Legend's first serve against a person: with a tour serve's spin (medians ~2050 rpm; tour
+// first serves turn ~2000-2500 on average; it was ~1260 / 1580), at the same pace. The extra dip lands more of them,
+// so the errors are a little larger: the same share goes in (62 / 61 %). Between two CPUs the serve is as it was: those
+// matches are pinned bit for bit (test/assist.test.js). The game sets it (AIPlayer.setVsPerson).
+export const PERSON_SERVE = Object.freeze({
+  pro: Object.freeze({ spin: Object.freeze({ flat: 1900, slice: 2900 }), dir: 1.35, elev: 0.77 }),
+  legend: Object.freeze({ spin: Object.freeze({ flat: 2000, slice: 3000 }), dir: 1.42, elev: 0.77 }),
+});
+export function personServe(p, skill) {
+  const S = PERSON_SERVE[skill];
+  if (!S) return;
+  Object.assign(p.serve.first.spin, S.spin);
+  p.serve.first.err.dir = S.dir;
+  p.serve.first.err.elev = S.elev;
+}
+
+// (9 of 10 pass) The Beginner against a person on Easy who wins nearly every point (the coach's `step`,
+// src/game/coach.js; the game sets it: AIPlayer.setStep): k 0 .. 1 of the way to Club. Everything Club does
+// better than the Beginner - legs, reach, pace, depth, placement, errors - goes k of the way to Club's (on Easy:
+// EASY_LADDER.club), its beginner's errors fade by `human` x k, and k of its rally balls are its own shots
+// instead of the feed to your forehand; its serve is up to `serve` x quicker. In quarters: a profile a step.
+export const STEP_UP = Object.freeze({ levels: 4, human: 0.8, serve: 0.3 });
+export function stepUpEdit(k) {
+  return (p) => {
+    const C = deepCopy(BASE.club);
+    EASY_OPPONENT.club(C);
+    toward(p, C, k);
+    for (const h of ['short', 'floater', 'sitter']) if (p.human) p.human[h].p *= 1 - STEP_UP.human * k;
+  };
+}
+// p's numbers k of the way to c's; what only one of them has comes in half way.
+function toward(p, c, k) {
+  for (const key of Object.keys(c)) {
+    if (key === 'human' || key === 'routine') continue;
+    const a = p[key];
+    const b = c[key];
+    if (typeof a === 'number' && typeof b === 'number') p[key] = a + k * (b - a);
+    else if (a && b && typeof a === 'object' && typeof b === 'object') toward(a, b, k);
+    else if (typeof b !== 'string' && k >= 0.5) p[key] = b;
+  }
+}
 
 export const SKILLS = Object.freeze(['rookie', 'club', 'pro', 'legend']);
 

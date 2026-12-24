@@ -736,6 +736,7 @@ test('F. the stands ahead and behind: a stand behind you is ~3 dB down and dulle
 
 test('G. the venue\'s vertex shader stays within the headset\'s uniform budget (<= 200 vectors of the 256 GL ES 3.0 guarantees) in every variant; the static fallback drops the rig arrays', async () => {
   const { vertexBudget } = await import('./helpers/shaderBudget.js');
+  const { RIG } = await import('../src/world/officials.js');
   const { createVenueMaterial, todUniforms } = await import('../src/world/stadium.js');
   const base = { USE_MAP: '', MAP_UV: 'uv', USE_COLOR: '', NUM_DIR_LIGHTS: '1', NUM_HEMI_LIGHTS: '1', NUM_POINT_LIGHTS: '0', NUM_SPOT_LIGHTS: '0', NUM_RECT_AREA_LIGHTS: '0', NUM_DIR_LIGHT_SHADOWS: '0', NUM_SPOT_LIGHT_SHADOWS: '0', NUM_POINT_LIGHT_SHADOWS: '0', NUM_SPOT_LIGHT_COORDS: '0', NUM_SPOT_LIGHT_MAPS: '0', NUM_CLIPPING_PLANES: '0', UNION_CLIPPING_PLANES: '0' };
   const atlas = new THREE.Texture();
@@ -753,7 +754,7 @@ test('G. the venue\'s vertex shader stays within the headset\'s uniform budget (
       rows.push([time, fog, b.total]);
       assert.ok(b.total <= 200, `${time}${fog ? ' + fog' : ''}: ${b.total} vectors`);
       const rig = b.uniforms.filter((u) => /^uRig/.test(u.name));
-      assert.equal(rig.reduce((a, u) => a + u.vectors, 0), 85, 'the five rig arrays');
+      assert.equal(rig.reduce((a, u) => a + u.vectors, 0), RIG.count * 5, 'the five rig arrays');
       assert.ok(b.uniforms.some((u) => u.name === 'modelViewMatrix' && u.vectors === 4), 'three\'s built-ins counted');
     }
   }
@@ -766,7 +767,7 @@ test('G. the venue\'s vertex shader stays within the headset\'s uniform budget (
   assert.ok(m.version > 0, 'needsUpdate: three builds the new program');
   const s = vertexBudget(m, base);
   assert.ok(!s.uniforms.some((u) => /^uRig/.test(u.name)), 'no rig arrays');
-  assert.ok(s.total <= rows[0][2] - 85, `static: ${s.total}`);
+  assert.ok(s.total <= rows[0][2] - RIG.count * 5, `static: ${s.total}`);
   assert.equal(m.userData.setRigStatic(), false, 'once');
 });
 

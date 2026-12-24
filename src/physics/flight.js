@@ -47,12 +47,14 @@ const Y = new Float64Array(6);
 const D = new Float64Array(6);
 // Per-call constants resolved from env:
 //   K[0] kDrag = 1/2 rho A C_D / m (1/m), K[1] kLift = 1/2 rho A / m (1/m),
-//   K[2] clMax, K[3] spin decay, K[4] gravity
-const K = new Float64Array(5);
+//   K[2] clMax, K[3] spin decay, K[4] gravity, K[5] the smooth cap's constant part
+const K = new Float64Array(6);
+let airSet = false; // K holds AIR's (the game's only air: frozen)
 // dt for stepFlightBuffered
 export const FLIGHT_DT = new Float64Array(1);
 
 function useEnv(env) {
+  airSet = env === AIR;
   const rho = env.density ?? AIR.density;
   const k = (0.5 * rho * BALL_AREA) / M;
   K[0] = k * (env.cd ?? AIR.cd);
@@ -60,6 +62,7 @@ function useEnv(env) {
   K[2] = env.clMax ?? AIR.clMax;
   K[3] = env.spinDecay ?? AIR.spinDecay;
   K[4] = env.gravity ?? GRAVITY;
+  K[5] = 0.5 * (Math.sqrt(K[2] * K[2] + KNEE2) - K[2]);
 }
 
 // Width of the smooth cap on C_L (see the header).
@@ -145,44 +148,135 @@ export function stepFlight(state, dt, env = AIR) {
 }
 
 // stepFlight with dt read from FLIGHT_DT[0] (hot callers: no boxed argument).
+// (perf pass 5) The derivative is written out four times, in locals: every
+// prediction and every solved shot is thousands of these steps, and the calls
+// through Y and D took a third of them. The same operations in the same order
+// as deriv(), so the same bits (test/perfPass5.test.js).
 export function stepFlightBuffered(state, env = AIR) {
-  useEnv(env);
+  if (!airSet || env !== AIR) useEnv(env);
   const dt = FLIGHT_DT[0];
+  const kDrag = K[0], kLift = K[1], cap = K[2], decay = K[3], g = K[4], capK = K[5];
+  const lift = kLift > 0;
   const p = state.position;
   const v = state.velocity;
   const w = state.spin;
   const vx = v.x, vy = v.y, vz = v.z;
   const wx = w.x, wy = w.y, wz = w.z;
   const h2 = dt * 0.5;
+  let s2, s, kd, dw;
 
-  Y[0] = vx; Y[1] = vy; Y[2] = vz; Y[3] = wx; Y[4] = wy; Y[5] = wz;
-  deriv();
-  const a1x = D[0], a1y = D[1], a1z = D[2], b1x = D[3], b1y = D[4], b1z = D[5];
+  s2 = vx * vx + vy * vy + vz * vz;
+  s = Math.sqrt(s2);
+  kd = kDrag * s;
+  let a1x = -kd * vx;
+  let a1y = -g - kd * vy;
+  let a1z = -kd * vz;
+  if (lift && s > 1e-9) {
+    const cx = wy * vz - wz * vy;
+    const cy = wz * vx - wx * vz;
+    const cz = wx * vy - wy * vx;
+    const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+    if (c > 1e-12) {
+      const S = (R * c) / s2;
+      const cl0 = S / (2 * S + 1);
+      const d = cl0 - cap;
+      const f = (kLift * (0.5 * (cl0 + cap - Math.sqrt(d * d + KNEE2)) + capK) * s2) / c;
+      a1x += f * cx;
+      a1y += f * cy;
+      a1z += f * cz;
+    }
+  }
+  dw = -decay * s;
+  const b1x = dw * wx, b1y = dw * wy, b1z = dw * wz;
 
   const v2x = vx + h2 * a1x, v2y = vy + h2 * a1y, v2z = vz + h2 * a1z;
-  Y[0] = v2x; Y[1] = v2y; Y[2] = v2z; Y[3] = wx + h2 * b1x; Y[4] = wy + h2 * b1y; Y[5] = wz + h2 * b1z;
-  deriv();
-  const a2x = D[0], a2y = D[1], a2z = D[2], b2x = D[3], b2y = D[4], b2z = D[5];
+  const w2x = wx + h2 * b1x, w2y = wy + h2 * b1y, w2z = wz + h2 * b1z;
+  s2 = v2x * v2x + v2y * v2y + v2z * v2z;
+  s = Math.sqrt(s2);
+  kd = kDrag * s;
+  let a2x = -kd * v2x;
+  let a2y = -g - kd * v2y;
+  let a2z = -kd * v2z;
+  if (lift && s > 1e-9) {
+    const cx = w2y * v2z - w2z * v2y;
+    const cy = w2z * v2x - w2x * v2z;
+    const cz = w2x * v2y - w2y * v2x;
+    const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+    if (c > 1e-12) {
+      const S = (R * c) / s2;
+      const cl0 = S / (2 * S + 1);
+      const d = cl0 - cap;
+      const f = (kLift * (0.5 * (cl0 + cap - Math.sqrt(d * d + KNEE2)) + capK) * s2) / c;
+      a2x += f * cx;
+      a2y += f * cy;
+      a2z += f * cz;
+    }
+  }
+  dw = -decay * s;
+  const b2x = dw * w2x, b2y = dw * w2y, b2z = dw * w2z;
 
   const v3x = vx + h2 * a2x, v3y = vy + h2 * a2y, v3z = vz + h2 * a2z;
-  Y[0] = v3x; Y[1] = v3y; Y[2] = v3z; Y[3] = wx + h2 * b2x; Y[4] = wy + h2 * b2y; Y[5] = wz + h2 * b2z;
-  deriv();
-  const a3x = D[0], a3y = D[1], a3z = D[2], b3x = D[3], b3y = D[4], b3z = D[5];
+  const w3x = wx + h2 * b2x, w3y = wy + h2 * b2y, w3z = wz + h2 * b2z;
+  s2 = v3x * v3x + v3y * v3y + v3z * v3z;
+  s = Math.sqrt(s2);
+  kd = kDrag * s;
+  let a3x = -kd * v3x;
+  let a3y = -g - kd * v3y;
+  let a3z = -kd * v3z;
+  if (lift && s > 1e-9) {
+    const cx = w3y * v3z - w3z * v3y;
+    const cy = w3z * v3x - w3x * v3z;
+    const cz = w3x * v3y - w3y * v3x;
+    const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+    if (c > 1e-12) {
+      const S = (R * c) / s2;
+      const cl0 = S / (2 * S + 1);
+      const d = cl0 - cap;
+      const f = (kLift * (0.5 * (cl0 + cap - Math.sqrt(d * d + KNEE2)) + capK) * s2) / c;
+      a3x += f * cx;
+      a3y += f * cy;
+      a3z += f * cz;
+    }
+  }
+  dw = -decay * s;
+  const b3x = dw * w3x, b3y = dw * w3y, b3z = dw * w3z;
 
   const v4x = vx + dt * a3x, v4y = vy + dt * a3y, v4z = vz + dt * a3z;
-  Y[0] = v4x; Y[1] = v4y; Y[2] = v4z; Y[3] = wx + dt * b3x; Y[4] = wy + dt * b3y; Y[5] = wz + dt * b3z;
-  deriv();
+  const w4x = wx + dt * b3x, w4y = wy + dt * b3y, w4z = wz + dt * b3z;
+  s2 = v4x * v4x + v4y * v4y + v4z * v4z;
+  s = Math.sqrt(s2);
+  kd = kDrag * s;
+  let a4x = -kd * v4x;
+  let a4y = -g - kd * v4y;
+  let a4z = -kd * v4z;
+  if (lift && s > 1e-9) {
+    const cx = w4y * v4z - w4z * v4y;
+    const cy = w4z * v4x - w4x * v4z;
+    const cz = w4x * v4y - w4y * v4x;
+    const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+    if (c > 1e-12) {
+      const S = (R * c) / s2;
+      const cl0 = S / (2 * S + 1);
+      const d = cl0 - cap;
+      const f = (kLift * (0.5 * (cl0 + cap - Math.sqrt(d * d + KNEE2)) + capK) * s2) / c;
+      a4x += f * cx;
+      a4y += f * cy;
+      a4z += f * cz;
+    }
+  }
+  dw = -decay * s;
+  const b4x = dw * w4x, b4y = dw * w4y, b4z = dw * w4z;
 
   const h6 = dt / 6;
   p.x += h6 * (vx + 2 * v2x + 2 * v3x + v4x);
   p.y += h6 * (vy + 2 * v2y + 2 * v3y + v4y);
   p.z += h6 * (vz + 2 * v2z + 2 * v3z + v4z);
-  v.x = vx + h6 * (a1x + 2 * a2x + 2 * a3x + D[0]);
-  v.y = vy + h6 * (a1y + 2 * a2y + 2 * a3y + D[1]);
-  v.z = vz + h6 * (a1z + 2 * a2z + 2 * a3z + D[2]);
-  w.x = wx + h6 * (b1x + 2 * b2x + 2 * b3x + D[3]);
-  w.y = wy + h6 * (b1y + 2 * b2y + 2 * b3y + D[4]);
-  w.z = wz + h6 * (b1z + 2 * b2z + 2 * b3z + D[5]);
+  v.x = vx + h6 * (a1x + 2 * a2x + 2 * a3x + a4x);
+  v.y = vy + h6 * (a1y + 2 * a2y + 2 * a3y + a4y);
+  v.z = vz + h6 * (a1z + 2 * a2z + 2 * a3z + a4z);
+  w.x = wx + h6 * (b1x + 2 * b2x + 2 * b3x + b4x);
+  w.y = wy + h6 * (b1y + 2 * b2y + 2 * b3y + b4y);
+  w.z = wz + h6 * (b1z + 2 * b2z + 2 * b3z + b4z);
   return state;
 }
 

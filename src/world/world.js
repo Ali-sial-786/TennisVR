@@ -21,7 +21,7 @@
 // boards' values from it).
 import * as THREE from 'three';
 import { SURFACES } from '../core/constants.js';
-import { MeshBuilder } from './builder.js';
+import { MeshBuilder, setTail } from './builder.js';
 import { createCourt, SURFACE_LOOK, NIGHT } from './court.js';
 import { createNetMesh, addNetHardware } from './net.js';
 import { createStadium, createVenueMaterial } from './stadium.js';
@@ -36,6 +36,9 @@ import { createGlow } from './glow.js';
 import { crossShadowTexture } from './playerShadow.js';
 import { TOD_UNIFORMS } from './todUniforms.js';
 import { OfficialsLife, rigUniforms, setRigHip } from './officials.js';
+
+// vertices kept for the surface's own tops (crowns.js; the largest is the hard court's)
+const CROWN_ROOM = 21500;
 
 export function createWorld(scene, { surface = 'hard', quality = 'high', time: startTime = 'day' } = {}) {
   const group = new THREE.Group();
@@ -74,7 +77,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   const b = new MeshBuilder({ plainUv: PLAIN_UV });
   const stadium = createStadium({ quality, atlas });
   const seats = [];
-  stadium.build(b, seats);
+  stadium.build(b, seats, null); // (its far and left tops are the surface's own: setCrown)
   stadium.rigs.forEach((r, i) => r && setRigHip(rig, i, r.hip, r.yaw));
   const officials = new OfficialsLife(rig);
   addNetHardware(b);
@@ -82,7 +85,18 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   const sideBoard = stadium.sideBoardAnchor(b);
   const speedBoard = stadium.speedBoardAnchor(b);
   // (the triangles from the court outward: the walls and the lower rows hide what is behind them)
-  const props = b.build(venueMat.material, (x, y, z) => Math.max(0, Math.abs(x) - WALL.x, Math.abs(z) - WALL.z));
+  const outward = (x, y, z) => Math.max(0, Math.abs(x) - WALL.x, Math.abs(z) - WALL.z);
+  const props = b.build(venueMat.material, outward, CROWN_ROOM);
+  // (sixth audit) each surface its own silhouette over the far and the left stand (crowns.js): built when the
+  // surface changes, into the end of the venue's buffers; one of them at a time, no draw more
+  let crown = null;
+  function setCrown(id) {
+    if (crown === id) return;
+    crown = id;
+    const c = new MeshBuilder({ plainUv: PLAIN_UV });
+    stadium.crown(c, id);
+    setTail(props, c, outward);
+  }
   props.name = 'venue';
   group.add(props, stadium.windscreens, scoreboard, sideBoard, speedBoard);
 
@@ -134,6 +148,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     if (session.light.ground !== 1) hemi.groundColor.multiplyScalar(session.light.ground);
     stadium.windscreens.userData.setLight(time || 'day', hemi.color, hemi.groundColor); // (WALL_LIGHT; setTime comes through here too)
     venueMat.uniforms.uAccent.value.set(look.accent);
+    setCrown(id);
     marks.setSurface(id);
   }
   setSurface(surface);

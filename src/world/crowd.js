@@ -34,7 +34,7 @@ const SHIRTS = [
 ];
 const SHIRT_TOTAL = SHIRTS.reduce((a, s) => a + s[1], 0);
 const SKINS = [0xf1c9a5, 0xe6b48f, 0xd9a27a, 0xc68b63, 0xa86e4a, 0x8a5636, 0x6b3f26, 0xf3d4b8];
-const HAIR = [0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0xb89464, 0x9a9690, 0xd9d3c7, 0x2a1d16];
+const HAIR = [0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0xb89464, 0x9a9690, 0xaaa499, 0x2a1d16]; // (ninth audit: no white: in the sun it was a bathing cap)
 const HATS = [0xf4f4f0, 0xf4f4f0, 0xe8dcc0, 0xd8c79a, 0x1e2a44, 0xc23a30, 0x26282c, 0x8fb4dc];
 const SUN_HATS = [0xe8dcc0, 0xd8c79a, 0xf4f4f0, 0xc9b48a, 0x9a8f78];
 const FLAGS = [0xc8102e, 0x1e3f8f, 0x00843d, 0xf2c200, 0xd52b1e, 0x0055a4];
@@ -56,7 +56,7 @@ const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xa99c80, 0xb5ac99, 0x3a3530, 0x5d6b
 //     is a hexagon (sloped shoulders up to the neck), a neck front, a
 //     smooth-shaded round head with a face, shoulders sloping onto bent arms
 //     (the forearms lying along the thighs), two legs apart, each a ridged
-//     thigh sloping to its knee and a shin, a cap brim and long hair that collapse when not worn;
+//     thigh sloping to a knee below the seat back in front, a cap brim and long hair that collapse when not worn;
 //   lite (30 triangles, the Performance venue): the same silhouette from the
 //     faces that face the court (no back or underside, no neck, brim or long
 //     hair, an octahedral head with the same painted face), so that tier
@@ -64,9 +64,9 @@ const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xa99c80, 0xb5ac99, 0x3a3530, 0x5d6b
 //   end (34, perf pass 6; the far end of the full venue, 30 m from you): the
 //     lite figure's torso, head and legs, the full one's sleeves and forearms
 //     (bare arms, and hands that clap).
-//   side (48, perf pass 6; all but the near rows at light level 2): the end figure
+//   side (52, perf pass 6; all but the near rows at light level 2): the end figure
 //     with the full one's round head and the neck.
-export const CROWD_TRIS = Object.freeze({ full: 76, lite: 30, end: 34, side: 48 });
+export const CROWD_TRIS = Object.freeze({ full: 76, lite: 30, end: 34, side: 52 });
 export const HEAD_PIVOT = Object.freeze([0, 1.15, -0.2]);
 // the shoulder joint (x mirrored), where the sloped shoulder meets the arm
 const SHOULDER = [0.182, 0.9, -0.215];
@@ -134,13 +134,14 @@ function torsoGeometry(lite) {
 //     jacket's collar (with long sleeves), a cup, a phone, a flag;
 //   - a soft shade baked per vertex (under the chin, the sleeves, the arms, the lap).
 export const NEAR_PART = 16;
-export const NEAR_TRIS = 588;
+export const NEAR_TRIS = 576;
 // the rig's rest pose (x mirrored): shoulder joint, elbow, wrist (the shader has the same numbers)
 export const NEAR_RIG = Object.freeze({ shoulder: [0.17, 0.893, -0.208], elbow: [0.212, 0.634, -0.17], wrist: [0.162, 0.585, 0.09] });
 // the hair's lowest ring: cInfo.y = HAIR_EDGE + the long-hair weight x LONG_W (the ring above it, where a
 // cap ends and the hair below it starts: 0.03 the cap's edge, 0.06 the hair's)
 const LONG_W = 0.34;
 const HAIR_EDGE = 0.1;
+const D2R = Math.PI / 180;
 // a flat octagon in the unit square (x, z), its two faces (12 triangles)
 function peakGeometry() {
   const p = [];
@@ -261,22 +262,23 @@ function nearFigure(addRaw, addSkin, m, t, q, s) {
     const D = Math.PI;
     const inner = (a) => 0.2 * (0.5 - 0.5 * Math.sin(a)) + 0.12 * Math.max(0, -Math.cos(a) * sgn);
     // (sixth audit: a round thigh, dark between the two and where the body sits on it, a rounded knee)
-    const N = 5;
-    const t0 = arc([sgn * 0.088, 0.522, -0.16], 0.084, 'legs', -0.2, D + 0.2, N, (a) => 0.2 + inner(a));
-    const t1 = arc([sgn * 0.1, 0.522, 0.215], 0.067, 'legs', -0.2, D + 0.2, N, inner);
+    // (ninth audit: sloping down to a knee that the seat back in front hides)
+    const N = 4;
+    const t0 = arc([sgn * 0.088, 0.51, -0.16], 0.084, 'legs', -0.2, D + 0.2, N, (a) => 0.2 + inner(a));
+    const t1 = arc([sgn * 0.1, 0.438, 0.185], 0.067, 'legs', -0.2, D + 0.2, N, inner);
     // (the knee: the thigh's last ring turned down over the shin's first)
     const knee = (y, z, r, bulge, ao) =>
       Array.from({ length: N + 1 }, (_, i) => {
         const a = -0.2 + ((D + 0.4) * i) / N;
         return leg.v(V3(sgn * 0.1 + Math.cos(a) * r, y + Math.max(0, Math.sin(a)) * bulge, z + Math.max(0, Math.sin(a)) * 0.03), { k: 'legs', ao });
       });
-    const k0 = knee(0.505, 0.27, 0.064, 0.052, 0.02);
-    const k1 = knee(0.474, 0.295, 0.055, 0.008, 0.1);
+    const k0 = knee(0.412, 0.24, 0.064, 0.052, 0.02);
+    const k1 = knee(0.375, 0.265, 0.055, 0.008, 0.1);
     leg.strip(t0, t1, false);
     leg.strip(t1, k0, false);
     leg.strip(k0, k1, false);
     // (feet tucked back a little: a tall person's shins came through the wall in front of the first row)
-    const s0 = arc([sgn * 0.1, 0.49, 0.262, 1], 0.054, 'shin', 0, D, 2, 0.05);
+    const s0 = arc([sgn * 0.1, 0.39, 0.232, 1], 0.054, 'shin', 0, D, 2, 0.05);
     const s1 = arc([sgn * 0.1, 0.03, 0.19, 1], 0.042, 'shin', 0, D, 2, 0.25);
     leg.strip(s0, s1, false);
     skin(leg, m.identity(), 0);
@@ -389,8 +391,22 @@ function personGeometry({ lite = false, near = false, end = false, side = false 
     m.compose(t.set(hx, hy, hz), q.identity(), s.set(0.92, 1.08, 1));
     add(head, m, end ? 7 : (x, y, z) => (y > 0.035 ? 6 : 7), 0, 2, true);
   } else {
-    const head = new THREE.IcosahedronGeometry(0.105, 0);
-    m.compose(t.set(hx, hy, hz), q.identity(), s.set(0.9, 1.1, 1));
+    // (ninth audit: an icosahedron's edge on top was a flat-top haircut on everyone. A crown to a point
+    // hardly raised over a ring of six, a ring at the jaw, the chin: 24 triangles, round from any side)
+    const head = new THREE.BufferGeometry();
+    {
+      const ring = (th) => Array.from({ length: 6 }, (_, i) => [Math.sin(th) * Math.sin(((i * 60 + 30) * D2R)), Math.cos(th), Math.sin(th) * Math.cos((i * 60 + 30) * D2R)]);
+      const pts = [[0, 1, 0], ...ring(48 * D2R), ...ring(107 * D2R), [0, -1, 0.1]].map((p) => p.map((x) => x * 0.105));
+      const idx = [];
+      for (let i = 0; i < 6; i++) {
+        const j = (i + 1) % 6;
+        idx.push(0, 1 + i, 1 + j, 1 + i, 7 + i, 7 + j, 1 + i, 7 + j, 1 + j, 7 + i, 13, 7 + j);
+      }
+      head.setAttribute('position', new THREE.Float32BufferAttribute(pts.flat(), 3));
+      head.setAttribute('normal', new THREE.Float32BufferAttribute(pts.flat(), 3));
+      head.setIndex(idx);
+    }
+    m.compose(t.set(hx, hy, hz), q.identity(), s.set(0.95, 1.1, 1.04));
     // (one part all round: the hat's or the hair's edge is painted, a clean line and not a zigzag through its triangles)
     add(head, m, 7, 0, 2, true, null, (p) => 0.3 * smooth01(hy - 0.03, hy - 0.12, p.y));
     // neck (skin): its front (the head and the shoulder slopes hide the sides)
@@ -454,8 +470,8 @@ function personGeometry({ lite = false, near = false, end = false, side = false 
     const shin = (p, nn, ao) => mir(sgn, p, nn, 8, 0, 0, ao);
     const legs = () => {
       // a thigh sloping to its knee, a tapering shin (3 a leg)
-      thigh([[0.01, 0.59, -0.1], [0.045, 0.5, 0.31], [0.165, 0.49, 0.3], [0.15, 0.58, -0.1]], [[-0.3, 1, 0.3], [-0.4, 0.7, 0.9], [0.6, 0.6, 0.8], [0.6, 0.8, 0.2]], [0.34, 0.12, 0.06, 0.3]);
-      shin([[0.045, 0.5, 0.31], [0.1, -0.4, 0.24], [0.165, 0.49, 0.3]], [[-0.4, 0.2, 1], [0, 0, 1], [0.6, 0.1, 0.8]], [0.1, 0.44, 0.1]);
+      thigh([[0.01, 0.585, -0.1], [0.045, 0.44, 0.27], [0.165, 0.43, 0.26], [0.15, 0.575, -0.1]], [[-0.3, 1, 0.3], [-0.4, 0.7, 0.9], [0.6, 0.6, 0.8], [0.6, 0.8, 0.2]], [0.34, 0.12, 0.06, 0.3]);
+      shin([[0.045, 0.44, 0.27], [0.1, -0.4, 0.24], [0.165, 0.43, 0.26]], [[-0.4, 0.2, 1], [0, 0, 1], [0.6, 0.1, 0.8]], [0.1, 0.44, 0.1]);
     };
     if (lite && !end) {
       // one segment, shoulder to hand: its front and its outer side (4)
@@ -484,15 +500,13 @@ function personGeometry({ lite = false, near = false, end = false, side = false 
     arm([fo, ho, hb, fb], [[0.55, 0.85, 0.25], [0.5, 0.85, 0.4], [0.95, 0.1, 0.3], [0.95, 0.1, 0.1]], 1, [0.12, 0.04, 0.26, 0.3]);
     // (sixth audit: its sides down to the cushion: from below you saw the shirt under it, a lap of slats)
     // a thigh with a ridge, sloping to a rounded knee, apart from the other (5), a shin (2)
-    const [ri, rk] = [[0.085, 0.592, -0.12], [0.112, 0.557, 0.268]];
-    const [ii, ik] = [[0.012, 0.47, -0.12], [0.05, 0.452, 0.292]];
-    const [oi, ok] = [[0.166, 0.462, -0.12], [0.178, 0.446, 0.284]];
+    const [ri, rk] = [[0.085, 0.585, -0.12], [0.11, 0.472, 0.225]]; // (ninth audit: the knees stood over the seat backs in front as grey spikes)
+    const [ii, ik] = [[0.012, 0.47, -0.12], [0.05, 0.38, 0.25]];
+    const [oi, ok] = [[0.166, 0.462, -0.12], [0.176, 0.375, 0.24]];
     const [nri, nrk, nii, nik, noi, nok] = [[0, 1, 0.12], [0, 0.85, 0.55], [-0.6, 0.8, 0.12], [-0.5, 0.45, 0.75], [0.65, 0.75, 0.12], [0.55, 0.45, 0.7]];
     thigh([ii, ik, rk, ri], [nii, nik, nrk, nri], [0.4, 0.2, 0, 0.28]);
     thigh([ri, rk, ok, oi], [nri, nrk, nok, noi], [0.28, 0, 0.1, 0.32]);
-    thigh([ik, ok, rk], [nik, nok, nrk], [0.2, 0.1, 0]);
-    // (to a point under the floor, which cuts it: a trouser leg, not a spike)
-    shin([ik, [0.11, -0.4, 0.24], ok], [nik, [0, 0, 1], nok], [0.2, 0.48, 0.1]); // (mostly behind the row in front)
+    // (no knee cap, no shin: the row in front, or the wall in front of the first one, hides them seated and standing)
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -597,7 +611,7 @@ const vec3 NR_S = vec3(${NEAR_RIG.shoulder.join(', ')});
 const vec3 NR_E = vec3(${NEAR_RIG.elbow.join(', ')});
 const vec3 NR_W = vec3(${NEAR_RIG.wrist.join(', ')});
 // a big point's arms up (not a winner's applause, on their feet or not)
-float crowdBig() { return smoothstep(0.0, 0.3, uStand) * smoothstep(0.35, 0.6, uStandShare); }
+float crowdBig() { return smoothstep(0.0, 0.3, uStand) * smoothstep(0.08, 0.115, uStandShare); }
 vec3 nearWristTarget(float side) {
   float v = iPose.z;
   float ph = iAnim.x;
@@ -621,10 +635,14 @@ vec3 nearWristTarget(float side) {
   if (filming) return vec3(0.07, 0.96, 0.06);
   // clapping in front of the chest (higher on your feet), else both arms up
   float clapW = clapping * smoothstep(0.02, 0.14, ch);
-  float beat = 0.5 + 0.5 * sin(uTime * (17.0 + 7.0 * fract(ph * 3.3)) + ph * 5.0);
+  // (ninth audit) nobody in step: 1.8 to 3.9 claps a second, each with its own start
+  float beat = 0.5 + 0.5 * sin(uTime * (11.5 + 13.0 * fract(ph * 3.3)) + ph * 41.0);
   // (each their own way: small and quick at the chest, or wide, slower and higher; the hands part 5-32 cm)
   float big = fract(ph * 5.9);
-  tgt = mix(tgt, vec3(side * (0.012 + (0.05 + 0.11 * big) * beat), 0.8 + 0.12 * big + 0.14 * crowdStand() - 0.03 * beat, 0.03 + 0.05 * big), clapW);
+  // (from the lap to the chin, some a little to one side, the lower hand still while the upper one claps onto it)
+  float high = fract(ph * 7.3);
+  float own = fract(ph * 2.7) < 0.4 ? 0.5 + 0.5 * side : 1.0;
+  tgt = mix(tgt, vec3(side * (0.012 + (0.05 + 0.11 * big) * beat * own) + 0.09 * (fract(ph * 4.9) - 0.5), 0.72 + 0.25 * high + 0.14 * crowdStand() + (own - 0.5) * 0.06 * beat, 0.03 + 0.07 * big), clapW);
   float wave = sin(uTime * 9.0 + ph * 3.0);
   float up = smoothstep(0.12, 0.45, ch * (1.0 - clapping));
   return mix(tgt, vec3(side * (0.3 + 0.07 * wave), 1.42 + 0.06 * wave, -0.12), up);
@@ -849,7 +867,7 @@ const crowdVertMotion = /* glsl */ `
     // in front of the chest about 3.5 times a second
     if (clapW > 0.0 && part > 0.5 && part < 1.5) {
       vec3 elb = vec3(arm * 0.22, 0.645, -0.165);
-      vec3 clapT = vec3(arm * (0.02 + (0.06 + 0.12 * fract(ph * 5.9)) * (0.5 + 0.5 * sin(uTime * (17.0 + 7.0 * fract(ph * 3.3)) + ph * 5.0))), 0.8 + 0.1 * fract(ph * 5.9), 0.06);
+      vec3 clapT = vec3(arm * (0.02 + (0.06 + 0.12 * fract(ph * 5.9)) * (0.5 + 0.5 * sin(uTime * (11.5 + 13.0 * fract(ph * 3.3)) + ph * 41.0))), 0.74 + 0.2 * fract(ph * 7.3), 0.06);
       transformed = mix(transformed, elb + rotTo(transformed - elb, normalize(lap - elb), normalize(clapT - elb)), clapW);
     }
   }
@@ -978,8 +996,9 @@ if (vFace > 0.5 && vFace < 1.5) {
   }
   // the hairline across the forehead, down behind the temples to the nape; a hat's level rim over it
   float hw = clamp(1.4 * fwidth(fp.y), 0.012, 0.2);
+  // (ninth audit: over the ears and only then down to the nape; from the side it was a hood round the chin)
   float side = (1.0 - smoothstep(-0.12, 0.32, fp.z));
-  float line = mix(0.44 - 0.3 * fp.x * fp.x, -0.52, side);
+  float line = mix(mix(0.44 - 0.3 * fp.x * fp.x, 0.02, side), -0.52, 1.0 - smoothstep(-0.55, -0.25, fp.z));
   diffuseColor.rgb = mix(diffuseColor.rgb, vSkin, smoothstep(-hw, hw, fp.y - line));
   diffuseColor.rgb = mix(diffuseColor.rgb, vCrown, smoothstep(-hw, hw, fp.y - mix(0.4, 0.3, side)));
 } else if (vFace > 1.5 && vFace < 2.5) {
@@ -990,7 +1009,19 @@ if (vFace > 0.5 && vFace < 1.5) {
   float fine = (1.0 - smoothstep(0.009, 0.022, fwidth(tp.y))); // (small patterns become their mean before they would sparkle)
   if (pat > ${PATTERN.stripes - 0.5} && pat < ${PATTERN.stripes + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, ink, 0.85 * mix(0.45, step(0.55, fract(tp.y * 13.0)), (1.0 - smoothstep(0.02, 0.045, fwidth(tp.y)))));
   else if (pat > ${PATTERN.print - 0.5} && pat < ${PATTERN.print + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, ink, 0.85 * (1.0 - smoothstep(0.052, 0.062, length(vec2(tp.x, (tp.y - 0.79) * 0.9)))));
-  else if (pat > ${PATTERN.open - 0.5} && pat < ${PATTERN.open + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, dot(ink, vec3(0.3, 0.59, 0.11)) < 0.25 ? vec3(0.05) : vec3(0.75), (1.0 - smoothstep(0.04, 0.05, ax))); // (by the shirt's own colour: the baked shade switched it halfway down)
+  else if (pat > ${PATTERN.open - 0.5} && pat < ${PATTERN.open + 0.5}) {
+    // (ninth audit: a flat white stripe) a jacket: a V of shirt down to the button, in the shade of the
+    // two lapels, each with a fold at its inner edge, a notch and a shadow under its outer one
+    float v = clamp((tp.y - 0.66) / 0.28, 0.0, 1.0);
+    float px = 0.004 + 0.8 * fwidth(tp.x);
+    float inner = 0.05 * v;
+    float outer = inner + 0.052 * min(1.0, 2.2 * v) * (1.0 - 0.45 * smoothstep(0.895, 0.905, tp.y) * (1.0 - smoothstep(0.915, 0.93, tp.y)));
+    float in1 = (1.0 - smoothstep(inner - px, inner + px, ax)) * smoothstep(0.0, 0.04, v);
+    float edge = (1.0 - smoothstep(0.0, 0.008 + px, abs(ax - outer))) * step(0.01, v);
+    float lapel = (1.0 - smoothstep(outer - px, outer + px, ax));
+    vec3 cloth = diffuseColor.rgb * (1.0 + 0.22 * lapel) * (1.0 - 0.5 * edge * step(inner, ax)) * (1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.005 + px, ax)) * step(v, 0.02));
+    diffuseColor.rgb = mix(cloth, (dot(ink, vec3(0.3, 0.59, 0.11)) < 0.25 ? vec3(0.1) + ink : ink * 0.8) * (0.5 + 0.5 * smoothstep(-0.005, 0.03, inner - ax)), in1);
+  }
   else if (pat > ${PATTERN.block - 0.5} && pat < ${PATTERN.block + 0.5}) {
     // two halves, a pale seam between them
     diffuseColor.rgb = mix(diffuseColor.rgb, ink, step(tp.y, 0.76));
@@ -1120,7 +1151,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vLight.x;\nreflectedLight.indirectDiffuse *= vLight.yzw;\n#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-crowd-v11';
+  mat.customProgramCacheKey = () => 'tennis-crowd-v12';
 
   // (closing pass) everyone is set up in one pass (the same seats, colours and poses as before), then
   // split: the near rows (isNear) into their own instanced mesh of the round figure, the rest here
@@ -1346,7 +1377,11 @@ function seatBox(seats) {
   for (const s of seats) b.expandByPoint(new THREE.Vector3(s.x, s.y + 1.2, s.z));
   return b.expandByVector(new THREE.Vector3(1.3, 1.4, 1.3));
 }
-const isNear = (s) => !s.extra && playDist(s.x, s.y + 1.0, s.z) < NEAR_DIST;
+// (ninth audit) and the first BEHIND_ROWS of the stand behind you, which fill the view when you turn to
+// fetch a ball or look up: drawn only then (crowdZone 'behind'), so a rally pays nothing for them.
+export const BEHIND_ROWS = 6;
+const BEHIND_X = 11; // m from the middle: past it they sit at the edge of what you see of that stand
+const isNear = (s) => !s.extra && (playDist(s.x, s.y + 1.0, s.z) < NEAR_DIST || (!s.long && s.z > 17 && s.row < BEHIND_ROWS && Math.abs(s.x) < BEHIND_X));
 
 // Applause: up in a quarter of a second, held (CHEER.hold for an ordinary point, bigHold for a big one),
 // then CHEER.fade for the whole crowd to stop, each person at their own moment; the serve settles it (cheer(0)).
@@ -1390,7 +1425,8 @@ function crowdHandle(parts, count, uniforms) {
       fade = CHEER.fade;
       if (lv >= WINNER_LEVEL) {
         const big = lv >= STAND_LEVEL;
-        const share = big ? 0.55 + 1.5 * (Math.min(1, lv) - STAND_LEVEL) : 0.1 + (0.35 * (lv - WINNER_LEVEL)) / (STAND_LEVEL - WINNER_LEVEL);
+        // (ninth audit) one in ten on a big point, a third for the last one of a match; a few for a winner
+        const share = big ? 0.12 + 1.3 * (Math.min(1, lv) - STAND_LEVEL) : 0.02 + (0.05 * (lv - WINNER_LEVEL)) / (STAND_LEVEL - WINNER_LEVEL);
         uniforms.uStandShare.value = uniforms.uStand.value > 0 ? Math.max(uniforms.uStandShare.value, share) : share;
         standFor = Math.max(standFor, big ? 3.2 : 1.9);
       }

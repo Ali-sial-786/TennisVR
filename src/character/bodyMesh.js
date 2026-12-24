@@ -110,9 +110,27 @@ function clothFold(y, c, sn) {
 // start at, and the angles the torso's rings are built at, evenly spread but
 // for a pair at each edge (the edges stay crisp).
 const PANEL = 0.8;
+const EDGE = 1e-9; // (rad or m: half of a crisp colour edge)
+// ... narrowing from the ribs up to the armpit, where the sleeve and the yoke's seam close them off (blind audit: they
+// stopped square across the ribs). A lathe point (x, z) of ring R, moved round the body.
+const PANEL_TOP = 0.34; // rad, half the panel at the armpit
+function taper(p, R, y) {
+  const t = smoothstep(1.2, 1.395, y) * (1 - smoothstep(1.412, 1.475, y));
+  if (t === 0 || R.rx < 1e-5) return p;
+  const e = 1.15;
+  const a = Math.atan2(Math.pow(Math.abs(p.z - R.zc) / R.rz, e), Math.pow(Math.abs(p.x) / R.rx, e));
+  const a0 = Math.acos(PANEL);
+  const g = a0 + (PANEL_TOP - a0) * t;
+  const b = a < a0 ? (a * g) / a0 : g + ((a - a0) * (Math.PI / 2 - g)) / (Math.PI / 2 - a0);
+  p.x = Math.sign(p.x) * R.rx * Math.pow(Math.cos(b), 1 / e);
+  p.z = R.zc + Math.sign(p.z - R.zc) * R.rz * Math.pow(Math.max(0, Math.sin(b)), 1 / e);
+  return p;
+}
 const TORSO_ANGLES = (() => {
   const e = Math.acos(PANEL);
-  const q = [0, 0.33, e - 0.004, e + 0.004, 0.86, 1.09, 1.33];
+  // (the pair at the edge is one point with two colours: with a strip of cloth between them, however thin, the
+  // headset's MSAA shades it from pixels beside it, and the seam was a row of dark dots: blind audit)
+  const q = [0, 0.33, e - EDGE, e + EDGE, 0.86, 1.09, 1.33];
   const out = [];
   for (let n = 0; n < 4; n++) {
     const l = q.map((a) => (n & 1 ? Math.PI / 2 - a : a) + (n * Math.PI) / 2);
@@ -150,7 +168,7 @@ export const SHIRT = Object.freeze([
   [1.58, 0.1135, 0.0745, -0.024],
   [NECK_Y, 0.0815, 0.0625, -0.026],
 ]);
-const SHIRT_ROWS = [0.9715, 0.99, 1.03, 1.075, 1.12, 1.158, 1.196, 1.234, 1.27, 1.315, 1.366, 1.3675, 1.398, [1.3985, 'yoke'], [1.4085, 'yoke'], 1.409, 1.43, 1.45, 1.47, 1.49, 1.51, 1.531, 1.553, 1.576, NECK_Y].map((v) => (Array.isArray(v) ? v : [v, 'shirt']));
+const SHIRT_ROWS = [0.9715, 0.99, 1.03, 1.075, 1.12, 1.158, 1.196, 1.234, 1.27, 1.315, 1.36, 1.3985 - EDGE, [1.3985 + EDGE, 'yoke'], [1.409 - EDGE, 'yoke'], 1.409 + EDGE, 1.43, 1.45, 1.47, 1.49, 1.51, 1.531, 1.553, 1.576, NECK_Y].map((v) => (Array.isArray(v) ? v : [v, 'shirt']));
 function torso(B, colors) {
   const restPelvis = DIM.pelvisHeight;
   const restSpine = restPelvis + DIM.pelvisToSpine;
@@ -203,7 +221,7 @@ function torso(B, colors) {
     let base = R.color === YOKE ? (sn < 0.3 ? colors.trim : shirt) : R.color;
     if (R.color === shirt || R.color === YOKE) {
       f *= 0.86 + 0.18 * smoothstep(0.98, 1.4, y);
-      if (Math.abs(c) > PANEL && y > 0.965 && y < 1.367) base = panel;
+      if (Math.abs(c) > PANEL && y > 0.965 && y < 1.3985) base = panel;
       // broad folds of the cloth: from the armpits down toward the middle of
       // the belly, gathering over the waist, and one across the chest's off side
       // (where the trunk turns from); the armpits in shade
@@ -246,7 +264,7 @@ function torso(B, colors) {
     return three(BONE.pelvis, BONE.waist, BONE.spine, s1);
   };
   const t0 = B.count;
-  lathe(B, rings, TORSO_ANGLES, shape, sk, 2.3, colorFn);
+  lathe(B, rings, TORSO_ANGLES, (p, R) => shape(taper(p, R, p.y / k)), sk, 2.3, colorFn);
   const t1 = B.count;
   smoothPairs(B, t0, t1, TORSO_ANGLES.length, 0.0022);
   // the folds in the shading normals
@@ -296,7 +314,7 @@ function torso(B, colors) {
   // in over its edge (last character pass: it was a round ring lying on the
   // shoulders)
   const yC = restChest + 0.28 * k;
-  const seam = shirt.clone().multiplyScalar(0.7);
+  const seam = shirt.clone().multiplyScalar(0.88); // (at 0.7 where it left the cloth's facets showed as scallops)
   const inside = colors.trim.clone().multiplyScalar(0.55);
   const collar = neckOf(build);
   const band = [
@@ -742,8 +760,8 @@ function skirt(B, colors, k) {
     [0.86, 0.2, 0.149, inside],
     [0.6905, 0.241, 0.1935, inside],
     [0.69, 0.2435, 0.196, hem],
-    [0.7015, 0.2415, 0.194, hem],
-    [0.702, 0.241, 0.1935, col],
+    [0.7018, 0.2412, 0.1937, hem],
+    [0.7018 + EDGE, 0.2412, 0.1937, col],
     ...SKIRT.rings.map((r) => [...r, col]),
   ].map(([y, rx, rz, color]) => ({ y: y * k, rx: rx * hip * k, rz: rz * hip * k, zc: -0.012 * k, color }));
   const n = PLEATS * 3;
@@ -793,7 +811,7 @@ function leg(B, side, colors) {
   const fitted = b.wear !== 'shorts'; // (the short shorts under a skirt)
   // thigh with the shorts leg (its stripe crisp: a pair of angles at each edge)
   const v0 = B.count;
-  const round = (fitted ? [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330] : [0, 26, 52, 78, 104, 132, 160 - 0.6, 160 + 0.6, 180, 200 - 0.6, 200 + 0.6, 228, 256, 282, 308, 334]).map((a) => deg(side > 0 ? a : a + 180));
+  const round = (fitted ? [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330] : [0, 26, 52, 78, 104, 132, 160 - 1e-6, 160 + 1e-6, 180, 200 - 1e-6, 200 + 1e-6, 228, 256, 282, 308, 334]).map((a) => deg(side > 0 ? a : a + 180));
   // The shorts' leg hangs (venue pass 5: it was a rigid tube): cut wider
   // toward the hem, longer, in soft creases that fall from the hip and open
   // out at the hem, a double seam, and the thigh in its own shade inside.
@@ -814,10 +832,10 @@ function leg(B, side, colors) {
         [S(0.03), S(SHORTS[1]) * b.hip, shorts],
         [S(0.09), H(SHORTS[2]), shorts],
         [S(0.15), H(0.1015), shorts, 1, 1.03],
-        [S(hemY - 0.02), H(0.0975), shorts, 1, 1.05],
-        [S(hemY - 0.0195), H(0.098), colors.shortsBand, 1, 1.05],
+        [S(hemY - 0.0198 - EDGE), H(0.098), shorts, 1, 1.05],
+        [S(hemY - 0.0198), H(0.098), colors.shortsBand, 1, 1.05],
         [S(hemY), H(0.0965), colors.shortsBand, 1, 1.05],
-        [S(hemY + 0.0005), H(0.0935), colors.shortsInner, 1, 1.05],
+        [S(hemY + EDGE), H(0.0965), colors.shortsInner, 1, 1.05],
         [S(hemY - 0.02), H(0.083), colors.shortsInner, 1, 1.06],
         [S(hemY - 0.0195), R(0.0815), skin, 1, 1.06],
       ];
@@ -895,9 +913,9 @@ function leg(B, side, colors) {
       [S(0.288), A(0.0368), skin],
       [S(0.2885), A(0.0398), sock],
       [S(0.292), A(0.0418), sock],
-      [S(0.2985), A(0.0418), sock],
+      [S(0.299 - EDGE), A(0.0418), sock],
       [S(0.299), A(0.0418), colors.sockStripe],
-      [S(0.3065), A(0.0416), colors.sockStripe],
+      [S(0.307 - EDGE), A(0.0416), colors.sockStripe],
       [S(0.307), A(0.0416), sock],
       [S(0.321), A(0.0396), sock],
       [S(0.3215), A(0.0372), colors.sockShade],
@@ -931,7 +949,6 @@ const SHOE = [
   [0.2155, 0, -0.06],
 ];
 const SHOE_E = 2.6; // its section's superellipse
-const EDGE = 0.012; // rad, half of a crisp edge
 const deg = (a) => (a * Math.PI) / 180;
 function shoe(B, bone, S, colors) {
   const ground = -DIM.ankleHeight;
@@ -1241,23 +1258,27 @@ function skinToneAt(bone, x, y, z, out) {
     q = 0.45 * smoothstep(0.02, 0.05, z) * bell((y - 0.19) / 0.13);
   } else if (bone === BONE.neck) w = 0.3 * smoothstep(0.02, 0.05, z);
   const m = Math.sin(31 * y + 23 * x + bone) * Math.sin(27 * z - 19 * y + 2 * bone) + 0.5 * Math.sin(71 * y - 47 * z);
-  out[0] = (w + 0.12 * m) * (1 - joint) + warmth * joint;
+  out[0] = (w + 0.2 * m) * (1 - joint) + warmth * joint;
   out[1] = q * (1 - joint);
 }
 // The thigh's and the shin's caps cross at the knee in a jagged line, as two
 // spheres of flat facets do: with one colour (skinToneAt) and the joint's own
 // radial normals on both, the light does not draw it.
-function kneeNormals(B) {
+// (blind audit: "a hard ring at the elbow": the arm's two bones the same.)
+function jointNormals(B) {
   const P = B.pos;
   const N = B.nrm;
   for (let v = 0; v < B.count; v++) {
     const bone = B.si[v * 4];
     const thigh = bone === BONE.thighHit || bone === BONE.thighOff;
-    if (!thigh && bone !== BONE.shinHit && bone !== BONE.shinOff) continue;
+    const upper = bone === BONE.upperArmHit || bone === BONE.upperArmOff;
+    const arm = upper || bone === BONE.forearmHit || bone === BONE.forearmOff;
+    if (!thigh && !arm && bone !== BONE.shinHit && bone !== BONE.shinOff) continue;
     const a = v * 3;
-    const y = P[a + 1] - (thigh ? DIM.thigh : 0);
+    const y = P[a + 1] - (thigh ? DIM.thigh : upper ? DIM.upperArm : 0);
     const d = Math.hypot(P[a], y, P[a + 2]);
-    const u = smoothstep(0.08, 0.062, d);
+    if (d < 1e-6) continue;
+    const u = arm ? 1 - smoothstep(0.046, 0.075, d) : smoothstep(0.08, 0.062, d);
     if (u === 0) continue;
     const x1 = N[a] * (1 - u) + (P[a] / d) * u;
     const y1 = N[a + 1] * (1 - u) + (y / d) * u;
@@ -1356,6 +1377,13 @@ function skinTones(B) {
     C[v * 3] = c.r;
     C[v * 3 + 1] = c.g;
     C[v * 3 + 2] = c.b;
+    // (blind audit: "like mannequins": one even shine) ... and the shine: sweat on the outer forearm, over the shoulder,
+    // down the shin and on the knee, less where the skin folds; tighter where there is more of it
+    const o = Math.max(-1, Math.min(1, B.nrm[v * 3 + 2]));
+    const shin = bone === BONE.shinHit || bone === BONE.shinOff;
+    const s = 1 + 1.1 * (shin ? Math.max(0, o) : 0.55 * Math.max(0, -o)) + 0.5 * Math.sin(43 * P[v * 3 + 1] + 31 * x) * Math.sin(37 * P[v * 3 + 2] - 29 * P[v * 3 + 1] + bone) - 0.4 * t[1];
+    M[v * 4 + 2] = MAT.skin[2] * Math.max(0.35, s);
+    M[v * 4 + 3] = MAT.skin[3] + 0.09 * Math.max(0, s - 1);
   }
 }
 
@@ -1376,7 +1404,7 @@ export function buildBody(colorsIn, sun = sunLine()) {
   parts.legs.push(B.count);
   limbOcclusion(B);
   skinTones(B);
-  kneeNormals(B);
+  jointNormals(B);
   B.m = MAT.skin;
   // hands last: each a contiguous vertex range, built in every pose
   const hands = [];
@@ -1435,7 +1463,7 @@ export function buildBody(colorsIn, sun = sunLine()) {
   // pass 2: charShade.js addBodySkin, the aTvr attribute; same program)
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => addBodySkin(addCharShade(shader, { rim: true, sun }));
-  material.customProgramCacheKey = () => 'tvr-body-shade-1';
+  material.customProgramCacheKey = () => 'tvr-body-shade-2';
   const mesh = new THREE.SkinnedMesh(g, material);
   mesh.name = 'playerBody';
   mesh.bindMode = THREE.AttachedBindMode;

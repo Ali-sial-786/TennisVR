@@ -216,9 +216,10 @@ test('crowd: every seat tier fills the same seats; the Performance venue draws t
   const lo = createCrowd(seats, { quality: 'low' });
   assert.equal(lo.count, hi.count, 'the same people on every tier');
   assert.ok(hi.count / seats.length > 0.45, `${hi.count} of ${seats.length} seats`);
-  const tris = (c) => (c.mesh.geometry.attributes.position.count / 3) * c.count;
-  assert.equal(hi.mesh.geometry.attributes.position.count / 3, CROWD_TRIS.full);
-  assert.equal(lo.mesh.geometry.attributes.position.count / 3, CROWD_TRIS.lite);
+  const figure = (c) => c.meshes.find((m) => m.name === 'crowd-sides') || c.meshes[0]; // (perf pass 6: drawn by zone)
+  const tris = (c) => (figure(c).geometry.attributes.position.count / 3) * c.count;
+  assert.equal(figure(hi).geometry.attributes.position.count / 3, CROWD_TRIS.full);
+  assert.equal(figure(lo).geometry.attributes.position.count / 3, CROWD_TRIS.lite);
   // the previous budgets: 975 x 64 (high) and 550 x 64 (low, 30 % fill);
   // the sloped-shoulder figure (round 3) was 64 / 30, polish pass 2's 74 / 30, 76 with the third audit's cap peak and hair shell
   assert.ok(tris(hi) <= 975 * 76, `high ${tris(hi)}`);

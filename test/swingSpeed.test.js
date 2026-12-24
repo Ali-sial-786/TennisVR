@@ -149,7 +149,8 @@ test('a groundstroke is one long swing: lag, extension, the racket still fast pa
   const v0 = new THREE.Vector3();
   const v1 = new THREE.Vector3();
   for (const handed of ['right', 'left']) {
-    for (const [type, finish] of [['forehand', 0], ['forehand', 1], ['forehand', 2], ['backhand', -1]]) {
+    // (over the head, finish 3, the racket goes up more than through; a slice is hit from a shorter swing)
+    for (const [type, finish] of [['forehand', 0], ['forehand', 1], ['forehand', 2], ['forehand', 3], ['backhand', -1], ['slice', -1]]) {
       for (const y of [0.7, 1, 1.3]) {
         const body = new PlayerBody({ handed });
         body.stroke.finishHeld = finish;
@@ -183,8 +184,8 @@ test('a groundstroke is one long swing: lag, extension, the racket still fast pa
         if (process.env.SWING_STATS) console.log(id, 'turn', turn.toFixed(2), 'path', path.toFixed(2), 'ahead', ahead.toFixed(2), share(0.05).toFixed(2), share(0.1).toFixed(2));
         else {
           assert.ok(turn < 2, `${id}: the racket jerks by ${turn.toFixed(1)} m/s in a frame of the take-back`);
-          assert.ok(path > 1.9, `${id}: ${path.toFixed(2)} m of forward swing`);
-          assert.ok(ahead > 0.4, `${id}: goes ${ahead.toFixed(2)} m on through the ball`);
+          assert.ok(path > (type === 'slice' ? 1.2 : 1.9), `${id}: ${path.toFixed(2)} m of forward swing`);
+          assert.ok(ahead > (finish === 3 ? 0.3 : 0.4), `${id}: goes ${ahead.toFixed(2)} m on through the ball`);
           assert.ok(share(0.05) > 0.61 && share(0.1) > 0.36, `${id}: ${(100 * share(0.05)).toFixed(0)} % and ${(100 * share(0.1)).toFixed(0)} % of the speed left 0.05 and 0.1 s after the hit`);
         }
         body.dispose();

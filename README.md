@@ -250,8 +250,10 @@ play and moves its help toward you, within fixed bounds
   come up to 20 % slower.
 - *Relief*: while you lose most of the last 14 points and return less than
   about 86 % of the balls, the opponent (Club and up on Easy, the Beginner on
-  every helped style) plays a little slower, nearer to you and misses more;
-  it goes as you win. Never in a tournament.
+  every helped style; from Club up on Assisted too) plays a little slower,
+  nearer to you and misses more; it goes as you win. The other way for a
+  player who wins well over two thirds against Club: it misses less and hits
+  a little harder. Never in a tournament.
 - *Light*: it widens the zone and helps your aim more while your shots go out.
 - *Serve*: two floating tosses left unhit in a row and the next floats
   slower.
@@ -290,7 +292,7 @@ While you hold the ball to serve it blends into a cup round the ball
 ball. The racket hand stays wrapped on the grip, thumb round the other
 side, whatever the alignment trims; its index lifts up the handle when you
 let go of the trigger and the fist tightens a little with the grip button,
-never into the handle. Each hand is one draw call and under 3k triangles
+never into the handle. Each hand is one draw call and about 4.3k triangles
 (GPU-skinned: a finger movement or a tone change is a uniform update, no
 upload). No controller model is drawn.
 
@@ -720,12 +722,12 @@ important first:
 ## The venue
 
 You play on the show court of the **TENNISVR OPEN**, a fictional
-tournament: stands with an instanced crowd of 975 in baked sun and shade, a
+tournament: stands with an instanced crowd of 974 in baked sun and shade, a
 roof and truss, a chair umpire, line judges, ball kids, photographers and
 camera crews, the tournament branding, two scoreboards and an LED speed
-display. All the static venue is one merged, atlas-textured mesh, so the
-whole venue is 8 draw calls (the speed display's lit face and the two
-scoreboard faces are three more). There are no shadow maps: the sun is baked
+display. All the static venue is one merged, atlas-textured mesh (the stand
+behind you a second draw, left out while you face the net), and the crowd is
+drawn by zone: three draws facing the net. There are no shadow maps: the sun is baked
 into the court, the venue and the crowd from the same set of occluders, so
 they agree, and the ball's and the players' shadows are cast by the same sun
 (below).
@@ -742,10 +744,11 @@ near baseline (1.5–1.9 m high), the ball's contrast against the wall behind
 the far court is now at least about 0.7 everywhere (it was 0.10 against the
 white lettering); see `docs/dev/STATUS.md`.
 
-**People.** The crowd is the same 975 people on every graphics tier: the
+**People.** The crowd is the same 974 people on every graphics tier: the
 Performance venue draws them as 30-triangle figures (only the faces the
-court sees), the others as 64-triangle figures with sloped shoulders up to
-the neck, bent arms and a smooth round head. Spectators and officials have a
+court sees), the others by distance: 588 triangles in the first rows near
+you, 76 in the other stands near you (sloped shoulders up to the neck, bent
+arms and a smooth round head), 34 at the far end, 30 m away. Spectators and officials have a
 face at a distance (eyes, brows, mouth and the hairline painted by the
 shader), and every head in the stadium, crowd and officials, turns toward
 the ball, each person a little differently and some a little late. Each
@@ -881,7 +884,8 @@ seconds (a single hitch, however long, does not count):
    Graphics.") once per device, between points; nothing else is ever shown.
 3. **The light path** (`src/app/lightPath.js`), at 72 Hz, where there is no lower
    refresh rate to take: a shorter shader for the ground, the front rows as the far
-   crowd's figures, fewer small effects; then the far player's body, the officials
+   crowd's figures, fewer small effects; then the rest of the crowd as simpler
+   figures in one draw, and the far player's body, the officials
    and the opponent's planning at half rate (never the ball, your racket or the
    contact). All of it is compiled before you enter, it changes between points, and it
    is taken back like the viewport when the frames are on time again.
@@ -922,35 +926,44 @@ simulation); none of this is a Quest measurement.
 
 | | Draw calls | Triangles |
 | --- | --- | --- |
-| Whole venue (high / low detail) | 8 | 82k / 49k (the same 975 spectators on both) |
-| Exhibition view, whole frame | 9–24 | 84k–107k (about 80k with the lighter venue) |
-| VR view, one eye (fake XR) | about 20 | about 98k |
-| Budget per eye | 120 | 250k |
+| Emulated headset session, a rally, **both eyes** | 38 at the median, 32–42 | 295k, 275k–297k |
+| One eye at the baseline, facing the net (headless page) | 17 | 153k |
+| ... with the light path at 1 / 2 | 17 / 16 | 126k / 123k |
+| ... with the Performance venue | 15 | 93k |
+| Exhibition view on the page, whole frame | 21 at the median, 13–23 | 128k–186k |
+| ... with the Performance venue | 15 at the median, 9–18 | 62k–98k |
 
-Each player body is 4 draw calls and about 9k triangles; each of your hands
-is one draw call and about 2.8k triangles; the speed display is one draw
-call.
+The limits kept to: 44 draw calls and 400k triangles for both eyes, 60 MB of
+textures (57.6 MB now), 31 shader programs, none of them linked during play.
+What is behind you is not drawn (`src/world/zones.js`), so looking round
+changes these numbers.
 
-| Per call (desktop Node, 1/72 s frames) | Median | p99.9 | Max |
+Each player body is about 14k triangles in one draw call, plus its racket;
+the far player is drawn with about 9k of them from the other end of the
+court (`src/app/farDetail.js`). Each of your hands is one draw call and about
+4.3k triangles; the speed display is one draw call.
+
+| Per call (desktop Node, 1/72 s frames) | Median | p99 | p99.9 |
 | --- | --- | --- | --- |
-| `BallSim.step(1/72)` | about 2 µs | — | — |
-| CPU player `update()` (Pro) | 0.25 µs | 0.29 ms | 1.3 ms |
-| CPU player `onBallHit` (starts planning a shot) | 0.08 ms | 0.23 ms | 0.23 ms |
-| Rally partner `update()` | — | 0.41 ms | 6.8 ms |
-| One animated player body | about 0.03 ms | — | — |
+| `BallSim.step(1/72)` | about 2 µs | 3 µs | 0.015 ms |
+| CPU player `update()` (Pro) | 0.4 µs | 0.09 ms | 0.36 ms |
+| CPU player `onBallHit` (starts planning a shot) | 0.10 ms | 0.47 ms | — |
+| Rally partner `update()` | 0.5 µs | 0.33 ms | 0.43 ms |
+| One animated player body | 0.04 ms | 0.21 ms | 0.54 ms |
+
+(No maxima: on a shared machine they are the machine's.)
 
 The CPU's shot planning (predicting the ball, then solving a shot through
 the flight model) is spread over frames with a fixed amount of work per
-frame, and gives bit-identical results for a seeded match; the remaining
-maxima are garbage-collection pauses. The Play style adds work only on your
-contact frame (the aim assist's solves: p50 0.28 ms, p90 0.69 ms for the
-whole impact on Assisted, against 0.11 / 0.22 ms on Simulation) and a slice
+frame, and gives bit-identical results for a seeded match. The frame of your
+own hit takes 0.12–0.19 ms of logic at the median, 0.16–0.30 ms at p90 (Easy
+and Assisted, aim assist included). The Play style adds only that and a slice
 of the landing-ring prediction (p99 0.035 ms) on the frames after the
 opponent's hit; its sweep allocates nothing with the ball away and less than
-the plain sweep beside the racket, and the ring is no extra draw call. Garbage per frame is small: 3.5 B for
-a ball step, at most 16 B for a whole game step without a ball event, about
-33 B for the headset's input and locomotion, and about 2.4 KB for each
-animated body; planning a shot makes 1–3 KB. The scoreboard texture is
+the plain sweep beside the racket, and the ring is no extra draw call. Garbage
+is small: about 2.7 KB for a whole frame after a minute of play, next to nothing for a
+ball step without an event and about 50 B for each animated body; planning a
+shot makes 1–3 KB. The scoreboard texture is
 never re-uploaded while you have a ball in play (it catches up as the point
 ends); the speed display is a separate 256 × 96 texture (about 100 KB per
 upload, against 2 MB for the scoreboard) that updates mid-rally only while
@@ -1156,9 +1169,8 @@ timing, comfort, haptic strength, sound.
 ## Credits
 
 The umpire's calls (`src/audio/umpire.ogg`, made by `tools/umpire-voice.py`)
-are spoken by [Flite](http://cmuflite.org)'s `awb` voice, built from the CMU
-ARCTIC databases: Copyright (c) Carnegie Mellon University, Language
-Technologies Institute. Flite and its voices may be used and distributed
-without restriction, free of charge, with this notice kept; they come without
-any warranty. The calls have been filtered to sound like a stadium's
-loudspeakers.
+were spoken by the `awb` voice of [Flite](http://cmuflite.org) 2.2, engine and
+voice both Copyright (c) 1999-2017 Language Technologies Institute, Carnegie
+Mellon University, under its BSD-like licence (free to use, modify, distribute
+and sell with the notice kept; no warranty); only the audio, changed to sound
+like a stadium's loudspeakers, is in this repository, none of Flite's code.

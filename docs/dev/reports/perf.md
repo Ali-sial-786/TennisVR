@@ -758,8 +758,8 @@ Legend. Compiled functions thrown away in the first 120 s of a session: 33 -> 12
 `solveContact` and the locomotion update, the two largest sources, no longer show. The warm-up does about 10 % more work.
 
 The warm-up's parts are made one a turn. Its long first slice is `new PlayerBody`, which builds a mesh. `JitWarm` hands it a drawn body's
-mesh data (`made`); **that needs two lines in `src/character/playerBody.js`**. With them the longest slice at 4x slowdown went from 324-848 ms to
-32-114; without them it is as long as before.
+mesh data (`made`); the two lines this needs in `src/character/playerBody.js` are in. With them the longest slice at 4x slowdown went from 324-848 ms to
+32-114.
 
 ## 5. Counts
 
@@ -770,6 +770,88 @@ Only a headset can say: what the ground's and the sky's pixels cost there, wheth
 the game.
 
 Checked by `test/perfPass5.test.js`, `perfPass3.test.js`, `polishPerf.test.js`.
+
+# Perf pass 6: what you cannot see, the far end, the light path's second level
+
+Same rules: no headset, no frame rate claimed. "Before" is a frozen copy of the tree at the start of the round. Counts are exact for
+their pose; software GL times are only compared within one page or in turn.
+
+## 1. Triangles
+
+- **Zones** (`src/world/zones.js`): the crowd and the stand behind you are meshes with a box each, tested against the view in
+  `scene.onBeforeRender` (in a session: both eyes' union). The answer goes through three's own culling, so the warm-up (which turns
+  that off) still draws everything once. A box, because a sphere round a 30 m stand reaches over your own place.
+- **The far end** (401 people, about 30 m off): a 34-triangle figure instead of 76: the lite torso, head and legs with the full
+  figure's sleeves and forearms. The Performance tier's 30-triangle one was tried first: whole arms in the sleeve's colour, no bare
+  forearms, visible at 4x. What still differs: the undersides of cap brims.
+- **The far player** (`src/app/farDetail.js`): a second index over the same vertices (cells of 20 mm; a pixel is 17 mm there), 14,136 ->
+  9,149 triangles, picked by the draw range from 16 m, by projected size (the broadcast camera's long lens keeps all of it).
+  51 pixels of the view change by more than 8 of 255.
+
+| one eye, headless page, hard, day | before | now | now, light 1 | light 2 | (before, light 1 and 2) |
+|---|---|---|---|---|---|
+| baseline, ahead | 203,048 / 16 draws | 153,417 / 17 | 125,809 / 17 | 122,547 / 16 | 167,208 / 16 |
+| 25 degrees left | 182,255 / 12 | 151,639 / 15 | 124,031 / 15 | 115,561 / 14 | 146,415 / 12 |
+| 60 degrees right | 187,160 / 12 | 170,318 / 16 | 134,478 / 15 | 126,008 / 14 | 151,320 / 12 |
+| turned round | 180,804 / 8 | 150,328 / 11 | 114,488 / 10 | 119,652 / 10 | 144,964 / 8 |
+
+Emulated session, a rally, both eyes: 395,186 triangles (375,846-396,818) -> **295,304 (275,294-296,936)**; draws 36 (30-40) -> **38 at
+the median (32-42)**; 57.6 MB, 31 programs, no link and no upload of 16 KB in play, as before. The "before" row is pass 5's run.
+The pass 5 tree already failed the tool's "at least 3 points a minute" on this seed (one long rally), and so does this one.
+
+**The price is draws**: one more an eye ahead, 2-4 turned. They share a bound material: 6-7 us of JS each here, of a render of
+about 300 us (the first crowd draw is 23); the whole render's JS did not change measurably (237-278 us before, 226-350 after).
+
+Pictures: hard, clay, grass; day, golden, night; baseline, feet, the stand: 0.50-0.62 % of the baseline's pixels change by more than 4
+(the far end's people and the far player), 0.01 % at your feet, 0.13 % from the stand.
+
+## 2. The light path's second level
+
+Level 2 now also draws everyone but the first rows as a 48-triangle figure, in one draw: flags only, warmed like the rest. A change is
+seen if you look at the side stand for it (caps lose their peaks, long hair its fall); it comes between points, or after 3 s of a
+rally that goes on. Over level 1 it saves one draw and 3-9k triangles an eye in most views; turned round it costs 5k more.
+
+The governor's simulation (`test/perfPass3.test.js` `stutter`, ten minutes at Balanced), **if** the load were nothing but triangles and
+followed their number exactly, sized by what the scene cost before:
+
+| load before, ms | late before | late now | what the governor does now |
+|---|---|---|---|
+| 16 | 0.3 % (blur, blur, light path at 12 s) | 0.0 % | nothing |
+| 17 | 1.2 % | 0.0 % | nothing |
+| 18 | 7.1 % | 0.0 % | nothing |
+| 20 | 19.0 %, down to Performance | 0.9 % | blur twice, then the light path |
+
+**Not solved: a load that is nothing but draws.** 14.5 / 15 / 16 ms of them stays at 4.5 / 8.1 / 15.3 % late, as before (4.4 / 8.0 /
+15.2): level 2 has the draws the scene had before (16), and nothing else here can be left out without being missed. Lower than 72 Hz
+there is no rate. A constant load that follows neither count is not helped either.
+
+## 3. The ground's texture reads
+
+The program names four; its branches do fewer. Reads a pixel, counted by drawing them: baseline, near half 1.97 (hard), 1.77 (clay),
+1.66 (grass); far half 1.33-1.42, and the far half is 3.5 % of the ground's pixels: there is nothing to save there. Baking one map into
+another was not done: the marks need 6 mm a texel, the painted map has 20.
+
+What was dear is the painted map's anisotropy, up to four taps a read: now 2 on every tier (the lines are the shader's; the map holds
+wear and lettering). At most 0.05 % of the pixels change by more than 2. In one page, in turn, least of 25: the ground 91 % (baseline)
+and 93 % (feet) of before. The grain at one tap would give 5-7 % more, and the clay goes soft: not done.
+
+`tools/gpu-cost.mjs`, three rounds in turn, M unlit pixels an eye, least of three:
+
+| | ground before | now | venue before | now |
+|---|---|---|---|---|
+| baseline, hard, day | 7.19 | 6.86 | 2.43 | 2.72 |
+| baseline, hard, golden | 7.38 | 7.03 | 2.94 | 2.95 |
+| baseline, hard, night | 6.37 | 6.38 | 2.51 | 3.28 |
+| baseline, clay, day | 7.19 | 6.55 | 2.29 | 2.16 |
+| baseline, grass, day | 7.02 | 6.58 | 1.97 | 2.14 |
+| feet, hard, day | 13.39 | 12.85 | - | - |
+| feet, hard, night | 13.41 | 12.95 | - | - |
+| stand, hard, day | 5.62 | 5.44 | 3.40 | 3.37 |
+
+The rounds scatter by 10-25 % (night: ground 6.4-8.1 and venue 2.5-3.7 before, venue 3.3-4.0 now), so only the ground on clay and grass
+is clear of the noise here; the venue's shader did not change. A whole eye's cost is not measurably lower.
+
+**The far crowd's fragment shader was left alone**: the whole crowd is about 3-5 % of an eye's pixel cost.
 
 ## Browser or native app (decision, 2026-12-23)
 

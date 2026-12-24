@@ -72,13 +72,13 @@ const day = {
   light: { sky: 0xd7e6f7, skyIntensity: 0.92, ground: 1, sun: 0xffecd0, sunIntensity: 6.1, sunDir: Object.freeze([SUN_DIR.x, SUN_DIR.y, SUN_DIR.z]) },
   // the sky shader (sky.js)
   sky: {
-    zenith: 0x2a66bd,
-    horizon: 0xc9dcec,
+    zenith: 0x0f52b4, // (blind audit: deeper overhead, paler low down)
+    horizon: 0xb6d8ea,
     ground: 0x6f7a72,
     sunColor: 0xfff1d6,
-    cloudCover: 0.47,
-    cloudShade: Object.freeze([0.58, 0.63, 0.72]),
-    cloudLit: Object.freeze([1.0, 0.99, 0.97]),
+    cloudCover: 0.65, // (a third of the sky, and no whiter: the ball is seen against it)
+    cloudShade: Object.freeze([0.36, 0.44, 0.58]),
+    cloudLit: Object.freeze([0.655, 0.685, 0.735]),
     cloudSun: 0.35,
     sunDisc: 3.0,
     dome: 0x000000, // the stadium's light dome over the horizon (added)
@@ -122,13 +122,13 @@ const day = {
 const golden = {
   light: { sky: 0xa4b6e2, skyIntensity: 0.82, ground: 0.85, sun: 0xffc07e, sunIntensity: 4.5, sunDir: GOLDEN_SUN },
   sky: {
-    zenith: 0x2f68c2,
+    zenith: 0x2358ae,
     horizon: 0xf6b872,
     ground: 0x6a625e,
     sunColor: 0xffa95c,
-    cloudCover: 0.5,
-    cloudShade: Object.freeze([0.5, 0.48, 0.6]),
-    cloudLit: Object.freeze([1.0, 0.78, 0.52]),
+    cloudCover: 0.6,
+    cloudShade: Object.freeze([0.4, 0.33, 0.42]),
+    cloudLit: Object.freeze([0.88, 0.575, 0.37]),
     cloudSun: 0.6,
     sunDisc: 2.4,
     dome: 0x000000,
@@ -139,7 +139,7 @@ const golden = {
   plane: GOLDEN_PLANE,
   sheen: 1.15,
   shadow: { dir: null, perM: null, stretch: null, opacity: 0.9, cross: false },
-  ball: { emissive: 0.46, cue: Object.freeze([0.1, 1, 0.68]), rim: 1 }, // (a bluer green: the warm sun adds red)
+  ball: { emissive: 0.6, cue: Object.freeze([0.1, 1, 0.68]), rim: 1 }, // (a bluer green: the warm sun adds red)
   boards: 1,
   glow: 0,
 };
@@ -152,8 +152,8 @@ const night = {
     ground: 0x1b1e26,
     sunColor: 0x000000,
     cloudCover: 0.6,
-    cloudShade: Object.freeze([0.05, 0.058, 0.075]),
-    cloudLit: Object.freeze([0.15, 0.145, 0.15]),
+    cloudShade: Object.freeze([0.04, 0.047, 0.064]),
+    cloudLit: Object.freeze([0.092, 0.09, 0.1]),
     cloudSun: 0,
     sunDisc: 0,
     dome: 0x2c2620,

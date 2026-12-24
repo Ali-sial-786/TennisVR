@@ -232,9 +232,11 @@ function headR(th, ph) {
   r += 0.03 * bump(th, 71, 8) * bump(a, 14, 26); // the brow
   r -= 0.075 * bump(th, 84, 9) * bump(a, 24, 13); // the sockets
   r += 0.03 * bump(th, 97, 9) * bump(a, 46, 16); // the cheekbones
-  const nose = th < 101 ? sm(76, 101, th) : 1 - sm(101, 110, th);
-  r += (0.045 * bump(th, 84, 10) + 0.17 * nose) * bump(a, 0, 7) + 0.045 * nose * bump(a, 11, 6);
-  r += 0.03 * bump(th, 121, 7) * bump(a, 0, 20); // the lips
+  // (blind audit: "a better face": the nose was a blade of one ridge: a straight bridge, a round tip, its wings)
+  const nose = th < 102 ? sm(74, 102, th) : 1 - sm(102, 110, th);
+  r += (0.05 * bump(th, 84, 10) + 0.175 * nose) * bump(a, 0, 7.5) + 0.075 * nose * sm(88, 101, th) * bump(a, 9, 5.5);
+  r += (0.042 * bump(th, 118, 3.4) + 0.045 * bump(th, 126, 4.2)) * bump(a, 0, 17); // the lips, the mouth between them
+  r -= 0.02 * bump(th, 134, 5) * bump(a, 0, 22); // under them
   r += 0.07 * bump(th, 147, 12) * bump(a, 0, 24); // the chin
   r -= 0.1 * sm(96, 140, th) * sm(20, 95, a) * (1 - sm(120, 170, a)); // the jaw
   return r;
@@ -249,8 +251,8 @@ function headShade(th, ph) {
 }
 
 // (close: the net kids, the umpire and the nearest line judges, 5-8 m from you)
-const FACE_COLS = { close: [0, 8, 18, 32, 50, 76, 108], fine: [0, 10, 25, 46, 74, 108], light: [0, 11, 31, 64, 106] };
-const FACE_ROWS = { close: [40, 60, 72, 83, 92, 101, 109, 121, 134, 152, 175], fine: [40, 60, 72, 84, 101, 109, 121, 134, 153, 176], light: [40, 66, 84, 101, 110, 126, 152, 177] };
+const FACE_COLS = { close: [0, 5, 10.5, 18, 31, 50, 76, 108], fine: [0, 10, 25, 46, 74, 108], light: [0, 11, 31, 64, 106] };
+const FACE_ROWS = { close: [40, 60, 71, 78, 85, 93, 101.5, 109, 117.5, 122, 126, 134, 150, 175], fine: [40, 60, 72, 84, 101, 109, 121, 134, 153, 176], light: [40, 66, 84, 101, 110, 126, 152, 177] };
 
 // The face, the jaw and the ears, about the head's centre in metres (HEAD_R): what the hair (hairSkin)
 // leaves to see; no scalp under it. Tags: {k: 'face' | 'ear', ao, hair: 0..1 the hair's colour at the hairline, rim: 0.5 at the hair's edge}.

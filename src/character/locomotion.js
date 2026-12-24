@@ -189,11 +189,13 @@ export const SLIDE_FOOT = Object.freeze({ lead: 0.42, trail: 0.36, side: 0.1, st
 // then takes short, quick, low steps: the foot on the side it is going to
 // lands `lead` m ahead of the hips along the way, the other `under` them (going
 // forward both ahead), `side` m off the line; planted over `window` m of travel,
-// `swing` s in the air. With `last` m to go they leave the gait's beat (`quick`
-// s each) until a foot is planted ahead of the hips by the rest of the stop
-// and `spare` m more: the last, wide stance, the other foot `trail` m behind. The steps of the last `sync` s before a hit are up to `beat` longer or
-// shorter, to have the outside foot down `early` s before it. Hips: `square` of their turn into the run goes
-// (they sink: PlayerBody BRAKE_DIP); trunk back `back` rad.
+// `swing` s in the air, a step at least every `cycle` s. With `last` m to go
+// they leave the gait's beat (`quick` s each) until a foot is planted ahead of
+// the hips by the rest of the stop and `spare` m more: the last, wide stance,
+// the other foot `trail` m behind. The steps of the last `sync` s before a hit
+// are up to `beat` longer or shorter, to have the outside foot down `early` s
+// before it. `height`: of a step, m. Hips: `square` of their turn into the run
+// goes (they sink: PlayerBody BRAKE_DIP); trunk back `back` rad.
 export const CHECK = Object.freeze({ dec: [2, 5], from: [1.8, 3], ahead: 0.24, lead: 0.44, under: 0.2, side: 0.17, window: 0.4, swing: 0.16, cycle: 0.23, spare: 0.1, last: 0.62, quick: 0.13, sync: 0.8, early: 0.03, beat: 0.22, trail: 0.24, height: 0.07, square: 0.7, back: 0.16 });
 
 // The slide stance (body space) for a body travelling along the body-space
@@ -744,7 +746,11 @@ export class Stepper {
         root.bodyToWorld(_w, f.to);
         // f.to.addScaledVector(vel, remain + lead / speed).setY(0)
         // (a slide step lands on its spot moving with the body: no lead)
-        const ls = f.slideStep ? 0 : remain + (speed > 0.05 ? g.lead / speed : 0);
+        // (hardly moving, no lead: swaying at 0.1 m/s while waiting a foot went
+        // out 30 cm past its spot and came back)
+        let gl = (speed - 0.12) / 0.4;
+        gl = gl < 0 ? 0 : gl > 1 ? 1 : gl;
+        const ls = f.slideStep ? 0 : remain + (gl > 0 ? (g.lead * gl) / speed : 0);
         // (a body picking up speed is further on by then)
         const la = f.slideStep || this.speedUp <= 0 ? 0 : (0.5 * remain * (remain + 2 * (ls - remain)) * this.speedUp) / Math.max(0.5, speed);
         f.to.x += vel.x * (ls + la);
@@ -2050,7 +2056,7 @@ export class BaseLayer {
       P[1] = l.y;
       P[2] = l.z;
     }
-    const quiet = dt > 0 && moved < EASY.pace * EASY.pace * dt * dt && this.speed < 0.3 && this.strokeT > 8;
+    const quiet = dt > 0 && moved < EASY.pace * EASY.pace * dt * dt && this.speed < 0.3 && this.action === 'ready' && this.strokeT > 8;
     this.watch = quiet ? this.watch + dt : 0;
     let u = (this.watch - EASY.after) / EASY.over;
     u = u < 0 ? 0 : u > 1 ? 1 : u;
@@ -2097,7 +2103,7 @@ export class BaseLayer {
         r -= Math.floor(r);
         const a = 0.3 + 0.35 * c.style[2]; // strings
         const b = a + 0.15 + 0.3 * c.style[1]; // shirt
-        const pick = (!settled && r < 0.5 && speed > 0.8) ? 2 : !settled || this.still > 3.4 || this.modeW[3] > 0.05 || r > b ? 1 : r < a ? 2 : this.habitN % 2 ? 4 : 3;
+        const pick = !settled && speed > 0.8 && this.habitN % 2 ? 2 : !settled || this.still > 3.4 || this.modeW[3] > 0.05 || r > b ? 1 : r < a ? 2 : this.habitN % 2 ? 4 : 3;
         if (pick === 1) this.twirlT = 0;
         else {
           this.habit = pick;
@@ -2118,7 +2124,7 @@ export class BaseLayer {
       }
       // (a critically damped approach: unhurried into a walk, quick only for
       // a split step or a stroke)
-      const om = w > 0 || stillNow ? 8 : noSplit && !this.strokeOn ? 6 : 12;
+      const om = w > 0 && this.walkGait > 0.3 ? 5 : w > 0 || stillNow ? 8 : noSplit && !this.strokeOn ? 6 : 12;
       this.habitV += (om * om * (w - this.habitW) - 2 * om * this.habitV) * dt;
       this.habitW += this.habitV * dt;
       if (this.habitW < 0) this.habitW = this.habitV = 0;

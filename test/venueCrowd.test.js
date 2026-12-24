@@ -11,11 +11,11 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { installFakeDom } from './helpers/fakeDom.js';
 import { MeshBuilder, GLOSS } from '../src/world/builder.js';
-import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL, WINNER_LEVEL, NEAR_TRIS, NEAR_ROWS, NEAR_DIST, NEAR_PART, POSE, playDist } from '../src/world/crowd.js';
+import { createCrowd, CROWD_TRIS, TRAIT, PATTERN, STAND_LEVEL, WINNER_LEVEL, NEAR_TRIS, NEAR_ROWS, NEAR_DIST, BEHIND_ROWS, NEAR_PART, POSE, playDist } from '../src/world/crowd.js';
 import { createStadium, createVenueMaterial, screenLogos, LOGO_TINT } from '../src/world/stadium.js';
 import { addUmpireChair, addBench } from '../src/world/furniture.js';
 import { addNetHardware } from '../src/world/net.js';
-import { BENCHES, inSightBlock } from '../src/world/layout.js';
+import { BENCHES, STANDS, inSightBlock } from '../src/world/layout.js';
 
 installFakeDom();
 
@@ -65,8 +65,12 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
   assert.ok(NEAR_TRIS >= 450 && NEAR_TRIS <= 620, `${NEAR_TRIS}`);
   // the closing pass drew 242 people x 284 triangles + the rest at 64
   const closing = 242 * 284 + (hi.count - 242) * 64;
-  const now = n.count * NEAR_TRIS + people(hi.far) * CROWD_TRIS.full;
+  const drawn = (re) => [...hi.far, ...hi.near].filter((m) => re.test(m.name)).reduce((k, m) => k + m.count * tri(m), 0);
+  const now = drawn(/./);
   assert.ok(now - closing <= 25000, `+${now - closing} triangles`);
+  // (ninth audit) the rows behind you round as well, drawn only when you turn: the sides pay nothing for them
+  assert.ok(drawn(/near-sides/) <= 56 * 588, `${drawn(/near-sides/)} at the sides`);
+  assert.ok(drawn(/behind/) <= 186 * 76 + 14 * 588 + 25000, `${drawn(/behind/)} behind you`);
   assert.ok(n.count > 65 && n.count < 200, `${n.count} people near you`);
   // the same parts (offset by NEAR_PART) and body groups as the full figure, plus its own geometry:
   // 9 bare arms, 10 sunglasses, 11 a cup, 12 a jacket's collar; arms in two segments
@@ -87,7 +91,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
     n.getMatrixAt(i, m);
     pos.setFromMatrixPosition(m);
     const s = byPos.get(`${pos.x.toFixed(3)},${pos.z.toFixed(3)}`);
-    assert.ok(s.row < NEAR_ROWS && playDist(s.x, s.y + 1, s.z) < NEAR_DIST && s.z > -12);
+    assert.ok((s.row < NEAR_ROWS && playDist(s.x, s.y + 1, s.z) < NEAR_DIST && s.z > -12) || (!s.long && s.z > 17 && s.row < BEHIND_ROWS));
   }
   // poses and props up close: some hands to the chin, some drinks, some jackets
   const pose = n.geometry.attributes.iPose;
@@ -228,12 +232,24 @@ test('crowd: a big point brings the standers up and back down; a normal one does
   step(60);
   assert.equal(c.uniforms.uStand.value, 1);
   const some = c.uniforms.uStandShare.value;
-  assert.ok(some > 0.1 && some < 0.4, `${some}`);
+  assert.ok(some > 0.01 && some < 0.08, `${some}`); // (ninth audit: a few)
   step(72 * 5);
   assert.equal(c.uniforms.uStand.value, 0);
   c.cheer(STAND_LEVEL);
   step(60);
-  assert.ok(c.uniforms.uStandShare.value > some + 0.2);
+  assert.ok(c.uniforms.uStandShare.value > some + 0.04);
+  // about one in ten of the crowd: the shader's rule, counted (crowdStand)
+  const everyoneNow = [...c.far, ...c.near];
+  let up = 0;
+  let all = 0;
+  for (const m of everyoneNow) {
+    const A = m.geometry.attributes;
+    for (let i = 0; i < m.count; i++, all++) {
+      const f = (A.iAnim.getX(i) * 3.71) % 1;
+      if (c.uniforms.uStandShare.value >= f * 0.5 + (A.iVar.getZ(i) & TRAIT.stands ? 0 : 0.5)) up++;
+    }
+  }
+  assert.ok(up / all > 0.07 && up / all < 0.14, `${((100 * up) / all).toFixed(1)} % stand`);
   assert.equal(c.uniforms.uStand.value, 1, 'up within a second');
   step(72 * 4);
   assert.equal(c.uniforms.uStand.value, 0, 'seated again a few seconds later');
@@ -359,4 +375,23 @@ test('no new shader program: the venue still makes the same materials, each patc
   // compiled by warmGPU at load: presenter.drillObjects)
   assert.deepEqual(made, { 'ballMachine.js': 1, 'ballView.js': 3, 'ceremony.js': 1, 'court.js': 1, 'crowd.js': 1, 'drillTargets.js': 1, 'glow.js': 1, 'hawkEye.js': 2, 'impactFx.js': 1, 'marks.js': 1, 'net.js': 1, 'playerShadow.js': 1, 'sky.js': 1, 'stadium.js': 2 });
   assert.equal(patchedMats, keyed, 'every onBeforeCompile material has its own program key');
+});
+
+test('crowd (ninth audit): no knee over the seat back in front, a round crown on the far figure too', () => {
+  const top = STANDS.riser; // the cushion of the row in front is a riser lower, its back's top about 0.4 m over that
+  for (const m of [far(hi), hi.near[0]]) {
+    const p = m.geometry.attributes.position;
+    const info = m.geometry.attributes.cInfo;
+    let crown = 0;
+    let most = 0;
+    for (let i = 0; i < p.count; i++) {
+      const part = info.getX(i) % NEAR_PART;
+      if (part === 3 && p.getZ(i) > 0.2) assert.ok(p.getY(i) < top + 0.03, `a knee at ${p.getY(i).toFixed(3)}`);
+      if (m === far(hi) && part === 7) most = Math.max(most, p.getY(i));
+    }
+    if (m === far(hi)) {
+      for (let i = 0; i < p.count; i++) if (info.getX(i) === 7 && p.getY(i) > most - 0.002) crown = Math.max(crown, Math.abs(p.getX(i)));
+      assert.ok(crown < 0.02, 'the head ends in a crown, not in an edge');
+    }
+  }
 });

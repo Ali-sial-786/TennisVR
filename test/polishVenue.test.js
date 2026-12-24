@@ -435,7 +435,7 @@ test('second audit: every body of the cast is finite, one material key, at most 
     let tris = b.triangles;
     buildRacket(k).traverse((o) => o.geometry && (tris += (o.geometry.index || o.geometry.attributes.position).count / 3));
     assert.ok(tris <= 16000, `${k.name}: ${tris}`);
-    assert.equal(b.material.customProgramCacheKey(), 'tvr-body-shade-1', k.name);
+    assert.equal(b.material.customProgramCacheKey(), 'tvr-body-shade-2', k.name);
     for (const a of ['position', 'normal', 'color']) assert.ok(b.geometry.attributes[a].array.every(Number.isFinite), `${k.name} ${a}`);
     b.geometry.dispose();
   }
@@ -561,7 +561,7 @@ test('second audit, after review: the crown is round, the palm is the player\'s 
 });
 
 test('third audit: at golden hour the sunlit court is at least 10 L* over the shaded one on every surface, the hard court still blue', async () => {
-  const { GOLDEN_SUN, GOLDEN_FILL } = await import('../src/world/court.js');
+  const { GOLDEN_SUN, GOLDEN_FILL, GOLDEN_GRADE } = await import('../src/world/court.js');
   const { SURFACES } = await import('../src/core/constants.js');
   const G = SESSIONS.golden.light;
   const sun = new THREE.Color(G.sun).multiplyScalar((G.sunIntensity / Math.PI) * G.sunDir[1]).toArray();
@@ -569,15 +569,16 @@ test('third audit: at golden hour the sunlit court is at least 10 L* over the sh
   const Ls = (c) => 116 * Math.cbrt(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) - 16;
   for (const s of Object.values(SURFACES)) {
     for (const part of ['court', 'surround']) {
-      const at = (k) => new THREE.Color(s[part]).toArray().map((v, i) => v * (sun[i] * k + sky[i] + GOLDEN_FILL.color[i] * GOLDEN_FILL.amount));
+      const at = (k) => new THREE.Color(s[part]).toArray().map((v, i) => v * (sun[i] * GOLDEN_GRADE[s.id].sun[i] * k + (sky[i] + GOLDEN_FILL.color[i] * GOLDEN_FILL.amount) * GOLDEN_GRADE[s.id].sky[i]));
       const [lit, shade] = [at(GOLDEN_SUN), at(0.15)];
       assert.ok(Ls(lit) - Ls(shade) >= 10, `${s.id} ${part}: ${Ls(lit).toFixed(1)} in the sun, ${Ls(shade).toFixed(1)} in the shade`);
-      if (s.id === 'hard' && part === 'court') assert.ok(lit[2] > lit[1] * 1.5 && lit[1] > lit[0], 'blue');
+      // (ninth audit) blue paint in the evening sun: the sunlit court warmer than the shaded one, both still blue
+      if (s.id === 'hard' && part === 'court') assert.ok(lit[2] > lit[1] && lit[2] > lit[0] && shade[2] > shade[1] * 1.5 && lit[0] / lit[2] > 1.8 * (shade[0] / shade[2]), `${lit} / ${shade}`);
     }
   }
   const fs = await import('node:fs');
   const src = fs.readFileSync('src/world/court.js', 'utf8');
-  assert.ok(/\* \(uTod\.y \* sh\.g\);/.test(src), 'the sky fills the sunlit court too');
+  assert.ok(/vSkyIrr \+= vec3\(\$\{GOLDEN_FILL[\s\S]{0,120}\* uTod\.y;/.test(src), 'the sky fills the sunlit court too');
 });
 
 test('third audit: no grey hair on a child, a dark skin has dark or grey hair; the low boards carry invented names, none behind the far baseline, the tunnel clear', async () => {

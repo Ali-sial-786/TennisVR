@@ -44,7 +44,7 @@
 //           plays a slower ball nearer to you, the Beginner misses more
 //           (profiles.js RELIEF, aiPlayer.js setRelief). Its legs, reach and
 //           judgement never change. Not in a tournament; never stored.
-//           (9 of 10 pass) The other way too where a third and fourth number are given (`relief.full.club`): 0 at the
+//           (9 of 10 pass) The other way too where a third and fourth number are given (`relief.easy.club`, `relief.full.club`): 0 at the
 //           third, -1 a `span` (the fourth) above it: the opponent digs in, surer and a little quicker.
 //   step    (9 of 10 pass) on Easy against the Beginner, the other way: 0 .. 1 of the way to Club (profiles.js
 //           STEP_UP, aiPlayer.js setStep) for a player who wins nearly every point, so it stays a match without
@@ -164,7 +164,7 @@ export const COACH = Object.freeze({
     min: 4,
     rate: 0.2,
     ret: Object.freeze([0.86, 0.74]), // return rate (contactRate): none .. all of it
-    easy: Object.freeze({ rookie: Object.freeze([0.72, 0.25]), club: Object.freeze([0.6, 0.2]), pro: Object.freeze([0.45, 0.2]), legend: Object.freeze([0.45, 0.2]) }), // [from, span] of the points won
+    easy: Object.freeze({ rookie: Object.freeze([0.72, 0.25]), club: Object.freeze([0.6, 0.2, 0.68, 0.16]), pro: Object.freeze([0.45, 0.2]), legend: Object.freeze([0.45, 0.2]) }), // [from, span] of the points won
     // (9 of 10 pass: from Club up too: Auto-move's capped blink is the contest for a good player, not for one who is losing already)
     full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]), club: Object.freeze([0.74, 0.3, 0.74, 0.16]), pro: Object.freeze([0.5, 0.25]), legend: Object.freeze([0.42, 0.25]) }), // ([.., from, span]: over that share won it digs in, down to -1)
     light: Object.freeze({ rookie: Object.freeze([0.5, 0.25]) }),
@@ -402,7 +402,7 @@ export class Coach {
       for (let i = 1; i <= n; i++) won += this._pw[(this._iPt - i + COACH.points) % COACH.points];
       k = clamp((R[0] - won / n) / R[1], 0, 1);
       if (R.length > 2 && won / n > R[2]) k = -clamp((won / n - R[2]) / R[3], 0, 1);
-      if (returns) k *= clamp((L.ret[0] - this.contactRate) / (L.ret[0] - L.ret[1]), 0, 1);
+      if (returns && k > 0) k *= clamp((L.ret[0] - this.contactRate) / (L.ret[0] - L.ret[1]), 0, 1);
     }
     this.relief = clamp(k, this.relief - L.rate, this.relief + L.rate);
   }

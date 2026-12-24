@@ -270,6 +270,7 @@ const HEAD_RATE = 9; // rad/s: the quickest the head turns on the neck
 const GLANCE_LEN = 0.9;
 const TORSO_SEP = 50 * DEG;
 const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
+const RELEASE_TURN = 24; // rad/s: most the racket turns on the way
 // A clay slide (the brain's pose.slide >= 0) fades the slide stance and the
 // low hips in over SLIDE_IN s and out over SLIDE_OUT s; the body is sliding
 // only while it moves faster than SLIDE_MIN m/s (and never in a jump: a
@@ -675,6 +676,23 @@ export class PlayerBody {
           W1[0] = w;
           gripRound(R.racketPos, B.params.racketPos, L.params.racketPos, R.pelvis, this.relAng);
           slerpRacket(R.racketQuat, B.params.racketQuat, L.params.racketQuat, this.out.racketQuat);
+          {
+            // (where the two rolls come round to each other the long way ends
+            // with a third of a turn to go: the hand changed sides of the
+            // handle, 11 cm in a frame)
+            const o = this.out.racketQuat;
+            const q = R.racketQuat;
+            let c = o._x * q._x + o._y * q._y + o._z * q._z + o._w * q._w;
+            c = c < 0 ? -c : c;
+            const turn = c < 1 ? 2 * Math.acos(c) : 0;
+            const most = RELEASE_TURN * dt;
+            if (turn > most && dt > 0) {
+              _ra.copy(o);
+              N[0] = most / turn;
+              qSlerp(_ra, q);
+              q.copy(_ra);
+            }
+          }
           slerpNear(R.gripQuat, B.params.gripQuat, L.params.gripQuat, this.out.gripQuat);
           slerpNear(R.offHandQuat, B.params.offHandQuat, L.params.offHandQuat, this.out.offHandQuat);
           target = R;

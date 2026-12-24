@@ -202,6 +202,7 @@ const forehand = {
   // throat beside the off shoulder, most times (CATCH): blind audit, round 4,
   // it hung at the belly through every finish.
   offCatch: [
+    O(-0.2, 0, 'body', [0.62, 1.3, 0.54], [1, 0.0, 0.25], [0, -0.3, -1], [-0.1, -1, 0.5]),
     O(-0.06, 0, 'body', [0.12, 1.24, 0.46], [0.6, 0.2, 0.6], [-0.4, -0.5, -0.7], [-0.2, -1, 0.6]),
     O(0.08, 0, 'body', [-0.26, 1.14, 0.18], [0.2, 0.2, 1], [-0.9, -0.3, 0], [-0.6, -1, -0.4]),
     O(0.2, 0, 'chest', [-0.21, 0.04, 0.29], [0.3, 0.95, 0.1], [-0.2, -0.1, -1], [-0.8, -0.8, 0.1]),
@@ -211,11 +212,13 @@ const forehand = {
   ],
   // ... and round the ribs it meets the racket on the chest.
   offMeet: [
+    O(-0.2, 0, 'body', [0.62, 1.3, 0.54], [1, 0.0, 0.25], [0, -0.3, -1], [-0.1, -1, 0.5]),
     O(-0.06, 0, 'body', [0.12, 1.24, 0.46], [0.6, 0.2, 0.6], [-0.4, -0.5, -0.7], [-0.2, -1, 0.6]),
     O(0.08, 0, 'body', [-0.26, 1.14, 0.18], [0.2, 0.2, 1], [-0.9, -0.3, 0], [-0.6, -1, -0.4]),
     O(0.2, 0, 'chest', [-0.2, -0.23, 0.29], [0.5, 0.8, 0.1], [-0.1, 0, -1], [-0.8, -0.8, 0.1]),
     O(0.3, 0, 'chest', [-0.28, -0.12, 0.27], [0.4, 0.9, 0], [0.1, 0.1, -1], [-0.8, -0.8, 0.1]),
-    O(0.42, 1, 'chest', [-0.24, -0.02, 0.18], [0.4, 0.9, 0], [0.1, 0.1, -1], [-0.8, -0.8, 0.1]),
+    O(0.42, 0, 'chest', [-0.25, -0.05, 0.28], [0.4, 0.9, 0], [0.1, 0.1, -1], [-0.8, -0.8, 0.1]),
+    O(0.56, 1, 'chest', [-0.22, -0.12, 0.32], [0.3, 0.7, 0.4], [0.5, 0, -0.7], [-0.6, -0.9, -0.2]),
     O(0.66, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
   ],
   offGripYs: [[-1, OFF_GRIP_Y.throat]],
@@ -320,7 +323,8 @@ const slice = {
   grip: 'backhand',
   offGrip: 'throat',
   tA: -0.24,
-  tB: 0.16,
+  tB: 0.14,
+  glide: 0.35,
   ride: true,
   handle: 0.70, // (of the forward swing's path: how far it keeps to its ends' directions)
   settle: 0.45,
@@ -354,12 +358,13 @@ const slice = {
   // long through the ball, then out toward the target: the arm extends
   // forward and rises to about shoulder height on the right, racket pointing
   // at the target, face still open (not wrapped like a topspin finish)
+  // (round 4: longer, the arm out to the hitting side at the end, the racket
+  // on past it: at 60 % of this length it had lost half its speed in 0.05 s)
   post: [
-    R(0.16, 'body', [0.06, 1.14, 0.7], [-0.45, 0.25, 0.86], [0.15, 0.85, 0.5], [0.4, -1.0, 0.2], [0.4, 0.6, 0.3]),
-    R(0.3, 'body', [0.38, 1.34, 0.5], [0.42, 0.74, 0.52], [-0.2, 0.65, -0.73], [0.7, -0.6, 0.1], [0.2, 0.3, 0.2]),
-    // (third review: it settles instead of standing still; going on round, not back the way it came)
-    R(0.45, 'body', [0.42, 1.26, 0.4], [0.62, 0.74, 0.22], [-0.2, 0.65, -0.73], [0.7, -0.6, 0.1], [0.1, 0.15, 0.1]),
-    R(0.57, 'body', [0.36, 1.13, 0.59], [-0.1, 0.71, 0.66], [0.47, 0.41, -0.29], [0.71, -0.17, 0.09]),
+    R(0.14, 'body', [0.1, 1.18, 0.82], [-0.1, 0.12, 0.98], [0.15, 0.85, 0.5], [0.4, -1.0, 0.2], [0.4, 0.6, 0.3]),
+    R(0.27, 'body', [0.5, 1.38, 0.5], [0.8, 0.5, 0.35], [-0.3, 0.75, -0.6], [0.7, -0.6, 0.1], [0.2, 0.3, 0.2]),
+    R(0.45, 'body', [0.55, 1.38, 0.18], [0.8, 0.5, -0.4], [-0.4, 0.85, -0.3], [0.7, -0.6, 0.1], [0.1, 0.15, 0.1]),
+    R(0.59, 'body', [0.42, 1.16, 0.48], [0.3, 0.8, 0.4], [0.3, 0.41, -0.5], [0.71, -0.4, 0.09]),
     R(0.75, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
   off: [
@@ -622,7 +627,7 @@ const serve = {
   // (nearly straight, the elbow at ~160 deg; regrip: how far the hand has turned
   // on the handle by the hit - the forearm's pronation - for a flat and per
   // unit of topspin, rad: the wrist is ~5 cm elsewhere for it)
-  reach: [0.55, 0.553],
+  reach: [0.572, 0.575],
   regrip: [-2.55, -0.9],
   vary: 1,
   contactPole: [0.6, -0.2, -0.5],
@@ -642,7 +647,7 @@ const serve = {
     [-0.26, 66, 35, 0, -17, -23, 0.05, 0.11, 0.11],
     [-0.14, 49, 28, 6, -12, -29, -0.03, 0.1, 0.09],
     [-0.06, 32, 17, 16, -6, -28, -0.09, 0.095, 0.1],
-    [0, 16, 6, 30, 4, -22, -0.19, 0.09, 0.13],
+    [0, 16, 6, 30, 4, -22, -0.175, 0.09, 0.13],
     [0.1, -2, -8, 28, 7, -20, -0.11, 0.06, 0.24],
     [0.2, -11, -14, 33, 9, -6, 0.08, 0.02, 0.36],
     [0.32, -16, -16, 35, 10, 0, 0.15, 0.0, 0.48],
@@ -707,8 +712,8 @@ const serve = {
     // (blind audit, round 4: a hand on the hip.) Folded against the ribs, the
     // hand under the breastbone, the elbow down and forward; it meets the
     // racket as that comes round
-    O(0.03, 0, 'chest', [-0.02, -0.14, 0.27], [0.8, 0.5, -0.05], [0.0, -0.2, -1], [-0.75, -1, 0.35], 0),
-    O(0.3, 0, 'chest', [-0.02, -0.17, 0.26], [0.85, 0.35, -0.05], [0.0, -0.1, -1], [-0.7, -1, 0.35], 0),
+    O(0.03, 0, 'chest', [-0.02, -0.08, 0.27], [0.8, 0.5, -0.05], [0.0, -0.2, -1], [-0.75, -1, 0.35], 0),
+    O(0.3, 0, 'chest', [-0.03, -0.1, 0.27], [0.8, 0.45, -0.05], [0.0, -0.1, -1], [-0.7, -1, 0.35], 0),
     O(0.52, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, 0], 0),
     O(0.7, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5], 0),
   ],
@@ -787,7 +792,7 @@ const HIGH_LIFT_MAX = 0.045; // m, the shoulder's rise over a high ball (adapt.h
 const LUNGE_VMAX = 1.2; // m/s the lunge moves the chest over the feet, at most
 const LUNGE_ACC = 14; // m/s^2
 const STRETCH_RATE = 5; // 1/s
-const REACH_STRETCH_SHORT = 0.08; // serves (the arm is overhead already: a lean gains less)
+const REACH_STRETCH_SHORT = 0.07; // serves (the arm is overhead already: a lean gains less)
 // On the run the hips stay up (polish pass 3: a low ball met at 3-6 m/s took
 // them down a full lunge, over feet still behind: the player ran on the
 // knees): at most RUN_DROP[0] m lower at RUN_DROP[1] m/s, easing to
@@ -795,6 +800,12 @@ const REACH_STRETCH_SHORT = 0.08; // serves (the arm is overhead already: a lean
 // RUN_FOLD rad per metre.
 const RUN_DROP = [0.42, 1, 0.1, 4];
 const CLEAR_BACK = Object.freeze([-0.84, -0.3]); // clip time of clearChest's take-back part
+// The end of a follow-through: at most this share of the average speed that
+// would take it there in time. The less, the longer the racket keeps the
+// speed of the hit (blind audit, round 4: the slice and the finish over the
+// head lost theirs too soon).
+const GLIDE = 0.6;
+const GLIDE_WHIP = 0.45;
 const RUN_FOLD = 2;
 const RUN_LUNGE = 0.36;
 // ... and the trunk: into the run at most RUN_TRUNK[0] deg to the side while it
@@ -812,7 +823,7 @@ const LEAP = Object.freeze({ top: 1.045, g: 14.5, hop: 0.14, from: 1, low: 0.84,
 // The serve's: the knees are straight as the hips pass SPRING.top m, the feet
 // leave at SPRING.reach (a ball met lower: from the toes, a step in after the
 // hit), SPRING.g m/s^2 round the hit; loaded to and caught at SPRING.low.
-const SPRING = Object.freeze({ top: 1.035, reach: 1.045, g: 10, low: 0.835, least: 0.05 });
+const SPRING = Object.freeze({ top: 1.035, reach: 1.015, g: 10, low: 0.835, least: 0.05 });
 // Leg length through a jump (share of the whole leg): long until the hit; then
 // the landing leg gives a little and the other one folds behind.
 const LEGS = Object.freeze({ long: 0.984, land: 0.965, fold: 0.72, smash: 0.9 });
@@ -1004,6 +1015,7 @@ function compile(def, type) {
   // m of finish height between a flat drive (topspin 0) and full topspin (1)
   def.finishLift = type === 'forehand' ? 0.1 : type === 'backhand' ? 0.08 : 0;
   def.ride ??= false;
+  def.glide ??= GLIDE;
   def.handle ??= 0.4;
   def.finishMid = type === 'forehand' ? 0.75 : 0.5; // (the topspin the keys are set for)
   def.isJump = def.jump !== undefined;
@@ -1169,6 +1181,7 @@ export class StrokeLayer {
     this.Qs = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
     this.poleS = new THREE.Vector3();
     this.arc = new Float64Array(ARC_N + 2);
+    this.glide = GLIDE;
     this.pace = new Float64Array(8); // see pacedAt
     this.Hwas = new THREE.Vector3(); // the hand and the racket head, last frame
     this.Gwas = new THREE.Vector3();
@@ -1570,7 +1583,11 @@ export class StrokeLayer {
       u = (tau - 0.1) / (0.4 - 0.1);
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       const up = r * (1 - u * u * (3 - 2 * u));
-      out.y = 0.025 * up;
+      // (a serve: down into the hit, the legs take the body up there; blind
+      // audit, round 4: the feet barely left the court)
+      let q = this.def.spring !== null ? (tau + 0.13) / 0.13 : 0;
+      q = q < 0 ? 0 : q > 1 ? 1 : q;
+      out.y = (0.05 - 0.035 * q * q * (3 - 2 * q)) * up;
       out.z = 0.012 * up;
     } else if (this.def.adapt.highLift > 0) {
       let l = this.def.adapt.highLift * (this.C.y - this.def.ideal);
@@ -2651,6 +2668,7 @@ export class StrokeLayer {
         this.def.hand * (this.Vh.x * this.Vh.x + this.Vh.y * this.Vh.y + this.Vh.z * this.Vh.z),
     );
     const L = A[ARC_N];
+    this.glide = this.finish === FINISH.whip && def.finishes ? GLIDE_WHIP : def.glide;
     const P = this.pace;
     P[0] = Math.min(((A[ARC_N + 1] - L) * (ARC_N - ARC_B)) / (def.settle - def.tB), (0.6 * L) / def.settle, 0.5 * v0);
     P[1] = v0;
@@ -2699,7 +2717,7 @@ export class StrokeLayer {
     }
     if (dt > 0) {
       const left = Math.max(T - t + dt, 0.06);
-      const v1 = Math.max(FINISH_V, Math.min(P[0], (0.6 * (L - P[2])) / left));
+      const v1 = Math.max(FINISH_V, Math.min(P[0], (this.glide * (L - P[2])) / left));
       const w = P[1];
       const more = L - P[2] - v1 * left;
       let n = more > 1e-4 ? ((w - v1) * left) / more : 40;
@@ -2883,7 +2901,7 @@ export class StrokeLayer {
     // hand waits for it, reaching across took the arm through the chest)
     if (this.finish === 3 && tau > 0.44) _T[0] = 0.44 + (tau - 0.44) * 0.65;
     if (this.finish === 4 && tau > 0.2) _T[0] = 0.2 + (tau - 0.2) * 2; // (back on the racket as it comes back)
-    const takes = def.finishes && tau > 0 && this.shot[2] < CATCH;
+    const takes = def.finishes && tau > -0.06 && this.shot[2] < CATCH;
     if (takes && this.finish < 2) def.catchTrack.evalBuf(_T, _off);
     else if (takes && this.finish === 2) def.meetTrack.evalBuf(_T, _off);
     else def.offTrack.evalBuf(_T, _off);

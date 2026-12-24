@@ -34,9 +34,9 @@ import {
   OFFICIAL,
   inSightBlock,
 } from './layout.js';
-import { SIDES, sunFactor, underRoof, SHADOW_LEVEL } from './sunlight.js';
+import { SIDES, sunFactor, standSun, underRoof, SHADOW_LEVEL, ROOF_SHADE } from './sunlight.js';
 import { REGION, uvRect, uvSub, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect, ATLAS } from './branding.js';
-import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT, RIG_PART_BASE } from './figures.js';
+import { addFigure, seatedPose, standingPose, kneelPose, KIT, RIG_PART_BASE } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
 import { HEAD_R } from './people.js';
@@ -80,87 +80,112 @@ const rowAt = (d) => Math.max(0, Math.min(STANDS.rows - 1, Math.floor((d - STAND
 
 // ------------------------------------------------------------- windscreens
 
-// mip levels added to the fabric's fetch: the threads are full at 2-3 m, half at 4 m and gone by about 5 m,
-// before they are small enough to shimmer; the folds and the seams, far wider, stay
-const WEAVE_BIAS = 1.6;
+// mip levels added to the fabric's fetch: the coarse basket (2.5 cm) is full to about 4 m, half at 6 and gone by 8 m,
+// before it is small enough to shimmer; the folds, the lacing and the seams, far wider, stay
+const WEAVE_BIAS = 0.7;
+// (blind audit: "big flat walls") One 3.2 m x 3.2 m panel of a show court's windscreen: vinyl-coated cloth on a
+// frame, laced to it through grommets along the top and down both edges of every seam. The folds are a height
+// field lit from the side (the light is its slope across), so a fold is a valley and a ridge that belong
+// together: they fan out from the ties, lean a little, open toward the middle and draw in again at the foot.
 function windscreenTexture(quality) {
   const N = quality === 'low' ? 256 : 512;
-  const c = makeCanvas(N, N); // one 3.2 m × 3.2 m panel
+  const c = makeCanvas(N, N);
   const g = c.getContext('2d');
   const rng = makeRng(77);
   const ppm = N / 3.2;
-  g.fillStyle = '#e6e6e6';
+  g.fillStyle = '#e2e2e2';
   g.fillRect(0, 0, N, N);
-  // weave: a plain basket weave, 1.25 cm to a float and even all over; no single thread stands out (third
-  // audit: sparse longer ones read as scratches). WEAVE_BIAS takes it away by about 5 m
   const img = g.getImageData(0, 0, N, N);
+  const TIES = 8;
+  const folds = [];
+  for (let k = 0; k < TIES; k++) {
+    // under each tie one deep fold, and a softer one between two ties
+    folds.push({ x: (k + 0.5) / TIES + (rng() - 0.5) * 0.02, w: 0.016 + 0.01 * rng(), a: 0.7 + 0.5 * rng(), lean: (rng() - 0.5) * 0.05, foot: 0.25 + 0.5 * rng() });
+    folds.push({ x: (k + rng()) / TIES, w: 0.03 + 0.025 * rng(), a: 0.5 + 0.7 * rng(), lean: (rng() - 0.5) * 0.09, foot: 0.3 + 0.7 * rng() });
+  }
+  const slope = new Float32Array(N);
   for (let y = 0; y < N; y++) {
+    const v = y / N; // 0 at the top
+    slope.fill(0);
+    for (const f of folds) {
+      const w = f.w * (0.75 + 1.1 * Math.min(1, v * 2.2));
+      const x0 = f.x + f.lean * v;
+      const amp = f.a * (1 - (1 - f.foot) * v) * Math.min(1, 0.35 + v * 6);
+      for (let i = Math.floor((x0 - 3 * w) * N); i <= (x0 + 3 * w) * N; i++) {
+        const t = (i / N - x0) / w;
+        slope[((i % N) + N) % N] += -t * Math.exp(-0.5 * t * t) * amp * (0.03 / (w + 0.012));
+      }
+    }
     for (let x = 0; x < N; x++) {
       const i = (y * N + x) * 4;
-      const across = ((x >> 1) + (y >> 1)) & 1;
-      const weave = (across ? 3.5 : -3.5) + ((across ? y : x) & 1 ? 3 : -3) + (rng() - 0.5) * 5;
-      img.data[i] += weave;
-      img.data[i + 1] += weave;
-      img.data[i + 2] += weave;
+      // the cloth: a basket weave, two threads over and two under, even all over (no single one stands out)
+      const over = ((x >> 2) + (y >> 2)) & 1;
+      const thread = (over ? y : x) & 3;
+      const weave = (over ? 3.2 : -3.2) + (thread === 0 ? -4.5 : thread === 2 ? 2.6 : 0.6) + (rng() - 0.5) * 5;
+      const l = 1 + Math.max(-0.42, Math.min(0.3, 0.17 * slope[x]));
+      for (let q = 0; q < 3; q++) img.data[i + q] = (img.data[i + q] + weave) * l;
     }
   }
   g.putImageData(img, 0, 0);
-  // gentle vertical folds where the fabric hangs from its ties
-  for (let k = 0; k < 18; k++) {
-    const x = rng() * N;
-    const w = (0.05 + rng() * 0.25) * ppm;
-    const gr = g.createLinearGradient(x - w, 0, x + w, 0);
-    const a = 0.04 + rng() * 0.05;
-    gr.addColorStop(0, 'rgba(0,0,0,0)');
-    gr.addColorStop(0.5, rng() < 0.5 ? `rgba(0,0,0,${a})` : `rgba(255,255,255,${a})`);
-    gr.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = gr;
-    g.fillRect(x - w, 0, 2 * w, N);
+  const line = (x, y, w, h, col) => {
+    g.fillStyle = col;
+    g.fillRect(x, y, w, h);
+  };
+  // the hems: the cloth doubled, lighter, under a stitched edge; along the top it hangs in shallow bows from tie to tie
+  const hem = 0.075 * ppm;
+  line(0, 0, N, hem, 'rgba(255,255,255,0.1)');
+  for (let x = 0; x < N; x++) {
+    const u = ((x / N) * TIES) % 1;
+    const sag = 0.022 * ppm * Math.sin(Math.PI * ((u + 0.5) % 1));
+    line(x, 0, 1, 0.008 * ppm + sag, 'rgba(0,0,0,0.5)'); // (the gap under the rail)
+    line(x, hem + sag, 1, Math.max(1.5, 0.011 * ppm), 'rgba(0,0,0,0.26)');
   }
-  // (last pass) and seven broad ones: a valley in shade with its lit ridge beside it, away from the seam
-  for (let k = 0; k < 7; k++) {
-    const w = (0.09 + rng() * 0.09) * ppm;
-    const x = ((k + 0.35 + rng() * 0.4) / 7) * (N - 4 * w) + 2 * w;
-    const a = 0.09 + rng() * 0.07;
-    for (const [dx, ink, share] of [[0, '0,0,0', 1], [1.15 * w, '255,255,255', 0.6]]) {
-      const gr = g.createLinearGradient(x + dx - w, 0, x + dx + w, 0);
-      gr.addColorStop(0, `rgba(${ink},0)`);
-      gr.addColorStop(0.5, `rgba(${ink},${(a * share).toFixed(3)})`);
-      gr.addColorStop(1, `rgba(${ink},0)`);
-      g.fillStyle = gr;
-      g.fillRect(x + dx - w, 0, 2 * w, N);
-    }
-  }
-  // panel seam (vertical, at the tile edge) with stitching
-  g.fillStyle = 'rgba(0,0,0,0.28)';
-  g.fillRect(0, 0, Math.max(2, 0.012 * ppm), N);
-  g.fillStyle = 'rgba(255,255,255,0.10)';
-  g.fillRect(Math.max(2, 0.012 * ppm), 0, Math.max(1, 0.006 * ppm), N);
-  // hems: top band with tie grommets, darker bottom band
-  const hem = 0.06 * ppm;
-  g.fillStyle = 'rgba(255,255,255,0.12)';
-  g.fillRect(0, 0, N, hem);
-  g.fillStyle = 'rgba(0,0,0,0.25)';
-  g.fillRect(0, hem, N, 2);
-  for (let k = 0; k < 8; k++) {
-    const x = ((k + 0.5) / 8) * N;
-    g.fillStyle = 'rgba(220,220,220,0.9)';
+  // the seam: two panels lapped, a dark line with a lit lap beside it, a row of stitches each side
+  line(0, 0, Math.max(2, 0.014 * ppm), N, 'rgba(0,0,0,0.42)');
+  line(Math.max(2, 0.014 * ppm), 0, 0.05 * ppm, N, 'rgba(255,255,255,0.09)');
+  line(N - 0.05 * ppm, 0, 0.05 * ppm, N, 'rgba(255,255,255,0.09)');
+  line(0.062 * ppm, 0, Math.max(1, 0.008 * ppm), N, 'rgba(0,0,0,0.2)');
+  line(N - 0.062 * ppm, 0, Math.max(1, 0.008 * ppm), N, 'rgba(0,0,0,0.2)');
+  // grommets: a brass eye with the cord through it, and its shade
+  const eye = (x, y, cord) => {
+    const r = Math.max(2.2, 0.018 * ppm);
+    g.fillStyle = 'rgba(0,0,0,0.35)';
     g.beginPath();
-    g.arc(x, hem * 0.5, Math.max(1.5, 0.012 * ppm), 0, Math.PI * 2);
+    g.arc(x + r * 0.35, y + r * 0.5, r * 1.25, 0, Math.PI * 2);
     g.fill();
-    // tension wrinkles fanning down from each tie: a shaded crease with a
-    // lit edge beside it, fading out over 15-30 cm
+    g.fillStyle = 'rgba(255,250,236,0.95)';
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = 'rgba(40,40,40,0.9)';
+    g.beginPath();
+    g.arc(x, y, r * 0.45, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.75)';
+    g.lineWidth = Math.max(1.2, 0.009 * ppm);
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + cord[0], y + cord[1]);
+    g.stroke();
+  };
+  for (let k = 0; k < TIES; k++) eye(((k + 0.5) / TIES) * N, hem * 0.62, [0, -hem * 0.62]);
+  for (let y = 0.3 * ppm; y < N - 0.1 * ppm; y += 0.4 * ppm) {
+    eye(0.036 * ppm, y, [-0.036 * ppm, 0.03 * ppm]);
+    eye(N - 0.036 * ppm, y, [0.036 * ppm, -0.03 * ppm]);
+  }
+  // creases pulled from each tie: short, sharp, fading out over 20-40 cm
+  for (let k = 0; k < TIES; k++) {
+    const x = ((k + 0.5) / TIES) * N;
     for (const sgn of [-1, 1]) {
-      const len = (0.15 + rng() * 0.15) * ppm;
-      const ang = sgn * (0.35 + rng() * 0.25);
-      const x1 = x + Math.sin(ang) * len;
-      const y1 = hem + Math.cos(ang) * len;
-      for (const [dx, col] of [[0, '0,0,0'], [1.5, '255,255,255']]) {
+      const len = (0.2 + rng() * 0.2) * ppm;
+      const ang = sgn * (0.3 + rng() * 0.35);
+      const [x1, y1] = [x + Math.sin(ang) * len, hem + Math.cos(ang) * len];
+      for (const [dx, col, a] of [[0, '0,0,0', 0.2], [2, '255,255,255', 0.12]]) {
         const gr = g.createLinearGradient(x, hem, x1, y1);
-        gr.addColorStop(0, `rgba(${col},${dx ? 0.07 : 0.12})`);
+        gr.addColorStop(0, `rgba(${col},${a})`);
         gr.addColorStop(1, `rgba(${col},0)`);
         g.strokeStyle = gr;
-        g.lineWidth = Math.max(1, 0.01 * ppm);
+        g.lineWidth = Math.max(1, 0.011 * ppm);
         g.beginPath();
         g.moveTo(x + dx, hem);
         g.lineTo(x1 + dx, y1);
@@ -168,13 +193,22 @@ function windscreenTexture(quality) {
       }
     }
   }
-  // stitching beside the seam: a dashed light thread
-  g.fillStyle = 'rgba(255,255,255,0.05)'; // (0.16 sparkled as a dotted line at 4-8 m)
-  for (let y = hem + 2; y < N - 0.12 * ppm; y += Math.max(3, 0.025 * ppm)) g.fillRect(Math.max(4, 0.03 * ppm), y, 1, Math.max(1.5, 0.012 * ppm));
-  g.fillStyle = 'rgba(0,0,0,0.18)';
-  g.fillRect(0, N - 0.1 * ppm, N, 0.1 * ppm);
-  g.fillStyle = 'rgba(0,0,0,0.25)';
-  g.fillRect(0, N - 0.1 * ppm, N, 2);
+  // the foot: a weighted hem, and what a season leaves on it (dust, splashes, scuffs), densest at the ground
+  line(0, N - 0.09 * ppm, N, 0.09 * ppm, 'rgba(0,0,0,0.12)');
+  line(0, N - 0.09 * ppm, N, Math.max(1.5, 0.01 * ppm), 'rgba(0,0,0,0.3)');
+  const dust = g.createLinearGradient(0, N - 0.6 * ppm, 0, N);
+  dust.addColorStop(0, 'rgba(120,96,70,0)');
+  dust.addColorStop(1, 'rgba(120,96,70,0.34)');
+  line(0, N - 0.6 * ppm, N, 0.6 * ppm, dust);
+  for (let k = 0; k < 130; k++) {
+    const t = rng();
+    const y = N - t * t * 0.55 * ppm;
+    const r = (0.006 + 0.03 * rng() * (1 - t)) * ppm;
+    g.fillStyle = `rgba(${rng() < 0.6 ? '96,78,58' : '150,132,108'},${(0.1 + 0.22 * rng()).toFixed(3)})`;
+    g.beginPath();
+    g.ellipse(rng() * N, y, r * (1 + 1.6 * rng()), r, 0, 0, Math.PI * 2);
+    g.fill();
+  }
   return canvasTexture(c, { repeat: true, anisotropy: 4 });
 }
 
@@ -223,9 +257,11 @@ const tunnelGap = (si) => (si === 1 ? { a0: TUNNEL_ALONG - TUNNEL.width / 2, a1:
 // the sun at golden hour) are held to the event's own colour under that light, at the same brightness (dye
 // is for the walls that need lifting: on these two it turned the navy to charcoal).
 export const WALL_LIGHT = Object.freeze({
-  day: { fabric: [19, 4.2, 15.5, 0.83], letter: [6, 1.1, 6, 1], board: [5.4, 1.1, 5.4, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
-  golden: { fabric: [19, 2.6, 15, 1.25], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9 },
-  night: { fabric: [8, 5.4, 7, 1.05], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
+  day: { fabric: [19, 3.4, 15.5, 0.69], letter: [6, 1.1, 6, 1], board: [5.4, 1.1, 5.4, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
+  // (blind audit) navy: what the evening makes of it (royal blue in the shade is what blue dye does under a blue
+  // sky, and nothing an eye remembers): warmer and greyer, the same luminance; the far wall as well
+  golden: { fabric: [19, 2.6, 15, 1.2], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9, navy: [1.62, 1.0, 0.76] },
+  night: { fabric: [7.6, 4.8, 7, 0.91], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
 });
 // (Last pass) the walls beside and behind you up their height: x low at the foot .. top at the top, and the
 // court's own colour thrown up at the foot, `bounce` of the light there, down to 1/e in `reach` m
@@ -282,8 +318,10 @@ function createWindscreens(quality, atlas) {
   };
   // sky occlusion up the wall: dark in the corner with the court (contact),
   // then the fabric sees more of the sky the higher it is (0.76 -> 1 over the
-  // screen), so a 3.2 m wall of one navy shades like a wall, not a flat card
-  const ao = (y) => (y <= 0 ? 0.36 : y < 0.35 ? 0.36 + 0.4 * (y / 0.35) : 0.76 + 0.24 * Math.min(1, (y - 0.35) / (H - 0.35)));
+  // screen), so a 3.2 m wall of one navy shades like a wall, not a flat card. (Blind audit: and darker again
+  // under the cap: 1 at TOP_LIT below it)
+  const TOP_LIT = 0.75;
+  const ao = (y) => (y <= 0 ? 0.34 : y < 0.35 ? 0.34 + 0.38 * (y / 0.35) : 0.72 + 0.28 * Math.min(1, (y - 0.35) / (H - TOP_LIT - 0.35))) * (y > H - 0.02 ? 0.5 : y > H - 0.2 ? 0.8 : 1);
   SIDES.forEach((s, si) => {
     const logos = screenLogos(si);
     const gap = tunnelGap(si);
@@ -295,7 +333,7 @@ function createWindscreens(quality, atlas) {
     const xs = [...cuts].sort((a, b) => a - b);
     // one set of rows for the whole side, so every column shares its neighbours' vertices (a board
     // beside plain fabric left T-junctions: a dotted line of bright pixels up the wall)
-    const rows = [...new Set([0, 0.35, 0.9, H, ...logos.flatMap((l) => [l.y0, l.y1])])].sort((a, b) => a - b);
+    const rows = [...new Set([0, 0.35, 0.9, H - 0.75, H - 0.17, H, ...logos.flatMap((l) => [l.y0, l.y1])])].sort((a, b) => a - b);
     for (let i = 0; i < xs.length - 1; i++) {
       const a = xs[i];
       const b = xs[i + 1];
@@ -382,7 +420,7 @@ function createWindscreens(quality, atlas) {
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'tennis-windscreen-v7';
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v8';
   mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
@@ -405,6 +443,8 @@ function createWindscreens(quality, atlas) {
     const rich = L.warm && base[1] > base[2] ? [0, 1, 2].map((c) => Math.pow(base[c] / Math.max(1e-4, bl), 0.3)) : [1, 1, 1]; // (golden hour's red bounce greyed the greens; navy holds)
     const seen = (h) => 0.2126 * base[0] * amb[0] * h[0] + 0.7152 * base[1] * amb[1] * h[1] + 0.0722 * base[2] * amb[2] * h[2];
     const keep = seen([1, 1, 1]) / Math.max(1e-6, seen(hold));
+    const navy = L.navy && base[2] > base[1] ? L.navy : null;
+    const toned = navy ? seen([1, 1, 1]) / Math.max(1e-6, seen(navy)) : 1;
     const gl = ground ? Math.max(1e-3, 0.2126 * ground.r + 0.7152 * ground.g + 0.0722 * ground.b) : 1;
     const court = ground ? [ground.r / gl, ground.g / gl, ground.b / gl] : [1, 1, 1];
     const R = WALL_RISE;
@@ -419,7 +459,8 @@ function createWindscreens(quality, atlas) {
       const foot = side === 3 ? R.far * Math.exp(-y / R.farReach) : R.bounce * Math.exp(-y / R.reach) * f;
       for (let c = 0; c < 3; c++) {
         const ink = side === 1 && L.warm ? 1 : ((L.ink[c] * lum) / Math.max(1e-3, amb[c])) * (side === 1 && time === 'day' ? SUN_INK[c] : 1); // (golden hour's left wall faces the sun: warm already)
-        const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]) * (rise + foot * (side === 3 ? court[c] - R.farDim : court[c]));
+        let k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]) * (rise + foot * (side === 3 ? court[c] - R.farDim : court[c]));
+        if (navy && !board) k *= navy[c] * toned;
         C[i + c] = ao0[i + c] * k;
         // (light lettering keeps its own light, whatever the fabric's: the lift is for the dark dye)
         T[i + c] = tint0[i + c] > 0 && !board ? (tint0[i + c] * L.letter[side] * ink) / k : tint0[i + c];
@@ -460,9 +501,11 @@ const SIGHT = { top: 0x30353c, aisle: 0x383d44, riser: 0x262a30, step: 0x2d3137,
 // ambient occlusion factor for stand surfaces: darker under the roof
 // (fourth audit: deeper at the back, under the stand above; the people there keep their light)
 const standAO = (d) => 1 - 0.52 * underRoof(d);
-const seatAO = (d) => 1 - 0.42 * underRoof(d);
+// (ninth audit: and a step down where the roof's shade begins, sunlight.js ROOF_SHADE: the sky is gone there too)
+const seatAO = (d) => (1 - 0.42 * underRoof(d)) * (1 - 0.2 * Math.max(0, Math.min(1, (d - ROOF_SHADE.d) / ROOF_SHADE.soft + 0.5)));
 // and in the angle between a step and the riser behind it (baked in the vertices of both)
-const NOOK = 0.46;
+// (blind audit: stronger, 0.46 before: each row stands off the one behind it)
+const NOOK = 0.27;
 const shade = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
 
 function addStands(b, seats, rng) {
@@ -530,7 +573,7 @@ function addStands(b, seats, rng) {
             const u0 = lo + q * STANDS.seatSpacing;
             const u1 = Math.min(hi, u0 + n * STANDS.seatSpacing);
             const uvB = uvSub(REGION.seats, 0, 0, n / 8, 1);
-            b.quad(P(s, u0, d0 + 0.765, y + 0.41), P(s, u1, d0 + 0.765, y + 0.41), P(s, u1, d0 + 0.765, y + 0.83), P(s, u0, d0 + 0.765, y + 0.83), shade(0xffffff, k1 * sk * 0.72), shade(0xffffff, k1 * sk), { uvRect: uvB });
+            b.quad(P(s, u0, d0 + 0.765, y + 0.41), P(s, u1, d0 + 0.765, y + 0.41), P(s, u1, d0 + 0.765, y + 0.83), P(s, u0, d0 + 0.765, y + 0.83), shade(0xffffff, k1 * sk * 0.46), shade(0xffffff, k1 * sk * 1.06), { uvRect: uvB });
             b.quad(P(s, u0, d0 + 0.4, y), P(s, u1, d0 + 0.4, y), P(s, u1, d0 + 0.4, y + 0.42), P(s, u0, d0 + 0.4, y + 0.42), shade(0xffffff, k0 * sk * 0.35), shade(0xffffff, k0 * sk * 1.1), { uvRect: uvB });
           }
         }
@@ -540,7 +583,7 @@ function addStands(b, seats, rng) {
           const p = P(s, a + (rng() - 0.5) * 0.04, d0 + 0.4, y);
           const chest = P(s, a, d0 + 0.6, y + 1.0);
           const centre = 1 - Math.abs(a) / (s.H + d0); // 1 mid-stand, 0 corner
-          seats.push({ x: p.x, y: p.y, z: p.z, yaw, row: i, centre, long: s.long, side: si, section, along: a, sun: sunFactor(chest.x, chest.y, chest.z), ao: seatAO(d0 + 0.5) * (!s.long && s.n[1] < 0 ? 0.6 : 1) });
+          seats.push({ x: p.x, y: p.y, z: p.z, yaw, row: i, centre, long: s.long, side: si, section, along: a, sun: standSun(chest.x, chest.y, chest.z), ao: seatAO(d0 + 0.5) * (!s.long && s.n[1] < 0 ? 0.6 : 1) });
         }
       });
     }
@@ -866,6 +909,7 @@ function addFlag(b, base, region, phase) {
   }
 }
 
+const CAP_LIT = 0xb3aca0; // the far wall's cap: a pale rail, the low sun's edge along the darkest thing you look at
 // Windscreen wall back face and cap (the textured face is separate), with
 // the tunnel gap, and planters on the long sides' parapet.
 function addWall(b, s, si) {
@@ -875,7 +919,7 @@ function addWall(b, s, si) {
   for (const [a0, a1] of spans) {
     const c = P(s, (a0 + a1) / 2, WALL.thickness / 2, WALL.height + 0.025);
     // (closed underneath, as the planters: from the court you look up at them)
-    b.box(c.x, c.y, c.z, a1 - a0, 0.05, WALL.thickness + 0.02, COL.cap, { rotY: rot, skip: b.lod === 'low' ? [3] : [] });
+    b.box(c.x, c.y, c.z, a1 - a0, 0.05, WALL.thickness + 0.02, si === 3 ? CAP_LIT : COL.cap, { rotY: rot, skip: b.lod === 'low' ? [3] : [] });
     b.quad(P(s, a1, WALL.thickness, 0), P(s, a0, WALL.thickness, 0), P(s, a0, WALL.thickness, WALL.height), P(s, a1, WALL.thickness, WALL.height), 0x23282e);
   }
   if (gap) {
@@ -1172,7 +1216,7 @@ function addPeople(b, rng, casters, rigs = []) {
       feet: [V3(-0.14, 1.49 - (U.seatY + 0.04) + 0.085, 0.38), V3(0.14, 1.49 - (U.seatY + 0.04) + 0.085, 0.4)],
       hands: [V3(-0.12, 0.18, 0.25), V3(0.115, 0.175, 0.27)], // (on the thighs: at the desk its edge cut through the fingers)
       kneePole: V3(0, 1, 1),
-      colors: { shirt: 0x1f2c4a, collar: 0x2b3a5e, legs: 0x3a3e46, skin: 0xe6b48f, hair: 0x3a2c22, shoes: 0x16181b, tie: 0x8a2a34 },
+      colors: { shirt: 0x1f2c4a, collar: 0x2b3a5e, legs: 0x3a3e46, skin: 0xe6b48f, hair: 0x3a2c22, shoes: 0x1d1e22, sole: 0x0b0c0d, tie: 0x8a2a34 },
       longSleeves: true,
       jacket: true,
       close: true,
@@ -1192,7 +1236,7 @@ function addPeople(b, rng, casters, rigs = []) {
       yaw: c.yaw,
       ...sp,
       // (polish pass 2: a navy polo with white at the collar and the sleeves, stone trousers)
-      colors: { shirt: 0x22345a, collar: 0xe8e6dc, trim: 0xe8e6dc, legs: 0x77715f, skin, hair, shoes: 0x16181b, hat: hat ?? undefined },
+      colors: { shirt: 0x22345a, collar: 0xe8e6dc, trim: 0xe8e6dc, legs: 0x77715f, skin, hair, shoes: 0x1d1e22, sole: 0x0b0c0d, hat: hat ?? undefined },
       bun: i % 3 === 1 || i === 6,
       close: Math.abs(c.z) < 10 && c.z > 0,
     });
@@ -1274,31 +1318,28 @@ function addPeople(b, rng, casters, rigs = []) {
   caster(OFFICIAL.x, OFFICIAL.z, 1.75, 0.25);
   planted(OFFICIAL.x, OFFICIAL.z, OFFICIAL.yaw, 0.04, 0.12);
 
-  // spectators walking the aisles
-  const SHIRTS = [0xf2f2ee, 0x9fc0e0, 0x1e2a44, 0xd8604c, 0xe8dcc0, 0x6f93c7, 0x2f6b4f, 0xd99ab0];
-  const walkers = [
-    [0, -15, 6, true],
-    [0, 15, 2, false],
-    [1, 0, 3, true],
-    [1, -15, 7, false],
-    [2, 6.5, 4, true],
-    [3, 6.5, 2, false],
-    [1, 15, 5, true],
+  // the aisle stewards, standing and watching the play (ninth audit: they were spectators caught in
+  // mid-stride, and stayed so the whole match): [side, along, row, hands]
+  const ushers = [
+    [0, -15, 8, 'behind'],
+    [0, 15, 5, 'front'],
+    [1, 0, 7, 'behind'],
+    [1, -15, 8, 'front'],
+    [2, 6.5, 6, 'behind'],
+    [3, 6.5, 6, 'front'],
   ];
-  for (const [si, a, row, upward] of walkers) {
+  for (const [si, a, row, hands] of ushers) {
     const s = SIDES[si];
     const d = rowFront(row) + 0.27;
     const p = P(s, a + (rng() - 0.5) * 0.3, d, rowFloor(row));
-    const yaw = sideYaw(s) + (upward ? Math.PI : 0) + (rng() - 0.5) * 0.3;
-    const pose = upward ? walkingPose(STANDS.riser / 2) : standingPose({ lean: 0.05 });
+    const yaw = sideYaw(s) + (rng() - 0.5) * 0.5;
     addFigure(b, {
       x: p.x,
       y: p.y,
       z: p.z,
       yaw,
-      ...pose,
-      colors: { shirt: pick(SHIRTS), legs: pick([0x2c3a55, 0xb9ab8c, 0x23262c, 0xd6d0c2]), skin: pick(skins), hair: pick(hairs), shoes: pick([0xf0f0ec, 0x2a2a2a]), hat: rng() < 0.4 ? pick([0xf4f4f0, 0xe8dcc0, 0x1e2a44]) : undefined },
-      bareShins: rng() < 0.5,
+      ...standingPose({ hands, lean: 0.05 }),
+      colors: { shirt: pick([0x24324f, 0x2c4a6e]), legs: 0x2a2d33, skin: pick(skins), hair: pick(hairs), shoes: 0x16181b, hat: rng() < 0.4 ? 0x24324f : undefined },
       lod: Math.hypot(p.x, p.z - 12.6) > 12 ? 'low' : undefined, // (among the crowd's 76-triangle people)
     });
   }
@@ -1595,7 +1636,7 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
     // crown: which top the far and the left stand get (crowns.js; null: none, world.js adds it itself)
     build(b, seats, crown = 'hard') {
       sectionNo = 0;
-      b.sunFn = sunFactor;
+      b.sunFn = standSun; // (the court's props: the same as sunFactor)
       b.figureLod = quality === 'low' ? 'low' : 'high'; // figures.js: lighter people on the light venue
       b.lod = quality === 'low' ? 'low' : 'high'; // furniture.js: plain boxes and 4-sided tubes on the light venue
       addStands(b, seats, rng);

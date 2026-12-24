@@ -4,7 +4,7 @@
 // The same list shades the stands, the crowd, the people on court and the
 // court surface, so a shadow on the ground matches the darkening of whatever
 // stands in it. Pure math on layout data: imports cleanly in Node.
-import { SUN_DIR, WALL, STAND_TOP, ROOF, roofY, rowFront, STANDS } from './layout.js';
+import { SUN_DIR, WALL, STAND_TOP, ROOF, roofY, rowFront, rowFloor, STANDS } from './layout.js';
 
 // The four sides: n = outward normal (x, z), t = along-axis with t × n = +y.
 export const SIDES = [
@@ -165,6 +165,21 @@ export function courtSun(x, z) {
 
 // Direct-light factor for a vertex: SHADOW_LEVEL in full shadow.
 export const sunFactor = (x, y, z) => SHADOW_LEVEL + (1 - SHADOW_LEVEL) * sunVisibility(x, y, z);
+
+// (Blind audit: "stands lit evenly by day") The shade of the roof on the seats of the two stands that face the sun
+// (left, far). Worked out from the roof's own edge, which is where it is for the shade on the court, only the back
+// row was in it; the edge here is taken ROOF_SHADE m farther in, along a row, so four rows sit in the shade and six in
+// the sun. Those two roofs' shade never reaches the court.
+export const ROOF_SHADE = Object.freeze({ d: 5.35, soft: 0.3 });
+export function standSun(x, y, z) {
+  const k = sunFactor(x, y, z);
+  const d = Math.max(-x - WALL.x, -z - WALL.z);
+  if (d < ROOF_SHADE.d - ROOF_SHADE.soft || x > WALL.x || z > WALL.z) return k;
+  // (the edge falls with the height: what sticks up into the light of the row in front is lit)
+  const up = (y - rowFloor(Math.min(STANDS.rows - 1, Math.max(0, Math.floor((d - STANDS.start) / STANDS.rowDepth))))) * 0.35;
+  const t = Math.max(0, Math.min(1, (d - up - ROOF_SHADE.d + ROOF_SHADE.soft) / (2 * ROOF_SHADE.soft)));
+  return Math.min(k, 1 + (SHADOW_LEVEL - 1) * t * t * (3 - 2 * t));
+}
 
 // Ground projection of a point along the sun.
 export function projectToGround(p) {

@@ -19,7 +19,7 @@
 // gradient noise from gl_FragCoord, no texture, the same program): no bands.
 // Day and golden hour keep uDither 0 and the very same pixels (SKY_DITHER).
 import * as THREE from 'three';
-import { makeRng, fbmTile } from './textures.js';
+import { makeRng, fbmTile, makeTileNoise } from './textures.js';
 import { SESSIONS } from './timeOfDay.js';
 
 // The clouds' tile: r the two octaves' sum, g, b, a how lit that spot is with the sun of LIT_BY's sessions (one
@@ -31,8 +31,17 @@ const toSun = (d) => {
   return [d[0] / l, d[2] / l];
 };
 function cloudTexture(size, n) { // (n: the noise's own size, a power of two)
-  const f = fbmTile(n, 4, n >= 512 ? 6 : 5, makeRng(2024), 0.52);
-  for (let i = 0; i < f.length; i++) f[i] = Math.max(0, Math.min(1, (f[i] - 0.18) * 1.6));
+  // (Blind audit: "flat periwinkle": the clouds were a veil.) Fair-weather cumulus: where they are is a slow
+  // field; what they look like is billows, |noise| octave on octave: round heads with creases between them, which
+  // eat into the cloud from its edge
+  const rng = makeRng(2024);
+  const where = fbmTile(n, 4, 3, rng, 0.45);
+  const f = new Float32Array(n * n);
+  for (let o = 0, amp = 0.5; o < (n >= 512 ? 5 : 4); o++, amp *= 0.55) {
+    const noise = makeTileNoise(9 << o, rng);
+    for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) f[i] += amp * Math.abs(2 * noise((x / n) * (9 << o), (y / n) * (9 << o)) - 1);
+  }
+  for (let i = 0; i < f.length; i++) f[i] = Math.max(0, Math.min(1, (where[i] - 0.5) * 2.3 + 0.36 + (0.42 - f[i]) * 0.62));
   const m = n - 1;
   const at = (u, v) => {
     const x = u * n - 0.5;
@@ -116,8 +125,8 @@ void main() {
   float sd = max(dot(d, uSunDir), 0.0);
   // sky: deep zenith, a wide milky band at the horizon, warmer toward the sun
   vec3 horizon = mix(uHorizon, uHorizon * vec3(1.06, 1.0, 0.9), pow(sd, 3.0));
-  vSky = mix(horizon, uZenith, pow(up, 0.42));
-  vSky = mix(vSky, horizon * 1.04, exp(-up * 22.0) * 0.6);
+  vSky = mix(horizon, uZenith, pow(up, 0.46));
+  vSky = mix(vSky, horizon * 1.04, exp(-up * 14.0) * 0.6);
   vSky = mix(vSky, uGround, (1.0 - smoothstep(-0.1, 0.0, h)));
   vSky += uSunColor * (pow(sd, 6.0) * 0.16);
   vHaze = horizon * 1.05;
@@ -166,8 +175,8 @@ void main() {
   vec3 col = vSky;
   if (sd > 0.9) col += uSunColor * (pow(sd, 90.0) * 0.6);
   if (vLayer.x > 0.0) {
-    vec4 tile = texture2D(uClouds, d.xz / (max(d.y, 0.0) + 0.1) * 0.16 + uCloudOffset);
-    float k = clamp((tile.r - uCloudCover) / 0.3, 0.0, 1.0);
+    vec4 tile = texture2D(uClouds, d.xz / (max(d.y, 0.0) + 0.3) * 0.36 + uCloudOffset);
+    float k = clamp((tile.r - uCloudCover) / 0.14, 0.0, 1.0);
     float dens = k * k * (3.0 - 2.0 * k) * vLayer.x;
     if (dens > 0.0) { // (clear sky: nothing to shade)
       vec3 cloud = mix(uCloudShade, uCloudLit, dot(tile.gba, uCloudSide) * smoothstep(uCloudCover, uCloudCover + 0.5, tile.r + 0.12)) + vGlow;

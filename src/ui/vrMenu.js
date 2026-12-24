@@ -77,6 +77,7 @@ const TEXT_LINE = 52;
 const DENSE_PAD = 4; // a dense text row's padding (the report's rows: the same type, closer together)
 const DENSE_GAP = 2;
 const STEP_BTN = 84; // px, width of a stepper's − / + button
+const VALUE_GAP = 28; // px, the least between a label and what stands right of it
 const STEP_VALUE = 200; // px, the value between them
 export const STATUS_FONT = MENU_FONTS.status; // px, the title block's status lines
 const STATUS_MAX_W = 640; // px, the status column's widest (it gives way to the page title)
@@ -657,20 +658,33 @@ export class VRMenu {
     g.textAlign = 'left';
     g.font = `700 ${fs}px ${FONT}`;
     g.fillStyle = ink;
-    // the label never runs into the value (a choice's value and chevrons
-    // take what they need first, up to 60 % of the row; both condense
-    // sideways rather than overlap)
+    // the label never runs into the value: a gap of VALUE_GAP px at least between the label and the value (or the
+    // chevron before it). (Blind audit: "Opponent‹ Beginner" had 9.) Where the row is too short for both, the
+    // value's type goes down to MIN_FONT, both condense a little (8 and 12 %), and only then it ends in an ellipsis.
+    const lx = r.x + 40 + ICON_GAP - 12;
     let valueW = 0;
+    let value = '';
+    let vfs = fs;
+    let valueMax = r.w * 0.6;
     if (!stepper && it.value !== undefined && it.value !== null && it.value !== '') {
-      g.font = `800 ${fs}px ${FONT}`;
-      valueW = Math.min(g.measureText(String(it.value)).width, r.w * 0.6) + (it.kind === 'choice' ? 44 + 30 + 24 : it.nav ? 70 : 24);
+      value = String(it.value);
+      const beside = VALUE_GAP + (it.kind === 'choice' ? 44 + 30 + Math.ceil(fs * 0.42) : it.nav ? 40 : 0);
+      const labelW = g.measureText(String(it.label || '')).width;
+      const room = Math.max(r.w * 0.3, Math.min(r.w * 0.6, r.w - (lx - r.x) - 40 - beside - labelW * 0.92));
+      const width = () => {
+        g.font = `800 ${vfs}px ${FONT}`;
+        return g.measureText(value).width;
+      };
+      while (width() > room && vfs > MIN_FONT) vfs--;
+      while (width() * 0.88 > room && value.length > 4) value = `${value.replace(/…$/, '').slice(0, -1).trimEnd()}…`;
+      valueMax = Math.min(width(), room);
+      valueW = valueMax + beside;
       g.font = `700 ${fs}px ${FONT}`;
     }
     // the icon, then the label
     const icon = it.icon || ICON_FOR[it.id] || 'dot';
     const iconInk = rowHot ? ink : danger ? COLORS.dangerInk : primary ? ACCENT : 'rgba(217, 242, 62, 0.9)';
     drawIcon(g, icon, r.x + 30 + fs * 0.44, it.desc ? cy - Math.round(r.h * 0.2) - 1 : cy - 1, fs * 0.44, iconInk);
-    const lx = r.x + 40 + ICON_GAP - 12;
     const labelMax = stepper ? r.w - (lx - r.x) - 40 - (STEP_BTN * 2 + STEP_VALUE + 16) : r.w - (lx - r.x) - 40 - valueW;
     if (it.desc) {
       // two lines: the label, and what it is under it
@@ -687,10 +701,10 @@ export class VRMenu {
       // a page link: one chevron on the right (its value, if any, left of it)
       drawChevron(g, r.x + r.w - 46, cy, fs * 0.34, rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.85)');
       if (it.value !== undefined && it.value !== null && it.value !== '') {
-        g.font = `800 ${fs}px ${FONT}`;
+        g.font = `800 ${vfs}px ${FONT}`;
         g.textAlign = 'right';
         g.fillStyle = rowHot ? ACCENT_INK : ACCENT;
-        g.fillText(String(it.value), r.x + r.w - 80, cy, r.w * 0.6);
+        g.fillText(value, r.x + r.w - 80, cy, valueMax);
       }
       return;
     }
@@ -719,17 +733,17 @@ export class VRMenu {
       g.fillText(v, sg.minusX + STEP_BTN + STEP_VALUE / 2, cy, STEP_VALUE - 12);
       return;
     }
-    g.font = `800 ${fs}px ${FONT}`;
-    const vMax = r.w * 0.6;
-    const vw = Math.min(vMax, g.measureText(v).width);
+    g.font = `800 ${vfs}px ${FONT}`;
+    const vMax = valueMax;
+    const vw = Math.min(vMax, g.measureText(value).width);
     const rx = r.x + r.w - 40;
     g.textAlign = 'right';
     g.fillStyle = rowHot ? ACCENT_INK : ACCENT;
     if (it.kind !== 'choice') {
-      g.fillText(v, rx, cy, vMax); // an action with a value: just the value
+      g.fillText(value, rx, cy, vMax); // an action with a value: just the value
       return;
     }
-    g.fillText(v, rx - 44, cy, vMax);
+    g.fillText(value, rx - 44, cy, vMax);
     const back = hot && this.hoverPart < 0;
     drawChevron(g, rx - 14, cy, fs * 0.32, rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)');
     drawChevron(g, rx - 44 - vw - 30, cy, fs * (back ? 0.42 : 0.32), rowHot ? ACCENT_INK : 'rgba(217, 242, 62, 0.75)', true);

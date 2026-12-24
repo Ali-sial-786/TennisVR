@@ -186,7 +186,7 @@ const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 export const KIT = {
   official: { shirt: 0x1c2740, legs: 0x2a2d33, shoes: 0x16181b },
   // (polish pass 2: white sleeves and a white collar on the kids' teal)
-  ballkid: { shirt: 0x1f6f86, sleeve: 0xe9ebe6, trim: 0x1f6f86, collar: 0xe9ebe6, legs: 0x1b2438, shoes: 0x2f4468, hat: 0xf2f2ee, socks: 0xf2f2ee },
+  ballkid: { shirt: 0x1f6f86, sleeve: 0xe9ebe6, trim: 0x1f6f86, collar: 0xe9ebe6, legs: 0x1b2438, shoes: 0x2f4468, sole: 0xe6e6e0, hat: 0xf2f2ee, socks: 0xf2f2ee },
   media: { shirt: 0x3a3d42, legs: 0x2b2a28, shoes: 0x1a1a1a },
 };
 
@@ -201,7 +201,7 @@ const SHOULDER = [0.176, 0.448, -0.004];
 const NECK_DROP = 0.018;
 const HEAD_SCALE = 1.06;
 // the same body for those 5-8 m from you every point (f.close): more columns, a ring more round the shoulder
-const CLOSE_RINGS = [[-0.045, 0.17, 0.122, -0.118], [0.05, 0.158, 0.119, -0.108], [0.16, 0.154, 0.118, -0.102], [0.324, 0.173, 0.128, -0.108], [0.42, 0.175, 0.112, -0.104], [0.494, 0.16, 0.086, -0.092], [0.522, 0.114, 0.064, -0.072], [0.54, 0.064, 0.047, -0.06]];
+const CLOSE_RINGS = [[-0.055, 0.184, 0.136, -0.13], [0.05, 0.161, 0.12, -0.11], [0.16, 0.154, 0.118, -0.102], [0.324, 0.173, 0.128, -0.108], [0.42, 0.175, 0.112, -0.104], [0.494, 0.16, 0.086, -0.092], [0.522, 0.114, 0.064, -0.072], [0.54, 0.064, 0.047, -0.06]];
 const CLOSE_COLS = [0, 36, 62, 90, 118, 144, 180, 216, 242, 270, 298, 324];
 // A point on that torso's facets (what lies on it follows them: a collar on its own curve cut in
 // and out of the shirt): at height y, `ph` degrees from the front (+ toward +x) -> [x, z].
@@ -338,8 +338,8 @@ function fineBody(b, f, c, K, opts) {
       const fr = 0.5 + 0.5 * Math.cos(a);
       const tip = Math.abs(ph) < 20;
       stand.push(sk.v(place(Math.sin(a) * 0.062, 0.576 - 0.03 * fr, -0.01 + Math.cos(a) * 0.06), T('collar', 0.25)));
-      fold.push(sk.v(place(Math.sin(a) * 0.075, 0.572 - 0.03 * fr, -0.01 + Math.cos(a) * 0.071), T('collar', 0)));
-      fall.push(sk.v(tip ? on(Math.sign(ph) * 0.046, 0.476, 0.007) : rad(ph, Math.abs(ph) < 56 ? 0.508 : 0.514, 0.006, 0.006), T('collar', tip ? 0 : 0.06)));
+      fold.push(sk.v(place(Math.sin(a) * 0.078, 0.576 - 0.026 * fr, -0.01 + Math.cos(a) * 0.075), T('collar', 0)));
+      fall.push(sk.v(tip ? on(Math.sign(ph) * 0.046, 0.476, 0.012) : rad(ph, Math.abs(ph) < 56 ? 0.508 : 0.514, 0.012, 0.013), T('collar', tip ? 0 : 0.06)));
     }
     sk.strip(fold, stand, false);
     sk.strip(fall, fold, false);
@@ -470,11 +470,33 @@ function fineBody(b, f, c, K, opts) {
     const toe = (f.toes && f.toes[i]) || V(0, 0, 1);
     const at = (q, y, r, ao) => ({ c: ankle.clone().add(V(0, y, 0)).addScaledVector(toe, q), r, tag: t('shoes', ao, 3, 1), axis: toe });
     if (close) {
-      // round at the heel and the toe, flat on the ground, a sole of its own
-      const from = lg.t.length;
-      const sh = (q, y, r) => ({ ...at(q, y, r, 0), tag: (a) => t('shoes', 0.3 * Math.max(0, -Math.cos(a - Math.PI / 2)), 3, 1) });
-      loft(lg, [sh(-0.088, -0.05, [0.02, 0.02]), sh(-0.07, -0.043, [0.034, 0.038]), sh(-0.005, -0.036, [0.037, 0.046]), sh(0.055, -0.043, [0.041, 0.039]), sh(0.125, -0.054, [0.047, 0.029]), sh(0.175, -0.06, [0.041, 0.022]), sh(0.202, -0.066, [0.022, 0.013])], { sides: 9, side, capStart: true, capEnd: true });
-      if (toe.z > 0.9) for (let q = from; q < lg.t.length; q++) lg.p[q * 3 + 1] = Math.max(lg.p[q * 3 + 1], ankle.y - 0.082);
+      // (blind audit: "real shoe shapes") an upper with a heel counter, a throat that rises to the ankle and a low toe
+      // box, on a sole that stands out round it, narrow at the waist; a training shoe has its laces as well. y: over
+      // the ground, across the foot whichever way it points
+      const upF = V(0, 1, 0).addScaledVector(toe, -toe.y).normalize();
+      const acr = V().crossVectors(upF, toe);
+      const o0 = ankle.clone().addScaledVector(toe.z > 0.9 ? V(0, 1, 0) : upF, -0.085);
+      const pin = (q, x, y) => o0.clone().addScaledVector(toe, q).addScaledVector(acr, x).addScaledVector(upF, y);
+      const sport = !!f.bareShins;
+      const [H0, H1] = sport ? [0.03, 0.022] : [0.03, 0.012]; // the sole's height, heel and toe
+      const PRINT = [[-0.093, 0.014], [-0.076, 0.031], [-0.03, 0.036], [0.03, 0.033], [0.09, 0.044], [0.14, 0.045], [0.183, 0.032], [0.204, 0.012]];
+      const edge = [...PRINT.map(([q, x]) => [q, x]), ...PRINT.slice().reverse().map(([q, x]) => [q, -x])];
+      const hy = (q) => H0 + (H1 - H0) * Math.min(1, Math.max(0, (q + 0.02) / 0.09));
+      const ringOf = (k, y, ao) => edge.map(([q, x]) => lg.v(pin(q * (k > 0 ? 1 : 0.86), x * (k > 0 ? 1.04 : 0.5), y < 0 ? hy(q) + (k > 0 ? 0 : 0.005) : y), t('sole', ao, k > 0 ? 3 : 4, 1)));
+      const [foot, brim, lip] = [ringOf(1, 0, 0.25), ringOf(1, -1, 0), ringOf(0, -1, 0.12)];
+      for (let q = 0; q < edge.length; q++) {
+        const m = (q + 1) % edge.length;
+        lg.tri(foot[q], brim[m], foot[m]), lg.tri(foot[q], brim[q], brim[m]);
+        lg.tri(brim[q], lip[m], brim[m]), lg.tri(brim[q], lip[q], lip[m]);
+      }
+      // [along, half width, top]
+      const UPPER = [[-0.089, 0.016, 0.082], [-0.074, 0.03, 0.096], [-0.03, 0.036, 0.1], [0.025, 0.0365, 0.099], [0.068, 0.04, 0.08], [0.115, 0.0435, 0.058], [0.165, 0.037, 0.047], [0.197, 0.018, 0.034]];
+      loft(lg, UPPER.map(([q, w, top]) => ({ c: pin(q, 0, (top + 0.012) / 2), r: [w, (top - 0.012) / 2], axis: toe, tag: (a) => t('shoes', 0.32 * Math.max(0, -Math.cos(a - Math.PI / 2)), 5, 1) })), { sides: 8, side, capStart: true, capEnd: true });
+      if (sport)
+        for (const [q, y] of [[0.05, 0.0915], [0.071, 0.0815], [0.092, 0.0715]]) {
+          const v = [[-0.004, -0.021], [-0.004, 0.021], [0.005, 0.021], [0.005, -0.021]].map(([d, x]) => lg.v(pin(q + d, x, y - 0.45 * d - 7 * x * x + 0.002), t('socks', 0.05, 6, 1)));
+          lg.tri(v[0], v[2], v[1]), lg.tri(v[0], v[3], v[2]);
+        }
     } else loft(lg, [at(-0.075, -0.045, [0.034, 0.036], 0.1), at(0.03, -0.038, [0.041, 0.046], 0), at(0.13, -0.053, [0.045, 0.031], 0), at(0.2, -0.066, [0.03, 0.015], 0.05)], { sides: 6, side, capStart: true, capEnd: true });
     const pv = toWorld(hp);
     const kn = toWorld(knee);

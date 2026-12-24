@@ -195,7 +195,7 @@ test('players: the stands\' shade on the direct light (by day too since the last
   assert.deepEqual(SHADE_GLSL.match(/indirectDiffuse[^;]*;/g).map((l) => /\* uTod\.x;$/.test(l)), [true]);
   assert.equal(sh.uniforms.uSunLine.value.length, 4);
   assert.equal(sh.uniforms.uTod, TOD_UNIFORMS.uTod, 'the same uniform objects world.setTime writes');
-  assert.equal(body.material.customProgramCacheKey(), 'tvr-body-shade-1');
+  assert.equal(body.material.customProgramCacheKey(), 'tvr-body-shade-2');
   // your hands and your racket: the shade, no rim
   const hand = createHandMesh('right', { pose: 'grip' }).userData.mesh.material;
   const hs = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
@@ -275,7 +275,7 @@ test('night: the run-off darker, the windscreens darker, the banks reflected on 
   assert.ok(i > 0, 'behind the night switch');
   assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(p, vw', i) > i);
   assert.ok(/uniforms\.uNightSpec\.value = look\.nightSpec;/.test(src), 'per surface');
-  assert.ok(/'tennis-ground-v11' : 'tennis-ground-v11-light'/.test(src), 'two programs (perf pass 3), new keys (perf pass 5)');
+  assert.ok(/'tennis-ground-v12' : 'tennis-ground-v12-light'/.test(src), 'two programs (perf pass 3), new keys (perf pass 5)');
   assert.equal(SURFACE_LOOK.grass.nightSpec, 0);
   assert.ok(SURFACE_LOOK.clay.nightSpec < SURFACE_LOOK.hard.nightSpec * 0.25);
   assert.ok(NIGHT.runOff >= 0.4 && NIGHT.runOff <= 0.75 && NIGHT.windscreen >= 0.75 && NIGHT.windscreen < 1);

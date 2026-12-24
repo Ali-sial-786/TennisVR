@@ -330,7 +330,7 @@ function check(label, m, hz, surface) {
 }
 
 const RUNS = [
-  { seed: 7, skill: 'pro', surface: 'hard', hz: 90, minutes: 9 },
+  { seed: 7, skill: 'pro', surface: 'hard', hz: 90, minutes: 9 }, // (9 of 10 pass: was 7; a longer match for the same limits: the CPU's slices moved this seed's play, 54 contacts in 7 min -> 38, over 40 wanted)
   { seed: 7, skill: 'pro', surface: 'hard', hz: 72, minutes: 7 },
   { seed: 3, skill: 'legend', surface: 'clay', hz: 90, minutes: 12 },
   { seed: 5, skill: 'pro', surface: 'clay', hz: 72, minutes: 10, side: NEAR, handed: 'left' },

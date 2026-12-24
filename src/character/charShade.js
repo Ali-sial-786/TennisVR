@@ -8,7 +8,8 @@
 //          the court has. Per pixel a clamp and a multiply, no branch.
 //   rim    (bodies only, not your own hands) a fresnel sky rim:
 //          pow(1 - N.V, 3) x RIM.gain x the hemisphere's sky colour, more from
-//          above than below, x RIM.night at night (the banks behind them);
+//          above than below, x RIM.night at night (the banks behind them), warm at
+//          golden hour (1 + RIM.golden: the low sun round their edges);
 //          it separates the far player's dark kit and hair from the navy
 //          windscreen behind them at 24 m. Additive light, not albedo: dark
 //          shorts get it too.
@@ -17,11 +18,12 @@
 import { TOD_UNIFORMS } from '../world/todUniforms.js';
 import { SHADOW_LEVEL } from '../world/sunlight.js';
 import { NEAR_SUN } from './sunLine.js';
+import { CREASE, creaseTexture } from './shirtCreases.js';
 
 // The rim is the surface's own colour in that light, not a white line round it (tint: the
 // floor every surface gets, and the share of the square root of its albedo): on dark skin and
 // dark cloth the same white light was a pale outline on knees, shins and hems.
-export const RIM = Object.freeze({ gain: 0.5, power: 3, night: 1.45, below: 0.55, tint: Object.freeze([0.05, 0.85]) });
+export const RIM = Object.freeze({ gain: 0.5, power: 3, night: 1.45, golden: Object.freeze([2.6, 0.9, -0.35]), below: 0.55, tint: Object.freeze([0.05, 0.85]) });
 // Under the floodlights the players take this much more of the direct light
 // than the court does (venue pass 5: a show court's banks are aimed at them;
 // at the court's own level a red shirt fell from 222 by day to 109).
@@ -88,7 +90,7 @@ export const RIM_GLSL = /* glsl */ `
   float rimNV = clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 );
   float rimUp = inverseTransformDirection( normal, viewMatrix ).y;
   float rimK = pow( 1.0 - rimNV, ${RIM.power.toFixed(1)} ) * ${RIM.gain.toFixed(3)} * mix( 1.0, ${RIM.night.toFixed(3)}, uTod.x ) * mix( ${RIM.below.toFixed(3)}, 1.0, 0.5 + 0.5 * rimUp );
-  reflectedLight.indirectDiffuse += rimK * ( ${RIM.tint[0].toFixed(3)} + ${RIM.tint[1].toFixed(3)} * sqrt( diffuseColor.rgb ) ) * hemisphereLights[ 0 ].skyColor;
+  reflectedLight.indirectDiffuse += rimK * ( ${RIM.tint[0].toFixed(3)} + ${RIM.tint[1].toFixed(3)} * sqrt( diffuseColor.rgb ) ) * hemisphereLights[ 0 ].skyColor * ( 1.0 + uTod.y * ${v3(RIM.golden)} );
 }
 #endif`;
 
@@ -106,7 +108,30 @@ export const RIM_GLSL = /* glsl */ `
 export const SKIN = Object.freeze({ wrap: 0.6, soft: 0.22, warm: Object.freeze([1.0, 0.45, 0.3]), sheen: 0.45, glint: 1.4 });
 const SKIN_VERT_PARS = /* glsl */ `
 attribute vec4 aTvr;
-varying vec4 vTvr;`;
+varying vec4 vTvr;
+varying vec2 vCrease;
+varying vec3 vCreaseX;
+varying vec3 vCreaseY;`;
+// the shirt's creases (shirtCreases.js): where a vertex is on the garment, and which way that lies now
+const CREASE_VERT = /* glsl */ `
+vCrease = vec2( position.x / ${(2 * CREASE.x).toFixed(4)} + 0.5, ( position.y - ${CREASE.y0.toFixed(4)} ) / ${(CREASE.y1 - CREASE.y0).toFixed(4)} );
+#ifdef USE_SKINNING
+vCreaseX = normalMatrix * skinMatrix[ 0 ].xyz;
+vCreaseY = normalMatrix * skinMatrix[ 1 ].xyz;
+#else
+vCreaseX = normalMatrix[ 0 ];
+vCreaseY = normalMatrix[ 1 ];
+#endif`;
+const CREASE_PARS = /* glsl */ `
+uniform sampler2D uCreases;
+varying vec2 vCrease;
+varying vec3 vCreaseX;
+varying vec3 vCreaseY;`;
+const CREASE_GLSL = /* glsl */ `
+{
+  vec2 crease = ( texture2D( uCreases, vCrease ).rg - 0.50196 ) * ${(2 * CREASE.slope).toFixed(3)};
+  normal = normalize( normal - crease.x * vCreaseX - crease.y * vCreaseY );
+}`;
 export const SKIN_LAMBERT_GLSL = /* glsl */ `
 varying vec3 vViewPosition;
 varying vec4 vTvr;
@@ -142,8 +167,9 @@ const GLINT_GLSL = /* glsl */ `
 }
 #endif`;
 export function addBodySkin(shader) {
-  shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>${SKIN_VERT_PARS}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTvr = aTvr;');
-  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', SKIN_LAMBERT_GLSL).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${GLINT_GLSL}`);
+  shader.uniforms.uCreases = { value: creaseTexture() };
+  shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>${SKIN_VERT_PARS}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTvr = aTvr;').replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>${CREASE_VERT}`);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', SKIN_LAMBERT_GLSL + CREASE_PARS).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${CREASE_GLSL}`).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${GLINT_GLSL}`);
   return shader;
 }
 

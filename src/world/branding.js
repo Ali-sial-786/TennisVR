@@ -357,49 +357,110 @@ function paintCrownArt(g, opaque, R) {
   const rng = makeRng(4242); // (a stream of its own)
   const px = (v) => `rgb(${v | 0},${v | 0},${v | 0})`;
   {
+    // (blind audit: "uniform striped boxes") four fronts, each its own rhythm, 128 x 160 px = 12.4 x 27 m at scale 1
     const r = R.city;
     opaque(r);
     const w = r.w / 4;
-    for (let k = 0; k < 4; k++) {
-      const x0 = r.x + k * w;
-      // (glass, stone with windows, concrete bands, piers)
-      g.fillStyle = px([176, 236, 232, 238][k]);
-      g.fillRect(x0, r.y, w, r.h);
-      for (let j = 0; j < 8; j++)
+    const box = (x, y, bw, bh, c) => {
+      g.fillStyle = c;
+      g.fillRect(x, y, bw, bh);
+    };
+    const rgb = (v, b) => `rgb(${v | 0},${(v + b * 0.45) | 0},${Math.min(255, v + b) | 0})`; // (b: bluer, as glass)
+    {
+      // a glass curtain wall: the sky in it, brighter upward and in broad patches; thin mullions, a plant floor
+      const x0 = r.x;
+      for (let j = 0; j < 16; j++)
         for (let i = 0; i < 8; i++) {
-          const v = 150 + 46 * rng();
-          const [x, y] = [x0 + i * 16, r.y + j * 20];
-          if (k === 0) {
-            g.fillStyle = `rgb(${v + 30},${v + 46},${v + 62})`;
-            g.fillRect(x + 1, y + 1, 14, 15);
-          } else if (k === 1) {
-            g.fillStyle = `rgb(${v - 14},${v - 4},${v + 8})`;
-            g.fillRect(x + 4, y + 5, 8, 11);
-          } else if (k === 2) {
-            g.fillStyle = `rgb(${v - 6},${v + 4},${v + 14})`;
-            g.fillRect(x, y + 6, 16, 9);
-          } else {
-            g.fillStyle = `rgb(${v - 10},${v - 2},${v + 6})`;
-            g.fillRect(x + 4, y + 1, 9, 18);
-          }
+          const patch = 22 * Math.sin(i * 0.9 + j * 0.35) * Math.sin(j * 0.21 + 1.2);
+          const v = 158 + (15 - j) * 2.2 + patch + 12 * (rng() - 0.5) + (rng() < 0.05 ? -34 : 0);
+          box(x0 + i * 16, r.y + j * 10, 16, 10, rgb(v, 34));
+          box(x0 + i * 16, r.y + j * 10 + 8, 16, 2, rgb(v - 16, 24));
+          if (i % 2 === 0) box(x0 + i * 16, r.y + j * 10, 2, 10, rgb(214, 10));
         }
+      box(x0, r.y + 100, w, 9, rgb(132, 14));
+      for (let i = 0; i < 32; i++) box(x0 + i * 4, r.y + 101, 2, 7, rgb(168, 12));
+    }
+    {
+      // masonry: windows in pairs, a wide bay of three between them, sills, a string course every fourth floor
+      const x0 = r.x + w;
+      box(x0, r.y, w, r.h, px(232));
+      for (let k = 0; k < 500; k++) box(x0 + rng() * (w - 6), r.y + rng() * (r.h - 2), 5, 1.5, px(220 + 24 * rng()));
+      for (let j = 0; j < 10; j++) {
+        const y = r.y + j * 16;
+        for (const [x, ww] of [[7, 8], [18, 8], [36, 7], [46, 12], [61, 7], [79, 8], [90, 8], [108, 8], [118, 7]]) {
+          const v = 128 + 44 * rng();
+          box(x0 + x - 1, y + 3, ww + 2, 11, px(208));
+          box(x0 + x, y + 4, ww, 9, rgb(v, 18));
+          box(x0 + x - 1, y + 13, ww + 2, 1.5, px(250));
+          if (rng() < 0.3) box(x0 + x, y + 4, ww, 4, px(214)); // (a blind half down)
+        }
+        if (j % 4 === 3) box(x0, y + 14.5, w, 1.5, px(196));
+      }
+    }
+    {
+      // slabs and ribbon windows, cut by columns at uneven bays; balconies on one side
+      const x0 = r.x + 2 * w;
+      box(x0, r.y, w, r.h, px(226));
+      for (let j = 0; j < 12; j++) {
+        const y = r.y + j * 13.3;
+        if (j === 7) continue; // (a blank plant floor)
+        let x = 0;
+        while (x < 84) {
+          const ww = [18, 26, 12][Math.floor(rng() * 3)];
+          box(x0 + x + 2, y + 4, Math.min(ww, 84 - x) - 3, 7, rgb(140 + 36 * rng(), 20));
+          x += ww;
+        }
+        box(x0 + 88, y + 2, 38, 9, rgb(120 + 26 * rng(), 10));
+        box(x0 + 87, y + 8, 40, 4, px(240));
+      }
+    }
+    {
+      // piers from the ground to the crown, two narrow and a broad one, dark slots and spandrels between
+      const x0 = r.x + 3 * w;
+      box(x0, r.y, w, r.h, px(236));
+      for (const [x, ww] of [[5, 9], [18, 9], [36, 14], [55, 9], [68, 9], [86, 14], [105, 9], [117, 8]]) {
+        for (let j = 0; j < 14; j++) {
+          box(x0 + x, r.y + j * 11.5, ww, 8, rgb(126 + 42 * rng(), 18));
+          box(x0 + x, r.y + j * 11.5 + 8, ww, 3.5, px(184));
+        }
+        box(x0 + x + ww, r.y, 1.5, r.h, px(206));
+      }
     }
   }
   {
+    // foliage: sprays of leaves, each lit on its crown and dark round its foot, the near ones over the far ones
+    // (crowns.js lays it 3 m to the width and mirrors it: no light direction in it but in front to back)
     const r = R.leaves;
     opaque(r);
-    g.fillStyle = '#8f8f8f';
+    g.save();
+    g.beginPath();
+    g.rect(r.x, r.y, r.w, r.h);
+    g.clip();
+    g.fillStyle = '#3b3d36';
     g.fillRect(r.x, r.y, r.w, r.h);
-    for (let i = 0; i < 6200; i++) {
-      // (sprays first, dark in the hollows between them; the single leaves over them)
-      const spray = i < 260;
-      const v = spray ? 90 + 110 * rng() : 100 + 155 * rng();
-      g.fillStyle = `rgba(${v * 0.98 | 0},${v | 0},${v * 0.86 | 0},${spray ? 0.55 : 0.8})`;
-      const s = spray ? 7 + rng() * 9 : 1.5 + rng() * 2.2;
+    const leaf = (x, y, s, v, a) => {
+      g.fillStyle = `rgb(${v * 0.97 | 0},${v | 0},${v * (0.86 - 0.12 * (v / 255)) | 0})`;
       g.beginPath();
-      g.ellipse(r.x + s + rng() * (r.w - 2 * s), r.y + s + rng() * (r.h - 2 * s), s, s * 0.6, rng() * 3, 0, Math.PI * 2);
+      g.ellipse(x, y, s, s * 0.52, a, 0, Math.PI * 2);
       g.fill();
+    };
+    for (let i = 0; i < 1500; i++) leaf(r.x + rng() * r.w, r.y + rng() * r.h, 2.5 + 2.5 * rng(), 62 + 46 * rng(), rng() * 3.14);
+    const sprays = 120;
+    for (let k = 0; k < sprays; k++) {
+      const [cx, cy, R0] = [r.x + rng() * r.w, r.y + rng() * r.h, 11 + 13 * rng()];
+      const front = 0.62 + (0.5 * k) / sprays; // (later: nearer, lighter)
+      g.fillStyle = 'rgba(28,32,24,0.42)';
+      g.beginPath();
+      g.ellipse(cx + 1, cy + 3, R0 * 1.02, R0 * 0.88, 0, 0, Math.PI * 2);
+      g.fill();
+      for (let i = 0; i < 46; i++) {
+        const t = i / 46; // from the rim in
+        const a = rng() * 6.283;
+        const d = R0 * (1.02 - 0.9 * t) * (0.75 + 0.35 * rng());
+        leaf(cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.85, 2.4 + 2.2 * rng(), Math.min(250, (96 + 118 * t + 44 * (rng() - 0.3)) * front), a + (rng() - 0.5) * 1.4);
+      }
     }
+    g.restore();
   }
   {
     const r = R.slates;

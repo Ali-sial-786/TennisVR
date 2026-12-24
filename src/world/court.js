@@ -70,6 +70,17 @@ export const SURFACE_LOOK = Object.freeze({
 export const GOLDEN_SUN = 1.85;
 export const GOLDEN_FILL = Object.freeze({ color: Object.freeze([0.56, 0.64, 0.95]), amount: 0.5 });
 
+// (Blind audit: the blue court under that orange sun was royal blue in the shade and hardly lighter in the
+// sun.) What each surface makes of the evening, x the sun and x the sky on the paint (the lines keep the light
+// itself: the grade is divided out of them): blue paint has almost no red to give back, so the sun is lifted there and the sky held
+// down: 21 L* from shade to sun, warm on one side, a slate blue on the other. All of it in the ground's vertex
+// shader, whose light is one value: nothing per pixel.
+export const GOLDEN_GRADE = Object.freeze({
+  hard: Object.freeze({ sun: Object.freeze([3.38, 1.62, 1.7]), sky: Object.freeze([0.57, 0.57, 0.41]) }),
+  clay: Object.freeze({ sun: Object.freeze([1, 1, 1]), sky: Object.freeze([1, 1, 1]) }),
+  grass: Object.freeze({ sun: Object.freeze([1.15, 1.05, 1]), sky: Object.freeze([0.9, 0.86, 0.8]) }),
+});
+
 // ... and what the painted lines make of it: the sky's light on them held to this white (luminance 1).
 export const GOLDEN_LINE = Object.freeze({ color: Object.freeze([1.09, 0.99, 0.84]), amount: 0.85 });
 
@@ -114,6 +125,8 @@ uniform float uNightSpec; // the banks' reflections at night (SURFACE_LOOK night
 uniform vec3 uSunDir; // world, toward the sun
 uniform vec3 uLook;
 uniform vec3 uSheen; // strength, shininess, opposition
+uniform vec3 uGoldSun; // GOLDEN_GRADE
+uniform vec3 uGoldSky;
 ${TOD_GLSL}
 // Blinn-Phong with Schlick's Fresnel (F0 0.04), 1 at a grazing 80 degrees:
 // a court seen from high up reflects little, seen from a player's eye a lot
@@ -172,6 +185,11 @@ void main() {
   vSkyIrr += getHemisphereLightIrradiance(hemisphereLights[0], up) * RECIPROCAL_PI;
 #endif
   if (uTod.y > 0.0) {
+    // the open sky above the court fills it (GOLDEN_FILL): in the stand's long shadow, so the ball and the lines
+    // stay readable there, and in the sun as well, which keeps the paint's own colour under it
+    vSkyIrr += vec3(${GOLDEN_FILL.color.map((c) => (c * GOLDEN_FILL.amount).toFixed(4)).join(', ')}) * uTod.y;
+    vSunIrr *= mix(vec3(1.0), uGoldSun, uTod.y);
+    vSkyIrr *= mix(vec3(1.0), uGoldSky, uTod.y);
     // linear in the place, so exact between vertices; the pixel clamps it
     vTodV.x = 0.5 - uTodPlane.z * (uTodPlane.x * p.x + uTodPlane.y * p.z - uTodPlane.w) * 1.43;
     // the height the ray toward the sun crosses the net's plane, and where
@@ -224,6 +242,8 @@ uniform vec3 uSunDir;
 uniform mediump vec3 uSunCol; // the sun's diffuse irradiance factor (colour x intensity / pi)
 uniform vec3 uSheen;
 uniform vec4 uTod; // (highp: the vertex shader's too)
+uniform vec3 uGoldSun; // (as uTod)
+uniform vec3 uGoldSky;
 #ifdef COURT_FULL
 uniform mediump sampler2D uScuffs; // rubber marks (paintMarksTile), r: in worn places, g: only where it is worn most
 #endif
@@ -273,6 +293,7 @@ void main() {
     // (worn a little through where the players stand, and torn by the grit)
     dust += vLow.x * vLow.x * clamp(0.16 + grain * 2.6, 0.0, 0.7);
     col = mix(col, mix(uLineColor, col * 1.5, dust), cov);
+    if (uTod.y > 0.0) sunIrr /= mix(vec3(1.0), uGoldSun, uTod.y * cov); // (the light itself, not the paint's share of it)
     // white paint is what an adapted eye takes the light from: it read as cream under the warm sun
     sunIrr = mix(sunIrr, vec3(1.02, 1.0, 0.95) * dot(sunIrr, vec3(0.2126, 0.7152, 0.0722)), cov * (0.85 - 0.45 * uTod.y));
   }
@@ -292,11 +313,9 @@ void main() {
       mediump float g = 0.15 + ${(GOLDEN_SUN - 0.15).toFixed(2)} * clamp(vTodV.x, 0.0, 1.0);
       if (vTodV.y > 0.0 && vTodV.y < 1.0) g *= 1.0 - step(abs(vTodV.z), ${NET.postX.toFixed(3)}) * (1.0 - smoothstep(0.94, 1.0, vTodV.y)) * mix(0.45, 0.75, smoothstep(0.86, 0.93, vTodV.y));
       sun *= g;
-      // the open sky above the court fills it (GOLDEN_FILL): in the stand's long shadow, so the ball and the
-      // lines stay readable there, and in the sun as well, which keeps the paint's own colour under it
-      sky += vec3(${GOLDEN_FILL.color.map((c) => (c * GOLDEN_FILL.amount).toFixed(4)).join(', ')}) * (uTod.y * sh.g);
       // white paint under that sky read as lavender beside the warm ground: to an adapted eye it is white,
       // a little warm (the same brightness)
+      if (cov > 0.0) sky /= mix(vec3(1.0), uGoldSky, uTod.y * cov);
       if (cov > 0.0) sky = mix(sky, vec3(${GOLDEN_LINE.color.join(', ')}) * dot(sky, vec3(0.2126, 0.7152, 0.0722)), ${GOLDEN_LINE.amount} * cov);
     }
   }
@@ -1327,6 +1346,8 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
     uSunCol: { value: sunColor ? sunColor.clone() : new THREE.Color(0.85, 0.82, 0.76) },
     uSheen: { value: new THREE.Vector3() },
     uNightSpec: { value: 0 },
+    uGoldSun: { value: new THREE.Vector3(1, 1, 1) },
+    uGoldSky: { value: new THREE.Vector3(1, 1, 1) },
     // the time of day's session uniforms (world.js shares one set; timeOfDay.js TOD_GLSL)
     uTod: tod ? tod.uTod : { value: new THREE.Vector4(0, 0, 1, 1) },
     uTodPlane: tod ? tod.uTodPlane : { value: new THREE.Vector4(0, 0, 0, 0) },
@@ -1342,7 +1363,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       shader.vertexShader = def + groundVert;
       shader.fragmentShader = `${def}#define GRAIN_FADE ${(1 / (full ? GRAIN_FAR : GRAIN_FAR_LIGHT)).toFixed(4)}\n${groundFrag}`;
     };
-    mat.customProgramCacheKey = () => (full ? 'tennis-ground-v11' : 'tennis-ground-v11-light');
+    mat.customProgramCacheKey = () => (full ? 'tennis-ground-v12' : 'tennis-ground-v12-light');
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = full ? 'court' : 'court-light';
     mesh.userData.uniforms = uniforms;
@@ -1386,6 +1407,8 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       uniforms.uSheen.value.z *= sheenK;
     }
     uniforms.uNightSpec.value = look.nightSpec;
+    uniforms.uGoldSun.value.fromArray(GOLDEN_GRADE[id].sun);
+    uniforms.uGoldSky.value.fromArray(GOLDEN_GRADE[id].sky);
   }
   setSurface(surface);
   // the time of day: the sun's (or the key light's) direction and colour for

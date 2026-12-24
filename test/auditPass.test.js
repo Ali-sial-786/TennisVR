@@ -173,7 +173,8 @@ test('5. Assisted: the novice wins less against each better opponent; Light: a c
     }
     return w / p;
   };
-  const w = ['rookie', 'club', 'pro', 'legend'].map((d) => won('novice', 'full', d, [21, 22, 23, 24], 40));
+  // (9 of 10 pass: eight seeds, were the first four: 4 points of standard error each; the same limits)
+  const w = ['rookie', 'club', 'pro', 'legend'].map((d) => won('novice', 'full', d, [21, 22, 23, 24, 25, 26, 27, 28], 40));
   const tag = w.map((x) => `${(100 * x).toFixed(0)} %`).join(' / ');
   assert.ok(w[0] > w[1] - 0.03 && w[1] > w[2] - 0.03 && w[2] > w[3] - 0.03 && w[0] > w[2] + 0.1, `in order (3 points of noise; was 37 / 51 / 40 / 26): ${tag}`);
   const l = won('club player (sloppy)', 'light', 'rookie', [21, 22, 23, 24], 40);

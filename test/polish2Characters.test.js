@@ -49,7 +49,7 @@ test('skin shading: one attribute (4 bytes a vertex) carries wrap, warmth, sheen
   b.material.onBeforeCompile(sh);
   assert.ok(sh.fragmentShader.includes(SKIN_LAMBERT_GLSL) && !sh.fragmentShader.includes('#include <lights_lambert_pars_fragment>'));
   assert.ok(sh.vertexShader.includes('attribute vec4 aTvr;'));
-  assert.equal(b.material.customProgramCacheKey(), 'tvr-body-shade-1', 'one program for both bodies, as before');
+  assert.equal(b.material.customProgramCacheKey(), 'tvr-body-shade-2', 'one program for both bodies, as before');
   b.geometry.dispose();
 });
 
@@ -822,7 +822,7 @@ for (const handed of ['right', 'left'])
   test(`third animation audit: the legs drive a serve and a smash, straight at contact and low over the court (${handed}-handed)`, () => {
     const serves = [];
     const smashes = [];
-    for (const [seed, skill, min] of (handed === 'left' ? [[5, 'pro', 4], [24, 'legend', 4], [22, 'pro', 2]] : [[5, 'pro', 4], [21, 'legend', 6], [9, 'club', 3]])) {
+    for (const [seed, skill, min] of (handed === 'left' ? [[5, 'pro', 4], [24, 'legend', 4], [22, 'pro', 2]] : [[5, 'pro', 4], [21, 'legend', 6], [9, 'club', 3], [24, 'legend', 4], [22, 'pro', 2]])) {
       const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: skill, nearSkill: skill, surface: 'hard', sets: 1, seed, farHanded: handed });
       const body = new PlayerBody({ handed });
       const S = body.solver;
@@ -996,4 +996,71 @@ test('third animation audit: waiting, everyone has his own habits, and none jerk
   body.dispose();
   assert.ok(pop < 0.065, `a hand jumps ${(pop * 100).toFixed(1)} cm in a frame (${popAt})`);
   assert.ok(fastest < 5, `a waiting hand at ${fastest.toFixed(1)} m/s (${at})`);
+});
+
+// --- for 9 out of 10: braking, the serve's jump, the wait -----------------------
+test('blind audit, round 4: a run is checked over a foot planted ahead, the server leaves the court, the receiver waits easy and gets down for the toss', () => {
+  const p = new THREE.Vector3();
+  const q = new THREE.Vector3();
+  const leads = [];
+  const lean = [];
+  const air = [];
+  const easy = [];
+  const down = [];
+  for (const seed of [5, 7, 11]) {
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'pro', nearSkill: 'pro', surface: 'hard', sets: 1, seed });
+    const body = new PlayerBody({ handed: 'right' });
+    const S = body.solver;
+    const toe = (b) => {
+      let y = 9;
+      for (const z of [0.2, 0.1, -0.06]) y = Math.min(y, body.bones[b].localToWorld(q.set(0, -0.075, z)).y);
+      return y;
+    };
+    let v0 = 0;
+    let brake = null;
+    let quiet = 0;
+    for (let i = 0; i < 5 * 60 * 90; i++) {
+      game.step(1 / 90, null);
+      game.events.length = 0;
+      const pose = game.far.pose;
+      const s = pose.stroke;
+      body.update(1 / 90, pose);
+      const v = pose.velocity;
+      const speed = Math.hypot(v.x, v.z);
+      // (braking from a run, off the serve: how far ahead of the hips a planted foot gets)
+      if (speed < v0 - 5 / 90 && speed > 0.8 && !(s && /serve|overhead/.test(s.type))) {
+        if (!brake && v0 > 2.5) brake = { lead: -9 };
+        if (brake) {
+          body.frame.bodyToWorld(S.pos[BONE.pelvis], p);
+          body.stepper.feet.forEach((f) => {
+            if (!f.swinging) brake.lead = Math.max(brake.lead, ((f.plant.x - p.x) * v.x + (f.plant.z - p.z) * v.z) / speed);
+          });
+          body.frame.bodyToWorld(S.pos[BONE.head], q);
+          lean.push(Math.atan2(((q.x - p.x) * v.x + (q.z - p.z) * v.z) / speed, q.y - p.y) / (Math.PI / 180));
+        }
+      } else if (brake && speed < 0.8) {
+        leads.push(brake.lead);
+        brake = null;
+      } else if (speed > v0) brake = null;
+      v0 = speed;
+      if (s && s.type === 'serve' && Math.abs(s.t) <= 1 / 180 + 1e-6) {
+        body.group.updateMatrixWorld(true);
+        air.push(Math.min(toe(BONE.footHit), toe(BONE.footOff)));
+      }
+      // (waiting to return: 3 s of nothing; and the moment of the serve)
+      const wait = game.state === 'ready' && pose.action === 'ready' && speed < 0.2;
+      quiet = wait ? quiet + 1 : 0;
+      if (quiet > 270) easy.push([Math.abs(S.pos[BONE.footHit].x - S.pos[BONE.footOff].x), S.pos[BONE.pelvis].y]);
+      const o = game.nearAI.pose.stroke;
+      if (o && o.type === 'serve' && Math.abs(o.t) <= 1 / 180 + 1e-6) down.push(S.pos[BONE.pelvis].y);
+    }
+    body.dispose();
+  }
+  const mid = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  const say = `foot ahead ${mid(leads).toFixed(2)} m over ${leads.length} stops, lean ${mid(lean).toFixed(1)} deg; toes ${mid(air).toFixed(3)} m up over ${air.length} serves; waiting ${mid(easy.map((e) => e[0])).toFixed(2)} m wide, hips ${mid(easy.map((e) => e[1])).toFixed(2)}, ${mid(down).toFixed(2)} at the serve`;
+  if (process.env.SAY) console.log(say);
+  assert.ok(leads.length > 20 && mid(leads) > 0.35, say);
+  assert.ok(mid(lean) < 9, say);
+  assert.ok(air.length > 10 && mid(air) > 0.08, say);
+  assert.ok(easy.length > 200 && mid(easy.map((e) => e[0])) < 0.5 && mid(easy.map((e) => e[1])) > 0.92 && mid(down) < 0.9, say);
 });

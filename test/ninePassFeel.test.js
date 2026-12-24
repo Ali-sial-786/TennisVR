@@ -383,8 +383,8 @@ test("the CPU's slice never goes back with topspin: the safe ball it falls back 
   assert.ok(n > 15, `${n} slices`);
 });
 
-test('Assisted against Club: a player who wins most points finds him digging in, one who loses is let in; Easy only the latter', () => {
-  const play = (style, share) => {
+test('against Club, on Easy and Assisted, a player who wins most points finds him digging in, one who loses is let in; Pro and Legend only the latter', () => {
+  const play = (style, share, level = 'club') => {
     const c = new Coach();
     const rng = mulberry32(4);
     for (let i = 0; i < 60; i++) {
@@ -392,12 +392,13 @@ test('Assisted against Club: a player who wins most points finds him digging in,
       c._pw[c._iPt] = won ? 1 : 0;
       c._iPt = (c._iPt + 1) % COACH.points;
       if (c._nPt < COACH.points) c._nPt++;
-      c.reliefStep(COACH.relief[style].club, false);
+      c.reliefStep(COACH.relief[style][level], false);
     }
     return c.relief;
   };
   assert.ok(play('full', 0.97) < -0.7);
   assert.equal(play('full', 0.7) <= 0.3 && play('full', 0.7) >= -0.2, true);
   assert.ok(play('full', 0.2) > 0.7);
-  assert.equal(play('easy', 0.97), 0);
+  assert.ok(play('easy', 0.97) < -0.7);
+  assert.equal(play('easy', 0.97, 'legend'), 0);
 });

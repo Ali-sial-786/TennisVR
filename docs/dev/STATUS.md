@@ -2358,6 +2358,15 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
   - Feet: `BaseLayer.closing` (a ball just hit) brings the stance in after a block or a wide ball; not on the run to a smash.
   - Waiting: weight on one hip, feet apart and turned out, brow wipe added to `HABIT`. Run: the free arm swings more than the racket's.
   - Your hand (hands.js): knuckles, tendons, creases, nails and gaps are vertices and vertex shading; `SKIN_LIGHT` is one light for hand and forearm.
+- **Braking, serve lift, waiting** (test: "blind audit, round 4" in `polish2Characters.test.js`):
+  - `CHECK` (locomotion.js): a run is checked over a wide foot planted ahead. The stop is not in the pose: before a hit it is foreseen
+    from the stroke clock (the brain always brakes after one), otherwise seen from the braking. `FootRequest.follow`: on the run the feet
+    land where the lunge takes the hips (`RUN_LUNGE`), so a wide ball is met over the outside leg.
+  - Serve: the hips' height at the hit is the trunk row's; `reach` and `girdleAt` keep the arm at ~157 deg. The keys of the racket drop
+    are reached only with the shoulder girdle up until then: lower it earlier and the trunk leans back into the hit (`reachFixup`).
+  - `EASY`: the receiver stands upright until what he looks at moves (the toss), then gets down and wide. Below 0.5 m/s a step has no lead.
+  - `offCatch` / `offMeet`: the free hand takes the throat at the end of 70 % of the forehands (`CATCH`); over the head it balances.
+  - `glide` / `GLIDE_WHIP`: the less, the longer the racket keeps its speed after the hit.
 
 ## Polish pass 2: feel and sound
 
@@ -2840,6 +2849,16 @@ Not measured on a headset (docs/dev/reports/perf.md "Perf pass 4").
 - **Session report**: frame-rate advice from 3 % late.
 - **Ground**: the shadow map is fetched for 1-13 % of its pixels, its grid carries the rest: -14 to -22 % a pixel in software GL, same pictures.
 
+## Perf pass 6: what you cannot see, the far end, light level 2
+
+Not measured on a headset (docs/dev/reports/perf.md "Perf pass 6").
+
+- **Triangles**, both eyes in an emulated rally: 395k -> 295k. The stand behind you is not drawn (`src/world/zones.js`), the far end's people have 34 triangles, the far player 9k of his 14k (`src/app/farDetail.js`).
+- **Draws** 36 -> 38 at the median, 42 at most (limit 44).
+- **Light level 2** also simplifies the rest of the crowd, in one draw, between points: no upload, no link.
+- **Ground**: 7-9 % cheaper in software GL (2x anisotropy on the painted map), the same picture.
+- **Open**: a session late for nothing but its draw calls gains nothing; whether that happens, and what the governor finds, only a Quest tells.
+
 ## Perf pass 5: your own hit, the sky, the warm-up
 
 Not measured on a headset (docs/dev/reports/perf.md "Perf pass 5").
@@ -2848,7 +2867,7 @@ Not measured on a headset (docs/dev/reports/perf.md "Perf pass 5").
 - **Sky**: one texture fetch instead of three, about -35 % a pixel in software GL; the clouds' edges have another shape.
 - **Ground**: half the operations a plain pixel, the same picture; software GL shows no gain.
 - **Garbage** at 60-120 s: 4.4 -> 2.7 KB a frame; the warm-up tours the rare moves first.
-- **Open**: the warm-up's first slice (half a second at 4x) needs two lines in `src/character/playerBody.js` (`made`).
+- **Warm-up's first slice**: cut with two lines in `src/character/playerBody.js` (`made`).
 
 ## The contest on Easy (Club and up against a person)
 
@@ -3123,9 +3142,18 @@ Share of live play spent gliding on Easy: able 35 / 48 / 51 / 51 % -> 21 / 29 / 
 - **Officials** (`officials.js` STANCE): slow weight shifts for all, the judges lean in before the serve with their eyes on
   their line (`uRigT.z`, `headHold`), the photographers let the camera down between points (they and the steward are rigs 17-20 now:
   five arrays of 21 vectors). During the toss all of it is held: the rule that nobody moves then is tested on the uniforms.
-- **Crowd**: a winner brings up 10-45 % of the easy standers (`WINNER_LEVEL`, `uStandShare`), a big point more; claps part
+- **Crowd**: a winner brings up a few standers (`WINNER_LEVEL`, `uStandShare`), a big point one in ten, the last one a third; claps part
   5-32 cm; the nearest rows have 11 x 10 faces and round thighs (588 triangles, 70 people within 8.2 m), paid for by the
   aisle walkers, the far net kids and hidden faces of the seats.
+- **Ninth audit** (`test/ninthAuditLook.test.js`). *Golden hour on hard*: `court.js` GOLDEN_GRADE lights the blue paint (sun x3.4 in
+  red, a duller sky in the shade), per vertex; the walls' navy likewise (`WALL_LIGHT.golden.navy`). *Beyond the stands*: clumped
+  crowns with ragged tufts, four façades, two haze depths, billowy clouds; everything a lob is seen against is kept under the
+  ball's lightness. *Fabric*: weave, ties and grommets, folds, dirt in the one 512 px panel. *Roof shade* on the back four rows of
+  the left and far stands (`sunlight.js` standSun: the stands only, never the court). *Players*: colour edges are coincident
+  rings (`bodyMesh.js` EDGE: a hair-thin strip shades from outside itself under MSAA, a dotted seam), creases are a texture of
+  slopes (`shirtCreases.js`, one fetch). *Crowd*: the first six rows behind you are round figures (`BEHIND_ROWS`, drawn only when
+  you turn), knees below the seat back in front, painted lapels, claps each at their own pace; one in ten stands on a big point.
+  The aisle walkers are standing stewards.
 - **Night in the stands** (follow-up, `timeOfDay.js` NIGHT_STANDS, `todAmb`, a vec3 now): a cool fill and a warm pool on the upper
   rows, the terrace and the leaves under each lamp; lit windows (hard, grass), festoons and lit arches (clay, `crowns.js`
   `festoon`). The windows turn warm only at night (`stadium.js` `todGain`: by day they looked brown). The far end's seats get 4 % of the

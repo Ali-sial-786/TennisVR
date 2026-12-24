@@ -3161,3 +3161,55 @@ Share of live play spent gliding on Easy: able 35 / 48 / 51 / 51 % -> 21 / 29 / 
 - **Near crowd up close** (follow-up, `crowd.js`, `people.js` `hairSkin` fall ring): long hair hugs the nape and falls on the
   shoulders, short hair closes onto the neck, caps are domes, shoulders slope, thighs reach the cushion. `cInfo.y` in (-0.5, -0.05) marks
   the fall ring: only that ring may move to the neck, or a capped head grows a spike. Paid for by face triangles under the hair.
+
+## 9 of 10, second round: a louder mix, a spoken umpire, a contest on Assisted
+
+Tests: `test/ninePassFeel.test.js`. Nothing here has been heard or played by a person: levels are measured, the voice was
+judged by a speech recogniser, win rates come from scripted players.
+
+- **Loudness** (`audio.js` LEVEL, `synth.js` DENSE): K-weighted, gated, default volume, before -> after: a scripted rally
+  -35.2 -> -24.5 LUFS, play with its applause -26.7 -> -22.5, applause -24.8 -> -21.4, the crowd's bed -42.0 -> -28.8, hushed
+  -50.2 -> -37.0. No sample clipped, true peak <= -1.2 dBTP. It comes from a denser hit and bounce (a soft saturation
+  in the synthesis), not from the limiter. Own hits rise 9 dB from 10 to 30 m/s and are level from there: more `sfx` only flattens them.
+- **The umpire speaks** (`umpireClips.js`, `umpire.ogg`, `tools/umpire-voice.py`): 122 calls of flite's `awb` voice as a stadium
+  loudspeaker, one Opus file of 348 KB fetched 1.5 s after the start and decoded at 16 kHz (12 MB). Alone in the arena's reverberation
+  with the murmur 9-15 dB under it, 95 % of single calls were recognised from a list of the game's calls; in the finished
+  mix, 15 of 15 whole calls. **The room share must stay low** (LEVEL.umpireSend 0.14: at 0.35 it was 9 of 15), and the PA bed is not
+  played under it. Under an applause it is not clear (2 of 15 then): the calls wait for the crowd as before. A name not recorded is
+  "opponent"; a tiebreak past 12, an overturned call and the like stay the browser's voice or a chime. The game has no "quiet please".
+- **Assisted is a contest** (`profiles.js` ASSISTED_LADDER, `coach.js` relief): the skilled player won everything because Auto-move
+  blinked him to every ball (4 times a point), not through the aim help: with your own errors at full strength he still won all,
+  as he lands every ball. One blink a point did it; the opponents on Assisted are softer for the weaker players, and Club digs in
+  (relief below 0) against someone who wins over 74 % (Easy: 68 %).
+- **One blink a point** (`humanShell.js` AUTO_MOVE_HYBRID): at most 3.6 m; past `letGo` more the ball is the opponent's winner.
+  Glides against Club and up at 2.5 m/s (3).
+- **Serve help** on by default (settings version 10; whoever plays Simulation already keeps his choice); with it the Beginner
+  serves softly on Simulation. `COACH.relief.light` and the zone grow faster on Light.
+- **Hit grade 'near'** (`hitGrade.js`): brought 0.42-0.62 m, the clean sound without its crack. The novice on Easy: clean 48 %, near 28 %, fetched
+  24 % (was 52 % fetched).
+- **Two-handed, automatic**: 0.2 s of rest once it has engaged in the session, on the backhand side; else 0.4 s.
+- **Serves on Easy, Assisted, Light**: the spin follows the brush's angle continuously; a faster swing is never slower by more than
+  1.1 km/h (was 37). **Hard slice**: -1050 rpm at least. **CPU slices** never leave with topspin (0 of 244, was 19 of 243).
+- **Contact velocity**: at 35 m/s on a known arc, within 1 deg of the tangent at 72 and 90 Hz; the frame's average is over 3 deg off.
+
+Points won in 100, before -> after, 800 points a cell (seeds 3001-3016, not used for tuning), standard error 0.4-2.3:
+
+| Style, player | Beginner | Club | Pro | Legend |
+|---|---|---|---|---|
+| Easy, novice | 76.6 -> 75.4 | 53.9 -> 52.0 | 42.6 -> 43.5 | 32.8 -> 31.0 |
+| Easy, able first-timer | 83.6 -> 80.9 | 60.6 -> 57.1 | 45.8 -> 43.6 | 37.3 -> 36.5 |
+| Easy, club player | 85.1 -> 88.6 | 66.6 -> 66.4 | 51.2 -> 50.6 | 38.4 -> 36.5 |
+| Easy, skilled | 88.1 -> 94.0 | 72.6 -> 76.9 | 54.1 -> 57.0 | 46.5 -> 55.4 |
+| Assisted, novice | 60.4 -> 56.9 | 47.0 -> 44.1 | 34.6 -> 43.6 | 25.8 -> 35.1 |
+| Assisted, able first-timer | 65.8 -> 66.4 | 53.0 -> 49.1 | 42.0 -> 47.5 | 33.6 -> 40.0 |
+| Assisted, club player | 80.4 -> 79.6 | 55.5 -> 56.3 | 35.5 -> 45.6 | 29.4 -> 37.4 |
+| Assisted, skilled | 100 -> 100 | 99.7 -> 81.9 | 91.9 -> 61.0 | 84.4 -> 57.9 |
+| Light, novice / able | 23.9 -> 35.1 / 41.5 -> 43.8 | | | |
+| Light, club player / skilled | 60.6 -> 59.3 / 98.6 -> 97.0 | | | |
+| Simulation, novice / club player | 0.6 -> 4.3 / 1.9 -> 6.5 | | | |
+
+Blinks a point, novice on Easy v Club / Pro / Legend 0.71 / 0.78 / 0.97 -> 0.52 / 0.52 / 0.52 (never over 1, was up to 5), mean jump
+3.4-4.3 -> 2.7-2.8 m, glide speed p90 3.0 -> 2.5-2.8 m/s. **Not moved**: the share of live play spent gliding (25 / 28 / 28 -> 25 / 27 / 27 %).
+
+**Still open**: on Assisted a novice finds Pro no harder than Club (both 44 %); on Simulation the Beginner still aces the novice on 43 %
+(47): he loses there because his strokes miss, which serve help cannot mend.

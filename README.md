@@ -221,16 +221,15 @@ double-faults almost every service point; on Assisted it makes contact on
 Light sits in between.
 
 What scripted players win, % of the points (the only difficulty figures kept
-up to date; 600 points a cell on seeds not used for tuning, standard error
-1-2.4):
+up to date; 800 points a cell on seeds not used for tuning, standard error
+0.4-2.1; Simulation with its Serve help on):
 
-| | Easy: Beginner | Club | Pro | Legend | Assisted: Beginner | Light: Beginner | Simulation: Beginner |
-|---|---|---|---|---|---|---|---|
-| novice (above) | 76 | 50 | 43 | 33 | 56 | 22 | 1 |
-| a little wrong in everything | 63 | 54 | 43 | 32 | 49 | 17 | 1 |
-| able first-timer | 97 | 70 | 49 | 34 | 67 | 38 | 1 |
-| club player, sloppy | 100 | 69 | 53 | 35 | 82 | 49 | 2 |
-| skilled | 100 | 73 | 53 | 44 | 100 | 98 | 96 |
+| | Easy: Beginner | Club | Pro | Legend | Assisted: Beginner | Club | Pro | Legend | Light: Beginner | Simulation: Beginner |
+|---|---|---|---|---|---|---|---|---|---|---|
+| novice (above) | 75 | 52 | 44 | 31 | 57 | 44 | 44 | 35 | 35 | 4 |
+| able first-timer | 81 | 57 | 44 | 36 | 66 | 49 | 48 | 40 | 44 |  |
+| club player, sloppy | 89 | 66 | 51 | 36 | 80 | 56 | 46 | 37 | 59 | 6 |
+| skilled | 94 | 77 | 57 | 55 | 100 | 82 | 61 | 58 | 97 | 94 |
 
 Details: `docs/dev/reports/easy-mode.md` and `docs/dev/reports/assist.md`.
 

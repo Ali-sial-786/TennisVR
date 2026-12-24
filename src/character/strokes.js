@@ -180,9 +180,9 @@ const forehand = {
   // net, ~0.45 m, and comes back to the ready position from there. (Final
   // pass: it hung in front for 0.3 s after a full swing at 25 m/s.)
   postBlock: [
-    R(0.05, 'body', [0.36, 1.12, 0.62], [0.3, 0.74, 0.6], [-0.05, -0.55, 0.83], [0.298, -0.954, 0.016], [0.7, 0, 0.6]),
-    R(0.14, 'body', [0.22, 1.16, 0.68], [0.02, 0.77, 0.63], [0.1, -0.59, 0.8], [0.364, -0.869, 0.335], [0.3, 0, 0.3]),
-    R(0.24, 'chest', [0.09, -0.07, 0.4], [-0.16, 0.78, 0.6], [0.4, -0.3, 0.85], [0.3, -0.98, -0.1]),
+    R(0.05, 'body', [0.36, 1.12, 0.6], [0.3, 0.74, 0.6], [-0.05, -0.55, 0.83], [0.298, -0.954, 0.016], [0.7, 0, 0.6]),
+    R(0.14, 'body', [0.22, 1.16, 0.62], [0.02, 0.77, 0.63], [0.1, -0.59, 0.8], [0.364, -0.869, 0.335], [0.3, 0, 0.3]),
+    R(0.24, 'chest', [0.09, -0.07, 0.37], [-0.16, 0.78, 0.6], [0.4, -0.3, 0.85], [0.3, -0.98, -0.1]),
     R(0.36, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
     R(0.82, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
@@ -646,8 +646,8 @@ const serve = {
     [-0.38, 77, 36, -2, -18, -22, 0.11, 0.12, 0.13],
     [-0.26, 66, 35, 0, -17, -23, 0.05, 0.11, 0.11],
     [-0.14, 49, 28, 6, -12, -29, -0.03, 0.1, 0.09],
-    [-0.06, 32, 17, 16, -6, -28, -0.09, 0.095, 0.1],
-    [0, 16, 6, 30, 4, -22, -0.175, 0.09, 0.13],
+    [-0.06, 32, 17, 16, -6, -28, -0.07, 0.095, 0.1],
+    [0, 16, 6, 30, 4, -22, -0.165, 0.09, 0.13],
     [0.1, -2, -8, 28, 7, -20, -0.11, 0.06, 0.24],
     [0.2, -11, -14, 33, 9, -6, 0.08, 0.02, 0.36],
     [0.32, -16, -16, 35, 10, 0, 0.15, 0.0, 0.48],
@@ -2668,7 +2668,7 @@ export class StrokeLayer {
         this.def.hand * (this.Vh.x * this.Vh.x + this.Vh.y * this.Vh.y + this.Vh.z * this.Vh.z),
     );
     const L = A[ARC_N];
-    this.glide = this.finish === FINISH.whip && def.finishes ? GLIDE_WHIP : def.glide;
+    this.glide = this.finish === FINISH.block ? GLIDE : this.finish === FINISH.whip && def.finishes ? GLIDE_WHIP : def.glide;
     const P = this.pace;
     P[0] = Math.min(((A[ARC_N + 1] - L) * (ARC_N - ARC_B)) / (def.settle - def.tB), (0.6 * L) / def.settle, 0.5 * v0);
     P[1] = v0;

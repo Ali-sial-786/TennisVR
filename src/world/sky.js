@@ -112,6 +112,7 @@ uniform vec3 uGround;
 uniform vec3 uSunColor;
 uniform vec3 uSunDir;
 uniform float uCloudSun;
+uniform vec3 uLob; // how soon the sky deepens over the horizon; the clouds' share where lobs are seen; the pale band under them
 varying vec3 vDir;
 varying vec3 vSky; // the clear sky
 varying vec3 vHaze; // what far clouds melt into
@@ -125,13 +126,17 @@ void main() {
   float sd = max(dot(d, uSunDir), 0.0);
   // sky: deep zenith, a wide milky band at the horizon, warmer toward the sun
   vec3 horizon = mix(uHorizon, uHorizon * vec3(1.06, 1.0, 0.9), pow(sd, 3.0));
-  vSky = mix(horizon, uZenith, pow(up, 0.46));
-  vSky = mix(vSky, horizon * 1.04, exp(-up * 14.0) * 0.6);
+  vSky = mix(horizon, uZenith, 1.0 - exp(-up * uLob.x));
+  vSky = mix(vSky, horizon * 1.04, max(exp(-up * 14.0) * 0.6, uLob.z * (1.0 - smoothstep(0.15, 0.26, up))));
   vSky = mix(vSky, uGround, (1.0 - smoothstep(-0.1, 0.0, h)));
-  vSky += uSunColor * (pow(sd, 6.0) * 0.16);
+  vSky += uSunColor * (pow(sd, 8.0) * 0.12);
   vHaze = horizon * 1.05;
   vGlow = uSunColor * (pow(sd, 5.0) * uCloudSun);
-  vLayer = vec3(smoothstep(0.01, 0.25, h), exp(-up * 9.0) * 0.55, exp(-up * 5.0));
+  // the clouds are thin where a lob is seen, 12 to 55 degrees up over either baseline: a yellow ball is no
+  // lighter than a sunlit cloud
+  float along = abs(d.z) / max(length(d.xz), 1e-4);
+  float lob = smoothstep(0.17, 0.25, h) * (1.0 - smoothstep(0.8, 0.9, h)) * smoothstep(0.5, 0.75, along);
+  vLayer = vec3(smoothstep(0.01, 0.25, h) * mix(1.0, uLob.y, lob), exp(-up * 9.0) * 0.55, exp(-up * 5.0));
   vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   gl_Position = p.xyww; // on the far plane
 }
@@ -211,7 +216,7 @@ export function skyDither(k) {
 
 export function createSky({ quality = 'high', sunDir } = {}) {
   const uniforms = {
-    uZenith: { value: new THREE.Color(0x0f52b4) },
+    uZenith: { value: new THREE.Color(0x0a50ac) },
     uHorizon: { value: new THREE.Color(0xb6d8ea) },
     uGround: { value: new THREE.Color(0x6f7a72) },
     uSunColor: { value: new THREE.Color(0xfff1d6) },
@@ -223,6 +228,7 @@ export function createSky({ quality = 'high', sunDir } = {}) {
     uCloudShade: { value: new THREE.Vector3(0.36, 0.44, 0.58) },
     uCloudLit: { value: new THREE.Vector3(0.655, 0.685, 0.735) },
     uCloudSun: { value: 0.35 },
+    uLob: { value: new THREE.Vector3(5.4, 0.2, 0.4) },
     uSunDisc: { value: 3.0 },
     uDome: { value: new THREE.Color(0x000000) },
     uStars: { value: 0 },
@@ -253,6 +259,7 @@ export function createSky({ quality = 'high', sunDir } = {}) {
       uniforms.uCloudShade.value.fromArray(k.cloudShade);
       uniforms.uCloudLit.value.fromArray(k.cloudLit);
       uniforms.uCloudSun.value = k.cloudSun;
+      uniforms.uLob.value.fromArray(k.lob);
       uniforms.uSunDisc.value = k.sunDisc;
       const glow = k.horizonGlow;
       const dome = uniforms.uDome.value.set(k.dome);

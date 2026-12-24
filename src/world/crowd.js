@@ -515,6 +515,8 @@ function personGeometry({ lite = false, near = false, end = false, side = false 
   return geo;
 }
 
+// golden hour: how much more of the low sun the upper rows have (chest heights, m), and its gold on what faces you
+export const GILD = Object.freeze({ from: 4.4, to: 7.6, sun: 0.8, fill: Object.freeze([6.5, 3.3, 0.4]) });
 const crowdVertPars = /* glsl */ `
 attribute vec3 cInfo;
 attribute vec3 iSkin;
@@ -887,6 +889,7 @@ const crowdVertMotion = /* glsl */ `
   if (uLite < 0.5) transformed.xz += crowdShift() * vec2(0.2, 0.14) * (above + min(above, 0.12));
   float lift = ch * (0.08 + 0.07 * abs(sin(uTime * 7.0 + ph * 2.0))) * (1.0 - st * 0.6);
   transformed.y += step(0.42, transformed.y) * lift;
+  float crGild = 0.0;
   float crDirect = iAnim.z;
   vec3 crFill = vec3(iAnim.w);
   if (todOn()) {
@@ -895,9 +898,11 @@ const crowdVertMotion = /* glsl */ `
     vec3 todP = (modelMatrix * instanceMatrix * vec4(0.0, 0.95, -0.15, 1.0)).xyz;
     crDirect = todDirect(iAnim.z, todP);
     crFill *= mix(vec3(1.0), todAmb(todP), uTod.x);
+    // (golden hour) the last sun on the upper rows: gold on gold, up from the parapet
+    crGild = uTod.y * crDirect * smoothstep(${GILD.from.toFixed(1)}, ${GILD.to.toFixed(1)}, todP.y);
   }
   // (polish pass 2) the shade's bounce, less where the sun reaches; all of it per vertex
-  vLight = vec4(crDirect, crFill * crOpen * mix(uShadeLift.rgb, uShadeLift.aaa, clamp(crDirect, 0.0, 1.0)));
+  vLight = vec4(crDirect * (1.0 + ${GILD.sun.toFixed(2)} * crGild), crFill * (crOpen * mix(uShadeLift.rgb, uShadeLift.aaa, clamp(crDirect, 0.0, 1.0)) + crGild * vec3(${GILD.fill.map((v) => v.toFixed(1)).join(', ')})));
 }
 `;
 // Colours per part from the instance (the shirt is instanceColor). A

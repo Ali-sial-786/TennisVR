@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { ROOF, STAND_TOP, roofY } from './layout.js';
 import { SIDES } from './sunlight.js';
+import { SUN_DIR } from './layout.js';
 import { REGION, uvSub } from './branding.js';
 import { makeRng } from './textures.js';
 
@@ -39,6 +40,13 @@ function clump(b, x, y, z, r, ry, yaw, col, rng, o = {}) {
   const at = (nx, ny, nz, k) => [x + (nx * co + nz * si) * r * k, y + ny * ry * k, z + (-nx * si + nz * co) * r * k, nx * co + nz * si, ny, -nx * si + nz * co];
   // (dark below, the crown in the light, the bulges lighter than the hollows)
   const tone = (ny, k) => 0.7 * lit * (0.36 + 0.8 * THREE.MathUtils.smoothstep(ny, -0.75, 0.8)) * (0.78 + 1.5 * (k - 0.86));
+  // ... and the sun on the side it comes from: a third darker away from it, two thirds lighter and yellower toward it
+  const sunny = (n) => THREE.MathUtils.smoothstep(n[3] * SUN_DIR.x + n[4] * SUN_DIR.y + n[5] * SUN_DIR.z, -0.35, 0.95);
+  const leaf = (n, t) => {
+    const s = sunny(n);
+    const w = t * (0.66 + 1.0 * s);
+    return [col.r * w * (0.96 + 0.2 * s), col.g * w, col.b * w * (1.04 - 0.3 * s)];
+  };
   for (let j = 0; j < NV; j++)
     for (let i = 0; i < NU; i++) {
       const top = j === NV - 1;
@@ -46,9 +54,8 @@ function clump(b, x, y, z, r, ry, yaw, col, rng, o = {}) {
       const e = -0.75 + (j / (NV - 1)) * (Math.PI / 2 + 0.75);
       const k = top ? 0.98 : 0.86 + 0.28 * rng();
       const p = at(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e), k);
-      const s = tone(p[4], k);
       const uv = uvSub(REGION.leaves, 0.03 + 0.94 * tri((i + p0) * 0.5), 0.05 + 0.9 * tri(j + q0), 1, 1); // (not to the edge: its mipmaps are its neighbours')
-      b._push(...p, col.r * s, col.g * s, col.b * s * 0.96, uv[0], uv[3], o.sun ?? 1, null);
+      b._push(...p, ...leaf(p, tone(p[4], k)), uv[0], uv[3], o.sun ?? 1, null);
     }
   for (let j = 0; j < NV - 1; j++)
     for (let i = 0; i < NU - 1; i++) {
@@ -56,8 +63,8 @@ function clump(b, x, y, z, r, ry, yaw, col, rng, o = {}) {
       b.idx.push(a, a + 1, a + NU + 1);
       if (j < NV - 2) b.idx.push(a, a + NU + 1, a + NU);
     }
-  // the sprays round its outline: a ragged edge of pointed tufts, no two alike, standing out by a tenth of it (one
-  // strip: a foot between each two)
+  // the sprays round its outline: a ragged edge of small tufts, wide and narrow, most hardly out of the crown and one
+  // here and there by a tenth of it (evenly tall they were saw teeth) (one strip: a foot between each two)
   const n = o.sprays ? 2 * o.sprays : 0;
   if (!n) return;
   const f0 = -0.55 + 0.2 * rng();
@@ -69,11 +76,11 @@ function clump(b, x, y, z, r, ry, yaw, col, rng, o = {}) {
     const t = tone(s, 0.93) * (0.86 + 0.2 * rng());
     const p = at(Math.cos(f), s, z, k);
     const uv = uvSub(REGION.leaves, u, v, 1, 1);
-    b._push(...p, col.r * t, col.g * t, col.b * t, uv[0], uv[3], o.sun ?? 1, null);
+    b._push(...p, ...leaf(p, t), uv[0], uv[3], o.sun ?? 1, null);
   };
-  for (let q = 0; q <= n; q++) put(f0 + df * (q + (q > 0 && q < n ? (rng() - 0.5) * 0.6 : 0)), 0.88 + 0.04 * rng(), u0 + 0.6 * tri(q * 0.25), v1 + 0.45, 0.16);
+  for (let q = 0; q <= n; q++) put(f0 + df * (q + (q > 0 && q < n ? (rng() - 0.5) * 0.9 : 0)), 0.9 + 0.05 * rng(), u0 + 0.6 * tri(q * 0.25), v1 + 0.45, 0.16);
   for (let q = 0; q < n; q++) {
-    put(f0 + df * (q + 0.5 + (rng() - 0.5) * 0.9), 1.02 + 0.15 * rng() * rng() + 0.03 * rng(), u0 + 0.6 * tri(q * 0.25 + 0.12), v1, 0.1);
+    put(f0 + df * (q + 0.5 + (rng() - 0.5) * 1.1), 0.965 + 0.05 * rng() + 0.12 * rng() * rng(), u0 + 0.6 * tri(q * 0.25 + 0.12), v1, 0.1);
     b.idx.push(foot + q + 1, foot + q, foot + n + 1 + q);
   }
 }
@@ -127,7 +134,7 @@ const AIR = 0xb7cadd;
 // (Blind audit: "uniform striped boxes".) Two depths of haze with a gap between them: a pale band of silhouettes
 // far off, and nearer towers with their own colours, dark enough to stand in front of it; fronts at their own scale
 // (REGION.city), so no two have the same floors; roofs with something on them.
-const SMOG = 0x9fb5cd; // (the town's own air: a tone under the sky, so a ball in front of it stays the lightest thing)
+const SMOG = 0x89a4c5; // (the town's own air: a tone under the sky, so a ball in front of it stays the lightest thing)
 const CITY = [
   // r, how many, haze, heights, widths
   { r0: 184, r1: 197, n: 30, haze: 0.86, h: [50, 82], w: [6, 15], far: true },
@@ -161,7 +168,7 @@ function towers(b) {
       const kind = FRONT_KIND[q];
       const base = C(FRONTS[q], 0.46 + 0.2 * rng()); // (darker than the sky and the ball)
       const front = mix(base, SMOG, haze);
-      const sunny = mix(base.clone().multiplyScalar(1.34), SMOG, haze * 0.85).multiply(new THREE.Color(1.1, 1, 0.86)).multiplyScalar(0.69); // (no lighter than the sky: a lob crosses these)
+      const sunny = mix(base.clone().multiplyScalar(1.34), SMOG, haze * 0.85).multiply(new THREE.Color(1.1, 1, 0.86)).multiplyScalar(0.65); // (no lighter than the sky: a lob crosses these)
       const shady = mix(base.clone().multiplyScalar(0.6), SMOG, haze);
       const foot = (c) => mix(c, 0xb4c5d6, 0.45);
       const sc = far ? 1.7 : 0.85 + 0.75 * rng(); // (metres a texel, x the atlas's own)
@@ -266,8 +273,9 @@ function ridge(b, r, h0, h1, col, seed, az0 = -1.5, az1 = 1.25, uv = null) {
 
 function town(b) {
   if (b.lod === 'low') return;
-  ridge(b, 192, 50, 68, mix(0x7089a0, AIR, 0.5), 21);
-  const H = ridge(b, 160, 42, 58, mix(0x3f5a2c, AIR, 0.16), 9);
+  // (low, and as blue as the air before them: a green hillside up to the clouds stood where the sunny sky belongs)
+  ridge(b, 192, 38, 49, mix(0x6f9cc8, AIR, 0.35), 21);
+  const H = ridge(b, 160, 32, 43, mix(0x55809c, AIR, 0.3), 9);
   const rng = makeRng(77);
   for (let i = 0; i < 54; i++) {
     const az = -1.3 + (2.3 * (i + rng())) / 54;
@@ -283,14 +291,14 @@ function town(b) {
   const [x, z] = [Math.sin(-0.2) * 140, -Math.cos(-0.2) * 140];
   const wall = mix(0xeadcc4, AIR, 0.3).multiplyScalar(0.55);
   const roof = mix(0x8a3a16, AIR, 0.14);
-  house(b, x, 32, z, 9, 9, 8, 3, 0.1, wall, roof);
-  house(b, x + 6.5, 32, z + 1, 3.6, 3.6, 17, 3.4, 0.1, wall, roof);
+  house(b, x, 24, z, 9, 9, 8, 3, 0.1, wall, roof);
+  house(b, x + 6.5, 24, z + 1, 3.6, 3.6, 15, 3.4, 0.1, wall, roof);
 }
 
 function woods(b) {
   if (b.lod === 'low') return;
-  ridge(b, 190, 46, 62, mix(0x6d8a94, AIR, 0.66), 5);
-  ridge(b, 150, 32, 42, mix(0x4f7048, AIR, 0.42), 31, -1.5, 1.25, true);
+  ridge(b, 190, 38, 49, mix(0x6f9cc8, AIR, 0.35), 5);
+  ridge(b, 150, 28, 37, mix(0x4f7048, 0x7ea3c4, 0.45), 31, -1.5, 1.25, true);
   // a village church's spire over it
   const [x, z] = [Math.sin(0.33) * 138, -Math.cos(0.33) * 138];
   const stone = mix(0xb9b0a0, AIR, 0.34);
@@ -316,7 +324,7 @@ function terrace(b, s, si, K) {
   const e = s.H + dB;
   const far = si === 3;
   const f = far ? 0.5 : 1; // (a lob at the far end is seen against it: its stone stays in the shade, green with age)
-  const stone = (hex, k) => (far ? mix(hex, 0x22301f, 0.62).multiplyScalar(0.42 * k) : C(hex, k));
+  const stone = (hex, k) => (far ? mix(hex, 0x22301f, 0.62).multiplyScalar(0.42 * k) : C(hex, 0.5 * k));
   const yaw = Math.atan2(-s.n[0], -s.n[1]);
   const q = (a0, a1, d, y0, y1, c0, c1, o = FLAT) => b.quad(P(s, a0, d, y0), P(s, a1, d, y0), P(s, a1, d, y1), P(s, a0, d, y1), c0, c1, o);
   const n = b.lod === 'low' ? 4 : 10;

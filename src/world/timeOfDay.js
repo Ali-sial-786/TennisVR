@@ -72,7 +72,7 @@ const day = {
   light: { sky: 0xd7e6f7, skyIntensity: 0.92, ground: 1, sun: 0xffecd0, sunIntensity: 6.1, sunDir: Object.freeze([SUN_DIR.x, SUN_DIR.y, SUN_DIR.z]) },
   // the sky shader (sky.js)
   sky: {
-    zenith: 0x0f52b4, // (blind audit: deeper overhead, paler low down)
+    zenith: 0x0a50ac, // (blind audit: deeper overhead, paler low down)
     horizon: 0xb6d8ea,
     ground: 0x6f7a72,
     sunColor: 0xfff1d6,
@@ -80,6 +80,7 @@ const day = {
     cloudShade: Object.freeze([0.36, 0.44, 0.58]),
     cloudLit: Object.freeze([0.655, 0.685, 0.735]),
     cloudSun: 0.35,
+    lob: Object.freeze([5.4, 0.2, 0.4]), // how soon it deepens over the horizon (x sin elevation); the clouds' share where lobs are seen; the pale haze up to there
     sunDisc: 3.0,
     dome: 0x000000, // the stadium's light dome over the horizon (added)
     horizonGlow: Object.freeze([0, 0, 0]), // added to it (linear; it may take a colour away)
@@ -112,7 +113,7 @@ const day = {
   // the ball's own light (ballView.js): its emissive floor, and Easy's "swing
   // now" green (the emissive colour it turns to; kept clear of the drill's lit
   // lime targets under each session's light)
-  ball: { emissive: 0.32, cue: Object.freeze([0.28, 1, 0.55]), rim: 1 },
+  ball: { emissive: 0.32, cue: Object.freeze([0.28, 1, 0.55]), rim: 1, loft: 0.5 }, // (loft: more of it high up, against the sky: ballView.js)
   // the emissive boards (presenter's scoreboard and speed display): a factor on their colour
   boards: 1,
   // the floodlights' glow sprites (glow.js): 0 = not drawn
@@ -123,23 +124,24 @@ const golden = {
   light: { sky: 0xa4b6e2, skyIntensity: 0.82, ground: 0.85, sun: 0xffc07e, sunIntensity: 4.5, sunDir: GOLDEN_SUN },
   sky: {
     zenith: 0x2358ae,
-    horizon: 0xf6b872,
+    horizon: 0xe89e4a,
     ground: 0x6a625e,
     sunColor: 0xffa95c,
     cloudCover: 0.6,
     cloudShade: Object.freeze([0.4, 0.33, 0.42]),
     cloudLit: Object.freeze([0.88, 0.575, 0.37]),
     cloudSun: 0.6,
+    lob: Object.freeze([3.6, 0.2, 0]),
     sunDisc: 2.4,
     dome: 0x000000,
-    horizonGlow: Object.freeze([0.95, 0.46, -0.38]), // (second audit) the low sun's glow along the horizon, warm where the blue made it lavender
+    horizonGlow: Object.freeze([0.74, 0.37, -0.28]), // (second audit) the low sun's glow along the horizon, warm where the blue made it lavender
     stars: 0,
   },
   venue: { haze: 0xd8c2b4, hazeRange: Object.freeze([28, 95, 0.17]), night: 0, plane: 1, bounce: 0.82, lamp: 1.6, led: 0.12, lift: Object.freeze([14, 9.7, 5.4, 2.9]) },
   plane: GOLDEN_PLANE,
   sheen: 1.15,
   shadow: { dir: null, perM: null, stretch: null, opacity: 0.9, cross: false },
-  ball: { emissive: 0.6, cue: Object.freeze([0.1, 1, 0.68]), rim: 1 }, // (a bluer green: the warm sun adds red)
+  ball: { emissive: 0.6, cue: Object.freeze([0.1, 1, 0.68]), rim: 1, loft: 0.5 }, // (a bluer green: the warm sun adds red)
   boards: 1,
   glow: 0,
 };
@@ -155,6 +157,7 @@ const night = {
     cloudShade: Object.freeze([0.04, 0.047, 0.064]),
     cloudLit: Object.freeze([0.092, 0.09, 0.1]),
     cloudSun: 0,
+    lob: Object.freeze([3, 1, 0]),
     sunDisc: 0,
     dome: 0x2c2620,
     horizonGlow: Object.freeze([0, 0, 0]),
@@ -164,7 +167,7 @@ const night = {
   plane: Object.freeze([0, 0, 0, 0]),
   sheen: 0.85,
   shadow: { dir: Object.freeze([0, 0]), perM: 0, stretch: 1, opacity: 1, cross: true },
-  ball: { emissive: 0.8, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7 },
+  ball: { emissive: 0.8, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7, loft: 0 },
   boards: 0.88,
   glow: 1,
 };

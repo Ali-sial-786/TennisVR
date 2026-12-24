@@ -76,7 +76,7 @@ export const GOLDEN_FILL = Object.freeze({ color: Object.freeze([0.56, 0.64, 0.9
 // down: 21 L* from shade to sun, warm on one side, a slate blue on the other. All of it in the ground's vertex
 // shader, whose light is one value: nothing per pixel.
 export const GOLDEN_GRADE = Object.freeze({
-  hard: Object.freeze({ sun: Object.freeze([3.38, 1.62, 1.7]), sky: Object.freeze([0.57, 0.57, 0.41]) }),
+  hard: Object.freeze({ sun: Object.freeze([5.35, 2.2, 1.34]), sky: Object.freeze([0.34, 0.46, 0.41]) }),
   clay: Object.freeze({ sun: Object.freeze([1, 1, 1]), sky: Object.freeze([1, 1, 1]) }),
   grass: Object.freeze({ sun: Object.freeze([1.15, 1.05, 1]), sky: Object.freeze([0.9, 0.86, 0.8]) }),
 });

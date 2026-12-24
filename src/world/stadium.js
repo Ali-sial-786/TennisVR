@@ -260,7 +260,9 @@ export const WALL_LIGHT = Object.freeze({
   day: { fabric: [19, 3.4, 15.5, 0.69], letter: [6, 1.1, 6, 1], board: [5.4, 1.1, 5.4, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
   // (blind audit) navy: what the evening makes of it (royal blue in the shade is what blue dye does under a blue
   // sky, and nothing an eye remembers): warmer and greyer, the same luminance; the far wall as well
-  golden: { fabric: [19, 2.6, 15, 1.2], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9, navy: [1.62, 1.0, 0.76] },
+  // gild: the far wall and the left one have the low sun full on them: x this up the far one's upper half (a ball at the hitting height is still seen
+  // against the dark foot)
+  golden: { fabric: [19, 2.6, 15, 1.2], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9, navy: [1.62, 1.0, 0.76], gild: [null, [1.55, 1.5, 1.3], null, [4.2, 2.8, 1.35]] },
   night: { fabric: [7.6, 4.8, 7, 0.91], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
 });
 // (Last pass) the walls beside and behind you up their height: x low at the foot .. top at the top, and the
@@ -452,6 +454,7 @@ function createWindscreens(quality, atlas) {
       const side = lit[i];
       const f = lit[i + 2];
       const board = lit[i + 1] === 1;
+      const gild = L.gild ? L.gild[side] : null;
       const y = pos[i + 1];
       const rise = side === 3 ? 1 : R.low + ((R.top - R.low) * y) / H;
       // (sixth audit: the far wall too, low and short, and only its colour, no lighter:
@@ -461,6 +464,7 @@ function createWindscreens(quality, atlas) {
         const ink = side === 1 && L.warm ? 1 : ((L.ink[c] * lum) / Math.max(1e-3, amb[c])) * (side === 1 && time === 'day' ? SUN_INK[c] : 1); // (golden hour's left wall faces the sun: warm already)
         let k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]) * (rise + foot * (side === 3 ? court[c] - R.farDim : court[c]));
         if (navy && !board) k *= navy[c] * toned;
+        if (gild && !board) k *= 1 + (gild[c] - 1) * (side === 3 ? Math.max(0, Math.min(1, (y - 0.9) / (H - 1.65))) : 1);
         C[i + c] = ao0[i + c] * k;
         // (light lettering keeps its own light, whatever the fabric's: the lift is for the dark dye)
         T[i + c] = tint0[i + c] > 0 && !board ? (tint0[i + c] * L.letter[side] * ink) / k : tint0[i + c];
@@ -698,8 +702,8 @@ function concourse(b, s, rng, { aB0, aB1, yB0, yB1, dB, farEnd, rot }) {
     b.box(slab.x, slab.y, slab.z, Math.abs(aB1 - aB0), 0.32, 0.3, shade(0xa8a49c, f), { rotY: rot, skip: [0, 1, 5] });
     const g0 = y + 0.32;
     const g1 = y + floor;
-    // some rooms are lit more than others, a few dark
-    const lit = (0.4 + 0.6 * rng()) * (farEnd ? 0.16 : 1);
+    // some rooms are lit more than others, a few dark (the lightest: a lob crosses them, seen from the far end)
+    const lit = (0.4 + 0.45 * rng()) * (farEnd ? 0.16 : 1);
     q(aB0, aB1, dB, g0, g1, shade(farEnd ? 0x35383c : 0x56616b, lit), shade(farEnd ? 0x504b44 : 0x7a7872, lit), glow);
     const w = aB1 - aB0;
     const n = rng() < 0.6 ? 1 + Math.floor(rng() * 3) : 0;

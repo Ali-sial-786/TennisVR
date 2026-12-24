@@ -3154,6 +3154,12 @@ Share of live play spent gliding on Easy: able 35 / 48 / 51 / 51 % -> 21 / 29 / 
   slopes (`shirtCreases.js`, one fetch). *Crowd*: the first six rows behind you are round figures (`BEHIND_ROWS`, drawn only when
   you turn), knees below the seat back in front, painted lapels, claps each at their own pace; one in ten stands on a big point.
   The aisle walkers are standing stewards.
+- **Lobs and the last hour of sun** (follow-up). A high ball was as light as a cloud (L* 70 on 85): the sky deepens sooner over the
+  horizon, clouds are thin 12-55 degrees up over either baseline and stay full at the sides (`timeOfDay.js` sky.lob, `sky.js` uLob,
+  vertex shader only), and a ball over 2.6-4.6 m gets more of its own light (ball.loft, `ballView.js` LOFT_AT). Balls at 5, 8 and
+  12 m, both ends, every surface, day and golden hour: at least 24.7 L* lighter than what is behind them 15-50 degrees up. Keep hills,
+  towers and glass there under about L* 65. *Clay*: hills low and hazy blue, crowns lit on the sun's side. *Golden hour*: the far and
+  left walls (`WALL_LIGHT.golden.gild`) and the upper rows (`crowd.js` GILD) take the low sun.
 - **Night in the stands** (follow-up, `timeOfDay.js` NIGHT_STANDS, `todAmb`, a vec3 now): a cool fill and a warm pool on the upper
   rows, the terrace and the leaves under each lamp; lit windows (hard, grass), festoons and lit arches (clay, `crowns.js`
   `festoon`). The windows turn warm only at night (`stadium.js` `todGain`: by day they looked brown). The far end's seats get 4 % of the

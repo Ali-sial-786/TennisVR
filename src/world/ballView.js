@@ -33,6 +33,10 @@ const SHADOW_YAW = Math.atan2(SHADOW_DIR.x, SHADOW_DIR.z);
 
 const OPTIC = 0xd6f03c;
 
+// A lob is seen from below, its shaded side against the sky (it was darker than a cloud: L* 70 on 85): over this
+// height (m, from .. to) it gets more of its own light, the session's ball.loft.
+export const LOFT_AT = Object.freeze([2.6, 4.6]);
+
 // Easy's "swing now" cue, round 8 (presenter.js CUE): a hue shift alone
 // (warm -> green over a yellow-green ball) is the red/green confusion axis
 // and fails anyone not looking straight at the ball, so the cue is also
@@ -295,6 +299,8 @@ export class BallView {
     this.shadowDark = 1;
     this.shadowPlane = null;
     this.glowBase = 0.32;
+    this.loft = 0.5; // a high ball's share more: LOFT_AT
+    this._up = 0;
     this.cue = [0.28, 1, 0.55];
     this._glow = [0, 0];
     this.ringT = -1; // s the cue's ring has been closing in (-1: no ring)
@@ -312,6 +318,7 @@ export class BallView {
     this.shadowPlane = sh.plane[2] > 0 ? sh.plane : null;
     this.shadow.rotation.y = Math.atan2(sh.dir[0], sh.dir[1]);
     this.glowBase = s.ball.emissive;
+    this.loft = s.ball.loft ?? 0;
     this.cue = s.ball.cue;
     this.cueUniforms.uRim.value = s.ball.rim ?? 1;
     this.setGlow(this._glow[0], this._glow[1]);
@@ -328,6 +335,11 @@ export class BallView {
       return;
     }
     this.mesh.position.copy(position);
+    const up = THREE.MathUtils.smoothstep(position.y, LOFT_AT[0], LOFT_AT[1]);
+    if (up !== this._up) {
+      this._up = up;
+      this.setGlow(this._glow[0], this._glow[1]);
+    }
 
     // visual rotation from the spin vector: q <- dq(omega * dt) * q
     if (spin && dt > 0) {
@@ -389,7 +401,7 @@ export class BallView {
     this._glow[0] = k;
     this._glow[1] = now;
     const n = now > 0 ? (now < 1 ? now : 1) : 0;
-    const b = this.glowBase; // the session's floor: 0.32 at Day
+    const b = this.glowBase + this.loft * this._up; // the session's floor: 0.32 at Day
     const iw = b === 0.32 ? 0.32 + 0.68 * k : b + (1 - b) * k; // (Day: the expression it always was, to the bit)
     const gw = 1 - 0.08 * k;
     const bw = 1 - 0.5 * k;

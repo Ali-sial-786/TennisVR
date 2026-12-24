@@ -1172,4 +1172,6 @@ were spoken by the `awb` voice of [Flite](http://cmuflite.org) 2.2, engine and
 voice both Copyright (c) 1999-2017 Language Technologies Institute, Carnegie
 Mellon University, under its BSD-like licence (free to use, modify, distribute
 and sell with the notice kept; no warranty); only the audio, changed to sound
-like a stadium's loudspeakers, is in this repository, none of Flite's code.
+like a stadium's loudspeakers, is in this repository, none of Flite's code. The
+full notices, three.js's too, are in `public/third-party-notices.txt`, which is
+published with the game.

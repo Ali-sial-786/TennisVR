@@ -198,6 +198,26 @@ const forehand = {
     O(0.44, 0, 'chest', [-0.1, -0.03, 0.27], [0.6, 0.75, 0.1], [-0.2, -0.3, -0.9], [-0.7, -0.75, -0.1]),
     O(0.66, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
   ],
+  // Over the shoulder the free hand goes up after the racket and takes its
+  // throat beside the off shoulder, most times (CATCH): blind audit, round 4,
+  // it hung at the belly through every finish.
+  offCatch: [
+    O(-0.06, 0, 'body', [0.12, 1.24, 0.46], [0.6, 0.2, 0.6], [-0.4, -0.5, -0.7], [-0.2, -1, 0.6]),
+    O(0.08, 0, 'body', [-0.26, 1.14, 0.18], [0.2, 0.2, 1], [-0.9, -0.3, 0], [-0.6, -1, -0.4]),
+    O(0.2, 0, 'chest', [-0.21, 0.04, 0.29], [0.3, 0.95, 0.1], [-0.2, -0.1, -1], [-0.8, -0.8, 0.1]),
+    O(0.32, 0, 'chest', [-0.36, 0.24, 0.23], [0.1, 1, -0.1], [-0.3, 0, -1], [-0.8, -0.7, 0.3]),
+    O(0.43, 1, 'chest', [-0.43, 0.3, 0.05], [0.1, 1, -0.1], [-0.3, 0, -1], [-0.8, -0.6, 0.4]),
+    O(0.66, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
+  ],
+  // ... and round the ribs it meets the racket on the chest.
+  offMeet: [
+    O(-0.06, 0, 'body', [0.12, 1.24, 0.46], [0.6, 0.2, 0.6], [-0.4, -0.5, -0.7], [-0.2, -1, 0.6]),
+    O(0.08, 0, 'body', [-0.26, 1.14, 0.18], [0.2, 0.2, 1], [-0.9, -0.3, 0], [-0.6, -1, -0.4]),
+    O(0.2, 0, 'chest', [-0.2, -0.23, 0.29], [0.5, 0.8, 0.1], [-0.1, 0, -1], [-0.8, -0.8, 0.1]),
+    O(0.3, 0, 'chest', [-0.28, -0.12, 0.27], [0.4, 0.9, 0], [0.1, 0.1, -1], [-0.8, -0.8, 0.1]),
+    O(0.42, 1, 'chest', [-0.24, -0.02, 0.18], [0.4, 0.9, 0], [0.1, 0.1, -1], [-0.8, -0.8, 0.1]),
+    O(0.66, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
+  ],
   offGripYs: [[-1, OFF_GRIP_Y.throat]],
   feet: {
     stance: { hit: [0.42, -0.08, 28, 0.6], off: [-0.27, 0.1, 12, 0.25] },
@@ -602,7 +622,7 @@ const serve = {
   // (nearly straight, the elbow at ~160 deg; regrip: how far the hand has turned
   // on the handle by the hit - the forearm's pronation - for a flat and per
   // unit of topspin, rad: the wrist is ~5 cm elsewhere for it)
-  reach: [0.569, 0.572],
+  reach: [0.55, 0.553],
   regrip: [-2.55, -0.9],
   vary: 1,
   contactPole: [0.6, -0.2, -0.5],
@@ -621,8 +641,8 @@ const serve = {
     [-0.38, 77, 36, -2, -18, -22, 0.11, 0.12, 0.13],
     [-0.26, 66, 35, 0, -17, -23, 0.05, 0.11, 0.11],
     [-0.14, 49, 28, 6, -12, -29, -0.03, 0.1, 0.09],
-    [-0.06, 32, 17, 12, -6, -31, -0.09, 0.095, 0.1],
-    [0, 16, 6, 18, 0, -31, -0.12, 0.09, 0.13],
+    [-0.06, 32, 17, 16, -6, -28, -0.09, 0.095, 0.1],
+    [0, 16, 6, 30, 4, -22, -0.19, 0.09, 0.13],
     [0.1, -2, -8, 28, 7, -20, -0.11, 0.06, 0.24],
     [0.2, -11, -14, 33, 9, -6, 0.08, 0.02, 0.36],
     [0.32, -16, -16, 35, 10, 0, 0.15, 0.0, 0.48],
@@ -684,8 +704,12 @@ const serve = {
     // It folds on the net's side of the head, the elbow first, onto the chest)
     O(-0.19, 0, 'body', [0.16, 1.6, 0.84], [0.1, 0.6, 0.8], [0.6, -0.5, 0.3], [-1, -0.8, 0.2], 0.2),
     O(-0.12, 0, 'body', [0.12, 1.38, 0.62], [0.6, 0.75, -0.1], [0.1, -0.2, -1], [-0.7, -1, 0.1], 0),
-    O(0.04, 0, 'body', [-0.2, 1.2, 0.44], [0.6, -0.1, 0.7], [0.7, -0.1, -0.6], [-0.6, -1, -0.2], 0),
-    O(0.3, 0, 'body', [-0.32, 1.0, 0.32], [0.1, -0.9, 0.3], [0.8, 0, -0.3], [-0.5, -1, -0.3], 0),
+    // (blind audit, round 4: a hand on the hip.) Folded against the ribs, the
+    // hand under the breastbone, the elbow down and forward; it meets the
+    // racket as that comes round
+    O(0.03, 0, 'chest', [-0.02, -0.14, 0.27], [0.8, 0.5, -0.05], [0.0, -0.2, -1], [-0.75, -1, 0.35], 0),
+    O(0.3, 0, 'chest', [-0.02, -0.17, 0.26], [0.85, 0.35, -0.05], [0.0, -0.1, -1], [-0.7, -1, 0.35], 0),
+    O(0.52, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.5, -1, 0], 0),
     O(0.7, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5], 0),
   ],
   offGripYs: [[-1, OFF_GRIP_Y.throat]],
@@ -702,8 +726,8 @@ const serve = {
     // knees bent to 96 deg at the hit, a player sitting in the air.)
     // land: s after the hit it comes down; back: m it trails behind; leg: LEGS
     spring: [
-      { to: [0.24, 0.5, 40], toe: 0.6, land: 0.46, back: 0.16 },
-      { to: [0.0, 0.5, 30], toe: 0.6, land: 0.02, back: 0.06 },
+      { to: [0.24, 0.5, 40], toe: 0.45, land: 0.46, back: 0.16 },
+      { to: [0.0, 0.5, 30], toe: 0.22, land: 0.05, back: 0.06 },
     ],
     lock: [-1.4, 0.5],
     heel: { hit: [[-0.9, 0], [-0.6, 20], [-0.3, 20], [-0.12, 10]], off: [[-0.7, 0], [-0.35, 10], [-0.12, 10]] },
@@ -772,6 +796,11 @@ const REACH_STRETCH_SHORT = 0.08; // serves (the arm is overhead already: a lean
 const RUN_DROP = [0.42, 1, 0.1, 4];
 const CLEAR_BACK = Object.freeze([-0.84, -0.3]); // clip time of clearChest's take-back part
 const RUN_FOLD = 2;
+const RUN_LUNGE = 0.36;
+// ... and the trunk: into the run at most RUN_TRUNK[0] deg to the side while it
+// is picking up speed, RUN_TRUNK[1] into the hit, RUN_TRUNK[2] back against it
+// after (the player checks: CHECK in locomotion.js).
+const RUN_TRUNK = Object.freeze([9, 3, -6]);
 // The overhead's jump: the hips leave the legs' reach at LEAP.top m (up on
 // the toes) and are LEAP.g m/s^2 of fall away from the contact height at the
 // hit, both ways; a contact they reach without that gets a hop of LEAP.hop s
@@ -786,7 +815,7 @@ const LEAP = Object.freeze({ top: 1.045, g: 14.5, hop: 0.14, from: 1, low: 0.84,
 const SPRING = Object.freeze({ top: 1.035, reach: 1.045, g: 10, low: 0.835, least: 0.05 });
 // Leg length through a jump (share of the whole leg): long until the hit; then
 // the landing leg gives a little and the other one folds behind.
-const LEGS = Object.freeze({ long: 0.99, land: 0.965, fold: 0.72, smash: 0.9 });
+const LEGS = Object.freeze({ long: 0.984, land: 0.965, fold: 0.72, smash: 0.9 });
 const LEG = DIM.thigh + DIM.shin;
 const ROOM = 0.12; // m: most the hips give way to a ball too close (a backhand or slice, each axis)
 const PIVOT_RATE = 9; // rad/s: fastest a planted foot turns on its ball
@@ -944,8 +973,8 @@ function compile(def, type) {
   // measured as they are, keep the vectors)
   const qk = def.jump === undefined && type !== 'serve';
   def.preTrack.qTrack = qk ? quatTrack(racketRows(def.pre)) : null;
-  def.offTrack = new Track(
-    def.off.map((k) => {
+  const offRows = (off) => new Track(
+    off.map((k) => {
       const chest = k.sp === 'chest';
       const h = chest ? k.h : toChest(k.t, k.h, true);
       const hb = chest ? toBody(k.t, k.h) : k.h;
@@ -955,6 +984,9 @@ function compile(def, type) {
       return [k.t, k.on, ...h, ...fing, ...palm, ...pole, k.body, ...hb];
     }),
   );
+  def.offTrack = offRows(def.off);
+  def.meetTrack = def.offMeet ? offRows(def.offMeet) : def.offTrack;
+  def.catchTrack = def.offCatch ? offRows(def.offCatch) : def.offTrack;
   def.offGripTrack = new Track(def.offGripYs.map((r) => [r[0], r[1]]));
   const ft = def.feet;
   def.heelTracks = [new Track(ft.heel.hit.map((r) => [r[0], r[1] * DEG])), new Track(ft.heel.off.map((r) => [r[0], r[1] * DEG]))];
@@ -1022,6 +1054,7 @@ const FLAT_FINISH = 0.5; // topspin (-1..1; 0.5 = 1500 rpm) below which a foreha
 // The finishes of a forehand (StrokeLayer.finish): over the off shoulder, round
 // it, low across the body, over the head, blocked; and how much of the
 // trunk's turn through the ball each one keeps.
+const CATCH = 0.7; // share of the over-the-shoulder finishes in which the free hand takes the racket up there
 export const FINISH = Object.freeze({ over: 0, round: 1, wrap: 2, whip: 3, block: 4 });
 const FINISH_TURN = new Float64Array([1, 1, 0.9, 0.55, 0.35]);
 const RETURN_IDLE = 6; // s without a stroke of one's own: the next one is a return (rally strokes are 2-4 s apart)
@@ -1164,6 +1197,7 @@ export class StrokeLayer {
     this.runInit = false;
     this.runHip = 0;
     this.runLean = 0;
+    this.check = 0; // 0..1 checking the run (the owner: BaseLayer.check)
     this.runPitch = 0;
     this.acc = new THREE.Vector3(); // the body's acceleration (body space, smoothed; set by the owner each frame)
     this.ankles = [new THREE.Vector3(), new THREE.Vector3()];
@@ -1412,13 +1446,17 @@ export class StrokeLayer {
       u = (tau - a) / (b - a);
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       const re = r * (1 - u * u * (3 - 2 * u)) * run;
-      _tr[TR.bend] += re * this.runLean;
-      _tr[TR.pitch] += re * this.runPitch;
       let hy = this.runHip - _tr[TR.pYaw];
       hy = hy < -1.05 ? -1.05 : hy > 1.05 ? 1.05 : hy;
       const dy = re * 0.5 * hy;
       _tr[TR.pYaw] += dy;
       _tr[TR.cYaw] -= dy;
+      // (the lean is along the way the body goes, whichever way it is turned)
+      const ty = _tr[TR.pYaw] + 0.5 * _tr[TR.cYaw];
+      const cs = Math.cos(ty);
+      const sn = Math.sin(ty);
+      _tr[TR.bend] += re * (this.runLean * cs - this.runPitch * sn);
+      _tr[TR.pitch] += re * (this.runLean * sn + this.runPitch * cs);
     }
     // hip-shoulder separation stays in a spine's range (a running stroke's
     // open hips used to wring the waist to ~86 deg): the excess turns the
@@ -1492,10 +1530,19 @@ export class StrokeLayer {
       ax = ax < -1 ? -1 : ax > 1 ? 1 : ax;
       let az = this.acc.z / 10;
       az = az < -1 ? -1 : az > 1 ? 1 : az;
-      const lean = (lx * (12 - 4 * ak) + ax * 13 * ak) * DEG;
+      // (0..1 checking the run; 1 once the ball is hit)
+      const ck = this.check;
+      let w = (this.tau + 0.02) / 0.12;
+      w = w < 0 ? 0 : w > 1 ? 1 : w;
+      const into = RUN_TRUNK[1] + (RUN_TRUNK[2] - RUN_TRUNK[1]) * w;
+      const ux = _d.x / sp;
+      const uz = _d.z / sp;
+      let lean = (lx * RUN_TRUNK[0] + ax * 9 * ak) * DEG;
+      lean += (ux * into * DEG - lean) * ck;
       let pz = _d.z / 4.5;
       pz = pz < -0.6 ? -0.6 : pz > 1 ? 1 : pz;
-      const pitch = (pz * (8 - 2 * ak) + az * 11 * ak) * DEG;
+      let pitch = (pz * (8 - 2 * ak) + az * 11 * ak) * DEG;
+      pitch += (uz * into * DEG - pitch) * ck;
       this.runLean += (lean - this.runLean) * k;
       this.runPitch += (pitch - this.runPitch) * k;
     }
@@ -1523,7 +1570,7 @@ export class StrokeLayer {
       u = (tau - 0.1) / (0.4 - 0.1);
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       const up = r * (1 - u * u * (3 - 2 * u));
-      out.y = 0.05 * up;
+      out.y = 0.025 * up;
       out.z = 0.012 * up;
     } else if (this.def.adapt.highLift > 0) {
       let l = this.def.adapt.highLift * (this.C.y - this.def.ideal);
@@ -1902,7 +1949,9 @@ export class StrokeLayer {
       st = this.stretch + (ds > m ? m : ds < -m ? -m : ds);
     }
     this.stretch = st;
-    const lungeX = LUNGE_X + STRETCH_LUNGE * this.stretch;
+    // (on the run the hips go all the way out, over the outside foot planted
+    // there: Stepper.follow. The trunk alone made a dive of it)
+    const lungeX = LUNGE_X + STRETCH_LUNGE * this.stretch + (def.jumpOr0 < 0.1 ? RUN_LUNGE * this.run : 0);
     const dropMax = 0.15 + STRETCH_DROP * this.stretch;
     let best = phi0;
     _T[0] = 0;
@@ -2834,15 +2883,29 @@ export class StrokeLayer {
     // hand waits for it, reaching across took the arm through the chest)
     if (this.finish === 3 && tau > 0.44) _T[0] = 0.44 + (tau - 0.44) * 0.65;
     if (this.finish === 4 && tau > 0.2) _T[0] = 0.2 + (tau - 0.2) * 2; // (back on the racket as it comes back)
-    def.offTrack.evalBuf(_T, _off);
+    const takes = def.finishes && tau > 0 && this.shot[2] < CATCH;
+    if (takes && this.finish < 2) def.catchTrack.evalBuf(_T, _off);
+    else if (takes && this.finish === 2) def.meetTrack.evalBuf(_T, _off);
+    else def.offTrack.evalBuf(_T, _off);
     _T[0] = tau;
-    if (this.finish === 2 && tau > 0.08) {
+    if (this.finish === 2 && tau > 0.08 && !takes) {
       // (the racket coming round low, the folded arm stays under it)
       let u = (tau - 0.08) / 0.16;
       let v = (0.66 - tau) / 0.22;
       u = u > 1 ? 1 : u;
       v = v < 0 ? 0 : v > 1 ? 1 : v;
       _off[2] -= 0.22 * u * u * (3 - 2 * u) * v * v * (3 - 2 * v);
+    }
+    if (this.finish === 3 && tau > 0.1) {
+      // (racket over the head: the free arm balances, off the belly)
+      let u = (tau - 0.1) / 0.16;
+      let v = (0.66 - tau) / 0.22;
+      u = u > 1 ? 1 : u;
+      v = v < 0 ? 0 : v > 1 ? 1 : v;
+      u = u * u * (3 - 2 * u) * v * v * (3 - 2 * v);
+      _off[1] -= (0.1 + 0.1 * this.shot[1]) * u;
+      _off[2] += (0.06 + 0.12 * this.shot[2]) * u;
+      _off[3] += 0.12 * u;
     }
     if (own > 0) {
       const k = 1 - own * (0.02 + 0.16 * this.style[1] + 0.1 * this.shot[1]);

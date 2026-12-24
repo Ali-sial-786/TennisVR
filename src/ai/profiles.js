@@ -728,7 +728,7 @@ export const RELIEF = Object.freeze({ speed: 0.2, aim: 0.8, err: 0.7, miss: 0.8,
 // AUTO_MOVE_HYBRID.blinkMax, letGo): the opponents aim a little further inside the lines (`wide`) and miss a little more
 // (`err`; were 0.83 / 0.87 / 0.62), so that costs a novice nothing.
 export const EASY_LADDER = Object.freeze({
-  club: Object.freeze({ err: 0.99, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: -0.3, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0, attack: -0.3 }),
+  club: Object.freeze({ err: 0.88, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: 0.1, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0, attack: -0.3 }),
   pro: Object.freeze({ err: 1.02, mishit: 0.35, speed: 1.03, deep: 0.8, away: -0.1, angle: 0, wide: 0.35, open: 0, openX: 0, risk: 0.55, sitter: 0.3, attack: 0 }),
   legend: Object.freeze({ err: 0.75, mishit: 0.5, speed: 1.05, deep: 1.2, away: 0, angle: 0, wide: 0.35, open: 0, openX: 0, risk: 0.6, sitter: 0, attack: 0 }),
 });

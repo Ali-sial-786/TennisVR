@@ -256,13 +256,18 @@ export const AUTO_MOVE = Object.freeze({
 //   - `long`: a move of up to long.max m glides, at up to long.speed m/s (AUTO_MOVE.speedMax is the comfort
 //     limit), there long.settle s before the ball (the Beginner's slower balls: settleSlow, when
 //     that is possible, as you get ready early for them); the vignette grows with the distance (long.vignette). It
-//     may stop up to long.short m short of the spot (Easy's zone reaches that; once you have been blinked
-//     in this point, long.shortAgain; half long.short on Assisted, whose zone is smaller);
+//     may stop up to long.short m short of the spot (Easy's zone reaches that; half of it on Assisted, whose
+//     zone is smaller);
 //   - `lean`: against Club and up it starts as the opponent swings, once its shot is chosen (~0.25 s before
 //     its contact: AIPlayer.shotAhead), toward the side the ball will go, as a player reads it: the time a
 //     run needs, and the glide is under way when the ball is struck;
 //   - a longer one blinks, never from the opponent's contact until `after` s after it (window: at the
 //     latest), and only when the view is clear again `after` s before the bounce.
+// (9 of 10 pass) At most one blink in a point of a match, at every level, and it carries you at most `blinkMax` m (it
+// was up to 4 m and more, 0.75 to 1.3 times a point). After it the glide alone takes you, as far as it gets. A ball that
+// would leave you more than `letGo` m to reach for is let go: a clean winner of the opponent's
+// (diag 'automove.outOfReach'), not a chase. The glides are slower (long.speed, was 3: against Club and up;
+// long.speedSlow against the Beginner, who has you set early) and start on smaller leans.
 export const AUTO_MOVE_HYBRID = Object.freeze({
   glideMax: 1.2,
   speed: 2.0,
@@ -276,7 +281,7 @@ export const AUTO_MOVE_HYBRID = Object.freeze({
   minBlink: 0.8,
   backEasy: Object.freeze({ delay: 0.2, share: 0.5, max: 2, minDist: 4, speed: 2.0, accel: 5, jerk: 40, ownStep: 0.6 }), // (against the Beginner: slow balls, there early)
   back: Object.freeze({ delay: 0.2, share: 0.45, max: 1.2, minDist: 4, speed: 2.8, accel: 8, jerk: 60, ownStep: 0.6 }),
-  long: Object.freeze({ max: 2.5, speed: 2.5, accel: 16, jerk: 300, settle: 0.3, settleSpent: 0.1, settleSlow: 1.5, short: 0.45, vignette: 0.45 }),
+  long: Object.freeze({ max: 2.5, speed: 2.5, speedSlow: 3.0, accel: 16, jerk: 300, settle: 0.3, settleSpent: 0.1, settleSlow: 1.5, short: 0.45, vignette: 0.45 }),
   skip: 0.6,
   letGo: 0.8,
   blinkMax: 3.6,
@@ -306,13 +311,11 @@ export const BLINK_REACH = Object.freeze({ speed: 5, extra: 0.5, lead: 0.05 });
 //   - less what your own legs do: a player who runs with the stick as the ball comes covers that part
 //     himself (his usual top speed x OWN_LEGS.k, at most `own` m/s), so both have about the same reach;
 //   - for a glide as for a blink (a shortened move that glided went all the way before).
-//   - (audit pass) `rest`: one blink a point against Pro; against Club and the Legend (a novice misses it most there)
-//     never for two balls running. The balls between are the glide's: it goes as far as it gets.
 // A serve keeps BLINK_REACH (always yours to return), as do Assisted, practice and the Beginner.
 export const EASY_REACH = Object.freeze({
-  club: Object.freeze({ speed: 2.42, extra: 0.8, lead: 0.2, recover: 3, own: 2.15, rest: 2 }),
-  pro: Object.freeze({ speed: 3.8, extra: 0.9, lead: 0.2, recover: 2.6, own: 2.9, rest: Infinity }),
-  legend: Object.freeze({ speed: 4.5, extra: 0.95, lead: 0.2, recover: 2.6, own: 4.5, rest: 2 }),
+  club: Object.freeze({ speed: 2.42, extra: 0.8, lead: 0.2, recover: 3, own: 2.15 }),
+  pro: Object.freeze({ speed: 3.8, extra: 0.9, lead: 0.2, recover: 2.6, own: 2.9 }),
+  legend: Object.freeze({ speed: 4.5, extra: 0.95, lead: 0.2, recover: 2.6, own: 4.5 }),
 });
 // A blink on nearly every ball breaks the ball's tracking, so none is spent on a ball you are beaten by: one
 // more than EASY_LOST m out of that reach (your own legs counted) moves you not at all.
@@ -1126,10 +1129,12 @@ export class HumanShell {
       const wc = A.wx * A.uz - A.wz * A.ux;
       if (wl > 0) wa = (1.5 * Math.abs(wc)) / B + Math.sqrt(A.wax * A.wax + A.waz * A.waz) * 0.5;
     }
+    const vLong = strong ? LG.speed : LG.speedSlow;
+    const inMatch = hybrid && strong && game.mode === 'match'; // (9 of 10 pass: no glide of a match against Club and up is faster than that)
     const lightAvail = A.at - now - (strong ? AUTO_MOVE.arriveEarly + HY.early : LG.settleSlow - 0.2);
     const lightOk = hybrid && d <= this.blinkGlide && sCurve(this._planChk, d, HY.speed, Math.max(1.5, HY.accel - wa), HY.jerk) <= lightAvail;
     // (audit pass) the longer glide (HY.long): the whole way, or a little short of it, in time
-    // (EASY_REACH.rest: the point's blink is spent: the glide goes as far as it gets, just in time)
+    // (spent: the point's one blink is: the glide goes as far as it gets, just in time)
     const spent = hybrid && game.mode === 'match' && A.blinkPt === this._pointNo(game);
     const longAvail = A.at - now - (spent ? LG.settleSpent : strong ? LG.settle : AUTO_MOVE.arriveEarly);
     // (what the plan aims at: set earlier for a slow ball)
@@ -1141,7 +1146,7 @@ export class HumanShell {
       for (let k = 0; k <= steps && !longOk; k++) {
         const dk = d - (spare * k) / steps;
         if (dk <= 0) break;
-        if (dk <= LG.max && sCurve(this._planChk, dk, LG.speed, Math.max(1.5, LG.accel - wa), LG.jerk) <= longAvail) {
+        if (dk <= LG.max && sCurve(this._planChk, dk, vLong, Math.max(1.5, LG.accel - wa), LG.jerk) <= longAvail) {
           longOk = true;
           d = dk;
           A.d = d;
@@ -1246,7 +1251,7 @@ export class HumanShell {
       A.vmax = AUTO_MOVE_HYBRID.speed;
     } else if (longOk) {
       A.vig = VIGNETTE_HOLD.cap + (LG.vignette - VIGNETTE_HOLD.cap) * Math.min(1, d / LG.max);
-      A.vmax = LG.speed;
+      A.vmax = vLong;
     }
     const avail = lightGlide ? (strong ? lightAvail : setBy) : longOk ? (strong ? longAvail : setBy) : A.at - now - AUTO_MOVE.arriveEarly;
     const U = this._urgent;
@@ -1260,12 +1265,12 @@ export class HumanShell {
       U[0] = H.speed;
       U[1] = Math.max(2, AUTO_MOVE.accelMax - wa);
       U[2] = AUTO_MOVE.jerkMax;
-    } else if (longOk || hybrid) U[0] = LG.speed;
+    } else if (longOk || inMatch) U[0] = vLong;
     A.T = lightGlide
       ? Math.max(planMove(this._plan, d, avail, H.speed, Math.max(1.5, H.accel - wa), H.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0)
       : longOk
-        ? Math.max(planMove(this._plan, d, avail, LG.speed, Math.max(1.5, LG.accel - wa), LG.jerk, urgent, strong ? LG.settle : AUTO_MOVE.arriveEarly), moving ? B : 0)
-        : Math.max(planMove(this._plan, d, avail, hybrid && strong ? LG.speed : AUTO_MOVE.speed, Math.max(1.5, AUTO_MOVE.accel - wa), AUTO_MOVE.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0);
+        ? Math.max(planMove(this._plan, d, avail, vLong, Math.max(1.5, LG.accel - wa), LG.jerk, urgent, strong ? LG.settle : AUTO_MOVE.arriveEarly), moving ? B : 0)
+        : Math.max(planMove(this._plan, d, avail, inMatch ? LG.speed : AUTO_MOVE.speed, Math.max(1.5, AUTO_MOVE.accel - wa), AUTO_MOVE.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0);
     if (d > 0 && !waiting && A.T > A.at - now + AUTO_MOVE.lost) {
       // the ball is out of reach: no carry (a long chase you cannot win is just motion; a glide still going eases out)
       diag.count('automove.outOfReach');
@@ -1437,7 +1442,7 @@ export class HumanShell {
     if (this.fade && this.fade.blink) this.fade.blink(AUTO_MOVE.blinkOut);
   }
 
-  // The point in play (AUTO_MOVE_HYBRID.long.shortAgain: at most one blink in it where the glide will do).
+  // The point in play (at most one blink in it).
   _pointNo(game) {
     return game.stats && game.stats.points !== undefined ? game.stats.points : game.version || 0;
   }

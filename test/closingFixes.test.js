@@ -243,6 +243,7 @@ test('3b. Auto-move hybrid: no blink under minBlink (a BLINK_REACH-shortened one
   const A = shell._auto;
   const go = (hx, hz, sx, sz, at, ver) => {
     shell._autoStop();
+    A.blinkPt = -1; // (9 of 10 pass: each a point of its own: a blink is spent once a point)
     game.landing.hitAt = 9.8; // (audit pass: no blink within AUTO_MOVE_HYBRID.after s of the contact)
     Object.assign(A, { version: ver, at, sx, sz });
     shell.rig.position.set(hx, 0, hz);
@@ -297,7 +298,7 @@ const memoryStorage = (init = {}) => {
 };
 
 test('4. Assisted\'s changes are told once: settings version 8 sets assistNotice for a stored Assisted (only); the notice is notice-class and names a real path (B / Y › Auto-move on Assisted)', async () => {
-  assert.equal(SETTINGS_VERSION, 9); // (feel pass: version 9, the Automatic two-handed grip)
+  assert.equal(SETTINGS_VERSION, 10); // (feel pass: version 9, the Automatic two-handed grip; 9 of 10 pass: 10, Serve help on)
   const v7 = (o) => memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 7, ...o }) });
   assert.equal(loadSettings({ storage: v7({ assist: 'full' }), search: '' }).assistNotice, true, 'a stored Assisted');
   assert.equal(loadSettings({ storage: v7({ assist: 'easy' }), search: '' }).assistNotice, false);
@@ -375,7 +376,6 @@ test('6. the CPU follows an approach in only behind a shot that lands deep or wi
   // in play: some approaches called off, and the net base is moved toward the striker's side
   let stays = 0;
   let rushes = 0;
-  const st = new HeadlessMatch({ near: { skill: 'legend' }, far: { skill: 'legend' }, surface: 'hard', seed: 5 });
   const fin = AIPlayer.prototype._finishOwnShot;
   AIPlayer.prototype._finishOwnShot = function () {
     const was = this._netRush && this._approachShot;
@@ -386,11 +386,12 @@ test('6. the CPU follows an approach in only behind a shot that lands deep or wi
     }
   };
   try {
-    st.play(120);
+    // (9 of 10 pass: three matches, was seed 5 alone, whose 11 followed in were, with one other, the most of eight: 4 to 11 a match, 8.6 on average then)
+    for (const seed of [5, 6, 7]) new HeadlessMatch({ near: { skill: 'legend' }, far: { skill: 'legend' }, surface: 'hard', seed }).play(120);
   } finally {
     AIPlayer.prototype._finishOwnShot = fin;
   }
-  assert.ok(rushes > 10 && stays > 3, `approaches followed in ${rushes}, called off ${stays}`);
+  assert.ok(rushes > 20 && stays > 9, `approaches followed in ${rushes}, called off ${stays}`);
   a._netRush = true;
   a._oppContact.set(3, 0, 11);
   a._computeBase(0);

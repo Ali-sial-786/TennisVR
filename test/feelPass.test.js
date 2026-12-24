@@ -72,7 +72,7 @@ test('2. Light: the coach grows its aim help for a player who misses, its own ag
   assert.equal(after(true), JSON.stringify(ASSIST.light), 'a player who lands it: Light as it is');
   const g = new TennisGame({ seed: 1, nearPlayer: 'human', assist: 'off' });
   assert.equal(g.coachActive, false);
-  // (points won against the Beginner: 5 % and 8 % before)
+  // (points won against the Beginner: 5 % and 8 % before; 9 of 10 pass: the novice was meant to win more, 23 -> 34-39 %)
   const won = (name) => {
     let w = 0;
     let n = 0;
@@ -85,7 +85,7 @@ test('2. Light: the coach grows its aim help for a player who misses, its own ag
   };
   const novice = won('novice');
   const able = won('able first-timer');
-  assert.ok(novice >= 0.14 && novice <= 0.32, `novice ${novice.toFixed(2)}`);
+  assert.ok(novice >= 0.28 && novice <= 0.45, `novice ${novice.toFixed(2)}`);
   assert.ok(able >= 0.3 && able <= 0.5, `able first-timer ${able.toFixed(2)}`);
   // (the return's bigger zone must let go of a good player: it once cost this one 30 points in 100)
   const skilled = won('skilled (person)');

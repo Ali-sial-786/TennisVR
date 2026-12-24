@@ -25,7 +25,7 @@ and its sound wait for *Watch the exhibition*: the panel covers the view.
   quicker; swing when the ball lights up; you aim, and a smaller swing zone
   grows if you miss; a player who had chosen Assisted before is told so once),
   **Light** (a bigger ball and a little aim help)
-  and **Simulation** (real physics; only the *Toss assist* and, if you turn it on, the *Serve help* help). B / Y ›
+  and **Simulation** (real physics; only the *Toss assist* and *Serve help*, on until you turn them off, help). B / Y ›
   Play style.
 - *Modes*: a match against one of four CPU opponents (Beginner · Pemberton,
   a friendly hitting partner; Club · Adeyemi, steady; Pro · Moretti, pace,
@@ -410,8 +410,7 @@ the lesson starts again.
 "Deuce · deciding point", "4–3 · tiebreak", at a new game "You 3–2
 Pemberton" over "Pemberton to serve", with "Break point", "Set point" or
 "Match point" when it is one): the boards are under 1° from the baseline
-and the umpire's voice may be off or, on a Quest Browser without a speech
-voice, only beeps. It is painted before the serve and fades at the toss
+and the umpire's voice may be off. It is painted before the serve and fades at the toss
 like every caption.
 
 **When something goes wrong.** The first error in the headset shows
@@ -569,11 +568,13 @@ important first:
 8. **Haptics.** The contact strength, the toss tick and the double tick for
    a point won.
 9. **Sound.** Sound starts on the Enter VR click or the first trigger press.
-   All of it is synthesised and has only been judged by analysis, never by
-   ear: listen for whether the hit "pop", the bounces per surface and the
-   crowd sound natural. If the Quest Browser has no local English speech
-   voice, the umpire uses non-speech cues (a line-call beep, a microphone
-   click, a game/set chime) along with the on-screen callouts.
+   All of it but the umpire's calls is synthesised as you load it, and has
+   only been judged by analysis, never by ear: listen for whether the hit
+   "pop", the bounces per surface and the crowd sound natural, whether the
+   level is right (a rally is mixed at about -24 LUFS at the default volume),
+   and whether the umpire's calls are clear (a recorded synthetic voice over
+   the arena's loudspeakers, judged only by a speech recogniser). A call the
+   recording does not have is the browser's speech voice, or a chime.
 10. **Far-away flicker.** Look for flicker on distant stand details (the near
    plane is 3 cm in the headset so a racket brought to your face doesn't
    clip). The court itself can't flicker.
@@ -1151,3 +1152,13 @@ emulator renders with software GL at a few frames a second, so the game runs
 in slow motion), how Quest's lenses and asymmetric per-eye views differ from
 the emulator's symmetric ones, and anything you feel: racket alignment, toss
 timing, comfort, haptic strength, sound.
+
+## Credits
+
+The umpire's calls (`src/audio/umpire.ogg`, made by `tools/umpire-voice.py`)
+are spoken by [Flite](http://cmuflite.org)'s `awb` voice, built from the CMU
+ARCTIC databases: Copyright (c) Carnegie Mellon University, Language
+Technologies Institute. Flite and its voices may be used and distributed
+without restriction, free of charge, with this notice kept; they come without
+any warranty. The calls have been filtered to sound like a stadium's
+loudspeakers.

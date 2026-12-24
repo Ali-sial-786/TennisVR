@@ -638,7 +638,7 @@ test('6. Easy\'s challenge prompt says HOLD; the offer leaves time to hold', asy
 
 test('7. Auto-move: the blink for new players; a stored "auto" (the old default) moves to it once, with the notice; a real choice stays', () => {
   assert.equal(DEFAULT_SETTINGS.autoMove, 'autoBlink');
-  assert.equal(SETTINGS_VERSION, 9); // (closing fixes: 8, Assisted's notice; feel pass: 9, the Automatic two-handed grip)
+  assert.equal(SETTINGS_VERSION, 10); // (closing fixes: 8, Assisted's notice; feel pass: 9, the Automatic two-handed grip; 9 of 10 pass: 10, Serve help on)
   const fresh = loadSettings({ storage: memoryStorage(), search: '' });
   assert.deepEqual([fresh.autoMove, fresh.blinkNotice, fresh.handChosen], ['autoBlink', false, false]);
   const v6 = (o) => memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 6, ...o }) });

@@ -77,68 +77,68 @@ export const CLIPS = Object.freeze({
   g6_2: [99.494, 1.574], // six games to two
   g6_5: [101.149, 1.671], // six games to five
   g7_6: [102.900, 2.253], // seven games to six
-  t2_0: [105.233, 1.181], // two love
-  t3_0: [106.494, 0.932], // three love
-  t3_3: [107.506, 1.276], // three points all
-  t4_2: [108.862, 1.268], // four two
-  t5_0: [110.210, 1.130], // five love
-  t5_3: [111.420, 1.091], // five three
-  t6_0: [112.591, 1.610], // six love
-  t6_3: [114.281, 1.316], // six three
-  t6_6: [115.677, 0.897], // six all
-  t8_7: [116.654, 1.134], // eight seven
-  t9_9: [117.869, 0.823], // nine all
-  t11_10: [118.772, 1.159], // eleven ten
-  t12_12: [120.010, 1.512], // twelve points all
-  p03: [121.602, 1.202], // love forty
-  p12: [122.885, 1.289], // fifteen thirty
-  p21: [124.254, 1.421], // thirty fifteen
-  p30: [125.754, 1.081], // forty love
-  deuce: [126.916, 0.856], // deuce
-  gameYou: [127.852, 0.845], // game to you
-  let1: [128.777, 1.909], // let first service
-  toYou: [130.766, 0.536], // to you
-  game_pemberton: [131.382, 1.362], // game pemberton
-  lead_pemberton: [132.824, 1.534], // pemberton leads
-  game_adeyemi: [134.438, 1.219], // game adeyemi
-  lead_adeyemi: [135.737, 1.644], // adeyemi leads
-  game_moretti: [137.461, 1.307], // game moretti
-  lead_moretti: [138.848, 1.483], // moretti leads
-  game_sandoval: [140.411, 1.698], // game sandoval
-  lead_sandoval: [142.188, 1.563], // sandoval leads
-  g2_0: [143.832, 1.271], // two games to love
-  g3_0: [145.183, 1.409], // three games to love
-  g3_3: [146.672, 1.225], // three games all
-  g4_2: [147.977, 1.528], // four games to two
-  g5_0: [149.585, 1.599], // five games to love
-  g5_3: [151.264, 1.613], // five games to three
-  g6_0: [152.957, 1.943], // six games to love
-  g6_3: [154.980, 1.615], // six games to three
-  g6_6: [156.675, 1.309], // six games all
-  t1_0: [158.064, 1.052], // one love
-  t2_1: [159.197, 0.869], // two one
-  t3_1: [160.145, 0.644], // three one
-  t4_0: [160.869, 1.390], // four love
-  t4_3: [162.340, 1.138], // four three
-  t5_1: [163.557, 0.838], // five one
-  t5_4: [164.476, 1.303], // five four
-  t6_1: [165.859, 1.424], // six one
-  t6_4: [167.363, 1.488], // six four
-  t7_6: [168.931, 1.262], // seven six
-  t8_8: [170.273, 0.778], // eight all
-  t10_9: [171.131, 0.975], // ten nine
-  t11_11: [172.186, 0.893], // eleven all
-  n_opponent: [173.160, 0.888], // opponent
-  adv_opponent: [174.128, 1.764], // advantage opponent
-  game_opponent: [175.971, 1.254], // game opponent
-  set_opponent: [177.305, 1.763], // game and set opponent
-  match_opponent: [179.148, 2.703], // game set and match opponent
-  lead_opponent: [181.932, 1.114], // opponent leads
+  t2_0: [105.233, 0.915], // two zero
+  t3_0: [106.228, 0.872], // three zero
+  t3_3: [107.180, 1.276], // three points all
+  t4_2: [108.536, 1.268], // four two
+  t5_0: [109.884, 1.157], // five zero
+  t5_3: [111.121, 1.091], // five three
+  t6_0: [112.293, 1.333], // six zero
+  t6_3: [113.706, 1.316], // six three
+  t6_6: [115.102, 0.897], // six all
+  t8_7: [116.079, 1.134], // eight seven
+  t9_9: [117.293, 0.823], // nine all
+  t11_10: [118.196, 1.159], // eleven ten
+  t12_12: [119.435, 1.512], // twelve points all
+  p03: [121.027, 1.202], // love forty
+  p12: [122.309, 1.289], // fifteen thirty
+  p21: [123.678, 1.421], // thirty fifteen
+  p30: [125.179, 1.081], // forty love
+  deuce: [126.340, 0.856], // deuce
+  gameYou: [127.276, 0.845], // game to you
+  let1: [128.201, 1.909], // let first service
+  toYou: [130.191, 0.536], // to you
+  game_pemberton: [130.806, 1.362], // game pemberton
+  lead_pemberton: [132.248, 1.534], // pemberton leads
+  game_adeyemi: [133.863, 1.219], // game adeyemi
+  lead_adeyemi: [135.161, 1.644], // adeyemi leads
+  game_moretti: [136.886, 1.307], // game moretti
+  lead_moretti: [138.272, 1.483], // moretti leads
+  game_sandoval: [139.835, 1.698], // game sandoval
+  lead_sandoval: [141.613, 1.563], // sandoval leads
+  g2_0: [143.256, 1.271], // two games to love
+  g3_0: [144.607, 1.409], // three games to love
+  g3_3: [146.096, 1.225], // three games all
+  g4_2: [147.401, 1.528], // four games to two
+  g5_0: [149.009, 1.599], // five games to love
+  g5_3: [150.689, 1.613], // five games to three
+  g6_0: [152.381, 1.943], // six games to love
+  g6_3: [154.405, 1.615], // six games to three
+  g6_6: [156.100, 1.309], // six games all
+  t1_0: [157.489, 0.991], // one zero
+  t2_1: [158.559, 0.869], // two one
+  t3_1: [159.508, 0.644], // three one
+  t4_0: [160.232, 1.181], // four zero
+  t4_3: [161.493, 1.138], // four three
+  t5_1: [162.711, 0.838], // five one
+  t5_4: [163.629, 1.303], // five four
+  t6_1: [165.012, 1.424], // six one
+  t6_4: [166.516, 1.488], // six four
+  t7_6: [168.084, 1.262], // seven six
+  t8_8: [169.426, 0.778], // eight all
+  t10_9: [170.284, 0.975], // ten nine
+  t11_11: [171.339, 0.893], // eleven all
+  n_opponent: [172.313, 0.888], // opponent
+  adv_opponent: [173.281, 1.764], // advantage opponent
+  game_opponent: [175.125, 1.254], // game opponent
+  set_opponent: [176.459, 1.763], // game and set opponent
+  match_opponent: [178.302, 2.703], // game set and match opponent
+  lead_opponent: [181.085, 1.114], // opponent leads
 });
 // </clips>
 
 const POINT = Object.freeze({ love: 0, fifteen: 1, thirty: 2, forty: 3 });
-const NUMBER = Object.freeze({ love: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 });
+const NUMBER = Object.freeze({ love: 0, zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 });
 const NAMES = Object.freeze(['pemberton', 'adeyemi', 'moretti', 'sandoval']);
 const nameOf = (s) => (NAMES.includes(s) ? s : 'opponent');
 const games = (hi, lo) => `g${NUMBER[hi]}_${NUMBER[lo]}`;

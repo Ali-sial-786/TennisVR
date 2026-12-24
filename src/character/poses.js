@@ -167,14 +167,16 @@ export function athleticPose(p, ctx) {
   const run = ctx.runBlend;
   const idle = (ctx.idle || 0) * (1 - run);
   // (ready: knees well bent, weight forward over the balls of the feet)
-  const height = DIM.pelvisHeight - (0.125 + (0.065 - 0.125) * run) - ctx.crouch + ctx.bob;
+  // (waiting with nothing to watch yet: nearly upright, ctx.easy)
+  const easy = ctx.easy * (1 - run);
+  const height = DIM.pelvisHeight - (0.125 + (0.065 - 0.125) * run) + 0.093 * easy - ctx.crouch + ctx.bob;
   // waiting: the weight goes from leg to leg (the hip drops on the free
   // side, the trunk stays upright) and every few seconds a few small
   // bounces on the toes
   const sway = ctx.sway * idle;
   const bounce = 0.004 * Math.sin(ctx.time * 7.5) * (1 - run) * (1 - ctx.shuffleBlend) * (1 - idle) + 0.016 * ctx.bounce * idle;
   ARGS[0] = height + bounce - 0.006 * Math.abs(sway);
-  ARGS[1] = (20 + (11 - 20) * run) * DEG + ctx.leanPitch;
+  ARGS[1] = (20 + (11 - 20) * run - 13 * easy) * DEG + ctx.leanPitch;
   ARGS[2] = ctx.hipYaw + 0.05 * sway;
   ARGS[3] = -0.65 * ctx.hipYaw - 0.03 * sway;
   trunkA(p);
@@ -251,17 +253,22 @@ export function relaxedPose(p, ctx, walking) {
   trunkA(p);
   p.pelvis.x = walking ? 0 : 0.025 * sway;
   p.pelvisBend = walking ? 0 : -0.02 * sway;
+  // (arms that swing from the shoulder, the elbow giving as the hand comes
+  // forward, the shoulders against the hips: they hung, round 4's audit)
   const sw = walking ? ctx.armSwing : 0;
+  p.chestYaw += 0.1 * sw;
+  const swF = sw > 0 ? sw : 0;
+  const osF = sw < 0 ? -sw : 0;
   // hand beside the thigh, racket pointing forward and down
   shoulderOf(p, 1, _sh);
   chestFrame(p, _cp, _cq);
   const rp = p.racketPos;
   rp.x = 0.07;
-  rp.y = -0.58;
-  rp.z = 0.04 + 0.16 * sw;
+  rp.y = -0.58 + 0.1 * swF;
+  rp.z = 0.05 + 0.25 * sw;
   rp.applyQuaternion(_cq).add(_sh);
   _a.x = 0.05;
-  _a.y = -0.55 + 0.25 * sw;
+  _a.y = -0.55 + 0.35 * sw;
   _a.z = 0.83;
   _a.applyQuaternion(_cq);
   _b.set(1, 0, 0).applyQuaternion(_cq);
@@ -273,12 +280,12 @@ export function relaxedPose(p, ctx, walking) {
   const os = -sw;
   const oh = p.offHandPos;
   oh.x = -0.06;
-  oh.y = -0.6;
-  oh.z = 0.06 + 0.15 * os;
+  oh.y = -0.6 + 0.13 * osF;
+  oh.z = 0.05 + 0.27 * os;
   oh.applyQuaternion(_cq).add(_sh);
   _a.x = 0;
   _a.y = -1;
-  _a.z = 0.15 * os;
+  _a.z = 0.15 * os + 0.5 * osF;
   _b.set(1, 0, 0.1);
   quatFromYZ(_a, _b, p.offHandQuat);
   p.offPole.set(-0.2, -0.3, -1);

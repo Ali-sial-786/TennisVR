@@ -55,7 +55,7 @@
 //   umpire cues -> umpire -> chair panner ─────────(+ room)────────┤
 //   room: ConvolverNode (1.3 s stadium IR) ────────────────────────┤
 //   master (volume) -> limiter (compressor, makeup compensated) -> ceiling
-//   (soft clip, never above -1.4 dBFS) -> destination
+//   (soft clip, never above -1.7 dBFS) -> destination
 // Effects, crowd and umpire each have a level (the Sound mix settings).
 //
 // The umpire (9 of 10 pass) is a recorded one on the arena's loudspeakers: umpire.ogg, 350 KB, fetched and decoded a
@@ -160,12 +160,15 @@ export const OWN_VOICE = Object.freeze({ gain: 1 });
 
 // Bus levels, set from offline renders of scripted scenes with a K-weighted, gated meter (BS.1770) at the
 // default volume, 0.8 (the last audit: a rally was at -35 LUFS, far under what other apps play at):
-//   a rally -24 LUFS (was -35), a whole stretch of play with its applause -21 (-27), applause -21 (-25), the big
-//   one -17 (-20.5), the murmur -29 (-42), hushed -37 (HUSH.level); own hits 10 .. 40 m/s rise by 9 dB (10).
-//   True peak at most -1.3 dBTP. The hits and bounces got it from their density (synth.js dense), not the limiter.
-const LEVEL = { sfx: 1.45, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.35, murmur: 0.6, pa: 0.32, paSend: 0.55, ui: 0.8 };
+//   a rally -24.5 LUFS (was -35), a whole stretch of play with its applause -22.5 (-27), applause -21 (-25), the big
+//   one -17 (-20.5), the murmur -29 (-42), hushed -37 (HUSH.level); own hits rise by 9 dB from 10 to 30 m/s, level from there
+//   (more sfx only flattens them).
+//   True peak at most -1.2 dBTP. The hits and bounces got it from their density (synth.js dense), not the limiter.
+const LEVEL = { sfx: 1.55, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.14, murmur: 0.6, pa: 0.32, paSend: 0.55, ui: 0.8 };
 // The recorded umpire's calls: their level, the slap off the far stand (s later, share), when they load (ms after the start).
-export const UMPIRE_CLIP = Object.freeze({ gain: 1, slapAt: 0.085, slap: 0.15, loadAfter: 1500 });
+// In the finished mix (the crowd's murmur under them, the room's share LEVEL.umpireSend: more of it blurs them) they
+// stand at -19 LUFS, and a recogniser hears the 15 whole calls tried right (with more of the room: 9).
+export const UMPIRE_CLIP = Object.freeze({ gain: 1, slapAt: 0.085, slap: 0.07, loadAfter: 1500 });
 // (closing pass) the PA bed under the umpire's calls (paCue): from the roof's
 // speakers over the umpire's side, equal-power (no distance loss), its tail
 // the venue's convolution (LEVEL.paSend into the room); PA_BED.gain on it.
@@ -1147,8 +1150,7 @@ export class GameAudio {
     if (spoken) {
       this._sayGen++; // (an older spoken call's end is not this one's)
       this.speech.cancel();
-      if (kind !== 'line') this.paCue(after);
-      this._duck(after, clipsSeconds(parts));
+      this._duck(after, clipsSeconds(parts)); // (no PA bed under it: it is on the PA itself, and the bed's tail hid its first word)
       return;
     }
     if (after <= 0) {

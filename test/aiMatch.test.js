@@ -147,7 +147,15 @@ test('serving: first-serve %, double faults, aces, hold rate', () => {
   assert.ok(S('club').dfPct < 0.12, `club double faults ${S('club').dfPct}`);
   assert.ok(S('pro').dfPct < 0.06, `pro double faults ${S('pro').dfPct}`);
   assert.ok(S('rookie').acePct < 0.04, `rookie aces ${S('rookie').acePct}`);
-  inBand(S('legend').acePct, 0.05, 0.15, 'legend aces per serve');
+  // (9 of 10 pass: over three matches, 220 points of the pairing above and of seeds 104 and 204: one alone runs from 4 to
+  // 9 % with the random stream, which moved when the CPU's slices kept their backspin; 8 matches: 7.6 %, 6.5 % before)
+  const aces = [S('legend').acePct];
+  for (const seed of [104, 204]) {
+    const m = new HeadlessMatch({ near: { skill: 'legend' }, far: { skill: 'legend' }, surface: 'hard', seed });
+    m.play(220);
+    aces.push(summarize(m.stats).acePct);
+  }
+  inBand(aces.reduce((a, b) => a + b, 0) / aces.length, 0.05, 0.15, 'legend aces per serve');
   inBand(S('pro').serverWon, 0.55, 0.75, 'pro server wins');
   inBand(S('legend').firstSpeed, 168, 205, 'legend first-serve km/h');
   inBand(S('club').firstSpeed, 128, 160, 'club first-serve km/h');

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { installFakeDom, fakeCanvas } from './helpers/fakeDom.js';
 import { TennisGame } from '../src/game/game.js';
-import { HumanShell, EASY_REACH, EASY_LOST, BLINK_REACH, OWN_LEGS, AUTO_MOVE, RECOVER } from '../src/game/humanShell.js';
+import { HumanShell, EASY_REACH, EASY_LOST, BLINK_REACH, OWN_LEGS, AUTO_MOVE, AUTO_MOVE_HYBRID, RECOVER } from '../src/game/humanShell.js';
 import { Warmup } from '../src/ui/tutorial.js';
 import { ASSIST, easyVs, assistShot, makeAssistOut } from '../src/game/assist.js';
 import { EASY_OPPONENT, resolveProfile } from '../src/ai/profiles.js';
@@ -55,7 +55,7 @@ test('1. Auto-move against Club and up on Easy: a rally ball is reached as a per
   assert.equal(EASY_REACH.rookie, undefined, 'never the Beginner');
 });
 
-test('1c. no blink for a ball you are beaten by: past EASY_LOST you are not moved; within it you are; on Assisted as before', () => {
+test('1c. no blink for a ball you are beaten by: past EASY_LOST you are not moved; within it you are; on Assisted (9 of 10 pass) no further than blinkMax, past letGo more not at all', () => {
   const go = (sx, assist = 'easy') => {
     const shell = new HumanShell(new THREE.Group(), { settings: { autoMove: 'autoBlink' }, fade: new FadeScreen(null) });
     const g = new TennisGame({ seed: 3, nearPlayer: 'human', assist, mode: 'match', difficulty: 'club' });
@@ -76,7 +76,11 @@ test('1c. no blink for a ball you are beaten by: past EASY_LOST you are not move
   assert.equal(near.mode, 'blink');
   assert.ok(Math.abs(near.d - (can - AUTO_MOVE.slack)) < 0.01, `as far as you run: ${near.d.toFixed(2)} m`);
   assert.deepEqual(go(can + EASY_LOST + 0.1), { mode: 'none', d: 0 });
-  assert.equal(go(can + EASY_LOST + 0.1, 'full').mode, 'blink');
+  const H = AUTO_MOVE_HYBRID;
+  const full = go(AUTO_MOVE.slack + H.blinkMax + H.letGo - 0.1, 'full');
+  assert.equal(full.mode, 'blink');
+  assert.ok(Math.abs(full.d - H.blinkMax) < 1e-9);
+  assert.equal(go(AUTO_MOVE.slack + H.blinkMax + H.letGo + 0.1, 'full').mode, 'none');
 });
 
 test('1b. your own legs are learned a ball at a time, and forgotten', () => {

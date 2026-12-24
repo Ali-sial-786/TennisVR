@@ -277,7 +277,7 @@ const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
 const SLIDE_IN = 0.12;
 const SLIDE_OUT = 0.25;
 const SLIDE_MIN = 0.3;
-const BRAKE_DIP = 0.06; // m the hips sink as a run is checked
+const BRAKE_DIP = 0.09; // m the hips sink as a run is checked
 const FIX_FROM = 0.32; // s before the hit the lean out to it starts (reachFixup)
 const FIX_ACC = 110; // rad/s^2: most each of the spine's two joints picks up speed for it
 const FIX_BACK = 14; // 1/s: it goes again after the hit
@@ -624,6 +624,7 @@ export class PlayerBody {
     const B = this.base;
     B.strokeOn = this.strokeOn;
     B.closing = (this.strokeOn ? L.tau > 0 : this.relT >= 0) && L.def !== null && !L.def.isJump;
+    B.strokeT = this.strokeOn && L.def !== null ? (L.def.isJump && s.t < 0.42 ? -9 : s.t) : 9;
     B.slideW = this.slideW;
     B.slideOn = this.slideOn;
     B.ballInHand = !!pose.ballInHand;
@@ -638,9 +639,11 @@ export class PlayerBody {
     B.dt = dt;
     B.update(pose, f, this.stepper);
     this.req.copyFrom(B.req);
+    this.req.follow = B.run > B.check ? B.run : B.check;
     let target = B.params;
     L.slide = this.slideW;
     L.acc.copy(B.acc);
+    L.check = B.check;
     if (this.strokeOn) {
       L.dt = dt;
       L.handTurn = this.solver.psi[0];
@@ -685,6 +688,7 @@ export class PlayerBody {
       // backhand, see StrokeLayer.run. The jumping strokes keep their own
       // footwork (scripted take-off and landing).
       let own = 1 - L.footRun;
+      this.req.follow *= 1 - this.strokeW * own;
       if (B.pushT >= 0 && !L.def.isJump && (L.tau > 0.12 || !this.strokeOn)) own *= 1 - B.pushK;
       N[2] = this.strokeW * own;
       this.req.blendN(L.req);

@@ -44,6 +44,8 @@
 //           plays a slower ball nearer to you, the Beginner misses more
 //           (profiles.js RELIEF, aiPlayer.js setRelief). Its legs, reach and
 //           judgement never change. Not in a tournament; never stored.
+//           (9 of 10 pass) The other way too where a third and fourth number are given (`relief.full.club`): 0 at the
+//           third, -1 a `span` (the fourth) above it: the opponent digs in, surer and a little quicker.
 //   step    (9 of 10 pass) on Easy against the Beginner, the other way: 0 .. 1 of the way to Club (profiles.js
 //           STEP_UP, aiPlayer.js setStep) for a player who wins nearly every point, so it stays a match without
 //           another opponent chosen. After a point, over the last `step.n` of them (from `step.min`): a won one with `up`

@@ -60,7 +60,7 @@ function gaitTimingBuf(out) {
     u = (speed - 1.7) / (2.3 - 1.7);
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     const jog = u * u * (3 - 2 * u);
-    a = 0.62 + 0.56 * speed;
+    a = 0.56 + 0.5 * speed; // (fourth audit's list: 10 % shorter than it was)
     const Lw = a + (0.55 + 0.42 * speed - a) * jog;
     L = L + (Lw - L) * walk;
     const dw = 0.62 + (0.46 - 0.62) * jog;
@@ -181,6 +181,21 @@ const REACH_STEP = 0.56;
 // m/s kicks up a puff of clay (PlayerBody.onSlide).
 export const SLIDE_FOOT = Object.freeze({ lead: 0.42, trail: 0.36, side: 0.1, step: 0.16, height: 0.045, drift: 0.7, dragIn: 0.08, settle: 0.12, leadOut: 0.9, trailTurn: 0.2, trailHeel: 0.55, drop: 0.14, maxStance: 1.05, puffV: 1.2 });
 
+// Checking a run on a hard court or grass (blind audit, round 4: both feet
+// trailed half a metre behind a body that was stopping). The game's stop is
+// seen from its braking (`dec` m/s^2: none, full) and before a hit on the run
+// from the clock: the brain always brakes after one, so the steps from `ahead`
+// s before it are already checking steps. A fast body (`from` m/s: none, full)
+// then takes short, quick, low steps: the foot on the side it is going to
+// lands `lead` m ahead of the hips along the way, the other `under` them (going
+// forward both ahead), `side` m off the line; planted over `window` m of travel,
+// `swing` s in the air. With `last` m to go they leave the gait's beat (`quick`
+// s each) until a foot is planted ahead of the hips by the rest of the stop
+// and `spare` m more: the last, wide stance, the other foot `trail` m behind. The steps of the last `sync` s before a hit are up to `beat` longer or
+// shorter, to have the outside foot down `early` s before it. Hips: `square` of their turn into the run goes
+// (they sink: PlayerBody BRAKE_DIP); trunk back `back` rad.
+export const CHECK = Object.freeze({ dec: [2, 5], from: [1.8, 3], ahead: 0.24, lead: 0.44, under: 0.2, side: 0.17, window: 0.4, swing: 0.16, cycle: 0.23, spare: 0.1, last: 0.62, quick: 0.13, sync: 0.8, early: 0.03, beat: 0.22, trail: 0.24, height: 0.07, square: 0.7, back: 0.16 });
+
 // The slide stance (body space) for a body travelling along the body-space
 // unit direction (dx, dz), the front foot `lead` (0 the hitting side's), in
 // FootRequest r. (Called on the slide's frames only.)
@@ -248,6 +263,7 @@ export class FootRequest {
     this.tol = 0.09;
     this.maxStance = MAX_STANCE;
     this.hip = new THREE.Vector3(); // body-space pelvis (x, z) the layers put the body at
+    this.follow = 0; // 0..1 running: the feet land where the hips go, lunge and all, not the root
   }
   copyFrom(r) {
     for (let i = 0; i < 2; i++) {
@@ -344,6 +360,18 @@ export class Stepper {
     this.speedUp = 0; // m/s^2: ... and its picking up speed
     this.push = false; // the legs are throwing the body up: a foot left behind does not hold it down (the owner, every frame)
     this.quick = 1; // ... its steps are this much lower
+    // checking a run (CHECK; BaseLayer sets these every frame)
+    this.check = 0; // 0..1
+    this.checkStep = 0; // 0..1 ... with the short quick steps of it (none before the hit: a full stride onto the outside foot)
+    this.checkOut = 0; // the outside foot
+    this.checkLat = 0; // 0..1 how much sideways the body goes
+    this.plantIn = -1; // s until the outside foot is to be down (a hit on the run; < 0: none)
+    this.holding = false; // the last stance of a stop: the feet stay
+    this.stopping = false; // the last steps to it
+    this.left = 9; // m the hips still go then
+    this.dec = 0; // m/s^2: the braking, hardly smoothed
+    this.hipP = new THREE.Vector3(); // req.hip last frame, and its speed (body space)
+    this.hipV = new THREE.Vector3();
     this.aim = -1; // s to a take-off a running foot is to be under the hips for (the owner; < 0: none)
   }
 
@@ -538,11 +566,24 @@ export class Stepper {
       const dec = (this.prevSpeed - speed) / dt;
       const up = dec < 0 ? (dec < -15 ? 15 : -dec) : 0;
       this.speedUp += (up - this.speedUp) * (1 - Math.exp(-20 * dt));
+      this.dec += ((dec > 0 ? (dec > 20 ? 20 : dec) : 0) - this.dec) * (1 - Math.exp(-40 * dt));
+      // (a jump of the hips - a stroke begins - is no speed)
+      let hx = (req.hip.x - this.hipP.x) / dt;
+      let hz = (req.hip.z - this.hipP.z) / dt;
+      hx = hx < -1.5 ? -1.5 : hx > 1.5 ? 1.5 : hx;
+      hz = hz < -1.5 ? -1.5 : hz > 1.5 ? 1.5 : hz;
+      this.hipV.x += (hx - this.hipV.x) * (1 - Math.exp(-20 * dt));
+      this.hipV.z += (hz - this.hipV.z) * (1 - Math.exp(-20 * dt));
       this.brake += ((dec > 0 ? (dec > 20 ? 20 : dec) : 0) - this.brake) * (1 - Math.exp(-14 * dt));
     }
     this.prevSpeed = speed;
+    this.hipP.copy(req.hip);
     const g = req.gait;
     this.maxStance = req.maxStance;
+    const ck = this.check;
+    this.holding = false;
+    this.stopping = false;
+    if (ck > 0.01) this.checkGait(root, req);
     let bob = 0;
     let stepping = false;
     // --- clay slide: where the body went this frame (the sliding feet go
@@ -596,14 +637,15 @@ export class Stepper {
     // --- walking / running: a distance-driven gait phase keeps the two feet
     // exactly half a cycle apart; slow adjustments use the step triggers.
     const forced = this.feet[0].forced || this.feet[1].forced;
-    const usePhase = !sliding && !this.feet[0].sliding && !this.feet[1].sliding && speed > (this.lead >= 0 ? PUSH.phase : this.phaseOn ? 0.55 : 0.75) && req.auto >= 0.5 && !forced;
+    const usePhase = !sliding && !this.stopping && !this.feet[0].sliding && !this.feet[1].sliding && speed > (this.lead >= 0 ? PUSH.phase : this.phaseOn ? 0.55 : 0.75) && req.auto >= 0.5 && !forced;
     if (usePhase && !this.phaseOn) this.syncPhase(root, req);
     this.phaseOn = usePhase;
     const aiming = this.aim >= 0;
     this.quick = aiming ? AIM.lift : 1;
     if (usePhase) {
       let cycle = g.stride / speed;
-      cycle = cycle < 0.3 ? 0.3 : cycle > 1.3 ? 1.3 : cycle;
+      const least = 0.3 + (CHECK.cycle - 0.3) * this.checkStep;
+      cycle = cycle < least ? least : cycle > 1.3 ? 1.3 : cycle;
       if (aiming) {
         // quick steps close to the court, timed to have a foot under the
         // hips `aim` seconds from now (a take-off)
@@ -614,6 +656,19 @@ export class Stepper {
         if (a < 0.02) a += a < -0.1 ? 0.5 : 0;
         cycle = a > 0.01 ? this.aim / a : 0.5;
         cycle = cycle < 0.22 ? 0.22 : cycle > 0.5 ? 0.5 : cycle;
+      }
+      else if (this.plantIn > 0.01) {
+        // the outside foot comes down with the hit: longer or shorter steps
+        // until then
+        let sh = req.shuffle * 1.4;
+        sh = sh < 0 ? 0 : sh > 1 ? 1 : sh;
+        let a = 2 - this.phase - (this.checkOut === this.leadFoot ? 0 : 0.5 - 0.2 * sh);
+        a -= Math.floor(a);
+        const n = this.plantIn / cycle;
+        a += n - a > 0.5 ? Math.round(n - a) : 0;
+        const c = a > 0.02 ? this.plantIn / a : cycle;
+        const m = CHECK.beat;
+        cycle = c < cycle * (1 - m) ? cycle * (1 - m) : c > cycle * (1 + m) ? cycle * (1 + m) : c;
       }
       this.phase = (this.phase + dt / cycle) % 1;
       this.updateLead(root, req);
@@ -659,6 +714,17 @@ export class Stepper {
       const f = this.feet[i];
       if (!f.swinging) continue;
       stepping = true;
+      if (this.checkStep > 0.3 && !f.forced && !f.slideStep && f.t < 0.9) {
+        // checking a run: the foot is given the time to get there (hurried,
+        // it came down behind the hips)
+        const dx = f.to.x - f.cur.x;
+        const dz = f.to.z - f.cur.z;
+        const need = Math.sqrt(dx * dx + dz * dz) / (2 + 1.7 * speed) / (1 - f.t);
+        if (f.dur < need) {
+          f.own = true;
+          f.dur = need > 0.36 ? 0.36 : need;
+        }
+      }
       if (!usePhase || f.forced || f.own) {
         // a step on its own clock that the gait wants down soon lands briskly
         let k = f.own && usePhase ? Math.max(1, 0.08 / Math.max(0.02, (1 - f.t) * f.dur)) : 1;
@@ -671,7 +737,11 @@ export class Stepper {
         // bounded speed (so the drawn foot never jumps when it changes)
         const remain = Math.max(0, 1 - f.t) * f.dur;
         _toPrev.copy(f.to);
-        root.bodyToWorld(req.rest[i], f.to);
+        const follow = f.slideStep ? 0 : req.follow;
+        _w.x = req.rest[i].x + follow * (req.hip.x + this.hipV.x * remain);
+        _w.y = 0;
+        _w.z = req.rest[i].z + follow * (req.hip.z + this.hipV.z * remain);
+        root.bodyToWorld(_w, f.to);
         // f.to.addScaledVector(vel, remain + lead / speed).setY(0)
         // (a slide step lands on its spot moving with the body: no lead)
         const ls = f.slideStep ? 0 : remain + (speed > 0.05 ? g.lead / speed : 0);
@@ -679,6 +749,23 @@ export class Stepper {
         const la = f.slideStep || this.speedUp <= 0 ? 0 : (0.5 * remain * (remain + 2 * (ls - remain)) * this.speedUp) / Math.max(0.5, speed);
         f.to.x += vel.x * (ls + la);
         f.to.z += vel.z * (ls + la);
+        if (ck > 0.01 && !f.slideStep && speed > 0.05) {
+          // checking the run: ahead of the hips, the braking counted in
+          const w = req.hip;
+          const out = i === this.checkOut;
+          const lat = this.checkLat;
+          let al = this.holding || (this.stopping && this.left < CHECK.lead && lat > 0.5) ? -CHECK.trail : CHECK.lead + (CHECK.under - CHECK.lead) * lat;
+          al = out ? CHECK.lead : g.lead + (al - g.lead) * this.checkStep;
+          let r = remain - (0.5 * this.dec * remain * remain) / speed;
+          r = r < 0 ? 0 : r;
+          _w.x = w.x + (i === 0 ? 1 : -1) * CHECK.side * (1 - lat) + this.hipV.x * remain;
+          _w.y = 0;
+          _w.z = w.z + this.hipV.z * remain;
+          root.bodyToWorld(_w, _d);
+          const k = r + al / speed;
+          f.to.x += (_d.x + vel.x * k - f.to.x) * ck;
+          f.to.z += (_d.z + vel.z * k - f.to.z) * ck;
+        }
         f.to.y = 0;
         root.dirBodyToWorld(req.restDir[i], f.toDir).y = 0;
         vNormalize(f.toDir);
@@ -690,7 +777,11 @@ export class Stepper {
           // (and holds still as the foot comes down on it: chased to the last
           // frame, the foot met the court at 10 m/s)
           const hold = aiming ? AIM.hold : TO_HOLD;
-          const lim = (2.5 + (aiming ? 3 : 1.5) * speed) * dt * (f.slideStep || remain > hold ? 1 : remain / hold);
+          // (early in the step the drawn foot has hardly set out for it: free
+          // to go where the stride wants it, or a runner's every step landed
+          // short, at the hips or behind them)
+          const near = f.t < 0.5 ? f.t * f.t * 4 : 1;
+          const lim = ((2.5 + (aiming ? 3 : 1.5) * speed) * dt * (f.slideStep || remain > hold ? 1 : remain / hold)) / (near < 0.02 ? 0.02 : near);
           _dTo.subVectors(f.to, _toPrev);
           const m = Math.sqrt(_dTo.x * _dTo.x + _dTo.y * _dTo.y + _dTo.z * _dTo.z);
           if (m > lim) {
@@ -941,8 +1032,13 @@ export class Stepper {
       f.curDir.copy(f.dir);
       const dl = Math.sqrt(_d.x * _d.x + _d.y * _d.y + _d.z * _d.z);
       if (f.caught && f.ground < CATCH) continue; // (taking the weight of a landing)
-      const emergency = dl > 0.5 || outOfReach || (crossed && f.ground > 0.08);
+      // (a foot well ahead of a running body is coming under it: not astray)
+      const ahead = speed > 1 && hx * vel.x + hz * vel.z > 0;
+      // (nor may the body run on past its braking leg: a quick step out again)
+      const past = this.checkStep > 0.3 && speed > 2.8 && !ahead && (i === this.checkOut || this.checkLat < 0.5);
+      const emergency = (dl > 0.5 && !ahead) || outOfReach || past || (crossed && f.ground > 0.08);
       if (usePhase && !emergency) continue;
+      if (this.stopping && !outOfReach) continue;
       if (this.lead >= 0 && i !== this.lead && !emergency && !this.feet[this.lead].swinging) continue; // (the outside leg pushes)
       if (req.auto < 0.5 && !emergency) {
         // locked: only a step when the body has left the foot well behind
@@ -1012,6 +1108,64 @@ export class Stepper {
     this.push = false;
   }
 
+  // Checking a run (CHECK): the gait's numbers, and whether the last stance
+  // is there.
+  checkGait(root, req) {
+    const k = this.checkStep;
+    const speed = this.speed;
+    const g = req.gait;
+    const v = speed < 1.2 ? 1.2 : speed;
+    const ts = CHECK.window / v;
+    let cyc = ts + CHECK.swing;
+    cyc = cyc < CHECK.cycle ? CHECK.cycle : cyc;
+    g.stride += (cyc * v - g.stride) * k;
+    g.duty += (ts / cyc - g.duty) * k;
+    g.swing += (CHECK.swing - g.swing) * k;
+    g.behind += (0.1 - g.behind) * k;
+    g.lead += (CHECK.lead - g.lead) * k;
+    req.stepHeight += (CHECK.height - req.stepHeight) * k;
+    this.stopping = false;
+    if (k < 0.4 || this.dec < 1.5 || speed < 0.05 || req.auto < 0.5 || this.slideOn || this.aim >= 0) return;
+    // the last steps, off the gait's beat: what is left of the stop
+    // (the hips', on their way back over the feet from a lunge)
+    const dec = this.dec < 4 ? 4 : this.dec;
+    root.dirBodyToWorld(this.hipV, _d);
+    const hv = (_d.x * root.velocity.x + _d.z * root.velocity.z) / speed;
+    let left = (speed * (0.5 * speed + hv)) / dec;
+    left = left < 0 ? 0 : left;
+    this.left = left;
+    if (left > CHECK.last) return;
+    if (this.feet[0].forced || this.feet[1].forced || this.feet[0].sliding || this.feet[1].sliding) return;
+    this.stopping = true;
+    root.bodyToWorld(req.hip, _w);
+    const vel = root.velocity;
+    // (sideways the outside foot brakes; going forward either does)
+    const any = this.checkLat < 0.5;
+    let rear = any ? 0 : this.checkOut;
+    let far = 9;
+    for (let i = 0; i < 2; i++) {
+      const f = this.feet[i];
+      if (f.swinging) continue;
+      const al = ((f.plant.x - _w.x) * vel.x + (f.plant.z - _w.z) * vel.z) / speed;
+      if ((any || i === this.checkOut) && al > left + CHECK.spare) this.holding = true;
+      if (any && al < far) {
+        far = al;
+        rear = i;
+      }
+    }
+    if (this.holding) return;
+    const f = this.feet[rear];
+    const o = this.feet[1 - rear];
+    if (!f.swinging && f.ground > 0.03 && (!o.swinging || o.t > 0.8)) {
+      STEP_ARGS[0] = CHECK.quick;
+      this.liftBuf(f, req);
+      f.own = true;
+    } else if (o.swinging && !f.swinging && o.dur > CHECK.quick) {
+      // the other one down first, briskly
+      o.dur -= (o.dur - CHECK.quick) * (1 - Math.exp(-20 * this.dt));
+    }
+  }
+
   // A step starts (duration in STEP_ARGS[0], this.speed the body speed)
   liftBuf(f, req) {
     const speed = this.speed;
@@ -1025,7 +1179,7 @@ export class Stepper {
     f.height = (speed > 0.25 ? req.stepHeight : 0.045) * this.quick;
     let u = (speed - 2) / (4 - 2); // ramp(speed, 2, 4)
     u = u < 0 ? 0 : u > 1 ? 1 : u;
-    f.kick = u * u * (3 - 2 * u) * (1 - req.shuffle);
+    f.kick = u * u * (3 - 2 * u) * (1 - req.shuffle) * (1 - this.check);
     f.toePoint = 0;
     f.heel = 0;
     f.from.copy(f.cur);
@@ -1315,6 +1469,11 @@ const ACTION_MODE = {
 const _vb = new THREE.Vector3();
 const _tmpReq = new FootRequest();
 const TURN_EASE = 0.35; // s
+// Standing easy (blind audit, round 4: they waited for every serve in a deep
+// crouch, up to 10 s): the look still (below pace, m/s) for `after` s, then
+// up over `over` s; back down at wake 1/s, most of it before the ball is hit
+// (the toss rises for 0.9 s). width: m between the feet.
+const EASY = Object.freeze({ pace: 0.8, after: 0.5, over: 0.8, wake: 6, width: 0.4 });
 const OFF_FREE_RATE = 4; // 1/s: the free hand off the throat, or back on it, on the move
 const HABIT = Object.freeze([0, 0, 1.9, 1.15, 1.35]); // s: none, a spin (its own clock), strings, shirt, brow
 const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
@@ -1370,6 +1529,11 @@ export class BaseLayer {
     this.hipYaw = 0;
     this.leanPitch = 0;
     this.leanBend = 0;
+    this.check = 0; // 0..1 checking a run (CHECK)
+    this.checkStep = 0; // 0..1 ... already braking
+    this.checkV = 0; // the speed it is checked from
+    this.strokeT = 9; // s from a stroke's hit, its footwork the gait's (set by the owner; 9: none, -9: a jump, no check)
+    this.travel = new THREE.Vector3(0, 0, 1); // body space: the way it last went
     this.prevVel = new THREE.Vector3();
     this.acc = new THREE.Vector3();
     this.run = 0;
@@ -1421,6 +1585,7 @@ export class BaseLayer {
       runBlend: 0,
       shuffleBlend: 0,
       shuffleSway: 0, // -1..1 the shoulders' and racket's ride over the side steps
+      easy: 0, // 0..1 waiting for the point, nothing to watch yet (EASY)
       style: new Float64Array([0.5, 0.5, 0.5]), // 0..1 this player's own ways (PlayerBody)
       breath: 0, // -1..1 through each breath (BaseLayer.breathe)
       speed: 0,
@@ -1441,6 +1606,8 @@ export class BaseLayer {
     this.life = new Float64Array(3); // [0] off hand clenched 0..1 (a won reaction that clenches it), [1] breathing phase (rad), [2] its smoothed load
     this.idleClock = 0;
     this.swayP = 0; // the weight shift's phase
+    this.lookP = new Float64Array(3); // where the player looked, the frame before
+    this.watch = 0; // s since anything there moved (EASY)
     this.dt = 0; // frame time and clock, set by the owner before update()
     this.time = 0;
     this.speed = 0; // body speed this frame
@@ -1549,6 +1716,38 @@ export class BaseLayer {
       const side = this.pushX > 0.45 ? 0 : this.pushX < -0.45 ? 1 : -1;
       stepper.lead = this.pushT >= 0 && this.pushT < PUSH.hold && this.pushK > 0.2 && this.modeW[1] > 0.7 ? side : -1;
     }
+    {
+      // checking a run?
+      const was = Math.sqrt(this.prevVel.x * this.prevVel.x + this.prevVel.z * this.prevVel.z);
+      const dec = dt > 0 ? (was - speed) / dt : 0;
+      const V = this.checkV - 4 * dt;
+      this.checkV = speed > V ? speed : V;
+      let k = (dec - CHECK.dec[0]) / (CHECK.dec[1] - CHECK.dec[0]);
+      if (this.strokeT > -0.01 && this.strokeT < 0.1) k = 1;
+      const kb = k < 0 || this.strokeT < -8 ? 0 : k > 1 ? 1 : k;
+      if (this.strokeT > -CHECK.ahead && this.strokeT < 0.02) k = 1;
+      k = k < 0 || this.strokeT < -8 ? 0 : k > 1 ? 1 : k;
+      let v = (this.checkV - CHECK.from[0]) / (CHECK.from[1] - CHECK.from[0]);
+      v = v < 0 ? 0 : v > 1 ? 1 : v;
+      v = v * v * (3 - 2 * v) * (1 - this.slideW);
+      k *= v;
+      // (stopped: the stance is let go of slowly; off again: at once)
+      const r = k > this.check ? 22 : dec < -2 ? 20 : 6;
+      this.check += (k - this.check) * (1 - Math.exp(-r * dt));
+      this.checkStep += (kb * v - this.checkStep) * (1 - Math.exp(-r * dt));
+      stepper.checkStep = this.checkStep;
+      if (speed > 0.4) {
+        this.travel.x = _vb.x / speed;
+        this.travel.z = _vb.z / speed;
+      }
+      const ax = this.travel.x < 0 ? -this.travel.x : this.travel.x;
+      let l = (ax - 0.35) / 0.4;
+      l = l < 0 ? 0 : l > 1 ? 1 : l;
+      stepper.check = this.check;
+      stepper.checkOut = this.travel.x >= 0 ? 0 : 1;
+      stepper.checkLat = l;
+      stepper.plantIn = this.strokeT > -CHECK.sync && this.strokeT < -CHECK.early ? -CHECK.early - this.strokeT : -1;
+    }
     this.prevVel.copy(_vb);
     const heading = Math.atan2(_vb.x, _vb.z); // 0 forward, +PI/2 toward the hitting side
     const ah = Math.abs(heading);
@@ -1577,7 +1776,7 @@ export class BaseLayer {
     if (speed < 0.35) yawT *= speed / 0.35;
     // a slide is no run: the hips stay square, the stance braced
     const slideW = this.slideW;
-    yawT *= 1 - slideW;
+    yawT *= (1 - slideW) * (1 - CHECK.square * this.check);
     if (this.weights.serveReady > 0.5) yawT *= 1 - this.weights.serveReady;
     // turn the hips quickly but not instantly
     let dy = yawT - this.hipYaw;
@@ -1594,9 +1793,12 @@ export class BaseLayer {
     // lean into acceleration (body space: +z forward, +x hitting side)
     // (round 8: RUN_LEAN more trunk pitch at a full run: from 24 m the run read upright)
     let lp = this.acc.z * 0.035;
-    lp = (lp < -0.18 ? -0.18 : lp > 0.22 ? 0.22 : lp) + 0.025 * speed * this.run + RUN_LEAN * (speed < 4.5 ? speed / 4.5 : 1) * this.run;
+    const ck = this.check;
+    lp = (lp < -0.18 ? -0.18 : lp > 0.22 ? 0.22 : lp) + (0.025 * speed * this.run + RUN_LEAN * (speed < 4.5 ? speed / 4.5 : 1) * this.run) * (1 - ck);
+    lp += (-CHECK.back * this.travel.z - lp) * ck * 0.8;
     let lb = this.acc.x * 0.03;
     lb = lb < -0.2 ? -0.2 : lb > 0.2 ? 0.2 : lb;
+    lb += (-CHECK.back * this.travel.x - lb) * ck * 0.8;
     this.leanPitch += (lp - this.leanPitch) * (1 - Math.exp(-6 * dt));
     this.leanBend += (lb - this.leanBend) * (1 - Math.exp(-6 * dt));
 
@@ -1623,6 +1825,7 @@ export class BaseLayer {
       splitDip = 0.018 * Math.exp(-(((sp - 0.012) / 0.025) ** 2)) + 0.06 * Math.exp(-(((sp - 0.27) / 0.08) ** 2));
     }
     this.lastSplit = sp;
+    this.updateEasy(pose);
     this.updateIdle(sp === null, root);
     this.splitWiden *= Math.exp(-(sp !== null ? 1.2 : 3) * dt);
     this.splitLift = splitLift;
@@ -1831,6 +2034,29 @@ export class BaseLayer {
   // twirled in a loosened grip now and then, and before a serve the ball is
   // bounced 2-3 times in front of the front foot (Dribble).
   // noSplit: no split step this frame. (this.dt, this.speed: see update)
+  // Waiting for the serve with nothing moving yet the player stands easy; the
+  // toss (whatever the eyes follow) has them down and wide.
+  updateEasy(pose) {
+    const dt = this.dt;
+    const l = pose.lookAt;
+    const P = this.lookP;
+    let moved = 1;
+    if (l) {
+      const x = l.x - P[0];
+      const y = l.y - P[1];
+      const z = l.z - P[2];
+      moved = x * x + y * y + z * z;
+      P[0] = l.x;
+      P[1] = l.y;
+      P[2] = l.z;
+    }
+    const quiet = dt > 0 && moved < EASY.pace * EASY.pace * dt * dt && this.speed < 0.3 && this.strokeT > 8;
+    this.watch = quiet ? this.watch + dt : 0;
+    let u = (this.watch - EASY.after) / EASY.over;
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const c = this.ctx;
+    c.easy += (u * u * (3 - 2 * u) - c.easy) * (1 - Math.exp(-(quiet ? 3 : EASY.wake) * dt));
+  }
   updateIdle(noSplit, root) {
     const dt = this.dt;
     const speed = this.speed;
@@ -1871,7 +2097,7 @@ export class BaseLayer {
         r -= Math.floor(r);
         const a = 0.3 + 0.35 * c.style[2]; // strings
         const b = a + 0.15 + 0.3 * c.style[1]; // shirt
-        const pick = !settled || this.still > 3.4 || this.modeW[3] > 0.05 || r > b ? 1 : r < a ? 2 : this.habitN % 2 ? 4 : 3;
+        const pick = (!settled && r < 0.5 && speed > 0.8) ? 2 : !settled || this.still > 3.4 || this.modeW[3] > 0.05 || r > b ? 1 : r < a ? 2 : this.habitN % 2 ? 4 : 3;
         if (pick === 1) this.twirlT = 0;
         else {
           this.habit = pick;
@@ -1886,7 +2112,8 @@ export class BaseLayer {
       let w = 0;
       if (this.habit > 0) {
         c.habitT += dt;
-        if (stillNow && this.modeW[3] < 0.05 && c.habitT < len) w = 1;
+        // (the strings are looked over on the walk too)
+        if ((stillNow || (this.habit === 2 && this.walkGait > 0.8 && speed < 2 && speed > 0.5)) && this.modeW[3] < 0.05 && c.habitT < len) w = 1;
         else if (this.habitW < 0.004) this.habit = 0;
       }
       // (a critically damped approach: unhurried into a walk, quick only for
@@ -1982,6 +2209,8 @@ export class BaseLayer {
     u = (speed - 2.0) / (4.0 - 2.0);
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     r.maxStance = r.maxStance + (1.6 - r.maxStance) * (u * u * (3 - 2 * u));
+    // (a sprint's step is longer yet)
+    if (speed > 4) r.maxStance += speed > 5 ? 0.5 : 0.5 * (speed - 4);
   }
 
   requestFor(mode, r) {
@@ -2020,7 +2249,7 @@ export class BaseLayer {
     }
     if (mode === 'athletic') {
       const a = 0.66 + (0.58 - 0.66) * this.shuffle;
-      width = a + (0.2 - a) * this.run + this.splitWiden;
+      width = a + (0.2 - a) * this.run + (EASY.width - a) * this.ctx.easy * (1 - this.run) + this.splitWiden;
       // (up on the toes through the idle bounces)
       heel = 0.12 + (0 - 0.12) * this.run + 0.3 * this.ctx.bounce * this.idleW;
       toe = (12 + (4 - 12) * this.run) * DEG;

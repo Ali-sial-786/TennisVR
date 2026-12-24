@@ -25,7 +25,7 @@ import { RobotHuman } from '../src/game/robotHuman.js';
 import { Warmup } from '../src/ui/tutorial.js';
 import { Coach, COACH } from '../src/game/coach.js';
 import { ASSIST, NET_PLAY, assistShot, makeAssistOut } from '../src/game/assist.js';
-import { EASY_OPPONENT } from '../src/ai/profiles.js';
+import { EASY_OPPONENT, ASSISTED_OPPONENT } from '../src/ai/profiles.js';
 import { AIPlayer } from '../src/ai/aiPlayer.js';
 import { HeadlessMatch } from './helpers/headlessMatch.js';
 import { STYLE_ROWS, autoMoveState } from '../src/ui/pauseMenu.js';
@@ -63,19 +63,22 @@ function cell(name, assist, difficulty, seeds, points = 40) {
 
 // ------------------------------------------------------------------- 1 --
 
-test('1. the better Easy opponent is set only for a person on Easy in a match against Club and up', () => {
+test('1. the better Easy opponent is set only for a person on Easy in a match against Club and up (9 of 10 pass: and on Assisted one of its own)', () => {
   const vs = (o) => new TennisGame({ seed: 1, nearPlayer: 'human', mode: 'match', ...o }).far._vsEasy;
   assert.equal(vs({ assist: 'easy', difficulty: 'club' }), EASY_OPPONENT.club);
   assert.equal(vs({ assist: 'easy', difficulty: 'legend' }), EASY_OPPONENT.legend);
   assert.equal(vs({ assist: 'easy', difficulty: 'rookie' }), null, 'never the Beginner');
-  for (const assist of ['full', 'light', 'off']) assert.equal(vs({ assist, difficulty: 'pro' }), null, `never ${assist}`);
+  for (const k of ['club', 'pro', 'legend']) assert.equal(vs({ assist: 'full', difficulty: k }), ASSISTED_OPPONENT[k]);
+  assert.equal(vs({ assist: 'full', difficulty: 'rookie' }), null);
+  for (const assist of ['light', 'off']) assert.equal(vs({ assist, difficulty: 'pro' }), null, `never ${assist}`);
   assert.equal(new TennisGame({ seed: 1, nearPlayer: 'ai', difficulty: 'pro', assist: 'easy' }).far._vsEasy, null, 'never AI vs AI');
   // a Play style change turns it off; the profile is the level's again
   const g = new TennisGame({ seed: 1, nearPlayer: 'human', mode: 'match', assist: 'easy', difficulty: 'pro' });
-  const errEasy = g.far.prof.err.dir;
-  g.configure({ assist: 'full' });
+  assert.equal(g.far._vsEasy, EASY_OPPONENT.pro);
+  g.configure({ assist: 'light' });
   assert.equal(g.far._vsEasy, null);
-  assert.ok(g.far.prof.err.dir > errEasy, 'its own execution error again');
+  // (9 of 10 pass: compared with the level's own: Easy's Pro is not the surer one any more)
+  assert.equal(g.far.prof.err.dir, new TennisGame({ seed: 1, nearPlayer: 'human', mode: 'match', assist: 'light', difficulty: 'pro' }).far.prof.err.dir, 'its own execution error again');
 });
 
 // ------------------------------------------------------------------- 2 --

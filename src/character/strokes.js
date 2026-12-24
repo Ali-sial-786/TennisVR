@@ -729,16 +729,19 @@ const serve = {
     // lands on the front foot in the court while the back leg kicks up behind.
     // (Third audit: the feet were pulled up 0.3-0.4 m from the push-off: the
     // knees bent to 96 deg at the hit, a player sitting in the air.)
+    // Then the back leg swings through and lands ahead of the hips, inside the
+    // court, and the body stops over it. (It came down beside the front foot
+    // under a body leaning on: both feet behind it.)
     // land: s after the hit it comes down; back: m it trails behind; leg: LEGS
     spring: [
-      { to: [0.24, 0.5, 40], toe: 0.45, land: 0.46, back: 0.16 },
+      { to: [0.2, 0.9, 25], toe: 0.45, land: 0.38, back: 0.34 },
       { to: [0.0, 0.5, 30], toe: 0.22, land: 0.05, back: 0.06 },
     ],
-    lock: [-1.4, 0.5],
+    lock: [-1.4, 0.68],
     heel: { hit: [[-0.9, 0], [-0.6, 20], [-0.3, 20], [-0.12, 10]], off: [[-0.7, 0], [-0.35, 10], [-0.12, 10]] },
     pivot: { hit: [-1, -1], off: [-1, -1] },
     pivotYaw: { hit: [[0, 0]], off: [[0, 0]] },
-    recover: [{ t: 0.45, foot: 1, to: [-0.15, 0.55, 10], rel: 0, dur: 0.24, h: 0.06 }],
+    recover: [{ t: 0.45, foot: 1, to: [-0.15, 0.55, 10], rel: 0, dur: 0.24, h: 0.1 }],
   },
   look: [-0.12, 0.08],
 };
@@ -781,6 +784,7 @@ const REACH_STRETCH = 0.16;
 // The feet carry on at their speed, and the legs can still bend that toward
 // the comfortable place by 1/2 STEER t^2.
 const STEER = 7; // m/s^2
+const TOP_SPEED = 5.4; // m/s: a body still picking up speed stops doing so about here
 const REGRIP_RATE = 20; // rad/s
 const INTO = 3; // deg: the trunk's lean into a groundstroke's hit
 const FOLLOW = [3.5, 3, 5]; // deg after it: forward, to the off side, round
@@ -798,7 +802,7 @@ const REACH_STRETCH_SHORT = 0.07; // serves (the arm is overhead already: a lean
 // knees): at most RUN_DROP[0] m lower at RUN_DROP[1] m/s, easing to
 // RUN_DROP[2] m at RUN_DROP[3] m/s. The trunk folds at the hip for the rest,
 // RUN_FOLD rad per metre.
-const RUN_DROP = [0.42, 1, 0.1, 4];
+const RUN_DROP = [0.42, 1, 0.22, 4];
 const CLEAR_BACK = Object.freeze([-0.84, -0.3]); // clip time of clearChest's take-back part
 // The end of a follow-through: at most this share of the average speed that
 // would take it there in time. The less, the longer the racket keeps the
@@ -807,7 +811,11 @@ const CLEAR_BACK = Object.freeze([-0.84, -0.3]); // clip time of clearChest's ta
 const GLIDE = 0.6;
 const GLIDE_WHIP = 0.45;
 const RUN_FOLD = 2;
-const RUN_LUNGE = 0.36;
+const HIPS_RATE = 1.4; // m/s the legs can move the hips up or down
+const RUN_LUNGE = 0.5;
+const RUN_DEEP = 0.1; // m the hips may go lower for it
+const RUN_EARLY = 0.2; // s sooner they set out
+const RUN_TILT = Object.freeze([10, 10, 0.1, 0.45]); // deg the trunk leans freely, how much more at most; s after the hit this fades
 // ... and the trunk: into the run at most RUN_TRUNK[0] deg to the side while it
 // is picking up speed, RUN_TRUNK[1] into the hit, RUN_TRUNK[2] back against it
 // after (the player checks: CHECK in locomotion.js).
@@ -1127,6 +1135,7 @@ export class StrokeLayer {
     this.lunge = new THREE.Vector3();
     this.atHit = new PoseParams(); // the trunk at the hit (solveContact)
     this.hitDrop = 0; // m the legs will hold its hips lower
+    this.dropNow = 0; // m they hold them lower now (the owner)
     this.lungeDrop = 0;
     // the lunge as solved (this.lunge follows it, see easeLunge) and its speed
     this.lungeV = new THREE.Vector3(); // x, z: the lunge; y: the drop
@@ -1422,7 +1431,7 @@ export class StrokeLayer {
     // lungeEnvelope(tau)
     // (a jump for a high ball rises over a longer time: the pelvis's rate is
     // limited, see PlayerBody LEAP_VMAX)
-    a = def.isJump ? def.tA - 0.6 : def.tA - 0.25;
+    a = def.isJump ? def.tA - 0.6 : def.tA - 0.25 - RUN_EARLY * run;
     b = -0.04;
     u = (tau - a) / (b - a);
     u = u < 0 ? 0 : u > 1 ? 1 : u;
@@ -1495,7 +1504,41 @@ export class StrokeLayer {
         }
       }
     }
+    if (run > 0 && !def.isJump) {
+      // the hips go out to the ball and down, the trunk stays over them
+      const m = Math.sqrt(_tr[TR.pitch] * _tr[TR.pitch] + _tr[TR.bend] * _tr[TR.bend]);
+      const t0 = RUN_TILT[0] * DEG;
+      const t1 = RUN_TILT[1] * DEG;
+      if (m > t0) {
+        // (the follow-through folds as it always did: the arms wrap round it)
+        u = (tau - RUN_TILT[2]) / (RUN_TILT[3] - RUN_TILT[2]);
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const k = 1 + ((t0 + t1 * Math.tanh((m - t0) / t1)) / m - 1) * run * (1 - u * u * (3 - 2 * u));
+        _tr[TR.pitch] *= k;
+        _tr[TR.bend] *= k;
+      }
+    }
     applyTrunk(p, _tr);
+  }
+
+  // Where the lunge will have taken the hips as each stepping foot lands: the
+  // run's feet go there, not after them (Stepper.hipTo).
+  hipsAhead(stepper) {
+    _T[0] = this.tau;
+    this.trunkAt(_P);
+    const x = _P.pelvis.x;
+    const z = _P.pelvis.z;
+    for (let i = 0; i < 2; i++) {
+      const f = stepper.feet[i];
+      const o = stepper.hipTo[i];
+      o.set(0, 0, 0);
+      if (!f.swinging) continue;
+      _T[0] = this.tau + (1 - f.t) * f.dur;
+      this.trunkAt(_P);
+      o.x = _P.pelvis.x - x;
+      o.z = _P.pelvis.z - z;
+    }
+    stepper.hipKnown = true;
   }
 
   // Root speed / heading -> the running-stroke amounts (body space).
@@ -1802,7 +1845,7 @@ export class StrokeLayer {
   // this.C (the contact in today's body space) -> in the body space of the
   // moment of contact (see STEER). Once the ball is struck the stroke plays on
   // from where it met it, carried along by the body.
-  predictContact(stroke, root) {
+  predictContact(stroke, root, stepper) {
     const C = this.C;
     if (this.struck) {
       C.x = this.Cheld.x;
@@ -1828,11 +1871,24 @@ export class StrokeLayer {
     u = (t - 0.45) / 0.3;
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     w = Math.max(w, u * u * (3 - 2 * u));
+    // (off the split step the brain picks up speed right into the hit: the
+    // hips, sent out to where the ball would have been from the feet's speed
+    // now, left them behind and had to come back)
+    const ac = sp > 0.3 && stepper ? stepper.speedUp : 0;
+    let own = 0;
+    if (ac > 1 && sp < TOP_SPEED) {
+      const q = (TOP_SPEED - sp) / ac;
+      const ta = q < t ? q : t;
+      const more = (ac * ta * (t - 0.5 * ta)) / sp;
+      C.x -= _d.x * more;
+      C.z -= _d.z * more;
+      own = more * sp;
+    }
     const ex = C.x - this.def.nominal.x;
     const ez = C.z - this.def.nominal.z;
     const e = Math.sqrt(ex * ex + ez * ez);
     if (e < 1e-6) return;
-    const k = (w * Math.min(e, 0.5 * STEER * t * t)) / e;
+    const k = (w * Math.min(e, Math.max(0, 0.5 * STEER * t * t - own))) / e;
     C.x -= ex * k;
     C.z -= ez * k;
   }
@@ -1878,7 +1934,7 @@ export class StrokeLayer {
   solveContact(stroke, root, stepper) {
     const def = this.def;
     root.worldToBody(stroke.contactPoint, this.C);
-    this.predictContact(stroke, root);
+    this.predictContact(stroke, root, stepper);
     // outgoing direction in body space
     root.dirWorldToBody(stroke.swingDir, _d);
     if (_d.x * _d.x + _d.y * _d.y + _d.z * _d.z < 1e-8) _d.set(0, 0, 1);
@@ -1969,14 +2025,15 @@ export class StrokeLayer {
     // (on the run the hips go all the way out, over the outside foot planted
     // there: Stepper.follow. The trunk alone made a dive of it)
     const lungeX = LUNGE_X + STRETCH_LUNGE * this.stretch + (def.jumpOr0 < 0.1 ? RUN_LUNGE * this.run : 0);
-    const dropMax = 0.15 + STRETCH_DROP * this.stretch;
+    const dropMax = 0.15 + STRETCH_DROP * this.stretch + (def.jumpOr0 < 0.1 ? RUN_DEEP * this.run : 0);
     let best = phi0;
     _T[0] = 0;
     this.girdleAt(_P.girdleHit);
     const legAware = def.jumpOr0 < 0.1 && this.predictAnkles(root, stepper);
     let eased = false;
     this.hitDrop = 0;
-    for (let it = 0; it < 6; it++) {
+    const tries = this.run > 0.05 ? 8 : 4; // (deeper hips on the run: more to work out)
+    for (let it = 0; it < tries + 2; it++) {
       _T[0] = 0;
       this.trunkAt(_P);
       if (legAware) {
@@ -1988,7 +2045,14 @@ export class StrokeLayer {
         // ramp(this.run, 0.05, 0.3)
         let u = (this.run - 0.05) / (0.3 - 0.05);
         u = u < 0 ? 0 : u > 1 ? 1 : u;
-        const drop = Math.min(0.25, LEG_DROP[0]) * (1 - u * u * (3 - 2 * u));
+        let drop = Math.min(0.25, LEG_DROP[0]) * (1 - u * u * (3 - 2 * u));
+        // (no lower than they can get by then: a
+        // foot lifting off for its next step two frames before the hit said
+        // 25 cm lower, and the shaft was set for that)
+        if (this.tau <= 0 && this.dt > 0 && this.lungeDrop >= 0) {
+          const most = Math.max(0, this.dropNow) + 0.01 - HIPS_RATE * this.tau;
+          if (drop > most) drop = most;
+        }
         const y = _P.pelvis.y;
         _P.pelvis.y = Math.max(PELVIS_FLOOR, y - drop);
         this.hitDrop = y - _P.pelvis.y;
@@ -1998,7 +2062,7 @@ export class StrokeLayer {
       this.searchShaftBuf(_a, _b);
       best = _ph[3];
       if (eased) break;
-      if (this.reachErr <= 0.002 || it === 4) {
+      if (this.reachErr <= 0.002 || it === tries) {
         if (def.clear !== null) {
           // a ball right up against the body: the hips make room for the arms
           let j = this.C.x - def.nominal.x;
@@ -3168,7 +3232,7 @@ export class StrokeLayer {
     u = u * u * (3 - 2 * u);
     this.legLen[1] = LEG * (LEGS.long + (LEGS.land - LEGS.long) * u);
     const fold = this.def.spring !== null ? LEGS.fold : LEGS.smash;
-    let v = (tau - 0.26) / 0.18;
+    let v = (tau - (this.def.spring !== null ? 0.22 : 0.26)) / 0.18;
     v = v < 0 ? 0 : v > 1 ? 1 : v;
     v = v * v * (3 - 2 * v);
     this.legLen[0] = LEG * (LEGS.long + (fold - LEGS.long) * u + (LEGS.land - fold) * v);

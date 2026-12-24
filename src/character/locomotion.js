@@ -159,6 +159,7 @@ function supportInto(f, out, i) {
 const MAX_STANCE = 1.0;
 const PASS_GAP = 0.2;
 const PASS_RATE = 1.6;
+const CROSS = Object.freeze([2.5, 3.5]); // m/s sideways across the hips: steps stay on their side, cross over
 // Furthest a foot lands (ball of the foot, horizontally) from where the hip
 // will be: a leg reaches that far without the hips dropping much.
 const MAX_REACH = 0.66;
@@ -196,7 +197,7 @@ export const SLIDE_FOOT = Object.freeze({ lead: 0.42, trail: 0.36, side: 0.1, st
 // are up to `beat` longer or shorter, to have the outside foot down `early` s
 // before it. `height`: of a step, m. Hips: `square` of their turn into the run
 // goes (they sink: PlayerBody BRAKE_DIP); trunk back `back` rad.
-export const CHECK = Object.freeze({ dec: [2, 5], from: [1.8, 3], ahead: 0.24, lead: 0.44, under: 0.2, side: 0.17, window: 0.4, swing: 0.16, cycle: 0.23, spare: 0.1, last: 0.62, quick: 0.13, sync: 0.8, early: 0.03, beat: 0.22, trail: 0.24, height: 0.07, square: 0.7, back: 0.16 });
+export const CHECK = Object.freeze({ dec: [2, 5], from: [1.8, 3], ahead: 0.24, lead: 0.44, under: 0.2, side: 0.17, window: 0.4, swing: 0.16, cycle: 0.23, spare: 0.1, lunge: 0.62, last: 0.62, quick: 0.13, sync: 0.8, early: 0.03, beat: 0.22, trail: 0.24, height: 0.07, square: 0.7, back: 0.16 });
 
 // The slide stance (body space) for a body travelling along the body-space
 // unit direction (dx, dz), the front foot `lead` (0 the hitting side's), in
@@ -374,6 +375,9 @@ export class Stepper {
     this.dec = 0; // m/s^2: the braking, hardly smoothed
     this.hipP = new THREE.Vector3(); // req.hip last frame, and its speed (body space)
     this.hipV = new THREE.Vector3();
+    this.hipTo = [new THREE.Vector3(), new THREE.Vector3()]; // how much further out the hips are as each foot lands (body space)
+    this.over = 0; // 0..1: a step may cross over in front of the other foot (CROSS)
+    this.hipKnown = false; // ... the owner knows (a stroke: StrokeLayer.hipsAhead), this frame
     this.aim = -1; // s to a take-off a running foot is to be under the hips for (the owner; < 0: none)
   }
 
@@ -536,7 +540,13 @@ export class Stepper {
   capReachBuf(i, root, req) {
     if (!req) return;
     const f = this.feet[i];
-    root.bodyToWorld(req.hip, _w);
+    // (hipTo: 0 for a scripted step)
+    const h = this.hipTo[i];
+    const on = f.forced ? 0 : req.follow;
+    _w.x = req.hip.x + on * h.x;
+    _w.y = 0;
+    _w.z = req.hip.z + on * h.z;
+    root.bodyToWorld(_w, _w);
     const vel = root.velocity;
     const k = Math.min(STEP_ARGS[0], 0.35);
     _w.x += vel.x * k;
@@ -710,12 +720,39 @@ export class Stepper {
         } else if (f.swinging && !f.own) f.own = true; // the beat came early: land on its own clock
       }
     }
+    // (running sideways into a hit the hips are square to the net: there the
+    // back foot goes over in front of the other, or it stays behind the body)
+    {
+      root.dirWorldToBody(vel, _v2);
+      const side = _v2.x * req.lat.x + _v2.z * req.lat.z;
+      let q = ((side < 0 ? -side : side) - CROSS[0]) / (CROSS[1] - CROSS[0]);
+      q = q < 0 ? 0 : q > 1 ? 1 : q;
+      this.over += (q * q * (3 - 2 * q) * req.follow - this.over) * (1 - Math.exp(-25 * dt));
+      if (this.slideOn) this.over = 0; // (a slide keeps its stance)
+    }
     // --- swinging feet
     let slideLanded = 0;
+    if (!this.hipKnown) {
+      for (let i = 0; i < 2; i++) {
+        const f = this.feet[i];
+        const m = Math.max(0, 1 - f.t) * f.dur;
+        this.hipTo[i].copy(this.hipV).multiplyScalar(m);
+      }
+    }
+    const known = this.hipKnown;
+    this.hipKnown = false;
+    // (hips on their way out to a ball are faster than the body is)
+    const hs = this.slideOn ? 0 : req.follow * Math.sqrt(this.hipV.x * this.hipV.x + this.hipV.z * this.hipV.z);
     for (let i = 0; i < 2; i++) {
       const f = this.feet[i];
       if (!f.swinging) continue;
       stepping = true;
+      if (known && f.forced && !f.air && req.follow > 0.1 && speed > 1) {
+        // a body already on its way (out of the split step, the stroke's own
+        // step in): the foot comes down where it goes, not where it stood
+        f.forced = false;
+        f.own = true;
+      }
       if (this.checkStep > 0.3 && !f.forced && !f.slideStep && f.t < 0.9) {
         // checking a run: the foot is given the time to get there (hurried,
         // it came down behind the hips)
@@ -740,9 +777,9 @@ export class Stepper {
         const remain = Math.max(0, 1 - f.t) * f.dur;
         _toPrev.copy(f.to);
         const follow = f.slideStep ? 0 : req.follow;
-        _w.x = req.rest[i].x + follow * (req.hip.x + this.hipV.x * remain);
+        _w.x = req.rest[i].x + follow * (req.hip.x + this.hipTo[i].x);
         _w.y = 0;
-        _w.z = req.rest[i].z + follow * (req.hip.z + this.hipV.z * remain);
+        _w.z = req.rest[i].z + follow * (req.hip.z + this.hipTo[i].z);
         root.bodyToWorld(_w, f.to);
         // f.to.addScaledVector(vel, remain + lead / speed).setY(0)
         // (a slide step lands on its spot moving with the body: no lead)
@@ -762,11 +799,20 @@ export class Stepper {
           const lat = this.checkLat;
           let al = this.holding || (this.stopping && this.left < CHECK.lead && lat > 0.5) ? -CHECK.trail : CHECK.lead + (CHECK.under - CHECK.lead) * lat;
           al = out ? CHECK.lead : g.lead + (al - g.lead) * this.checkStep;
+          // (the last step into a hit on the run is the longest; the brain
+          // may be picking up speed until then)
+          const hit = this.plantIn;
+          if (out && hit >= 0 && remain - hit < 0.08) al += (CHECK.lunge - al) * lat;
+          else if (!out && hit >= 0 && remain - hit < 0.1 && remain - hit > -0.1) al += (0 - al) * lat; // (under the hips, the outside one goes on ahead)
           let r = remain - (0.5 * this.dec * remain * remain) / speed;
           r = r < 0 ? 0 : r;
-          _w.x = w.x + (i === 0 ? 1 : -1) * CHECK.side * (1 - lat) + this.hipV.x * remain;
+          if (hit > 0 && !this.slideOn) {
+            const q = remain < hit ? remain : hit;
+            r += (this.speedUp * q * (remain - 0.5 * q)) / speed;
+          }
+          _w.x = w.x + (i === 0 ? 1 : -1) * CHECK.side * (1 - lat) + this.hipTo[i].x;
           _w.y = 0;
-          _w.z = w.z + this.hipV.z * remain;
+          _w.z = w.z + this.hipTo[i].z;
           root.bodyToWorld(_w, _d);
           const k = r + al / speed;
           f.to.x += (_d.x + vel.x * k - f.to.x) * ck;
@@ -787,7 +833,7 @@ export class Stepper {
           // to go where the stride wants it, or a runner's every step landed
           // short, at the hips or behind them)
           const near = f.t < 0.5 ? f.t * f.t * 4 : 1;
-          const lim = ((2.5 + (aiming ? 3 : 1.5) * speed) * dt * (f.slideStep || remain > hold ? 1 : remain / hold)) / (near < 0.02 ? 0.02 : near);
+          const lim = ((2.5 + (aiming ? 3 : 1.5) * (speed + hs)) * dt * (f.slideStep || remain > hold ? 1 : remain / hold)) / (near < 0.02 ? 0.02 : near);
           _dTo.subVectors(f.to, _toPrev);
           const m = Math.sqrt(_dTo.x * _dTo.x + _dTo.y * _dTo.y + _dTo.z * _dTo.z);
           if (m > lim) {
@@ -852,7 +898,7 @@ export class Stepper {
       // safety: a swinging foot moves at most ~2x the body speed + 2.5 m/s
       // (a slide step: the speed it lifted at, the body braking under it)
       {
-        const lim = (2.5 + 2 * (f.slideStep && f.slideV > speed ? f.slideV : speed)) * dt;
+        const lim = (2.5 + 2 * (f.slideStep && f.slideV > speed ? f.slideV : speed + hs)) * dt;
         const dx = f.cur.x - _curPrev.x;
         const dz = f.cur.z - _curPrev.z;
         const m = Math.sqrt(dx * dx + dz * dz);
@@ -1011,7 +1057,7 @@ export class Stepper {
       // planted feet) - step it back to its own side
       const o = this.feet[1 - i];
       const oref = o.swinging ? o.to : o.plant;
-      const crossed = (i === 0 ? 1 : -1) * ((f.plant.x - oref.x) * _latW.x + (f.plant.z - oref.z) * _latW.z) < 0.02;
+      const crossed = this.over < 0.3 && (i === 0 ? 1 : -1) * ((f.plant.x - oref.x) * _latW.x + (f.plant.z - oref.z) * _latW.z) < 0.02;
       // out of reach (or about to be): the hip is moving away from the foot
       const hx = f.plant.x - this.hipW.x;
       const hz = f.plant.z - this.hipW.z;
@@ -1321,7 +1367,7 @@ export class Stepper {
     sh = sh < 0 ? 0 : sh > 1 ? 1 : sh;
     const minGap = 0.13 + (0.22 - 0.13) * sh;
     if (side * gap < minGap) {
-      const k = side * minGap - gap;
+      const k = (side * minGap - gap) * (1 - this.over);
       _v.x += req.lat.x * k;
       _v.y += req.lat.y * k;
       _v.z += req.lat.z * k;

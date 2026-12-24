@@ -2362,8 +2362,12 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
   - `CHECK` (locomotion.js): a run is checked over a wide foot planted ahead. The stop is not in the pose: before a hit it is foreseen
     from the stroke clock (the brain always brakes after one), otherwise seen from the braking. `FootRequest.follow`: on the run the feet
     land where the lunge takes the hips (`RUN_LUNGE`), so a wide ball is met over the outside leg.
+  - Sprint into a hit ("round 5" test there): the hips go out and down (`RUN_LUNGE`, `RUN_DEEP`), the trunk leans at most `RUN_TILT`,
+    the last step is `CHECK.lunge`. `hipsAhead` tells the stepper where the hips will be when each foot lands (`hipTo`); fast sideways the
+    back foot may cross over (`CROSS`). `dropNow` / `HIPS_RATE`: the contact plan never counts on lower hips than the legs can reach in time.
   - Serve: the hips' height at the hit is the trunk row's; `reach` and `girdleAt` keep the arm at ~157 deg. The keys of the racket drop
     are reached only with the shoulder girdle up until then: lower it earlier and the trunk leans back into the hit (`reachFixup`).
+    After it the back leg kicks up, swings through and lands ahead of the hips at 0.38 s (`spring`), then the front foot comes up beside it.
   - `EASY`: the receiver stands upright until what he looks at moves (the toss), then gets down and wide. Below 0.5 m/s a step has no lead.
   - `offCatch` / `offMeet`: the free hand takes the throat at the end of 70 % of the forehands (`CATCH`); over the head it balances.
   - `glide` / `GLIDE_WHIP`: the less, the longer the racket keeps its speed after the hit.

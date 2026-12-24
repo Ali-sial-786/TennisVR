@@ -648,6 +648,7 @@ export class PlayerBody {
     if (this.strokeOn) {
       L.dt = dt;
       L.handTurn = this.solver.psi[0];
+      L.dropNow = this.out.pelvis.y - this.solver.pelvisY; // (last frame's)
       L.update(s, f, this.stepper);
       target = L.params;
       this.strokeW = Math.min(1, this.strokeW + dt / 0.15);
@@ -792,6 +793,7 @@ export class PlayerBody {
     hip.z = this.out.pelvis.z;
     this.stepper.dt = dt;
     this.stepper.slideOn = this.slideOn;
+    if (this.strokeOn && L.def && !L.def.isJump && L.run > 0.05) L.hipsAhead(this.stepper);
     this.stepper.update(f, this.req);
     if (this.stepper.puff) {
       this.stepper.puff = false;

@@ -12,6 +12,7 @@ import { SPLIT } from '../src/character/locomotion.js';
 import { BODY, strokeStart, strokeEnd, contactPointFor, forwardOf } from '../src/character/strokeSpec.js';
 import { DEJECTED_VAR } from '../src/character/poses.js';
 import { BONE, DIM } from '../src/character/skeleton.js';
+import { FINISH as FINISH_OF } from '../src/character/strokes.js';
 import { CAST, castKit } from '../src/character/cast.js';
 import { FAR_KIT, NEAR_KIT } from '../src/game/presenter.js';
 import { TennisGame } from '../src/game/game.js';
@@ -1063,4 +1064,86 @@ test('blind audit, round 4: a run is checked over a foot planted ahead, the serv
   assert.ok(mid(lean) < 9, say);
   assert.ok(air.length > 10 && mid(air) > 0.08, say);
   assert.ok(easy.length > 200 && mid(easy.map((e) => e[0])) < 0.5 && mid(easy.map((e) => e[1])) > 0.92 && mid(down) < 0.9, say);
+});
+
+test('blind audit, round 5: a hit on the run is a long step under an upright trunk, the server steps into the court, the free hand takes the throat, the feet stay apart', () => {
+  const p = new THREE.Vector3();
+  const q = new THREE.Vector3();
+  const u = new THREE.Vector3();
+  const tilt = [];
+  const step = [];
+  const serve = [];
+  const over = [];
+  let still = 0;
+  let narrow = 0;
+  let longest = 0;
+  for (const seed of [5, 11, 31]) {
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'pro', nearSkill: 'pro', surface: 'hard', sets: 1, seed });
+    const body = new PlayerBody({ handed: 'right' });
+    const S = body.solver;
+    let last = -9;
+    let lead = null; // the furthest a foot gets ahead of the hips, -0.1..0.08 s of a running hit
+    let finish = null;
+    let run = 0;
+    for (let i = 0; i < 6 * 60 * 90; i++) {
+      game.step(1 / 90, null);
+      game.events.length = 0;
+      const pose = game.far.pose;
+      const s = pose.stroke;
+      const v = pose.velocity;
+      const speed = Math.hypot(v.x, v.z);
+      body.update(1 / 90, pose);
+      const t = s ? s.t : -9;
+      const hit = last < 0 && last > -1 && t >= 0;
+      body.frame.bodyToWorld(S.pos[BONE.pelvis], p);
+      // along the run, how far ahead of the hips a foot is
+      const ahead = (b) => {
+        body.frame.bodyToWorld(S.pos[b], q);
+        return ((q.x - p.x) * v.x + (q.z - p.z) * v.z) / speed;
+      };
+      if (s && !/serve|overhead/.test(s.type)) {
+        if (t > -0.1 && t < 0.08 && speed > 0.5) {
+          const a = Math.max(ahead(BONE.footHit), ahead(BONE.footOff));
+          lead = lead === null || a > lead ? a : lead;
+        } else if (t < -0.1) lead = null;
+        if (hit) {
+          body.frame.bodyToWorld(S.pos[BONE.head], q);
+          if (speed > 2.5) tilt.push(Math.atan2(Math.hypot(q.x - p.x, q.z - p.z), q.y - p.y) / (Math.PI / 180));
+          lead = speed > 2.5 ? lead : null;
+        }
+        if (last < 0.08 && t >= 0.08 && lead !== null) step.push(lead);
+      }
+      // the back foot, as it has come down after a serve
+      if (s && s.type === 'serve' && last < 0.4 && t >= 0.4) serve.push(body.stepper.feet[0].swinging ? -9 : S.pos[BONE.footHit].z - S.pos[BONE.pelvis].z);
+      // over the shoulder: the free hand's distance from the racket's axis
+      if (s && s.type === 'forehand' && hit) over.push((finish = body.stroke.finish === FINISH_OF.over ? { d: 9 } : { d: -1 }));
+      if (finish && s && s.type === 'forehand' && t > 0.2) {
+        u.subVectors(S.racketHead, S.racketOrigin);
+        q.subVectors(S.pos[BONE.handOff], S.racketOrigin);
+        const k = Math.max(0, Math.min(1, q.dot(u) / u.lengthSq()));
+        finish.d = Math.min(finish.d, q.addScaledVector(u, -k).length());
+      }
+      // the point is on, nothing to run for: no standing with the feet together
+      if (game.state === 'live' && !s && speed < 1.2) {
+        still++;
+        const w = u.subVectors(S.pos[BONE.footHit], S.pos[BONE.footOff]).applyQuaternion(S.quat[BONE.pelvis].clone().invert());
+        const close = Math.abs(w.x) < 0.18;
+        if (close) narrow++;
+        run = close ? run + 1 : 0;
+        longest = Math.max(longest, run / 90);
+      } else run = 0;
+      last = t;
+    }
+    body.dispose();
+  }
+  const at = (a, k) => [...a].sort((x, y) => x - y)[Math.floor(k * (a.length - 1))];
+  const caught = over.filter((o) => o.d >= 0);
+  const share = caught.filter((o) => o.d < 0.12).length / caught.length;
+  const say = `on the run: tilt ${at(tilt, 0.5).toFixed(1)}, 9 of 10 under ${at(tilt, 0.9).toFixed(1)} deg, a foot ${at(step, 0.5).toFixed(2)} m ahead (${tilt.length} hits); after a serve ${at(serve, 0.5).toFixed(2)} m, least ${at(serve, 0.1).toFixed(2)} (${serve.length}); on the throat ${(share * 100).toFixed(0)} % of ${caught.length}; feet narrow ${((100 * narrow) / still).toFixed(1)} %, ${longest.toFixed(2)} s at most`;
+  if (process.env.SAY) console.log(say);
+  assert.ok(tilt.length > 15 && at(tilt, 0.5) < 22 && at(tilt, 0.9) < 32, say); // (32, 47 deg)
+  assert.ok(at(step, 0.5) > 0.44, say); // (0.41)
+  assert.ok(serve.length > 15 && at(serve, 0.5) > 0.1, say); // (behind the hips, or still in the air)
+  assert.ok(caught.length > 8 && share > 0.5, say); // (it hung at the belly)
+  assert.ok(narrow < 0.02 * still && longest < 0.2, say);
 });

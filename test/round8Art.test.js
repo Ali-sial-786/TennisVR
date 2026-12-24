@@ -275,7 +275,7 @@ test('night: the run-off darker, the windscreens darker, the banks reflected on 
   assert.ok(i > 0, 'behind the night switch');
   assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(p, vw', i) > i);
   assert.ok(/uniforms\.uNightSpec\.value = look\.nightSpec;/.test(src), 'per surface');
-  assert.ok(/'tennis-ground-v10' : 'tennis-ground-v10-light'/.test(src), 'two programs (perf pass 3), new keys (perf pass 5)');
+  assert.ok(/'tennis-ground-v11' : 'tennis-ground-v11-light'/.test(src), 'two programs (perf pass 3), new keys (perf pass 5)');
   assert.equal(SURFACE_LOOK.grass.nightSpec, 0);
   assert.ok(SURFACE_LOOK.clay.nightSpec < SURFACE_LOOK.hard.nightSpec * 0.25);
   assert.ok(NIGHT.runOff >= 0.4 && NIGHT.runOff <= 0.75 && NIGHT.windscreen >= 0.75 && NIGHT.windscreen < 1);

@@ -101,11 +101,10 @@ const groundVert = /* glsl */ `
 #include <lights_pars_begin>
 attribute float aNear;
 attribute vec4 aShade; // the shadow map at the corner; a: the cell needs the map itself (its vertex b's, groundGeometry)
-varying vec2 vCourt;
 varying vec2 vGUv;
 varying vec3 vShade;
 flat varying vec2 vCell; // the cell needs the shadow map; a line is near
-varying vec4 vSheen; // the satin lobe; its rise at a low look; the gloss; the back-scatter
+varying vec3 vSheen; // the satin lobe; its rise at a low look; the back-scatter
 varying vec3 vLow; // the worn zone; night: the light left on the run-off, the banks' reflections
 varying vec3 vTodV; // golden: the half-space (unclamped), the net shadow's height and x; night: the pool
 flat varying vec3 vSunIrr; // direct / pi, on the flat ground
@@ -147,7 +146,6 @@ float courtScuffZone(vec2 p) {
 }
 void main() {
   vec3 p = position;
-  vCourt = p.xz;
   vGUv = (p.xz + uHalf) / (2.0 * uHalf);
   vLow = vec3(courtScuffZone(p.xz), 1.0, 0.0);
   vShade = aShade.rgb;
@@ -156,16 +154,12 @@ void main() {
   vec3 V = normalize(cameraPosition - p);
   float vl = dot(V, uSunDir);
   float nh = max((V.y + uSunDir.y) * inversesqrt(2.0 + 2.0 * vl + 1e-4), 0.0);
-  vSheen = vec4(pow(nh, uSheen.y), 0.0, 0.0, 0.0);
+  vSheen = vec3(pow(nh, uSheen.y), 0.0, 0.0);
 #ifdef COURT_FULL
   // the back-scatter glow around your own shadow's direction
-  vSheen.w = uSheen.z * pow(max(vl, 0.0), 16.0);
-  if (uLook.z > 0.0) {
-    // (fourth audit) and as acrylic does, more of the sun the lower you look along it, unevenly where it is worn
-    vSheen.y = ${LOW_SHEEN.toFixed(1)} * pow(1.0 - V.y, 4.0);
-    // the acrylic's gloss: a tighter lobe, polished a little where the players' soles have worn it
-    vSheen.z = pow(nh, 48.0) * uLook.z * (1.0 + 0.6 * vLow.x);
-  }
+  vSheen.z = uSheen.z * pow(max(vl, 0.0), 16.0);
+  // (fourth audit) and as acrylic does, more of the sun the lower you look along it, unevenly where it is worn
+  if (uLook.z > 0.0) vSheen.y = ${LOW_SHEEN.toFixed(1)} * pow(1.0 - V.y, 4.0);
 #endif
   vTodV = vec3(1.0);
   vec3 up = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
@@ -211,10 +205,10 @@ const LN = (() => {
 // mediump: a mobile GPU runs these at twice the rate; places and footprints stay highp
 const groundFrag = /* glsl */ `
 #include <common>
-varying vec2 vCourt;
 varying vec2 vGUv;
 varying mediump vec3 vLow;
-varying mediump vec4 vSheen;
+varying mediump vec3 vSheen;
+uniform vec2 uHalf;
 varying mediump vec3 vShade;
 flat varying mediump vec2 vCell;
 varying highp vec3 vTodV;
@@ -248,6 +242,7 @@ mediump float courtLines(vec2 a, vec2 w) {
   return max(max(side, across), xc * max(z.z, zm));
 }
 void main() {
+  vec2 vCourt = (vGUv * 2.0 - 1.0) * uHalf; // (from the one varying: each costs every pixel its interpolation)
   vec2 dx = dFdx(vCourt);
   vec2 dy = dFdy(vCourt);
   vec4 paint = texture2D(uMap, vGUv);
@@ -313,15 +308,16 @@ void main() {
 #ifdef COURT_FULL
   // (the grit breaks the gloss up)
   spec *= 1.0 + vSheen.y * wear * wear;
-  // (the gloss is the one lobe tighter than a cell: exact, and only where there is any)
+  // the acrylic's gloss, polished a little where the players' soles have worn it: the one lobe tighter than a
+  // cell, so worked out here, and only where there is any (the satin's 0.41 is this one's 0.014)
   mediump float gloss = 0.0;
-  if (vSheen.z > 0.001) {
+  if (uLook.z > 0.0 && vSheen.x > 0.41) {
     vec3 V = normalize(cameraPosition - vec3(vCourt.x, 0.0, vCourt.y));
     gloss = pow(max((V.y + uSunDir.y) * inversesqrt(2.0 + 2.0 * dot(V, uSunDir) + 1e-4), 0.0), 48.0) * uLook.z * (1.0 + 0.6 * vLow.x);
   }
   spec += gloss * clamp(1.0 + grain * ${GRAIN_GLINT.toFixed(2)}, 0.0, 2.0) * (1.0 - 0.5 * cov);
 #endif
-  mediump vec3 back = col * vSheen.w;
+  mediump vec3 back = col * vSheen.z;
   vec3 c = col * (sunIrr * (sun * mix(1.0, sh.b, ${CONTACT.sun.toFixed(2)})) + sky) + uSunCol * sun * (spec + back);
   if (uTod.x > 0.0) c = c * vLow.y + uSunCol * (vLow.z * wk * (1.0 + 0.8 * cov));
   gl_FragColor = vec4(c, 1.0);
@@ -1346,7 +1342,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       shader.vertexShader = def + groundVert;
       shader.fragmentShader = `${def}#define GRAIN_FADE ${(1 / (full ? GRAIN_FAR : GRAIN_FAR_LIGHT)).toFixed(4)}\n${groundFrag}`;
     };
-    mat.customProgramCacheKey = () => (full ? 'tennis-ground-v10' : 'tennis-ground-v10-light');
+    mat.customProgramCacheKey = () => (full ? 'tennis-ground-v11' : 'tennis-ground-v11-light');
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = full ? 'court' : 'court-light';
     mesh.userData.uniforms = uniforms;

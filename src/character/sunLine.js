@@ -89,20 +89,31 @@ export function shadeDistance() {
   return out;
 }
 
-function distanceAt(D, x, z) {
-  const u = Math.max(0, Math.min(NX - 1.001, (x + WALL.x) / CELL));
-  const v = Math.max(0, Math.min(NZ - 1.001, (z + WALL.z) / CELL));
+// (perf pass 5: at AT[0], AT[1] into AT[2], five times a body and frame: a double passed or returned is a heap object)
+const AT = new Float64Array(3);
+function distanceAt(D) {
+  const u = Math.max(0, Math.min(NX - 1.001, (AT[0] + WALL.x) / CELL));
+  const v = Math.max(0, Math.min(NZ - 1.001, (AT[1] + WALL.z) / CELL));
   const i = Math.floor(u);
   const j = Math.floor(v);
   const a = u - i;
   const b = v - j;
   const o = j * NX + i;
-  return (D[o] * (1 - a) + D[o + 1] * a) * (1 - b) + (D[o + NX] * (1 - a) + D[o + NX + 1] * a) * b;
+  AT[2] = (D[o] * (1 - a) + D[o + 1] * a) * (1 - b) + (D[o + NX] * (1 - a) + D[o + NX + 1] * a) * b;
 }
 
 // The plane for a player standing at (x, z) under `cast` (SESSIONS[t].shadow, or DAY_CAST by day), into
 // `out` (sunLine().value). No allocation.
+const _at = { x: 0.5, z: 0.5 };
 export function placeSunLine(out, x, z, cast) {
+  _at.x = x;
+  _at.z = z;
+  placeSunLineAt(out, _at, cast);
+}
+// ... standing at a position (per frame).
+export function placeSunLineAt(out, position, cast) {
+  const x = position.x;
+  const z = position.z;
   if (cast.cross) {
     out[0] = out[1] = out[2] = 0;
     out[3] = 1;
@@ -115,9 +126,23 @@ export function placeSunLine(out, x, z, cast) {
   const qx = x + sx * SUN_LINE.chest;
   const qz = z + sz * SUN_LINE.chest;
   const h = CELL;
-  const gx = (distanceAt(D, qx + h, qz) - distanceAt(D, qx - h, qz)) / (2 * h);
-  const gz = (distanceAt(D, qx, qz + h) - distanceAt(D, qx, qz - h)) / (2 * h);
-  const d = distanceAt(D, qx, qz);
+  AT[0] = qx + h;
+  AT[1] = qz;
+  distanceAt(D);
+  let gx = AT[2];
+  AT[0] = qx - h;
+  distanceAt(D);
+  gx = (gx - AT[2]) / (2 * h);
+  AT[0] = qx;
+  AT[1] = qz + h;
+  distanceAt(D);
+  let gz = AT[2];
+  AT[1] = qz - h;
+  distanceAt(D);
+  gz = (gz - AT[2]) / (2 * h);
+  AT[1] = qz;
+  distanceAt(D);
+  const d = AT[2];
   const k = 1 / SUN_LINE.edge;
   out[0] = gx * k;
   out[1] = (gx * sx + gz * sz) * k;

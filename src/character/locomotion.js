@@ -1316,7 +1316,7 @@ const _vb = new THREE.Vector3();
 const _tmpReq = new FootRequest();
 const TURN_EASE = 0.35; // s
 const OFF_FREE_RATE = 4; // 1/s: the free hand off the throat, or back on it, on the move
-const HABIT = Object.freeze([0, 0, 1.9, 1.15]); // s: none, a spin (its own clock), strings, shirt
+const HABIT = Object.freeze([0, 0, 1.9, 1.15, 1.35]); // s: none, a spin (its own clock), strings, shirt, brow
 const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
 // Breathing (round 6), on top of every base pose: the chest lifts and the
 // shoulders rise with each breath; rate (Hz) and depth grow with the
@@ -1407,6 +1407,8 @@ export class BaseLayer {
       twirl: 0, // rad racket turned about its shaft in a loose grip
       twirlLoose: 0, // 0..1 off hand off the throat for the twirl
       offFree: 0, // 0..1 off hand off the throat to pump on the run
+      leg: 1, // -1..1 the leg stood on between points (+ the hitting side's)
+      brow: 0, // 0..1 wiping the brow
       strings: 0, // 0..1 looking over the strings (poses.habits)
       tug: 0, // 0..1 plucking at the shirt
       habitT: 0, // s into either
@@ -1621,7 +1623,7 @@ export class BaseLayer {
     }
     this.lastSplit = sp;
     this.updateIdle(sp === null, root);
-    this.splitWiden *= 1 - (1 - Math.exp(-(sp !== null ? 0.6 : 1.8) * dt));
+    this.splitWiden *= Math.exp(-(sp !== null ? 1.2 : 3) * dt);
     this.splitLift = splitLift;
 
     // --- foot requests per mode
@@ -1721,7 +1723,7 @@ export class BaseLayer {
       }
     }
     this.turnEase();
-    if (c.strings > 0 || c.tug > 0) habits(this.params, c);
+    if (c.strings > 0 || c.tug > 0 || c.brow > 0) habits(this.params, c);
     if (c.twirl !== 0) twirl(this.params, c);
     this.breathe(pose);
   }
@@ -1841,9 +1843,13 @@ export class BaseLayer {
     c.idle = this.idleW;
     this.idleClock = (this.idleClock || 0) + dt;
     const k = this.idleClock;
+    {
+      const s = Math.sin(k * 0.38 + 6 * c.style[0]);
+      c.leg = s / Math.sqrt(s * s + 0.09);
+    }
     // weight shift: a ~0.6 Hz sway with a slower drift on top
     // (each at their own pace; while the hands are busy it slows to a lean)
-    this.swayP += dt * (2.9 + 1.5 * c.style[1]) * (1 - 0.6 * Math.max(c.strings, c.tug));
+    this.swayP += dt * (2.9 + 1.5 * c.style[1]) * (1 - 0.6 * Math.max(c.strings, c.tug, c.brow));
     // (it settles on a leg before it goes over to the other)
     const sw = Math.sin(this.swayP);
     c.sway = sw * (1.5 - 0.5 * sw * sw) * 0.8 + Math.sin(k * 1.27 + 1.3) * 0.25;
@@ -1864,7 +1870,7 @@ export class BaseLayer {
         r -= Math.floor(r);
         const a = 0.3 + 0.35 * c.style[2]; // strings
         const b = a + 0.15 + 0.3 * c.style[1]; // shirt
-        const pick = !settled || this.still > 3.4 || this.modeW[3] > 0.05 || r > b ? 1 : r < a ? 2 : 3;
+        const pick = !settled || this.still > 3.4 || this.modeW[3] > 0.05 || r > b ? 1 : r < a ? 2 : this.habitN % 2 ? 4 : 3;
         if (pick === 1) this.twirlT = 0;
         else {
           this.habit = pick;
@@ -1890,6 +1896,7 @@ export class BaseLayer {
       if (this.habitW < 0) this.habitW = this.habitV = 0;
       c.strings = this.habit === 2 ? (this.habitW > 1 ? 1 : this.habitW) : 0;
       c.tug = this.habit === 3 ? (this.habitW > 1 ? 1 : this.habitW) : 0;
+      c.brow = this.habit === 4 ? (this.habitW > 1 ? 1 : this.habitW) : 0;
     }
     if (this.twirlT >= 0) {
       this.twirlT += dt;
@@ -1985,7 +1992,7 @@ export class BaseLayer {
     r.auto = 1;
     r.tol = 0.09;
     r.yawTol = 32 * DEG;
-    r.maxStance = 1.0;
+    r.maxStance = 0.86;
     if (mode === 'serveReady') {
       const s = SERVE_STANCE;
       const r0 = r.rest[0];
@@ -2031,20 +2038,31 @@ export class BaseLayer {
     r.lat.z = -s;
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? 1 : -1;
-      const x = (side * width) / 2;
-      const z = mode === 'athletic' ? -0.02 * side : 0;
+      let x = (side * width) / 2;
+      let z = mode === 'athletic' ? -0.02 * side : 0;
+      let out = toe;
+      let up = 0;
+      if (mode === 'idle') {
+        // the free foot forward and out, turned out, up on its toes (its
+        // knee bent); the other under the hip that carries the weight
+        const free = 0.5 - 0.5 * side * this.ctx.leg;
+        x = side * (0.17 + 0.05 * free);
+        z = 0.13 * free - 0.03;
+        out = (12 + 16 * free) * DEG;
+        up = (0.3 * free + 0.12 * this.ctx.bounce) * this.idleW;
+      }
       const rest = r.rest[i];
       rest.x = x * c + z * s;
       rest.y = 0;
       rest.z = -x * s + z * c;
-      const fy = yaw + side * toe;
+      const fy = yaw + side * out;
       const rd = r.restDir[i];
       rd.x = Math.sin(fy);
       rd.y = 0;
       rd.z = Math.cos(fy);
       // (waiting, the foot without the weight comes up on its toes)
       const off = -side * this.ctx.sway - 0.25;
-      r.restPitch[i] = heel + (mode === 'athletic' && off > 0 ? 0.32 * off * this.idleW : 0);
+      r.restPitch[i] = heel + up + (mode === 'athletic' && off > 0 ? 0.32 * off * this.idleW : 0);
     }
   }
 }

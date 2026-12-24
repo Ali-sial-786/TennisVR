@@ -783,13 +783,14 @@ export class Coach {
     if (this.edge !== old) this.version++;
   }
 
-  // (audit pass) The last points all but one yours (COACH.quick)?
+  // (audit pass) The last points all but one yours (COACH.quick)? (9 of 10 pass) Or, eight points in, the
+  // Beginner is stepped up (`step`): earned the same way, and its harder play must not hold the offer back.
   _dominant() {
     const Q = COACH.quick;
     const n = Math.min(this._nPt, Q.of);
     let won = 0;
     for (let k = 1; k <= n; k++) won += this._pw[(this._iPt - k + COACH.points) % COACH.points];
-    return won >= Q.points;
+    return won >= Q.points || (n === Q.of && this.step > 0);
   }
 
   // After a game: a suggestion to move up or down, once a session each, or

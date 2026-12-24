@@ -177,8 +177,16 @@ const PALMAR = V(0, 0, -1);
 // The palm loft: wrist (inside the band) to just short of the knuckle line.
 const PALM_Y0 = -0.014;
 const PALM_ROWS = 11;
-const PALM_COLS = 24; // (18 before round 8: faceted at a hand's length from the eye)
-const FINGER_COLS = 14; // around a finger or the thumb (10 before round 8)
+// Round the palm: across the back a column along every tendon, the valleys
+// between them and the slopes (m from the middle at the knuckles; they draw
+// together toward the wrist), then the edges and the palm side.
+const BACK_X = [0.0335, 0.0292, 0.0252, 0.0213, 0.0173, 0.0134, 0.0094, 0.005, 0.0005, -0.004, -0.0083, -0.0128, -0.0173, -0.0218, -0.0262, -0.0308, -0.0345];
+const PALM_SIDE = 11;
+const PALM_COLS = BACK_X.length + PALM_SIDE;
+// Round a finger (degrees from its side, the back at 90): two columns close
+// together at each edge of the nail, so that it has one
+const FINGER_AT = [0, 24, 42, 53, 72, 90, 108, 127, 138, 156, 180, 216, 252, 288, 324].map((d) => (d * Math.PI) / 180);
+const NAIL_ROWS = [0.07, 0.19]; // of the last phalanx past its joint: the skin at the nail's root, the nail
 const knuckleY = (x) => {
   // the knuckle line through the four MCPs, flat beyond the ends
   const k = FINGERS;
@@ -405,7 +413,7 @@ function palmPart(cup) {
   // the wrist end fits inside the band; the heel widens past it, the
   // knuckles narrower again
   const halfW = (v) => (v < 0.42 ? lerp(0.0266, 0.0396, smooth((v - 0.1) / 0.32)) : lerp(0.0396, 0.0374, smooth((v - 0.42) / 0.58)));
-  const dorsal = (v) => lerp(0.0146, 0.0118, smooth(v / 0.7));
+  const dorsal = (v) => lerp(0.0146, 0.0112, smooth(v / 0.7));
   const palmar = (v) => lerp(0.0172, 0.0116, smooth(v));
   const rings = [];
   // body rings v = 0..1, then three cap rings rounding over the knuckle end
@@ -417,13 +425,21 @@ function palmPart(cup) {
     const s = Math.cos(ring.cap);
     const a = halfW(v) * s;
     for (let j = 0; j < PALM_COLS; j++) {
-      const th = (j / PALM_COLS) * Math.PI * 2;
-      const cs = Math.cos(th);
-      const sn = Math.sin(th);
-      const xn = se(cs);
+      let xn;
+      let sn; // + the back, - the palm, 0 at the edges
+      if (j < BACK_X.length) {
+        // (together toward the wrist, spread to the hand's own width)
+        const far = 0.0374 - (0.0374 - 0.0345) * smooth(Math.abs(BACK_X[j]) / 0.034);
+        xn = clamp((BACK_X[j] / far) * lerp(0.93, 1, smooth(v / 0.7)), -0.985, 0.985);
+        sn = Math.pow(1 - Math.pow(Math.abs(xn), n), 1 / n);
+      } else {
+        const th = Math.PI + ((j - BACK_X.length + 0.5) / PALM_SIDE) * Math.PI;
+        xn = se(Math.cos(th));
+        sn = se(Math.sin(th));
+      }
       let x = -0.0008 + a * xn;
-      let z = (sn >= 0 ? dorsal(v) : palmar(v)) * se(sn) * s;
-      const palmSide = sn < 0 ? -se(sn) : 0; // 0..1 toward the palm
+      let z = (sn >= 0 ? dorsal(v) : palmar(v)) * sn * s;
+      const palmSide = sn < 0 ? -sn : 0; // 0..1 toward the palm
       // the hollow of the palm, deeper in the middle of the palm
       z += cup * (1 - xn * xn) * palmSide * Math.sin(Math.PI * clamp((v - 0.08) / 0.85, 0, 1)) * s;
       // hypothenar pad: the fleshy little-finger edge of the palm
@@ -432,12 +448,35 @@ function palmPart(cup) {
       x += 0.0014 * hyp * s;
       // dorsal arch: the back of the hand is domed across
       if (sn > 0) z += 0.0012 * (1 - xn * xn) * sn * s;
-      const y = PALM_Y0 + v * (knuckleY(x) - 0.0035 - PALM_Y0) + capLen * Math.sin(ring.cap);
-      // paint: palm side lighter, the knuckles a touch darker, a soft
-      // contact shadow at the band's edge
+      let y = PALM_Y0 + v * (knuckleY(x) - 0.0035 - PALM_Y0) + capLen * Math.sin(ring.cap);
+      // the ball of the thumb, risen out of the palm: the thumb grows from it
+      // (final round: its tube lay on the palm like a sausage)
+      const ball = smooth(1.12 - Math.hypot((x + 0.0225) / 0.022, (y - 0.03) / 0.036));
+      z -= 0.0072 * ball * palmSide * s;
       const pt = paint(smooth(palmSide * 1.6 - 0.15), 0, 1);
-      if (sn > 0 && v > 0.88) pt.s *= 1 - 0.05 * smooth((v - 0.88) / 0.12) * sn;
+      if (sn > 0) {
+        // the back (final round: it was a smooth mitten): four knuckles, the
+        // tendons fanning out to them from the wrist, hollows between them
+        let ridge = 0;
+        let knuckle = 0;
+        for (const f of FINGERS) {
+          const u = clamp((y + 0.004) / (f.mcp.y + 0.004), 0, 1);
+          const dx = x - lerp(f.mcp.x * 0.5, f.mcp.x, u);
+          ridge = Math.max(ridge, Math.exp(-Math.pow(dx / 0.0042, 2)) * smooth(u / 0.45));
+          knuckle = Math.max(knuckle, Math.exp(-Math.pow(dx / 0.0068, 2) - Math.pow((y - f.mcp.y + 0.002) / 0.0105, 2)));
+        }
+        const mid = smooth((0.92 - Math.abs(xn)) / 0.2);
+        const far = smooth((y - 0.012) / 0.03);
+        z += (0.0014 * ridge * (1 - knuckle) + 0.0027 * knuckle - 0.0012 * far * (1 - ridge)) * mid * sn * lerp(1, s, 0.5);
+        pt.s *= 1 - (0.13 * far * (1 - Math.max(ridge, knuckle)) - 0.02 * ridge) * mid;
+        // (creased skin over a knuckle, lighter where it is stretched)
+        if (ring.cap > 0) pt.s *= 1 - 0.2 * (1 - knuckle);
+        y -= 0.0028 * smooth((v - 0.85) / 0.15) * (1 - knuckle) * mid;
+      }
+      // a soft contact shadow at the band's edge
       pt.s *= 1 - 0.22 * smooth(1 - (y - BAND_EDGE_Y) / 0.011);
+      // the crease round the ball of the thumb, and the one under the fingers
+      if (palmSide > 0) pt.s *= 1 - (0.12 * smooth(1 - Math.abs(ball - 0.3) / 0.16) + 0.1 * smooth(1 - Math.abs(v - 0.8) / 0.09)) * smooth(palmSide * 1.5);
       part.vert(V(x, y, z), pt, SKIN_UV[0], SKIN_UV[1], wristSkin(y));
     }
   }
@@ -582,7 +621,7 @@ function chainPath(J, rads, interior) {
       const startCut = i - 1 >= 1 ? Math.min(rads[i - 1] * 0.95, 0.35 * Math.min(lens[i - 2] ?? 1, lens[i - 1])) : 0;
       const k = interior[bone] ?? 1;
       for (let m = 1; m <= k; m++) {
-        const t = startCut / lens[bone] + (1 - startCut / lens[bone]) * (m / (k + 1));
+        const t = startCut / lens[bone] + (1 - startCut / lens[bone]) * (k === 2 ? NAIL_ROWS[m - 1] : m / (k + 1));
         push(J[i - 1].clone().addScaledVector(dirs[bone], t * lens[bone]), bone, bone, 1);
       }
       push(J[i].clone(), bone, bone, 1);
@@ -616,7 +655,7 @@ function chainPath(J, rads, interior) {
 // flattened cross-section and the nail stay on the right side. bones: the
 // rig bone of each segment. web: skin weights run linearly from the first
 // segment's bone to the last's along the tube instead.
-function tubePart(J, rkeys, S, bones, { cols = 10, interior = [], nail = true, thumb = false, depth = DEPTH, web = false } = {}) {
+function tubePart(J, rkeys, S, bones, { at = null, cols = at ? at.length : 10, interior = [], nail = true, thumb = false, depth = DEPTH, web = false, gaps = 0 } = {}) {
   const part = new Part();
   part.flip = true;
   const pts = chainPath(J, rkeys, interior);
@@ -656,11 +695,12 @@ function tubePart(J, rkeys, S, bones, { cols = 10, interior = [], nail = true, t
     }
     return q ? [bones[q.a], bones[q.b], q.w] : [lastBone, lastBone, 1];
   };
+  const nail0 = distal0 + 0.4 * (NAIL_ROWS[0] + NAIL_ROWS[1]) * (total - distal0) + 0.35 * Math.min(rkeys[rkeys.length - 2] * 0.95, 0.35 * (total - distal0));
   const ringAt = (center, tan, r, sArc, scaleR, tip, skin) => {
     Sx.copy(S).addScaledVector(tan, -S.dot(tan)).normalize();
     U.crossVectors(tan, Sx); // dorsal
     for (let j = 0; j < cols; j++) {
-      const th = (j / cols) * Math.PI * 2;
+      const th = at ? at[j] : (j / cols) * Math.PI * 2;
       const cs = Math.cos(th);
       const sn = Math.sin(th);
       const w = r * scaleR;
@@ -670,15 +710,21 @@ function tubePart(J, rkeys, S, bones, { cols = 10, interior = [], nail = true, t
       // over the joints; the nail on the last phalanx; fuller pads
       const pt = paint(smooth(-sn * 1.4 + 0.1), 0, 1);
       for (let k = 1; k < jointS.length - 1; k++) {
-        const near = 1 - Math.abs(sArc - jointS[k]) / 0.006;
-        if (near > 0 && sn > 0.2) pt.s *= 1 - (k === 1 ? 0.05 : 0.09) * near * sn;
+        const near = 1 - Math.abs(sArc - jointS[k]) / 0.0045;
+        // (wrinkled skin over a joint, the crease in front of it)
+        if (near > 0 && Math.abs(sn) > 0.2) pt.s *= 1 - (k === 1 ? 0.08 : sn > 0 ? 0.15 : 0.2) * near * Math.abs(sn);
       }
       if (sArc > distal0 + 0.003 && sn < -0.3) pt.p = lerp(pt.p, 1, 0.5 * smooth((sArc - distal0) / 0.01));
-      if (nail) {
-        const along = (sArc - (distal0 + 0.0042)) / (total - distal0 - 0.0042);
+      if (nail && sn > 0.3) {
+        // the nail: an edge at its sides and its root, in a fold of darker skin
         const across = Math.abs(cs);
-        if ((along > 0 || tip > 0) && sn > 0.45 && across < 0.72) pt.n = smooth((0.72 - across) / 0.12) * smooth((sn - 0.45) / 0.15) * (tip > 0.3 ? 1 : 0.92);
+        const on = sArc > nail0;
+        if (on && across < 0.65) pt.n = 1;
+        else if (sArc > nail0 - 0.0035 && across < 0.8) pt.s *= tip > 0 ? 0.93 : 0.8;
+        if (pt.n > 0 && tip > 0.5) pt.s *= 1.08; // (its free edge)
       }
+      // the gaps between the fingers: hardly any light gets in there (gaps: 1 a finger on the +side, 2 on the -side, 3 both)
+      if (gaps && Math.abs(cs) > 0.6 && gaps & (cs > 0 ? 1 : 2)) pt.s *= 1 - 0.38 * smooth((Math.abs(cs) - 0.55) / 0.35) * smooth(1 - (sArc - jointS[1]) / (total * 0.62));
       if (thumb && sArc < jointS[1] && sn < 0) pt.p = lerp(pt.p, 1, 0.3);
       part.vert(p, pt, SKIN_UV[0], SKIN_UV[1], skin);
     }
@@ -1028,7 +1074,7 @@ function poseChains(P) {
     const joints = chainJoints(f.mcp, D, N, f.len, fp.flex);
     const base = f.mcp.clone().addScaledVector(D, -0.017).addScaledVector(N, 0.0012);
     const r = f.rad;
-    chains.push({ J: [base, f.mcp.clone(), ...joints], rad: [r[0] * 1.02, r[0] * 1.08, r[1], r[2], r[3]], S, interior: [0, 1, 1, 1], bones: [0, 1 + 3 * i, 2 + 3 * i, 3 + 3 * i] });
+    chains.push({ J: [base, f.mcp.clone(), ...joints], rad: [r[0] * 1.02, r[0] * 1.08, r[1], r[2], r[3]], S, interior: [0, 1, 1, 2], gaps: i === 0 ? 1 : i === 3 ? 2 : 3, bones: [0, 1 + 3 * i, 2 + 3 * i, 3 + 3 * i] });
   });
   const { mcp, D, N, flex } = P.thumb;
   const cmc = THUMB.cmc;
@@ -1037,18 +1083,17 @@ function poseChains(P) {
   const base = cmc.clone().addScaledVector(m, -0.011);
   const S = new THREE.Vector3().crossVectors(D, N).normalize();
   const tr = THUMB.rad;
-  chains.push({ J: [base, cmc.clone(), mcp.clone(), ...fl], rad: [tr[0] * 0.95, tr[0], tr[1], tr[2], tr[3]], S, interior: [0, 1, 1, 1], thumb: true, bones: [0, 13, 14, 15] });
+  chains.push({ J: [base, cmc.clone(), mcp.clone(), ...fl], rad: [tr[0] * 0.95, tr[0], tr[1], tr[2], tr[3]], S, interior: [0, 1, 1, 2], thumb: true, bones: [0, 13, 14, 15] });
   // the web between thumb and index: a wide flat band of skin from the side
-  // of the index metacarpal to the thumb's first phalanx, and the thenar
-  // muscle filling the angle between the thumb's metacarpal and the palm
-  // (without them the thumb reads as a stick growing out of the wrist)
+  // of the index metacarpal to the thumb's first phalanx (without it the
+  // thumb reads as a stick growing out of the wrist; the ball of the thumb is
+  // the palm's own, palmPart)
   const flat = (a, b, r0, r1, depth, bones) => {
     const t = new THREE.Vector3().subVectors(b, a).normalize();
     const n = new THREE.Vector3().crossVectors(t, new THREE.Vector3().subVectors(FINGERS[0].mcp, a)).normalize();
     chains.push({ J: [a, b], rad: [r0, r1], S: new THREE.Vector3().crossVectors(t, n).normalize(), interior: [1], web: true, depth, bones });
   };
   flat(V(-0.0262, 0.0635, -0.0035), mcp.clone().lerp(fl[0], 0.3), 0.0148, 0.0098, 0.4, [0, 14]);
-  flat(V(-0.0135, 0.024, -0.0085), cmc.clone().lerp(mcp, 0.7).lerp(V(-0.02, 0.06, -0.006), 0.25), 0.0145, 0.0118, 0.72, [0, 13]);
   return chains;
 }
 
@@ -1086,14 +1131,55 @@ function rigPose(P) {
 }
 
 // ------------------------------------------------------ the geometry --
+// One skin over the palm, the finger roots, the thumb and the web between
+// them, which are parts pushed into each other: near a join each takes some
+// of the others' direction, so the light runs on over it (it drew a hard line
+// round the ball of the thumb and round every finger's root).
+const JOIN = 0.0085; // m
+function joinNormals(parts) {
+  const near = [];
+  parts.forEach((p, k) => {
+    for (let i = 0; i < p.n.length; i += 3) {
+      const a = p.sk[i];
+      if ((a === 0 || a === 13 || p.sk[i + 1] === 0 || p.sk[i + 1] === 13) && p.p[i + 1] > 0.004) near.push([k, i]);
+    }
+  });
+  const out = [];
+  for (const [k, i] of near) {
+    const A = parts[k];
+    let x = A.n[i];
+    let y = A.n[i + 1];
+    let z = A.n[i + 2];
+    const [n0, n1, n2] = [x, y, z];
+    for (const [l, j] of near) {
+      if (l === k) continue;
+      const B = parts[l];
+      const d = Math.hypot(A.p[i] - B.p[j], A.p[i + 1] - B.p[j + 1], A.p[i + 2] - B.p[j + 2]);
+      if (d >= JOIN) continue;
+      const dot = n0 * B.n[j] + n1 * B.n[j + 1] + n2 * B.n[j + 2];
+      if (dot <= 0.15) continue;
+      const w = 0.8 * dot * (1 - d / JOIN) ** 2;
+      x += w * B.n[j];
+      y += w * B.n[j + 1];
+      z += w * B.n[j + 2];
+    }
+    const l = Math.hypot(x, y, z) || 1;
+    out.push(x / l, y / l, z / l);
+  }
+  near.forEach(([k, i], m) => {
+    for (let c = 0; c < 3; c++) parts[k].n[i + c] = out[m * 3 + c];
+  });
+}
+
 // The mesh in the bind pose, in grip space, with the skin attribute
 // (boneA, boneB, weightA).
 function buildGeometry(hand, kind, bind) {
   const parts = [palmPart(CUP[kind]), bandPart(), forearmPart()];
   for (const ch of poseChains(bind)) {
-    const opts = ch.web ? { cols: 8, interior: ch.interior, nail: false, depth: ch.depth, web: true } : { cols: FINGER_COLS, interior: ch.interior, thumb: !!ch.thumb };
+    const opts = ch.web ? { cols: 8, interior: ch.interior, nail: false, depth: ch.depth, web: true } : { at: FINGER_AT, interior: ch.interior, thumb: !!ch.thumb, gaps: ch.gaps };
     parts.push(tubePart(ch.J, ch.rad, ch.S, ch.bones, opts));
   }
+  joinNormals([parts[0], ...parts.slice(3)]);
   let nv = 0;
   let ni = 0;
   for (const p of parts) (nv += p.p.length / 3), (ni += p.idx.length);
@@ -1617,8 +1703,23 @@ if (isArm) {
     vec3 armAxis = normalize((modelViewMatrix * vec4(handM[1].xyz, 0.0)).xyz);
     vec3 armEye = normalize((modelViewMatrix * vec4(transformed, 1.0)).xyz);
     vColor.a = smoothstep(${f3(FOREARM.endShows[0])}, ${f3(FOREARM.endShows[1])}, -dot(armAxis, armEye));
+    if (vColor.a < 0.01) transformed = handM[3].xyz; // (folded away: it drew a line through the fading walls)
   } else vColor.a = clamp(vColor.a - (1.0 - armShort) * ${f3(FOREARM.short / FOREARM.fade)}, 0.0, 1.0);
 }`;
+const SKIN_LIGHT = `
+#if NUM_DIR_LIGHTS > 0
+{
+  float nl = dot(normal, directionalLights[0].direction);
+  float round = saturate((nl + 0.6) / 1.6) - saturate(nl);
+  reflectedLight.directDiffuse += round * vec3(1.0, 0.62, 0.48) * directionalLights[0].color * BRDF_Lambert(diffuseColor.rgb);
+}
+#endif
+#if NUM_HEMI_LIGHTS > 0
+{
+  float down = 0.5 - 0.5 * inverseTransformDirection(normal, viewMatrix).y;
+  reflectedLight.indirectDiffuse += (0.25 + 0.55 * down) * hemisphereLights[0].groundColor * vec3(1.25, 0.98, 0.9) * diffuseColor.rgb;
+}
+#endif`;
 function handMaterial(rig, tone) {
   // (polish pass 2 review: blended, so the forearm fades out instead of
   // breaking up into dots. Everything but the fade is at alpha 1 and writes
@@ -1652,9 +1753,13 @@ function handMaterial(rig, tone) {
         '#include <color_fragment>',
         'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\ndiffuseColor.a = vColor.a * vColor.a * (3.0 - 2.0 * vColor.a);\nif (diffuseColor.a < 0.01) discard;',
       );
+    // (final round: one skin, one light, as the bodies': the sun reaches round
+    // the edge of the shade, reddened, and the court lights what faces it.
+    // Without them the shaded side of the arm was half as bright as the hand)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + SKIN_LIGHT);
     addCharShade(shader); // round 8: the session's shade on your hands (no rim)
   };
-  mat.customProgramCacheKey = () => 'tvr-hand-skin-4';
+  mat.customProgramCacheKey = () => 'tvr-hand-skin-5';
   return mat;
 }
 

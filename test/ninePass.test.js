@@ -170,6 +170,15 @@ test('3. the coach`s step: up while you win nearly everything and meet the ball 
   play(c, W, 0.15);
   c.reliefReset();
   assert.equal(c.step, 0);
+  // its harder play holds the offer of the next opponent back from nobody: two of the last eight lost to a Beginner a step up
+  const change = { style: 'easy', difficulty: 'rookie', changeEnds: true };
+  const mixed = [...Array(6).fill(true), false, true, false, true];
+  const up = new Coach();
+  play(up, mixed, 0.15);
+  assert.ok(up.step > 0 && up.afterGame({ ...change }).difficulty === 'club', 'offered');
+  const flat = new Coach();
+  play(flat, mixed, 0.5);
+  assert.ok(flat.step === 0 && flat.afterGame({ ...change }) === null, 'two lost to the plain Beginner: not yet');
 });
 
 test('3. the Beginner a step up lies between itself and Club on Easy in everything; on Easy an able first-timer and a sloppy club player win 75-92 % against it, a novice his 75', () => {

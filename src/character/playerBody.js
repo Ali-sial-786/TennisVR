@@ -297,7 +297,7 @@ export const PURSUE = Object.freeze({ vmax: 8.5, window: -0.35 });
 const HEAD_G = RACKET_HEAD_Y - RACKET_GRIP_Y;
 
 export class PlayerBody {
-  constructor({ handed = 'right', colors = {}, racketMesh = null, sun = sunLine() } = {}) {
+  constructor({ handed = 'right', colors = {}, racketMesh = null, sun = sunLine(), made = null } = {}) {
     this.sun = sun; // where the stand's shade crosses them (sunLine.js; the presenter places it)
     this.handed = handed === 'left' ? 'left' : 'right';
     // (venue pass 5) their build (cast.js): the whole rig to their height, the shoulders drawn in or out
@@ -310,7 +310,7 @@ export class PlayerBody {
     this.rig.scale.set(this.frame.mirror * build.height, build.height, build.height);
     this.group.add(this.rig);
 
-    const body = buildBody(colors, sun);
+    const body = made || buildBody(colors, sun); // (made: a body's parts already built, src/app/jitWarm.js)
     this.mesh = body.mesh;
     this.bones = body.bones;
     this.triangles = body.triangles;

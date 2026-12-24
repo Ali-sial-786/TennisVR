@@ -196,13 +196,15 @@ export function athleticPose(p, ctx) {
   p.chestBend += 0.02 * sh;
   p.chestYaw += 0.03 * sh;
   const hx = 0.06 + (0.27 - 0.06) * run + 0.01 * sh;
-  const hy = -0.2 + (-0.4 - -0.2) * run + 0.08 * Math.max(0, sw) + 0.02 * Math.abs(sh);
-  const hz = 0.24 + (0.08 - 0.24) * run + 0.26 * sw;
+  // (final round: elbows bent at a run, the free arm pumping further than the
+  // one that carries the racket; that one hung almost straight)
+  const hy = -0.2 + (-0.31 - -0.2) * run + 0.1 * Math.max(0, sw) + 0.02 * Math.abs(sh);
+  const hz = 0.24 + (0.14 - 0.24) * run + 0.2 * sw;
   ARGS[0] = hx;
   ARGS[1] = hy + 0.02 * idle * Math.sin(ctx.time * 2.1);
   ARGS[2] = hz;
   ARGS[3] = -0.3 + (0.15 - -0.3) * run;
-  ARGS[4] = 0.7 + (0.45 - 0.7) * run + 0.35 * sw;
+  ARGS[4] = 0.7 + (0.5 - 0.7) * run + 0.2 * sw;
   ARGS[5] = 0.6 + (0.8 - 0.6) * run;
   ARGS[6] = 0.95 + (0.9 - 0.95) * run;
   ARGS[7] = 0.1;
@@ -222,9 +224,10 @@ export function athleticPose(p, ctx) {
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
   const os = -ctx.armSwing * (1 + (RUN_ARMS.swing - 1) * run);
-  ARGS[0] = -0.24;
-  ARGS[1] = -0.3 + 0.06 * Math.abs(os);
-  ARGS[2] = 0.12 + 0.22 * os;
+  const fwd = os > 0 ? os : 0;
+  ARGS[0] = -0.25 + 0.07 * fwd * run;
+  ARGS[1] = -0.3 + 0.06 * Math.abs(os) + 0.09 * fwd * run;
+  ARGS[2] = 0.12 + (0.22 + 0.09 * run) * os;
   ARGS[3] = 0.15;
   ARGS[4] = 0.5 + 0.3 * os;
   ARGS[5] = 0.8;
@@ -282,38 +285,69 @@ export function relaxedPose(p, ctx, walking) {
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
   if (!walking) {
-    // (final pass: stood on one leg, changing over every ~8 s: through the
-    // middle of a sine the player stood as square as a doll)
-    const s = Math.sin(ctx.time * 0.38 + 6 * ctx.style[0]);
-    const leg = s / Math.sqrt(s * s + 0.09);
-    // (closing pass) standing still between points: the weight goes from leg to leg (more than the
-    // trace it was)
-    p.pelvis.x = 0.055 * leg;
-    p.pelvisBend = -0.055 * leg;
-    p.spineBend = 0.07 * leg;
-    p.chestYaw += 0.05 * leg;
+    // standing still between points (final round: it was still an "attention"
+    // pose): all the weight on one leg, the hip over it pushed out and the
+    // free side's dropped, that knee bent (locomotion puts its foot forward
+    // and up on the toes), the shoulders tilted the other way and turned off
+    // the net; it changes over every ~8 s (ctx.leg, +: on the hitting side's leg)
+    const leg = ctx.leg;
+    const way = ctx.style[2] - 0.5; // (which way this player likes to stand)
+    p.pelvis.x = 0.085 * leg;
+    p.pelvis.y -= 0.012;
+    p.pelvisBend = -0.1 * leg;
+    p.spineBend = 0.125 * leg;
+    p.chestBend = 0.035 * leg;
+    p.pelvisYaw += 0.15 * leg + 0.3 * way;
+    p.chestYaw += 0.02 * sway - 0.1 * leg + 0.24 * way;
+    p.lookWeight = 0.72;
+    p.pelvis.y += 0.014 * ctx.bounce * (ctx.idle || 0);
     // (polish pass 2) ... and once settled (the idle life's weight, ~1 s
     // standing still) the racket comes up in front of the hips, its head
     // toward the off side, the off hand cradling the throat: the way
     // players stand between points (both arms hung straight before)
+    // ... or it hangs, the free hand on the hip: each player to and fro
+    // between the two, one longer in the one, one in the other
     const hold = ctx.idle || 0;
     if (hold > 0) {
+      let cr = 0.5 + 1.6 * (Math.sin(ctx.time * 0.27 + 9 * ctx.style[1]) + 1.1 * ctx.style[1] - 0.35);
+      cr = cr < 0 ? 0 : cr > 1 ? 1 : cr;
+      const carry = hold * cr * cr * (3 - 2 * cr);
       chestFrame(p, _cp, _cq);
-      _c.set(0.05, -0.36, 0.22).applyQuaternion(_cq).add(_cp);
-      N[0] = hold;
+      _c.set(0.07, -0.3, 0.24).applyQuaternion(_cq).add(_cp);
+      N[0] = carry;
       vLerp(rp, _c);
-      _a.set(-0.62, 0.3 + 0.03 * sway, 0.72).applyQuaternion(_cq);
+      _a.set(-0.62, 0.42 + 0.03 * sway, 0.68).applyQuaternion(_cq);
       _b.set(0.25, 0.85, -0.2).applyQuaternion(_cq);
       quatFromYZ(_a, _b, _q);
-      N[0] = hold;
+      N[0] = carry;
       qSlerp(p.racketQuat, _q);
-      p.hitPole.x += (0.5 - p.hitPole.x) * hold;
-      p.hitPole.y += (-1 - p.hitPole.y) * hold;
-      p.hitPole.z += (-0.4 - p.hitPole.z) * hold;
-      p.offOnRacket = hold;
-      p.offPole.x += (-0.5 - p.offPole.x) * hold;
-      p.offPole.y += (-1 - p.offPole.y) * hold;
-      p.offPole.z += (-0.3 - p.offPole.z) * hold;
+      p.hitPole.x += (0.6 - p.hitPole.x) * carry;
+      p.hitPole.y += (-1 - p.hitPole.y) * carry;
+      p.hitPole.z += (-0.4 - p.hitPole.z) * carry;
+      p.offOnRacket = carry;
+      p.offPole.x += (-0.5 - p.offPole.x) * carry;
+      p.offPole.y += (-1 - p.offPole.y) * carry;
+      p.offPole.z += (-0.3 - p.offPole.z) * carry;
+      const hip = hold - carry;
+      if (hip > 0) {
+        _c.x = p.pelvis.x - 0.215;
+        _c.y = p.pelvis.y + 0.055 + 0.17 * p.pelvisBend;
+        _c.z = 0.04;
+        _a.x = 0.35;
+        _a.y = -0.9;
+        _a.z = 0.1;
+        _b.x = 1;
+        _b.y = 0;
+        _b.z = 0.2;
+        quatFromYZ(_a, _b, _q);
+        N[0] = hip;
+        vLerp(oh, _c);
+        N[0] = hip;
+        qSlerp(p.offHandQuat, _q);
+        p.offPole.x += (-1 - p.offPole.x) * hip;
+        p.offPole.y += (0 - p.offPole.y) * hip;
+        p.offPole.z += (-0.55 - p.offPole.z) * hip;
+      }
     }
   }
 }
@@ -644,7 +678,8 @@ function offHandTo(p) {
 export function habits(p, ctx) {
   const st = ctx.strings;
   const tug = ctx.tug;
-  if (st <= 0 && tug <= 0) return;
+  const brow = ctx.brow;
+  if (st <= 0 && tug <= 0 && brow <= 0) return;
   const t = ctx.habitT;
   chestFrame(p, _cp, _cq);
   if (st > 0) {
@@ -689,6 +724,30 @@ export function habits(p, ctx) {
     p.headPitch += (24 + 3 * Math.sin(t * 1.7)) * DEG * st;
     p.lookWeight *= 1 - 0.9 * st;
     p.spinePitch += 3 * DEG * st;
+  } else if (brow > 0) {
+    // the wristband across the brow, the head coming down to meet it
+    const across = sm(t, 0.5, 1.05);
+    _c.x = -0.12 + 0.13 * across;
+    _c.y = 0.365 + 0.015 * Math.sin(Math.PI * across);
+    _c.z = 0.2;
+    _c.applyQuaternion(_cq).add(_cp);
+    _a.x = 0.9;
+    _a.y = 0.38;
+    _a.z = 0.1;
+    _a.applyQuaternion(_cq);
+    _b.x = -0.1;
+    _b.y = 0;
+    _b.z = -1;
+    _b.applyQuaternion(_cq);
+    quatFromYZ(_a, _b, _hq);
+    ARGS[0] = brow;
+    offHandTo(p);
+    p.offPole.x += (-0.9 - p.offPole.x) * brow;
+    p.offPole.y += (-0.6 - p.offPole.y) * brow;
+    p.offPole.z += (0.35 - p.offPole.z) * brow;
+    p.headPitch += 13 * DEG * brow;
+    p.lookWeight *= 1 - 0.7 * brow;
+    p.spinePitch += 2 * DEG * brow;
   } else {
     // out to the shirt, two plucks, back to the throat
     const pull = tug * Math.max(Math.exp(-(((t - 0.52) / 0.09) ** 2)), 0.8 * Math.exp(-(((t - 0.86) / 0.09) ** 2)));

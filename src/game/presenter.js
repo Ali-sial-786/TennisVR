@@ -70,7 +70,7 @@ import { SESSIONS } from '../world/timeOfDay.js';
 import { PlayerBody } from '../character/playerBody.js';
 import { castKit } from '../character/cast.js';
 import { BONE } from '../character/skeleton.js';
-import { NEAR_SUN, placeSunLine, shadeDistance } from '../character/sunLine.js';
+import { NEAR_SUN, placeSunLineAt, shadeDistance } from '../character/sunLine.js';
 import { createRacketMesh } from '../racket/racketModel.js';
 import { HitFlash, flashKind } from '../racket/hitFlash.js';
 import { createHandMesh, setHandTone, disposeHandMesh, gripHandMount, DEFAULT_HAND_TONE } from '../player/hands.js';
@@ -1254,7 +1254,7 @@ export class Presenter {
     const cast = this.world.session ? this.world.session.shadow : null;
     const day = !cast || cast === SESSIONS.day.shadow;
     // and the stand's shade on the body itself (sunLine.js), from where it stands
-    placeSunLine(body.sun.value, sh.position.x, sh.position.z, day ? DAY_CAST : cast);
+    placeSunLineAt(body.sun.value, sh.position, day ? DAY_CAST : cast);
     if (!day) return castPlayerShadow(sh, cast);
     // Day: the same, along Day's sun, and only a soft blob in the stand's shade (DAY_CAST).
     // the body sets 0.42 (fading in the air); spread over a longer shape it

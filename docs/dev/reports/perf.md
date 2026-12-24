@@ -687,6 +687,90 @@ drops out): median 0.2, p99 2.5, worst 8.6 ms (6.6 in play). The frames of play 
 the sound and spark events (0.1-1.7), the opponent's first look at your ball (0.4-1.2). A single run's worst, 12-30 ms, is another frame and another function each time,
 0.2-7 ms in the other runs: the machine, the compiler or the collector, not a computation to move.
 
+# Perf pass 5: your own hit, the sky, the ground's arithmetic, the warm-up
+
+Same rules: no headset, no frame rate claimed. "Before" is a frozen copy of the tree at the start of the round, "after" that copy with
+only this pass's changes, run in turn on the same machine.
+
+## 1. Your own hit
+
+The opponent's first look at your ball (its flight to the bounce, the judgement, the plan) waits 2-3 frames when a person plays
+(`src/ai/aiPlayer.js` `spread`), from the state at the hit; between two computer players it does not wait. The assist remembers the
+solves of one contact (`assist.js` `solveLow`), and its coarse solver starts its scan just under the drag-free answer
+(`shotSolver.js`). The flight step is written out in locals (`flight.js`, about 10 % faster).
+
+Node, 120 s seeded matches, shell and game, least of 7 passes, each version twice, ms (range of the two):
+
+| | your hit p50 | p90 | your serve p50 | opponent's hit p50 | 2nd frame after your hit |
+|---|---|---|---|---|---|
+| Easy, Club | 0.43-0.44 -> 0.12-0.13 | 0.50-0.53 -> 0.20-0.21 | 0.53-0.56 -> 0.25-0.27 | 0.11 -> 0.03 | 0.04 -> 0.09 |
+| Assisted, Pro | 0.48-0.49 -> 0.14-0.19 | 0.51-0.53 -> 0.16-0.22 | 0.38 -> 0.13-0.17 | 0.11 -> 0.03-0.04 | 0.00 -> 0.09-0.11 |
+| Easy, Beginner | 0.46-0.47 -> 0.14-0.16 | 0.65-0.66 -> 0.29-0.30 | 0.55-0.57 -> 0.26 | 0.12 -> 0.03 | 0.05 -> 0.09 |
+
+The same matches: events and the opponent's poses have the same hashes before and after in all three. 20,000 random shots: none differs.
+Chromium at 4x slowdown, 60 s, the least of 4 runs a frame: live frames over 2 ms 21 -> 7 of 2421, p99 1.9 -> 1.4 ms; hits among the 14
+slowest frames 8 -> 5, four of them serves.
+
+## 2. The sky (`src/world/sky.js`)
+
+Three fetches and a dozen `pow` / `exp` a pixel, for a nearly still picture. Now one drifting tile (768 texels, 3.1 MB; no upload when the
+time of day changes): the clouds' two octaves, and how each session's sun lights them. The gradient, the haze and the wide glow come
+from the dome's vertices (rings close together at the horizon); the disc is worked out near the sun only, the stars only at night.
+
+| software GL, a pixel, 2-3 rounds in turn | before | after |
+|---|---|---|
+| hard, day | 3.28-3.45 | 2.09-2.14 |
+| hard, night | 3.27-3.44 | 2.21-2.54 |
+| clay, golden | 3.29-3.46 | 2.17-2.18 |
+| beside the stand, day | 3.73-3.83 | 2.36-2.38 |
+
+About -35 %; its share of the eye 15-18 % -> 11-12 %. Operations run by a clouded day pixel (counted from the source): 144 -> 39.
+The clouds' edges have another shape (the fine octave had to tile); colours, sun, haze and stars are the same.
+
+## 3. The ground (`src/world/court.js`): fewer operations, not shown to be cheaper
+
+The satin lobe, its rise at a low look and the back-scatter come from the grid's vertices; the gloss, tighter than a cell, is still worked
+out per pixel, only on hard and only where it shows. Lines are looked for in the cells within 0.22 x 0.3 m of one, not in every
+neighbour of such a cell.
+
+Operations run by a plain day pixel: hard 103 -> 51 (77 where the gloss shows), clay and grass 77 -> 51; the same two fetches, the same
+number of interpolated values. **The software-GL cost did not move**: within 2 % of the old program in one page, at the baseline and at
+your feet. That renderer charges the map (a third of the ground), the grain (15 %) and even branches not taken. A mobile GPU
+charges `pow` and `inversesqrt` more, so it should gain; only a headset can say.
+
+Pictures (three surfaces, three times of day, four views; the light program in five): the ground differs by at most 3 of 255 but for a few
+pixels in a million on the lines' edges (12 at most).
+
+## 4. Garbage and the warm-up (`src/app/jitWarm.js`)
+
+Most of the garbage left was code V8 had thrown away: the first wide, low or late contact of a session took a branch the compiled code did
+not have, and that function then ran uncompiled, every number an object. The warm-up now begins with a tour of what is rare (each
+stroke in five places, each reaction, a slide, the serve's routine, balls into the net and the fence), then two short stretches against Pro and
+Legend. Compiled functions thrown away in the first 120 s of a session: 33 -> 12.
+
+| Chromium, KB a frame, mean / p50 (two runs each, equal) | before | after |
+|---|---|---|
+| 0-15 s | 11.6-11.8 / 7.5-7.7 | 10.1 / 7.9-8.0 |
+| 15-30 s | 5.9 / 4.2 | 4.5-4.6 / 3.2 |
+| 30-60 s | 5.3 / 3.4 | 4.0 / 3.0 |
+| 60-120 s | 4.4 / 3.0-3.1 | 2.7 / 1.7 |
+
+`solveContact` and the locomotion update, the two largest sources, no longer show. The warm-up does about 10 % more work.
+
+The warm-up's parts are made one a turn. Its long first slice is `new PlayerBody`, which builds a mesh. `JitWarm` hands it a drawn body's
+mesh data (`made`); **that needs two lines in `src/character/playerBody.js`**. With them the longest slice at 4x slowdown went from 324-848 ms to
+32-114; without them it is as long as before.
+
+## 5. Counts
+
+Emulator, stereo, one minute of a match, before -> after: 36 draws (30-40) both; triangles at most 396.2 k -> 396.8 k; 31 programs; textures 56 -> 57.6 MB;
+programs linked in play 0; uploads of 16 KB or more while a ball was in play 0. Triangles are within 1 % of the 400 k limit.
+
+Only a headset can say: what the ground's and the sky's pixels cost there, whether the frame after a hit is ever late, and how often the collector stops
+the game.
+
+Checked by `test/perfPass5.test.js`, `perfPass3.test.js`, `polishPerf.test.js`.
+
 ## Browser or native app (decision, 2026-12-23)
 
 Decision: stay a WebXR page on GitHub Pages. Nothing here was measured on a headset.

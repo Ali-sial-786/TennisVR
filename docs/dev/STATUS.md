@@ -2829,6 +2829,16 @@ Not measured on a headset (docs/dev/reports/perf.md "Perf pass 4").
 - **Session report**: frame-rate advice from 3 % late.
 - **Ground**: the shadow map is fetched for 1-13 % of its pixels, its grid carries the rest: -14 to -22 % a pixel in software GL, same pictures.
 
+## Perf pass 5: your own hit, the sky, the warm-up
+
+Not measured on a headset (docs/dev/reports/perf.md "Perf pass 5").
+
+- **Your hit**: the frame's logic 0.43-0.49 -> 0.12-0.19 ms at the median (Node); the opponent looks at your ball 2-3 frames later, with the same result (seeded matches identical).
+- **Sky**: one texture fetch instead of three, about -35 % a pixel in software GL; the clouds' edges have another shape.
+- **Ground**: half the operations a plain pixel, the same picture; software GL shows no gain.
+- **Garbage** at 60-120 s: 4.4 -> 2.7 KB a frame; the warm-up tours the rare moves first.
+- **Open**: the warm-up's first slice (half a second at 4x) needs two lines in `src/character/playerBody.js` (`made`).
+
 ## The contest on Easy (Club and up against a person)
 
 - **Why the player won everything.** On Easy every contact lands in, and
@@ -3044,6 +3054,44 @@ standard error 1-2.4; tuning used 1-24, 31-35 and 41-64. The table is in the REA
 - **Your serve's ball** is drawn at most 12 cm on at the hit frame (FEEL.jumpServe, was 27), the flash on it, the bed's
   glow on the strings. Murmur in a rally +4 dB (HUSH.level 0.4), still 16-20 dB under a hit.
 
+## 9 of 10: fast swings, gliding, the Beginner's step
+
+- **Fast swings** (`racketRig.js` `contactVelocity`): the racket's velocity is taken at the contact's own moment (the screw
+  motion, with the turn of the frame before), not the frame's mean. 25 / 35 m/s at 72 Hz, 1 mm / 0.2 deg of noise: 2.9 / 3.7 deg off
+  to 0.5 / 0.5 (median), speed within 0.3 %. **Not on Simulation**: test/assist.test.js pins it bit for bit
+  (`game.js` `_humanContact`: one condition, then a new pin).
+- **Gliding** (`humanShell.js` `back`, `stretch`): no glide back after your shot unless you were 4 m out; shorter carries. On the
+  first card A / X chooses "no gliding" (blink only).
+- **The Beginner steps up** (`coach.js` `step`, `profiles.js` `STEP_UP`, `aiPlayer.js` `setStep`): quarter steps toward Club while
+  you win 7 or 8 of the last 8, back as you lose; only for a player whose own strings meet the ball (median pull <= 0.3 m), so
+  never for the novice. From half way Auto-move's reach is Club's (`game.playLevel`): with the Beginner's unlimited reach it
+  changed nothing. The next-opponent offer counts a stepped-up Beginner as 7 of 8 (`_dominant`), else it came a game late.
+- **Wild swings** (`assist.js` `WILD_SWING`): from Club up, over 16 m/s of head at the contact, some of your own way stays in and
+  it can go out by up to OWN_SHOT.miss.
+- **Pace** (`ASSIST.easy.aim`): 63 km/h from a push, 69 at 6 m/s, 92 at 10 (was 65-71, 81, 101); the hard end as it was. The
+  slower ball cost the novice about 4 points in 100, given back by the opponents' errors (`EASY_LADDER`, `FEEDING.ease.easy`).
+- **Against a person only** (`setVsPerson`): lobs off a slice leave with backspin (`SLICE_LOB`), Pro and Legend serve
+  first serves at ~2,050-2,100 rpm (`PERSON_SERVE`), same pace and percentage. CPU against CPU is as before (aiPro is pinned).
+- **Light** (`COACH.aim`): the aim help comes sooner for a player whose hits miss.
+- **Known**: about 1 bounce in 4,000 is drawn 0.3-0.7 m off when a swing turns or stops in the last ~65 ms before it
+  (`contactFeel.js`; as often or more before).
+
+Points won in 100, before -> after, 1,200 points a cell (24 seeds not used for tuning), standard error 0.3-1.5:
+
+| Style, player | Beginner | Club | Pro | Legend |
+|---|---|---|---|---|
+| Easy, novice | 76.5 -> 75.9 | 51.6 -> 53.5 | 43.0 -> 45.0 | 30.8 -> 33.0 |
+| Easy, able first-timer | 98.3 -> 84.4 | 66.2 -> 64.8 | 48.5 -> 47.1 | 34.5 -> 35.4 |
+| Easy, club player (sloppy) | 99.7 -> 85.6 | 66.7 -> 66.9 | 52.6 -> 53.7 | 36.8 -> 36.9 |
+| Easy, skilled | 100 -> 88.3 | 76.2 -> 74.1 | | |
+| Easy, wild 20 m/s | 77.0 -> 77.4 | 55.1 -> 54.6 | | |
+| Assisted, novice | 55.8 -> 56.2 | 47.0 -> 45.4 | | |
+| Assisted, club player | 80.3 -> 81.1 | 56.4 -> 54.7 | | |
+| Light, club player | 48.8 -> 62.2 | | | |
+| Light, able first-timer / novice | 34.2 -> 43.6 / 20.7 -> 23.3 | | | |
+
+Share of live play spent gliding on Easy: able 35 / 48 / 51 / 51 % -> 21 / 29 / 31 / 30 % (Beginner to Legend), novice
+31 / 41 / 45 / 46 -> 13 / 25 / 28 / 28. The wish was 25: the rest is the carry to the ball itself. Contact is the same.
 ## Three grounds, a cast of people, a venue that moves (sixth audit)
 
 - **Each surface its own ground** (`src/world/crowns.js`): everything over the stands and beyond them is the surface's own.

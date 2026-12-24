@@ -145,7 +145,7 @@ test('the pattern and speed: a new round with them; the CPU player stands aside;
   // Easy's aim in a drill: the same table, a wider depth
   assert.deepEqual([...drillAssistCfg(ASSIST.easy).aim.depth], [...EASY_DRILL_AIM.depth]);
   assert.equal(drillAssistCfg(ASSIST.full), ASSIST.full, 'other styles as they are');
-  assert.equal(ASSIST.easy.aim.depth[0], 4.0, 'Easy itself unchanged');
+  assert.equal(ASSIST.easy.aim.depth[0], 4.6, 'Easy itself unchanged'); // (9 of 10 pass: 4.6 m in the table itself, was 4)
 });
 
 function playDrill(human, { assist = 'easy', pattern = 'alternate', speed = 'medium', rounds = 2, seed = 7 } = {}) {

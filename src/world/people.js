@@ -248,12 +248,13 @@ function headShade(th, ph) {
   );
 }
 
-const FACE_COLS = { fine: [0, 10, 25, 46, 74, 108], light: [0, 11, 31, 64, 106] };
-const FACE_ROWS = { fine: [40, 60, 72, 84, 101, 109, 121, 134, 153, 176], light: [40, 66, 84, 101, 110, 126, 152, 177] };
+// (close: the net kids, the umpire and the nearest line judges, 5-8 m from you)
+const FACE_COLS = { close: [0, 8, 18, 32, 50, 76, 108], fine: [0, 10, 25, 46, 74, 108], light: [0, 11, 31, 64, 106] };
+const FACE_ROWS = { close: [40, 60, 72, 83, 92, 101, 109, 121, 134, 152, 175], fine: [40, 60, 72, 84, 101, 109, 121, 134, 153, 176], light: [40, 66, 84, 101, 110, 126, 152, 177] };
 
 // The face, the jaw and the ears, about the head's centre in metres (HEAD_R): what the hair (hairSkin)
 // leaves to see; no scalp under it. Tags: {k: 'face' | 'ear', ao, hair: 0..1 the hair's colour at the hairline, rim: 0.5 at the hair's edge}.
-export function faceSkin(sk, { detail = 'fine', rim = hairRim, ears = true, soft = 15, brim = 0 } = {}) {
+export function faceSkin(sk, { detail = 'fine', rim = hairRim, ears = true, soft = 15, brim = 0, nape = false } = {}) {
   const half = FACE_COLS[detail];
   const cols = [...half.slice(1).reverse().map((a) => -a), ...half];
   const pt = (th, ph, k = 1) => {
@@ -265,15 +266,38 @@ export function faceSkin(sk, { detail = 'fine', rim = hairRim, ears = true, soft
       const over = th - rim(ph);
       // (a cap's peak shades the forehead and the eyes)
       const shade = headShade(th, ph) + brim * sm(100, 74, th);
-      return sk.v(pt(th, ph), { k: 'face', ao: Math.min(0.7, shade), hair: 1 - sm(2, soft, over), rim: Math.min(1, Math.max(0, 0.5 - over / 32)), g: 1 });
+      // (soft 0: what the hair covers is drawn in, out of its shell's flat facets)
+      return sk.v(pt(th, ph, soft ? 1 : 1 - 0.05 * sm(1, -9, over)), { k: 'face', ao: Math.min(0.7, shade), hair: soft ? 1 - sm(2, soft, over) : 0, rim: Math.min(1, Math.max(0, 0.5 - over / 32)), g: 1 });
     }),
   );
   // (seen from outside: left to right along a row, then down)
   for (let r = 0; r < rows.length - 1; r++) sk.strip(rows[r + 1], rows[r], false);
-  if (ears) {
+  // (the back of the jaw and the nape under the hair: without them you saw through behind the ear)
+  if (nape) {
+    const last = half[half.length - 1];
+    const back = [last, 142, 180, -142, -last];
+    const at = [88, 112, 136, 162].map((th) => back.map((ph) => sk.v(pt(th, ph, Math.abs(ph) > last ? 1 - 0.05 * sm(1, -9, th - rim(ph)) : soft ? 1 : 1 - 0.05 * sm(1, -9, th - rim(ph))), { k: 'ear', ao: 0.12 + 0.4 * sm(108, 158, th), hair: 0, g: 1 })));
+    for (let r = 0; r < at.length - 1; r++) sk.strip(at[r + 1], at[r], false);
+  }
+  if (ears && detail === 'close') {
+    // a rim round a hollow
+    const EAR = [[79, 86, 1.07], [76, 95, 1.17], [84, 103, 1.2], [94, 101, 1.15], [104, 91, 1.05], [97, 84, 1.02], [88, 82, 1.02]];
+    for (const s of [-1, 1]) {
+      const at = (th, ph, k, ao) => sk.v(pt(th, s * ph, k), { k: 'ear', ao, hair: 0, g: 2 + s });
+      const rim = EAR.map(([th, ph, k]) => at(th, ph, k, 0.04));
+      const root = EAR.map(([th, ph]) => at(th, ph + (ph > 90 ? 3 : -1), 0.98, 0.35));
+      const mid = at(90, 92, 1.04, 0.42);
+      const n = rim.length;
+      for (let q = 0; q < n; q++) {
+        const m = (q + 1) % n;
+        if (s > 0) sk.tri(mid, rim[m], rim[q]), sk.tri(rim[q], rim[m], root[m]), sk.tri(rim[q], root[m], root[q]);
+        else sk.tri(mid, rim[q], rim[m]), sk.tri(rim[q], root[m], rim[m]), sk.tri(rim[q], root[q], root[m]);
+      }
+    }
+  } else if (ears) {
     for (const s of [-1, 1]) {
       const at = (th, ph, k) => sk.v(pt(th, s * ph, k), { k: 'ear', ao: k > 1.05 ? 0.05 : 0.35, hair: 0, g: 2 + s });
-      const [t, m, l, b] = [at(80, 90, 1.13), at(89, 101, 1.2), at(103, 90, 1.03), at(91, 80, 0.98)];
+      const [t, m, l, b] = [at(78, 91, 1.11), at(88, 101, 1.15), at(103, 90, 1.02), at(92, 80, 0.98)];
       if (s > 0) sk.tri(b, l, m), sk.tri(b, m, t);
       else sk.tri(b, m, l), sk.tri(b, t, m);
     }
@@ -282,11 +306,13 @@ export function faceSkin(sk, { detail = 'fine', rim = hairRim, ears = true, soft
 }
 
 const HAIR_COLS = [0, 26, 50, 67, 84, 103, 136, 180];
+const HAIR_COLS_CLOSE = [0, 14, 28, 40, 51, 60, 69, 80, 91, 103, 120, 148, 180];
 // The hair: a shell from the crown to the rim, thin at its edge, 70 triangles. grow: thicker on top;
 // tag(ring 0..3, angle from the front, lower) -> tag; split: that ring twice (lower true the second
 // time, where the next strip starts: a crisp border, a cap's edge).
-export function hairSkin(sk, { rim = hairRim, thick = 0.1, edge = 0.045, tag, split = 0 }) {
-  const cols = [...HAIR_COLS, ...HAIR_COLS.slice(1, -1).reverse().map((a) => -a)];
+export function hairSkin(sk, { rim = hairRim, thick = 0.1, edge = 0.045, tag, split = 0, close = false }) {
+  const half = close ? HAIR_COLS_CLOSE : HAIR_COLS;
+  const cols = [...half, ...half.slice(1, -1).reverse().map((a) => -a)];
   const R = 3;
   const pt = (th, ph, j) => {
     // (flush at the temples and the ears: no gap to see through)
@@ -303,6 +329,54 @@ export function hairSkin(sk, { rim = hairRim, thick = 0.1, edge = 0.045, tag, sp
     if (!prev) for (let k = 0; k < ring.length; k++) sk.tri(top, ring[k], ring[(k + 1) % ring.length]);
     else sk.strip(ring, prev);
     prev = split === j ? make(true) : ring;
+  }
+  return sk;
+}
+
+// A cap: a smooth crown (the head's ball, not its brows and sockets: they made its edge wavy) down to a
+// level rim, a peak grown out of that rim, and the hair below it. rim(ph): degrees from the crown.
+export const capRim = (ph) => 59 + 21 * sm(20, 130, Math.abs(ph));
+export function capSkin(sk, { rows = 4, cols = 14, peak = 7, reach = 0.162, hair = true, close = false } = {}) {
+  const pt = (th, ph, k) => {
+    const d = dir(th, ph).multiplyScalar(k);
+    return V3(d.x * HEAD_R[0] * 1.02, d.y * HEAD_R[1], d.z * HEAD_R[2]);
+  };
+  const EDGE = 1.1;
+  const ring = [];
+  for (let c = 0; c < cols; c++) ring.push((c / cols) * 360 - 180);
+  const top = sk.v(pt(0, 0, 1.13), { k: 'hat', ao: 0, g: 7 });
+  let prev = null;
+  for (let j = 1; j <= rows; j++) {
+    const u = j / rows;
+    const k = EDGE + 0.045 * Math.sin(Math.PI * Math.min(1, 0.22 + 0.78 * u)) + 0.02 * (1 - u);
+    const row = ring.map((ph) => sk.v(pt(capRim(ph) * Math.pow(u, 0.9), ph, k), { k: 'hat', ao: j === rows ? 0.1 : 0, g: 7 }));
+    if (!prev) for (let c = 0; c < cols; c++) sk.tri(top, row[c], row[(c + 1) % cols]);
+    else sk.strip(row, prev);
+    prev = row;
+  }
+  // (its inside edge: dark, no gap between the rim and the head)
+  const inside = ring.map((ph) => sk.v(pt(capRim(ph) + 1, ph, 0.99), { k: 'hat', ao: 0.6, g: 12 }));
+  sk.strip(inside, ring.map((ph) => sk.v(pt(capRim(ph), ph, EDGE), { k: 'hat', ao: 0.45, g: 12 })));
+  if (hair) {
+    const PH = close ? [60, 74, 88, 104, 124, 150, 180, -150, -124, -104, -88, -74, -60] : [60, 84, 104, 140, 180, -140, -104, -84, -60];
+    const h = (th, k, ao) => PH.map((ph) => sk.v(pt(th(ph), ph, k), { k: 'hair', ao, g: 8 }));
+    const lo = h((ph) => hairRim(ph), 1.0, 0.12);
+    const mid = h((ph) => hairRim(ph) - 7, 1.055, 0.02);
+    sk.strip(lo, mid, false);
+    sk.strip(mid, h((ph) => Math.min(capRim(ph) - 4, hairRim(ph) - 8), 1.05, 0.3), false);
+  }
+  if (peak) {
+    const A = [];
+    for (let q = 0; q < peak; q++) A.push(-66 + (132 * q) / (peak - 1));
+    const edge = (y, k, ao, g) =>
+      A.map((ph) => {
+        const p = ph * RAD;
+        return sk.v(V3(Math.sin(p) * 0.093, 0.054 - 0.026 * Math.sin(p) ** 2 + y, 0.04 + Math.cos(p) * (reach - 0.04)), { k, ao, g });
+      });
+    const root = (y, k, ao, g) => A.map((ph) => sk.v(pt(capRim(ph) - 1.5, ph, EDGE - 0.004).add(V3(0, y, 0)), { k, ao, g }));
+    sk.strip(edge(0.002, 'hat', 0, 9), root(0.001, 'hat', 0.08, 9), false);
+    sk.strip(edge(-0.002, 'hat', 0.2, 13), edge(0.002, 'hat', 0, 13), false);
+    sk.strip(root(-0.004, 'hat', 0.6, 10), edge(-0.002, 'hat', 0.42, 10), false);
   }
   return sk;
 }

@@ -1,4 +1,4 @@
-// The crowd: one InstancedMesh of 74-triangle seated spectators. Shirt
+// The crowd: one InstancedMesh of 76-triangle seated spectators. Shirt
 // colour comes from instanceColor; skin, hair, hat and trouser colours from
 // per-instance attributes picked per vertex by a "part" id. Per instance the
 // vertex shader also poses the figure (lean, head turned toward the play,
@@ -21,11 +21,11 @@ import { Skin, loft, upperBody, faceSkin, hairSkin, HEAD_R } from './people.js';
 // A summer crowd: lots of white, light blue and navy, some pastels and a
 // few strong colours. [hex, weight]
 const SHIRTS = [
-  [0xf4f4f0, 9], [0xebe8df, 7], [0xe2ddd0, 5],
+  [0xf4f4f0, 4], [0xe6e2d8, 5], [0xd8d2c4, 5], [0xb9c4cc, 4], [0x9aa58e, 3],
   [0xa9c8e8, 5], [0x8fb4dc, 4], [0xc5dbef, 4],
   [0x1e2a44, 5], [0x2b3f66, 4], [0x34496e, 3],
   [0x232323, 4], [0x3a3a3a, 3],
-  [0x8a8d92, 3], [0xb4b6b8, 4],
+  [0x8a8d92, 3], [0xa9acb0, 4],
   [0xcbb994, 3], [0xb7a58a, 3],
   [0xf0b9c8, 3], [0xbfe3cf, 2], [0xf3e7a4, 2], [0xf6c9a8, 2],
   [0xc83a32, 3], [0xe0644f, 3],
@@ -52,7 +52,7 @@ const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xb9ab8c, 0xd6d0c2, 0x3a3530, 0x5d6b
 // 8 shins.
 //
 // Two builds, the same rig and parts, one draw call either way:
-//   full (74 triangles, the Quality / Balanced venue): a torso whose front
+//   full (76 triangles, the Quality / Balanced venue): a torso whose front
 //     is a hexagon (sloped shoulders up to the neck), a neck front, a
 //     smooth-shaded round head with a face, shoulders sloping onto bent arms
 //     (the forearms lying along the thighs), two legs apart, each a ridged
@@ -61,7 +61,7 @@ const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xb9ab8c, 0xd6d0c2, 0x3a3530, 0x5d6b
 //     faces that face the court (no back or underside, no neck, brim or long
 //     hair, an octahedral head with the same painted face), so that tier
 //     keeps every seat filled for fewer triangles than it drew at 30 %.
-export const CROWD_TRIS = Object.freeze({ full: 72, lite: 30 });
+export const CROWD_TRIS = Object.freeze({ full: 76, lite: 30 });
 export const HEAD_PIVOT = Object.freeze([0, 1.15, -0.2]);
 // the shoulder joint (x mirrored), where the sloped shoulder meets the arm
 const SHOULDER = [0.17, 0.885, -0.215];
@@ -210,7 +210,7 @@ function nearFigure(addRaw, addSkin, m, t, q, s) {
   m.makeTranslation(hx, hy - 0.02, hz);
   const head = new Skin();
   faceSkin(head, { detail: 'light' });
-  for (const g of head.t) if (g.k === 'face') g.arm = 0.45 * g.rim;
+  for (const g of head.t) g.arm = g.k === 'face' ? 0.45 * g.rim : 0.2; // (0.2: an ear)
   skin(head, m, 2);
   const hair = new Skin();
   const back = (ph) => (1 - Math.cos((ph * Math.PI) / 180)) / 2;
@@ -295,7 +295,8 @@ function personGeometry({ lite = false, near = false } = {}) {
       const pt = typeof partFn === 'function' ? partFn(cx, cy, cz) : partFn;
       for (let k = 0; k < 3; k++) {
         v.fromBufferAttribute(p, i + k).applyMatrix4(matrix);
-        if (smooth) n.subVectors(v, c0).normalize();
+        if (typeof smooth === 'function') n.copy(smooth(v));
+        else if (smooth) n.subVectors(v, c0).normalize();
         else if (round) {
           ln.fromBufferAttribute(no, i + k);
           rd.fromBufferAttribute(p, i + k);
@@ -316,6 +317,10 @@ function personGeometry({ lite = false, near = false } = {}) {
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const t = new THREE.Vector3();
+  const smooth01 = (a, b, x) => {
+    const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return u * u * (3 - 2 * u);
+  };
   if (near) {
     // a Skin (people.js): its tags' parts, arms and shades; body: the group (0 legs, 1 torso and arms, 2 head)
     const addSkin = (sk, matrix, partOf, body) => {
@@ -341,18 +346,16 @@ function personGeometry({ lite = false, near = false } = {}) {
   // base), so the silhouette the court sees has a trapezius instead of a
   // box's square corners; no back or bottom. Full: front, sides, shoulder
   // slopes and the neck plateau (14); lite: the front and the sides (8).
-  add(torsoGeometry(lite), m.identity(), 0, 0, 1, false, ['y', 0.7, new THREE.Vector3(0, 0, -0.205), new THREE.Vector3(0.3, 1, 0.19)]);
-  const [hx, hy, hz] = HEAD_PIVOT;
-  // head: smooth-shaded; top faces are the crown (hat or hair), the back
-  // is hair, the front is the face. Full: icosahedron (20); lite: octahedron (8).
-  // by the face's direction from the centre; the front faces (forehead
-  // included) are the face, the fragment shader draws the hairline on them
-  const face = (x, y, z) => {
-    const l = Math.hypot(x, y, z) || 1;
-    const ny = y / l;
-    const nz = z / l;
-    return ny > 0.75 || (ny > 0.1 && nz < 0.25) ? 6 : nz < -0.2 ? 2 : 7;
+  // (third audit: the rows behind the first read as slabs with a hard seam down each side. One normal per
+  // point, from the ellipse the prism stands for, and a soft shade at the waist, the sides and the neck)
+  const farAo = (part, p, nn) => {
+    if (part === 0) return 0.24 * (1 - smooth01(0.47, 0.72, p.y)) + 0.16 * smooth01(0.1, 0.15, Math.abs(p.x)) * smooth01(-0.3, 0.6, 0.6 - nn.z);
+    return 0;
   };
+  add(torsoGeometry(lite), m.identity(), 0, 0, 1, (p) => rd.set(p.x / 0.03, 0.9 + 8 * Math.max(0, p.y - 0.88), (p.z + 0.215) / 0.02).normalize(), null, lite ? null : (p, nn) => farAo(0, p, nn));
+  const [hx, hy, hz] = HEAD_PIVOT;
+  // head: smooth-shaded, the hair or the hat, the face and the nape painted by the fragment
+  // shader. Full: icosahedron (20); lite: octahedron (8).
   if (lite) {
     // turned so a face looks at the court: from the front its outline is a
     // hexagon (a rounder head than the diamond a vertex-on octahedron shows)
@@ -367,16 +370,39 @@ function personGeometry({ lite = false, near = false } = {}) {
   } else {
     const head = new THREE.IcosahedronGeometry(0.105, 0);
     m.compose(t.set(hx, hy, hz), q.identity(), s.set(0.9, 1.1, 1));
-    add(head, m, face, 0, 2, true);
+    // (one part all round: the hat's or the hair's edge is painted, a clean line and not a zigzag through its triangles)
+    add(head, m, 7, 0, 2, true, null, (p) => 0.3 * smooth01(hy - 0.03, hy - 0.12, p.y));
     // neck (skin): its front (the head and the shoulder slopes hide the sides)
     m.compose(t.set(0, 1.02, -0.205), q.identity(), s.set(0.095, 0.1, 0.085));
-    add(unitBox([0, 1, 2, 3, 5]), m, 1, 0, 2);
-    // cap brim: its underside, which is what the court sees (collapsed when no hat)
-    m.compose(t.set(0, hy + 0.055, hz + 0.1), q.identity(), s.set(0.19, 0.012, 0.13));
-    add(unitBox([0, 1, 2, 4, 5]), m, 4, 0, 2);
-    // long hair either side of the face (collapsed when short)
-    m.compose(t.set(0, hy - 0.08, hz - 0.035), q.identity(), s.set(0.2, 0.2, 0.12));
-    add(unitBox([2, 3, 4, 5]), m, 5, 0, 2);
+    add(unitBox([0, 1, 2, 3, 5]), m, 1, 0, 2, false, ['y', 0.8], () => 0.26);
+    // cap brim: a hexagon, its underside, which is what the court sees (collapsed when no hat)
+    m.compose(t.set(0, hy + 0.05, hz + 0.1), q.identity(), s.set(0.19, 0.012, 0.13));
+    const peak = new THREE.BufferGeometry();
+    const PX = [-0.5, -0.36, 0.36, 0.5, 0.36, -0.36];
+    const PZ = [0, 0.5, 0.5, 0, -0.5, -0.5];
+    peak.setAttribute('position', new THREE.Float32BufferAttribute([0, 1, 2, 3, 4, 5].flatMap((i) => [PX[i], -0.5, PZ[i]]), 3));
+    peak.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3, 4, 5].flatMap(() => [0, -1, 0]), 3));
+    peak.setIndex([0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 5, 4]);
+    add(peak, m, 4, 0, 2);
+    // long hair: a fall round the back of the head from temple to temple, down to the shoulders
+    // (collapsed when short). cInfo.y: which strip is a flag's cloth (0.2) or its pole (0.3)
+    const AT = [-60, -124, 124, 60].map((d) => (d * Math.PI) / 180);
+    const at = (i, low) => {
+      const out = i === 0 || i === 3;
+      const R = out ? 0.102 : 0.128;
+      return [Math.sin(AT[i]) * R * 0.94, low ? hy - 0.2 + (out ? 0.03 : 0) : hy + 0.045, hz - 0.004 + Math.cos(AT[i]) * R * (low ? 0.8 : 1)];
+    };
+    for (let i = 0; i < 3; i++) {
+      const [a0, a1, b1, b0] = [at(i, true), at(i + 1, true), at(i + 1, false), at(i, false)];
+      const code = i === 1 ? 0.2 : i === 0 ? 0.3 : 0.4;
+      for (const k of [a0, b1, a1, a0, b0, b1]) {
+        const o = [k[0], 0.02, k[2] - hz];
+        const l = Math.hypot(...o);
+        pos.push(...k);
+        nor.push(o[0] / l, o[1] / l, o[2] / l);
+        info.push(5, code, 2 + (k[1] < hy - 0.1 ? 0.22 : 0.02));
+      }
+    }
   }
   // (polish pass 2) arms and legs as tapered limbs with rounded normals, four corners a face: the old
   // boxes read as square shoulders, and the one slab across both thighs as a laptop on every lap.
@@ -677,16 +703,17 @@ const crowdVertMotion = /* glsl */ `
       }
       transformed = headPivot + r;
     }
+    if (body > 1.5 && part < 1.5 && cInfo.y > 0.1 && longHair > 0.5) transformed = headPivot; // (ears under long hair)
     if (part > 9.5 && part < 10.5 && crowdBit(${TRAIT.sunglasses}.0) < 0.5) transformed = headPivot;     // sunglasses
     if (part > 10.5 && part < 11.5 && abs(iPose.z - ${POSE.drink}.0) > 0.5) transformed = vec3(0.0, 0.7, -0.2); // the cup
     if (part > 11.5 && crowdBit(${TRAIT.jacket}.0) < 0.5) transformed = vec3(0.0, 0.97, -0.205);          // a jacket's collar
   }
-  if (body > 1.5 && part > 1.5) transformed = headPivot + (transformed - headPivot) * iVar.y;
+  if (body > 1.5 && part > 1.5) transformed = headPivot + (transformed - headPivot) * iVar.y * (near ? 0.92 : 1.04); // (the near heads were large beside the ones behind)
   if (part > 3.5 && part < 4.5) {
     // the cap brim (wide on a sun hat), else a phone or nothing
     if (phone > 0.5) {
       vec2 q = vec2(position.x / 0.19 + 0.5, (position.z + 0.1) / 0.13 + 0.5);
-      if (near) q = clamp((q - 0.5) * 1.42 + 0.5, 0.0, 1.0); // the near peak's octagon, squared
+      if (uLite < 0.5) q = clamp((q - 0.5) * 1.42 + 0.5, 0.0, 1.0); // the peak's octagon, squared
       transformed = vec3(0.165 + (q.x - 0.5) * 0.07, 0.605, 0.18 + (q.y - 0.5) * 0.14);
       arm = near ? 2.0 : 1.0;
       prop = true;
@@ -706,9 +733,11 @@ const crowdVertMotion = /* glsl */ `
     if (flag > 0.5) {
       float u = (position.y - 0.97) / 0.2;
       float v = (position.z + 0.295) / 0.12;
+      bool cloth = position.x > 0.0;
+      if (!near) { u = step(1.1, position.y); v = step(0.0, position.x); cloth = cInfo.y < 0.25; if (cInfo.y > 0.25) v = u; if (cInfo.y > 0.25) u = cInfo.y > 0.35 ? 0.0 : step(-0.092, position.x); if (cInfo.y > 0.35) v = 0.0; }
       float raise = smoothstep(0.3, 0.55, ch) * smoothstep(0.0, 0.4, uStand); // big points only
       vec3 hand = vec3(0.165, 0.6, 0.15);
-      if (position.x > 0.0) {
+      if (cloth) {
         transformed = hand + vec3((1.0 - u) * 0.46, -0.8 + v * 0.3, 0.07 * (1.0 - u) * sin(uTime * 7.0 + u * 4.0 + ph)) * raise;
         vFace = 3.0;
         vFaceP = vec3(u, v, 0.0);
@@ -804,6 +833,7 @@ const crowdVertColor = /* glsl */ `
   vec3 crown = hat > 0.5 ? iHat : iHair;
   vCrown = crown;
   vSkin = iSkin;
+  if (part > 6.5 && part < 7.5 && cInfo.x < 15.5) vSkin = iHair; // (the far head's hair under a hat, below)
   if (part < 0.5) {
     // a shirt's second colour (stripes, prints, collars, blocks), against the first: light on dark, dark on light
     float l = dot(shirtC, vec3(0.3, 0.59, 0.11));
@@ -811,7 +841,7 @@ const crowdVertColor = /* glsl */ `
     vCrown = l > 0.22 ? (h < 0.45 ? vec3(0.012, 0.022, 0.065) : h < 0.65 ? vec3(0.3, 0.03, 0.03) : h < 0.82 ? vec3(0.02, 0.09, 0.05) : vec3(0.03, 0.12, 0.26)) : (h < 0.55 ? vec3(0.78, 0.78, 0.74) : h < 0.75 ? vec3(0.65, 0.42, 0.1) : h < 0.9 ? vec3(0.36, 0.55, 0.78) : vec3(0.72, 0.28, 0.22));
   }
   float flagged = crowdBit(${TRAIT.flag}.0) * step(iPose.w, 1.5);
-  vColor.rgb = part < 0.5 ? vColor.rgb : part < 1.5 ? iSkin : part < 2.5 ? iHair : part < 3.5 ? iLegs : part < 4.5 ? iHat : part < 5.5 ? (flagged > 0.5 ? (position.x > 0.0 ? iHat : vec3(0.3)) : iHair) : part < 6.5 ? crown : part < 7.5 ? iSkin : iLegs;
+  vColor.rgb = part < 0.5 ? vColor.rgb : part < 1.5 ? iSkin : part < 2.5 ? iHair : part < 3.5 ? iLegs : part < 4.5 ? iHat : part < 5.5 ? (flagged > 0.5 ? ((cInfo.x > 15.5 ? position.x > 0.0 : cInfo.y < 0.25) ? iHat : vec3(0.3)) : iHair) : part < 6.5 ? crown : part < 7.5 ? iSkin : iLegs;
   if (part < 0.5 && abs(cInfo.y) > 0.5 && iVar.w > ${PATTERN.raglan - 0.5} && iVar.w < ${PATTERN.raglan + 0.5}) vColor.rgb = vCrown;
   if (cInfo.x > ${NEAR_PART - 0.5}) {
     // (polish pass 2) the near figure's own parts: long hair below a cap, bare arms (a jacket's
@@ -881,9 +911,12 @@ if (vFace > 0.5 && vFace < 1.5) {
     float bridge = smoothstep(0.04, 0.02, abs(fp.y - 0.11)) * step(abs(fp.x), 0.2);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.04, 0.045), max(lens, bridge * 0.8));
   }
-  // hairline (or the hat) across the forehead and down the temples
-  float hl = smoothstep(0.03, -0.03, 0.42 - 0.35 * abs(fp.x) - fp.y + 0.25 * max(0.0, -fp.z));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vCrown, hl);
+  // the hairline across the forehead, down behind the temples to the nape; a hat's level rim over it
+  float hw = clamp(1.4 * fwidth(fp.y), 0.012, 0.2);
+  float side = smoothstep(0.32, -0.12, fp.z);
+  float line = mix(0.44 - 0.3 * fp.x * fp.x, -0.52, side);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vSkin, smoothstep(-hw, hw, fp.y - line));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vCrown, smoothstep(-hw, hw, fp.y - mix(0.4, 0.3, side)));
 } else if (vFace > 1.5 && vFace < 2.5) {
   vec3 tp = vFaceP;
   float pat = vPaint.x;
@@ -1021,7 +1054,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vLight.x;\nreflectedLight.indirectDiffuse *= vLight.yzw;\n#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-crowd-v9';
+  mat.customProgramCacheKey = () => 'tennis-crowd-v10';
 
   // (closing pass) everyone is set up in one pass (the same seats, colours and poses as before), then
   // split: the near rows (isNear) into their own instanced mesh of the round figure, the rest here
@@ -1117,7 +1150,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     const pattern = s.extra || dark ? (pr < 0.12 ? PATTERN.open : PATTERN.plain) : pr < 0.3 ? PATTERN.plain : pr < 0.37 ? PATTERN.polo : pr < 0.44 ? PATTERN.check : pr < 0.5 ? PATTERN.block : pr < 0.6 ? PATTERN.stripes : pr < 0.69 ? PATTERN.print : pr < 0.76 ? PATTERN.vneck : pr < 0.82 ? PATTERN.dots : pr < 0.91 ? PATTERN.open : PATTERN.raglan;
     const b = rv();
     vari[i * 4] = s.extra ? 1 : child ? 0.92 : (longHair ? 0.93 : 1) * (0.93 + 0.2 * b * b);
-    vari[i * 4 + 1] = s.extra ? 1 : 0.93 + rv() * 0.13;
+    vari[i * 4 + 1] = s.extra ? 1 : (child ? 1.1 : 0.93) + rv() * (child ? 0.08 : 0.13); // (a child's head is large for its body)
     // (polish pass 2: drawn after everything above, so every seat, colour and pose there stays) a
     // hand to the chin or a drink instead of the lap for some; a jacket on some (darker, not in the sun)
     const r2 = rv();
@@ -1203,15 +1236,16 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
   return crowdHandle(mesh, null, count, uniforms);
 }
 
-// The near rows (polish pass 2): the people within NEAR_DIST (8 m: the first rows) of where you
-// play (the court's near half, x within 4 m of the centre line, from the
-// net to behind the baseline, eye height) draw the rigged figure: the side
+// The near rows (polish pass 2): the people within NEAR_DIST (8.7 m: the first rows) of where you
+// play most (x within 4 m of the centre line, from the service line to
+// behind the baseline, eye height; not from the net any more: those seats
+// are 15 m from you in a rally) draw the rigged figure: the side
 // stands' first rows level with your half and the stand behind you; the
 // far end's first rows (30 m away) keep the 74-triangle figure. NEAR_ROWS:
 // the deepest row the rule reaches.
-export const NEAR_DIST = 8.0;
+export const NEAR_DIST = 8.7;
 export const NEAR_ROWS = 4;
-export const playDist = (x, y, z) => Math.hypot(x - Math.max(-4, Math.min(4, x)), y - 1.7, z - Math.max(1, Math.min(13, z)));
+export const playDist = (x, y, z) => Math.hypot(x - Math.max(-4, Math.min(4, x)), y - 1.7, z - Math.max(6, Math.min(13, z)));
 const isNear = (s) => !s.extra && playDist(s.x, s.y + 1.0, s.z) < NEAR_DIST;
 
 // Applause: up in a quarter of a second, held (CHEER.hold for an ordinary point, bigHold for a big one),

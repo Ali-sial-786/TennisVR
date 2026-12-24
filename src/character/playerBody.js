@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { STROKES } from './strokeSpec.js';
 import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, SW_STAY, PELVIS_ACC, PELVIS_W, JUMP_HEEL, RACKET_HEAD_Y, RACKET_GRIP_Y, chestFrame, shoulderOf } from './skeleton.js';
-import { Stepper, BaseLayer, FootRequest, slideRequest } from './locomotion.js';
+import { Stepper, BaseLayer, FootRequest, slideRequest, PUSH } from './locomotion.js';
 import { StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildOf, buildRacket, buildShadow } from './bodyMesh.js';
 import { sunLine } from './sunLine.js';
@@ -139,12 +139,9 @@ const _qo = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternio
 const V_PALM = new THREE.Vector3(DIM.palm[0], DIM.palm[1], DIM.palm[2]);
 const V_SPINE = new THREE.Vector3(0, DIM.pelvisToSpine, 0);
 const SERVE_GRIP = Object.freeze([-0.4, 3.5]); // from this clip time a serving hand turns to the grip its contact is planned with (SkeletonSolver.psiPull)
-const JUMP_STEP = 0.0148; // m: most the pelvis rises or falls in one frame in a jump
 // window4(L.tau, L.tA + w[0], L.tA + w[1], w[2], w[3]) -> N[3], for the stroke
 // layer L (written out: see N in ik.js)
-const W_VMAX = new Float64Array([-0.45, -0.3, 0.3, 0.5]); // jump: faster pelvis
 const W_HEEL = new Float64Array([-0.4, -0.2, 0.05, 0.2]); // jump: up on the toes
-const W_FIX = new Float64Array([-0.14, 0.02, 0.05, 0.2]); // reachFixup
 function strokeWindow(L, w) {
   const t = L.tau;
   let u;
@@ -279,7 +276,10 @@ const SLIDE_IN = 0.12;
 const SLIDE_OUT = 0.25;
 const SLIDE_MIN = 0.3;
 const BRAKE_DIP = 0.06; // m the hips sink as a run is checked
-const FIX_RATE = 2.4; // rad/s each of the spine's two joints
+const FIX_FROM = 0.32; // s before the hit the lean out to it starts (reachFixup)
+const FIX_ACC = 110; // rad/s^2: most each of the spine's two joints picks up speed for it
+const FIX_BACK = 14; // 1/s: it goes again after the hit
+const _lean = new Float64Array(2);
 const FIX_LEAN = 0.68; // rad: most the trunk leans out for a ball beyond the arm (reachFixup)
 const LEAP_VMAX = 2.9; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
 const ACROSS_CLEAR = 0.1; // m: how far round the body a take-back to the off side carries the hand (from a run, the racket at the hip)
@@ -680,7 +680,8 @@ export class PlayerBody {
       // the gait keeps stepping through the stroke: a running forehand /
       // backhand, see StrokeLayer.run. The jumping strokes keep their own
       // footwork (scripted take-off and landing).
-      const own = 1 - L.footRun;
+      let own = 1 - L.footRun;
+      if (B.pushT >= 0 && !L.def.isJump && (L.tau > 0.12 || !this.strokeOn)) own *= 1 - B.pushK;
       N[2] = this.strokeW * own;
       this.req.blendN(L.req);
       if (this.strokeW > 0.5) {
@@ -745,6 +746,15 @@ export class PlayerBody {
       }
       this.brakeW += (u * u * (3 - 2 * u) * q * (1 - this.slideW) - this.brakeW) * (1 - Math.exp(-12 * dt));
       this.out.pelvis.y -= BRAKE_DIP * this.brakeW;
+      // ... and pushing off from standing they load the outside leg
+      // (a swing already on its way comes first)
+      if (this.strokeOn && L.def && L.tau < 0) {
+        q = (-L.tau - 0.5) / 0.2;
+        q = q < 0 ? 0 : q > 1 ? 1 : q;
+      }
+      const w = B.pushW * q * (1 - this.brakeW);
+      this.out.pelvis.y -= PUSH.dip * w;
+      this.out.pelvis.x -= PUSH.shift * w * B.pushX * (B.pushT >= 0 && B.pushT < PUSH.hold ? 1 - B.pushT / PUSH.hold : 0);
     }
     // --- the take-back at a human pace (polish pass 2: see PURSUE)
     this.pursueRacket(s);
@@ -765,35 +775,17 @@ export class PlayerBody {
     // --- pelvis height: legs reach the supporting feet, floor, rate limit
     const S = this.solver;
     const jumpStroke = this.strokeOn && L.def && L.def.isJump;
-    if (jumpStroke) {
-      // the leg drive and landing move faster; still never more than
-      // JUMP_STEP in one frame, whatever the frame rate
-      // ... except a leap for a ball at the top of the reach, when that
-      // limit could not get the pelvis to its contact height in the time
-      // left (a 0.3-0.4 m rise after take-off is ~2 m/s: physics, not a pop)
-      let jv = L.def.leap !== null ? PELVIS_VMAX : dt > 0 ? Math.min(L.def.jumpVMax, JUMP_STEP / dt) : L.def.jumpVMax;
-      if (L.def.leap === null && L.tau < 0 && L.tau > L.tA - 0.3) {
-        const need = (DIM.pelvisHeight + L.contactRise - S.pelvisY) / Math.max(0.04, -L.tau);
-        if (need > jv) jv = Math.min(LEAP_VMAX, need * 1.1);
-      }
-      // lerp(PELVIS_VMAX, max(PELVIS_VMAX, jv), window4(tau, tA - 0.45, tA - 0.3, 0.3, 0.5))
-      strokeWindow(L, W_VMAX);
-      S.pelvisVMax = PELVIS_VMAX + (Math.max(PELVIS_VMAX, jv) - PELVIS_VMAX) * N[3];
-    } else S.pelvisVMax = PELVIS_VMAX;
-    // (an overhead's jump is thrown and caught: the hips follow it closely)
-    let leap = jumpStroke ? L.leapW : 0;
+    S.pelvisVMax = PELVIS_VMAX;
+    // (a jump is thrown and caught: the hips follow it closely)
+    let leap = jumpStroke ? 1 : 0;
     if (leap > 0) {
       let u = ((L.tau < 0 ? -L.tau : L.tau) - L.leapUp - 0.2) / 0.1;
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       leap *= 1 - u;
     }
-    if (jumpStroke && L.def.leap === null) {
-      strokeWindow(L, W_VMAX);
-      leap = N[3];
-    }
     S.pelvisAcc = PELVIS_ACC + 92 * leap;
     S.pelvisW = PELVIS_W * (1 + 5 * leap);
-    if (leap > 0 && L.def.leap !== null) S.pelvisVMax += (LEAP_VMAX + 0.4 - S.pelvisVMax) * leap;
+    if (leap > 0) S.pelvisVMax += (LEAP_VMAX + 0.4 - S.pelvisVMax) * leap;
     // through a jump's leg drive both feet rise onto their toes
     if (jumpStroke) {
       strokeWindow(L, W_HEEL);
@@ -803,6 +795,15 @@ export class PlayerBody {
     S.dt = jumped ? 1 : dt;
     S.preparePelvis(this.out, this.stepper.out[0], this.stepper.out[1], this.stepper.support, jumped);
     S.prepared = true;
+    L.legShort = this.out.pelvis.y - S.pelvisTarget;
+    // (off the court the feet hang from the hips on legs as long as the stroke has them)
+    for (let i = 0; i < 2; i++) {
+      const f = this.stepper.feet[i];
+      let u = (f.t - 0.8) / 0.2;
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      S.hang[i] = f.swinging && f.air && L.def ? L.legLen[i] : 0;
+      S.hangW[i] = 1 - u * u * (3 - 2 * u);
+    }
     if (this.strokeOn) this.reachFixup();
     else this.fixP = this.fixB = this.fixVP = this.fixVB = 0;
 
@@ -1021,26 +1022,104 @@ export class PlayerBody {
     this.slideW = jumped ? 0 : w < 0 ? 0 : w > 1 ? 1 : w;
   }
 
+  //
+  // (Third audit: it came in over the last frames, all of whatever the swing
+  // was short of then: the head dropped 15 cm at a stretch and jumped at a
+  // twentieth of the forehands.) What counts is the hit itself: from FIX_FROM
+  // s before it the lean its pose will need is worked out every frame
+  // (StrokeLayer.atHit) and eased into, to be there with the ball; at most
+  // FIX_ACC, so a ball far out of reach is missed by the racket, not chased
+  // by the trunk. Elsewhere on the swing the arm is just straight.
   reachFixup() {
     const L = this.stroke;
-    strokeWindow(L, W_FIX);
-    const w = N[3];
-    if (w <= 0 && this.fixP === 0 && this.fixB === 0) return;
+    const dt = this.dt;
+    const left = -L.tau;
     const p = this.out;
+    let tp = 0;
+    let tb = 0;
+    if (left >= -1e-6 && left < FIX_FROM && dt > 0) {
+      // (the last frame: the pose as it is)
+      const last = left < 0.5 * dt;
+      const q = last ? p : L.atHit;
+      N[0] = this.solver.psi[0];
+      _qh.copy(last ? p.racketQuat : L.Qc).multiply(qAxisAngle(_qy, _Y)).multiply(_qg.copy(last ? p.gripQuat : L.def.gripQ).invert());
+      _wr.copy(V_PALM).applyQuaternion(_qh);
+      _wr.subVectors(last ? p.racketPos : L.Hc, _wr); // wrist target
+      // how far the legs will hold the pelvis down
+      let k = 1 - left / 0.12;
+      k = k < 0 ? 0 : k;
+      const drop = L.hitDrop + (p.pelvis.y - this.solver.pelvisY - L.hitDrop) * k;
+      this.leanFor(q, drop);
+      tp = _lean[0];
+      tb = _lean[1];
+      if (tp * tp + tb * tb < this.fixP * this.fixP + this.fixB * this.fixB) {
+        // (less than there is already does no harm: the arm bends)
+        tp = this.fixP;
+        tb = this.fixB;
+      }
+    } else if (this.fixP === 0 && this.fixB === 0) return;
+    if (!(dt > 0)) return;
+    // to it in the time left, arriving at rest; after the hit away again
+    const ep = tp - this.fixP;
+    const eb = tb - this.fixB;
+    let ap;
+    let ab;
+    if (left > 0.5 * dt && left < FIX_FROM) {
+      const T = left;
+      ap = (6 * ep) / (T * T) - (4 * this.fixVP) / T;
+      ab = (6 * eb) / (T * T) - (4 * this.fixVB) / T;
+    } else if (left >= -1e-6 && left < FIX_FROM) {
+      ap = (ep / dt - this.fixVP) / dt;
+      ab = (eb / dt - this.fixVB) / dt;
+    } else {
+      ap = FIX_BACK * FIX_BACK * ep - 2 * FIX_BACK * this.fixVP;
+      ab = FIX_BACK * FIX_BACK * eb - 2 * FIX_BACK * this.fixVB;
+    }
+    const a = Math.sqrt(ap * ap + ab * ab);
+    if (a > FIX_ACC) {
+      ap *= FIX_ACC / a;
+      ab *= FIX_ACC / a;
+    }
+    this.fixVP += ap * dt;
+    this.fixVB += ab * dt;
+    this.fixP += this.fixVP * dt;
+    this.fixB += this.fixVB * dt;
+    if (left < 0 && Math.abs(this.fixP) + Math.abs(this.fixB) + 0.05 * (Math.abs(this.fixVP) + Math.abs(this.fixVB)) < 1e-4) this.fixP = this.fixB = this.fixVP = this.fixVB = 0;
+    // (a trunk that folds turns less far against the hips)
+    const tw = p.spineYaw + p.chestYaw;
+    const over = (tw < 0 ? -tw : tw) - 0.6;
+    if (over > 0 && this.fixP > 0 && left > 0) {
+      let k = (left < 0.08 ? 25 * left : 2) * this.fixP;
+      k = 1 - (k > 0.6 ? 0.6 : k) * (over / (over + 0.6));
+      p.spineYaw *= k;
+      p.chestYaw *= k;
+    }
+    // (the free hand goes with the chest: left where it was, the trunk came
+    // down over it)
+    chestFrame(p, _wr, _qp);
+    p.spinePitch += this.fixP;
+    p.chestPitch += this.fixP;
+    p.spineBend += this.fixB;
+    p.chestBend += this.fixB;
+    _r.subVectors(p.offHandPos, _wr);
+    _qinv.copy(_qp).invert();
+    chestFrame(p, _wr, _qp);
+    _qp.multiply(_qinv);
+    p.offHandPos.copy(_r).applyQuaternion(_qp).add(_wr);
+    p.offHandQuat.premultiply(_qp);
+  }
+
+  // The lean (each of the spine's two joints: pitch, bend -> _lean) that brings
+  // the shoulder of pose p within reach of the wrist target _wr, the pelvis
+  // `drop` lower than p has it. (p is left as it was.)
+  leanFor(p, drop) {
     const p0 = p.spinePitch;
     const p1 = p.chestPitch;
     const b0 = p.spineBend;
     const b1 = p.chestBend;
-    // (the pelvis sits where preparePelvis put it this frame)
-    const drop = p.pelvis.y - this.solver.pelvisY;
-    // (with the solver's current regrip about the handle)
-    N[0] = this.solver.psi[0];
-    _qh.copy(p.racketQuat).multiply(qAxisAngle(_qy, _Y)).multiply(_qg.copy(p.gripQuat).invert());
-    _wr.copy(V_PALM).applyQuaternion(_qh);
-    _wr.subVectors(p.racketPos, _wr); // wrist target
     const reach = (DIM.upperArm + DIM.forearm) * 0.994;
     let total = 0;
-    for (let it = 0; it < 5 && w > 0 && total < FIX_LEAN; it++) {
+    for (let it = 0; it < 5 && total < FIX_LEAN; it++) {
       quatPelvis(p, _qp);
       p.pelvis.y -= drop;
       shoulderOf(p, 1, _sh);
@@ -1054,7 +1133,7 @@ export class PlayerBody {
       _ax.crossVectors(_r, _dd);
       const lever = Math.sqrt(_ax.x * _ax.x + _ax.y * _ax.y + _ax.z * _ax.z);
       if (lever < 0.05) break;
-      const angle = Math.min(0.3, FIX_LEAN - total, (e * 1.05) / lever) * w;
+      const angle = Math.min(0.3, FIX_LEAN - total, (e * 1.05) / lever);
       total += angle;
       const il = 1 / lever;
       _ax.x *= il;
@@ -1070,34 +1149,12 @@ export class PlayerBody {
       p.spineBend += db * 0.5;
       p.chestBend += db * 0.5;
     }
-    // the lean comes and goes at FIX_RATE, except that it is all there at
-    // contact (polish pass 3: it came in one frame and threw the chest)
-    let tp = p.spinePitch - p0;
-    let tb = p.spineBend - b0;
-    const ep = tp - this.fixP;
-    const eb = tb - this.fixB;
-    const e = Math.sqrt(ep * ep + eb * eb);
-    let m = FIX_RATE * this.dt;
-    // (more of it, that is: what is not needed any more can go in its own time)
-    const more = L.tau <= 0 && L.tau > -0.13 && tp * tp + tb * tb > this.fixP * this.fixP + this.fixB * this.fixB;
-    if (more) m = Math.max(m, (e * this.dt) / Math.max(-L.tau, this.dt));
-    if (e > m && this.dt > 0) {
-      tp = this.fixP + (ep * m) / e;
-      tb = this.fixB + (eb * m) / e;
-    }
-    if (!more && w > 0) {
-      // (... and runs out rather than stopping dead)
-      tp += 0.4 * (this.fixVP - (tp - this.fixP));
-      tb += 0.4 * (this.fixVB - (tb - this.fixB));
-    }
-    this.fixVP = tp - this.fixP;
-    this.fixVB = tb - this.fixB;
-    this.fixP = tp;
-    this.fixB = tb;
-    p.spinePitch = p0 + tp;
-    p.chestPitch = p1 + tp;
-    p.spineBend = b0 + tb;
-    p.chestBend = b1 + tb;
+    _lean[0] = p.spinePitch - p0;
+    _lean[1] = p.spineBend - b0;
+    p.spinePitch = p0;
+    p.chestPitch = p1;
+    p.spineBend = b0;
+    p.chestBend = b1;
   }
 
   updateLook(pose) {

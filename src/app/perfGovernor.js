@@ -37,6 +37,14 @@
 // is late too, the scale gets one more try: a GPU so far over that 0.8 changed
 // nothing before may make it with everything else already lowered.
 //
+// (perf pass 4) The slow test (SLOW): a GPU or CPU 2-9 % over its budget misses that share of the
+// frames, a steady stutter that no 1 s window shows as bad (more than 10 % late). So the late share of the
+// last SLOW.windows windows is watched too: over SLOW.late, with late frames in most of them, is
+// answered like two bad windows, by the same _remedy with the same growing waits. A window counts for
+// at most lateFraction, so a hitch, a hiccup or a point's end cannot carry the sum. The one thing it does not do is
+// step to a tier with no lower refresh rate once pixels were shown not to be the problem: a mild stutter
+// that nothing helped is not worth a plainer venue from then on.
+//
 // How a step is judged (PerfGovernor.feed):
 //   - every frame interval (from the XRFrame callback's own `time`, not
 //     performance.now()) is compared with the session's current target
@@ -112,7 +120,13 @@ export function earnedTier(tier, level = 0) {
 export const VIEW_SCALE = Object.freeze({ levels: Object.freeze([1, 0.9, 0.8]), raiseAfter: 60, trial: 60, clean: 0.02, cpuShare: 0.8, maxWait: 3 });
 
 // (perf pass 3) Both scale steps cut the late frames by less than this share: pixels are not the problem.
-export const PIXEL_TEST = Object.freeze({ cut: 0.2 });
+// mildCut: the share the slow test asks for (perf pass 4): 36 % fewer pixels end a GPU's few per cent over its
+// budget outright, and a few per cent of late frames in 14 s vary by a fifth on their own.
+export const PIXEL_TEST = Object.freeze({ cut: 0.2, mildCut: 0.5 });
+// (perf pass 4) The slow test (the header): over `sure` of the frames of `windows` seconds, or over `late`
+// for as many seconds again (random misses at 1.5-2 % pass 3 % now and then, but do not stay there),
+// `spread` of the seconds with a late frame in them.
+export const SLOW = Object.freeze({ windows: 14, late: 0.03, sure: 0.037, spread: 0.7 });
 // The light path's levels (PerfGovernor.light).
 export const LIGHT = Object.freeze({ off: 0, draw: 1, work: 2 });
 
@@ -207,6 +221,9 @@ export class PerfGovernor {
     this.windowsToStep = windowsToStep;
     this.settleMs = settle * 1000;
     this.gapMs = gapMs;
+    // (perf pass 4) the last SLOW.windows windows: late frames (at most lateFraction of each) and frames
+    this._slowLate = new Float32Array(SLOW.windows);
+    this._slowAll = new Float32Array(SLOW.windows);
     this._ring = new Float32Array(capacity);
     this._ringLate = new Uint8Array(capacity);
     this.steps = 0; // over the governor's life (all sessions)
@@ -252,6 +269,8 @@ export class PerfGovernor {
     this._pendingHoldMs = this.warmupMs;
     this._holdUntil = -Infinity;
     this._resetWindow();
+    this._resetSlow();
+    this.slowSteps = 0; // answers the slow test asked for
     this.streak = 0;
     this.windows = 0;
     this.badWindows = 0;
@@ -274,6 +293,7 @@ export class PerfGovernor {
     this._cleanMs = 0; // clean time since the last change (or bad window)
     this._raiseMs = this.scales ? this.scales.raiseAfter * 1000 : 0;
     this._sinceUpMs = Infinity; // counted time since the last step up
+    this._streakFrom = 0; // when the late frames of the first bad window in a row were (ms, their mean)
     this._failedUps = 0;
     this._downs = 0; // steps down of the scale and the light path
     this.cpuBound = false; // the last window's frames spent most of their budget in JS
@@ -285,6 +305,7 @@ export class PerfGovernor {
   setTier(index) {
     this.index = Math.min(this.tiers.length - 1, Math.max(0, index | 0));
     this._resetWindow();
+    this._resetSlow();
     this.streak = 0;
     this._resetTierTotals();
   }
@@ -334,6 +355,7 @@ export class PerfGovernor {
     this._tMs += dt;
     if (late) {
       this._wLate++;
+      this._wLateAt += (timeMs - this._wLateAt) / this._wLate; // (their mean time)
       this._tLate++;
     }
     if (this._wMs < this.windowMs) return false;
@@ -344,13 +366,15 @@ export class PerfGovernor {
     this.lastWindow = value;
     this.windows++;
     const wMs = this._wMs;
+    const lateAt = this._wLateAt;
+    const slow = this.scales ? this._slowShare(this._wLate, this._wFrames) : 0;
     this.cpuBound = this._wCpu / this._wFrames > (this.scales ? this.scales.cpuShare : 0.8) * (1000 / hz);
     this._resetWindow();
     const recent = (value + this._prevWindow) / 2; // the late share of the last two windows (the ones a step answers)
     this._prevWindow = value;
     if (bad) {
       this.badWindows++;
-      this.streak++;
+      if (this.streak++ === 0) this._streakFrom = lateAt;
     } else this.streak = 0;
     if (!this.auto) return false;
     if (this.scales) {
@@ -363,12 +387,43 @@ export class PerfGovernor {
         return false;
       }
     }
-    if (this.streak < this.windowsToStep) return false;
-    return this._remedy(value, recent, timeMs);
+    // (perf pass 4) the late frames of the first and the last bad window lie a window apart, give or take: a
+    // single stall that falls across the edge of two is a hitch
+    if (this.streak >= this.windowsToStep && (this.criterion !== 'late' || lateAt - this._streakFrom >= 0.7 * this.windowMs)) return this._remedy(value, recent, timeMs);
+    this._slowFor = slow > SLOW.late ? this._slowFor + 1 : 0;
+    if (!(slow > SLOW.sure) && this._slowFor < SLOW.windows) return false;
+    this.slowSteps++;
+    this._resetSlow(); // (one answer, then a full look at what it did)
+    return this._remedy(slow, slow, timeMs, true);
   }
 
-  // Two bad windows in a row: the next thing to give up (the header's order). True: the tier stepped.
-  _remedy(value, recent, timeMs) {
+  // A closed window into the slow test's ring; the late share of the whole ring, 0 while it is not full or
+  // the late frames sit in too few of its windows.
+  _slowShare(late, frames) {
+    const n = SLOW.windows;
+    const i = this._slowN++ % n;
+    this._slowLate[i] = Math.min(late, this.lateFraction * frames);
+    this._slowAll[i] = frames;
+    if (this._slowN < n) return 0;
+    let l = 0;
+    let all = 0;
+    let hit = 0;
+    for (let k = 0; k < n; k++) {
+      l += this._slowLate[k];
+      all += this._slowAll[k];
+      if (this._slowLate[k] > 0) hit++;
+    }
+    return hit >= SLOW.spread * n ? l / all : 0;
+  }
+
+  _resetSlow() {
+    this._slowN = 0; // windows in the ring so far
+    this._slowFor = 0; // windows in a row with the share over SLOW.late
+  }
+
+  // Two bad windows in a row, or the slow test (mild): the next thing to give up (the header's order).
+  // True: the tier stepped.
+  _remedy(value, recent, timeMs, mild = false) {
     const scaling = this.canScale && !this.cpuBound && !this.notPixels;
     const last = this.canScale ? this.scales.levels.length - 1 : 0;
     if (scaling && this.scaleIndex < last) {
@@ -378,7 +433,7 @@ export class PerfGovernor {
     }
     if (scaling && this._before > 0) {
       // all of the scale is used and it is still late: did it do anything?
-      const helped = recent < this._before * (1 - PIXEL_TEST.cut);
+      const helped = recent < this._before * (1 - (mild ? PIXEL_TEST.mildCut : PIXEL_TEST.cut));
       this._before = 0;
       if (!helped) {
         this.notPixels = true;
@@ -403,6 +458,8 @@ export class PerfGovernor {
       return false;
     }
 
+    if (mild && this.notPixels && !slower) return false; // (SLOW: nothing here has helped so far, nor would this)
+
     // step down one tier
     const from = this.index;
     this.index++;
@@ -412,6 +469,7 @@ export class PerfGovernor {
     this.streak = 0;
     this._cleanMs = 0;
     this._before = 0; // (the late share at another tier is another number)
+    this._resetSlow();
     this._resetTierTotals();
     this._holdUntil = timeMs + this.settleMs;
     return true;
@@ -426,6 +484,7 @@ export class PerfGovernor {
     } else this._sinceUpMs = 0;
     this._cleanMs = 0;
     this.streak = 0;
+    this._resetSlow();
     this._holdUntil = timeMs + this.settleMs;
   }
 
@@ -489,6 +548,7 @@ export class PerfGovernor {
       lastWindow: this.lastWindow,
       steps: this.steps,
       sessionSteps: this.sessionSteps,
+      slowSteps: this.slowSteps,
       lastStep: this.lastStep,
       scale: this.scale,
       canScale: this.canScale,
@@ -510,6 +570,7 @@ export class PerfGovernor {
   _resetWindow() {
     this._wFrames = 0;
     this._wLate = 0;
+    this._wLateAt = 0;
     this._wMs = 0;
     this._wCpu = 0;
   }

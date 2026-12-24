@@ -90,7 +90,10 @@ test('windscreens: every column of a side shares one set of rows (no T-junctions
   const st = createStadium({ quality: 'high', atlas: null });
   const p = st.windscreens.geometry.attributes.position;
   const byX = new Map();
+  const { WALL } = await import('../src/world/layout.js');
   for (let i = 0; i < p.count; i++) {
+    const proud = (d) => d > 1e-4 && d < 0.04;
+    if (proud(WALL.x - Math.abs(p.getX(i))) || proud(WALL.z - Math.abs(p.getZ(i)))) continue; // (the low boards stand 2 cm proud of the fabric: stadium.js DADO)
     const k = `${p.getX(i).toFixed(3)},${p.getZ(i).toFixed(3)}`;
     if (!byX.has(k)) byX.set(k, new Map());
     const m = byX.get(k);
@@ -502,4 +505,60 @@ test('second audit, after review: the crown is round, the palm is the player\'s 
   }
   assert.ok(widest > 0.09 && widest < 0.108, `the hem's radius ${widest.toFixed(4)} m (it was 0.12)`);
   b.geometry.dispose();
+});
+
+test('third audit: at golden hour the sunlit court is at least 10 L* over the shaded one on every surface, the hard court still blue', async () => {
+  const { GOLDEN_SUN, GOLDEN_FILL } = await import('../src/world/court.js');
+  const { SURFACES } = await import('../src/core/constants.js');
+  const G = SESSIONS.golden.light;
+  const sun = new THREE.Color(G.sun).multiplyScalar((G.sunIntensity / Math.PI) * G.sunDir[1]).toArray();
+  const sky = new THREE.Color(G.sky).multiplyScalar(G.skyIntensity / Math.PI).toArray();
+  const Ls = (c) => 116 * Math.cbrt(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) - 16;
+  for (const s of Object.values(SURFACES)) {
+    for (const part of ['court', 'surround']) {
+      const at = (k) => new THREE.Color(s[part]).toArray().map((v, i) => v * (sun[i] * k + sky[i] + GOLDEN_FILL.color[i] * GOLDEN_FILL.amount));
+      const [lit, shade] = [at(GOLDEN_SUN), at(0.15)];
+      assert.ok(Ls(lit) - Ls(shade) >= 10, `${s.id} ${part}: ${Ls(lit).toFixed(1)} in the sun, ${Ls(shade).toFixed(1)} in the shade`);
+      if (s.id === 'hard' && part === 'court') assert.ok(lit[2] > lit[1] * 1.5 && lit[1] > lit[0], 'blue');
+    }
+  }
+  const fs = await import('node:fs');
+  const src = fs.readFileSync('src/world/court.js', 'utf8');
+  assert.ok(/\* \(uTod\.y \* sh\.g\);/.test(src), 'the sky fills the sunlit court too');
+});
+
+test('third audit: no grey hair on a child, a dark skin has dark or grey hair; the low boards carry invented names, none behind the far baseline, the tunnel clear', async () => {
+  const { hairFor, PEOPLE_SKINS, PEOPLE_HAIRS, DADO, dadoNames } = await import('../src/world/stadium.js');
+  const { TUNNEL } = await import('../src/world/layout.js');
+  const lum = (h) => { const c = new THREE.Color(h); return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; };
+  for (const skin of PEOPLE_SKINS) {
+    for (const h of PEOPLE_HAIRS) {
+      assert.notEqual(hairFor(h, skin, true), PEOPLE_HAIRS[5]);
+      const c = hairFor(h, skin, true);
+      assert.ok(lum(c) < lum(skin) * 0.9, `hair ${c.toString(16)} on ${skin.toString(16)}`);
+    }
+  }
+  assert.deepEqual(dadoNames(3), []);
+  const ok = new Set(['word', ...SPONSORS.map((s) => s.region)]);
+  for (const si of [0, 1, 2]) {
+    const names = dadoNames(si);
+    assert.ok(names.length >= 4);
+    for (const n of names) {
+      assert.ok(ok.has(n.region) && n.y0 > 0 && n.y1 < DADO.h);
+      if (si === 1) assert.ok(n.a1 < -TUNNEL.z - TUNNEL.width / 2 || n.a0 > -TUNNEL.z + TUNNEL.width / 2, 'the tunnel');
+    }
+  }
+});
+
+test('third audit: each entrant has a face of their own (nose, jaw, brows, mouth), the same one every time', async () => {
+  const { CAST } = await import('../src/character/cast.js');
+  const { resolveColors } = await import('../src/character/bodyMesh.js');
+  const { faceShape } = await import('../src/character/headMesh.js');
+  const F = Object.values(CAST).map((k) => faceShape(resolveColors(k)));
+  assert.deepEqual(F[0], faceShape(resolveColors(Object.values(CAST)[0])));
+  assert.equal(new Set(F.map((f) => JSON.stringify(f))).size, F.length);
+  for (const key of ['nose', 'noseW', 'chin', 'mouth', 'brow']) {
+    const v = F.map((f) => f[key]);
+    assert.ok(Math.max(...v) / Math.min(...v) > 1.2, `${key}: ${Math.min(...v).toFixed(2)} .. ${Math.max(...v).toFixed(2)}`);
+  }
 });

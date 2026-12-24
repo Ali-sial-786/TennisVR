@@ -139,7 +139,7 @@ const golden = {
   plane: GOLDEN_PLANE,
   sheen: 1.15,
   shadow: { dir: null, perM: null, stretch: null, opacity: 0.9, cross: false },
-  ball: { emissive: 0.36, cue: Object.freeze([0.1, 1, 0.68]), rim: 1 }, // (a bluer green: the warm sun adds red)
+  ball: { emissive: 0.46, cue: Object.freeze([0.1, 1, 0.68]), rim: 1 }, // (a bluer green: the warm sun adds red)
   boards: 1,
   glow: 0,
 };
@@ -163,8 +163,8 @@ const night = {
   venue: { haze: 0x171c28, hazeRange: Object.freeze([24, 80, 0.32]), night: 1, plane: 0, bounce: 0.32, lamp: 3.0, led: 0.85, lift: Object.freeze([5, 4.9, 4.7, 1.3]) },
   plane: Object.freeze([0, 0, 0, 0]),
   sheen: 0.85,
-  shadow: { dir: Object.freeze([0, 0]), perM: 0, stretch: 1, opacity: 0.8, cross: true },
-  ball: { emissive: 0.42, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7 },
+  shadow: { dir: Object.freeze([0, 0]), perM: 0, stretch: 1, opacity: 1, cross: true },
+  ball: { emissive: 0.52, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7 },
   boards: 0.88,
   glow: 1,
 };
@@ -214,25 +214,26 @@ float todPlaneLit(vec3 p) {
 }
 // night: how far behind the nearest wall (< 0 on court)
 float todBehind(vec3 p) { return max(abs(p.x) - ${WALL.x.toFixed(3)}, abs(p.z) - ${WALL.z.toFixed(3)}); }
-// night: the floodlights' pool on the ground, even over the court, a little
-// less toward the walls
+// night: the floodlights' pool on the ground, brightest over the middle of
+// the court (all four banks), less toward the walls (third audit: evenly
+// lit it had no drama)
 float todPool(vec2 q) {
-  float r = clamp(max((abs(q.x) - 5.2) / 3.9, (abs(q.y) - 11.6) / 6.7), 0.0, 1.0);
-  return 1.0 - 0.2 * r * r;
+  vec2 e = q / vec2(9.5, 17.5);
+  return max(1.26 - 0.62 * dot(e, e), 0.6);
 }
 // night: direct light on the stands and everything above the court: the
 // spill falls off with the rows and under the roof, the roof's own front is
 // behind the lamps
 float todSpill(vec3 p) {
   float d = todBehind(p);
-  float stand = mix(0.5, 0.12, smoothstep(0.0, 9.0, d)) * (1.0 - 0.55 * smoothstep(9.0, 12.0, p.y));
+  float stand = mix(0.4, 0.07, smoothstep(0.0, 8.0, d)) * (1.0 - 0.55 * smoothstep(9.0, 12.0, p.y));
   return mix(todPool(p.xz), stand, smoothstep(-0.6, 0.8, d));
 }
 // night: the hemisphere's share on the stands (the banks' fill reaches the
 // back rows less)
 float todAmb(vec3 p) {
   float d = todBehind(p);
-  return mix(1.0, mix(0.7, 0.28, smoothstep(0.0, 9.0, d)), smoothstep(-0.6, 0.8, d));
+  return mix(1.0, mix(0.56, 0.16, smoothstep(0.0, 8.0, d)), smoothstep(-0.6, 0.8, d));
 }
 // direct-light factor for the session from the baked sun visibility
 float todDirect(float sunVis, vec3 p) {

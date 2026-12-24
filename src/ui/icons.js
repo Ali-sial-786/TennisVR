@@ -385,6 +385,44 @@ const ICONS = {
     g.lineTo(s * 0.75, -s * 0.5);
     g.stroke();
   },
+  // (third audit) the sound mix: three faders; its crowd: three heads
+  sliders(g, s) {
+    for (const [x, y] of [[-0.62, 0.3], [0, -0.35], [0.62, 0.1]]) {
+      g.beginPath();
+      g.moveTo(s * x, -s * 0.85);
+      g.lineTo(s * x, s * 0.85);
+      g.stroke();
+      g.beginPath();
+      g.arc(s * x, s * y, s * 0.24, 0, TAU);
+      g.fill();
+    }
+  },
+  crowd(g, s) {
+    for (const [x, y, r] of [[-0.58, -0.1, 0.22], [0.58, -0.1, 0.22], [0, -0.42, 0.27]]) {
+      g.beginPath();
+      g.arc(s * x, s * y, s * r, 0, TAU);
+      g.fill();
+    }
+    g.beginPath();
+    g.moveTo(-s * 0.95, s * 0.75);
+    g.quadraticCurveTo(-s * 0.9, s * 0.25, -s * 0.55, s * 0.25);
+    g.moveTo(s * 0.95, s * 0.75);
+    g.quadraticCurveTo(s * 0.9, s * 0.25, s * 0.55, s * 0.25);
+    g.moveTo(-s * 0.48, s * 0.85);
+    g.quadraticCurveTo(-s * 0.44, s * 0.05, 0, s * 0.05);
+    g.quadraticCurveTo(s * 0.44, s * 0.05, s * 0.48, s * 0.85);
+    g.stroke();
+  },
+  // breath: three lines of air
+  breath(g, s) {
+    g.beginPath();
+    for (const [y, w] of [[-0.5, 0.5], [0, 0.85], [0.5, 0.35]]) {
+      g.moveTo(-s * 0.85, s * y);
+      g.lineTo(s * w * 0.6, s * y);
+      g.quadraticCurveTo(s * w, s * y, s * w, s * (y - 0.22));
+    }
+    g.stroke();
+  },
   dot(g, s) {
     g.beginPath();
     g.arc(0, 0, s * 0.22, 0, TAU);
@@ -442,6 +480,11 @@ export const ICON_FOR = Object.freeze({
   splitCue: 'bolt',
   volume: 'speaker',
   voice: 'mic',
+  'page:mix': 'sliders',
+  sfxVolume: 'racket',
+  crowdVolume: 'crowd',
+  voiceVolume: 'mic',
+  effort: 'breath',
   handTone: 'tone',
   graphics: 'display',
   time: 'moon', // round 7: the time of day (Sound & display)

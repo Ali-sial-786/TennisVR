@@ -20,7 +20,7 @@ export const MAT = Object.freeze({
   lips: Object.freeze([0.7, 1, 0.16, 0.5]),
   eye: Object.freeze([0.15, 0, 0.85, 0.95]),
   sclera: Object.freeze([0.5, 0.4, 0.05, 0.6]), // (under 0.5 sheen: no sky glint, the iris has it)
-  hair: Object.freeze([0.3, 0, 0.12, 0.36]),
+  hair: Object.freeze([0.45, 0, 0.045, 0.2]), // (third audit: at 0.12, 0.36 a cut shone like a helmet)
   shoe: Object.freeze([0.3, 0, 0.07, 0.42]),
   sole: Object.freeze([0.2, 0, 0.02, 0.3]),
 });

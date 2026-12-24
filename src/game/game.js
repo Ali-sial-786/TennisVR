@@ -61,7 +61,7 @@ import { defaultBounds, sReach } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
 import { LineReview } from './review.js';
 import { diag } from './diag.js';
-import { Coach } from './coach.js';
+import { Coach, COACH } from './coach.js';
 import { Drill, DRILL, drillAssistCfg } from './drill.js';
 import { EASY_OPPONENT, FEEDING } from '../ai/profiles.js';
 
@@ -360,6 +360,8 @@ export class TennisGame {
     this.coachOn = opts.coach === 'on' || opts.coach === true;
     this._coachSweep = { contact: null }; // (Assisted's sweep options with the coach's contact table)
     this._timing = new TimingProbe(); // your swing's timing at each opponent ball (the coach's)
+    this._ownRally = false; // your last hit was a match's rally ball (coach.js noteIn)
+    this._relief = 0; // the relief the opponent was last given (coach)
     this._feedPace = 1; // the pace the Beginner's feed was last given (coach)
     this._overTime = 0; // s the point's end lasts, and what comes after it (every field from the start: src/core/shape.js)
     this._next = '';
@@ -459,6 +461,7 @@ export class TennisGame {
       this.difficulty = s.difficulty;
       this.far.setSkill?.(s.difficulty);
       this._edgeReset(); // (round 9 final: another opponent, the coach's edge back to 0)
+      this.coach.reliefReset();
       if (this.nearIsHuman && !this.opts.names) {
         const who = playerNames({ nearIsHuman: true, difficulty: s.difficulty });
         this.names = who.board;
@@ -486,17 +489,33 @@ export class TennisGame {
   // The Beginner feeds a human who plays with help (src/ai/profiles.js FEEDING).
   _applyFeeding() {
     const on = this.nearIsHuman && this.difficulty === 'rookie' && this.mode !== 'rally' && this.mode !== 'drill' && !!(this.assistCfg && this.assistCfg.feed);
-    this.far.setFeeding?.(on, on && this.assist === 'easy', FEEDING.ease[this.assist], this.assist === 'full'); // Easy: its serve slower, into your comfortable zone
+    this.far.setFeeding?.(on, on && this.assist === 'easy', FEEDING.ease[this.assist], this.assist !== 'easy', this.assist === 'light' ? FEEDING.steady : 1); // Easy: its serve slower, into your comfortable zone
     // (closing pass) Club and up against a person on Easy: a better player's execution (profiles.js EASY_OPPONENT)
     this.far.setVsEasy?.(this.nearIsHuman && this.assist === 'easy' && this.mode === 'match' ? EASY_OPPONENT[this.difficulty] || null : null);
+    this.coach.setBeginner(this.difficulty === 'rookie');
     this._coachPace();
   }
 
   // ---------------------------------------------------------------- coach --
 
-  // Is the coach working now? (on, Easy or Assisted, a human playing)
+  // Is the coach working now? (on, any Play style with help (feel pass: Light too), a human playing)
   get coachActive() {
-    return this.coachOn && this.nearIsHuman && (this.assist === 'easy' || this.assist === 'full');
+    return this.coachOn && this.nearIsHuman && (this.assist === 'easy' || this.assist === 'full' || this.assist === 'light');
+  }
+
+  // (feel pass) The coach's relief for a losing player: which points count (coach.js relief), in an ordinary match only.
+  _reliefStep() {
+    const T = this.mode === 'match' && !this.opts.tournament ? COACH.relief[this.assist] : null;
+    this.coach.reliefStep((T && T[this.difficulty]) || null, this.difficulty !== 'rookie');
+    this._applyRelief();
+  }
+
+  _applyRelief() {
+    const k = this.coachActive && this.mode === 'match' && !this.opts.tournament ? this.coach.relief : 0;
+    if (k === this._relief) return;
+    this._relief = k;
+    this.far.setRelief?.(k);
+    diag.set('coach.relief', Math.max(Math.round(k * 100) / 100, Number(diag.value('coach.relief')) || 0));
   }
 
   // The swing-now cue's shift (s earlier; the presenter): the coach's, else 0.
@@ -554,7 +573,8 @@ export class TennisGame {
   // The coach's pace for the Beginner's feed: Easy against the Beginner only.
   _coachPace() {
     // (closing pass: and on Assisted, the middle step: a struggler gets the same slower feed there)
-    const k = this.coachActive && (this.assist === 'easy' || this.assist === 'full') && this.difficulty === 'rookie' ? this.coach.pace : 1;
+    const k = this.coachActive && this.difficulty === 'rookie' ? this.coach.pace : 1;
+    this._applyRelief();
     if (k === this._feedPace) return;
     this._feedPace = k;
     this.far.setFeedPace?.(k);
@@ -1287,7 +1307,7 @@ export class TennisGame {
       // (audit pass) a good contact on Easy keeps some of your own direction and spin (assist.js OWN_SHOT); a drill is all aim
       ai.own = easy && a && a.zone && !ai.bunt && this.mode !== 'drill' ? ownShare(a.snap, ai.head.length()) : 0;
       ai.ownErrs = edge || this.difficulty !== 'rookie'; // (the Beginner's matches: none, but with the coach's edge)
-      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.difficulty)) : this.mode === 'match' ? easyVs(cfg, this.difficulty) : cfg, ai, _assistOut);
+      assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.difficulty)) : this.mode === 'match' ? (this.assist === 'light' && this.coachActive ? this.coach.aimLight(cfg) : easyVs(cfg, this.difficulty)) : cfg, ai, _assistOut);
       vel = assisted.velocity;
       spin = assisted.spin;
       this.stats.assistedHits++;
@@ -1370,6 +1390,10 @@ export class TennisGame {
       this._emit({ type: 'hit', by, position: position.clone(), speed, spin: spin.clone(), topspin: _spinOut.topspin, sidespin: _spinOut.sidespin, quality: info.quality, sting: info.sting ?? 0, racketSpeed: info.racketSpeed ?? 0, serve: false, stroke: info.stroke, dead: true, human: !!info.human });
       return;
     }
+    // (feel pass) your rally ball came back: it was in (coach.js noteIn); one that ends the point: _decide
+    if (this._ownRally && by === FAR && this.coachActive) this.coach.noteIn(true);
+    if (this.nearIsHuman) this.coach.setReturning(by === FAR && !!serve);
+    this._ownRally = by === NEAR && !serve && this.nearIsHuman && this.state === 'live' && this.mode === 'match';
     this.lastHitBy = by;
     // the miss tracker follows each opponent ball to you; your return ends it
     if (this.nearIsHuman) {
@@ -2100,9 +2124,12 @@ export class TennisGame {
       // (round 9 final) your shot the edge shaped ended the point out or in the net: the report counts it
       if (this._edgeHit && winner === FAR && (d.call === 'OUT' || d.call === 'NET') && this.referee && this.referee.lastHitter === NEAR) diag.count('coach.edgeOut');
       this._edgeHit = false;
+      if (this._ownRally && this.coachActive) this.coach.noteIn(winner === NEAR);
+      this._ownRally = false;
       if (this.coachActive) {
         const e0 = this.coach.edge;
         this.coach.notePoint(humanWon, this._edgeOk);
+        this._reliefStep();
         if (this.coach.edge !== e0) this._coachDiag();
         // (round 9 final) the first time in a match the edge comes on: one caption between points (presenter: a notice)
         if (this.coach.edge > 0 && !this._edgeTold && this.coachEdgeOn) {

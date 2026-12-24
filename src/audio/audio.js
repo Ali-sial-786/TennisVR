@@ -108,6 +108,7 @@ import {
 } from './synth.js';
 import { UmpireVoice, callKind } from './speech.js';
 import { reach, REACH } from '../game/hitGrade.js';
+import { VOCAL_GAIN } from './crowdDirector.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const num = (v, d) => (Number.isFinite(v) ? v : d);
@@ -149,6 +150,10 @@ const CROWD_LAG = 0.21; // s
 // direction cues are what is left), and the latency comes off the travel time.
 const HRTF_EQ = { lowHz: 420, lowDb: -4, highHz: 5500, highDb: 3.5 };
 export const HRTF_LATENCY = 0.006;
+// (feel pass) Your own contact goes through a voice of its own, equal-power: the HRTF panner made it 6 ms later
+// than the haptic and the flash, and at arm's length its direction is worth less than that. `gain` matches the
+// loudness it had through the HRTF path (offline renders: docs/dev/STATUS.md "Feel and controls pass").
+export const OWN_VOICE = Object.freeze({ gain: 1 });
 
 // Bus levels, set from offline renders at volume 1 (docs/dev/reports/audio.md):
 // a 55 m/s serve at the racket peaks near -5 dBFS, a 35 m/s drive -8, the
@@ -673,7 +678,7 @@ export class GameAudio {
     if (!buf) return;
     const r = this._rng;
     const n0 = this.stats.nodes;
-    const out = this._voice(at || e.position, false, true);
+    const out = e.human === true ? this._ownVoice(at || e.position) : this._voice(at || e.position, false, true);
     const t = t0 + this._delay;
     // the Play style turned a near miss or a frame touch into this hit: a
     // duller, softer pop than a clean one (the hand feels a dull thud too)
@@ -879,7 +884,7 @@ export class GameAudio {
       gain = size === 'big' ? 0.85 + 0.15 * lv : size === 'good' ? 0.75 + 0.4 * lv : 0.8 + 0.5 * lv;
     } else if (kind === 'gasp' || kind === 'ooh' || kind === 'groan') {
       buf = this._pick(`vocal.${kind}`);
-      gain = (kind === 'groan' ? 0.34 : kind === 'ooh' ? 0.36 : 0.3) * (0.55 + 0.6 * lv);
+      gain = VOCAL_GAIN[kind] * (0.55 + 0.6 * lv);
     } else return;
     this.unhush(t + 0.05); // reactions bring the murmur back
     if (!buf) return; // still being synthesised
@@ -1583,7 +1588,7 @@ export class GameAudio {
     const spatialOut = this.hrtfActive ? hrtfEq(this.sfx) : this.sfx;
     this.hrtfEq = this.hrtfActive ? spatialOut : null;
     this.voices = [];
-    for (let i = 0; i < VOICES; i++) {
+    for (let i = 0; i <= VOICES; i++) { // (the last: your own contact's, OWN_VOICE; never in the pool's search)
       const hrtf = this.hrtfActive && i < HRTF_VOICES;
       const f = c.createBiquadFilter();
       f.type = 'lowpass';
@@ -1601,7 +1606,7 @@ export class GameAudio {
       f.connect(s).connect(this.sfxRoom);
       // (round 9 final) amp: the voice's own level, ramped out when a contact takes it busy
       const amp = c.createGain();
-      amp.gain.value = 1;
+      amp.gain.value = i === VOICES ? OWN_VOICE.gain : 1;
       amp.connect(f);
       // x, y, z: where it last played (the next event takes the free voice
       // nearest its position, so an HRTF panner barely has to cross-fade);
@@ -1699,7 +1704,7 @@ export class GameAudio {
     let best = -1;
     let bestD = Infinity;
     const i0 = step ? HRTF_VOICES : 0;
-    const i1 = step ? V.length : HRTF_VOICES;
+    const i1 = step ? VOICES : HRTF_VOICES;
     let soonest = i0;
     for (let i = i0; i < i1; i++) {
       const w = V[i];
@@ -1746,6 +1751,29 @@ export class GameAudio {
     this._delay = Math.max(0, d / SOUND_SPEED - (v.hrtf ? HRTF_LATENCY : 0));
     if (stolen) this._delay = Math.max(this._delay, STEAL_RAMP); // (the new sound starts once the old ones are out)
     v.busy = now + this._delay + VOICE_BUSY;
+    return v.input;
+  }
+
+  // (feel pass) Your own contact's voice (OWN_VOICE): placed at `position`, heard at once (within reach: 2 ms of
+  // travel is left out, as the HRTF path's latency covered it before). Nothing is built here.
+  _ownVoice(position) {
+    this._delay = 0;
+    if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) return this.dry;
+    const v = this.voices[VOICES];
+    const now = this.ctx.currentTime;
+    if (v.busy <= now) v.srcs.length = 0;
+    v.contact = true;
+    v.at = now;
+    v.x = position.x;
+    v.y = position.y;
+    v.z = position.z;
+    setPos(v.panner, v.x, v.y, v.z);
+    const dx = v.x - this._lx, dy = v.y - this._ly, dz = v.z - this._lz;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    v.filter.frequency.value = airCutoff(d);
+    v.send.gain.value = roomSend(d);
+    v.busy = now + VOICE_BUSY;
+    this._voiceIdx = VOICES;
     return v.input;
   }
 

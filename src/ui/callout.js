@@ -726,6 +726,7 @@ export const FINAL = Object.freeze({
   maxRows: 8,
   banner: 120,
   scoreRow: 58,
+  rowMax: 70, // (a short card's rows; at its longest they are rowH)
   rowH: 54, // (round 9: 45 px labels clear of their bars; final pass: was 62, the bar 6 px under the label's descenders)
   adviceLine: 48, // (final pass) the advice's line, two at most
   factsH: 50,
@@ -840,7 +841,14 @@ function paintFacts(g, card) {
 function paintCompareRows(g, rows, L, colors = SIDE_COLORS) {
   const cx = (L.x0 + L.x1) / 2;
   let y = L.y;
+  let odd = false;
   for (const r of rows) {
+    // (third audit) every other row on a paler band, so a line of numbers is followed across
+    if (L.bands && (odd = !odd)) {
+      g.fillStyle = 'rgba(255,255,255,0.055)';
+      roundRect(g, L.x0 - 18, y - L.rowH / 2 + 1, L.x1 - L.x0 + 36, L.rowH - 2, 8);
+      g.fill();
+    }
     const [label, a, b, rule = 'high'] = r;
     const ba = Number(r[4] ?? (typeof a === 'number' ? a : parseFloat(a))) || 0;
     const bb = Number(r[5] ?? (typeof b === 'number' ? b : parseFloat(b))) || 0;
@@ -855,7 +863,7 @@ function paintCompareRows(g, rows, L, colors = SIDE_COLORS) {
     g.fillStyle = cmp <= 0 ? COLORS.ink : COLORS.muted;
     fitDraw(g, String(b), L.x1, ty, (L.x1 - L.x0) * 0.2, 'right');
     // the bars: each side's share of the larger value
-    const by = y + L.rowH * 0.34 - L.bar / 2;
+    const by = y + L.rowH * (L.bands ? 0.41 : 0.34) - L.bar / 2;
     const max = Math.max(ba, bb, 1e-9);
     g.fillStyle = COLORS.track;
     g.fillRect(cx - L.gap / 2 - L.barMax, by, L.barMax, L.bar);
@@ -1011,10 +1019,13 @@ function finalLayout(card) {
   if (card.advice) y += 2 * F.adviceLine + 4;
   const factsY = y + F.factsH / 2 - 4; // the facts line's centre (its rule at the bottom of factsH)
   const headY = y + F.factsH + F.headH / 2;
-  const rowsY = y + F.factsH + F.headH + F.rowH / 2; // the first row's centre
+  let rowsY = y + F.factsH + F.headH + F.rowH / 2; // the first row's centre
   const n = Math.min((card.rows || []).length, F.maxRows);
-  const h = rowsY - F.rowH / 2 + n * F.rowH + 12;
-  return { scoreY, factsY, headY, rowsY, adviceY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
+  // (third audit: seven rows stood as tight as eight with the advice) the room left under maxH goes to the rows
+  const rowH = Math.max(F.rowH, Math.min(F.rowMax, Math.floor((F.maxH - 12 - (rowsY - F.rowH / 2)) / Math.max(1, n))));
+  rowsY += (rowH - F.rowH) / 2;
+  const h = rowsY - rowH / 2 + n * rowH + 12;
+  return { scoreY, factsY, headY, rowsY, rowH, adviceY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
 }
 export const finalHeight = (card) => finalLayout(card).h;
 
@@ -1132,7 +1143,7 @@ function paintFinal(g, card) {
   g.font = `800 ${F.font.kicker}px ${FONT}`;
   g.fillStyle = COLORS.faint;
   fitDraw(g, 'MATCH STATS', Wf / 2, L.headY, 260, 'center');
-  paintCompareRows(g, (card.rows || []).slice(0, F.maxRows), { x0, x1, y: L.rowsY, rowH: F.rowH, label: FS.label, value: FS.value, bar: 6, barMax: 300, gap: 16 });
+  paintCompareRows(g, (card.rows || []).slice(0, F.maxRows), { x0, x1, y: L.rowsY, rowH: L.rowH, label: FS.label, value: FS.value, bar: 5, barMax: 300, gap: 16, bands: true });
 
   if (card.advice) {
     // (final pass) wrapped to two lines, never condensed (a one-line advice in the middle of its room)

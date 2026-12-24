@@ -646,7 +646,8 @@ export const FEEDING = Object.freeze({
   // back was the hardest opponent on Assisted (a novice won 37 % against it, 51 % against Club), and a
   // club player went from 75 % there to 12 % on Light: per Play style, on every rally ball at least this chance of its own beginner's error (netted or long: BASE.rookie.human). Easy: none
   // (easeMiss: [deg, x speed], what such a miss does to its soft ball: into the net / long)
-  ease: Object.freeze({ full: 0.34, light: 0.36 }),
+  ease: Object.freeze({ full: 0.23, light: 0.26 }),
+  steady: 0.2, // (feel pass) on Light, where nothing carries you to the ball: x its error, rally (and serve: sideways) (half its balls passed out of your reach)
   calmEase: 0.5, // (x that on the calm ones)
   easeMiss: Object.freeze({ net: Object.freeze([-6, 0.92]), long: Object.freeze([8, 1.35]) }),
   serve: {
@@ -656,11 +657,21 @@ export const FEEDING = Object.freeze({
     margin: 0.8, // at least this far inside the box's side lines
     minClear: 0.45,
   },
-  // (audit pass) On Assisted, whose Auto-move puts you there too: the same line, a little slower than `serve`.
+  // (audit pass) On Assisted, whose Auto-move puts you there too: a little slower than `serve`; (feel pass) slower
+  // again and nearer to you, with the return's bigger zone (coach.js COACH.start): a novice was aced on 12 % of
+  // the points (19 % in short matches), now about 5 %. 62 / 60 km/h did about as well, but is Easy's serve.
   assistedServe: Object.freeze({
-    speed: Object.freeze([Object.freeze([72, 3]), Object.freeze([69, 3])]),
-    toForehand: 0.55,
-    inFront: 0.45,
+    speed: Object.freeze([Object.freeze([69, 1.5]), Object.freeze([68, 1.5])]),
+    toForehand: 0.4,
+    inFront: 0.3,
+  }),
+  // (feel pass) On Light, where you stand still behind the baseline: deeper in the box and a little quicker, so it
+  // still comes up to you (the slow one reached you at 0.35 m, a metre to the side: out of reach), nearer to you.
+  lightServe: Object.freeze({
+    speed: Object.freeze([Object.freeze([78, 3]), Object.freeze([74, 3])]),
+    toForehand: 0.4,
+    inFront: 0.4,
+    depth: Object.freeze([0.7, 1.3]),
   }),
   // On the Easy play style (round 5, docs/dev/reports/easy-mode.md): the
   // serve slower still, and on the line to your comfortable zone (the ball
@@ -672,6 +683,12 @@ export const FEEDING = Object.freeze({
     inFront: 0.45,
   },
 });
+
+// (feel pass) An opponent easing off for a player who is losing (the coach's `relief`, src/game/coach.js; the
+// game sets it: AIPlayer.setRelief). At 1: Club and up play `speed` less pace and leave `aim` of their
+// placement away from you (the middle of their range instead), and miss more (`err` more of their execution error); the Beginner makes at least `miss` of its own errors.
+// Legs, reach, reactions and judgement are untouched.
+export const RELIEF = Object.freeze({ speed: 0.2, aim: 0.8, err: 0.7, miss: 0.5 });
 
 // (closing pass, docs/dev/reports/playability.md "Closing pass: the ladder")
 // Club and up against a person on the Easy play style. On Easy every one of
@@ -707,7 +724,7 @@ export const FEEDING = Object.freeze({
 export const EASY_LADDER = Object.freeze({
   club: Object.freeze({ err: 0.74, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: -0.55, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0, attack: -0.3 }),
   pro: Object.freeze({ err: 0.79, mishit: 0.35, speed: 1.03, deep: 0.8, away: -0.1, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.55, sitter: 0.3, attack: 0 }),
-  legend: Object.freeze({ err: 0.67, mishit: 0.5, speed: 1.01, deep: 1.2, away: 0, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.6, sitter: 0, attack: 0 }),
+  legend: Object.freeze({ err: 0.56, mishit: 0.5, speed: 1.05, deep: 1.2, away: 0, angle: 0, wide: 0, open: 0, openX: 0, risk: 0.6, sitter: 0, attack: 0 }),
 });
 function easyEdit(L) {
   return (p) => {

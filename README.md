@@ -837,7 +837,9 @@ where the optics blur anyway. Why these numbers: `docs/dev/reports/perf.md`,
 **The governor** (`src/app/perfGovernor.js`) watches the interval between
 XR frames (the frame callback's own timestamps). A frame more than 1.5× the
 session's target interval is late. In windows of 1 s, more than 10 % late
-frames is a bad window, and two bad windows in a row bring an answer:
+frames is a bad window, and two bad windows in a row bring an answer. So does
+a steady small stutter: over about 3 % late for 14 s, spread over most of those
+seconds (a single hitch, however long, does not count):
 
 1. **A smaller viewport** in the same eye buffer, 0.9 and then 0.8 of its
    width and height (81 % and 64 % of the pixels), through WebXR's dynamic

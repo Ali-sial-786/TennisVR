@@ -634,6 +634,59 @@ baseline, at your feet and at the net.
 
 Only a headset can say what the ground costs there, and whether the grain reads well through the lenses.
 
+# Perf pass 4: a steady small stutter, one fetch fewer on the ground, the slow frames of play
+
+Same rules: no headset, no frame rate claimed.
+
+## 1. The governor's slow test (`SLOW` in `src/app/perfGovernor.js`)
+
+A GPU 2-8 % over budget gave 2-8 % late frames for as long as you played: under the 10 % of a bad window. Now 14 s that are over
+3.7 % late, or 28 s over 3 %, with late frames in at least 70 % of the seconds, bring one step, by the same order of answers and
+the same growing waits. A window counts for 10 % at most, and the first 4 s, the menu and loading not at all. Here 0.9 must
+remove half of the late frames, or pixels were not it. The fast test also ignores one stall that straddles two windows (it took it for two bad seconds).
+
+Simulated (`stutter()` in `test/perfPass3.test.js`: late work carries over to the next frame), 10 minutes, medians of 40-60 seeds:
+
+| load | late before | late after | first answer after |
+|---|---|---|---|
+| GPU 2 % over | 2.0 % | 2.0 % | none (under the threshold) |
+| GPU 3 % over | 3.0 % | 1.0 % | 72 s (72 Hz), 92 s (90 Hz) |
+| GPU 4 / 6 / 8 % over | 4 / 6 / 8 % | 0.3 / 0.5 / 0.6 % | 18 s |
+| JavaScript 4 % over | 4.1 % | 0.3 % | 18 s |
+| 4 % over, not the pixels | 4.0 % | 0.4 % | 18 s; full size again at about 50 s |
+
+One try upwards for each growing wait (3 steps down and 2 up in 10 minutes). Healthy sessions, 200 seeds each at 72 and 90 Hz: no step
+with 0.5-1.5 % random misses, clumps of 5 every 8 s or a 0.4 s stall every 20 s; with 2 % random misses 11 of 200 at 72 Hz took one step to 0.9.
+
+The Session report gives its frame-rate advice from 3 % late too (it was 10 %).
+
+## 2. The ground's shadow map (`shadeGrid` in `src/world/court.js`)
+
+The map is flat over most of the court. Its values now sit on the ground's 0.45 m grid; a cell where they give every texel within
+2 of 255 is drawn from them, the others (edges of shadows, feet of the walls, the net, under people and furniture) fetch it.
+Counted in the page: 3 % of the ground's pixels still fetch from the baseline, 1 % at your feet, 13 % beside the stand.
+
+| software GL, medians, versions in turn | ground, a pixel | the eye |
+|---|---|---|
+| hard, day, baseline (4 rounds) | 6.12 -> 5.26 (-14 %) | -8 % |
+| hard, night, baseline (4) | 6.26 -> 5.15 (-18 %) | -9 % |
+| clay, golden, baseline (4) | 6.38 -> 4.97 (-22 %) | -12 % |
+| hard, day, at your feet (4) | 5.59 -> 4.40 (-21 %) | -19 % |
+| the light program (2) | -9 to -25 % | -1 to -22 % |
+
+Pictures: 36 pairs (three surfaces, three times of day; baseline, feet, a line, the stand's shadow): no pixel differs by more than 3 of 255.
+Same instructions and sampler count: the gain is the fetch not made, which a branch on a mobile GPU may give back in part. `createCourt` takes
+20-40 ms longer, while loading.
+
+Left alone: grain and marks in one texture (tiles of 0.77 m and 6 x 3 m; the marks are only fetched in the worn zones), the gloss at the vertices (about 4 %).
+
+## 3. The slow frames of play
+
+A seeded match on this shared desktop at 4x slowdown (90 s, 4 identical runs, the least of the four for each frame, so that what the machine did in between
+drops out): median 0.2, p99 2.5, worst 8.6 ms (6.6 in play). The frames of play over 4 ms are nearly all your own contact: the assist's aim (1.2-3.1 ms),
+the sound and spark events (0.1-1.7), the opponent's first look at your ball (0.4-1.2). A single run's worst, 12-30 ms, is another frame and another function each time,
+0.2-7 ms in the other runs: the machine, the compiler or the collector, not a computation to move.
+
 ## Browser or native app (decision, 2026-12-23)
 
 Decision: stay a WebXR page on GitHub Pages. Nothing here was measured on a headset.

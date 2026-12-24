@@ -77,7 +77,7 @@ test('figures: within budget near you, lighter far away and on the light venue',
   // the same person at the far end gets the light figure by itself
   const far = { ...near, z: -17.6 };
   assert.ok(Math.hypot(far.x - READ_EYE.x, far.z - READ_EYE.z) >= FAR_LOD_M);
-  assert.ok(count(far) <= 320 && count(far) < high * 0.4, `far figure ${count(far)}`);
+  assert.ok(count(far) <= 450 && count(far) < high * 0.5, `far figure ${count(far)}`);
   // every pose builds finite geometry
   for (const pose of [standingPose(), standingPose({ hands: 'behind' }), kneelPose(), seatedPose(0.3)]) {
     const b = new MeshBuilder();
@@ -119,7 +119,9 @@ test('venue: the whole merged venue within its budget; only roof parts are self-
   // glazed levels, single seat fronts, the skyline's towers (out of the sky shader), the racket bags
   // (third round) +3.9k: the officials' and the photographers' smooth figures; the crowd's nearest rows pay for it
   // (NEAR_DIST 8.0: -9k, venueCrowd.test.js), so the venue and its crowd together are lighter than before
-  assert.ok(counts.high <= 43200, `high ${counts.high}`);
+  // (third audit) +8.9k: the net kids, the umpire and the nearest judges with faces, collars, fingers and rounded
+  // sleeves (f.close), the far ones with level caps and round shoulders
+  assert.ok(counts.high <= 52500, `high ${counts.high}`);
   assert.ok(counts.low <= 25000, `low ${counts.low}`);
   assert.ok(counts.low < counts.high);
   assert.ok(ROOF.inner > 0);

@@ -50,6 +50,22 @@ const GRID_Y = [
 export const HEAD_COLS = 40;
 const WARP = 0.55; // column crowding toward the face (a = s - WARP sin s)
 
+// What makes one face differ from the next (third audit: every opponent had the same one): nose length and
+// width, jaw, chin, mouth, cheekbones, brows (thickness, height m, tilt m), from the player's own colours, so
+// a name always has the same face. All 1 (0) is the sculpted one. The eyes stay: their lids and balls fit it.
+const SAME = Object.freeze({ nose: 1, noseW: 1, jaw: 1, chin: 0.85, mouth: 1, cheek: 1, brow: 1, browY: 0, browTilt: 0 });
+let FACE = SAME; // while head() builds one
+export function faceShape(colors) {
+  let h = (Math.imul(colors.skin.getHex(), 0x9e3779b1) ^ Math.imul(colors.hair.getHex() + 7, 0x85ebca6b) ^ Math.imul(colors.shirt.getHex() + 3, 0xc2b2ae35)) >>> 0;
+  const r = (lo, hi) => {
+    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
+    h = (h ^ (h >>> 12)) >>> 0;
+    return lo + ((h & 0xffff) / 0xffff) * (hi - lo);
+  };
+  const w = colors.build.woman;
+  return { nose: r(0.78, 1.16), noseW: r(0.86, 1.3), jaw: w ? r(0.93, 1.02) : r(0.93, 1.1), chin: r(0.76, 0.97), mouth: r(0.9, 1.22), cheek: r(0.4, 1.7), brow: w ? r(0.75, 1.05) : r(0.72, 1.18), browY: r(-0.0014, 0.0016), browTilt: r(-0.0016, 0.0024) };
+}
+
 const spow = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
 
 // The skull and jaw at height y, angle a round the head (0 = the face, +pi/2
@@ -115,14 +131,14 @@ function relief(x, y, parts = null) {
   let dz = 0;
   // nose: bridge to tip, wings each side of the tip
   if (y > 0.039 && y < 0.122) {
-    const P = spline(NOSE, 1, y);
-    const w = spline(NOSE, 2, y);
+    const P = spline(NOSE, 1, y) * FACE.nose;
+    const w = spline(NOSE, 2, y) * FACE.noseW;
     const n = Math.max(0, P) * bell(ax / w);
-    const wing = 0.003 * bell((ax - 0.0135) / 0.009) * bell((y - 0.0525) / 0.0085);
+    const wing = 0.003 * bell((ax - 0.0135 * FACE.noseW) / 0.009) * bell((y - 0.0525) / 0.0085);
     dz += n + wing;
     if (parts) {
       parts.nose = n;
-      parts.nostril = bell((ax - 0.0085) / 0.006) * bell((y - 0.048) / 0.0035) * smoothstep(0.004, 0.012, n + wing);
+      parts.nostril = bell((ax - 0.0085 * FACE.noseW) / 0.006) * bell((y - 0.048) / 0.0035) * smoothstep(0.004, 0.012, n + wing);
     }
   }
   // brow ridge (with a slight dip at the nose root)
@@ -139,9 +155,9 @@ function relief(x, y, parts = null) {
   dz += 0.0038 * bell((ax - 0.04) / 0.02) * bell((y - 0.045) / 0.022);
   // the muzzle (teeth and lips stand forward of the cheeks), lips, mouth line
   dz += 0.0075 * bell(ax / 0.034) * bell((y - 0.028) / 0.03);
-  const upper = 0.0032 * bell(ax / 0.0225) * bell((y - 0.0365) / 0.006);
-  const lower = 0.0038 * bell(ax / 0.0195) * bell((y - 0.0245) / 0.0063);
-  const line = 0.0026 * bell(ax / 0.0235) * bell((y - 0.0305) / 0.0028);
+  const upper = 0.0032 * bell(ax / (0.0225 * FACE.mouth)) * bell((y - 0.0365) / 0.006);
+  const lower = 0.0038 * bell(ax / (0.0195 * FACE.mouth)) * bell((y - 0.0245) / 0.0063);
+  const line = 0.0026 * bell(ax / (0.0235 * FACE.mouth)) * bell((y - 0.0305) / 0.0028);
   dz += upper + lower - line;
   // chin, the groove above it, the philtrum's ridges
   dz += 0.0058 * bell(ax / 0.024) * bell((y + 0.003) / 0.017);
@@ -149,7 +165,7 @@ function relief(x, y, parts = null) {
   dz += 0.0008 * bell((ax - 0.004) / 0.003) * bell((y - 0.042) / 0.005);
   if (parts) {
     parts.socket = sock / EYE.socket;
-    parts.lips = Math.min(1, (upper + lower) / 0.0025) * bell(ax / 0.024);
+    parts.lips = Math.min(1, (upper + lower) / 0.0025) * bell(ax / (0.024 * FACE.mouth));
     parts.line = line / 0.0026;
     parts.brow = brow / 0.0048;
   }
@@ -158,7 +174,7 @@ function relief(x, y, parts = null) {
 // sideways relief: cheekbones out, temples in
 function reliefSide(x, y) {
   const ax = Math.abs(x);
-  return 0.003 * bell((ax - 0.05) / 0.024) * bell((y - 0.079) / 0.017) - 0.0028 * bell((ax - 0.07) / 0.016) * bell((y - 0.127) / 0.018);
+  return 0.003 * FACE.cheek * bell((ax - 0.05) / 0.024) * bell((y - 0.079) / 0.017) - 0.0028 * bell((ax - 0.07) / 0.016) * bell((y - 0.127) / 0.018);
 }
 
 const _bp = new THREE.Vector3();
@@ -171,7 +187,7 @@ export function headPoint(y, a, out, parts = null) {
   const sd = reliefSide(out.x, y) * smoothstep(0.0, 0.5, c) * smoothstep(-0.2, 0.6, Math.abs(Math.sin(a)));
   out.x += sd * Math.sign(Math.sin(a));
   // (review: the lower face a little shorter, the jaw nearer the mouth)
-  if (y < 0.05) out.y = 0.05 + (y - 0.05) * 0.85;
+  if (y < 0.05) out.y = 0.05 + (y - 0.05) * FACE.chin;
   return out;
 }
 // Outward normal of headPoint (finite differences).
@@ -221,8 +237,14 @@ const HAIRLINE = [
 ];
 function hairline(a) {
   const d = (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * 180) / Math.PI;
-  return spline(HAIRLINE, 1, d);
+  // (a broken edge: a few mm up and down from one lock to the next)
+  return spline(HAIRLINE, 1, d) + 0.0019 * Math.sin(a * 31) + 0.0015 * Math.sin(a * 53 + 1.3);
 }
+// one lock (column of the hair) lighter or darker than the next, 0..1
+const lock = (i) => {
+  const s = Math.sin((i % HEAD_COLS) * 78.233 + 4.1) * 43758.5453;
+  return s - Math.floor(s);
+};
 
 // Hair cuts and headwear. A body's look: colors.look, else one picked from
 // the kit (LOOKS, by the shirt colour), so each tournament entrant differs.
@@ -295,12 +317,13 @@ export function head(B, colors) {
   const tmp = new THREE.Color();
   const p = new THREE.Vector3();
   const n = new THREE.Vector3();
+  FACE = faceShape(colors);
 
   // --- neck: thick, flattened a little front to back, flaring into the
   // trapezius at the base, darker under the jaw
   B.m = MAT.skin;
   const nk = colors.build.neck * k;
-  const jaw = colors.build.jaw;
+  const jaw = colors.build.jaw * FACE.jaw;
   capsule(B, BONE.neck, 0.1 * k, 0.061 * nk, 0.05 * nk, [[0.025 * k, 0.058 * nk, skin], [0.06 * k, 0.053 * nk, skin]], skin, 14, 2, {
     sz: 0.9,
     tone: 0.1,
@@ -312,14 +335,16 @@ export function head(B, colors) {
   const lips = skin.clone().lerp(new THREE.Color(colors.build.woman ? 0xa83038 : 0x923431), 0.64).multiplyScalar(colors.build.woman ? 0.86 : 0.78);
   const socketCol = skin.clone().lerp(new THREE.Color(0x3a221c), 0.55).multiplyScalar(0.6);
   const peakShade = 0.17 + 0.13 * Math.min(1, (skin.r + skin.g + skin.b) / 1.1); // (a dark skin's eyes stay readable under a peak)
-  const blush = skin.clone().lerp(new THREE.Color(0xc0463a), 0.3);
+  // (of the skin's own colour, redder: mixed toward one fixed red it was a blotch on dark skins)
+  const flush = (k1) => new THREE.Color(skin.r * (1 + 0.1 * k1), skin.g * (1 - 0.2 * k1), skin.b * (1 - 0.18 * k1));
+  const blush = flush(0.5);
   const stubble = skin.clone().lerp(hair, 0.3).multiplyScalar(0.92);
   const scalpHair = hair.clone().lerp(skin, look.hair === 'buzz' ? 0.42 : 0.12);
   const parts = {};
   const scalpFade = (y, a) => {
     if (look.hair === 'buzz') {
       // a buzz cut: a darker scalp with a crisp but soft line
-      return smoothstep(-0.004, 0.004, y - hairline(a) + 0.004);
+      return smoothstep(-0.007, 0.007, y - hairline(a) + 0.004);
     }
     return smoothstep(-0.006, 0.003, y - hairline(a));
   };
@@ -415,8 +440,8 @@ export function head(B, colors) {
       (i, j) => {
         const u = i / 8; // 0 by the nose .. 1 at the temple
         const x = sx * (0.0135 + 0.0355 * u) * k;
-        const thick = (colors.build.woman ? 0.0036 : 0.0052) * (0.72 + 0.5 * bell((u - 0.3) / 0.6)) * (1 - 0.72 * smoothstep(0.55, 1, u));
-        const y = (0.1142 + 0.0042 * bell((u - 0.58) / 0.75) - 0.0042 * smoothstep(0.7, 1, u) + (j - 1) * thick) * k;
+        const thick = (colors.build.woman ? 0.0036 : 0.0052) * FACE.brow * (0.72 + 0.5 * bell((u - 0.3) / 0.6)) * (1 - 0.72 * smoothstep(0.55, 1, u)) * (0.45 + 0.55 * smoothstep(-0.05, 0.22, u));
+        const y = (0.1142 + FACE.browY + 0.004 * Math.max(0, FACE.brow - 1) + FACE.browTilt * (u - 0.4) + 0.0042 * bell((u - 0.58) / 0.75) - 0.0042 * smoothstep(0.7, 1, u) + (j - 1) * thick) * k;
         p.set(x, y, surfaceZ(x, y) + (j === 1 ? 0.0026 : 0.0004));
         return { p: p.clone(), c: browCol };
       },
@@ -428,7 +453,7 @@ export function head(B, colors) {
 
   // --- ears: a shell turned out from the head, a darker bowl
   B.m = MAT.skin;
-  const earCol = skin.clone().lerp(new THREE.Color(0xc0463a), 0.24);
+  const earCol = flush(0.6);
   const earDark = skin.clone().lerp(new THREE.Color(0x7a3a30), 0.25).multiplyScalar(0.72);
   for (const sx of [-1, 1]) {
     q.setFromEuler(new THREE.Euler(-0.2, -sx * 0.42, 0, 'YXZ'));
@@ -466,11 +491,12 @@ export function head(B, colors) {
         // the cut's depth a little above it
         // (under a cap the hair is pressed flat toward its edge, tucked under it)
         const under = yCut ? smoothstep(yCut(a), bandY('cap', a) - 0.008, y) : 1;
-        const d = 0.0006 + hairDepth(style, y, a) * smoothstep(0, 0.012, y - y0) * under;
+        const d = 0.0006 + hairDepth(style, y, a) * (0.9 + 0.2 * lock(i)) * smoothstep(0, 0.012, y - y0) * under;
         p.addScaledVector(n, d);
         // strands: a little variation, darker at the roots of the edge
-        const strand = 1 + 0.08 * Math.sin(a * 23 + y * 310) * Math.cos(a * 7 - y * 190);
+        const strand = 1 + 0.34 * (lock(i) - 0.5) + 0.08 * Math.sin(a * 23 + y * 310) * Math.cos(a * 7 - y * 190);
         hairCol.copy(hair).multiplyScalar(strand * (0.82 + 0.18 * smoothstep(0, 0.02, y - y0)));
+        if (j < 2) hairCol.lerp(skin, j ? 0.1 : 0.42); // (thin at the very edge)
         return { p: p.clone(), c: hairCol.clone() };
       },
       { poles: [false, !yCut] },
@@ -506,6 +532,7 @@ export function head(B, colors) {
   else if (wear === 'visor') visor(B, colors, style);
   else if (wear === 'headband') headband(B, colors, style);
   B.m = MAT.fabric;
+  FACE = SAME;
   return { tailPivot };
 }
 

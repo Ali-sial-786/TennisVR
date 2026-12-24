@@ -78,6 +78,10 @@ export const TRY = Object.freeze({
   errors: 'Something went wrong: read out Details.',
 });
 
+// Late frames (%) from which the advice is about the frame rate (10 until perf pass 4: 'Some stutter' ended in
+// 'Looking good!'). The governor's slow test starts there too (perfGovernor.js SLOW).
+const FRAMES_ADVICE = 3;
+
 // A snapshot (diag.snapshot()) as plain numbers.
 function reader(snap) {
   const counts = (snap && snap.counts) || {};
@@ -240,7 +244,7 @@ export function whatToTry(n) {
   if (n.tosses + attempts < 3) return TRY.noData;
   if (n.blocked >= 3 && n.blocked >= n.serveHit) return TRY.blocked;
   if (n.unhit >= 3 && n.unhit >= n.serveHit) return TRY.unhit;
-  if (n.late !== null && n.late >= 10) return TRY.frames;
+  if (n.late !== null && n.late >= FRAMES_ADVICE) return TRY.frames;
   if (n.missed >= 3 && n.missed >= 0.2 * attempts && n.mainMiss) return TRY[n.mainMiss];
   if (n.stickCancel >= 3 && n.stickCancel > 0.3 * n.carries) return TRY.stick;
   if (n.regains >= 10) return TRY.tracking;

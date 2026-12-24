@@ -249,8 +249,9 @@ export const AUTO_MOVE = Object.freeze({
 // shortened some to a few cm): it glides.
 // (audit pass) The blinks were still 1-3 a point against Club and up, dark just as the opponent hit, when
 // you read the ball. Now a glide does nearly all of it:
-//   - `back`: after your shot the slow glide back to the middle, while your own ball flies (it is what a
-//     player does, and the next move is the shorter for it);
+//   - `back`: after your shot a short glide back toward the middle, while your own ball flies, only when you were
+//     pulled well out of it (feel pass: 1.6 m, at most 1.2 m back; it was 0.6 m and 90 % of the way, a quarter of all
+//     live play against Club and up spent being moved); `skip`: on Easy against them a spot this near is no move;
 //   - `long`: a move of up to long.max m glides, at up to long.speed m/s (AUTO_MOVE.speedMax is the comfort
 //     limit), there long.settle s before the ball (the Beginner's slower balls: settleSlow, when
 //     that is possible, as you get ready early for them); the vignette grows with the distance (long.vignette). It
@@ -272,9 +273,11 @@ export const AUTO_MOVE_HYBRID = Object.freeze({
   boost: 4,
   early: 0.25,
   minBlink: 0.8,
-  back: Object.freeze({ delay: 0.2, share: 0.9, max: 3, minDist: 0.6, speed: 2.0, accel: 5, jerk: 40, ownStep: 0.6 }),
+  backEasy: Object.freeze({ delay: 0.2, share: 0.9, max: 3, minDist: 0.6, speed: 2.0, accel: 5, jerk: 40, ownStep: 0.6 }), // (against the Beginner: slow balls, there early)
+  back: Object.freeze({ delay: 0.2, share: 0.45, max: 1.2, minDist: 1.6, speed: 2.8, accel: 8, jerk: 60, ownStep: 0.6 }),
   long: Object.freeze({ max: 2.5, speed: 3.0, accel: 16, jerk: 300, settle: 0.3, settleSpent: 0.1, settleSlow: 1.5, short: 0.45, shortAgain: 0.8, vignette: 0.45 }),
-  lean: Object.freeze({ min: 0.7, max: 2.0, side: 0.55, back: 0.6 }),
+  skip: 0.6,
+  lean: Object.freeze({ min: 1.1, max: 2.0, side: 0.55, back: 0.6 }),
 });
 
 // (closing pass, docs/dev/reports/playability.md "Closing pass: the ladder")
@@ -894,7 +897,7 @@ export class HumanShell {
     const shot = game.stats ? game.stats.humanHits : 0;
     if (live && game.lastHitBy === NEAR && A.mode === 'none' && A.recovered !== shot) {
       const b = game.ball;
-      if (A.recoverAt < 0) A.recoverAt = now + this._backCfg().delay;
+      if (A.recoverAt < 0) A.recoverAt = now + this._backCfg(game).delay;
       else if (now >= A.recoverAt && b && b.active && b.state.velocity.z < 0 && !this._swinging(game, false)) {
         A.recovered = shot;
         A.recoverAt = -1;
@@ -909,7 +912,7 @@ export class HumanShell {
     if (A.mode === 'recover') {
       // never against you: a swing, or your own steps, end it
       const own = this._headOk && dt > 0 ? Math.sqrt((this.loco.headWorld(_h3).x - this._lastHead.x) ** 2 + (_h3.z - this._lastHead.z) ** 2) / dt : 0;
-      if (this._swinging(game, false) || own > this._backCfg().ownStep) this._brake(now, 'none', false, dt);
+      if (this._swinging(game, false) || own > this._backCfg(game).ownStep) this._brake(now, 'none', false, dt);
     } else if (A.mode === 'carry' && A.at - now < AUTO_MOVE.brakeLead && now - A.t0 < A.T - AUTO_MOVE.minBrake && this._swinging(game, true)) {
       // a real forward swing, the ball nearly here, the carry not about to end anyway: stop (smoothly)
       diag.count('automove.brakes');
@@ -1042,11 +1045,13 @@ export class HumanShell {
     const dx = A.sx - h.x - A.wx * hb - A.wax * ha;
     const dz = A.sz - h.z - A.wz * hb - A.waz * ha;
     const d0 = Math.sqrt(dx * dx + dz * dz);
+    const easyBlink = this.autoMoveStyle === 'blink' && this.blinkGlide > 0 && game.assist === 'easy' && !!game.difficulty && game.difficulty !== 'rookie';
     if (A.mode === 'blink') this._clearBlink(); // (a new plan mid-blink: the view comes back first)
     A.mode = 'none';
     A.then = 'none';
     A.on = false;
-    if (d0 < AUTO_MOVE.skip && !moving) return; // it comes within your reach: stay
+    // it comes within your reach: stay (feel pass: on Easy against Club and up a little further off too, HY.skip)
+    if (d0 < (easyBlink ? AUTO_MOVE_HYBRID.skip : AUTO_MOVE.skip) && !moving) return;
     let d = d0 > AUTO_MOVE.skip ? d0 - AUTO_MOVE.slack : 0;
     A.ux = d0 > 1e-6 ? dx / d0 : 1;
     A.uz = d0 > 1e-6 ? dz / d0 : 0;
@@ -1267,15 +1272,16 @@ export class HumanShell {
   }
 
   // The glide back after your shot: the hybrid's own (AUTO_MOVE_HYBRID.back), else AUTO_MOVE.recover.
-  _backCfg() {
-    return this.autoMoveStyle === 'blink' && this.blinkGlide > 0 ? AUTO_MOVE_HYBRID.back : AUTO_MOVE.recover;
+  _backCfg(game) {
+    if (!(this.autoMoveStyle === 'blink' && this.blinkGlide > 0)) return AUTO_MOVE.recover;
+    return game.difficulty === 'rookie' ? AUTO_MOVE_HYBRID.backEasy : AUTO_MOVE_HYBRID.back;
   }
 
   // The recovery after your shot (see AUTO_MOVE.recover): part of the way
   // toward the ready position, slowly (or a blink).
   _startRecover(game) {
     const A = this._auto;
-    const R = this._backCfg();
+    const R = this._backCfg(game);
     // (round 8 integration) the blink style: no recovery blink (a second dark moment while your ball is
     // in flight); (audit pass) the hybrid glides back, slowly (AUTO_MOVE_HYBRID.back)
     const hybrid = R !== AUTO_MOVE.recover;

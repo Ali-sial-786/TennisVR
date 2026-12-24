@@ -7,7 +7,8 @@
 // shaded as one surface), a neck in a collar, arms and legs lofted through
 // the elbow and the knee, a hand with a thumb, a head with a face in its
 // shape under real hair or a cap, and a baked shade under the sleeves, the
-// collar, the chin and the arms (about 700 triangles). Far away and on the
+// collar, the chin and the arms (about 750 triangles; `close`, the net kids, the umpire and the
+// line judges beside you, about 1500). Far away and on the
 // light venue it is capped limbs, a shaped torso and a 20-triangle head
 // (about 230).
 // Their heads turn in the venue shader; the people that do more (the crowd)
@@ -22,7 +23,7 @@
 // hip's world position.
 import * as THREE from 'three';
 import { READ_EYE } from './layout.js';
-import { Skin, loft, upperBody, faceSkin, hairSkin, hairRim, HEAD_R } from './people.js';
+import { Skin, loft, upperBody, faceSkin, hairSkin, capSkin } from './people.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // a rigged part's aMove.w: RIG_PART_BASE + 16 rig + part (stadium.js decodes it)
@@ -84,6 +85,16 @@ export function limbGeo(sides = 6, taper = 1, caps = true) {
   g.computeBoundingSphere();
   _limbs[key] = g;
   return g;
+}
+
+// The light figure's upper arm: a limb whose root is round (it stood on the shoulder like a peg). Unit: y -0.5..0.5.
+let _armRoot = null;
+function armRootGeo() {
+  if (_armRoot) return _armRoot;
+  const sk = new Skin();
+  const T = { k: 'shirt' };
+  loft(sk, [{ c: V(0, -0.5, 0), r: [0.2, 0.2], tag: T }, { c: V(0, -0.41, 0), r: [0.47, 0.47], tag: T }, { c: V(0, -0.15, 0), r: [0.53, 0.53], tag: T }, { c: V(0, 0.5, 0), r: [0.42, 0.42], tag: T }], { sides: 6, capStart: true, capEnd: true });
+  return (_armRoot = sk.geometry());
 }
 
 // Joint position of a 2-bone chain from root a to target c (lengths l1, l2),
@@ -164,7 +175,7 @@ export function torsoGeo(bw, tw, dd, sides = 8) {
   return out;
 }
 // the light figure's head: 20 triangles on the light venue, 56 at the far end (a round outline)
-const headGeo = [new THREE.IcosahedronGeometry(1, 0), new THREE.SphereGeometry(1, 7, 5).rotateY(0.4)].map((g) => {
+const headGeo = [new THREE.IcosahedronGeometry(1, 0), new THREE.SphereGeometry(1, 8, 6)].map((g) => {
   g.attributes.normal.copy(g.attributes.position);
   g.computeBoundingSphere();
   return g;
@@ -175,7 +186,7 @@ const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 export const KIT = {
   official: { shirt: 0x1c2740, legs: 0x2a2d33, shoes: 0x16181b },
   // (polish pass 2: white sleeves and a white collar on the kids' teal)
-  ballkid: { shirt: 0x1f6f86, sleeve: 0xe9ebe6, trim: 0x1f6f86, collar: 0xe9ebe6, legs: 0x1b2438, shoes: 0xeeeeea, hat: 0xf2f2ee, socks: 0xf2f2ee },
+  ballkid: { shirt: 0x1f6f86, sleeve: 0xe9ebe6, trim: 0x1f6f86, collar: 0xe9ebe6, legs: 0x1b2438, shoes: 0x2f4468, hat: 0xf2f2ee, socks: 0xf2f2ee },
   media: { shirt: 0x3a3d42, legs: 0x2b2a28, shoes: 0x1a1a1a },
 };
 
@@ -185,19 +196,47 @@ export const KIT = {
 const TORSO_RINGS = [[-0.045, 0.17, 0.122, -0.118], [0.13, 0.15, 0.116, -0.102], [0.325, 0.166, 0.128, -0.108], [0.484, 0.14, 0.084, -0.09], [0.514, 0.096, 0.062, -0.07], [0.536, 0.062, 0.046, -0.06]];
 const TORSO_COLS = [0, 36, 72, 108, 144, 180, 216, 252, 288, 324];
 const SHOULDER = [0.16, 0.44, -0.004];
-// the front of that torso (10 columns: flat in the middle), for what lies on it
-function torsoFront(x, y) {
+// the same body for those 5-8 m from you every point (f.close): more columns, a ring more round the shoulder
+const CLOSE_RINGS = [[-0.045, 0.17, 0.122, -0.118], [0.05, 0.157, 0.119, -0.108], [0.16, 0.151, 0.118, -0.102], [0.318, 0.165, 0.128, -0.108], [0.41, 0.16, 0.112, -0.104], [0.484, 0.139, 0.084, -0.09], [0.514, 0.098, 0.062, -0.07], [0.536, 0.062, 0.046, -0.06]];
+const CLOSE_COLS = [0, 36, 62, 90, 118, 144, 180, 216, 242, 270, 298, 324];
+// A point on that torso's facets (what lies on it follows them: a collar on its own curve cut in
+// and out of the shirt): at height y, `ph` degrees from the front (+ toward +x) -> [x, z].
+function onRings(rings, cols, ph, y) {
   let k = 1;
-  while (k < TORSO_RINGS.length - 1 && TORSO_RINGS[k][0] < y) k++;
-  const A = TORSO_RINGS[k - 1];
-  const B = TORSO_RINGS[k];
+  while (k < rings.length - 1 && rings[k][0] < y) k++;
+  const A = rings[k - 1];
+  const B = rings[k];
   const t = Math.min(1, Math.max(0, (y - A[0]) / (B[0] - A[0])));
-  const at = (c) => A[c] + (B[c] - A[c]) * t;
-  const u = Math.abs(x) / at(1);
-  const cz = (at(2) + at(3)) / 2;
-  const hd = (at(2) - at(3)) / 2;
-  const q = u < 0.364 ? 0.957 : 0.957 - ((u - 0.364) / 0.47) * 0.324;
-  return cz + hd * q;
+  const deg = (((270 + ph) % 360) + 360) % 360;
+  let c = 0;
+  while (c < cols.length - 1 && cols[c + 1] <= deg) c++;
+  const d0 = cols[c];
+  const d1 = c + 1 < cols.length ? cols[c + 1] : 360;
+  const u = (deg - d0) / (d1 - d0);
+  const at = (R, d) => {
+    const cx = Math.cos((d * Math.PI) / 180);
+    const sz = -Math.sin((d * Math.PI) / 180);
+    return [Math.sign(cx) * Math.pow(Math.abs(cx), 0.86) * R[1], (R[2] + R[3]) / 2 + Math.sign(sz) * Math.pow(Math.abs(sz), 0.86) * ((R[2] - R[3]) / 2)];
+  };
+  const out = [0, 0];
+  for (const [R, w] of [[A, 1 - t], [B, t]]) {
+    const p = at(R, d0);
+    const q = at(R, d1);
+    out[0] += w * (p[0] + (q[0] - p[0]) * u);
+    out[1] += w * (p[1] + (q[1] - p[1]) * u);
+  }
+  return out;
+}
+// the front of that torso at x
+function torsoFront(rings, cols, x, y) {
+  let lo = -89;
+  let hi = 89;
+  for (let i = 0; i < 24; i++) {
+    const m = (lo + hi) / 2;
+    if (onRings(rings, cols, m, y)[0] < x) lo = m;
+    else hi = m;
+  }
+  return onRings(rings, cols, (lo + hi) / 2, y)[1];
 }
 const _white = new THREE.Color(1, 1, 1);
 
@@ -208,7 +247,7 @@ function fineBody(b, f, c, K, opts) {
   _m.compose(toWorld(V(0, 0, 0)), yawQ, V(s, s, s));
   const M = _m.clone();
   const pal = {};
-  for (const [k, hex] of Object.entries({ shirt: c.shirt, sleeve: c.sleeve ?? c.shirt, trim: c.trim ?? c.shirt, collar: c.collar ?? c.shirt, legs: c.legs, skin: c.skin, face: c.skin, ear: c.skin, hair: c.hair, shoes: c.shoes, socks: c.socks ?? c.legs, hat: c.hat ?? 0xffffff, tie: c.tie ?? 0x7a2430, inner: c.inner ?? 0xf0f0ec })) pal[k] = new THREE.Color(hex);
+  for (const [k, hex] of Object.entries({ shirt: c.shirt, sleeve: c.sleeve ?? c.shirt, trim: c.trim ?? c.shirt, collar: c.collar ?? c.shirt, legs: c.legs, skin: c.skin, face: c.skin, ear: c.skin, hair: c.hair, shoes: c.shoes, socks: c.socks ?? c.legs, sole: c.sole ?? c.shoes, hat: c.hat ?? 0xffffff, tie: c.tie ?? 0x7a2430, inner: c.inner ?? 0xf0f0ec })) pal[k] = new THREE.Color(hex);
   // a skin in the figure's frame into the venue's mesh: the tags' colours, shades and rig parts
   const col = new THREE.Color();
   const put = (sk, move) => {
@@ -236,6 +275,9 @@ function fineBody(b, f, c, K, opts) {
   const chain = S.map((sh, i) => ik(sh, hands[i], 0.285, 0.265, elbowPoles[i]));
   const long = !!f.longSleeves;
   const HEM = 0.18;
+  const close = !!f.close;
+  const R = close ? CLOSE_RINGS : TORSO_RINGS;
+  const COLS = close ? CLOSE_COLS : TORSO_COLS;
   const sk = new Skin();
   const arms = S.map((sh, i) => {
     const dirn = chain[i][0].clone().sub(sh).normalize();
@@ -243,6 +285,11 @@ function fineBody(b, f, c, K, opts) {
     // (a = 0 the armpit side: darker toward the body and toward the hem's fold)
     const tag = (k, ao0, ao1, part = arm) => (a) => ({ k, ao: ao0 + ao1 * (0.5 + 0.5 * Math.cos(a)) ** 2, arm: part });
     const rings = [{ t: 0.012, out: 0.01, r: [0.054, 0.057], half: true, tag: tag('sleeve', 0, 0.3, arm + 5) }];
+    if (close) {
+      // (the shoulder's round: over the joint, the deltoid, then the sleeve hanging from it)
+      rings[0] = { t: 0.004, out: 0.004, r: [0.057, 0.06], half: true, tag: tag('sleeve', 0, 0.3, arm + 5) };
+      rings.push({ t: 0.04, out: 0.004, r: [0.0575, 0.06], tag: tag('sleeve', 0, 0.28) }, { t: 0.09, r: [0.055, 0.058], tag: tag('sleeve', 0.01, 0.26) });
+    }
     if (long) rings.push({ t: 0.17, r: [0.05, 0.051], tag: tag('sleeve', 0.02, 0.26) });
     else {
       rings.push({ t: HEM - 0.03, r: [0.053, 0.056], tag: tag('sleeve', 0.03, 0.24), tag2: c.trim != null ? tag('trim', 0.03, 0.24) : undefined });
@@ -251,37 +298,47 @@ function fineBody(b, f, c, K, opts) {
     }
     return { S: sh, dir: dirn, rings, rootTag: c.sleeve != null ? tag('sleeve', 0, 0.3, 0) : null };
   });
-  const R = TORSO_RINGS;
+  const last = R.length - 1;
   upperBody(sk, {
     rings: R,
-    hole: [2, 3],
-    cols: TORSO_COLS,
-    at: [5, 0],
+    hole: close ? [3, 5] : [2, 3],
+    cols: COLS,
+    at: [COLS.length / 2, 0],
     place,
     arms,
     torsoTag: (r, deg, x, y, z) => {
       const side = Math.abs(Math.cos((deg * Math.PI) / 180));
-      const ao = r === 0 ? 0.2 : r === 1 ? 0.1 * side + (z > 0 && lean > 0.15 ? 0.14 : 0.03) : r === 2 ? 0.34 * side * side : r === 5 ? 0.3 : r === 4 ? 0.1 : 0;
+      const low = 0.1 * side + (z > 0 && lean > 0.15 ? 0.14 : 0.03);
+      const ao = r === 0 ? 0.2 : r === last ? 0.3 : r === last - 1 ? 0.1 : close ? (r === 1 ? low + 0.04 : r === 2 ? low : r === 3 ? 0.34 * side * side : r === 4 ? 0.2 * side * side : 0) : r === 1 ? low : r === 2 ? 0.34 * side * side : 0;
       return { k: 'shirt', ao, arm: 0 };
     },
   });
   // the collar and what shows in it
-  const on = (x, y, d) => place(x, y, torsoFront(x, y) + d);
+  const on = (x, y, d) => place(x, y, torsoFront(R, COLS, x, y) + d);
   const T = (k, ao = 0, g = 4) => ({ k, ao, arm: 0, g });
   const jacket = !!f.jacket;
   {
-    // a band folded over the base of the neck, open at the front, its points on the chest
-    const PH = [24, 66, 116, 180, -116, -66, -24];
-    const inn = [];
-    const outr = [];
+    // a band folded over the base of the neck and lying on the shoulders, open at the front, its points on
+    // the chest: every ring of it on the torso's own facets
+    const PH = close ? [13, 32, 60, 90, 126, 180, -126, -90, -60, -32, -13] : [16, 54, 110, 180, -110, -54, -16];
+    const stand = [];
+    const fold = [];
+    const fall = [];
+    const rad = (ph, y, d, up2) => {
+      const [x, z] = onRings(R, COLS, ph, y);
+      const l = Math.hypot(x, z) || 1;
+      return place(x + (x / l) * d, y + up2, z + (z / l) * d);
+    };
     for (const ph of PH) {
       const a = (ph * Math.PI) / 180;
       const fr = 0.5 + 0.5 * Math.cos(a);
-      inn.push(sk.v(place(Math.sin(a) * 0.059, 0.566 - 0.024 * fr, -0.008 + Math.cos(a) * 0.058), T('collar', 0.05)));
-      const tip = Math.abs(ph) < 30;
-      outr.push(sk.v(tip ? on(Math.sign(ph) * 0.05, 0.478, 0.008) : place(Math.sin(a) * 0.09, 0.532 - 0.02 * fr, -0.01 + Math.cos(a) * 0.08), T('collar', tip ? 0 : 0.1)));
+      const tip = Math.abs(ph) < 20;
+      stand.push(sk.v(place(Math.sin(a) * 0.055, 0.57 - 0.03 * fr, -0.01 + Math.cos(a) * 0.055), T('collar', 0.25)));
+      fold.push(sk.v(place(Math.sin(a) * 0.066, 0.566 - 0.03 * fr, -0.01 + Math.cos(a) * 0.064), T('collar', 0)));
+      fall.push(sk.v(tip ? on(Math.sign(ph) * 0.046, 0.47, 0.007) : rad(ph, Math.abs(ph) < 56 ? 0.5 : 0.507, 0.005, 0.006), T('collar', tip ? 0 : 0.06)));
     }
-    sk.strip(outr, inn, false);
+    sk.strip(fold, stand, false);
+    sk.strip(fall, fold, false);
     const tri = (pts, k, ao, g) => {
       const v = pts.map((p) => sk.v(p, T(k, ao, g)));
       sk.tri(v[0], v[1], v[2]);
@@ -310,7 +367,7 @@ function fineBody(b, f, c, K, opts) {
     } else tri([on(-0.008, 0.385, 0.004), on(0.008, 0.385, 0.004), on(0.008, yv + 0.008, 0.004), on(-0.008, yv + 0.008, 0.004)], c.trim != null || c.collar != null ? 'collar' : 'shirt', 0.18, 6);
   }
   // the neck, shaded under the chin
-  loft(sk, [{ c: place(0, 0.5, -0.012), r: [0.055, 0.054], tag: T('skin', 0.3, 8) }, { c: headC.clone().add(V(0, -0.05 * 1, -0.018)), r: [0.05, 0.052], tag: T('skin', 0.42, 8) }], { sides: 7 });
+  loft(sk, [{ c: place(0, 0.5, -0.012), r: [0.055, 0.054], tag: T('skin', 0.3, 8) }, { c: headC.clone().add(V(0, -0.05 * 1, -0.018)), r: [0.05, 0.052], tag: T('skin', 0.42, 8) }], { sides: close ? 10 : 7 });
   // ---- the arms below the sleeves, the hands
   for (let i = 0; i < 2; i++) {
     const arm = 1 + i;
@@ -336,13 +393,25 @@ function fineBody(b, f, c, K, opts) {
           { c: wrist, r: [0.024, 0.029], tag: t(k, 0.04) },
         ];
     if (rig < 0 && !long) rr.splice(1, 1);
-    loft(sk, rr, { sides: 6, side });
+    if (close && !long) rr.splice(2, 1, { c: elbow.clone().addScaledVector(d0, -0.03), r: [0.037, 0.04], tag: t(k, 0.03) }, { c: elbow.clone().addScaledVector(d1, 0.02), r: [0.037, 0.041], tag: t(k, 0.08) });
+    if (close && long) rr.splice(1, 1, { c: elbow.clone().addScaledVector(d0, -0.03), r: [0.045, 0.048], tag: t(k, 0.02) }, { c: elbow.clone().addScaledVector(d1, 0.025), r: [0.044, 0.047], tag: t(k, 0.1) });
+    loft(sk, rr, { sides: close ? 8 : 6, side });
     // a hand: a flat palm, the fingers a little curled, a thumb
     const wide = Math.abs(d1.z) > 0.5 ? V(1, 0, 0) : V(0, 0, 1);
     const pn = V().crossVectors(d1, wide).normalize();
     if (pn.y > 0 && Math.abs(d1.z) > 0.5) pn.negate(); // palm down
     const h = (q, down, r, ao) => ({ c: wrist.clone().addScaledVector(d1, q).addScaledVector(pn, down), r, tag: t('skin', ao, 10) });
-    loft(sk, [h(-0.03, 0, [0.02, 0.018], 0.1), h(0.05, 0.002, [0.041, 0.017], 0), h(0.1, 0.012, [0.036, 0.014], 0.08), h(0.15, 0.036, [0.022, 0.009], 0.16)], { sides: 6, side: wide, capEnd: true });
+    if (!close) loft(sk, [h(-0.03, 0, [0.02, 0.018], 0.1), h(0.05, 0.002, [0.041, 0.017], 0), h(0.1, 0.012, [0.036, 0.014], 0.08), h(0.15, 0.036, [0.022, 0.009], 0.16)], { sides: 6, side: wide, capEnd: true });
+    else {
+      loft(sk, [h(-0.034, 0, [0.018, 0.015], 0.04), h(0.004, 0.001, [0.027, 0.0185], 0.02), h(0.03, 0.001, [0.036, 0.0165], 0), h(0.078, 0.005, [0.038, 0.013], 0.06), h(0.088, 0.007, [0.03, 0.008], 0.3)], { sides: 7, side: wide, capEnd: true });
+      // four fingers, parted, bending down at the middle joint
+      for (let q = 0; q < 4; q++) {
+        const u = (q - 1.5) * 0.0186;
+        const len = [0.062, 0.074, 0.071, 0.056][q];
+        const fg = (d, down, r, ao) => ({ c: wrist.clone().addScaledVector(d1, 0.07 + d).addScaledVector(wide, u * (1 + d * 1.6)).addScaledVector(pn, 0.004 + down), r: [r, r * 0.95], tag: t('skin', ao, 12 + q) });
+        loft(sk, [fg(0, 0, 0.0095, 0.25), fg(len * 0.52, 0.006, 0.0088, 0.02), fg(len, 0.026, 0.0058, 0.14)], { sides: 4, side: wide, capEnd: true });
+      }
+    }
     const inw = V(i ? -1 : 1, 0, 0).dot(wide) >= 0 ? 1 : -1;
     const tw = Math.abs(d1.z) > 0.5 ? inw : 1;
     loft(sk, [{ c: wrist.clone().addScaledVector(d1, 0.02).addScaledVector(wide, tw * 0.022), r: [0.016, 0.014], tag: t('skin', 0.05, 11) }, { c: wrist.clone().addScaledVector(d1, 0.078).addScaledVector(wide, tw * 0.056).addScaledVector(pn, 0.014), r: [0.009, 0.008], tag: t('skin', 0, 11) }], { sides: 3, side: wide });
@@ -368,18 +437,19 @@ function fineBody(b, f, c, K, opts) {
     if (bare) {
       // shorts to above the knee, a hem, the leg out of it
       const h0 = knee.clone().addScaledVector(d0, -0.09);
-      loft(lg, [{ c: hp, r: [0.08, 0.088], tag: t('legs', 0.18) }, { c: h0, r: [0.082, 0.088], tag: t('legs', 0.04), axis: d0, tag2: t('legs', 0.5, 1) }, { c: h0.clone().addScaledVector(d0, -0.014), axis: d0, r: [0.066, 0.07], tag: t('legs', 0.65, 1) }], { sides: 8, side });
+      const hm = close ? 0.9 : 1;
+      loft(lg, [{ c: hp, r: [0.08, 0.088], tag: t('legs', 0.18) }, { c: h0, r: [0.082 * hm, 0.088 * hm], tag: t('legs', 0.04), axis: d0, tag2: t('legs', 0.5, 1) }, { c: h0.clone().addScaledVector(d0, -0.014), axis: d0, r: [0.066 * hm, 0.07 * hm], tag: t('legs', 0.65, 1) }], { sides: close ? 11 : 8, side });
       loft(
         lg,
         [
           { c: h0.clone().addScaledVector(d0, -0.02), r: [0.054, 0.057], tag: t('skin', 0.45) },
-          { c: knee, r: [0.05, 0.054], tag: t('skin', 0.02, 0, 2) },
+          ...(close ? [{ c: knee.clone().addScaledVector(d0, -0.035), r: [0.051, 0.055], tag: t('skin', 0.04, 0, 0) }, { c: knee.clone().addScaledVector(d0, 0.004).addScaledVector(d1, 0.004), r: [0.049, 0.053], tag: t('skin', 0, 0, 2) }, { c: knee.clone().addScaledVector(d1, 0.045), r: [0.044, 0.05], tag: t('skin', 0.08, 0, 1) }] : [{ c: knee, r: [0.05, 0.054], tag: t('skin', 0.02, 0, 2) }]),
           { c: knee.clone().addScaledVector(d1, 0.13), r: [0.048, 0.056], tag: t('skin', 0.06, 0, 1) },
           { c: ankle, r: [0.032, 0.036], tag: t('skin', 0.1, 0, 1) },
         ],
-        { sides: 7, side },
+        { sides: close ? 9 : 7, side },
       );
-      if (c.socks != null) loft(lg, [{ c: ankle.clone().addScaledVector(d1, -0.135), r: [0.045, 0.051], tag: t('socks', 0, 2, 1) }, { c: ankle.clone().addScaledVector(d1, 0.02), r: [0.038, 0.042], tag: t('socks', 0.12, 2, 1) }], { sides: 7, side });
+      if (c.socks != null) loft(lg, [{ c: ankle.clone().addScaledVector(d1, -0.135), r: [0.045, 0.051], tag: t('socks', 0, 2, 1) }, { c: ankle.clone().addScaledVector(d1, 0.02), r: [0.038, 0.042], tag: t('socks', 0.12, 2, 1) }], { sides: close ? 9 : 7, side });
     } else
       loft(
         lg,
@@ -387,14 +457,21 @@ function fineBody(b, f, c, K, opts) {
           { c: hp, r: [0.082, 0.09], tag: t('legs', 0.18) },
           { c: knee.clone().addScaledVector(d0, -0.03), r: [0.06, 0.066], tag: t('legs', 0.02) },
           { c: knee.clone().addScaledVector(d1, 0.05), r: [0.058, 0.062], tag: t('legs', 0.02) },
+          ...(close ? [{ c: knee.clone().addScaledVector(d1, 0.2), r: [0.056, 0.062], tag: t('legs', 0.05) }] : []),
           { c: ankle.clone().addScaledVector(d1, 0.015), r: [0.05, 0.058], tag: t('legs', 0.16) },
         ],
-        { sides: 8, side },
+        { sides: close ? 11 : 8, side },
       );
     // a shoe: heel, instep, toe
     const toe = (f.toes && f.toes[i]) || V(0, 0, 1);
     const at = (q, y, r, ao) => ({ c: ankle.clone().add(V(0, y, 0)).addScaledVector(toe, q), r, tag: t('shoes', ao, 3, 1), axis: toe });
-    loft(lg, [at(-0.075, -0.045, [0.034, 0.036], 0.1), at(0.03, -0.038, [0.041, 0.046], 0), at(0.13, -0.053, [0.045, 0.031], 0), at(0.2, -0.066, [0.03, 0.015], 0.05)], { sides: 6, side, capStart: true, capEnd: true });
+    if (close) {
+      // round at the heel and the toe, flat on the ground, a sole of its own
+      const from = lg.t.length;
+      const sh = (q, y, r) => ({ ...at(q, y, r, 0), tag: (a) => t('shoes', 0.3 * Math.max(0, -Math.cos(a - Math.PI / 2)), 3, 1) });
+      loft(lg, [sh(-0.088, -0.05, [0.02, 0.02]), sh(-0.07, -0.043, [0.034, 0.038]), sh(-0.005, -0.036, [0.037, 0.046]), sh(0.055, -0.043, [0.041, 0.039]), sh(0.125, -0.054, [0.047, 0.029]), sh(0.175, -0.06, [0.041, 0.022]), sh(0.202, -0.066, [0.022, 0.013])], { sides: 9, side, capStart: true, capEnd: true });
+      if (toe.z > 0.9) for (let q = from; q < lg.t.length; q++) lg.p[q * 3 + 1] = Math.max(lg.p[q * 3 + 1], ankle.y - 0.082);
+    } else loft(lg, [at(-0.075, -0.045, [0.034, 0.036], 0.1), at(0.03, -0.038, [0.041, 0.046], 0), at(0.13, -0.053, [0.045, 0.031], 0), at(0.2, -0.066, [0.03, 0.015], 0.05)], { sides: 6, side, capStart: true, capEnd: true });
     const pv = toWorld(hp);
     const kn = toWorld(knee);
     put(lg, rig < 0 ? null : (q) => (q.part ? [kn.x, kn.y, kn.z, RIG_PART_BASE + 16 * rig + (q.part === 1 ? 9 : 11) + i] : [pv.x, pv.y, pv.z, RIG_PART_BASE + 16 * rig + 3 + i]));
@@ -413,43 +490,15 @@ function fineBody(b, f, c, K, opts) {
   M.compose(hc, new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), headYaw).multiply(tilt), V(hs, hs, hs));
   const hat = c.hat != null;
   const h = new Skin();
-  faceSkin(h, { detail: rig >= 0 ? 'fine' : 'light', brim: hat && f.brim !== false ? 0.24 : 0 });
-  if (!hat) hairSkin(h, { tag: (j) => ({ k: 'hair', ao: j === 3 ? 0 : j === 0 ? 0.02 : 0.05, g: 6 }) });
-  else {
-    // the cap: a crown to a level rim, the hair below it down to the nape, a curved peak
-    const capRim = (ph) => 60 + 20 * Math.min(1, Math.abs(ph) / 130);
-    hairSkin(h, { rim: capRim, thick: 0.15, edge: 0.085, tag: (j) => ({ k: 'hat', ao: j === 3 ? 0.12 : 0, g: 7 }) });
-    const PH = [58, 84, 103, 140, 180, -140, -103, -84, -58];
-    const ring = (th, k, ao) => PH.map((ph) => {
-      const d = V(Math.sin(th(ph)) * Math.sin((ph * Math.PI) / 180), Math.cos(th(ph)), Math.sin(th(ph)) * Math.cos((ph * Math.PI) / 180)).multiplyScalar(k);
-      return h.v(V(d.x * HEAD_R[0], d.y * HEAD_R[1], d.z * HEAD_R[2]), { k: 'hair', ao, g: 8 });
-    });
-    const r = Math.PI / 180;
-    h.strip(ring((ph) => hairRim(ph) * r, 1.03, 0), ring((ph) => (capRim(ph) - 6) * r, 1.05, 0.35), false);
-    if (f.brim !== false) {
-      const A = [-62, -32, 0, 32, 62];
-      const inn = [];
-      const outer = [];
-      for (const top of [true, false]) {
-        const a = A.map((ph) => {
-          const p = ph * r;
-          return h.v(V(Math.sin(p) * 0.086, 0.056 + (top ? 0.004 : -0.002) - 0.014 * (1 - Math.cos(p)), Math.cos(p) * 0.1), { k: 'hat', ao: top ? 0.1 : 0.55, g: top ? 9 : 10 });
-        });
-        const o = A.map((ph) => {
-          const p = ph * r;
-          return h.v(V(Math.sin(p) * 0.094, 0.049 + (top ? 0.004 : -0.002) - 0.03 * Math.sin(p) ** 2, 0.045 + Math.cos(p) * 0.135), { k: 'hat', ao: top ? 0 : 0.4, g: top ? 9 : 10 });
-        });
-        inn.push(a);
-        outer.push(o);
-      }
-      h.strip(outer[0], inn[0], false);
-      h.strip(inn[1], outer[1], false);
-    }
-  }
+  // (soft 0: the hair is its shell, with its own edge. Blended into the face's few vertices, a grey head's
+  // hair lay over a dark cheek and temple as a pale patch)
+  faceSkin(h, { detail: close ? 'close' : rig >= 0 ? 'fine' : 'light', soft: 0, nape: true, brim: hat && f.brim !== false ? 0.16 : 0 });
+  if (!hat) hairSkin(h, { close, tag: (j) => ({ k: 'hair', ao: j === 3 ? 0 : j === 0 ? 0.02 : 0.05, g: 6 }) });
+  else capSkin(h, { rows: close ? 4 : 3, cols: close ? 18 : 12, peak: f.brim === false ? 0 : close ? 9 : 6, close });
   if (f.bun) {
     // hair tied back: a knot behind the crown
     const pc = V(0, 0.022, -0.118);
-    loft(h, [{ c: pc.clone().add(V(0, 0.035, 0.012)), r: [0.012, 0.012], tag: { k: 'hair', ao: 0, g: 11 } }, { c: pc, r: [0.034, 0.03], tag: { k: 'hair', ao: 0.05, g: 11 } }, { c: pc.clone().add(V(0, -0.13, -0.004)), r: [0.012, 0.01], tag: { k: 'hair', ao: 0.2, g: 11 } }], { sides: 5, capStart: true });
+    loft(h, [{ c: pc.clone().add(V(0, 0.035, 0.012)), r: [0.012, 0.012], tag: { k: 'hair', ao: 0, g: 11 } }, { c: pc, r: [0.034, 0.03], tag: { k: 'hair', ao: 0.05, g: 11 } }, { c: pc.clone().add(V(0, -0.13, -0.004)), r: [0.012, 0.01], tag: { k: 'hair', ao: 0.2, g: 11 } }], { sides: close ? 8 : 5, capStart: true });
   }
   const from = b.vertexCount;
   put(h, headMove && ((t) => headMove(t)));
@@ -526,8 +575,9 @@ export function addFigure(b, f) {
   const torsoLen = 0.52;
   const neck = hip.clone().addScaledVector(up, torsoLen);
   const headC = neck.clone().addScaledVector(up, 0.142).add(V(0, 0.02, 0.012));
-  const shoulderL = neck.clone().add(V(-0.17, -0.055, 0));
-  const shoulderR = neck.clone().add(V(0.17, -0.055, 0));
+  const shX = b.figureLod === 'low' ? 0.17 : 0.158; // (into the torso's slope)
+  const shoulderL = neck.clone().add(V(-shX, -0.055, 0));
+  const shoulderR = neck.clone().add(V(shX, -0.055, 0));
   const hipL = hip.clone().add(V(-0.095, 0, 0));
   const hipR = hip.clone().add(V(0.095, 0, 0));
   const feet = f.feet || [V(-0.11, 0.08, 0.03), V(0.11, 0.08, 0.03)];
@@ -558,7 +608,7 @@ export function addFigure(b, f) {
   }
   // pelvis / shorts: a rounded 8-sided block
   opt = rigOpt(hipW, 5);
-  part(toWorld(hip.clone().add(V(0, 0.05, 0))), toWorld(hip.clone().add(V(0, -0.12, 0))), 0.34, 0.23, c.legs, limbGeo(6, 0.92, true));
+  part(toWorld(hip.clone().add(V(0, b.figureLod === 'low' ? 0.05 : -0.02, 0))), toWorld(hip.clone().add(V(0, -0.12, 0))), b.figureLod === 'low' ? 0.34 : 0.32, b.figureLod === 'low' ? 0.23 : 0.2, c.legs, limbGeo(6, 0.92, true));
   // head: 20 triangles, the crown hair or a hat, the front skin
   {
     const yawQ = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), headYaw);
@@ -567,14 +617,20 @@ export function addFigure(b, f) {
     const hat = c.hat;
     const ho = headMove ? { ...base, move: headMove } : base;
     const headColor = (p) => {
-      const crown = p.y > 0.5 || (p.y > 0.15 && p.z < 0.05);
-      if (crown) return hat != null ? hat : c.hair;
-      return p.z < -0.4 ? c.hair : c.skin;
+      if (b.figureLod === 'low') {
+        if (p.y > 0.5 || (p.y > 0.15 && p.z < 0.05)) return hat != null ? hat : c.hair;
+        return p.z < -0.4 ? c.hair : c.skin;
+      }
+      // (whole rows and columns of the ball: a level rim, not a zigzag through its triangles)
+      if (p.y > 0.42) return hat != null ? hat : c.hair;
+      const col = Math.floor((Math.atan2(p.x, p.z) / Math.PI) * 4 + 1e-6);
+      return p.y > -0.45 && (col >= 2 || col < -2) ? c.hair : c.skin;
     };
     b.addFaceColored(headGeo[b.figureLod === 'low' ? 0 : 1], _m, headColor, ho);
     if (hat != null && f.brim !== false) {
-      const brim = new THREE.Matrix4().compose(V(0, 0.36, 0.86), _q0, V(1.75, 0.07, 1.05));
-      b.addGeometry(limbGeo(small, 1, true), _m.clone().multiply(brim), hat, ho);
+      const far = b.figureLod !== 'low';
+      const brim = far ? new THREE.Matrix4().compose(V(0, 0.47, 0.72), _q0, V(1.7, 0.07, 1.9)) : new THREE.Matrix4().compose(V(0, 0.36, 0.86), _q0, V(1.75, 0.07, 1.05));
+      b.addGeometry(limbGeo(far ? 8 : small, 1, true), _m.clone().multiply(brim), hat, ho);
     }
   }
   // neck
@@ -589,7 +645,14 @@ export function addFigure(b, f) {
     const ww = toWorld(wrist);
     opt = rigOpt(sw, 1 + i);
     const fore = f.longSleeves ? c.shirt : c.skin;
-    limb(sw, ew, 0.1, 0.105, c.shirt, 0.82);
+    if (b.figureLod === 'low') limb(sw, ew, 0.1, 0.105, c.shirt, 0.82);
+    else {
+      // (a short sleeve ends above the elbow, the bare arm goes on)
+      const cut = f.longSleeves ? 1 : 0.68;
+      const mid = sw.clone().lerp(ew, cut);
+      if (!f.longSleeves) limb(sw.clone().lerp(ew, 0.5), ew, 0.078, 0.082, c.skin, 0.95, 0.12);
+      part(sw.clone().add(V(0, 0.035 * s, 0)), mid, 0.108, 0.115, c.sleeve ?? c.shirt, armRootGeo(), 0.05);
+    }
     limb(ew, ww, 0.078, 0.082, fore, 0.72);
     const hdir = wrist.clone().sub(elbow).normalize();
     part(toWorld(wrist.clone().addScaledVector(hdir, -0.005)), toWorld(wrist.clone().addScaledVector(hdir, 0.1)), 0.075, 0.042, c.skin, limbGeo(small, 0.8, true));
@@ -600,7 +663,9 @@ export function addFigure(b, f) {
     const [knee, ankle] = ik(hp, feet[i], 0.44, 0.43, kneePole);
     opt = rigOpt(toWorld(hp), 3 + i);
     const shin = f.bareShins ? c.skin : c.legs;
-    limb(toWorld(hp), toWorld(knee), 0.145, 0.155, c.legs, 0.74);
+    // (they start under the shirt's hem: higher, they came through it in steps)
+    if (b.figureLod === 'low') limb(toWorld(hp), toWorld(knee), 0.145, 0.155, c.legs, 0.74);
+    else limb(toWorld(hp.clone().add(V(0, -0.045, 0))), toWorld(knee), 0.135, 0.14, c.legs, 0.8, 0.1);
     opt = rigOpt(toWorld(knee), 9 + i);
     limb(toWorld(knee), toWorld(ankle), 0.11, 0.115, shin, 0.66);
     // shoe: from ankle forward along the figure's facing (or f.toe), a

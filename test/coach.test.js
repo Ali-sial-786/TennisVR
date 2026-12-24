@@ -214,7 +214,7 @@ test('deterministic: the same events give the same coach (no clock, no randomnes
   assert.equal(run(), run());
 });
 
-test('the game: off by default and then exactly as before; on Easy and Assisted only, a person playing', () => {
+test('the game: off by default and then exactly as before; on Easy, Assisted and (feel pass) Light, never Simulation; a person playing', () => {
   const g = new TennisGame({ seed: 3, assist: 'easy' });
   assert.equal(g.coachOn, false, 'TennisGame without settings: no coach');
   assert.equal(g.coachActive, false);
@@ -223,11 +223,11 @@ test('the game: off by default and then exactly as before; on Easy and Assisted 
   assert.equal(on.coachActive, true);
   on.coach.shift = 0.12;
   assert.equal(on.cueShift, 0.12, 'the swing-now cue moves with the window');
-  for (const assist of ['light', 'off']) {
-    on.configure({ assist });
-    assert.equal(on.coachActive, false, assist);
-    assert.equal(on.cueShift, 0);
-  }
+  on.configure({ assist: 'light' });
+  assert.equal(on.coachActive, true, 'Light (feel pass)');
+  on.configure({ assist: 'off' });
+  assert.equal(on.coachActive, false, 'Simulation stays honest');
+  assert.equal(on.cueShift, 0);
   on.configure({ assist: 'full' });
   assert.equal(on.coachActive, true, 'Assisted');
   on.configure({ coach: 'off' });

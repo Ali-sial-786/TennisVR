@@ -1459,6 +1459,12 @@ vec2 strC = min( ( tvrStrInt( strG + 0.5 * strF ) - tvrStrInt( strG - 0.5 * strF
 if ( vStr > 0.5 ) {
   float strCov = 1.0 - ( 1.0 - strC.x ) * ( 1.0 - strC.y );
   float strA = mix( ${FAR_STRINGS.fill.toFixed(2)}, strCov, smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
+  // (third audit: an even fill was a grey glass plate at 12 m: the same share of the light, but gathered in
+  // two strings of five, so there is still a weave to see; box-filtered as well, so even again further off)
+  vec2 strH = strG * 0.4;
+  vec2 strK = strF * 0.4;
+  vec2 strD = min( ( tvrStrInt( strH + 0.5 * strK ) - tvrStrInt( strH - 0.5 * strK ) ) / strK, vec2( 1.0 ) );
+  strA += ( 1.0 - ( 1.0 - strD.x ) * ( 1.0 - strD.y ) - 0.16 ) * ( 1.0 - smoothstep( ${FAR_STRINGS.px[0].toFixed(1)}, ${FAR_STRINGS.px[1].toFixed(1)}, strPx ) );
   diffuseColor.rgb *= 0.45; // a neutral grey, the shade of strings against the light
   diffuseColor.a = strA;
 }`;
@@ -1485,7 +1491,7 @@ function racketMaterial(sun) {
       .replace('#include <opaque_fragment>', 'if ( vStr > 0.5 ) {\n\t\toutgoingLight = diffuseColor.rgb;\n\t\tdiffuseColor.a = 1.0 - pow( 1.0 - diffuseColor.a, 1.0 / max( abs( dot( normalize( vViewPosition ), normal ) ), 0.55 ) );\n\t}\n\t#include <opaque_fragment>');
     addCharShade(shader, { sun });
   };
-  mat.customProgramCacheKey = () => 'far-racket-v6';
+  mat.customProgramCacheKey = () => 'far-racket-v7';
   return mat;
 }
 

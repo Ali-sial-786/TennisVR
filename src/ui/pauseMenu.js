@@ -137,6 +137,8 @@ export const STYLE_ROWS = Object.freeze([
   Object.freeze({ value: 'off', label: 'Simulation', desc: 'Real physics; help only on the serve' }),
 ]);
 
+const STYLE_ICON = Object.freeze({ easy: 'sparkle', full: 'target', light: 'ball', off: 'racket' }); // (third audit: they were dots)
+
 // a tournament match's Match page: its Match length and Court are this match's (your saved ones stay)
 export const TOUR_MATCH_STATUS = 'Match length and court: this match only';
 export const CONFIRM_S = 4;
@@ -469,7 +471,7 @@ export class PauseMenu {
     } else if (this.page === 'style') {
       for (const r of STYLE_ROWS) {
         const on = s.assist === r.value;
-        items.push({ id: `style:${r.value}`, label: r.label, desc: r.desc, icon: on ? 'check' : 'dot', tone: on ? 'primary' : undefined, current: on });
+        items.push({ id: `style:${r.value}`, label: r.label, desc: r.desc, icon: on ? 'check' : STYLE_ICON[r.value] || 'dot', tone: on ? 'primary' : undefined, current: on });
       }
       if (autoMoveApplies(s)) items.push(this._item('autoMove'));
       if ('serveHelp' in SETTING_OPTIONS && s.assist === ONLY_ON.serveHelp) items.push(this._item('serveHelp')); // (audit pass)

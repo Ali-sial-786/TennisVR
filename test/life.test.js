@@ -183,10 +183,11 @@ function pose0() {
 // Plays ready -> the reaction -> a walk away -> ready on one body and
 // measures what characterMotion.test.js measures, plus the racket's
 // clearance from the legs and the trunk and the arms' reach.
-function playReaction({ action, reaction, hz, handed, exertion = 0.6 }) {
+function playReaction({ action, reaction, hz, handed, exertion = 0.6, big = 0, personality = 'fiery' }) {
   const body = new PlayerBody({ handed });
   const pose = pose0();
   pose.handed = handed;
+  pose.personality = personality;
   const dt = 1 / hz;
   const B = body.bones;
   const m = { rh: 0, wrist: 0, rhAll: 0, wristAll: 0, fast: 0, elbowMin: 9, neck: 0, twist: 0, step: 0, footSlide: 0, legGap: 9, trunkGap: 9, shaftGap: 9, reach: 0, frames: 0 };
@@ -220,6 +221,7 @@ function playReaction({ action, reaction, hz, handed, exertion = 0.6 }) {
     else if (t < 4.2) {
       pose.action = action;
       pose.reaction = reaction;
+      pose.big = big;
     } else if (t < 5.4) {
       pose.action = 'walk';
       pose.velocity.set(0, 0, -1.2);
@@ -301,15 +303,17 @@ function playReaction({ action, reaction, hz, handed, exertion = 0.6 }) {
   return m;
 }
 
-const REACTIONS = [...Object.keys(CELEBRATE_VAR).map((r) => ['celebrate', r]), ...Object.keys(DEJECTED_VAR).map((r) => ['dejected', r])];
+const REACTIONS = [...Object.keys(CELEBRATE_VAR).map((r) => ['celebrate', r]), ...Object.keys(DEJECTED_VAR).map((r) => ['dejected', r]), ['celebrate', 'fist', 1], ['celebrate', 'crowd', 1]]; // (last: 1 = a break or set point, pose.big)
 for (const hz of [72, 90]) {
   for (const handed of ['right', 'left']) {
     test(`every reaction moves like a person: ${hz} Hz, ${handed}-handed`, () => {
       const rows = [];
       const all = [];
-      for (const [action, reaction] of REACTIONS) {
-        const m = playReaction({ action, reaction, hz, handed, exertion: reaction === 'knees' ? 1 : 0.5 });
-        all.push([action, reaction, m]);
+      for (const [action, reaction, big = 0] of REACTIONS) {
+        // (a fist or the racket up out of a hard rally is the big one too: those two rested here,
+        // and not a calm player, whose fist is only ever for the big points)
+        const m = playReaction({ action, reaction, hz, handed, big, exertion: reaction === 'knees' ? 1 : /fist|racketUp/.test(reaction) ? 0.15 : 0.5 });
+        all.push([action, big ? `${reaction} (big)` : reaction, m]);
         rows.push(`${hz} ${handed[0]} ${reaction.padEnd(9)} racket ${m.rh.toFixed(1)} (${m.rhAll.toFixed(1)}) hand ${m.wrist.toFixed(1)} (${m.wristAll.toFixed(1)}) m/s, elbow ${(m.elbowMin * DEG).toFixed(0)}, neck ${(m.neck * DEG).toFixed(0)}, twist ${(m.twist * DEG).toFixed(0)} deg, pelvis ${(m.step * 100).toFixed(2)} cm, feet ${m.footSlide.toFixed(3)} m/s, gaps head-leg ${m.legGap.toFixed(2)} shaft-leg ${m.shaftGap.toFixed(2)} head-trunk ${m.trunkGap.toFixed(2)} m, reach ${m.reach.toFixed(3)}`);
       }
       if (process.env.LIFE_STATS) console.log(rows.join('\n'));

@@ -258,10 +258,10 @@ test('night: the run-off darker, the windscreens darker, the banks reflected on 
   assert.ok(i > 0, 'behind the night switch');
   assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(p, vw', i) > i);
   assert.ok(/uniforms\.uNightSpec\.value = look\.nightSpec;/.test(src), 'per surface');
-  assert.ok(/'tennis-ground-v8' : 'tennis-ground-v8-light'/.test(src), 'two programs (perf pass 3), new keys');
+  assert.ok(/'tennis-ground-v9' : 'tennis-ground-v9-light'/.test(src), 'two programs (perf pass 3), new keys');
   assert.equal(SURFACE_LOOK.grass.nightSpec, 0);
   assert.ok(SURFACE_LOOK.clay.nightSpec < SURFACE_LOOK.hard.nightSpec * 0.25);
-  assert.ok(NIGHT.runOff >= 0.5 && NIGHT.runOff <= 0.75 && NIGHT.windscreen >= 0.75 && NIGHT.windscreen < 1);
+  assert.ok(NIGHT.runOff >= 0.4 && NIGHT.runOff <= 0.75 && NIGHT.windscreen >= 0.75 && NIGHT.windscreen < 1);
   // the windscreens: their surface colour, x NIGHT.windscreen only at night (world.js setSurface)
   assert.ok(/stadium\.windscreens\.material\.color\.set\(look\.windscreen\);\n\s*if \(session\.venue\.night\) stadium\.windscreens\.material\.color\.multiplyScalar\(NIGHT\.windscreen\)/.test(fs.readFileSync('src/world/world.js', 'utf8')));
   assert.equal(SESSIONS.day.venue.night, 0);

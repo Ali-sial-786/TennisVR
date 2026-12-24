@@ -26,7 +26,7 @@ import { Predictor, makePrediction, crossTime, sampleAt, firstBounce } from '../
 import { spinVector, spinComponents } from '../physics/flight.js';
 import { serviceBox } from '../game/referee.js';
 import { gauss, drawPair, uniformPair, pickIndex } from './random.js';
-import { COOPERATIVE, FEEDING } from './profiles.js';
+import { COOPERATIVE, FEEDING, RELIEF } from './profiles.js';
 import { netYaw } from './tactics.js';
 import { hypot2, hypot3 } from '../physics/hypot.js';
 
@@ -167,6 +167,8 @@ export function chooseIntent(s, intent) {
   const oppAtNet = oppDepth - 0.6 * Math.max(0, s.oppIn || 0) < COURT.serviceLine + 1.0;
   const pressure = 1.5 * s.stretchFrac + s.runFrac + s.lateFrac + 0.6 * s.heightN * s.heightN + Math.max(0, (s.incomingKmh - prof.paceComfort) / 35);
 
+  // (feel pass) easing off for a player who is losing (profiles.js RELIEF): less placed away from them, slower
+  const near = s.relief > 0 ? 1 - RELIEF.aim * s.relief : 1;
   let kind = 'neutral';
   let open = false; // to the open court (prof.construct)
   let angled = false; // a sharper cross-court angle (prof.construct)
@@ -195,10 +197,10 @@ export function chooseIntent(s, intent) {
     if (dropOk && rng() < prof.dropRate) kind = 'drop';
     else if (C.y > 0.6 && pressure < 0.65 && (short || sitter || weak)) kind = 'attack';
     // the point built: the opponent pulled wide, the open court
-    if (cs !== null && pressure < cs.press && C.y > 0.5 && myDepth < COURT.halfLength + cs.openBehind && Math.abs(s.opp.x) >= cs.openX && (kind === 'neutral' || kind === 'attack') && rng() < cs.open) {
+    if (cs !== null && pressure < cs.press && C.y > 0.5 && myDepth < COURT.halfLength + cs.openBehind && Math.abs(s.opp.x) >= cs.openX && (kind === 'neutral' || kind === 'attack') && rng() < cs.open * near) {
       kind = 'attack';
       open = true;
-    } else if (cs !== null && kind === 'neutral' && pressure < cs.press && rng() < cs.angle) angled = true;
+    } else if (cs !== null && kind === 'neutral' && pressure < cs.press && rng() < cs.angle * near) angled = true;
   }
   intent.kind = kind;
   // close to the net after this shot (an approach, a volley, a ball that drew
@@ -331,7 +333,7 @@ export function chooseIntent(s, intent) {
   if (kind === 'defend' && prof.construct) margin = Math.min(margin, prof.construct.defendMargin);
   // direction: profile weights, then "away from the opponent" if they are off-centre
   let dir = pickIndex(rng, dirs);
-  if (kind !== 'defend' && Math.abs(s.opp.x) > 1.0 && rng() < prof.awayRate && (kind !== 'neutral' || pressure < prof.awayPressure)) dir = 3;
+  if (kind !== 'defend' && Math.abs(s.opp.x) > 1.0 && rng() < prof.awayRate * near && (kind !== 'neutral' || pressure < prof.awayPressure)) dir = 3;
   if (dirs.length === 4 && dir === 3 && Math.abs(s.opp.x) <= 0.3) dir = 0;
   intent.build = open ? 'open' : angled ? 'angle' : '';
   if (open) dir = 3;
@@ -344,6 +346,7 @@ export function chooseIntent(s, intent) {
   const tz = zo * (COURT.halfLength - depth);
   intent.target.set(tx, 0, tz);
   intent.margin = Math.min(HALF - Math.abs(tx), depth);
+  if (s.relief > 0) speedK *= 1 - RELIEF.speed * s.relief;
   intent.speed = mps(Math.max(25, speedK));
   // topspin positive, slice / volley / drop backspin from the table sign
   intent.topspin = radPerSec(spinR);
@@ -776,10 +779,10 @@ export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver
 // bounce well inside the lines. The profile's second-serve error table.
 export function feedServe(prof, side, serveSide, serveNumber, handed, receiver, rng, intent, feeding) {
   const F = FEEDING.serve;
-  const E = feeding.easy ? FEEDING.easyServe : feeding.own ? FEEDING.assistedServe : null; // the Easy play style (and, audit pass, Assisted): slower, to your comfortable zone
+  const E = feeding.easy ? FEEDING.easyServe : feeding.own ? (feeding.light ? FEEDING.lightServe : FEEDING.assistedServe) : null; // the Easy play style (and, audit pass, Assisted): slower, to your comfortable zone
   const box = serviceBox(side, serveSide);
   const zo = -zSign(side);
-  const z = zo * (COURT.serviceLine - uniformPair(rng, F.depth));
+  const z = zo * (COURT.serviceLine - uniformPair(rng, (E && E.depth) || F.depth));
   // the receiver's forehand, 1 m in front of them
   const fh = hittingSideOf(netYaw(other(side)), feeding.oppHanded || 'right', _hs);
   const rx = receiver ? receiver.x + fh.x * (E ? E.toForehand : 0.65) : (box.xMin + box.xMax) / 2;

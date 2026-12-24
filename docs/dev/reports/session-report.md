@@ -78,8 +78,8 @@ into the diagnostics only when the report is built).
 **What to try** (one line, `whatToTry`): an error first; with fewer than
 three tosses and balls, "play a few points"; a toss blocked at least 3 times
 and as often as served → let go of the grip; 3+ unhit floating tosses, as
-many as hit → swing at the green ball; 10 % or more late frames → Graphics ›
-Performance; misses at least 20 % of the balls (3 or more) → the advice for
+many as hit → swing at the green ball; 3 % or more late frames (10 % until
+perf pass 4; the governor answers from about 3 % too) → Graphics › Performance; misses at least 20 % of the balls (3 or more) → the advice for
 the commonest miss (late: "swing earlier", early: "wait a moment", no swing,
 slow, backward, far); 3+ stick cancels over 30 % of the carries → leave the
 stick; 10+ tracking losses → keep the controllers in view; otherwise "looking

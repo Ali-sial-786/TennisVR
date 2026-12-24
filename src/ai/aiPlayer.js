@@ -52,7 +52,7 @@ import { Predictor, makePrediction, sampleAt, sampleAtBuffered, SAMPLE_T } from 
 import { solveToss, SolveJob } from '../physics/shotSolver.js';
 import { spinComponents } from '../physics/flight.js';
 import { LINE_TOLERANCE, serviceBox } from '../game/referee.js';
-import { resolveProfile, surfaceId, COOPERATIVE, FEEDING } from './profiles.js';
+import { resolveProfile, surfaceId, COOPERATIVE, FEEDING, RELIEF } from './profiles.js';
 import { steer, makeSteer, clampTarget, timeToReachInto, BRAKE_USE } from './movement.js';
 import { planIntercept, makePlan, judgeLanding, heightNorm, stretchLimit, slideShare, OVERHEAD_REACH } from './intercept.js';
 import { makeIntent, makeSituation, chooseIntent, solveIntent, solveIntentSteps, executeShot, mishit, tilt, pressureOf, ambitionOf, aimOf, qualityOf, chooseServe, solveServe, solveServeSteps, isForehandSide } from './shotMaker.js';
@@ -179,11 +179,13 @@ export class AIPlayer {
     this.rng = typeof rng === 'function' ? rng : Math.random;
     this.cooperative = !!cooperative;
     this._feedEase = 0; // (FEEDING.ease)
+    this._relief = 0; // (setRelief)
+    this._steady = 1; // (FEEDING.steady)
     this.feeding = false; // the Beginner feeding a human who plays with help (setFeeding)
     this._vsEasy = null; // (closing pass) Club and up against a person on Easy (setVsEasy)
     this._brisk = false; // (closing pass) the short serve routine (beginPoint brisk)
     this._hurry = false; // (closing pass) A / X: the routine cut short (hurryServe)
-    this._feedOpp = { oppHanded: 'right', easy: false, own: false };
+    this._feedOpp = { oppHanded: 'right', easy: false, own: false, light: false };
     this.opponentHanded = opponentHanded === 'left' ? 'left' : 'right';
     this.skill = 'club';
     this.surface = SURFACES.hard;
@@ -342,6 +344,7 @@ export class AIPlayer {
     this._hitX = NaN; // where the opponent last made contact, how hard it was struck (km/h): every field from the start (src/core/shape.js)
     this._launchKmh = NaN;
     this._sit.feedPace = 1;
+    this._sit.relief = 0;
     this._rallyHits = 0; // own rally hits this point (prof.human's impatience; the body's breathing)
     // planWork counts the calls that did planning work (prediction, solving,
     // re-planning): for profiling (tools/bench.mjs)
@@ -403,11 +406,19 @@ export class AIPlayer {
   // The game turns it on for the Beginner only; AI-vs-AI never.
   // easy: the Easy play style's slower serve into your comfortable zone (FEEDING.easyServe).
   // ease: the least chance of its own error on a rally ball (FEEDING.ease: Assisted, Light).
-  setFeeding(on, easy = false, ease = 0, assisted = false) {
+  // steady: x its sideways error (FEEDING.steady: Light, where nothing carries you to the ball).
+  setFeeding(on, easy = false, ease = 0, assisted = false, steady = 1) {
     this.feeding = !!on;
     this._feedEase = on ? ease || 0 : 0;
+    this._steady = on ? steady : 1;
     this._feedOpp.easy = !!on && !!easy;
+    this._feedOpp.light = steady < 1;
     this._feedOpp.own = !!on && !!assisted; // (Assisted: FEEDING.assistedServe)
+  }
+
+  // (feel pass) How far it eases off for a player who is losing, 0 .. 1 (the coach's relief; profiles.js RELIEF).
+  setRelief(k) {
+    this._relief = k;
   }
 
   // The coach's pace for those rally feeds (src/game/coach.js, round 6): x k, 0.8..1 (1: as FEEDING).
@@ -887,7 +898,7 @@ export class AIPlayer {
     }
     const err = this._intent.err;
     const sd = this._sd;
-    sd.dir = err.dir;
+    sd.dir = this.feeding ? err.dir * this._steady : err.dir;
     sd.elev = err.elev;
     sd.speed = err.speed;
     sd.spin = err.spin;
@@ -1601,6 +1612,7 @@ export class AIPlayer {
     s.cooperative = this.cooperative;
     s.feeding = this.feeding && !this.cooperative;
     s.feedPace = this._feedPace || 1; // (the coach's, setFeedPace)
+    s.relief = this._relief;
   }
 
   // Show the chosen shot on the stroke (swing direction, spin, power).
@@ -1694,6 +1706,18 @@ export class AIPlayer {
     sd.elev = p.err.elev * (es ? 1 + gain * es.elev * pressure : mult);
     sd.speed = p.err.speed * (es ? 1 + gain * es.speed * pressure : mult);
     sd.spin = p.err.spin * mult;
+    if (this.feeding) {
+      // (feel pass: FEEDING.steady; 1 but on Light)
+      sd.dir *= this._steady;
+      sd.elev *= this._steady;
+      sd.speed *= this._steady;
+    } else if (this._relief > 0 && !coop) {
+      // (feel pass) easing off for a player who is losing: it misses more (profiles.js RELIEF.err)
+      const k = 1 + RELIEF.err * this._relief;
+      sd.dir *= k;
+      sd.elev *= k;
+      sd.speed *= k;
+    }
     // a late swing pushes the forehand toward the hitting side, the backhand away
     const bias = (this._strokeLate * (pr.ret ? 3.5 : 7) + pr.runFrac * 2) * DEG * (isForehandSide(s.type) ? 1 : -1) * (coop ? 0.2 : 1);
     hittingSideOf(pose.yaw, this.handed, _hs);
@@ -1707,7 +1731,7 @@ export class AIPlayer {
     const calm = this.feeding && this._rallyHits <= FEEDING.calm.hits;
     const hum = p.human && !coop && !this._predServe ? this._humanError(B, pr.incomingKmh, a, calm) : 0;
     // now and then the ball comes off the frame - more often under pressure
-    const pMis = coop ? 0 : p.mishit * (1 + 1.5 * pressure) * (calm ? FEEDING.calm.mishit : 1);
+    const pMis = coop ? 0 : p.mishit * (1 + 1.5 * pressure) * (calm ? FEEDING.calm.mishit : 1) * (this.feeding ? this._steady : 1);
     const mis = this.rng() < pMis || hum === 2;
     if (mis) mishit(a.velocity, a.spin, this.rng);
     this._fillHit(a, B, s.type, false, pressure + (mis ? 1.5 : 0) + (hum === 1 ? 0.6 : 0), nom);
@@ -1754,7 +1778,7 @@ export class AIPlayer {
     const n = this._rallyHits - H.impatience.from;
     if (n > 0) pE *= 1 + H.impatience.per * n;
     if (calm) pE *= FEEDING.calm.human;
-    const own = this._feedEase * (calm ? FEEDING.calmEase : 1);
+    const own = Math.max(this._feedEase, this._relief * RELIEF.miss) * (calm ? FEEDING.calmEase : 1);
     if (own > pE) {
       pE = own;
       kind = B.y < 0.9 ? 1 : 2;

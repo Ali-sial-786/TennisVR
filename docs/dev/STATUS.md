@@ -2731,6 +2731,30 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
   (`sky.horizonGlow`, in the night dome's own term) and the towers a lit side. The boards
   have the score before the first picture (`setGame`).
 
+### Venue: the third audit (fifth round)
+
+- **Officials** (`figures.js` `f.close`: the net's two kids, the umpire, the nearest
+  judges; about 1,900 triangles each): sleeves in rings round the shoulder, a collar laid on
+  the torso's own facets, a face, fingers, rounded shoes, a cap with a level rim
+  (`people.js` `capSkin`). `hairFor` (stadium.js) pairs hair and skin: never grey on a
+  child. The far ones have level caps and round shoulders (442 triangles).
+- **Crowd**: far torsos with one round normal and no seam, hat and hair edges
+  painted per pixel, fewer white shirts, heads of one scale. `NEAR_DIST` 8.7 m, measured
+  from the service line back.
+- **Golden hour's court**: an orange sun has little that blue paint gives back, and
+  the sky's fill was in the shade only. The sky fills both now and the sun's
+  share is `GOLDEN_SUN`: 13 L* between sun and shade on hard (was 2), 19 on clay, 15 on grass.
+- **Walls**: low boards (`DADO`) along the side walls and behind you, none behind the far
+  baseline; slub threads in the fabric's own texture.
+- **Night**: the pool is brightest over the middle (`todPool`), the run-off, the walls and
+  the stands are darker, the lamps' haze is wider. The players' light is untouched.
+- **Faces** (`headMesh.js` `faceShape`): nose, jaw, chin, mouth, cheekbones and brows from the
+  player's own colours; a flush that is the skin's own colour, hair in locks with a broken edge.
+- **Small**: white lines (cream before) worn at the baseline's middle, a rubber mark to
+  each 60 cm, strings gathered in two of five at a distance, a dark tunnel (its floor
+  had faced down: the sky showed through), tops on the towers, an icon on
+  every menu row, the match-over rows as tall as there is room for.
+
 ## Polish pass 2: frame rate
 
 After the audit's 7.5/10 for frame rate. Nothing was measured on a headset: the
@@ -2771,6 +2795,14 @@ Not measured on a headset (docs/dev/reports/perf.md "Perf pass 3").
 - **Light path** (`src/app/lightPath.js`, `?light=`): cheaper drawing and half-rate far work inside a session, and back.
 - **Point's end**: one paint or upload a frame; median of that frame 4.3 -> 1.2-1.4 ms on this desktop.
 - **First 15 s**: 12.3 -> 9.2 KB of garbage a live frame.
+
+## Perf pass 4: small stutter, the ground's shadow fetch
+
+Not measured on a headset (docs/dev/reports/perf.md "Perf pass 4").
+
+- **Governor**: a steady 3-10 % late is answered too, after 14-28 s (it never was); one stall across two windows no longer counts as two.
+- **Session report**: frame-rate advice from 3 % late.
+- **Ground**: the shadow map is fetched for 1-13 % of its pixels, its grid carries the rest: -14 to -22 % a pixel in software GL, same pictures.
 
 ## The contest on Easy (Club and up against a person)
 

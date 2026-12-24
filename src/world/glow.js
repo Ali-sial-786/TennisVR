@@ -31,9 +31,9 @@ void main() {
   // a wide soft halo (the lit haze around the bank) and a small core (the lamp)
   vec2 q = vUv;
   float halo = exp(-dot(q, q) * 3.0);
-  float core = exp(-(q.x * q.x * 30.0 + q.y * q.y * 70.0));
+  float core = exp(-(q.x * q.x * 60.0 + q.y * q.y * 190.0));
   float edge = smoothstep(1.0, 0.75, max(abs(q.x), abs(q.y)));
-  gl_FragColor = vec4(uColor, (halo * 0.4 + core * 0.42) * edge * uLevel);
+  gl_FragColor = vec4(uColor, (halo * halo * 0.34 + halo * 0.16 + core * 0.5) * edge * uLevel);
   #include <colorspace_fragment>
 }
 `;
@@ -60,7 +60,7 @@ export function createGlow({ quality = 'high' } = {}) {
   geo.setAttribute('aAlong', new THREE.InstancedBufferAttribute(along, 2));
   geo.instanceCount = lamps.length;
   const uniforms = {
-    uSize: { value: new THREE.Vector2(lite ? 2.8 : 3.4, lite ? 1.4 : 1.7) },
+    uSize: { value: new THREE.Vector2(lite ? 2.8 : 5, lite ? 1.4 : 3) },
     uColor: { value: new THREE.Color(0xfff6e8) },
     uLevel: { value: 0 },
   };

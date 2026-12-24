@@ -35,7 +35,7 @@ import {
   inSightBlock,
 } from './layout.js';
 import { SIDES, sunFactor, underRoof, SHADOW_LEVEL } from './sunlight.js';
-import { REGION, uvRect, uvSub, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect } from './branding.js';
+import { REGION, uvRect, uvSub, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect, ATLAS } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, walkingPose, KIT } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
@@ -99,6 +99,17 @@ function windscreenTexture(quality) {
     }
   }
   g.putImageData(img, 0, 0);
+  // slubs: single threads a little lighter or darker for 3 to 12 cm of their length, both ways of the
+  // weave (third audit: up close the walls were flat colour; averaged away from about 8 m)
+  const slub = makeRng(78);
+  for (let k = 0; k < N * 12; k++) {
+    const len = N * (0.008 + slub() * 0.03);
+    const x = slub() * N;
+    const y = slub() * N;
+    g.fillStyle = `rgba(${slub() < 0.75 ? '0,0,0' : '255,255,255'},${(0.015 + slub() * 0.035).toFixed(3)})`;
+    if (k % 3) g.fillRect(Math.floor(x), Math.floor(y), len, 1);
+    else g.fillRect(Math.floor(x), Math.floor(y), 1, len);
+  }
   // gentle vertical folds where the fabric hangs from its ties
   for (let k = 0; k < 18; k++) {
     const x = rng() * N;
@@ -205,13 +216,34 @@ const tunnelGap = (si) => (si === 1 ? { a0: TUNNEL_ALONG - TUNNEL.width / 2, a1:
 export const WALL_LIGHT = Object.freeze({
   day: { fabric: [19, 4.2, 15.5, 0.83], letter: [6, 1.1, 6, 1], board: [5.4, 1.1, 5.4, 1], ink: [1, 0.99, 0.95], dye: [1.25, 1.02, 0.74], pure: 0.35 },
   golden: { fabric: [19, 2.6, 15, 1.25], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9 },
-  night: { fabric: [13, 8, 11, 1.2], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
+  night: { fabric: [8, 5.4, 7, 1.05], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
 });
+const SUN_INK = [0.85, 1.0, 1.42]; // by day the left wall's lettering is in the warm sun: white to an adapted eye
 export const WALL_FADE = Object.freeze({ from: 0, to: -WALL.z, end: 0.25, cuts: [0, -4.5, -9, -13.5] });
 const wallFade = (z) => {
   const t = Math.max(0, Math.min(1, (z - WALL_FADE.from) / (WALL_FADE.to - WALL_FADE.from)));
   return 1 + (WALL_FADE.end - 1) * t * t * (3 - 2 * t);
 };
+
+// (Third audit: the side walls were one large empty band.) A show court's low boards along the side
+// walls and behind you, 2 cm proud of the fabric: a darker strip under a light edge, the event's and the
+// partners' names printed on it in turn. Nothing behind the far baseline (every incoming ball's
+// backdrop); on the far half of the side walls it fades with the wall (WALL_FADE) and past z = -9 it is
+// the plain strip. In side-local metres; the tunnel's opening stays clear.
+export const DADO = Object.freeze({ h: 0.82, edge: 0.035, shade: 0.55, tint: 0.62, far: -9 });
+export function dadoNames(si) {
+  const s = SIDES[si];
+  if (!s.long) return s.n[1] < 0 ? [] : [-6.6, -2.2, 2.2, 6.6].map((c, k) => dadoName(c, k));
+  const out = [];
+  [15.6, 11.9, 8.2, 4.5, 0.8, -2.9, -6.6].forEach((z, k) => out.push(dadoName(s.t[1] * z, k + si)));
+  return out;
+}
+function dadoName(c, k) {
+  const region = ['word', 'sp2', 'word', 'sp5'][k % 4];
+  const h = region === 'sp5' ? 0.3 : 0.4;
+  const w = h * regionAspect(REGION[region]);
+  return { a0: c - w / 2, a1: c + w / 2, y0: (DADO.h - h) / 2, y1: (DADO.h + h) / 2, region };
+}
 
 function createWindscreens(quality, atlas) {
   const pos = [];
@@ -275,6 +307,31 @@ function createWindscreens(quality, atlas) {
         idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
     }
+  });
+  // the low boards (DADO)
+  const plain = [(REGION.plain.x + REGION.plain.w / 2) / ATLAS, 1 - (REGION.plain.y + REGION.plain.h / 2) / ATLAS];
+  SIDES.forEach((s, si) => {
+    if (!s.long && s.n[1] < 0) return;
+    const gap = tunnelGap(si);
+    const strip = (a, b, y0, y1, out, k, rc, t) => {
+      const base = pos.length / 3;
+      for (const [al, y, u, v] of [[a, y0, 0, 0], [b, y0, 1, 0], [b, y1, 1, 1], [a, y1, 0, 1]]) {
+        const z = P(s, al, 0, y).z;
+        push(s, si, al, y, y < DADO.h ? k * (0.72 + 0.28 * (y / DADO.h)) : k, rc ? [rc[0] + u * (rc[2] - rc[0]), rc[1] + v * (rc[3] - rc[1])] : none, t * (s.long ? wallFade(z) : 1), 0);
+        const i = pos.length - 3; // (proud of the fabric)
+        pos[i] -= s.n[0] * out;
+        pos[i + 2] -= s.n[1] * out;
+      }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    const cuts = [-s.H, ...(s.long ? WALL_FADE.cuts.map((z) => s.t[1] * z) : []), ...(gap ? [gap.a0, gap.a1] : []), s.H].sort((a, b) => a - b);
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const [a, b] = [cuts[i], cuts[i + 1]];
+      if (gap && (a + b) / 2 > gap.a0 && (a + b) / 2 < gap.a1) continue;
+      strip(a, b, 0, DADO.h, 0.02, DADO.shade, null, 0);
+      strip(a, b, DADO.h, DADO.h + DADO.edge, 0.02, 1, [plain[0], plain[1], plain[0], plain[1]], DADO.tint);
+    }
+    for (const n of dadoNames(si)) strip(n.a0, n.a1, n.y0, n.y1, 0.032, DADO.shade, uvRect(REGION[n.region], 2), DADO.tint);
   });
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -340,7 +397,7 @@ function createWindscreens(quality, atlas) {
       const f = lit[i + 2];
       const board = lit[i + 1] === 1;
       for (let c = 0; c < 3; c++) {
-        const ink = side === 1 && L.warm ? 1 : (L.ink[c] * lum) / Math.max(1e-3, amb[c]); // (golden hour's left wall faces the sun: warm already)
+        const ink = side === 1 && L.warm ? 1 : ((L.ink[c] * lum) / Math.max(1e-3, amb[c])) * (side === 1 && time === 'day' ? SUN_INK[c] : 1); // (golden hour's left wall faces the sun: warm already)
         const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]);
         C[i + c] = ao0[i + c] * k;
         // (light lettering keeps its own light, whatever the fabric's: the lift is for the dark dye)
@@ -661,7 +718,32 @@ function addSkyline(b) {
       block(w, d, 0, h * at);
       block(w * (0.5 + rng() * 0.3), d * 0.62, h * at, h);
       if (tall > 0.9) b.beam(x, h, z, x, h + 5, z, 0.25, col, flat);
-    } else block(w, d, 0, h);
+    } else {
+      block(w, d, 0, h);
+      // (third audit: plain boxes) their own tops: a lift house and plant rooms set back on the roof, a
+      // pitched crown, or a stepped parapet with a mast
+      const top = Math.floor(rng() * 4);
+      const cap = (lx, bw, bd, y1, hh, lean = 0) => {
+        // a small block on the roof (its front and its two sides; lean: how far its top leans in)
+        const at = (x1, z1, y) => V3(x + (lx + x1) * co + z1 * si, y, z - (lx + x1) * si + z1 * co);
+        const [hw, hd] = [bw / 2, bd / 2];
+        const [tw, td] = [hw * (1 - lean), hd * (1 - lean)];
+        b.quad(at(-hw, hd, y1), at(hw, hd, y1), at(tw, td, y1 + hh), at(-tw, td, y1 + hh), col, col, flat);
+        const sunny = mul(col, SKYLINE_SIDE.sun);
+        const dim = mul(col, SKYLINE_SIDE.shade);
+        b.quad(at(hw, hd, y1), at(hw, -hd, y1), at(tw, -td, y1 + hh), at(tw, td, y1 + hh), sunny, sunny, flat);
+        b.quad(at(-hw, -hd, y1), at(-hw, hd, y1), at(-tw, td, y1 + hh), at(-tw, -td, y1 + hh), dim, dim, flat);
+      };
+      if (top === 0) cap(0, w, d, h, 2.2 + rng() * 2.6, 0.55 + rng() * 0.4);
+      else if (top === 1) {
+        cap(-w * 0.2, w * 0.34, d * 0.5, h, 1.5);
+        cap(w * 0.22, w * 0.22, d * 0.4, h, 0.9);
+      } else if (top === 2) {
+        cap(0, w * 0.74, d * 0.74, h, 1.6);
+        cap(0, w * 0.46, d * 0.46, h + 1.6, 1.6);
+        b.beam(x, h + 3.2, z, x, h + 6.5, z, 0.2, col, flat);
+      } else cap(w * 0.1, w * 0.5, d * 0.6, h, 1.2);
+    }
     az += (w * (1.05 + rng() * rng() * 2.4)) / r;
   }
 }
@@ -969,13 +1051,17 @@ function addTunnel(b) {
   const h = TUNNEL.height;
   const D = TUNNEL.depth;
   const rot = alongRot(s);
-  const sun = { sun: 0.35 };
-  // floor, side walls, ceiling, back wall (inner faces, dimmer toward the back)
-  b.quad(P(s, a + hw, 0, 0.002), P(s, a - hw, 0, 0.002), P(s, a - hw, D, 0.002), P(s, a + hw, D, 0.002), 0x3a3d41, 0x23262a, sun);
-  b.quad(P(s, a - hw, 0, 0), P(s, a - hw, D, 0), P(s, a - hw, D, h), P(s, a - hw, 0, h), 0x8c9096, 0x8c9096, sun);
-  b.quad(P(s, a + hw, D, 0), P(s, a + hw, 0, 0), P(s, a + hw, 0, h), P(s, a + hw, D, h), 0x8c9096, 0x8c9096, sun);
-  b.quad(P(s, a - hw, 0, h), P(s, a - hw, D, h), P(s, a + hw, D, h), P(s, a + hw, 0, h), 0x6a6e74, 0x4a4e54, sun);
-  b.quad(P(s, a + hw, D, 0), P(s, a - hw, D, 0), P(s, a - hw, D, h), P(s, a + hw, D, h), 0x2a2d31, 0x3a3e44, sun);
+  const sun = { sun: 0 };
+  // floor, side walls, ceiling, back wall: dark, and darker toward the back, so it reads as an opening (third
+  // audit: evenly grey walls were a flat slab from your end, and the floor faced down, so the
+  // sky's glow showed through it, bright yellow at golden hour). The colours are what is left after that lift.
+  const near = 0x353b43;
+  const deep = 0x12151a;
+  b.quad(P(s, a - hw, 0, 0.002), P(s, a + hw, 0, 0.002), P(s, a + hw, D, 0.002), P(s, a - hw, D, 0.002), 0x14171a, 0x08090b, sun);
+  b.quad(P(s, a - hw, 0, h), P(s, a - hw, 0, 0), P(s, a - hw, D, 0), P(s, a - hw, D, h), near, deep, sun);
+  b.quad(P(s, a + hw, 0, 0), P(s, a + hw, 0, h), P(s, a + hw, D, h), P(s, a + hw, D, 0), near, deep, sun);
+  b.quad(P(s, a + hw, 0, h), P(s, a - hw, 0, h), P(s, a - hw, D, h), P(s, a + hw, D, h), 0x2a2e34, deep, sun);
+  b.quad(P(s, a + hw, D, 0), P(s, a - hw, D, 0), P(s, a - hw, D, h), P(s, a + hw, D, h), 0x0c0e11, deep, sun);
   // a lit doorway at the end and a strip light
   b.quad(P(s, a + 0.45, D - 0.01, 0), P(s, a - 0.45, D - 0.01, 0), P(s, a - 0.45, D - 0.01, 2.05), P(s, a + 0.45, D - 0.01, 2.05), 0xd9dde2, 0xeef1f4, { sun: 1 });
   const lt = P(s, a, D * 0.5, h - 0.02);
@@ -1088,13 +1174,24 @@ function addTvCamera(b, c, { lens = 0.42 } = {}) {
   });
 }
 
+export const PEOPLE_SKINS = Object.freeze([0xf1c9a5, 0xe6b48f, 0xd9a27a, 0xc68b63, 0xa86e4a, 0x8a5636, 0x6b3f26]);
+export const PEOPLE_HAIRS = Object.freeze([0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0x9a9690]); // (the last: grey)
+const DARK_HAIRS = [0x1c1511, 0x2a1d16, 0x33231a, 0x1c1511, 0x2a1d16];
+// (third audit) hair that goes with the skin: a dark skin's is dark, or grey, and never grey on a child
+export function hairFor(h, skin, child = false) {
+  const grey = h === PEOPLE_HAIRS[5];
+  if (grey && !child) return h;
+  return PEOPLE_SKINS.indexOf(skin) >= 4 ? DARK_HAIRS[PEOPLE_HAIRS.indexOf(h) % 5] : grey ? 0x4a3221 : h;
+}
+
 // Everyone on court and around it (posed; round 9: the umpire, the line
 // judges and the ball kids rigged, officials.js). rigs[i] = {hip, yaw}.
 function addPeople(b, rng, casters, rigs = []) {
   const onRig = (i, hip, yaw) => (rigs[i] = { hip, yaw });
-  const skins = [0xf1c9a5, 0xe6b48f, 0xd9a27a, 0xc68b63, 0xa86e4a, 0x8a5636, 0x6b3f26];
-  const hairs = [0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0x9a9690];
+  const skins = PEOPLE_SKINS;
+  const hairs = PEOPLE_HAIRS;
   const pick = (a) => a[Math.floor(rng() * a.length)];
+  const hairOf = (skin, child = false) => hairFor(pick(hairs), skin, child);
   const caster = (x, z, h, r = 0.22) => casters.push({ x, z, h, r });
 
   // chair umpire: on the seat, leaning in, hands at the tablet
@@ -1116,12 +1213,15 @@ function addPeople(b, rng, casters, rigs = []) {
       colors: { shirt: 0x1f2c4a, collar: 0x2b3a5e, legs: 0x3a3e46, skin: 0xe6b48f, hair: 0x3a2c22, shoes: 0x16181b, tie: 0x8a2a34 },
       longSleeves: true,
       jacket: true,
+      close: true,
     });
   }
   // line judges on their chairs
   LINE_CHAIRS.forEach((c, i) => {
     const sp = seatedPose(0.485, { lean: 0.28 + rng() * 0.12 });
     const hat = i % 3 !== 1 ? 0xe8e3d4 : null;
+    const skin = pick(skins);
+    const hair = hairOf(skin);
     addFigure(b, {
       rig: RIG.judge0 + i,
       onRig,
@@ -1130,14 +1230,17 @@ function addPeople(b, rng, casters, rigs = []) {
       yaw: c.yaw,
       ...sp,
       // (polish pass 2: a navy polo with white at the collar and the sleeves, stone trousers)
-      colors: { shirt: 0x22345a, collar: 0xe8e6dc, trim: 0xe8e6dc, legs: 0x77715f, skin: pick(skins), hair: pick(hairs), shoes: 0x16181b, hat: hat ?? undefined },
+      colors: { shirt: 0x22345a, collar: 0xe8e6dc, trim: 0xe8e6dc, legs: 0x77715f, skin, hair, shoes: 0x16181b, hat: hat ?? undefined },
       bun: i % 3 === 1 || i === 6,
+      close: Math.abs(c.z) < 10 && c.z > 0,
     });
     caster(c.x, c.z, 1.25, 0.25);
   });
   // ball kids
   BALL_KIDS.forEach((k, i) => {
     const pose = k.pose === 'kneel' ? kneelPose() : standingPose({ hands: 'behind', spread: 0.13 });
+    const skin = pick(skins);
+    const hair = hairOf(skin, true);
     addFigure(b, {
       rig: RIG.kid0 + i,
       onRig,
@@ -1146,7 +1249,9 @@ function addPeople(b, rng, casters, rigs = []) {
       yaw: k.yaw,
       scale: 0.86,
       ...pose,
-      colors: { ...KIT.ballkid, skin: pick(skins), hair: pick(hairs) },
+      colors: { ...KIT.ballkid, skin, hair },
+      close: k.pose === 'kneel',
+      headPitch: k.pose === 'kneel' ? -0.2 : 0, // (they look up at the play, not at the ground)
       bareShins: true,
       headScale: 1.06, // (children)
       bun: i % 2 === 1,

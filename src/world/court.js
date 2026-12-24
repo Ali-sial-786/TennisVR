@@ -58,16 +58,20 @@ export const SURFACE_LOOK = Object.freeze({
 // 15 m up), each an analytic Blinn-Phong lobe of exponent `exp` at the
 // point of the bank nearest the mirrored view ray: an elongated streak along
 // the bank, as a glossy court shows a long light, x the surface's nightSpec.
-// Golden hour's sky fill on the court in shadow (closing pass): its colour
-// (the blue-violet sky) and amount (x the surface colour, x the shade, x the
-// ambient occlusion). The near half read at a luminance of 38-51 against
-// 89-119 by day.
+// Golden hour's sky fill on the court (closing pass): its colour (the
+// blue-violet sky) and amount (x the surface colour, x the ambient
+// occlusion). The near half read at a luminance of 38-51 against 89-119 by
+// day. (Third audit: it was in the shade only, and the sun orange, so the
+// sunlit blue court was no lighter than the shaded one, L* 29 against 28,
+// and greyer: the sky is above both, and GOLDEN_SUN is the sun's share where
+// it reaches. Now 12 to 20 L* between them on every surface.)
+export const GOLDEN_SUN = 1.85;
 export const GOLDEN_FILL = Object.freeze({ color: Object.freeze([0.56, 0.64, 0.95]), amount: 0.5 });
 
 // ... and what the painted lines make of it: the sky's light on them held to this white (luminance 1).
 export const GOLDEN_LINE = Object.freeze({ color: Object.freeze([1.09, 0.99, 0.84]), amount: 0.85 });
 
-export const NIGHT = Object.freeze({ runOff: 0.55, ease: Object.freeze([0.1, 1.4]), windscreen: 0.95, exp: 90 });
+export const NIGHT = Object.freeze({ runOff: 0.44, ease: Object.freeze([0.1, 1.4]), windscreen: 0.95, exp: 90 });
 
 // The rubber marks' tile (m, x by z; paintMarksTile); the grain fades out between GRAIN_FAR and twice
 // that of its texels to a pixel (standing: about 4 to 5.5 m away; it is under a mip's average by then),
@@ -91,8 +95,11 @@ const groundVert = /* glsl */ `
 #include <common>
 #include <lights_pars_begin>
 attribute float aNear;
+attribute vec4 aShade; // the shadow map at the corner; a: the cell needs the map itself (its vertex b's, groundGeometry)
 varying vec2 vCourt;
 varying vec2 vGUv;
+varying vec3 vShade;
+flat varying float vPatch;
 varying vec4 vLow; // near a line; the worn zone; night: the light left on the run-off, the banks' reflections
 varying vec3 vTodV; // golden: the half-space (unclamped), the net shadow's height and x; night: the pool
 flat varying vec3 vSunIrr; // direct / pi, on the flat ground
@@ -134,6 +141,8 @@ void main() {
   vCourt = p.xz;
   vGUv = (p.xz + uHalf) / (2.0 * uHalf);
   vLow = vec4(aNear, courtScuffZone(p.xz), 1.0, 0.0);
+  vShade = aShade.rgb;
+  vPatch = aShade.a;
   vTodV = vec3(1.0);
   vec3 up = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
   vSunIrr = vec3(0.0);
@@ -181,6 +190,8 @@ const groundFrag = /* glsl */ `
 varying vec2 vCourt;
 varying vec2 vGUv;
 varying mediump vec4 vLow;
+varying mediump vec3 vShade;
+flat varying mediump float vPatch;
 varying highp vec3 vTodV;
 flat varying mediump vec3 vSunIrr;
 flat varying mediump vec3 vSkyIrr;
@@ -236,12 +247,19 @@ void main() {
 #endif
   // (the painted lines are smoother: a third of the grain)
   col *= 1.0 + grain * uLook.x * (1.0 - 0.66 * cov);
+  mediump vec3 sunIrr = vSunIrr;
   if (cov > 0.0) {
     mediump float dust = uLook.y * smoothstep(0.3, 0.8, wear * 1.12 + grain * 0.5 + 0.04);
-    col = mix(col, mix(uLineColor, col * 1.6, dust), cov);
+    // (worn a little through where the players stand, and torn by the grit)
+    dust += vLow.y * vLow.y * clamp(0.16 + grain * 2.6, 0.0, 0.7);
+    col = mix(col, mix(uLineColor, col * 1.5, dust), cov);
+    // white paint is what an adapted eye takes the light from: it read as cream under the warm sun
+    sunIrr = mix(sunIrr, vec3(1.02, 1.0, 0.95) * dot(sunIrr, vec3(0.2126, 0.7152, 0.0722)), cov * (0.85 - 0.45 * uTod.y));
   }
 
-  mediump vec3 sh = texture2D(uShadow, vGUv, -1.0).rgb; // (soft: a level finer, no anisotropy)
+  // the shadows: from the grid's corners where the map is flat between them (shadeGrid), else the map
+  mediump vec3 sh = vShade;
+  if (vPatch > 0.5) sh = texture2D(uShadow, vGUv, -1.0).rgb; // (soft: a level finer, no anisotropy)
   mediump float sun = sh.r;
   mediump vec3 sky = vSkyIrr * (sh.g * sh.b); // B: contact occlusion, all of the sky and part of the sun
   if (uTod.x + uTod.y > 0.0) {
@@ -250,13 +268,13 @@ void main() {
       sun = vTodV.x * (1.0 - 0.2 * step(abs(vCourt.x), ${NET.postX.toFixed(3)}) * smoothstep(1.7, 0.15, abs(vCourt.y)));
     } else {
       // golden: the half-space, and the net's shadow along the low sun (mesh 0.55, the tape darker)
-      // (the sunlit ground a little over 1: the low sun's warm wash reads on the blue court too)
-      mediump float g = 0.15 + 1.2 * clamp(vTodV.x, 0.0, 1.0);
+      // (the sunlit ground well over 1: an orange sun has little that blue paint gives back, GOLDEN_SUN)
+      mediump float g = 0.15 + ${(GOLDEN_SUN - 0.15).toFixed(2)} * clamp(vTodV.x, 0.0, 1.0);
       if (vTodV.y > 0.0 && vTodV.y < 1.0) g *= 1.0 - step(abs(vTodV.z), ${NET.postX.toFixed(3)}) * smoothstep(1.0, 0.94, vTodV.y) * mix(0.45, 0.75, smoothstep(0.86, 0.93, vTodV.y));
       sun *= g;
-      // the court in the stand's long shadow is lit by the open sky above it (a cool fill, GOLDEN_FILL),
-      // so the ball and the lines stay readable there
-      sky += vec3(${GOLDEN_FILL.color.map((c) => (c * GOLDEN_FILL.amount).toFixed(4)).join(', ')}) * (uTod.y * (1.0 - clamp(sun, 0.0, 1.0)) * sh.g);
+      // the open sky above the court fills it (GOLDEN_FILL): in the stand's long shadow, so the ball and the
+      // lines stay readable there, and in the sun as well, which keeps the paint's own colour under it
+      sky += vec3(${GOLDEN_FILL.color.map((c) => (c * GOLDEN_FILL.amount).toFixed(4)).join(', ')}) * (uTod.y * sh.g);
       // white paint under that sky read as lavender beside the warm ground: to an adapted eye it is white,
       // a little warm (the same brightness)
       if (cov > 0.0) sky = mix(sky, vec3(${GOLDEN_LINE.color.join(', ')}) * dot(sky, vec3(0.2126, 0.7152, 0.0722)), ${GOLDEN_LINE.amount} * cov);
@@ -282,7 +300,7 @@ void main() {
 #else
   mediump vec3 back = vec3(0.0);
 #endif
-  vec3 c = col * (vSunIrr * (sun * mix(1.0, sh.b, ${CONTACT.sun.toFixed(2)})) + sky) + uSunCol * sun * (spec + back);
+  vec3 c = col * (sunIrr * (sun * mix(1.0, sh.b, ${CONTACT.sun.toFixed(2)})) + sky) + uSunCol * sun * (spec + back);
   c = c * vLow.z + uSunCol * (vLow.w * wk * (1.0 + 0.8 * cov));
   gl_FragColor = vec4(c, 1.0);
   #include <tonemapping_fragment>
@@ -471,9 +489,9 @@ function paintScuffs(g, rng) {
   for (const end of [-1, 1]) {
     const zb = end * (COURT.halfLength - COURT.baselineWidth / 2);
     // polished pale band straddling the baseline middle
-    blob(g, 0, zb + end * 0.25, 2.6, 0.75, 'rgba(214,222,232,A)', 0.07);
-    blob(g, 0, zb + end * 0.1, 1.3, 0.45, 'rgba(222,228,236,A)', 0.06);
-    for (let i = 0; i < 14; i++) blob(g, (rng() - 0.5) * 4, zb + end * (rng() * 1.2 - 0.2), 0.3 + rng() * 0.4, 0.12 + rng() * 0.15, 'rgba(220,226,234,A)', 0.03 + rng() * 0.03, (rng() - 0.5) * 0.4);
+    blob(g, 0, zb + end * 0.25, 2.6, 0.75, 'rgba(214,222,232,A)', 0.06);
+    blob(g, 0, zb + end * 0.1, 1.3, 0.45, 'rgba(222,228,236,A)', 0.05);
+    for (let i = 0; i < 14; i++) blob(g, (rng() - 0.5) * 4, zb + end * (rng() * 1.2 - 0.2), 0.3 + rng() * 0.4, 0.12 + rng() * 0.15, 'rgba(220,226,234,A)', 0.045 + rng() * 0.05, (rng() - 0.5) * 0.4);
     // the service T
     blob(g, 0, end * (COURT.serviceLine + 0.15), 0.9, 0.6, 'rgba(214,222,232,A)', 0.05);
   }
@@ -780,14 +798,15 @@ function paintMarksTile() {
       }
     }
   };
-  for (let k = 0; k < 34; k++) {
-    const x = Math.floor(rng() * w);
-    const y = Math.floor(rng() * h);
+  // (third audit: 34 anywhere happened to leave the middle of the baseline bare; one to a cell of 60 cm or so)
+  for (let k = 0; k < 60; k++) {
+    const x = Math.floor((((k * 7) % 10) + rng()) * (w / 10));
+    const y = Math.floor((Math.floor(k / 10) + rng()) * (h / 6));
     const an = rng() * Math.PI * 2;
     const len = (45 + rng() * 60) * mm;
     const wide = (11 + rng() * 11) * mm;
     const bend = (rng() - 0.5) * 0.5 * len;
-    const dark = 0.12 + 0.2 * rng();
+    const dark = 0.17 + 0.26 * rng();
     const ch = k % 3 === 0 ? 0 : 1;
     smear(x, y, an, len, wide, bend, dark, ch);
     if (rng() < 0.3) smear(Math.round(x - Math.sin(an) * 34 * mm), Math.round(y + Math.cos(an) * 34 * mm), an, len * 0.7, wide * 0.7, bend * 0.7, dark * 0.7, ch);
@@ -1189,29 +1208,83 @@ export function groundGeometry() {
       const a = j * (nx + 1) + i;
       const b = a + nx + 1;
       if (rects.some((r) => x[0] <= r[1] && x[1] >= r[0] && z[0] <= r[3] && z[1] >= r[2])) near[a] = near[a + 1] = near[b] = near[b + 1] = 1;
+      // (both triangles end on b, which no other cell's do: what is flat for the cell is that vertex's)
+      idx[k++] = a + 1;
       idx[k++] = a;
       idx[k++] = b;
-      idx[k++] = a + 1;
+      idx[k++] = b + 1;
       idx[k++] = a + 1;
       idx[k++] = b;
-      idx[k++] = b + 1;
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('aNear', new THREE.BufferAttribute(near, 1));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.userData.cells = [nx, nz];
   return g;
+}
+
+// (perf pass 4) The shadow map on the grid's corners. Four fifths of it are flat (sunlit court, or the middle of
+// the stand's shadow), and its fetch was a fifth of the ground's cost: a cell where the corners' values,
+// interpolated as the rasteriser does, are within SHADE_ERR of every texel is drawn from them; the others (the shadows'
+// edges, the feet of the walls, the net, under the furniture and the people) fetch the map. px: its texels, RGBA, w x h.
+export const SHADE_ERR = 2; // of 255
+export function shadeGrid(g, px, w, h) {
+  const [nx, nz] = g.userData.cells;
+  const out = new Uint8Array((nx + 1) * (nz + 1) * 4);
+  const tex = (x, y, c) => px[(Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))) * 4 + c];
+  for (let j = 0; j <= nz; j++) {
+    for (let i = 0; i <= nx; i++) {
+      const x = (i / nx) * w - 0.5;
+      const y = (j / nz) * h - 0.5;
+      const x0 = Math.floor(x);
+      const y0 = Math.floor(y);
+      const fx = x - x0;
+      const fy = y - y0;
+      for (let c = 0; c < 3; c++) {
+        const top = tex(x0, y0, c) * (1 - fx) + tex(x0 + 1, y0, c) * fx;
+        const low = tex(x0, y0 + 1, c) * (1 - fx) + tex(x0 + 1, y0 + 1, c) * fx;
+        out[(j * (nx + 1) + i) * 4 + c] = Math.round(top + (low - top) * fy);
+      }
+    }
+  }
+  const flat = (i, j) => {
+    const a = (j * (nx + 1) + i) * 4;
+    const b = a + (nx + 1) * 4;
+    const y1 = Math.min(h - 1, Math.ceil(((j + 1) / nz) * h));
+    const x1 = Math.min(w - 1, Math.ceil(((i + 1) / nx) * w));
+    for (let y = Math.max(0, Math.floor((j / nz) * h) - 1); y <= y1; y++) {
+      const v = ((y + 0.5) / h) * nz - j;
+      for (let x = Math.max(0, Math.floor((i / nx) * w) - 1); x <= x1; x++) {
+        const u = ((x + 0.5) / w) * nx - i;
+        for (let c = 0; c < 3; c++) {
+          const p = out[a + 4 + c];
+          const q = out[b + c];
+          const at = u + v <= 1 ? out[a + c] + (p - out[a + c]) * u + (q - out[a + c]) * v : out[b + 4 + c] + (q - out[b + 4 + c]) * (1 - u) + (p - out[b + 4 + c]) * (1 - v);
+          if (Math.abs(at - px[(y * w + x) * 4 + c]) > SHADE_ERR) return false;
+        }
+      }
+    }
+    return true;
+  };
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (!flat(i, j)) out[((j + 1) * (nx + 1) + i) * 4 + 3] = 255;
+  g.setAttribute('aShade', new THREE.BufferAttribute(out, 4, true));
 }
 
 export function createCourt({ surface = 'hard', quality = 'high', casters = [], sunDir = null, sunColor = null, tod = null } = {}) {
   const geo = groundGeometry();
+  const shadow = paintShadows(quality, casters);
+  {
+    const { width: w, height: h } = shadow.image;
+    shadeGrid(geo, shadow.image.getContext('2d').getImageData(0, 0, w, h).data, w, h);
+  }
   const none = dataTexture(new Uint8Array(8), 2, 2, THREE.RGFormat, { repeat: true });
   const uniforms = {
     uMap: { value: null },
     uGrain: { value: null },
     uScuffs: { value: none },
-    uShadow: { value: paintShadows(quality, casters) },
+    uShadow: { value: shadow },
     uGrainScale: { value: new THREE.Vector2(1, GRAIN_N) },
     uLook: { value: new THREE.Vector3() },
     uLineColor: { value: new THREE.Color() },
@@ -1234,7 +1307,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
       shader.vertexShader = groundVert;
       shader.fragmentShader = `${full ? '#define COURT_FULL\n' : ''}#define GRAIN_FADE ${(1 / (full ? GRAIN_FAR : GRAIN_FAR_LIGHT)).toFixed(4)}\n${groundFrag}`;
     };
-    mat.customProgramCacheKey = () => (full ? 'tennis-ground-v8' : 'tennis-ground-v8-light');
+    mat.customProgramCacheKey = () => (full ? 'tennis-ground-v9' : 'tennis-ground-v9-light');
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = full ? 'court' : 'court-light';
     mesh.userData.uniforms = uniforms;

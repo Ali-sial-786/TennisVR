@@ -295,3 +295,130 @@ test('a session that needed the light scene does not try a higher tier next time
   assert.equal(recordQuality(1, q), 2);
   assert.equal(recordQuality(1, { ...q, light: 1 }), 1);
 });
+
+// ---- the steady stutter (perf pass 4) -------------------------------------------
+// A GPU / CPU a few per cent over its budget works through a backlog: it misses about that share of the
+// refreshes, not all of them. noise: random misses; stall: {every, long} s of frames shown twice.
+function stutter({ start = 'balanced', seconds = 600, gpu = () => 7, cpu = () => 5, noise = 0, stall = null, seed = 1, hold = null }) {
+  const g = new PerfGovernor({ tiers: XR_TIERS, tier: tierIndex(start), scales: VIEW_SCALE, ...XR_GOVERNOR });
+  let s = seed * 7919 + 1;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const log = [];
+  let state = '1 0';
+  let back = 0;
+  let t = 0;
+  let late = 0;
+  let n = 0;
+  g.feed(0, 72);
+  while (t < seconds * 1000) {
+    const hz = g.tier.hz;
+    const b = 1000 / hz;
+    const js = cpu(g.light) * (1 + 0.2 * (rnd() - 0.5));
+    back = Math.max(0, back + Math.max(gpu(g.scale, g.tier, g.light) * (1 + 0.12 * (rnd() - 0.5)), js) - b);
+    let k = 1;
+    if (back >= b) {
+      back -= b;
+      k = 2;
+    }
+    if (rnd() < noise || (stall && (t / 1000) % stall.every < stall.long)) k = 2;
+    t += k * b;
+    n++;
+    if (k > 1) late++;
+    const stepped = g.feed(t, hz, hold ? hold(t / 1000) : false, js);
+    const now = `${g.scale} ${g.light}`;
+    if (stepped || now !== state) log.push({ t: t / 1000, what: `${g.tier.id} ${(state = now)}` });
+  }
+  return { g, log, late: late / n };
+}
+
+test('a GPU 4-8 % over its budget: answered within 20 s, under 1 % late over ten minutes, one try up per growing wait', () => {
+  for (const [start, base, ms] of [['balanced', 1.21, 1000 / 72], ['quality', 1, 1000 / 90]]) {
+    for (const over of [1.04, 1.06, 1.08]) {
+      const { log, late, g } = stutter({ start, gpu: (sc, T) => ms * over * (0.2 + (0.8 * sc * sc * T.fbScale ** 2) / base) });
+      assert.ok(log[0].t < 20, `${start} ${over}: ${log[0].t.toFixed(0)} s`);
+      assert.ok(late < 0.01, `${start} ${over}: ${(100 * late).toFixed(1)} % late`);
+      assert.equal(g.scale, 0.9);
+      assert.equal(g.notPixels, false);
+      const ups = log.filter((e) => / 1 0$/.test(e.what)).map((e) => e.t);
+      assert.ok(ups.length <= 2, `${ups.length} tries at full size`);
+      assert.ok(ups.length < 2 || ups[1] - ups[0] > 200, 'the second try waits longer');
+    }
+  }
+});
+
+test('a mild stutter pixels do not fix: sharp again and the light path; one nothing fixes does not cost the tier', () => {
+  const draws = stutter({ gpu: (sc, T, light) => (1000 / 72) * 1.04 * (light ? 0.95 : 1) });
+  assert.deepEqual(draws.log.slice(0, 3).map((e) => e.what), ['balanced 0.9 0', 'balanced 0.8 0', 'balanced 1 2']);
+  assert.ok(draws.g.report().notPixels && draws.late < 0.01);
+  const js = stutter({ cpu: (light) => (1000 / 72) * 1.04 * (light === LIGHT.work ? 0.8 : 1) });
+  assert.equal(js.log[0].what, 'balanced 1 2', 'the frame\'s own work: no blur');
+  assert.ok(js.late < 0.01);
+  const lost = stutter({ noise: 0.04 });
+  assert.equal(lost.g.scale, 1);
+  assert.equal(lost.g.tier.id, 'balanced');
+  assert.ok(lost.log.length <= 6, `${lost.log.length} changes in ten minutes`);
+  // at 90 Hz the lower rate is worth it
+  assert.equal(stutter({ start: 'quality', gpu: () => 11.6 }).g.tier.id, 'balanced');
+});
+
+test('healthy sessions are left alone: random misses, clumps at the point\'s end, a stall across two windows, the menu', () => {
+  for (const start of ['balanced', 'quality']) {
+    for (let seed = 1; seed <= 8; seed++) {
+      for (const noise of [0.005, 0.01, 0.015]) assert.equal(stutter({ start, noise, seed }).log.length, 0, `${start}, ${noise * 100} % random misses`);
+      assert.equal(stutter({ start, noise: 0.003, stall: { every: 8, long: 0.15 }, seed }).log.length, 0, 'a clump of late frames every 8 s');
+      assert.equal(stutter({ start, noise: 0.003, stall: { every: 19.7, long: 0.4 }, seed }).log.length, 0, 'a 0.4 s stall every 20 s, wherever it falls');
+    }
+    // 60 % of the frames late, but only in the menu or a fade
+    assert.equal(stutter({ start, stall: { every: 10, long: 6 }, hold: (t) => t % 10 < 6.1 }).log.length, 0);
+  }
+});
+
+test('the shadow map on the grid: a cell drawn from its corners is within SHADE_ERR of the map at every texel, one with an edge in it fetches the map', async () => {
+  const { groundGeometry, shadeGrid, SHADE_ERR } = await import('../src/world/court.js');
+  const g = groundGeometry();
+  const w = 256;
+  const h = 512;
+  const px = new Uint8ClampedArray(w * h * 4);
+  // sun (r): a soft slanted edge; sky (g): a slow gradient (linear: the corners carry it); contact (b): a small blob
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      px[i] = 60 + 195 * Math.max(0, Math.min(1, (x + y * 0.2 - 150) / 6));
+      px[i + 1] = 128 + (x / w) * 100;
+      px[i + 2] = 255 - 120 * Math.max(0, 1 - Math.hypot(x - 40, y - 300) / 5);
+      px[i + 3] = 255;
+    }
+  }
+  shadeGrid(g, px, w, h);
+  const a = g.attributes.aShade;
+  assert.ok(a.normalized);
+  const [nx, nz] = g.userData.cells;
+  const idx = g.index.array;
+  let fetched = 0;
+  let worst = 0;
+  for (let k = 0; k < idx.length; k += 3) {
+    const t = [idx[k], idx[k + 1], idx[k + 2]];
+    const cell = t[2]; // (the last vertex gives the flat flag)
+    const i0 = cell % (nx + 1);
+    const j0 = Math.floor(cell / (nx + 1)) - 1;
+    assert.equal((k / 6) | 0, j0 * nx + i0, 'both triangles end on the same corner, no other cell\'s');
+    if (a.array[cell * 4 + 3]) {
+      fetched++;
+      continue;
+    }
+    // the cell's texel centres in this triangle
+    const [p, q, r] = t.map((v) => [((v % (nx + 1)) / nx) * w - 0.5, (Math.floor(v / (nx + 1)) / nz) * h - 0.5]);
+    const d = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
+    for (let y = Math.ceil((j0 / nz) * h - 0.5); y <= ((j0 + 1) / nz) * h - 0.5; y++) {
+      for (let x = Math.ceil((i0 / nx) * w - 0.5); x <= ((i0 + 1) / nx) * w - 0.5; x++) {
+        const u = ((x - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / d;
+        const v = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / d;
+        if (u < 0 || v < 0 || u + v > 1) continue;
+        for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(a.array[t[0] * 4 + c] * (1 - u - v) + a.array[t[1] * 4 + c] * u + a.array[t[2] * 4 + c] * v - px[(y * w + x) * 4 + c]));
+      }
+    }
+  }
+  assert.ok(worst <= SHADE_ERR + 1e-6, `${worst}`);
+  const share = fetched / (idx.length / 3);
+  assert.ok(share > 0.03 && share < 0.3, `${(100 * share).toFixed(0)} % of the cells fetch`);
+});

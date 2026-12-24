@@ -638,6 +638,7 @@ const FOOT_DROP = 1.2; // m/s: fastest a foot held up out of reach comes back do
 // cm in a frame): from LEG_SOFT m short of LEG_FULL the heel comes up, and
 // then the foot, so that hip and ankle only ever close in on it.
 const LEG_SOFT = 0.022;
+const HANG_RATE = 30; // 1/s: a leg in the air takes its length
 const FOOT_RISE = 1.9; // m/s: ... and goes up (the stepper picks it up by then; with the heel rolling up on top, under 4 m/s; a sliding foot under 2)
 // heel lift every supporting foot may use (the owner sets JUMP_HEEL[0]
 // through a jump's leg drive: up onto the toes before take-off)
@@ -727,6 +728,9 @@ export class SkeletonSolver {
     this.ends = [new THREE.Vector3(), new THREE.Vector3()];
     this.kneeDir = [new THREE.Vector3(), new THREE.Vector3()]; // last frame's, from the hip-ankle axis to the knee (steadyKnees)
     this.poles = [new THREE.Vector3(), new THREE.Vector3()];
+    this.hang = new Float64Array(2); // m, hip to ankle: the length of a leg in the air (a jump: the feet go with the hips; 0: the foot's own height)
+    this.hangW = new Float64Array(2); // 0..1 ... how much of it (gone as the foot comes down)
+    this.hangL = new Float64Array(2); // ... eased
     this.ankleErr = [0, 0]; // how far each drawn ankle is from its target (leg too short)
     // wrist limit state: smoothed elbow swivel (rad) per arm, and the excess
     // left after swivel (and, for a free off hand, re-aiming the hand)
@@ -1088,8 +1092,17 @@ export class SkeletonSolver {
         if (up < lift) lift = up;
       }
       lift = lift > 0.3 ? 0.3 : lift;
+      if (this.hang[i] > 0) lift *= 1 - this.hangW[i];
       this.footLift[i] = lift;
       _at.y += lift;
+      if (this.hang[i] > 0) {
+        this.hangL[i] += (this.hang[i] - this.hangL[i]) * (1 - Math.exp(-HANG_RATE * this.dt));
+        const hx = _hip.x - _at.x;
+        const hz = _hip.z - _at.z;
+        const h2 = this.hangL[i] * this.hangL[i] - hx * hx - hz * hz;
+        const y = _hip.y - Math.sqrt(h2 > 0 ? h2 : 0) - _at.y;
+        if (y > 0) _at.y += y * this.hangW[i];
+      }
       twoBone(_hip, _at, 1, _pole, _mid, _end);
       vDistance(_end, a);
       this.ankleErr[i] = N[3];
@@ -1098,6 +1111,10 @@ export class SkeletonSolver {
       this.hips[i].copy(_hip);
       this.ends[i].copy(_end);
       this.poles[i].copy(_pole);
+      if (!(this.hang[i] > 0)) {
+        vDistance(_hip, _end);
+        this.hangL[i] = N[3];
+      }
     }
     // the knees never meet: closer than KNEE_GAP, each turns about its own
     // hip-ankle axis away from the other (the feet stay where they are)

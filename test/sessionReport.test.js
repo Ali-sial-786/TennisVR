@@ -105,6 +105,8 @@ test('"What to try" follows the dominant failure', () => {
   assert.equal(w({ blocked: 12, serveHit: 2 }), TRY.blocked);
   assert.equal(w({ unhit: 9, serveHit: 2, blocked: 0 }), TRY.unhit);
   assert.equal(w({ late: 25 }), TRY.frames);
+  assert.equal(w({ late: 3 }), TRY.frames, 'a steady stutter is the frame rate\'s, not "looking good"');
+  assert.equal(w({ late: 2.9, missed: 1 }), TRY.good);
   assert.equal(w({ missed: 1 }), TRY.good, 'hardly any misses: all good');
   assert.equal(w({ missed: 1, stickCancel: 20 }), TRY.stick);
   assert.equal(w({ missed: 1, regains: 40 }), TRY.tracking);

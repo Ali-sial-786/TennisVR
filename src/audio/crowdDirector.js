@@ -35,6 +35,9 @@
 // Allocation-free after construction (one plan object, reused).
 import { makeRng } from './synth.js';
 
+// (feel pass) The stands' voices, linear (audio.js crowd() uses them too): "ooh" was 11 dB and the groan 9 dB under
+// the normal applause (1 s RMS), hardly heard; both about 4.5 dB up. A gasp is short: as it was.
+export const VOCAL_GAIN = Object.freeze({ groan: 0.57, ooh: 0.62, gasp: 0.3 });
 export const CROWD = Object.freeze({
   longRally: 9, // shots: a long rally
   tensionFrom: 5, // shots after which the murmur rises (the 6th on)
@@ -166,6 +169,6 @@ export class CrowdDirector {
 const polite = (lv) => 0.8 + 0.5 * lv;
 const good = (lv) => 0.75 + 0.4 * lv;
 const big = (lv) => 0.85 + 0.15 * lv;
-const groan = (lv) => 0.34 * (0.55 + 0.6 * lv);
-const ooh = (lv) => 0.36 * (0.55 + 0.6 * lv);
-const gasp = (lv) => 0.3 * (0.55 + 0.6 * lv);
+const groan = (lv) => VOCAL_GAIN.groan * (0.55 + 0.6 * lv);
+const ooh = (lv) => VOCAL_GAIN.ooh * (0.55 + 0.6 * lv);
+const gasp = (lv) => VOCAL_GAIN.gasp * (0.55 + 0.6 * lv);

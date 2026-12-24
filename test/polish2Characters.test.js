@@ -810,3 +810,147 @@ test('second animation audit: a smash hit on the run jumps from under the hips a
   assert.ok(longest > 0.2 && longest <= 0.52, `${longest.toFixed(2)} s off the court`);
   assert.ok(off < 0.45, `the feet ${off.toFixed(2)} m from the hips`);
 });
+
+// the angle at a knee, degrees
+const kneeAngle = (S, off) => {
+  const k = S.pos[off ? BONE.shinOff : BONE.shinHit];
+  const a = S.pos[off ? BONE.thighOff : BONE.thighHit].clone().sub(k);
+  return (a.angleTo(S.pos[off ? BONE.footOff : BONE.footHit].clone().sub(k)) * 180) / Math.PI;
+};
+
+for (const handed of ['right', 'left'])
+  test(`third animation audit: the legs drive a serve and a smash, straight at contact and low over the court (${handed}-handed)`, () => {
+    const serves = [];
+    const smashes = [];
+    for (const [seed, skill, min] of (handed === 'left' ? [[5, 'pro', 4], [24, 'legend', 4], [22, 'pro', 2]] : [[5, 'pro', 4], [21, 'legend', 6], [9, 'club', 3]])) {
+      const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: skill, nearSkill: skill, surface: 'hard', sets: 1, seed, farHanded: handed });
+      const body = new PlayerBody({ handed });
+      const S = body.solver;
+      let cur = null;
+      for (let f = 0; f < 90 * 60 * min; f++) {
+        game.step(1 / 90, null);
+        game.events.length = 0;
+        const s = game.far.pose.stroke;
+        body.update(1 / 90, game.far.pose);
+        if (!s || !/serve|overhead/.test(s.type)) {
+          cur = null;
+          continue;
+        }
+        if (!cur || s.t < cur.t) (s.type === 'serve' ? serves : smashes).push((cur = { drive: 180, hit: 0, up: 9 }));
+        cur.t = s.t;
+        const k = Math.min(kneeAngle(S, 0), kneeAngle(S, 1));
+        if (s.t > -0.12 && s.t <= 0) cur.drive = Math.min(cur.drive, k);
+        if (Math.abs(s.t) <= 1 / 180 + 1e-6 && !cur.hit) {
+          cur.hit = k;
+          cur.up = Math.max(S.pos[BONE.footHit].y, S.pos[BONE.footOff].y);
+        }
+      }
+      body.dispose();
+    }
+    const mid = (a, f) => a.map(f).sort((x, y) => x - y)[a.length >> 1];
+    const done = serves.filter((s) => s.hit);
+    assert.ok(done.length > 20, `${done.length} serves`);
+    assert.ok(done.every((s) => s.drive > 138), `a knee at ${Math.min(...done.map((s) => s.drive)).toFixed(0)} deg in the last 0.12 s of a serve`);
+    assert.ok(mid(done, (s) => s.drive) > 158 && mid(done, (s) => s.hit) > 158, `serve knees ${mid(done, (s) => s.drive).toFixed(0)}, ${mid(done, (s) => s.hit).toFixed(0)} deg`);
+    assert.ok(mid(done, (s) => s.up) < 0.33 && done.every((s) => s.up < 0.42), 'the ankles low over the court');
+    const hit = smashes.filter((s) => s.hit);
+    assert.ok(hit.length >= 2 && hit.every((s) => s.hit > 125) && mid(hit, (s) => s.hit) > 155, `smash knees ${hit.map((s) => s.hit.toFixed(0))}`);
+  });
+
+test('third animation audit: no snap of the trunk or a hand into a ground stroke, hit or missed; the inside foot leads the way back', () => {
+  const D = 1 / 90;
+  let strokes = 0;
+  const snaps = [];
+  let starts = 0;
+  let inside = 0;
+  let dip = 0;
+  for (const [seed, skill, surface] of [[9, 'legend', 'clay'], [21, 'legend', 'hard'], [55, 'pro', 'clay']]) {
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: skill, nearSkill: skill, surface, sets: 1, seed });
+    const body = new PlayerBody({ handed: 'right' });
+    const S = body.solver;
+    const F = body.stepper.feet;
+    const head = [0, 1, 2].map(() => new THREE.Vector3());
+    const hands = [0, 1].map(() => new THREE.Vector3());
+    let last = 9;
+    let push = -1;
+    let still = 0;
+    let led = -1;
+    let hip = 0;
+    for (let f = 0; f < 90 * 60 * 6; f++) {
+      game.step(D, null);
+      game.events.length = 0;
+      const p = game.far.pose;
+      const s = p.stroke;
+      body.update(D, p);
+      head[2].copy(head[1]);
+      head[1].copy(head[0]);
+      head[0].copy(S.pos[BONE.head]);
+      if (f > 3 && s && /forehand|backhand|slice/.test(s.type) && s.t > -0.4 && s.t < 0.15) {
+        const jerk = head[0].distanceTo(head[1]) > 0.3 ? 0 : head[0].clone().add(head[2]).addScaledVector(head[1], -2).length();
+        const hand = Math.max(hands[0].distanceTo(S.pos[BONE.handHit]), hands[1].distanceTo(S.pos[BONE.handOff]));
+        if (jerk > 0.035 || hand > 0.3) snaps.push(`${seed} ${game.time.toFixed(2)} ${s.type} ${s.t.toFixed(2)}: head ${(jerk * 1000).toFixed(0)} mm, hand ${(hand * 100).toFixed(0)} cm`);
+      }
+      hands[0].copy(S.pos[BONE.handHit]);
+      hands[1].copy(S.pos[BONE.handOff]);
+      if (s && last < 0 && s.t >= 0) strokes++;
+      last = s ? s.t : 9;
+      // out of a finished stroke, from rest to the side: which foot goes first
+      const v = Math.hypot(p.velocity.x, p.velocity.z);
+      if (v < 0.15) still = f;
+      if (push < 0 && s && s.t > 0.1 && still === f - 1 && !F[0].swinging && !F[1].swinging) {
+        push = f;
+        led = -1;
+        hip = S.pos[BONE.pelvis].y;
+      }
+      if (push >= 0) {
+        if (led < 0 && F[0].swinging !== F[1].swinging) led = F[0].swinging ? 0 : 1;
+        dip = Math.max(dip, hip - S.pos[BONE.pelvis].y);
+        if (f - push > 27) {
+          if (v > 1.2 && Math.abs(p.velocity.x) > 1.2 * Math.abs(p.velocity.z) && led >= 0) {
+            starts++;
+            if ((F[led].cur.x - F[1 - led].cur.x) * p.velocity.x > 0) inside++;
+          }
+          push = -1;
+        }
+      }
+    }
+    body.dispose();
+  }
+  assert.ok(strokes > 90, `${strokes} strokes`);
+  assert.deepEqual(snaps, []);
+  assert.ok(starts > 5 && inside >= 0.8 * starts, `the inside foot first in ${inside} of ${starts}`);
+  assert.ok(dip > 0.04, `the hips drop ${(dip * 100).toFixed(1)} cm`);
+});
+
+test('third animation audit: waiting, everyone has his own habits, and none jerks the hands', () => {
+  const seen = [];
+  for (const colors of [{ shirt: 1, skin: 3 }, { shirt: 0xff0000, skin: 9 }, { shirt: 77, hair: 5 }]) {
+    const body = new PlayerBody({ handed: 'right', colors });
+    const pose = { position: new THREE.Vector3(0, 0, -12), velocity: new THREE.Vector3(), yaw: 0, action: 'ready', exertion: 0.2, handed: 'right', stroke: null, lookAt: new THREE.Vector3(0, 1, 11) };
+    const B = body.base;
+    const S = body.solver;
+    const was = [new THREE.Vector3(), new THREE.Vector3()];
+    const n = [0, 0, 0];
+    let on = 0;
+    let fastest = 0;
+    for (let f = 0; f < 90 * 60; f++) {
+      // (between points: a walk, a wait, the next return)
+      const t = (f / 90) % 12;
+      pose.action = t < 3 ? 'walk' : t < 7 ? 'idle' : 'ready';
+      pose.velocity.x = t < 3 ? (f % 2160 < 1080 ? 1.2 : -1.2) : 0;
+      pose.position.addScaledVector(pose.velocity, 1 / 90);
+      body.update(1 / 90, pose);
+      const now = B.twirlT >= 0 ? 1 : B.habit === 2 ? 2 : B.habit === 3 ? 3 : 0;
+      if (now && now !== on) n[now - 1]++;
+      on = now;
+      if (f > 90) fastest = Math.max(fastest, was[0].distanceTo(S.pos[BONE.handHit]) * 90, was[1].distanceTo(S.pos[BONE.handOff]) * 90);
+      was[0].copy(S.pos[BONE.handHit]);
+      was[1].copy(S.pos[BONE.handOff]);
+    }
+    assert.ok(n[0] > 1 && n[1] + n[2] > 1, `${n} spins, string checks, shirt tugs in a minute`);
+    assert.ok(fastest < 13, `a hand at ${fastest.toFixed(1)} m/s`);
+    seen.push(`${n}`);
+    body.dispose();
+  }
+  assert.ok(new Set(seen).size > 1, `all alike: ${seen}`);
+});

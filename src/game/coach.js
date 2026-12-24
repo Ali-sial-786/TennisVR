@@ -34,6 +34,20 @@
 //           x `pace.min`..1 from the same contact rate and Auto-move's
 //           arrived rate (a struggling player gets a slower ball), and from
 //           a timing bias beyond what the shift takes up; `pace.rate` a ball.
+//   relief  (feel pass) for a player who is losing: 0 .. 1 from the points won
+//           since this opponent and Play style began (the last `relief.n`, from
+//           `relief.min`): 0 at `from` or more, 1 at `from` - `span` (per Play
+//           style and opponent: `relief.easy.club` ...), `relief.rate` a point at most. Against
+//           Club and up only as far as you also fail to reach the ball (your
+//           return rate, `relief.ret`: a player who sends nearly everything
+//           back gets none, however the score stands). The opponent then
+//           plays a slower ball nearer to you, the Beginner misses more
+//           (profiles.js RELIEF, aiPlayer.js setRelief). Its legs, reach and
+//           judgement never change. Not in a tournament; never stored.
+//   aim     (feel pass) on Light only, whose aim help is a blend: from the
+//           share of your last `aim.n` rally balls that landed in, the blend
+//           goes up toward `aim.strength` / `wild` / `check` for a player
+//           whose hits miss (`aim.from` .. - `span`); 0 for one who lands them.
 //   serve   `serve.after` floating tosses left unhit in a row: the next
 //           one floats slower (x `serve.slow` a level) and lower down
 //           before it drops (`serve.floorDrop` a level), up to
@@ -130,6 +144,20 @@ export const COACH = Object.freeze({
   // (closing pass) on Assisted the zone starts small (assist.js ASSISTED_CONTACT, about the old
   // sweep's reach) and grows for a struggler, faster and further: up to `maxWiden` x, `widenStep` a step
   full: Object.freeze({ widenStep: 0.15, maxWiden: 4, widenBelow: 0.85, easeAbove: 0.95 }),
+  // (feel pass) on Light: the real strings with a small near-miss band; the coach may grow it (more than Easy's
+  // zone, less than Assisted's) for a player who meets under 80 %
+  light: Object.freeze({ widenStep: 0.25, maxWiden: 3.5, widenBelow: 0.8, easeAbove: 0.92 }),
+  start: Object.freeze({ full: 2.5, light: 2, serve: 4, n: 10, contact: 0.9 }), // (feel pass: _startZone)
+  relief: Object.freeze({
+    n: 14,
+    min: 4,
+    rate: 0.2,
+    ret: Object.freeze([0.86, 0.74]), // return rate (contactRate): none .. all of it
+    easy: Object.freeze({ rookie: Object.freeze([0.72, 0.25]), club: Object.freeze([0.6, 0.2]), pro: Object.freeze([0.45, 0.2]), legend: Object.freeze([0.45, 0.2]) }), // [from, span] of the points won
+    full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]) }),
+    light: Object.freeze({ rookie: Object.freeze([0.5, 0.25]) }),
+  }),
+  aim: Object.freeze({ n: 12, min: 2, from: 0.96, span: 0.25, rate: 0.35, strength: 0.92, wild: 0.96, check: 18 }),
   tight: Object.freeze({ contact: 0.95, minBalls: 10, every: 2, step: 0.125, snap: 0.6, n: 12, room: 1.15 }), // (audit pass: see the header)
   // k = 1 - (1 - min) x the struggle: the worst of (from - contact or arrived rate) / span, and of
   // (|timing bias| - biasFrom) / biasSpan (a bias the window's shift cannot take up: a slower ball is more time to be late in)
@@ -209,12 +237,16 @@ export class Coach {
     this._sort = new Float64Array(C.biasN);
     this._pulls = new Float64Array(C.tight.n);
     this._hit = new Uint8Array(C.contactN);
+    this._in = new Uint8Array(C.aim.n); // your last rally balls: landed in
     this._pw = new Uint8Array(C.points); // points: won
     this._pb = new Uint16Array(C.points); // ... opponent balls played in it
     this._ph = new Uint16Array(C.points); // ... of them returned
     this.style = 'easy';
+    this.returning = false; // (setReturning)
+    this.beginner = false; // the opponent is the Beginner (setBeginner)
     // per Play style: what is remembered between sessions
-    this.memory = { easy: { bias: 0, widen: 1, toss: [0, 0, 0] }, full: { bias: 0, widen: 1 } };
+    // (feel pass: Light's is this session's only: not stored)
+    this.memory = { easy: { bias: 0, widen: 1, toss: [0, 0, 0] }, full: { bias: 0, widen: 1 }, light: { bias: 0, widen: 1 } };
     this.toss = new Float64Array(3); // the float's spot now (m from the Play style's: racket side, up, forward)
     this._spots = new Float64Array(COACH.toss.n * 3); // where your last serve swings went (the same frame)
     this._sortT = new Float64Array(COACH.toss.n);
@@ -272,6 +304,11 @@ export class Coach {
     this._autoN = 0;
     this.edge = 0; // (round 9) see the header
     this._edgeN = 0;
+    this.relief = 0; // (feel pass) see the header
+    this._reliefN = 0;
+    this.aim = 0;
+    this._nIn = 0;
+    this._iIn = 0;
     this.toss.fill(0);
     this._nSpot = 0;
     this._iSpot = 0;
@@ -294,6 +331,42 @@ export class Coach {
     if (this.edge === 0) return;
     this.edge = 0;
     this.version++;
+  }
+
+  // (feel pass) Another opponent, a tournament: the relief starts again from nothing.
+  reliefReset() {
+    this._reliefN = 0;
+    this.relief = 0;
+  }
+
+  // (feel pass) After a point (notePoint counted it): R = COACH.relief's [from, span] for this Play style and
+  // opponent, or null (none); returns: only as far as your return rate is low too.
+  reliefStep(R, returns) {
+    const L = COACH.relief;
+    this._reliefN++;
+    let k = 0;
+    const n = Math.min(this._reliefN, this._nPt, L.n);
+    if (R && n >= L.min) {
+      let won = 0;
+      for (let i = 1; i <= n; i++) won += this._pw[(this._iPt - i + COACH.points) % COACH.points];
+      k = clamp((R[0] - won / n) / R[1], 0, 1);
+      if (returns) k *= clamp((L.ret[0] - this.contactRate) / (L.ret[0] - L.ret[1]), 0, 1);
+    }
+    this.relief = clamp(k, this.relief - L.rate, this.relief + L.rate);
+  }
+
+  // (feel pass) One of your rally balls: did it land in? (Light's aim help follows it: aimLight)
+  noteIn(ok) {
+    const A = COACH.aim;
+    this._in[this._iIn] = ok ? 1 : 0;
+    this._iIn = (this._iIn + 1) % A.n;
+    if (this._nIn < A.n) this._nIn++;
+    if (this._nIn < A.min) return;
+    let h = 0;
+    for (let i = 0; i < this._nIn; i++) h += this._in[i];
+    const a = clamp(clamp((A.from - h / this._nIn) / A.span, 0, 1), this.aim - A.rate, this.aim + A.rate);
+    if (a !== this.aim) this.version++;
+    this.aim = a;
   }
 
   // A match (or practice session) starts: the edge back to 0, its window restarted.
@@ -319,6 +392,7 @@ export class Coach {
 
   _neutral() {
     for (const k of COACH_STYLES) this.memory[k] = k === 'easy' ? { bias: 0, widen: 1, toss: [0, 0, 0] } : { bias: 0, widen: 1 };
+    this.memory.light = { bias: 0, widen: 1 };
   }
 
   // The Play style changed: keep what was learned for the old one, start the new one from its memory.
@@ -431,10 +505,11 @@ export class Coach {
       if (hit) this._ptHits++;
     }
     this._sinceWiden++;
+    if (this.beginner && this.style !== 'easy') this.version++; // (_startZone)
     if (this._nBall < C.minBalls) return;
     const rate = this.contactRate;
     // the zone: out a step at a time while the rate is low, back a step after easeBalls good balls in a row
-    const W = this.style === 'full' ? C.full : C;
+    const W = this.style === 'full' ? C.full : this.style === 'light' ? C.light : C;
     if (rate < W.widenBelow) {
       this._goodRun = 0;
       if (this.widen < W.maxWiden - 1e-9 && this._sinceWiden >= C.widenEvery) {
@@ -479,6 +554,32 @@ export class Coach {
     this._iPull = (this._iPull + 1) % G.n;
     if (this._nPull < G.n) this._nPull++;
     if (this.tight > 0) this.version++;
+  }
+
+  // (feel pass) Against the Beginner on Assisted and Light the zone starts grown (COACH.start): a short match was over
+  // before it had. It is the Play style's own once you have met nearly every one of `n` balls; for a
+  // struggler `widen` has taken over by then.
+  _startZone() {
+    if (!this.beginner) return 1;
+    const S = COACH.start;
+    if (this.returning) return this.style === 'easy' ? 1 : S.serve;
+    const z = this.style === 'full' ? S.full : this.style === 'light' ? S.light : 1;
+    return this._nBall >= S.n && this.contactRate >= S.contact ? 1 : z;
+  }
+
+  // (game.js) The ball coming is a serve: against the Beginner the return has the whole zone (one swing in four at
+  // its slow serve missed on Assisted).
+  setReturning(on) {
+    if (this.returning === on) return;
+    this.returning = on;
+    if (this.beginner) this.version++;
+  }
+
+  // (game.js) The opponent is the Beginner (_startZone).
+  setBeginner(on) {
+    if (this.beginner === !!on) return;
+    this.beginner = !!on;
+    this.version++;
   }
 
   // The least the pull's limit may come in to now.
@@ -735,7 +836,7 @@ export class Coach {
     if (this._contactBase === base && this._contactVer === this.version) return this._contact;
     const c = this._contact;
     Object.assign(c, base);
-    const w = this.widen;
+    const w = Math.max(this.widen, this._startZone());
     c.headR = base.headR * w;
     c.handR = base.handR * w;
     c.armR = base.armR * w;
@@ -748,9 +849,11 @@ export class Coach {
       c.ballScale = base.ballScale * w;
       c.grow = base.grow * w;
       c.growAcross = base.growAcross * w;
-      c.lookBack = (base.lookBack || 0) + Math.max(0, this.shift);
-      c.lookAhead = (base.lookAhead || 0) + Math.max(0, -this.shift);
-      c.maxJump = (base.maxJump || 0) + 6 * Math.abs(this.shift);
+      // (feel pass: the timing window and the longest jump grow too: a swing 60 ms off is what misses, not the ball's size)
+      c.lookBack = (base.lookBack || 0) * w + Math.max(0, this.shift);
+      c.lookAhead = (base.lookAhead || 0) * w + Math.max(0, -this.shift);
+      c.maxJump = (base.maxJump || 0) * Math.min(w, 2.5) + 6 * Math.abs(this.shift);
+      if (base.plane > 0) c.plane = base.plane * w;
     }
     this._contactBase = base;
     this._contactVer = this.version;
@@ -774,6 +877,23 @@ export class Coach {
     this._aimCfg.aim = a;
     this._aimBase = base;
     this._aimEdge = e;
+    return this._aimCfg;
+  }
+
+  // (feel pass) Light's table with the coach's aim help: base itself while it is 0 (aim: see the header).
+  aimLight(base) {
+    if (!(this.aim > 0) || !base || !base.aim) return base;
+    if (this._aimBase === base && this._aimEdge === -2 - this.aim) return this._aimCfg;
+    const A = COACH.aim;
+    const k = this.aim;
+    const a = Object.assign(this._aim, base.aim);
+    a.strength = base.aim.strength + (A.strength - base.aim.strength) * k;
+    a.wild = base.aim.wild + (A.wild - base.aim.wild) * k;
+    a.check = base.aim.check + (A.check - base.aim.check) * k;
+    Object.assign(this._aimCfg, base);
+    this._aimCfg.aim = a;
+    this._aimBase = base;
+    this._aimEdge = -2 - k;
     return this._aimCfg;
   }
 

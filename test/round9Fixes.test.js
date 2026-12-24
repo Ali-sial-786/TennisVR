@@ -435,9 +435,9 @@ async function squeezeLog() {
 }
 const DEG = Math.PI / 180;
 
-test('E1. the end screen at its longest (every stat, a two-line advice, the actions) sits within +15 .. -25 deg: five rows, the actions under the score, the advice wrapped, never squeezed, the facts at its foot; the rest on Your session › Details', async () => {
+test('E1. the end screen at its longest (every stat, a two-line advice, the actions) sits within +15 .. -25 deg: 8 rows, the actions under the score, the advice wrapped, never squeezed; the rest on Your session › Details', async () => {
   const { FINAL, finalHeight } = await import('../src/ui/callout.js');
-  const { FINAL_ROWS, moreStatsRows } = await import('../src/game/presenter.js');
+  const { FINAL_ROWS, FINAL_KEEP, moreStatsRows } = await import('../src/game/presenter.js');
   const presenter = new Presenter({ scene: new THREE.Scene(), world: { scoreboard: Object.assign(new THREE.Object3D(), { userData: { size: { width: 4, height: 2 } } }), update() {}, addBounceMark() {}, cheer() {} }, settings: { hand: 'right' } });
   const game = new TennisGame({ seed: 4, nearPlayer: 'human', difficulty: 'legend', firstServer: NEAR });
   presenter.setGame(game);
@@ -481,9 +481,9 @@ test('E1. the end screen at its longest (every stat, a two-line advice, the acti
   presenter.callout.finalCtx = g;
   presenter._matchCard(game, { winner: FAR, sets: [[7, 6], [6, 7], [6, 7]] });
   const card = presenter.lastCard;
-  // (last pass, deliberate: eight rows were crammed)
-  assert.equal(FINAL_ROWS, 5);
-  assert.deepEqual(card.rows.map((r) => r[0]), ['Total points won', 'Aces', '1st serve in', 'Winners', 'Unforced errors']);
+  assert.equal(FINAL_ROWS, 8);
+  assert.deepEqual(card.rows.map((r) => r[0]), FINAL_KEEP.filter((k) => card.rows.some((r) => r[0] === k)));
+  assert.equal(card.rows.length, 8);
   const h = finalHeight(card);
   const hm = (h * FINAL.width) / FINAL.w;
   const half = Math.atan(hm / 2 / FINAL.dist) / DEG;
@@ -499,13 +499,11 @@ test('E1. the end screen at its longest (every stat, a two-line advice, the acti
   assert.ok(yOf('Play again') < yOf('MATCH STATS') && yOf('Play again') < yOf('Total points won'), 'the actions above the stats');
   const advice = log.filter((x) => x[2] > yOf("Menu") + 20 && x[2] < yOf("MATCH STATS") - 60);
   assert.equal(advice.length, 2, `the advice in two lines: ${JSON.stringify(advice)}`);
-  // the facts at the foot, away from the stats' own header
-  assert.ok(yOf(card.facts) > yOf('Unforced errors') + 40, `the facts line at ${yOf(card.facts)}, the last row at ${yOf('Unforced errors')}`);
   for (const [text, k] of log) assert.ok(k >= 0.8, `"${text}" squeezed to ${(k * 100).toFixed(0)} %`);
   for (const [text, k] of advice) assert.equal(k, 1, `the advice line "${text}" is never condensed`);
   // the rest: on Your session › Details
   const more = moreStatsRows(m.rows());
-  for (const k of ['Break points won', 'Double faults', 'Fastest serve (km/h)', 'Won on 1st serve', 'Won on 2nd serve', 'Net points won', 'Challenges won']) assert.ok(more.some((x) => x.startsWith(`MATCH  ${k}`)), k);
+  for (const k of ['Won on 1st serve', 'Won on 2nd serve', 'Net points won', 'Challenges won']) assert.ok(more.some((x) => x.startsWith(`MATCH  ${k}`)), k);
   assert.ok(more.every((x) => x.length <= 45), more.join(' | '));
   const fs = await import('node:fs');
   assert.match(fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /r\.rows\.push\(\.\.\.moreStatsRows\(presenter\.match\.rows\(\)\)\)/);

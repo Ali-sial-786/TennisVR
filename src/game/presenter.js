@@ -2351,10 +2351,11 @@ export class Presenter {
 
 const capitalise = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1).toLowerCase();
 
-// The end screen's stat rows (last pass: five at most, callout.js FINAL): the
-// first five a match has of FINAL_KEEP, in the match's own order; the rest are
-// on Your session › Details (moreStatsRows, main.js sessionReport).
-export const FINAL_ROWS = 5;
+// The end screen's stat rows (round 9 final pass: at most 8, the card
+// within +15 .. -25 deg, callout.js FINAL): the most meaningful, in this
+// order; the rest (won on 1st / 2nd serve, net points, challenges) are on
+// Your session › Details (moreStatsRows, main.js sessionReport).
+export const FINAL_ROWS = 8;
 // (round 9 final) the set break's rows: four at most (the card's top edge stays under -6 deg, its bottom over -27)
 export const SET_BREAK_KEEP = Object.freeze(['1st serve in', 'Winners', 'Unforced errors', 'Break points won', 'Aces']);
 export function setBreakRows(rows) {
@@ -2365,13 +2366,13 @@ export function setBreakRows(rows) {
   }
   return out;
 }
-export const FINAL_KEEP = Object.freeze(['Total points won', 'Winners', 'Unforced errors', 'Aces', '1st serve in', 'Break points won', 'Double faults', 'Fastest serve (km/h)']);
+export const FINAL_KEEP = Object.freeze(['Total points won', 'Aces', 'Double faults', '1st serve in', 'Winners', 'Unforced errors', 'Break points won', 'Fastest serve (km/h)']);
 function finalRows(rows) {
-  const keep = FINAL_KEEP.filter((k) => rows.some((r) => r[0] === k)).slice(0, FINAL_ROWS);
-  return rows.filter((r) => keep.includes(r[0]));
+  const out = rows.filter((r) => FINAL_KEEP.includes(r[0]));
+  return out.length <= FINAL_ROWS ? out : out.slice(0, FINAL_ROWS);
 }
-// The match's rows the end screen leaves out, as report lines ("MATCH  Won on 1st serve 62 %–48 %")
+// The match's rows the end screen leaves out, as report lines ("MATCH  Won on 1st serve 62 %–48 %"); the last
+// two of its own as well, which make room for the coach's advice there (callout.js finalLayout)
 export function moreStatsRows(rows) {
-  const shown = finalRows(rows);
-  return rows.filter((r) => !shown.includes(r)).map((r) => `MATCH  ${r[0]} ${r[1]}–${r[2]}`);
+  return rows.filter((r) => !FINAL_KEEP.slice(0, FINAL_ROWS - 2).includes(r[0])).map((r) => `MATCH  ${r[0]} ${r[1]}–${r[2]}`);
 }

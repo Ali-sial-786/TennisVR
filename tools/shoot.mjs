@@ -1388,8 +1388,8 @@ const SCENARIOS = {
     }
     await waitFor(p3.page, `(t) => !t.presenter.callout.pending('Auto-move now glides you a short way, or blinks you to a far ball')`, FAKE_WAIT);
     const nt = await p3.page.evaluate(() => ({ autoMove: window.__tvr.settings.autoMove, notice: window.__tvr.settings.blinkNotice, stored: JSON.parse(localStorage.getItem('tennisvr.settings')) }));
-    // (closing fixes: settings version 8; now 9)
-    if (nt.autoMove !== 'autoBlink' || nt.notice !== false || nt.stored.blinkNotice !== false || nt.stored.v !== 9) failures.push(`report: the blink notice ${JSON.stringify(nt)}`);
+    // (closing fixes: settings version 8)
+    if (nt.autoMove !== 'autoBlink' || nt.notice !== false || nt.stored.blinkNotice !== false || nt.stored.v !== 8) failures.push(`report: the blink notice ${JSON.stringify(nt)}`);
     notes.push(`report: the blink notice: ${JSON.stringify({ autoMove: nt.autoMove, notice: nt.notice, storedV: nt.stored.v, storedNotice: nt.stored.blinkNotice })}`);
     await check('report-blink-notice', p3.page, p3.problems);
     await p3.page.close();

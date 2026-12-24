@@ -116,20 +116,6 @@ function windscreenTexture(quality) {
     g.fillStyle = gr;
     g.fillRect(x - w, 0, 2 * w, N);
   }
-  // (last pass) and seven broad ones: a valley in shade with its lit ridge beside it, away from the seam
-  for (let k = 0; k < 7; k++) {
-    const w = (0.09 + rng() * 0.09) * ppm;
-    const x = ((k + 0.35 + rng() * 0.4) / 7) * (N - 4 * w) + 2 * w;
-    const a = 0.09 + rng() * 0.07;
-    for (const [dx, ink, share] of [[0, '0,0,0', 1], [1.15 * w, '255,255,255', 0.6]]) {
-      const gr = g.createLinearGradient(x + dx - w, 0, x + dx + w, 0);
-      gr.addColorStop(0, `rgba(${ink},0)`);
-      gr.addColorStop(0.5, `rgba(${ink},${(a * share).toFixed(3)})`);
-      gr.addColorStop(1, `rgba(${ink},0)`);
-      g.fillStyle = gr;
-      g.fillRect(x + dx - w, 0, 2 * w, N);
-    }
-  }
   // panel seam (vertical, at the tile edge) with stitching
   g.fillStyle = 'rgba(0,0,0,0.28)';
   g.fillRect(0, 0, Math.max(2, 0.012 * ppm), N);
@@ -226,9 +212,6 @@ export const WALL_LIGHT = Object.freeze({
   golden: { fabric: [19, 2.6, 15, 1.25], letter: [8, 1, 8, 1], board: [6.5, 1.1, 6.5, 1], ink: [1.1, 0.96, 0.7], dye: [1.4, 1.02, 0.66], warm: true, pure: 0.9 },
   night: { fabric: [8, 5.4, 7, 1.05], letter: [3, 2.4, 3, 1], board: [3, 2.4, 3, 1], ink: [1, 1, 0.97], dye: [1.15, 1.02, 0.84], pure: 0.35 },
 });
-// (Last pass) the walls beside and behind you up their height: x low at the foot .. top at the top, and the
-// court's own colour thrown up at the foot, `bounce` of the light there, down to 1/e in `reach` m
-export const WALL_RISE = Object.freeze({ low: 0.8, top: 1.07, bounce: 0.75, reach: 0.75 });
 const SUN_INK = [0.85, 1.0, 1.42]; // by day the left wall's lettering is in the warm sun: white to an adapted eye
 export const WALL_FADE = Object.freeze({ from: 0, to: -WALL.z, end: 0.25, cuts: [0, -4.5, -9, -13.5] });
 const wallFade = (z) => {
@@ -403,19 +386,13 @@ function createWindscreens(quality, atlas) {
     const rich = L.warm && base[1] > base[2] ? [0, 1, 2].map((c) => Math.pow(base[c] / Math.max(1e-4, bl), 0.3)) : [1, 1, 1]; // (golden hour's red bounce greyed the greens; navy holds)
     const seen = (h) => 0.2126 * base[0] * amb[0] * h[0] + 0.7152 * base[1] * amb[1] * h[1] + 0.0722 * base[2] * amb[2] * h[2];
     const keep = seen([1, 1, 1]) / Math.max(1e-6, seen(hold));
-    const gl = ground ? Math.max(1e-3, 0.2126 * ground.r + 0.7152 * ground.g + 0.0722 * ground.b) : 1;
-    const court = ground ? [ground.r / gl, ground.g / gl, ground.b / gl] : [1, 1, 1];
-    const R = WALL_RISE;
     for (let i = 0; i < ao0.length; i += 3) {
       const side = lit[i];
       const f = lit[i + 2];
       const board = lit[i + 1] === 1;
-      const y = pos[i + 1];
-      const rise = side === 3 ? 1 : R.low + ((R.top - R.low) * y) / H;
-      const foot = side === 3 ? 0 : R.bounce * Math.exp(-y / R.reach) * f;
       for (let c = 0; c < 3; c++) {
         const ink = side === 1 && L.warm ? 1 : ((L.ink[c] * lum) / Math.max(1e-3, amb[c])) * (side === 1 && time === 'day' ? SUN_INK[c] : 1); // (golden hour's left wall faces the sun: warm already)
-        const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]) * (rise + foot * court[c]);
+        const k = board ? L.board[side] * ink : (1 + (L.fabric[side] - 1) * f) * (side === 3 || (side === 1 && L.warm) ? hold[c] * keep : L.dye[c] * rich[c]);
         C[i + c] = ao0[i + c] * k;
         // (light lettering keeps its own light, whatever the fabric's: the lift is for the dark dye)
         T[i + c] = tint0[i + c] > 0 && !board ? (tint0[i + c] * L.letter[side] * ink) / k : tint0[i + c];

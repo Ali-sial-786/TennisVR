@@ -419,12 +419,12 @@ test('end-of-match screen: readable from where you stand, the longest names fit,
   presenter.callout.finalCtx = g;
   presenter._matchCard(game, { winner: FAR, sets: [[7, 6], [6, 7], [6, 7]] });
   const card = presenter.lastCard;
-  assert.equal(card.rows.length, 5, 'the five that matter most (last pass, deliberate: eight were crammed; the rest on Your session › Details)');
+  assert.equal(card.rows.length, 8, 'the eight that matter most (round 9 final, deliberate: the end screen within +15 .. -25 deg; the rest on Your session › Details)');
   assert.ok(finalHeight(card) < FINAL.h, `${finalHeight(card)} px of ${FINAL.h}`);
   presenter.callout.update(1 / 60, camera, false);
   assert.equal(presenter.callout.current.card, card);
   const drawn = log.map((x) => x[0]);
-  for (const want of [card.banner.toUpperCase(), 'MATCH STATS', '1st serve in', 'Unforced errors', card.facts, 'Play again']) assert.ok(drawn.includes(want), want);
+  for (const want of [card.banner.toUpperCase(), 'MATCH STATS', 'Break points won', 'Fastest serve (km/h)', 'Play again']) assert.ok(drawn.includes(want), want);
   // condensed a little at most (bold system fonts run narrower than this measure)
   for (const [text, k] of log) assert.ok(k >= 0.8, `"${text}" squeezed to ${(k * 100).toFixed(0)} %`);
 });

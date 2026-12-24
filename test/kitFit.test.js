@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { bodyPoses } from './helpers/bodyPoses.js';
 import { garment, skinned, worstOutside } from './helpers/clothFit.js';
 import { BONE, DIM } from '../src/character/skeleton.js';
+import { SLEEVE_BONE } from '../src/character/sleeveMesh.js';
 import { buildBody } from '../src/character/bodyMesh.js';
 import { CAST, castKit } from '../src/character/cast.js';
 
@@ -129,6 +130,58 @@ test('the shirt hangs over the shorts and the skirt of the whole cast in match p
       assert.ok(out[0][0] < 0.005, `${name}, ${p.label}: ${(out[0][0] * 1000).toFixed(1)} mm`);
     }
     assert.ok(bad <= 6, `${name}: ${bad} poses`);
+  }
+});
+
+// (last pass: with the tossing arm up a dark sliver of the bare arm stood out of the shirt by the neck, and
+// its biceps out of the hem. The sleeve comes up to 3.7 cm down the arm there, as the shoulder blade rises)
+test('the sleeves cover the bare arm in every pose with an arm up: serve, smash, on the run', () => {
+  const el = (p, b, i) => p.m[b].elements[i];
+  // (the upper arm's direction along the chest's own up)
+  const lift = (p, b) => [0, 1, 2].reduce((s, i) => s + el(p, b, 4 + i) * el(p, BONE.chest, 4 + i), 0);
+  for (const [bone, full] of [[BONE.upperArmHit, SLEEVE_BONE.hitFull], [BONE.upperArmOff, SLEEVE_BONE.offFull]]) {
+    const up = all.filter((p) => lift(p, bone) > 0.2);
+    assert.ok(up.length > 60, `${up.length} poses with the arm up`);
+    const poses = [...spread(up, 24), ...spread(up.filter((p) => lift(p, bone) > 0.6), 12)];
+    let most = 0;
+    for (const name of shapes(NAMES)) {
+      const body = bodies.get(name);
+      const { P, torso } = parts(body);
+      const SI = body.geometry.attributes.skinIndex;
+      const has = (b) => b >= full - 1 && b <= full;
+      const own = (v) => has(SI.getX(v)) || has(SI.getY(v));
+      // (out of the shirt: out of the sleeve and of the trunk both)
+      const S = garment(body, own);
+      const T = garment(body, (v) => v >= torso[0] && v < torso[1] && P.getY(v) > 1.25 * k);
+      assert.ok(S.tri.length > 800 && T.tri.length > 800, `the cloth: ${S.tri.length} ${T.tri.length}`);
+      // the arm's surface from its hidden end to where the hem can be, every centimetre
+      const I = body.geometry.index.array;
+      const list = [];
+      const at = (v) => (list.includes(v) ? list.indexOf(v) : list.push(v) - 1);
+      const pts = [];
+      for (let t = 0; t < I.length; t += 3)
+        for (let e = 0; e < 3; e++) {
+          const [a, b] = [I[t + e], I[t + ((e + 1) % 3)]];
+          if (SI.getX(a) !== bone || SI.getX(b) !== bone || P.getY(b) - P.getY(a) < 1e-4) continue;
+          for (let y = 0.07; y < 0.165; y += 0.01) if (P.getY(a) <= y && P.getY(b) > y) pts.push([at(a), at(b), (y - P.getY(a)) / (P.getY(b) - P.getY(a)), y]);
+        }
+      assert.ok(pts.length > 60, `${pts.length} points`);
+      for (const p of poses) {
+        // how far the sleeve has come down the arm
+        const slide = [0, 1, 2].reduce((s, i) => s + (el(p, full, 12 + i) - el(p, bone, 12 + i)) * el(p, bone, 4 + i), 0);
+        most = Math.max(most, slide);
+        const q = skinned(body, list, p);
+        const xyz = [];
+        for (const [a, b, u, y] of pts) if (y - slide < 0.118 * k) for (let c = 0; c < 3; c++) xyz.push(q[a * 3 + c] * (1 - u) + q[b * 3 + c] * u);
+        let out = worstOutside(S, skinned(body, S.list, p), xyz, 0.001);
+        if (out.length) {
+          const bare = new Set(worstOutside(T, skinned(body, T.list, p), xyz, 0.001).map((o) => o[1]));
+          out = out.filter((o) => bare.has(o[1]));
+        }
+        assert.equal(out.length, 0, `${name}, ${p.label}: ${out.length} points, ${((out[0]?.[0] || 0) * 1000).toFixed(1)} mm out of the sleeve`);
+      }
+    }
+    assert.ok(most > 0.02 && most < 0.045, `the sleeve comes ${(most * 1000).toFixed(0)} mm down the arm`);
   }
 });
 

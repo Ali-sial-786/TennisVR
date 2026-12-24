@@ -353,17 +353,20 @@ function arm(B, side, colors, trunk) {
   const sl = sleeve(B, side, colors);
   weldShoulder(B, side, trunk, sl);
   B.m = MAT.skin;
-  // (it starts 7.5 cm down, hidden in the sleeve: nothing at the joint itself,
-  // which moves in and forward with the shoulder blade, sleeveMesh GIRDLE)
+  // (it starts 10 cm down, hidden in the sleeve: nothing at the joint itself,
+  // which moves in and forward with the shoulder blade, sleeveMesh GIRDLE. The
+  // sleeve comes up to 3.7 cm down the arm with it, a raised arm's most: from
+  // 7.5 cm the arm's end stood out of the shoulder there as a dark sliver, and
+  // the biceps, already full at 15 cm, out of the hem)
   // (last character pass: the deltoid's end, the biceps and the narrow above
   // the elbow drawn apart: it was one tube)
   const el = R(0.0375);
   const armRings = [
-    [S(0.072), 0, 0, 0],
-    [S(0.075), R(0.036), R(0.036), 0],
-    [S(0.13), R(0.0448), R(0.0458), S(0.001)],
-    [S(0.155), R(0.0448), R(0.0495), S(0.0035)],
-    [S(0.185), R(0.0446), R(0.0518), S(0.005)],
+    [S(0.102), 0, 0, 0],
+    [S(0.105), R(0.0425), R(0.0425), 0],
+    [S(0.13), R(0.0442), R(0.0448), S(0.0005)],
+    [S(0.16), R(0.0448), R(0.0464), S(0.0015)],
+    [S(0.187), R(0.0446), R(0.0516), S(0.005)],
     [S(0.215), R(0.0424), R(0.0482), S(0.0035)],
     [S(0.245), R(0.0394), R(0.0418), S(0.001)],
     [S(0.275), R(0.0378), R(0.0375), 0],

@@ -710,12 +710,12 @@ export const CARD_GRID = Object.freeze({ x: 24, colA: 372, colB: 488, rowY: 122,
 export const COMPARE = Object.freeze({ headY: 100, rowY: 136, rowH: 46, label: 24, value: 26, name: 22, bar: 5, barMax: 150 });
 // Round 9 final pass (review): the end screen was up to 49 deg tall (+18.5
 // to -30.5 deg: eleven rows, then the advice and the actions under them,
-// below a comfortable -25 deg). Now at most `maxRows` stat rows (presenter.js
-// FINAL_ROWS: the rest on Your session › Details), the actions directly
-// under the score, the advice under them (wrapped to two lines, never
-// condensed), then the facts and the stats: at its longest (8 rows, advice,
-// two rows of actions) <= `maxH` px, 40 deg, centred `dropDeg` below the
-// eyes: +15 .. -25 deg.
+// below a comfortable -25 deg). Now five stat rows (presenter.js FINAL_ROWS:
+// the rest on Your session › Details), the actions directly under the score,
+// the advice under them (wrapped to two lines, never condensed), then the
+// stats and, at the foot, the facts line: at its longest (advice, two rows
+// of actions) <= `maxH` px, 40 deg, centred `dropDeg` below the eyes:
+// +15 .. -25 deg.
 export const FINAL = Object.freeze({
   w: 1024,
   h: 1408, // the canvas (round 8: room for the bigger actions under eleven stat rows; round 9: and the 45 px rows); the mesh shows the drawn part
@@ -723,18 +723,19 @@ export const FINAL = Object.freeze({
   dist: 1.9, // m from the head
   dropDeg: 5, // its centre below eye level (final pass: was 6)
   maxH: 1088, // px: 2 x atan(maxH x width / w / 2 / dist) = 40 deg (final pass)
-  // (fourth audit: the numbers stood against the top of their rows, the facts on their rule and the kicker
-  // on the title. Everything keeps 10 px or more of air: a row is 62 px at least, and where eight of them
-  // and the advice do not fit under maxH the last two go, to Your session › Details with the rest)
-  maxRows: 8,
-  minRows: 6,
+  // (last pass: still crammed with eight rows. Five at most, `gap` px at least between the groups (score,
+  // actions, advice, stats, facts), up to `gapMax` where the card is short of maxH)
+  maxRows: 5,
+  gap: 16,
+  gapMax: 26,
   banner: 132,
   scoreRow: 58,
-  rowMax: 72, // (a short card's rows)
-  rowH: 62,
+  rowH: 66,
+  rowMax: 74, // (a card without the advice)
   adviceLine: 48, // (final pass) the advice's line, two at most
-  factsH: 58,
-  headH: 50,
+  factsH: 46,
+  headH: 58, // the rule over the stats and the names under it
+  foot: 20,
   // round 8: the actions and their key chips 46 px (1.25 deg), as the
   // tournament's (TOUR_FINAL). Round 9 (0.0272 deg a px): the names, the
   // facts line and the stats rows 45 px (1.22 deg), the kickers, the names
@@ -1011,30 +1012,31 @@ export function actionSlot(i, n, x0, width, rowH, gap = 20) {
   return [x0 + (i - 1) * (w + gap), rowH + ACTION_GAP, w];
 }
 
-// (final pass) top to bottom: the banner, the score, the actions, the
-// advice (two lines' room), the facts, the names over the stats, the rows
+// Top to bottom: the banner, the score, the actions, the advice (two lines' room), the names over the stats,
+// the stats, the facts. The groups stand `gap` px apart or more; what is left under maxH goes to the gaps, then the rows
 function finalLayout(card) {
   const F = FINAL;
-  const scoreY = F.banner + 10; // the first score row's top
   const acts = card.actions || [];
-  const actionsY = scoreY + 2 * F.scoreRow + 14;
-  let y = actionsY + (acts.length ? actionsBlockH(acts, card.tourLines ? TOUR_FINAL.actionsH : F.actionsH) + 8 : 0);
-  // (round 8 integration) card.advice: the coach's suggestion at match point: under the actions, two lines' room
+  const rows = Math.min((card.rows || []).length, F.maxRows);
+  const actsH = acts.length ? actionsBlockH(acts, card.tourLines ? TOUR_FINAL.actionsH : F.actionsH) : 0;
+  const adviceH = card.advice ? 2 * F.adviceLine : 0;
+  const factsH = card.facts ? F.factsH : 0;
+  const groups = 2 + !!actsH + !!adviceH + !!factsH; // each with a gap over it
+  const head = F.banner + 2 * F.scoreRow + actsH + adviceH + F.headH + factsH + F.foot;
+  const rowH = Math.max(F.rowH, Math.min(F.rowMax, Math.floor((F.maxH - head - groups * F.gapMax) / Math.max(1, rows))));
+  const solid = head + rows * rowH;
+  const gap = Math.max(F.gap, Math.min(F.gapMax, Math.floor((F.maxH - solid) / groups)));
+  const scoreY = F.banner + gap; // the first score row's top
+  const actionsY = scoreY + 2 * F.scoreRow + gap;
+  let y = actionsY + (actsH ? actsH + gap : 0);
   const adviceY = y + F.adviceLine / 2; // the first line's centre
-  if (card.advice) y += 2 * F.adviceLine + 4;
-  // the facts line's centre, its rule, the names over the stats: 11-12 px between each and the next. A card
-  // without facts (or a rule under nothing) starts at its rule
-  const factsY = y + 26;
-  const up = card.facts ? 0 : 42;
-  const ruleY = factsY + 32 - up;
-  const headY = y + F.factsH + F.headH / 2 + 2 - up;
-  const top = y + F.factsH + F.headH - up; // the first row's top
-  // the room left under maxH goes to the rows; none is under rowH: the last ones go first
-  const room = F.maxH - 12 - top;
-  const n = Math.min((card.rows || []).length, F.maxRows, Math.max(F.minRows, Math.floor(room / F.rowH)));
-  const rowH = Math.min(F.rowMax, Math.max(F.rowH, Math.floor(room / Math.max(1, n))));
-  const h = top + n * rowH + 12;
-  return { scoreY, factsY, ruleY, headY, rowsY: top + rowH / 2, rowH, rows: n, adviceY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
+  if (adviceH) y += adviceH + gap;
+  const ruleY = y;
+  const headY = y + 33; // the names' centre
+  const top = y + F.headH; // the first row's top
+  y = top + rows * rowH + (factsH ? gap : 0);
+  const factsY = y + F.factsH / 2;
+  return { scoreY, factsY, ruleY, headY, rowsY: top + rowH / 2, rowH, rows, gap, adviceY, actionsY, h: Math.min(F.h, Math.ceil(y + factsH + F.foot)) };
 }
 export const finalRowsDrawn = (card) => finalLayout(card).rows;
 // Text centred by its capitals: 'middle' centres the font's em box, whose capitals stand this much (x the
@@ -1131,11 +1133,11 @@ function paintFinal(g, card) {
       }
     }
   }
-  // facts: the longest rally, where, who
+  // facts, at the card's foot: the longest rally, where, who (a tournament's: what is next)
   g.textAlign = 'center';
   g.font = `${T ? 800 : 600} ${FS.facts}px ${FONT}`;
   g.fillStyle = T ? COLORS.ink : COLORS.muted;
-  if (card.facts) fitDraw(g, String(card.facts), Wf / 2, L.factsY, Wf - 120, 'center');
+  if (card.facts) fitDraw(g, String(card.facts), Wf / 2, L.factsY + CAP_MID * FS.facts, Wf - 120, 'center');
   g.fillStyle = COLORS.rule;
   g.fillRect(40, L.ruleY, Wf - 80, 2);
 

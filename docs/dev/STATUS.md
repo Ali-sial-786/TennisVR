@@ -2986,3 +2986,36 @@ standard error 1-2.4; tuning used 1-24, 31-35 and 41-64. The table is in the REA
   and 28 / 40. "All", "match", "set" and "thirty" were taken for other words. The chimes stay.
 - **Simulation's serve help** was already offered after three double faults; it waits for a quiet moment between points
   (1.6-33 s in four sessions), which is easily missed.
+
+## Clothes, people and light pass (fourth audit)
+
+- **Hems** (`src/character/hemBones.js`): six helper bones after the sleeves' work themselves out from the pelvis and the
+  thighs in their own `updateMatrix` (full swing without twist for the front, less for the back, the other leg's
+  side held up when one crosses). The skirt's front follows its thigh fully by mid-skirt; under it the thigh wears fitted shorts
+  of the skirt's cloth down to 7 cm above the hem, so no skin can show there. `Builder.vertex` throws on a fifth bone.
+- `test/kitFit.test.js` measures cloth against limb over 110 match poses and 110 extreme ones: 0 points of thigh over
+  2 mm out of a skirt in match play (before: every pose, up to 116 mm); shirt hems within 5 mm for the whole cast.
+- **Form**: muscles, folds, armpits, collarbones and the shade under a hem are vertex colours and a small warp
+  of the lathe; no texture, body with racket <= 15,965 triangles.
+- **People in the stands and officials**: shoulders 2-3 cm wider with a corner, necks a third shorter, heads 6-10 %
+  larger (`crowd.js` HEAD_DROP, HEAD_SIZE; `figures.js` NECK_DROP, HEAD_SCALE); no triangles added. A collar's ring must
+  stay outside the torso's top rings: they moved together.
+- **Court**: the sky's occlusion at the walls' feet reaches 1.8 m (`CONTACT`), the sun's sheen grows at a low view on the
+  hard court (`LOW_SHEEN`, no new fetch), unused paint is a little deeper. Cells of the shade grid that fetch the map:
+  874 (858) of 3,486.
+- **End screen**: 62 px rows at least, words centred by their capitals; with advice six rows, the other two on Details.
+
+## Last audit's faults: slice, session words, comfort
+
+- **A hard slice stays a slice** (`assist.js` HARD_SLICE, paceForSpin; `test/auditFixes.test.js`): past the knee's pace its
+  backspin may ease to -600 rpm over 3 m/s of swing, never above; what will not clear the net gives up pace, found by
+  halving. Easy went 73 km/h at -1200 rpm (8 m/s) to 96 at +222 (9 m/s); now 80 / -1200, 84 / -1000, 89 / -800. Largest
+  step 5.5 km/h a m/s on Easy (was 22), 4.6 on Assisted from 7 m/s (was 20). Topspin, flat, Light: identical.
+- Light's hard slices still step (up to ~17 km/h at 17-20 m/s, always backspin): its wild-swipe blend, not touched.
+- **A lob off a slice still leaves with topspin** (`shotMaker.js`): backspin there broke five seeded AI tests (approach,
+  drop shots on clay, rally length, two motion guarantees), so it was taken out again.
+- **Your session**: "Balls returned" (contacts; one met while carried counted twice before) and "Clean hits" (`hit.clean`).
+- **Auto-move "On (blink only)"** (`humanShell.js` blinkOnly): never a glide, no move when too late to blink; about 2.5
+  times the blinks of the default against Club, same results. Glides over 1.5 m/s have a light vignette (GLIDE_VIGNETTE).
+- **Your serve's ball** is drawn at most 12 cm on at the hit frame (FEEL.jumpServe, was 27), the flash on it, the bed's
+  glow on the strings. Murmur in a rally +4 dB (HUSH.level 0.4), still 16-20 dB under a hit.

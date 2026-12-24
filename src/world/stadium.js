@@ -263,9 +263,9 @@ function createWindscreens(quality, atlas) {
     tint.push(t, t, t);
   };
   // sky occlusion up the wall: dark in the corner with the court (contact),
-  // then the fabric sees more of the sky the higher it is (0.84 -> 1 over the
+  // then the fabric sees more of the sky the higher it is (0.76 -> 1 over the
   // screen), so a 3.2 m wall of one navy shades like a wall, not a flat card
-  const ao = (y) => (y <= 0 ? 0.5 : y < 0.35 ? 0.5 + 0.34 * (y / 0.35) : 0.84 + 0.16 * Math.min(1, (y - 0.35) / (H - 0.35)));
+  const ao = (y) => (y <= 0 ? 0.36 : y < 0.35 ? 0.36 + 0.4 * (y / 0.35) : 0.76 + 0.24 * Math.min(1, (y - 0.35) / (H - 0.35)));
   SIDES.forEach((s, si) => {
     const logos = screenLogos(si);
     const gap = tunnelGap(si);
@@ -431,9 +431,11 @@ function segments(s, row) {
 const SIGHT = { top: 0x30353c, aisle: 0x383d44, riser: 0x262a30, step: 0x2d3137, nosing: 0x5e5a44, seat: 0.42 };
 
 // ambient occlusion factor for stand surfaces: darker under the roof
-const standAO = (d) => 1 - 0.42 * underRoof(d);
+// (fourth audit: deeper at the back, under the stand above; the people there keep their light)
+const standAO = (d) => 1 - 0.52 * underRoof(d);
+const seatAO = (d) => 1 - 0.42 * underRoof(d);
 // and in the angle between a step and the riser behind it (baked in the vertices of both)
-const NOOK = 0.55;
+const NOOK = 0.46;
 const shade = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
 
 function addStands(b, seats, rng) {
@@ -511,7 +513,7 @@ function addStands(b, seats, rng) {
           const p = P(s, a + (rng() - 0.5) * 0.04, d0 + 0.4, y);
           const chest = P(s, a, d0 + 0.6, y + 1.0);
           const centre = 1 - Math.abs(a) / (s.H + d0); // 1 mid-stand, 0 corner
-          seats.push({ x: p.x, y: p.y, z: p.z, yaw, row: i, centre, long: s.long, side: si, section, along: a, sun: sunFactor(chest.x, chest.y, chest.z), ao: standAO(d0 + 0.5) * (!s.long && s.n[1] < 0 ? 0.6 : 1) });
+          seats.push({ x: p.x, y: p.y, z: p.z, yaw, row: i, centre, long: s.long, side: si, section, along: a, sun: sunFactor(chest.x, chest.y, chest.z), ao: seatAO(d0 + 0.5) * (!s.long && s.n[1] < 0 ? 0.6 : 1) });
         }
       });
     }
@@ -662,6 +664,7 @@ const SKYLINE_SIDE = Object.freeze({ sun: Object.freeze([1.22, 1.06, 0.86]), sha
 const mul = (c, k) => new THREE.Color(c.r * k[0], c.g * k[1], c.b * k[2]);
 function addSkyline(b) {
   const rng = makeRng(612);
+  const win = makeRng(613); // (the windows: a stream of their own)
   const flat = { sun: 1 };
   let az = -1.12;
   while (az < 0.95) {
@@ -694,18 +697,32 @@ function addSkyline(b) {
         const [p, q] = sg > 0 ? [bd / 2, -bd / 2] : [-bd / 2, bd / 2];
         b.quad(at(p, y0), at(q, y0), at(q, y1), at(p, y1), foot, wall, flat);
       }
-      // window bands on the front, close-set (a tower four times as far and as tall subtends the
-      // same: the fine floors are what say so), each in two or three runs, a few of them lit
+      // the floors on the front, close-set (a tower four times as far and as tall subtends the same: the
+      // fine floors are what say so). (Fourth audit: at night the runs of lit windows read as white
+      // stripes on plain boxes.) A floor is one band of glass a little darker than the wall, piers cross
+      // them into a grid, and people are in here and there: single windows, warm or cool, dim or
+      // bright, on the front and on the side you see
       const m = Math.min(0.5, bw * 0.08);
-      for (let y = Math.max(y0 + 0.7, 27); y < y1 - 1.1; y += 1.3) {
-        let u = -bw / 2 + m;
-        while (u < bw / 2 - m - 0.3) {
-          const u1 = Math.min(bw / 2 - m, u + bw * (0.3 + 0.4 * rng()));
-          const lit = rng() < 0.3;
-          face(u, u1, bd / 2 + 0.25, y, y + 0.7, lit ? shade(0x55504a, 0.7 + 0.5 * rng()) : shade(0x6f8093, tone), null, lit ? { sun: 2.02 } : flat);
-          u = u1;
+      const bays = Math.max(3, Math.round((bw - 2 * m) / 0.95));
+      const bay = (bw - 2 * m) / bays;
+      const glass = shade(0x78899b, tone);
+      const lamp = () => ({ c: shade([0x6b5636, 0x5e4d34, 0x4c4f52, 0x705a3c][Math.floor(win() * 4)], 0.35 + 0.9 * win() * win()), o: { sun: 2.02 } });
+      const y0w = Math.max(y0 + 0.7, 27);
+      for (let y = y0w; y < y1 - 1.1; y += 1.42) {
+        face(-bw / 2 + m, bw / 2 - m, bd / 2 + 0.2, y, y + 0.72, glass, null, flat);
+        for (let q = win() < 0.6 ? 1 : 0; q >= 0; q--) {
+          if (win() < 0.22) continue;
+          const l = lamp();
+          const k = Math.floor(win() * bays);
+          if (win() < 0.72) face(-bw / 2 + m + (k + 0.14) * bay, -bw / 2 + m + (k + 0.86) * bay, bd / 2 + 0.3, y + 0.08, y + 0.66, l.c, null, l.o);
+          else {
+            const z1 = bd / 2 - 0.5 - win() * Math.max(0.1, bd - 1.8);
+            const at = (lz, yy) => V3(x + (bw / 2 + 0.2) * co + lz * si, yy, z - (bw / 2 + 0.2) * si + lz * co);
+            b.quad(at(z1, y + 0.08), at(z1 - 0.75, y + 0.08), at(z1 - 0.75, y + 0.66), at(z1, y + 0.66), l.c, l.c, l.o);
+          }
         }
       }
+      if (y1 - y0w > 3) for (let q = 1; q < bays; q += bays > 6 ? 2 : 1) face(-bw / 2 + m + (q - 0.09) * bay, -bw / 2 + m + (q + 0.09) * bay, bd / 2 + 0.25, y0w - 0.3, y1 - 0.9, low, col, flat);
     };
     if (tall > 0.7) {
       const at = 0.72 + rng() * 0.18;

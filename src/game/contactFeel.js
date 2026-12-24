@@ -80,6 +80,7 @@ export const FEEL = Object.freeze({
   endT: [0.2, 0.08], // s: (audit pass: was 0.12 .. 0.05: the bend is spread over the last fifth of a second, not kinked into the last tenth)
   bed: [0.12, 0.09], // m: the hit frame draws the ball on the string bed within this of its centre (along the racket, across) ...
   jump: 0.27, // m: (audit pass: was 0.3) ... but never further than this from where its approach was taking it (no teleport: a wild miss turns short of the strings)
+  jumpServe: 0.12, // m: ... and your serve's ball, which you were staring at, no further than this (it is struck short of the strings, the flash on it)
   // round 7 fixes (docs/dev/reports/easy-mode.md "Round 7: contact feel", the review):
   // your own floating toss (and any ball moving slower than floatSpeed) is the ball you stare at while it hangs
   // still: its drawn offset is at most floatMax, only in the last floatT s, and it only grows (no out-back-out);
@@ -212,8 +213,8 @@ export class ContactFeel {
 
   // The hit frame: the strings' point (bedPoint, into strings: the flash and
   // the sound) and where the ball is drawn (into drawn): there, or at most
-  // FEEL.jump from where its approach was taking it.
-  hitPoints(matrix, face, strings, drawn) {
+  // FEEL.jump (your serve: FEEL.jumpServe) from where its approach was taking it.
+  hitPoints(matrix, face, strings, drawn, serve = false) {
     this.bedPoint(matrix, face, strings);
     drawn.copy(strings);
     if (drawn.y < BALL.radius) drawn.y = BALL.radius; // (never under the court: strings down at the court)
@@ -227,8 +228,9 @@ export class ContactFeel {
     const jy = strings.y - ey;
     const jz = strings.z - ez;
     const j = Math.sqrt(jx * jx + jy * jy + jz * jz);
-    if (j <= FEEL.jump) return;
-    const k = FEEL.jump / j;
+    const most = serve ? FEEL.jumpServe : FEEL.jump;
+    if (j <= most) return;
+    const k = most / j;
     drawn.x = ex + jx * k;
     drawn.y = ey + jy * k;
     drawn.z = ez + jz * k;

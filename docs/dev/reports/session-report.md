@@ -8,7 +8,7 @@ the main numbers in one line of a message.
 ## Where it is
 
 Round 8: the player reads a summary in words ("Your session": points won,
-serves in, the longest rally, the fastest serve, clean hits, the frame rate
+serves in, the longest rally, the fastest serve, balls returned, clean hits, the frame rate
 as Smooth / Some stutter / Stutters a lot, and the Try line); the rows
 below, the graphics line and the code are its **Details**, what support asks
 the owner to read out. Nothing was dropped: the rows, the code and its
@@ -43,7 +43,7 @@ Try: Swing earlier: as the ball turns green.
 | Row | From (`src/game/diag.js` keys) |
 | --- | --- |
 | SERVE | tosses = `toss.trigger` + `toss.grip` + `toss.racketHand` ("other hand"), `serve.hit`, `toss.unhit`, `toss.blocked` and its reason `toss.blockedWhy` |
-| RETURNS | hit = the `contact.*` counts (zone, block, touch, early, late, carried); missed by kind `miss.noSwing` / `slow` / `backward` (shown only when > 0) / `early` / `late` / `far`, with the medians of `miss.lateMs` / `miss.earlyMs` |
+| RETURNS | hit = the `contact.*` counts (zone, block, touch, early, late; `contact.carried` counts on top of one of them); missed by kind `miss.noSwing` / `slow` / `backward` (shown only when > 0) / `early` / `late` / `far`, with the medians of `miss.lateMs` / `miss.earlyMs` |
 | AUTO-MOVE | `automove.carries`, arrived % (`automove.arrived` / carries), the median carry (`automove.metres`), `automove.brakes`, `automove.stickCancel` |
 | PADS | `pad.left.profile` / `pad.right.profile` (inputSource.profiles[0], "meta-quest-" dropped), `pad.left.rest` / `pad.right.rest` (where the analog triggers rest), `track.regains` (tracking lost and back), `pad.hands` (bare-hand sources seen) |
 | FRAMES | `frame.hz` (frames / time, overlays excluded), `frame.late` (% of frames longer than 1.5x the headset's frame budget), `body.eye` (mean eye height above the local floor) and `body.floorFix` (the spawn's floor correction) |

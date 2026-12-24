@@ -594,15 +594,34 @@ function spinForPace(from, target, speed, top, most, minClear) {
   return top;
 }
 
-// The most pace (m/s, `speed` at most) with which a ball of that spin clears the net by minClear.
+// The most pace (m/s, `speed` at most) with which a ball of that spin clears the net by minClear. In steps of
+// 0.88, as solveAssisted slows one, then five halvings closer (so that a little more swing is a little more pace).
 function paceForSpin(from, target, speed, top, minClear) {
   let v = speed;
-  for (let k = 0; k < 8; k++, v *= 0.94) {
+  let over = 0; // the slowest pace that did not clear
+  for (let k = 0; k < 6; k++, v *= 0.88) {
     const r = solveShot({ from, target, speed: v, topspin: radPerSec(top), sidespin: 0, loft: 'low', fine: false });
-    if (r && r.netClearance >= minClear) return v;
+    if (!r) break; // (out of range already)
+    if (r.netClearance < minClear) {
+      over = v;
+      continue;
+    }
+    if (!(over > 0)) return v;
+    for (let i = 0; i < 5; i++) {
+      const m = 0.5 * (v + over);
+      const q = solveShot({ from, target, speed: m, topspin: radPerSec(top), sidespin: 0, loft: 'low', fine: false });
+      if (q && q.netClearance >= minClear) v = m;
+      else over = m;
+    }
+    return v;
   }
   return speed;
 }
+
+// A hard slice stays a slice: the least backspin (rpm) a swing past the knee's pace may leave on it, reached over
+// `over` m/s of swing past the knee. (It could rise to the flat ball's topspin at once: 73 km/h at -1200 rpm from
+// an 8 m/s swing on Easy, 96 km/h at +222 rpm from 9 m/s.)
+export const HARD_SLICE = Object.freeze({ least: -600, over: 3 });
 
 // (audit pass) Your own share of the shot on Easy: from the first match on, a
 // good contact (the ball met near the strings, `snap` m from them, a real
@@ -847,11 +866,12 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     top = spinForPace(from, _target, speed, top, A.knee.top, minClear);
   }
   else if (kn > 0 && !side && shot === 'ground' && !pass && top < 0) {
-    // a hard slice: driven, flatter the harder (a floating one only gets slower with the swing), a third of the knee's pace
+    // a hard slice: driven, flatter the harder (a floating one only gets slower with the swing), a third of the knee's
+    // pace; what its backspin will not carry over the net it gives up in pace (HARD_SLICE)
     speed = Math.min(speed, A.paceBase + A.paceGain * A.knee.from + 0.35 * (swingPace(A, hs) - A.paceBase - A.paceGain * A.knee.from));
-    top = spinForPace(from, _target, speed, top, A.flat, minClear);
-    speed = paceForSpin(from, _target, speed, top, minClear);
+    top = spinForPace(from, _target, speed, top, lerp(top, Math.max(top, HARD_SLICE.least), clamp01((hs - A.knee.from) / HARD_SLICE.over)), minClear);
   }
+  if (A.knee && shot === 'ground' && !pass && top < 0) speed = paceForSpin(from, _target, speed, top, minClear);
   if (pass === 2) top = NET_PLAY.lob.topspin;
   let sol = pass === 2 ? solveShotByClearance({ from, target: _target, clearance: NET_PLAY.lob.clearance, topspin: radPerSec(top), fine: false }) || solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, 0) : solveAssisted(from, _target, speed, radPerSec(top), minClear, maxClear, false, radPerSec(side));
   if (!sol && easy) {

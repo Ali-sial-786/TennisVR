@@ -90,6 +90,7 @@ export function sleeve(B, side, colors) {
       p.copy(c).addScaledVector(U, cu * ru * under * kr).addScaledVector(F, sf * rf * kr);
       // the armpit side in shade, a soft fold round the armhole
       let f = 1 - 0.24 * Math.max(0, -cu) * smoothstep(0.1, -0.01, s);
+      if (kind === 'shirt') f *= 1 - 0.13 * bell((s - 0.012) / 0.032) * Math.abs(sf) + 0.05 * bell((s - 0.06) / 0.05) * Math.max(0, sf);
       if (kind === 'shirt' && s > 0.05) f *= 1 - 0.05 * Math.max(0, -cu);
       col.copy(base).multiplyScalar(f);
       const b = w <= 0 ? [BONE.chest] : w < 0.5 ? [BONE.chest, bones[0]] : w < 1 ? [bones[0], bones[1]] : [bones[1]];

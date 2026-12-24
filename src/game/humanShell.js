@@ -280,6 +280,10 @@ export const AUTO_MOVE_HYBRID = Object.freeze({
   lean: Object.freeze({ min: 1.1, max: 2.0, side: 0.55, back: 0.6 }),
 });
 
+// The vignette's ceiling on any of those glides while it goes faster than `over` m/s (VIGNETTE_HOLD.cap is not drawn:
+// comfort.js VIGNETTE.minDraw; 0.35 shades the view from 55 deg out); near the ball and in your swing it stays held (vignetteCap).
+export const GLIDE_VIGNETTE = Object.freeze({ over: 1.5, light: 0.35 });
+
 // (closing pass, docs/dev/reports/playability.md "Closing pass: the ladder")
 // Auto-move's blink against Club and up: it moves you at most `extra` m plus
 // `speed` m/s x the time the ball leaves (less `lead` s), measured from the
@@ -406,6 +410,7 @@ export class HumanShell {
     this._legsOwn = { v: 0, m: 0, top: 0, back: 0, hitAt: -9.5, shots: -1, seen: false };
     this._ownPart = 0; // m of the last _overReach left to your own legs
     this.blinkGlide = AUTO_MOVE_HYBRID.glideMax; // (closing pass) the blink style glides moves up to this (m); 0: always a blink
+    this.blinkOnly = false; // every move a blink, or none (settings autoMove 'blinkOnly')
     this._setAutoMove(settings.autoMove, settings.autoMoveStyle);
     this.autoSide = 1; // Auto-move puts the ball to your forehand (+1) or backhand (-1: the warm-up's backhand step)
     this.backhand = settings.backhand === 'two' || settings.backhand === 'one' ? settings.backhand : 'auto';
@@ -704,7 +709,12 @@ export class HumanShell {
   _setAutoMove(v, style) {
     if (v !== undefined) {
       this.autoMove = v === 'on' || v === 'onBlink' ? 'on' : v === 'off' ? 'off' : 'auto';
-      this.autoMoveStyle = v === 'autoBlink' || v === 'onBlink' ? 'blink' : 'glide';
+      this.autoMoveStyle = v === 'autoBlink' || v === 'onBlink' || v === 'blinkOnly' ? 'blink' : 'glide';
+      // 'blinkOnly' (comfort): never a glide, neither a short one nor a late one
+      if (this.blinkOnly !== (v === 'blinkOnly')) {
+        this.blinkOnly = v === 'blinkOnly';
+        this.blinkGlide = this.blinkOnly ? 0 : AUTO_MOVE_HYBRID.glideMax;
+      }
     }
     if (style !== undefined) this.autoMoveStyle = style === 'blink' ? 'blink' : 'glide';
   }
@@ -1078,7 +1088,7 @@ export class HumanShell {
     let over = 0;
     const dist0 = d;
     const strong = game.difficulty && game.difficulty !== 'rookie';
-    const easyR = hybrid && strong ? this._easyReach(game) : null;
+    const easyR = (hybrid || this.blinkOnly) && strong ? this._easyReach(game) : null;
     if (easyR) {
       // (the contest pass) on Easy in a match a person's run from where you really are, however you are moved
       over = this._overReach(game, h);
@@ -1107,7 +1117,7 @@ export class HumanShell {
     const lightOk = hybrid && d <= this.blinkGlide && sCurve(this._planChk, d, HY.speed, Math.max(1.5, HY.accel - wa), HY.jerk) <= lightAvail;
     // (audit pass) the longer glide (HY.long): the whole way, or a little short of it, in time
     // (EASY_REACH.rest: the point's blink is spent: the glide goes as far as it gets, just in time)
-    const spent = !!easyR && A.blinkPt === this._pointNo(game) && A.version - A.blinkVer < easyR.rest;
+    const spent = !!easyR && hybrid && A.blinkPt === this._pointNo(game) && A.version - A.blinkVer < easyR.rest;
     const longAvail = A.at - now - (spent ? LG.settleSpent : strong ? LG.settle : AUTO_MOVE.arriveEarly);
     // (what the plan aims at: set earlier for a slow ball)
     const setBy = strong ? 0 : A.at - now - LG.settleSlow;
@@ -1184,6 +1194,13 @@ export class HumanShell {
       if (!A.started) return;
       diag.count('automove.carries');
       this._startBlink(A.ux * bd, A.uz * bd, 'carry');
+      return;
+    }
+    if (this.blinkOnly) {
+      // too late for a blink (or nearly there): you stay
+      diag.count('automove.blinkWithheld');
+      A.d = 0;
+      A.started = false;
       return;
     }
     // (closing pass) the hybrid's short glide: slower and gentler, the vignette held low (autoLight)
@@ -1419,7 +1436,10 @@ export class HumanShell {
   // for a slow short one and the glide back, more the longer the glide (AUTO_MOVE_HYBRID.long.vignette)
   get autoVignette() {
     const A = this._auto;
-    return A.mode === 'carry' || A.mode === 'brake' || A.mode === 'recover' ? A.vig : 0;
+    if (!(A.mode === 'carry' || A.mode === 'brake' || A.mode === 'recover')) return 0;
+    // over GLIDE_VIGNETTE.over m/s never less than the light one (the short glide and the glide back had none)
+    if (A.vig > 0 && A.vig < GLIDE_VIGNETTE.light && this._drift.x * this._drift.x + this._drift.z * this._drift.z > GLIDE_VIGNETTE.over * GLIDE_VIGNETTE.over) return GLIDE_VIGNETTE.light;
+    return A.vig;
   }
 
   _blinkStep(game) {

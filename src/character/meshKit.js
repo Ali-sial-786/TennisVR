@@ -40,11 +40,12 @@ export class Builder {
     return this.pos.length / 3;
   }
   vertex(p, c, bones, weights) {
+    if (bones.length > 4) throw new Error('a vertex on more than four bones');
     this.pos.push(p.x, p.y, p.z);
     this.nrm.push(0, 0, 0);
     this.col.push(c.r, c.g, c.b);
-    this.si.push(bones[0], bones[1] ?? 0, bones[2] ?? 0, 0);
-    this.sw.push(weights[0], weights[1] ?? 0, weights[2] ?? 0, 0);
+    this.si.push(bones[0], bones[1] ?? 0, bones[2] ?? 0, bones[3] ?? 0);
+    this.sw.push(weights[0], weights[1] ?? 0, weights[2] ?? 0, weights[3] ?? 0);
     const m = this.m;
     this.mat.push(m[0], m[1], m[2], m[3]);
     return this.count - 1;
@@ -193,8 +194,9 @@ export function capsule(B, bone, len, r0, r1, mids, color, segs = 14, capRings =
   const zc = opts.zc ?? 0;
   // (opts.matOf(colour) -> a MAT class per ring: skin, fabric, knit)
   const mo = opts.matOf ?? (() => undefined);
-  for (let k = 0; k <= capRings; k++) {
-    const a = -Math.PI / 2 + (k / capRings) * (Math.PI / 2);
+  const cap0 = opts.cap0 ?? capRings; // (fewer where the start is inside something)
+  for (let k = 0; k <= cap0; k++) {
+    const a = -Math.PI / 2 + (k / cap0) * (Math.PI / 2);
     const r = r0 * Math.cos(a);
     rings.push({ y: r0 * Math.sin(a) * (opts.sy0 ?? 1), rx: r * sx, rz: r * sz, zc, color: opts.color0 ?? color, r: r0, m: mo(opts.color0 ?? color) });
   }

@@ -11,6 +11,7 @@
 // of them, main.js the frame, body, controller and error ones):
 //   toss.trigger, toss.grip, toss.racketHand, toss.blocked, toss.unhit, serve.hit
 //   contact.zone, contact.block, contact.touch, contact.early, contact.late, contact.carried
+//   hit.clean (hitGrade.js 'clean': the summary's Clean hits)
 //   miss.noSwing, miss.slow, miss.backward, miss.early, miss.late, miss.far
 //   automove.carries, automove.arrived, automove.late, automove.stickCancel, automove.brakes
 //   track.regains, track.emulatedFrames
@@ -39,7 +40,7 @@
 // eye buffer, the MSAA path and the foveation are the LAYER row.
 
 // Round 8: the player reads "Your session" (summary(): points won, serves
-// in, the longest rally, the fastest serve, clean hits, the frame rate in
+// in, the longest rally, the fastest serve, balls returned, clean hits, the frame rate in
 // words) and "Try: …"; the rows above, the code and the graphics line are
 // the Details (the headset's Details pages, the landing page's "Details for
 // support"), what support asks the owner to read out. Extra keys read for
@@ -54,7 +55,8 @@ const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford: no I, L, O, U
 export const ROW_CHARS = 84;
 export const LINE_CHARS = 45;
 
-const CONTACT_KEYS = ['contact.zone', 'contact.block', 'contact.touch', 'contact.early', 'contact.late', 'contact.carried'];
+// (contact.carried counts on top of one of these: the same ball, met while Auto-move carried you)
+const CONTACT_KEYS = ['contact.zone', 'contact.block', 'contact.touch', 'contact.early', 'contact.late'];
 // the miss kinds, in the code's order (index + 1; 0 = none, 7 = a blocked toss)
 export const MISS_KINDS = Object.freeze(['noSwing', 'slow', 'backward', 'early', 'late', 'far']);
 const MISS_WORDS = Object.freeze({ noSwing: 'no swing', slow: 'slow', backward: 'back', early: 'early', late: 'late', far: 'far' });
@@ -119,6 +121,7 @@ export function reportNumbers(snap) {
     blockedWhy: v('toss.blockedWhy'),
     serveHit,
     contacts,
+    clean: Math.min(c('hit.clean'), contacts),
     missed,
     misses,
     mainMiss,
@@ -178,8 +181,9 @@ export function frameVerdict(n) {
 
 // The session as a player reads it: [label, value, tone?] rows (only the
 // ones with something to say), e.g. Points won 9–5 · Serves in 12 of 14 ·
-// Longest rally 6 · Fastest serve 96 km/h · Clean hits 31 of 35 · Frame
-// rate Smooth.
+// Longest rally 6 · Fastest serve 96 km/h · Balls returned 31 of 35 · Clean
+// hits 24 of 31 · Frame rate Smooth. Balls returned: every contact, of the
+// balls that came; clean hits: those of them met well (hitGrade.js).
 export function summaryRows(n) {
   const rows = [];
   if (n.won + n.lost > 0) rows.push(['Points won', `${n.won}–${n.lost}`]);
@@ -187,7 +191,8 @@ export function summaryRows(n) {
   if (n.longest > 0) rows.push(['Longest rally', `${n.longest} ${n.longest === 1 ? 'shot' : 'shots'}`]);
   if (n.fastest !== null && n.fastest > 0) rows.push(['Fastest serve', `${Math.round(n.fastest)} km/h`]);
   const attempts = n.contacts + n.missed;
-  if (attempts > 0) rows.push(['Clean hits', `${n.contacts} of ${attempts}`]);
+  if (attempts > 0) rows.push(['Balls returned', `${n.contacts} of ${attempts}`]);
+  if (n.contacts > 0) rows.push(['Clean hits', `${n.clean} of ${n.contacts}`]);
   const f = frameVerdict(n);
   if (f) rows.push(['Frame rate', f[0], f[1]]);
   if (!rows.length) rows.push(['So far', 'Nothing played yet']);

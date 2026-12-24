@@ -218,8 +218,9 @@ test('Your session (round 8): Help › Your session reads as a summary, its Deta
   assert.deepEqual(ids(menu), ['playAgain', 'nextOpponent', 'page:style', 'page:game', 'page:settings', 'page:help', 'exit']);
 });
 
-test('the summary in words: points, serves in, the longest rally, the fastest serve, clean hits, the frame rate', () => {
+test('the summary in words: points, serves in, the longest rally, the fastest serve, balls returned, clean hits, the frame rate', () => {
   const diag = exampleDiag();
+  diag.count('hit.clean', 24);
   diag.set('serve.count', 14);
   diag.set('serve.in', 12);
   diag.set('serve.fastest', 96.4);
@@ -230,7 +231,8 @@ test('the summary in words: points, serves in, the longest rally, the fastest se
   assert.equal(get('Serves in'), '12 of 14');
   assert.equal(get('Fastest serve'), '96 km/h');
   assert.equal(get('Longest rally'), '6 shots');
-  assert.match(get('Clean hits'), /^\d+ of \d+$/);
+  assert.equal(get('Balls returned'), '31 of 40');
+  assert.equal(get('Clean hits'), '24 of 31');
   assert.equal(get('Frame rate'), 'Smooth');
   diag.set('frame.late', 5);
   assert.deepEqual(buildReport(diag.snapshot()).summary.find((x) => x[0] === 'Frame rate'), ['Frame rate', 'Some stutter', 'warn']);

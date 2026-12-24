@@ -430,7 +430,7 @@ const pause = new PauseMenu(menu, {
   challengeLine: () => {
     const n = game ? game.challengesLeft(NEAR) : null;
     const far = String((game && game.names && game.names.far) || 'Opponent');
-    return n === null ? '' : `Challenges left: you ${n} · ${far.charAt(0) + far.slice(1).toLowerCase()} ${game.challengesLeft(FAR)}`;
+    return n === null ? '' : `Challenges left\nYou ${n} · ${far.charAt(0) + far.slice(1).toLowerCase()} ${game.challengesLeft(FAR)}`;
   },
   autoTier: () => xrGov.tier.label,
   warmupActive: () => warmup.active,
@@ -508,7 +508,7 @@ function needsReady() {
   return !settings.handChosen && !FAKE_XR;
 }
 // Auto-move blinks rather than glides (the lesson's words)
-const blinkStyle = () => settings.autoMove === 'autoBlink' || settings.autoMove === 'onBlink';
+const blinkStyle = () => settings.autoMove === 'autoBlink' || settings.autoMove === 'blinkOnly' || settings.autoMove === 'onBlink';
 
 // Start the lesson (the first session, or the menu's Warm-up lesson).
 // opts: {ready (default: needsReady()), lesson: 'none' for the ready step alone}
@@ -1859,7 +1859,7 @@ function xrFrame(dt, frame, refSpace) {
   if (menu.isOpen) vignette.reset();
   else if (cardUp) vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, false, 0);
   // (closing pass) held at VIGNETTE_HOLD.cap near your shot (the ball within 0.6 s of your reach, a swing) and on Auto-move's short glide
-  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoLight || xrShell.autoVignette));
+  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoVignette || xrShell.autoLight));
   fade.update(dt);
   if (warmup.active) {
     const w = _wf;

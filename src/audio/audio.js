@@ -159,7 +159,7 @@ export const OWN_VOICE = Object.freeze({ gain: 1 });
 // a 55 m/s serve at the racket peaks near -5 dBFS, a 35 m/s drive -8, the
 // same drive from the far baseline about -22; a 6 m/s hard bounce at 6 m
 // -20; applause RMS -33 (polite) / -26 (good point) / -22 (set or match);
-// murmur RMS -42, hushed -54.
+// murmur RMS -42, hushed -50 (HUSH.level).
 const LEVEL = { sfx: 0.93, crowd: 0.42, umpire: 0.5, room: 0.62, crowdSend: 0.12, umpireSend: 0.35, murmur: 0.2, pa: 0.16, paSend: 0.55 };
 // (closing pass) the PA bed under the umpire's calls (paCue): from the roof's
 // speakers over the umpire's side, equal-power (no distance loss), its tail
@@ -168,7 +168,7 @@ export const PA_AT = Object.freeze({ x: -4, y: 14, z: -3 });
 export const PA_BED = Object.freeze({ gain: 0.7, seconds: 0.6 });
 // (polish pass 2) the murmur hushed before a serve (level), deeper before a set or match point (deep), and
 // how far a long rally's tension lifts it (tense); the whole crowd while the menu is open (MENU_DUCK)
-export const HUSH = Object.freeze({ level: 0.25, deep: 0.12, tense: 0.62 });
+export const HUSH = Object.freeze({ level: 0.4, deep: 0.12, tense: 0.62 });
 export const MENU_DUCK = 0.35;
 const STING_GAIN = Object.freeze({ won: 0.2, lost: 0.13, game: 0.24, set: 0.28, match: 0.3 });
 

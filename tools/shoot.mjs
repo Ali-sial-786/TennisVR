@@ -412,7 +412,7 @@ const SCENARIOS = {
       rows: ['SERVE  14 tosses (trigger 12, grip 2) · hit 12 · unhit 2 · blocked 0', 'RETURNS  hit 31 of 35 · missed: no swing 1, slow 0, early 1, late 2 (120 ms), far 0', 'AUTO-MOVE  38 carries · arrived 95 % · 1.4 m · brakes 2 · stick 0', 'PADS  L touch-plus · R touch-plus · rest .02/.00 · lost 3 · EYES 1.62 m', 'FRAMES  90 Hz · late 1 % · CPU 9 ms · Q', 'RACKET  40° up when ready · grip/ray 12°', 'ERRORS  none', 'COACH  60 ms late · zone 1.2× · pace 0.9×'],
       tryLine: 'Try: Looking good! Try the next opponent up.',
       gfx: 'GRAPHICS  Q · 90 Hz asked · projection 3456x1920 · MSAA 4 on tile · fov 0.5 · depth out',
-      summary: [['Points won', '9–5'], ['Serves in', '12 of 14'], ['Longest rally', '6 shots'], ['Fastest serve', '96 km/h'], ['Clean hits', '31 of 35'], ['Frame rate', 'Smooth', 'good']],
+      summary: [['Points won', '9–5'], ['Serves in', '12 of 14'], ['Longest rally', '6 shots'], ['Fastest serve', '96 km/h'], ['Balls returned', '31 of 35'], ['Clean hits', '24 of 31'], ['Frame rate', 'Smooth', 'good']],
       headline: '14 min this session',
       problems: [],
       at: '2026-12-20T18:00:00.000Z',

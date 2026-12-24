@@ -61,6 +61,7 @@ import { defaultBounds, sReach } from '../player/locomotion.js';
 import { createOpponent } from './opponent.js';
 import { LineReview } from './review.js';
 import { diag } from './diag.js';
+import { hitGrade } from './hitGrade.js';
 import { Coach, COACH } from './coach.js';
 import { Drill, DRILL, drillAssistCfg } from './drill.js';
 import { EASY_OPPONENT, FEEDING } from '../ai/profiles.js';
@@ -1320,7 +1321,11 @@ export class TennisGame {
       if (a && (a.kind === 'rescue' || a.converted || (a.zone && a.snap > 0.08))) this.stats.rescuedHits++;
       this.lastAssist = { own: assisted.own, kind: a ? (a.bunt ? 'bunt' : a.kind) : 'strings', converted: !!(a && a.converted), shift: a ? a.shift || 0 : 0, snap: a && a.zone ? a.snap : 0, physicalSpeed: assisted.physicalSpeed, speed: assisted.speed, headSpeed: assisted.headSpeed, heading: assisted.heading, checked: assisted.checked, solved: assisted.solved, target: assisted.target.clone(), serve: !!ai.serve, shot: assisted.shot, serveKind: assisted.serveKind };
     }
-    if (this.state === 'live') countContact(contact.assist, easy, this._carried);
+    if (this.state === 'live') {
+      countContact(contact.assist, easy, this._carried);
+      // (the session report's clean hits: what sounds, feels and looks like one)
+      if (hitGrade({ human: true, assist: assisted ? this.lastAssist : null, quality: res.quality.region, offCentre: res.quality.offCentre }) === 'clean') diag.count('hit.clean');
+    }
     if (this.state === 'live' && this.lastHitBy === FAR) {
       this._coachBall(true);
       if (this._timing.active) this._timing.contact(this.time, st.position, st.velocity, this.headWorld, 1); // (the swing is followed on: TimingProbe)

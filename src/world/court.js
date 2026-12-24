@@ -31,7 +31,9 @@ const L = WALL.z;
 // foot of every windscreen fading out over `band` metres, and the share of
 // the sun it also takes (`sun`), so the court reads as meeting the walls and
 // the furniture standing on it, in sun as well as in shade.
-export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
+// (fourth audit: the walls stood on the court like cards. The sky's occlusion at their feet, `sky` of it left,
+// reaches `reach` metres out, with most of it in the first half metre, and the contact is darker)
+export const CONTACT = Object.freeze({ band: 0.6, wall: 0.46, sun: 0.7, sky: 0.38, reach: 1.8 });
 
 // nightSpec (round 8): the floodlight banks' glossy reflections at night
 // (NIGHT below), acrylic most, clay a trace, none on grass.
@@ -44,7 +46,7 @@ export const CONTACT = Object.freeze({ band: 0.32, wall: 0.62, sun: 0.55 });
 // tighter gloss that the grit breaks up; scuff wear at the baselines and the
 // service T is painted (paintScuffs) and polishes the gloss there.
 export const SURFACE_LOOK = Object.freeze({
-  hard: { detailScale: 2.6, detail: 0.4, detail2: 0.05, grit: Object.freeze([0.4, 0.7, 0.035, 0.07]), lineDust: 0.0, windscreen: 0x1d3461, accent: 0x33609f, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04], nightSpec: 0.15 },
+  hard: { detailScale: 2.6, detail: 0.4, detail2: 0.085, grit: Object.freeze([0.4, 0.7, 0.045, 0.07]), lineDust: 0.0, windscreen: 0x1d3461, accent: 0x33609f, markColor: 0xd8dcc8, sheen: [0.09, 10, 0.04], nightSpec: 0.15 },
   clay: { detailScale: 1.4, detail: 0.3, detail2: 0.08, grit: Object.freeze([0.62, 1, 0, 0]), lineDust: 0.42, windscreen: 0x1f4239, accent: 0x32735e, markColor: 0x7a2c14, sheen: [0.025, 4, 0.12], nightSpec: 0.02 },
   grass: { detailScale: 2.3, detail: 0.5, detail2: 0.1, grit: Object.freeze([0.5, 0.9, 0, 0]), lineDust: 0.08, windscreen: 0x1d3a28, accent: 0x377350, markColor: 0x2c5222, sheen: [0.04, 5, 0.14], nightSpec: 0 },
 });
@@ -80,6 +82,8 @@ export const MARKS_TILE = Object.freeze([6, 3]);
 const GRAIN_FAR = 5;
 const GRAIN_FAR_LIGHT = 2.5;
 const GRAIN_GLINT = 3;
+// how much more of the sun's satin sheen at a level view (x the wear's square, 0.1-0.5) on the hard court
+const LOW_SHEEN = 14;
 
 // The ground is drawn by its own short shaders (perf pass, docs/dev/reports/perf.md "The court"): it is
 // half of the view, all of it at your feet. What does not change from pixel to pixel is not worked out
@@ -296,6 +300,12 @@ void main() {
   o2 *= o2;
   o2 *= o2;
   mediump vec3 back = col * (uSheen.z * o2 * o2);
+  // (fourth audit) and as acrylic does, more of the sun the lower you look along it, unevenly where it is worn
+  if (uLook.z > 0.0) {
+    mediump float low = 1.0 - V.y;
+    low *= low;
+    spec *= 1.0 + ${LOW_SHEEN.toFixed(1)} * low * low * wear * wear;
+  }
   if (uLook.z > 0.0) spec += pow(nh, 48.0) * uLook.z * clamp(1.0 + grain * ${GRAIN_GLINT.toFixed(2)}, 0.0, 2.0) * (1.0 + 0.6 * vLow.y) * (1.0 - 0.5 * cov);
 #else
   mediump vec3 back = vec3(0.0);
@@ -416,6 +426,15 @@ function paintHard(g, s, rng) {
   }
   paintApron(g, s);
   paintSurround(g, s, makeRng(29)); // its own stream: the wear below stays where it was
+  // (fourth audit) where nobody plays the paint keeps its colour: the run-off's corners, the alleys by the net
+  // and the strip along it are a little deeper than the lanes the players use
+  for (const sx of [-1, 1]) {
+    for (const end of [-1, 1]) {
+      blob(g, sx * 8.2, end * 15.6, 3.4, 4.2, 'rgba(4,14,34,A)', 0.13);
+      blob(g, sx * 4.8, end * 2.6, 1.5, 3.6, 'rgba(4,14,40,A)', 0.09);
+    }
+    blob(g, sx * 2.1, 0, 2.6, 1.5, 'rgba(4,14,40,A)', 0.07);
+  }
   // worn acrylic behind the baselines (lighter, slightly grey), a polished
   // band right along the baseline where the players push off
   for (const end of [-1, 1]) {
@@ -1080,26 +1099,31 @@ function paintShadows(quality, casters = []) {
   // --- ambient occlusion
   g.globalCompositeOperation = 'multiply';
   blur(0);
-  const d = 0.9;
+  const d = CONTACT.reach;
+  const mid = 1 - (1 - CONTACT.sky) * 0.32;
   g.save();
   // left/right walls: gradients across x, full length in z
   let gr = g.createLinearGradient(-W, 0, -W + d, 0);
-  gr.addColorStop(0, ao(0.5));
+  gr.addColorStop(0, ao(CONTACT.sky));
+  gr.addColorStop(0.35, ao(mid));
   gr.addColorStop(1, ao(1));
   g.fillStyle = gr;
   g.fillRect(-W - 0.1, -L - 0.1, d + 0.1, 2 * L + 0.2);
   gr = g.createLinearGradient(W, 0, W - d, 0);
-  gr.addColorStop(0, ao(0.5));
+  gr.addColorStop(0, ao(CONTACT.sky));
+  gr.addColorStop(0.35, ao(mid));
   gr.addColorStop(1, ao(1));
   g.fillStyle = gr;
   g.fillRect(W - d, -L - 0.1, d + 0.1, 2 * L + 0.2);
   gr = g.createLinearGradient(0, -L, 0, -L + d);
-  gr.addColorStop(0, ao(0.5));
+  gr.addColorStop(0, ao(CONTACT.sky));
+  gr.addColorStop(0.35, ao(mid));
   gr.addColorStop(1, ao(1));
   g.fillStyle = gr;
   g.fillRect(-W - 0.1, -L - 0.1, 2 * W + 0.2, d + 0.1);
   gr = g.createLinearGradient(0, L, 0, L - d);
-  gr.addColorStop(0, ao(0.5));
+  gr.addColorStop(0, ao(CONTACT.sky));
+  gr.addColorStop(0.35, ao(mid));
   gr.addColorStop(1, ao(1));
   g.fillStyle = gr;
   g.fillRect(-W - 0.1, L - d, 2 * W + 0.2, d + 0.1);

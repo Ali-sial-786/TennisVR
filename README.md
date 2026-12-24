@@ -165,7 +165,7 @@ and a first-timer's swing is far rougher than anything we had tested with.
   frame or a shank.
 - *Your shot* goes where you swing (where you look breaks a tie), 0.9 m
   inside the lines, past the service line, well over the net, faster the
-  faster you swing (58-112 km/h).
+  faster you swing (65-152 km/h).
 - *Serve:* press the ball hand's trigger; the ball floats down slowly (1.6 s
   in the hitting zone); any swing that meets it serves into the box. Not hit,
   it comes back to your hand: no fault, ever.
@@ -369,7 +369,7 @@ page:
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Play style › (shows yours: "Easy") · Auto-move (On (glide + blink) / On (glide) / Off; only on Easy and Assisted, where it works) · Match › · Settings › · Help › · Exit VR; the score at the top right ("You 3–2 Pemberton / 30–15 · your serve"), or the practice so far, or a note for you (a controller gone, "Something went wrong") |
+| Paused | Resume · Play style › (shows yours: "Easy") · Auto-move (On (glide + blink) / On (glide) / On (blink only: never carried) / Off; only on Easy and Assisted, where it works) · Match › · Settings › · Help › · Exit VR; the score at the top right ("You 3–2 Pemberton / 30–15 · your serve"), or the practice so far, or a note for you (a controller gone, "Something went wrong") |
 | Paused, during the lesson | Resume · Play style › · Auto-move · End lesson · Settings › · Help › · Exit VR |
 | Paused, after match point | Play again · Next opponent (one level up) · Play style › · Match › · Settings › · Help › · Exit VR (a tournament match: its own first rows, e.g. Next match · View the draw) |
 | Play style | Easy · start here · Assisted · Light · Simulation, each with one line on what it is and a tick on yours (a pull chooses that one) · Auto-move · Back |
@@ -382,7 +382,7 @@ page:
 | Sound & display | Volume · Sound mix › (Ball & racket · Crowd · Umpire · Opponent breathing) · Umpire voice · Hands (skin tone) · Time of day (Day / Golden hour / Night) |
 | Racket setup | Align to my hand › · Grip roll · Racket tilt · Slide · Swing power · Reset |
 | Help | Lesson (1 min) · Coach (On / Off) · Reset coach · Toss assist (on Simulation only: the other styles set the toss themselves) · Your session › · New player: reset everything |
-| Your session | The session in words: points won, serves in, the longest rally, the fastest serve, clean hits, the frame rate ("Smooth", "Some stutter"), and one line of "Try: …"; **Details ›** holds the diagnostic rows (serve, returns and their misses, Auto-move, the controllers, frames, the racket, errors, the coach, graphics) and the report code (`XXXX-XXXX`) on as many pages as they need: what support asks you to read out. The same is on the landing page after the session (the details folded under *Details for support*). See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
+| Your session | The session in words: points won, serves in, the longest rally, the fastest serve, balls returned, clean hits, the frame rate ("Smooth", "Some stutter"), and one line of "Try: …"; **Details ›** holds the diagnostic rows (serve, returns and their misses, Auto-move, the controllers, frames, the racket, errors, the coach, graphics) and the report code (`XXXX-XXXX`) on as many pages as they need: what support asks you to read out. The same is on the landing page after the session (the details folded under *Details for support*). See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
 
 Choices step forward on a click and back on the left chevron; the racket
 setup values have explicit − and + buttons and stop at the ends. Nothing

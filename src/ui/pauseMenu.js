@@ -191,20 +191,21 @@ export const turnValue = (s) => (s.turnMode === 'smooth' ? 'smooth' : s.snapDeg 
 // Auto-move as one row (round 8). The stored values stay humanShell.js's
 // ('auto' | 'autoBlink' and 'on' | 'onBlink': since the closing pass all on
 // Easy AND Assisted, Assisted keeping Auto-move at your setting; 'off'); the
-// row: On (glide + blink) · On (glide) · Off, the same on both Play styles
+// row: On (glide + blink) · On (glide) · On (blink only) · Off, the same on both Play styles
 // (a choice keeps the stored family). Off everywhere: 'off'.
-export const AUTO_MOVE_STEPS = Object.freeze(['blink', 'glide', 'off']);
+// 'blinkOnly': never carried, for whoever glides trouble (every move a blink; none when it is too late for one)
+export const AUTO_MOVE_STEPS = Object.freeze(['blink', 'glide', 'blinkOnly', 'off']);
 // (closing pass: 'blink' is the hybrid: a slow glide for a short move, a blink for a long one)
-export const AUTO_MOVE_WORDS = Object.freeze({ blink: 'On (glide + blink)', glide: 'On (glide)', off: 'Off' });
+export const AUTO_MOVE_WORDS = Object.freeze({ blink: 'On (glide + blink)', glide: 'On (glide)', blinkOnly: 'On (blink only)', off: 'Off' });
 export function autoMoveState(s) {
   const v = s.autoMove;
   const blink = v === 'autoBlink' || v === 'onBlink';
-  if (v === 'off') return 'off';
+  if (v === 'off' || v === 'blinkOnly') return v;
   return blink ? 'blink' : 'glide'; // (closing pass: on Assisted too, at your setting)
 }
 // (closing fixes: the legacy 'on' / 'onBlink' load as 'auto' / 'autoBlink', settings.js aliases: one family)
 export function autoMoveValue(s, step) {
-  if (step === 'off') return 'off';
+  if (step === 'off' || step === 'blinkOnly') return step;
   return step === 'blink' ? 'autoBlink' : 'auto';
 }
 export const autoMoveApplies = (s) => s.assist === 'easy' || s.assist === 'full';
@@ -265,7 +266,7 @@ export class PauseMenu {
     this.sessionLine = sessionLine;
     this.scoreLine = scoreLine;
     this.aimLine = aimLine; // (round 9 final) "Aim help: reduced" while the coach's edge is on, '' else
-    this.challengeLine = challengeLine; // the Match page's status: challenges left ("Challenges left: you 3 · Moretti 2")
+    this.challengeLine = challengeLine; // the Match page's status: challenges left ("Challenges left", under it "You 3 · Moretti 2")
     this.page = 'main';
     this.note = ''; // a result line on the racket page ("Aligned: roll +10°, tilt −20°")
     this.noteTone = 'good';

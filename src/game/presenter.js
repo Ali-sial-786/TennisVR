@@ -1363,7 +1363,7 @@ export class Presenter {
           if (onStrings) {
             const rq = game.racket.pose;
             const face = e.face || (_lu.subVectors(e.position, rq.position).dot(_lf.set(0, 0, 1).applyQuaternion(rq.quaternion)) < 0 ? -1 : 1);
-            this.feel.hitPoints(rq.matrix, face, this._snapAt, this._snapFrom); // (where its drawn approach was taking it, on the bed)
+            this.feel.hitPoints(rq.matrix, face, this._snapAt, this._snapFrom, !!e.serve); // (where its drawn approach was taking it, on the bed)
           } else this._snapFrom.copy(this._snapAt);
           // (Easy's real touches with nothing to bring onto the strings, and Assisted's sweep: the hit frame
           // holds the ball where it met the racket, then it eases onto its way out)
@@ -1773,7 +1773,8 @@ export class Presenter {
   // how clean it was; a mishit's ball barely changes.
   _contactFx(game, e) {
     const kind = flashKind(e);
-    if (game.racket && game.racket.valid) this.impactFx.contact(this.racket.matrix, this._snapFrom, e.speed, kind, e.face || 1);
+    // (Easy's serve drawn short of the strings, FEEL.jumpServe: the flash is on the ball, the bed lights where the strings are, never beside them)
+    if (game.racket && game.racket.valid) this.impactFx.contact(this.racket.matrix, e.serve && e.snap ? this._snapAt : this._snapFrom, e.speed, kind, e.face || 1);
     const v = e.velocity;
     const sp = v ? v.length() : 0;
     if (sp < 1) return;
@@ -2370,7 +2371,8 @@ function finalRows(rows) {
   const out = rows.filter((r) => FINAL_KEEP.includes(r[0]));
   return out.length <= FINAL_ROWS ? out : out.slice(0, FINAL_ROWS);
 }
-// The match's rows the end screen leaves out, as report lines ("MATCH  Won on 1st serve 62 %–48 %")
+// The match's rows the end screen leaves out, as report lines ("MATCH  Won on 1st serve 62 %–48 %"); the last
+// two of its own as well, which make room for the coach's advice there (callout.js finalLayout)
 export function moreStatsRows(rows) {
-  return rows.filter((r) => !FINAL_KEEP.includes(r[0])).map((r) => `MATCH  ${r[0]} ${r[1]}–${r[2]}`);
+  return rows.filter((r) => !FINAL_KEEP.slice(0, FINAL_ROWS - 2).includes(r[0])).map((r) => `MATCH  ${r[0]} ${r[1]}–${r[2]}`);
 }

@@ -723,14 +723,18 @@ export const FINAL = Object.freeze({
   dist: 1.9, // m from the head
   dropDeg: 5, // its centre below eye level (final pass: was 6)
   maxH: 1088, // px: 2 x atan(maxH x width / w / 2 / dist) = 40 deg (final pass)
+  // (fourth audit: the numbers stood against the top of their rows, the facts on their rule and the kicker
+  // on the title. Everything keeps 10 px or more of air: a row is 62 px at least, and where eight of them
+  // and the advice do not fit under maxH the last two go, to Your session › Details with the rest)
   maxRows: 8,
-  banner: 120,
+  minRows: 6,
+  banner: 132,
   scoreRow: 58,
-  rowMax: 70, // (a short card's rows; at its longest they are rowH)
-  rowH: 54, // (round 9: 45 px labels clear of their bars; final pass: was 62, the bar 6 px under the label's descenders)
+  rowMax: 72, // (a short card's rows)
+  rowH: 62,
   adviceLine: 48, // (final pass) the advice's line, two at most
-  factsH: 50,
-  headH: 42,
+  factsH: 58,
+  headH: 50,
   // round 8: the actions and their key chips 46 px (1.25 deg), as the
   // tournament's (TOUR_FINAL). Round 9 (0.0272 deg a px): the names, the
   // facts line and the stats rows 45 px (1.22 deg), the kickers, the names
@@ -853,7 +857,9 @@ function paintCompareRows(g, rows, L, colors = SIDE_COLORS) {
     const ba = Number(r[4] ?? (typeof a === 'number' ? a : parseFloat(a))) || 0;
     const bb = Number(r[5] ?? (typeof b === 'number' ? b : parseFloat(b))) || 0;
     const cmp = better(r[4] ?? a, r[5] ?? b, rule);
-    const ty = y - L.rowH * 0.13;
+    // (the end screen's bands: the bar 3 px off the band's foot, the words in the middle of what is over it)
+    const by = L.bands ? y + L.rowH / 2 - 4 - L.bar : y + L.rowH * 0.34 - L.bar / 2;
+    const ty = L.bands ? (y - L.rowH / 2 + 1 + by) / 2 + CAP_MID * L.value : y - L.rowH * 0.13;
     g.font = `800 ${L.label}px ${FONT}`;
     g.fillStyle = COLORS.body;
     fitDraw(g, String(label), cx, ty, (L.x1 - L.x0) * 0.58, 'center');
@@ -863,7 +869,6 @@ function paintCompareRows(g, rows, L, colors = SIDE_COLORS) {
     g.fillStyle = cmp <= 0 ? COLORS.ink : COLORS.muted;
     fitDraw(g, String(b), L.x1, ty, (L.x1 - L.x0) * 0.2, 'right');
     // the bars: each side's share of the larger value
-    const by = y + L.rowH * (L.bands ? 0.41 : 0.34) - L.bar / 2;
     const max = Math.max(ba, bb, 1e-9);
     g.fillStyle = COLORS.track;
     g.fillRect(cx - L.gap / 2 - L.barMax, by, L.barMax, L.bar);
@@ -1017,16 +1022,24 @@ function finalLayout(card) {
   // (round 8 integration) card.advice: the coach's suggestion at match point: under the actions, two lines' room
   const adviceY = y + F.adviceLine / 2; // the first line's centre
   if (card.advice) y += 2 * F.adviceLine + 4;
-  const factsY = y + F.factsH / 2 - 4; // the facts line's centre (its rule at the bottom of factsH)
-  const headY = y + F.factsH + F.headH / 2;
-  let rowsY = y + F.factsH + F.headH + F.rowH / 2; // the first row's centre
-  const n = Math.min((card.rows || []).length, F.maxRows);
-  // (third audit: seven rows stood as tight as eight with the advice) the room left under maxH goes to the rows
-  const rowH = Math.max(F.rowH, Math.min(F.rowMax, Math.floor((F.maxH - 12 - (rowsY - F.rowH / 2)) / Math.max(1, n))));
-  rowsY += (rowH - F.rowH) / 2;
-  const h = rowsY - rowH / 2 + n * rowH + 12;
-  return { scoreY, factsY, headY, rowsY, rowH, adviceY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
+  // the facts line's centre, its rule, the names over the stats: 11-12 px between each and the next. A card
+  // without facts (or a rule under nothing) starts at its rule
+  const factsY = y + 26;
+  const up = card.facts ? 0 : 42;
+  const ruleY = factsY + 32 - up;
+  const headY = y + F.factsH + F.headH / 2 + 2 - up;
+  const top = y + F.factsH + F.headH - up; // the first row's top
+  // the room left under maxH goes to the rows; none is under rowH: the last ones go first
+  const room = F.maxH - 12 - top;
+  const n = Math.min((card.rows || []).length, F.maxRows, Math.max(F.minRows, Math.floor(room / F.rowH)));
+  const rowH = Math.min(F.rowMax, Math.max(F.rowH, Math.floor(room / Math.max(1, n))));
+  const h = top + n * rowH + 12;
+  return { scoreY, factsY, ruleY, headY, rowsY: top + rowH / 2, rowH, rows: n, adviceY, actionsY, h: Math.min(F.h, Math.ceil(h)) };
 }
+export const finalRowsDrawn = (card) => finalLayout(card).rows;
+// Text centred by its capitals: 'middle' centres the font's em box, whose capitals stand this much (x the
+// size) above the middle
+const CAP_MID = 0.067;
 export const finalHeight = (card) => finalLayout(card).h;
 
 function paintFinal(g, card) {
@@ -1066,14 +1079,14 @@ function paintFinal(g, card) {
   g.restore();
   const ink = lost ? COLORS.ink : COLORS.accentInk;
   const iconX = 92;
-  drawTrophy(g, iconX, F.banner / 2 + 4, 46, ink, lost);
+  drawTrophy(g, iconX, F.banner / 2 + 3, 46, ink, lost);
   g.textAlign = 'left';
   g.font = `800 ${FS.kicker}px ${FONT}`;
   g.fillStyle = lost ? COLORS.muted : 'rgba(16, 22, 10, 0.72)';
-  fitDraw(g, String(card.kicker || '').toUpperCase(), 160, T ? 30 : 34, Wf - 200);
+  fitDraw(g, String(card.kicker || '').toUpperCase(), 160, T ? 35 : 33, Wf - 200);
   g.font = `900 ${FS.banner}px ${FONT}`;
   g.fillStyle = ink;
-  fitDraw(g, String(card.banner || card.title || '').toUpperCase(), 158, T ? 86 : 84, Wf - 200);
+  fitDraw(g, String(card.banner || card.title || '').toUpperCase(), 158, T ? 96 : 94, Wf - 200);
 
   // the final score, one row per player
   const sets = card.sets || [];
@@ -1095,7 +1108,7 @@ function paintFinal(g, card) {
     g.font = `${won ? 900 : 700} ${FS.name}px ${FONT}`;
     g.fillStyle = won ? COLORS.ink : COLORS.muted;
     const nameMax = setsX - 70 - 64 - 20;
-    const k = fitDraw(g, String(names[p]).toUpperCase(), 70, cy + 1, nameMax);
+    const k = fitDraw(g, String(names[p]).toUpperCase(), 70, cy + CAP_MID * FS.name, nameMax);
     if (won) {
       const nw = Math.min(nameMax, g.measureText(String(names[p]).toUpperCase()).width * k);
       drawTick(g, 70 + nw + 30, cy, 15, COLORS.good);
@@ -1107,14 +1120,14 @@ function paintFinal(g, card) {
       g.textAlign = 'center';
       g.font = `900 ${FS.games}px ${FONT}`;
       g.fillStyle = mine > theirs ? COLORS.ink : COLORS.faint;
-      g.fillText(String(mine), x - 6, cy + 2);
+      g.fillText(String(mine), x - 6, cy + CAP_MID * FS.games);
       const tb = tbs[s];
       if (tb && mine < theirs) {
         // the loser's tiebreak points, small and raised (7–6 with 5 → 6⁵)
         g.font = `800 ${FS.tiebreak}px ${FONT}`;
         g.fillStyle = COLORS.muted;
         g.textAlign = 'left';
-        g.fillText(String(tb[p]), x + 12, cy - 14);
+        g.fillText(String(tb[p]), x + 12, cy - 9);
       }
     }
   }
@@ -1124,7 +1137,7 @@ function paintFinal(g, card) {
   g.fillStyle = T ? COLORS.ink : COLORS.muted;
   if (card.facts) fitDraw(g, String(card.facts), Wf / 2, L.factsY, Wf - 120, 'center');
   g.fillStyle = COLORS.rule;
-  g.fillRect(40, L.factsY + 28, Wf - 80, 2);
+  g.fillRect(40, L.ruleY, Wf - 80, 2);
 
   // the comparison
   const x0 = 56;
@@ -1138,12 +1151,12 @@ function paintFinal(g, card) {
     g.arc(p === 0 ? x + 8 : x - 8, L.headY, 8, 0, Math.PI * 2);
     g.fill();
     g.fillStyle = COLORS.ink;
-    fitDraw(g, String(names[p]).toUpperCase(), p === 0 ? x + 28 : x - 28, L.headY, 300, p === 0 ? 'left' : 'right');
+    fitDraw(g, String(names[p]).toUpperCase(), p === 0 ? x + 28 : x - 28, L.headY, 270, p === 0 ? 'left' : 'right');
   }
   g.font = `800 ${F.font.kicker}px ${FONT}`;
   g.fillStyle = COLORS.faint;
   fitDraw(g, 'MATCH STATS', Wf / 2, L.headY, 260, 'center');
-  paintCompareRows(g, (card.rows || []).slice(0, F.maxRows), { x0, x1, y: L.rowsY, rowH: L.rowH, label: FS.label, value: FS.value, bar: 5, barMax: 300, gap: 16, bands: true });
+  paintCompareRows(g, (card.rows || []).slice(0, L.rows), { x0, x1, y: L.rowsY, rowH: L.rowH, label: FS.label, value: FS.value, bar: 4, barMax: 300, gap: 16, bands: true });
 
   if (card.advice) {
     // (final pass) wrapped to two lines, never condensed (a one-line advice in the middle of its room)

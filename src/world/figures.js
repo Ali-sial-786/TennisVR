@@ -129,9 +129,9 @@ export function torsoGeo(bw, tw, dd, sides = 8) {
   // [y, half-width, half-depth]
   const rings = [
     [0, bw, dd * 0.5],
-    [0.78, tw, dd * 0.5],
-    [0.93, tw * 0.93, dd * 0.44],
-    [1.0, tw * 0.55, dd * 0.33],
+    [0.8, tw, dd * 0.5],
+    [0.95, tw * 0.95, dd * 0.43],
+    [1.0, tw * 0.6, dd * 0.33],
   ];
   const pos = [];
   for (const [y, rx, rz] of rings) {
@@ -193,11 +193,15 @@ export const KIT = {
 // ---- the near figure: one smooth skin (people.js) per moving part of the body
 
 // the torso's rings, m along the spine from the hip: [y, half width, front, back]; the armholes between rings 2 and 3
-const TORSO_RINGS = [[-0.045, 0.17, 0.122, -0.118], [0.13, 0.15, 0.116, -0.102], [0.325, 0.166, 0.128, -0.108], [0.484, 0.14, 0.084, -0.09], [0.514, 0.096, 0.062, -0.07], [0.536, 0.062, 0.046, -0.06]];
+// (fourth audit: the sides ran up into the neck in one slope, a bottle's. The shoulders are 3 cm wider and
+// 1 cm higher and end in a corner over the deltoid; the neck is a third shorter, the head 6 % larger)
+const TORSO_RINGS = [[-0.045, 0.17, 0.122, -0.118], [0.13, 0.152, 0.116, -0.102], [0.33, 0.174, 0.128, -0.108], [0.494, 0.161, 0.086, -0.092], [0.522, 0.113, 0.064, -0.072], [0.54, 0.064, 0.047, -0.06]];
 const TORSO_COLS = [0, 36, 72, 108, 144, 180, 216, 252, 288, 324];
-const SHOULDER = [0.16, 0.44, -0.004];
+const SHOULDER = [0.176, 0.448, -0.004];
+const NECK_DROP = 0.018;
+const HEAD_SCALE = 1.06;
 // the same body for those 5-8 m from you every point (f.close): more columns, a ring more round the shoulder
-const CLOSE_RINGS = [[-0.045, 0.17, 0.122, -0.118], [0.05, 0.157, 0.119, -0.108], [0.16, 0.151, 0.118, -0.102], [0.318, 0.165, 0.128, -0.108], [0.41, 0.16, 0.112, -0.104], [0.484, 0.139, 0.084, -0.09], [0.514, 0.098, 0.062, -0.07], [0.536, 0.062, 0.046, -0.06]];
+const CLOSE_RINGS = [[-0.045, 0.17, 0.122, -0.118], [0.05, 0.158, 0.119, -0.108], [0.16, 0.154, 0.118, -0.102], [0.324, 0.173, 0.128, -0.108], [0.42, 0.175, 0.112, -0.104], [0.494, 0.16, 0.086, -0.092], [0.522, 0.114, 0.064, -0.072], [0.54, 0.064, 0.047, -0.06]];
 const CLOSE_COLS = [0, 36, 62, 90, 118, 144, 180, 216, 242, 270, 298, 324];
 // A point on that torso's facets (what lies on it follows them: a collar on its own curve cut in
 // and out of the shirt): at height y, `ph` degrees from the front (+ toward +x) -> [x, z].
@@ -333,9 +337,9 @@ function fineBody(b, f, c, K, opts) {
       const a = (ph * Math.PI) / 180;
       const fr = 0.5 + 0.5 * Math.cos(a);
       const tip = Math.abs(ph) < 20;
-      stand.push(sk.v(place(Math.sin(a) * 0.055, 0.57 - 0.03 * fr, -0.01 + Math.cos(a) * 0.055), T('collar', 0.25)));
-      fold.push(sk.v(place(Math.sin(a) * 0.066, 0.566 - 0.03 * fr, -0.01 + Math.cos(a) * 0.064), T('collar', 0)));
-      fall.push(sk.v(tip ? on(Math.sign(ph) * 0.046, 0.47, 0.007) : rad(ph, Math.abs(ph) < 56 ? 0.5 : 0.507, 0.005, 0.006), T('collar', tip ? 0 : 0.06)));
+      stand.push(sk.v(place(Math.sin(a) * 0.062, 0.576 - 0.03 * fr, -0.01 + Math.cos(a) * 0.06), T('collar', 0.25)));
+      fold.push(sk.v(place(Math.sin(a) * 0.075, 0.572 - 0.03 * fr, -0.01 + Math.cos(a) * 0.071), T('collar', 0)));
+      fall.push(sk.v(tip ? on(Math.sign(ph) * 0.046, 0.476, 0.007) : rad(ph, Math.abs(ph) < 56 ? 0.508 : 0.514, 0.006, 0.006), T('collar', tip ? 0 : 0.06)));
     }
     sk.strip(fold, stand, false);
     sk.strip(fall, fold, false);
@@ -348,18 +352,18 @@ function fineBody(b, f, c, K, opts) {
     // (the V: a shirt under a jacket, else skin, laid on the chest ring by ring; a tie, or the placket)
     {
       const k = jacket ? 'inner' : 'skin';
-      const Y = [yv, 0.484, 0.514, 0.536];
+      const Y = [yv, 0.494, 0.522, 0.54]; // (the torso's own rings: between them it is flat)
       let prev = null;
       for (const y of Y) {
-        const w = Math.min(0.002 + (0.036 * (y - yv)) / (0.536 - yv), y > 0.53 ? 0.022 : 0.034);
-        const row = [-w, w].map((x) => sk.v(on(x, y, 0.004), T(k, jacket ? 0.04 : 0.16 + 0.8 * Math.max(0, y - 0.5), 5)));
+        const w = Math.min(0.002 + (0.036 * (y - yv)) / (0.54 - yv), y > 0.535 ? 0.022 : 0.034);
+        const row = [-w, w].map((x) => sk.v(on(x, y, 0.004), T(k, jacket ? 0.04 : 0.16 + 0.8 * Math.max(0, y - 0.504), 5)));
         if (prev) sk.tri(prev[0], prev[1], row[1]), sk.tri(prev[0], row[1], row[0]);
         prev = row;
       }
     }
     if (jacket) {
       tri([on(-0.018, 0.365, 0.008), on(0.018, 0.365, 0.008), on(0.013, 0.488, 0.009), on(-0.013, 0.488, 0.009)], 'tie', 0, 6);
-      tri([on(-0.013, 0.486, 0.009), on(0.013, 0.486, 0.009), on(0.017, 0.522, 0.009), on(-0.017, 0.522, 0.009)], 'tie', 0.12, 6);
+      tri([on(-0.013, 0.486, 0.009), on(0.013, 0.486, 0.009), on(0.017, 0.53, 0.009), on(-0.017, 0.53, 0.009)], 'tie', 0.12, 6);
       for (const sd of [-1, 1]) {
         const p = [on(0, yv - 0.012, 0.006), on(sd * 0.062, 0.44, 0.008), on(sd * 0.075, 0.5, 0.008), on(sd * 0.036, 0.525, 0.012)];
         tri(sd > 0 ? p : p.reverse(), 'collar', 0, 7);
@@ -367,7 +371,7 @@ function fineBody(b, f, c, K, opts) {
     } else tri([on(-0.008, 0.385, 0.004), on(0.008, 0.385, 0.004), on(0.008, yv + 0.008, 0.004), on(-0.008, yv + 0.008, 0.004)], c.trim != null || c.collar != null ? 'collar' : 'shirt', 0.18, 6);
   }
   // the neck, shaded under the chin
-  loft(sk, [{ c: place(0, 0.5, -0.012), r: [0.055, 0.054], tag: T('skin', 0.3, 8) }, { c: headC.clone().add(V(0, -0.05 * 1, -0.018)), r: [0.05, 0.052], tag: T('skin', 0.42, 8) }], { sides: close ? 10 : 7 });
+  loft(sk, [{ c: place(0, 0.5, -0.012), r: [0.061, 0.057], tag: T('skin', 0.3, 8) }, { c: headC.clone().add(V(0, -0.05 * 1, -0.018)), r: [0.057, 0.055], tag: T('skin', 0.42, 8) }], { sides: close ? 10 : 7 });
   // ---- the arms below the sleeves, the hands
   for (let i = 0; i < 2; i++) {
     const arm = 1 + i;
@@ -485,7 +489,7 @@ function fineBody(b, f, c, K, opts) {
   }
   // ---- the head
   const { hc, headYaw, headMove } = opts;
-  const hs = s * (f.headScale || 1);
+  const hs = s * HEAD_SCALE * (f.headScale || 1);
   const tilt = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), (f.headPitch || 0) + lean * 0.4);
   M.compose(hc, new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), headYaw).multiply(tilt), V(hs, hs, hs));
   const hat = c.hat != null;
@@ -574,10 +578,10 @@ export function addFigure(b, f) {
   const up = V(0, Math.cos(lean), Math.sin(lean));
   const torsoLen = 0.52;
   const neck = hip.clone().addScaledVector(up, torsoLen);
-  const headC = neck.clone().addScaledVector(up, 0.142).add(V(0, 0.02, 0.012));
-  const shX = b.figureLod === 'low' ? 0.17 : 0.158; // (into the torso's slope)
-  const shoulderL = neck.clone().add(V(-shX, -0.055, 0));
-  const shoulderR = neck.clone().add(V(shX, -0.055, 0));
+  const headC = neck.clone().addScaledVector(up, 0.142 - NECK_DROP).add(V(0, 0.02, 0.012));
+  const shX = b.figureLod === 'low' ? 0.182 : 0.172; // (into the torso's slope)
+  const shoulderL = neck.clone().add(V(-shX, -0.05, 0));
+  const shoulderR = neck.clone().add(V(shX, -0.05, 0));
   const hipL = hip.clone().add(V(-0.095, 0, 0));
   const hipR = hip.clone().add(V(0.095, 0, 0));
   const feet = f.feet || [V(-0.11, 0.08, 0.03), V(0.11, 0.08, 0.03)];
@@ -600,7 +604,7 @@ export function addFigure(b, f) {
   // torso (hips to rounded shoulders, leaning about the hip)
   opt = rigOpt(hipW, 0);
   {
-    const g = torsoGeo(0.165, 0.19, 0.23, 6);
+    const g = torsoGeo(0.165, 0.2, 0.23, 6);
     const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), up);
     const yawQ = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), f.yaw || 0);
     _m.compose(toWorld(hip.clone().add(V(0, -0.04, 0))), yawQ.multiply(q), V(s, torsoLen * s + 0.04, s));
@@ -613,7 +617,7 @@ export function addFigure(b, f) {
   {
     const yawQ = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), headYaw);
     const tilt = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), (f.headPitch || 0) + lean * 0.4);
-    _m.compose(hc, yawQ.multiply(tilt), V(0.088 * s, 0.114 * s, 0.1 * s));
+    _m.compose(hc, yawQ.multiply(tilt), V(0.094 * s, 0.12 * s, 0.106 * s));
     const hat = c.hat;
     const ho = headMove ? { ...base, move: headMove } : base;
     const headColor = (p) => {
@@ -635,7 +639,7 @@ export function addFigure(b, f) {
   }
   // neck
   opt = rigOpt(hipW, 0);
-  part(toWorld(neck.clone().add(V(0, -0.05, 0))), toWorld(headC.clone().add(V(0, -0.06, 0))), 0.09, 0.09, c.skin, limbGeo(sides, 0.92, false));
+  part(toWorld(neck.clone().add(V(0, -0.05, 0))), toWorld(headC.clone().add(V(0, -0.06, 0))), 0.106, 0.1, c.skin, limbGeo(sides, 0.94, false));
   // arms: upper arm (sleeve), forearm, hand
   for (let i = 0; i < 2; i++) {
     const sh = i ? shoulderR : shoulderL;

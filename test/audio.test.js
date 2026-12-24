@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../src/audio/synth.js';
-import { GameAudio, hitGain, bounceGain, applauseSize, airCutoff, roomSend, ceilingCurve, effortGain, speechSeconds, settleSeconds, HOLD_MAX, UMPIRE_AT, STAND_OUT, HRTF_LATENCY, HRTF_VOICES } from '../src/audio/audio.js';
+import { GameAudio, HUSH, hitGain, bounceGain, applauseSize, airCutoff, roomSend, ceilingCurve, effortGain, speechSeconds, settleSeconds, HOLD_MAX, UMPIRE_AT, STAND_OUT, HRTF_LATENCY, HRTF_VOICES } from '../src/audio/audio.js';
 import { UmpireVoice, pickVoice, voiceScore, callKind } from '../src/audio/speech.js';
 import { pointReaction, NEAR_MISS_M } from '../src/audio/crowdCues.js';
 import { UMPIRE, STAND_BACK } from '../src/world/layout.js';
@@ -655,8 +655,8 @@ test('the murmur bed: two layers (one backwards, mirrored) at different rates, s
   assert.deepEqual(src.map((s) => s.buffer), [m, rev]);
   // both hush before a serve
   a.hush(0);
-  assert.equal(a.ambientDuck.gain.value, 0.25);
-  assert.equal(a.ambientSwap.gain.value, 0.25);
+  assert.equal(a.ambientDuck.gain.value, HUSH.level);
+  assert.equal(a.ambientSwap.gain.value, HUSH.level);
   a.crowd('stop');
 });
 

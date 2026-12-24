@@ -108,11 +108,13 @@ test('match strokes: the racket head comes in over a tenth of a second and goes 
       const v = p1.distanceTo(p0) * HZ;
       p0.copy(p1);
       if (s && (!cur || cur.type !== s.type || s.t < cur.t)) {
-        cur = { type: s.type, t: s.t, v: [], before: 0, finish: 0, time: g.time };
+        cur = { type: s.type, t: s.t, v: [], before: 0, reach: 0, finish: 0, time: g.time };
         all.push(cur);
       } else if (!s && cur && cur.t < FINISH_AT[cur.type]) cur = null; // (played on by the body alone: the tests above)
       if (!cur) continue;
       if (s) cur.t = s.t;
+      // (the hitting hand stays on the handle: the arm is long enough for the path)
+      if (s && s.t > -0.12 && s.t < 0.3) cur.reach = Math.max(cur.reach, body.solver.hitReach);
       if (cur.t >= 0 && s) {
         cur.v.push(v);
         cur.finish = body.stroke.finish;
@@ -132,6 +134,7 @@ test('match strokes: the racket head comes in over a tenth of a second and goes 
       assert.ok(x.rise < 2, `${x.id}: speeds up again by ${x.rise.toFixed(1)} m/s after the hit`);
       assert.ok(x.share > 0.35, `${x.id}: down to ${(x.share * 100).toFixed(0)} % of a smooth slowing-down`);
     }
+    assert.ok(med(done.map((c) => c.reach), 0.9) < 1.03, `the racket out of the hand's reach: ${med(done.map((c) => c.reach), 0.9).toFixed(2)} arm lengths`);
     for (const type of ['forehand', 'backhand']) {
       const b = med(done.filter((c) => c.type === type).map((c) => c.before));
       assert.ok(b > 3.8, `${handed} ${type}: ${b.toFixed(1)} m/s a tenth of a second before the hit`);

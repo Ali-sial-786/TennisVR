@@ -2333,6 +2333,14 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
     rally, or when the pose has `big: 1` (break and set points: nothing sets it yet, it belongs in `aiPlayer.onPointOver`).
   - Hands between strokes stay under 5 m/s: modes blend through two easings, `OFF_FREE_RATE` lets go of the throat, and
     `turnEase` spreads the racket's change of sides between two carries half a turn apart (both hands jumped 10 cm).
+- **Fourth audit** (tests: `swingSpeed.test.js`, forearm in `hands.test.js`):
+  - One swing, not two beats: after the hit the racket follows one path (`strike`: a cubic from the contact with the arm's
+    velocity, then the finish's keys) paced by the length it covers (`pacedAt`, head speed falling to the finish at `settle`).
+    Forehand, backhand and slice come in on a path of their own (`ride`, `swingPath`), so the head is moving well before the
+    hit. Both stay within the arm's length (`withinArm`; `solver.hitReach` over 1 = the hand is off the handle).
+  - Head on the ball: less trunk turn in the take-back, `NECK_YAW` 74 deg, the neck gives back what the trunk turned.
+  - Your own forearm (hands.js): bone 16, aimed at an elbow guessed from head and hand (`HandRig.aimArm`, from the hand's
+    `onBeforeRender`), bent no further than `WRIST_RANGE`, fading out behind the band beyond it. `hands-preview.html?set=swing`.
 
 ## Polish pass 2: feel and sound
 

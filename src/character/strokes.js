@@ -219,7 +219,7 @@ const backhand = {
   tA: -0.22,
   tB: 0.15,
   ride: true,
-  handle: 0.55,
+  handle: 0.33,
   settle: 0.38,
   at: 0.42,
   clear: [0.1, 0.12],
@@ -252,8 +252,8 @@ const backhand = {
     R(-0.77, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
     R(-0.52, 'body', [-0.31, 1.08, 0.02], [-0.2, 0.7, -0.68], [0.6, 0.55, 0.6], [0.3, -1, 0.2]),
     R(-0.33, 'body', [-0.28, 1.1, -0.18], [0.0, 0.6, -0.8], [0.9, 0.3, 0.2], [0.4, -1, 0.2]),
-    R(-0.22, 'body', [-0.27, 1.02, -0.24], [0.0, 0.1, -1], [0.85, -0.5, 0], [0.3, -1, 0], [0.3, 0.35, 0.2]),
-    R(-0.12, 'body', [-0.33, 0.9, -0.18], [-0.2, -0.65, -0.7], [0.4, -0.75, 0.5], [0.3, -1, 0], [0.3, 0.35, 0.2]),
+    R(-0.22, 'body', [-0.3, 1.02, -0.18], [0.0, 0.1, -1], [0.85, -0.5, 0], [0.3, -1, 0], [0.3, 0.35, 0.2]),
+    R(-0.12, 'body', [-0.38, 0.94, -0.1], [-0.2, -0.65, -0.7], [0.4, -0.75, 0.5], [0.3, -1, 0], [0.3, 0.35, 0.2]),
   ],
   // The finish (third review: the hands finished high beside the chin, the off
   // arm in the neck): both arms out after the ball, then over the hitting
@@ -351,7 +351,7 @@ const slice = {
     O(0.3, 0, 'body', [-0.62, 1.2, -0.56], [-0.6, -0.3, -0.7], [-0.4, 0.3, 0.4], [-0.3, -1, 0.4]),
     O(0.45, 0, 'body', [-0.56, 1.14, -0.46], [-0.55, -0.4, -0.7], [-0.4, 0.3, 0.4], [-0.3, -1, 0.4]),
     // (round the front of the body, not through it)
-    O(0.6, 0, 'body', [-0.5, 1.06, 0.16], [0.1, 0.1, 1], [0.5, 0.6, -0.1], [-0.4, -1, -0.2]),
+    O(0.6, 0, 'body', [-0.5, 1.06, 0.16], [-0.1, -0.3, 0.9], [0.5, 0.6, 0.3], [-0.4, -1, -0.2]),
     O(0.75, 1, 'chest', [-0.2, -0.25, 0.4], [0.2, 0.5, 0.8], [0.9, 0, -0.3], [-0.4, -1, -0.5]),
   ],
   offGripYs: [[-1, OFF_GRIP_Y.throat]],
@@ -655,7 +655,7 @@ const serve = {
     // past contact the arm stays long, pronated, sweeping forward and down
     // across the body (the hand ~0.55 m from the shoulder; it used to fold
     // back to the shoulder, elbow ~12 deg)
-    R(0.17, 'body', [0.03, 1.3, 1.14], [-0.2, -0.7, 0.68], [-0.95, -0.2, 0.15], [0.6, -0.6, 0.3], [0.3, 0.3, 0.3]),
+    R(0.17, 'body', [0.0, 1.35, 1.25], [-0.2, -0.95, 0.0], [-0.95, -0.2, 0.15], [0.6, -0.6, 0.3], [0.3, 0.3, 0.3]),
     R(0.36, 'body', [-0.24, 0.95, 0.68], [-0.55, -0.7, -0.4], [-0.6, 0.4, 0.7], [0.3, -1, 0.3], [0.1, 0.1, 0.1]),
     R(0.7, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
@@ -2223,6 +2223,10 @@ export class StrokeLayer {
   // the last 70 ms: the head went from 3 to 25 m/s there.)
   swingPath() {
     const def = this.def;
+    // (how far the arm reaches at the contact: withinArm)
+    chestFrame(this.atHit, _cp, _cq);
+    _K[0] = 0;
+    this.withinArm(_w.copy(this.Hc), this.Qc);
     // (the frame before the swing sets off, for the direction it comes from)
     const h = 0.004;
     _T[0] = def.tA - h;
@@ -2638,6 +2642,10 @@ export class StrokeLayer {
     } else if (tau <= 0) {
       chestFrame(p, _cp, _cq);
       this.swingAt(p.racketPos, p.racketQuat);
+      if (def.ride) {
+        _K[0] = -tau;
+        this.withinArm(p.racketPos, p.racketQuat);
+      }
       // elbow: lag pole -> contact pole
       let u = (tau - this.tA) / -this.tA;
       u = u < 0 ? 0 : u > 1 ? 1 : u;

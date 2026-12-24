@@ -2957,3 +2957,32 @@ this pass, with the same scripted players (see "Players" below).
   planned as if a blink had already placed them. The "before" columns use the
   same players, so they differ from the tables above.
 - Tests: `test/auditPass.test.js`.
+
+## Feel and controls pass
+
+Tests: `test/feelPass.test.js` (a test a rule). Population players, 600 points a cell, seeds 901-912 (Light 925-936),
+standard error 1-2.4; tuning used 1-24, 31-35 and 41-64. The table is in the README ("What scripted players win").
+
+- **Relief** (`coach.js` COACH.relief, `profiles.js` RELIEF): from the last 14 points; Club and up only for a player who
+  returns less than ~86 % of the balls. Mean relief v Club: novice 0.41, skilled 0.01 (a step now and then, not none).
+- **Legend above Pro for the skilled**: 56 v 54 % -> 44 v 53 % (EASY_LADDER.legend: err 0.56, speed 1.05).
+- **Assisted**: the return's zone x 6 v the Beginner, its serve 69 / 68 km/h nearer to you: a novice is aced on 3 % of
+  the points (10-14 %). `assistPlay.test.js` keeps the serve at 65-95 km/h, so it was not slowed to Easy's 62.
+- **Light**: the coach helps there too (zone, aim), the Beginner is steadier (FEEDING.steady), its serve comes up to
+  someone who stands still. The return's zone must let go of a good player after 4 balls: it cost the skilled player
+  30 points in 100 until it did.
+- **Travel** (`humanShell.js` AUTO_MOVE_HYBRID.back, `skip`): most of it was the glide back after your own shot, not the way
+  to the ball. Share of live play, novice v Club / Pro / Legend 55 / 59 / 59 -> 40 / 45 / 46 %; able first-timer
+  59 / 60 / 59 -> 49 / 51 / 51 %. Blinks a ball within 0.02 of before.
+- **Two-handed on Automatic** (`twoHand.js` autoHold): being near the handle is not enough (125 false engagements in 66
+  scripted matches) nor is time alone (one-handed passes last up to 0.46 s); still on it for 0.4 s is (longest false one
+  0.25 s in 27 h). Scripted off hands only: nobody has tried it with real controllers. Settings version 9 moves a
+  stored One-handed to it, unless you were offered Two-handed and stayed.
+- **Own contact** (`audio.js` OWN_VOICE): starts 6.1 ms after the hit (12.2), same loudness within 1.0 dB on 7 kinds of hit.
+  The 6 ms left is in every sound; probably the limiter's look-ahead (not traced).
+- **Crowd**: "ooh" +4.7 dB, groan +4.5 dB (VOCAL_GAIN), no sample clipped with a big applause and a serve on top.
+- **Umpire's words: tried, not shipped.** Ten words from the shouts' formant synthesiser, heard by an offline recogniser
+  (pocketsphinx): 45 / 50 from a list of those ten and 23 / 50 from a list of 63 on unseen pitches; espeak-ng 39 / 40
+  and 28 / 40. "All", "match", "set" and "thirty" were taken for other words. The chimes stay.
+- **Simulation's serve help** was already offered after three double faults; it waits for a quiet moment between points
+  (1.6-33 s in four sessions), which is easily missed.

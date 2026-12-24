@@ -157,7 +157,7 @@ export const COACH = Object.freeze({
     full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]) }),
     light: Object.freeze({ rookie: Object.freeze([0.5, 0.25]) }),
   }),
-  aim: Object.freeze({ n: 12, min: 2, from: 0.96, span: 0.25, rate: 0.35, strength: 0.92, wild: 0.96, check: 18 }),
+  aim: Object.freeze({ n: 12, min: 2, from: 0.92, span: 0.3, rate: 0.35, strength: 0.92, wild: 0.96, check: 18 }),
   tight: Object.freeze({ contact: 0.95, minBalls: 10, every: 2, step: 0.125, snap: 0.6, n: 12, room: 1.15 }), // (audit pass: see the header)
   // k = 1 - (1 - min) x the struggle: the worst of (from - contact or arrived rate) / span, and of
   // (|timing bias| - biasFrom) / biasSpan (a bias the window's shift cannot take up: a slower ball is more time to be late in)
@@ -562,7 +562,12 @@ export class Coach {
   _startZone() {
     if (!this.beginner) return 1;
     const S = COACH.start;
-    if (this.returning) return this.style === 'easy' ? 1 : S.serve;
+    if (this.returning) {
+      if (this.style === 'full') return S.serve;
+      // (Light: gone after 4 balls for a player who meets them: so big a zone met a good swing early, off its line,
+      // and a skilled player's returns went out: 70 % of the points against the Beginner, not 97 %)
+      return this.style === 'light' && !(this._nBall >= 4 && this.contactRate >= S.contact) ? S.serve : 1;
+    }
     const z = this.style === 'full' ? S.full : this.style === 'light' ? S.light : 1;
     return this._nBall >= S.n && this.contactRate >= S.contact ? 1 : z;
   }

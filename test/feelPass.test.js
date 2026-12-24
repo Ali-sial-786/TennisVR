@@ -87,6 +87,9 @@ test('2. Light: the coach grows its aim help for a player who misses, its own ag
   const able = won('able first-timer');
   assert.ok(novice >= 0.14 && novice <= 0.32, `novice ${novice.toFixed(2)}`);
   assert.ok(able >= 0.3 && able <= 0.5, `able first-timer ${able.toFixed(2)}`);
+  // (the return's bigger zone must let go of a good player: it once cost this one 30 points in 100)
+  const skilled = won('skilled (person)');
+  assert.ok(skilled >= 0.92, `skilled ${skilled.toFixed(2)}`);
 });
 
 test('3. Auto-move against Club moves a novice for at most 46 % of live play (55 % before), and contact stays >= 92 %', () => {

@@ -646,7 +646,7 @@ export const FEEDING = Object.freeze({
   // back was the hardest opponent on Assisted (a novice won 37 % against it, 51 % against Club), and a
   // club player went from 75 % there to 12 % on Light: per Play style, on every rally ball at least this chance of its own beginner's error (netted or long: BASE.rookie.human). Easy: none
   // (easeMiss: [deg, x speed], what such a miss does to its soft ball: into the net / long)
-  ease: Object.freeze({ full: 0.18, light: 0.26 }),
+  ease: Object.freeze({ full: 0.18, light: 0.21 }),
   steady: 0.2, // (feel pass) on Light, where nothing carries you to the ball: x its error, rally (and serve: sideways) (half its balls passed out of your reach)
   calmEase: 0.5, // (x that on the calm ones)
   easeMiss: Object.freeze({ net: Object.freeze([-6, 0.92]), long: Object.freeze([8, 1.35]) }),
@@ -658,8 +658,8 @@ export const FEEDING = Object.freeze({
     minClear: 0.45,
   },
   // (audit pass) On Assisted, whose Auto-move puts you there too: a little slower than `serve`; (feel pass) slower
-  // again and nearer to you, with the return's bigger zone (coach.js COACH.start): a novice was aced on 12 % of
-  // the points (19 % in short matches), now about 5 %. 62 / 60 km/h did about as well, but is Easy's serve.
+  // again and nearer to you, with the return's bigger zone (coach.js COACH.start): a novice was aced on 10-14 % of
+  // the points, now 3 %. Not slower still: test/assistPlay.test.js keeps Assisted's serve at 65-95 km/h.
   assistedServe: Object.freeze({
     speed: Object.freeze([Object.freeze([69, 1.5]), Object.freeze([68, 1.5])]),
     toForehand: 0.4,

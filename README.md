@@ -36,8 +36,8 @@ and its sound wait for *Watch the exhibition*: the panel covers the view.
   rally practice, serve practice and the ball machine (patterns, speeds, lit
   targets). On Easy the opponents above the Beginner miss Easy's safe ball
   less, hit harder and deeper, and Auto-move only reaches a ball a quick
-  player could (a scripted novice wins ~77 / 62 / 48 / 44 % of the points
-  against Beginner / Club / Pro / Legend).
+  player could; when you are losing they ease off a little (what a scripted
+  player wins against each: the table in [Play style](#play-style)).
 - *Match length*: Tiebreak to 7, Quick (first to 4 games, a deciding point
   at deuce), One set, Best of 3.
 - *Tournaments*: four events of three matches each, a draw, a trophy for
@@ -118,7 +118,7 @@ see [Play style](#play-style).
 | A / X | Re-centre to your spot, or skip the wait after a point; in the lesson, hold it for 0.8 s to skip the step (a bar fills along the panel's bottom; a tap does nothing); after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it (on Easy hold it 0.5 s: a tap skips the wait, as ever); during the replay, it skips to the verdict |
 | Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
-| Off hand on the racket handle (*Backhand: Two-handed*) | A two-handed backhand: put the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
+| Off hand on the racket handle (*Backhand: Automatic*) | A two-handed backhand: rest the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot, for 0.4 s; at once with *Backhand: Two-handed*, never with *One-handed*) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
 
 **Ready?** The first time you enter VR (and until a racket hand has been
 chosen), a card asks you to *pull the trigger on your racket hand*: that
@@ -206,22 +206,31 @@ Measured with a scripted first-timer, the "novice" (30 cm contact error in
 each direction, 150 ms timing error and one swing in ten 300 ms off, the
 face 35° off, a 2-12 m/s swing, never touching the move stick) against the
 Beginner: on **Easy** it touches 93 % of the balls it swings at, lands all of
-them, serves without a fault on every point, rallies 8.8 shots and wins 66 %
-of the points (67-71 % at 45 and 36 fps). (Contest pass, 50-point matches:
-on Easy 75 / 49 / 38 / 32 % against Beginner / Club / Pro / Legend. Closing
-pass: on Assisted against the Beginner it touches 85 %,
-serves in 93 % of its serve swings and wins 38 %, where it touched 29 % and
-won nothing before; Light 1 %, Simulation 0 %.) A competent player's
+them, serves without a fault on every point, and wins about three
+points in four. A competent player's
 shots stay its own on Easy: within 7° of where it aimed (mean 2°), and pace
 follows its swing. The earlier, more capable "sloppy" beginner (10 cm, 50 ms,
 15°, walks with the stick): on Simulation it lands 6 % of its contacts and
 double-faults almost every service point; on Assisted it makes contact on
-91 % of the balls it can reach, lands 96 % of them, serves in on every point,
-rallies 5.6 shots and wins 62 % of the points; Light sits in between.
+91 % of the balls it can reach, lands 96 % of them and serves in on every point;
+Light sits in between.
+
+What scripted players win, % of the points (the only difficulty figures kept
+up to date; 600 points a cell on seeds not used for tuning, standard error
+1-2.4):
+
+| | Easy: Beginner | Club | Pro | Legend | Assisted: Beginner | Light: Beginner | Simulation: Beginner |
+|---|---|---|---|---|---|---|---|
+| novice (above) | 76 | 50 | 43 | 33 | 56 | 22 | 1 |
+| a little wrong in everything | 63 | 54 | 43 | 32 | 49 | 17 | 1 |
+| able first-timer | 97 | 70 | 49 | 34 | 67 | 38 | 1 |
+| club player, sloppy | 100 | 69 | 53 | 35 | 82 | 49 | 2 |
+| skilled | 100 | 73 | 53 | 44 | 100 | 98 | 96 |
+
 Details: `docs/dev/reports/easy-mode.md` and `docs/dev/reports/assist.md`.
 
-**The coach** (round 6; *Help › Coach*, on by default; Easy and
-Assisted only). Nobody can test the game on you, so the game learns how you
+**The coach** (round 6; *Help › Coach*, on by default; Easy,
+Assisted and Light, never Simulation). Nobody can test the game on you, so the game learns how you
 play and moves its help toward you, within fixed bounds
 (`src/game/coach.js`, `docs/dev/reports/coach-and-drills.md`):
 
@@ -234,6 +243,11 @@ play and moves its help toward you, within fixed bounds
   85 % and faster, up to 4× (about Easy's size).
 - *Pace*: struggling against the Beginner on Easy or Assisted, its balls
   come up to 20 % slower.
+- *Relief*: while you lose most of the last 14 points and return less than
+  about 86 % of the balls, the opponent (Club and up on Easy, the Beginner on
+  every helped style) plays a little slower, nearer to you and misses more;
+  it goes as you win. Never in a tournament.
+- *Light*: it widens the zone and helps your aim more while your shots go out.
 - *Serve*: two floating tosses left unhit in a row and the next floats
   slower.
 - After a game it may suggest moving up ("You're ready for more: B / Y › Next
@@ -362,7 +376,7 @@ page:
 | Match | Tournament › · Mode (Match vs CPU / Rally practice / Serve practice / Ball machine) · Opponent · Court · Match length · Restart match · Back; with the Ball machine: Tournament › · Mode · Pattern · Speed · Court · Restart practice; in a tournament match: Tournament › · Mode · Match length · Court (this match's: the status line says so) · Restart match. The status line has the challenges left |
 | Tournament | No tournament on: the four events (with the level and what is next) · Trophies ›; one on: Play the next round · View the draw · Match length · Court · Leave tournament |
 | Settings | Controls › · Sound & display › · Racket setup › · Graphics ("Auto · Balanced") · Challenges (On / On + replays / Off: the line-call challenges and the replay of close calls nobody challenged) |
-| Controls | Racket hand · Backhand (One-handed / Two-handed) · Seated mode (Off / On) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Movement & comfort › |
+| Controls | Racket hand · Backhand (Automatic / One-handed / Two-handed) · Seated mode (Off / On) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Movement & comfort › |
 | Movement & comfort | Measure me · Move speed · Comfort vignette · Split-step tick; on Assisted with Auto-move off also Recover to centre · Auto side-step (they only work there) |
 | Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm"); Assisted's toss and the seated lift follow them (Easy's floating toss goes to a fixed height over your eyes). Cancel goes back. |
 | Sound & display | Volume · Sound mix › (Ball & racket · Crowd · Umpire · Opponent breathing) · Umpire voice · Hands (skin tone) · Time of day (Day / Golden hour / Night) |

@@ -133,7 +133,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   assistNotice: false,
   // (round 8) the racket hand was chosen by the player (not just the default)
   handChosen: false,
-  // The coach (round 6, src/game/coach.js): on Easy and Assisted the game
+  // The coach (round 6, src/game/coach.js): on Easy, Assisted and Light the game
   // learns how you swing (early or late, how often you meet the ball) and
   // moves its help toward you within fixed bounds; 'off' keeps the Play
   // style's own numbers. A new key with a default: nothing to migrate.

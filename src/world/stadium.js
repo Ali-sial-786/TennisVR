@@ -79,6 +79,9 @@ const rowAt = (d) => Math.max(0, Math.min(STANDS.rows - 1, Math.floor((d - STAND
 
 // ------------------------------------------------------------- windscreens
 
+// mip levels added to the fabric's fetch: the threads are full at 2-3 m, half at 4 m and gone by about 5 m,
+// before they are small enough to shimmer; the folds and the seams, far wider, stay
+const WEAVE_BIAS = 1.6;
 function windscreenTexture(quality) {
   const N = quality === 'low' ? 256 : 512;
   const c = makeCanvas(N, N); // one 3.2 m × 3.2 m panel
@@ -87,29 +90,20 @@ function windscreenTexture(quality) {
   const ppm = N / 3.2;
   g.fillStyle = '#e6e6e6';
   g.fillRect(0, 0, N, N);
-  // weave: fine cross-hatch of alternating light/dark threads
+  // weave: a plain basket weave, 1.25 cm to a float and even all over; no single thread stands out (third
+  // audit: sparse longer ones read as scratches). WEAVE_BIAS takes it away by about 5 m
   const img = g.getImageData(0, 0, N, N);
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
       const i = (y * N + x) * 4;
-      const weave = ((x + y) & 1 ? 5 : -5) + (rng() - 0.5) * 7; // (polish pass 2: 8 and 14 sparkled once the walls were lit)
+      const across = ((x >> 1) + (y >> 1)) & 1;
+      const weave = (across ? 3.5 : -3.5) + ((across ? y : x) & 1 ? 3 : -3) + (rng() - 0.5) * 5;
       img.data[i] += weave;
       img.data[i + 1] += weave;
       img.data[i + 2] += weave;
     }
   }
   g.putImageData(img, 0, 0);
-  // slubs: single threads a little lighter or darker for 3 to 12 cm of their length, both ways of the
-  // weave (third audit: up close the walls were flat colour; averaged away from about 8 m)
-  const slub = makeRng(78);
-  for (let k = 0; k < N * 12; k++) {
-    const len = N * (0.008 + slub() * 0.03);
-    const x = slub() * N;
-    const y = slub() * N;
-    g.fillStyle = `rgba(${slub() < 0.75 ? '0,0,0' : '255,255,255'},${(0.015 + slub() * 0.035).toFixed(3)})`;
-    if (k % 3) g.fillRect(Math.floor(x), Math.floor(y), len, 1);
-    else g.fillRect(Math.floor(x), Math.floor(y), 1, len);
-  }
   // gentle vertical folds where the fabric hangs from its ties
   for (let k = 0; k < 18; k++) {
     const x = rng() * N;
@@ -354,7 +348,7 @@ function createWindscreens(quality, atlas) {
       .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nvarying vec2 vLogoUv;\nvarying vec3 vLogoTint;')
       .replace(
         '#include <map_fragment>',
-        `#include <map_fragment>
+        `diffuseColor *= texture2D(map, vMapUv, ${WEAVE_BIAS.toFixed(1)});
         {
           // each 3.2 m panel its own dye lot: +-3 % (no texture, no repeat)
           diffuseColor.rgb *= 0.97 + 0.06 * fract(sin(floor(vMapUv.x + 1e-3) * 12.9898) * 43758.5453);
@@ -369,7 +363,7 @@ function createWindscreens(quality, atlas) {
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'tennis-windscreen-v6';
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v7';
   mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
@@ -1194,7 +1188,7 @@ function addPeople(b, rng, casters, rigs = []) {
   const hairOf = (skin, child = false) => hairFor(pick(hairs), skin, child);
   const caster = (x, z, h, r = 0.22) => casters.push({ x, z, h, r });
 
-  // chair umpire: on the seat, leaning in, hands at the tablet
+  // chair umpire: on the seat, leaning in over the tablet
   {
     const U = UMPIRE;
     const sp = seatedPose(0, { lean: 0.18 });
@@ -1208,7 +1202,7 @@ function addPeople(b, rng, casters, rigs = []) {
       ...sp,
       hip: V3(0, 0.1, -0.02),
       feet: [V3(-0.14, 1.49 - (U.seatY + 0.04) + 0.085, 0.38), V3(0.14, 1.49 - (U.seatY + 0.04) + 0.085, 0.4)],
-      hands: [V3(-0.1, 0.33, 0.43), V3(0.12, 0.35, 0.45)],
+      hands: [V3(-0.12, 0.18, 0.25), V3(0.115, 0.175, 0.27)], // (on the thighs: at the desk its edge cut through the fingers)
       kneePole: V3(0, 1, 1),
       colors: { shirt: 0x1f2c4a, collar: 0x2b3a5e, legs: 0x3a3e46, skin: 0xe6b48f, hair: 0x3a2c22, shoes: 0x16181b, tie: 0x8a2a34 },
       longSleeves: true,

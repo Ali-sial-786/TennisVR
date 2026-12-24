@@ -528,6 +528,28 @@ test('ball sounds: HRTF voices placed in the world, heard after their travel tim
   close(sourcesSince(b, n0)[0].started - (b.ctx.currentTime + 0.002), d / 343, 1e-9, 'equal-power: the whole travel time');
 });
 
+test('(feel pass) your own contact: its own equal-power voice, heard at once; the opponent\'s stays HRTF; nothing built in play', () => {
+  const a = new GameAudio({ volume: 1, context: fakeContext(), speech: noSpeech() });
+  a.resume();
+  a.setListener(HEAD, fwd(0), UP);
+  const c = a.ctx;
+  for (let i = 0; i < 3; i++) {
+    const n0 = c.created.length;
+    a.hit({ speed: 35, position: NEAR_HIT, human: true });
+    const v = a.voices[a._voiceIdx];
+    assert.equal(v.panner.panningModel, 'equalpower');
+    assert.ok(!v.hrtf && a._voiceIdx === a.voices.length - 1);
+    assert.deepEqual(pannerPos(v.panner), NEAR_HIT);
+    assert.equal(sourcesSince(a, n0)[0].started, c.currentTime + 0.002);
+    assert.equal(c.created.slice(n0).filter((n) => n.type === 'panner' || n.type === 'biquad' || n.type === 'filter').length, 0);
+    a.step({ kind: 'step', gain: 0.1, position: { x: i, y: 0, z: 11 } });
+    assert.notEqual(a._voiceIdx, a.voices.length - 1, 'a footstep never takes it');
+    a.hit({ speed: 35, position: FAR_HIT, human: false });
+    assert.ok(a.voices[a._voiceIdx].hrtf, 'the opponent');
+    c.currentTime += 0.5;
+  }
+});
+
 test('the voice pool takes the free voice that last played nearest (little HRTF cross-fade), never a busy one', () => {
   const a = new GameAudio({ volume: 1, context: fakeContext(), speech: noSpeech() });
   a.resume();

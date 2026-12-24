@@ -54,7 +54,7 @@
 //     stop) put the ball's line at your forehand (or your backhand, if that
 //     is nearer) contact point; any stick input ends it at once, and it stops
 //     when the ball gets close. The vignette covers it like any stick motion;
-//   backhand 'one' | 'two': Two-handed lets the off hand join the racket hand
+//   backhand 'auto' | 'one' | 'two': Two-handed (Automatic: once it has rested there a moment) lets the off hand join the racket hand
 //     on the handle (src/player/twoHand.js): the racket pose handed to the
 //     game is then the two hands' fused pose, and input.twoHand (0..1) tells
 //     the presenter to draw the off hand on the handle;
@@ -408,8 +408,9 @@ export class HumanShell {
     this.blinkGlide = AUTO_MOVE_HYBRID.glideMax; // (closing pass) the blink style glides moves up to this (m); 0: always a blink
     this._setAutoMove(settings.autoMove, settings.autoMoveStyle);
     this.autoSide = 1; // Auto-move puts the ball to your forehand (+1) or backhand (-1: the warm-up's backhand step)
-    this.backhand = settings.backhand === 'two' ? 'two' : 'one';
+    this.backhand = settings.backhand === 'two' || settings.backhand === 'one' ? settings.backhand : 'auto';
     this.twoHand = new TwoHandGrip();
+    this.twoHand.auto = this.backhand === 'auto';
     this._fusedW = makePose();
     this.recovering = false; // the recovery drift is on this frame
     this.sidestepping = false; // the side-step drift is on this frame
@@ -493,7 +494,8 @@ export class HumanShell {
     if (s.sidestep !== undefined) this.sidestep = s.sidestep === true;
     if (s.autoMove !== undefined || s.autoMoveStyle !== undefined) this._setAutoMove(s.autoMove, s.autoMoveStyle);
     if (s.backhand !== undefined) {
-      this.backhand = s.backhand === 'two' ? 'two' : 'one';
+      this.backhand = s.backhand === 'two' || s.backhand === 'one' ? s.backhand : 'auto';
+      this.twoHand.auto = this.backhand === 'auto';
       if (this.backhand === 'one') this.twoHand.reset();
     }
   }
@@ -667,7 +669,7 @@ export class HumanShell {
     // Two-handed backhand: the off hand on the handle guides the racket too
     const th = this.twoHand;
     const rk = game.racket;
-    const allowed = this.backhand === 'two' && !this.menuOpen && this.spawnPhase === 'idle' && !!rk && !(game.ballHeld === NEAR && game.toss && game.toss.holding);
+    const allowed = this.backhand !== 'one' && !this.menuOpen && this.spawnPhase === 'idle' && !!rk && !!rk.mountQuaternion && !(game.ballHeld === NEAR && game.toss && game.toss.holding);
     th.update(dt, inp.racketGrip, inp.offGrip, rk ? rk.mountQuaternion : null, allowed);
     if (th.w > 0 && inp.racketGrip) inp.racketGrip = th.fuse(inp.racketGrip, inp.offGrip, this._fusedW);
     inp.twoHand = inp.racketGrip ? th.w : 0;

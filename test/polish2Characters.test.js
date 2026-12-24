@@ -937,7 +937,10 @@ test('third animation audit: waiting, everyone has his own habits, and none jerk
       // (between points: a walk, a wait, the next return)
       const t = (f / 90) % 12;
       pose.action = t < 3 ? 'walk' : t < 7 ? 'idle' : 'ready';
-      pose.velocity.x = t < 3 ? (f % 2160 < 1080 ? 1.2 : -1.2) : 0;
+      // (at the pace a player gets going and stops at, not 1.2 m/s to nothing
+      // in one frame: that threw the hands along at 11 m/s, no habit did)
+      const v = t < 3 ? (f % 2160 < 1080 ? 1.2 : -1.2) : 0;
+      pose.velocity.x += Math.max(-4 / 90, Math.min(4 / 90, v - pose.velocity.x));
       pose.position.addScaledVector(pose.velocity, 1 / 90);
       body.update(1 / 90, pose);
       const now = B.twirlT >= 0 ? 1 : B.habit === 2 ? 2 : B.habit === 3 ? 3 : 0;
@@ -948,9 +951,49 @@ test('third animation audit: waiting, everyone has his own habits, and none jerk
       was[1].copy(S.pos[BONE.handOff]);
     }
     assert.ok(n[0] > 1 && n[1] + n[2] > 1, `${n} spins, string checks, shirt tugs in a minute`);
-    assert.ok(fastest < 13, `a hand at ${fastest.toFixed(1)} m/s`);
+    assert.ok(fastest < 4, `a hand at ${fastest.toFixed(1)} m/s`);
     seen.push(`${n}`);
     body.dispose();
   }
   assert.ok(new Set(seen).size > 1, `all alike: ${seen}`);
+  // and in a match: standing about or walking, right from the end of the last reaction or stroke
+  const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'pro', nearSkill: 'pro', surface: 'hard', sets: 1, seed: 7 });
+  const body = new PlayerBody({ handed: 'right' });
+  const S = body.solver;
+  const was = [new THREE.Vector3(), new THREE.Vector3()];
+  const d = [0, 1].map(() => new THREE.Vector3());
+  let since = 0;
+  let fastest = 0;
+  let at = '';
+  let last = 0;
+  let pop = 0;
+  let popAt = '';
+  for (let f = 0; f < 90 * 60 * 6; f++) {
+    game.step(1 / 90, null);
+    game.events.length = 0;
+    const p = game.far.pose;
+    body.update(1 / 90, p);
+    since = p.stroke || p.splitStep != null || !/^(idle|ready|walk)$/.test(p.action) || body.base.speed > 2 ? 0 : since + 1;
+    const v = Math.max(was[0].distanceTo(S.pos[BONE.handHit]), was[1].distanceTo(S.pos[BONE.handOff])) * 90;
+    if (since > 4 && v > fastest) {
+      fastest = v;
+      at = `${game.time.toFixed(2)} ${p.action}`;
+    }
+    // (and no hand out of place for a frame anywhere between strokes: the
+    // racket's blend went the other way round and both jumped 10 cm)
+    [BONE.handHit, BONE.handOff].forEach((b, i) => {
+      const e = S.pos[b].clone().sub(was[i]);
+      const j = e.distanceTo(d[i]);
+      d[i].copy(e);
+      if (!p.stroke && f > 90 && last > 4 && j > pop) {
+        pop = j;
+        popAt = `${game.time.toFixed(2)} ${p.action}`;
+      }
+      was[i].copy(S.pos[b]);
+    });
+    last = p.stroke ? 0 : last + 1;
+  }
+  body.dispose();
+  assert.ok(pop < 0.065, `a hand jumps ${(pop * 100).toFixed(1)} cm in a frame (${popAt})`);
+  assert.ok(fastest < 5, `a waiting hand at ${fastest.toFixed(1)} m/s (${at})`);
 });

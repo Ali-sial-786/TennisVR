@@ -562,3 +562,49 @@ test('third audit: each entrant has a face of their own (nose, jaw, brows, mouth
     assert.ok(Math.max(...v) / Math.min(...v) > 1.2, `${key}: ${Math.min(...v).toFixed(2)} .. ${Math.max(...v).toFixed(2)}`);
   }
 });
+
+test('third audit, second pass: a far figure\'s sleeve starts with the torso\'s own normal, its shade is baked, long hair narrows to its end; none of it light grey', async () => {
+  const { createStadium } = await import('../src/world/stadium.js');
+  const { MeshBuilder } = await import('../src/world/builder.js');
+  const { createCrowd } = await import('../src/world/crowd.js');
+  const seats = [];
+  createStadium({ quality: 'high', atlas: null }).build(new MeshBuilder(), seats);
+  for (const quality of ['high', 'low']) {
+    const c = createCrowd(seats, { quality });
+    const { position: P, normal: N, cInfo: I } = c.mesh.geometry.attributes;
+    const v = (a, i) => new THREE.Vector3().fromBufferAttribute(a, i);
+    // the sleeve's inner edge against the torso's normal function (an ellipse about its axis): under 30 degrees apart
+    let worst = 0;
+    let shaded = 0;
+    const low = { x: 0, y: 9 };
+    let top = 0;
+    for (let i = 0; i < P.count; i++) {
+      const p = v(P, i);
+      const part = I.getX(i);
+      const f = I.getZ(i) - Math.floor(I.getZ(i));
+      assert.ok(f < 0.5, 'the shade never changes the body group');
+      if (f > 0.05) shaded++;
+      if (part === 0 && Math.abs(I.getY(i)) > 0.5 && Math.abs(p.x) < 0.162 && p.y < 0.93 && p.z > -0.2) {
+        const t = new THREE.Vector3(p.x / 0.03, 0.9, (p.z + 0.215) / 0.02).normalize();
+        if (quality === 'high') worst = Math.max(worst, v(N, i).normalize().angleTo(t));
+      }
+      if (part === 5) {
+        if (p.y < low.y - 1e-6) Object.assign(low, { y: p.y, x: 0 });
+        if (Math.abs(p.y - low.y) < 1e-6) low.x = Math.max(low.x, Math.abs(p.x));
+        if (p.y > 1.18) top = Math.max(top, Math.abs(p.x));
+      }
+    }
+    assert.ok(worst < Math.PI / 6, `${quality}: ${((worst * 180) / Math.PI).toFixed(0)} degrees`);
+    assert.ok(shaded > P.count * 0.4, `${quality}: ${shaded} of ${P.count} vertices carry a shade`);
+    if (quality === 'high') assert.ok(low.x < top * 0.75, `hair ${low.x.toFixed(3)} wide at its end, ${top.toFixed(3)} at the top`);
+    for (const g of [c.mesh.geometry, c.nearMesh && c.nearMesh.geometry]) {
+      if (!g) continue;
+      const { iPose, iHair } = g.attributes;
+      for (let i = 0; i < iPose.count; i++) {
+        if (iPose.getW(i) < 1.5) continue;
+        const h = [iHair.getX(i), iHair.getY(i), iHair.getZ(i)];
+        assert.ok(Math.max(...h) < 0.2 || Math.max(...h) / Math.min(...h) > 1.6, `long hair ${h.map((x) => x.toFixed(2))}`);
+      }
+    }
+  }
+});

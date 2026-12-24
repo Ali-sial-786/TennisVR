@@ -2324,6 +2324,15 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
 - **Backhand**: hands and elbows further from the chest (`across`, `clear`), the hips give way to a jammed ball (`ROOM`,
   part of the solved lunge so that it moves no faster than one).
 - `STROKE_DEFS` share one hidden class (`oneShape`) and per-frame scalars live in typed arrays: anything else allocates.
+- **Third audit** (tests: `third animation audit` in `polish2Characters.test.js`):
+  - Serve and smash legs drive to 164 deg and push off the court (`SPRING`, `LEGS`, `leapAt`); contact unchanged.
+  - `reachFixup` leans from the planned contact (`atHit`, `leanFor`), limited in acceleration, never relaxed before the
+    hit; the contact's shaft angle stays in the branch of the frame before (`PHI_JUMP`).
+  - First recovery step: `PUSH` (outside leg loads, hips dip, the inside foot leads).
+  - Waiting: `HABIT` (spin, strings, shirt), mixed per player by `ctx.style`. `roarPose` is the big reaction: after a long
+    rally, or when the pose has `big: 1` (break and set points: nothing sets it yet, it belongs in `aiPlayer.onPointOver`).
+  - Hands between strokes stay under 5 m/s: modes blend through two easings, `OFF_FREE_RATE` lets go of the throat, and
+    `turnEase` spreads the racket's change of sides between two carries half a turn apart (both hands jumped 10 cm).
 
 ## Polish pass 2: feel and sound
 
@@ -2740,12 +2749,14 @@ the crowd still, the net speckled, golden-hour lines lavender in the shade).
   child. The far ones have level caps and round shoulders (442 triangles).
 - **Crowd**: far torsos with one round normal and no seam, hat and hair edges
   painted per pixel, fewer white shirts, heads of one scale. `NEAR_DIST` 8.7 m, measured
-  from the service line back.
+  from the service line back. A far sleeve starts with the torso's own normal and a baked shade in
+  the armpit (the hard line down each side is gone), the light in the shade falls off more from front to side
+  (`crOpen`), long hair narrows to its end and is never light grey, no white trousers. No triangle more.
 - **Golden hour's court**: an orange sun has little that blue paint gives back, and
   the sky's fill was in the shade only. The sky fills both now and the sun's
   share is `GOLDEN_SUN`: 13 L* between sun and shade on hard (was 2), 19 on clay, 15 on grass.
 - **Walls**: low boards (`DADO`) along the side walls and behind you, none behind the far
-  baseline; slub threads in the fabric's own texture.
+  baseline; an even basket weave in the fabric's own texture, gone by about 5 m (`WEAVE_BIAS`).
 - **Night**: the pool is brightest over the middle (`todPool`), the run-off, the walls and
   the stands are darker, the lamps' haze is wider. The players' light is untouched.
 - **Faces** (`headMesh.js` `faceShape`): nose, jaw, chin, mouth, cheekbones and brows from the

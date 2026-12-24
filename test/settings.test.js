@@ -50,7 +50,7 @@ test('defaults match the contract', () => {
     moveNotice: false,
     recover: false,
     stance: 'standing',
-    backhand: 'one',
+    backhand: 'auto', // (feel pass; was 'one')
     sidestep: false,
     autoMove: 'autoBlink', // round 8: the blink by default (settings.js version 7)
     blinkNotice: false,

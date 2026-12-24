@@ -14,7 +14,7 @@
 // relaxed walk) and blends the base upper-body poses from poses.js.
 import * as THREE from 'three';
 import { PoseParams, FootState, DIM } from './skeleton.js';
-import { athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, twirl, habits, SERVE_STANCE, CELEBRATE_VAR, DEJECTED_VAR, CELEBRATE_FIST } from './poses.js';
+import { RUN_ARMS, athleticPose, relaxedPose, serveReadyPose, celebratePose, dejectedPose, twirl, habits, SERVE_STANCE, CELEBRATE_VAR, DEJECTED_VAR, CELEBRATE_FIST } from './poses.js';
 import { DEG, N, vNormalize, vLerp, vLerpVectors, hypot2N } from './ik.js';
 import { seedDoubles, seedArray } from '../core/shape.js';
 
@@ -1314,6 +1314,8 @@ const ACTION_MODE = {
 
 const _vb = new THREE.Vector3();
 const _tmpReq = new FootRequest();
+const TURN_EASE = 0.35; // s
+const OFF_FREE_RATE = 4; // 1/s: the free hand off the throat, or back on it, on the move
 const HABIT = Object.freeze([0, 0, 1.9, 1.15]); // s: none, a spin (its own clock), strings, shirt
 const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
 // Breathing (round 6), on top of every base pose: the chest lifts and the
@@ -1357,6 +1359,11 @@ export class BaseLayer {
     this.weights = { idle: 1.5, athletic: 0.5, walk: 0.5, serveReady: 0.5, celebrate: 0.5, dejected: 0.5 }; // (double fields)
     this.modeW = new Float64Array([1, 0, 0, 0, 0, 0]); // per MODES entry
     for (let i = 0; i < 6; i++) this.weights[MODES[i]] = this.modeW[i];
+    this.turns = new Float64Array(6 * 9); // per mode: the two racket carries last blended, and when (turnRacket)
+    this.turnN = 1;
+    this.turn = new Float64Array(9); // turnEase
+    this.turn[8] = 9;
+    this.modeA = new Float64Array(this.modeW); // on its way (update: two easings in a row)
     this.params = new PoseParams();
     this.modeParams = new PoseParams();
     this.req = new FootRequest();
@@ -1399,6 +1406,7 @@ export class BaseLayer {
       bounce: 0, // 0..1 bounce on the toes
       twirl: 0, // rad racket turned about its shaft in a loose grip
       twirlLoose: 0, // 0..1 off hand off the throat for the twirl
+      offFree: 0, // 0..1 off hand off the throat to pump on the run
       strings: 0, // 0..1 looking over the strings (poses.habits)
       tug: 0, // 0..1 plucking at the shirt
       habitT: 0, // s into either
@@ -1479,10 +1487,16 @@ export class BaseLayer {
     this.ctx.celebrateTime += dt;
     this.ctx.dejectedTime += dt;
     const mode = ACTION_MODE[action];
-    const kw = (1 - Math.exp(-5 * dt));
+    // (two easings one after the other: as long as one at 5 /s, but it starts
+    // softly - a hand held high left a celebration at 8 m/s at once)
+    const kw = 1 - Math.exp(-8.5 * dt);
     // (a typed array: keyed stores of doubles into an object box them)
     const MW = this.modeW;
-    for (let mi = 0; mi < MODES.length; mi++) MW[mi] += ((MODES[mi] === mode ? 1 : 0) - MW[mi]) * kw;
+    const MA = this.modeA;
+    for (let mi = 0; mi < MODES.length; mi++) {
+      MA[mi] += ((MODES[mi] === mode ? 1 : 0) - MA[mi]) * kw;
+      MW[mi] += (MA[mi] - MW[mi]) * kw;
+    }
     const W = this.weights;
     W.idle = MW[0];
     W.athletic = MW[1];
@@ -1629,6 +1643,14 @@ export class BaseLayer {
     c.actionTime = this.actionTime;
     c.speed = speed;
     c.runBlend = this.run;
+    // (the run comes on in a tenth of a second: the hand lets go, and comes
+    // back, at its own pace. It went from the throat at 11 m/s)
+    u = (this.run - RUN_ARMS.release[0]) / (RUN_ARMS.release[1] - RUN_ARMS.release[0]);
+    u = (u < 0 ? 0 : u > 1 ? 1 : u) - c.offFree;
+    {
+      const most = (action === 'move' ? 2 : 1) * OFF_FREE_RATE * dt;
+      c.offFree += u < -most ? -most : u > most ? most : u;
+    }
     c.shuffleBlend = this.shuffle;
     c.hipYaw = this.hipYaw;
     c.leanPitch = this.leanPitch;
@@ -1644,7 +1666,11 @@ export class BaseLayer {
     as = as < -1 ? -1 : as > 1 ? 1 : as;
     u = (speed - 0.2) / (1.0 - 0.2); // ramp(speed, 0.2, 1.0)
     u = u < 0 ? 0 : u > 1 ? 1 : u;
-    c.armSwing = as * (u * u * (3 - 2 * u));
+    // (an arm has a pendulum's pace: when a sharp turn puts the other foot in
+    // front the swing did not come round, it jumped)
+    as = as * (u * u * (3 - 2 * u)) - c.armSwing;
+    u = dt * (6 + 2.5 * speed);
+    c.armSwing += as < -u ? -u : as > u ? u : as;
     // the side shuffle: which way the hips are over the feet, pushed off and
     // gathered in with every step, toward where it goes
     {
@@ -1659,6 +1685,7 @@ export class BaseLayer {
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     const bobAmp = (0.012 + (-0.03 - 0.012) * (this.run * (1 - this.walkGait))) * (u * u * (3 - 2 * u));
     c.bob = bobAmp * stepper.bobPhase + splitLift;
+    this.turnN++;
     let total = 0;
     for (let mi = 0; mi < MODES.length; mi++) {
       const m = MODES[mi];
@@ -1668,6 +1695,7 @@ export class BaseLayer {
       this.poseFor(m, target, c);
       if (total > 0) {
         N[2] = w / (total + w);
+        this.turnRacket(mi);
         this.params.blendN(this.modeParams);
       }
       total += w;
@@ -1692,9 +1720,80 @@ export class BaseLayer {
         }
       }
     }
+    this.turnEase();
     if (c.strings > 0 || c.tug > 0) habits(this.params, c);
     if (c.twirl !== 0) twirl(this.params, c);
     this.breathe(pose);
+  }
+
+  // Two carries half a turn apart (the serve's fading into the ready
+  // position's): as they move, the shorter way between them changes sides and
+  // threw both hands 10 cm in a frame. Here: did it, for mode mi's racket
+  // (modeParams) and the blend so far (params)? turnEase spreads what it does.
+  turnRacket(mi) {
+    const M = this.turns;
+    const a = this.params.racketQuat;
+    const b = this.modeParams.racketQuat;
+    const o = mi * 9;
+    // both kept on their own side of the double cover
+    const sa = a.x * M[o] + a.y * M[o + 1] + a.z * M[o + 2] + a.w * M[o + 3] < 0 ? -1 : 1;
+    let sb = b.x * M[o + 4] + b.y * M[o + 5] + b.z * M[o + 6] + b.w * M[o + 7] < 0 ? -1 : 1;
+    if ((a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) * sa * sb < 0) {
+      sb = -sb;
+      if (M[o + 8] === this.turnN - 1) this.turn[8] = 0;
+    }
+    M[o] = a.x * sa;
+    M[o + 1] = a.y * sa;
+    M[o + 2] = a.z * sa;
+    M[o + 3] = a.w * sa;
+    M[o + 4] = b.x * sb;
+    M[o + 5] = b.y * sb;
+    M[o + 6] = b.z * sb;
+    M[o + 7] = b.w * sb;
+    M[o + 8] = this.turnN;
+  }
+
+  // the racket's turn after a change of sides, eased out over TURN_EASE (turn:
+  // 0-3 the racket last frame, 4-7 the turn to ease out,
+  // 8 s since)
+  turnEase() {
+    const T = this.turn;
+    const q = this.params.racketQuat;
+    let w = 0;
+    if (T[8] < TURN_EASE) {
+      if (T[8] === 0) {
+        // last frame's times this one's inverse
+        T[4] = -T[3] * q.x + T[0] * q.w - T[1] * q.z + T[2] * q.y;
+        T[5] = -T[3] * q.y + T[1] * q.w - T[2] * q.x + T[0] * q.z;
+        T[6] = -T[3] * q.z + T[2] * q.w - T[0] * q.y + T[1] * q.x;
+        T[7] = T[3] * q.w + T[0] * q.x + T[1] * q.y + T[2] * q.z;
+        if (T[7] < 0) for (let i = 4; i < 8; i++) T[i] = -T[i];
+      }
+      T[8] += this.dt; // (not an argument: a double across a call is boxed)
+      const u = T[8] < TURN_EASE ? T[8] / TURN_EASE : 1;
+      w = 1 - u * u * (3 - 2 * u);
+      const s = Math.sqrt(T[4] * T[4] + T[5] * T[5] + T[6] * T[6]);
+      if (s > 1e-4) {
+        const h = Math.atan2(s, T[7]) * w;
+        const k = Math.sin(h) / s;
+        const x = T[4] * k;
+        const y = T[5] * k;
+        const z = T[6] * k;
+        const c = Math.cos(h);
+        const bx = q.x;
+        const by = q.y;
+        const bz = q.z;
+        const bw = q.w;
+        q.x = c * bx + x * bw + y * bz - z * by;
+        q.y = c * by + y * bw + z * bx - x * bz;
+        q.z = c * bz + z * bw + x * by - y * bx;
+        q.w = c * bw - x * bx - y * by - z * bz;
+      }
+    }
+    T[0] = q.x;
+    T[1] = q.y;
+    T[2] = q.z;
+    T[3] = q.w;
   }
 
   // Breathing on the blended pose (BREATH). (this.dt: see update)
@@ -1783,8 +1882,9 @@ export class BaseLayer {
         if (stillNow && this.modeW[3] < 0.05 && c.habitT < len) w = 1;
         else if (this.habitW < 0.004) this.habit = 0;
       }
-      // (a critically damped approach, quicker when it is called off)
-      const om = w > 0 || stillNow ? 9 : 12;
+      // (a critically damped approach: unhurried into a walk, quick only for
+      // a split step or a stroke)
+      const om = w > 0 || stillNow ? 8 : noSplit && !this.strokeOn ? 6 : 12;
       this.habitV += (om * om * (w - this.habitW) - 2 * om * this.habitV) * dt;
       this.habitW += this.habitV * dt;
       if (this.habitW < 0) this.habitW = this.habitV = 0;
@@ -1794,15 +1894,17 @@ export class BaseLayer {
     if (this.twirlT >= 0) {
       this.twirlT += dt;
       const t = this.twirlT;
-      u = (t - 0.08) / 0.42; // smooth01
+      u = (t - 0.14) / 0.42; // smooth01
       u = u < 0 ? 0 : u > 1 ? 1 : u;
       c.twirl = Math.PI * 2 * (u * u * (3 - 2 * u));
-      u = (t - 0) / (0.08 - 0); // ramp(t, 0, 0.08) * (1 - ramp(t, 0.5, 0.66))
+      // (the free hand opens off the throat and comes back at a hand's own
+      // pace: let go in 80 ms it left at 7 m/s)
+      u = t / 0.22; // ramp(t, 0, 0.22) * (1 - ramp(t, 0.5, 0.76))
       u = u < 0 ? 0 : u > 1 ? 1 : u;
-      let v = (t - 0.5) / (0.66 - 0.5);
+      let v = (t - 0.5) / (0.76 - 0.5);
       v = v < 0 ? 0 : v > 1 ? 1 : v;
       c.twirlLoose = u * u * (3 - 2 * u) * (1 - v * v * (3 - 2 * v));
-      if (t >= 0.66) {
+      if (t >= 0.76) {
         this.twirlT = -1;
         c.twirl = 0;
         c.twirlLoose = 0;

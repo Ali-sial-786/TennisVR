@@ -216,8 +216,8 @@ export function athleticPose(p, ctx) {
   // off hand: on the throat, letting go to pump when running (and to let
   // the racket spin in a twirl); round 8: it lets go from RUN_ARMS.release[0]
   // of the run blend, free by [1] (it used to hold on to 0.75)
-  let u = (run - RUN_ARMS.release[0]) / (RUN_ARMS.release[1] - RUN_ARMS.release[0]); // smooth01
-  u = u < 0 ? 0 : u > 1 ? 1 : u;
+  // (ctx.offFree: that at a hand's pace)
+  const u = ctx.offFree; // smooth01
   p.offOnRacket = (1 - u * u * (3 - 2 * u)) * (1 - 0.85 * ctx.twirlLoose);
   p.offGripY = OFF_GRIP_Y.throat;
   p.offGripQuat.copy(GRIP.throat);
@@ -660,7 +660,7 @@ export function habits(p, ctx) {
     _b.applyQuaternion(_cq);
     quatFromYZ(_a, _b, _hq);
     // (at the throat until the racket is there)
-    let g = (st - 0.35) / 0.5;
+    let g = (st - 0.2) / 0.75;
     g = g < 0 ? 0 : g > 1 ? 1 : g;
     g = g * g * (3 - 2 * g);
     N[0] = st;

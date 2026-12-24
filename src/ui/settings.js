@@ -39,7 +39,7 @@ export const STORAGE_KEY = 'tennisvr.settings';
 // says so once, between points: ASSIST_NOTICE). Auto-move's legacy 'on' /
 // 'onBlink' (the same as 'auto' / 'autoBlink' since the closing pass) load
 // as those (SETTING_OPTIONS.autoMove.aliases) and are no longer listed.
-export const SETTINGS_VERSION = 8;
+export const SETTINGS_VERSION = 9;
 // The one-time card for a player moved to the blink (main.js, at the next session start)
 // (round 8, the same version) The stick's direction: 'court' (forward runs at
 // the net whatever you look at) became the default; a stored 'head' was the
@@ -114,7 +114,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // opponent hits (your split-step cue); and your measured standing eye
   // height and overhead reach (0: not measured; Controls › Movement & comfort › Measure
   // me), which set the Assisted toss's contact height and the seated lift.
-  backhand: 'one',
+  backhand: 'auto', // (feel pass, version 9; was 'one')
   sidestep: false,
   // Auto-move (round 5, src/game/humanShell.js): the game carries you to
   // where the opponent's ball will be comfortable to hit and part of the way
@@ -314,6 +314,7 @@ export const SETTING_OPTIONS = Object.freeze({
     type: 'choice',
     label: 'Backhand',
     choices: [
+      { value: 'auto', label: 'Automatic', blurb: 'Rest your other hand on the handle for a moment and the racket is held in both.' },
       { value: 'one', label: 'One-handed' },
       { value: 'two', label: 'Two-handed' },
     ],
@@ -560,6 +561,9 @@ function migrate(stored) {
   }
   // version 8 (closing fixes): a chosen Assisted changed under its player: say so once
   if (v < 8 && out.assist === 'full') out.assistNotice = true;
+  // version 9 (feel pass): the two-handed grip is Automatic; a stored 'one' was the old default, unless you were
+  // offered Two-handed and stayed with it
+  if (v < 9 && out.backhand !== undefined && validateSetting('backhand', out.backhand) === 'one' && out.twoHandTold !== true) out.backhand = 'auto';
   return out;
 }
 

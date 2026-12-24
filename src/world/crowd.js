@@ -41,7 +41,7 @@ const FLAGS = [0xc8102e, 0x1e3f8f, 0x00843d, 0xf2c200, 0xd52b1e, 0x0055a4];
 const PHONES = [0x151618, 0x151618, 0x2a2c30, 0xe8e8e6, 0xd9b8c0];
 // jackets (the near figure's long sleeves and collar; an open front over the shirt)
 const JACKETS = [0x1e2a44, 0x23262c, 0x3b4a5e, 0x8a7a5c, 0x4d5a3f, 0x5b6f8c, 0x6b2f35, 0x9aa0a6, 0xc9bfa8];
-const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xb9ab8c, 0xd6d0c2, 0x3a3530, 0x5d6b7c, 0xf0eee8, 0x6b7f99];
+const LEGS = [0x23262c, 0x2c3a55, 0x4a5060, 0xa99c80, 0xb5ac99, 0x3a3530, 0x5d6b7c, 0xc6bfb0, 0x6b7f99]; // (no white ones: in the sun a row of knees was a white zigzag)
 
 // Build the person geometry. Origin: on the step floor at the seat's front
 // edge; the person faces +z, hips at seat height 0.45 m. Per vertex:
@@ -73,7 +73,7 @@ export const PATTERN = Object.freeze({ plain: 0, stripes: 1, print: 2, vneck: 3,
 
 // Torso levels: [half width, height, front z, back z]: waist, shoulder,
 // neck base. Triangles are wound outward from the torso's centre (convex).
-const TORSO = { waist: [0.135, 0.47, -0.08, -0.3], shoulder: [0.143, 0.895, -0.125, -0.3], neck: [0.065, 0.985, -0.155, -0.275] };
+const TORSO = { waist: [0.126, 0.47, -0.08, -0.3], shoulder: [0.143, 0.895, -0.125, -0.3], neck: [0.065, 0.985, -0.155, -0.275] };
 function torsoGeometry(lite) {
   const P = (lv, sx, front) => new THREE.Vector3(sx * lv[0], lv[1], front ? lv[2] : lv[3]);
   const { waist: W, shoulder: S, neck: N } = TORSO;
@@ -140,7 +140,7 @@ function peakGeometry() {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
   g.setIndex(idx);
-  g.computeVertexNormals();
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(p.map((v, i) => (i % 3 === 1 ? v * 1.6 : v * 1.4)), 3)); // (rounded to its rim, not a flat plate)
   return g;
 }
 function nearFigure(addRaw, addSkin, m, t, q, s) {
@@ -214,7 +214,7 @@ function nearFigure(addRaw, addSkin, m, t, q, s) {
   skin(head, m, 2);
   const hair = new Skin();
   const back = (ph) => (1 - Math.cos((ph * Math.PI) / 180)) / 2;
-  hairSkin(hair, { split: 2, tag: (j, ph, lower) => ({ k: 'hair', ao: 0, arm: j === 3 ? HAIR_EDGE + LONG_W * Math.min(1, Math.max(0, (back(ph) - 0.26) / 0.34)) : j === 2 ? (lower ? 0.06 : 0.03) : 0 }) });
+  hairSkin(hair, { split: 2, tag: (j, ph, lower) => ({ k: 'hair', ao: 0, arm: j === 3 ? HAIR_EDGE + LONG_W * Math.min(1, Math.max(0, (back(ph) - 0.2) / 0.3) ** 0.6) : j === 2 ? (lower ? 0.06 : 0.03) : 0 }) });
   skin(hair, m, 2);
   // sunglasses: a band round the front of the head at eye level (collapsed unless worn)
   const glasses = new THREE.CylinderGeometry(1, 1, 0.032, 4, 1, true, -0.95, 1.9);
@@ -349,10 +349,11 @@ function personGeometry({ lite = false, near = false } = {}) {
   // (third audit: the rows behind the first read as slabs with a hard seam down each side. One normal per
   // point, from the ellipse the prism stands for, and a soft shade at the waist, the sides and the neck)
   const farAo = (part, p, nn) => {
-    if (part === 0) return 0.24 * (1 - smooth01(0.47, 0.72, p.y)) + 0.16 * smooth01(0.1, 0.15, Math.abs(p.x)) * smooth01(-0.3, 0.6, 0.6 - nn.z);
+    if (part === 0) return 0.1 * (1 - smooth01(0.47, 0.72, p.y)) + 0.14 * smooth01(0.1, 0.15, Math.abs(p.x)) * smooth01(-0.3, 0.6, 0.6 - nn.z) + 0.3 * smooth01(0.94, 0.98, p.y); // (the last: under the chin)
     return 0;
   };
-  add(torsoGeometry(lite), m.identity(), 0, 0, 1, (p) => rd.set(p.x / 0.03, 0.9 + 8 * Math.max(0, p.y - 0.88), (p.z + 0.215) / 0.02).normalize(), null, lite ? null : (p, nn) => farAo(0, p, nn));
+  const torsoN = (x, y, z) => rd.set(x / 0.03, 0.9 + 8 * Math.max(0, y - 0.88), (z + 0.215) / 0.02).normalize();
+  add(torsoGeometry(lite), m.identity(), 0, 0, 1, (p) => torsoN(p.x, p.y, p.z), null, (p, nn) => farAo(0, p, nn));
   const [hx, hy, hz] = HEAD_PIVOT;
   // head: smooth-shaded, the hair or the hat, the face and the nape painted by the fragment
   // shader. Full: icosahedron (20); lite: octahedron (8).
@@ -381,82 +382,87 @@ function personGeometry({ lite = false, near = false } = {}) {
     const PX = [-0.5, -0.36, 0.36, 0.5, 0.36, -0.36];
     const PZ = [0, 0.5, 0.5, 0, -0.5, -0.5];
     peak.setAttribute('position', new THREE.Float32BufferAttribute([0, 1, 2, 3, 4, 5].flatMap((i) => [PX[i], -0.5, PZ[i]]), 3));
-    peak.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3, 4, 5].flatMap(() => [0, -1, 0]), 3));
+    peak.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3, 4, 5].flatMap((i) => [PX[i] * 1.5, -0.8, PZ[i] * 1.5]), 3)); // (rounded, not a flat plate)
     peak.setIndex([0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 5, 4]);
     add(peak, m, 4, 0, 2);
     // long hair: a fall round the back of the head from temple to temple, down to the shoulders
     // (collapsed when short). cInfo.y: which strip is a flag's cloth (0.2) or its pole (0.3)
     const AT = [-60, -124, 124, 60].map((d) => (d * Math.PI) / 180);
     const at = (i, low) => {
+      // (its lower end narrows to the back and ends higher at the temples: a fall of hair, not a slab)
       const out = i === 0 || i === 3;
       const R = out ? 0.102 : 0.128;
-      return [Math.sin(AT[i]) * R * 0.94, low ? hy - 0.2 + (out ? 0.03 : 0) : hy + 0.045, hz - 0.004 + Math.cos(AT[i]) * R * (low ? 0.8 : 1)];
+      return [Math.sin(AT[i]) * R * (low && !out ? 0.6 : 0.94), low ? hy - (out ? 0.15 : 0.215) : hy + 0.045, hz - 0.004 + Math.cos(AT[i]) * R * (low ? (out ? 0.45 : 0.95) : 1)];
     };
     for (let i = 0; i < 3; i++) {
       const [a0, a1, b1, b0] = [at(i, true), at(i + 1, true), at(i + 1, false), at(i, false)];
       const code = i === 1 ? 0.2 : i === 0 ? 0.3 : 0.4;
       for (const k of [a0, b1, a1, a0, b0, b1]) {
-        const o = [k[0], 0.02, k[2] - hz];
+        const o = [k[0], k[1] < hy - 0.05 ? -0.03 : 0.05, k[2] - hz];
         const l = Math.hypot(...o);
         pos.push(...k);
         nor.push(o[0] / l, o[1] / l, o[2] / l);
-        info.push(5, code, 2 + (k[1] < hy - 0.1 ? 0.22 : 0.02));
+        info.push(5, code, 2 + (k[1] < hy - 0.15 ? 0.3 : k[1] < hy - 0.05 ? 0.2 : 0.02));
       }
     }
   }
   // (polish pass 2) arms and legs as tapered limbs with rounded normals, four corners a face: the old
   // boxes read as square shoulders, and the one slab across both thighs as a laptop on every lap.
-  // quad(points anticlockwise from outside, their normals, part, arm, body)
-  const quad = (p, nn, part, arm, body) => {
+  // quad(points anticlockwise from outside, their normals, part, arm, body, the corners' baked shade)
+  // (third audit, second pass) a sleeve starts with the torso's own normal where it leaves it, so the
+  // two are one surface; what parts them is the soft shade in the armpit, not a hard edge
+  const quad = (p, nn, part, arm, body, ao) => {
     for (const k of p.length === 3 ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]) {
       pos.push(p[k][0], p[k][1], p[k][2]);
       const l = Math.hypot(nn[k][0], nn[k][1], nn[k][2]);
       nor.push(nn[k][0] / l, nn[k][1] / l, nn[k][2] / l);
-      info.push(part, arm, body);
+      info.push(part, arm, body + (ao ? ao[k] : 0));
     }
   };
-  const mir = (sgn, p, nn, part, arm, body) => {
+  const mir = (sgn, p, nn, part, arm, body, ao) => {
     const f = (v) => [v[0] * sgn, v[1], v[2]];
     const a = p.map(f);
     const b = nn.map(f);
-    if (sgn < 0) quad([...a].reverse(), [...b].reverse(), part, arm, body);
-    else quad(a, b, part, arm, body);
+    if (sgn < 0) quad([...a].reverse(), [...b].reverse(), part, arm, body, ao && [...ao].reverse());
+    else quad(a, b, part, arm, body, ao);
   };
   for (const sgn of [-1, 1]) {
-    const arm = (...a) => mir(sgn, ...a, sgn, 1);
+    const arm = (p, nn, part, ao) => mir(sgn, p, nn, part, sgn, 1, ao);
+    const thigh = (p, nn, ao) => mir(sgn, p, nn, 3, 0, 0, ao);
+    const shin = (p, nn, ao) => mir(sgn, p, nn, 8, 0, 0, ao);
     if (lite) {
       // one segment, shoulder to hand: its front and its outer side (4)
-      arm([[0.12, 0.88, -0.15], [0.115, 0.6, 0.1], [0.19, 0.58, 0.1], [0.2, 0.87, -0.17]], [[-0.2, 0.5, 1], [-0.2, 0.6, 1], [0.7, 0.4, 0.8], [0.7, 0.4, 0.8]], 0);
-      arm([[0.2, 0.87, -0.17], [0.19, 0.58, 0.1], [0.2, 0.54, 0.03], [0.21, 0.84, -0.27]], [[0.7, 0.4, 0.8], [0.7, 0.4, 0.8], [1, 0, 0.1], [1, 0.1, -0.2]], 0);
-    } else {
-      // the upper arm (6): front, outer side, and the shoulder sloping down onto it from the neck
-      const [si, so, sb] = [[0.115, 0.925, -0.15], [0.186, 0.85, -0.155], [0.189, 0.85, -0.275]];
-      const [ei, eo, eb] = [[0.165, 0.645, -0.105], [0.236, 0.635, -0.12], [0.236, 0.635, -0.205]];
-      arm([si, ei, eo, so], [[-0.2, 0.5, 1], [-0.3, 0, 1], [0.7, 0, 0.75], [0.6, 0.6, 0.7]], 0);
-      arm([so, eo, eb, sb], [[0.6, 0.6, 0.7], [0.7, 0, 0.75], [1, 0, -0.3], [0.8, 0.6, -0.3]], 0);
-      arm([si, so, sb, [0.12, 0.93, -0.275]], [[-0.1, 1, 0.5], [0.6, 0.6, 0.7], [0.8, 0.6, -0.3], [0, 1, -0.2]], 0);
-      // the forearm and hand (4), lying along the thigh: its top and its outer side
-      const [fi, fo, fb] = [[0.168, 0.665, -0.13], [0.232, 0.65, -0.13], [0.238, 0.6, -0.13]];
-      const [hi, ho, hb] = [[0.105, 0.612, 0.155], [0.168, 0.602, 0.16], [0.172, 0.565, 0.15]];
-      arm([fi, hi, ho, fo], [[-0.4, 1, 0.3], [-0.5, 1, 0.5], [0.6, 0.8, 0.4], [0.6, 0.8, 0.2]], 1);
-      arm([fo, ho, hb, fb], [[0.6, 0.8, 0.2], [0.6, 0.8, 0.4], [1, -0.2, 0.3], [1, -0.2, 0.1]], 1);
-    }
-    const thigh = (p, nn) => mir(sgn, p, nn, 3, 0, 0);
-    const shin = (p, nn) => mir(sgn, p, nn, 8, 0, 0);
-    if (lite) {
+      const n0 = torsoN(0.12, 0.88, -0.15).toArray();
+      arm([[0.12, 0.88, -0.15], [0.115, 0.6, 0.1], [0.19, 0.58, 0.1], [0.2, 0.87, -0.17]], [n0, [0.5, 0.5, 0.7], [0.8, 0.4, 0.5], [0.8, 0.45, 0.35]], 0, [0.06, 0.24, 0.06, 0]);
+      arm([[0.2, 0.87, -0.17], [0.19, 0.58, 0.1], [0.2, 0.54, 0.03], [0.21, 0.84, -0.27]], [[0.8, 0.45, 0.35], [0.8, 0.4, 0.5], [1, 0, 0.1], [1, 0.3, -0.2]], 0, [0, 0.06, 0.24, 0.1]);
       // a thigh sloping to its knee, a tapering shin (3 a leg)
-      thigh([[0.01, 0.59, -0.1], [0.045, 0.5, 0.31], [0.165, 0.49, 0.3], [0.15, 0.58, -0.1]], [[-0.3, 1, 0.3], [-0.4, 0.7, 0.9], [0.6, 0.6, 0.8], [0.6, 0.8, 0.2]]);
-      shin([[0.045, 0.5, 0.31], [0.1, 0.02, 0.32], [0.165, 0.49, 0.3]], [[-0.4, 0.2, 1], [0, 0, 1], [0.6, 0.1, 0.8]]);
-    } else {
-      // a thigh with a ridge, sloping to a rounded knee, apart from the other (5), a shin (2)
-      const [ri, rk] = [[0.085, 0.6, -0.12], [0.112, 0.572, 0.262]];
-      const [ii, ik] = [[0.012, 0.53, -0.12], [0.05, 0.495, 0.3]];
-      const [oi, ok] = [[0.162, 0.53, -0.12], [0.176, 0.495, 0.29]];
-      thigh([ii, ik, rk, ri], [[-0.9, 0.5, 0.1], [-0.7, 0.3, 0.7], [0, 0.85, 0.55], [0, 1, 0.1]]);
-      thigh([ri, rk, ok, oi], [[0, 1, 0.1], [0, 0.85, 0.55], [0.75, 0.3, 0.6], [0.9, 0.5, 0.1]]);
-      thigh([ik, ok, rk], [[-0.7, 0.3, 0.7], [0.75, 0.3, 0.6], [0, 0.85, 0.55]]);
-      shin([ik, [0.11, 0.02, 0.33], ok], [[-0.7, 0.1, 0.8], [0, 0, 1], [0.75, 0.1, 0.7]]); // (mostly behind the row in front)
+      thigh([[0.01, 0.59, -0.1], [0.045, 0.5, 0.31], [0.165, 0.49, 0.3], [0.15, 0.58, -0.1]], [[-0.3, 1, 0.3], [-0.4, 0.7, 0.9], [0.6, 0.6, 0.8], [0.6, 0.8, 0.2]], [0.34, 0.12, 0.06, 0.3]);
+      shin([[0.045, 0.5, 0.31], [0.1, -0.4, 0.24], [0.165, 0.49, 0.3]], [[-0.4, 0.2, 1], [0, 0, 1], [0.6, 0.1, 0.8]], [0.1, 0.44, 0.1]);
+      continue;
     }
+    // the upper arm (6): front, outer side, and the shoulder sloping down onto it from the neck
+    const [si, so, sb, st] = [[0.115, 0.925, -0.15], [0.183, 0.856, -0.158], [0.187, 0.853, -0.272], [0.12, 0.93, -0.275]];
+    const [ei, eo, eb] = [[0.158, 0.645, -0.105], [0.222, 0.635, -0.12], [0.222, 0.635, -0.205]];
+    const [nsi, nso, nsb, nst] = [torsoN(...si).toArray(), [0.8, 0.45, 0.35], [0.75, 0.5, -0.45], [0.45, 0.85, -0.3]];
+    const [nei, neo, neb] = [[0.74, 0.12, 0.62], [0.94, 0.05, 0.25], [0.8, 0, -0.6]];
+    arm([si, ei, eo, so], [nsi, nei, neo, nso], 0, [0.05, 0.36, 0.22, 0.02]);
+    arm([so, eo, eb, sb], [nso, neo, neb, nsb], 0, [0.02, 0.22, 0.36, 0.1]);
+    arm([si, so, sb, st], [nsi, nso, nsb, nst], 0, [0.05, 0, 0.08, 0.12]);
+    // the forearm and hand (4), lying along the thigh: its top and its outer side
+    const [fi, fo, fb] = [[0.16, 0.665, -0.13], [0.218, 0.65, -0.13], [0.224, 0.6, -0.13]];
+    const [hi, ho, hb] = [[0.112, 0.606, 0.155], [0.158, 0.598, 0.162], [0.165, 0.568, 0.15]];
+    arm([fi, hi, ho, fo], [[0, 1, 0.3], [-0.2, 1, 0.4], [0.5, 0.85, 0.4], [0.55, 0.85, 0.25]], 1, [0.3, 0.1, 0.04, 0.12]);
+    arm([fo, ho, hb, fb], [[0.55, 0.85, 0.25], [0.5, 0.85, 0.4], [0.95, 0.1, 0.3], [0.95, 0.1, 0.1]], 1, [0.12, 0.04, 0.26, 0.3]);
+    // a thigh with a ridge, sloping to a rounded knee, apart from the other (5), a shin (2)
+    const [ri, rk] = [[0.085, 0.6, -0.12], [0.112, 0.572, 0.262]];
+    const [ii, ik] = [[0.012, 0.53, -0.12], [0.05, 0.495, 0.3]];
+    const [oi, ok] = [[0.162, 0.53, -0.12], [0.176, 0.495, 0.29]];
+    const [nri, nrk, nii, nik, noi, nok] = [[0, 1, 0.12], [0, 0.85, 0.55], [-0.6, 0.8, 0.12], [-0.5, 0.45, 0.75], [0.65, 0.75, 0.12], [0.55, 0.45, 0.7]];
+    thigh([ii, ik, rk, ri], [nii, nik, nrk, nri], [0.4, 0.2, 0, 0.28]);
+    thigh([ri, rk, ok, oi], [nri, nrk, nok, noi], [0.28, 0, 0.1, 0.32]);
+    thigh([ik, ok, rk], [nik, nok, nrk], [0.2, 0.1, 0]);
+    // (to a point under the floor, which cuts it: a trouser leg, not a spike)
+    shin([ik, [0.11, -0.4, 0.24], ok], [nik, [0, 0, 1], nok], [0.2, 0.48, 0.1]); // (mostly behind the row in front)
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -607,9 +613,9 @@ void nearArmIK(float side, out vec3 S, out vec3 E0, out vec3 W0, out vec3 E, out
 `;
 // The sky and bounce light a seated person gets comes from the open bowl in
 // front of and above them (behind is the stand and the roof), so the
-// ambient is stronger on the faces toward the court: front 1.1, sides 0.8,
-// back 0.5. The bodies then model round in the shade instead of reading as
-// flat-lit boxes (the hemisphere alone only tells up from down).
+// ambient is stronger on the faces toward the court: front 1.17, sides 0.77,
+// back 0.4, and more from above than below. The bodies then model round in the shade
+// instead of reading as flat-lit boxes (the hemisphere alone only tells up from down).
 const crowdVertNormal = /* glsl */ `
 #include <beginnormal_vertex>
 // (polish pass 2) the near figure (parts offset by ${NEAR_PART}): its arms posed by IK here, once for
@@ -640,7 +646,7 @@ if (crNear && crPart > 4.5 && crPart < 5.5 && iPose.w > 1.5) objectNormal = vec3
 if (crPart > 2.5 && crPart < 3.5) objectNormal = rotX(objectNormal, 1.5708 * crowdStand()); // thighs
 // a held phone or flag: lit as if it faced the court (both are one-sided)
 if ((cInfo.x > 3.5 && cInfo.x < 4.5 && crowdBit(${TRAIT.phone}.0) > 0.5 && mod(iPose.w, 2.0) < 0.5) || (cInfo.x > 4.5 && cInfo.x < 5.5 && crowdBit(${TRAIT.flag}.0) > 0.5 && iPose.w < 1.5)) objectNormal = vec3(0.0, 0.28, 0.96);
-float crOpen = 0.8 + 0.3 * objectNormal.z + 0.1 * objectNormal.y;
+float crOpen = 0.77 + 0.4 * objectNormal.z + 0.2 * objectNormal.y;
 `;
 // Per vertex, in this order: the person's build and head size; the brim
 // and long-hair quads collapsed, or turned into a phone or a flag held in
@@ -699,7 +705,7 @@ const crowdVertMotion = /* glsl */ `
           }
         }
         float w = max(0.0, cInfo.y - ${HAIR_EDGE.toFixed(2)}) / ${LONG_W} * longHair;
-        r = r * vec3(1.0 + 0.3 * w, 1.0, 1.0 + 0.1 * w) + vec3(0.0, -0.15 - 0.05 * fract(ph * 5.7), -0.004) * w;
+        r = r * vec3(1.0 + 0.16 * w, 1.0, 1.0 + 0.1 * w) + vec3(0.0, -0.16 - 0.05 * fract(ph * 5.7), -0.004) * w; // (onto the shoulders)
       }
       transformed = headPivot + r;
     }
@@ -734,7 +740,7 @@ const crowdVertMotion = /* glsl */ `
       float u = (position.y - 0.97) / 0.2;
       float v = (position.z + 0.295) / 0.12;
       bool cloth = position.x > 0.0;
-      if (!near) { u = step(1.1, position.y); v = step(0.0, position.x); cloth = cInfo.y < 0.25; if (cInfo.y > 0.25) v = u; if (cInfo.y > 0.25) u = cInfo.y > 0.35 ? 0.0 : step(-0.092, position.x); if (cInfo.y > 0.35) v = 0.0; }
+      if (!near) { u = step(1.1, position.y); v = step(0.0, position.x); cloth = cInfo.y < 0.25; if (cInfo.y > 0.25) v = u; if (cInfo.y > 0.25) u = cInfo.y > 0.35 ? 0.0 : step(-0.2, position.z); if (cInfo.y > 0.35) v = 0.0; }
       float raise = smoothstep(0.3, 0.55, ch) * smoothstep(0.0, 0.4, uStand); // big points only
       vec3 hand = vec3(0.165, 0.6, 0.15);
       if (cloth) {
@@ -748,7 +754,8 @@ const crowdVertMotion = /* glsl */ `
       arm = near ? 2.0 : 1.0;
       prop = true;
     } else if (longHair < 0.5) transformed = headPivot;
-    else if (near) {
+    else if (!near) transformed.y = min(transformed.y, 1.195 - 0.035 * hat); // (from under a hat's rim)
+    else {
       // (long hair seen from the front: the two faces turned to it, either side of the neck, behind it)
       float sd = position.x > 0.0 ? 1.0 : -1.0;
       float v = (position.y - 0.97) / 0.2;
@@ -857,6 +864,7 @@ const crowdVertColor = /* glsl */ `
   }
   // (closing pass) the near figure's soft shade, baked in cInfo.z's fraction (0 on the other figures)
   vColor.rgb *= 1.0 - fract(cInfo.z);
+  if (part > 5.5 && part < 6.5 && cInfo.x > ${NEAR_PART - 0.5} && iPose.w > 1.5) vColor.rgb *= 1.0 - 0.9 * max(0.0, cInfo.y - ${HAIR_EDGE.toFixed(2)}); // (long hair darkens down its length)
 }
 `;
 // A face, from the direction p in the unit head (facing +z; people.js models the brow, the sockets, the
@@ -920,13 +928,12 @@ if (vFace > 0.5 && vFace < 1.5) {
 } else if (vFace > 1.5 && vFace < 2.5) {
   vec3 tp = vFaceP;
   float pat = vPaint.x;
-  float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
   vec3 ink = vCrown;
   float ax = abs(tp.x);
   float fine = smoothstep(0.022, 0.009, fwidth(tp.y)); // (small patterns become their mean before they would sparkle)
   if (pat > ${PATTERN.stripes - 0.5} && pat < ${PATTERN.stripes + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, ink, 0.85 * mix(0.45, step(0.55, fract(tp.y * 13.0)), smoothstep(0.045, 0.02, fwidth(tp.y))));
   else if (pat > ${PATTERN.print - 0.5} && pat < ${PATTERN.print + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, ink, 0.85 * smoothstep(0.062, 0.052, length(vec2(tp.x, (tp.y - 0.79) * 0.9))));
-  else if (pat > ${PATTERN.open - 0.5} && pat < ${PATTERN.open + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, lum > 0.3 ? vec3(0.05) : vec3(0.75), smoothstep(0.05, 0.04, ax));
+  else if (pat > ${PATTERN.open - 0.5} && pat < ${PATTERN.open + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, dot(ink, vec3(0.3, 0.59, 0.11)) < 0.25 ? vec3(0.05) : vec3(0.75), smoothstep(0.05, 0.04, ax)); // (by the shirt's own colour: the baked shade switched it halfway down)
   else if (pat > ${PATTERN.block - 0.5} && pat < ${PATTERN.block + 0.5}) {
     // two halves, a pale seam between them
     diffuseColor.rgb = mix(diffuseColor.rgb, ink, step(tp.y, 0.76));
@@ -1054,7 +1061,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vLight.x;\nreflectedLight.indirectDiffuse *= vLight.yzw;\n#include <aomap_fragment>')
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
   };
-  mat.customProgramCacheKey = () => 'tennis-crowd-v10';
+  mat.customProgramCacheKey = () => 'tennis-crowd-v11';
 
   // (closing pass) everyone is set up in one pass (the same seats, colours and poses as before), then
   // split: the near rows (isNear) into their own instanced mesh of the round figure, the rest here
@@ -1111,6 +1118,12 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     setRGB(hatC, i, fan && rng() < 0.6 ? 0xe9772f : dark ? pick(DARK) : pick(HATS));
     setRGB(legs, i, s.legs != null ? s.legs : pick(LEGS));
     const longHair = !s.extra && !child && rng() < 0.36;
+    // (long hair is never the light grey: seen from the side it was a pale slab)
+    if (longHair) {
+      c.setRGB(hair[i * 3], hair[i * 3 + 1], hair[i * 3 + 2]);
+      const h = c.getHex();
+      if (h === HAIR[6] || h === HAIR[7]) setRGB(hair, i, h === HAIR[6] ? 0x5a3d28 : 0xa8824e);
+    }
     anim[i * 4] = rng() * 6.283;
     anim[i * 4 + 1] = s.excite != null ? s.excite : rng() < 0.15 ? 0.15 : 0.5 + rng() * 0.5;
     anim[i * 4 + 2] = s.sun != null ? s.sun : 1;

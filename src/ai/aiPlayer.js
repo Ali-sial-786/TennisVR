@@ -218,6 +218,7 @@ export class AIPlayer {
       // between points (round 6; the body plays them)
       personality: 'calm', // prof.personality: calm | fiery | showman
       reaction: '', // the point's reaction while action is celebrate / dejected (REACT; '' any)
+      big: 0, // 1: the point decided was a break or a set point
       bounces: 3, // the serve routine's ball bounces this serve (ROUTINE)
       exertion: 0, // 0..1 breathing load (EXERTION)
     };
@@ -582,12 +583,13 @@ export class AIPlayer {
   // hitter the point), overturned = a challenge overturned the call that
   // decided it, humanError = a person playing with help (Easy, Assisted) lost
   // it by their own error (the game says; never in AI vs AI).
-  onPointOver({ winner, reason, rally = 0, breakPoint = false, netCord = false, overturned = false, humanError = false } = {}) {
+  onPointOver({ winner, reason, rally = 0, breakPoint = false, setPoint = false, netCord = false, overturned = false, humanError = false } = {}) {
     this._settle();
     this._cancelSolve();
     this.mode = 'over';
     this._overUntil = this.time + uniformPair(this.rng, AI_TUNING.overTime);
     const won = winner === this.side;
+    this.pose.big = breakPoint || setPoint ? 1 : 0; // (locomotion.js: the bigger celebration)
     const r = this.rng();
     this._react(won, reason, rally, breakPoint, netCord, overturned, r, humanError);
     this._incoming = false;

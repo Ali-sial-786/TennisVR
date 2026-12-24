@@ -366,6 +366,7 @@ export class TennisGame {
     this._overTime = 0; // s the point's end lasts, and what comes after it (every field from the start: src/core/shape.js)
     this._next = '';
     this._wasBreakPoint = false;
+    this._wasSetPoint = false;
     this._tossSim = null; // (_tossFly's, made at the first toss)
     // the ball-machine drill and the practice targets (src/game/drill.js, round 6): mode 'drill', and Serve practice's targets
     this.drill = new Drill({ seed: opts.seed ?? 7, pattern: opts.drillPattern, speed: opts.drillSpeed, hand: this.hand });
@@ -2117,6 +2118,7 @@ export class TennisGame {
       const breakPoint = this.score.isBreakPoint;
       this._wasBreakPoint = breakPoint;
       const setPoint = this.score.setPointFor;
+      this._wasSetPoint = setPoint !== null;
       scoreEvents = this.score.pointWonBy(winner);
       // (round 8) a match you won, against whom and on which Play style: the coach's ladder (coach.js noteMatch)
       const decided = scoreEvents.find((x) => x.type === 'match');
@@ -2197,7 +2199,7 @@ export class TennisGame {
     // hitter the point (one that dropped back, or a second serve that clipped
     // and landed out, is the hitter's error: its own reaction)
     const netCord = !!(ref && ref.netTouched && ref.netKind === 'tape' && winner === ref.lastHitter);
-    const how = { winner, reason: d.reason, rally: rallyLength, breakPoint: this.mode === 'match' && this._wasBreakPoint, netCord, overturned: said && !called, humanError: this._lostOnOwnError(d) };
+    const how = { winner, reason: d.reason, rally: rallyLength, breakPoint: this.mode === 'match' && this._wasBreakPoint, setPoint: this.mode === 'match' && this._wasSetPoint, netCord, overturned: said && !called, humanError: this._lostOnOwnError(d) };
     this.far.onPointOver?.(how);
     this.nearAI?.onPointOver?.(how);
     // a tournament final you won (opts.gracious): the opponent raises a hand to you, a gracious loser

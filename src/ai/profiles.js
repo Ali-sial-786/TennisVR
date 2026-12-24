@@ -646,7 +646,7 @@ export const FEEDING = Object.freeze({
   // back was the hardest opponent on Assisted (a novice won 37 % against it, 51 % against Club), and a
   // club player went from 75 % there to 12 % on Light: per Play style, on every rally ball at least this chance of its own beginner's error (netted or long: BASE.rookie.human). Easy: none
   // (easeMiss: [deg, x speed], what such a miss does to its soft ball: into the net / long)
-  ease: Object.freeze({ full: 0.23, light: 0.26 }),
+  ease: Object.freeze({ full: 0.18, light: 0.26 }),
   steady: 0.2, // (feel pass) on Light, where nothing carries you to the ball: x its error, rally (and serve: sideways) (half its balls passed out of your reach)
   calmEase: 0.5, // (x that on the calm ones)
   easeMiss: Object.freeze({ net: Object.freeze([-6, 0.92]), long: Object.freeze([8, 1.35]) }),

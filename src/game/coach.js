@@ -147,7 +147,7 @@ export const COACH = Object.freeze({
   // (feel pass) on Light: the real strings with a small near-miss band; the coach may grow it (more than Easy's
   // zone, less than Assisted's) for a player who meets under 80 %
   light: Object.freeze({ widenStep: 0.25, maxWiden: 3.5, widenBelow: 0.8, easeAbove: 0.92 }),
-  start: Object.freeze({ full: 2.5, light: 2, serve: 4, n: 10, contact: 0.9 }), // (feel pass: _startZone)
+  start: Object.freeze({ full: 2.5, light: 2, serve: 6, n: 10, contact: 0.9 }), // (feel pass: _startZone)
   relief: Object.freeze({
     n: 14,
     min: 4,

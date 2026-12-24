@@ -285,12 +285,12 @@ void main() {
   if (uTod.x + uTod.y > 0.0) {
     if (uTod.x > 0.0) {
       // night: the pool, and the net's short shadows from the banks behind each end
-      sun = vTodV.x * (1.0 - 0.2 * step(abs(vCourt.x), ${NET.postX.toFixed(3)}) * smoothstep(1.7, 0.15, abs(vCourt.y)));
+      sun = vTodV.x * (1.0 - 0.2 * step(abs(vCourt.x), ${NET.postX.toFixed(3)}) * (1.0 - smoothstep(0.15, 1.7, abs(vCourt.y))));
     } else {
       // golden: the half-space, and the net's shadow along the low sun (mesh 0.55, the tape darker)
       // (the sunlit ground well over 1: an orange sun has little that blue paint gives back, GOLDEN_SUN)
       mediump float g = 0.15 + ${(GOLDEN_SUN - 0.15).toFixed(2)} * clamp(vTodV.x, 0.0, 1.0);
-      if (vTodV.y > 0.0 && vTodV.y < 1.0) g *= 1.0 - step(abs(vTodV.z), ${NET.postX.toFixed(3)}) * smoothstep(1.0, 0.94, vTodV.y) * mix(0.45, 0.75, smoothstep(0.86, 0.93, vTodV.y));
+      if (vTodV.y > 0.0 && vTodV.y < 1.0) g *= 1.0 - step(abs(vTodV.z), ${NET.postX.toFixed(3)}) * (1.0 - smoothstep(0.94, 1.0, vTodV.y)) * mix(0.45, 0.75, smoothstep(0.86, 0.93, vTodV.y));
       sun *= g;
       // the open sky above the court fills it (GOLDEN_FILL): in the stand's long shadow, so the ball and the
       // lines stay readable there, and in the sun as well, which keeps the paint's own colour under it

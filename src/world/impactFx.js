@@ -110,7 +110,7 @@ void main() {
     float ang = atan(p.y, p.x);
     float edge = 0.74 + 0.13 * sin(ang * 5.0 + vSeed * 6.28) + 0.09 * sin(ang * 3.0 - vSeed * 11.0);
     float body = 0.75 + 0.25 * sin(p.x * 7.0 + vSeed * 9.0) * sin(p.y * 6.0 - vSeed * 5.0);
-    a = smoothstep(edge, edge * 0.2, r) * body * pow(fade, 1.5);
+    a = (1.0 - smoothstep(edge * 0.2, edge, r)) * body * pow(fade, 1.5);
   } else if (vKind < 1.5 || vKind > 5.5) {
     // ring: a band running out from the centre (the net's ripple is clipped to the net)
     float ring = 0.12 + 0.88 * t;
@@ -123,7 +123,7 @@ void main() {
   } else if (vKind < 2.5) {
     // streak: along u, its head at +1 bright, the tail fading toward -1
     float along = clamp((p.x + 1.0) * 0.5, 0.0, 1.0);
-    a = (1.0 - smoothstep(0.35, 1.0, abs(p.y))) * smoothstep(0.0, 0.35, along) * smoothstep(1.0, 0.7, length(vec2(max(p.x - 0.3, 0.0) * 1.43, p.y))) * fade;
+    a = (1.0 - smoothstep(0.35, 1.0, abs(p.y))) * smoothstep(0.0, 0.35, along) * (1.0 - smoothstep(0.7, 1.0, length(vec2(max(p.x - 0.3, 0.0) * 1.43, p.y)))) * fade;
   } else if (vKind < 3.5) {
     // flash: a hot core
     a = exp(-r * r * 5.0) * fade * fade;
@@ -138,7 +138,7 @@ void main() {
     vec2 q = fract(p * 4.0) - 0.5 - (vec2(hash(cell + 1.0), hash(cell + 2.0)) - 0.5) * 0.5;
     float d = length(q);
     float rad = 0.12 + 0.12 * hash(cell + 4.0);
-    a = step(0.42, h) * smoothstep(rad, rad * 0.4, d) * fade * smoothstep(1.0, 0.7, r);
+    a = step(0.42, h) * (1.0 - smoothstep(rad * 0.4, rad, d)) * fade * (1.0 - smoothstep(0.7, 1.0, r));
   }
   if (r > 1.0 && abs(vKind - 2.0) > 0.5) discard;
   a *= vCol.a * uLevel;

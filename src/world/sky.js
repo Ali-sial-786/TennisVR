@@ -118,7 +118,7 @@ void main() {
   vec3 horizon = mix(uHorizon, uHorizon * vec3(1.06, 1.0, 0.9), pow(sd, 3.0));
   vSky = mix(horizon, uZenith, pow(up, 0.42));
   vSky = mix(vSky, horizon * 1.04, exp(-up * 22.0) * 0.6);
-  vSky = mix(vSky, uGround, smoothstep(0.0, -0.1, h));
+  vSky = mix(vSky, uGround, (1.0 - smoothstep(-0.1, 0.0, h)));
   vSky += uSunColor * (pow(sd, 6.0) * 0.16);
   vHaze = horizon * 1.05;
   vGlow = uSunColor * (pow(sd, 5.0) * uCloudSun);
@@ -158,7 +158,7 @@ float starField(vec3 d) {
   if (h < 0.996) return 0.0;
   vec3 o = vec3(starHash(c + 17.0), starHash(c + 41.0), starHash(c + 73.0)) * 0.5 + 0.25;
   float r = length(fract(q) - o);
-  return smoothstep(0.24, 0.02, r) * (0.35 + 0.65 * starHash(c + 5.0));
+  return (1.0 - smoothstep(0.02, 0.24, r)) * (0.35 + 0.65 * starHash(c + 5.0));
 }
 void main() {
   vec3 d = normalize(vDir);

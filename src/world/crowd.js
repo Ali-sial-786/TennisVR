@@ -594,7 +594,7 @@ vec3 nearWristTarget(float side) {
   else if (v > 4.5 && v < 5.5 && side > 0.0) {
     // a drink at the chest, a sip now and then (never while cheering)
     float sip = fract(uTime / 13.0 + ph * 0.37);
-    float k = smoothstep(0.0, 0.05, sip) * smoothstep(0.17, 0.11, sip) * (1.0 - min(1.0, uCheer * uClap * 3.0)) * (1.0 - uHush);
+    float k = smoothstep(0.0, 0.05, sip) * (1.0 - smoothstep(0.11, 0.17, sip)) * (1.0 - min(1.0, uCheer * uClap * 3.0)) * (1.0 - uHush);
     tgt = mix(vec3(0.15, 0.72, 0.1), vec3(0.05, 0.97, -0.04), k);
   }
   float ch = crowdCheer();
@@ -736,12 +736,12 @@ const crowdVertMotion = /* glsl */ `
         // long hair: the shell's edge drawn in round the nape and the jaw, the ring after it onto the
         // shoulders: out over them at the sides, longest down the back
         float w = max(0.0, abs(cInfo.y) - ${HAIR_EDGE.toFixed(2)}) / ${LONG_W} * longHair;
-        float aft = smoothstep(0.03, -0.09, r.z);
+        float aft = (1.0 - smoothstep(-0.09, 0.03, r.z));
         if (cInfo.y > 0.0) r += vec3(r.x * 0.07, -0.05 + 0.012 * aft, -0.004) * w;
         else if (cInfo.y < -0.05) {
           r += vec3(r.x * mix(0.42, 0.1, aft), -0.1 - 0.05 * fract(ph * 5.7) - 0.05 * aft, -0.01 + 0.012 * aft) * w;
           // (short hair: that ring closes it onto the neck, where its edge stood off as a wedge)
-          r += vec3(-0.3 * r.x, -0.022, 0.034) * (1.0 - longHair) * smoothstep(-0.03, -0.07, r.z);
+          r += vec3(-0.3 * r.x, -0.022, 0.034) * (1.0 - longHair) * (1.0 - smoothstep(-0.07, -0.03, r.z));
         }
       }
       transformed = headPivot + r;
@@ -919,27 +919,27 @@ vec3 facePaint(vec3 p) {
   float px = clamp(fwidth(p.y), 1e-4, 0.3);
   float ax = abs(p.x);
   vec2 e = vec2(ax - 0.39, p.y - 0.09);
-  float near = smoothstep(0.055, 0.02, px);
-  float k = 1.0 - 0.3 * smoothstep(0.37, 0.05, length(e * vec2(1.0, 1.5)));
+  float near = (1.0 - smoothstep(0.02, 0.055, px));
+  float k = 1.0 - 0.3 * (1.0 - smoothstep(0.05, 0.37, length(e * vec2(1.0, 1.5))));
   // the eye
   vec2 er = sqrt(vec2(0.0324, 0.0032) + px * px * 0.5);
   float w = min(0.9, px / 0.055);
   float lid = length(e / er);
-  float eye = smoothstep(1.0 + w, 1.0 - w, lid);
-  float iris = smoothstep(1.0 + w, 1.0 - w, length(e / vec2(0.075, 0.055)));
-  float lash = smoothstep(0.022 + px, 0.0, abs(e.y - 0.05 + 1.35 * e.x * e.x)) * step(abs(e.x), 0.21);
+  float eye = (1.0 - smoothstep(1.0 - w, 1.0 + w, lid));
+  float iris = (1.0 - smoothstep(1.0 - w, 1.0 + w, length(e / vec2(0.075, 0.055))));
+  float lash = (1.0 - smoothstep(0.0, 0.022 + px, abs(e.y - 0.05 + 1.35 * e.x * e.x))) * step(abs(e.x), 0.21);
   vec3 c = vec3(k);
   c *= mix(vec3(1.0 - 0.5 * eye), mix(vec3(1.0), mix(vec3(1.12, 1.35, 1.55), vec3(0.2, 0.17, 0.16), iris), eye) * (1.0 - 0.6 * lash), near);
   // the brow
   float bw = max(0.03, px * 0.8);
   float by = p.y - 0.325 + 0.7 * (ax - 0.36) * (ax - 0.36);
-  c *= 1.0 - 0.55 * min(1.0, 0.055 / px) * smoothstep(bw * 1.7, bw * 0.3, abs(by)) * smoothstep(0.66, 0.5, ax) * smoothstep(0.1, 0.2, ax);
+  c *= 1.0 - 0.55 * min(1.0, 0.055 / px) * (1.0 - smoothstep(bw * 0.3, bw * 1.7, abs(by))) * (1.0 - smoothstep(0.5, 0.66, ax)) * smoothstep(0.1, 0.2, ax);
   // under the nose, the mouth
-  c *= 1.0 - 0.3 * smoothstep(0.13, 0.03, ax) * smoothstep(0.05 + px, 0.0, abs(p.y + 0.345));
+  c *= 1.0 - 0.3 * (1.0 - smoothstep(0.03, 0.13, ax)) * (1.0 - smoothstep(0.0, 0.05 + px, abs(p.y + 0.345)));
   float my = p.y + 0.525 - 0.25 * p.x * p.x;
-  c *= 1.0 - 0.5 * min(1.0, 0.04 / px) * smoothstep(max(0.02, px) * 1.6, 0.0, abs(my)) * smoothstep(0.3, 0.2, ax);
-  c *= mix(vec3(1.0), vec3(0.98, 0.76, 0.74), smoothstep(0.1, 0.05, abs(my + 0.01)) * smoothstep(0.27, 0.12, ax));
-  c *= mix(vec3(1.0), vec3(1.05, 0.93, 0.9), 0.8 * smoothstep(0.26, 0.05, length(vec2(ax - 0.46, p.y + 0.22))));
+  c *= 1.0 - 0.5 * min(1.0, 0.04 / px) * (1.0 - smoothstep(0.0, max(0.02, px) * 1.6, abs(my))) * (1.0 - smoothstep(0.2, 0.3, ax));
+  c *= mix(vec3(1.0), vec3(0.98, 0.76, 0.74), (1.0 - smoothstep(0.05, 0.1, abs(my + 0.01))) * (1.0 - smoothstep(0.12, 0.27, ax)));
+  c *= mix(vec3(1.0), vec3(1.05, 0.93, 0.9), 0.8 * (1.0 - smoothstep(0.05, 0.26, length(vec2(ax - 0.46, p.y + 0.22)))));
   return mix(vec3(1.0), c, smoothstep(0.05, 0.35, p.z));
 }
 `;
@@ -956,13 +956,13 @@ if (vFace > 0.5 && vFace < 1.5) {
   diffuseColor.rgb *= facePaint(fp);
   if (vPaint.y > 0.5 && fp.z > 0.3) {
     vec2 e = vec2(abs(fp.x) - 0.34, fp.y - 0.07);
-    float lens = smoothstep(0.21, 0.17, length(e * vec2(1.0, 1.5)));
-    float bridge = smoothstep(0.04, 0.02, abs(fp.y - 0.11)) * step(abs(fp.x), 0.2);
+    float lens = (1.0 - smoothstep(0.17, 0.21, length(e * vec2(1.0, 1.5))));
+    float bridge = (1.0 - smoothstep(0.02, 0.04, abs(fp.y - 0.11))) * step(abs(fp.x), 0.2);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.04, 0.045), max(lens, bridge * 0.8));
   }
   // the hairline across the forehead, down behind the temples to the nape; a hat's level rim over it
   float hw = clamp(1.4 * fwidth(fp.y), 0.012, 0.2);
-  float side = smoothstep(0.32, -0.12, fp.z);
+  float side = (1.0 - smoothstep(-0.12, 0.32, fp.z));
   float line = mix(0.44 - 0.3 * fp.x * fp.x, -0.52, side);
   diffuseColor.rgb = mix(diffuseColor.rgb, vSkin, smoothstep(-hw, hw, fp.y - line));
   diffuseColor.rgb = mix(diffuseColor.rgb, vCrown, smoothstep(-hw, hw, fp.y - mix(0.4, 0.3, side)));
@@ -971,10 +971,10 @@ if (vFace > 0.5 && vFace < 1.5) {
   float pat = vPaint.x;
   vec3 ink = vCrown;
   float ax = abs(tp.x);
-  float fine = smoothstep(0.022, 0.009, fwidth(tp.y)); // (small patterns become their mean before they would sparkle)
-  if (pat > ${PATTERN.stripes - 0.5} && pat < ${PATTERN.stripes + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, ink, 0.85 * mix(0.45, step(0.55, fract(tp.y * 13.0)), smoothstep(0.045, 0.02, fwidth(tp.y))));
-  else if (pat > ${PATTERN.print - 0.5} && pat < ${PATTERN.print + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, ink, 0.85 * smoothstep(0.062, 0.052, length(vec2(tp.x, (tp.y - 0.79) * 0.9))));
-  else if (pat > ${PATTERN.open - 0.5} && pat < ${PATTERN.open + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, dot(ink, vec3(0.3, 0.59, 0.11)) < 0.25 ? vec3(0.05) : vec3(0.75), smoothstep(0.05, 0.04, ax)); // (by the shirt's own colour: the baked shade switched it halfway down)
+  float fine = (1.0 - smoothstep(0.009, 0.022, fwidth(tp.y))); // (small patterns become their mean before they would sparkle)
+  if (pat > ${PATTERN.stripes - 0.5} && pat < ${PATTERN.stripes + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, ink, 0.85 * mix(0.45, step(0.55, fract(tp.y * 13.0)), (1.0 - smoothstep(0.02, 0.045, fwidth(tp.y)))));
+  else if (pat > ${PATTERN.print - 0.5} && pat < ${PATTERN.print + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, ink, 0.85 * (1.0 - smoothstep(0.052, 0.062, length(vec2(tp.x, (tp.y - 0.79) * 0.9)))));
+  else if (pat > ${PATTERN.open - 0.5} && pat < ${PATTERN.open + 0.5}) diffuseColor.rgb = mix(diffuseColor.rgb, dot(ink, vec3(0.3, 0.59, 0.11)) < 0.25 ? vec3(0.05) : vec3(0.75), (1.0 - smoothstep(0.04, 0.05, ax))); // (by the shirt's own colour: the baked shade switched it halfway down)
   else if (pat > ${PATTERN.block - 0.5} && pat < ${PATTERN.block + 0.5}) {
     // two halves, a pale seam between them
     diffuseColor.rgb = mix(diffuseColor.rgb, ink, step(tp.y, 0.76));
@@ -988,7 +988,7 @@ if (vFace > 0.5 && vFace < 1.5) {
     diffuseColor.rgb = mix(diffuseColor.rgb, ink, max(co, step(ax, 0.009) * step(0.85, tp.y)) * step(0.0, vSkin.x));
   } else if (pat > ${PATTERN.dots - 0.5} && pat < ${PATTERN.dots + 0.5}) {
     vec2 g = vec2(tp.x * 20.0 + 0.5 * step(0.5, fract(tp.y * 10.0)), tp.y * 20.0);
-    diffuseColor.rgb = mix(diffuseColor.rgb, ink, mix(0.22, smoothstep(0.34, 0.24, length(fract(g) - 0.5)), fine));
+    diffuseColor.rgb = mix(diffuseColor.rgb, ink, mix(0.22, (1.0 - smoothstep(0.24, 0.34, length(fract(g) - 0.5))), fine));
   }
   // neckline: a shallow scoop, a deep V on a V-neck, a small one in a polo's collar
   float depth = pat > ${PATTERN.vneck - 0.5} && pat < ${PATTERN.vneck + 0.5} ? 0.1 : pat > ${PATTERN.polo - 0.5} && pat < ${PATTERN.polo + 0.5} ? 0.075 : 0.035;

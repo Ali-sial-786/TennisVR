@@ -32,7 +32,7 @@ void main() {
   vec2 q = vUv;
   float halo = exp(-dot(q, q) * 3.0);
   float core = exp(-(q.x * q.x * 60.0 + q.y * q.y * 190.0));
-  float edge = smoothstep(1.0, 0.75, max(abs(q.x), abs(q.y)));
+  float edge = (1.0 - smoothstep(0.75, 1.0, max(abs(q.x), abs(q.y))));
   gl_FragColor = vec4(uColor, (halo * halo * 0.34 + halo * 0.16 + core * 0.5) * edge * uLevel);
   #include <colorspace_fragment>
 }

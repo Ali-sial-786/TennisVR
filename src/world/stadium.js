@@ -1318,7 +1318,7 @@ const VENUE_GLOSS = /* glsl */ `
 #if NUM_DIR_LIGHTS > 0 && NUM_HEMI_LIGHTS > 0
 if (vGloss > 0.0) {
   float metal = step(1.0, vGloss);
-  float k = (vGloss - metal) * smoothstep(30.0, 14.0, length(vViewPosition));
+  float k = (vGloss - metal) * (1.0 - smoothstep(14.0, 30.0, length(vViewPosition)));
   vec3 V = normalize(vViewPosition);
   vec3 N = normal;
   float nv = max(dot(N, V), 0.0);

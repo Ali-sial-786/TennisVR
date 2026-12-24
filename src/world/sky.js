@@ -211,17 +211,17 @@ export function skyDither(k) {
 
 export function createSky({ quality = 'high', sunDir } = {}) {
   const uniforms = {
-    uZenith: { value: new THREE.Color(0x2a66bd) },
-    uHorizon: { value: new THREE.Color(0xc9dcec) },
+    uZenith: { value: new THREE.Color(0x0f52b4) },
+    uHorizon: { value: new THREE.Color(0xb6d8ea) },
     uGround: { value: new THREE.Color(0x6f7a72) },
     uSunColor: { value: new THREE.Color(0xfff1d6) },
     uSunDir: { value: new THREE.Vector3(sunDir.x, sunDir.y, sunDir.z).normalize() },
     uClouds: { value: quality === 'low' ? cloudTexture(384, 256) : cloudTexture(768, 512) },
     uCloudOffset: { value: new THREE.Vector2(0.13, 0.41) },
     uCloudSide: { value: new THREE.Vector3(1, 0, 0) },
-    uCloudCover: { value: 0.47 },
-    uCloudShade: { value: new THREE.Vector3(0.58, 0.63, 0.72) },
-    uCloudLit: { value: new THREE.Vector3(1.0, 0.99, 0.97) },
+    uCloudCover: { value: 0.65 },
+    uCloudShade: { value: new THREE.Vector3(0.36, 0.44, 0.58) },
+    uCloudLit: { value: new THREE.Vector3(0.655, 0.685, 0.735) },
     uCloudSun: { value: 0.35 },
     uSunDisc: { value: 3.0 },
     uDome: { value: new THREE.Color(0x000000) },

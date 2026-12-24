@@ -96,7 +96,8 @@ test('backdrop: the skyline is geometry beyond the far end, on the full venue on
       top = Math.max(top, (Math.atan2(b.pos[i + 1] - 1.7, d) * 180) / Math.PI);
     }
     assert.ok(top > 12 && top <= far.high.top + 1e-9, `${id}: something on the horizon (${top.toFixed(1)} deg)`);
-    assert.ok(b.idx.length / 3 < 8200 && b.vertexCount < 21500, `${id}: ${b.idx.length / 3} triangles`);
+    // (ninth audit: the clay's trees and town, 2,500 more; the crowd by zone gave back 90,000 in stereo)
+    assert.ok(b.idx.length / 3 < 11000 && b.vertexCount < 21500, `${id}: ${b.idx.length / 3} triangles`);
     assert.ok(b.pos.every(Number.isFinite) && b.nor.every(Number.isFinite));
     roofs[id] = b.idx.length;
   }

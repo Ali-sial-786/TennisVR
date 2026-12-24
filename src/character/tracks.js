@@ -8,7 +8,9 @@
 const _time = new Float64Array(1);
 
 export class Track {
-  constructor(keys) {
+  // round: before this time the tangents are left as they come (a path that
+  // turns round the extreme instead of stopping there).
+  constructor(keys, round = -Infinity) {
     if (!keys.length) throw new Error('Track needs keys');
     this.n = keys.length;
     this.dim = keys[0].length - 1;
@@ -19,10 +21,10 @@ export class Track {
       this.t[i] = keys[i][0];
       for (let c = 0; c < this.dim; c++) this.v[i * this.dim + c] = keys[i][c + 1];
     }
-    this.computeTangents();
+    this.computeTangents(round);
   }
 
-  computeTangents() {
+  computeTangents(round) {
     const { n, dim, t, v, m } = this;
     for (let i = 0; i < n; i++) {
       for (let c = 0; c < dim; c++) {
@@ -33,6 +35,12 @@ export class Track {
         const a = v[(i - 1) * dim + c];
         const b = v[i * dim + c];
         const d = v[(i + 1) * dim + c];
+        if (t[i] <= round) {
+          const h0 = t[i] - t[i - 1];
+          const h1 = t[i + 1] - t[i];
+          m[i * dim + c] = (((b - a) * h1) / h0 + ((d - b) * h0) / h1) / (h0 + h1);
+          continue;
+        }
         if ((b - a) * (d - b) <= 0) {
           m[i * dim + c] = 0; // local extreme (or flat): stop there
           continue;

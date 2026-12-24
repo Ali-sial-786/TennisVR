@@ -291,6 +291,7 @@ test('hands: HandRig.update allocates nothing (coarse guard)', () => {
   const script = `
     import { installFakeDom } from './test/helpers/fakeDom.js';
     installFakeDom();
+    const THREE = await import('three');
     const { createHandMesh } = await import('./src/player/hands.js');
     const off = createHandMesh('left', { pose: 'open' }).userData.rig;
     const rk = createHandMesh('right', { pose: 'grip' }).userData.rig;
@@ -298,6 +299,8 @@ test('hands: HandRig.update allocates nothing (coarse guard)', () => {
     // passed as an argument is boxed by the caller: the harness, not update)
     const ob = { trigger: 0.5, squeeze: 0.5, thumb: false };
     const rb = { trigger: 0.5, squeeze: 0.5 };
+    const hand = new THREE.Matrix4().setPosition(0.3, 1.1, -0.4);
+    const head = new THREE.Matrix4().setPosition(0, 1.65, 0);
     const loop = (n) => {
       for (let i = 0; i < n; i++) {
         const k = i % 97;
@@ -310,6 +313,12 @@ test('hands: HandRig.update allocates nothing (coarse guard)', () => {
         off.update(0.0125);
         rk.readInput(rb);
         rk.update(0.0125);
+        const e = hand.elements;
+        e[12] = 0.3 + 0.2 * Math.sin(k / 9);
+        e[0] = e[5] = Math.cos(k / 15);
+        e[1] = Math.sin(k / 15);
+        e[4] = -e[1];
+        rk.aimArm(hand, head);
       }
     };
     loop(60000);
@@ -323,6 +332,111 @@ test('hands: HandRig.update allocates nothing (coarse guard)', () => {
   assert.equal(out.status, 0, out.stderr);
   const r = JSON.parse(out.stdout.trim().split('\n').pop());
   assert.ok(r.perFrame < 8, `both hands' update allocates ${r.perFrame.toFixed(2)} B per frame`);
+});
+
+// --- the forearm (fourth audit): it was rigid on the wrist, and a cocked wrist
+// swung it across the racket
+
+const ARM = 16;
+// which way the forearm goes from the wrist (world), and its bend on the hand (rad)
+const armDir = (rig, M) => {
+  const m = rig.hand === 'left' ? -1 : 1;
+  const [x, y, z] = rig.arm;
+  return new THREE.Vector3(m * z, -y, x).transformDirection(M);
+};
+// a hand's world matrix from its wrist, its elbow, the way the palm faces with a straight wrist, and the wrist's bend (deg: back, to the little finger)
+function heldHand(hand, wrist, elbow, palm, back, ulnar) {
+  const m = hand === 'left' ? -1 : 1;
+  const at = (a) => new THREE.Vector3(a.x * m, a.y, a.z);
+  const y = wrist.clone().sub(elbow).normalize();
+  const z = palm.clone().negate();
+  z.addScaledVector(y, -z.dot(y)).normalize();
+  const x = new THREE.Vector3().crossVectors(y, z);
+  const q = new THREE.Quaternion().setFromAxisAngle(x, back * DEG);
+  y.applyQuaternion(q);
+  z.applyQuaternion(q);
+  q.setFromAxisAngle(z, -ulnar * DEG);
+  y.applyQuaternion(q);
+  x.applyQuaternion(q);
+  const M = new THREE.Matrix4().makeBasis(at(z).multiplyScalar(m), at(y).negate(), at(x));
+  return M.setPosition(at(wrist).sub(new THREE.Vector3(0.028 * m, 0.072, 0.015).applyMatrix4(M)));
+}
+const HEAD = new THREE.Matrix4().setPosition(0, 1.65, 0);
+
+test('forearm: goes from the wrist toward the elbow in ready, forehand, backhand, serve and volley, both hands', () => {
+  const v = (x, y, z) => new THREE.Vector3(x, y, z);
+  // (the elbows by hand: 29 cm of upper arm and 26 of forearm from the shoulder of a trunk turned as in the stroke)
+  const poses = {
+    ready: [v(0.12, 1.07, -0.33), v(0.17, 1.21, -0.12), v(-1, 0, 0), 25, 10],
+    'forehand back': [v(0.54, 1.2, 0.1), v(0.3, 1.29, 0.14), v(-0.2, -0.9, -0.5), 30, 0],
+    'forehand lag': [v(0.42, 1.05, -0.03), v(0.28, 1.2, 0.11), v(-0.3, 0.2, -1), 65, 15],
+    'forehand hit': [v(0.36, 1.1, -0.3), v(0.29, 1.22, -0.09), v(-0.9, 0.1, -0.3), 55, 20],
+    'backhand back': [v(-0.3, 1.05, -0.05), v(-0.09, 1.16, -0.15), v(0.3, 0.2, 1), 0, 10],
+    'backhand hit': [v(-0.11, 1.09, -0.43), v(0.02, 1.22, -0.24), v(-0.3, -0.3, 1), 0, 20],
+    'serve, trophy': [v(0.38, 1.65, 0.08), v(0.33, 1.41, 0.17), v(-1, 0.2, 0), 20, 0],
+    'serve hit': [v(0.18, 1.97, -0.14), v(0.21, 1.72, -0.06), v(0, 0, -1), 5, 20],
+    'forehand volley': [v(0.31, 1.31, -0.36), v(0.25, 1.33, -0.1), v(-0.6, 0.1, -0.8), 45, 5],
+    'backhand volley': [v(-0.09, 1.26, -0.48), v(0.03, 1.3, -0.26), v(-0.2, 0.1, 1), 20, 5],
+  };
+  for (const hand of ['right', 'left']) {
+    const rig = rigOf(createHandMesh(hand, { pose: 'grip' }));
+    let sum = 0;
+    for (const [name, p] of Object.entries(poses)) {
+      const M = heldHand(hand, ...p);
+      rig.aimed = false; // (at once)
+      rig.aimArm(M, HEAD);
+      const want = p[1].clone().sub(p[0]);
+      if (hand === 'left') want.x *= -1;
+      const err = armDir(rig, M).angleTo(want) / DEG;
+      sum += err;
+      assert.ok(err < 45, `${hand} ${name}: the forearm ${err.toFixed(0)} deg off`);
+      assert.ok(rig.arm[3] > 0.95, `${hand} ${name}: the forearm hidden (${rig.arm[3].toFixed(2)}) in a pose an arm can take`);
+    }
+    assert.ok(sum / Object.keys(poses).length < 20, `${hand}: ${(sum / Object.keys(poses).length).toFixed(0)} deg off on average`);
+  }
+});
+
+test('forearm: bends no further than a wrist, fades out beyond that, and never jumps, however the controller turns', () => {
+  const rig = rigOf(createHandMesh('right', { pose: 'grip' }));
+  const M = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const p = new THREE.Vector3();
+  const was = new THREE.Vector3();
+  const now = new THREE.Vector3();
+  let hidden = 0;
+  let shown = 0;
+  let fade = 0;
+  for (let i = 0; i < 90 * 60; i++) {
+    const t = i / 90;
+    // tumbling through every orientation at up to ~500 deg/s, all round the body and up to serve height
+    e.set(2.1 * t, 1.3 * Math.sin(1.7 * t) * 3, 2.3 * Math.sin(0.9 * t) * 2);
+    p.set(0.15 + 0.5 * Math.sin(1.9 * t), 1.35 + 0.65 * Math.sin(1.1 * t), -0.25 + 0.35 * Math.sin(2.3 * t));
+    M.compose(p, q.setFromEuler(e), new THREE.Vector3(1, 1, 1));
+    rig.update(1 / 90);
+    rig.aimArm(M, HEAD);
+    const [x, y, z, a] = rig.arm;
+    now.set(x, y, z);
+    assert.ok(Math.abs(now.length() - 1) < 1e-6);
+    assert.ok(Math.acos(Math.min(1, -y)) < 76 * DEG, `bent ${(Math.acos(-y) / DEG).toFixed(0)} deg`);
+    if (x < -0.9 * Math.abs(z)) assert.ok(Math.asin(-x) < 45 * DEG, 'toward the thumb');
+    if (i > 0) {
+      const step = now.angleTo(was) / DEG;
+      assert.ok(step < 32 || a < 0.5, `the forearm jumps ${step.toFixed(0)} deg in a frame`);
+      assert.ok(Math.abs(a - fade) < 0.25, 'fades, does not switch');
+    }
+    was.copy(now);
+    fade = a;
+    if (a < 0.05) hidden++;
+    if (a > 0.95) shown++;
+    assert.equal(rig.bones[ARM * 16 + 15], Math.fround(a));
+  }
+  assert.ok(hidden > 100 && shown > 100, `${hidden} / ${shown}`);
+  // (some other camera's view does not move it)
+  const keep = [...rig.arm].slice(0, 4);
+  rig.update(1 / 90);
+  rig.aimArm(M, new THREE.Matrix4().setPosition(0, 6, 14));
+  assert.deepEqual([...rig.arm].slice(0, 4), keep);
 });
 
 test('the "Hands" skin-tone setting: validated, saved and loaded, cycled in the VR menu, one colour set per choice', () => {

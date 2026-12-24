@@ -2,7 +2,7 @@
 // builds them, in a grid of views, lit like the venue (hemisphere + sun, no
 // shadows, no tone mapping) over a court-coloured floor.
 //   ?surface=hard|clay|grass   floor colour
-//   ?set=main|angles|strip|cup|play|tones|lefty   which grid:
+//   ?set=main|angles|strip|cup|play|tones|lefty|swing   which grid:
 //       main    the poses
 //       angles  the racket hand from many directions
 //       strip   the off hand at trigger = squeeze = 0, 0.25, 0.5, 0.75, 1
@@ -13,6 +13,9 @@
 //               close-ups looking down the forearm
 //       tones   every skin tone (off hand palm up, racket hand from the eye)
 //       lefty   left-handed: racket in the left hand, ball in the right
+//       swing   the racket held as in play (ready, forehand, backhand one- and
+//               two-handed, serve, volleys) from the player's eye: where the
+//               forearm goes (?hand=left mirrors it)
 //   ?only=N                    just cell N, full window
 //   ?hud=0                     hide the labels (for screenshots)
 //   ?trigger=&squeeze=         inputs for the main set's hands
@@ -24,6 +27,7 @@
 // hand = racket x gripHandMount) with the default trims.
 import * as THREE from 'three';
 import { createHandMesh, setHandPose, setHandTone, gripHandMount, BALL_OFFSET, HAND_TONES } from '../src/player/hands.js';
+import { twoHandViewMatrix } from '../src/player/twoHand.js';
 import { createRacketMesh } from '../src/racket/racketModel.js';
 import { mountMatrix } from '../src/racket/racketRig.js';
 import { SURFACES, BALL } from '../src/core/constants.js';
@@ -207,12 +211,63 @@ if (set === 'main') {
   }
 }
 
+if (set === 'swing') {
+  // wrist, elbow, where the palm would face with the wrist straight, the
+  // wrist's bend (deg: back, toward the little finger), where the player looks
+  const SWING = {
+    ready: [v(0.12, 1.05, -0.36), v(0.23, 1.14, -0.14), v(-1, 0, 0), 25, 10, v(0.05, 1.05, -0.6)],
+    'forehand, back': [v(0.55, 1.2, 0.1), v(0.36, 1.18, 0.27), v(-0.2, -0.9, -0.5), 30, 0, v(0.55, 1.2, -0.1)],
+    'forehand, lag': [v(0.5, 0.95, -0.1), v(0.36, 1.12, 0.05), v(-0.3, 0.2, -1), 65, 15, v(0.55, 1.0, -0.2)],
+    'forehand, hit': [v(0.42, 1.0, -0.42), v(0.33, 1.13, -0.21), v(-0.9, 0.1, -0.3), 55, 20, v(0.5, 1.0, -0.6)],
+    'forehand, finish': [v(-0.2, 1.5, -0.25), v(0.05, 1.42, -0.33), v(-0.2, -1, 0.2), 0, 0, v(-0.15, 1.5, -0.4)],
+    'backhand, back': [v(-0.3, 1.05, -0.05), v(-0.08, 1.12, -0.17), v(0.3, 0.2, 1), 0, 10, v(-0.35, 1.05, -0.2)],
+    'backhand, hit': [v(-0.15, 1.02, -0.45), v(0.02, 1.17, -0.32), v(-0.3, -0.3, 1), 0, 20, v(-0.25, 1.0, -0.6)],
+    'two-handed, hit': [v(-0.1, 0.98, -0.42), v(0.08, 1.14, -0.33), v(-0.5, -0.6, 0.8), 15, 20, v(-0.2, 1.0, -0.6), true],
+    'serve, trophy': [v(0.38, 1.65, 0.08), v(0.35, 1.41, 0.18), v(-1, 0.2, 0), 20, 0, v(0.45, 1.7, -0.15)],
+    'serve, hit': [v(0.18, 2.05, -0.2), v(0.19, 1.8, -0.12), v(0, 0, -1), 5, 20, v(0.15, 2.05, -0.5)],
+    'forehand volley': [v(0.35, 1.28, -0.48), v(0.3, 1.17, -0.25), v(-0.6, 0.1, -0.8), 45, 5, v(0.35, 1.35, -0.7)],
+    'backhand volley': [v(-0.1, 1.25, -0.5), v(0.08, 1.18, -0.32), v(-0.2, 0.1, 1), 20, 5, v(-0.15, 1.35, -0.7)],
+  };
+  const hand = params.get('hand') === 'left' ? 'left' : 'right';
+  const m = hand === 'left' ? -1 : 1;
+  const at = (a) => v(a.x * m, a.y, a.z);
+  const DEG = Math.PI / 180;
+  for (const [k, [wrist, elbow, palm, back, ulnar, look, two]] of Object.entries(SWING)) {
+    cell(k, (s) => {
+      // the hand's frame: y along the arm, z out of its back, x toward the little finger
+      const y = wrist.clone().sub(elbow).normalize();
+      const z = palm.clone().negate();
+      z.addScaledVector(y, -z.dot(y)).normalize();
+      const x = new THREE.Vector3().crossVectors(y, z);
+      const q = new THREE.Quaternion().setFromAxisAngle(x, back * DEG);
+      y.applyQuaternion(q);
+      z.applyQuaternion(q);
+      q.setFromAxisAngle(z, -ulnar * DEG);
+      y.applyQuaternion(q);
+      x.applyQuaternion(q);
+      const M = new THREE.Matrix4().makeBasis(at(z).multiplyScalar(m), at(y).negate(), at(x));
+      const p = at(wrist).sub(v(0.028 * m, 0.072, 0.015).applyMatrix4(M));
+      const quat = new THREE.Quaternion().setFromRotationMatrix(M);
+      racketHand(s, hand, p, quat);
+      if (!two) return;
+      const off = hand === 'left' ? 'right' : 'left';
+      const h = createHandMesh(off, { pose: 'grip', tone: TONE });
+      setHandPose(h, 'grip', IN);
+      h.matrixAutoUpdate = false;
+      const mount = gripHandMount(off, { rollDeg: 0, offsetMm: TRIMS.offsetMm });
+      twoHandViewMatrix(mount, mount);
+      h.matrix.compose(p, quat, v(1, 1, 1)).multiply(mountMatrix(hand, TRIMS)).multiply(mount);
+      s.add(h);
+    }, EYE, at(look), Number(params.get('fov')) || 60);
+  }
+}
+
 const only = params.has('only') ? Number(params.get('only')) : -1;
 if (only >= 0) cells.splice(0, cells.length, cells[only]);
 const labels = document.getElementById('labels');
 function layout() {
   const n = cells.length;
-  const cols = Number(params.get('cols')) || (n === 10 ? 5 : Math.min(3, n));
+  const cols = Number(params.get('cols')) || (n === 10 ? 5 : n > 9 ? 4 : Math.min(3, n));
   const rows = Math.ceil(n / cols);
   const w = innerWidth / cols;
   const h = innerHeight / rows;

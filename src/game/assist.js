@@ -594,8 +594,9 @@ function spinForPace(from, target, speed, top, most, minClear) {
   return top;
 }
 
-// The most pace (m/s, `speed` at most) with which a ball of that spin clears the net by minClear. In steps of
-// 0.88, as solveAssisted slows one, then five halvings closer (so that a little more swing is a little more pace).
+// The most pace (m/s, `speed` at most) with which a ball of that spin clears the net by minClear: down in steps of
+// 0.88, as solveAssisted slows one, then three halvings back up, to within 1.5 % (so that a little more swing is a
+// little more pace, not a step of 12 %).
 function paceForSpin(from, target, speed, top, minClear) {
   let v = speed;
   let over = 0; // the slowest pace that did not clear
@@ -607,7 +608,7 @@ function paceForSpin(from, target, speed, top, minClear) {
       continue;
     }
     if (!(over > 0)) return v;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       const m = 0.5 * (v + over);
       const q = solveShot({ from, target, speed: m, topspin: radPerSec(top), sidespin: 0, loft: 'low', fine: false });
       if (q && q.netClearance >= minClear) v = m;

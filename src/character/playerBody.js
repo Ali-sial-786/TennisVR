@@ -262,9 +262,11 @@ function gripRound(out, a, b, c, last) {
 // Head on the chest: at most NECK_YAW; out of a stroke a look further round
 // than TORSO_FROM turns the trunk too, at most TORSO_MAX. A glance back
 // while walking lasts GLANCE_LEN.
-const NECK_YAW = 70 * DEG;
+const NECK_YAW = 74 * DEG;
+const NECK_SOFT = 62 * DEG; // the last of it comes softly, or the head would stop dead on a turning trunk
 const TORSO_FROM = 45 * DEG;
 const TORSO_MAX = 30 * DEG;
+const HEAD_RATE = 9; // rad/s: the quickest the head turns on the neck
 const GLANCE_LEN = 0.9;
 const TORSO_SEP = 50 * DEG;
 const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
@@ -362,6 +364,7 @@ export class PlayerBody {
     this.time = 0;
     this.started = false;
     this.headYaw = 0;
+    this.trunkYaw = 0; // the chest's heading last frame (updateLook)
     this.headPitch = 0;
     this.torsoYaw = 0; // trunk turned toward a look target far to the side (rad)
     this.lookAway = 0; // 0..1 walking, eyes ahead instead of over the shoulder
@@ -1219,13 +1222,34 @@ export class PlayerBody {
     const away = walking && ay > 70 * DEG && !glancing ? 1 : 0;
     this.lookAway += (away - this.lookAway) * (1 - Math.exp(-4 * dt));
     yaw -= this.torsoYaw;
-    yaw = yaw < -NECK_YAW ? -NECK_YAW : yaw > NECK_YAW ? NECK_YAW : yaw;
+    const far = (yaw < 0 ? -yaw : yaw) - NECK_SOFT;
+    if (far > 0) {
+      const give = NECK_YAW - NECK_SOFT;
+      const lim = NECK_SOFT + give * Math.tanh(far / give);
+      // (a ball gone past behind them is watched over the shoulder it passed)
+      const over = ay > 115 * DEG ? this.headYaw : yaw;
+      yaw = over < 0 ? -lim : lim;
+    }
     pitch = pitch < -45 * DEG ? -45 * DEG : pitch > 55 * DEG ? 55 * DEG : pitch;
     const w = this.out.lookWeight * (1 - 0.85 * this.lookAway);
     yaw = yaw * w + (this.strokeOn ? 0 : this.base.headShake);
     pitch = pitch * w + this.out.headPitch + 12 * DEG * this.lookAway;
     const k = 1 - Math.exp(-(lock > 0.5 ? 22 : 10) * dt); // approach
-    this.headYaw += (yaw - this.headYaw) * k;
+    const trunk = this.frame.mirror * this.frame.yaw + this.out.pelvisYaw + this.out.spineYaw + this.out.chestYaw + this.torsoYaw;
+    if (this.strokeOn) {
+      // eyes on the ball while the trunk turns under the head: what the trunk
+      // turned this frame the neck takes back, rather than trail behind it
+      let turned = trunk - this.trunkYaw;
+      if (turned > Math.PI) turned -= 2 * Math.PI;
+      else if (turned < -Math.PI) turned += 2 * Math.PI;
+      if (turned < 0.35 && turned > -0.35) this.headYaw -= turned * w;
+      this.headYaw = this.headYaw < -NECK_YAW ? -NECK_YAW : this.headYaw > NECK_YAW ? NECK_YAW : this.headYaw;
+    }
+    this.trunkYaw = trunk;
+    let step = (yaw - this.headYaw) * k;
+    const most = HEAD_RATE * dt;
+    step = step < -most ? -most : step > most ? most : step;
+    this.headYaw += step;
     this.headPitch += (pitch - this.headPitch) * k;
     // the trunk's share of the look: the hips take 40 %, the waist the rest
     // within its range (hip-shoulder separation at most TORSO_SEP)

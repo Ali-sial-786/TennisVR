@@ -271,7 +271,16 @@ test("the timing probe reads the novice's scripted timing (within ~40 ms on aver
 });
 
 test('a consistently late player (250 ms) connects with the coach; a competent player is left alone', () => {
-  const late = (coach) => summarizeCell(playCell({ assist: 'easy', difficulty: 'rookie', points: 120, seed: 7, player: 'novice', variant: 'late250', coach }));
+  // (three matches, not one: with 120 points the gain alone swings between +4 and +19 points from seed to seed, mean +11)
+  const late = (coach) => {
+    const m = { contact: 0, won: 0 };
+    for (const seed of [7, 8, 9]) {
+      const r = summarizeCell(playCell({ assist: 'easy', difficulty: 'rookie', points: 120, seed, player: 'novice', variant: 'late250', coach }));
+      m.contact += r.contact / 3;
+      m.won += r.won / 3;
+    }
+    return m;
+  };
   const off = late('off');
   const on = late('on');
   assert.ok(on.contact >= off.contact + 0.05, `contact ${(100 * off.contact).toFixed(0)} % -> ${(100 * on.contact).toFixed(0)} %`);

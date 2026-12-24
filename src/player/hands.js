@@ -12,7 +12,7 @@
 //                    while the serve ball is in it and back out as the toss
 //                    leaves
 // Each hand is ONE mesh (one draw call): a bare hand in a skin tone ending
-// in a towelling sweatband, GPU-skinned with 16 bones (below). The skin tone is four colour uniforms: changing it rebuilds
+// in a towelling sweatband, GPU-skinned with 17 bones (below). The skin tone is four colour uniforms: changing it rebuilds
 // nothing and uploads nothing.
 //
 // Grip space (WebXR spec, and OpenXR's grip pose that Quest Browser passes
@@ -66,7 +66,7 @@
 // ring at a joint's crease by cos(dθ/2) for a flex dθ away from the bind
 // pose; the off hand is bound in its cup pose, mid-way between open and fist
 // (|dθ| <= ~45°: <= 8 % on that ring), the racket hand on the handle (a few
-// degrees). Cost per hand: 16 mat4 uniforms (1 KB, a uniform update: no
+// degrees). Cost per hand: 17 mat4 uniforms (1 KB, a uniform update: no
 // texture or buffer upload, unlike three's SkinnedMesh, whose bone texture
 // is re-uploaded every frame), two matrix fetches per vertex, ~15 matrix
 // products on the CPU per frame, no allocation.
@@ -133,8 +133,10 @@ export const HAND_LOOK = Object.freeze({ skin: HAND_TONES.medium.skin, band: 0xf
 
 // The bones: 0 the palm (and band), 1 + 3f .. 3 + 3f finger f's proximal,
 // middle and distal phalanges (f = 0 index .. 3 little), 13 - 15 the thumb's
-// metacarpal, proximal and distal phalanges.
-export const HAND_BONES = 16;
+// metacarpal, proximal and distal phalanges, 16 the forearm with the band
+// (its matrix's last element is how much of the arm shows, see aimArm).
+export const HAND_BONES = 17;
+const ARM_BONE = 16;
 // Finger response: each input is followed with this time constant (95 % in
 // 3 tau = 75 ms), and the ball cup blends in over CUP_IN and out over CUP_OUT.
 export const FINGER_TAU = 0.025;
@@ -212,12 +214,13 @@ const BAND_EDGE_Y = 0.0068; // where skin meets the band (a soft contact shadow 
 
 // Where the hand frame sits in grip space (hand point p maps to
 // (p.z + t.x, -p.y + t.y, p.x + t.z)), and the palm's hollow.
-//  grip: the handle (grip Z axis) lies across the palm at the distal crease,
-//        2 mm into the flesh (hand y = 0.074, z = -0.028);
+//  grip: the handle (grip Z axis) lies across the palm just inside the distal
+//        crease, 2 mm into the flesh (hand y = 0.068, z = -0.028; at 0.074 the
+//        fingers met it with their middles and the tips stood off it);
 //  off:  the palm skin PALM_SURFACE from the origin on the palm side,
 //        knuckles 3.2 cm in front of it, the ball (BALL_OFFSET) 2 cm past the
 //        middle knuckle in the cupped fingers.
-const HAND_T = { racket: V(0.028, 0.074, 0.015), off: V(0.003, 0.06, 0.015) };
+const HAND_T = { racket: V(0.028, 0.068, 0.015), off: V(0.003, 0.06, 0.015) };
 const CUP = { racket: 0.0018, off: 0.0036 };
 
 const gripToHand = (p, t) => V(p.z - t.z, t.y - p.y, p.x - t.x);
@@ -387,6 +390,11 @@ class Part {
   }
 }
 const ROOT_SKIN = [0, 0, 1];
+// Round the wrist the skin goes over from the hand to the forearm (hand y)
+const wristSkin = (y) => {
+  const w = smooth((0.012 - y) / 0.03);
+  return w > 0 ? [0, ARM_BONE, 1 - w] : ROOT_SKIN;
+};
 const paint = (p = 0, n = 0, s = 1) => ({ p, n, s });
 
 // ------------------------------------------------------------- palm --
@@ -430,7 +438,7 @@ function palmPart(cup) {
       const pt = paint(smooth(palmSide * 1.6 - 0.15), 0, 1);
       if (sn > 0 && v > 0.88) pt.s *= 1 - 0.05 * smooth((v - 0.88) / 0.12) * sn;
       pt.s *= 1 - 0.22 * smooth(1 - (y - BAND_EDGE_Y) / 0.011);
-      part.vert(V(x, y, z), pt, SKIN_UV[0], SKIN_UV[1]);
+      part.vert(V(x, y, z), pt, SKIN_UV[0], SKIN_UV[1], wristSkin(y));
     }
   }
   part.grid(0, rings.length, PALM_COLS, true);
@@ -467,7 +475,7 @@ function bandPart() {
       const x = cx + a * k * seN(Math.cos(th), n);
       const z = cz + b * k * seN(Math.sin(th), n);
       const u = (j / cols) * 2;
-      part.vert(V(x, y, z), paint(0, 0, sh), u, tv);
+      part.vert(V(x, y, z), paint(0, 0, sh), u, tv, wristSkin(y));
     }
   }
   const cc = cols + 1;
@@ -479,8 +487,9 @@ function bandPart() {
 // The forearm (round 8; it replaced the shallow dish of skin that closed the
 // band's hem, which read as a hollow pipe with a dish inside): a cone of
 // skin from inside the band FOREARM.length toward the elbow, widening as a
-// forearm does, rigid on the wrist (bone 0) and fading out toward the elbow
-// in its vertex alpha (blended: handMaterial). [y, scale of the band's section, alpha, shade]; FOREARM.cols
+// forearm does, aimed at the elbow (bone 16, HandRig.aimArm; rigid on the
+// wrist it stuck out wherever a cocked wrist pointed it, across the racket)
+// and fading out toward the elbow in its vertex alpha (blended: handMaterial). [y, scale of the band's section, alpha, shade]; FOREARM.cols
 // around: ~160 triangles.
 export const FOREARM = Object.freeze({
   cols: 16,
@@ -495,6 +504,8 @@ export const FOREARM = Object.freeze({
     [-0.215, 1.1, 0, 0.75],
   ]),
 });
+const ARM_SKIN = [ARM_BONE, ARM_BONE, 0]; // (weight 0: fades with the bone's last element)
+const CAP_SKIN = [ARM_BONE, ARM_BONE, 1];
 function forearmPart() {
   const part = new Part();
   part.flip = true;
@@ -508,9 +519,17 @@ function forearmPart() {
       // the inside of the forearm (palm side, -z) a little lighter, like the palm
       const pt = paint(0.35 * smooth(-sn * 1.2), 0, sh);
       pt.a = al;
-      part.vert(V(cx + a * k * seN(cs, n), y, cz + b * k * 0.92 * seN(sn, n)), pt, SKIN_UV[0], SKIN_UV[1]);
+      part.vert(V(cx + a * k * seN(cs, n), y, cz + b * k * 0.92 * seN(sn, n)), pt, SKIN_UV[0], SKIN_UV[1], ARM_SKIN);
     }
   }
+  // the end of the arm inside the band's hem (seen where the arm has faded out)
+  const [y0, k0] = FOREARM.profile[0];
+  const cap = part.p.length / 3;
+  for (let j = 0; j < cols; j++) {
+    const th = (j / cols) * Math.PI * 2;
+    part.vert(V(cx + a * k0 * seN(Math.cos(th), n), y0 - 0.004, cz + b * k0 * 0.92 * seN(Math.sin(th), n)), paint(0, 0, 0.8), SKIN_UV[0], SKIN_UV[1], CAP_SKIN);
+  }
+  part.fan(cap, cols, part.vert(V(cx, y0 - 0.006, cz), paint(0, 0, 0.8), SKIN_UV[0], SKIN_UV[1], CAP_SKIN));
   part.grid(0, FOREARM.profile.length, cols, true);
   return part.normals();
 }
@@ -828,10 +847,12 @@ const fingerD = (spread) => V(Math.sin(spread), Math.cos(spread), 0);
 // The racket hand at rest (trigger and grip released): how far each joint
 // (MCP, PIP, DIP) of each finger opens from the wrapped grip (radians).
 const RACKET_LOOSE = [
-  [14 * DEG, 8 * DEG, 10 * DEG],
-  [3 * DEG, 3 * DEG, 5 * DEG],
-  [4 * DEG, 4 * DEG, 7 * DEG],
-  [5 * DEG, 6 * DEG, 9 * DEG],
+  // (fourth audit: up to 32 deg in all, and nobody holds the grip button down
+  // to play: the fingers stood off the handle)
+  [4 * DEG, 2 * DEG, 2 * DEG],
+  [0.6 * DEG, 0.6 * DEG, 0.8 * DEG],
+  [0.6 * DEG, 0.6 * DEG, 0.8 * DEG],
+  [0.6 * DEG, 0.6 * DEG, 0.8 * DEG],
 ];
 // The fist's thumb: its MCP from the CMC, where its pad rests (along the
 // curled index's middle phalanx, out to its radial side by this many thumb
@@ -1160,7 +1181,17 @@ const _y = new THREE.Vector3();
 const _z = new THREE.Vector3();
 const _one = new THREE.Vector3(1, 1, 1);
 
-// The bones of a hand, its inputs and the 16 skinning matrices (grip space)
+// The wrist (hand frame), the arm behind it (m) and how far a wrist bends:
+// back and forth, toward the little finger and toward the thumb (a few
+// degrees over the textbook's 70 / 35 / 20: the hand gives on the handle
+// too); the arm fades over the last of these beyond that.
+const WRIST_Y = -0.004;
+const WRIST = new THREE.Vector3(0, WRIST_Y, 0);
+const ELBOW = Object.freeze({ fore: 0.26, upper: 0.29 });
+export const WRIST_RANGE = Object.freeze({ flex: 75 * DEG, ulnar: 42 * DEG, radial: 30 * DEG, fade: 28 * DEG });
+export const ARM_TAU = 0.05; // s: the forearm's response
+
+// The bones of a hand, its inputs and the 17 skinning matrices (grip space)
 // the shader reads.
 //   setInput(trigger, squeeze, thumbTouch)  the controller, 0..1 analog
 //   readInput({trigger, squeeze, thumb})    the same, per frame (no boxing)
@@ -1202,6 +1233,11 @@ export class HandRig {
     const mx = hand === 'left' ? -1 : 1;
     this.G = new THREE.Matrix4().set(0, 0, mx, mx * T.x, 0, -1, 0, T.y, 1, 0, 0, T.z, 0, 0, 0, 1);
     const Ginv = this.G.clone().invert();
+    this.Ginv = Ginv;
+    // the forearm: which way it goes from the wrist (hand frame, unit), how
+    // much of it shows, the time since it was last aimed
+    this.arm = new Float64Array([0, -1, 0, 1, 0]);
+    this.aimed = false;
     // per bone: (bind frame)^-1 x G^-1, so matrix = G x frame x bindInv
     const bind = this.poses[kind === 'racket' ? 'grip' : 'cup'];
     this._shown = { f: this.angles, tq: this.thumbQ, lm: new Float64Array(1) }; // the pose shown, for _frames
@@ -1248,6 +1284,7 @@ export class HandRig {
   // collects the garbage mid-rally. Blend weights go through _w.
   update(dt) {
     if (dt > 0) {
+      this.arm[4] += dt;
       const k = 1 - Math.exp(-dt / FINGER_TAU);
       this.t += (this.trigger - this.t) * k;
       this.s += (this.squeeze - this.s) * k;
@@ -1395,6 +1432,127 @@ export class HandRig {
   _write() {
     _K.identity().toArray(this.bones, 0);
     this._frames(this._shown, this._writeBone);
+    this._writeArm();
+  }
+
+  // The forearm, aimed from the wrist at where the elbow must be. Called as
+  // the hand is drawn (onBeforeRender): hand is its world matrix, head the
+  // camera's. The shoulder is guessed from the head (turned part of the way
+  // to where the hand is), the elbow is where two arm bones meet between it
+  // and the wrist, below and to the side, and rather where the hand's own
+  // direction puts it. The wrist bends no further than a wrist does; from
+  // there on (a controller held some other way) the arm fades out behind the
+  // band. No allocation, no doubles passed.
+  aimArm(hand, head) {
+    const A = this.arm;
+    const dt = A[4];
+    if (this.aimed && dt <= 0) return;
+    const e = hand.elements;
+    const h = head.elements;
+    const mx = this.hand === 'left' ? -1 : 1;
+    const T = HAND_T[this.kind];
+    // the wrist (world), from the head
+    const px = mx * T.x;
+    const py = T.y - WRIST_Y;
+    const pz = T.z;
+    const wx = e[0] * px + e[4] * py + e[8] * pz + e[12] - h[12];
+    const wy = e[1] * px + e[5] * py + e[9] * pz + e[13] - h[13];
+    const wz = e[2] * px + e[6] * py + e[10] * pz + e[14] - h[14];
+    if (wx * wx + wy * wy + wz * wz > 1.4 * 1.4) return; // (seen by some other camera)
+    // which way the shoulders face: the head's heading, drawn toward the hand
+    let l = Math.sqrt(h[0] * h[0] + h[2] * h[2]) || 1;
+    let fx = h[2] / l;
+    let fz = -h[0] / l;
+    fx += wx * 1.3;
+    fz += wz * 1.3;
+    l = Math.sqrt(fx * fx + fz * fz) || 1;
+    fx /= l;
+    fz /= l;
+    // shoulder -> wrist (the neck is behind the eyes, the shoulder below and beside it)
+    let dx = wx - 0.07 * h[8] + 0.18 * mx * fz;
+    let dy = wy - 0.07 * h[9] + 0.22;
+    let dz = wz - 0.07 * h[10] - 0.18 * mx * fx;
+    const L = Math.max(0.06, Math.sqrt(dx * dx + dy * dy + dz * dz));
+    dx /= L;
+    dy /= L;
+    dz /= L;
+    // the elbow: ELBOW.fore from the wrist, back along that line by a, off it by b
+    const a = Math.min(ELBOW.fore, Math.max(-ELBOW.fore, (ELBOW.fore * ELBOW.fore - ELBOW.upper * ELBOW.upper + L * L) / (2 * L)));
+    const b = Math.sqrt(ELBOW.fore * ELBOW.fore - a * a);
+    // off it toward: down, out and back a little, and the hand's own direction
+    let ox = 1.6 * e[4] - 0.25 * mx * fz - 0.15 * fx;
+    let oy = 1.6 * e[5] - 0.7;
+    let oz = 1.6 * e[6] + 0.25 * mx * fx - 0.15 * fz;
+    const along = ox * dx + oy * dy + oz * dz;
+    ox -= along * dx;
+    oy -= along * dy;
+    oz -= along * dz;
+    l = Math.sqrt(ox * ox + oy * oy + oz * oz) || 1;
+    const vx = (b * ox) / l - a * dx;
+    const vy = (b * oy) / l - a * dy;
+    const vz = (b * oz) / l - a * dz;
+    // in the hand frame (x = grip z, y = -grip y, z = grip x, mirrored)
+    let x = e[8] * vx + e[9] * vy + e[10] * vz;
+    let y = -(e[4] * vx + e[5] * vy + e[6] * vz);
+    let z = mx * (e[0] * vx + e[1] * vy + e[2] * vz);
+    l = Math.sqrt(x * x + y * y + z * z) || 1;
+    x /= l;
+    y /= l;
+    z /= l;
+    // the wrist's range
+    const bend = Math.acos(y < -1 ? 1 : y > 1 ? -1 : -y);
+    const s = Math.sqrt(x * x + z * z);
+    let show = 1;
+    if (s > 1e-5) {
+      const ux = x / s / (x > 0 ? WRIST_RANGE.ulnar : WRIST_RANGE.radial);
+      const uz = z / s / WRIST_RANGE.flex;
+      const most = 1 / Math.sqrt(ux * ux + uz * uz);
+      if (bend > most) {
+        show = 1 - (bend - most) / WRIST_RANGE.fade;
+        show = show < 0 ? 0 : show * show * (3 - 2 * show);
+        const sn = Math.sin(most);
+        x = (x / s) * sn;
+        z = (z / s) * sn;
+        y = -Math.cos(most);
+      }
+    }
+    const k = this.aimed ? 1 - Math.exp(-dt / ARM_TAU) : 1;
+    this.aimed = true;
+    A[4] = 0;
+    A[0] += (x - A[0]) * k;
+    A[1] += (y - A[1]) * k;
+    A[2] += (z - A[2]) * k;
+    l = Math.sqrt(A[0] * A[0] + A[1] * A[1] + A[2] * A[2]);
+    if (l < 1e-3) {
+      A[0] = A[2] = 0;
+      A[1] = -1;
+      l = 1;
+    }
+    A[0] /= l;
+    A[1] /= l;
+    A[2] /= l;
+    A[3] += (show - A[3]) * k;
+    this._writeArm();
+  }
+
+  // Bone 16: the shortest turn from the hand's own line (-y) to the arm's, about the wrist
+  _writeArm() {
+    const A = this.arm;
+    const qx = -A[2];
+    const qz = A[0];
+    const qw = Math.max(1e-3, 1 - A[1]);
+    const n = 1 / Math.sqrt(qx * qx + qz * qz + qw * qw);
+    _qa._x = qx * n;
+    _qa._y = 0;
+    _qa._z = qz * n;
+    _qa._w = qw * n;
+    _o.copy(WRIST).applyQuaternion(_qa);
+    _o.x = WRIST.x - _o.x;
+    _o.y = WRIST.y - _o.y;
+    _o.z = WRIST.z - _o.z;
+    _F.compose(_o, _qa, _one);
+    _K.multiplyMatrices(this.G, _F).multiply(this.Ginv).toArray(this.bones, ARM_BONE * 16);
+    this.bones[ARM_BONE * 16 + 15] = A[3];
   }
 
   // CPU skinning of vertex i (tests, previews, bounds): out in grip space.
@@ -1440,12 +1598,12 @@ function handMaterial(rig, tone) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <skinning_pars_vertex>', '#include <skinning_pars_vertex>\nuniform mat4 uHandBones[16];\nattribute vec3 handSkin;')
+      .replace('#include <skinning_pars_vertex>', '#include <skinning_pars_vertex>\nuniform mat4 uHandBones[17];\nattribute vec3 handSkin;')
       .replace(
         '#include <beginnormal_vertex>',
         '#include <beginnormal_vertex>\nmat4 handM = uHandBones[int(handSkin.x + 0.5)] * handSkin.z + uHandBones[int(handSkin.y + 0.5)] * (1.0 - handSkin.z);\nobjectNormal = mat3(handM) * objectNormal;',
       )
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (handM * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (handM * vec4(transformed, 1.0)).xyz;\nvColor.a *= mix(uHandBones[int(handSkin.x + 0.5)][3].w, 1.0, handSkin.z);');
     // vertex colour = paint weights: palm, nail, shade; the band (texture
     // rows below the white skin texels) takes the band colour
     shader.fragmentShader = shader.fragmentShader
@@ -1456,7 +1614,7 @@ function handMaterial(rig, tone) {
       );
     addCharShade(shader); // round 8: the session's shade on your hands (no rim)
   };
-  mat.customProgramCacheKey = () => 'tvr-hand-skin-2';
+  mat.customProgramCacheKey = () => 'tvr-hand-skin-3';
   return mat;
 }
 
@@ -1467,6 +1625,12 @@ export function setHandTone(group, tone) {
   if (!u) return;
   toneColors(tone, { skin: u.uHandSkin.value, palm: u.uHandPalm.value, nail: u.uHandNail.value });
   group.userData.tone = tone;
+}
+
+// (drawn from the player's eyes: both matrices are this frame's, and the bone
+// goes up with the rest of the hand's uniforms)
+function aimArmAt(renderer, scene, camera) {
+  this.parent.userData.rig.aimArm(this.matrixWorld, camera.matrixWorld);
 }
 
 // hand: 'left' | 'right'. pose: 'grip' (the racket hand round the handle),
@@ -1492,6 +1656,7 @@ export function createHandMesh(hand = 'left', { pose = 'open', tone = DEFAULT_HA
   // 4, impacts, glow 11), before the interface (898+): the fading forearm
   // writes depth and would otherwise cut them out behind it
   mesh.renderOrder = 12;
+  mesh.onBeforeRender = aimArmAt;
   mesh.name = `hand-${hand}-${kind}`;
   const group = new THREE.Group();
   group.name = `hand-${hand}-${kind}-grip`;
@@ -1546,6 +1711,7 @@ function setBounds(rig) {
   rig.setInput(saved[0], saved[1], false);
   rig.setHolding(saved[2]);
   rig.snap();
+  box.expandByScalar(0.1); // (the forearm swings about the wrist)
   g.boundingBox = box;
   g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
 }

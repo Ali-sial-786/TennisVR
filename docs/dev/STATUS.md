@@ -3009,8 +3009,11 @@ standard error 1-2.4; tuning used 1-24, 31-35 and 41-64. The table is in the REA
 
 - **A hard slice stays a slice** (`assist.js` HARD_SLICE, paceForSpin; `test/auditFixes.test.js`): past the knee's pace its
   backspin may ease to -600 rpm over 3 m/s of swing, never above; what will not clear the net gives up pace, found by
-  halving. Easy went 73 km/h at -1200 rpm (8 m/s) to 96 at +222 (9 m/s); now 80 / -1200, 84 / -1000, 89 / -800. Largest
-  step 5.5 km/h a m/s on Easy (was 22), 4.6 on Assisted from 7 m/s (was 20). Topspin, flat, Light: identical.
+  halving. Easy went 73 km/h at -1200 rpm (8 m/s) to 96 at +222 (9 m/s); now 79 / -1200, 84 / -1000, 88 / -800. Largest
+  step 6 km/h a m/s on Easy (was 22), 4.6 on Assisted from 7 m/s (was 20). Topspin, flat, Light: identical.
+- Win rates, old and new code on the same 60 seeds (3,000 points a cell): within 2 points everywhere (club player v Club
+  67.9 to 66.0, novice v Beginner 77.0 to 75.5, the rest within 1). One 120-point match swings by +-4: `coach.test.js`'s
+  late player is judged over three seeds.
 - Light's hard slices still step (up to ~17 km/h at 17-20 m/s, always backspin): its wild-swipe blend, not touched.
 - **A lob off a slice still leaves with topspin** (`shotMaker.js`): backspin there broke five seeded AI tests (approach,
   drop shots on clay, rally length, two motion guarantees), so it was taken out again.

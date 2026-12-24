@@ -227,7 +227,7 @@ up to date; 800 points a cell on seeds not used for tuning, standard error
 | | Easy: Beginner | Club | Pro | Legend | Assisted: Beginner | Club | Pro | Legend | Light: Beginner | Simulation: Beginner |
 |---|---|---|---|---|---|---|---|---|---|---|
 | novice (above) | 75 | 52 | 44 | 31 | 57 | 44 | 44 | 35 | 35 | 4 |
-| able first-timer | 81 | 57 | 44 | 36 | 66 | 49 | 48 | 40 | 44 |  |
+| able first-timer | 81 | 57 | 44 | 36 | 66 | 49 | 48 | 40 | 44 | 6 |
 | club player, sloppy | 89 | 66 | 51 | 36 | 80 | 56 | 46 | 37 | 59 | 6 |
 | skilled | 94 | 77 | 57 | 55 | 100 | 82 | 61 | 58 | 97 | 94 |
 

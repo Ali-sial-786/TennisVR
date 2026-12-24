@@ -153,7 +153,9 @@ test('Auto-move (the default, a hybrid): well under one blink per incoming ball,
   assert.equal(DEFAULT_SETTINGS.autoMove, 'autoBlink', "the setting's value stays");
   assert.ok(AUTO_MOVE.blinkOut + AUTO_MOVE.blinkIn + 1 / 72 <= 0.12 + 1e-9, 'dark <= 120 ms at 72 Hz');
   for (const [difficulty, most] of [['rookie', 0.4], ['club', 0.85]]) {
-    const R = easyRally(difficulty, 16);
+    // (9 of 10 pass: 24 points, was 16, for the sample wanted below: this seed's match gave 29 balls against Club, 2.0 a point
+    // on average over 800 points before and after)
+    const R = easyRally(difficulty, 24);
     const rate = R.blinks / R.balls;
     const tag = `${difficulty}: ${R.blinks} blinks for ${R.balls} balls (${R.glides} glides)`;
     assert.ok(R.balls >= 30, tag);

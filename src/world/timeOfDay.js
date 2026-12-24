@@ -164,7 +164,7 @@ const night = {
   plane: Object.freeze([0, 0, 0, 0]),
   sheen: 0.85,
   shadow: { dir: Object.freeze([0, 0]), perM: 0, stretch: 1, opacity: 1, cross: true },
-  ball: { emissive: 0.64, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7 },
+  ball: { emissive: 0.8, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7 },
   boards: 0.88,
   glow: 1,
 };
@@ -202,10 +202,14 @@ export const session = (t) => SESSIONS[normalizeTime(t)];
 // gain, lamp gain), uTodPlane = SESSIONS[t].plane, uTodLed = the signage's
 // glow. Every function is only called behind `todOn()`, so at Day the
 // shaders run exactly the code they ran before (pixel-identical).
+// night in the stands: the cool fill's tint, the warm lamps' pool (x the hemisphere: todAmb)
+export const NIGHT_STANDS = Object.freeze({ fill: [0.92, 0.98, 1.18], lamp: [0.46, 0.315, 0.155] });
 export const TOD_GLSL = /* glsl */ `
 uniform vec4 uTod;
 uniform vec4 uTodPlane;
 uniform float uTodLed;
+const vec3 NIGHT_FILL = vec3(${NIGHT_STANDS.fill.map((v) => v.toFixed(3)).join(', ')});
+const vec3 NIGHT_LAMP = vec3(${NIGHT_STANDS.lamp.map((v) => v.toFixed(3)).join(', ')});
 bool todOn() { return uTod.x + uTod.y > 0.0; }
 // golden hour: sun above the plane rising away from the sun (soft 0.35 m)
 float todPlaneLit(vec3 p) {
@@ -231,10 +235,17 @@ float todSpill(vec3 p) {
   return mix(todPool(p.xz), stand, smoothstep(-0.6, 0.8, d));
 }
 // night: the hemisphere's share on the stands (the banks' fill reaches the
-// back rows less)
-float todAmb(vec3 p) {
-  float d = todBehind(p);
-  return mix(1.0, mix(0.33, 0.077, smoothstep(0.0, 8.0, d)), smoothstep(-0.6, 0.8, d));
+// back rows less). (Sixth audit: the stands were one grey-brown: a cool fill, a warm pool on the upper
+// rows under each lamp (stadium.js floodlights(): every 4.57 m, 5.5 m behind the walls), and the lamps'
+// light in the leaves and on the walls above the last row. The far stand, what a ball is seen against,
+// has next to none of it, the trees behind it a little under half.)
+vec3 todAmb(vec3 p) {
+  vec2 o = abs(p.xz) - vec2(${WALL.x.toFixed(3)}, ${WALL.z.toFixed(3)});
+  float d = max(o.x, o.y);
+  float away = smoothstep(-18.0, -8.0, p.z);
+  float pool = smoothstep(1.0, 5.5, d) * (1.0 - smoothstep(12.0, 34.0, d)) * (0.58 + 0.42 * cos(1.3743 * (o.x > o.y ? p.z : p.x)));
+  vec3 stand = NIGHT_FILL * mix(0.33, 0.077, smoothstep(0.0, 8.0, d)) * mix(0.88, 1.5, away) + NIGHT_LAMP * (pool * mix(0.04 + 0.42 * smoothstep(10.4, 13.0, d), 1.0, away));
+  return mix(vec3(1.0), stand, smoothstep(-0.6, 0.8, d));
 }
 // direct-light factor for the session from the baked sun visibility
 float todDirect(float sunVis, vec3 p) {

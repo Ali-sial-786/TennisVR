@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { installFakeDom } from './helpers/fakeDom.js';
-import { SESSIONS, TIMES, DEFAULT_TIME, normalizeTime, session, planeLit, TOD_GLSL } from '../src/world/timeOfDay.js';
+import { SESSIONS, TIMES, DEFAULT_TIME, normalizeTime, session, planeLit, TOD_GLSL, NIGHT_STANDS } from '../src/world/timeOfDay.js';
 import { LIGHT } from '../src/world/grade.js';
 import { SUN_DIR, WALL } from '../src/world/layout.js';
 import { createSky } from '../src/world/sky.js';
@@ -107,7 +107,7 @@ test('time of day: the shaders carry the session code behind todOn(), Day untouc
   assert.ok(v.uniforms.uTod && v.uniforms.uTodPlane && v.uniforms.uTodLed);
   const crowd = createCrowd([{ x: 0, y: 3, z: -19, yaw: 0, row: 1, centre: 1, long: false, side: 3, section: 1, along: 0, sun: 0.6, ao: 0.8 }], { quality: 'high' });
   const c = patch(crowd.mesh.material);
-  assert.ok(c.vertexShader.includes('crLight = iAnim.zw;\n  if (todOn())'), 'crowd: the baked light unless a session is on');
+  assert.match(c.vertexShader, /crDirect = iAnim\.z;\s*vec3 crFill = vec3\(iAnim\.w\);\s*if \(todOn\(\)\)/, 'crowd: the baked light unless a session is on');
   for (const s of [v, c]) assert.ok(!/\$\{/.test(s.vertexShader + s.fragmentShader), 'no unexpanded template');
   // the shared chunk: declared once per shader, the wall distance from layout.js
   assert.ok(TOD_GLSL.includes(WALL.x.toFixed(3)) && TOD_GLSL.includes(WALL.z.toFixed(3)));
@@ -146,6 +146,18 @@ test('time of day: night is darker around a lit court, with a dark but not black
   assert.equal(N.shadow.perM, 0, 'the ball shadow straight down under the floodlights');
   assert.ok(N.shadow.cross);
   assert.ok(N.boards < 1 && N.boards > 0.75, 'the boards a touch dimmer against the dark');
+});
+
+test('time of day: night in the stands is a cool fill and a warm pool, the far stand almost without the pool', () => {
+  const { fill, lamp } = NIGHT_STANDS;
+  assert.ok(fill[2] > fill[1] && fill[1] > fill[0], 'the fill is cool');
+  assert.ok(lamp[0] > lamp[1] && lamp[1] > lamp[2], 'the lamps are warm');
+  assert.match(TOD_GLSL, /vec3 todAmb\(vec3 p\)/);
+  // the seats at the far end, behind a deep ball: a few percent of the pool (the trees over them get more)
+  const far = +/pool \* mix\((0\.\d+) \+/.exec(TOD_GLSL)[1];
+  assert.ok(far <= 0.06, `the far stand gets ${far} of the pool`);
+  // smoothstep with its edges reversed is undefined in GLSL ES
+  for (const [, a, b] of TOD_GLSL.matchAll(/smoothstep\((-?[\d.]+), (-?[\d.]+),/g)) assert.ok(+a < +b, `smoothstep(${a}, ${b})`);
 });
 
 test('time of day: the floodlight glow is one hidden instanced draw, shown at night', () => {

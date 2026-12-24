@@ -1350,14 +1350,16 @@ const VENUE_TOD_LIGHT = /* glsl */ `
 float todSunF = vSun > 1.0 ? 0.0 : vSun;
 if (todOn()) todSunF = vSun > 1.0 ? 0.0 : todDirect(vSun, vTodP);
 reflectedLight.directDiffuse *= todSunF;
-if (todOn()) reflectedLight.indirectDiffuse *= mix(1.0, todAmb(vTodP), uTod.x);
+if (todOn()) reflectedLight.indirectDiffuse *= mix(vec3(1.0), todAmb(vTodP), uTod.x);
 reflectedLight.indirectDiffuse *= mix(uShadeLift.rgb, uShadeLift.aaa, clamp(todSunF, 0.0, 1.0));
 `;
 const VENUE_TOD_EMISSIVE = /* glsl */ `
 if (todOn() || uTodLed > 0.0) {
   // the roof's bounce and the lamps at the session's level (the line above added them at 1)
   float todE = max(vSun - 1.0, 0.0);
-  totalEmissiveRadiance += diffuseColor.rgb * todE * ((vSun > 2.0 ? uTod.w : uTod.z) - 1.0);
+  vec3 todGain = vec3(vSun > 2.0 ? uTod.w : uTod.z);
+  if (vSun > 2.0 && vSun < 2.1) todGain *= mix(vec3(1.0), vec3(1.12, 0.93, 0.62), uTod.x); // (windows and festoons: warm at night)
+  totalEmissiveRadiance += diffuseColor.rgb * todE * (todGain - 1.0);
   // lit signage: the logotype rows, the clock, the tunnel header and the camera banner
   vec2 a = vMapUv;
   float sign = (a.y > 0.783 && a.y < 0.936) || (a.x > 0.25 && a.x < 0.75 && a.y > 0.524 && a.y < 0.726) || (a.x > 0.75 && a.y > 0.36 && a.y < 0.515) || (a.y > 0.94 && a.x > 0.095) || a.y < 0.068 || (a.x > 0.5 && a.y > 0.068 && a.y < 0.116) ? 1.0 : 0.0;

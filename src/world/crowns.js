@@ -278,6 +278,8 @@ function terrace(b, s, si, K) {
       }
       b.beam(c.x, STAND_TOP + 0.6, c.z, c.x, c.y - 0.1, c.z, 0.06, 0xe9e2d2, { sun: 1 });
     }
+    // (sixth audit, night) a festoon from parasol to parasol: not at the far end, where a warm dot is a ball
+    if (!far) festoon(b, s, K, -e * 0.86, e * 0.86, m - 1, dB + 0.35, () => STAND_TOP + 2.75);
     const people = far ? 12 : 16;
     for (let i = 0; i < people; i++) K.onlooker(b, s, -e * 0.9 + 1.8 * e * rng(), dB + 0.25, STAND_TOP + 0.05, rng, f);
     // the lamps' rail: masts leaning in from the balustrade, a slim beam between their heads
@@ -317,6 +319,20 @@ function terrace(b, s, si, K) {
   }
 }
 
+// Warm bulbs (at the lamps' level: pale beads by day) on a string that sags between its `spans` hooks.
+function festoon(b, s, K, a0, a1, spans, d, y) {
+  const per = 7;
+  const yaw = Math.atan2(-s.n[0], -s.n[1]);
+  const [w, col] = [0.055, C(0x9c7440)];
+  const [cx, cz] = [Math.cos(yaw) * w, -Math.sin(yaw) * w];
+  for (let i = 0; i < spans * per; i++) {
+    const u = (i % per) / per;
+    const a = a0 + ((a1 - a0) * i) / (spans * per);
+    const p = K.P(s, a, d, y(a) - 0.42 * 4 * u * (1 - u));
+    b.quad(V3(p.x - cx, p.y - w, p.z - cz), V3(p.x + cx, p.y - w, p.z + cz), V3(p.x + cx, p.y + w, p.z + cz), V3(p.x - cx, p.y + w, p.z - cz), col, null, { sun: 2.02 });
+  }
+}
+
 // The clay's awnings: cloth in broad stripes over the sides that shade the court.
 function awning(b, s, K) {
   const { P } = K;
@@ -343,7 +359,7 @@ function awning(b, s, K) {
     }
     const mid = (aB0 + aB1) / 2;
     if (!low && k % 2 === 0) {
-      const q = (a0, a1, y0, y1, h0, h1) => b.quad(P(s, mid + a0, dB - 0.04, STAND_TOP + y0), P(s, mid + a1, dB - 0.04, STAND_TOP + y0), P(s, mid + h1, dB - 0.04, STAND_TOP + y1), P(s, mid + h0, dB - 0.04, STAND_TOP + y1), C(0x3a332a), C(0x211d19), { sun: 0.5 });
+      const q = (a0, a1, y0, y1, h0, h1) => b.quad(P(s, mid + a0, dB - 0.04, STAND_TOP + y0), P(s, mid + a1, dB - 0.04, STAND_TOP + y0), P(s, mid + h1, dB - 0.04, STAND_TOP + y1), P(s, mid + h0, dB - 0.04, STAND_TOP + y1), C(0x54412a), C(0x35281b), { sun: 2.02 });
       q(-0.8, 0.8, 0.02, 1.7, -0.8, 0.8);
       q(-0.8, 0.8, 1.7, 2.2, -0.58, 0.58);
       q(-0.58, 0.58, 2.2, 2.45, -0.2, 0.2);
@@ -362,6 +378,7 @@ function awning(b, s, K) {
       b.beam(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, 0.1, C(0xcfcabd, 0.85), { sun: K.BOUNCE.structure });
     }
   }
+  if (!low) festoon(b, s, K, -e(dC), e(dC), Math.round(bays / 2), dC + 1.1, (a) => yAt(K, s, a, dC + 1.1) - 0.15);
 }
 
 // The grass court's low roof.

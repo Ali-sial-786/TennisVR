@@ -254,7 +254,7 @@ const FACE_ROWS = { close: [40, 60, 72, 83, 92, 101, 109, 121, 134, 152, 175], f
 
 // The face, the jaw and the ears, about the head's centre in metres (HEAD_R): what the hair (hairSkin)
 // leaves to see; no scalp under it. Tags: {k: 'face' | 'ear', ao, hair: 0..1 the hair's colour at the hairline, rim: 0.5 at the hair's edge}.
-export function faceSkin(sk, { detail = 'fine', rim = hairRim, ears = true, soft = 15, brim = 0, nape = false } = {}) {
+export function faceSkin(sk, { detail = 'fine', rim = hairRim, ears = true, soft = 15, brim = 0, nape = false, under = 0 } = {}) {
   const half = FACE_COLS[detail];
   const cols = [...half.slice(1).reverse().map((a) => -a), ...half];
   const pt = (th, ph, k = 1) => {
@@ -271,7 +271,11 @@ export function faceSkin(sk, { detail = 'fine', rim = hairRim, ears = true, soft
     }),
   );
   // (seen from outside: left to right along a row, then down)
-  for (let r = 0; r < rows.length - 1; r++) sk.strip(rows[r + 1], rows[r], false);
+  // (under: degrees from the crown above which the outermost columns lie under the hair on any head)
+  for (let r = 0; r < rows.length - 1; r++) {
+    const cut = FACE_ROWS[detail][r + 1] <= under ? 1 : 0;
+    sk.strip(rows[r + 1].slice(cut, cols.length - cut), rows[r].slice(cut, cols.length - cut), false);
+  }
   // (the back of the jaw and the nape under the hair: without them you saw through behind the ear)
   if (nape) {
     const last = half[half.length - 1];
@@ -310,7 +314,7 @@ const HAIR_COLS_CLOSE = [0, 14, 28, 40, 51, 60, 69, 80, 91, 103, 120, 148, 180];
 // The hair: a shell from the crown to the rim, thin at its edge, 70 triangles. grow: thicker on top;
 // tag(ring 0..3, angle from the front, lower) -> tag; split: that ring twice (lower true the second
 // time, where the next strip starts: a crisp border, a cap's edge).
-export function hairSkin(sk, { rim = hairRim, thick = 0.1, edge = 0.045, tag, split = 0, close = false }) {
+export function hairSkin(sk, { rim = hairRim, thick = 0.1, edge = 0.045, tag, split = 0, close = false, fall = null }) {
   const half = close ? HAIR_COLS_CLOSE : HAIR_COLS;
   const cols = [...half, ...half.slice(1, -1).reverse().map((a) => -a)];
   const R = 3;
@@ -330,6 +334,8 @@ export function hairSkin(sk, { rim = hairRim, thick = 0.1, edge = 0.045, tag, sp
     else sk.strip(ring, prev);
     prev = split === j ? make(true) : ring;
   }
+  // (fall: one ring more in the last one's place, which a shader draws down as long hair)
+  if (fall) sk.strip(cols.map((ph) => sk.v(pt(rim(ph), ph, R), fall(ph))), prev);
   return sk;
 }
 

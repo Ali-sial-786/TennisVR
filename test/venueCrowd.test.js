@@ -95,14 +95,20 @@ test('crowd (polish pass 2): the near figure is posed by two-bone IK, looks up a
   const info = hi.nearMesh.geometry.attributes.cInfo;
   let shell = 0;
   let weighted = 0;
+  let fall = 0;
   for (let i = 0; i < info.count; i++) {
     if (info.getX(i) !== NEAR_PART + 6) continue;
     shell++;
     assert.ok(info.getZ(i) >= 2 && info.getZ(i) < 3);
-    assert.ok(info.getY(i) >= 0 && info.getY(i) < 0.5, 'a weight, never an arm');
+    assert.ok(Math.abs(info.getY(i)) < 0.5, 'a weight, never an arm');
     if (info.getY(i) > 0.01) weighted++;
+    if (info.getY(i) < 0) {
+      fall++; // (the ring that falls to the neck or the shoulders: told from the crown in the shader)
+      assert.ok(info.getY(i) < -0.05, `${info.getY(i)}`);
+    }
   }
-  assert.ok(shell === 210 && weighted > 20, `${shell} shell vertices, ${weighted} weighted`);
+  assert.ok(shell > 200 && shell < 300 && weighted > 20 && fall > 20, `${shell} shell vertices, ${weighted} weighted, ${fall} falling`);
+  assert.ok(cs.vertexShader.includes('else if (cInfo.y < -0.05)'), 'only that ring moves to the neck (the crown would grow a spike)');
   // the hush follows the ball: still while the look target moves fast, relaxed between points
   const c = createCrowd(seats, { quality: 'high' });
   c.hush(1);

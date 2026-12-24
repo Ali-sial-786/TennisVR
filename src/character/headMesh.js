@@ -409,7 +409,8 @@ function beardAt(cut, ax, y, a) {
   const round = smoothstep(0.031, 0.024, ax) * smoothstep(0.02, 0.026, ax) * smoothstep(0.045, 0.036, y) * smoothstep(0.01, 0.02, y);
   if (cut === 'goatee') return Math.max(tash, round, smoothstep(0.03, 0.021, ax) * smoothstep(0.018, 0.011, y) * smoothstep(0, 0.4, Math.cos(a)));
   const edge = 0.02 + 0.06 * smoothstep(0.02, 0.067, ax);
-  return Math.max(tash, round, smoothstep(edge + 0.016, edge - 0.01, y) * smoothstep(-0.45, -0.1, Math.cos(a)));
+  // (its slope climbs 14 mm from one column of the head to the next: a narrower fade was a saw's edge)
+  return Math.max(tash, round, smoothstep(edge + 0.03, edge - 0.022, y) * smoothstep(-0.45, -0.1, Math.cos(a)));
 }
 
 // The band a cap / visor / headband sits on: its lower edge (y) at angle a.

@@ -317,12 +317,17 @@ function torso(B, colors) {
   // the edge wandered in and out of the cloth)
   const onShirt = (x, z) => {
     let i = prof.length - 2;
+    let last = 0;
     for (let y = NECK_Y; y > 1.5; y -= 0.001) {
       while (i > 0 && prof[i][0] > y) i--;
       const t = (y - prof[i][0]) / (prof[i + 1][0] - prof[i][0]);
       const at = (c) => (prof[i][c] + (prof[i + 1][c] - prof[i][c]) * t) * k;
-      if (Math.pow(Math.abs(x) / at(1), 2.3) + Math.pow(Math.abs(z - at(3)) / at(2), 2.3) >= 1) continue;
-      return y * k;
+      const f = Math.pow(Math.abs(x) / at(1), 2.3) + Math.pow(Math.abs(z - at(3)) / at(2), 2.3) - 1;
+      if (f >= 0) {
+        last = f;
+        continue;
+      }
+      return (y + (last > 0 ? (0.001 * -f) / (last - f) : 0)) * k; // (between the two steps: whole millimetres made the edge a saw)
     }
     return 1.5 * k;
   };

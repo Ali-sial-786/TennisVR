@@ -3113,5 +3113,12 @@ Share of live play spent gliding on Easy: able 35 / 48 / 51 / 51 % -> 21 / 29 / 
   their line (`uRigT.z`, `headHold`), the photographers let the camera down between points (they and the steward are rigs 17-20 now:
   five arrays of 21 vectors). During the toss all of it is held: the rule that nobody moves then is tested on the uniforms.
 - **Crowd**: a winner brings up 10-45 % of the easy standers (`WINNER_LEVEL`, `uStandShare`), a big point more; claps part
-  5-32 cm; the nearest rows have 11 x 10 faces and round thighs (600 triangles, 70 people within 8.2 m), paid for by the
+  5-32 cm; the nearest rows have 11 x 10 faces and round thighs (588 triangles, 70 people within 8.2 m), paid for by the
   aisle walkers, the far net kids and hidden faces of the seats.
+- **Night in the stands** (follow-up, `timeOfDay.js` NIGHT_STANDS, `todAmb`, a vec3 now): a cool fill and a warm pool on the upper
+  rows, the terrace and the leaves under each lamp; lit windows (hard, grass), festoons and lit arches (clay, `crowns.js`
+  `festoon`). The windows turn warm only at night (`stadium.js` `todGain`: by day they looked brown). The far end's seats get 4 % of the
+  pool: 6 % and an earlier start on the balustrade cost the ball up to 1.8 dL. The ball's own light at night is 0.8 (0.64).
+- **Near crowd up close** (follow-up, `crowd.js`, `people.js` `hairSkin` fall ring): long hair hugs the nape and falls on the
+  shoulders, short hair closes onto the neck, caps are domes, shoulders slope, thighs reach the cushion. `cInfo.y` in (-0.5, -0.05) marks
+  the fall ring: only that ring may move to the neck, or a capped head grows a spike. Paid for by face triangles under the hair.

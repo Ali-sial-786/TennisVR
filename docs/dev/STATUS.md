@@ -87,7 +87,7 @@ at the end of this file; `docs/dev/reports/playability.md`).
   the highest ball, 1.52 m); the approach ball is playable from the
   baseline; the lob follows the Speed; bests are kept per pattern and speed
   (`tennisvr.drillBest.v2`).
-- The end screen fits +15° to -25° (8 stat rows, the actions under the
+- The end screen fits +15° to -25° (5 stat rows, the actions under the
   score, the advice wrapped); the set-break card stays under the far server
   and goes when they toss; no instruction-size note over the lesson; the
   menu draws over confetti; the trophy table follows a hand change.
@@ -3011,7 +3011,14 @@ standard error 1-2.4; tuning used 1-24, 31-35 and 41-64. The table is in the REA
 - **Court**: the sky's occlusion at the walls' feet reaches 1.8 m (`CONTACT`), the sun's sheen grows at a low view on the
   hard court (`LOW_SHEEN`, no new fetch), unused paint is a little deeper. Cells of the shade grid that fetch the map:
   874 (858) of 3,486.
-- **End screen**: 62 px rows at least, words centred by their capitals; with advice six rows, the other two on Details.
+- **End screen**: five stats (`FINAL_KEEP`'s first five a match has; the rest on Details), 16-26 px between its groups, the
+  facts (or a tournament's next match) at the foot; 1085 px at its longest.
+- **Net**: the doubled cords' band has a 1.5 px edge and fades out as a cord goes under a pixel (`tennis-net-v4`).
+- **Bare arms** start 10 cm down: a sleeve comes up to 3.7 cm down a raised arm with the shoulder blade, and the arm's hidden
+  end stood out of the shoulder. `kitFit.test.js` checks the sleeves of every shape over raised-arm poses.
+- **Night**: stands' spill and fill about halved (20-27 % darker on the screen), the court's pool 1.42 at the middle, the ball's
+  own light 0.64. **Side and near walls** (`WALL_RISE`): a rise from foot to top and the court's colour at the foot, both in
+  the vertex colours `setLight` writes; seven broad folds in the fabric's texture.
 
 ## Last audit's faults: slice, session words, comfort
 

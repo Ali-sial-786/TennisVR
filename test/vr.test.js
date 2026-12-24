@@ -651,15 +651,17 @@ test('match summary: per-player stats card at match point, kept on the scoreboar
   assert.deepEqual(row('Total points won').slice(1, 3), [3, 2]);
   assert.deepEqual(row('Aces').slice(1, 3), [1, 0]);
   assert.deepEqual(row('Winners').slice(1, 3), [1, 1]);
-  assert.deepEqual(row('Double faults').slice(1, 3), [1, 0]);
-  assert.deepEqual(row('Fastest serve (km/h)').slice(1, 3), [151, 120]);
+  // (last pass, deliberate: five rows on the end screen, these two on Your session › Details)
+  const more = moreStatsRows(presenter.match.rows());
+  assert.ok(!row('Double faults') && more.includes('MATCH  Double faults 1–0'), more.join(' | '));
+  assert.ok(!row('Fastest serve (km/h)') && more.includes('MATCH  Fastest serve (km/h) 151–120'), more.join(' | '));
   assert.equal(card.longestRally, 12);
   assert.match(card.facts, /Longest rally 12/);
   // errors: the 'out' point was your opponent's (no pace recorded: unforced); 1st serves: 1 of 2 in (the let replayed)
   assert.deepEqual(row('Unforced errors').slice(1, 3), [0, 1]);
   assert.deepEqual(row('1st serve in').slice(1, 3), ['50%', '100%']);
   // (these decisions carry no serve number: they count as first-serve points; round 9 final, deliberate:
-  // not on the end screen any more, which keeps 8 rows, but on Your session › Details: moreStatsRows)
+  // not on the end screen any more, which keeps five rows, but on Your session › Details: moreStatsRows)
   assert.equal(row('Won on 1st serve'), undefined);
   assert.ok(moreStatsRows(presenter.match.rows()).includes('MATCH  Won on 1st serve 67%–50%'), moreStatsRows(presenter.match.rows()).join(' | '));
   assert.equal(row('Net points won'), undefined, 'no net points: no row');

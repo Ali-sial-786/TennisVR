@@ -25,6 +25,8 @@ export const NET_FADE = Object.freeze({ full: 0.7, even: 0.2, soft: 1.3 });
 // The even tint of 3 mm cords covers 15 %: as a flat tint that is no net at all (thin black cords read far
 // darker than their mean). So the cover thickens as the cords thin out: 1 - (1 - cover)^NET_VEIL.
 export const NET_VEIL = 2.6;
+const BAND = 0.24; // the doubled cords' band under the tape (m)
+const BAND_EDGE = 1.5; // px
 
 const netPars = /* glsl */ `
 varying vec2 vNetUv;
@@ -45,8 +47,13 @@ float gridCover(vec2 p, float frac) {
 `;
 const netFrag = /* glsl */ `
 {
-  // doubled cords in the top band, like a real tournament net
-  float frac = uCordFrac * (vFromTop < 0.24 ? 1.7 : 1.0);
+  // doubled cords in the top band, like a real tournament net. Its lower edge is ${BAND_EDGE.toFixed(1)} px
+  // soft, and it fades out as a cord goes under a pixel (a hard edge there was a stair-step across the net
+  // in every baseline view: the band is a drawing of cords, and there are none left to draw)
+  float edge = ${(BAND_EDGE / 2).toFixed(2)} * max(fwidth(vFromTop), 1e-5);
+  vec2 cell = fwidth(vNetUv);
+  float band = (1.0 - smoothstep(${BAND.toFixed(2)} - edge, ${BAND.toFixed(2)} + edge, vFromTop)) * smoothstep(0.45, 1.3, uCordFrac / max(max(cell.x, cell.y), 1e-5));
+  float frac = uCordFrac * mix(1.0, 1.7, band);
   float cover = gridCover(vNetUv, frac);
   // looking along the net the cords stack up: thicken with grazing angle
   float ndv = abs(dot(normalize(vViewPosition), normal));
@@ -94,7 +101,7 @@ export function createNetMesh() {
       .replace('#include <common>', '#include <common>\n' + netPars)
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n' + netFrag);
   };
-  mat.customProgramCacheKey = () => 'tennis-net-v3';
+  mat.customProgramCacheKey = () => 'tennis-net-v4';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'net';
   mesh.matrixAutoUpdate = false;

@@ -164,7 +164,7 @@ const night = {
   plane: Object.freeze([0, 0, 0, 0]),
   sheen: 0.85,
   shadow: { dir: Object.freeze([0, 0]), perM: 0, stretch: 1, opacity: 1, cross: true },
-  ball: { emissive: 0.52, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7 },
+  ball: { emissive: 0.64, cue: Object.freeze([0.28, 1, 0.55]), rim: 0.7 },
   boards: 0.88,
   glow: 1,
 };
@@ -216,24 +216,25 @@ float todPlaneLit(vec3 p) {
 float todBehind(vec3 p) { return max(abs(p.x) - ${WALL.x.toFixed(3)}, abs(p.z) - ${WALL.z.toFixed(3)}); }
 // night: the floodlights' pool on the ground, brightest over the middle of
 // the court (all four banks), less toward the walls (third audit: evenly
-// lit it had no drama)
+// lit it had no drama; last pass: a little more of it over the middle)
 float todPool(vec2 q) {
   vec2 e = q / vec2(9.5, 17.5);
-  return max(1.26 - 0.62 * dot(e, e), 0.6);
+  return max(1.42 - 0.72 * dot(e, e), 0.6);
 }
 // night: direct light on the stands and everything above the court: the
 // spill falls off with the rows and under the roof, the roof's own front is
-// behind the lamps
+// behind the lamps. (Last pass: the stands a quarter darker on the screen, so
+// the court is what glows)
 float todSpill(vec3 p) {
   float d = todBehind(p);
-  float stand = mix(0.4, 0.07, smoothstep(0.0, 8.0, d)) * (1.0 - 0.55 * smoothstep(9.0, 12.0, p.y));
+  float stand = mix(0.23, 0.034, smoothstep(0.0, 8.0, d)) * (1.0 - 0.55 * smoothstep(9.0, 12.0, p.y));
   return mix(todPool(p.xz), stand, smoothstep(-0.6, 0.8, d));
 }
 // night: the hemisphere's share on the stands (the banks' fill reaches the
 // back rows less)
 float todAmb(vec3 p) {
   float d = todBehind(p);
-  return mix(1.0, mix(0.56, 0.16, smoothstep(0.0, 8.0, d)), smoothstep(-0.6, 0.8, d));
+  return mix(1.0, mix(0.33, 0.077, smoothstep(0.0, 8.0, d)), smoothstep(-0.6, 0.8, d));
 }
 // direct-light factor for the session from the baked sun visibility
 float todDirect(float sunVis, vec3 p) {

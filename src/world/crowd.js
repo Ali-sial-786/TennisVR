@@ -537,7 +537,8 @@ uniform vec3 uHazeRange;
 uniform vec3 uLook; // where the play is (the ball), smoothed on the CPU
 uniform vec3 uLookSlow; // the same, slower: some people lag a little
 uniform vec4 uShadeLift;
-varying vec4 vLight; // the sun's factor, the ambient's colour
+varying vec3 vIrr; // (perf pass 7) all of the light on this corner: the sun's and the sky's, by its normal (the pixel only paints)
+#include <lights_pars_begin>
 varying float vHaze;
 varying vec3 vFaceP;
 varying float vFace;
@@ -902,7 +903,10 @@ const crowdVertMotion = /* glsl */ `
     crGild = uTod.y * crDirect * smoothstep(${GILD.from.toFixed(1)}, ${GILD.to.toFixed(1)}, todP.y);
   }
   // (polish pass 2) the shade's bounce, less where the sun reaches; all of it per vertex
-  vLight = vec4(crDirect * (1.0 + ${GILD.sun.toFixed(2)} * crGild), crFill * (crOpen * mix(uShadeLift.rgb, uShadeLift.aaa, clamp(crDirect, 0.0, 1.0)) + crGild * vec3(${GILD.fill.map((v) => v.toFixed(1)).join(', ')})));
+  vIrr = vec3(RECIPROCAL_PI);
+#if NUM_DIR_LIGHTS > 0 && NUM_HEMI_LIGHTS > 0
+  vIrr *= (directionalLights[0].color * (max(dot(transformedNormal, directionalLights[0].direction), 0.0) * crDirect * (1.0 + ${GILD.sun.toFixed(2)} * crGild)) + getHemisphereLightIrradiance(hemisphereLights[0], transformedNormal) * crFill * (crOpen * mix(uShadeLift.rgb, uShadeLift.aaa, clamp(crDirect, 0.0, 1.0)) + crGild * vec3(${GILD.fill.map((v) => v.toFixed(1)).join(', ')})));
+#endif
 }
 `;
 // Colours per part from the instance (the shirt is instanceColor). A
@@ -989,7 +993,6 @@ vec3 facePaint(vec3 p) {
 // a V-neck, an open shirt over a T-shirt) and the shade the lap and arms
 // put on the lower torso; a flag's two bands.
 const crowdFragPaint = /* glsl */ `
-#include <color_fragment>
 if (vFace > 0.5 && vFace < 1.5) {
   vec3 fp = normalize(vFaceP);
   diffuseColor.rgb *= facePaint(fp);
@@ -1058,6 +1061,27 @@ if (vFace > 0.5 && vFace < 1.5) {
   // the near figure's face: the same, on a head modelled with a brow, sockets, a nose and lips
   // (the hair's edge fades into the skin over a centimetre: no cap's rim)
   diffuseColor.rgb = mix(diffuseColor.rgb * facePaint(normalize(vFaceP)), vCrown * 0.94, smoothstep(0.2, 0.46, vPaint.x));
+}
+`;
+// (perf pass 7) The people's own fragment shader: the paint, the light from the vertices, the haze.
+const CROWD_FRAG = /* glsl */ `
+#include <common>
+uniform vec3 uHaze;
+varying vec4 vColor;
+varying vec3 vIrr;
+varying float vHaze;
+varying vec3 vFaceP;
+varying float vFace;
+varying vec3 vCrown;
+varying vec3 vSkin;
+varying vec2 vPaint;
+${FACE_GLSL}
+void main() {
+  vec4 diffuseColor = vec4(vColor.rgb, 1.0);
+${crowdFragPaint}
+  gl_FragColor = vec4(mix(diffuseColor.rgb * vIrr, uHaze, vHaze), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -1150,13 +1174,9 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       .replace('#include <begin_vertex>', crowdVertMotion)
       .replace('#include <color_vertex>', crowdVertColor)
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uHaze;\nvarying vec4 vLight;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying vec3 vCrown;\nvarying vec3 vSkin;\nvarying vec2 vPaint;\n' + FACE_GLSL)
-      .replace('#include <color_fragment>', crowdFragPaint)
-      .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= vLight.x;\nreflectedLight.indirectDiffuse *= vLight.yzw;\n#include <aomap_fragment>')
-      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
+    shader.fragmentShader = CROWD_FRAG;
   };
-  mat.customProgramCacheKey = () => 'tennis-crowd-v12';
+  mat.customProgramCacheKey = () => 'tennis-crowd-v13';
 
   // (closing pass) everyone is set up in one pass (the same seats, colours and poses as before), then
   // split: the near rows (isNear) into their own instanced mesh of the round figure, the rest here
@@ -1347,14 +1367,17 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     const farLight = [];
     if (ahead.length) farLight.push(zoned(people('crowd-light', sideGeo, mat, ahead), boxOf(ahead)));
     if (back) farLight.push(zoned(people('crowd-light-behind', sideGeo, mat, null, back), boxOf(groups.far.behind)));
+    // (perf pass 7) at 3 everyone, wherever they sit, as the Performance tier's figure in one draw
+    const least = people('crowd-least', personGeometry({ lite: true }), mat, all.map((_, i) => i));
+    least.frustumCulled = false; // (all round you)
     mesh.dispose();
-    return crowdHandle({ far, near, nearLight, farLight, zones }, count, uniforms);
+    return crowdHandle({ far, near, nearLight, farLight, least: [least], zones }, count, uniforms);
   }
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
-  return crowdHandle({ far: [mesh], near: [], nearLight: [], farLight: [], zones: [] }, count, uniforms);
+  return crowdHandle({ far: [mesh], near: [], nearLight: [], farLight: [], least: [], zones: [] }, count, uniforms);
 }
 
 // The near rows (polish pass 2): the people within NEAR_DIST (8.2 m: the first rows) of where you
@@ -1393,15 +1416,16 @@ const isNear = (s) => !s.extra && (playDist(s.x, s.y + 1.0, s.z) < NEAR_DIST || 
 export const CHEER = Object.freeze({ hold: 2.2, bigHold: 3.4, fade: 1.9, settle: 1.0, least: 0.32 });
 
 // parts: far, near (at full detail), nearLight (the near rows from light level 1), farLight (the others at
-// level 2), zones ([mesh, box]: zones.js)
+// level 2), least (everyone, at 3), zones ([mesh, box]: zones.js)
 function crowdHandle(parts, count, uniforms) {
-  const { far, near, nearLight, farLight, zones } = parts;
+  const { far, near, nearLight, farLight, least, zones } = parts;
   const setDetail = (level) => {
     for (const m of near) m.visible = level < 1;
-    for (const m of nearLight) m.visible = level >= 1;
+    for (const m of nearLight) m.visible = level === 1 || level === 2;
     if (!farLight.length) return;
     for (const m of far) m.visible = level < 2;
-    for (const m of farLight) m.visible = level >= 2;
+    for (const m of farLight) m.visible = level === 2;
+    for (const m of least) m.visible = level > 2;
   };
   setDetail(0);
   let level = 0; // current excitement
@@ -1413,8 +1437,8 @@ function crowdHandle(parts, count, uniforms) {
     far,
     near, // (closing pass) the near rows' round figures: none on the Performance tier
     zones,
-    meshes: [...far, ...near, ...nearLight, ...farLight],
-    hidden: [...nearLight, ...farLight], // (the warm-up: world.js warmObjects)
+    meshes: [...far, ...near, ...nearLight, ...farLight, ...least],
+    hidden: [...nearLight, ...farLight, ...least], // (the warm-up: world.js warmObjects)
     setDetail, // (LIGHT's levels) flags only: every mesh was drawn once at the warm-up
     count,
     uniforms,

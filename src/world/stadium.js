@@ -401,28 +401,42 @@ function createWindscreens(quality, atlas) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 logoUv;\nattribute vec3 logoTint;\nvarying vec2 vLogoUv;\nvarying vec3 vLogoTint;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLogoUv = logoUv;\nvLogoTint = logoTint;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nvarying vec2 vLogoUv;\nvarying vec3 vLogoTint;')
-      .replace(
-        '#include <map_fragment>',
-        `diffuseColor *= texture2D(map, vMapUv, ${WEAVE_BIAS.toFixed(1)});
-        {
-          // each 3.2 m panel its own dye lot: +-3 % (no texture, no repeat)
-          diffuseColor.rgb *= 0.97 + 0.06 * fract(sin(floor(vMapUv.x + 1e-3) * 12.9898) * 43758.5453);
-          // (plain fabric, most of the wall, has tint 0 and no lettering: no second fetch. A quad's tint is
-          // one value, so its pixels all go the same way and the fetch keeps its derivatives)
-          if (vLogoTint.x != 0.0) {
-            vec4 lg = texture2D(uAtlas, vLogoUv);
-            // tint > 0: light lettering (white x tint); < 0: tone-on-tone
-            vec3 ink = vLogoTint.x > 0.0 ? lg.rgb * vLogoTint : diffuseColor.rgb * (1.0 - vLogoTint);
-            diffuseColor.rgb = mix(diffuseColor.rgb, ink, lg.a);
-          }
-        }`,
-      );
+      .replace('#include <common>', '#include <common>\n#include <lights_pars_begin>\nattribute vec2 logoUv;\nattribute vec3 logoTint;\nvarying vec2 vLogoUv;\nvarying vec3 vLogoTint;\nvarying vec3 vWall;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vLogoUv = logoUv;
+vLogoTint = logoTint;
+// (perf pass 7) a wall is flat: one normal, one light
+vWall = color * RECIPROCAL_PI;
+#if NUM_DIR_LIGHTS > 0 && NUM_HEMI_LIGHTS > 0
+vWall *= directionalLights[0].color * max(dot(transformedNormal, directionalLights[0].direction), 0.0) + getHemisphereLightIrradiance(hemisphereLights[0], transformedNormal);
+#endif`);
+    shader.fragmentShader = `
+#include <common>
+uniform vec3 diffuse;
+uniform sampler2D map;
+uniform sampler2D uAtlas;
+varying vec2 vMapUv;
+varying vec2 vLogoUv;
+varying vec3 vLogoTint;
+varying vec3 vWall;
+void main() {
+  // each 3.2 m panel its own dye lot: +-3 % (no texture, no repeat)
+  vec3 color = diffuse * texture2D(map, vMapUv, ${WEAVE_BIAS.toFixed(1)}).rgb * (0.97 + 0.06 * fract(sin(floor(vMapUv.x + 1e-3) * 12.9898) * 43758.5453));
+  // (plain fabric, most of the wall, has tint 0 and no lettering: no second fetch. A quad's tint is
+  // one value, so its pixels all go the same way and the fetch keeps its derivatives)
+  if (vLogoTint.x != 0.0) {
+    vec4 lg = texture2D(uAtlas, vLogoUv);
+    // tint > 0: light lettering (white x tint); < 0: tone-on-tone
+    vec3 ink = vLogoTint.x > 0.0 ? lg.rgb * vLogoTint : color * (1.0 - vLogoTint);
+    color = mix(color, ink, lg.a);
+  }
+  gl_FragColor = vec4(color * vWall, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
   };
-  mat.customProgramCacheKey = () => 'tennis-windscreen-v8';
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v9';
   mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
@@ -1360,55 +1374,88 @@ function addPeople(b, rng, casters, rigs = []) {
 // Both fade out past 30 m (thin rails would sparkle at a distance). Inside
 // the venue's existing program: no new shader, no new texture.
 const VENUE_GLOSS = /* glsl */ `
-#if NUM_DIR_LIGHTS > 0 && NUM_HEMI_LIGHTS > 0
-if (vGloss > 0.0) {
-  float metal = step(1.0, vGloss);
-  float k = (vGloss - metal) * (1.0 - smoothstep(14.0, 30.0, length(vViewPosition)));
-  vec3 V = normalize(vViewPosition);
-  vec3 N = normal;
-  float nv = max(dot(N, V), 0.0);
-  vec3 H = normalize(directionalLights[0].direction + V);
-  float shin = mix(36.0, 80.0, metal);
-  float spec = pow(max(dot(N, H), 0.0), shin) * (shin + 8.0) / 25.13;
-  vec3 tint = mix(vec3(1.0), diffuseColor.rgb / max(max(diffuseColor.r, diffuseColor.g), max(diffuseColor.b, 0.05)), 0.5 * metal);
-  float f0 = mix(0.04, 0.55, metal);
-  float fres = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
-  vec3 R = inverseTransformDirection(reflect(-V, N), viewMatrix);
-  vec3 env = mix(hemisphereLights[0].groundColor, hemisphereLights[0].skyColor, smoothstep(-0.25, 0.45, R.y));
-  float sunVis = todSunF;
-  reflectedLight.directDiffuse *= 1.0 - 0.35 * metal * k;
-  reflectedLight.indirectDiffuse *= 1.0 - 0.35 * metal * k;
-  reflectedLight.directDiffuse += directionalLights[0].color * spec * sunVis * k * mix(0.5, 1.0, metal) * tint;
-  reflectedLight.indirectDiffuse += env * fres * k * mix(0.35, 0.8, metal) * tint * (1.0 / 3.14159);
-}
-#endif
+  if (vGloss > 0.0) {
+    float dist = length(vViewPosition);
+    float metal = step(1.0, vGloss);
+    float k = (vGloss - metal) * (1.0 - smoothstep(14.0, 30.0, dist));
+    if (k > 0.0) {
+      vec3 V = vViewPosition / dist;
+      float nv = max(dot(normal, V), 0.0);
+      vec3 H = normalize(directionalLights[0].direction + V);
+      float shin = mix(36.0, 80.0, metal);
+      float spec = pow(max(dot(normal, H), 0.0), shin) * (shin + 8.0) / 25.13;
+      vec3 tint = mix(vec3(1.0), color / max(max(color.r, color.g), max(color.b, 0.05)), 0.5 * metal);
+      float f0 = mix(0.04, 0.55, metal);
+      float fres = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
+      float ry = dot(reflect(-V, normal), hemisphereLights[0].direction); // (up)
+      vec3 env = mix(hemisphereLights[0].groundColor, hemisphereLights[0].skyColor, smoothstep(-0.25, 0.45, ry));
+      light *= 1.0 - 0.35 * metal * k;
+      gloss = (directionalLights[0].color * (spec * sunF * mix(0.5, 1.0, metal)) + env * (fres * mix(0.35, 0.8, metal) * RECIPROCAL_PI)) * tint * k;
+    }
+  }
 `;
 
-
-// The session's light on the venue (see createVenueMaterial): the direct
-// factor is the baked sun's (vSun) unless a session is on, so at Day the
-// shader computes exactly what it did.
 // (third round) golden hour's shade on the people and the furniture on the court, of the stands' own: about the
 // light the ground around them has (three times as much made them glow in it)
 export const COURT_SHADE = Object.freeze([0.35, 0.41, 0.49]);
-const VENUE_TOD_LIGHT = /* glsl */ `
-float todSunF = vSun > 1.0 ? 0.0 : vSun;
-if (todOn()) todSunF = vSun > 1.0 ? 0.0 : todDirect(vSun, vTodP);
-reflectedLight.directDiffuse *= todSunF;
-if (todOn()) reflectedLight.indirectDiffuse *= mix(vec3(1.0), todAmb(vTodP), uTod.x);
-reflectedLight.indirectDiffuse *= mix(uShadeLift.rgb, uShadeLift.aaa, clamp(todSunF, 0.0, 1.0));
-`;
-const VENUE_TOD_EMISSIVE = /* glsl */ `
-if (todOn() || uTodLed > 0.0) {
-  // the roof's bounce and the lamps at the session's level (the line above added them at 1)
-  float todE = max(vSun - 1.0, 0.0);
-  vec3 todGain = vec3(vSun > 2.0 ? uTod.w : uTod.z);
-  if (vSun > 2.0 && vSun < 2.1) todGain *= mix(vec3(1.0), vec3(1.12, 0.93, 0.62), uTod.x); // (windows and festoons: warm at night)
-  totalEmissiveRadiance += diffuseColor.rgb * todE * (todGain - 1.0);
-  // lit signage: the logotype rows, the clock, the tunnel header and the camera banner
-  vec2 a = vMapUv;
+// The session's light on the venue. (perf pass 7) What is the same over a triangle, or runs straight across it, is
+// worked out at its corners:
+//   vLit   x the sun's share: the baked one (vSun), at golden hour the session's half-space before its clamp (a
+//          plane: straight), at night 1 (the floodlights' spill is the pixel's, todSpill); y the least it can be. Self-lit parts: 0
+//   vEmit  what the part gives off itself: the roof's bounce and the lamps at the session's level, and the lit
+//          signage (the logotype rows, the clock, the tunnel header and the camera banner of the atlas)
+// (test/perfPass7.test.js: no triangle of the venue lies across two of these classes)
+const VENUE_LIT_VERTEX = /* glsl */ `
+{
+  float e = max(vSun - 1.0, 0.0);
+  vLit = e > 0.0 ? vec2(0.0) : uTod.y > 0.0 ? vec2(0.15 + 0.85 * (0.5 + (vTodP.y - uTodPlane.z * (uTodPlane.x * vTodP.x + uTodPlane.y * vTodP.z - uTodPlane.w)) * 1.43), 0.15) : vec2(uTod.x > 0.0 ? 1.0 : vSun, 0.0);
+  vec3 gain = vec3(vSun > 2.0 ? uTod.w : uTod.z);
+  if (vSun > 2.0 && vSun < 2.1) gain *= mix(vec3(1.0), vec3(1.12, 0.93, 0.62), uTod.x); // (windows and festoons: warm at night)
+  vec2 a = uv;
   float sign = (a.y > 0.783 && a.y < 0.936) || (a.x > 0.25 && a.x < 0.75 && a.y > 0.524 && a.y < 0.726) || (a.x > 0.75 && a.y > 0.36 && a.y < 0.515) || (a.y > 0.94 && a.x > 0.095) || a.y < 0.068 || (a.x > 0.5 && a.y > 0.068 && a.y < 0.116) ? 1.0 : 0.0;
-  totalEmissiveRadiance += diffuseColor.rgb * sign * uTodLed;
+  vEmit = e * gain + sign * uTodLed;
+}`;
+// (perf pass 7) The venue's own fragment shader (three's Lambert before it: the same sum).
+const VENUE_FRAG = /* glsl */ `
+#include <common>
+#include <lights_pars_begin>
+uniform sampler2D map;
+uniform vec4 uShadeLift;
+uniform vec3 uAccent;
+uniform vec3 uHaze;
+varying vec4 vColor;
+varying vec2 vMapUv;
+varying vec3 vNormal;
+varying vec3 vViewPosition;
+varying vec2 vLit;
+varying vec3 vEmit;
+varying vec3 vTodP;
+varying float vHaze;
+varying vec3 vFaceP;
+varying float vFace;
+varying float vGloss;
+${FACE_GLSL}
+${TOD_GLSL}
+void main() {
+  vec4 at = texture2D(map, vMapUv);
+  vec3 color = vColor.rgb * mix(uAccent, at.rgb, at.a);
+  if (vFace > 0.5) color *= facePaint(normalize(vFaceP));
+  vec3 normal = normalize(vNormal);
+  vec3 light = vec3(RECIPROCAL_PI);
+  vec3 gloss = vec3(0.0);
+#if NUM_DIR_LIGHTS > 0 && NUM_HEMI_LIGHTS > 0
+  float sunF = clamp(vLit.x, vLit.y, 1.0);
+  vec3 sky = mix(hemisphereLights[0].groundColor, hemisphereLights[0].skyColor, 0.5 * dot(normal, hemisphereLights[0].direction) + 0.5);
+  if (uTod.x > 0.0) {
+    if (sunF > 0.0) sunF *= todSpill(vTodP);
+    sky *= todAmb(vTodP);
+  }
+  light = (directionalLights[0].color * (max(dot(normal, directionalLights[0].direction), 0.0) * sunF) + sky * mix(uShadeLift.rgb, uShadeLift.aaa, clamp(sunF, 0.0, 1.0))) * RECIPROCAL_PI;
+${VENUE_GLOSS}
+#endif
+  gl_FragColor = vec4(mix(color * (light + vEmit) + gloss, uHaze, vHaze), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -1460,7 +1507,9 @@ uniform vec4 uRigA[RIG_N];
 uniform vec4 uRigT[RIG_N];
 uniform vec4 uRigL[RIG_N];
 #endif
-varying float vSun;
+varying vec2 vLit;
+varying vec3 vEmit;
+uniform float uTodLed;
 uniform vec4 uTod;
 uniform vec4 uTodPlane;
 varying vec3 vTodP;
@@ -1560,7 +1609,7 @@ if (aMove.w < -1.5) {
 if (rigK >= 0) transformed = rigMove(transformed, 1.0, rigK, rigPart);
 // a static part (no sway, no head) carries its gloss in aMove.z (builder.js GLOSS)
 vGloss = aMove.x == 0.0 && aMove.y == 0.0 && aMove.w == 0.0 ? aMove.z : 0.0;
-vSun = abs(aSun);
+float vSun = abs(aSun);
 #ifndef RIG_STATIC
 if (rigK >= 0 && uRigT[rigK].w != 0.0) vSun = clamp(vSun + uRigT[rigK].w, 0.14, 1.0); // (a kid running into the stand's shade, or out of it)
 #endif
@@ -1573,17 +1622,13 @@ if (uTod.y > 0.0 && vSun <= 1.0 && vTodP.y < ${WALL.height.toFixed(2)} && abs(vT
   vTodP.y = min(vTodP.y, todH + ((vSun - ${SHADOW_LEVEL.toFixed(2)}) / ${(1 - SHADOW_LEVEL).toFixed(2)} - 0.5) / 1.43);
   // and there they have the ground's shade, not the stands' (uShadeLift is for faces across the court)
   vColor.rgb *= mix(vec3(${COURT_SHADE.join(', ')}), vec3(1.0), clamp(0.5 + (vTodP.y - todH) * 1.43, 0.0, 1.0));
-}`,
+}
+${VENUE_LIT_VERTEX}`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec4 uShadeLift;\nuniform vec3 uAccent;\nuniform vec3 uHaze;\nvarying float vSun;\nvarying vec3 vTodP;\nvarying float vHaze;\nvarying vec3 vFaceP;\nvarying float vFace;\nvarying float vGloss;\n' + FACE_GLSL + TOD_GLSL)
-      .replace('#include <map_fragment>', '{ vec4 at = texture2D(map, vMapUv); diffuseColor.rgb *= mix(uAccent, at.rgb, at.a); }\nif (vFace > 0.5) diffuseColor.rgb *= facePaint(normalize(vFaceP));')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * max(vSun - 1.0, 0.0);\n' + VENUE_TOD_EMISSIVE)
-      .replace('#include <aomap_fragment>', VENUE_TOD_LIGHT + VENUE_GLOSS + '#include <aomap_fragment>')
-      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, vHaze);');
+    shader.fragmentShader = VENUE_FRAG;
   };
-  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v11-static' : 'tennis-venue-v11');
+  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v12-static' : 'tennis-venue-v12');
   mat.userData.textures = [atlas];
   // (round 9 final) the officials as statues: the program without the five rig arrays (85 uniform
   // vectors), when the rigged one fails to link on a device (main.js checkVenueShader, venueLinked)
@@ -1649,8 +1694,19 @@ export function createStadium({ quality = 'high', atlas, rng = makeRng(99) } = {
       for (const c of LINE_CHAIRS) addLineChair(b, c);
       addTunnel(b);
       addCameraPlatform(b, casters);
+      this.people = [b.vertexCount, 0];
       addPeople(b, makeRng(1234), casters, rigs);
+      this.people[1] = b.vertexCount;
       if (crown) this.crown(b, crown);
+    },
+    people: null, // [first vertex, end) of everyone round the court, once built
+    // (perf pass 7) the same people as the light venue's figures: what the light path's last level draws of them
+    lightPeople(b) {
+      const from = b.vertexCount;
+      b.sunFn = standSun;
+      b.figureLod = b.lod = 'low';
+      addPeople(b, makeRng(1234), [], []);
+      return [from, b.vertexCount];
     },
     crown(b, surface) {
       b.sunFn = sunFactor;

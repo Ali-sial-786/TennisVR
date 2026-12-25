@@ -126,7 +126,7 @@ test('without the API, and when the JS time is what is late: the light path and 
   const a = gov();
   a.setCanScale(false);
   a.feed(0, 90);
-  assert.deepEqual(drive(a, 0, 20, 0.3).log.map((e) => e.what), ['balanced', 'light 1', 'performance']);
+  assert.deepEqual(drive(a, 0, 20, 0.3).log.map((e) => e.what), ['balanced', 'light 1', 'performance', 'light 3']);
   assert.equal(a.scale, 1);
   const b = gov();
   b.feed(0, 90);

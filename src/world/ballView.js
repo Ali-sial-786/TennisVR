@@ -19,6 +19,7 @@
 // stays the brightest small thing in view). Day's values are the constants
 // above: nothing changes.
 import * as THREE from 'three';
+import { still } from '../app/stillObjects.js';
 import { BALL } from '../core/constants.js';
 import { makeCanvas, makeRng, canvasTexture } from './textures.js';
 import { SUN_DIR } from './layout.js';
@@ -285,6 +286,7 @@ export class BallView {
     this.streak.renderOrder = 4;
     this.streak.name = 'ball-streak';
     this.group.add(this.streak);
+    still(this.group, this.streak); // (perf pass 7: the ribbon's ends are uniforms)
 
     this.prev = new THREE.Vector3();
     this.velocity = new THREE.Vector3();

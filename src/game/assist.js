@@ -512,6 +512,11 @@ function heading(from, Vp, Wp, Hv, clean, zo, out) {
 // 5b: toward the open court, openX, when the opponent's place is known: a
 // push or a block to the middle came straight back). A swing that goes
 // backward has no say.
+// (Second half of the 9 of 10 pass) Spread: 10 degrees off straight already sent the ball at the sideline's
+// margin, so 10, 20 and 40 all landed there. As the coach sees steady contact (o.spread: coach.tight, 0 .. 1), the
+// landing place goes from the middle line of your swing to that margin over `full` degrees of heading
+// (easyHeading's, ~0.9 of the swing's: about 25 of yours), so there is a down-the-line, a middle and a cross-court.
+export const EASY_SPREAD = Object.freeze({ full: 22 });
 const DEG = Math.PI / 180;
 function easyHeading(from, Hv, look, zo, A, out, openX = NaN) {
   const lim = A.maxAngle * DEG;
@@ -537,6 +542,18 @@ function easyHeading(from, Hv, look, zo, A, out, openX = NaN) {
   out.z = zo * Math.cos(a);
   out.from = ws > 0.5 ? 'racket' : wl > 0 ? 'look' : 'none';
   return out;
+}
+
+// dir (easyHeading's), spread by k toward the sideline margin `half` (m from the middle) at dz m from `from` (EASY_SPREAD).
+function spreadHeading(from, dz, half, zo, k, dir) {
+  const a = Math.atan2(dir.x, dir.z * zo);
+  const lim = Math.atan2(half - Math.sign(a) * from.x, Math.abs(dz)); // the margin on that side
+  const full = EASY_SPREAD.full * DEG;
+  if (!(lim > 0) || lim >= full) return;
+  const now = Math.min(Math.abs(a), lim);
+  const b = Math.sign(a) * lerp(now, lim * Math.min(1, Math.abs(a) / full), k);
+  dir.x = Math.sin(b);
+  dir.z = zo * Math.cos(b);
 }
 
 // (perf pass 5) The solves of one contact, kept while it lasts: the search for a hard swing's spin or pace
@@ -772,7 +789,7 @@ const brushOf = (topRpm, sideRpm, hs) => (hs > 1 ? clamp01((Math.sqrt(topRpm * t
 //   second (the second serve)}, volley (your contact before the bounce,
 //   near the net), inSpeed (the ball's speed before the contact, m/s),
 //   look (Easy: your head's horizontal forward, the direction's tie-breaker;
-//   optional), bunt (Easy: a touch or a block without a swing), opponentX
+//   optional), spread (Easy: 0 .. 1, EASY_SPREAD), bunt (Easy: a touch or a block without a swing), opponentX
 //   (Easy: where the opponent stands across the court, x; the bunt goes away from it)}
 // Writes and returns out = {velocity, spin, target, physicalSpeed,
 // speed, headSpeed, strength, solved (false: kept the physical launch),
@@ -868,6 +885,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   out.passing = pass;
   const box = serve ? serviceBox(o.serve.server, o.serve.serveSide) : null;
   const zT = zo * ((box ? COURT.serviceLine : COURT.halfLength) - depthIn);
+  if (easy && !serve && o.spread > 0 && bx !== bx) spreadHeading(from, zT - from.z, COURT.singlesHalf - margin, zo, o.spread, _dir);
   const t = (zT - from.z) / _dir.z;
   let xT = bx === bx ? bx : from.x + _dir.x * (t > 0 ? t : 0);
   if (box) xT = clamp(xT, box.xMin + margin, box.xMax - margin);

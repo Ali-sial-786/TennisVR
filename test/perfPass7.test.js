@@ -1,0 +1,238 @@
+// Perf pass 7 (docs/dev/reports/perf.md).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { COURT } from '../src/core/constants.js';
+import { installFakeDom } from './helpers/fakeDom.js';
+
+test('the ground: a cell\'s own two rectangles cover what every line of the court covers, at any footprint', async () => {
+  const { groundGeometry } = await import('../src/world/court.js');
+  const g = groundGeometry();
+  const pos = g.attributes.position.array;
+  const lo = g.attributes.aLineLo.array;
+  const hi = g.attributes.aLineHi.array;
+  const [nx, nz] = g.userData.cells;
+  const W = -pos[0];
+  const L = -pos[2];
+  const { halfLength: hl, singlesHalf: sh, doublesHalf: dh, serviceLine: sl, lineWidth: lw, baselineWidth: bw, centreMark: cm } = COURT;
+  const c1 = (v) => Math.max(0, Math.min(1, v));
+  // all of the lines, as the pixel worked them out before
+  const all = (x, z, w, h) => {
+    const a = Math.abs(x) - w / 2;
+    const b = Math.abs(z) - h / 2;
+    const X = [dh, dh - lw, sh, sh - lw].map((e) => c1((e - a) / w));
+    const Z = [hl, hl - bw, sl, sl - lw].map((e) => c1((e - b) / h));
+    const xc = c1((Math.min(a + w, lw / 2) - Math.max(a, -lw / 2)) / w);
+    const zm = c1((Math.min(b + h, hl) - Math.max(b, hl - bw - cm)) / h);
+    return Math.max(Math.max(X[0] - X[1], X[2] - X[3]) * Z[0], X[0] * (Z[0] - Z[1]), X[2] * (Z[2] - Z[3]), xc * Math.max(Z[2], zm));
+  };
+  const own = (x, z, w, h) => {
+    const i = Math.min(nx - 1, Math.floor(((x + W) / (2 * W)) * nx));
+    const j = Math.min(nz - 1, Math.floor(((z + L) / (2 * L)) * nz));
+    const v = ((j + 1) * (nx + 1) + i) * 4;
+    if (lo[v] > 90 && lo[v + 3] > 90) return 0;
+    const a = [Math.abs(x) - w / 2, Math.abs(z) - h / 2];
+    const s = [w, h];
+    const o = [0, 1, 2, 3].map((k) => c1((Math.min(a[k & 1] + s[k & 1], hi[v + k]) - Math.max(a[k & 1], lo[v + k])) / s[k & 1]));
+    return Math.max(o[0] * o[1], o[2] * o[3]);
+  };
+  let s = 7;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  let on = 0;
+  let worst = 0;
+  for (let n = 0; n < 200000; n++) {
+    const x = (rnd() * 2 - 1) * 6;
+    const z = (rnd() * 2 - 1) * 12.6;
+    // (a pixel's box: up to 12 cm across the view, 40 cm along it)
+    const w = 0.004 + rnd() ** 2 * 0.12;
+    const h = 0.004 + rnd() ** 2 * 0.4;
+    const a = all(x, z, w, h);
+    if (a > 0) on++;
+    worst = Math.max(worst, Math.abs(a - own(x, z, w, h)));
+  }
+  assert.ok(on > 10000);
+  assert.ok(worst < 1e-3, `${worst}`);
+});
+
+test('the ground\'s shade in its texels: the contact takes its share of the sun and all of the sky', async () => {
+  const { bakeShade, CONTACT } = await import('../src/world/court.js');
+  const px = bakeShade(new Uint8ClampedArray([255, 255, 255, 255, 200, 128, 100, 255]));
+  assert.deepEqual([...px.slice(0, 4)], [255, 255, 255, 255]);
+  const k = 1 + (100 / 255 - 1) * CONTACT.sun;
+  assert.deepEqual([...px.slice(4, 7)], [Math.round(200 * k), Math.round((128 * 100) / 255), Math.round(255 * k)]);
+});
+
+// ---- the governor: a step on trial, and what a step gives inside a session
+
+// A headset whose frame is made of draws (ms at the full scene), triangles, pixels, JS and what nothing here
+// changes. What each light level leaves of them: the counts of the view ahead (docs/dev/reports/perf.md).
+async function drive({ P = 5, V = 3, D = 1.5, C = 5, J = 0, minutes = 10 }) {
+  const { PerfGovernor, XR_TIERS, XR_GOVERNOR, VIEW_SCALE } = await import('../src/app/perfGovernor.js');
+  const g = new PerfGovernor({ tiers: XR_TIERS, tier: 1, ...XR_GOVERNOR, scales: VIEW_SCALE });
+  let seed = 1;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const n = () => 1 + 0.08 * (rnd() + rnd() - 1);
+  const T = 1000 / 72;
+  const log = [];
+  let t = 0;
+  let back = 0;
+  let tail = 0;
+  let all = 0;
+  let was = '';
+  while (t < minutes * 60000) {
+    const l = g.light;
+    const js = l >= 2 ? C * 0.8 : C;
+    const f = Math.max((P * g.scale ** 2 + V * [1, 0.9, 0.85, 0.63][l]) * n(), (js + D * [1, 1, 0.94, 0.82][l]) * n(), J * n());
+    back += f - T;
+    const late = back > 0;
+    back = late ? Math.max(back - T, -T) : Math.max(back, -T / 2);
+    if (late && back > 0) back = 0;
+    t += late ? 2 * T : T;
+    if (t > minutes * 60000 - 180000) {
+      all++;
+      if (late) tail++;
+    }
+    const stepped = g.feed(t, 72, false, js);
+    const now = `${g.tier.id} L${g.light}${g.onTrial ? ' ?' : ''}`;
+    if (now !== was) log.push({ s: t / 1000, now, stepped, stored: g.report().tier });
+    was = now;
+  }
+  return { g, log, late: tail / all };
+}
+
+test('a steady mild overload made of draws: after a minute Performance on trial, kept because it ends it', async () => {
+  const { g, log, late } = await drive({ D: 11 });
+  const trial = log.find((e) => e.now.endsWith('?'));
+  assert.ok(trial && trial.stepped && trial.s > 70 && trial.s < 160, JSON.stringify(log));
+  assert.equal(trial.stored, 'balanced', 'a session killed on trial stores the tier before it');
+  assert.equal(g.verdict, 'kept');
+  assert.equal(g.report().tier, 'performance');
+  assert.ok(g.report().stepped && g.light === 3 && late < 0.01, `${late}`);
+});
+
+test('one that nothing here helps: tried once, everything taken back, never again', async () => {
+  const { g, log, late } = await drive({ J: 14.6, minutes: 20 });
+  assert.equal(log.filter((e) => e.now.endsWith('?')).length, 1);
+  assert.ok(log.length <= 6, JSON.stringify(log));
+  assert.equal(g.verdict, 'back');
+  assert.ok(g.tier.id === 'balanced' && !g.report().stepped && g.light === 2 && g.scale === 1, JSON.stringify(log));
+  assert.ok(late > 0.05 && log[log.length - 1].s < 400, `${late} ${JSON.stringify(log)}`);
+});
+
+test('a step to Performance inside a session: the light venue\'s draws, never taken back above them, and its smaller eye buffer', async () => {
+  const { PerfGovernor, XR_TIERS, XR_GOVERNOR, VIEW_SCALE, LIGHT } = await import('../src/app/perfGovernor.js');
+  const { g, late } = await drive({ P: 19, V: 3 });
+  assert.ok(g.tier.id === 'performance' && g.lightFloor === LIGHT.least && g.light === LIGHT.least && late < 0.01, `${late}`);
+  assert.ok(Math.abs(g.tierScale - 1 / 1.1) < 1e-9 && g.scale <= 1 / 1.1);
+  // a session that began there has its venue and buffer already
+  const p = new PerfGovernor({ tiers: XR_TIERS, tier: 2, ...XR_GOVERNOR, scales: VIEW_SCALE });
+  assert.ok(p.scale === 1 && p.light === LIGHT.off);
+  // chosen by hand in a session, and changed back
+  const h = new PerfGovernor({ tiers: XR_TIERS, tier: 1, ...XR_GOVERNOR, scales: VIEW_SCALE });
+  h.setTier(2);
+  assert.ok(h.light === LIGHT.least && h.scale < 0.92);
+  h.setTier(1);
+  assert.ok(h.light === LIGHT.off && h.scale === 1);
+});
+
+test('the light path\'s last level: everyone in the stands in one draw, the light venue\'s people round the court, one set at a time', async () => {
+  installFakeDom();
+  const THREE = await import('three');
+  const { createCrowd, CROWD_TRIS } = await import('../src/world/crowd.js');
+  const { createStadium } = await import('../src/world/stadium.js');
+  const { MeshBuilder, splitOff, addLightPeople, setVenueLight, setTail } = await import('../src/world/builder.js');
+  const seats = [];
+  const b = new MeshBuilder();
+  const st = createStadium({ quality: 'high', atlas: null });
+  st.build(b, seats, null);
+  const rigs = JSON.stringify(st.rigs);
+  const casters = st.casters.length;
+  const light = st.lightPeople(b);
+  assert.ok(JSON.stringify(st.rigs) === rigs && st.casters.length === casters, 'the officials\' rig and the baked shadows know one set');
+  const mesh = b.build(new THREE.MeshBasicMaterial(), null, 21500);
+  const g = mesh.geometry;
+  const inside = (i, [from, end]) => i >= from && i < end;
+  splitOff(mesh, (x, y, z, i) => z > 17 && !inside(i, st.people) && !inside(i, light));
+  addLightPeople(mesh, st.people, light);
+  const drawn = () => {
+    const { start, count } = g.drawRange;
+    const n = { full: 0, light: 0, rest: 0, top: 0 };
+    for (let k = start; k < start + count; k++) {
+      const i = g.index.array[k];
+      n[inside(i, st.people) ? 'full' : inside(i, light) ? 'light' : i >= g.userData.tail.v ? 'top' : 'rest']++;
+    }
+    return n;
+  };
+  const top = (k) => {
+    const c = new MeshBuilder();
+    for (let i = 0; i < k; i++) c.quad(new THREE.Vector3(i, 5, 0), new THREE.Vector3(i + 1, 5, 0), new THREE.Vector3(i + 1, 6, 0), new THREE.Vector3(i, 6, 0), 0xffffff);
+    setTail(mesh, c);
+    return c.idx.length;
+  };
+  for (const k of [40, 3, 12]) {
+    const n = top(k); // (a surface's top, at either level)
+    const least = drawn();
+    setVenueLight(mesh, !g.userData.light.on);
+    const other = drawn();
+    const [f, l] = g.userData.light.on ? [least, other] : [other, least];
+    assert.ok(f.light === 0 && l.full === 0 && f.rest === l.rest && f.top === n && l.top === n, JSON.stringify([f, l]));
+    assert.ok(l.light > 0 && l.light < 0.4 * f.full, `${l.light / 3} for ${f.full / 3} triangles`);
+  }
+  const crowd = createCrowd(seats, { quality: 'high' });
+  crowd.setDetail(3);
+  const on = crowd.meshes.filter((m) => m.visible);
+  assert.ok(on.length === 1 && on[0].count === crowd.count && on[0].geometry.attributes.position.count / 3 === CROWD_TRIS.lite && !on[0].frustumCulled);
+});
+
+test('the venue\'s corners: no triangle lies across two kinds of self-lit part, or across the edge of the lit signage', async () => {
+  installFakeDom();
+  const { createStadium, createVenueMaterial } = await import('../src/world/stadium.js');
+  const { MeshBuilder } = await import('../src/world/builder.js');
+  const THREE = await import('three');
+  const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: '' };
+  createVenueMaterial(null).material.onBeforeCompile(sh);
+  // the shader's own test of the atlas, as JS
+  const sign = new Function('a', `return ${/float sign = (.*) \? 1\.0 : 0\.0;/.exec(sh.vertexShader)[1]};`);
+  const kind = (s) => (s > 2.1 ? 3 : s > 2 ? 2 : s > 1 ? 1 : 0);
+  let lit = 0;
+  for (const surface of ['hard', 'clay', 'grass']) {
+    const b = new MeshBuilder();
+    const st = createStadium({ quality: 'high', atlas: null });
+    st.build(b, [], surface);
+    for (const f of ['scoreboardAnchor', 'sideBoardAnchor', 'speedBoardAnchor']) st[f](b);
+    for (let t = 0; t < b.idx.length; t += 3) {
+      const v = [b.idx[t], b.idx[t + 1], b.idx[t + 2]];
+      assert.equal(new Set(v.map((i) => kind(Math.abs(b.sun[i])))).size, 1);
+      const uv = v.map((i) => ({ x: b.uv[2 * i], y: b.uv[2 * i + 1] }));
+      uv.push({ x: (uv[0].x + uv[1].x + uv[2].x) / 3, y: (uv[0].y + uv[1].y + uv[2].y) / 3 });
+      const s = new Set(uv.map((q) => !!sign(q)));
+      assert.equal(s.size, 1);
+      if (s.has(true)) lit++;
+    }
+  }
+  assert.ok(lit > 50, `${lit}`);
+});
+
+test('what does not move: the hidden is left out until it shows, and then all of it is right', async () => {
+  const THREE = await import('three');
+  const { still, restHidden } = await import('../src/app/stillObjects.js');
+  const scene = new THREE.Scene();
+  const body = new THREE.Group();
+  const bone = new THREE.Bone();
+  const mesh = new THREE.Object3D();
+  bone.add(mesh);
+  body.add(bone);
+  scene.add(body);
+  mesh.position.y = 0.5;
+  still(scene, mesh);
+  restHidden(body);
+  scene.updateMatrixWorld();
+  assert.equal(mesh.matrixWorld.elements[13], 0.5);
+  body.visible = false;
+  bone.position.set(1, 2, 3);
+  body.position.x = 4;
+  scene.updateMatrixWorld();
+  assert.equal(mesh.matrixWorld.elements[13], 0.5, 'hidden: nothing done');
+  body.visible = true;
+  scene.updateMatrixWorld();
+  assert.deepEqual([...mesh.matrixWorld.elements.slice(12, 15)], [5, 2.5, 3]);
+});

@@ -365,6 +365,34 @@ function withRoom(geo, n, room) {
   geo.setDrawRange(0, old.length);
   geo.userData.tail = { v: n, i: old.length, room };
 }
+// (perf pass 7) The light path's last level draws the Performance tier's people round the court. The venue's
+// mesh has both sets (full, light: [first vertex, end); every index order between them is free), and its index is put
+// in the order [full] [everything else] [the top: setTail] [light], so setVenueLight only moves the draw range.
+// Before setTail.
+export function addLightPeople(mesh, full, light) {
+  const geo = mesh.geometry;
+  const T = geo.userData.tail;
+  const src = geo.index.array;
+  const parts = [[], [], []];
+  for (let t = 0; t < T.i; t += 3) {
+    const i = src[t];
+    parts[i >= full[0] && i < full[1] ? 0 : i >= light[0] && i < light[1] ? 2 : 1].push(i, src[t + 1], src[t + 2]);
+  }
+  src.set(parts[0]);
+  src.set(parts[1], parts[0].length);
+  T.i = parts[0].length + parts[1].length;
+  geo.userData.light = { full: parts[0].length, people: parts[2], on: false };
+  geo.setDrawRange(0, T.i);
+}
+export function setVenueLight(mesh, on) {
+  const geo = mesh.geometry;
+  const L = geo.userData.light;
+  if (!L) return;
+  L.on = on;
+  const end = geo.userData.tail.i + geo.userData.tail.n;
+  geo.setDrawRange(on ? L.full : 0, on ? end - L.full + L.people.length : end);
+}
+
 // (perf pass 6) The still triangles whose centre is `there` leave the mesh for one of their own: the same
 // vertex buffers and material, another index. Nothing that the shader moves (aMove: a rig, a head, a flag)
 // goes with them, so userData.box holds them all. Before setTail; null: there are none.
@@ -390,7 +418,7 @@ export function splitOff(mesh, there) {
       z += p.getZ(i) / 3;
       if (mv.getX(i) !== 0 || mv.getY(i) !== 0 || mv.getW(i) !== 0) still = false;
     }
-    const go = still && there(x, y, z);
+    const go = still && there(x, y, z, src[t]);
     for (let k = 0; k < 3; k++) {
       (go ? away : keep).push(src[t + k]);
       if (go) box.expandByPoint(_v.fromBufferAttribute(p, src[t + k]));
@@ -436,8 +464,11 @@ export function setTail(mesh, b, depthKey = null) {
   put(A.uv, b.uv, T.v * 2);
   put(A.aSun, b.sun, T.v);
   put(A.aMove, b.move, T.v * 4);
-  put(geo.index, idx.map((i) => i + T.v), T.i);
-  geo.setDrawRange(0, T.i + idx.length);
+  const L = geo.userData.light;
+  put(geo.index, idx.map((i) => i + T.v).concat(L ? L.people : []), T.i);
+  T.n = idx.length;
+  if (L) setVenueLight(mesh, L.on);
+  else geo.setDrawRange(0, T.i + idx.length);
   for (let v = 0; v < n; v++) geo.boundingSphere.expandByPoint(_v.fromArray(b.pos, v * 3));
 }
 

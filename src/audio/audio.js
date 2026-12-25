@@ -110,7 +110,7 @@ import {
 } from './synth.js';
 import { UmpireVoice, callKind } from './speech.js';
 import { CLIPS, CLIP_GAP, clipsFor, clipsSeconds } from './umpireClips.js';
-import { reach, REACH } from '../game/hitGrade.js';
+import { reach, soften, REACH, SOFTEN } from '../game/hitGrade.js';
 import { VOCAL_GAIN } from './crowdDirector.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -120,11 +120,12 @@ const now = () => (typeof performance !== 'undefined' && performance.now ? perfo
 const VOICES = 12; // pooled spatial chains
 export const HRTF_VOICES = 6; // of them HRTF (the ball's sounds); the rest equal-power (steps)
 const REF_DISTANCE = 3; // m: full level inside this
-const ROLLOFF = 0.25; // inverse law: 24 m -> 3 / (3 + 0.25 * 21) = 0.36 (-9 dB; it was 0.6, -14: the far half of a rally was hardly heard)
+const ROLLOFF = 0.19; // inverse law: 24 m -> 3 / (3 + 0.19 * 21) = 0.43 (-7 dB; it was 0.6, -14, then 0.25: the far half of a rally was hardly heard)
 const SLICE_MS = 6; // idle synthesis budget per slice
 const WORKER_WAIT = 15000; // ms without a bank from the synthesis worker before the page makes them itself
 const SOUND_SPEED = 343; // m/s: the far baseline's hit arrives ~70 ms after it is seen
 const VOICE_BUSY = 0.4; // s a pooled voice stays reserved after an event starts
+export const FAR_HIT = 1.25; // the opponent's hits: this much over their distance's level (a rally has two ends)
 export const STEAL_RAMP = 0.005; // s (round 9 final) a busy ball voice taken for a contact: its sounds ramp out this fast
 // (round 9 final) a stand behind you: this much quieter and duller (none ahead), updated at most hz times a second
 export const STAND_SHADE = Object.freeze({ behindDb: -3, behindHz: 2500, openHz: 20000, hz: 10, tau: 0.08 });
@@ -164,11 +165,13 @@ export const OWN_VOICE = Object.freeze({ gain: 1 });
 //   one -17 (-20.5), the murmur -29 (-42), hushed -37 (HUSH.level); own hits rise by 9 dB from 10 to 30 m/s, level from there
 //   (more sfx only flattens them).
 //   True peak at most -1.2 dBTP. The hits and bounces got it from their density (synth.js dense), not the limiter.
-const LEVEL = { sfx: 1.55, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.14, murmur: 0.6, pa: 0.32, paSend: 0.55, ui: 0.8 };
-// The recorded umpire's calls: their level, the slap off the far stand (s later, share), when they load (ms after the start).
+const LEVEL = { sfx: 1.55, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.14, murmur: 0.88, pa: 0.32, paSend: 0.55, ui: 0.8 };
+// The recorded umpire's calls: their level, the slaps off the near and the far stand (s later, share;
+// under slapHz), when they load (ms after the start), and how much a call's pace and pitch (rate) and the breath between its
+// parts (gap, s) differ each time: the same score twice is not the same recording twice.
 // In the finished mix (the crowd's murmur under them, the room's share LEVEL.umpireSend: more of it blurs them) they
 // stand at -19 LUFS, and a recogniser hears the 15 whole calls tried right (with more of the room: 9).
-export const UMPIRE_CLIP = Object.freeze({ gain: 1, slapAt: 0.085, slap: 0.07, loadAfter: 1500 });
+export const UMPIRE_CLIP = Object.freeze({ gain: 1, slaps: Object.freeze([Object.freeze([0.085, 0.09]), Object.freeze([0.19, 0.05])]), slapHz: 3200, loadAfter: 1500, rate: 0.018, gap: 0.05 });
 // (closing pass) the PA bed under the umpire's calls (paCue): from the roof's
 // speakers over the umpire's side, equal-power (no distance loss), its tail
 // the venue's convolution (LEVEL.paSend into the room); PA_BED.gain on it.
@@ -206,7 +209,7 @@ export function hitGain(speed, quality = 'sweet', serve = false) {
 export function bounceGain(speed, surface = 'hard') {
   const s = clamp(num(speed, 5) / 10, 0, 1.2);
   const f = surface === 'grass' ? 0.8 : surface === 'clay' ? 0.85 : 1;
-  return 1.15 * (0.08 + 0.62 * Math.pow(s, 1.2)) * f;
+  return 1.6 * (0.08 + 0.62 * Math.pow(s, 1.2)) * f;
 }
 
 // Crowd reaction size and gain for a crowd(kind, level) call.
@@ -685,8 +688,10 @@ export class GameAudio {
     // the duller strings bank (its centroid is under half the clean pop's), no crack, hardly any body
     const far = reach(e);
     const saved = !!(e.human && e.assist && (e.assist.kind === 'rescue' || e.assist.converted));
-    const near = far >= REACH.dull && e.assist.snap < REACH.fetched; // (hitGrade 'near': the clean bank, no crack, half the body)
-    const dull = qual === 'sweet' && ((far >= REACH.dull && !near) || saved);
+    const near = far >= REACH.dull && e.assist.snap < REACH.fetched; // (hitGrade 'near': no crack, half the body)
+    // (soft: 0 clean .. 1 fetched, hitGrade.js: the clean pop crosses over to the strings bank, and 3.5 dB down)
+    const soft = saved ? 0 : soften(e);
+    const dull = qual === 'sweet' && (soft >= 1 || saved);
     let bank;
     if (dull) bank = `hit.strings.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`;
     else if (qual === 'sweet') bank = serve && speed > 30 ? 'hit.serve' : `hit.sweet.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`;
@@ -702,7 +707,7 @@ export class GameAudio {
     // duller, softer pop than a clean one (the hand feels a dull thud too)
     const a = e.assist;
     const rescued = !!(a && (a.kind === 'rescue' || a.converted));
-    let gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym()) * (rescued ? 0.85 : 1) * (1 - 0.15 * far);
+    let gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym()) * (rescued ? 0.85 : 1) * Math.pow(10, (SOFTEN.db / 20) * soft) * (e.human === false ? FAR_HIT : 1);
     let rate = 1 + 0.025 * r.sym() + 0.03 * (energy - 0.5);
     if (volley) rate *= 0.965; // a blocked ball: shorter dwell, a lower, drier "pock"
     if (e.quality === 'handle') rate *= 0.86;
@@ -716,7 +721,12 @@ export class GameAudio {
     const spin = Math.abs(num(e.topspin, 0));
     const brush = qual === 'frame' || rescued || volley ? 0 : clamp((spin - 110) / 260, 0, 1);
     const lead = brush > 0.05 ? 0.003 + 0.005 * brush : 0;
-    this._play(buf, t + lead, gain * (1 - 0.18 * brush), rate, out);
+    const mix = soft > 0 && !dull && qual === 'sweet' ? soft : 0;
+    this._play(buf, t + lead, gain * (1 - 0.18 * brush) * Math.sqrt(1 - mix), rate, out);
+    if (mix > 0) {
+      const m = this._pick(`hit.strings.${energy < 0.38 ? 0 : energy < 0.66 ? 1 : 2}`);
+      if (m) this._play(m, t + lead, gain * (1 - 0.18 * brush) * Math.sqrt(mix), rate, out);
+    }
     if (lead) {
       const b = this._pick('brush');
       if (b) this._play(b, t, gain * (0.22 + 0.3 * brush), 1 + 0.04 * r.sym(), out);
@@ -727,12 +737,12 @@ export class GameAudio {
     }
     // (polish pass 2) your own contact, layered: the body and, flat and hard, the crack (OWN_HIT)
     if (e.human === true) {
-      const clean = (qual === 'sweet' ? 1 : qual === 'strings' ? 0.55 : 0) * (1 - 0.6 * off) * (rescued ? 0.35 : 1) * (near ? 0.5 : 1 - 0.8 * far) * (volley ? 0.8 : 1);
+      const clean = (qual === 'sweet' ? 1 : qual === 'strings' ? 0.55 : 0) * (1 - 0.6 * off) * (rescued ? 0.35 : 1) * (1 - 0.8 * soft) * (volley ? 0.8 : 1);
       if (clean > 0.05) {
         const th = this._pick(`hit.thock.${energy < 0.5 ? 0 : 1}`);
         if (th) this._play(th, t + lead + OWN_HIT.bodyLag, gain * OWN_HIT.thock * clean * (0.55 + 0.45 * energy), 1 + 0.02 * r.sym(), out); // (just behind the pop's transient: the attack stays sharp)
       }
-      const flat = qual === 'sweet' && !dull && !near ? clamp((speed - OWN_HIT.hardFrom) / OWN_HIT.hardSpan, 0, 1) * clamp(1 - spin / OWN_HIT.flatSpin, 0, 1) * (1 - off) : 0;
+      const flat = qual === 'sweet' && !dull && !near ? clamp((speed - OWN_HIT.hardFrom) / OWN_HIT.hardSpan, 0, 1) * clamp(1 - spin / OWN_HIT.flatSpin, 0, 1) * (1 - off) * (1 - soft) : 0;
       if (flat > 0.1) {
         const c = this._pick('hit.crack');
         if (c) this._play(c, t + lead, gain * OWN_HIT.crack * flat, 1 + 0.03 * r.sym(), out);
@@ -1177,15 +1187,17 @@ export class GameAudio {
     const g = c.createGain(); // (one a call: a newer call fades it out)
     g.gain.value = UMPIRE_CLIP.gain;
     g.connect(this.voiceIn);
-    this._saying = { gain: g, sources: [], until: t + clipsSeconds(ids) };
+    this._saying = { gain: g, sources: [], until: t + clipsSeconds(ids) * 1.02 + UMPIRE_CLIP.gap * ids.length };
+    const rate = 1 + UMPIRE_CLIP.rate * this._rng.sym();
     for (const id of ids) {
       const [at, len] = CLIPS[id];
       const s = c.createBufferSource();
       s.buffer = this._voiceBuf;
       s.connect(g);
+      s.playbackRate.value = rate;
       s.start(t, at, len);
       this._saying.sources.push(s);
-      t += len + CLIP_GAP;
+      t += len / rate + CLIP_GAP + UMPIRE_CLIP.gap * this._rng();
     }
     this.stats.calls = (this.stats.calls || 0) + 1;
     return true;
@@ -1207,7 +1219,7 @@ export class GameAudio {
     }
   }
 
-  // The recorded umpire: fetched once, decoded off this thread at its own 16 kHz (12 MB; at the device's rate it would
+  // The recorded umpire: fetched once, decoded off this thread at its own 24 kHz (17 MB; at the device's rate it would
   // be 35). Fails quietly: the calls are the browser's voice or the chimes then.
   async _loadVoice() {
     if (this._voiceAsked || !this.voiceEnabled) return;
@@ -1217,7 +1229,7 @@ export class GameAudio {
       const url = new URL('./umpire.ogg', import.meta.url);
       if (!Off || !/^http/.test(url.protocol)) return;
       const r = await fetch(url);
-      if (r.ok) this.setVoiceBuffer(await new Off(1, 1, 16000).decodeAudioData(await r.arrayBuffer()));
+      if (r.ok) this.setVoiceBuffer(await new Off(1, 1, 24000).decodeAudioData(await r.arrayBuffer()));
     } catch {
       /* no recorded voice */
     }
@@ -1631,17 +1643,23 @@ export class GameAudio {
     const us = c.createGain();
     us.gain.value = LEVEL.umpireSend;
     this.umpire.connect(us).connect(this.roomIn);
-    // (9 of 10 pass) the recorded calls: over their own band nothing (16 kHz clips), and the slap off the far stand
+    // (9 of 10 pass) the recorded calls: over their own band nothing (24 kHz clips), and the slaps off the stands, dulled by the air
     this.voiceIn = c.createBiquadFilter();
     this.voiceIn.type = 'lowpass';
-    this.voiceIn.frequency.value = 7000;
+    this.voiceIn.frequency.value = 11000;
     this.voiceIn.connect(this.umpire);
     if (c.createDelay) {
-      const slap = c.createDelay(0.2);
-      slap.delayTime.value = UMPIRE_CLIP.slapAt;
-      const sg = c.createGain();
-      sg.gain.value = UMPIRE_CLIP.slap;
-      this.voiceIn.connect(slap).connect(sg).connect(this.umpire);
+      const air = c.createBiquadFilter();
+      air.type = 'lowpass';
+      air.frequency.value = UMPIRE_CLIP.slapHz;
+      this.voiceIn.connect(air);
+      for (const [at, share] of UMPIRE_CLIP.slaps) {
+        const slap = c.createDelay(0.3);
+        slap.delayTime.value = at;
+        const sg = c.createGain();
+        sg.gain.value = share;
+        air.connect(slap).connect(sg).connect(this.umpire);
+      }
     }
     // (closing pass) the PA bed: from the roof's speakers, and mostly the room (built once)
     this.pa = c.createGain();

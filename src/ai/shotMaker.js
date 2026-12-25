@@ -171,7 +171,7 @@ export function chooseIntent(s, intent) {
   const pressure = 1.5 * s.stretchFrac + s.runFrac + s.lateFrac + 0.6 * s.heightN * s.heightN + Math.max(0, (s.incomingKmh - prof.paceComfort) / 35);
 
   // (feel pass) easing off for a player who is losing (profiles.js RELIEF): less placed away from them, slower
-  const near = s.relief > 0 ? 1 - RELIEF.aim * s.relief : 1;
+  const near = s.relief > 0 ? Math.max(0, 1 - RELIEF.aim * s.relief) : 1;
   let kind = 'neutral';
   let open = false; // to the open court (prof.construct)
   let angled = false; // a sharper cross-court angle (prof.construct)
@@ -346,8 +346,17 @@ export function chooseIntent(s, intent) {
     margin = Math.max(ANGLE_MARGIN_MIN, margin - prof.construct.angleIn);
     depth += prof.construct.angleShort;
   }
-  const tx = targetX(dir, C.x, margin, s);
+  let tx = targetX(dir, C.x, margin, s);
   const tz = zo * (COURT.halfLength - depth);
+  // (the first shots of a rally against a person who plays with help, profiles.js OPENING: its line passes you at
+  // most `room` m to a side, wherever you stand now)
+  if (s.room > 0 && kind !== 'pass' && kind !== 'lob' && kind !== 'drop') {
+    const f = Math.max(0.6, Math.min(1, (tz - C.z) / (s.opp.z - C.z)));
+    const xo = C.x + (s.opp.x - C.x) * f;
+    tx = Math.max(xo - s.room * f, Math.min(xo + s.room * f, tx));
+    const lim = HALF - Math.min(margin, 1);
+    tx = Math.max(-lim, Math.min(lim, tx));
+  }
   intent.target.set(tx, 0, tz);
   intent.margin = Math.min(HALF - Math.abs(tx), depth);
   if (s.relief > 0) speedK *= 1 - RELIEF.speed * s.relief;
@@ -767,7 +776,7 @@ export function chooseServe(prof, side, serveSide, serveNumber, handed, receiver
   intent.speed = mps(drawPair(rng, sp.speed[type]));
   intent.meanSpeed = mps(sp.speed[type][0]);
   const total = radPerSec(sp.spin[type] * (1 + 0.1 * gauss(rng)));
-  const sh = SERVE_SPIN[type];
+  const sh = (sp.axis && sp.axis[type]) || SERVE_SPIN[type]; // (a level's own kick axis: profiles.js)
   const norm = hypot3(sh[0], sh[1], sh[2]);
   const mirror = handed === 'left' ? -1 : 1;
   intent.topspin = (total * sh[0]) / norm;
@@ -837,7 +846,7 @@ export function* solveServeSteps(intent, from, surface, c) {
     speed *= 0.95;
   }
   // can't serve that hard with that margin: a safe spin serve by clearance
-  const r = yield* solveShotByClearanceSteps({ from, target: intent.target, clearance: Math.max(0.3, intent.minClear), topspin: intent.topspin, sidespin: intent.sidespin, surface }, c);
+  const r = yield* solveShotByClearanceSteps({ from, target: intent.target, clearance: Math.max(0.3, intent.minClear), topspin: intent.topspin, sidespin: intent.sidespin, gyro: intent.gyro, surface }, c);
   if (r) {
     r.fallback = 2;
     return r;

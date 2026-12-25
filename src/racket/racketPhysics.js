@@ -1022,9 +1022,12 @@ const smooth = (a, b, x) => {
 };
 
 // Ball-string COR at a racket-frame point: 0.85 over the middle of the bed,
-// falling to 0.80 toward the frame where the strings are short and stiff.
-export function stringCor(pointLocal) {
-  return RACKET.corString - (RACKET.corString - RACKET.corStringRim) * smooth(0.45, 0.8, bedRadius(pointLocal));
+// falling to 0.80 toward the frame where the strings are short and stiff, and
+// a little with the closing speed along the normal (m/s: RACKET.corStringFade).
+export function stringCor(pointLocal, closing = 0) {
+  const F = RACKET.corStringFade;
+  const fade = closing > F.from ? Math.min(F.max, F.slope * (closing - F.from)) : 0;
+  return RACKET.corString - (RACKET.corString - RACKET.corStringRim) * smooth(0.45, 0.8, bedRadius(pointLocal)) - fade;
 }
 
 // Where on the racket a contact is, and how it feels.
@@ -1124,7 +1127,7 @@ export function resolveImpact({ ballVelocity, ballSpin = null, racketPointVeloci
   let eT;
   let spinKeep = 1;
   if (region === 'sweet' || region === 'strings') {
-    e = stringCor(contact.pointLocal);
+    e = stringCor(contact.pointLocal, -unEff);
     mu = RACKET.stringFriction;
     eT = RACKET.stringTangentialCor;
   } else {

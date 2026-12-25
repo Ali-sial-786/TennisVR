@@ -528,6 +528,17 @@ function fineBody(b, f, c, K, opts) {
   }
   const from = b.vertexCount;
   put(h, headMove && ((t) => headMove(t)));
+  // (blind audit 11: the jaw's underside took all its light from the court: a green or a red beard. Turned
+  // less than half as far down; what the chin keeps from the light is in its colour, people.js headShade)
+  for (let k = 0; k < h.t.length; k++) {
+    const o = (from + k) * 3;
+    if (h.t[k].k === 'hair' || b.nor[o + 1] > -0.1) continue;
+    const y = -0.1 + 0.35 * (b.nor[o + 1] + 0.1);
+    const l = Math.hypot(b.nor[o], y, b.nor[o + 2]) || 1;
+    b.nor[o] /= l;
+    b.nor[o + 1] = y / l;
+    b.nor[o + 2] /= l;
+  }
   // (the venue shader paints the face where aSun is positive: not on hair or a hat)
   if (headMove) for (let k = 0; k < h.t.length; k++) if (h.t[k].k !== 'face') b.sun[from + k] *= -1;
 }

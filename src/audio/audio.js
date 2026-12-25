@@ -55,10 +55,10 @@
 //   umpire cues -> umpire -> chair panner ─────────(+ room)────────┤
 //   room: ConvolverNode (1.3 s stadium IR) ────────────────────────┤
 //   master (volume) -> limiter (compressor, makeup compensated) -> ceiling
-//   (soft clip, never above -1.7 dBFS) -> destination
+//   (soft clip, never above -2.2 dBFS) -> destination
 // Effects, crowd and umpire each have a level (the Sound mix settings).
 //
-// The umpire (9 of 10 pass) is a recorded one on the arena's loudspeakers: umpire.ogg, 350 KB, fetched and decoded a
+// The umpire (9 of 10 pass) is a recorded one on the arena's loudspeakers: umpire.ogg, 380 KB, fetched and decoded a
 // moment after you start (_loadVoice), each call's parts played in a row (umpireClips.js); one it does not have, or a
 // call before it is there, goes on as before. The umpire speaks through speechSynthesis (speech.js). A line call is
 // immediate; a score call waits (at most HOLD_MAX) for the crowd's reaction
@@ -120,12 +120,12 @@ const now = () => (typeof performance !== 'undefined' && performance.now ? perfo
 const VOICES = 12; // pooled spatial chains
 export const HRTF_VOICES = 6; // of them HRTF (the ball's sounds); the rest equal-power (steps)
 const REF_DISTANCE = 3; // m: full level inside this
-const ROLLOFF = 0.19; // inverse law: 24 m -> 3 / (3 + 0.19 * 21) = 0.43 (-7 dB; it was 0.6, -14, then 0.25: the far half of a rally was hardly heard)
+const ROLLOFF = 0.22; // inverse law: 24 m -> 3 / (3 + 0.22 * 21) = 0.39 (-8 dB; it was 0.6, -14, then 0.25: the far half of a rally was hardly heard)
 const SLICE_MS = 6; // idle synthesis budget per slice
 const WORKER_WAIT = 15000; // ms without a bank from the synthesis worker before the page makes them itself
 const SOUND_SPEED = 343; // m/s: the far baseline's hit arrives ~70 ms after it is seen
 const VOICE_BUSY = 0.4; // s a pooled voice stays reserved after an event starts
-export const FAR_HIT = 1.25; // the opponent's hits: this much over their distance's level (a rally has two ends)
+export const FAR_HIT = 1.1; // the opponent's hits: this much over their distance's level (a rally has two ends)
 export const STEAL_RAMP = 0.005; // s (round 9 final) a busy ball voice taken for a contact: its sounds ramp out this fast
 // (round 9 final) a stand behind you: this much quieter and duller (none ahead), updated at most hz times a second
 export const STAND_SHADE = Object.freeze({ behindDb: -3, behindHz: 2500, openHz: 20000, hz: 10, tau: 0.08 });
@@ -160,17 +160,17 @@ export const HRTF_LATENCY = 0.006;
 export const OWN_VOICE = Object.freeze({ gain: 1 });
 
 // Bus levels, set from offline renders of scripted scenes with a K-weighted, gated meter (BS.1770) at the
-// default volume, 0.8 (the last audit: a rally was at -35 LUFS, far under what other apps play at):
-//   a rally -24.5 LUFS (was -35), a whole stretch of play with its applause -22.5 (-27), applause -21 (-25), the big
-//   one -17 (-20.5), the murmur -29 (-42), hushed -37 (HUSH.level); own hits rise by 9 dB from 10 to 30 m/s, level from there
-//   (more sfx only flattens them).
-//   True peak at most -1.2 dBTP. The hits and bounces got it from their density (synth.js dense), not the limiter.
-const LEVEL = { sfx: 1.55, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.14, murmur: 0.88, pa: 0.32, paSend: 0.55, ui: 0.8 };
+// default volume, 0.8:
+//   a rally -20 LUFS (it was -35 at one audit, then -24.5), a whole stretch of play with its applause -20.5, applause -21.5,
+//   the big one -16.5, the murmur -25.5 (-29), hushed -33.5 (HUSH.level); own hits rise by 5-6 dB from 10 to 25 m/s, level
+//   from there (more sfx only flattens them). What a rally still lacked came from its room (sfxRoom), not its peaks.
+//   True peak at most -1 dBTP. The hits and bounces got it from their density (synth.js dense), not the limiter.
+const LEVEL = { sfx: 2.1, sfxRoom: 1.95, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.14, murmur: 0.88, pa: 0.32, paSend: 0.55, ui: 0.8 };
 // The recorded umpire's calls: their level, the slaps off the near and the far stand (s later, share;
 // under slapHz), when they load (ms after the start), and how much a call's pace and pitch (rate) and the breath between its
 // parts (gap, s) differ each time: the same score twice is not the same recording twice.
 // In the finished mix (the crowd's murmur under them, the room's share LEVEL.umpireSend: more of it blurs them) they
-// stand at -19 LUFS, and a recogniser hears the 15 whole calls tried right (with more of the room: 9).
+// stand at -18 LUFS, 14 dB over the ducked murmur; a recogniser hears 98 of 100 single calls right in that (more of the room blurs them).
 export const UMPIRE_CLIP = Object.freeze({ gain: 1, slaps: Object.freeze([Object.freeze([0.085, 0.09]), Object.freeze([0.19, 0.05])]), slapHz: 3200, loadAfter: 1500, rate: 0.018, gap: 0.05 });
 // (closing pass) the PA bed under the umpire's calls (paCue): from the roof's
 // speakers over the umpire's side, equal-power (no distance loss), its tail
@@ -209,7 +209,7 @@ export function hitGain(speed, quality = 'sweet', serve = false) {
 export function bounceGain(speed, surface = 'hard') {
   const s = clamp(num(speed, 5) / 10, 0, 1.2);
   const f = surface === 'grass' ? 0.8 : surface === 'clay' ? 0.85 : 1;
-  return 1.6 * (0.08 + 0.62 * Math.pow(s, 1.2)) * f;
+  return 1.45 * (0.08 + 0.62 * Math.pow(s, 1.2)) * f;
 }
 
 // Crowd reaction size and gain for a crowd(kind, level) call.
@@ -585,7 +585,7 @@ export class GameAudio {
     const t = this.ctx.currentTime;
     if (k === 'sfx') {
       this.sfx.gain.setTargetAtTime(LEVEL.sfx * this.mix.sfx, t, 0.03);
-      this.sfxRoom.gain.setTargetAtTime(this.mix.sfx, t, 0.03);
+      this.sfxRoom.gain.setTargetAtTime(LEVEL.sfxRoom * this.mix.sfx, t, 0.03);
     } else if (k === 'crowd') this.crowdBus.gain.setTargetAtTime(LEVEL.crowd * this.mix.crowd, t, 0.03);
     else {
       this.umpire.gain.setTargetAtTime(LEVEL.umpire * this.mix.voice, t, 0.03);
@@ -1507,7 +1507,7 @@ export class GameAudio {
     limiter.knee.value = 0;
     limiter.ratio.value = 20;
     limiter.attack.value = 0.001;
-    limiter.release.value = 0.1;
+    limiter.release.value = 0.05; // (a hit lets the crowd back at once)
     // Chromium's compressor adds automatic makeup gain ((1/out@0dBFS)^0.6,
     // +1.7 dB for these settings); take it back out so small signals pass at unity
     const makeup = c.createGain();
@@ -1528,7 +1528,7 @@ export class GameAudio {
     this.roomIn.connect(this.convolver).connect(this.master);
     // the effects' sends to the room follow the effects level
     this.sfxRoom = c.createGain();
-    this.sfxRoom.gain.value = this.mix.sfx;
+    this.sfxRoom.gain.value = LEVEL.sfxRoom * this.mix.sfx;
     this.sfxRoom.connect(this.roomIn);
 
     // HRTF where the browser has it (Chromium: one 256-point FFT convolution
@@ -1969,12 +1969,12 @@ export class GameAudio {
 }
 
 // Soft ceiling for the WaveShaper: unity up to 0.5 (-6 dBFS), then a tanh
-// knee toward 0.82 (-1.7 dBFS: between the samples a peak goes ~0.5 dB higher) that it never reaches;
+// knee toward 0.78 (-2.2 dBFS: between the samples a peak goes ~0.8 dB higher) that it never reaches;
 // input beyond +-1 is held at the curve's ends, so the output cannot clip.
 export function ceilingCurve(n = 4096) {
   const curve = new Float32Array(n);
   const k = 0.5;
-  const top = 0.82;
+  const top = 0.78;
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1;
     const a = Math.abs(x);

@@ -296,10 +296,11 @@ const NIGHT_DOWN = Object.freeze([0, 1, 0]);
 // (bodyShadowAlpha) for a sun shadow, which a stretched blob only suggested:
 // the feet's dark contact, the legs, the torso, the head at the far end,
 // softer the farther from the feet (the penumbra). (Venue pass 5) And a fifth,
-// 64 x 128: a limb's soft bar, for the arms. The atlas is 256 x 128.
-export const SHADOW_ATLAS = Object.freeze({ size: 256, height: 128, racket: Object.freeze([0, 0, 64, 128]), blob: Object.freeze([64, 0, 64, 64]), cross: Object.freeze([64, 64, 64, 64]), body: Object.freeze([128, 0, 64, 128]), limb: Object.freeze([192, 0, 64, 128]) });
-const REGIONS = [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross, SHADOW_ATLAS.body, SHADOW_ATLAS.limb];
-export const REGION = Object.freeze({ racket: 0, blob: 1, cross: 2, body: 3, limb: 4 });
+// 64 x 128: a limb's soft bar, for the arms. (Perf pass 7) And a sixth, 64 x 64: the ball's, which was a mesh, a
+// texture and a draw per eye of its own. The atlas is 320 x 128.
+export const SHADOW_ATLAS = Object.freeze({ size: 320, height: 128, racket: Object.freeze([0, 0, 64, 128]), blob: Object.freeze([64, 0, 64, 64]), cross: Object.freeze([64, 64, 64, 64]), body: Object.freeze([128, 0, 64, 128]), limb: Object.freeze([192, 0, 64, 128]), ball: Object.freeze([256, 0, 64, 64]) });
+const REGIONS = [SHADOW_ATLAS.racket, SHADOW_ATLAS.blob, SHADOW_ATLAS.cross, SHADOW_ATLAS.body, SHADOW_ATLAS.limb, SHADOW_ATLAS.ball];
+export const REGION = Object.freeze({ racket: 0, blob: 1, cross: 2, body: 3, limb: 4, ball: 5 });
 // the silhouette's feet and the top of its head in the region (texture v, the
 // head's end at 0, clear margins past both), the width it is drawn across (m,
 // of a 1.75 m body) and the stretch (length / width) above which a blob is
@@ -382,6 +383,18 @@ export function limbShadowAlpha() {
   }
   return data;
 }
+// The ball's shadow (REGION.ball): dark to a third of its radius, then falling evenly to nothing at its edge.
+export function ballShadowAlpha(n = 64) {
+  const data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const r = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) / (n / 2);
+      const a = r < 0.35 ? 1 - (0.2 * r) / 0.35 : Math.max(0, (0.8 * (1 - r)) / 0.65);
+      data[(y * n + x) * 4 + 3] = Math.round(255 * a);
+    }
+  }
+  return data;
+}
 // unit quads: the blob's plane is the court's (x, z), the racket's its own (x, y); corners in PlaneGeometry's order
 const QUAD_XZ = new Float64Array([-0.5, 0, -0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, 0.5, 0, 0.5]);
 const QUAD_XY = new Float64Array([-0.5, 0.5, 0, 0.5, 0.5, 0, -0.5, -0.5, 0, 0.5, -0.5, 0]);
@@ -400,6 +413,7 @@ export function shadowAtlas(blob) {
   };
   put(bodyShadowAlpha(), BW, BH, SHADOW_ATLAS.body);
   put(limbShadowAlpha(), BW, BH, SHADOW_ATLAS.limb);
+  put(ballShadowAlpha(), 64, 64, SHADOW_ATLAS.ball);
   put(racketShadowAlpha(), RW, RH, SHADOW_ATLAS.racket);
   put(blob.image.data, blob.image.width, blob.image.height, SHADOW_ATLAS.blob);
   const cross = crossShadowTexture();
@@ -450,9 +464,10 @@ export class KidShadows {
 }
 
 export class ShadowQuads {
-  // blob: the bodies' blob texture; n: quads
+  // blob: the bodies' blob texture; n: the players' and the kids' quads; one more is the ball's (setBall), on top
   constructor(blob, n = 3) {
-    this.n = n;
+    this.ball = n;
+    this.n = n += 1;
     const g = new THREE.BufferGeometry();
     this.pos = new Float32Array(n * 12);
     this.uv = new Float32Array(n * 8);
@@ -595,6 +610,15 @@ export class ShadowQuads {
   setFromRacket(q, rs) {
     this._a[0] = rs.visible ? rs.material.opacity : 0;
     this._set(q, rs.matrix.elements, QUAD_XY, REGION.racket);
+  }
+
+  // The ball's shadow as ballView.js placed it (a mesh that is not in the scene). The ball is placed after the
+  // players (presenter.js update), so this commits on its own; the frame still uploads once.
+  setBall(sh) {
+    this._a[0] = sh.visible ? sh.material.opacity : 0;
+    if (sh.visible) sh.updateMatrix();
+    this._set(this.ball, sh.matrix.elements, QUAD_XZ, REGION.ball);
+    this.commit();
   }
 
   hide(q) {

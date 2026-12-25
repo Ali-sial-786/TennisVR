@@ -23,7 +23,7 @@ import { CREASE, creaseTexture } from './shirtCreases.js';
 // The rim is the surface's own colour in that light, not a white line round it (tint: the
 // floor every surface gets, and the share of the square root of its albedo): on dark skin and
 // dark cloth the same white light was a pale outline on knees, shins and hems.
-export const RIM = Object.freeze({ gain: 0.5, power: 3, night: 1.45, golden: Object.freeze([2.6, 0.9, -0.35]), below: 0.55, tint: Object.freeze([0.05, 0.85]) });
+export const RIM = Object.freeze({ gain: 0.8, power: 3, night: 1.45, golden: Object.freeze([2.6, 0.9, -0.35]), below: 0.55, tint: Object.freeze([0.05, 0.85]) });
 // Under the floodlights the players take this much more of the direct light
 // than the court does (venue pass 5: a show court's banks are aimed at them;
 // at the court's own level a red shirt fell from 222 by day to 109).
@@ -105,7 +105,7 @@ export const RIM_GLSL = /* glsl */ `
 //   a catchlight that reads at 5 m even with the face in shadow.
 //   On skin the light starts as a hyperbola (within `soft` of N.L = 0), not
 //   at saturate()'s corner, which drew the terminator as an edge.
-export const SKIN = Object.freeze({ wrap: 0.6, soft: 0.22, warm: Object.freeze([1.0, 0.45, 0.3]), sheen: 0.45, glint: 1.4 });
+export const SKIN = Object.freeze({ wrap: 0.6, soft: 0.22, warm: Object.freeze([1.0, 0.45, 0.3]), sheen: 0.62, glint: 1.4 });
 const SKIN_VERT_PARS = /* glsl */ `
 attribute vec4 aTvr;
 varying vec4 vTvr;

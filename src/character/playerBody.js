@@ -382,6 +382,7 @@ export class PlayerBody {
     // inputs, played on by the body alone
     this.relT = -1;
     this.hipLag = new Float64Array(5); // easeHips
+    this.kneeUp = new Float64Array(1); // m the hips are held up by a knee near the court
     this.fixP = 0; // the reach fix-up's lean now (reachFixup)
     this.fixB = 0;
     this.relAng = new Float64Array(1); // gripRound's angle last frame (9: none)
@@ -787,9 +788,24 @@ export class PlayerBody {
         q = (-L.tau - 0.5) / 0.2;
         q = q < 0 ? 0 : q > 1 ? 1 : q;
       }
-      const w = B.pushW * q * (1 - this.brakeW);
+      // (nor deeper out of a low ball's knee bend: a knee came to the court)
+      let low = (this.out.pelvis.y - 0.68) / 0.12;
+      low = low < 0 ? 0 : low > 1 ? 1 : low;
+      const w = B.pushW * q * (1 - this.brakeW) * low;
       this.out.pelvis.y -= PUSH.dip * w;
       this.out.pelvis.x -= PUSH.shift * w * B.pushX * (B.pushT >= 0 && B.pushT < PUSH.hold ? 1 - B.pushT / PUSH.hold : 0);
+    }
+    {
+      // (a knee about to touch the court: the hips stay up a little)
+      const K = this.solver.knees;
+      let u = 0.31 - (K[0].y < K[1].y ? K[0].y : K[1].y);
+      u = u < 0 || !this.strokeOn ? 0 : u > 0.08 ? 0.08 : u;
+      // (not round the hit: the reach is worked out with the hips where they are)
+      let q = L.def ? (L.tau < 0 ? (-L.tau - 0.05) / 0.09 : (L.tau - 0.06) / 0.1) : 0;
+      q = q < 0 || !L.def || L.def.isJump ? 0 : q > 1 ? 1 : q;
+      const B2 = this.kneeUp;
+      B2[0] += (0.9 * u * (1 - this.slideW) - B2[0]) * (1 - Math.exp(-14 * dt));
+      this.out.pelvis.y += B2[0] * q;
     }
     // --- the take-back at a human pace (polish pass 2: see PURSUE)
     this.pursueRacket(s);

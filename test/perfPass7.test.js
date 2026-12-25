@@ -236,3 +236,49 @@ test('what does not move: the hidden is left out until it shows, and then all of
   scene.updateMatrixWorld();
   assert.deepEqual([...mesh.matrixWorld.elements.slice(12, 15)], [5, 2.5, 3]);
 });
+
+test('the ball\'s shadow is a quad of the players\' shadow mesh: the place, the size and the strength of its own mesh; the streak not for one step', async () => {
+  installFakeDom();
+  const THREE = await import('three');
+  const { BallView } = await import('../src/world/ballView.js');
+  const { ShadowQuads, SHADOW_ATLAS, shadowAtlas } = await import('../src/world/playerShadow.js');
+  const { buildShadow } = await import('../src/character/bodyMesh.js');
+  const scene = new THREE.Scene();
+  const alone = new BallView(scene);
+  const v = new BallView(scene);
+  const blob = buildShadow().material.map;
+  const Q = new ShadowQuads(blob, 2);
+  v.joinShadows(Q);
+  const drawn = [];
+  v.group.traverse((o) => drawn.push(o.name));
+  assert.ok(!drawn.includes('ball-shadow'));
+  const p = new THREE.Vector3(1, 1.2, 3);
+  const w = new THREE.Vector3();
+  for (const b of [alone, v]) b.update(p, null, 1 / 72, true);
+  assert.equal(Q.mesh.visible, true);
+  alone.shadow.updateMatrixWorld(true);
+  const at = alone.shadow.geometry.attributes.position;
+  for (let k = 0; k < 4; k++) {
+    w.fromBufferAttribute(at, k).applyMatrix4(alone.shadow.matrixWorld);
+    for (const [i, c] of [w.x, w.y, w.z].entries()) assert.ok(Math.abs(Q.pos[Q.ball * 12 + k * 3 + i] - c) < 1e-6, `corner ${k}`);
+  }
+  assert.ok(Math.abs(Q.alpha[Q.ball] - alone.shadow.material.opacity) < 1e-6);
+  const A = shadowAtlas(blob).image;
+  const [x0, y0] = SHADOW_ATLAS.ball;
+  assert.ok(A.data[((y0 + 32) * A.width + x0 + 32) * 4 + 3] > 245 && A.data[(y0 * A.width + x0 + 32) * 4 + 3] < 8, 'dark in the middle, clear at the edge');
+  v.update(null, null, 1 / 72, false);
+  assert.equal(Q.mesh.visible, false, 'no ball, no shadow');
+  // put into a hand 0.6 m away: no streak; in flight at 30 m/s: one
+  v.update(p, null, 1 / 72, true);
+  v.update(p, null, 1 / 72, true);
+  p.y += 0.6;
+  for (let i = 0; i < 4; i++) {
+    v.update(p, null, 1 / 72, true);
+    assert.equal(v.streak.visible, false);
+  }
+  for (let i = 0; i < 4; i++) {
+    p.z -= 30 / 72;
+    v.update(p, null, 1 / 72, true);
+  }
+  assert.equal(v.streak.visible, true);
+});

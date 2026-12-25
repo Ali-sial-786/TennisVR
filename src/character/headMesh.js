@@ -179,7 +179,7 @@ export const EYE = Object.freeze({ x: 0.032, y: 0.1, socket: 0.0085, r: 0.0145, 
 // there every few-mm dip of the relief crossed the terminator: hard-edged
 // dark patches on the cheeks, the chin and beside the nose (polish pass 2,
 // second review). The features that should read keep more.
-export const FACE_RELIEF = Object.freeze({ skin: 0.16, nose: 0.55, mouth: 0.6, brow: 0.32 });
+export const FACE_RELIEF = Object.freeze({ skin: 0.16, nose: 0.74, mouth: 0.8, brow: 0.4 });
 // the egg's outward normal at p (head frame)
 function eggNormal(p, out) {
   return out.set(p.x / (0.078 * 0.078), (p.y - 0.085) / (0.125 * 0.125), (p.z - 0.004) / (0.104 * 0.104)).normalize();
@@ -236,8 +236,11 @@ function relief(x, y, parts = null) {
   dz += 0.0008 * bell((ax - 0.004) / 0.003) * bell((y - 0.042) / 0.005);
   if (parts) {
     parts.socket = sock / EYE.socket;
-    parts.lips = Math.min(1, (upper + lower) / 0.0025) * bell(ax / (0.024 * FACE.mouth));
-    parts.line = line / 0.0026;
+    // (painted to the corners at full strength, then gone: faded out from the middle the mouth was a pout)
+    const wide = smoothstep(0.029 * FACE.mouth, 0.0205 * FACE.mouth, ax);
+    const lip = Math.max(bell((y - 0.0358) / 0.0052) * (1 - 0.75 * smoothstep(0.004, 0.02, ax)), bell((y - 0.0248) / 0.006) * (1 - 0.85 * smoothstep(0.004, 0.019, ax)));
+    parts.lips = Math.min(1, 1.15 * lip) * wide;
+    parts.line = bell((y - 0.0305) / 0.003) * wide;
     parts.brow = brow / (0.0048 * FACE.ridge);
   }
   return dz;
@@ -362,12 +365,17 @@ export function lookFor(colorsIn = {}) {
 // The cuts that hang (a bob to the jaw, a player's long hair to the collar): how far down (y), from the
 // temples back; the front's hairline is everybody's.
 const HANGS = Object.freeze({ bob: 0.006, shag: 0.022 });
+// (blind audit 11: long hair hung as two slabs) one lock ends higher than the next
+const tuft = (a) => {
+  const s = Math.sin(Math.round(a * 12.7) * 41.7 + 2.3) * 9631.7;
+  return s - Math.floor(s);
+};
 function hairEnd(style, a) {
   const y = hairline(a);
   const L = HANGS[style];
   if (L === undefined) return y;
   const d = (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * 180) / Math.PI;
-  const low = L + (style === 'shag' ? 0.007 * Math.sin(a * 13) + 0.012 * smoothstep(150, 95, d) : 0.004 * Math.sin(a * 17));
+  const low = L + (style === 'shag' ? 0.007 * Math.sin(a * 13) + 0.012 * smoothstep(150, 95, d) + 0.02 * tuft(a) : 0.004 * Math.sin(a * 17) + 0.011 * tuft(a));
   return y + (Math.min(y, low) - y) * smoothstep(64, 73, d);
 }
 
@@ -446,9 +454,11 @@ export function head(B, colors) {
   });
 
   // --- the head surface
-  const lips = skin.clone().lerp(new THREE.Color(colors.build.woman ? 0xa83038 : 0x923431), 0.64).multiplyScalar(colors.build.woman ? 0.86 : 0.78);
+  const lips = skin.clone().lerp(new THREE.Color(colors.build.woman ? 0xa83038 : 0x923431), colors.build.woman ? 0.6 : 0.42).multiplyScalar(colors.build.woman ? 0.88 : 0.82);
   const socketCol = skin.clone().lerp(new THREE.Color(0x3a221c), 0.55).multiplyScalar(0.6);
-  const peakShade = 0.17 + 0.13 * Math.min(1, (skin.r + skin.g + skin.b) / 1.1); // (a dark skin's eyes stay readable under a peak)
+  // (a dark skin's eyes stay readable under a peak; blind audit 11: there it is no darker than the cheeks at all)
+  const fair = Math.min(1, (skin.r + skin.g + skin.b) / 1.1);
+  const peakShade = 0.02 + 0.26 * fair;
   // (of the skin's own colour, redder: mixed toward one fixed red it was a blotch on dark skins)
   const flush = (k1) => new THREE.Color(skin.r * (1 + 0.1 * k1), skin.g * (1 - 0.2 * k1), skin.b * (1 - 0.18 * k1));
   const blush = flush(0.5);
@@ -489,11 +499,12 @@ export function head(B, colors) {
       // the cheekbones, under the lip and the sides in shade; the brow, the bones and the nose's ridge lighter
       {
         const hollow = 0.55 + 0.45 * Math.max(-1, 1 - FACE.full);
-        let f = 1 - 0.2 * bell((ax - 0.0145 * FACE.noseW) / 0.0075) * smoothstep(0.05, 0.058, y) * smoothstep(0.104, 0.088, y);
+        let f = 1 - 0.3 * bell((ax - 0.0145 * FACE.noseW) / 0.0062) * smoothstep(0.05, 0.058, y) * smoothstep(0.104, 0.088, y);
         f -= 0.24 * hollow * bell((ax - 0.05) / 0.021) * bell((y - 0.049) / 0.021);
         f -= 0.22 * bell((y - 0.0135) / 0.006) * bell(ax / 0.02);
         f -= 0.16 * smoothstep(0.55, 0.05, Math.cos(a)) * smoothstep(-0.35, 0, Math.cos(a));
-        f += 0.09 * FACE.cheek * bell((ax - 0.046) / 0.02) * bell((y - 0.079) / 0.013) + 0.07 * bell(ax / 0.03) * bell((y - 0.142) / 0.03) + 0.1 * smoothstep(0.004, 0.012, parts.nose || 0) * bell(ax / 0.008) + 0.06 * bell(ax / 0.016) * bell((y + 0.004) / 0.012);
+        f += 0.09 * FACE.cheek * bell((ax - 0.046) / 0.02) * bell((y - 0.079) / 0.013) + 0.07 * bell(ax / 0.03) * bell((y - 0.142) / 0.03) + 0.2 * smoothstep(0.004, 0.012, parts.nose || 0) * bell(ax / 0.0075) + 0.12 * bell((y - 0.0245) / 0.004) * bell(ax / 0.014) + 0.06 * bell(ax / 0.016) * bell((y + 0.004) / 0.012);
+        if (f > 1) f = 1 + (f - 1) * (2.4 - 1.4 * fair); // (a dark skin shows its bones by the light on them, not by the shade between)
         // the years: from the nose to the mouth's corners, under the eyes, across the brow
         const g = FACE.age;
         f -= (0.08 + 0.26 * g) * (colors.build.woman ? 0.55 : 1) * bell((ax - 0.0165 - (0.052 - y) * 0.52) / 0.0065) * smoothstep(0.018, 0.03, y) * smoothstep(0.06, 0.05, y);
@@ -501,7 +512,7 @@ export function head(B, colors) {
         f -= 0.22 * smoothstep(0.35, 1, g) * bell(ax / 0.045) * (bell((y - 0.133) / 0.005) + bell((y - 0.151) / 0.006));
         c.multiplyScalar(1 + (f - 1) * front + (front < 1 ? (f - 1) * (1 - front) * 0.6 : 0));
       }
-      if (parts.lips) c.lerp(lips, Math.min(1, parts.lips) * 0.95 * front);
+      if (parts.lips) c.lerp(lips, smoothstep(0.12, 0.62, parts.lips) * 0.92 * front);
       // a beard with a shape: out from the skin, in the hair's colour
       const bd = beardAt(look.beardCut, ax, y, a);
       if (bd > 0) {
@@ -513,14 +524,14 @@ export function head(B, colors) {
       }
       // sockets, nostrils, the mouth line: darker (occlusion in the colour)
       if (parts.socket) c.lerp(socketCol, Math.pow(parts.socket, 1.3) * 0.5 * front);
-      if (parts.nostril) c.multiplyScalar(1 - 0.45 * parts.nostril * front);
-      if (parts.line) c.multiplyScalar(1 - 0.85 * parts.line * front);
+      if (parts.nostril) c.multiplyScalar(1 - 0.72 * parts.nostril * front);
+      if (parts.line) c.multiplyScalar(1 - 0.92 * parts.line * front);
       if (FACE.gape && Math.abs(y - 0.031) < 0.003) {
         const u = front * bell(ax / (0.027 * FACE.mouth));
         c.lerp(y > 0.032 && FACE.teeth ? teeth : mouthCol, Math.min(1, 1.7 * u) * (y < 0.03 ? 0 : 1));
       }
       // under the nose, the jaw's underside, the back of the jaw
-      c.multiplyScalar(1 - 0.12 * bell(ax / 0.014) * bell((y - 0.045) / 0.004) * front);
+      c.multiplyScalar(1 - 0.32 * bell(ax / 0.015) * bell((y - 0.0455) / 0.0042) * front);
       // the headwear's shade on the brow and the eyes (a peak's reaches the cheekbones)
       if (look.headwear === 'cap' || look.headwear === 'visor') c.multiplyScalar(1 - peakShade * smoothstep(0.078, 0.122, y) * smoothstep(-0.1, 0.45, Math.cos(a)));
       // scalp under the hair
@@ -656,7 +667,7 @@ export function head(B, colors) {
         const d = 0.0006 + hairDepth(style, y, a) * (0.9 + 0.2 * lock(i)) * (hangs && yh > y ? Math.min(1, j) : smoothstep(0, style === 'afro' ? 0.03 : 0.012, y - y0)) * under;
         p.addScaledVector(n, d);
         // strands: a little variation, darker at the roots of the edge
-        const strand = 1 + 0.34 * (lock(i) - 0.5) + 0.08 * Math.sin(a * 23 + y * 310) * Math.cos(a * 7 - y * 190);
+        const strand = 1 + (hangs ? 0.62 : 0.34) * (lock(i) - 0.5) + 0.08 * Math.sin(a * 23 + y * 310) * Math.cos(a * 7 - y * 190);
         hairCol.copy(hair).multiplyScalar(strand * (0.82 + 0.18 * smoothstep(0, 0.02, y - y0)));
         if (j < 2 && !(hangs && yh > y)) hairCol.lerp(skin, j ? 0.1 : 0.42);
         else if (hangs) hairCol.multiplyScalar(0.72 + 0.28 * smoothstep(0, 0.09, y)); // (the ends in the head's shade) // (thin at the very edge)
@@ -786,6 +797,27 @@ function eye(B, sx, colors, k) {
     { poles: [true, false] },
   );
   orientOutward(B, i0, C);
+  // the catchlight (blind audit 11: "an eye glint"): a window of sky on the iris' upper edge, on the side the
+  // face is turned from; geometry, so it is there in the shade and at night as well
+  {
+    const g0 = B.count;
+    const lit = new THREE.Color(0xf4f6fa);
+    for (const [gx, gy] of [[-0.0013, -0.001], [0.0011, -0.0014], [0.0014, 0.001], [-0.001, 0.0013]]) {
+      onBall(-0.0021 + sx * 0.0004 + gx, 0.0022 + gy, E.r + 0.0009, p);
+      B.vertex(p, lit, [H], [1]);
+      n.copy(p).sub(C).normalize();
+      B.nrm[(B.count - 1) * 3] = n.x;
+      B.nrm[(B.count - 1) * 3 + 1] = n.y;
+      B.nrm[(B.count - 1) * 3 + 2] = n.z;
+    }
+    if (sx > 0) {
+      B.tri(g0, g0 + 1, g0 + 2);
+      B.tri(g0, g0 + 2, g0 + 3);
+    } else {
+      B.tri(g0, g0 + 2, g0 + 1);
+      B.tri(g0, g0 + 3, g0 + 2);
+    }
+  }
   // lids
   const lidCol = skin.clone().lerp(new THREE.Color(0x6a3a2c), 0.14).multiplyScalar(0.92);
   const crease = skin.clone().lerp(new THREE.Color(0x4a2a20), 0.3).multiplyScalar(0.78);

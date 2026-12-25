@@ -771,7 +771,7 @@ export const EASY_OPPONENT = Object.freeze({ club: easyEdit(EASY_LADDER.club), p
 // (9 of 10 pass) The same against a person on Assisted, where the capped blink is the contest for a good player (he
 // won 96 points of 96 against Club while it carried him to everything): only what a weaker player lost by it is given back.
 export const ASSISTED_LADDER = Object.freeze({
-  club: Object.freeze({ err: 1.1, mishit: 1, speed: 0.97, deep: 0, away: 0, angle: 0, wide: 0.2, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.2 }),
+  club: Object.freeze({ err: 1.02, mishit: 1, speed: 0.98, deep: 0, away: 0, angle: 0, wide: 0.2, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.2 }),
   pro: Object.freeze({ err: 1.45, mishit: 1, speed: 0.92, deep: 0, away: -0.1, angle: 0, wide: 0.7, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.3 }),
   legend: Object.freeze({ err: 1.45, mishit: 1, speed: 0.88, deep: 0, away: -0.1, angle: 0, wide: 0.5, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.3 }),
 });
@@ -798,8 +798,8 @@ export const OPENING = Object.freeze({
     legend: Object.freeze({ hits: 4, room: 1.2, ease: 0.3, err: 0.8, serve: 0.84 }),
   }),
   full: Object.freeze({
-    club: Object.freeze({ hits: 4, room: 1.3, ease: 0.3, err: 0.8, serve: 0.8 }),
-    pro: Object.freeze({ hits: 4, room: 1.2, ease: 0.3, err: 0.8, serve: 0.8 }),
+    club: Object.freeze({ hits: 4, room: 1.1, ease: 0.3, err: 0.8, serve: 0.72 }),
+    pro: Object.freeze({ hits: 4, room: 1.3, ease: 0.2, err: 0.7, serve: 0.84 }),
     legend: Object.freeze({ hits: 4, room: 1.2, ease: 0.2, err: 0.75, serve: 0.8 }),
   }),
   light: Object.freeze({

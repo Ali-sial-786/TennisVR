@@ -84,6 +84,10 @@ export const GOLDEN_GRADE = Object.freeze({
 // ... and what the painted lines make of it: the sky's light on them held to this white (luminance 1).
 export const GOLDEN_LINE = Object.freeze({ color: Object.freeze([1.09, 0.99, 0.84]), amount: 0.85 });
 
+// By day, the share of the sun's light on the ground (r, g, b) that comes from the open sky instead: what the
+// stands' shade keeps.
+export const DAY_SHADE = Object.freeze({ hard: [0, 0.01, 0.02], clay: [0.03, 0.085, 0.2], grass: [0, 0.01, 0.03] });
+
 export const NIGHT = Object.freeze({ runOff: 0.44, ease: Object.freeze([0.1, 1.4]), windscreen: 0.95, exp: 90 });
 
 // The grain fades out between GRAIN_FAR and twice that of its texels to a pixel (standing: about 4 to 5.5 m
@@ -93,6 +97,7 @@ const GRAIN_FAR_LIGHT = 2.5;
 const GRAIN_GLINT = 3;
 // how much more of the sun's satin sheen at a level view (x the wear's square, 0.1-0.5) on the hard court
 const LOW_SHEEN = 14;
+const SPARKLE = [0.12, 0.3]; // of the gloss, everywhere in the sun: underfoot, and more at a level view
 
 // The ground is drawn by its own short shaders (perf pass, docs/dev/reports/perf.md "The court"): it is
 // half of the view, all of it at your feet. What does not change from pixel to pixel is not worked out
@@ -133,6 +138,7 @@ uniform vec3 uSheen; // strength, shininess, opposition
 uniform vec3 uSunCol; // the sun's diffuse irradiance factor (colour x intensity / pi)
 uniform vec3 uGoldSun; // GOLDEN_GRADE
 uniform vec3 uGoldSky;
+uniform vec3 uDayShade; // DAY_SHADE
 ${TOD_GLSL}
 // Blinn-Phong with Schlick's Fresnel (F0 0.04), 1 at a grazing 80 degrees:
 // a court seen from high up reflects little, seen from a player's eye a lot
@@ -183,7 +189,8 @@ void main() {
     // (fourth audit) as acrylic does, more of the sun the lower you look along it, unevenly where it is worn
     vLow.y = ${LOW_SHEEN.toFixed(1)} * pow(1.0 - V.y, 4.0);
     // the acrylic's gloss, polished a little where the players' soles have worn it
-    vSpec.z = pow(nh, 48.0) * uLook.z * (1.0 + 0.6 * vLow.x);
+    // (blind audit 11: "light lacks sparkle") and round it the sand's own glitter, stronger the lower you look
+    vSpec.z = (pow(nh, 48.0) * (1.0 + 0.6 * vLow.x) + ${SPARKLE[0].toFixed(2)} + ${SPARKLE[1].toFixed(2)} * pow(1.0 - V.y, 3.0)) * uLook.z;
   }
 #endif
   vec3 up = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
@@ -195,6 +202,11 @@ void main() {
 #if NUM_HEMI_LIGHTS > 0
   vSkyIrr += getHemisphereLightIrradiance(hemisphereLights[0], up) * RECIPROCAL_PI;
 #endif
+  // (blind audit 11: clay's shade was brown and dull) by day the open sky takes over a part of the sun's light, bluer:
+  // the sunlit court keeps its colour, the shade gets lighter and cooler
+  vec3 open = vSunIrr * uDayShade * ((1.0 - uTod.x) * (1.0 - uTod.y));
+  vSunIrr -= open;
+  vSkyIrr += open;
   const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
   // the open sky above the court fills it at golden hour (GOLDEN_FILL): in the stand's long shadow, so the ball and
   // the lines stay readable there, and in the sun as well, which keeps the paint's own colour under it
@@ -303,7 +315,8 @@ void main() {
     mediump float cov = max(on.x * on.y, on.z * on.w);
     if (cov > 0.0) {
       // (worn a little through where the players stand, and torn by the grit)
-      mediump float dust = uLook.y * clamp(wear * 2.24 + grain - 0.52, 0.0, 1.0) + vLow.x * vLow.x * clamp(0.16 + grain * 2.6, 0.0, 0.7);
+      // (blind audit 11: speckles of whole grains, a mosaic: the dust lies over the line, the grain only thins it)
+      mediump float dust = (uLook.y * clamp(wear * 2.0 - 0.42, 0.0, 1.0) + vLow.x * vLow.x * 0.2) * (1.0 + grain * 1.9);
       col = mix(col, mix(uLineColor, col * 1.5, dust), cov);
       sunIrr = mix(sunIrr, vSunLine, cov);
       skyIrr = mix(skyIrr, vSkyLine, cov);
@@ -599,13 +612,24 @@ function paintClay(g, s, rng) {
   g.restore();
 }
 
+const MOWN = Object.freeze({ soft: 0.12, steps: 5, wander: 0.025 });
 function paintGrass(g, s, rng) {
   fillCourt(g, s);
   // mown stripes across the court (parallel to the net), aligned on the net
   const stripe = COURT.halfLength / 12;
+  // (blind audit 11: their edge was cut with a knife) laid in strips a hand wide, each edge fading over MOWN.soft
+  // m and wandering a few centimetres, as wheels do: `soft` is worked in steps of about two texels
+  const pw = (2 * W) / g.canvas.width;
+  const strip = 12 * pw;
   for (let i = -20; i < 20; i++) {
-    g.fillStyle = i % 2 === 0 ? 'rgba(255,255,230,0.075)' : 'rgba(0,20,0,0.06)';
-    g.fillRect(-W, i * stripe, 2 * W, stripe);
+    for (let x = -W, n = 0; x < W; x += strip, n++) {
+      const at = (j) => j * stripe + MOWN.wander * (0.6 * Math.sin(x * 0.9 + j * 4.1) + 0.4 * Math.sin(x * 2.7 + j * 1.7));
+      for (let q = 0; q < MOWN.steps; q++) {
+        const o = MOWN.soft * ((q + 0.5) / MOWN.steps - 0.5);
+        g.fillStyle = i % 2 === 0 ? `rgba(255,255,230,${0.075 / MOWN.steps})` : `rgba(0,20,0,${0.06 / MOWN.steps})`;
+        g.fillRect(x, at(i) + o, strip, at(i + 1) - at(i));
+      }
+    }
   }
   tonal(g, rng, 90, 0.6, 3, 0.035);
   // a gently worn centre lane and the T, where serve-volleyers land
@@ -1348,6 +1372,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
     uNightSpec: { value: 0 },
     uGoldSun: { value: new THREE.Vector3(1, 1, 1) },
     uGoldSky: { value: new THREE.Vector3(1, 1, 1) },
+    uDayShade: { value: new THREE.Vector3(0, 0, 0) },
     // the time of day's session uniforms (world.js shares one set; timeOfDay.js TOD_GLSL)
     uTod: tod ? tod.uTod : { value: new THREE.Vector4(0, 0, 1, 1) },
     uTodPlane: tod ? tod.uTodPlane : { value: new THREE.Vector4(0, 0, 0, 0) },
@@ -1408,6 +1433,7 @@ export function createCourt({ surface = 'hard', quality = 'high', casters = [], 
     uniforms.uNightSpec.value = look.nightSpec;
     uniforms.uGoldSun.value.fromArray(GOLDEN_GRADE[id].sun);
     uniforms.uGoldSky.value.fromArray(GOLDEN_GRADE[id].sky);
+    uniforms.uDayShade.value.fromArray(DAY_SHADE[id]);
   }
   setSurface(surface);
   // the time of day: the sun's (or the key light's) direction and colour for

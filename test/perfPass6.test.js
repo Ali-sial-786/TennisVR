@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { installFakeDom } from './helpers/fakeDom.js';
 import { ViewZones } from '../src/world/zones.js';
 import { MeshBuilder, splitOff, setTail } from '../src/world/builder.js';
-import { createCrowd, crowdZone, playDist, CROWD_TRIS, NEAR_TRIS, END_DIST } from '../src/world/crowd.js';
+import { createCrowd, crowdZone, playDist, CROWD_TRIS, END_DIST } from '../src/world/crowd.js';
 import { createStadium } from '../src/world/stadium.js';
 import { PlayerBody } from '../src/character/playerBody.js';
 import { addFarDetail, pickDetail, coarseIndex, FAR_DETAIL } from '../src/app/farDetail.js';
@@ -91,7 +91,7 @@ test('the crowd\'s levels: everyone in exactly one draw at each; the far end lit
   assert.equal(tri(a.on.find((m) => m.name === 'crowd-end')), CROWD_TRIS.end);
   assert.equal(tri(c.on.find((m) => m.name === 'crowd-light')), CROWD_TRIS.side);
   // (before: 904 at 76 and 70 at 588, whichever way you looked)
-  const before = 904 * 76 + 70 * NEAR_TRIS;
+  const before = 904 * 76 + 70 * 576; // (the near figure as it was then: NEAR_TRIS is smaller now)
   assert.ok(a.tris < 0.7 * before && b.tris < 0.45 * before && c.tris <= b.tris + 5000, `${a.tris}, ${b.tris}, ${c.tris} of ${before}`);
   assert.ok(a.draws <= 4 && b.draws <= a.draws && c.draws <= 2, `${a.draws}, ${b.draws}, ${c.draws} draws`);
   for (const s of seats) if (crowdZone(s) === 'end') assert.ok(playDist(s.x, s.y + 1, s.z) >= END_DIST && s.z < 0);

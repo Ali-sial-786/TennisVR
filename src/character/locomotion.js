@@ -735,7 +735,7 @@ export class Stepper {
           // follow the beat, but never faster than twice the step's own pace
           // (a change of cycle or of the shuffle offset would make it jump)
           const want = f.s0 < 0.999 ? (s - f.s0) / (1 - f.s0) : 1;
-          f.dur = swingDur;
+          f.dur = swingDur < f.dur * 0.94 ? f.dur * 0.94 : swingDur; // (hurried, not thrown)
           // (nor does it hang in the air while the beat waits)
           const lo = f.t + ((aiming ? 1 : STEP_MIN) * dt) / Math.max(0.05, f.dur);
           const hi = f.t + (2 * dt) / Math.max(0.05, f.dur);
@@ -868,12 +868,15 @@ export class Stepper {
         }
       }
       const s = f.t < 0 ? 0 : f.t > 1 ? 1 : f.t;
-      let e = 0.5 - 0.5 * Math.cos(Math.PI * s);
+      // (over its spot a moment before it is down: it skimmed the court for the
+      // last 10-20 cm)
+      const sx = f.air || f.slideStep || s >= OVER ? (s >= OVER && !f.air && !f.slideStep ? 1 : s) : s / OVER;
+      let e = 0.5 - 0.5 * Math.cos(Math.PI * sx);
       if (f.kick > 0) {
         // a running step: an even speed between its ends (the cosine's middle
         // outran the safety limit below, and the foot landed at full speed)
         const A = STEP_RAMP;
-        const q = s < A ? (s * s) / (2 * A * (1 - A)) : s > 1 - A ? 1 - ((1 - s) * (1 - s)) / (2 * A * (1 - A)) : (s - A / 2) / (1 - A);
+        const q = sx < A ? (sx * sx) / (2 * A * (1 - A)) : sx > 1 - A ? 1 - ((1 - sx) * (1 - sx)) / (2 * A * (1 - A)) : (sx - A / 2) / (1 - A);
         e += (q - e) * f.kick;
       }
       _curPrev.copy(f.cur);
@@ -936,6 +939,16 @@ export class Stepper {
       const sk = f.forced ? s : Math.pow(s, 1 + (KICK_EARLY - 1) * f.kick);
       f.cur.y = f.from.y + (f.to.y - f.from.y) * e + f.height * Math.pow(Math.sin(Math.PI * sk), sk < 0.5 ? STEP_SOFT + (KICK_SOFT - STEP_SOFT) * f.kick : LAND_SOFT) + f.v0.y * cv;
       if (f.cur.y < 0) f.cur.y = 0;
+      if (s > 0.5 && !f.slideStep && (!f.air || s > 1 - AIR_STOP)) {
+        // (and not down before it is nearly there: a running foot chases its
+        // spot to the end)
+        const k = f.air ? 0.5 * f.dur * AIR_STOP : 0;
+        const dx = f.to.x + f.toV.x * k - f.cur.x;
+        const dz = f.to.z + f.toV.z * k - f.cur.z;
+        let m = 0.35 * (Math.sqrt(dx * dx + dz * dz) - 0.02);
+        m = (m > 0.05 ? 0.05 : m) * (s > 0.9 ? (1 - s) * 10 : s < 0.6 ? (s - 0.5) * 10 : 1) + f.to.y;
+        if (f.cur.y < m) f.cur.y = m;
+      }
       if (dt > 0) {
         const id = 1 / dt;
         f.vel.x = (f.cur.x - _curPrev.x) * id;
@@ -1576,7 +1589,8 @@ const KICK_EARLY = 0.78; // a running step is highest at sk = 0.5, s = 0.5^(1 / 
 // the ground and met it at full speed: the knee jerked at both ends)
 const STEP_SOFT = 1.35; // the height over a step is a half sine to this power ...
 const KICK_SOFT = 1.3; // ... a running one
-const LAND_SOFT = 2; // ... and both coming down
+const LAND_SOFT = 1.6; // ... and both coming down
+const OVER = 0.94; // share of a step at which the foot is over its landing spot
 const STEP_MIN = 0.45; // a foot in the air goes on at no less than this share of its step's pace
 const TO_HOLD = 0.15; // s before it lands a foot's landing spot is settled
 export const AIR_JOIN = 0.2; // s after its push a jump's foot is back under the body

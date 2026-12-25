@@ -291,6 +291,7 @@ menu.renderer = renderer; // a hover change uploads only the rows whose look cha
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
+presenter.ballView.joinShadows(presenter.shadows); // (perf pass 7: one draw for every shadow on the court)
 const lightPath = new LightPath({ presenter: () => presenter, world: () => world, tuning: AI_TUNING }); // (perf pass 3)
 // a new personal best at a round's end (src/game/drill.js): kept only from a real headset session (not the robot, not ?fakexr)
 presenter.onDrillBest = (best) => {

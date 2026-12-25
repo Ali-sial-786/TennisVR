@@ -928,7 +928,7 @@ const SCENARIOS = {
         return `${p.tier.id} view ${p.xr.scale} light ${p.light}${p.xr.notPixels ? ' not-pixels' : ''}`;
       };
       path.push(state());
-      for (let k = 0; k < 60; k++) {
+      for (let k = 0; k < 160; k++) {
         feed(0.5, 36);
         const now = state();
         if (now !== path[path.length - 1]) path.push(now);
@@ -973,7 +973,8 @@ const SCENARIOS = {
     // level (perf pass 7: LIGHT.least, 3, kept from then on); the scale's one more try there, and back
     const order = ['balanced view 1 light 0', 'balanced view 0.9 light 0', 'balanced view 0.8 light 0', 'balanced view 1 light 2 not-pixels', 'performance view 1 light 3 not-pixels'];
     if (r.path.slice(0, order.length).join(' > ') !== order.join(' > ')) failures.push(`graphics: the governor's order ${r.path.join(' > ')}`);
-    if (r.path.some((x) => /^performance/.test(x) && !/light 3/.test(x)) || r.path[r.path.length - 1] !== order[4]) failures.push(`graphics: at the end of its answers it rests at ${r.path[r.path.length - 1]}`);
+    // (perf pass 8: then the fewest draws, light 4, on trial once: taken back here, where nothing helps)
+    if (r.path.filter((x) => /light 4/.test(x)).join() !== 'performance view 1 light 4 not-pixels' || r.path.some((x) => /^performance/.test(x) && !/light [34]/.test(x)) || r.path[r.path.length - 1] !== order[4]) failures.push(`graphics: at the end of its answers it rests at ${r.path[r.path.length - 1]}`);
     // (a step to Performance is never taken back below its light level, so there is nothing left to take back)
     if (r.back.some((x) => !/^performance view 1 light 3/.test(x)) || r.back.length > 1) failures.push(`graphics: with the frames on time again ${r.back.join(' > ')}`);
     if (!/Graphics adjusted/.test(r.notice)) failures.push(`graphics: no notice ("${r.notice}")`);

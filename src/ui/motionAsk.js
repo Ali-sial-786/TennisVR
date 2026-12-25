@@ -11,7 +11,7 @@ export const MOTION_ASK = Object.freeze({
   turn: 1,
   seconds: 9,
   sub: 'Easily motion-sick?',
-  both: Object.freeze({ key: 'A / X: snap turns, no gliding', done: 'Snap turns, quick blinks', doneSub: 'To change it: B / Y › Auto-move, or Settings › Controls › Turn.' }),
+  both: Object.freeze({ key: 'A / X: snap turns, no gliding', done: 'Snap turns, quick blinks', doneSub: 'To change it: B / Y › Settings › Controls › Turn; B / Y › Auto-move' }),
   glide: Object.freeze({ key: 'A / X: no more gliding', done: 'Quick blinks only', doneSub: 'No more gliding. To change it: B / Y › Auto-move.' }),
   smooth: Object.freeze({ key: 'A / X: turn in 45° snaps', done: 'Turn: Snap 45°', doneSub: 'To change it: B / Y › Settings › Controls › Turn.' }),
 });

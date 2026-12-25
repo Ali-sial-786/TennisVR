@@ -152,7 +152,7 @@ test('1. the vignette: >= 0.5 within 0.25 s of being carried (eased, no jump), g
   vg.setEnabled(false);
   assert.equal(vg.target(5, true, true, 40), 0);
   // in the game: a carry's frames drive it (main.js passes drifting / autoMoving and the acceleration)
-  assert.match(MAIN, /vignette\.update\(dt, xrShell\.loco\.speed, turnShare\(xrShell\.loco\), xrShell\.loco\.drifting \|\| xrShell\.autoMoving, xrShell\.loco\.jumped \? 0 : xrShell\.loco\.accel, vignetteCap\(game, xrShell\.loco\.headWorld\(_vigHead\), xrShell\.autoVignette \|\| xrShell\.autoLight\)\)/);
+  assert.match(MAIN, /vignette\.update\(dt, xrShell\.loco\.speed, turnShare\(xrShell\.loco\), xrShell\.loco\.drifting \|\| xrShell\.autoMoving, xrShell\.loco\.jumped \? 0 : xrShell\.loco\.accel, vignetteCap\(game, xrShell\.loco\.headWorld\(_vigHead\), xrShell\.autoVignette \|\| xrShell\.autoLight, turnShare\(xrShell\.loco\)\)\)/);
   const W = carryWorld({ spot: V(2.8, 0, 12.3), at: 2.6 });
   const v2 = new Vignette(null);
   let firstCarried = -1;

@@ -428,6 +428,9 @@ test('pause menu: steppers click only on − / +, step 5°, stop at the ends; ch
   assert.equal(menu.clickDir, -1);
   assert.equal(pause.handle(id, menu.clickDir).value, 'grass');
   // Turn combines the turn mode and the snap angle
+  assert.equal(settings.turnMode, 'smooth');
+  assert.deepEqual(pause.handle('turn', 1), { type: 'turn', turnMode: 'snap', snapDeg: 45 });
+  settings.turnMode = 'snap';
   assert.deepEqual(pause.handle('turn', 1), { type: 'turn', turnMode: 'snap', snapDeg: 30 });
   settings.snapDeg = 30;
   assert.deepEqual(pause.handle('turn', 1), { type: 'turn', turnMode: 'smooth', snapDeg: null });

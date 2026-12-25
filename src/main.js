@@ -1867,9 +1867,9 @@ function xrFrame(dt, frame, refSpace) {
   const cc = presenter.callout.current;
   const cardUp = (warmup.active && warmup.holding) || (!!cc && !!cc.card && cc.waits && presenter.callout.vis > 0.5);
   if (menu.isOpen) vignette.reset();
-  else if (cardUp) vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, false, 0);
+  else if (cardUp) vignette.update(dt, xrShell.loco.speed, turnShare(xrShell.loco), false, 0);
   // (closing pass) held at VIGNETTE_HOLD.cap near your shot (the ball within 0.6 s of your reach, a swing) and on Auto-move's short glide
-  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoVignette || xrShell.autoLight));
+  else vignette.update(dt, xrShell.loco.speed, turnShare(xrShell.loco), xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoVignette || xrShell.autoLight));
   fade.update(dt);
   if (warmup.active) {
     const w = _wf;
@@ -3034,3 +3034,8 @@ document.addEventListener('visibilitychange', () => {
 
 warmGPU(true);
 renderer.setAnimationLoop(onFrame);
+
+// How much of the full smooth-turn rate you turn at now (the comfort vignette closes in with it).
+function turnShare(loco) {
+  return Math.abs(loco.turnRate) / ((loco.settings.smoothTurnDegPerSec * Math.PI) / 180);
+}

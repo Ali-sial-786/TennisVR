@@ -332,7 +332,7 @@ const volleyBall = (game) => game.mode === 'drill' && !!game.drill && game.drill
 
 // The turn is ignored (see the header): the racket head faster than `swing`
 // m/s relative to your body, or the ball within `ball` s of you.
-export const TURN_HOLD = Object.freeze({ swing: 3, ball: 0.4 });
+export const TURN_HOLD = Object.freeze({ swing: 3, smoothSwing: 6, ball: 0.4 }); // (smoothSwing: a smooth turn goes on while the racket is only carried about)
 // A standing player's eye height that cannot be right (see the header).
 // Round 8: with a measured eye height, a standing eye height `measured` m off
 // it on `spawns` spawns running (the same way) is flagged (`floorOff`).
@@ -397,7 +397,7 @@ export class HumanShell {
     this.rig = rig;
     this.loco = new Locomotion(rig, {
       moveSpeed: settings.moveSpeed ?? 1,
-      turnMode: settings.turnMode ?? 'snap',
+      turnMode: settings.turnMode ?? 'smooth',
       snapDeg: settings.snapDeg ?? 45,
     });
     this.fade = fade;
@@ -408,6 +408,7 @@ export class HumanShell {
     // toward the net), so the court axis is the court's whatever way you stand in your room; only
     // turns since (snaps, smooth turns) move it
     this._courtRef = 0;
+    this._ran = false; // the move stick was tilted last frame
     this._courtSt = new Float64Array([0, NaN, 0]);
     this.setupKnown = true; // main.js: false while the ready step asks for the hand and the stance (no room check)
     this.recover = settings.recover === true;
@@ -528,6 +529,7 @@ export class HumanShell {
     this.menuOpen = false;
     this.loco.velocity.set(0, 0, 0);
     this.loco.speed = 0;
+    this.loco.turnRate = 0;
     this.twoHand.reset();
     this._auto.mode = 'none';
     this._auto.on = false;
@@ -598,7 +600,10 @@ export class HumanShell {
       const cy = this._courtSt; // [rig yaw, the court yaw (kept), the spawn's reference] (courtYawInto: nothing boxed)
       cy[0] = this.rig.rotation.y;
       cy[2] = this._courtRef;
-      courtYawInto(cy);
+      // a smooth turn while you run: the way the stick runs you stays as it was when you tilted it (it changed by
+      // 90 degrees under a held stick, half-way through the turn); let go, and it is the axis you face now
+      if (!(this.loco.settings.turnMode === 'smooth' && sm > 0 && this._ran && cy[1] === cy[1])) courtYawInto(cy);
+      this._ran = sm > 0;
       this._courtYaw = cy[1];
       li.moveYaw = cy[1];
     } else li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
@@ -755,7 +760,7 @@ export class HumanShell {
 
   // The snap / smooth turn is ignored now (see the header)?
   _turnHeld(game) {
-    if (this._swinging(game, false, TURN_HOLD.swing)) return true;
+    if (this._swinging(game, false, this.loco.settings.turnMode === 'smooth' ? TURN_HOLD.smoothSwing : TURN_HOLD.swing)) return true;
     if (game.state !== 'live' || game.lastHitBy !== FAR) return false;
     const b = game.ball;
     if (!b || !b.active) return false;

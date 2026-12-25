@@ -182,9 +182,9 @@ const measured = (s) => (s.eyeHeight > 0 && s.reach > 0 ? `Eyes ${Math.round(s.e
 
 // "Turn" combines turnMode and snapDeg into one choice
 const TURNS = [
+  { value: 'smooth', label: 'Smooth', turnMode: 'smooth', snapDeg: null },
   { value: 'snap45', label: 'Snap 45°', turnMode: 'snap', snapDeg: 45 },
   { value: 'snap30', label: 'Snap 30°', turnMode: 'snap', snapDeg: 30 },
-  { value: 'smooth', label: 'Smooth', turnMode: 'smooth', snapDeg: null },
 ];
 export const turnValue = (s) => (s.turnMode === 'smooth' ? 'smooth' : s.snapDeg === 30 ? 'snap30' : 'snap45');
 

@@ -298,7 +298,7 @@ const memoryStorage = (init = {}) => {
 };
 
 test('4. Assisted\'s changes are told once: settings version 8 sets assistNotice for a stored Assisted (only); the notice is notice-class and names a real path (B / Y › Auto-move on Assisted)', async () => {
-  assert.equal(SETTINGS_VERSION, 10); // (feel pass: version 9, the Automatic two-handed grip; 9 of 10 pass: 10, Serve help on)
+  assert.equal(SETTINGS_VERSION, 11); // (11: smooth turning; feel pass: version 9, the Automatic two-handed grip; 9 of 10 pass: 10, Serve help on)
   const v7 = (o) => memoryStorage({ [STORAGE_KEY]: JSON.stringify({ v: 7, ...o }) });
   assert.equal(loadSettings({ storage: v7({ assist: 'full' }), search: '' }).assistNotice, true, 'a stored Assisted');
   assert.equal(loadSettings({ storage: v7({ assist: 'easy' }), search: '' }).assistNotice, false);

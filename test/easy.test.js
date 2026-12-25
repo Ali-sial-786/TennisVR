@@ -366,7 +366,7 @@ test('Easy serve: any swing that meets the floating ball serves into the right b
 function xrFrameFor(game, stick = { x: 0, y: 0 }, hand = 'right') {
   const mk = (p) => ({ tracked: true, grip: { position: p, quaternion: new THREE.Quaternion(), emulated: false }, aim: { valid: false }, stick: { x: 0, y: 0 }, trigger: 0, squeeze: 0, thumb: false });
   const xr = { head: { position: V(0, 1.7, 0), quaternion: new THREE.Quaternion(), yaw: 0, tracked: true }, hands: { right: mk(V(0.3, 1.0, -0.2)), left: mk(V(-0.3, 1.0, -0.3)) } };
-  xr.hands[hand === 'left' ? 'right' : 'left'].stick = stick; // the off hand's stick moves you
+  xr.hands.left.stick = stick; // the left stick moves you, whichever hand holds the racket (settings turnStick)
   return xr;
 }
 

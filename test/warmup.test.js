@@ -228,7 +228,9 @@ test('warm-up: A / X skips a step, End warm-up stops it, a failing step shows it
 
 test('warm-up: the words follow the hand, the Play style and the turn mode', () => {
   assert.match(stepText('move', { hand: 'right' }).body, /left thumbstick/);
-  assert.match(stepText('move', { hand: 'left' }).body, /right thumbstick/);
+  assert.match(stepText('move', { hand: 'left' }).body, /left thumbstick/); // (the right stick turns you, whichever hand holds the racket)
+  assert.match(stepText('move', { hand: 'left', turnStick: 'left' }).body, /right thumbstick/);
+  assert.match(stepText('turn', { hand: 'left', turnMode: 'smooth' }).body, /Tilt the right/);
   assert.match(stepText('turn', { hand: 'right', turnMode: 'smooth' }).body, /Tilt the right/);
   // "tilt", never "push": a pushed stick is a click, and a click opened the menu
   for (const id of WARMUP_STEPS) for (const k of ['key', 'body', 'tip']) assert.doesNotMatch(String(stepText(id, { hand: 'right' })[k] || ''), /\bpush/i, `${id} ${k}`);

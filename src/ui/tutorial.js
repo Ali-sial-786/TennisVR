@@ -45,8 +45,8 @@
 //
 // Classic (Assisted, Light, Simulation):
 //   welcome   what is coming; pull a trigger to start
-//   move      walk a metre: tilt the off-hand stick
-//   turn      turn 25 deg: flick the racket-hand stick, or turn your body
+//   move      walk a metre: tilt the move stick (the left one, unless Turn stick is Left)
+//   turn      turn 25 deg: flick or tilt the turn stick (the right one), or turn your body
 //   serve     toss and hit a serve (the toss for your Play style)
 //   forehand  hit a ball your partner feeds to your racket side
 //   backhand  hit one fed to the other side
@@ -315,7 +315,7 @@ export function easyStepText(id, ctx = {}) {
       return {
         title: 'That’s it',
         key: 'Ready to play!',
-        body: `B / Y or a stick click: the menu, with Play style and Auto-move. The ${off} stick walks you.`,
+        body: `B / Y or a stick click: the menu, with Play style and Auto-move. The ${sticksOf(ctx)[1]} stick walks you.`,
         choices: doneChoices(ctx.next),
         next: ctx.next || '',
       };
@@ -328,12 +328,16 @@ export function easyStepText(id, ctx = {}) {
 // lesson, autoMove (closing fixes: false when Auto-move is off)} (next: what starts after the lesson, e.g. "your match against
 // Pemberton"; lesson 'easy' gives easyStepText's). Each has a `key` line
 // (what to do, big on the panel) and a `body` (the rest).
+// [the stick that turns you, the stick that moves you] (settings turnStick)
+const sticksOf = (ctx) => (ctx.turnStick === 'left' ? ['left', 'right'] : ['right', 'left']);
+
 export function stepText(id, ctx = {}) {
   if (ctx.lesson === 'easy') return easyStepText(id, ctx);
   const racket = ctx.hand === 'left' ? 'left' : 'right';
   const off = racket === 'left' ? 'right' : 'left';
   const R = cap(racket);
   const O = cap(off);
+  const [turnS, moveS] = sticksOf(ctx);
   switch (id) {
     case 'welcome':
       return {
@@ -345,15 +349,15 @@ export function stepText(id, ctx = {}) {
     case 'move':
       return {
         title: 'Move',
-        key: `Tilt the ${off} stick`,
-        body: `Tilt the ${off} thumbstick to walk around the court: a little tilt walks, a full tilt sprints.`,
+        key: `Tilt the ${moveS} stick`,
+        body: `Tilt the ${moveS} thumbstick to walk around the court: a little tilt walks, a full tilt sprints.`,
         tip: 'Tilt it, don’t press it down. A gentle tilt walks.',
       };
     case 'turn':
       return {
         title: 'Turn',
-        key: ctx.turnMode === 'smooth' ? `Tilt the ${racket} stick` : `Flick the ${racket} stick`,
-        body: `${ctx.turnMode === 'smooth' ? 'Tilt' : 'Flick'} the ${racket} thumbstick left or right to turn, or just turn your body.`,
+        key: ctx.turnMode === 'smooth' ? `Tilt the ${turnS} stick` : `Flick the ${turnS} stick`,
+        body: `${ctx.turnMode === 'smooth' ? 'Tilt' : 'Flick'} the ${turnS} thumbstick left or right to turn, or just turn your body.`,
         tip: 'Turning your body counts too: the stick is for when your cable or room runs out.',
       };
     case 'serve':

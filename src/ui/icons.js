@@ -467,6 +467,7 @@ export const ICON_FOR = Object.freeze({
   serveHelp: 'toss',
   hand: 'hand',
   turn: 'turn',
+  turnStick: 'turn',
   moveDir: 'compass',
   moveSpeed: 'gauge',
   stance: 'chair',

@@ -36,7 +36,7 @@ const MESSAGES = {
   // (round 8 integration: "(the racket)" only once a hand has been chosen for it)
   racket: (side, chosen = true) => `Your ${side} controller${chosen ? ' (the racket)' : ''} is not connected. Wake it or check its battery, then Resume.`,
   // (round 5b: on Easy and Assisted the racket hand's trigger serves meanwhile, game.js _humanToss)
-  off: (side) => `Your ${side} controller is not connected: it moves you. Wake it or check its battery; to serve meanwhile, press your racket-hand trigger.`,
+  off: (side) => `Your ${side} controller is not connected. Wake it or check its battery; to serve meanwhile, press your racket-hand trigger.`,
   none: () => 'No controllers found. Pick up both Touch controllers (press any button to wake them), then Resume.',
   hands: () => 'TennisVR is played with the Touch controllers, not bare hands. Pick them up and press any button, then Resume.',
 };

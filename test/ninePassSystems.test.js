@@ -301,7 +301,7 @@ test('turning smoothly while Auto-move carries you: the same way there at the sa
     let ceiling = 0;
     let yaw = rig.rotation.y;
     for (let i = 0; i < 150; i++) {
-      xr.hands.left.stick.x = turn && i > 15 && i < 100 ? 1 : 0;
+      xr.hands.right.stick.x = turn && i > 15 && i < 100 ? 1 : 0;
       game.time += DT;
       shell.update(DT, xr, game);
       fade.update(DT);

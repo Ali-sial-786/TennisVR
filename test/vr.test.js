@@ -344,18 +344,18 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   assert.equal(menu.items.find((it) => it.id === 'challenges').value, 'On', 'line-call challenges are on by default');
   pause.go('comfort');
   assert.equal(menu.title, 'Controls');
-  assert.deepEqual(ids(menu), ['hand', 'backhand', 'stance', 'turn', 'moveDir', 'page:body', 'back']);
+  assert.deepEqual(ids(menu), ['hand', 'backhand', 'stance', 'turn', 'turnStick', 'page:body', 'back']);
   assert.deepEqual([menu.items[2].label, menu.items[2].value], ['Seated mode', 'Off']);
   // Movement & comfort: Measure me and the movement helpers (the Assisted ones only on Assisted); Back returns to Controls
   pause.go('body');
-  assert.deepEqual(ids(menu), ['measure', 'moveSpeed', 'vignette', 'splitCue', 'back']);
+  assert.deepEqual(ids(menu), ['measure', 'moveDir', 'moveSpeed', 'vignette', 'back']);
   settings.assist = 'full';
   pause.refresh();
   // (closing fixes) under Auto-move (the default) Recover and Side-step do nothing: shown only with it off
-  assert.deepEqual(ids(menu), ['measure', 'moveSpeed', 'vignette', 'splitCue', 'back']);
+  assert.deepEqual(ids(menu), ['measure', 'moveDir', 'moveSpeed', 'vignette', 'back']);
   settings.autoMove = 'off';
   pause.refresh();
-  assert.deepEqual(ids(menu), ['measure', 'moveSpeed', 'vignette', 'splitCue', 'recover', 'sidestep', 'back']);
+  assert.deepEqual(ids(menu), ['measure', 'moveDir', 'moveSpeed', 'vignette', 'recover', 'sidestep', 'back']);
   assert.equal(menu.items.find((it) => it.id === 'recover').label, 'Recover to centre', 'shown only where it works: no "(Assisted)"');
   settings.assist = 'easy';
   settings.autoMove = DEFAULT_SETTINGS.autoMove;
@@ -371,7 +371,7 @@ test('pause menu: pages, legible row counts, back navigation', () => {
   pause.back();
   assert.equal(pause.page, 'body');
   pause.go('av');
-  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'handTone', 'time', 'back']);
+  assert.deepEqual(ids(menu), ['volume', 'page:mix', 'voice', 'splitCue', 'handTone', 'time', 'back']);
   // the Sound mix: one level per bus and the opponent's breathing; Back returns to Sound & display
   assert.deepEqual(pause.handle('page:mix'), { type: 'page' });
   assert.equal(menu.title, 'Sound mix');

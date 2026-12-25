@@ -32,13 +32,13 @@
 //                       replays / Off: the challenges and the replay of close
 //                       calls nobody challenged, one row) · Back
 //   Controls            Racket hand · Backhand · Seated mode (Off / On) ·
-//                       Turn · Move toward · Movement & comfort › · Back
-//   Movement & comfort  Measure me… · Move speed · Comfort vignette ·
-//                       Split-step tick · (Assisted only: Recover to centre ·
+//                       Turn · Turn stick · Movement & comfort › · Back
+//   Movement & comfort  Measure me… · Move toward · Move speed · Comfort
+//                       vignette · (Assisted only: Recover to centre ·
 //                       Auto side-step) · Back (· result line)
 //   Measure me          the instruction · Cancel (the racket-hand trigger measures)
-//   Sound & display     Volume · Sound mix › · Umpire voice · Hands (skin
-//                       tone) · Time of day · Back
+//   Sound & display     Volume · Sound mix › · Umpire voice · Split-step tick ·
+//                       Hands (skin tone) · Time of day · Back
 //   Sound mix           Ball & racket · Crowd · Umpire · Opponent breathing · Back
 //   Racket setup        Align to my hand › · Grip roll · Racket tilt · Slide ·
 //                       Swing power · Reset · Back (· result line)
@@ -166,9 +166,9 @@ const PAGE_KEYS = Object.freeze({
   tourMatch: ['tour', 'mode', 'matchLength', 'surface'],
   // the ball-machine drill (round 6): its pattern and speed in the opponent's and the match's place
   drill: ['tour', 'mode', 'drillPattern', 'drillSpeed', 'surface'],
-  comfort: ['hand', 'backhand', 'stance', 'turn', 'moveDir'],
-  body: ['moveSpeed', 'vignette', 'splitCue', 'recover', 'sidestep'],
-  av: ['volume', 'voice', 'handTone', 'time'],
+  comfort: ['hand', 'backhand', 'stance', 'turn', 'turnStick'],
+  body: ['moveDir', 'moveSpeed', 'vignette', 'recover', 'sidestep'],
+  av: ['volume', 'voice', 'splitCue', 'handTone', 'time'],
   mix: ['sfxVolume', 'crowdVolume', 'voiceVolume', 'effort'],
   racket: ['gripRollDeg', 'gripPitchDeg', 'gripOffsetMm', 'swingScale'],
 });

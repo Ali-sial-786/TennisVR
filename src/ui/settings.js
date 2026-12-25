@@ -50,7 +50,7 @@ export const SETTINGS_VERSION = 11;
 // it becomes 'court' once and `moveNotice` is set (main.js says so once,
 // between points); 'hand' was chosen and stays. Move speed's 100 % is now
 // 4 m/s (src/player/locomotion.js): its range reaches the old 6.5 at the top.
-export const MOVE_NOTICE = Object.freeze({ key: 'The stick now moves you on the court', sub: 'Forward is always toward the net. Prefer where you look? B / Y › Settings › Controls › Move toward' });
+export const MOVE_NOTICE = Object.freeze({ key: 'The stick now moves you on the court', sub: 'Forward is always toward the net. Prefer where you look? B / Y › Settings › Controls › Movement & comfort › Move toward' });
 // (closing pass: the blink style is a hybrid: a slow glide for a short move, a blink for a long one)
 // (closing fixes, version 8) the one-time notice for a player who had chosen Assisted (main.js, between points)
 export const ASSIST_NOTICE = Object.freeze({ key: 'Assisted now moves you to the ball and floats your toss', sub: 'Change it: B / Y › Auto-move' });
@@ -98,6 +98,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // match is a tiebreak to 7 (~5 minutes; a set is 20-40 minutes of exercise)
   matchLength: 'tiebreak',
   turnMode: 'smooth',
+  turnStick: 'right', // the stick that turns you, whichever hand holds the racket (the other one runs)
   snapDeg: 45,
   vignette: true,
   moveSpeed: 1.0,
@@ -294,6 +295,14 @@ export const SETTING_OPTIONS = Object.freeze({
       { value: 'smooth', label: 'Smooth' },
     ],
   },
+  turnStick: {
+    type: 'choice',
+    label: 'Turn stick',
+    choices: [
+      { value: 'right', label: 'Right', blurb: 'The right stick turns you, the left one moves you.' },
+      { value: 'left', label: 'Left', blurb: 'The left stick turns you, the right one moves you.' },
+    ],
+  },
   snapDeg: {
     type: 'choice',
     label: 'Snap angle',
@@ -311,7 +320,7 @@ export const SETTING_OPTIONS = Object.freeze({
     choices: [
       { value: 'court', label: 'Court', blurb: 'Stick forward always runs toward the net, sideways along the baseline, wherever you look.' },
       { value: 'head', label: 'Head', blurb: 'Stick forward runs where you look.' },
-      { value: 'hand', label: 'Hand', blurb: 'Stick forward runs where your stick hand points.' },
+      { value: 'hand', label: 'Hand', blurb: 'Stick forward runs where the hand on the move stick points.' },
     ],
   },
   moveNotice: { type: 'bool', label: 'Move notice due' }, // (round 8: kept, never shown as a row)

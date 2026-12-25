@@ -386,14 +386,15 @@ export class RobotHuman {
     oh.grip.quaternion.copy(_qy).multiply(this._offQ);
     oh.aim.position.copy(oh.grip.position);
     oh.aim.quaternion.copy(oh.grip.quaternion);
-    rh.stick.x = rh.stick.y = 0;
+    const idle = this.xr.hands[shell && shell.moveHand === 'right' ? 'left' : 'right'].stick; // (_drive has the other one)
+    idle.x = idle.y = 0;
     rh.trigger = 0;
     return this.xr;
   }
 
   // Thumbstick toward the goal, braking in time to stop on it.
   _drive(dt, shell, goal, head) {
-    const stick = this.xr.hands[this.offHand].stick;
+    const stick = this.xr.hands[shell.moveHand || 'left'].stick;
     stick.x = stick.y = 0;
     if (!goal) return;
     const dx = goal.x - head.x;

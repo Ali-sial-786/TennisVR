@@ -171,10 +171,13 @@ export class FakeXR {
 
     const ra = rs.gamepad.axes;
     const oa = os.gamepad.axes;
-    oa[2] = oh.stick.x;
-    oa[3] = oh.stick.y;
-    ra[2] = 0;
-    ra[3] = 0;
+    const mover = shell.moveHand;
+    const ma = mover === this.hand ? ra : oa; // (settings turnStick: the stick that moves you, and the one that turns you)
+    const ta = ma === ra ? oa : ra;
+    ma[2] = xr.hands[mover].stick.x;
+    ma[3] = xr.hands[mover].stick.y;
+    ta[2] = 0;
+    ta[3] = 0;
     const rb = rs.gamepad.buttons;
     const ob = os.gamepad.buttons;
     for (const b of rb) (b.value = 0), (b.pressed = false);
@@ -184,12 +187,12 @@ export class FakeXR {
 
     // --- the scripted prologue on top
     if (this._active('walk')) {
-      oa[2] = 0;
-      oa[3] = -1; // full forward
+      ma[2] = 0;
+      ma[3] = -1; // full forward
       this._note('walk');
     }
-    if (this._active('snapRight')) (ra[2] = 1), this._note('snapRight');
-    if (this._active('snapLeft')) (ra[2] = -1), this._note('snapLeft');
+    if (this._active('snapRight')) (ta[2] = 1), this._note('snapRight');
+    if (this._active('snapLeft')) (ta[2] = -1), this._note('snapLeft');
     if (this._active('menuOpen') || this._active('menuClose')) {
       ob[5].pressed = true; // Y on the left controller (B on the right)
       ob[5].value = 1;

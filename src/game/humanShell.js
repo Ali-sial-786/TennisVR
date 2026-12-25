@@ -2,8 +2,9 @@
 // controllers in the XR reference space, i.e. rig-local) into the WORLD poses
 // TennisGame wants, and moves the player around the court.
 //
-//   - off-hand thumbstick moves (relative to where the head looks), racket-
-//     hand thumbstick snap- or smooth-turns, both through Locomotion, inside
+//   - one thumbstick turns you (settings turnStick: the right one by default,
+//     whichever hand holds the racket), the other moves you, both through
+//     Locomotion, inside
 //     game.playerBounds (behind the baseline while serving)
 //   - a snap turn or teleport resets the racket and toss velocity history
 //   - game.spawnRequest is carried out behind a fade (fade out -> teleport ->
@@ -29,13 +30,13 @@
 // running in an emulated WebXR session, where frames are that long.
 //
 // Comfort and control options (settings):
-//   moveDir 'court' | 'head' | 'hand': the off-hand stick moves you relative
+//   moveDir 'court' | 'head' | 'hand': the move stick moves you relative
 //     to the court (round 8's default: stick forward runs at the net, stick x
 //     along the baseline, whatever you look at; the court axis nearest the
 //     rig's yaw, locomotion.js courtYaw, so after snap turns it follows your
 //     room's forward in 90 degree steps), to where your head looks (the
 //     default before round 8: watching a cross-court ball, "right" ran
-//     diagonally) or to where the off-hand controller points;
+//     diagonally) or to where the move stick's controller points;
 //   recover (default off; only on the Assisted Play style; always on with
 //     Auto-move, below): after your shot,
 //     while it travels to the opponent and your stick is idle, you glide
@@ -104,11 +105,15 @@
 //   - after your shot: part of the way back (AUTO_MOVE.recover), late and
 //     slow, ended smoothly by the opponent's hit, a swing, the stick or
 //     your own steps;
-//   - the snap / smooth turn is ignored while your racket swings (faster
+//   - the snap turn is ignored while your racket swings (faster
 //     than TURN_HOLD.swing relative to your body) or the ball is within
 //     TURN_HOLD.ball s of you (a stick knocked mid-swing was a 45 deg jump);
 //     a stick held through that must come back to the centre before it
-//     snaps (Locomotion opts.noTurn: never re-armed while ignored).
+//     snaps (Locomotion opts.noTurn: never re-armed while ignored). A smooth
+//     turn never stops for the ball or a swing (the systems audit: it froze
+//     0.3-0.7 s around nearly every ball); only a stick on the racket's hand
+//     first tilted in the middle of a swing (a thumb knocked: _knocked) does
+//     nothing until the swing ends;
 //   inp.rigMotion: the rig's velocity and yaw rate this frame (RacketRig's
 //   body-relative velocity); inp.carried: Auto-move moved you this frame.
 //   diag: 'automove.carries', 'automove.arrived', 'automove.late',
@@ -335,7 +340,7 @@ const volleyBall = (game) => game.mode === 'drill' && !!game.drill && game.drill
 
 // The turn is ignored (see the header): the racket head faster than `swing`
 // m/s relative to your body, or the ball within `ball` s of you.
-export const TURN_HOLD = Object.freeze({ swing: 3, smoothSwing: 6, ball: 0.4 }); // (smoothSwing: a smooth turn goes on while the racket is only carried about)
+export const TURN_HOLD = Object.freeze({ swing: 3, knock: 6, ball: 0.4 }); // (knock: a racket only carried about is no swing)
 // A standing player's eye height that cannot be right (see the header).
 // Round 8: with a measured eye height, a standing eye height `measured` m off
 // it on `spawns` spawns running (the same way) is flagged (`floorOff`).
@@ -491,16 +496,27 @@ export class HumanShell {
     // is garbage the Quest's GC has to collect mid-rally)
     this._locoIn = { move: null, turn: null, headYaw: 0, headLocal: null, moveYaw: NaN, drift: null, driftWorld: false };
     this._locoOpts = { locked: false, bounds: null, noTurn: false };
+    this.turnStick = this.turnStick || 'right';
+    this._rkStick = false; // the racket hand's stick was tilted before the swing (_knocked)
   }
 
   get offHand() {
     return this.hand === 'right' ? 'left' : 'right';
   }
 
+  // The hands whose sticks turn and move you.
+  get turnHand() {
+    return this.turnStick === 'left' ? 'left' : 'right';
+  }
+  get moveHand() {
+    return this.turnStick === 'left' ? 'right' : 'left';
+  }
+
   applySettings(s) {
     if (s.hand !== undefined) this.hand = s.hand === 'left' ? 'left' : 'right';
     const L = this.loco.settings;
     if (s.moveSpeed !== undefined && !this.sprintLegs) L.moveSpeed = s.moveSpeed;
+    if (s.turnStick !== undefined) this.turnStick = s.turnStick === 'left' ? 'left' : 'right';
     if (s.turnMode !== undefined) L.turnMode = s.turnMode;
     if (s.snapDeg !== undefined) L.snapDeg = s.snapDeg;
     if (s.moveDir !== undefined && !this.sprintLegs) this.moveDir = moveDirOf(s.moveDir); // (the robot's legs stay its own)
@@ -577,6 +593,9 @@ export class HumanShell {
     if (dt > GAME.maxDt) dt = GAME.maxDt; // the game's own step on a long frame (see the header)
     const racket = xr.hands[this.hand];
     const off = xr.hands[this.offHand];
+    const mover = xr.hands[this.moveHand];
+    const turner = xr.hands[this.turnHand];
+    const knocked = this._knocked(game, racket); // (the racket hand's thumb, mid-swing)
     // keep Locomotion's head current before a spawn uses it
     this.loco.headLocal.copy(xr.head.position);
     if (Number.isFinite(xr.head.yaw)) this.loco.headYaw = xr.head.yaw;
@@ -588,17 +607,17 @@ export class HumanShell {
     const locked = this.menuOpen || !moving;
     const li = this._locoIn;
     // the move stick: tilted on purpose, or a small tilt (a drifting stick, a resting thumb)
-    const stick = !locked && off ? off.stick : null;
+    const stick = !locked && mover && !(knocked && mover === racket) ? mover.stick : null;
     const sm = stick ? Math.sqrt(stick.x * stick.x + stick.y * stick.y) : 0;
     this._stickT = sm > AUTO_MOVE.stickMin ? this._stickT + dt : 0;
     const deliberate = sm > AUTO_MOVE.deliberate || this._stickT >= AUTO_MOVE.stickHold;
     li.move = stick;
-    li.turn = this.menuOpen || !moving || !racket ? null : racket.stick;
-    // mid-swing, or the ball about to arrive: the turn is ignored (Locomotion: no snap the moment it ends either)
-    const noTurn = !!li.turn && this._turnHeld(game);
+    li.turn = this.menuOpen || !moving || !turner || (knocked && turner === racket && this.loco.settings.turnMode === 'smooth') ? null : turner.stick;
+    // mid-swing, or the ball about to arrive: a snap is ignored (Locomotion: none the moment it ends either)
+    const noTurn = !!li.turn && this.loco.settings.turnMode !== 'smooth' && this._turnHeld(game);
     li.headYaw = xr.head.yaw;
     li.headLocal = xr.head.position;
-    // the stick's forward: the head's look, or the off-hand controller's point
+    // the stick's forward: the head's look, or the move stick's controller's point
     if (this.moveDir === 'court') {
       const cy = this._courtSt; // [rig yaw, the court yaw (kept), the spawn's reference] (courtYawInto: nothing boxed)
       cy[0] = this.rig.rotation.y;
@@ -609,7 +628,7 @@ export class HumanShell {
       this._ran = sm > 0;
       this._courtYaw = cy[1];
       li.moveYaw = cy[1];
-    } else li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
+    } else li.moveYaw = this.moveDir === 'hand' && mover && mover.aim && mover.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(mover.aim.quaternion)) : NaN;
     // a glide while the stick is idle: Auto-move (Easy), or on Assisted the
     // recovery after your shot or the side-step toward the opponent's ball
     // (never both: one is your ball, the other theirs)
@@ -761,9 +780,17 @@ export class HumanShell {
     return forward ? -_bv.z >= speed : _bv.x * _bv.x + _bv.y * _bv.y + _bv.z * _bv.z >= speed * speed;
   }
 
-  // The snap / smooth turn is ignored now (see the header)?
+  // The racket hand's stick was first tilted in the middle of this swing: a knock (see the header).
+  _knocked(game, racket) {
+    const s = racket ? racket.stick : null;
+    const tilted = !!s && s.x * s.x + s.y * s.y > 0.0025;
+    if (!tilted || !this._swinging(game, false, TURN_HOLD.knock)) this._rkStick = tilted;
+    return tilted && !this._rkStick;
+  }
+
+  // The snap turn is ignored now (see the header)?
   _turnHeld(game) {
-    if (this._swinging(game, false, this.loco.settings.turnMode === 'smooth' ? TURN_HOLD.smoothSwing : TURN_HOLD.swing)) return true;
+    if (this._swinging(game, false, TURN_HOLD.swing)) return true;
     if (game.state !== 'live' || game.lastHitBy !== FAR) return false;
     const b = game.ball;
     if (!b || !b.active) return false;

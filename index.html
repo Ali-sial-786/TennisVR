@@ -652,6 +652,10 @@
                   </select>
                 </div>
                 <div class="field">
+                  <label for="turnStick">Turn stick</label>
+                  <select id="turnStick"></select>
+                </div>
+                <div class="field">
                   <label for="snapDeg">Snap angle</label>
                   <select id="snapDeg">
                     <option value="30">30°</option>
@@ -814,8 +818,9 @@
           var t = function (sel, v) { var el = document.querySelector(sel); if (el) el.textContent = v; };
           t('[data-role-title=left]', left ? 'Racket hand' : 'Ball hand');
           t('[data-role-title=right]', left ? 'Ball hand' : 'Racket hand');
-          t('[data-role=left-stick]', left ? 'Turn' : 'Move');
-          t('[data-role=right-stick]', left ? 'Move' : 'Turn');
+          var turnLeft = document.getElementById('turnStick').value === 'left'; // the stick that turns you
+          t('[data-role=left-stick]', turnLeft ? 'Turn' : 'Move');
+          t('[data-role=right-stick]', turnLeft ? 'Move' : 'Turn');
           t('[data-role=left-trigger]', left ? 'Hit the ball' : 'Toss to serve');
           t('[data-role=right-trigger]', left ? 'Toss to serve' : 'Hit the ball');
           var dts = document.querySelectorAll('.pad dl dt:nth-of-type(2)');
@@ -829,6 +834,7 @@
           hand.dispatchEvent(new Event('change'));
         });
         hand.addEventListener('change', roles);
+        document.getElementById('turnStick').addEventListener('change', roles);
 
         // (round 9) one line of what Enter VR will start: the Play style, the
         // match (or the practice), the court; it follows the controls below

@@ -132,7 +132,7 @@ export class SloppyHuman extends RobotHuman {
 
   // The thumbstick toward the goal at walking pace only.
   _drive(dt, shell, goal, head) {
-    const stick = this.xr.hands[this.offHand].stick;
+    const stick = this.xr.hands[shell.moveHand].stick;
     stick.x = stick.y = 0;
     if (!goal || this._noRecover || this.sl.stickShy) return;
     const dx = goal.x - head.x;

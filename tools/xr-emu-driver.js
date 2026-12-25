@@ -327,8 +327,8 @@ export function installDriver({ seed = 104, script = true } = {}) {
     }
 
     // sticks and buttons, as the robot wants them
-    let sx = oh.stick.x;
-    let sy = oh.stick.y;
+    let sx = xr.hands[tvr.xrShell.moveHand].stick.x;
+    let sy = xr.hands[tvr.xrShell.moveHand].stick.y;
     let tx = 0;
     let offTrigger = oh.trigger;
     // (round 8) the ready step (src/ui/tutorial.js), at a session start while the racket hand was never chosen:
@@ -433,8 +433,9 @@ export function installDriver({ seed = 104, script = true } = {}) {
     const L = ctl(off);
     const R = ctl(hand);
     rawStick(sx, sy, drv._stick);
-    L.updateAxes('thumbstick', drv._stick.x, drv._stick.y);
-    R.updateAxes('thumbstick', clamp1(tx), 0);
+    // (settings turnStick: which stick moves you and which one turns you)
+    ctl(tvr.xrShell.moveHand).updateAxes('thumbstick', drv._stick.x, drv._stick.y);
+    ctl(tvr.xrShell.turnHand).updateAxes('thumbstick', clamp1(tx), 0);
     const racketTrig = drv.racketTrigger > 0 ? (drv.racketTrigger--, 1) : 0;
     L.updateButtonValue(BUTTON.trigger, pointer === off && pointTrigger ? 1 : Math.max(0, Math.min(1, offTrigger)));
     R.updateButtonValue(BUTTON.trigger, (pointer === hand && pointTrigger) || racketTrig ? 1 : Math.max(0, Math.min(1, rh.trigger || 0)));

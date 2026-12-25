@@ -108,8 +108,8 @@ see [Play style](#play-style).
 
 | Do this | To |
 | --- | --- |
-| Off-hand thumbstick | Move around the court: forward is toward the net and sideways along the baseline, whatever you look at (*Move toward: Court*, the default; *Head* moves where you look, *Hand* where the off-hand controller points: B / Y › Settings › Controls › Move toward). A full tilt is 4 m/s, reached in about 0.1 s (*Move speed* under Controls › Movement & comfort goes up to about 6.5). On Easy and Assisted, Auto-move takes you to the ball by default: a slow glide (at most 2 m/s) for a move of up to 1.2 m, one quick blink right after the opponent's hit for a longer one (*Auto-move: On (glide + blink)*; *On (glide)* or *Off* on the menu's first page) |
-| Racket-hand thumbstick | Turn: smooth (the default: the further you tilt, the faster, up to 120° a second), or in steps of 45° or 30° (Settings › Turn). In your left hand the racket's stick is the left one, and the right one runs |
+| Left thumbstick | Move around the court: forward is toward the net and sideways along the baseline, whatever you look at (*Move toward: Court*, the default; *Head* moves where you look, *Hand* where that controller points: B / Y › Settings › Controls › Movement & comfort › Move toward). A full tilt is 4 m/s, reached in about 0.1 s (*Move speed* under Controls › Movement & comfort goes up to about 6.5). On Easy and Assisted, Auto-move takes you to the ball by default: a slow glide (at most 2 m/s) for a move of up to 1.2 m, one quick blink right after the opponent's hit for a longer one (*Auto-move: On (glide + blink)*; *On (glide)* or *Off* on the menu's first page) |
+| Right thumbstick | Turn: smooth (the default: the further you tilt, the faster, up to 120° a second), or in steps of 45° or 30° (Settings › Turn). It is the right stick whichever hand holds the racket; *Turn stick: Left* (B / Y › Settings › Controls) swaps the two. A smooth turn carries on through the ball and your swing; only a thumb knocked against the racket hand's stick in the middle of a swing does nothing |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
 | Serve | The ball sits in your off hand. On *Easy*, pull either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, lit up (green) while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, the same, the ball floating down about twice as fast (closing pass; it was the ideal toss, down a second after the release). On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
 | B / Y | Pause menu. Between points a press opens it; with a ball in play hold it 0.3 s (a squeeze in a hard swing cannot stop the point; a short press then is ignored, and the game says once "Hold B / Y for the menu"). On Easy your serve's float before you hit it counts as between points. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
@@ -307,7 +307,7 @@ of three steps, about half a minute when it goes well and never more than
 2. **Swing when it lights up (green)**: your partner feeds, the game walks you to the
    ball.
 3. **That's it**: B / Y or a stick click opens the menu (Play style and
-   Auto-move are there); the off-hand stick walks you, if you want to.
+   Auto-move are there); the left stick walks you, if you want to.
 
 Each step passes for real. While you are trying (a toss or a swing in the
 last 8 s) a step never times out: after four misses a tip shows (a new one
@@ -337,8 +337,8 @@ one-minute lesson runs before your match, one thing at a time on a panel to
 your off-hand side, each step ticked off (a green tick, a pulse and a little
 applause) when you have really done it:
 
-1. **Move**: walk about a metre: tilt the off-hand stick.
-2. **Turn**: flick (or tilt) the racket-hand stick, or just turn your body
+1. **Move**: walk about a metre: tilt the left stick.
+2. **Turn**: flick (or tilt) the right stick, or just turn your body
    (the head's turn in the world counts).
 3. **Serve**: toss and hit a serve (the panel says how for your Play style;
    it shows the serve's speed when you do).
@@ -384,10 +384,10 @@ page:
 | Match | Tournament › · Mode (Match vs CPU / Rally practice / Serve practice / Ball machine) · Opponent · Court · Match length · Restart match · Back; with the Ball machine: Tournament › · Mode · Pattern · Speed · Court · Restart practice; in a tournament match: Tournament › · Mode · Match length · Court (this match's: the status line says so) · Restart match. The status line has the challenges left |
 | Tournament | No tournament on: the four events (with the level and what is next) · Trophies ›; one on: Play the next round · View the draw · Match length · Court · Leave tournament |
 | Settings | Controls › · Sound & display › · Racket setup › · Graphics ("Auto · Balanced") · Challenges (On / On + replays / Off: the line-call challenges and the replay of close calls nobody challenged) |
-| Controls | Racket hand · Backhand (Automatic / One-handed / Two-handed) · Seated mode (Off / On) · Turn (Smooth / Snap 45° / Snap 30°) · Move toward · Movement & comfort › |
-| Movement & comfort | Measure me · Move speed · Comfort vignette · Split-step tick; on Assisted with Auto-move off also Recover to centre · Auto side-step (they only work there) |
+| Controls | Racket hand · Backhand (Automatic / One-handed / Two-handed) · Seated mode (Off / On) · Turn (Smooth / Snap 45° / Snap 30°) · Turn stick (Right / Left) · Movement & comfort › |
+| Movement & comfort | Measure me · Move toward · Move speed · Comfort vignette; on Assisted with Auto-move off also Recover to centre · Auto side-step (they only work there) |
 | Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm"); Assisted's toss and the seated lift follow them (Easy's floating toss goes to a fixed height over your eyes). Cancel goes back. |
-| Sound & display | Volume · Sound mix › (Ball & racket · Crowd · Umpire · Opponent breathing) · Umpire voice · Hands (skin tone) · Time of day (Day / Golden hour / Night) |
+| Sound & display | Volume · Sound mix › (Ball & racket · Crowd · Umpire · Opponent breathing) · Umpire voice · Split-step tick · Hands (skin tone) · Time of day (Day / Golden hour / Night) |
 | Racket setup | Align to my hand › · Grip roll · Racket tilt · Slide · Swing power · Reset |
 | Help | Lesson (1 min) · Coach (On / Off) · Reset coach · Toss assist (on Simulation only: the other styles set the toss themselves) · Your session › · New player: reset everything |
 | Your session | The session in words: points won, serves in, the longest rally, the fastest serve, balls returned, clean hits, the frame rate ("Smooth", "Some stutter"), and one line of "Try: …"; **Details ›** holds the diagnostic rows (serve, returns and their misses, Auto-move, the controllers, frames, the racket, errors, the coach, graphics) and the report code (`XXXX-XXXX`) on as many pages as they need: what support asks you to read out. The same is on the landing page after the session (the details folded under *Details for support*). See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |

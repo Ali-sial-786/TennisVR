@@ -286,13 +286,15 @@ function fakeGame(over = {}) {
   };
 }
 
-function xrFrame(hand, racketGrip, offGrip, stick = { x: 0, y: 0 }) {
+function xrFrame(hand, racketGrip, offGrip, stick = null) { // (stick: the one that moves you, the left one)
   const off = hand === 'right' ? 'left' : 'right';
   const mk = (g, s) => ({ tracked: !!g, grip: g || pose(V(0, 0, 0)), aim: { valid: false }, stick: s, trigger: 0, squeeze: 0, thumb: false });
-  return {
+  const xr = {
     head: { position: V(0, 1.7, 0), quaternion: new THREE.Quaternion(), yaw: 0, tracked: true },
-    hands: { [hand]: mk(racketGrip, { x: 0, y: 0 }), [off]: mk(offGrip, stick) },
+    hands: { [hand]: mk(racketGrip, { x: 0, y: 0 }), [off]: mk(offGrip, { x: 0, y: 0 }) },
   };
+  if (stick) xr.hands.left.stick = stick;
+  return xr;
 }
 
 test('HumanShell: Two-handed hands the game the fused racket and tells the presenter; One-handed and a held ball never do', () => {

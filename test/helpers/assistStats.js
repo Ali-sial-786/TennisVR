@@ -157,7 +157,7 @@ export function playCell(opts = {}) {
     {
       const lv = shell.loco.velocity;
       const sp = Math.hypot(lv.x, lv.z);
-      const stick = xr.hands[shell.offHand] && xr.hands[shell.offHand].stick;
+      const stick = xr.hands[shell.moveHand] && xr.hands[shell.moveHand].stick;
       const own = !!stick && (stick.x !== 0 || stick.y !== 0) && !(opts.variant === 'driftStick');
       const moving = !own && (shell.autoMoving || shell.recovering || sp > 1e-3);
       const ax = (lv.x - vpx) / dt;

@@ -558,7 +558,7 @@ function startWarmup(opts = {}) {
   presenter.hintsEnabled = false; // the lesson teaches the serve
   const next = settings.mode === 'match' ? `your match against ${formatSetting('difficulty', settings.difficulty)}` : formatSetting('mode', settings.mode);
   const ready = opts.ready === undefined ? needsReady() : !!opts.ready;
-  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', firstSession: !!opts.first, ...(opts.lesson ? { lesson: opts.lesson } : {}) });
+  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, turnStick: settings.turnStick, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', firstSession: !!opts.first, ...(opts.lesson ? { lesson: opts.lesson } : {}) });
 }
 
 // (round 8 integration) "Let's practise a few more first": the ball machine's
@@ -1104,7 +1104,7 @@ function applySetting(key, value) {
   else if (key === 'effort') audio.setEffort(value);
   else if (key === 'splitCue') presenter.splitCue = !!value;
   else if (key === 'challenges' || key === 'autoReplay') game.configure({ [key]: value }); // the exhibition's too
-  else if (key === 'turnMode' || key === 'snapDeg' || key === 'moveSpeed' || key === 'moveDir' || key === 'recover' || key === 'stance' || key === 'sidestep' || key === 'autoMove' || key === 'backhand' || key === 'eyeHeight') {
+  else if (key === 'turnMode' || key === 'turnStick' || key === 'snapDeg' || key === 'moveSpeed' || key === 'moveDir' || key === 'recover' || key === 'stance' || key === 'sidestep' || key === 'autoMove' || key === 'backhand' || key === 'eyeHeight') {
     xrShell.applySettings({ [key]: value });
     robotShell.applySettings({ [key]: value });
   } else if (mode !== 'exhibition') {

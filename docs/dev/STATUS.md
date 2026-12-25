@@ -3374,3 +3374,16 @@ Light and Simulation moved by at most 3.1 (standard errors up to 2).
 **Tried and taken out**: a ball drag that rises with spin (C_D = 0.51 + 0.25 S / (2S + 1)). It is worth 1-2 km/h, moves every CPU match, and with it seeded tests of
 the opponents and of their strokes failed (aiBehaviour, aiMatch, assistPlay, characterMotion, serveArms, polish2Characters); its sources were not checked either.
 **Not done**: the drawn ball still jumps up to 0.27 m (p90) on a ball fetched by a swing that starts under 0.1 s before the contact: nothing forecasts it.
+
+## Work stopped here at the owner's request (2026-12-25)
+
+The last blind audits (on a363ce6, before this round) are in `reports/audit-visual-8.md` and
+`reports/audit-systems-6.md`: physics 8.8, performance 8.4, game feel 8.3, animation 8.2, VR controls 8.2,
+graphics 8.0. This round answers most of both lists; it has not been audited itself. Still open:
+
+- Animation: short walks with running arms, too much knee flex at forehand contact (63 degrees, 30-45 wanted),
+  the swing speed on soft shots, a livelier bounce in the ready position.
+- Physics: drag that rises with spin (tried and taken out: it moves every CPU match; needs sources and a re-pin).
+- Feel: the drawn ball's jump on fetched hits (p90 0.27 m).
+- Graphics: trees faceted close up, the hedge's pattern, the forearm's fade seen in stereo.
+- Performance: multiview, state changes and sorting in render(). Nothing has been measured on a headset.

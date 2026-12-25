@@ -491,8 +491,8 @@ const SCENARIOS = {
     await P.shot('07-callout', `callout "${co.text}${co.sub ? ' / ' + co.sub : ''}" at (${v3(co.pos)})`);
     await P.resume();
 
-    await P.freezeWhen(`(t) => { const f = t.scene.getObjectByName('comfort-fade'); return t.xrShell.spawnPhase === 'out' && f.visible && f.material.uniforms.uOpacity.value > 0.4 && f.material.uniforms.uOpacity.value < 0.85; }`);
-    const fadeOp = await P.ev(() => window.__tvr.scene.getObjectByName('comfort-fade').material.uniforms.uOpacity.value);
+    await P.freezeWhen(`(t) => { const f = t.scene.getObjectByName('comfort-fade'); return t.xrShell.spawnPhase === 'out' && f.visible && f.material.uniforms.uFade.value > 0.4 && f.material.uniforms.uFade.value < 0.85; }`);
+    const fadeOp = await P.ev(() => window.__tvr.scene.getObjectByName('comfort-fade').material.uniforms.uFade.value);
     await P.shot('09-spawn-fade', `the fade to black during a spawn, opacity ${fadeOp.toFixed(2)}`);
     await P.resume();
 

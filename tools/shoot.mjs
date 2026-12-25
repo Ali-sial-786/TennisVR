@@ -969,11 +969,13 @@ const SCENARIOS = {
     if (r.before.graphics !== 'auto' || r.before.tier !== 'balanced' || r.before.venue !== 'high') failures.push(`graphics: first launch ${JSON.stringify(r.before)}`);
     if (r.steady !== 'balanced') failures.push(`graphics: steady 90 Hz moved to ${r.steady}`);
     if (r.mid !== 'balanced' || r.tier !== 'performance' || r.stepped !== 1) failures.push(`graphics: steps ${r.steady} -> ${r.mid} -> ${r.tier} (${r.stepped})`);
-    // smaller twice, back to full size (no better for it), then the light path, then the tier, once
-    const order = ['balanced view 1 light 0', 'balanced view 0.9 light 0', 'balanced view 0.8 light 0', 'balanced view 1 light 2 not-pixels', 'performance view 1 light 2 not-pixels'];
+    // smaller twice, back to full size (no better for it), then the light path, then the tier, once, with its own light
+    // level (perf pass 7: LIGHT.least, 3, kept from then on); the scale's one more try there, and back
+    const order = ['balanced view 1 light 0', 'balanced view 0.9 light 0', 'balanced view 0.8 light 0', 'balanced view 1 light 2 not-pixels', 'performance view 1 light 3 not-pixels'];
     if (r.path.slice(0, order.length).join(' > ') !== order.join(' > ')) failures.push(`graphics: the governor's order ${r.path.join(' > ')}`);
-    if (r.path.some((x) => /^performance/.test(x) && !/light 2/.test(x)) || r.path[r.path.length - 1] !== order[4]) failures.push(`graphics: at the end of its answers it rests at ${r.path[r.path.length - 1]}`);
-    if (!r.back.length || !/^performance view 1 light 0/.test(r.back[r.back.length - 1]) || r.back.length > 2) failures.push(`graphics: with the frames on time again ${r.back.join(' > ')}`);
+    if (r.path.some((x) => /^performance/.test(x) && !/light 3/.test(x)) || r.path[r.path.length - 1] !== order[4]) failures.push(`graphics: at the end of its answers it rests at ${r.path[r.path.length - 1]}`);
+    // (a step to Performance is never taken back below its light level, so there is nothing left to take back)
+    if (r.back.some((x) => !/^performance view 1 light 3/.test(x)) || r.back.length > 1) failures.push(`graphics: with the frames on time again ${r.back.join(' > ')}`);
     if (!/Graphics adjusted/.test(r.notice)) failures.push(`graphics: no notice ("${r.notice}")`);
     if (!r.rebuilt || r.venue !== 'low') failures.push(`graphics: venue after session end ${r.venue} (rebuilt ${r.rebuilt})`);
     if (r.stored.tier !== 'performance' || r.stored.notified !== true) failures.push(`graphics: stored ${JSON.stringify(r.stored)}`);
@@ -1747,7 +1749,7 @@ const SCENARIOS = {
     // 7. A / X: play it again (the pre-match card: the semi-final at golden hour), win it, then the final at night: won, the trophy moment
     await page.evaluate(() => window.__tvr.tourFlow.tourPress());
     await waitFor(page, `(t) => { const c = t.presenter.callout.current; return !!c && !!c.card && /^Semi-final/.test(c.card.title) && t.presenter.callout.material.opacity > 0.95; }`, FAKE_WAIT);
-    await waitFor(page, `(t) => t.xrShell.spawnPhase === 'idle' && t.camera.getObjectByName('comfort-fade').material.uniforms.uOpacity.value === 0`, FAKE_WAIT);
+    await waitFor(page, `(t) => t.xrShell.spawnPhase === 'idle' && t.camera.getObjectByName('comfort-fade').material.uniforms.uFade.value === 0`, FAKE_WAIT);
     await page.evaluate(() => window.__tvr.freeze('intro-sf'));
     await page.waitForTimeout(300);
     await shot(page, 'tour-8c-prematch-semi-final');
@@ -1759,7 +1761,7 @@ const SCENARIOS = {
     // 7b. a new headset session with the tournament on: its draw, "continue the semi-final"
     await page.evaluate(() => window.__tvr.flow.sessionStart());
     await waitFor(page, shown('bracket'), FAKE_WAIT);
-    await waitFor(page, `(t) => t.xrShell.spawnPhase === 'idle' && t.camera.getObjectByName('comfort-fade').material.uniforms.uOpacity.value === 0`, FAKE_WAIT);
+    await waitFor(page, `(t) => t.xrShell.spawnPhase === 'idle' && t.camera.getObjectByName('comfort-fade').material.uniforms.uFade.value === 0`, FAKE_WAIT);
     await page.waitForTimeout(300);
     await shot(page, 'tour-8d-session-continue');
     await flat('tour-8d-session-continue-flat', 'final');
@@ -1770,7 +1772,7 @@ const SCENARIOS = {
     // timed: ms, the fade's opacity when it ran, uploads, programs linked (two rebuilds)
     const fp = await page.evaluate(async () => {
       const t = window.__tvr;
-      const fadeU = t.camera.getObjectByName('comfort-fade').material.uniforms.uOpacity;
+      const fadeU = t.camera.getObjectByName('comfort-fade').material.uniforms.uFade;
       const n0 = t.farLog.length;
       for (const kit of [{ shirt: 0x7a4fd0, shorts: 0x23262e }, { shirt: 0x2f9e6e, shorts: 0xf2f2ee }]) {
         const n = t.farLog.length;

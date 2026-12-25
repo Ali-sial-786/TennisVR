@@ -10,6 +10,7 @@ export const MOTION_ASK = Object.freeze({
   carry: 0.3,
   turn: 1,
   seconds: 9,
+  read: 0.6, // s it must have been in view before A / X answers it (a press meant for something else must not)
   sub: 'Easily motion-sick?',
   both: Object.freeze({ key: 'A / X: snap turns, no gliding', done: 'Snap turns, quick blinks', doneSub: 'To change it: B / Y › Settings › Controls › Turn; B / Y › Auto-move' }),
   glide: Object.freeze({ key: 'A / X: no more gliding', done: 'Quick blinks only', doneSub: 'No more gliding. To change it: B / Y › Auto-move.' }),
@@ -25,6 +26,7 @@ export class MotionAsk {
     this.asked = asked;
     this.carried = 0; // s carried in this point
     this.turned = 0; // s turned smoothly in this match or session
+    this.seen = 0; // s the question has been in view
     this.due = false;
     this.told = false;
     this.text = null; // what is asked now (MOTION_ASK.both, glide or smooth)
@@ -37,7 +39,7 @@ export class MotionAsk {
     this.asked();
   }
 
-  // Is the question on screen now?
+  // Is the question the callout's current one? (It may be faded out: a caption waits while the ball is in play.)
   get up() {
     const c = this.callout.current;
     return !!c && !!this.text && c.text === this.text.key;
@@ -58,7 +60,10 @@ export class MotionAsk {
       if (this.carried >= MOTION_ASK.carry) this.due = true;
     } else this.carried = 0;
     if (this.up) {
-      if (!pressed) return false;
+      // only a question you can see is answered: hidden through a rally, an A / X there set the turn to Snap unasked
+      const c = this.callout;
+      this.seen = c.held || !(c.vis >= 0.9) ? 0 : this.seen + dt;
+      if (!pressed || this.seen < MOTION_ASK.read) return false;
       const T = this.text;
       this.callout.dismiss(T.key);
       this.answer(T !== MOTION_ASK.smooth, T !== MOTION_ASK.glide);

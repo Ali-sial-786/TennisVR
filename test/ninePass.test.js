@@ -119,6 +119,8 @@ test('2. "Easily motion-sick?" is no line of the first card; it is asked on its 
   const log = [];
   const callout = {
     current: null,
+    vis: 1,
+    held: false,
     shown: [],
     pending(t) {
       return !!this.current && this.current.text === t;
@@ -147,8 +149,19 @@ test('2. "Easily motion-sick?" is no line of the first card; it is asked on its 
   // carried: asked between points, never with the ball in play; the press is the answer and is taken
   run(q, 0.6, true, 'live');
   assert.deepEqual(callout.shown, []);
-  run(q, 0.5, false, 'pointOver');
+  run(q, 0.3, false, 'pointOver');
   assert.deepEqual(callout.shown, [MOTION_ASK.both.key]);
+  // an A / X the moment it comes up, or while it is faded out through a rally, is not an answer (it set the turn to
+  // Snap, unseen); read, it is
+  assert.equal(run(q, dt, false, 'pointOver', true), false);
+  callout.held = true;
+  callout.vis = 0;
+  assert.equal(run(q, 2, false, 'live', true), false);
+  callout.held = false;
+  assert.equal(run(q, 0.1, false, 'pointOver', true), false);
+  callout.vis = 1;
+  assert.deepEqual(log, []);
+  assert.equal(run(q, MOTION_ASK.read + 2 * dt, false, 'pointOver'), false);
   assert.equal(run(q, dt, false, 'pointOver', true), true);
   assert.deepEqual(log, ['blinks snaps', 'asked']);
   assert.equal(callout.shown.at(-1), MOTION_ASK.both.done);
@@ -180,6 +193,7 @@ test('2. "Easily motion-sick?" is no line of the first card; it is asked on its 
   run(q, 0.6, false, 'live', false, true, true, false);
   run(q, 0.3, false, 'pointOver', false, true, false, false);
   assert.deepEqual(callout.shown, [MOTION_ASK.smooth.key]);
+  run(q, 0.7, false, 'pointOver', false, true, false, false);
   run(q, dt, false, 'pointOver', true, true, false, false);
   assert.deepEqual(log, [' snaps', 'asked']);
   callout.shown.length = 0;

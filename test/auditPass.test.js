@@ -15,7 +15,7 @@ import { ASSIST, SERVE_HELP, assistShot, makeAssistOut, ownShare, OWN_SHOT, swin
 import { flyFirstBounce } from '../src/physics/shotSolver.js';
 import { Coach, COACH } from '../src/game/coach.js';
 import { HumanShell, AUTO_MOVE_HYBRID, TWO_HAND_OFFER } from '../src/game/humanShell.js';
-import { TennisGame, SERVE_OFFER } from '../src/game/game.js';
+import { TennisGame, SERVE_OFFER, SIM_OFFER } from '../src/game/game.js';
 import { Warmup } from '../src/ui/tutorial.js';
 import { hitGrade, reach, REACH } from '../src/game/hitGrade.js';
 import { PauseMenu } from '../src/ui/pauseMenu.js';
@@ -134,7 +134,7 @@ test('3. the coach shrinks the pull toward 0.6 m for a player who returns everyt
 
 // ------------------------------------------------------------------- 4 --
 
-test('4. your own share: 10-25 % of your direction and spin for a real, near swing; no miss for a novice\'s swing nor where errors are off', () => {
+test('4. your own share: up to 45 % of your direction and spin for a real, near swing; no miss for a novice\'s swing nor where errors are off', () => {
   assert.equal(ownShare(0.1, 5), 0, 'a novice\'s push');
   assert.equal(ownShare(0.5, 20), 0, 'a fetched ball');
   assert.ok(ownShare(0.1, 9) >= OWN_SHOT.share[0] && ownShare(0.1, 25) <= OWN_SHOT.share[1] + 1e-9);
@@ -294,4 +294,27 @@ test('7b. the next opponent is offered at a change of ends or the end once you t
     };
   } });
   assert.equal(n, 1, 'offered once');
+});
+
+test('6. Simulation: after a few points lost on balls not hit Light is offered, once; a good player is never told', () => {
+  const play = (name, seed) => {
+    let offers = 0;
+    let points = 0;
+    playSession(spec(name), RT, { seed, assist: 'off', difficulty: 'rookie', lesson: false, presenter: false, drillBalls: 0, format: 'three', points: 30, maxMinutes: 20, prepare: (g) => {
+      const e = g._emit.bind(g);
+      g._emit = (x) => {
+        if (x.type === 'call' && x.key === SIM_OFFER.key) {
+          offers++;
+          points = g.stats.points;
+        }
+        return e(x);
+      };
+    } });
+    return { offers, points };
+  };
+  for (const seed of [1, 2]) for (const name of ['novice', 'able first-timer']) {
+    const n = play(name, seed);
+    assert.ok(n.offers === 1 && n.points >= SIM_OFFER.misses && n.points <= 20, `${name}, seed ${seed}: ${n.offers} offer(s), after ${n.points} points`);
+    assert.equal(play('skilled (person)', seed).offers, 0, `skilled, seed ${seed}`);
+  }
 });

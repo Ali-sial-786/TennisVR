@@ -34,8 +34,8 @@ export async function prepare({ seconds = 120, seed = 7, assist = 'easy', diffic
     }
   }
   if (warm) {
-    const { JitWarm } = await import('../src/app/jitWarm.js');
-    const w = new JitWarm({ settings, from: presenter.nearBody });
+    const { JitWarm, drawnParts } = await import('../src/app/jitWarm.js');
+    const w = new JitWarm({ settings, from: presenter.nearBody, draw: drawnParts(presenter) });
     const slices = [];
     while (!w.done) {
       const t = performance.now();

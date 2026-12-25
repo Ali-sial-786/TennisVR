@@ -2365,6 +2365,11 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
   - Sprint into a hit ("round 5" test there): the hips go out and down (`RUN_LUNGE`, `RUN_DEEP`), the trunk leans at most `RUN_TILT`,
     the last step is `CHECK.lunge`. `hipsAhead` tells the stepper where the hips will be when each foot lands (`hipTo`); fast sideways the
     back foot may cross over (`CROSS`). `dropNow` / `HIPS_RATE`: the contact plan never counts on lower hips than the legs can reach in time.
+  - Eighth audit ("eighth audit" test there). `READY` (poses.js) is the ready position, ~28 deg from hips to head over feet ~0.5 m apart;
+    wide feet only in the split's landing. Its `drop` is close to a limit of the "no snap ... into a ground stroke" test. Clay slides
+    (`SLIDE_FOOT.drift/start/slack`, `slideHold`): the front foot slides from where it stands or lands, the back foot stands until the body is
+    past it. `LATE`: the beat of the run waits for a foot still far behind (tiny "sitting" steps into wide balls). `softHips`: hips never
+    change speed faster than `HIPS_ACC`; `HIP_TURN`: nor turn. `PHI_HOLD`: the serve's shaft angle is held for the last tenth of a second.
   - Round 6 ("round 6" test there). Serve trophy: a POSITIVE bend in the serve's trunk rows raises the tossing shoulder and leans away
     from the net (+34 at -0.5 s, 0 by -0.26, -29 at the drop). The elbow pole at -0.21 s sets how straight the arm is at the hit: with
     others the median elbow falls under 155 deg. `headLevel` (skeleton.js) and `HEAD_LEVEL`: the neck takes the trunk's side lean back.
@@ -2859,6 +2864,18 @@ Not measured on a headset (docs/dev/reports/perf.md "Perf pass 4").
 - **Session report**: frame-rate advice from 3 % late.
 - **Ground**: the shadow map is fetched for 1-13 % of its pixels, its grid carries the rest: -14 to -22 % a pixel in software GL, same pictures.
 
+## Perf pass 8: the venue's texture, the display curve, light level 4, the warm-up
+
+Not measured on a headset (docs/dev/reports/perf.md "Perf pass 8").
+
+- **Pixels**, software GL: an eye costs 16 % less at the baseline and the net, 7 % looking at your feet. The venue reads its atlas only where
+  something is printed; the sRGB curve is a square root and a cubic (at most 0.52 of 255 off).
+- **Light level 4** (`LIGHT.few`): 38 -> 32 draws at the worst, on trial, kept only if it helps. A simulated 16 ms of draws: 6.9 -> 1.0 % late.
+- **Garbage**: the audit's 27 KB a frame is code not compiled yet; the warm-up plays the hands, shadow quads and ball too. Guarded in
+  `test/perfPass8.test.js`.
+- **Report code**: ten characters, with the final tier, the limit, the light level and the view. Eight-character codes are still read.
+- **Open**: the court is still the largest cost; a load that follows neither pixels nor draws stays late; no multiview.
+
 ## Perf pass 7: the ground's shader, a step on trial, light level 3, every heading
 
 Not measured on a headset (docs/dev/reports/perf.md "Perf pass 7").
@@ -3306,3 +3323,54 @@ Points won in 100, before -> after, 800 points a cell (seeds 4001-4016, not used
 **Still open**: a novice on Assisted takes 3 matches of 10 from Club (0) and none from Pro; first-timers on Light v Club and up 14-20 %; Legend is
 clearly over Pro between two CPUs (65.6 %) but hardly for a person on Simulation; Legend's faster strokes hurry another legend into cut-short swings whose
 trunk steps over 2 m/s in a frame about 10 times in 570 strokes (2-5 before; `test/polish2Characters.test.js`).
+
+## Graphics round after the blind visual audit (8.0): heads, crowd, forearm, judges, court close up
+
+- **Players**: faces built from planes (jaw, cheek, brow, neck muscles, ears); hair, beard and brows have a per-pixel torn edge from one vertex attribute
+  (`aHair`, `charShade.js` HAIR): no draw, no texture. Shirt creases: armhole seam, collarbones, a back of its own (`shirtCreases.js`). Bodies stay
+  under 16k triangles with the racket.
+- **Crowd**: bare neck, four hair outlines, muted shirts darker in the shade, the same triangle counts; key `tennis-crowd-v15`.
+- **Your forearm**: a straight cut to the eye, fading over 0.18 m (`hands.js` FOREARM).
+- **Officials**: line judges sit upright, head level, and lean in for a ball near their line; the hatch is dark with two lenses, no cards.
+- **Court** (`court.js`): within about 4.3 m more grain and paint edges worn in by up to 11 mm (they take away line coverage, not colour: a
+  recoloured edge left a pale outline). Ball marks are painted into the colour map: nothing per pixel.
+- **Beyond**: round festoon bulbs (4 a span instead of 7: paid in triangles), towers with a sunlit and a darker face, thin veil round the clouds.
+  The towers' sunlit side may not go over x 0.65: at 0.84 a lob 23 m off at 15 degrees fell to 21 L* (floor 23.3).
+
+## 9 of 10, fourth round: aim that counts on Easy, shorter Assisted rallies, being moved less
+
+- **Aim on Easy** (`assist.js` EASY_SPREAD, spreadX; OWN_SHOT): your swing's direction sets where the ball lands (about 2 / 3 / 3.7 m to the side for
+  12 / 20 / 40 degrees; it was 3.7 m for all three until the coach had seen steady contact). Clean, quick hits keep 0-45 % of the real
+  shot (10-25). From Club up a clean hit aimed more than 40 degrees off goes over the sideline. Before, a swing that clean could miss without being aimed far.
+- **Assisted, long rallies** (`profiles.js` LONG_RALLY): against Club, from its 6th ball of a point on, the opponent goes for more and misses more. Good player:
+  14.1 -> 7.0 of its shots, 41 -> 20 s a point. Begun at its 3rd or 4th ball it also gave weaker players 3-6 points in 100. Pro and Legend: not needed (5-6 shots).
+- **Being moved less** (`humanShell.js` AUTO_MOVE_HYBRID): a ball within 0.7 m moves you nowhere, a carry stops 0.35 m short, no lean before the
+  contact. Gliding against Club and up 24-30 -> 5-18 % of live time. *On (moves you less)*: 1.4 m and 0.85 m, about half the metres; it costs a beginner about
+  15 points in 100.
+- **Moved less, a first-timer without the coach fell from 45 to 38 points in 100 against Club** (`test/easyPlay.test.js` caught it: the start before the opponent's
+  contact had won him balls once the point's one blink was spent). Paid back by the opponent, not by gliding: OPENING.easy, more error in its first
+  four balls, its serve 1-2 % slower. 44.2 now, 44.6 before.
+- **Slow swings** (`racketRig.js` SLOW_FIT): under 8 m/s (faded out by 11) the contact's velocity is fitted over 5 frames in the racket's frame: direction error p95 6.7 -> 3.3 degrees
+  at 72 Hz, 8.2 -> 3.8 at 90 (7.5 m/s, 3 mm and 0.5 degrees of jitter). Fast swings as before.
+- **Sound** (`audio.js` OWN_LEVEL, FAR_SERVE): your hits -27 dB at 10 m/s to -15 at 40 (they were within 7 dB); the opponent's serve 3 dB down.
+- **Smaller**: Simulation says what it is on its menu row and offers Light after four missed balls and under 25 % won; a trigger skips the wait after a point.
+
+Points won in 100, before -> after, 800 points a cell (seeds not used for tuning. Easy, Club and up: both on 7001-7016;
+the rest: before the table above, seeds 4001-4016, after 6001-6016), standard error 0.1-1.7:
+
+| Style, player | Beginner | Club | Pro | Legend |
+|---|---|---|---|---|
+| Easy, novice | 75.1 -> 73.9 | 53.8 -> 52.8 | 42.0 -> 43.3 | 34.6 -> 33.0 |
+| Easy, able first-timer | 79.4 -> 78.5 | 58.6 -> 58.3 | 44.3 -> 45.1 | 39.0 -> 37.8 |
+| Easy, club player | 84.3 -> 84.9 | 66.8 -> 67.9 | 53.8 -> 59.3 | 40.6 -> 43.8 |
+| Easy, skilled | 88.5 -> 94.1 | 73.1 -> 75.8 | 60.9 -> 65.3 | 54.3 -> 57.3 |
+| Assisted, novice | 59.6 -> 59.0 | 42.6 -> 44.9 | 40.9 -> 41.3 | 36.1 -> 36.4 |
+| Assisted, able first-timer | 68.8 -> 65.3 | 47.4 -> 49.9 | 45.5 -> 43.8 | 39.4 -> 42.3 |
+| Assisted, club player | 81.0 -> 82.3 | 51.6 -> 52.8 | 47.0 -> 45.0 | 44.4 -> 42.3 |
+| Assisted, skilled | 99.7 -> 99.9 | 79.8 -> 75.5 | 67.3 -> 66.0 | 56.0 -> 57.5 |
+
+Light and Simulation moved by at most 3.1 (standard errors up to 2).
+
+**Tried and taken out**: a ball drag that rises with spin (C_D = 0.51 + 0.25 S / (2S + 1)). It is worth 1-2 km/h, moves every CPU match, and with it seeded tests of
+the opponents and of their strokes failed (aiBehaviour, aiMatch, assistPlay, characterMotion, serveArms, polish2Characters); its sources were not checked either.
+**Not done**: the drawn ball still jumps up to 0.27 m (p90) on a ball fetched by a swing that starts under 0.1 s before the contact: nothing forecasts it.

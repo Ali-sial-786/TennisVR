@@ -193,6 +193,7 @@ export class AIPlayer {
     this._feedEase = 0; // (FEEDING.ease)
     this._relief = 0; // (setRelief)
     this._opening = null; // (setOpening)
+    this._long = null; // (setLong)
     this.vsPerson = false; // (setVsPerson)
     this._step = 0; // (setStep) quarters, 0 .. 1
     this._stepEdit = null;
@@ -374,6 +375,8 @@ export class AIPlayer {
     this._sit.feedPace = 1;
     this._sit.relief = 0;
     this._sit.room = 0;
+    this._sit.long = null;
+    this._sit.longK = 0;
     this._rallyHits = 0; // own rally hits this point (prof.human's impatience; the body's breathing)
     // planWork counts the calls that did planning work (prediction, solving,
     // re-planning): for profiling (tools/bench.mjs)
@@ -460,6 +463,17 @@ export class AIPlayer {
   // (profiles.js OPENING; the game sets it, null otherwise), so a point has a rally in it.
   setOpening(O) {
     this._opening = O || null;
+  }
+
+  // A long rally against a person (profiles.js LONG_RALLY; the game sets it, null otherwise).
+  setLong(L) {
+    this._long = L || null;
+  }
+
+  // How long this rally is by that table: 0 .. 1.
+  get _longK() {
+    const L = this._long;
+    return L === null || this._rallyHits < L.from ? 0 : Math.min(1, (this._rallyHits - L.from + 1) / (L.full - L.from + 1));
   }
 
   // Is this rally ball one of those? (not while it digs in for a player who wins nearly every point)
@@ -1632,22 +1646,6 @@ export class AIPlayer {
     this._frozen = true;
   }
 
-  // (audit pass) The rally shot it has chosen and is about to play (the last ~0.26 s before its contact), into
-  // out: from (x, z) toward (tx, tz) in t s, ~speed m/s; false when there is none. Reads only (Auto-move's
-  // early start, HumanShell). No allocation.
-  shotAhead(out) {
-    if (!this._frozen || this._hitDone || !this._strokeOn || this.mode !== 'rally') return false;
-    const f = this._solveFrom;
-    const it = this._intent;
-    out.x = f.x;
-    out.z = f.z;
-    out.tx = it.target.x;
-    out.tz = it.target.z;
-    out.t = this._contactT - this.time;
-    out.speed = it.speed;
-    return out.t > 0;
-  }
-
   // The nominal shot: a solve generator spread over frames (from =
   // this._solveFrom). Until it is ready the stroke shows the intent.
   _startSolve(gen) {
@@ -1723,6 +1721,8 @@ export class AIPlayer {
     const opens = this._opens;
     s.relief = opens ? Math.max(this._relief, this._opening.ease) : this._relief;
     s.room = opens ? this._opening.room : 0;
+    s.long = this._long;
+    s.longK = this._longK;
   }
 
   // Show the chosen shot on the stroke (swing direction, spin, power).
@@ -1825,6 +1825,12 @@ export class AIPlayer {
     } else if ((this._relief !== 0 || this._opens) && !coop) {
       // (feel pass) easing off for a player who is losing: it misses more (profiles.js RELIEF.err)
       const k = (1 + (this._relief > 0 ? RELIEF.err : RELIEF.digErr) * this._relief) * (this._opens ? this._opening.err : 1);
+      sd.dir *= k;
+      sd.elev *= k;
+      sd.speed *= k;
+    }
+    if (this._long !== null && !coop && !feeds) {
+      const k = 1 + this._long.err * this._longK;
       sd.dir *= k;
       sd.elev *= k;
       sd.speed *= k;

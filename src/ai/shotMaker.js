@@ -172,6 +172,8 @@ export function chooseIntent(s, intent) {
 
   // (feel pass) easing off for a player who is losing (profiles.js RELIEF): less placed away from them, slower
   const near = s.relief > 0 ? Math.max(0, 1 - RELIEF.aim * s.relief) : 1;
+  const lk = s.longK > 0 ? s.longK : 0; // (a long rally against a person: profiles.js LONG_RALLY)
+  const build = lk > 0 ? 1 + s.long.build * lk : 1;
   let kind = 'neutral';
   let open = false; // to the open court (prof.construct)
   let angled = false; // a sharper cross-court angle (prof.construct)
@@ -193,17 +195,17 @@ export function chooseIntent(s, intent) {
     // against an opponent pinned well back, now and then a drop shot from
     // inside the court
     const short = s.incomingDepth >= prof.attackDepth && myDepth < COURT.halfLength + 0.4;
-    const sitter = pressure < 0.3 && myDepth < COURT.halfLength + 1.2 && rng() < (prof.sitterRate ?? 0.35) * prof.aggression;
+    const sitter = pressure < 0.3 && myDepth < COURT.halfLength + 1.2 && rng() < (prof.sitterRate ?? 0.35) * prof.aggression + (lk > 0 ? s.long.attack * lk : 0);
     const dropOk = oppDepth > COURT.halfLength + prof.dropBehind && myDepth < COURT.halfLength - 0.6 && pressure < 0.45 && C.y > 0.5;
     const cs = prof.construct || null;
     const weak = cs !== null && s.incomingDepth >= prof.attackDepth - cs.weakDepth && s.incomingKmh < cs.weakKmh * prof.paceComfort && myDepth < COURT.halfLength + 0.4;
     if (dropOk && rng() < prof.dropRate) kind = 'drop';
     else if (C.y > 0.6 && pressure < 0.65 && (short || sitter || weak)) kind = 'attack';
     // the point built: the opponent pulled wide, the open court
-    if (cs !== null && pressure < cs.press && C.y > 0.5 && myDepth < COURT.halfLength + cs.openBehind && Math.abs(s.opp.x) >= cs.openX && (kind === 'neutral' || kind === 'attack') && rng() < cs.open * near) {
+    if (cs !== null && pressure < cs.press && C.y > 0.5 && myDepth < COURT.halfLength + cs.openBehind && Math.abs(s.opp.x) >= cs.openX && (kind === 'neutral' || kind === 'attack') && rng() < cs.open * near * build) {
       kind = 'attack';
       open = true;
-    } else if (cs !== null && kind === 'neutral' && pressure < cs.press && rng() < cs.angle * near) angled = true;
+    } else if (cs !== null && kind === 'neutral' && pressure < cs.press && rng() < cs.angle * near * build) angled = true;
   }
   intent.kind = kind;
   // close to the net after this shot (an approach, a volley, a ball that drew
@@ -323,6 +325,11 @@ export function chooseIntent(s, intent) {
     speedK *= 1 + RISK.speed * r;
     intent.boost *= 1 + RISK.speed * r;
     depth = Math.max(RISK.minDepth, depth - RISK.depth * r);
+  }
+  if (lk > 0 && (kind === 'neutral' || kind === 'attack')) {
+    speedK *= 1 + s.long.speed * lk;
+    intent.boost *= 1 + s.long.speed * lk;
+    margin = Math.max(0.7, margin - s.long.margin * lk);
   }
   // stretched / on the run / late: less pace, more margin, safer direction
   const hurt = Math.min(1, 0.8 * s.stretchFrac + 0.6 * s.runFrac + 0.5 * s.lateFrac);

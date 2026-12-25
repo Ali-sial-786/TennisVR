@@ -12,6 +12,8 @@
 //                         CPU player's planning in half slices
 //   level 3 (LIGHT.least) also, with a tier step only (perf pass 7): the whole crowd as the Performance
 //                         venue's figure in one draw, the light venue's people on court, no speed display
+//   level 4 (LIGHT.few)   also, only on trial and kept only if it helps (perf pass 8): no score on the boards, no
+//                         glow at the lamps, no ball marks (the landing ring stays)
 //
 // Everything a level draws was compiled and uploaded by the warm-up (world.js
 // warmObjects), so a change is visibility flags and a few fields: nothing

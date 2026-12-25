@@ -26,6 +26,10 @@
 // mixed stretches of play, then the long ones. The parts are made one a call,
 // and the body borrows a drawn one's mesh data: building its own was one stop
 // of half a second at a Quest's speed.
+//
+// (perf pass 8) And what the presenter does every frame of a headset session but not, or hardly, on the landing
+// page: your two hands' fingers, the shadows' quads, the ball as it is drawn. Parts of their own again, on the
+// drawn ones' textures and meshes (nothing of those is written).
 import * as THREE from 'three';
 import { TennisGame } from '../game/game.js';
 import { HumanShell } from '../game/humanShell.js';
@@ -38,7 +42,9 @@ import { BallSim } from '../physics/ballSim.js';
 import { NEAR } from '../core/constants.js';
 import { settleShapes } from '../core/shape.js';
 import { cueTiming } from '../game/presenter.js';
-import { racketShadowPose } from '../world/playerShadow.js';
+import { racketShadowPose, castPlayerShadow, ShadowQuads, DAY_CAST } from '../world/playerShadow.js';
+import { BallView } from '../world/ballView.js';
+import { HandRig } from '../player/hands.js';
 
 const DT = 1 / 72;
 const LIGHT = [0.4, 0.8, 0.45]; // (any sun)
@@ -156,10 +162,18 @@ function likeBody(body) {
   return new PlayerBody({ handed: 'right', racketMesh: new THREE.Object3D(), made: { mesh, bones, triangles: 0, hands: body.hands, tailPivot: body.tailPivot } });
 }
 
+// What a drawing part of the warm-up may borrow from the presenter (read only).
+export const drawnParts = (presenter) => ({
+  rigs: [presenter.gripHand, presenter.offHand].map((h) => h.userData.rig),
+  felt: presenter.ballView.material.map,
+});
+
 export class JitWarm {
-  // from: a PlayerBody already made (never written), or null: the warm-up builds its own
-  constructor({ settings, seed = 90001, plan = JIT_WARM.stretches, from = null } = {}) {
+  // from: a PlayerBody already made (never written), or null: the warm-up builds its own; draw: drawnParts, or null: none
+  constructor({ settings, seed = 90001, plan = JIT_WARM.stretches, from = null, draw = null } = {}) {
     this.from = from;
+    this.draw = draw;
+    this._drawn = null;
     this._body = null;
     this._feel = null;
     this._tour = null;
@@ -202,6 +216,8 @@ export class JitWarm {
     this._tour = null;
     this._todo = [];
     this.from = null;
+    this.draw = null;
+    this._drawn = null;
   }
 
   _next() {
@@ -221,6 +237,16 @@ export class JitWarm {
       });
       todo.push(() => settleShapes(this._body));
       todo.push(() => settleShapes((this._feel = new ContactFeel())));
+      if (this.draw) {
+        const d = {};
+        const { rigs, felt } = this.draw;
+        for (const [i, r] of rigs.entries()) todo.push(() => settleShapes((d[i ? 'off' : 'grip'] = new HandRig(r.hand, r.kind, r.geometry))));
+        todo.push(() => settleShapes((d.quads = new ShadowQuads(this._body.shadow.material.map, 6))));
+        todo.push(() => {
+          settleShapes((d.ball = new BallView(null, felt)));
+          this._drawn = d;
+        });
+      }
     }
     if (p.tour) {
       todo.push(() => (this._tour = tourBalls()), () => (this._tour = tourFrames()));
@@ -276,6 +302,7 @@ export class JitWarm {
       _racket.compose(inp.racketGrip.position, inp.racketGrip.quaternion, _one);
       racketShadowPose(_shadow, _racket, LIGHT, 0, 1);
     }
+    if (this._drawn) this._draw(game, inp, body, pos);
     this._point = game.state === 'live' ? this._point + DT : 0;
     if (game.state === 'matchOver') game.restart();
     else if (game.state === 'pointOver' && game.stateTime > (game.server === NEAR ? 0.4 : 1.2)) game.skip();
@@ -283,5 +310,29 @@ export class JitWarm {
       game.restart(); // (another serve)
       this._point = 0;
     }
+  }
+
+  // (perf pass 8) The drawing side of a frame, as Presenter.update does it.
+  _draw(game, inp, body, pos) {
+    const { grip, off, quads, ball } = this._drawn;
+    grip.readInput(inp.racketButtons);
+    grip.update(DT);
+    off.readInput(inp.off);
+    off.setHolding(game.ballHeld === NEAR && game.toss.holding);
+    off.update(DT);
+    const sh = body.shadow;
+    castPlayerShadow(sh, DAY_CAST);
+    quads.setFromBlob(0, sh, true);
+    const e = body.racketMatrix(_racket).elements;
+    const g = quads.seg;
+    for (let i = 0; i < 3; i++) {
+      g[i] = e[12 + i];
+      g[i + 3] = e[12 + i] + 0.5 * e[4 + i];
+    }
+    quads.setLimb(1, sh, DAY_CAST);
+    quads.setLimb(2, sh, DAY_CAST, 0.8, 0.5);
+    ball.update(pos || body.group.position, game.ball.state.spin, DT, !!pos);
+    ball.setGlow(game.state === 'live' ? 0.5 : 0);
+    quads.commit();
   }
 }

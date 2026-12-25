@@ -76,9 +76,9 @@ const day = {
     horizon: 0xb6d8ea,
     ground: 0x6f7a72,
     sunColor: 0xfff1d6,
-    cloudCover: 0.65, // (a third of the sky, and no whiter: the ball is seen against it)
-    cloudShade: Object.freeze([0.36, 0.44, 0.58]),
-    cloudLit: Object.freeze([0.655, 0.685, 0.735]),
+    cloudCover: 0.61, // (a third of the sky, and no whiter: the ball is seen against it)
+    cloudShade: Object.freeze([0.33, 0.41, 0.55]),
+    cloudLit: Object.freeze([0.69, 0.71, 0.745]),
     cloudSun: 0.35,
     lob: Object.freeze([5.4, 0.2, 0.4]), // how soon it deepens over the horizon (x sin elevation); the clouds' share where lobs are seen; the pale haze up to there
     sunDisc: 3.0,

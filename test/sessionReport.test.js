@@ -68,7 +68,7 @@ test('the rows: short, the numbers a person can read out, and a plain "What to t
   assert.equal(r.rows[6], 'ERRORS  none');
   assert.equal(r.rows[7], 'COACH  off, or not needed yet', 'round 6: the coach, when it never worked');
   assert.equal(r.tryLine, `Try: ${TRY.late}`, 'mostly late: swing earlier');
-  assert.match(r.status, /^Code [0-9A-Z]{4}-[0-9A-Z]{4} · 12 min · points 14–9$/);
+  assert.match(r.status, /^Code [0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{2} · 12 min · points 14–9$/);
   for (const row of r.rows) assert.ok(row.length <= ROW_CHARS, row);
   // nothing yet: every row still reads, the advice says to play first
   const empty = buildReport(new Diagnostics().snapshot());
@@ -114,26 +114,35 @@ test('"What to try" follows the dominant failure', () => {
   for (const t of Object.values(TRY)) assert.ok(`Try: ${t}`.length <= 45, `one menu line: ${t}`);
 });
 
-test('the report code: 8 characters, 40 bits, round-trips through the decoder', () => {
-  assert.equal(CODE_FIELDS.reduce((a, f) => a + f[1], 0), 40);
-  const n = reportNumbers(exampleDiag().snapshot());
+test('the report code: 10 characters, 50 bits, round-trips through the decoder', () => {
+  assert.equal(CODE_FIELDS.reduce((a, f) => a + f[1], 0), 50);
+  const dg = exampleDiag();
+  dg.set('gfx.tier', 'B>P');
+  dg.set('gfx.limit', 'draws');
+  dg.set('gfx.light', 4);
+  dg.set('gfx.scale', 0.8);
+  const n = reportNumbers(dg.snapshot());
   const code = formatCode(encodeReport(n));
-  assert.match(code, /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.match(code, /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{2}$/);
   const d = decodeReportCode(code);
   assert.deepEqual(
     { ...d.fields },
-    { version: 1, serveHit: 13, tosses: 4, returnHit: 12, returns: 6, mainMiss: 5, timing: 1, arrived: 7, carries: 2, hz: 1, late: 2, errors: 0, lost: 2, won: 9 },
+    { version: 2, serveHit: 13, tosses: 4, returnHit: 12, returns: 6, mainMiss: 5, timing: 1, arrived: 7, carries: 2, hz: 1, late: 2, errors: 0, lost: 2, won: 9, tier: 3, limit: 5, light: 4, view: 2 },
   );
   assert.equal(d.text['main miss'], 'late');
   assert.equal(d.text['frame rate'], '60-76 Hz');
+  assert.deepEqual([d.text['tier at the end'], d.text['what limited it'], d.text['smallest view']], ['Performance', 'draw-limited', '80 %']);
+  // (perf pass 8) a code of before: eight characters, version 1
+  const old = decodeReportCode('ESKA-Z519');
+  assert.ok(old.fields.version === 1 && old.fields.serveHit === 13 && old.fields.won === 9 && !('tier' in old.fields) && !('tier at the end' in old.text));
   // typed by a person: lower case, no dash, O for 0, I or L for 1
-  assert.deepEqual(decodeReportCode(code.toLowerCase().replace('-', '')).fields, d.fields);
+  assert.deepEqual(decodeReportCode(code.toLowerCase().replaceAll('-', '')).fields, d.fields);
   assert.equal(decodeReportCode('report?'), null);
   assert.equal(decodeReportCode('ABC'), null);
   assert.equal(decodeReportCode('U000-0000'), null, 'U is not in the alphabet');
   // every field at its maximum survives
-  const max = formatCode(2 ** 40 - 1);
-  assert.equal(max, 'ZZZZ-ZZZZ');
+  const max = formatCode(2 ** 50 - 1);
+  assert.equal(max, 'ZZZZ-ZZZZ-ZZ');
   assert.equal(decodeReportCode(max).fields.won, 15);
 });
 
@@ -188,7 +197,7 @@ test('Your session (round 8): Help › Your session reads as a summary, its Deta
     assert.ok(last.y + last.h <= MENU_PX - 92, 'nothing under the footer');
     // Details: every diagnostic row, over as many pages as they need, the code in the title block
     pause.handle('page:details');
-    assert.match(menu.status, /^Code [0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    assert.match(menu.status, /^Code [0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{2}$/);
     const seen = [];
     for (let page = 0; page < 6; page++) {
       for (let i = 0; i < menu.items.length; i++) {

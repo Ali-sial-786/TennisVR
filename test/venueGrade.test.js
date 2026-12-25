@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { installFakeDom } from './helpers/fakeDom.js';
-import { GRADE, gradeCurve, applyGrade, bounceColor, LIGHT } from '../src/world/grade.js';
+import { GRADE, encode, gradeCurve, applyGrade, bounceColor, LIGHT } from '../src/world/grade.js';
 import { MeshBuilder, bevelBox } from '../src/world/builder.js';
 import { addUmpireChair, addBench, addLineChair, furnitureShadows } from '../src/world/furniture.js';
 import { BENCHES, LINE_CHAIRS, UMPIRE } from '../src/world/layout.js';
@@ -166,4 +166,25 @@ test('furniture: its baked ground shadows sit under it', () => {
   assert.ok(near(UMPIRE.x, UMPIRE.z));
   for (const bn of BENCHES) assert.ok(near(bn.x, bn.z));
   for (const lc of LINE_CHAIRS) assert.ok(near(lc.x, lc.z));
+});
+
+test('the encoding of every pixel: within 0.52 of 255 of sRGB from black to white, rising, and what the shaders are given', () => {
+  let last = -1;
+  for (let i = 0; i <= 20000; i++) {
+    const x = (i / 20000) ** 3;
+    const y = encode(x);
+    const srgb = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055;
+    assert.ok(Math.abs(y - srgb) * 255 < 0.52, `${x}: ${y * 255} for ${srgb * 255}`);
+    assert.ok(y >= last - 1e-9);
+    last = y;
+  }
+  assert.ok(encode(4) > 1, 'over white stays over white: the framebuffer clamps it');
+  applyGrade({});
+  const glsl = /vec4 sRGBTransferOETF[\s\S]*?\n\}/.exec(THREE.ShaderChunk.colorspace_pars_fragment)[0];
+  assert.ok(!/pow/.test(glsl));
+  const at = (x) => {
+    const js = /return vec4\( (max\([\s\S]*) , value\.a \);/.exec(glsl.replace(' ), value.a );', ') , value.a );'))[1].replaceAll('value.rgb', 'x').replaceAll('max(', 'Math.max(').replaceAll('min(', 'Math.min(');
+    return new Function('x', 's', `return ${js};`)(x, Math.sqrt(x));
+  };
+  for (const x of [0, 0.0005, 0.002, 0.18, 0.5, 1, 3]) assert.ok(Math.abs(at(x) - encode(x)) < 1e-12, `${x}`);
 });

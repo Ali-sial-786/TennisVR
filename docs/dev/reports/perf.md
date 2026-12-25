@@ -963,6 +963,85 @@ whole, so 53 are really composed on the desktop page.
 - An opaque pass for the hands with a separate blended forearm (section 1). A stutter under 3 % is not answered.
 - What a draw, a pixel of the ground or a triangle costs on a Quest, and which of them a slow session is late for.
 
+# Perf pass 8: the venue's texture, the display curve, a light level of few draws, the first minute's garbage
+
+No headset. Costs are software GL, compared in turn on one machine; counts are exact; the governor's figures are simulations.
+"Before" is the published tree (a363ce6).
+
+## 1. Pixel cost
+
+- **Venue** (`VENUE_FRAG` in `src/world/stadium.js`): its cost was the read of the brand atlas (8x anisotropy), made for every
+  pixel, though nearly all of the venue is plain colour. A triangle now knows at its vertices whether it is plain, in the
+  surface's accent, or printed (`plainOf`); only the last kind reads the atlas, inside a branch. Tested: every triangle of the three
+  venues is one kind at all three corners.
+- **The display curve** (`encode` in `src/world/grade.js`): three's exact sRGB curve is a `pow` for each of three channels in every lit
+  pixel. Now a square root and a cubic, off by at most 0.52 of 255 (tested over the whole range).
+- **Windscreens**: the dye lots' `sin` hash is a multiply.
+
+`tools/gpu-cost.mjs`, unlit pixels a drawn pixel, median of three rounds in turn (the lowest "before" is above the highest "now" in each row
+of the total):
+
+| | eye | court | venue | sky |
+|---|---|---|---|---|
+| baseline, hard, day | 4.21 -> 3.54 (-16 %) | 4.02 -> 3.73 | 5.27 -> 2.49 | 2.20 -> 1.81 |
+| baseline, clay, night | 4.36 -> 3.67 (-16 %) | 3.97 -> 3.59 | 5.92 -> 3.26 | 2.22 -> 1.97 |
+| at the net, clay, day | 4.43 -> 3.73 (-16 %) | 4.37 -> 4.04 | 5.03 -> 2.76 | 2.11 -> 1.82 |
+| at your feet, hard, day | 3.96 -> 3.67 (-7 %) | 3.49 -> 3.22 | | |
+
+The curve alone: 4.30 -> 3.76 and 4.50 -> 3.92 (four rounds). "Now" holds the artist's grain and worn lines on the near court too.
+Pictures at 25 px a degree, day, golden hour and night on three surfaces: the curve and the atlas branch each change nothing by more than
+4 of 255, and at most 0.15 % of the pixels by more than 1 (the curve).
+
+Tried on the court's far part and left out, no gain above the scatter: no marks read where the wear is low, 1x anisotropy on the painted map or on the
+grain. What the court costs now is one map read and the grain near you. The court is still the largest part of a frame.
+
+## 2. A session held up by draws
+
+`LIGHT.few` (level 4): level 3 without the boards, the glow and the marks other than the landing ring. Both eyes, everything a rally can show,
+the worst heading at each level: 44 / 44 / 42 / 38 / **32** draws; ahead, one eye, 21 / 20 / 20 / 18 / **16**. The governor tries it last, when the lowest tier and
+the smallest view are given and frames are still late (at once when bad, after 60 s when mild), keeps it only if it helps, and tries once a session.
+
+Simulated, 15 minutes, share of late frames:
+
+| a driver that costs by the draw | before | now (last 5 min) |
+|---|---|---|
+| at Performance, 16 ms | 6.9 % | 1.0 % (0.0) |
+| at Performance, 17.5 ms | 19.7 % | 0.5 % (0.0) |
+| from Balanced, 17 ms | 3.3 % | 1.5 % (0.0) |
+| from Balanced, 19 ms | 19.5 % | 6.1 % (5.5) |
+| nothing here changes it, 14.6 / 16 / 22 ms | 9.1 / 20 / 58 % | the same: tried once, taken back |
+
+There is no refresh rate under 72 Hz to fall back to; a load that follows neither pixels nor draws stays late.
+
+## 3. Garbage
+
+The 27 KB a frame of the audit is Node without the landing page's warm-up: numbers boxed by code V8 has not compiled yet, not objects the game makes.
+Compiled, a live frame allocates 1.0 KB at the median, 0.6 KB of it in the presenter. The warm-up now also plays the
+hands' fingers, the shadows' quads and the drawn ball, with parts of its own (`drawnParts`). Chromium, `tools/session-cost.mjs --warm on --throttle 1
+--seconds 40`, three rounds in turn:
+
+| | before | now |
+|---|---|---|
+| KB a live frame, median | 3.7, 3.7, 3.7 | 3.2, 3.3, 3.3 |
+| KB, mean | 6.0, 5.9, 5.9 | 5.7, 5.5, 6.1 |
+| live frames over 2 ms of logic, of 1551 | 13, 10, 12 | 1, 4, 3 |
+
+Tried and left out, no gain: a caption and the sessions' own light in the warm-up. The guard is in `test/perfPass8.test.js`.
+
+## 4. The report's code
+
+Ten characters: the tier at the end, what limited the session, the highest light level, the smallest view (session-report.md). Old codes are still read.
+
+## 5. Counts
+
+Emulated session, a minute on clay at night, both eyes: 38 draws at the median, 32-42 in a rally, 44 at most; 198,970-276,778 triangles; 29
+shader programs, 55 MB of textures; no shader linked by the game and no upload of 16 KB or more in play. Counted worst place and heading: 44 / 333,598.
+
+## 6. The processor's side of render()
+
+About 59 objects recompose a matrix every frame without having moved. Measured in Node: 93 such objects cost 3.1 us a frame, 34 cost 2.9, on this
+desktop. Not worth a change. Each draw is made twice, once an eye; only multiview would end that, and it was not studied this round.
+
 ## Browser or native app (decision, 2026-12-23)
 
 Decision: stay a WebXR page on GitHub Pages. Nothing here was measured on a headset.

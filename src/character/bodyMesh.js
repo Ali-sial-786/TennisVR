@@ -264,8 +264,10 @@ function torso(B, colors) {
     return three(BONE.pelvis, BONE.waist, BONE.spine, s1);
   };
   const t0 = B.count;
+  const ti = B.idx.length;
   lathe(B, rings, TORSO_ANGLES, (p, R) => shape(taper(p, R, p.y / k)), sk, 2.3, colorFn);
   const t1 = B.count;
+  const tj = B.idx.length;
   smoothPairs(B, t0, t1, TORSO_ANGLES.length, 0.0022);
   // the folds in the shading normals
   for (let v = t0; v < t1; v++) {
@@ -319,8 +321,10 @@ function torso(B, colors) {
   const collar = neckOf(build);
   const band = [
     // [y, out from the band's top edge, colour]
-    [-0.019, 0.0215, seam],
-    [0.0002, 0.0168, seam],
+    // (it goes into the cloth straight down, and starts there in the cloth's own colour and light, after the lathe:
+    // where it met the cloth's facets in a colour of its own, its edge was a saw)
+    [-0.019, 0.0182, seam],
+    [0.0002, 0.0174, seam],
     [0.0003, 0.0176, colors.trim],
     [0.008, 0.0122, colors.trim],
     [0.0155, 0.0055, colors.trim],
@@ -349,17 +353,52 @@ function torso(B, colors) {
     }
     return 1.5 * k;
   };
+  // the cloth itself, straight under or over (x, z): its height, colour and normal there
+  const cloth = { y: 0, c: [0, 0, 0], n: [0, 0, 0] };
+  const clothAt = (x, z) => {
+    let best = -1;
+    for (let t = ti; t < tj; t += 3) {
+      const [i0, i1, i2] = [B.idx[t] * 3, B.idx[t + 1] * 3, B.idx[t + 2] * 3];
+      const [y0, y1, y2] = [B.pos[i0 + 1], B.pos[i1 + 1], B.pos[i2 + 1]];
+      if (Math.min(y0, y1, y2) < 1.48 * k || Math.max(y0, y1, y2) > (NECK_Y + 0.0001) * k) continue;
+      const [ax, az, bx, bz] = [B.pos[i1] - B.pos[i0], B.pos[i1 + 2] - B.pos[i0 + 2], B.pos[i2] - B.pos[i0], B.pos[i2 + 2] - B.pos[i0 + 2]];
+      const det = ax * bz - bx * az;
+      if (Math.abs(det) < 1e-12) continue;
+      const [px, pz] = [x - B.pos[i0], z - B.pos[i0 + 2]];
+      const u = (px * bz - bx * pz) / det;
+      const v = (ax * pz - px * az) / det;
+      if (u < -1e-4 || v < -1e-4 || u + v > 1.0001) continue;
+      const y = y0 + u * (y1 - y0) + v * (y2 - y0);
+      if (y <= best) continue;
+      best = y;
+      for (let q = 0; q < 3; q++) {
+        cloth.c[q] = B.col[i0 + q] * (1 - u - v) + B.col[i1 + q] * u + B.col[i2 + q] * v;
+        cloth.n[q] = B.nrm[i0 + q] * (1 - u - v) + B.nrm[i1 + q] * u + B.nrm[i2 + q] * v;
+      }
+    }
+    cloth.y = best;
+    return best > 0;
+  };
   const sew = (p) => {
     const h = p.y / k;
     p.applyQuaternion(tilt);
     p.y += yC;
     p.z -= 0.0235 * k;
-    const y = onShirt(p.x, p.z);
-    if (h < 0.001) p.y = y + (h < -0.01 ? -0.006 : h < 0.00025 ? 0.0034 : 0.0036) * k;
+    const y = clothAt(p.x, p.z) ? cloth.y : onShirt(p.x, p.z);
+    if (h < 0.001) p.y = y + (h < -0.01 ? -0.0015 : h < 0.00025 ? 0.0034 : 0.0036) * k;
     else if (p.y < y + 0.006 * k) p.y = y + 0.006 * k;
     return p;
   };
+  const c0 = B.count;
   lathe(B, band, 28, sew, () => [[BONE.chest], [1]], 2, (R, th) => rib.copy(R.color).multiplyScalar(1 - 0.06 * Math.max(0, Math.sin(th - 0.4))).clone());
+  for (let v = c0; v < c0 + 56; v++) {
+    if (!clothAt(B.pos[v * 3], B.pos[v * 3 + 2])) continue;
+    const shade = v < c0 + 28 ? 1 : 0.6; // (an even line of shade under the rib)
+    for (let q = 0; q < 3; q++) {
+      B.col[v * 3 + q] = cloth.c[q] * shade;
+      B.nrm[v * 3 + q] = cloth.n[q];
+    }
+  }
   // (the shoulder's fillet, sleeveMesh.js weldShoulder, on the outline itself,
   // finer than the rings)
   const outline = [[0.95, 0.181 * build.hip, 0.123 * build.hip, -0.012]];
@@ -1430,6 +1469,7 @@ export function buildBody(colorsIn, sun = sunLine()) {
   g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(B.sw, 4));
   // the shading class per vertex (meshKit.js MAT), 4 bytes: charShade.js addBodySkin
   g.setAttribute('aTvr', new THREE.Uint8BufferAttribute(B.mat.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255)), 4, true));
+  g.setAttribute('aHair', new THREE.Float32BufferAttribute(B.hair, 4)); // (HAIR_GLSL)
   g.setIndex(B.idx);
 
   const bones = [];
@@ -1462,7 +1502,8 @@ export function buildBody(colorsIn, sun = sunLine()) {
   // and per vertex a soft terminator, the skin's warmth and a sheen (polish
   // pass 2: charShade.js addBodySkin, the aTvr attribute; same program)
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  material.onBeforeCompile = (shader) => addBodySkin(addCharShade(shader, { rim: true, sun }));
+  const hair = { value: colors.hair.clone() };
+  material.onBeforeCompile = (shader) => addBodySkin(addCharShade(shader, { rim: true, sun }), hair);
   material.customProgramCacheKey = () => 'tvr-body-shade-2';
   const mesh = new THREE.SkinnedMesh(g, material);
   mesh.name = 'playerBody';

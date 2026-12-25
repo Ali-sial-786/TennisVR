@@ -2,7 +2,7 @@
 
 Nobody working on TennisVR has a headset; the owner plays on a real Quest.
 The Session report turns what the game counts during a session into a page a
-person can read out loud or photograph, plus an 8-character code that carries
+person can read out loud or photograph, plus a 10-character code that carries
 the main numbers in one line of a message.
 
 ## Where it is
@@ -27,7 +27,7 @@ decoder are as described here.
 ## The page
 
 Seven rows, one line of advice, *Back*; the title block says
-`Code XXXX-XXXX · 12 min · points 14–9`. With the brief's example numbers:
+`Code XXXX-XXXX-XX · 12 min · points 14–9`. With the brief's example numbers:
 
 ```
 SERVE  12 tosses (trigger 9, grip 3) · hit 10 · unhit 2 · blocked 4 (grip held)
@@ -67,8 +67,9 @@ pixel-limited` (perf pass 3: the governor drew 64 % of the pixels and as many fr
 fill rate was not the limit). `light path` / `full scene` in the changes: the cheaper court, front rows and
 far-player rate went on or off (docs/dev/reports/perf.md "Perf pass 3"). LAYER: what
 the browser built, with `no view scaling` when it ignores the request
-(docs/dev/reports/perf.md "Viewport scaling"). Neither is in the code: its
-format is unchanged.
+(docs/dev/reports/perf.md "Viewport scaling"). `draw-limited` (perf pass 8): the
+fewest draws were tried and helped. The code carries the tier at the end, this verdict, the most of the
+light path and the smallest view since perf pass 8.
 
 The other worker's hit / serve / Auto-move code feeds the toss, contact,
 miss, swing, snap, Auto-move, tracking and rest keys; main.js feeds the
@@ -95,13 +96,14 @@ numbers and an error).
 
 ## The code
 
-8 characters of Crockford base 32 (`0-9 A-Z` without I, L, O, U; typed in
+10 characters of Crockford base 32 (`0-9 A-Z` without I, L, O, U; typed in
 lower case, without the dash, or with O for 0 and I / L for 1 it still
-decodes), shown `XXXX-XXXX`: 40 bits, most significant first.
+decodes), shown `XXXX-XXXX-XX`: 50 bits, most significant first.
+Version 1 (before perf pass 8) had the first 8 characters only; the decoder reads both.
 
 | Bits | Field | Encoding |
 | --- | --- | --- |
-| 2 | version | 1 |
+| 2 | version | 2 |
 | 4 | serve hit % | round(15 x hit / tosses) (0 with no tosses) |
 | 3 | tosses | log-2 bucket: 0, 1, 2-3, 4-7, 8-15, 16-31, 32-63, 64+ |
 | 4 | returns hit % | round(15 x contacts / (contacts + misses)) |
@@ -115,11 +117,15 @@ decodes), shown `XXXX-XXXX`: 40 bits, most significant first.
 | 2 | errors | 0, 1, 2-9, 10+ |
 | 3 | tracking lost | log-2 bucket of `track.regains` |
 | 4 | points won % | round(15 x won / (won + lost)) |
+| 2 | tier at the end | 0 unknown, 1 Quality, 2 Balanced, 3 Performance |
+| 3 | what limited it | 0 unknown, 1 nothing (under 1 % late), 2 GPU, 3 CPU, 4 not the pixels, 5 the draws |
+| 3 | light path | its highest level of the session (0-4) |
+| 2 | smallest view | 100, 90, 80 %, under 80 % |
 
 Percentages are coarse (4 bits: steps of 6.7 %; 3 bits: 14 %), enough to tell
 "misses most returns, mostly late" from "hits almost everything".
 
-**Decoder:** `node tools/decode-report.mjs ESKA-Z519`:
+**Decoder:** `node tools/decode-report.mjs ESKA-Z519` (a code of version 1; version 2 adds four lines):
 
 ```
 ESKA-Z519

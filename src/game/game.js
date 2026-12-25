@@ -64,7 +64,7 @@ import { diag } from './diag.js';
 import { hitGrade } from './hitGrade.js';
 import { Coach, COACH } from './coach.js';
 import { Drill, DRILL, drillAssistCfg } from './drill.js';
-import { EASY_OPPONENT, ASSISTED_OPPONENT, LIGHT_OPPONENT, OPENING, FEEDING } from '../ai/profiles.js';
+import { EASY_OPPONENT, ASSISTED_OPPONENT, LIGHT_OPPONENT, OPENING, LONG_RALLY, FEEDING } from '../ai/profiles.js';
 
 // (closing pass) the CPU's early start to its serve (_earlyServe): s before the pause after a point ends,
 // and the latest it waits for its own reaction to finish
@@ -253,6 +253,9 @@ export const EDGE_NOTICE = Object.freeze({
 });
 // (audit pass) On Simulation, after `faults` double faults in a match: the serve help offered, once a session.
 export const SERVE_OFFER = Object.freeze({ faults: 3, text: 'Serves hard to land? B / Y › Play style › Serve help', sub: 'Serves hard to land?', key: 'B / Y › Play style › Serve help' });
+// (fourth round) On Simulation, after `misses` points lost on a ball you did not hit, having won fewer than `won` of the match's
+// points: Light offered, once a session (a first-timer wins 4-10 % of the points there, even against the Beginner).
+export const SIM_OFFER = Object.freeze({ misses: 4, won: 0.25, text: 'Simulation is hard: Light helps a little. B / Y › Play style › Light', sub: 'Simulation is hard: Light helps a little', key: 'B / Y › Play style › Light' });
 export const COMFORT = Object.freeze({ side: 0.55, ahead: 0.32, minY: 0.45, maxY: 1.35, idealY: 0.95, minZ: 1.2, speed: 3.0, accel: 20, jerk: 400, slack: 0.2 /* = humanShell AUTO_MOVE speedMax, accelMax, jerkMax, slack (no import: a cycle; round 8: 3 m/s, short ramps) */, react: 0.15 });
 const _cp = new THREE.Vector3();
 const _cv = new THREE.Vector3();
@@ -280,6 +283,7 @@ export class TennisGame {
     this.hand = opts.hand === 'left' ? 'left' : 'right';
     this.tossAssist = opts.tossAssist !== false;
     this.serveHelp = opts.serveHelp === true; // (audit pass) Simulation: help with your serve (assist.js SERVE_HELP)
+    this._simTold = false; // (offered once a session: SIM_OFFER)
     this._serveTold = false; // (offered once a session: SERVE_OFFER)
     this.swingScale = opts.swingScale ?? 1;
     this.reach = opts.reach > 0 ? opts.reach : 0; // your measured overhead reach (m above the eyes; 0: not measured): the toss's contact height
@@ -499,6 +503,8 @@ export class TennisGame {
     const ladder = this.assist === 'easy' ? EASY_OPPONENT : this.assist === 'full' ? ASSISTED_OPPONENT : this.assist === 'light' ? LIGHT_OPPONENT : null; // (9 of 10 pass: Assisted has its own; and Light)
     const opening = this.nearIsHuman && this.mode === 'match' ? OPENING[this.assist] : null;
     this.far.setOpening?.((opening && opening[this.difficulty]) || null); // (a rally's first shots: profiles.js OPENING)
+    const long = this.nearIsHuman && this.mode === 'match' ? LONG_RALLY[this.assist] : null;
+    this.far.setLong?.((long && long[this.difficulty]) || null); // (a long rally is played out: profiles.js LONG_RALLY)
     this.far.setVsEasy?.(this.nearIsHuman && ladder && this.mode === 'match' ? ladder[this.difficulty] || null : null);
     // (9 of 10 pass) Simulation with Serve help: the Beginner's serve is Light's too
     this.far.setSoftServe?.(this.nearIsHuman && this.difficulty === 'rookie' && this.mode === 'match' && this.assist === 'off' && this.serveHelp);
@@ -676,6 +682,7 @@ export class TennisGame {
     // (round 9 final) every match start, restart, mode change: the coach's edge back to 0, its window restarted
     this.coach.matchStart();
     this._edgeTold = false;
+    this._ownMisses = 0; // (points lost on a ball you did not hit this match: SIM_OFFER)
     this._ownDoubles = 0; // (your double faults this match: SERVE_OFFER)
     this._wonPts = this._allPts = 0; // (your points and all of them this match: coach.js afterLoss)
     this._edgeHit = false;
@@ -1330,7 +1337,7 @@ export class TennisGame {
       this._edgeHit = edge;
       // (audit pass) a good contact on Easy keeps some of your own direction and spin (assist.js OWN_SHOT); a drill is all aim
       ai.own = easy && a && a.zone && !ai.bunt && this.mode !== 'drill' ? ownShare(a.snap, ai.head.length()) : 0;
-      ai.spread = easy && this.coachActive && this.mode === 'match' ? this.coach.tight : 0; // (your aim spreads over ~25 degrees of heading once contact is steady: assist.js EASY_SPREAD)
+      ai.spread = easy && this.mode === 'match' ? 1 : 0; // (your aim spreads over ~25 degrees of heading: assist.js EASY_SPREAD; it waited for the coach to see steady contact, which a novice never showed)
       ai.ownErrs = edge || (this.difficulty !== 'rookie' && this.mode !== 'drill'); // (the Beginner's matches: none, but with the coach's edge)
       assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.playLevel)) : this.mode === 'match' ? (this.assist === 'light' && this.coachActive ? this.coach.aimLight(cfg) : easyVs(cfg, this.playLevel)) : cfg, ai, _assistOut);
       vel = assisted.velocity;
@@ -2133,6 +2140,11 @@ export class TennisGame {
       this._serveTold = true;
       diag.count('serve.helpOffer');
       this._emit({ type: 'call', text: SERVE_OFFER.text, sub: SERVE_OFFER.sub, key: SERVE_OFFER.key, tone: 'info', seconds: 7, prompt: true, coach: { dir: 'serve' } });
+    }
+    else if (this.assist === 'off' && !this._simTold && this.nearIsHuman && winner === FAR && this.mode === 'match' && !this.opts.tournament && (d.reason === 'winner' || d.reason === 'ace') && ++this._ownMisses >= SIM_OFFER.misses && this._wonPts < SIM_OFFER.won * (this._allPts + 1)) {
+      this._simTold = true;
+      diag.count('sim.lightOffer');
+      this._emit({ type: 'call', text: SIM_OFFER.text, sub: SIM_OFFER.sub, key: SIM_OFFER.key, tone: 'info', seconds: 7, prompt: true, coach: { dir: 'sim' } });
     }
     const { text, tone } = this._pointCall(d);
     const sub = closeSub;

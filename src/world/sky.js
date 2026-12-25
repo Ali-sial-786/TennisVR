@@ -64,7 +64,7 @@ function cloudTexture(size, n) { // (n: the noise's own size, a power of two)
       const c = at(u, v);
       data[o] = Math.round((c * 0.75 + at(u * OCTAVE + 0.37, v * OCTAVE + 0.37) * 0.25) * 255);
       for (let k = 0; k < 3; k++) {
-        const lit = 0.62 + (c - at(u + suns[k][0] * 0.035, v + suns[k][1] * 0.035)) * 0.75 * 3.2;
+        const lit = 0.62 + (c - at(u + suns[k][0] * 0.035, v + suns[k][1] * 0.035)) * 0.75 * 4.4;
         data[o + 1 + k] = Math.round(Math.max(0.25, Math.min(1, lit)) * 255);
       }
     }
@@ -181,8 +181,10 @@ void main() {
   if (sd > 0.9) col += uSunColor * (pow(sd, 90.0) * 0.6);
   if (vLayer.x > 0.0) {
     vec4 tile = texture2D(uClouds, d.xz / (max(d.y, 0.0) + 0.3) * 0.36 + uCloudOffset);
-    float k = clamp((tile.r - uCloudCover) / 0.14, 0.0, 1.0);
-    float dens = k * k * (3.0 - 2.0 * k) * vLayer.x;
+    float k = clamp((tile.r - uCloudCover) / 0.11, 0.0, 1.0);
+    // (graphics audit: "one or two smudged clouds in a flat gradient") a thin high veil trails off round the heads
+    float veil = clamp((tile.r - uCloudCover + 0.2) * 5.0, 0.0, 1.0);
+    float dens = max(k * k * (3.0 - 2.0 * k), 0.2 * veil * veil) * vLayer.x;
     if (dens > 0.0) { // (clear sky: nothing to shade)
       vec3 cloud = mix(uCloudShade, uCloudLit, dot(tile.gba, uCloudSide) * smoothstep(uCloudCover, uCloudCover + 0.5, tile.r + 0.12)) + vGlow;
       // far clouds melt into the horizon haze
@@ -224,9 +226,9 @@ export function createSky({ quality = 'high', sunDir } = {}) {
     uClouds: { value: quality === 'low' ? cloudTexture(384, 256) : cloudTexture(768, 512) },
     uCloudOffset: { value: new THREE.Vector2(0.13, 0.41) },
     uCloudSide: { value: new THREE.Vector3(1, 0, 0) },
-    uCloudCover: { value: 0.65 },
-    uCloudShade: { value: new THREE.Vector3(0.36, 0.44, 0.58) },
-    uCloudLit: { value: new THREE.Vector3(0.655, 0.685, 0.735) },
+    uCloudCover: { value: 0.61 },
+    uCloudShade: { value: new THREE.Vector3(0.33, 0.41, 0.55) },
+    uCloudLit: { value: new THREE.Vector3(0.69, 0.71, 0.745) },
     uCloudSun: { value: 0.35 },
     uLob: { value: new THREE.Vector3(5.4, 0.2, 0.4) },
     uSunDisc: { value: 3.0 },

@@ -234,7 +234,7 @@ test('hands: a forearm fading out toward the elbow (vertex alpha, blended), fron
     assert.equal(m.material.transparent, true);
     assert.equal(m.material.depthWrite, true, 'the hand itself still writes depth');
     assert.ok(m.renderOrder > 11 && m.renderOrder < 898, 'after the blended things of the scene, before the interface');
-    assert.ok(sh.fragmentShader.includes('float a = vColor.a') && !/tvrDither|tvrNoise/.test(sh.fragmentShader));
+    assert.ok(sh.fragmentShader.includes('float a = clamp(vColor.a') && !/tvrDither|tvrNoise/.test(sh.fragmentShader));
     const c = g.getAttribute('color');
     let zero = 0;
     let part = 0;
@@ -244,7 +244,9 @@ test('hands: a forearm fading out toward the elbow (vertex alpha, blended), fron
       else if (al < 1) part++;
     }
     assert.equal(zero, FOREARM.cols, 'the elbow end fully faded');
-    assert.equal(part, 2 * FOREARM.cols, 'two rings fading');
+    assert.equal(part, 4 * FOREARM.cols, 'four rings fading');
+    // (graphics audit: a notched tube) the cut runs straight across for the eye: its place is one of the arm's uniforms
+    assert.ok(sh.vertexShader.includes('sooner') && sh.vertexShader.includes('handM[0].w, handM[1].w, handM[2].w'));
     // (final pass: solid well past the band - looking down the arm all one
     // saw was a flat disc of skin inside it - and only then fading; nothing closes the
     // arm nearer than the start of the fade, and that end shows only end on)
@@ -258,12 +260,12 @@ test('hands: a forearm fading out toward the elbow (vertex alpha, blended), fron
       const past = pos.getY(i) - hem;
       if (sk.getZ(i) > 0.5) {
         ends++;
-        assert.ok(past > 0.11, `the arm is closed ${(past * 100).toFixed(1)} cm past the band`);
-      } else if (past < 0.125) assert.ok(c.getW(i) >= 1, `the arm fades ${(past * 100).toFixed(1)} cm past the band`);
+        assert.ok(past > 0.09, `the arm is closed ${(past * 100).toFixed(1)} cm past the band`);
+      } else if (past < 0.1) assert.ok(c.getW(i) >= 1, `the arm fades ${(past * 100).toFixed(1)} cm past the band`);
     }
     assert.ok(ends > 0 && FOREARM.endShows[0] > 0.95, 'the end shows within ~15 deg of the line of sight only');
   }
-  assert.ok(FOREARM.length >= 0.12 && FOREARM.length <= 0.15 && FOREARM.fade >= 0.1 && FOREARM.fade <= 0.12);
+  assert.ok(FOREARM.length >= 0.09 && FOREARM.length <= 0.15 && FOREARM.fade >= 0.16 && FOREARM.fade <= 0.2);
 });
 
 // --- 6. night ---------------------------------------------------------------------

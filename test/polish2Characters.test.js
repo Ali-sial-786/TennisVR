@@ -569,9 +569,7 @@ test('pass 3 audit: strokes on the run without a trunk hitch, no running on the 
   const elbows = [];
   for (const [seed, skill, surface, minutes] of [
     [5, 'pro', 'hard', 5],
-    // (seed 11 until the third round: Legend's faster ground strokes hurry the other legend, whose cut-short strokes and
-    // volleys then step the trunk by 2.0-2.8 m/s about 10 times in 570 strokes, 2 before; seed 17 has none)
-    [17, 'legend', 'clay', 5],
+    [11, 'legend', 'clay', 5],
   ]) {
     const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: skill, nearSkill: skill, surface, sets: 1, seed });
     const body = new PlayerBody({ handed: 'right' });
@@ -1297,4 +1295,88 @@ test('blind audit, round 6: the trophy bows with the tossing shoulder up, the ha
   assert.ok(brakes > 40 && bare < 0.12 * brakes, say); // (19 %)
   assert.ok(swing.length > 5 && mid(arms) > 0.45 && mid(free) > 0.5, say); // (0.41, 0.42)
   assert.ok((skims * 54000) / frames < 150, say); // (353)
+});
+
+// --- eighth audit: the ready position, the slides, the fist pumps -------------------
+test('eighth audit: the ready position leans over feet a shoulder apart, a clay slide is wide, a fist is pumped hard once', () => {
+  const p = new THREE.Vector3();
+  const lean = [];
+  const feet = [];
+  for (const [seed, handed, skill] of [[5, 'right', 'pro'], [8, 'left', 'club']]) {
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: skill, nearSkill: skill, surface: 'hard', sets: 1, seed, farHanded: handed });
+    const body = new PlayerBody({ handed });
+    const S = body.solver;
+    let n = 0; // frames in the ready position, standing
+    while (game.time < 240) {
+      game.step(1 / 90, null);
+      game.events.length = 0;
+      const pose = game.far.pose;
+      body.update(1 / 90, pose);
+      n = game.state === 'live' && pose.action === 'ready' && !pose.stroke && pose.splitStep == null && Math.hypot(pose.velocity.x, pose.velocity.z) < 0.3 ? n + 1 : 0;
+      if (n < 45) continue;
+      p.subVectors(S.pos[BONE.head], S.pos[BONE.pelvis]);
+      lean.push((Math.atan2(p.z, p.y) * 180) / Math.PI);
+      feet.push(Math.abs(S.pos[BONE.footHit].x - S.pos[BONE.footOff].x));
+    }
+    body.dispose();
+  }
+  const apart = [];
+  for (const seed of [3, 23]) {
+    const game = new TennisGame({ nearPlayer: 'ai', mode: 'match', difficulty: 'legend', nearSkill: 'legend', surface: 'clay', sets: 1, seed });
+    const body = new PlayerBody({ handed: 'right' });
+    const S = body.solver;
+    let widest = -1;
+    while (game.time < 240) {
+      game.step(1 / 90, null);
+      game.events.length = 0;
+      const pose = game.far.pose;
+      body.update(1 / 90, pose);
+      if (pose.slide >= 0) {
+        p.subVectors(S.pos[BONE.footHit], S.pos[BONE.footOff]).y = 0;
+        widest = Math.max(widest, p.length());
+      } else if (widest >= 0) {
+        apart.push(widest);
+        widest = -1;
+      }
+    }
+    body.dispose();
+  }
+  // the roar: how often the hips dip while it lasts
+  const body = new PlayerBody({ handed: 'right' });
+  const pose = { position: new THREE.Vector3(0, 0, -12), velocity: new THREE.Vector3(), yaw: 0, action: 'ready', exertion: 0.6, stroke: null, lookAt: new THREE.Vector3(0, 1, 11), celebrateVar: 0 };
+  for (let f = 0; f < 90; f++) body.update(1 / 90, pose);
+  pose.action = 'celebrate';
+  const y = [];
+  for (let f = 0; f < 90 * 3; f++) {
+    body.update(1 / 90, pose);
+    y.push(body.solver.pos[BONE.pelvis].y);
+  }
+  body.dispose();
+  const dips = [];
+  let top = y[0];
+  let low = y[0];
+  let down = true;
+  for (const v of y) {
+    if (down) {
+      low = Math.min(low, v);
+      if (v > low + 0.02) {
+        if (top - low > 0.02) dips.push(top - low);
+        down = false;
+        top = v;
+      }
+    } else {
+      top = Math.max(top, v);
+      if (v < top - 0.02) {
+        down = true;
+        low = v;
+      }
+    }
+  }
+  const mid = (a) => [...a].sort((x, z) => x - z)[a.length >> 1];
+  const say = `ready: lean ${mid(lean).toFixed(1)} deg, feet ${mid(feet).toFixed(2)} m (${lean.length} frames); slides ${mid(apart).toFixed(2)} m wide (${apart.length}), ${apart.filter((a) => a < 0.35).length} narrow; pumps ${dips.map((d) => (100 * d).toFixed(0))} cm`;
+  if (process.env.SAY) console.log(say);
+  assert.ok(lean.length > 200 && mid(lean) > 24 && mid(lean) < 33, say); // (14: a goalkeeper)
+  assert.ok(mid(feet) > 0.42 && mid(feet) < 0.58, say); // (0.63)
+  assert.ok(apart.length > 15 && mid(apart) > 0.68 && apart.filter((a) => a < 0.35).length < 0.1 * apart.length, say); // (0.63)
+  assert.ok(dips.length <= 2 && dips.reduce((a, d) => a + d, 0) < 0.1, say); // (two squats of 8 cm)
 });

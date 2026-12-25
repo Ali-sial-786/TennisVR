@@ -200,7 +200,28 @@ function trunkA(p) {
 // over which the off hand lets go of the throat. turn: how far the shoulders
 // go round with the arms, against the hips, which go hips with the leg (rad;
 // the seventh audit: "stiff above the waist, the racket carried like a tray").
-export const RUN_ARMS = Object.freeze({ swing: 2.1, turn: 0.27, hips: 0.09, release: Object.freeze([0.15, 0.5]) });
+export const RUN_ARMS = Object.freeze({ swing: 2.2, turn: 0.27, hips: 0.09, release: Object.freeze([0.15, 0.5]) });
+
+// The ready position (eighth audit: "stands like a goalkeeper", the trunk
+// upright over a wide squat). pitch: deg from hips to chest, shared out along a
+// rounded back (hips to neck ~27 deg; round: the share of it that the upper
+// back takes over from the hips); easy: how much of it goes while there is
+// nothing to watch yet; back: m the hips sit behind the feet's middle, so that
+// the weight is over the balls of the feet; drop: m the knees give; width: m
+// between the feet. h, a, f: the racket's grip, shaft and face in the chest's
+// frame, both hands well in front of the belly.
+export const READY = Object.freeze({
+  pitch: 41,
+  round: 0.08,
+  easy: 19,
+  back: 0.07,
+  drop: 0.115,
+  width: 0.54,
+  h: Object.freeze([0.08, -0.03, 0.39]),
+  a: Object.freeze([-0.85, 0.8, 0.02]),
+  f: Object.freeze([0.95, 0.15, 0.25]),
+  pole: Object.freeze([0.9, -1, -0.25]), // (the elbow)
+});
 
 // Athletic: ready position, shuffle and run all in one, driven by the gait.
 export function athleticPose(p, ctx) {
@@ -209,16 +230,18 @@ export function athleticPose(p, ctx) {
   // (ready: knees well bent, weight forward over the balls of the feet)
   // (waiting with nothing to watch yet: nearly upright, ctx.easy)
   const easy = ctx.easy * (1 - run);
-  const height = DIM.pelvisHeight - (0.125 + (0.065 - 0.125) * run) + 0.093 * easy - ctx.crouch + ctx.bob;
+  const height = DIM.pelvisHeight - (READY.drop + (0.065 - READY.drop) * run) + 0.083 * easy - ctx.crouch + ctx.bob;
   // waiting: the weight goes from leg to leg (the hip drops on the free
   // side, the trunk stays upright) and every few seconds a few small
   // bounces on the toes
   const sway = ctx.sway * idle;
   const bounce = 0.004 * Math.sin(ctx.time * 7.5) * (1 - run) * (1 - ctx.shuffleBlend) * (1 - idle) + 0.016 * ctx.bounce * idle;
   ARGS[0] = height + bounce - 0.006 * Math.abs(sway);
-  ARGS[1] = (20 + (11 - 20) * run - 13 * easy) * DEG + ctx.leanPitch;
+  ARGS[1] = (READY.pitch + (11 - READY.pitch) * run - READY.easy * easy) * DEG + ctx.leanPitch;
   ARGS[2] = ctx.hipYaw + 0.05 * sway;
-  ARGS[3] = -0.65 * ctx.hipYaw - 0.03 * sway;
+  // (the shoulders stay half square to the net; at a run they go with the
+  // hips more, or the arms of a player running sideways pumped across his way)
+  ARGS[3] = (-0.65 + 0.25 * run) * ctx.hipYaw - 0.03 * sway;
   trunkA(p);
   const round = ctx.armSwing * run;
   // (hips turned far out leave the shoulders less room to go round)
@@ -228,6 +251,9 @@ export function athleticPose(p, ctx) {
   p.spineYaw -= (RUN_ARMS.turn + RUN_ARMS.hips) * room;
   p.chestYaw -= (RUN_ARMS.turn + RUN_ARMS.hips) * room;
   p.pelvis.x = (0.045 + 0.025 * ctx.style[0]) * sway;
+  p.pelvis.z = -READY.back * (1 - run) * (1 - 0.5 * easy);
+  p.pelvisPitch -= READY.round * READY.pitch * DEG * (1 - run) * (1 - easy);
+  p.chestPitch += READY.round * READY.pitch * DEG * (1 - run) * (1 - easy);
   p.pelvisBend = ctx.leanBend * 0.5 - 0.05 * sway;
   p.spineBend = ctx.leanBend * 0.5 + 0.065 * sway;
   // racket: in front with both hands, blending into a carried racket when running
@@ -244,23 +270,25 @@ export function athleticPose(p, ctx) {
   p.spineBend += 0.035 * sh;
   p.chestBend += 0.02 * sh;
   p.chestYaw += 0.03 * sh;
-  const hx = 0.06 + (0.27 - 0.06) * run + 0.01 * sh;
+  // (waiting easy, the hands come down in front of the belly)
+  const h = READY.h;
+  const hx = h[0] + (0.27 - h[0]) * run + 0.01 * sh;
   // (final round: elbows bent at a run, the free arm pumping further than the
   // one that carries the racket; that one hung almost straight)
-  const hy = -0.2 + (-0.31 - -0.2) * run + 0.1 * Math.max(0, sw) + 0.02 * Math.abs(sh);
-  const hz = 0.24 + (0.14 - 0.24) * run + 0.2 * sw;
+  const hy = h[1] + (-0.31 - h[1]) * run - 0.13 * easy + 0.1 * Math.max(0, sw) + 0.02 * Math.abs(sh);
+  const hz = h[2] + (0.14 - h[2]) * run - 0.06 * easy + 0.235 * sw;
   ARGS[0] = hx;
   ARGS[1] = hy + 0.02 * idle * Math.sin(ctx.time * 2.1);
   ARGS[2] = hz;
-  ARGS[3] = -0.3 + (0.15 - -0.3) * run;
-  ARGS[4] = 0.7 + (0.5 - 0.7) * run + 0.2 * sw;
-  ARGS[5] = 0.6 + (0.8 - 0.6) * run;
-  ARGS[6] = 0.95 + (0.9 - 0.95) * run;
-  ARGS[7] = 0.1;
-  ARGS[8] = 0.3 + (-0.2 - 0.3) * run;
+  ARGS[3] = READY.a[0] + (0.15 - READY.a[0]) * run;
+  ARGS[4] = READY.a[1] + (0.5 - READY.a[1]) * run + 0.2 * sw;
+  ARGS[5] = READY.a[2] + (0.8 - READY.a[2]) * run;
+  ARGS[6] = READY.f[0] + (0.9 - READY.f[0]) * run;
+  ARGS[7] = READY.f[1] + (0.1 - READY.f[1]) * run;
+  ARGS[8] = READY.f[2] + (-0.2 - READY.f[2]) * run;
   racketInChestA(p);
   p.gripQuat.copy(GRIP.eastern);
-  ARGS[0] = 0.5 + (0.35 - 0.5) * run;
+  ARGS[0] = READY.pole[0] + (0.35 - READY.pole[0]) * run;
   ARGS[1] = -1;
   ARGS[2] = -0.25 + (-0.6 - -0.25) * run;
   poleInChestA(p, p.hitPole);
@@ -543,6 +571,14 @@ function racketUpPose(p, ctx) {
   p.chestPitch -= 5 * DEG * up;
   p.headPitch = -16 * DEG * up;
   p.lookWeight = 0.2;
+  // (held, it lives: a big breath, the weight over to the other leg, the head
+  // round to the stand; it froze for a second)
+  const drift = up * sm(t, 0.35, 1.5);
+  p.pelvis.x = 0.05 * drift;
+  p.pelvisYaw += 0.1 * drift;
+  p.chestPitch -= 4 * DEG * up * Math.sin((t - 0.4) * 3.6);
+  p.headPitch += 7 * DEG * drift;
+  p.chestYaw += 0.14 * drift;
   shoulderOf(p, 1, _sh);
   chestFrame(p, _cp, _cq);
   racketHanging(p);
@@ -631,20 +667,19 @@ function quietFistPose(p, ctx) {
 
 // The big one (third audit: a break or a set point ended like any other; the
 // body picks it, see BaseLayer): a sharp drop into the knees with both fists
-// pulled down, two to four pumps of it, then up on a wide stance with the
-// arms low and open, the chest out and the chin up. (ctx.style: how many
-// pumps, how deep, which way it turns.)
+// pulled down, a hard pump and a small one, then up on a wide stance with the
+// arms low and open, the chest out and the chin up. (ctx.style: how fast,
+// how deep, which way it turns; eighth audit: up to four of them read as squats.)
 function roarPose(p, ctx) {
   const t = ctx.celebrateTime;
   const own = ctx.style;
-  const n = ctx.big < 0.8 || own[0] < 0.34 ? 2 : own[0] < 0.67 ? 3 : 4;
   const T = 0.4 + 0.1 * own[1]; // s a pump
-  const end = 0.22 + n * T;
+  const end = 0.22 + 2 * T;
   // each pump: down fast, up slower
   let k = 0;
   if (t > 0.22 && t < end) {
     const x = ((t - 0.22) % T) / T;
-    k = x < 0.3 ? sm(x, 0, 0.3) : 1 - sm(x, 0.42, 1);
+    k = (x < 0.3 ? sm(x, 0, 0.3) : 1 - sm(x, 0.42, 1)) * (t > 0.22 + T ? 0.5 : 1);
   }
   const wind = sm(t, 0, 0.2) * (1 - sm(t, 0.24, 0.34));
   const low = sm(t, 0.05, 0.3) * (1 - sm(t, end - 0.1, end + 0.3)); // in the knees throughout
@@ -652,7 +687,7 @@ function roarPose(p, ctx) {
   const open = (ctx.big < 0.8 ? 0.35 : 1) * sm(t, end - 0.05, end + 0.35) * (1 - sm(t, end + 1.0, end + 1.7));
   const shake = 0.012 * open * Math.sin(t * 19);
   const turn = own[2] < 0.5 ? -1 : 1;
-  ARGS[0] = DIM.pelvisHeight - 0.03 - (0.07 + 0.04 * own[1]) * low - 0.07 * k - 0.05 * open;
+  ARGS[0] = DIM.pelvisHeight - 0.03 - (0.05 + 0.03 * own[1]) * low - 0.035 * k - 0.03 * open;
   ARGS[1] = (4 + 9 * low + 15 * k - 6 * wind - 9 * open) * DEG;
   ARGS[2] = 7 * DEG * turn * (low - 0.5 * open);
   ARGS[3] = 9 * DEG * turn * k;
@@ -1067,8 +1102,9 @@ function hipsPose(p, ctx) {
   p.offPole.set(-1, 0, -0.55);
 }
 
-// Fist pump with the off hand: three pumps, each smaller than the last, and
-// the arm comes down (fifth audit: it was held up, clenched, for a second).
+// Fist pump with the off hand: a hard one and a small one, and the arm comes
+// down (fifth audit: it was held up, clenched, for a second; eighth: three of
+// them, each with the hips down 10 cm, looked like squats).
 function fistPumpPose(p, ctx) {
   const t = ctx.celebrateTime;
   // sharp pumps (fist driven down to the hip)
@@ -1078,16 +1114,14 @@ function fistPumpPose(p, ctx) {
   // with it and the knees giving; slower out of it than in)
   const u0 = (t - 0.4) / (t < 0.4 ? 0.09 : 0.15);
   const u1 = (t - 0.9) / (t < 0.9 ? 0.09 : 0.19);
-  const u2 = (t - 1.36) / (t < 1.36 ? 0.1 : 0.2);
-  const k = Math.max(Math.exp(-u0 * u0), 0.8 * Math.exp(-u1 * u1), 0.5 * Math.exp(-u2 * u2));
+  const k = Math.max(Math.exp(-u0 * u0), 0.45 * Math.exp(-u1 * u1));
   const w0 = (t - 0.2) / 0.1;
   const w1 = (t - 0.69) / 0.09;
-  const w2 = (t - 1.16) / 0.09;
-  const wind = (Math.exp(-w0 * w0) + 0.8 * Math.exp(-w1 * w1) + 0.45 * Math.exp(-w2 * w2)) * (1 - k);
+  const wind = (Math.exp(-w0 * w0) + 0.45 * Math.exp(-w1 * w1)) * (1 - k);
   // the arm sinks to the side, the hand still closed, the chin comes down
-  const down = sm(t, 1.5, 2.5);
-  ARGS[0] = DIM.pelvisHeight - (0.05 - 0.02 * down + 0.1 * k - 0.025 * wind);
-  ARGS[1] = (5 + 19 * k - 5 * wind) * DEG;
+  const down = sm(t, 1.15, 2.1);
+  ARGS[0] = DIM.pelvisHeight - (0.04 - 0.01 * down + 0.036 * k - 0.015 * wind);
+  ARGS[1] = (5 + 17 * k - 5 * wind) * DEG;
   ARGS[2] = (-9 * k + 5 * wind) * DEG;
   ARGS[3] = (-8 - 17 * k + 13 * wind) * DEG;
   trunkA(p);

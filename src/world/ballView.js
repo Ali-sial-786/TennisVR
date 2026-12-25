@@ -222,12 +222,13 @@ const _axis = new THREE.Vector3();
 const _vel = new THREE.Vector3();
 
 export class BallView {
-  constructor(scene) {
+  // felt: another view's texture (a throwaway one's: src/app/jitWarm.js)
+  constructor(scene, felt = null) {
     this.group = new THREE.Group();
     this.group.name = 'ball-view';
     if (scene) scene.add(this.group);
 
-    const map = feltTexture();
+    const map = felt || feltTexture();
     this.material = new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.32, toneMapped: false }); // display-space colour: the ball's readability is tuned, the grade never touches it
     // Easy's "swing now" light and ring (CUE_RING, above): uniforms on the ball's own program
     this.cueUniforms = {

@@ -115,7 +115,7 @@ see [Play style](#play-style).
 | B / Y | Pause menu. Between points a press opens it; with a ball in play hold it 0.3 s (a squeeze in a hard swing cannot stop the point; a short press then is ignored, and the game says once "Hold B / Y for the menu"). On Easy your serve's float before you hit it counts as between points. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
 | Trigger (either hand) | The OK of any card that waits for you (the match card, the end screen, the ball machine's round, the tournament's draw and trophy): its first chip says "Trigger or A / X". Never with a ball in play, and only once the card has been up 0.6 s (1.5 s on the end screen, where a trigger meant for a serve is likely) |
 | Thumbstick click (stick centred) | Also opens the pause menu, but not while a ball is in play, nor during the lesson before its last card (players told to use a stick press it down) |
-| A / X | Re-centre to your spot, or skip the wait after a point; in the lesson, hold it for 0.8 s to skip the step (a bar fills along the panel's bottom; a tap does nothing); after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it (on Easy hold it 0.5 s: a tap skips the wait, as ever); during the replay, it skips to the verdict |
+| A / X | Re-centre to your spot, or skip the wait after a point (a trigger does too, from a second after the point); in the lesson, hold it for 0.8 s to skip the step (a bar fills along the panel's bottom; a tap does nothing); after match point, play again. When CHALLENGE? shows after a close line call (a match vs the CPU), A / X challenges it (on Easy hold it 0.5 s: a tap skips the wait, as ever); during the replay, it skips to the verdict |
 | Trigger / grip (off hand) | Your fingers follow them: the trigger curls the index, the grip the other three, up to a loose fist; resting your thumb on the stick or a button lays it down |
 | Hold the Meta button (the headset's own recenter) | The same re-centre as A / X, between points (during a point, when the next one is set up) |
 | Off hand on the racket handle (*Backhand: Automatic*) | A two-handed backhand: rest the off-hand controller on the handle just above your racket hand (within ~10 cm of the spot, for 0.4 s; at once with *Backhand: Two-handed*, never with *One-handed*) and the racket follows both hands: a steadier face, and the swing speed from both. The off hand is drawn wrapped round the handle. Take it away (beyond ~17 cm), or let the hands come apart mid-swing (25° or 8 cm), and it is one-handed again in 0.12 s. It never engages while that hand holds the serve ball. |
@@ -177,6 +177,7 @@ and a first-timer's swing is far rougher than anything we had tested with.
   moves up to 2.5 m glide, started gently and seldom over 2 m/s, the view narrowing a little more the further;
   only a longer one, or one too late to glide, is one quick blink, never
   within 0.15 s of the opponent's hit or the bounce, never while you swing;
+  *On (moves you less)*: a ball about two steps away moves you nowhere and a move stops a step short, the rest is yours;
   *On (blink only)*, never a glide, also A / X when the game asks, once,
   after the first point in which it carried you; or
   *On (glide)*). It works
@@ -193,6 +194,9 @@ and a first-timer's swing is far rougher than anything we had tested with.
   comfortable spot. If you meet nearly every ball and win nearly every
   point, it steps up within the match, part of the way to Club, and back
   down when you lose a few (with the *Coach* on).
+- *Your aim:* the ball goes where you swing: straight, a little to one side, to the corner, and from about 34° of swing
+  as close to the sideline as it gets. A clean, quick hit keeps up to 45 % of your real shot's direction and spin and goes a
+  little faster. From Club up, aiming a clean hit more than 40° or so off straight sends it wide.
 - From Club up a wild swing (over ~16 m/s of racket head at the contact) can
   miss now and then; a gentle or normal one never does.
 
@@ -227,10 +231,10 @@ up to date; 800 points a cell on seeds not used for tuning, standard error
 
 | | Easy: Beginner | Club | Pro | Legend | Assisted: Beginner | Club | Pro | Legend | Light: Beginner | Club | Pro | Legend | Simulation: Beginner |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| novice (above) | 75 | 52 | 42 | 35 | 60 | 43 | 41 | 36 | 35 | 15 | 14 | 16 | 4 |
-| able first-timer | 79 | 60 | 43 | 38 | 69 | 47 | 46 | 39 | 44 | 20 | 20 | 14 | 6 |
-| club player, sloppy | 84 | 64 | 53 | 43 | 81 | 52 | 47 | 44 | 62 | 41 | 34 | 30 | 6 |
-| skilled | 89 | 71 | 62 | 53 | 100 | 80 | 67 | 56 | 96 | 90 | 63 | 54 | 94 |
+| novice (above) | 74 | 53 | 43 | 33 | 59 | 45 | 41 | 36 | 36 | 17 | 15 | 17 | 4 |
+| able first-timer | 79 | 58 | 45 | 38 | 65 | 50 | 44 | 42 | 44 | 21 | 17 | 16 | 6 |
+| club player, sloppy | 85 | 68 | 59 | 44 | 82 | 53 | 45 | 42 | 62 | 42 | 33 | 31 | 6 |
+| skilled | 94 | 76 | 65 | 57 | 100 | 76 | 66 | 58 | 97 | 90 | 65 | 57 | 95 |
 
 Details: `docs/dev/reports/easy-mode.md` and `docs/dev/reports/assist.md`.
 
@@ -377,7 +381,7 @@ page:
 
 | Page | What's on it |
 | --- | --- |
-| Paused | Resume · Play style › (shows yours: "Easy") · Auto-move (On (glide + blink) / On (glide) / On (blink only: never carried) / Off; only on Easy and Assisted, where it works) · Match › · Settings › · Help › · Exit VR; the score at the top right ("You 3–2 Pemberton / 30–15 · your serve"), or the practice so far, or a note for you (a controller gone, "Something went wrong") |
+| Paused | Resume · Play style › (shows yours: "Easy") · Auto-move (On (glide + blink) / On (glide) / On (moves you less) / On (blink only: never carried) / Off; only on Easy and Assisted, where it works) · Match › · Settings › · Help › · Exit VR; the score at the top right ("You 3–2 Pemberton / 30–15 · your serve"), or the practice so far, or a note for you (a controller gone, "Something went wrong") |
 | Paused, during the lesson | Resume · Play style › · Auto-move · End lesson · Settings › · Help › · Exit VR |
 | Paused, after match point | Play again · Next opponent (one level up) · Play style › · Match › · Settings › · Help › · Exit VR (a tournament match: its own first rows, e.g. Next match · View the draw) |
 | Play style | Easy · start here · Assisted · Light · Simulation, each with one line on what it is and a tick on yours (a pull chooses that one) · Auto-move · Back |
@@ -390,7 +394,7 @@ page:
 | Sound & display | Volume · Sound mix › (Ball & racket · Crowd · Umpire · Opponent breathing) · Umpire voice · Split-step tick · Hands (skin tone) · Time of day (Day / Golden hour / Night) |
 | Racket setup | Align to my hand › · Grip roll · Racket tilt · Slide · Swing power · Reset |
 | Help | Lesson (1 min) · Coach (On / Off) · Reset coach · Toss assist (on Simulation only: the other styles set the toss themselves) · Your session › · New player: reset everything |
-| Your session | The session in words: points won, serves in, the longest rally, the fastest serve, balls returned, clean hits, the frame rate ("Smooth", "Some stutter"), and one line of "Try: …"; **Details ›** holds the diagnostic rows (serve, returns and their misses, Auto-move, the controllers, frames, the racket, errors, the coach, graphics) and the report code (`XXXX-XXXX`) on as many pages as they need: what support asks you to read out. The same is on the landing page after the session (the details folded under *Details for support*). See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
+| Your session | The session in words: points won, serves in, the longest rally, the fastest serve, balls returned, clean hits, the frame rate ("Smooth", "Some stutter"), and one line of "Try: …"; **Details ›** holds the diagnostic rows (serve, returns and their misses, Auto-move, the controllers, frames, the racket, errors, the coach, graphics) and the report code (`XXXX-XXXX-XX`) on as many pages as they need: what support asks you to read out. The same is on the landing page after the session (the details folded under *Details for support*). See `docs/dev/reports/session-report.md` (`node tools/decode-report.mjs CODE`). |
 
 Choices step forward on a click and back on the left chevron; the racket
 setup values have explicit − and + buttons and stop at the ends. Nothing
@@ -934,7 +938,7 @@ simulation); none of this is a Quest measurement.
 
 | | Draw calls | Triangles |
 | --- | --- | --- |
-| Emulated headset session, a rally on clay at night, **both eyes** | 38 at the median, 32–42 | 199k–271k |
+| Emulated headset session, a rally on clay at night, **both eyes** | 38 at the median, 32–42 | 199k–277k |
 | ... clay by day; hard at night | 36, 30–40; 38, 32–42 | 199k–271k; 194k–235k |
 | The dearest place and heading, everything up at once, both eyes (counted) | 44 | 309k; 333k with your back against the stand |
 | One eye at the baseline, facing the net (headless page) | 16 | 122k |
@@ -992,7 +996,7 @@ which is one reason the governor exists. Re-measure with
 | `?robot=1` | Puts **RobotHuman** on the near side of the desktop view. It is a scripted player that drives the *real* human pipeline: thumbstick through Locomotion, grip poses through the racket rig, sweep and impact, and the off hand and trigger through the serve toss. Add `&fp=1` to watch from its eyes. |
 | `?fakexr=1` | Runs main.js's XR frame handler with a scripted fake `XRFrame`. It walks, snap-turns, opens the pause menu, changes the court on the Match page and the grip roll on Settings › Racket setup with the laser, then plays. |
 | `?debug` | Exposes `window.__tvr` (game, stats: draw calls, triangles, fps, step time, last error; `perf`: the graphics tier, both governors' state, the stored tier and the eye buffer size; `prof`: per-frame input / game step / presenter / render times, draw calls, triangles and every texture upload with the game state it happened in). |
-| `?hz=72` `?fbscale=1.0` `?foveation=1` `?viewscale=0.8` `?quality=low` `?light=1` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1), the drawn share of the eye buffer (0.5–1), the venue detail, or the light path (0 off, 1 cheaper drawing, 2 also less JavaScript) over the graphics tier. `?nowarm`: no JIT warm-up on the landing page. |
+| `?hz=72` `?fbscale=1.0` `?foveation=1` `?viewscale=0.8` `?quality=low` `?light=1` | Pin the refresh rate (if the headset offers it), the framebuffer scale (0.5–1.5), the fixed foveation (0–1), the drawn share of the eye buffer (0.5–1), the venue detail, or the light path (0 off, 1 cheaper drawing, 2 also less JavaScript, 3 the Performance venue's crowd, 4 the fewest draws) over the graphics tier. `?nowarm`: no JIT warm-up on the landing page. |
 | `?seed=N` `?speed=K` `?server=near\|far` | Seeds the run, fast-forwards K sim steps per frame, or picks the first server. |
 | `?surface=clay&time=night&difficulty=pro&mode=rally&hand=left&handTone=deep&graphics=balanced&assist=off&matchLength=quick …` | Presets any setting (`assist`: `easy` Easy, `full` Assisted, `light`, `off` Simulation; `autoMove`: `autoBlink` (the default: on Easy, a slow glide for a short move, a blink for a long one), `auto` (on Easy, a glide), `onBlink` / `on` (Easy and Assisted), `off`; `matchLength`: `tiebreak`, `quick`, `one`, `three`; `time`: `day`, `golden`, `night`). |
 | `?msaa=auto\|tile\|blit\|off` | The eye buffer's anti-aliasing path (`auto`, the default, picks the tiled path where the browser has it). |

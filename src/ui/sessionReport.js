@@ -1,8 +1,8 @@
 // The Session report: what happened in this headset session, from the
 // counters in src/game/diag.js, as ~8 short rows a player can read out or
 // photograph, a one-line "What to try" picked by the dominant failure, and
-// an 8-character report code (shown "XXXX-XXXX") that carries the main
-// numbers in 40 bits (docs/dev/reports/session-report.md; decoder:
+// a 10-character report code (shown "XXXX-XXXX-XX") that carries the main
+// numbers in 50 bits (docs/dev/reports/session-report.md; decoder:
 // tools/decode-report.mjs). Pure logic: no DOM, no three.js. Built only
 // when the pause menu's report page opens (and at most twice a second
 // while it stays open) and at the session's end (the landing page's copy).
@@ -47,7 +47,7 @@
 // the summary: serve.count, serve.in, serve.fastest, rally.longest
 // (src/app/sessionStats.js).
 
-export const REPORT_VERSION = 1;
+export const REPORT_VERSION = 2; // (perf pass 8: ten characters; the eight of version 1 are still read)
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford: no I, L, O, U
 // The menu's page holds its 34 px text rows above a Back button: SERVE,
 // RETURNS, AUTO-MOVE and PADS take up to two lines (ROW_CHARS), FRAMES,
@@ -143,6 +143,9 @@ export function reportNumbers(snap) {
     late: num('frame.late'),
     cpuP95: num('frame.p95'),
     tier: typeof v('gfx.tier') === 'string' ? v('gfx.tier') : '',
+    limit: typeof v('gfx.limit') === 'string' ? v('gfx.limit') : '',
+    scale: num('gfx.scale') ?? 1,
+    light: num('gfx.light') || 0,
     eye: num('body.eye'),
     floorFix: num('body.floorFix') || 0,
     racketAngle: med('racket.angle'),
@@ -222,7 +225,7 @@ export function edgeRow(n) {
 // "GRAPHICS  72 Hz · 71 fps · 98 % on time · worst 1 % 28 ms · longest 61 ms ·
 // Balanced · view 90 % (3:12) · GPU-limited". f: SessionStats.frameFacts() with
 // {hz, tier (the start's label), scale (now), changes: ['view 90 % 3:12', ...]}.
-export const LIMIT_WORDS = Object.freeze({ none: 'keeps up', GPU: 'GPU-limited', CPU: 'CPU-limited', notPixels: 'not pixel-limited' });
+export const LIMIT_WORDS = Object.freeze({ none: 'keeps up', GPU: 'GPU-limited', CPU: 'CPU-limited', notPixels: 'not pixel-limited', draws: 'draw-limited' });
 export function graphicsText(f) {
   const parts = [`${Math.round(f.hz)} Hz`];
   if (f.fps === null) parts.push('no frames counted yet');
@@ -291,10 +294,12 @@ export function buildReport(snap) {
 }
 
 // ------------------------------------------------------------------ code --
-// 40 bits, most significant first (widths in bits):
+// 50 bits, most significant first (widths in bits):
 //   version 2 · serve hit % 4 · tosses 3 · returns hit % 4 · return balls 3 ·
 //   main miss 3 · its timing 2 · Auto-move arrived % 3 · carries 2 · frame
-//   rate 2 · late frames 3 · errors 2 · tracking lost 3 · points won % 4
+//   rate 2 · late frames 3 · errors 2 · tracking lost 3 · points won % 4 ·
+//   (perf pass 8) the graphics tier at the end 2 · what limited the frames 3 ·
+//   the most of the light path 3 · the smallest view 2
 export const CODE_FIELDS = Object.freeze([
   ['version', 2],
   ['serveHit', 4],
@@ -310,7 +315,15 @@ export const CODE_FIELDS = Object.freeze([
   ['errors', 2],
   ['lost', 3],
   ['won', 4],
+  ['tier', 2],
+  ['limit', 3],
+  ['light', 3],
+  ['view', 2],
 ]);
+const V1 = CODE_FIELDS.slice(0, 14); // (version 1: 40 bits, eight characters)
+export const TIER_CODES = Object.freeze(['–', 'Quality', 'Balanced', 'Performance']);
+const LIMITS = Object.freeze(['', 'none', 'GPU', 'CPU', 'notPixels', 'draws']);
+export const VIEW_BUCKETS = Object.freeze(['100 %', '90 %', '80 %', 'under 80 %']);
 // log-2 buckets: 0, 1, 2-3, 4-7, 8-15, 16-31, 32-63, 64+ (3 bits)
 const log2b = (x) => (x <= 0 ? 0 : Math.min(7, Math.floor(Math.log2(x)) + 1));
 export const LOG2_RANGES = Object.freeze(['0', '1', '2-3', '4-7', '8-15', '16-31', '32-63', '64+']);
@@ -343,10 +356,14 @@ function fieldsOf(n) {
     errors: n.errors <= 0 ? 0 : n.errors === 1 ? 1 : n.errors < 10 ? 2 : 3,
     lost: log2b(n.regains),
     won: frac(n.won, n.won + n.lost, 15),
+    tier: n.tier ? TIER_CODES.findIndex((t) => t[0] === n.tier.at(-1)) & 3 : 0,
+    limit: Math.max(0, LIMITS.indexOf(n.limit)),
+    light: n.light,
+    view: n.scale > 0.95 ? 0 : n.scale > 0.85 ? 1 : n.scale > 0.78 ? 2 : 3,
   };
 }
 
-// The 40-bit value (a Number: exact below 2^53) for report numbers.
+// The 50-bit value (a Number: exact below 2^53) for report numbers.
 export function encodeReport(n) {
   const f = fieldsOf(n);
   let v = 0;
@@ -354,14 +371,14 @@ export function encodeReport(n) {
   return v;
 }
 
-// "XXXX-XXXX" (Crockford base 32, 8 characters).
+// "XXXX-XXXX-XX" (Crockford base 32, 10 characters).
 export function formatCode(v) {
   let s = '';
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     s = B32[v % 32] + s;
     v = Math.floor(v / 32);
   }
-  return `${s.slice(0, 4)}-${s.slice(4)}`;
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`;
 }
 
 // A code back to its fields (and their meanings). Accepts lower case, the
@@ -372,12 +389,13 @@ export function decodeReportCode(code) {
     .replace(/[\s-]/g, '')
     .replace(/O/g, '0')
     .replace(/[IL]/g, '1');
-  if (!/^[0-9A-HJKMNP-TV-Z]{8}$/.test(s)) return null;
+  if (!/^[0-9A-HJKMNP-TV-Z]{8}(?:[0-9A-HJKMNP-TV-Z]{2})?$/.test(s)) return null;
+  const list = s.length === 8 ? V1 : CODE_FIELDS;
   let v = 0;
   for (const ch of s) v = v * 32 + B32.indexOf(ch);
   const f = {};
-  for (let i = CODE_FIELDS.length - 1; i >= 0; i--) {
-    const [k, bits] = CODE_FIELDS[i];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const [k, bits] = list[i];
     f[k] = v % 2 ** bits;
     v = Math.floor(v / 2 ** bits);
   }
@@ -396,6 +414,7 @@ export function decodeReportCode(code) {
       errors: ERROR_BUCKETS[f.errors],
       'tracking lost': LOG2_RANGES[f.lost],
       'points won': `${Math.round((100 * f.won) / 15)} %`,
+      ...(list === V1 ? {} : { 'tier at the end': TIER_CODES[f.tier], 'what limited it': LIMIT_WORDS[LIMITS[f.limit]] || '–', 'light path, at most': `${f.light}`, 'smallest view': VIEW_BUCKETS[f.view] }),
     },
   };
 }

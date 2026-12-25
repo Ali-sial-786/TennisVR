@@ -77,10 +77,11 @@ test('1c. no blink for a ball you are beaten by: past EASY_LOST you are not move
   assert.ok(Math.abs(near.d - (can - AUTO_MOVE.slack)) < 0.01, `as far as you run: ${near.d.toFixed(2)} m`);
   assert.deepEqual(go(can + EASY_LOST + 0.1), { mode: 'none', d: 0 });
   const H = AUTO_MOVE_HYBRID;
-  const full = go(AUTO_MOVE.slack + H.blinkMax + H.letGo - 0.1, 'full');
+  // (fourth round: a move stops H.step short, a step of yours, not AUTO_MOVE.slack)
+  const full = go(H.step + H.blinkMax + H.letGo - 0.1, 'full');
   assert.equal(full.mode, 'blink');
   assert.ok(Math.abs(full.d - H.blinkMax) < 1e-9);
-  assert.equal(go(AUTO_MOVE.slack + H.blinkMax + H.letGo + 0.1, 'full').mode, 'none');
+  assert.equal(go(H.step + H.blinkMax + H.letGo + 0.1, 'full').mode, 'none');
 });
 
 test('1b. your own legs are learned a ball at a time, and forgotten', () => {

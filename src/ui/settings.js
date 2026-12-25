@@ -343,6 +343,7 @@ export const SETTING_OPTIONS = Object.freeze({
     choices: [
       { value: 'auto', label: 'On (glide)' }, // (closing pass: on Easy and Assisted, as every value but 'off')
       { value: 'autoBlink', label: 'On (glide + blink)' }, // (closing pass: short moves glide, long ones blink)
+      { value: 'less', label: 'On (moves you less)' }, // (fourth round: a longer step left to you)
       { value: 'blinkOnly', label: 'On (blink only)' }, // (never a glide: humanShell.js blinkOnly)
       { value: 'off', label: 'Off' },
     ],

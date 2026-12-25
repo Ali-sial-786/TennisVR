@@ -310,7 +310,7 @@ export const ASSIST = deepFreeze({
       check: Infinity, // (strength 1: nothing to check)
       wild: 0,
       look: 0.35, // the swing's direction decides; where you look breaks a tie (weight when the swing has no clear direction)
-      maxAngle: 32, // deg either side of straight down the court
+      maxAngle: 34, // deg either side of straight down the court (EASY_SPREAD.most)
       // a touch or a block without a swing: 68 km/h, well past the service line, away from the
       // opponent (`open` m from the middle on the side it is not on; the middle when it is there)
       bunt: { depth: 3.6, pace: 19, minClear: 0.9, open: 2.4 },
@@ -512,11 +512,14 @@ function heading(from, Vp, Wp, Hv, clean, zo, out) {
 // 5b: toward the open court, openX, when the opponent's place is known: a
 // push or a block to the middle came straight back). A swing that goes
 // backward has no say.
-// (Second half of the 9 of 10 pass) Spread: 10 degrees off straight already sent the ball at the sideline's
-// margin, so 10, 20 and 40 all landed there. As the coach sees steady contact (o.spread: coach.tight, 0 .. 1), the
-// landing place goes from the middle line of your swing to that margin over `full` degrees of heading
-// (easyHeading's, ~0.9 of the swing's: about 25 of yours), so there is a down-the-line, a middle and a cross-court.
-export const EASY_SPREAD = Object.freeze({ full: 22 });
+// (fourth round) Where you aim is where it goes. The court you hit into is about 20 degrees wide from the baseline, so taken
+// as it is 10 degrees off straight already meant the sideline, and swings of 12, 20 and 40 degrees were one shot. In a match
+// (o.spread, 0 .. 1) the landing place runs from straight ahead of you to the aim's margin inside the sideline over
+// `full` degrees of heading (easyHeading's, ~0.9 of the swing's), a little faster at first (`curve`), and from there
+// to `line` m inside it at `most` degrees: a down-the-line, a middle, a cross-court and a sharp one. Past `past`
+// degrees a clean hit (o.own) is aimed over the line, up to `over` m of it, where errors count (o.ownErrs: never
+// against the Beginner): only aiming that far off does it.
+export const EASY_SPREAD = Object.freeze({ full: 22, curve: 0.85, most: 34, line: 0.35, past: 40, over: 0.35 });
 const DEG = Math.PI / 180;
 function easyHeading(from, Hv, look, zo, A, out, openX = NaN) {
   const lim = A.maxAngle * DEG;
@@ -544,17 +547,19 @@ function easyHeading(from, Hv, look, zo, A, out, openX = NaN) {
   return out;
 }
 
-// dir (easyHeading's), spread by k toward the sideline margin `half` (m from the middle) at dz m from `from` (EASY_SPREAD).
-function spreadHeading(from, dz, half, zo, k, dir) {
-  const a = Math.atan2(dir.x, dir.z * zo);
-  const lim = Math.atan2(half - Math.sign(a) * from.x, Math.abs(dz)); // the margin on that side
-  const full = EASY_SPREAD.full * DEG;
-  if (!(lim > 0) || lim >= full) return;
-  const now = Math.min(Math.abs(a), lim);
-  const b = Math.sign(a) * lerp(now, lim * Math.min(1, Math.abs(a) / full), k);
-  dir.x = Math.sin(b);
-  dir.z = zo * Math.cos(b);
+// Where across the court (m, world x) an aim of `ang` rad (0: straight at the far court, + toward +x) from `x0` lands, as
+// EASY_SPREAD has it; margin: the aim's own m inside the sideline.
+export function spreadX(x0, ang, margin) {
+  const S = EASY_SPREAD;
+  const s = ang < 0 ? -1 : 1;
+  const a = Math.abs(ang) / DEG;
+  const half = COURT.singlesHalf - margin;
+  const mid = clamp(x0, -half, half);
+  if (a <= S.full) return mid + (s * half - mid) * Math.pow(a / S.full, S.curve);
+  return s * (half + (margin - S.line) * clamp01((a - S.full) / (S.most - S.full)));
 }
+// The swing's own angle off straight down the court (rad), 0 with none.
+const swingAngle = (Hv, zo) => (Hv.x * Hv.x + Hv.z * Hv.z > 1 ? Math.atan2(Hv.x, Hv.z * zo) : 0);
 
 // (perf pass 5) The solves of one contact, kept while it lasts: the search for a hard swing's spin or pace
 // (spinForPace, paceForSpin) ends on the very solve solveAssisted starts with, so a shot was flown twice in the
@@ -633,8 +638,8 @@ export function solveAssisted(from, target, speed, top, minClear, maxClear, quic
 function spinForPace(from, target, speed, top, most, minClear, side = 0) {
   for (let k = 0; k < 4 && top < most; k++) {
     const r = solveLow(from, target, speed, radPerSec(top), side);
-    if (!r || r.netClearance >= minClear) return top; // (null: out of range at that pace, no more spin will help)
-    top = Math.min(most, top + Math.max(300, (minClear - r.netClearance) * 2500));
+    if (r ? r.netClearance >= minClear : top >= 0) return top; // (null: out of range at that pace, no more spin will help; a slice floats past it: less backspin does)
+    top = Math.min(most, top + Math.max(300, r ? (minClear - r.netClearance) * 2500 : 0));
   }
   return top;
 }
@@ -675,12 +680,13 @@ export const HARD_SLICE = Object.freeze({ least: -1050, over: 3 });
 // swing, `head` m/s and faster) turns the assisted ball by share[0] ..
 // share[1] (the harder the more) of the way to the one your racket really
 // sent: its direction, and its spin; `up` x that of its height (the part that
-// would cost points for a degree of the wrist). The pace is the swing's. A
+// would cost points for a degree of the wrist). The pace is the swing's, up to `pace` x `own` more for a clean one
+// (fourth round: 7 % at most; the share was at most 0.25, from 8 m/s). A
 // ball that would then miss is solved to land where it was heading, just
 // inside the line; only a really hard swing (`risk` m/s; a novice's never
-// is one) that would land within `miss` m outside goes out: an error of yours
+// is one) sent more than `bold` degrees off straight, that would land within `miss` m outside goes out: an error of yours
 // (ownErrs: never against the Beginner, game.js).
-export const OWN_SHOT = Object.freeze({ snap: Object.freeze([0.15, 0.35]), head: Object.freeze([8, 16]), share: Object.freeze([0.1, 0.25]), up: 0.35, risk: 15, miss: 0.5, inside: 0.4 });
+export const OWN_SHOT = Object.freeze({ snap: Object.freeze([0.15, 0.35]), head: Object.freeze([6, 14]), share: Object.freeze([0, 0.45]), up: 0.2, pace: 0.15, risk: 15, bold: 16, miss: 0.5, inside: 0.4 });
 export function ownShare(snap, hs) {
   const O = OWN_SHOT;
   if (!(hs > O.head[0]) || !(snap < O.snap[1])) return 0;
@@ -698,16 +704,20 @@ const _own = new THREE.Vector3();
 const _spin0 = new THREE.Vector3();
 
 // out (a solved launch) turned toward the physical one (Vp, Wp) by `own`.
-function blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear, errs) {
+function blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear, errs, spread, margin, far) {
   const O = OWN_SHOT;
   const V = out.velocity;
-  const sp = V.length();
+  const sp = V.length() * (top < 0 ? 1 : 1 + O.pace * own); // (a slice: none, a harder one floats long)
   const ph = Math.sqrt(Vp.x * Vp.x + Vp.z * Vp.z);
   if (!(Vp.z * zo > 0.5 * ph) || !(ph > 1)) return; // (it did not go forward: nothing to take from it)
   const va = Math.sqrt(V.x * V.x + V.z * V.z);
   const yaw = Math.atan2(V.x, V.z * zo);
   const pitch = Math.atan2(V.y, va);
-  const y2 = yaw + own * (Math.atan2(Vp.x, Vp.z * zo) - yaw);
+  // (its direction as the aim's own is taken: spreadX; the pull of the racket's face then shows, inside the same court)
+  const raw = Math.atan2(Vp.x, Vp.z * zo);
+  let py = raw;
+  if (spread > 0) py = lerp(py, Math.atan2(spreadX(from.x, py, margin) - from.x, Math.abs(out.target.z - from.z)), spread);
+  const y2 = far ? yaw : yaw + own * (py - yaw);
   const p2 = pitch + own * O.up * (Math.atan2(Vp.y, ph) - pitch);
   const c = Math.cos(p2);
   _own.set(sp * c * Math.sin(y2), sp * Math.sin(p2), zo * sp * c * Math.cos(y2));
@@ -717,15 +727,17 @@ function blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear, errs)
   const over = fl.landed && fl.netClearance > 0.08 && fl.z * zo > 0.3;
   if (over) {
     const past = Math.max(Math.abs(fl.x) - COURT.singlesHalf, fl.z * zo - COURT.halfLength); // m outside the lines (< 0: inside)
-    if (past <= -0.1 || (errs && hs >= O.risk && past > 0.05 && past <= O.miss)) {
+    // (fourth round) out only for an aim far off the court or a really wild swing, not for a clean hard one that would be long
+    const bold = far || (hs >= O.risk && (Math.abs(raw) > O.bold * DEG || hs > WILD_SWING.head[1]));
+    if (past <= -0.1 || (errs && bold && past > 0.05 && past <= O.miss)) {
       V.copy(_own);
       out.own = own;
       return;
     }
   }
-  // it would miss: the same ball, landing where it was heading but inside
+  // it would miss: the same ball, landing where it was heading but inside (aimed far off the court: just over the sideline)
   const M = O.inside;
-  const lx = clamp(over ? fl.x : out.target.x + (y2 - yaw) * 20, -COURT.singlesHalf + M, COURT.singlesHalf - M);
+  const lx = far ? out.target.x : clamp(over ? fl.x : out.target.x + (y2 - yaw) * 20, -COURT.singlesHalf + M, COURT.singlesHalf - M);
   const lz = zo * clamp(over ? fl.z * zo : COURT.halfLength - 2.5, COURT.serviceLine, COURT.halfLength - M);
   _own.set(lx, 0, lz);
   const sol = solveAssisted(from, _own, sp, radPerSec(top), minClear, maxClear);
@@ -885,11 +897,16 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
   out.passing = pass;
   const box = serve ? serviceBox(o.serve.server, o.serve.serveSide) : null;
   const zT = zo * ((box ? COURT.serviceLine : COURT.halfLength) - depthIn);
-  if (easy && !serve && o.spread > 0 && bx !== bx) spreadHeading(from, zT - from.z, COURT.singlesHalf - margin, zo, o.spread, _dir);
   const t = (zT - from.z) / _dir.z;
   let xT = bx === bx ? bx : from.x + _dir.x * (t > 0 ? t : 0);
   if (box) xT = clamp(xT, box.xMin + margin, box.xMax - margin);
   else xT = clamp(xT, -COURT.singlesHalf + margin, COURT.singlesHalf - margin);
+  let far = 0; // how far past EASY_SPREAD.past you aimed, 0 .. 1 (a clean hit from Club up: over the line)
+  if (easy && !serve && o.spread > 0 && bx !== bx) {
+    xT = lerp(xT, spreadX(from.x, Math.atan2(_dir.x, _dir.z * zo), margin), o.spread);
+    if (o.ownErrs === true && o.own > 0 && shot === 'ground') far = clamp01((Math.abs(swingAngle(Hv, zo)) / DEG - EASY_SPREAD.past) / 10) * clamp01((95 - Math.abs(swingAngle(Hv, zo)) / DEG) / 10);
+    if (far > 0) xT += Math.sign(xT) * far * (EASY_SPREAD.line + EASY_SPREAD.over);
+  }
   _target.set(xT, 0, zT);
   out.target.copy(_target);
 
@@ -968,7 +985,7 @@ export function assistShot(cfg, o, out = makeAssistOut()) {
     // (the coach's edge, once it is the larger share, is the plain blend below, as before)
     out.velocity.copy(sol.velocity);
     out.spin.copy(sol.spin);
-    blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear, o.ownErrs === true);
+    blendOwn(out, from, Vp, Wp, own, hs, zo, top, minClear, maxClear, o.ownErrs === true, o.spread || 0, margin, far > 0);
     out.speed = out.velocity.length();
     return out;
   }

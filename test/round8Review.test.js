@@ -342,6 +342,14 @@ test('A14 / B10: the end screen takes the trigger after 1.5 s (0.6 s elsewhere);
   ok.update(0.9, f({}));
   assert.equal(ok.update(DT, f({ trigger: true })), 'ok');
   assert.equal(OK.endGuard, 1.5);
+  // (fourth round) the trigger skips the wait after a point, not at once, nor with a card up or a challenge offered
+  const g = new OkButton();
+  g.update(0.5, f({ waitKey: '', gap: true }));
+  assert.equal(g.update(DT, f({ waitKey: '', gap: true, trigger: true })), '', 'a trigger squeezed in the last swing');
+  g.update(0.6, f({ waitKey: '', gap: true }));
+  assert.equal(g.update(DT, f({ waitKey: '', gap: true, trigger: true, challenge: true })), '', 'a challenge on offer');
+  assert.equal(g.update(DT, f({ waitKey: '', gap: true, trigger: true })), 'skip');
+  assert.equal(g.update(DT, f({ waitKey: '', trigger: true })), '', 'the next point: none');
   const d = new OkButton();
   d.update(0, f({ waitKey: 'drillOver' }));
   d.update(0.7, f({ waitKey: 'drillOver' }));

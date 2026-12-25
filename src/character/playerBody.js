@@ -22,7 +22,7 @@ import { still } from '../app/stillObjects.js';
 import { STROKES } from './strokeSpec.js';
 import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, SW_STAY, PELVIS_ACC, PELVIS_W, JUMP_HEEL, RACKET_HEAD_Y, RACKET_GRIP_Y, chestFrame, shoulderOf } from './skeleton.js';
 import { Stepper, BaseLayer, FootRequest, slideRequest, PUSH } from './locomotion.js';
-import { StrokeLayer, STROKE_DEFS } from './strokes.js';
+import { SPRINT, StrokeLayer, STROKE_DEFS } from './strokes.js';
 import { buildBody, buildOf, buildRacket, buildShadow } from './bodyMesh.js';
 import { sunLine } from './sunLine.js';
 import { SLEEVE_BONE, REST_DIR, GIRDLE, shoulderIn } from './sleeveMesh.js';
@@ -112,6 +112,10 @@ class BodyFrame {
     return dir;
   }
 }
+
+// softHips: m/s^2, and the rates at which the rest is made up (rad/s: usual, just before a hit)
+const HIPS_ACC = 90;
+const HIPS_SOFT = [12, 24];
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -281,13 +285,15 @@ const RELEASE_TURN = 24; // rad/s: most the racket turns on the way
 const SLIDE_IN = 0.12;
 const SLIDE_OUT = 0.25;
 const SLIDE_MIN = 0.3;
+const SET_OFF = 0.065; // m lower as he gets going
 const BRAKE_DIP = 0.09; // m the hips sink as a run is checked
 const FIX_FROM = 0.32; // s before the hit the lean out to it starts (reachFixup)
 const FIX_ACC = 110; // rad/s^2: most each of the spine's two joints picks up speed for it
 const FIX_BACK = 14; // 1/s: it goes again after the hit
 const _lean = new Float64Array(2);
 const FIX_LEAN = 0.68; // rad: most the trunk leans out for a ball beyond the arm (reachFixup)
-const LEAP_VMAX = 2.9; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
+const LEAP_VMAX = 2.48; // m/s: pelvis rate limit for the highest leaps (contact at the top of the range)
+const BROKEN_OFF = Object.freeze([0.06, 0.2]); // m: a stroke given up, how far out and down the hand goes on its way back
 const ACROSS_CLEAR = 0.1; // m: how far round the body a take-back to the off side carries the hand (from a run, the racket at the hip)
 // The take-back (polish pass 2). Before PURSUE.window s from contact the
 // racket follows the stroke's take-back no faster than PURSUE.vmax m/s at
@@ -381,7 +387,12 @@ export class PlayerBody {
     // stroke release (see update): s into it, -1 none; the last stroke's
     // inputs, played on by the body alone
     this.relT = -1;
+    this.brokenOff = false; // a stroke given up before the hit is fading out
     this.hipLag = new Float64Array(5); // easeHips
+    this.hipSoft = new Float64Array(10); // softHips
+    this.setOff = 0; // 0..1 setting off (SET_OFF)
+    this.setDip = 0; // m the hips are down for it
+    this.hipFrames = 0;
     this.kneeUp = new Float64Array(1); // m the hips are held up by a knee near the court
     this.fixP = 0; // the reach fix-up's lean now (reachFixup)
     this.fixB = 0;
@@ -618,9 +629,14 @@ export class PlayerBody {
       } else {
         L.active = false;
         this.startFade(STROKE_RELEASE);
+        this.brokenOff = true;
       }
     }
-    if (jumped) this.hipLag.fill(0);
+    if (jumped) {
+      this.hipLag.fill(0);
+      this.hipSoft.fill(0);
+      this.hipFrames = 0;
+    }
     if (jumped && this.relT >= 0) {
       this.relT = -1;
       L.active = false;
@@ -653,6 +669,11 @@ export class PlayerBody {
     L.slide = this.slideW;
     L.acc.copy(B.acc);
     L.check = B.check;
+    {
+      let u = (B.speed - SPRINT.speed[0]) / (SPRINT.speed[1] - SPRINT.speed[0]);
+      u = u < 0 ? 0 : u > 1 ? 1 : u;
+      L.sprint = u * u * (3 - 2 * u);
+    }
     if (this.strokeOn) {
       L.dt = dt;
       L.handTurn = this.solver.psi[0];
@@ -767,8 +788,16 @@ export class PlayerBody {
         O.racketPos.x += _v.x;
         O.racketPos.y += _v.y;
         O.racketPos.z += _v.z;
+      } else if (this.brokenOff && !this.strokeOn) {
+        // (the point is over in the middle of a take-back: the hand comes down
+        // past the hip, not straight through the shoulder)
+        O.racketPos.x += 4 * w * (1 - w) * BROKEN_OFF[0];
+        O.racketPos.y -= 4 * w * (1 - w) * BROKEN_OFF[1];
       }
-    } else this.out.copy(target);
+    } else {
+      this.out.copy(target);
+      this.brokenOff = false;
+    }
     this.easeHips();
     // --- checking a run: the hips sink over the braking leg (BRAKE_DIP), not
     // round a hit nor in a jumping stroke
@@ -782,6 +811,13 @@ export class PlayerBody {
       }
       this.brakeW += (u * u * (3 - 2 * u) * q * (1 - this.slideW) - this.brakeW) * (1 - Math.exp(-12 * dt));
       this.out.pelvis.y -= BRAKE_DIP * this.brakeW;
+      // ... and setting off they stay down until the player is well on his way
+      // (straight out of a stroke he came up first and ran off tall)
+      let d = (this.stepper.speedUp - 3) / 4;
+      d = d < 0 ? 0 : d > 1 ? 1 : d;
+      let e = (3.4 - B.speed) / 1.2;
+      e = e < 0 ? 0 : e > 1 ? 1 : e;
+      this.setOff += (d * e * q * (1 - this.slideW) - this.setOff) * (1 - Math.exp(-18 * dt));
       // ... and pushing off from standing they load the outside leg
       // (a swing already on its way comes first)
       if (this.strokeOn && L.def && L.tau < 0) {
@@ -792,7 +828,10 @@ export class PlayerBody {
       let low = (this.out.pelvis.y - 0.68) / 0.12;
       low = low < 0 ? 0 : low > 1 ? 1 : low;
       const w = B.pushW * q * (1 - this.brakeW) * low;
-      this.out.pelvis.y -= PUSH.dip * w;
+      this.setDip = PUSH.dip * w;
+      const so = SET_OFF * this.setOff * low;
+      if (so > this.setDip) this.setDip = so;
+      this.out.pelvis.y -= this.setDip;
       this.out.pelvis.x -= PUSH.shift * w * B.pushX * (B.pushT >= 0 && B.pushT < PUSH.hold ? 1 - B.pushT / PUSH.hold : 0);
     }
     {
@@ -807,6 +846,7 @@ export class PlayerBody {
       B2[0] += (0.9 * u * (1 - this.slideW) - B2[0]) * (1 - Math.exp(-14 * dt));
       this.out.pelvis.y += B2[0] * q;
     }
+    this.softHips();
     // --- the take-back at a human pace (polish pass 2: see PURSUE)
     this.pursueRacket(s);
 
@@ -837,7 +877,7 @@ export class PlayerBody {
     }
     S.pelvisAcc = PELVIS_ACC + 92 * leap;
     S.pelvisW = PELVIS_W * (1 + 5 * leap);
-    if (leap > 0) S.pelvisVMax += (LEAP_VMAX + 0.4 - S.pelvisVMax) * leap;
+    if (leap > 0) S.pelvisVMax += (LEAP_VMAX - S.pelvisVMax) * leap;
     // through a jump's leg drive both feet rise onto their toes
     if (jumpStroke) {
       strokeWindow(L, W_HEEL);
@@ -1035,7 +1075,9 @@ export class PlayerBody {
     this.from.pelvisYaw -= this.lookAdd[0];
     this.from.spineYaw -= this.lookAdd[1];
     this.from.chestYaw -= this.lookAdd[2];
-    this.from.pelvis.y += BRAKE_DIP * this.brakeW;
+    this.from.pelvis.y += BRAKE_DIP * this.brakeW + this.setDip;
+    this.from.pelvis.x -= this.hipSoft[8];
+    this.from.pelvis.z -= this.hipSoft[9];
     this.fade = 0;
     this.fadeDur = Math.max(0.03, N[0]);
   }
@@ -1261,6 +1303,59 @@ export class PlayerBody {
     o.pelvis.add(_v);
     o.racketPos.add(_v);
     o.offHandPos.add(_v);
+  }
+
+  // The hips' speed along the court never steps (eighth audit: over 2 m/s in a
+  // frame when a hurried stroke is cut short or begins in mid-stride, and the
+  // whole trunk with them): what is more than HIPS_ACC is taken up over the
+  // next tenth of a second, sooner with a hit coming (HIPS_SOFT, rad/s).
+  softHips() {
+    // off by x, z (m, in the world), its pace, the hips' place and speed last
+    // frame, frames seen; off by x, z in body space
+    const H = this.hipSoft;
+    const f = this.frame;
+    const o = this.out.pelvis;
+    const L = this.stroke;
+    const dt = this.dt;
+    if (!(dt > 0)) return;
+    f.bodyToWorld(o, _v);
+    const vx = (_v.x - H[4]) / dt;
+    const vz = (_v.z - H[5]) / dt;
+    H[4] = _v.x;
+    H[5] = _v.z;
+    const hit = this.strokeOn && L.def && L.tau > -0.25 && L.tau < 0.02;
+    const w = hit ? HIPS_SOFT[1] : HIPS_SOFT[0];
+    const q = 1 / (1 + 2 * w * dt + w * w * dt * dt);
+    H[2] = (H[2] - w * w * dt * H[0]) * q;
+    H[3] = (H[3] - w * w * dt * H[1]) * q;
+    if (this.hipFrames > 1) {
+      const ax = vx - H[6];
+      const az = vz - H[7];
+      const a = Math.sqrt(ax * ax + az * az);
+      const most = HIPS_ACC * dt;
+      if (a > most) {
+        const k = 1 - most / a;
+        H[2] -= ax * k;
+        H[3] -= az * k;
+      }
+    }
+    H[6] = vx;
+    H[7] = vz;
+    this.hipFrames++;
+    H[0] += H[2] * dt;
+    H[1] += H[3] * dt;
+    if (H[0] * H[0] + H[1] * H[1] < 1e-10) {
+      H[0] = H[1] = H[8] = H[9] = 0;
+      return;
+    }
+    _v.x = H[0] / f.scale;
+    _v.y = 0;
+    _v.z = H[1] / f.scale;
+    f.dirWorldToBody(_v, _v);
+    H[8] = _v.x;
+    H[9] = _v.z;
+    o.x += _v.x;
+    o.z += _v.z;
   }
 
   updateLook(pose) {

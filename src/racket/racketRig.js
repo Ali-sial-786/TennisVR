@@ -84,6 +84,13 @@ const DEG = Math.PI / 180;
 // one turns up to 30 degrees in it, and shoulder, forearm and wrist do not turn as one screw: at a contact near the
 // frame's end the direction was 6 to 8 degrees off at 25 to 35 m/s. The screws of this frame and the one before (each
 // the motion at its frame's middle) give the change over a frame: the velocity at the contact's own moment.
+//
+// A slow swing (fourth round): a controller's few mm and tenths of a degree of jitter are a small part of a fast
+// swing's travel in a frame, but at 5-8 m/s they turned the contact's direction by 7-8 degrees (p95). Under
+// SLOW_FIT.full m/s the contact's velocity is a straight line fitted over the last SLOW_FIT.n frames (at most `span` s), back to the frame's
+// own above SLOW_FIT.none. It is fitted in the racket's own frame, where a swing along an arc is a constant, so the
+// longer window does not lag behind the turn; the change over the window (a swing still gaining speed) counts by
+// how far it stands out of the jitter (`trend` m/s).
 const HOLD_TIME = 2.0; // s: the racket is kept (drawn, held still) this long without a pose
 const EXTRAPOLATE = 0.06; // s: a swing carries on this long into a dropout
 const EXTRAP_MIN = 3; // m/s of head speed: below it a dropout just holds
@@ -94,6 +101,9 @@ export const SWITCH = Object.freeze({ tol: 0.06, rel: 0.5, max: 0.3 }); // m, x 
 // contactVelocity: from this head speed (m/s) on, fully from the second (tremor is not a swing's change); the change it
 // adds is at most `max` x the velocity
 export const CONTACT_V = Object.freeze({ from: 5, full: 12, max: 0.35 });
+
+export const SLOW_FIT = Object.freeze({ n: 5, least: 3, span: 0.075, full: 8, none: 11, trend: 0.25 });
+const FIT_ROW = 7; // the ring's row: the hand's own spin and velocity (of the racket's origin) in the racket's frame, and the frame's length (s)
 
 const handSign = (hand) => (hand === 'left' ? 1 : -1);
 
@@ -198,6 +208,7 @@ const _h = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _t = new THREE.Vector3();
+const _iq = new THREE.Quaternion();
 
 const makePose = () => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), matrix: new THREE.Matrix4() });
 const copyPose = (dst, src) => {
@@ -240,6 +251,9 @@ export class RacketRig {
     this._hasTwo = false;
     this._frame = 1 / 72; // s: this frame ...
     this._frameWas = 1 / 72; // ... and the one before
+    this._ring = new Float64Array(SLOW_FIT.n * FIT_ROW); // (the slow swing's fit: the last frames, newest at _ringAt)
+    this._ringN = 0;
+    this._ringAt = 0;
     this.hand = hand;
     this.trims = { rollDeg: 0, pitchDeg: 0, offsetMm: 0, ...trims };
     this._remount();
@@ -257,6 +271,7 @@ export class RacketRig {
     this._carry = 0; // head speed the dropout carries on with
     this._hasKept = false;
     this._hasTwo = false;
+    this._ringN = 0;
     this.switchFrame = false;
     this.linearVelocity.set(0, 0, 0);
     this.angularVelocity.set(0, 0, 0);
@@ -438,7 +453,91 @@ export class RacketRig {
       this._keptO.copy(this.pose.position);
       this._hasKept = hadPrev;
     }
+    if (!hadPrev) this._ringN = 0;
+    else if (!this.switchFrame) this._remember();
     return this.pose;
+  }
+
+  // This frame's row of the slow swing's fit: the frame's own motion (_w, _v: unsmoothed) less the rig's.
+  _remember() {
+    const at = (this._ringAt + 1) % SLOW_FIT.n;
+    this._ringAt = at;
+    if (this._ringN < SLOW_FIT.n) this._ringN++;
+    const o = this.pose.position;
+    const G = this._ring;
+    const i = at * FIT_ROW;
+    _iq.copy(this.pose.quaternion).conjugate();
+    _t.set(_w.x, _w.y - this._rw, _w.z).applyQuaternion(_iq);
+    G[i] = _t.x;
+    G[i + 1] = _t.y;
+    G[i + 2] = _t.z;
+    _t.set(_v.x - (this._rvx + this._rw * (o.z - this._roz)), _v.y, _v.z - (this._rvz - this._rw * (o.x - this._rox))).applyQuaternion(_iq);
+    G[i + 3] = _t.x;
+    G[i + 4] = _t.y;
+    G[i + 5] = _t.z;
+    G[i + 6] = this._frame;
+  }
+
+  // The slow swing's velocity at a contact (see the header): out holds the frame's own and is moved toward the
+  // fit's by its speed v.
+  _slowFit(pointWorld, tau, v, out) {
+    let n = this._ringN;
+    const G = this._ring;
+    for (let k = 0, s = 0; k < n; k++) if ((s += G[((this._ringAt - k + SLOW_FIT.n) % SLOW_FIT.n) * FIT_ROW + 6]) > SLOW_FIT.span) n = k; // (slow frames: fewer of them)
+    if (n < SLOW_FIT.least || !(v < SLOW_FIT.none)) return out;
+    const left = (1 - tau) * this._frame; // s from the contact to the frame's end
+    // the racket's own point that met the ball, in its frame
+    _h.copy(out).multiplyScalar(left).add(pointWorld).sub(this.pose.position).applyQuaternion(_iq.copy(this.pose.quaternion).conjugate());
+    let mt = 0, mx = 0, my = 0, mz = 0;
+    let t = left; // (time before the contact is negative: from the newest frame's middle back)
+    for (let k = 0; k < n; k++) {
+      const i = ((this._ringAt - k + SLOW_FIT.n) % SLOW_FIT.n) * FIT_ROW;
+      t -= G[i + 6] * 0.5;
+      mt += t;
+      mx += G[i + 1] * _h.z - G[i + 2] * _h.y + G[i + 3];
+      my += G[i + 2] * _h.x - G[i] * _h.z + G[i + 4];
+      mz += G[i] * _h.y - G[i + 1] * _h.x + G[i + 5];
+      t -= G[i + 6] * 0.5;
+    }
+    mt /= n;
+    mx /= n;
+    my /= n;
+    mz /= n;
+    let tt = 0, bx = 0, by = 0, bz = 0;
+    t = left;
+    for (let k = 0; k < n; k++) {
+      const i = ((this._ringAt - k + SLOW_FIT.n) % SLOW_FIT.n) * FIT_ROW;
+      t -= G[i + 6] * 0.5;
+      const d = t - mt;
+      tt += d * d;
+      bx += d * (G[i + 1] * _h.z - G[i + 2] * _h.y + G[i + 3]);
+      by += d * (G[i + 2] * _h.x - G[i] * _h.z + G[i + 4]);
+      bz += d * (G[i] * _h.y - G[i + 1] * _h.x + G[i + 5]);
+      t -= G[i + 6] * 0.5;
+    }
+    // the change from the window's middle to the contact, as far as it is more than jitter
+    const e = -mt / tt;
+    bx *= e;
+    by *= e;
+    bz *= e;
+    const b2 = bx * bx + by * by + bz * bz;
+    const f = b2 / (b2 + SLOW_FIT.trend * SLOW_FIT.trend);
+    _h.set(mx + bx * f, my + by * f, mz + bz * f).applyQuaternion(this.pose.quaternion);
+    // the racket turned on from the contact to the frame's end: back by that
+    const wx = this.angularVelocity.x * left;
+    const wy = (this.angularVelocity.y - this._rw) * left;
+    const wz = this.angularVelocity.z * left;
+    const s0 = Math.sqrt(_h.x * _h.x + _h.y * _h.y + _h.z * _h.z);
+    const x = _h.x - (wy * _h.z - wz * _h.y);
+    const y = _h.y - (wz * _h.x - wx * _h.z);
+    const z = _h.z - (wx * _h.y - wy * _h.x);
+    const q = s0 > 0 ? s0 / Math.sqrt(x * x + y * y + z * z) : 0;
+    const g = Math.min(1, (SLOW_FIT.none - v) / (SLOW_FIT.none - SLOW_FIT.full));
+    // (and the rig's own motion back in)
+    out.x += (x * q + this._rvx + this._rw * (pointWorld.z - this._roz) - out.x) * g;
+    out.y += (y * q - out.y) * g;
+    out.z += (z * q + this._rvz - this._rw * (pointWorld.x - this._rox) - out.z) * g;
+    return out;
   }
 
   // (round 8) The screw's twist (_w, _v: the world motion over the game's
@@ -479,7 +578,7 @@ export class RacketRig {
     this.pointVelocity(pointWorld, out);
     if (!this._hasTwo || !(tau >= 0 && tau <= 1)) return out;
     const v = Math.sqrt(out.x * out.x + out.y * out.y + out.z * out.z);
-    if (v <= CONTACT_V.from) return out;
+    if (v <= CONTACT_V.from) return this._slowFit(pointWorld, tau, v, out);
     // the frame before's velocity field there
     _t.subVectors(pointWorld, this._befO);
     _h.crossVectors(this._befW, _t).add(this._befV);
@@ -493,7 +592,7 @@ export class RacketRig {
     out.x += x * k;
     out.y += y * k;
     out.z += z * k;
-    return out;
+    return this._slowFit(pointWorld, tau, v, out);
   }
 
   // ... relative to your body

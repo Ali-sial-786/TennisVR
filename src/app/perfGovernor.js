@@ -50,6 +50,11 @@
 // it stays, like any other step. Not: everything goes back, and it is not tried again this session. report() gives
 // the tier before the trial until it is decided, so a session killed in between stores nothing.
 //
+// (perf pass 8) Clearly fewer draws (LIGHT.few) are the last answer, and they are only ever on trial: with that tier step,
+// or by themselves at the last tier when the late frames go on with everything else given (there at once when the
+// windows are bad, after the same minute when it is the slow test that asks). Kept, they come back like
+// the rest of the light path after a clean spell, down to what the tier leaves out.
+//
 // (perf pass 7) What a step to Performance gives inside a session: LIGHT.least (the light venue's people, the whole
 // crowd in one draw) from then on, never taken back below it, and the tier's smaller eye buffer as a viewport scale
 // (tierScale: 1.0 / 1.1), unless pixels were shown not to matter. Only its 2x MSAA waits for the next session.
@@ -138,9 +143,9 @@ export const PIXEL_TEST = Object.freeze({ cut: 0.2, mildCut: 0.5 });
 export const SLOW = Object.freeze({ windows: 14, late: 0.03, sure: 0.037, spread: 0.7 });
 // (perf pass 7) A tier step on trial (the header): after `after` s of a slow test with nothing left to answer it
 // (asked again within `gap` s each time), judged over `windows` seconds; kept when the late share fell by `cut`.
-export const TRIAL = Object.freeze({ after: 60, gap: 45, windows: 28, cut: 0.35 });
-// The light path's levels (PerfGovernor.light). least: only with a tier step (perf pass 7).
-export const LIGHT = Object.freeze({ off: 0, draw: 1, work: 2, least: 3 });
+export const TRIAL = Object.freeze({ after: 60, gap: 90, windows: 28, cut: 0.35 });
+// The light path's levels (PerfGovernor.light). least: only with a tier step (perf pass 7); few: only on trial (perf pass 8).
+export const LIGHT = Object.freeze({ off: 0, draw: 1, work: 2, least: 3, few: 4 });
 
 // Round 9 (docs/dev/reports/perf.md "Governor"): what the newer extras cost
 // at each tier (tierFx). racketShadow: your racket's shadow on the court (a
@@ -336,7 +341,7 @@ export class PerfGovernor {
   setTier(index) {
     this.index = Math.min(this.tiers.length - 1, Math.max(0, index | 0));
     this.trial = null; // (the player's own choice)
-    if (this.light === LIGHT.least) this.light = LIGHT.off;
+    if (this.light >= LIGHT.least) this.light = LIGHT.off;
     this.lightFloor = LIGHT.off;
     this._lightVenue();
     this._resetWindow();
@@ -413,7 +418,7 @@ export class PerfGovernor {
       if (this.streak++ === 0) this._streakFrom = lateAt;
     } else this.streak = 0;
     if (!this.auto) return false;
-    if (this.trial !== null) return this._judge(timeMs);
+    if (this.trial !== null) return this._judge(timeMs, value);
     if (this.scales) {
       this._sinceUpMs += wMs;
       this._cleanMs = value <= this.scales.clean ? this._cleanMs + wMs : 0;
@@ -491,18 +496,22 @@ export class PerfGovernor {
         this.notPixels = false; // (one more try with everything else lowered)
         this._before = recent;
         this._scaleTo(1, timeMs);
+        return false;
       }
+      // (perf pass 8) and at last fewer draws: tried once, or what a trial has shown to help
+      if (!this.canLight || this.light >= LIGHT.few || (this.tried && this.verdict !== 'kept')) return false;
+      if (this.verdict !== 'kept') {
+        if (mild && !this._stuck(timeMs)) return false;
+        this._try(value);
+      }
+      this._lightTo(LIGHT.few, timeMs);
       return false;
     }
 
     // (SLOW: nothing here has helped so far; TRIAL: whether this does is tried once)
     if (mild && this.notPixels && !slower) {
-      if (timeMs - this._stuckAt > TRIAL.gap * 1000) this._stuckFrom = timeMs;
-      this._stuckAt = timeMs;
-      if (this.tried || timeMs - this._stuckFrom < TRIAL.after * 1000) return false;
-      this.tried = true;
-      this._tried = value;
-      this.trial = { from: this.index, light: this.light, floor: this.lightFloor, most: this.lightMost, before: value, late: 0, frames: 0, windows: 0 };
+      if (!this._stuck(timeMs) || this.tried) return false;
+      this._try(value);
     }
 
     // a trial has shown what this step does; only something twice as bad is another matter
@@ -518,10 +527,25 @@ export class PerfGovernor {
     this._cleanMs = 0;
     this._before = 0; // (the late share at another tier is another number)
     this._lightVenue();
+    if (this.trial !== null && this.canLight) this.light = this.lightMost = LIGHT.few; // (perf pass 8: all there is to leave out, or the trial says little)
     this._resetSlow();
     this._resetTierTotals();
     this._holdUntil = timeMs + this.settleMs;
     return true;
+  }
+
+  // Has the slow test gone on asking for TRIAL.after s with nothing left to give?
+  _stuck(timeMs) {
+    if (timeMs - this._stuckAt > TRIAL.gap * 1000) this._stuckFrom = timeMs;
+    this._stuckAt = timeMs;
+    return timeMs - this._stuckFrom >= TRIAL.after * 1000;
+  }
+
+  // What comes next is on trial (_judge): before is the late share it is to cure.
+  _try(before) {
+    this.tried = true;
+    this._tried = before;
+    this.trial = { from: this.index, light: this.light, floor: this.lightFloor, most: this.lightMost, before, late: 0, frames: 0, windows: 0 };
   }
 
   // (perf pass 7) A tier with the light venue, in a session that was built with the full one.
@@ -530,12 +554,13 @@ export class PerfGovernor {
     this.lightFloor = this.light = this.lightMost = LIGHT.least;
   }
 
-  // (perf pass 7) A window of a trial: windows as the slow test counts them. True: the step was taken back.
-  _judge(timeMs) {
+  // (perf pass 7) A window of a trial, counted as the slow test counts them (all of its late frames where that is
+  // what it was tried against). True: a tier step was taken back.
+  _judge(timeMs, value) {
     const T = this.trial;
-    const i = (this._slowN + SLOW.windows - 1) % SLOW.windows; // (the window _slowShare just took)
-    T.late += this._slowLate[i];
-    T.frames += this._slowAll[i];
+    const n = this._slowAll[(this._slowN + SLOW.windows - 1) % SLOW.windows]; // (the window _slowShare just took)
+    T.late += (T.before > this.lateFraction ? value : Math.min(value, this.lateFraction)) * n;
+    T.frames += n;
     if (++T.windows < TRIAL.windows) return false;
     const share = T.late / T.frames;
     this.trial = null;
@@ -545,6 +570,12 @@ export class PerfGovernor {
       return false;
     }
     this.verdict = 'back';
+    if (T.from === this.index) { // (fewer draws alone)
+      this.light = T.light;
+      this.lightMost = T.most;
+      this._stepped(true, timeMs);
+      return false;
+    }
     this.lastStep = { from: this.tier.id, to: this.tiers[T.from].id, value: share };
     this.index = T.from;
     this.light = T.light;

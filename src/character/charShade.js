@@ -15,6 +15,7 @@
 //          shorts get it too.
 // The bodies' baked occlusion (inner arms and thighs next to the torso) is
 // in their vertex colours (bodyMesh.js limbOcclusion).
+import * as THREE from 'three';
 import { TOD_UNIFORMS } from '../world/todUniforms.js';
 import { SHADOW_LEVEL } from '../world/sunlight.js';
 import { NEAR_SUN } from './sunLine.js';
@@ -108,13 +109,15 @@ export const RIM_GLSL = /* glsl */ `
 export const SKIN = Object.freeze({ wrap: 0.6, soft: 0.22, warm: Object.freeze([1.0, 0.45, 0.3]), sheen: 0.62, glint: 1.4 });
 const SKIN_VERT_PARS = /* glsl */ `
 attribute vec4 aTvr;
+attribute vec4 aHair;
 varying vec4 vTvr;
-varying vec2 vCrease;
+varying vec4 vHair;
+varying vec3 vCrease;
 varying vec3 vCreaseX;
 varying vec3 vCreaseY;`;
 // the shirt's creases (shirtCreases.js): where a vertex is on the garment, and which way that lies now
 const CREASE_VERT = /* glsl */ `
-vCrease = vec2( position.x / ${(2 * CREASE.x).toFixed(4)} + 0.5, ( position.y - ${CREASE.y0.toFixed(4)} ) / ${(CREASE.y1 - CREASE.y0).toFixed(4)} );
+vCrease = vec3( position.x / ${(2 * CREASE.x).toFixed(4)} + 0.5, ( position.y - ${CREASE.y0.toFixed(4)} ) / ${(CREASE.y1 - CREASE.y0).toFixed(4)}, position.z * 40.0 + 0.5 );
 #ifdef USE_SKINNING
 vCreaseX = normalMatrix * skinMatrix[ 0 ].xyz;
 vCreaseY = normalMatrix * skinMatrix[ 1 ].xyz;
@@ -124,12 +127,13 @@ vCreaseY = normalMatrix[ 1 ];
 #endif`;
 const CREASE_PARS = /* glsl */ `
 uniform sampler2D uCreases;
-varying vec2 vCrease;
+varying vec3 vCrease;
 varying vec3 vCreaseX;
 varying vec3 vCreaseY;`;
 const CREASE_GLSL = /* glsl */ `
 {
-  vec2 crease = ( texture2D( uCreases, vCrease ).rg - 0.50196 ) * ${(2 * CREASE.slope).toFixed(3)};
+  vec4 folds = texture2D( uCreases, vCrease.xy ); // (the front's, the back's)
+  vec2 crease = ( mix( folds.ba, folds.rg, clamp( vCrease.z, 0.0, 1.0 ) ) - 0.50196 ) * ${(2 * CREASE.slope).toFixed(3)};
   normal = normalize( normal - crease.x * vCreaseX - crease.y * vCreaseY );
 }`;
 export const SKIN_LAMBERT_GLSL = /* glsl */ `
@@ -166,10 +170,44 @@ const GLINT_GLSL = /* glsl */ `
   reflectedLight.indirectDiffuse += glint * hemisphereLights[ 0 ].skyColor;
 }
 #endif`;
-export function addBodySkin(shader) {
+// Hair, beards and brows (graphics audit: hair a helmet, a beard a painted gradient), cut per pixel out of the layer the
+// vertices carry (meshKit.js NO_HAIR: aHair). Two sizes of value noise along the strands (2 mm hairs, 5 mm locks) break the
+// edge and vary the hair; each goes as it nears a pixel's size, and what is left is a clean soft edge. The skin just
+// outside is in the hair's shade, which gives the edge its thickness. Only pixels of the head take the branch.
+export const HAIR = Object.freeze({ fine: 6.5, lock: 2.6, soft: 0.07, shade: 0.34 });
+const HAIR_PARS = /* glsl */ `
+uniform vec3 uHair;
+varying vec4 vHair;
+float hairHash( vec2 p ) {
+  vec3 q = fract( vec3( p.xyx ) * 0.1031 );
+  q += dot( q, q.yzx + 33.33 );
+  return fract( ( q.x + q.y ) * q.z );
+}
+float hairNoise( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = p - i;
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( hairHash( i ), hairHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( hairHash( i + vec2( 0.0, 1.0 ) ), hairHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y ) - 0.5;
+}`;
+const HAIR_GLSL = /* glsl */ `
+if ( vHair.x > -1.2 ) {
+  float px = 0.07 * length( vViewPosition ); // (cm: a pixel of the headset there)
+  float along = vCrease.y * ${((CREASE.y1 - CREASE.y0) * 100).toFixed(1)};
+  float torn = min( vHair.w, 1.0 );
+  float fine = hairNoise( vec2( vHair.z * ${HAIR.fine.toFixed(1)}, along * 0.8 ) ) * clamp( 1.5 - 7.0 * px, 0.0, 1.0 );
+  float locks = hairNoise( vec2( vHair.z * ${HAIR.lock.toFixed(1)} + 17.0, along * 0.35 ) ) * clamp( 1.5 - 2.2 * px, 0.0, 1.0 );
+  float inside = vHair.x + torn * ( 0.6 * fine + 0.55 * locks );
+  float soft = min( ${HAIR.soft.toFixed(2)} + 0.6 * px, 1.1 );
+  float cover = smoothstep( -soft, soft, inside );
+  diffuseColor.rgb *= 1.0 - ${HAIR.shade.toFixed(2)} * torn * clamp( 1.0 + inside * 4.0, 0.0, 1.0 );
+  diffuseColor.rgb = mix( diffuseColor.rgb, uHair * vHair.y * ( 1.0 + 0.9 * fine + 0.8 * locks ), cover * min( 1.0, 2.0 - vHair.w ) );
+}`;
+// hair: { value: Color }, the body's hair colour (linear)
+export function addBodySkin(shader, hair = { value: new THREE.Color(0x201a14) }) {
   shader.uniforms.uCreases = { value: creaseTexture() };
-  shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>${SKIN_VERT_PARS}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTvr = aTvr;').replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>${CREASE_VERT}`);
-  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', SKIN_LAMBERT_GLSL + CREASE_PARS).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${CREASE_GLSL}`).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${GLINT_GLSL}`);
+  shader.uniforms.uHair = hair;
+  shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>${SKIN_VERT_PARS}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvTvr = aTvr;\n\tvHair = aHair;').replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>${CREASE_VERT}`);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', SKIN_LAMBERT_GLSL + CREASE_PARS + HAIR_PARS).replace('#include <color_fragment>', `#include <color_fragment>${HAIR_GLSL}`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${CREASE_GLSL}`).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${GLINT_GLSL}`);
   return shader;
 }
 

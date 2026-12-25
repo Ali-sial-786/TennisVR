@@ -14,7 +14,7 @@
 // Headset tuning: ?fbscale=1.2 (framebuffer scale, 0.5-1.5), ?hz=90 (target
 // refresh rate if the headset offers it: 72 / 80 / 90 / 120), ?foveation=1,
 // ?quality=low|high (venue detail), ?viewscale=0.8 (the drawn share of the
-// eye buffer, 0.5-1), ?light=0|1|2|3 (the light path, src/app/lightPath.js).
+// eye buffer, 0.5-1), ?light=0|1|2|3|4 (the light path, src/app/lightPath.js).
 // Each one pins that value over the graphics tier.
 //
 // Graphics (settings.graphics, tiers in src/app/perfGovernor.js): 'auto'
@@ -101,7 +101,7 @@ import { VisibilityPause, READY_S } from './app/visibility.js';
 import { frameStart, frameEnd, viewerPoseStats, setPoseHook } from './app/viewerPoseShare.js';
 import { settleShapes } from './core/shape.js';
 import { ViewScale } from './app/viewScale.js';
-import { JitWarm, JIT_WARM } from './app/jitWarm.js';
+import { JitWarm, JIT_WARM, drawnParts } from './app/jitWarm.js';
 import { GameAudio } from './audio/audio.js';
 import { TennisGame } from './game/game.js';
 import { COACH, FIRST_MATCH, firstMatchComfortable } from './game/coach.js';
@@ -139,8 +139,7 @@ import {
   MSAA_MODES,
   earnedTier,
   recordQuality,
-  VIEW_SCALE,
-} from './app/perfGovernor.js';
+  VIEW_SCALE, LIGHT } from './app/perfGovernor.js';
 import { LightPath } from './app/lightPath.js';
 import { still, restHidden } from './app/stillObjects.js';
 import { pickDetail } from './app/farDetail.js';
@@ -164,7 +163,7 @@ const PERF_OVERRIDES = Object.freeze({
   foveation: numParam('foveation', 0, 1),
   venue: params.has('quality') ? (params.get('quality') === 'low' ? 'low' : 'high') : null,
   viewScale: numParam('viewscale', 0.5, 1),
-  light: numParam('light', 0, 2),
+  light: numParam('light', 0, 4),
 });
 // a hand-tuned run says nothing about what the device holds: don't store it
 const PERF_PINNED = Object.values(PERF_OVERRIDES).some((v) => v !== null);
@@ -539,7 +538,7 @@ function needsReady() {
   return !settings.handChosen && !FAKE_XR;
 }
 // Auto-move blinks rather than glides (the lesson's words)
-const blinkStyle = () => settings.autoMove === 'autoBlink' || settings.autoMove === 'blinkOnly' || settings.autoMove === 'onBlink';
+const blinkStyle = () => settings.autoMove === 'autoBlink' || settings.autoMove === 'less' || settings.autoMove === 'blinkOnly' || settings.autoMove === 'onBlink';
 
 // Start the lesson (the first session, or the menu's Warm-up lesson).
 // opts: {ready (default: needsReady()), lesson: 'none' for the ready step alone}
@@ -1405,6 +1404,9 @@ function xrPerfFrame(time) {
   applyViewScale(time, between);
   applyLight(time, between);
   if (xrGov.notPixels) sessionStats.notPixels = true;
+  sessionStats.minScale = xrGov.minScale; // (perf pass 8: the report's code)
+  sessionStats.light = xrGov.lightMost;
+  sessionStats.fewDraws = xrGov.verdict === 'kept' && xrGov.lightMost === LIGHT.few;
   if (xrGov.verdict !== trialVerdict) {
     trialVerdict = xrGov.verdict; // (perf pass 7)
     if (trialVerdict) console.info(`perf: the trial step was ${trialVerdict === 'kept' ? 'kept' : 'taken back'}`);
@@ -1695,7 +1697,7 @@ function pumpJitWarm() {
   if (!jitWarm) {
     if (!jitWarmDue || document.body.dataset.xr !== 'ok' || warmQueue || shadersPending || !window.__tvrReady) return;
     jitWarmDue = false;
-    jitWarm = new JitWarm({ settings, from: presenter.nearBody });
+    jitWarm = new JitWarm({ settings, from: presenter.nearBody, draw: drawnParts(presenter) });
     return; // (its first piece of work next frame)
   }
   if (document.hidden) return;
@@ -1847,6 +1849,7 @@ function xrFrame(dt, frame, refSpace) {
       // (round 8 integration) the OK acts only on a card that is drawn now (not one waiting behind a room note)
       waitKey: flow.await ? (cardDrawn(flow.panel) ? `flow:${flow.await}` : '') : game.state === 'matchOver' || game.state === 'drillOver' ? game.state : '',
       ballInPlay: game.state === 'live' || game.state === 'toss',
+      gap: game.state === 'pointOver' && !(rv && rv.busy), // (the trigger skips the wait after a point too)
       challenge: game.state === 'pointOver' && !!rv && rv.simple && rv.canChallenge(NEAR) && !!rv.held.canChallenge,
     });
     if (k === 'skip') {

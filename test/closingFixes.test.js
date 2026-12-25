@@ -264,7 +264,8 @@ test('3b. Auto-move hybrid: no blink under minBlink (a BLINK_REACH-shortened one
   // from the middle, 5.5 m: shortened to 0.25 m)
   const net = go(3, RECOVER.netZ - 2, 5.5, RECOVER.netZ - 2, 10.6, 3);
   assert.equal(net.mode, 'blink');
-  assert.ok(Math.abs(net.d - 2.3) < 0.01, `at the net: not shortened (${net.d.toFixed(2)} m)`);
+  // (fourth round: 2.5 m less your step, AUTO_MOVE_HYBRID.step, .35: it stopped AUTO_MOVE.slack, .2, short: 2.3 m)
+  assert.ok(Math.abs(net.d - (2.5 - AUTO_MOVE_HYBRID.step)) < 0.01, `at the net: not shortened (${net.d.toFixed(2)} m)`);
 });
 
 test('3c. game.advanceLanding (Auto-move\'s boost) computes the prediction sooner, nothing else: a seeded run calling it 4 extra times every frame hashes the same', () => {

@@ -93,7 +93,7 @@ function session(surface, time, quality) {
 for (const [surface, time, quality] of [['clay', 'night', 'high'], ['clay', 'day', 'high'], ['grass', 'golden', 'high'], ['hard', 'night', 'high'], ['clay', 'night', 'low']]) {
   test(`draws: at most ${LIMIT} for both eyes wherever you stand and look, with a caption up: ${surface}, ${time}, the ${quality === 'low' ? 'light' : 'full'} venue`, () => {
     const { scene, world } = session(surface, time, quality);
-    for (const level of surface === 'clay' && time === 'night' && quality === 'high' ? [0, 1, 2, 3] : [0]) {
+    for (const level of surface === 'clay' && time === 'night' && quality === 'high' ? [0, 1, 2, 3, 4] : [0]) {
       world.setDetail(level);
       let worst = { n: 0 };
       let most = { n: 0 };
@@ -115,7 +115,7 @@ for (const [surface, time, quality] of [['clay', 'night', 'high'], ['clay', 'day
       assert.ok(2 * most.n <= TRIANGLES, `light ${level}: ${2 * most.n} triangles at ${most.at}: ${most.parts}`);
       assert.ok(2 * play.n <= PLAY, `light ${level}: ${2 * play.n} triangles in play at ${play.at}: ${play.parts}`);
       // the count is of the real thing: the moving parts of a rally are in it
-      for (const n of ['ball', 'racket-parts', 'playerBody', 'shadows', 'marks', 'impact-fx', 'hand-left-off', 'hand-right-racket', 'comfort-fade', level || quality === 'low' ? 'court-light' : 'court', 'windscreens', 'venue', 'sky']) assert.ok(all.has(n), `${n} was never drawn: ${[...all].join(', ')}`);
+      for (const n of ['ball', 'racket-parts', 'playerBody', 'shadows', ...(level > 3 ? [] : ['marks']), 'impact-fx', 'hand-left-off', 'hand-right-racket', 'comfort-fade', level || quality === 'low' ? 'court-light' : 'court', 'windscreens', 'venue', 'sky']) assert.ok(all.has(n), `${n} was never drawn: ${[...all].join(', ')}`);
     }
   });
 }
@@ -124,12 +124,13 @@ test('the light path: no level asks for more draws or triangles than the one bef
   const { scene, world } = session('hard', 'day', 'high');
   for (const [x, z, yaw] of [[0, 12.5, 0], [0, 12.5, 25], [0, 12.5, -60], [0.8, 16, 0], [0, 4, 0]]) {
     look(x, z, yaw, -5);
-    const at = [0, 1, 2, 3].map((level) => {
+    const at = [0, 1, 2, 3, 4].map((level) => {
       world.setDetail(level);
       return { draws: drawn(scene, world).length, tris };
     });
     // (1 %: a run of sectors may begin a few people earlier)
-    for (let i = 1; i < 4; i++) assert.ok(at[i].draws <= at[i - 1].draws && at[i].tris <= 1.01 * at[i - 1].tris, `x ${x} z ${z} yaw ${yaw}: ${JSON.stringify(at)}`);
+    for (let i = 1; i < 5; i++) assert.ok(at[i].draws <= at[i - 1].draws && at[i].tris <= 1.01 * at[i - 1].tris, `x ${x} z ${z} yaw ${yaw}: ${JSON.stringify(at)}`);
+    if (z > 11 && Math.abs(yaw) < 30) assert.ok(at[4].draws <= at[0].draws - 5, JSON.stringify(at)); // (perf pass 8: a quarter of the draws of a rally)
     if (z > 11) assert.ok(at[3].draws <= at[0].draws - 2 && at[3].tris < 0.8 * at[0].tris, JSON.stringify(at));
   }
 });

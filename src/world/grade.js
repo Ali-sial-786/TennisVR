@@ -68,10 +68,29 @@ function patchChunk() {
   return true;
 }
 
+// (perf pass 8) The last step of every pixel, linear light to sRGB. three's takes a power of 1 / 2.4 a channel (a
+// logarithm and an exponential each) and picks the dark end by a comparison. This is a cubic in the square root,
+// within half a step of 255 of it everywhere (test/venueGrade.test.js), and the straight line three has below 0.0015 (5 of 255), where the cubic falls under it.
+export const ENCODE = Object.freeze([-0.03246, 1.36151, -0.54877, 0.2217]);
+export function encode(x) {
+  const s = Math.sqrt(Math.max(0, x));
+  return Math.max(Math.min(12.92 * x, 0.0194), ENCODE[0] + s * (ENCODE[1] + s * (ENCODE[2] + s * ENCODE[3])));
+}
+const STOCK_ENCODE = /vec4 sRGBTransferOETF\( in vec4 value \) \{[^}]*\}/;
+function patchEncode() {
+  const src = THREE.ShaderChunk.colorspace_pars_fragment;
+  if (!STOCK_ENCODE.test(src)) return;
+  THREE.ShaderChunk.colorspace_pars_fragment = src.replace(STOCK_ENCODE, `vec4 sRGBTransferOETF( in vec4 value ) {
+	vec3 s = sqrt( max( value.rgb, 0.0 ) );
+	return vec4( max( min( value.rgb * 12.92, 0.0194 ), ${ENCODE[0]} + s * ( ${ENCODE[1]} + s * ( ${ENCODE[2]} + s * ${ENCODE[3]} ) ) ), value.a );
+}`);
+}
+
 // Set the renderer up for the venue's look. Call once, before anything is
 // compiled (main.js right after creating the renderer; the previews too).
 export function applyGrade(renderer) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  patchEncode();
   if (patchChunk()) {
     renderer.toneMapping = THREE.CustomToneMapping;
     renderer.toneMappingExposure = GRADE.exposure;

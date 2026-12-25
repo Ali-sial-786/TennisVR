@@ -25,6 +25,12 @@ export const MAT = Object.freeze({
   sole: Object.freeze([0.2, 0, 0.02, 0.3]),
 });
 
+// Per-vertex hair, the body material's aHair attribute (charShade.js HAIR_GLSL): [how far inside the edge of the hair (cm,
+// below 0 outside), its lightness, the coordinate across the strands (cm), how broken the
+// edge is (0..1), or 1 + how much of the skin shows through (a buzz cut, stubble)]. The edge and the
+// strands are cut per pixel: the head's vertices are 5 mm apart, and a hairline drawn by their colours was a smear.
+export const NO_HAIR = Object.freeze([-2, 1, 0, 0]);
+
 export class Builder {
   constructor() {
     this.pos = [];
@@ -34,12 +40,13 @@ export class Builder {
     this.sw = [];
     this.idx = [];
     this.mat = [];
+    this.hair = [];
     this.m = MAT.fabric; // the shading class new vertices get
   }
   get count() {
     return this.pos.length / 3;
   }
-  vertex(p, c, bones, weights) {
+  vertex(p, c, bones, weights, hair = NO_HAIR) {
     if (bones.length > 4) throw new Error('a vertex on more than four bones');
     this.pos.push(p.x, p.y, p.z);
     this.nrm.push(0, 0, 0);
@@ -48,6 +55,7 @@ export class Builder {
     this.sw.push(weights[0], weights[1] ?? 0, weights[2] ?? 0, weights[3] ?? 0);
     const m = this.m;
     this.mat.push(m[0], m[1], m[2], m[3]);
+    this.hair.push(hair[0], hair[1], hair[2], hair[3]);
     return this.count - 1;
   }
   tri(a, b, c) {
@@ -233,7 +241,7 @@ export function ellipsoid(B, bone, c, rx, ry, rz, color, segs = 14, rings = 9, o
 
 // An ellipsoid (radii r) turned by quaternion q and centred at c (bone
 // frame). colorFn(local unit direction) -> Color, optional.
-export function blob(B, bone, c, r, q, color, segs = 10, rings = 6, colorFn = null) {
+export function blob(B, bone, c, r, q, color, segs = 10, rings = 6, colorFn = null, hairFn = null) {
   const v0 = B.count;
   const i0 = B.idx.length;
   const rowStart = [];
@@ -247,7 +255,7 @@ export function blob(B, bone, c, r, q, color, segs = 10, rings = 6, colorFn = nu
       const th = (s / segs) * Math.PI * 2;
       d.set(Math.cos(phi) * Math.cos(th), Math.sin(phi), Math.cos(phi) * Math.sin(th));
       p.set(d.x * r[0], d.y * r[1], d.z * r[2]).applyQuaternion(q).add(c);
-      B.vertex(p, colorFn ? colorFn(d) : color, [bone], [1]);
+      B.vertex(p, colorFn ? colorFn(d) : color, [bone], [1], hairFn ? hairFn(d) : undefined);
     }
   }
   for (let k = 0; k < rings; k++) {
@@ -266,7 +274,7 @@ export function blob(B, bone, c, r, q, color, segs = 10, rings = 6, colorFn = nu
 }
 
 // A parametric surface: rows j = 0..nv-1, columns i = 0..nu-1 (closed round
-// in u when wrap). at(i, j) -> { p: Vector3, c: Color } (bone frame). poles:
+// in u when wrap). at(i, j) -> { p: Vector3, c: Color, m: MAT class, h: hair } (bone frame). poles:
 // [bottom, top] - a row that is a single point (its at(0, j) is used).
 // flip: reverse the winding. Returns the first vertex index.
 export function surface(B, bone, nu, nv, at, { wrap = true, poles = [false, false], flip = false } = {}) {
@@ -280,7 +288,7 @@ export function surface(B, bone, nu, nv, at, { wrap = true, poles = [false, fals
     for (let i = 0; i < n; i++) {
       const v = at(i, j);
       if (v.m) B.m = v.m;
-      B.vertex(v.p, v.c, [bone], [1]);
+      B.vertex(v.p, v.c, [bone], [1], v.h);
     }
   }
   const t = flip ? (a, b, c) => B.tri(a, c, b) : (a, b, c) => B.tri(a, b, c);

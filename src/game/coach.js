@@ -166,7 +166,7 @@ export const COACH = Object.freeze({
     min: 4,
     rate: 0.2,
     ret: Object.freeze([0.92, 0.8]), // (third round: was .86, .74: with the opponent's gentler first shots you return more) return rate (contactRate): none .. all of it
-    easy: Object.freeze({ rookie: Object.freeze([0.72, 0.25]), club: Object.freeze([0.6, 0.2, 0.68, 0.16]), pro: Object.freeze([0.45, 0.2]), legend: Object.freeze([0.45, 0.2]) }), // [from, span] of the points won
+    easy: Object.freeze({ rookie: Object.freeze([0.72, 0.25]), club: Object.freeze([0.64, 0.16, 0.68, 0.16]), pro: Object.freeze([0.51, 0.18]), legend: Object.freeze([0.54, 0.18]) }), // [from, span] of the points won (fourth round: were .6, .45, .45 with .2 from Club up: what a novice lost by being moved less)
     // (9 of 10 pass: from Club up too: Auto-move's capped blink is the contest for a good player, not for one who is losing already)
     full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]), club: Object.freeze([0.56, 0.16, 0.68, 0.16]), pro: Object.freeze([0.5, 0.25]), legend: Object.freeze([0.42, 0.25]) }), // ([.., from, span]: over that share won it digs in, down to -1)
     // Assisted and Light, Club and up: while under `below` of at least `from` points: up to `more` further

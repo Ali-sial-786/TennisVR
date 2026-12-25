@@ -90,10 +90,13 @@ export const DAY_SHADE = Object.freeze({ hard: [0, 0.01, 0.02], clay: [0.03, 0.0
 
 export const NIGHT = Object.freeze({ runOff: 0.44, ease: Object.freeze([0.1, 1.4]), windscreen: 0.95, exp: 90 });
 
-// The grain fades out between GRAIN_FAR and twice that of its texels to a pixel (standing: about 4 to 5.5 m
+// The grain fades out between GRAIN_FAR and twice that of its texels to a pixel (standing: about 3 to 4.3 m
 // away; it is under a mip's average by then), sooner in the light program; how hard it breaks up the gloss.
-const GRAIN_FAR = 5;
+const GRAIN_FAR = 4;
 const GRAIN_FAR_LIGHT = 2.5;
+// How much more of the grain there is on the ground at your feet, and how far the paint's edge is worn in (metres).
+const GRAIN_NEAR = 1.45;
+const LINE_WORN = 0.011;
 const GRAIN_GLINT = 3;
 // how much more of the sun's satin sheen at a level view (x the wear's square, 0.1-0.5) on the hard court
 const LOW_SHEEN = 14;
@@ -291,7 +294,8 @@ void main() {
   if (gFade > 0.0 || vLow.x > 0.1) {
     mediump vec2 g = texture2D(uGrain, vCourt * uGrainScale.x + uGrainScale.z).rg;
     grain = (g.r - 0.5) * gFade;
-    col *= 1.0 - g.g * clamp(vLow.x * 3.0 - 0.3, 0.0, 1.0) * (0.75 + grain * 1.6);
+    // (graphics audit: the odd scuff and ball mark away from the worn zones as well, close to you)
+    col *= 1.0 - g.g * max(clamp(vLow.x * 3.0 - 0.3, 0.0, 1.0), 0.4 * gFade) * (0.75 + grain * 1.6);
   }
 #else
   if (gFade > 0.0) grain = (texture2D(uGrain, vCourt * uGrainScale.x).r - 0.5) * gFade;
@@ -305,7 +309,7 @@ void main() {
 #else
   mediump float spec = vSpec.x * (0.7 + 0.6 * wear);
 #endif
-  mediump float rough = grain * uLook.x;
+  mediump float rough = grain * uLook.x * ${GRAIN_NEAR.toFixed(2)};
   if (vCell.y > 0.5) {
     // the share of the pixel's box on the cell's two lines. Its footprint is widened a little to kill crawl at
     // grazing angles, and at least 4 mm: paint has an edge
@@ -314,6 +318,13 @@ void main() {
     vec4 on = clamp((min(lo + w.xyxy, vLineHi) - max(lo, vLineLo)) / w.xyxy, 0.0, 1.0);
     mediump float cov = max(on.x * on.y, on.z * on.w);
     if (cov > 0.0) {
+      // (graphics audit: the lines were cut with a razor) close to you the paint's edge is worn off: ragged by the
+      // grit, more where the court is worn and where feet drag over it
+      if (gFade > 0.0) {
+        vec4 in4 = min(abs(vCourt).xyxy - vLineLo, vLineHi - abs(vCourt).xyxy);
+        mediump float in1 = max(min(in4.x, in4.y), min(in4.z, in4.w)) * ${(1 / LINE_WORN).toFixed(1)};
+        cov *= 1.0 - gFade * clamp((0.7 * wear + 0.5 * vLow.x + grain * 2.4 - in1) * 1.8, 0.0, 0.9);
+      }
       // (worn a little through where the players stand, and torn by the grit)
       // (blind audit 11: speckles of whole grains, a mosaic: the dust lies over the line, the grain only thins it)
       mediump float dust = (uLook.y * clamp(wear * 2.0 - 0.42, 0.0, 1.0) + vLow.x * vLow.x * 0.2) * (1.0 + grain * 1.9);
@@ -492,7 +503,7 @@ function paintHard(g, s, rng) {
       const z = cz + (spots() + spots() - 1) * 1.1;
       const k = 0.55 + spots() * spots() * 1.5; // (most small, a few broad and faint)
       const an = (spots() - 0.5) * 0.7;
-      blob(g, x, z, 0.03 * k, 0.06 * k * (1 + spots()), 'rgba(225,230,190,A)', (0.035 + spots() * 0.045) / Math.sqrt(k), an);
+      blob(g, x, z, 0.03 * k, 0.06 * k * (1 + spots()), 'rgba(225,230,190,A)', (0.07 + spots() * 0.08) / Math.sqrt(k), an);
       if (!serve || spots() < 0.45) continue;
       // the skid of a serve: a thin streak along the ball's path, fading out
       const len = 0.06 + spots() * spots() * 0.26;
@@ -604,6 +615,19 @@ function paintClay(g, s, rng) {
     const x = (rng() * 2 - 1) * COURT.singlesHalf;
     const z = (rng() < 0.5 ? -1 : 1) * (3 + rng() * 8.8);
     blob(g, x, z, 0.04, 0.12 + rng() * 0.1, 'rgba(105,38,15,A)', 0.12 + rng() * 0.1, (rng() - 0.5) * 0.4);
+  }
+  // (graphics audit) this match's: the dark print where the ball bit, the brick it pushed up past it, paler, and
+  // now and then its skid
+  const m = makeRng(91);
+  for (let i = 0; i < 130; i++) {
+    const end = i % 2 ? 1 : -1;
+    const x = (m() + m() - 1) * COURT.singlesHalf * 1.05;
+    const z = end * (i % 3 ? 7.6 + 4.6 * m() : 3.4 + 2.9 * m());
+    const an = (m() - 0.5) * 0.6;
+    const k = 0.8 + 0.5 * m();
+    blob(g, x, z, 0.045 * k, 0.075 * k, 'rgba(92,32,12,A)', 0.3 + 0.18 * m(), an);
+    blob(g, x - Math.sin(an) * 0.075 * end * k, z + 0.075 * end * k, 0.05 * k, 0.03 * k, 'rgba(246,186,146,A)', 0.2 + 0.15 * m(), an);
+    if (m() < 0.35) blob(g, x, z + 0.16 * end, 0.02, 0.14, 'rgba(105,38,15,A)', 0.16, an);
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
@@ -860,6 +884,8 @@ function paintMarks(data, N, mpx) {
     const bend = (rng() - 0.5) * 0.5 * len;
     const dark = 0.17 + 0.26 * rng();
     smear(x, y, an, len, wide, bend, dark);
+    // (graphics audit) and a ball's own mark: a broad short print of felt, soft
+    if (k % 3 === 1) smear(Math.round(Math.min(N - 60 * mm, Math.max(60 * mm, x + 190 * mm))), y, an, 34 * mm, 21 * mm, 0, 0.3);
     if (rng() < 0.3) smear(Math.round(x - Math.sin(an) * 34 * mm), Math.round(y + Math.cos(an) * 34 * mm), an, len * 0.7, wide * 0.7, bend * 0.7, dark * 0.7);
   }
 }

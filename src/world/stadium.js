@@ -35,7 +35,7 @@ import {
   inSightBlock,
 } from './layout.js';
 import { SIDES, sunFactor, standSun, underRoof, SHADOW_LEVEL, ROOF_SHADE } from './sunlight.js';
-import { REGION, uvRect, uvSub, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect, ATLAS } from './branding.js';
+import { REGION, uvRect, uvSub, PLAIN_UV, ACCENT_UV, SPONSORS, sponsorRegion, regionAspect, ATLAS } from './branding.js';
 import { addFigure, seatedPose, standingPose, kneelPose, KIT, RIG_PART_BASE } from './figures.js';
 import { unitBox, GLOSS } from './builder.js';
 import { FACE_GLSL } from './crowd.js';
@@ -229,7 +229,7 @@ function windscreenTexture(quality) {
 // Side screens also carry the emblem tone-on-tone (panel: the fabric x 1.5)
 // either side of the chair, between the benches and the line judges, as
 // the repeated sponsor panels of a real windscreen.
-export const LOGO_TINT = Object.freeze({ side: 0.74, back: -0.9, panel: -0.5 });
+export const LOGO_TINT = Object.freeze({ side: 0.74, back: -1.3, panel: -0.5 });
 export function screenLogos(si) {
   const s = SIDES[si];
   if (!s.long && s.n[1] < 0) return [{ a0: -3.5, a1: 3.5, y0: 0.4, y1: 0.4 + 7 / 6.4, tint: LOGO_TINT.back }];
@@ -428,7 +428,7 @@ varying vec3 vLogoTint;
 varying vec3 vWall;
 void main() {
   // each 3.2 m panel its own dye lot: +-3 % (no texture, no repeat)
-  vec3 color = diffuse * texture2D(map, vMapUv, ${WEAVE_BIAS.toFixed(1)}).rgb * (0.97 + 0.06 * fract(sin(floor(vMapUv.x + 1e-3) * 12.9898) * 43758.5453));
+  vec3 color = diffuse * texture2D(map, vMapUv, ${WEAVE_BIAS.toFixed(1)}).rgb * (0.97 + 0.06 * fract(floor(vMapUv.x + 1e-3) * 0.7549));
   // (plain fabric, most of the wall, has tint 0 and no lettering: no second fetch. A quad's tint is
   // one value, so its pixels all go the same way and the fetch keeps its derivatives)
   if (vLogoTint.x != 0.0) {
@@ -443,7 +443,7 @@ void main() {
 }
 `;
   };
-  mat.customProgramCacheKey = () => 'tennis-windscreen-v9';
+  mat.customProgramCacheKey = () => 'tennis-windscreen-v10';
   mat.userData.textures = [fabric, atlas];
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'windscreens';
@@ -1156,24 +1156,20 @@ function addWallOpenings(b) {
   {
     const { z, w, y0, y1 } = HATCH;
     const [a0, a1] = [z - w / 2, z + w / 2];
-    q(a0, a1, 0.036, y0, y1, 0x23282e, 0x07090b, { sun: 0.4 });
-    for (const [u, skin, hat] of [[-0.52, 0x8a5636, 0x1a1c20], [0.5, 0xc68b63, 0x2c3440]]) {
+    // (graphics audit: the people in it were cut out of card) the pit is dark: two lenses out of it on the sill
+    q(a0, a1, 0.036, y0, y1, 0x0b0d10, 0x020304, { sun: 0.15 });
+    for (const [u, aim, white] of [[-0.52, -0.3, true], [0.46, -0.12, false]]) {
       const c = z + u;
-      // a photographer bent to the camera, in the shade of the pit: shoulders, a head under a cap
-      q(c - 0.27, c + 0.27, 0.038, y0, y0 + 0.2, 0x20242b, 0x2b3038, { sun: 0.35 });
-      b.quad(P(s, c - 0.27, -0.038, y0 + 0.2), P(s, c + 0.27, -0.038, y0 + 0.2), P(s, c + 0.1, -0.038, y0 + 0.32), P(s, c - 0.1, -0.038, y0 + 0.32), 0x2b3038, null, { sun: 0.35 });
-      b.quad(P(s, c - 0.05, -0.039, y0 + 0.24), P(s, c + 0.05, -0.039, y0 + 0.24), P(s, c + 0.085, -0.039, y0 + 0.47), P(s, c - 0.085, -0.039, y0 + 0.47), shade(skin, 0.5), shade(skin, 0.7), { sun: 0.35 });
-      b.quad(P(s, c - 0.095, -0.04, y0 + 0.46), P(s, c + 0.095, -0.04, y0 + 0.46), P(s, c + 0.06, -0.04, y0 + 0.58), P(s, c - 0.06, -0.04, y0 + 0.58), hat, null, { sun: 0.35 });
-      // the lens: pale barrel, dark rings and hood, resting on the sill
       const lens = (d0, d1, rad, col, o) => {
-        const p = P(s, c + 0.04 * u, -d0, y0 + 0.37);
-        const r = P(s, c - 0.16 * d1, -d1, y0 + 0.35);
+        const p = P(s, c + aim * d0, -d0, y0 + 0.13 - 0.03 * d0);
+        const r = P(s, c + aim * d1, -d1, y0 + 0.13 - 0.03 * d1);
         b.tube(p.x, p.y, p.z, r.x, r.y, r.z, rad, col, o);
       };
-      const cam = P(s, c, -0.08, y0 + 0.37);
-      b.box(cam.x, cam.y, cam.z, 0.17, 0.13, 0.08, 0x1b1e22, { rotY: alongRot(s), sun: 0.5 });
-      lens(0.1, 0.3, 0.05, 0xd9d8d0, { sun: 0.5, gloss: GLOSS.coated });
-      lens(0.3, 0.42, 0.066, 0x15171a, { sun: 0.5 });
+      lens(0.03, 0.2, 0.056, white ? 0xb9b7ae : 0x24262a, { sun: 0.4, gloss: GLOSS.coated });
+      lens(0.2, 0.225, 0.059, 0x16181b, { sun: 0.4 });
+      lens(0.225, 0.34, 0.06, white ? 0xc9c7be : 0x2a2c31, { sun: 0.7, gloss: GLOSS.coated });
+      lens(0.34, 0.46, 0.072, 0x111316, { sun: 0.6, caps: true });
+      lens(0.4605, 0.4615, 0.058, 0x1d3044, { sun: 0.6, gloss: GLOSS.metal, caps: true });
     }
     // the frame and the sill, the flap rolled up and tied
     for (const a of [a0, a1]) bar(a, y0 - 0.03, a, y1 + 0.03, 0.05, 0.05, 0x3a4048);
@@ -1335,7 +1331,8 @@ function addPeople(b, rng, casters, rigs = []) {
   }
   // line judges on their chairs
   LINE_CHAIRS.forEach((c, i) => {
-    const sp = seatedPose(0.485, { lean: 0.28 + rng() * 0.12 });
+    const lean = 0.05 + rng() * 0.05; // (graphics audit: bent over with the head down, asleep; they lean in when the ball comes, officials.js)
+    const sp = seatedPose(0.485, { lean });
     const hat = i % 3 !== 1 ? 0xe8e3d4 : null;
     const skin = pick(skins);
     const hair = hairOf(skin);
@@ -1346,6 +1343,7 @@ function addPeople(b, rng, casters, rigs = []) {
       z: c.z - Math.cos(c.yaw) * 0.02,
       yaw: c.yaw,
       ...sp,
+      headPitch: -0.4 * lean,
       // (polish pass 2: a navy polo with white at the collar and the sleeves, stone trousers)
       colors: { shirt: 0x22345a, collar: 0xe8e6dc, trim: 0xe8e6dc, legs: 0x77715f, skin, hair, shoes: 0x1d1e22, sole: 0x0b0c0d, hat: hat ?? undefined },
       bun: i % 3 === 1 || i === 6,
@@ -1396,7 +1394,7 @@ function addPeople(b, rng, casters, rigs = []) {
       feet: [V3(-0.16, 0.085, 0.36), V3(0.18, 0.085, 0.3)],
       hands: [V3(-0.05, headY - 0.1, headZ + 0.3), V3(0.09, headY - 0.07, headZ + 0.18)],
       elbowPoles: [V3(-1, -1, 0), V3(1, -1, 0)],
-      colors: { shirt: [0x3a3d42, 0x6b6f5a, 0x23252a][i % 3], legs: 0x2b2a28, skin: pick(skins), hair: pick(hairs), shoes: 0x1a1a1a, hat: i === 1 ? 0x2a2c30 : undefined },
+      colors: { shirt: [0x23262b, 0x33362c, 0x17191d][i % 3], legs: 0x1c1c1c, skin: shade(pick(skins), 0.8), hair: pick(hairs), shoes: 0x1a1a1a, hat: i === 1 ? 0x2a2c30 : undefined },
       longSleeves: i !== 2,
     });
     // camera body at the eye and a long lens toward the court
@@ -1508,6 +1506,16 @@ const VENUE_LIT_VERTEX = /* glsl */ `
   float sign = (a.y > 0.783 && a.y < 0.936) || (a.x > 0.25 && a.x < 0.75 && a.y > 0.524 && a.y < 0.726) || (a.x > 0.75 && a.y > 0.36 && a.y < 0.515) || (a.y > 0.94 && a.x > 0.095) || a.y < 0.068 || (a.x > 0.5 && a.y > 0.068 && a.y < 0.116) ? 1.0 : 0.0;
   vEmit = e * gain + sign * uTodLed;
 }`;
+// (perf pass 8) A part that points at the atlas's white or transparent texel (builder.js, `uv`): its place in the atlas
+// is -2, which tells the pixel to fetch nothing; the accent is multiplied in here. (test/perfPass8.test.js: every
+// triangle has all of its corners in one of the three classes.)
+export const plainOf = (u, v) => (Math.hypot(u - PLAIN_UV[0], v - PLAIN_UV[1]) < 1e-4 ? 1 : Math.hypot(u - ACCENT_UV[0], v - ACCENT_UV[1]) < 1e-4 ? 2 : 0);
+const VENUE_PLAIN_VERTEX = /* glsl */ `
+if (distance(uv, vec2(${PLAIN_UV[0].toFixed(6)}, ${PLAIN_UV[1].toFixed(6)})) < 1e-4) vMapUv = vec2(-2.0);
+else if (distance(uv, vec2(${ACCENT_UV[0].toFixed(6)}, ${ACCENT_UV[1].toFixed(6)})) < 1e-4) {
+  vMapUv = vec2(-2.0);
+  vColor.rgb *= uAccent;
+}`;
 // (perf pass 7) The venue's own fragment shader (three's Lambert before it: the same sum).
 const VENUE_FRAG = /* glsl */ `
 #include <common>
@@ -1530,8 +1538,13 @@ varying float vGloss;
 ${FACE_GLSL}
 ${TOD_GLSL}
 void main() {
-  vec4 at = texture2D(map, vMapUv);
-  vec3 color = vColor.rgb * mix(uAccent, at.rgb, at.a);
+  vec3 color = vColor.rgb;
+  // (perf pass 8) plain and accent parts, most of what is seen of the venue, need no texture: their colour comes from
+  // the vertices (VENUE_PLAIN_VERTEX). All of a triangle is one or the other, so the fetch keeps its derivatives
+  if (vMapUv.x > -1.0) {
+    vec4 at = texture2D(map, vMapUv);
+    color *= mix(uAccent, at.rgb, at.a);
+  }
   if (vFace > 0.5) color *= facePaint(normalize(vFaceP));
   vec3 normal = normalize(vNormal);
   vec3 light = vec3(RECIPROCAL_PI);
@@ -1591,6 +1604,7 @@ attribute vec4 aMove;
 attribute float aSun;
 uniform float uTime;
 uniform vec3 uHazeRange;
+uniform vec3 uAccent;
 uniform vec3 uLook;
 #ifndef RIG_STATIC
 #define RIG_N ${RIG.count}
@@ -1691,6 +1705,7 @@ float headTurn(float body, int k) {
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+${VENUE_PLAIN_VERTEX}
 vFace = 0.0;
 vFaceP = vec3(0.0);
 if (aMove.w < -1.5) {
@@ -1721,7 +1736,7 @@ ${VENUE_LIT_VERTEX}`,
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHaze = uHazeRange.z * smoothstep(uHazeRange.x, uHazeRange.y, -mvPosition.z);');
     shader.fragmentShader = VENUE_FRAG;
   };
-  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v12-static' : 'tennis-venue-v12');
+  mat.customProgramCacheKey = () => (mat.defines && 'RIG_STATIC' in mat.defines ? 'tennis-venue-v13-static' : 'tennis-venue-v13');
   mat.userData.textures = [atlas];
   // (round 9 final) the officials as statues: the program without the five rig arrays (85 uniform
   // vectors), when the rigged one fails to link on a device (main.js checkVenueShader, venueLinked)

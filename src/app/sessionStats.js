@@ -71,6 +71,9 @@ export class SessionStats {
     this.tier = ''; // the graphics tiers of this session (main.js)
     this.startTier = ''; // the first one's label
     this.notPixels = false; // (perf pass 3) the governor tried a smaller picture and it changed nothing (main.js)
+    this.minScale = 1; // (perf pass 8) the smallest drawn share of the eye buffer, the most of the light path, and
+    this.light = 0; // ... whether fewer draws were what helped (main.js, from the governor)
+    this.fewDraws = false;
     this.changes = []; // 'view 90 % 3:12', 'Balanced 4:05' (the first and the latest)
     this._int.fill(0);
     this.intFrames = 0;
@@ -121,7 +124,7 @@ export class SessionStats {
   // What the frames did (the GRAPHICS line): nulls before any was counted.
   // {fps, onTime (%), worst (ms: 1 % of the frames took this long or longer), longest (ms),
   //  limit: 'none' (under 1 % late) | 'GPU' | 'CPU' | 'notPixels' (not the JS, and a smaller picture did
-  //  not help: draw calls, the browser, the system) | null}
+  //  not help: draw calls, the browser, the system) | 'draws' (perf pass 8: fewer draws did) | null}
   frameFacts() {
     const n = this.intFrames;
     if (!n) return { fps: null, onTime: null, worst: null, longest: null, limit: null };
@@ -136,7 +139,7 @@ export class SessionStats {
       onTime: (100 * (n - this.intLate)) / n,
       worst: Math.min(this.longestMs, (i + 1) * INT_BIN),
       longest: this.longestMs,
-      limit: this.intLate < 0.01 * n ? 'none' : this.intLateCpu > 0.5 * this.intLate ? 'CPU' : this.notPixels ? 'notPixels' : 'GPU',
+      limit: this.fewDraws ? 'draws' : this.intLate < 0.01 * n ? 'none' : this.intLateCpu > 0.5 * this.intLate ? 'CPU' : this.notPixels ? 'notPixels' : 'GPU',
     };
   }
 
@@ -238,6 +241,9 @@ export class SessionStats {
     d.set('pad.hands', this.hands);
     d.set('frame.p95', this.cpuQuantile(0.95));
     d.set('gfx.tier', this.tier || null);
+    d.set('gfx.limit', this.frameFacts().limit);
+    d.set('gfx.scale', this.minScale);
+    d.set('gfx.light', this.light);
   }
 }
 

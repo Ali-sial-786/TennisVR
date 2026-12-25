@@ -536,8 +536,10 @@ function bandPart() {
 // section, shade]; FOREARM.cols around: ~350 triangles.
 export const FOREARM = Object.freeze({
   cols: 16,
-  length: 0.13, // m of solid arm beyond the band's hem
-  fade: 0.11, // m it fades out over
+  length: 0.1, // m of solid arm beyond the band's hem
+  // m it fades out over (graphics audit: "a notched, hollow tube on every swing": at 0.11 the rings' own curves
+  // showed; the cut is straight across as the eye sees it now, ARM_GLSL, and longer)
+  fade: 0.18,
   // (polish pass 2: it goes into shade a little as it goes)
   profile: Object.freeze([
     [-0.06, 0.8, 0.7],
@@ -549,14 +551,18 @@ export const FOREARM = Object.freeze({
     [-0.237, 1.22, 0.94],
     [-0.273, 1.24, 0.9],
     [-0.31, 1.24, 0.86],
+    [-0.35, 1.22, 0.84],
   ]),
   // Looking straight down the arm there is nothing but its open end: a
   // rounded one, inside where the fade starts, shows then and only then
   // (cosines of the angle between the arm and the line of sight, handMaterial)
-  end: Object.freeze([[-0.185, 0.98], [-0.198, 0.9], [-0.209, 0.7], [-0.216, 0.4]]),
+  end: Object.freeze([[-0.164, 0.98], [-0.177, 0.9], [-0.188, 0.7], [-0.195, 0.4]]),
   endShows: Object.freeze([0.965, 0.992]),
   // a hand turned further than a wrist bends: the solid part this much shorter (m)
   short: 0.07,
+  // the cut's lean: at most this many times the arm's radius (seen nearly end on there is no straight cut)
+  lean: 2.2,
+  radius: 0.036,
 });
 const ARM_SKIN = [ARM_BONE, ARM_BONE, 0]; // (weight 0: the walls of the arm, 1: its end)
 const END_SKIN = [ARM_BONE, ARM_BONE, 1];
@@ -1543,6 +1549,9 @@ export class HandRig {
 
   _write() {
     _K.identity().toArray(this.bones, 0);
+    // (its last row: the middle of the forearm across, for ARM_GLSL)
+    this.bones[3] = this.G.elements[8] * BAND.cz + this.G.elements[12];
+    this.bones[11] = this.G.elements[2] * BAND.cx + this.G.elements[14];
     this._frames(this._shown, this._writeBone);
     this._writeArm();
   }
@@ -1563,6 +1572,15 @@ export class HandRig {
     const h = head.elements;
     const mx = this.hand === 'left' ? -1 : 1;
     const T = HAND_T[this.kind];
+    // where the eye is, in the hand's own space, for the cut of the fade (ARM_GLSL): one eye's for both, as
+    // the arm in both is one arm
+    const B = this.bones;
+    const qx = h[12] - e[12];
+    const qy = h[13] - e[13];
+    const qz = h[14] - e[14];
+    B[ARM_BONE * 16 + 3] = e[0] * qx + e[1] * qy + e[2] * qz;
+    B[ARM_BONE * 16 + 7] = e[4] * qx + e[5] * qy + e[6] * qz;
+    B[ARM_BONE * 16 + 11] = e[8] * qx + e[9] * qy + e[10] * qz;
     // the wrist (world), from the head
     const px = mx * T.x;
     const py = T.y - WRIST_Y;
@@ -1663,8 +1681,17 @@ export class HandRig {
     _o.y = WRIST.y - _o.y;
     _o.z = WRIST.z - _o.z;
     _F.compose(_o, _qa, _one);
-    _K.multiplyMatrices(this.G, _F).multiply(this.Ginv).toArray(this.bones, ARM_BONE * 16);
-    this.bones[ARM_BONE * 16 + 15] = A[3];
+    const B = this.bones;
+    const i = ARM_BONE * 16;
+    const ex = B[i + 3];
+    const ey = B[i + 7];
+    const ez = B[i + 11];
+    _K.multiplyMatrices(this.G, _F).multiply(this.Ginv).toArray(B, i);
+    // (its last row: the eye, and how much of the arm there is)
+    B[i + 3] = ex;
+    B[i + 7] = ey;
+    B[i + 11] = ez;
+    B[i + 15] = A[3];
   }
 
   // CPU skinning of vertex i (tests, previews, bounds): out in grip space.
@@ -1693,6 +1720,9 @@ export class HandRig {
 // material.
 // Vertex: the bones; and how solid the arm is (bone 16's last element: 1, or
 // less where its hand is turned further than a wrist: then it ends sooner)
+// The fade runs along the arm as the eye sees it, not from ring to ring: a ring is a circle, seen aslant its near side
+// lies further along than its two ends, and the arm ended in a V with nothing between its sides. (lean: radii along the
+// arm for one radius toward the eye.)
 const f3 = (x) => x.toFixed(4);
 const ARM_GLSL = `
 float armShort = uHandBones[${ARM_BONE}][3].w;
@@ -1705,7 +1735,17 @@ if (isArm) {
     vec3 armEye = normalize((modelViewMatrix * vec4(transformed, 1.0)).xyz);
     vColor.a = smoothstep(${f3(FOREARM.endShows[0])}, ${f3(FOREARM.endShows[1])}, -dot(armAxis, armEye));
     if (vColor.a < 0.01) transformed = handM[3].xyz; // (folded away: it drew a line through the fading walls)
-  } else vColor.a = clamp(vColor.a - (1.0 - armShort) * ${f3(FOREARM.short / FOREARM.fade)}, 0.0, 1.0);
+  } else {
+    vec3 armOut = normalize(handM[1].xyz);
+    vec3 armMid = (handM * vec4(uHandBones[0][0].w, position.y, uHandBones[0][2].w, 1.0)).xyz;
+    vec3 armEye = normalize(vec3(handM[0].w, handM[1].w, handM[2].w) - armMid);
+    float along = dot(armOut, armEye);
+    vec3 facing = armEye - along * armOut;
+    float across = max(length(facing), 1e-3);
+    float lean = clamp(along / across, -${f3(FOREARM.lean)}, ${f3(FOREARM.lean)}) * (1.0 - smoothstep(0.88, ${f3(FOREARM.endShows[0])}, along)); // (and none when it is seen end on)
+    float sooner = max(0.0, lean) * ${f3(FOREARM.radius)} - lean * dot(transformed - armMid, facing) / across;
+    vColor.a -= ((1.0 - armShort) * ${f3(FOREARM.short)} + sooner) * ${f3(1 / FOREARM.fade)}; // (over 1 or under 0 till the pixel: straight between the rings)
+  }
 }`;
 // The light is nearLit.js's (perf pass 7), and the skin's own: (final round: one skin, one light, as the bodies': the
 // sun reaches round the edge of the shade, reddened, and the court lights what faces it. Without them the
@@ -1723,7 +1763,8 @@ varying vec4 vColor;
 varying vec2 vMapUv;
 ${NEAR_LIT_PARS}
 void main() {
-  float a = vColor.a * vColor.a * (3.0 - 2.0 * vColor.a); // (no discard: what is under 1 % is folded away in the vertex shader)
+  float a = clamp(vColor.a, 0.0, 1.0);
+  a = a * a * (3.0 - 2.0 * a); // (no discard: what is under 1 % is folded away in the vertex shader)
   vec3 color = texture2D(map, vMapUv).rgb * mix(uHandBand, mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g), step(0.9, vMapUv.y)) * vColor.b;
   vec3 normal = normalize(vNormal);
   ReflectedLight reflectedLight = nearLit(normal, color, 0.64, 0.0);
@@ -1769,7 +1810,7 @@ function handMaterial(rig, tone) {
     addCharShade(shader); // round 8: the session's shade on your hands (no rim)
     shader.fragmentShader = HAND_FRAG;
   };
-  mat.customProgramCacheKey = () => 'tvr-hand-skin-6';
+  mat.customProgramCacheKey = () => 'tvr-hand-skin-7';
   return mat;
 }
 

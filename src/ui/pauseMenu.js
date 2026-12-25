@@ -134,7 +134,7 @@ export const STYLE_ROWS = Object.freeze([
   Object.freeze({ value: 'easy', label: 'Easy · start here', desc: 'Swing near the ball and it goes in' }),
   Object.freeze({ value: 'full', label: 'Assisted', desc: 'You aim; a small zone helps you hit' }),
   Object.freeze({ value: 'light', label: 'Light', desc: 'A bigger ball and a little aim help' }),
-  Object.freeze({ value: 'off', label: 'Simulation', desc: 'Real physics; help only on the serve' }),
+  Object.freeze({ value: 'off', label: 'Simulation', desc: 'Real physics: beginners mostly miss' }),
 ]);
 
 const STYLE_ICON = Object.freeze({ easy: 'sparkle', full: 'target', light: 'ball', off: 'racket' }); // (third audit: they were dots)
@@ -191,21 +191,22 @@ export const turnValue = (s) => (s.turnMode === 'smooth' ? 'smooth' : s.snapDeg 
 // Auto-move as one row (round 8). The stored values stay humanShell.js's
 // ('auto' | 'autoBlink' and 'on' | 'onBlink': since the closing pass all on
 // Easy AND Assisted, Assisted keeping Auto-move at your setting; 'off'); the
-// row: On (glide + blink) · On (glide) · On (blink only) · Off, the same on both Play styles
+// row: On (glide + blink) · On (glide) · On (moves you less) · On (blink only) · Off, the same on both Play styles
 // (a choice keeps the stored family). Off everywhere: 'off'.
 // 'blinkOnly': never carried, for whoever glides trouble (every move a blink; none when it is too late for one)
-export const AUTO_MOVE_STEPS = Object.freeze(['blink', 'glide', 'blinkOnly', 'off']);
+// 'less': as 'blink', but a ball two steps away moves you nowhere and a move ends a step short (humanShell.js AUTO_MOVE_HYBRID.less)
+export const AUTO_MOVE_STEPS = Object.freeze(['blink', 'glide', 'less', 'blinkOnly', 'off']);
 // (closing pass: 'blink' is the hybrid: a slow glide for a short move, a blink for a long one)
-export const AUTO_MOVE_WORDS = Object.freeze({ blink: 'On (glide + blink)', glide: 'On (glide)', blinkOnly: 'On (blink only)', off: 'Off' });
+export const AUTO_MOVE_WORDS = Object.freeze({ blink: 'On (glide + blink)', less: 'On (moves you less)', glide: 'On (glide)', blinkOnly: 'On (blink only)', off: 'Off' });
 export function autoMoveState(s) {
   const v = s.autoMove;
   const blink = v === 'autoBlink' || v === 'onBlink';
-  if (v === 'off' || v === 'blinkOnly') return v;
+  if (v === 'off' || v === 'blinkOnly' || v === 'less') return v;
   return blink ? 'blink' : 'glide'; // (closing pass: on Assisted too, at your setting)
 }
 // (closing fixes: the legacy 'on' / 'onBlink' load as 'auto' / 'autoBlink', settings.js aliases: one family)
 export function autoMoveValue(s, step) {
-  if (step === 'off' || step === 'blinkOnly') return step;
+  if (step === 'off' || step === 'blinkOnly' || step === 'less') return step;
   return step === 'blink' ? 'autoBlink' : 'auto';
 }
 export const autoMoveApplies = (s) => s.assist === 'easy' || s.assist === 'full';

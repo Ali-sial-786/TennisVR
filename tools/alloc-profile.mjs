@@ -181,9 +181,9 @@ function frame(measure) {
 
 // --jit-warm: the landing page's warm-up first (src/app/jitWarm.js: throwaway objects)
 if (args.includes('--jit-warm')) {
-  const { JitWarm } = await import('../src/app/jitWarm.js');
+  const { JitWarm, drawnParts } = await import('../src/app/jitWarm.js');
   (await import('../src/core/shape.js')).settleShapes(presenter); // (as main.js does)
-  const w = new JitWarm({ settings });
+  const w = new JitWarm({ settings, draw: drawnParts(presenter) });
   while (!w.run(50));
 }
 for (let i = 0; i < WARM; i++) frame(false);

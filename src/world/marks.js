@@ -277,6 +277,7 @@ export function createMarks({ quality = 'high' } = {}) {
   let ringUntil = -Infinity;
   let dustUntil = -Infinity;
   let drawn = false;
+  let few = false; // (perf pass 8: LIGHT.few) nothing but the landing ring
   marks.onBeforeRender = () => {
     drawn = true;
   };
@@ -305,7 +306,7 @@ export function createMarks({ quality = 'high' } = {}) {
     markB[i].set(width, len, look.alpha * THREE.MathUtils.clamp(0.45 + speed / 40, 0.45, 1), 0);
     marksUntil = clock + look.life;
     puff(position, PUFF_BOUNCE);
-    marks.visible = true;
+    if (!few) marks.visible = true;
   }
 
   // A puff of clay dust at `position` (a bounce, or a player's front foot
@@ -317,13 +318,13 @@ export function createMarks({ quality = 'high' } = {}) {
     nextPuff = (nextPuff + 1) % PUFFS;
     puffs[k].set(position.x, scale, position.z, clock);
     dustUntil = clock + 1.1 + PER_PUFF * 0.012;
-    marks.visible = true;
+    if (!few) marks.visible = true;
   }
 
   function update(dt) {
     clock += dt;
     uniforms.uTime.value = clock;
-    marks.visible = !drawn || clock <= Math.max(marksUntil, ringUntil, dustUntil) + SLACK;
+    marks.visible = !drawn || clock <= Math.max(few ? ringUntil : Math.max(marksUntil, dustUntil), ringUntil) + SLACK;
   }
 
   // The landing ring at (x, z), the ball bouncing there in `seconds`. Called
@@ -346,5 +347,11 @@ export function createMarks({ quality = 'high' } = {}) {
     ringUntil = Math.min(ringUntil, Math.min(uniforms.uRing.value.w, b.w) + 0.35);
   }
 
-  return { group, add, puff, update, setSurface, ring, ringOff, uniforms };
+  function setFew(on) {
+    if (on === few) return;
+    few = on;
+    marks.visible = !on || clock <= ringUntil + SLACK; // (update() hides what has faded)
+  }
+
+  return { group, add, puff, update, setSurface, ring, ringOff, few: setFew, uniforms };
 }

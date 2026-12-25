@@ -82,6 +82,7 @@ export function createGlow({ quality = 'high' } = {}) {
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
   mesh.visible = false;
+  let off = false; // (perf pass 8: LIGHT.few)
   return {
     mesh,
     uniforms,
@@ -89,11 +90,13 @@ export function createGlow({ quality = 'high' } = {}) {
     // the session's level (0: not drawn)
     set(level) {
       uniforms.uLevel.value = level;
-      mesh.visible = level > 0;
+      mesh.visible = level > 0 && !off;
     },
     // (perf pass 7) the light venue's smaller glow: the light path's last level
-    least(on) {
+    least(on, none = false) {
       uniforms.uSize.value.copy(on ? LITE_SIZE : size);
+      off = none;
+      mesh.visible = uniforms.uLevel.value > 0 && !off;
     },
   };
 }

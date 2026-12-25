@@ -81,7 +81,7 @@ async function drive({ P = 5, V = 3, D = 1.5, C = 5, J = 0, minutes = 10 }) {
   while (t < minutes * 60000) {
     const l = g.light;
     const js = l >= 2 ? C * 0.8 : C;
-    const f = Math.max((P * g.scale ** 2 + V * [1, 0.9, 0.85, 0.63][l]) * n(), (js + D * [1, 1, 0.94, 0.82][l]) * n(), J * n());
+    const f = Math.max((P * g.scale ** 2 + V * [1, 0.9, 0.85, 0.63, 0.62][l]) * n(), (js + D * [1, 1, 0.94, 0.82, 0.74][l]) * n(), J * n());
     back += f - T;
     const late = back > 0;
     back = late ? Math.max(back - T, -T) : Math.max(back, -T / 2);

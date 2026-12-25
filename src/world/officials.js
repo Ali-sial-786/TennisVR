@@ -634,6 +634,7 @@ export class OfficialsLife {
       T[o + 1] = this.dz[r];
       if (r >= RIG.judge0 && r < RIG.kid0) {
         T[o + 2] = headHold(this.held[r], LINE_YAW[r - RIG.judge0]);
+        P[o + 1] -= 0.8 * P[o]; // (the body leans in, the head stays level: the eyes are on the line, not on the knees)
         // (the hands stay on the knees as the body leans over them; an arm that signals has let go)
         if (A[o] === 0 && A[o + 1] === 0) A[o] = P[o];
         if (A[o + 2] === 0 && A[o + 3] === 0) A[o + 2] = P[o];

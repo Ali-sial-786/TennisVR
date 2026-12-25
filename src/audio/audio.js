@@ -125,6 +125,7 @@ const SLICE_MS = 6; // idle synthesis budget per slice
 const WORKER_WAIT = 15000; // ms without a bank from the synthesis worker before the page makes them itself
 const SOUND_SPEED = 343; // m/s: the far baseline's hit arrives ~70 ms after it is seen
 const VOICE_BUSY = 0.4; // s a pooled voice stays reserved after an event starts
+export const FAR_SERVE = 0.71; // ... and its serves this much under that (-3 dB: they were the loudest thing in a game, louder than your own)
 export const FAR_HIT = 1.25; // the opponent's hits: this much over their distance's level (a rally has two ends)
 export const STEAL_RAMP = 0.005; // s (round 9 final) a busy ball voice taken for a contact: its sounds ramp out this fast
 // (round 9 final) a stand behind you: this much quieter and duller (none ahead), updated at most hz times a second
@@ -203,6 +204,14 @@ export function hitGain(speed, quality = 'sweet', serve = false) {
   const s = clamp(num(speed, 20) / 50, 0, 1.15);
   const q = quality === 'frame' ? 0.75 : quality === 'strings' ? 0.8 : 1;
   return (0.1 + 0.9 * Math.pow(s, 1.15)) * q * (serve ? 1.2 : 1);
+}
+
+// Your own hits get louder with the ball's speed (fourth round): at full level their peaks sit on the limiter from ~20 m/s
+// on, so a block and a winner measured the same (-17.3, -15.7, -16.6 dB RMS at 22, 30, 42 m/s). A slow one is up to
+// `db` lower, rising to the full level between from and to (m/s).
+export const OWN_LEVEL = Object.freeze({ db: -4.5, from: 14, to: 42 });
+export function ownLevel(speed) {
+  return Math.pow(10, (OWN_LEVEL.db * (1 - clamp((speed - OWN_LEVEL.from) / (OWN_LEVEL.to - OWN_LEVEL.from), 0, 1))) / 20);
 }
 
 // Linear gain of a court bounce (vertical impact speed, m/s).
@@ -707,7 +716,7 @@ export class GameAudio {
     // duller, softer pop than a clean one (the hand feels a dull thud too)
     const a = e.assist;
     const rescued = !!(a && (a.kind === 'rescue' || a.converted));
-    let gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym()) * (rescued ? 0.85 : 1) * Math.pow(10, (SOFTEN.db / 20) * soft) * (e.human === false ? FAR_HIT : 1);
+    let gain = hitGain(speed, qual, serve) * (1 + 0.08 * r.sym()) * (rescued ? 0.85 : 1) * Math.pow(10, (SOFTEN.db / 20) * soft) * (e.human === false ? FAR_HIT * (serve ? FAR_SERVE : 1) : e.human === true ? ownLevel(speed) : 1);
     let rate = 1 + 0.025 * r.sym() + 0.03 * (energy - 0.5);
     if (volley) rate *= 0.965; // a blocked ball: shorter dwell, a lower, drier "pock"
     if (e.quality === 'handle') rate *= 0.86;

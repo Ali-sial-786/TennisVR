@@ -72,10 +72,11 @@ function clump(b, x, y, z, r, ry, yaw, col, rng, o = {}) {
   for (let q = 0; q < 8 * n + 3; q++) rng(); // (the draws the saw teeth took: every tree after this one stays where it was)
   const lr = makeRng(Math.floor(1e4 * f0 * f0) + n + Math.floor(Math.abs(x * 97 + z * 31)));
   const m = Math.round(n * 0.86);
+  const flat = ry > r * 1.5 ? r / ry : 1; // (a cypress: its bunches were as stretched as the crown, long spikes)
   for (let q = 0; q < m; q++) {
     const f = -0.42 + (Math.PI + 0.84) * ((q + 0.15 + 0.7 * lr()) / m);
     const loose = lr() < 0.13;
-    const size = (loose ? 0.09 : 0.13 + 0.11 * lr() * lr()) * (0.8 + 0.5 * lr());
+    const size = (loose ? 0.07 : 0.1 + 0.12 * lr() * lr()) * (0.8 + 0.5 * lr()) * (flat < 1 ? 1.05 : 1);
     const d = loose ? 1.01 + 0.05 * lr() : 0.93 + 0.07 * lr();
     const [cx, cy] = [Math.cos(f) * d, Math.sin(f) * d];
     const turn = f + Math.PI / 2 + (lr() - 0.5) * 1.6;
@@ -84,7 +85,7 @@ function clump(b, x, y, z, r, ry, yaw, col, rng, o = {}) {
     const [u0, v0] = [0.06 + 0.7 * lr(), 0.08 + 0.6 * lr()];
     const foot = b.vertexCount;
     for (const [px, py, u, v] of [[-ux, -uy, 0, 0], [uy * 0.62, -ux * 0.62, 0.1, 0], [ux, uy, 0.1, 0.22], [-uy * 0.62, ux * 0.62, 0, 0.22]]) {
-      const p = at(cx + px, cy + py, 0.1 + 0.05 * (q % 3), 1);
+      const p = at(cx + px, cy + py * flat, 0.1 + 0.05 * (q % 3), 1);
       const l = Math.hypot(cx, cy);
       p[3] = (cx / l) * co * 0.8 + 0.6 * si;
       p[4] = (cy / l) * 0.8;
@@ -182,9 +183,10 @@ function towers(b) {
       last = q;
       const kind = far ? 0 : FRONT_KIND[q]; // (far off no window is a dark hole any more: the glass front's soft patches)
       const base = C(FRONTS[q], 0.46 + 0.2 * rng()); // (darker than the sky and the ball)
-      const front = mix(base, SMOG, haze);
-      const sunny = mix(base.clone().multiplyScalar(1.34), SMOG, haze * 0.85).multiply(new THREE.Color(1.1, 1, 0.86)).multiplyScalar(0.65); // (no lighter than the sky: a lob crosses these)
-      const shady = mix(base.clone().multiplyScalar(0.6), SMOG, haze);
+      const front = mix(base.clone().multiplyScalar(0.7), new THREE.Color(SMOG).multiplyScalar(0.8), haze);
+      const sunny = mix(base.clone().multiplyScalar(1.34), SMOG, haze * 0.85).multiply(new THREE.Color(1.12, 1, 0.84)).multiplyScalar(0.65); // (no lighter than the sky: a lob crosses these)
+      // (graphics audit: "towers are flat boxes": the side in the sun was no lighter than the front)
+      const shady = mix(base.clone().multiplyScalar(0.5), new THREE.Color(SMOG).multiplyScalar(0.72), haze);
       const foot = (c) => mix(c, 0xb4c5d6, 0.45);
       const sc = far ? 1.7 : 0.85 + 0.75 * rng(); // (metres a texel, x the atlas's own)
       const tall = 27 * sc;
@@ -435,17 +437,24 @@ function terrace(b, s, si, K) {
   }
 }
 
-// Warm bulbs (at the lamps' level: pale beads by day) on a string that sags between its `spans` hooks.
+// Warm bulbs (at the lamps' level: pale beads by day) on a string that sags between its `spans` hooks: round ones
+// (graphics audit: square pixels), the light in the middle, the glass darker round it.
 function festoon(b, s, K, a0, a1, spans, d, y) {
-  const per = 7;
+  const per = 4;
   const yaw = Math.atan2(-s.n[0], -s.n[1]);
-  const [w, col] = [0.055, C(0x9c7440)];
+  const [w, col, dim] = [0.055, C(0xa87d46), C(0x7a5730)];
   const [cx, cz] = [Math.cos(yaw) * w, -Math.sin(yaw) * w];
-  for (let i = 0; i < spans * per; i++) {
+  for (let i = 1; i < spans * per; i++) {
     const u = (i % per) / per;
     const a = a0 + ((a1 - a0) * i) / (spans * per);
     const p = K.P(s, a, d, y(a) - 0.42 * 4 * u * (1 - u));
-    b.quad(V3(p.x - cx, p.y - w, p.z - cz), V3(p.x + cx, p.y - w, p.z + cz), V3(p.x + cx, p.y + w, p.z + cz), V3(p.x - cx, p.y + w, p.z - cz), col, null, { sun: 2.02 });
+    const at = (k) => {
+      const t = ((k + 0.5) * Math.PI) / 3;
+      return V3(p.x + cx * 1.1 * Math.cos(t), p.y + w * 1.1 * Math.sin(t), p.z + cz * 1.1 * Math.cos(t));
+    };
+    // (a hexagon in two halves, 4 triangles, darker underneath)
+    b.quad(at(2), at(3), at(4), at(5), dim, col, { sun: 2.02 });
+    b.quad(at(5), at(0), at(1), at(2), col, null, { sun: 2.02 });
   }
 }
 

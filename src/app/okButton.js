@@ -22,20 +22,25 @@
 
 // endGuard (round 8 integration): the end screen ('matchOver') waits longer: an
 // Easy player pulls the trigger by reflex to serve the next point.
-export const OK = Object.freeze({ guard: 0.6, endGuard: 1.5, challengeHold: 0.5 });
+// gapGuard (fourth round): the trigger also skips the rest of the wait between points, as A / X does (you wait 5-6 s at the
+// median otherwise), once the point has been over this long (a trigger squeezed in the swing that ended it is no
+// skip), and never while a challenge is offered or a replay runs. The pull that skipped does not also toss: game.js
+// takes a toss from a press, not from a trigger still down.
+export const OK = Object.freeze({ guard: 0.6, endGuard: 1.5, challengeHold: 0.5, gapGuard: 1 });
 
 export class OkButton {
   constructor() {
     this.waitKey = '';
     this.since = 0; // s the waiting card has been up
+    this.gap = 0; // s the wait after a point has run
     this.hold = -1; // s A / X has been held in an Easy challenge offer (-1: not a press that counts)
   }
 
   // Once a frame. f: {aPressed (went down this frame), aDown (held), trigger
   // (went down this frame, either hand), waitKey ('' when no card waits;
   // anything that names it: a new one starts the guard), ballInPlay,
-  // challenge (Easy's offer is open to you)}. Returns what to do:
-  //   'skip'       A / X as before (main.js: the tournament's turn, else game.skip())
+  // challenge (Easy's offer is open to you), gap (the wait after a point, nothing on offer)}. Returns what to do:
+  //   'skip'       the trigger in the wait after a point, or A / X as before (main.js: the tournament's turn, else game.skip())
   //   'ok'         the trigger: the waiting card's primary action (as A / X would)
   //   'hold'       a challenge press started (a light tick)
   //   'challenge'  held long enough: challenge (main.js: game.challenge(NEAR); then cancel())
@@ -45,6 +50,7 @@ export class OkButton {
       this.waitKey = f.waitKey;
       this.since = 0;
     } else if (dt > 0) this.since += dt;
+    this.gap = f.gap ? this.gap + (dt > 0 ? dt : 0) : 0;
     if (f.challenge) {
       if (f.aPressed) {
         this.hold = 0;
@@ -62,6 +68,7 @@ export class OkButton {
     this.hold = -1;
     if (f.aPressed) return 'skip';
     if (f.trigger && f.waitKey && !f.ballInPlay && this.since >= (f.waitKey === 'matchOver' ? OK.endGuard : OK.guard)) return 'ok';
+    if (f.trigger && f.gap && !f.waitKey && this.gap >= OK.gapGuard) return 'skip';
     return '';
   }
 

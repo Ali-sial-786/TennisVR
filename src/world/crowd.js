@@ -21,22 +21,24 @@ import { Skin, loft, upperBody, faceSkin, hairSkin, HEAD_R } from './people.js';
 // A summer crowd: lots of white, light blue and navy, some pastels and a
 // few strong colours. [hex, weight]
 const SHIRTS = [
-  [0xf4f4f0, 4], [0xe6e2d8, 5], [0xd8d2c4, 5], [0xb9c4cc, 4], [0x9aa58e, 3],
+  // (graphics audit: big flat orange and white figures) no paper white, the strong colours washed a few times
+  [0xd9d7cf, 4], [0xcdc7ba, 5], [0xc3bcab, 5], [0xb9c4cc, 4], [0x9aa58e, 3],
   [0xa9c8e8, 5], [0x8fb4dc, 4], [0xc5dbef, 4],
   [0x1e2a44, 5], [0x2b3f66, 4], [0x34496e, 3],
   [0x232323, 4], [0x3a3a3a, 3],
   [0x8a8d92, 3], [0xa9acb0, 4],
   [0xcbb994, 3], [0xb7a58a, 3],
-  [0xf0b9c8, 3], [0xbfe3cf, 2], [0xf3e7a4, 2], [0xf6c9a8, 2],
-  [0xc83a32, 3], [0xe0644f, 3],
+  [0xcf9fae, 3], [0xa6c7b4, 2], [0xd2c58c, 2], [0xd3aa8c, 2],
+  [0xa63a34, 3], [0xb25c4b, 3],
   [0x2f6b4f, 2], [0x6e9e6a, 2],
-  [0xe9a23b, 2], [0x3f8f9a, 2],
+  [0xb58343, 2], [0x3f7f8a, 2],
 ];
 const SHIRT_TOTAL = SHIRTS.reduce((a, s) => a + s[1], 0);
 const SKINS = [0xf1c9a5, 0xe6b48f, 0xd9a27a, 0xc68b63, 0xa86e4a, 0x8a5636, 0x6b3f26, 0xf3d4b8];
 const HAIR = [0x1c1511, 0x2e2018, 0x4a3221, 0x6b4a2e, 0x8f6a42, 0xb89464, 0x9a9690, 0xaaa499, 0x2a1d16]; // (ninth audit: no white: in the sun it was a bathing cap)
-const HATS = [0xf4f4f0, 0xf4f4f0, 0xe8dcc0, 0xd8c79a, 0x1e2a44, 0xc23a30, 0x26282c, 0x8fb4dc];
-const SUN_HATS = [0xe8dcc0, 0xd8c79a, 0xf4f4f0, 0xc9b48a, 0x9a8f78];
+const FANS = [0xb0623a, 0x2c3a55, 0xc7a184, 0x8a4f33, 0x5b6f8c, 0xc3bcab, 0xa56a45, 0x3a3a3a]; // (a supporters' block, no more one orange slab)
+const HATS = [0xdcdad2, 0xdcdad2, 0xd8ccb0, 0xd8c79a, 0x1e2a44, 0xc23a30, 0x26282c, 0x8fb4dc];
+const SUN_HATS = [0xd8ccb0, 0xcdbc90, 0xdcdad2, 0xc9b48a, 0x9a8f78];
 const FLAGS = [0xc8102e, 0x1e3f8f, 0x00843d, 0xf2c200, 0xd52b1e, 0x0055a4];
 const PHONES = [0x151618, 0x151618, 0x2a2c30, 0xe8e8e6, 0xd9b8c0];
 // jackets (the near figure's long sleeves and collar; an open front over the shirt)
@@ -85,10 +87,12 @@ export const PATTERN = Object.freeze({ plain: 0, stripes: 1, print: 2, vneck: 3,
 // shoulders' width is the arms', which hang outside with a gap of shade)
 const TORSO = { waist: [0.124, 0.47, -0.08, -0.3], shoulder: [0.166, 0.9, -0.118, -0.3], neck: [0.07, 0.988, -0.15, -0.275] };
 const HEAD_DROP = 0.027;
-const HEAD_SIZE = { near: [1.02, 0.975, 0.985], far: [1.14, 1.09, 1.1] }; // of the head as built: [wide, high, deep]
-function torsoGeometry(lite, front = false) {
+const HEAD_SIZE = { near: [1.02, 0.975, 0.985], far: [1.1, 1.045, 1.08] };
+const NECK_SHOWN = 0.018; // m the far figures' heads sit higher than the near one's: a neck to see // of the head as built: [wide, high, deep]
+function torsoGeometry(lite, front = false, bareNeck = 0) {
   const P = (lv, sx, front) => new THREE.Vector3(sx * lv[0], lv[1], front ? lv[2] : lv[3]);
-  const { waist: W, shoulder: S, neck: N } = TORSO;
+  const { waist: W, shoulder: S } = TORSO;
+  const N = [TORSO.neck[0], TORSO.neck[1] + bareNeck, ...TORSO.neck.slice(2)]; // (up to the chin where the figure has no neck of its own)
   const out = [];
   const ab = new THREE.Vector3();
   const ac = new THREE.Vector3();
@@ -376,7 +380,7 @@ function personGeometry({ lite = false, near = false, end = false, side = false 
     return 0;
   };
   const torsoN = (x, y, z) => rd.set(x / 0.036, 0.9 + 8 * Math.max(0, y - 0.895), (z + 0.215) / 0.02).normalize();
-  add(torsoGeometry(lite, end && !side), m.identity(), 0, 0, 1, (p) => torsoN(p.x, p.y, p.z), null, (p, nn) => farAo(0, p, nn));
+  add(torsoGeometry(lite, end && !side, lite && !side ? NECK_SHOWN : 0), m.identity(), 0, 0, 1, (p) => torsoN(p.x, p.y, p.z), null, (p, nn) => farAo(0, p, nn));
   const [hx, hy, hz] = HEAD_PIVOT;
   // head: smooth-shaded, the hair or the hat, the face and the nape painted by the fragment
   // shader. Full: icosahedron (20); lite: octahedron (8).
@@ -532,8 +536,8 @@ function personGeometry({ lite = false, near = false, end = false, side = false 
     const strip = (A, B, part, sides = [0, 1]) => {
       for (const i of sides) face([A[i], B[i], B[(i + 1) % 3], A[(i + 1) % 3]], part);
     };
-    const hem = ringOf(seg(S, E, 0.5), 0.056, 1, [0.36, 0.06, 0.2]);
-    const bare = ringOf(seg(S, E, 0.48), 0.047, 1, [0.36, 0.16, 0.28]);
+    const hem = ringOf(seg(S, E, 0.5), 0.06, 1, [0.36, 0.06, 0.2]);
+    const bare = ringOf(seg(S, E, 0.48), 0.05, 1, [0.36, 0.16, 0.28]);
     // the shoulder: the yoke's corners on the torso, the round of the deltoid turning with the arm
     const n0 = torsoN(0.1, 0.96, -0.15).toArray();
     const si = corner([0.104, 0.957, -0.14], n0, 0.01, 0.04); // (0.01: the sleeve's colour, not the arm's turn)
@@ -552,10 +556,10 @@ function personGeometry({ lite = false, near = false, end = false, side = false 
     }
     face([si, so, sb, st], 0);
     strip(top, hem, 0);
-    const el = ringOf(E, 0.042, 1.5, [0.28, 0.1, 0.24]);
+    const el = ringOf(E, 0.045, 1.5, [0.28, 0.1, 0.24]);
     strip(bare, el, 9, [0, 1, 2]);
-    const f0 = foreRing(E, 0.043, 1.5, [0.26, 0.06, 0.3]);
-    const f1 = foreRing(seg(E, W, 1.12), 0.032, 2, [0.08, 0, 0.24]);
+    const f0 = foreRing(E, 0.046, 1.5, [0.26, 0.06, 0.3]);
+    const f1 = foreRing(seg(E, W, 1.12), 0.035, 2, [0.08, 0, 0.24]);
     strip(f0, f1, 9, [0, 1, 2]);
     const tip = corner(seg(E, W, 1.42).map((v, i) => v - (i === 1 ? 0.012 : 0)), [0, 0.3, 1], 2, 0.1);
     face([f1[0], tip, f1[1]], 1);
@@ -803,6 +807,19 @@ const crowdVertMotion = /* glsl */ `
   vFaceP = near ? (transformed - headPivot + vec3(0.0, 0.02, 0.0)) * vec3(${HEAD_R.map((r) => (1 / r).toFixed(3)).join(', ')}) : (transformed - headPivot) * vec3(1.0 / 0.095, 1.0 / 0.115, 1.0 / 0.105);
   vPaint = vec2(iVar.w, crowdBit(${TRAIT.sunglasses}.0));
   if (near && part > 6.5 && part < 7.5) vPaint.x = cInfo.y / 0.45; // (the hairline: 0.5 at the hair's edge)
+  if (!near && part > 6.5 && part < 7.5) {
+    // (graphics audit: "bowl hair") four heads of hair: cropped, full at the back and the sides, curls all
+    // round, brushed up; the forehead stays where it is. And its line on the forehead is each one's own.
+    vPaint.x = fract(ph * 5.83);
+    if (hat < 0.5 && crowdBit(${TRAIT.bald}.0) < 0.5) {
+      vec3 r = transformed - headPivot;
+      float cut = fract(ph * 13.7) * 4.0;
+      float back = smoothstep(-0.05, 0.02, r.y) * (1.0 - 0.85 * smoothstep(0.02, 0.07, r.z));
+      float top = smoothstep(0.02, 0.09, r.y);
+      vec2 grow = cut < 1.0 ? vec2(0.0, 0.0) : cut < 2.0 ? vec2(0.13, 0.05) : cut < 3.0 ? vec2(0.24, 0.17) : vec2(0.03, 0.2);
+      transformed += vec3(r.xz * grow.x * back, r.y * grow.y * top).xzy;
+    }
+  }
   // build: a broader or slighter upper body (a deeper chest with it)
   if (body > 0.5 && body < 1.5) {
     transformed.x *= iVar.x;
@@ -924,7 +941,7 @@ const crowdVertMotion = /* glsl */ `
     r.x += sd * up * 0.35 * max(r.y, 0.0);
     transformed = piv + r;
   }
-  if (body > 1.5 && !prop) transformed = vec3(0.0, ${(1.02 - HEAD_DROP).toFixed(3)}, -0.2) + rotY(rotX(transformed - vec3(0.0, 1.02, -0.2), crowdHeadPitch()), crowdHeadYaw());
+  if (body > 1.5 && !prop) transformed = vec3(0.0, near ? ${(1.02 - HEAD_DROP).toFixed(3)} : ${(1.02 - HEAD_DROP + NECK_SHOWN).toFixed(3)}, -0.2) + rotY(rotX(transformed - vec3(0.0, 1.02, -0.2), crowdHeadPitch()), crowdHeadYaw());
   if (body > 0.5) transformed = vec3(0.0, 0.47, -0.2) + rotX(transformed - vec3(0.0, 0.47, -0.2), iPose.x * (1.0 - ch * 0.7) * (1.0 - st));
   // standing up: the hips rise and come forward over the feet, the thighs
   // swing down under them, the shins step back under the knees
@@ -958,6 +975,8 @@ const crowdVertMotion = /* glsl */ `
   }
   // (polish pass 2) the shade's bounce, less where the sun reaches; all of it per vertex
   vIrr = vec3(RECIPROCAL_PI);
+  // (graphics audit) cloth in the stand's shade: darker than the lit rows' by more than the light alone makes it
+  if (body < 1.5 && (part < 0.5 || part > 8.5 && part < 9.5)) vIrr *= mix(0.74 + 0.26 * uTod.x, 1.0, clamp(crDirect, 0.0, 1.0));
 #if NUM_DIR_LIGHTS > 0 && NUM_HEMI_LIGHTS > 0
   vIrr *= (directionalLights[0].color * (max(dot(transformedNormal, directionalLights[0].direction), 0.0) * crDirect * (1.0 + ${GILD.sun.toFixed(2)} * crGild)) + getHemisphereLightIrradiance(hemisphereLights[0], transformedNormal) * crFill * (crOpen * mix(uShadeLift.rgb, uShadeLift.aaa, clamp(crDirect, 0.0, 1.0)) + crGild * vec3(${GILD.fill.map((v) => v.toFixed(1)).join(', ')})));
 #endif
@@ -983,7 +1002,7 @@ const crowdVertColor = /* glsl */ `
     // a shirt's second colour (stripes, prints, collars, blocks), against the first: light on dark, dark on light
     float l = dot(shirtC, vec3(0.3, 0.59, 0.11));
     float h = fract(iAnim.x * 11.3);
-    vCrown = l > 0.22 ? (h < 0.45 ? vec3(0.012, 0.022, 0.065) : h < 0.65 ? vec3(0.3, 0.03, 0.03) : h < 0.82 ? vec3(0.02, 0.09, 0.05) : vec3(0.03, 0.12, 0.26)) : (h < 0.55 ? vec3(0.78, 0.78, 0.74) : h < 0.75 ? vec3(0.65, 0.42, 0.1) : h < 0.9 ? vec3(0.36, 0.55, 0.78) : vec3(0.72, 0.28, 0.22));
+    vCrown = l > 0.22 ? (h < 0.45 ? vec3(0.03, 0.045, 0.1) : h < 0.65 ? vec3(0.3, 0.03, 0.03) : h < 0.82 ? vec3(0.02, 0.09, 0.05) : vec3(0.03, 0.12, 0.26)) : (h < 0.55 ? vec3(0.56, 0.55, 0.51) : h < 0.75 ? vec3(0.45, 0.3, 0.12) : h < 0.9 ? vec3(0.36, 0.55, 0.78) : vec3(0.72, 0.28, 0.22));
   }
   float flagged = crowdBit(${TRAIT.flag}.0) * step(iPose.w, 1.5);
   vColor.rgb = part < 0.5 ? vColor.rgb : part < 1.5 ? skinC : part < 2.5 ? iHair : part < 3.5 ? iLegs : part < 4.5 ? iHat : part < 5.5 ? (flagged > 0.5 ? ((cInfo.x > 15.5 ? position.x > 0.0 : cInfo.y < 0.25) ? iHat : vec3(0.3)) : iHair) : part < 6.5 ? crown : part < 7.5 ? skinC : part < 8.5 ? iLegs : crowdBit(${TRAIT.jacket}.0) > 0.5 || abs(iVar.w - ${PATTERN.open}.0) < 0.5 ? shirtC : skinC; // (the last: bare arms, or a jacket's sleeves)
@@ -1064,8 +1083,12 @@ if (vFace > 0.5 && vFace < 1.5) {
   float hw = clamp(1.4 * fwidth(fp.y), 0.012, 0.2);
   // (ninth audit: over the ears and only then down to the nape; from the side it was a hood round the chin)
   float side = (1.0 - smoothstep(-0.12, 0.32, fp.z));
-  float line = mix(mix(0.44 - 0.3 * fp.x * fp.x, 0.02, side), -0.52, 1.0 - smoothstep(-0.55, -0.25, fp.z));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vSkin, smoothstep(-hw, hw, fp.y - line));
+  // (graphics audit) a parting to one side or the other, a fringe or a high forehead; the skin in the hair's
+  // shade under its edge, the hair lighter at the crown than where it ends
+  float brow = 0.5 - 0.3 * fp.x * fp.x + 0.2 * (vPaint.x - 0.5) + 0.5 * (fract(vPaint.x * 7.0) - 0.5) * fp.x;
+  float line = mix(mix(brow, 0.02, side), -0.52, 1.0 - smoothstep(-0.55, -0.25, fp.z));
+  diffuseColor.rgb *= 1.0 - 0.34 * smoothstep(-0.2, 0.0, fp.y - line);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vSkin * (0.8 + 0.42 * fp.y), smoothstep(-hw, hw, fp.y - line));
   diffuseColor.rgb = mix(diffuseColor.rgb, vCrown, smoothstep(-hw, hw, fp.y - mix(0.4, 0.3, side)));
 } else if (vFace > 1.5 && vFace < 2.5) {
   vec3 tp = vFaceP;
@@ -1108,6 +1131,8 @@ if (vFace > 0.5 && vFace < 1.5) {
   float nw = depth > 0.07 && depth < 0.08 ? 0.03 : 0.07;
   float nk = step(tp.y, 0.99) * smoothstep(0.0, 0.006, tp.y - (0.985 - depth * (1.0 - ax / nw))) * step(ax, nw);
   diffuseColor.rgb = mix(diffuseColor.rgb, vSkin * 0.88, nk);
+  // the sleeve's hem
+  diffuseColor.rgb *= 1.0 - 0.3 * step(0.158, ax) * step(tp.y, 0.787) * fine;
   // the lap and the forearms shade the lower torso
   diffuseColor.rgb *= 0.76 + 0.24 * smoothstep(0.47, 0.76, tp.y);
 } else if (vFace > 2.5 && vFace < 3.5) {
@@ -1237,7 +1262,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     shader.fragmentShader = CROWD_FRAG;
   };
   mat.onBeforeCompile = compileWith(uniforms);
-  mat.customProgramCacheKey = () => 'tennis-crowd-v14';
+  mat.customProgramCacheKey = () => 'tennis-crowd-v15';
 
   // (closing pass) everyone is set up in one pass (the same seats, colours and poses as before), then
   // split: the near rows (isNear) into their own instanced mesh of the round figure, the rest here
@@ -1284,14 +1309,14 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     mesh.setMatrixAt(i, m);
     const fan = !s.extra && fanBlock(s) && rng() < 0.7;
     const dark = sight(s);
-    c.set(s.shirt != null ? s.shirt : fan ? 0xe9772f : dark ? pick(DARK) : pickShirt());
+    c.set(s.shirt != null ? s.shirt : fan ? FANS[i % FANS.length] : dark ? pick(DARK) : pickShirt());
     // slight per-person brightness variation so identical colours don't band
     if (!s.extra) c.multiplyScalar(0.86 + rng() * 0.2);
     mesh.setColorAt(i, c);
     setRGB(skin, i, pick(SKINS));
     setRGB(hair, i, s.hair != null ? s.hair : pick(HAIR));
     const hat = !s.extra && rng() < (fan ? 0.5 : 0.27);
-    setRGB(hatC, i, fan && rng() < 0.6 ? 0xe9772f : dark ? pick(DARK) : pick(HATS));
+    setRGB(hatC, i, fan && rng() < 0.6 ? FANS[(i * 3) % FANS.length] : dark ? pick(DARK) : pick(HATS));
     setRGB(legs, i, s.legs != null ? s.legs : pick(LEGS));
     const longHair = !s.extra && !child && rng() < 0.36;
     // (long hair is never the light grey: seen from the side it was a pale slab)
@@ -1324,7 +1349,7 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       traits |= TRAIT.wideBrim;
       setRGB(hatC, i, dark ? pick(DARK) : pick(SUN_HATS));
     }
-    if (flag) setRGB(hatC, i, fan ? 0xe9772f : pick(FLAGS));
+    if (flag) setRGB(hatC, i, fan ? FANS[0] : pick(FLAGS));
     if (phone) setRGB(hatC, i, pick(PHONES));
     // the flag holders are the excitable ones
     if (flag) anim[i * 4 + 1] = Math.max(anim[i * 4 + 1], 0.85);

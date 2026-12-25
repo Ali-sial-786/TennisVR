@@ -231,13 +231,15 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     // first rows' figure, 2 (perf pass 6) the rest of the crowd as the side figure in one draw; all of it is
     // compiled and uploaded at the warm-up (warmObjects). 3 (perf pass 7: what the light venue saves, inside a
     // session): the people round the court as its figures, everyone in the stands in one draw, no courtside
-    // speed board, a smaller glow at the lamps
+    // speed board, a smaller glow at the lamps. 4 (perf pass 8): no boards, glow or ball marks
     setDetail(level) {
       court.setDetail(level > 0 ? 'low' : 'high');
       crowd.setDetail(level);
       setVenueLight(props, level > 2);
       speedBoard.visible = level < 3;
-      glow.least(level > 2);
+      scoreboard.visible = sideBoard.visible = level < 4;
+      glow.least(level > 2, level > 3);
+      marks.few(level > 3);
     },
     // before each draw of the scene, with the camera it is drawn with (main.js: scene.onBeforeRender)
     cull(camera) {

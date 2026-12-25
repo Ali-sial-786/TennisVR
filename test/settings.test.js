@@ -278,7 +278,7 @@ test('Play style: Easy by default, four levels, validated, URL preset; every old
   assert.deepEqual(queryOverrides('?assist=off'), { assist: 'off' });
   assert.deepEqual(queryOverrides('?assist=easy'), { assist: 'easy' });
   // Auto-move: Easy only by default
-  assert.deepEqual(SETTING_OPTIONS.autoMove.choices.map((c) => c.value), ['auto', 'autoBlink', 'blinkOnly', 'off']); // (round 5b: the blink in the same row; closing fixes: the legacy 'on' / 'onBlink' load as aliases, not listed)
+  assert.deepEqual(SETTING_OPTIONS.autoMove.choices.map((c) => c.value), ['auto', 'autoBlink', 'less', 'blinkOnly', 'off']); // (fourth round: 'less') (round 5b: the blink in the same row; closing fixes: the legacy 'on' / 'onBlink' load as aliases, not listed)
   assert.equal(validateSetting('autoMove', 'onBlink'), 'autoBlink');
   assert.equal(validateSetting('autoMove', 'OFF'), 'off');
   // an install from before the Play style (version 2, and version 1) gets Easy ...

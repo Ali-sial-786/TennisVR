@@ -177,11 +177,13 @@ export const VIGNETTE_HOLD = Object.freeze({ ball: 0.6, reach: 1.0, swing: 6, ca
 // play comes within HOLD.ball s of your reach (HOLD.reach m around your head,
 // across the court plane), or is within it, or your racket head moves faster
 // than HOLD.swing m/s; `light` (Auto-move's short glide) caps it at HOLD.cap
-// too; else 1. head: your head in the world. No allocation.
-export function vignetteCap(game, head, light = false) {
+// too; else 1. head: your head in the world. turn (0..1): your smooth turn's share of its full rate: a glide's low
+// ceiling is for the glide, not for a turn you make during it. No allocation.
+export function vignetteCap(game, head, light = false, turn = 0) {
   const H = VIGNETTE_HOLD;
-  if (light === true) return H.cap;
-  const top = light > 0 ? light : 1; // (audit pass) a longer glide's own ceiling (HumanShell.autoVignette)
+  if (light === true && !(turn > H.cap)) return H.cap;
+  let top = light === true ? H.cap : light > 0 ? light : 1; // (audit pass) a longer glide's own ceiling (HumanShell.autoVignette)
+  if (turn > top) top = turn < 1 ? turn : 1;
   if (!game) return top;
   const rk = game.racket;
   if (rk && rk.valid && rk.headSpeed > H.swing) return H.cap;
@@ -263,7 +265,7 @@ export class Vignette {
   }
 
   // The strength the vignette heads for (0..1). speed: locomotion speed
-  // (m/s); turning: smooth turn in progress; carried: the game moves you
+  // (m/s); turning: smooth turn in progress (or 0..1: its share of the full rate); carried: the game moves you
   // (Auto-move, the recovery, the side-step: true for carryStrength, or a
   // number: that strength); accel: m/s^2 of a start from rest (update()
   // gates it; capped at accelStrength; see VIGNETTE).
@@ -272,7 +274,7 @@ export class Vignette {
     const s = (speed - this.startSpeed) / (this.fullSpeed - this.startSpeed);
     let target = Math.min(1, Math.max(0, s));
     target = target * target * (3 - 2 * target);
-    if (turning) target = Math.max(target, this.turnStrength);
+    if (turning) target = Math.max(target, this.turnStrength * (turning === true ? 1 : Math.min(1, turning)));
     if (carried === true) target = Math.max(target, this.carryStrength);
     else if (typeof carried === 'number' && carried > 0) target = Math.max(target, Math.min(1, carried));
     if (accel > this.accelStart) {

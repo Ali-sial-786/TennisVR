@@ -513,10 +513,15 @@ const warmup = new Warmup({
 scene.add(warmup.object3D);
 restHidden(warmup.object3D);
 const _wf = { game: null, head: null, rigYaw: 0, spawning: false, trigger: false, triggerHand: null, aPressed: false, eye: 0, camera };
-// "Easily motion-sick?", once ever, after the first point Auto-move carried you in (src/ui/motionAsk.js)
+// "Easily motion-sick?", once ever, after the first point Auto-move carried you in or your first smooth turns (src/ui/motionAsk.js)
 const motionAsk = new MotionAsk({
   callout: presenter.callout,
-  answer: () => changeSetting('autoMove', 'blinkOnly'),
+  answer: (blinks, snaps) => {
+    if (blinks) changeSetting('autoMove', 'blinkOnly');
+    if (!snaps) return;
+    changeSetting('snapDeg', 45);
+    changeSetting('turnMode', 'snap');
+  },
   asked: () => {
     settings.motionAsked = true;
     saveSettings(sessionMode.toStore());
@@ -1834,7 +1839,7 @@ function xrFrame(dt, frame, refSpace) {
     // waits for you; on Easy a challenge takes A / X held.
     const rv = game.review;
     const aDown = !!((L && L.pressed.a) || (R && R.pressed.a));
-    const answered = motionAsk.update(dt, !settings.motionAsked && settings.mode === 'match' && (settings.autoMove === 'autoBlink' || settings.autoMove === 'auto'), xrShell.autoMoving && !xrShell.blinked, game.state, aDown);
+    const answered = motionAsk.update(dt, !settings.motionAsked && settings.mode === 'match', (settings.assist === 'easy' || settings.assist === 'full') && (settings.autoMove === 'autoBlink' || settings.autoMove === 'auto' || settings.autoMove === 'on' || settings.autoMove === 'onBlink'), settings.turnMode === 'smooth', xrShell.autoMoving && !xrShell.blinked, xrShell.loco.isTurning, game.state, aDown);
     const k = okButton.update(dt, {
       aPressed: aDown && !answered,
       aDown: !!((L && L.buttons.a) || (R && R.buttons.a)),
@@ -1900,9 +1905,9 @@ function xrFrame(dt, frame, refSpace) {
   const cc = presenter.callout.current;
   const cardUp = (warmup.active && warmup.holding) || (!!cc && !!cc.card && cc.waits && presenter.callout.vis > 0.5);
   if (menu.isOpen) vignette.reset();
-  else if (cardUp) vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, false, 0);
+  else if (cardUp) vignette.update(dt, xrShell.loco.speed, turnShare(xrShell.loco), false, 0);
   // (closing pass) held at VIGNETTE_HOLD.cap near your shot (the ball within 0.6 s of your reach, a swing) and on Auto-move's short glide
-  else vignette.update(dt, xrShell.loco.speed, xrShell.loco.isTurning, xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoVignette || xrShell.autoLight));
+  else vignette.update(dt, xrShell.loco.speed, turnShare(xrShell.loco), xrShell.loco.drifting || xrShell.autoMoving, xrShell.loco.jumped ? 0 : xrShell.loco.accel, vignetteCap(game, xrShell.loco.headWorld(_vigHead), xrShell.autoVignette || xrShell.autoLight, turnShare(xrShell.loco)));
   fade.update(dt);
   if (warmup.active) {
     const w = _wf;
@@ -3067,3 +3072,8 @@ document.addEventListener('visibilitychange', () => {
 
 warmGPU(true);
 renderer.setAnimationLoop(onFrame);
+
+// How much of the full smooth-turn rate you turn at now (the comfort vignette closes in with it).
+function turnShare(loco) {
+  return Math.abs(loco.turnRate) / ((loco.settings.smoothTurnDegPerSec * Math.PI) / 180);
+}

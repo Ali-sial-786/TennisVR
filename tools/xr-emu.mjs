@@ -24,7 +24,7 @@
 // device every frame, plus src/app/fakeXR.js's scripted prologue.
 //
 // Scenarios (each on a fresh browser context, so storage starts empty):
-//   prologue  walk, snap turns, B/Y menu, laser clicks, racket setup; then a
+//   prologue  walk, turns, B/Y menu, laser clicks, racket setup; then a
 //             rally: callout, spawn fade, far ball, a groundstroke contact,
 //             the vignette at a sprint; visible-blurred (paused, no menu,
 //             "Ready…" after); Exit VR from the
@@ -387,7 +387,7 @@ function checkSession(tag, f) {
 
 // =========================================================== scenarios ==
 const SCENARIOS = {
-  // walk, snap turns, the pause menu and racket setup, then rally moments,
+  // walk, turns, the pause menu and racket setup, then rally moments,
   // the system menu, Exit VR, the desktop, and Enter VR again
   async prologue(browser) {
     const P = await openPage(browser, 'prologue', `/?nopanel&debug&seed=${SEED}&server=far&graphics=quality`);
@@ -432,11 +432,12 @@ const SCENARIOS = {
       const turn = ((r1.rigYaw - r0.rigYaw) * 180) / Math.PI;
       const drift = Math.hypot(r1.head[0] - r0.head[0], r1.head[2] - r0.head[2]);
       const rigMoved = Math.hypot(r1.rig[0] - r0.rig[0], r1.rig[1] - r0.rig[1]);
-      note(`prologue: snap right turned the rig ${turn.toFixed(1)}°: the head (standing 0.43 m off the reference-space origin) moved ${(drift * 1000).toFixed(1)} mm while the rig origin swung ${(rigMoved * 100).toFixed(0)} cm round it; snap left brought it back to ${((l1.rigYaw * 180) / Math.PI).toFixed(1)}°`);
-      assert(Math.abs(turn + 45) < 0.5, `prologue: snap right turned ${turn.toFixed(1)}° (wanted -45°)`);
-      assert(drift < 0.01, `prologue: the snap turn moved the head ${(drift * 1000).toFixed(0)} mm (it must turn about the head)`);
-      assert(rigMoved > 0.2, `prologue: the rig origin moved only ${rigMoved.toFixed(2)} m in a 45° snap (the head offset should make it swing)`);
-      assert(Math.abs(l1.rigYaw - r0.rigYaw) < 1e-6, 'prologue: snap left did not undo snap right');
+      note(`prologue: the racket stick tilted right for 0.2 s turned the rig ${turn.toFixed(1)}°: the head (standing 0.43 m off the reference-space origin) moved ${(drift * 1000).toFixed(1)} mm while the rig origin swung ${(rigMoved * 100).toFixed(0)} cm round it; tilted left, it came back to ${((l1.rigYaw * 180) / Math.PI).toFixed(1)}°`);
+      // (smooth turning, the default: up to 120 deg/s, eased in and out)
+      assert(turn < -2 && turn > -40, `prologue: tilted right it turned ${turn.toFixed(1)}° (wanted a few degrees to the right, no jump)`);
+      assert(drift < 0.01, `prologue: the turn moved the head ${(drift * 1000).toFixed(0)} mm (it must turn about the head)`);
+      assert(rigMoved > 0.4 * Math.abs((turn * Math.PI) / 180), `prologue: the rig origin moved only ${rigMoved.toFixed(2)} m in the turn (the head offset should make it swing)`);
+      assert(l1.rigYaw > r1.rigYaw + 0.02, 'prologue: tilted left, it did not turn back');
     }
     const mo = snap(/^menuOpen -> /);
     assert(mo && mo.menuOpen, 'prologue: Y did not open the pause menu');

@@ -525,7 +525,7 @@ export class Warmup {
     this.passed = false; // the step let you go on without the real thing (a backhand step of forehands, or too many tries)
     this.passReason = ''; // 'forehands' | 'tries' | 'time'
     this.detail = '';
-    this.ctxText = { hand: 'right', assist: 'easy', turnMode: 'snap', next: '', lesson: 'classic' };
+    this.ctxText = { hand: 'right', assist: 'easy', turnMode: 'smooth', next: '', lesson: 'classic' };
     this.paints = 0;
     this.dirty = false;
     this.offer = null; // (polish pass 2: see start())

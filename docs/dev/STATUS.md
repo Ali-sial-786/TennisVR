@@ -3279,7 +3279,9 @@ Blinks a point, novice on Easy v Club / Pro / Legend 0.71 / 0.78 / 0.97 -> 0.52 
 - **Assisted**: relief goes further while under half the points are won (`relief.deep`), the zone up to 5 x from Club up (`fullUp`).
 - **Auto-move**: at most ~2 m/s (2.2; Beginner 3.0), 8 m/s2 (Beginner 12), from the opponent's swing on. Median glide 1.9 -> 1.1-1.4 m/s, over 1.5 m/s
   for 7-10 % of live time (16-21). Not much moved: the share of live time gliding at all, 25-31 -> 23-28 %.
-- **`ui/motionAsk.js`**: "Easily motion-sick?" asked on its own, once, after the first point that carried you.
+- **`ui/motionAsk.js`**: "Easily motion-sick?" asked on its own, once, after the first point that carried you or a second of smooth
+  turning; A / X: Auto-move blinks only and Turn Snap 45. A smooth turn during a glide keeps the turn's shading (`comfort.js` vignetteCap `turn`: the
+  glide's ceiling of 0.2 held it down) and moves you no way off the glide (test/ninePassSystems.test.js).
 - **Umpire**: Kokoro-82M (Apache-2.0) from npm, `tools/umpire-voice.py`; a folder of recordings replaces it (README, "Your own umpire").
   The recogniser that checks it knows only the game's calls, so it passed "Mawty" for Moretti: names are now checked against near misses too.
 - **Mix**: rally -24.5 -> -19.9 LUFS, match -22.5 -> -20.5, true peak -1.1 dBTP; the gasp 8 dB up.

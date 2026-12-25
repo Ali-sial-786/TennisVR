@@ -21,6 +21,8 @@ const { SURFACES, NEAR, FAR } = await import('../src/core/constants.js');
 const { TennisGame } = await import('../src/game/game.js');
 const { HumanShell } = await import('../src/game/humanShell.js');
 const { Warmup } = await import('../src/ui/tutorial.js');
+const { Vignette, vignetteCap, FadeScreen } = await import('../src/player/comfort.js');
+const { DEFAULT_SETTINGS } = await import('../src/ui/settings.js');
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const RT = { TennisGame, HumanShell, Warmup, Presenter: null, fakeCanvas };
@@ -267,4 +269,63 @@ test('the umpire`s voice can be replaced: the tool lists every call`s file name 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /deuce\.wav\s+deuce/);
   assert.equal(r.stdout.trim().split('\n').length, Object.keys(J.calls).length);
+});
+
+test('turning smoothly while Auto-move carries you: the same way there at the same time, no step in the view, and the comfort shading is the turn`s, not the glide`s low ceiling', () => {
+  const DT = 1 / 72;
+  const pad = (x) => ({ tracked: true, grip: { position: new THREE.Vector3(x, 1.1, -0.35), quaternion: new THREE.Quaternion() }, stick: { x: 0, y: 0 }, trigger: 0, squeeze: 0, buttons: {}, aim: { valid: false } });
+  const carry = (turn, to) => {
+    // (your head 25 cm off the middle of your room: a turn is about your head)
+    const xr = { head: { position: new THREE.Vector3(0.2, 1.7, 0.15), quaternion: new THREE.Quaternion(), yaw: 0, tracked: true }, hands: { left: pad(-0.25), right: pad(0.25) } };
+    const rig = new THREE.Group();
+    const fade = new FadeScreen(null);
+    const shell = new HumanShell(rig, { settings: { ...DEFAULT_SETTINGS, hand: 'left' }, fade });
+    shell.applySettings({ ...DEFAULT_SETTINGS, hand: 'left' });
+    shell.reset();
+    const game = new TennisGame({ seed: 3, nearPlayer: 'human', assist: 'easy', mode: 'rally' });
+    for (let i = 0; i < 60; i++) {
+      shell.update(DT, xr, game); // (the spawn's fade)
+      fade.update(DT);
+    }
+    rig.position.set(0, 0, 12.3);
+    rig.rotation.y = 0;
+    game.state = 'live';
+    game.lastHitBy = FAR;
+    game.time = 10;
+    game.landing.hitAt = 9.8;
+    game.ball.active = false;
+    Object.assign(game.comfort, { ready: true, version: 9, at: 12.2, x: to, z: 12.4 });
+    const vig = new Vignette(null);
+    const path = [];
+    let shade = 0;
+    let ceiling = 0;
+    let yaw = rig.rotation.y;
+    for (let i = 0; i < 150; i++) {
+      xr.hands.left.stick.x = turn && i > 15 && i < 100 ? 1 : 0;
+      game.time += DT;
+      shell.update(DT, xr, game);
+      fade.update(DT);
+      const share = Math.abs(shell.loco.turnRate) / ((shell.loco.settings.smoothTurnDegPerSec * Math.PI) / 180);
+      const h = shell.loco.headWorld(new THREE.Vector3());
+      const cap = vignetteCap(null, h, shell.autoVignette || shell.autoLight, share);
+      vig.update(DT, shell.loco.speed, share, shell.autoMoving, shell.loco.accel, cap);
+      if (shell.autoMoving) ceiling = Math.max(ceiling, vignetteCap(null, h, shell.autoVignette || shell.autoLight));
+      if (share >= 1) shade = Math.max(shade, vig.strength);
+      let d = rig.rotation.y - yaw;
+      d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+      yaw = rig.rotation.y;
+      assert.ok(Math.abs(d) <= (121 * Math.PI) / 180 * DT, `frame ${i}: ${((d * 180) / Math.PI).toFixed(1)} deg`);
+      path.push([h.x, h.z]);
+    }
+    return { path, shade, ceiling };
+  };
+  for (const to of [1.0, 2.3, -2.0]) {
+    const a = carry(false, to);
+    const b = carry(true, to);
+    const went = Math.abs(a.path.at(-1)[0] - 0.2);
+    assert.ok(went > 0.5, `to ${to}: carried ${went.toFixed(2)} m`);
+    const off = Math.max(...a.path.map((p, i) => Math.hypot(p[0] - b.path[i][0], p[1] - b.path[i][1])));
+    assert.ok(off < 0.01, `to ${to}: turning moved you ${(100 * off).toFixed(1)} cm off the glide`);
+    assert.ok(b.ceiling < 0.6 && b.shade > 0.8, `to ${to}: the shading ${b.shade.toFixed(2)} in the turn (the glide's own ceiling ${b.ceiling.toFixed(2)})`);
+  }
 });

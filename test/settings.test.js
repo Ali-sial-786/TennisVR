@@ -42,7 +42,7 @@ test('defaults match the contract', () => {
     surface: 'hard',
     time: 'day',
     matchLength: 'tiebreak', // round 7: a new player's first match is a tiebreak to 7
-    turnMode: 'snap',
+    turnMode: 'smooth', // (the owner's playtest)
     snapDeg: 45,
     vignette: true,
     moveSpeed: 1.0,

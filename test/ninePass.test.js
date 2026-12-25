@@ -113,7 +113,7 @@ test('2. after your shot Auto-move takes you back only from far out: an able fir
   assert.ok(contacts / swings >= 0.97, `contact ${((100 * contacts) / swings).toFixed(0)} %`);
 });
 
-test('2. "Easily motion-sick?" is no line of the first card; it is asked on its own, once, after the first point Auto-move glided you in, and A / X then means blinks only', async () => {
+test('2. "Easily motion-sick?" is no line of the first card; it is asked on its own, once, after the first point Auto-move glided you in or your first smooth turns; A / X then means blinks and Snap 45', async () => {
   const { MotionAsk, MOTION_ASK } = await import('../src/ui/motionAsk.js');
   for (const nudge of [false, true]) assert.doesNotMatch(readyText('hand', { nudge }).body, /motion|A \/ X/);
   const log = [];
@@ -131,11 +131,11 @@ test('2. "Easily motion-sick?" is no line of the first card; it is asked on its 
       this.current = null;
     },
   };
-  const make = () => new MotionAsk({ callout, answer: () => log.push('blinks'), asked: () => log.push('asked') });
+  const make = () => new MotionAsk({ callout, answer: (blinks, snaps) => log.push(`${blinks ? 'blinks' : ''}${snaps ? ' snaps' : ''}`), asked: () => log.push('asked') });
   const dt = 1 / 72;
-  const run = (q, s, gliding, state, pressed = false, on = true) => {
+  const run = (q, s, gliding, state, pressed = false, on = true, turning = false, glides = true, smooth = true) => {
     let took = false;
-    for (let t = 0; t < s; t += dt) took = q.update(dt, on, gliding, state, pressed) || took;
+    for (let t = 0; t < s; t += dt) took = q.update(dt, on, glides, smooth, gliding, turning, state, pressed) || took;
     return took;
   };
   // a point without a glide, or with a twitch of one: nothing
@@ -148,10 +148,10 @@ test('2. "Easily motion-sick?" is no line of the first card; it is asked on its 
   run(q, 0.6, true, 'live');
   assert.deepEqual(callout.shown, []);
   run(q, 0.5, false, 'pointOver');
-  assert.deepEqual(callout.shown, [MOTION_ASK.key]);
+  assert.deepEqual(callout.shown, [MOTION_ASK.both.key]);
   assert.equal(run(q, dt, false, 'pointOver', true), true);
-  assert.deepEqual(log, ['blinks', 'asked']);
-  assert.equal(callout.shown.at(-1), MOTION_ASK.done);
+  assert.deepEqual(log, ['blinks snaps', 'asked']);
+  assert.equal(callout.shown.at(-1), MOTION_ASK.both.done);
   callout.current = null;
   run(q, 1, true, 'live');
   assert.equal(run(q, 1, false, 'pointOver', true), false, 'the next press is the game`s');
@@ -170,6 +170,24 @@ test('2. "Easily motion-sick?" is no line of the first card; it is asked on its 
   run(q, 1, true, 'live', false, false);
   run(q, 1, false, 'pointOver', false, false);
   assert.deepEqual(callout.shown, []);
+  // (the owner's playtest: turning is smooth) with the stick: after a second of smooth turning, and only the turn changes;
+  // with a snap turn the question is about the glide alone
+  log.length = 0;
+  q = make();
+  run(q, 0.6, false, 'live', false, true, true, false);
+  run(q, 0.3, false, 'pointOver', false, true, false, false);
+  assert.deepEqual(callout.shown, [], 'a glance to the side: nothing');
+  run(q, 0.6, false, 'live', false, true, true, false);
+  run(q, 0.3, false, 'pointOver', false, true, false, false);
+  assert.deepEqual(callout.shown, [MOTION_ASK.smooth.key]);
+  run(q, dt, false, 'pointOver', true, true, false, false);
+  assert.deepEqual(log, [' snaps', 'asked']);
+  callout.shown.length = 0;
+  callout.current = null;
+  q = make();
+  run(q, 1, true, 'live', false, true, false, true, false);
+  run(q, 1, false, 'pointOver', false, true, false, true, false);
+  assert.deepEqual(callout.shown, [MOTION_ASK.glide.key]);
 });
 
 test('3. the coach`s step: up while you win nearly everything and meet the ball near the strings, down when you lose, never for a novice; back to 0 with another opponent', () => {

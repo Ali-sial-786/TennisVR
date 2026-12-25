@@ -571,9 +571,9 @@ test('finding 10: a switch between tracked and dead-reckoned poses mid-swing kee
 // ------------------------------------------------------------------ 11
 
 test('finding 11: no snap turn while the racket swings or the ball is about to arrive', () => {
-  const S = carryWorld({ spot: V(0, 0, 12.3), at: 9 }); // (no carry: the spot is where you are)
+  const S = carryWorld({ spot: V(0, 0, 12.3), at: 9, settings: { turnMode: 'snap' } }); // (no carry: the spot is where you are)
   const turnAfter = (setup) => {
-    const W = carryWorld({ spot: V(0, 0, 12.3), at: 9 });
+    const W = carryWorld({ spot: V(0, 0, 12.3), at: 9, settings: { turnMode: 'snap' } });
     setup(W);
     const y0 = W.shell.rig.rotation.y;
     for (let i = 0; i < 6; i++) {
@@ -602,7 +602,7 @@ test('finding 11: no snap turn while the racket swings or the ball is about to a
   // the hold coming and going frame by frame through one held deflection (the ball's time to you
   // crossing 0.4 s): one snap at most (a first version re-armed the snap on every held frame: 90 deg and more)
   {
-    const W = carryWorld({ spot: V(0, 0, 12.3), at: 9 });
+    const W = carryWorld({ spot: V(0, 0, 12.3), at: 9, settings: { turnMode: 'snap' } });
     let turned = 0; // (summed per frame: the rig's yaw wraps at 360 deg)
     for (let i = 0; i < 16; i++) {
       W.xr.hands.right.stick.x = 1;

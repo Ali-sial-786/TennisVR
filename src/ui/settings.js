@@ -41,7 +41,8 @@ export const STORAGE_KEY = 'tennisvr.settings';
 // as those (SETTING_OPTIONS.autoMove.aliases) and are no longer listed.
 // Version 10 (9 of 10 pass): Serve help is on until you turn it off; a stored 'false' was the default every save
 // wrote, so it is on now for a player who has not chosen Simulation yet (one who plays it already keeps his serve).
-export const SETTINGS_VERSION = 10;
+// Version 11 (the owner's playtest): turning is smooth by default (turnMode; Snap 45 / 30 stay in the menu).
+export const SETTINGS_VERSION = 11;
 // The one-time card for a player moved to the blink (main.js, at the next session start)
 // (round 8, the same version) The stick's direction: 'court' (forward runs at
 // the net whatever you look at) became the default; a stored 'head' was the
@@ -96,7 +97,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // the match's length (src/game/score.js FORMATS): a new player's first
   // match is a tiebreak to 7 (~5 minutes; a set is 20-40 minutes of exercise)
   matchLength: 'tiebreak',
-  turnMode: 'snap',
+  turnMode: 'smooth',
   snapDeg: 45,
   vignette: true,
   moveSpeed: 1.0,
@@ -573,6 +574,8 @@ function migrate(stored) {
   if (v < 9 && out.backhand !== undefined && validateSetting('backhand', out.backhand) === 'one' && out.twoHandTold !== true) out.backhand = 'auto';
   if (v < 10 && out.assist !== 'off') delete out.serveHelp;
   else if (v < 10 && out.serveHelp === undefined) out.serveHelp = false;
+  // version 11 (the owner's playtest): turning is smooth by default; a stored 'snap' cannot be told from the old default
+  if (v < 11) delete out.turnMode;
   return out;
 }
 

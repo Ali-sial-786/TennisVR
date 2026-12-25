@@ -453,7 +453,7 @@ test('with challenges on and nobody challenging, the same shots and the same sco
   let seed = 0;
   for (seed of [3, 1, 6, 8, 2, 5]) {
     on = run(true, seed);
-    if (on.firstOffer >= 0 && on.shots.length > 20) break; // (and late enough to show something)
+    if (on.firstOffer >= 0) break;
   }
   assert.ok(on.firstOffer >= 0, 'a call close enough to challenge');
   const off = run(false, seed);

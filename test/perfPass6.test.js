@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { installFakeDom } from './helpers/fakeDom.js';
 import { ViewZones } from '../src/world/zones.js';
 import { MeshBuilder, splitOff, setTail } from '../src/world/builder.js';
-import { createCrowd, crowdZone, playDist, CROWD_TRIS, END_DIST } from '../src/world/crowd.js';
+import { createCrowd, crowdZone, playDist, CROWD_TRIS, NEAR_TRIS, END_DIST } from '../src/world/crowd.js';
 import { createStadium } from '../src/world/stadium.js';
 import { PlayerBody } from '../src/character/playerBody.js';
 import { addFarDetail, pickDetail, coarseIndex, FAR_DETAIL } from '../src/app/farDetail.js';
@@ -41,7 +41,7 @@ test('zones: nobody in view is ever left out, wherever you stand and look; what 
   const m4 = new THREE.Matrix4();
   const p = new THREE.Vector3();
   let culled = 0;
-  for (const level of [0, 1, 2, 3]) {
+  for (const level of [0, 1, 2]) {
     crowd.setDetail(level);
     for (const [x, z] of [[0, 12.5], [-6, 9], [5, 15], [0, 2], [7, -3]])
       for (let yaw = -180; yaw < 180; yaw += 30)
@@ -91,11 +91,11 @@ test('the crowd\'s levels: everyone in exactly one draw at each; the far end lit
   assert.equal(tri(a.on.find((m) => m.name === 'crowd-end')), CROWD_TRIS.end);
   assert.equal(tri(c.on.find((m) => m.name === 'crowd-light')), CROWD_TRIS.side);
   // (before: 904 at 76 and 70 at 588, whichever way you looked)
-  const before = 904 * 76 + 70 * 576; // (the near figure as it was then: NEAR_TRIS is smaller now)
+  const before = 904 * 76 + 70 * NEAR_TRIS;
   assert.ok(a.tris < 0.7 * before && b.tris < 0.45 * before && c.tris <= b.tris + 5000, `${a.tris}, ${b.tris}, ${c.tris} of ${before}`);
   assert.ok(a.draws <= 4 && b.draws <= a.draws && c.draws <= 2, `${a.draws}, ${b.draws}, ${c.draws} draws`);
   for (const s of seats) if (crowdZone(s) === 'end') assert.ok(playDist(s.x, s.y + 1, s.z) >= END_DIST && s.z < 0);
-  assert.ok(crowd.hidden.every((m) => !m.visible) && crowd.hidden.length === 4, 'the warm-up shows these');
+  assert.ok(crowd.hidden.every((m) => !m.visible) && crowd.hidden.length === 3, 'the warm-up shows these');
 });
 
 test('the venue behind you: its own index over the same buffers, no triangle lost, nothing that moves, the top still written at the end', () => {

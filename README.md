@@ -572,7 +572,7 @@ important first:
    All of it but the umpire's calls is synthesised as you load it, and has
    only been judged by analysis, never by ear: listen for whether the hit
    "pop", the bounces per surface and the crowd sound natural, whether the
-   level is right (a rally is mixed at about -20 LUFS at the default volume),
+   level is right (a rally is mixed at about -24 LUFS at the default volume),
    and whether the umpire's calls are clear (a recorded synthetic voice over
    the arena's loudspeakers, judged only by a speech recogniser). A call the
    recording does not have is the browser's speech voice, or a chime.
@@ -1168,22 +1168,10 @@ timing, comfort, haptic strength, sound.
 ## Credits
 
 The umpire's calls (`src/audio/umpire.ogg`, made by `tools/umpire-voice.py`)
-were spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a
-neural voice under the Apache License 2.0 (a blend of two of its British male
-speakers; the model from the npm packages `kokoro-q8-shards` and `kokoro-js`).
-Only the audio, changed to sound like a stadium's loudspeakers, is in this
-repository, none of Kokoro's code or weights. The notices, three.js's too, are
-in `public/third-party-notices.txt`, which is published with the game.
-
-**Your own umpire.** `python3 tools/umpire-voice.py --list` prints the script:
-123 short calls, each with its file name (`p10.wav  fifteen love`). Record a
-person saying them, one file a call, in one folder (WAV, FLAC or Ogg, any
-sample rate; silence at the ends is cut), then
-
-    python3 tools/umpire-voice.py --from <folder>
-
-It gives each the arena's loudspeaker sound and one level, and writes
-`umpire.ogg` and the table in `umpireClips.js`; if a call is missing it says
-which and changes nothing. It needs ffmpeg and `pip install numpy scipy
-soundfile`. Keep the file near 400 KB (a test holds it there), and put the
-speaker's credit in place of Kokoro's here and in the notices.
+were spoken by the `awb` voice of [Flite](http://cmuflite.org) 2.2, engine and
+voice both Copyright (c) 1999-2017 Language Technologies Institute, Carnegie
+Mellon University, under its BSD-like licence (free to use, modify, distribute
+and sell with the notice kept; no warranty); only the audio, changed to sound
+like a stadium's loudspeakers, is in this repository, none of Flite's code. The
+full notices, three.js's too, are in `public/third-party-notices.txt`, which is
+published with the game.

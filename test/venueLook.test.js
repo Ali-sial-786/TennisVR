@@ -87,7 +87,7 @@ test('figures: within budget near you, lighter far away and on the light venue',
 });
 
 test('venue: the whole merged venue within its budget; only roof parts are self-lit', async () => {
-  const { createStadium, BOUNCE, SERVICE_DOOR } = await import('../src/world/stadium.js');
+  const { createStadium, BOUNCE } = await import('../src/world/stadium.js');
   const { addNetHardware } = await import('../src/world/net.js');
   const counts = {};
   for (const quality of ['high', 'low']) {
@@ -102,7 +102,6 @@ test('venue: the whole merged venue within its budget; only roof parts are self-
     for (let i = 0; i < b.sun.length; i++) {
       if (b.sun[i] <= 1) continue;
       lit++;
-      if (b.pos[i * 3] > 8.8 && Math.abs(b.pos[i * 3 + 2] - SERVICE_DOOR.z) < 0.8) continue; // (the green lamp over the wall's service door)
       assert.ok(b.pos[i * 3 + 1] > STAND_TOP + 1, `self-lit vertex at y ${b.pos[i * 3 + 1].toFixed(2)}`);
       assert.ok(b.sun[i] <= Math.max(...Object.values(BOUNCE)) + 1e-9);
     }

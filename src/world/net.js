@@ -121,12 +121,10 @@ export function addNetHardware(b) {
   // event logotype on both faces, at the print's natural aspect
   const tape = uvRect(REGION.tape, 1.5);
   const printLen = TAPE * (REGION.tape.w / REGION.tape.h) * 0.98;
-  // (blind audit 11: "light lacks sparkle") coated webbing: a soft sheen on the band, a brighter one along the fold
-  const band = (x0, x1, h0, h1, o0) => {
-    const o = { gloss: GLOSS.vinyl, ...o0 };
-    b.quad(v(x0, h0 - TAPE, t), v(x1, h1 - TAPE, t), v(x1, h1, t), v(x0, h0, t), 0xc6c7c6, white, o);
+  const band = (x0, x1, h0, h1, o) => {
+    b.quad(v(x0, h0 - TAPE, t), v(x1, h1 - TAPE, t), v(x1, h1, t), v(x0, h0, t), 0xd9d9d4, white, o);
     // back face starts at x1, which is on the left seen from behind: same uvs read right
-    b.quad(v(x1, h1 - TAPE, -t), v(x0, h0 - TAPE, -t), v(x0, h0, -t), v(x1, h1, -t), 0xc6c7c6, white, o);
+    b.quad(v(x1, h1 - TAPE, -t), v(x0, h0 - TAPE, -t), v(x0, h0, -t), v(x1, h1, -t), 0xd9d9d4, white, o);
   };
   for (let i = 1; i < knots.length; i++) {
     const x0 = knots[i - 1];
@@ -142,8 +140,8 @@ export function addNetHardware(b) {
       band(p0, p1, h0, h0, { uvRect: tape });
       band(p1, x1, h0, h1, {});
     } else band(x0, x1, h0, h1, {});
-    b.quad(v(x0, h0, t), v(x1, h1, t), v(x1, h1 + 0.004, 0), v(x0, h0 + 0.004, 0), white, white, { gloss: GLOSS.plastic });
-    b.quad(v(x1, h1, -t), v(x0, h0, -t), v(x0, h0 + 0.004, 0), v(x1, h1 + 0.004, 0), white, white, { gloss: GLOSS.plastic });
+    b.quad(v(x0, h0, t), v(x1, h1, t), v(x1, h1 + 0.004, 0), v(x0, h0 + 0.004, 0), white);
+    b.quad(v(x1, h1, -t), v(x0, h0, -t), v(x0, h0 + 0.004, 0), v(x1, h1 + 0.004, 0), white);
   }
   // centre strap: 5 cm white band, both faces, anchored to the ground
   const hc = NET.centreHeight;

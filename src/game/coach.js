@@ -28,7 +28,7 @@
 //           the zone is not widened, the limit comes in, `tight.step` of the
 //           way every `tight.every` balls, to `tight.room` x the longest of your
 //           last `tight.n` pulls, at least `tight.snap` m (a player whose
-//           strings are often far off keeps more, `tight.cap` m at most); under that rate it goes back out twice as fast. Never stored: a session starts at
+//           strings are often far off keeps the limit); under that rate it goes back out twice as fast. Never stored: a session starts at
 //           the Play style's own.
 //   pace    on Easy against the Beginner: the feed's (and its serve's) pace
 //           x `pace.min`..1 from the same contact rate and Auto-move's
@@ -153,7 +153,7 @@ export const COACH = Object.freeze({
   maxWiden: 1.35,
   // (closing pass) on Assisted the zone starts small (assist.js ASSISTED_CONTACT, about the old
   // sweep's reach) and grows for a struggler, faster and further: up to `maxWiden` x, `widenStep` a step
-  full: Object.freeze({ widenStep: 0.15, maxWiden: 5, widenBelow: 0.92, easeAbove: 0.97 }),
+  full: Object.freeze({ widenStep: 0.15, maxWiden: 4, widenBelow: 0.85, easeAbove: 0.95 }),
   // (feel pass) on Light: the real strings with a small near-miss band; the coach may grow it (more than Easy's
   // zone, less than Assisted's) for a player who meets under 80 %
   // (9 of 10 pass: and faster, from under 85 %: a novice who won most points on Assisted won 1 in 4 here)
@@ -163,17 +163,16 @@ export const COACH = Object.freeze({
     n: 14,
     min: 4,
     rate: 0.2,
-    ret: Object.freeze([0.92, 0.8]), // (third round: was .86, .74: with the opponent's gentler first shots you return more) return rate (contactRate): none .. all of it
+    ret: Object.freeze([0.86, 0.74]), // return rate (contactRate): none .. all of it
     easy: Object.freeze({ rookie: Object.freeze([0.72, 0.25]), club: Object.freeze([0.6, 0.2, 0.68, 0.16]), pro: Object.freeze([0.45, 0.2]), legend: Object.freeze([0.45, 0.2]) }), // [from, span] of the points won
     // (9 of 10 pass: from Club up too: Auto-move's capped blink is the contest for a good player, not for one who is losing already)
-    full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]), club: Object.freeze([0.56, 0.16, 0.68, 0.16]), pro: Object.freeze([0.5, 0.25]), legend: Object.freeze([0.42, 0.25]) }), // ([.., from, span]: over that share won it digs in, down to -1)
-    deep: Object.freeze({ below: 0.42, from: 6, more: 0.6 }), // (Assisted and Light, Club and up: while under `below` of at least `from` points: up to `more` further)
-    light: Object.freeze({ rookie: Object.freeze([0.5, 0.25]), club: Object.freeze([0.46, 0.25, 0.7, 0.16]), pro: Object.freeze([0.4, 0.25]), legend: Object.freeze([0.36, 0.25]) }),
+    full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]), club: Object.freeze([0.74, 0.3, 0.74, 0.16]), pro: Object.freeze([0.5, 0.25]), legend: Object.freeze([0.42, 0.25]) }), // ([.., from, span]: over that share won it digs in, down to -1)
+    light: Object.freeze({ rookie: Object.freeze([0.5, 0.25]) }),
   }),
   step: Object.freeze({ n: 8, min: 5, up: 0.86, down: 0.75, rate: 0.25, pull: 0.3, pulls: 6, contact: 0.95 }),
   // (9 of 10 pass: from .92, span .3, rate .35: a sloppy club player lands 82 % and got a third of it: 83 % of the points on Assisted, 47 % here)
   aim: Object.freeze({ n: 12, min: 1, from: 0.96, span: 0.15, rate: 1, strength: 0.96, wild: 0.98, check: 18 }),
-  tight: Object.freeze({ contact: 0.95, minBalls: 10, every: 2, step: 0.125, snap: 0.6, cap: 0.9, n: 12, room: 1.15 }), // (audit pass: see the header; cap: once in, never further than this, however long the pulls were)
+  tight: Object.freeze({ contact: 0.95, minBalls: 10, every: 2, step: 0.125, snap: 0.6, n: 12, room: 1.15 }), // (audit pass: see the header)
   // k = 1 - (1 - min) x the struggle: the worst of (from - contact or arrived rate) / span, and of
   // (|timing bias| - biasFrom) / biasSpan (a bias the window's shift cannot take up: a slower ball is more time to be late in)
   pace: { min: 0.8, from: 0.9, span: 0.3, biasFrom: 0.1, biasSpan: 0.15, rate: 0.02 },
@@ -189,7 +188,6 @@ export const COACH = Object.freeze({
   up: { won: 0.65, contact: 0.9 }, // (round 9: was 0.7)
   down: { won: 0.3, contact: 0.95 }, // (round 9: was 0.2 / 0.6: a player losing 7 points in 10 wants help unless it returns nearly every ball)
   quick: Object.freeze({ points: 7, of: 8 }), // (audit pass) at a change of ends or the end, once you took all of the last 7, or 7 of the last 8: ready for more
-  loss: Object.freeze({ points: 10, won: 0.4 }), // (afterLoss) a match lost with this share of its points or less, from this many
   downEarly: 12, // (closing pass) on Assisted, "Want more help? Try Easy" after any game from this many points (not 30)
   decay: 0.3, // of the way back to neutral, each new session
   version: 2,
@@ -393,8 +391,8 @@ export class Coach {
   }
 
   // (feel pass) After a point (notePoint counted it): R = COACH.relief's [from, span] for this Play style and
-  // opponent, or null (none); returns: only as far as your return rate is low too; deep: L.deep applies.
-  reliefStep(R, returns, deep = false) {
+  // opponent, or null (none); returns: only as far as your return rate is low too.
+  reliefStep(R, returns) {
     const L = COACH.relief;
     this._reliefN++;
     let k = 0;
@@ -404,8 +402,6 @@ export class Coach {
       for (let i = 1; i <= n; i++) won += this._pw[(this._iPt - i + COACH.points) % COACH.points];
       k = clamp((R[0] - won / n) / R[1], 0, 1);
       if (R.length > 2 && won / n > R[2]) k = -clamp((won / n - R[2]) / R[3], 0, 1);
-      // still losing heavily with all of it: further (never the Beginner, never Easy)
-      if (deep && n >= L.deep.from && won / n < L.deep.below) k += L.deep.more * clamp((L.deep.below - won / n) / 0.15, 0, 1);
       if (returns && k > 0) k *= clamp((L.ret[0] - this.contactRate) / (L.ret[0] - L.ret[1]), 0, 1);
     }
     this.relief = clamp(k, this.relief - L.rate, this.relief + L.rate);
@@ -437,18 +433,6 @@ export class Coach {
   edgeEarned(difficulty) {
     const L = LEVELS.indexOf(difficulty);
     return L >= 0 && this.beaten.easy >= L && this._upFor === difficulty && this._matches > this._upAt;
-  }
-
-  // A match lost heavily, on any Play style (Simulation too, where the coach itself is off): the end card's line.
-  // won / points: this match's. Light and Simulation: Assisted, the game's help with your own swing; else the opponent
-  // before; else (Assisted against the Beginner) Easy. Not in a tournament (game.js). null: it was close.
-  afterLoss(won, points, difficulty, style) {
-    const L = COACH.loss;
-    if (points < L.points || won > L.won * points) return null;
-    const i = LEVELS.indexOf(difficulty);
-    if (style === 'light' || style === 'off') return { dir: 'down', style: 'full', key: `B / Y › Play style › ${STYLE_LABEL.full}`, sub: 'Want more help? Try' };
-    if (i > 0) return { dir: 'down', difficulty: LEVELS[i - 1], key: `B / Y › Next opponent › ${LEVEL_LABEL[LEVELS[i - 1]]}`, sub: 'Try a level down' };
-    return style === 'full' ? { dir: 'down', style: 'easy', key: `B / Y › Play style › ${STYLE_LABEL.easy}`, sub: 'Want more help? Try' } : null;
   }
 
   // A match over (round 8): won against `difficulty` on Play style `style`.
@@ -661,7 +645,6 @@ export class Coach {
     if (this._nPull < G.n) return snap;
     let m = G.snap;
     for (let i = 0; i < G.n; i++) if (this._pulls[i] * G.room > m) m = this._pulls[i] * G.room;
-    if (m > G.cap) m = G.cap;
     return m < snap ? m : snap;
   }
 

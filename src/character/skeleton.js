@@ -535,6 +535,7 @@ const _hq2 = new THREE.Quaternion();
 const _hv = new THREE.Vector3();
 const _qc = new THREE.Quaternion();
 const _tc = new THREE.Vector3();
+const _qh2 = new THREE.Quaternion();
 const _at = new THREE.Vector3();
 const _swOut = [0, 0];
 const SWIVEL_STEP = 12 * (Math.PI / 180);
@@ -577,7 +578,6 @@ const CUP_TILT_OK = 25 * (Math.PI / 180); // palm this close to facing up is eno
 const V_SPINE = new THREE.Vector3(0, DIM.pelvisToSpine, 0);
 const V_CHEST = new THREE.Vector3(0, DIM.spineToChest, 0);
 const V_NECK = new THREE.Vector3(DIM.chestToNeck[0], DIM.chestToNeck[1], DIM.chestToNeck[2]);
-const HEAD_ROLL = 0.6; // rad
 const V_HEAD = new THREE.Vector3(DIM.neckToHead[0], DIM.neckToHead[1], DIM.neckToHead[2]);
 const V_SHOULDER_HIT = new THREE.Vector3(DIM.shoulder[0], DIM.shoulder[1], DIM.shoulder[2]);
 const V_SHOULDER_OFF = new THREE.Vector3(-DIM.shoulder[0], DIM.shoulder[1], DIM.shoulder[2]);
@@ -741,7 +741,6 @@ export class SkeletonSolver {
     this.wristExcess = [0, 0];
     this.dt = 1 / 60; // set by the owner before solve(): swivel smoothing
     this.headYaw = 0; // look direction relative to the chest (see solve)
-    this.headLevel = 0.7; // how much of the trunk's lean to a side the neck undoes (up to HEAD_ROLL)
     this.headPitch = 0;
     this.swLast = new Float64Array(2); // rad: the swivel each arm chose last frame
     this.swStay = new Float64Array([SW_STAY[0], 0]); // per arm (the owner raises the hitting one's in a serve; the off arm does without)
@@ -929,27 +928,20 @@ export class SkeletonSolver {
     // exactly headYaw, then pitched headPitch on the chest (the neck's
     // pitch is undone before the head's yaw: yaw, pitch, yaw, pitch would
     // add up to more turn than asked - ~89 deg for 75 with the chin down)
-    // The eyes stay about level: the neck takes back some of the trunk's lean
-    // to a side (the head used to be tipped with it, as on a stick).
-    YPR[0] = this.headYaw;
-    YPR[1] = this.headPitch;
-    YPR[2] = 0;
-    quatYPRBuffered(_q);
-    _q.premultiply(QC);
-    const up = 1 - 2 * (_q._x * _q._x + _q._z * _q._z); // the crown's height, the right ear's
-    let roll = Math.atan2(2 * (_q._x * _q._y + _q._z * _q._w), up < 0.3 ? 0.3 : up) * this.headLevel;
-    roll = HEAD_ROLL * Math.tanh(roll / HEAD_ROLL);
     YPR[0] = this.headYaw * 0.4;
     YPR[1] = this.headPitch * 0.4;
-    YPR[2] = roll * 0.4;
+    YPR[2] = 0;
     quatYPRBuffered(_q);
     quat[BONE.neck].copy(QC).multiply(_q);
     pos[BONE.neck].copy(V_NECK).applyQuaternion(QC).add(C);
-    YPR[0] = this.headYaw;
-    YPR[1] = this.headPitch;
-    YPR[2] = roll;
+    YPR[0] = 0;
+    YPR[1] = -this.headPitch * 0.4;
     quatYPRBuffered(_q);
-    quat[BONE.head].copy(QC).multiply(_q);
+    YPR[0] = this.headYaw * 0.6;
+    YPR[1] = this.headPitch;
+    quatYPRBuffered(_qh2);
+    _q.multiply(_qh2);
+    quat[BONE.head].copy(quat[BONE.neck]).multiply(_q);
     pos[BONE.head].copy(V_HEAD).applyQuaternion(quat[BONE.neck]).add(pos[BONE.neck]);
 
     // --- shoulders

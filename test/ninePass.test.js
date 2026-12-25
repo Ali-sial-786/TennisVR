@@ -113,63 +113,33 @@ test('2. after your shot Auto-move takes you back only from far out: an able fir
   assert.ok(contacts / swings >= 0.97, `contact ${((100 * contacts) / swings).toFixed(0)} %`);
 });
 
-test('2. "Easily motion-sick?" is no line of the first card; it is asked on its own, once, after the first point Auto-move glided you in, and A / X then means blinks only', async () => {
-  const { MotionAsk, MOTION_ASK } = await import('../src/ui/motionAsk.js');
-  for (const nudge of [false, true]) assert.doesNotMatch(readyText('hand', { nudge }).body, /motion|A \/ X/);
+test('2. the first card also asks the easily motion-sick: A / X there, blinks only (again: back); one trigger still ends it, and nobody else sees a card more', () => {
   const log = [];
-  const callout = {
-    current: null,
-    shown: [],
-    pending(t) {
-      return !!this.current && this.current.text === t;
-    },
-    show(text, o) {
-      this.shown.push(text);
-      this.current = { text, ...o };
-    },
-    dismiss() {
-      this.current = null;
-    },
-  };
-  const make = () => new MotionAsk({ callout, answer: () => log.push('blinks'), asked: () => log.push('asked') });
-  const dt = 1 / 72;
-  const run = (q, s, gliding, state, pressed = false, on = true) => {
-    let took = false;
-    for (let t = 0; t < s; t += dt) took = q.update(dt, on, gliding, state, pressed) || took;
-    return took;
-  };
-  // a point without a glide, or with a twitch of one: nothing
-  let q = make();
-  run(q, 4, false, 'live');
-  run(q, 0.1, true, 'live');
-  run(q, 1, false, 'pointOver');
-  assert.deepEqual(callout.shown, []);
-  // carried: asked between points, never with the ball in play; the press is the answer and is taken
-  run(q, 0.6, true, 'live');
-  assert.deepEqual(callout.shown, []);
-  run(q, 0.5, false, 'pointOver');
-  assert.deepEqual(callout.shown, [MOTION_ASK.key]);
-  assert.equal(run(q, dt, false, 'pointOver', true), true);
-  assert.deepEqual(log, ['blinks', 'asked']);
-  assert.equal(callout.shown.at(-1), MOTION_ASK.done);
-  callout.current = null;
-  run(q, 1, true, 'live');
-  assert.equal(run(q, 1, false, 'pointOver', true), false, 'the next press is the game`s');
-  assert.equal(callout.shown.length, 2, 'once');
-  // unanswered: asked is stored once it has been up, nothing else changes
+  const w = new Warmup({ canvas: fakeCanvas(), actions: { setBlinkOnly: (on) => log.push(on), setHand: (h) => log.push(h) } });
+  const f = (o = {}) => ({ game: null, head: V(0, 1.65, 12), rigYaw: 0, spawning: false, trigger: false, triggerHand: null, aPressed: false, eye: 1.65, camera: null, ...o });
+  w.start({ hand: 'right', assist: 'easy', ready: true, askMotion: true });
+  for (let t = 0; t < 1; t += 1 / 72) w.update(1 / 72, f());
+  assert.match(readyText('hand', { motion: 'ask' }).body, /motion-sick\? A \/ X/);
+  w.update(1 / 72, f({ aPressed: true }));
+  w.update(1 / 72, f({ aPressed: true }));
+  w.update(1 / 72, f({ aPressed: true }));
+  assert.deepEqual(log, [true, false, true]);
+  for (const motion of ['ask', 'set']) for (const nudge of [false, true]) {
+    w.readyMotion = motion;
+    w.readyNudge = nudge;
+    w._paint();
+    assert.ok(w.lastBottom <= w.canvas.height - 62 - 8, `${motion}: text to ${w.lastBottom} px`);
+  }
+  w.update(1 / 72, f({ triggerHand: 'right' }));
+  assert.equal(log.at(-1), 'right');
+  assert.equal(w.readyPhase, 'confirm');
+  // not asked (Auto-move off, or a Play style without it): A / X does nothing
   log.length = 0;
-  q = make();
-  run(q, 0.6, true, 'live');
-  run(q, 0.5, false, 'pointOver');
-  callout.current.onDone();
-  assert.deepEqual(log, ['asked']);
-  // not where Auto-move cannot glide (or already asked)
-  callout.shown.length = 0;
-  callout.current = null;
-  q = make();
-  run(q, 1, true, 'live', false, false);
-  run(q, 1, false, 'pointOver', false, false);
-  assert.deepEqual(callout.shown, []);
+  w.start({ hand: 'right', assist: 'off', ready: true });
+  for (let t = 0; t < 1; t += 1 / 72) w.update(1 / 72, f());
+  w.update(1 / 72, f({ aPressed: true }));
+  assert.deepEqual(log, []);
+  assert.doesNotMatch(readyText('hand').body, /motion/);
 });
 
 test('3. the coach`s step: up while you win nearly everything and meet the ball near the strings, down when you lose, never for a novice; back to 0 with another opponent', () => {

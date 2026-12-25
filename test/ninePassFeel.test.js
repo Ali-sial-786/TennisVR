@@ -9,7 +9,7 @@ import { installFakeDom, fakeCanvas } from './helpers/fakeDom.js';
 installFakeDom();
 const { playSession, POPULATION } = await import('./helpers/population.js');
 const { CLIPS, CLIP_GAP, clipsFor, clipsSeconds } = await import('../src/audio/umpireClips.js');
-const { GameAudio, UMPIRE_CLIP } = await import('../src/audio/audio.js');
+const { GameAudio } = await import('../src/audio/audio.js');
 const { UmpireVoice } = await import('../src/audio/speech.js');
 const { MatchScore } = await import('../src/game/score.js');
 const { umpireCall } = await import('../src/ui/scoreCall.js');
@@ -129,7 +129,7 @@ test('the recorded umpire plays: the parts one after the other at the time asked
   const ctx = fakeContext();
   const a = new GameAudio({ volume: 1, context: ctx, speech: new UmpireVoice({ synth: null, Utterance: null }), seed: 3 });
   a.resume();
-  const buf = ctx.createBuffer(1, 16, 24000);
+  const buf = ctx.createBuffer(1, 16, 16000);
   const since = (n) => ctx.created.slice(n).filter((x) => x.type === 'source');
   let n = ctx.created.length;
   a._sayNow('Fifteen–love.', 'score', 0);
@@ -145,13 +145,10 @@ test('the recorded umpire plays: the parts one after the other at the time asked
   assert.ok(t0 >= ctx.currentTime + 0.5 && t0 < ctx.currentTime + 0.55);
   let t = t0;
   parts.forEach((s, i) => {
-    // (each call a little faster or slower, one pace for its parts, and a breath of up to UMPIRE_CLIP.gap more between them)
-    const rate = s.playbackRate.value;
-    assert.ok(rate === parts[0].playbackRate.value && Math.abs(rate - 1) <= UMPIRE_CLIP.rate);
-    assert.ok(s.buffer === buf && s.started[0] >= t - 1e-9 && s.started[0] <= t + UMPIRE_CLIP.gap + 1e-9);
-    t = s.started[0] + CLIPS[ids[i]][1] / rate + CLIP_GAP;
+    assert.ok(s.buffer === buf && Math.abs(s.started[0] - t) < 1e-9);
+    t += CLIPS[ids[i]][1] + CLIP_GAP;
   });
-  assert.ok(Math.abs(t - t0 - clipsSeconds(ids)) < UMPIRE_CLIP.gap * ids.length + 0.02 * clipsSeconds(ids));
+  assert.ok(Math.abs(t - t0 - clipsSeconds(ids)) < 1e-9);
   ctx.currentTime += 1;
   n = ctx.created.length;
   a._sayNow('Fifteen all.', 'score', 0);

@@ -43,18 +43,18 @@ function everyone(c, list) {
 const tri = (m) => m.geometry.attributes.position.count / 3;
 const drawn = (c, list = c.meshes) => list.filter((m) => m.visible).reduce((n, m) => n + m.count * tri(m), 0);
 
-test('crowd: 100 / 32 triangles a person (blind audit 11: arms in two bones on everyone), the Performance tier with its front rows about half', () => {
-  const tris = (c) => c.far.reduce((n, m) => n + m.count * tri(m), 0);
+test('crowd: 72 / 30 triangles a person (polish pass 2: +20 % at most on 64), the Performance tier still under half', () => {
+  const tris = (c) => tri(far(c)) * c.count;
   assert.equal(attr(hi, 'position').count / 3, CROWD_TRIS.full);
-  assert.equal(attr(lo, 'position').count / 3, CROWD_TRIS.end);
+  assert.equal(attr(lo, 'position').count / 3, CROWD_TRIS.lite);
   assert.equal(hi.count, 974); // (second audit: END_FILL moves people from behind you to the far end; one fewer in all)
   // (closing pass) the near rows are their own mesh of the round figure: the far mesh has the rest
   assert.equal(people(hi.far) + people(hi.near), hi.count);
-  assert.deepEqual([lo.near.length, lo.meshes.length], [0, 2], 'the Performance tier: no near figures, the front rows as the full one');
-  assert.equal(people(lo.far), lo.count);
-  assert.ok(CROWD_TRIS.full <= 100, `${CROWD_TRIS.full}`);
-  assert.ok(tris(lo) - lo.count * 28 <= 22000, `low +${tris(lo) - lo.count * 28}`);
-  assert.ok(tris(lo) < drawn(hi) * 0.5, `low ${tris(lo)} vs high ${tris(hi)}`);
+  assert.deepEqual([lo.near.length, lo.meshes.length], [0, 1], 'the Performance tier: the old figures only');
+  assert.equal(lo.far[0].count, lo.count);
+  assert.ok(CROWD_TRIS.full <= 64 * 1.2, `${CROWD_TRIS.full}`);
+  assert.ok(tris(lo) - lo.count * 28 <= 6000, `low +${tris(lo) - lo.count * 28}`);
+  assert.ok(tris(lo) < tris(hi) * 0.5, `low ${tris(lo)} vs high ${tris(hi)}`);
   assert.ok([...hi.meshes, ...lo.meshes].every((m) => m.isInstancedMesh));
 });
 
@@ -73,7 +73,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
   assert.ok(drawn(/behind/) <= 186 * 76 + 14 * 588 + 25000, `${drawn(/behind/)} behind you`);
   assert.ok(n.count > 65 && n.count < 200, `${n.count} people near you`);
   // the same parts (offset by NEAR_PART) and body groups as the full figure, plus its own geometry:
-  // (no 8, the shins, since blind audit 11: a row in front of you hides them) 9 bare arms, 10 sunglasses, 11 a cup, 12 a jacket's collar; arms in two segments
+  // 9 bare arms, 10 sunglasses, 11 a cup, 12 a jacket's collar; arms in two segments
   const info = n.geometry.attributes.cInfo;
   const parts = new Set();
   const segs = new Set();
@@ -81,7 +81,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
     parts.add(info.getX(i) - NEAR_PART);
     if (Math.abs(info.getY(i)) > 0.5) segs.add(Math.abs(info.getY(i)));
   }
-  for (const p of [0, 1, 3, 4, 5, 6, 7, 9, 10, 11, 12]) assert.ok(parts.has(p), `part ${p}`);
+  for (const p of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) assert.ok(parts.has(p), `part ${p}`);
   assert.deepEqual([...segs].sort().map((v) => +v.toFixed(1)), [0.7, 1, 1.5, 2], 'shoulder, upper arm, elbow, forearm');
   // their seats: near where you play (the far end's first rows keep the light figure)
   const m = new THREE.Matrix4();
@@ -104,7 +104,7 @@ test('crowd (polish pass 2): the people within NEAR_DIST of where you play draw 
   assert.ok(count((i) => pose.getZ(i) === POSE.chin) >= 3, 'hands to the chin');
   assert.ok(count((i) => pose.getZ(i) === POSE.drink) >= 3, 'drinks');
   assert.ok(count((i) => v.getZ(i) & TRAIT.jacket) >= 5, 'jackets');
-  assert.ok(count((i) => v.getZ(i) & TRAIT.sunglasses) >= 2, 'sunglasses (geometry up close)');
+  assert.ok(count((i) => v.getZ(i) & TRAIT.sunglasses) >= 5, 'sunglasses (geometry up close)');
 });
 
 test('crowd (polish pass 2): the near figure is posed by two-bone IK, looks up and down at the play, and hushes in a rally', () => {
@@ -194,7 +194,7 @@ test('crowd: everyone different (build, head, traits, patterns), props never in 
   assert.ok(share('claps') > 0.4 && share('claps') < 0.7, `clappers ${share('claps')}`);
   assert.ok(traitCount.phone >= 10 && share('phone') < 0.05, `phones ${traitCount.phone}`);
   assert.ok(traitCount.flag >= 5 && share('flag') < 0.04, `flags ${traitCount.flag}`);
-  assert.ok(share('sunglasses') > 0.03 && share('sunglasses') < 0.08, `sunglasses ${share('sunglasses')}`);
+  assert.ok(share('sunglasses') > 0.08 && share('sunglasses') < 0.35, `sunglasses ${share('sunglasses')}`);
   assert.ok(traitCount.wideBrim > 10, `sun hats ${traitCount.wideBrim}`);
   // the people behind the baselines (the ball's backdrop): no props, no
   // patterns but a plain or open shirt. Their seats come first in instance

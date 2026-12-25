@@ -100,9 +100,9 @@ test('time of day: the shaders carry the session code behind todOn(), Day untouc
   };
   const { material } = createVenueMaterial(null);
   const v = patch(material);
-  assert.ok(v.vertexShader.includes('vec2(uTod.x > 0.0 ? 1.0 : vSun, 0.0)') && v.fragmentShader.includes('float sunF = clamp(vLit.x, vLit.y, 1.0);'), 'venue: the baked sun unless a session is on');
-  assert.ok(v.fragmentShader.includes('spec * sunF *'), 'venue: the gloss follows the same light');
-  assert.ok(v.vertexShader.includes('vEmit = e * gain + sign * uTodLed;') && v.fragmentShader.includes('if (uTod.x > 0.0) {'), 'venue: emission and signage from the corners, the night behind its switch');
+  assert.ok(v.fragmentShader.includes('if (todOn()) todSunF = ') && v.fragmentShader.includes('float todSunF = vSun > 1.0 ? 0.0 : vSun;'), 'venue: the baked sun unless a session is on');
+  assert.ok(v.fragmentShader.includes('float sunVis = todSunF;'), 'venue: the gloss follows the same light');
+  assert.ok(v.fragmentShader.includes('if (todOn() || uTodLed > 0.0)'), 'venue: emission and signage behind the switch');
   assert.ok(v.vertexShader.includes('vTodP = (modelMatrix'), 'venue: the world position for the session');
   assert.ok(v.uniforms.uTod && v.uniforms.uTodPlane && v.uniforms.uTodLed);
   const crowd = createCrowd([{ x: 0, y: 3, z: -19, yaw: 0, row: 1, centre: 1, long: false, side: 3, section: 1, along: 0, sun: 0.6, ao: 0.8 }], { quality: 'high' });

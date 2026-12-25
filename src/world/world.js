@@ -20,9 +20,8 @@
 // current set (presenter / main read the ball's, the shadows' and the
 // boards' values from it).
 import * as THREE from 'three';
-import { still } from '../app/stillObjects.js';
 import { SURFACES } from '../core/constants.js';
-import { MeshBuilder, setTail, splitOff, addLightPeople, setVenueLight } from './builder.js';
+import { MeshBuilder, setTail, splitOff } from './builder.js';
 import { ViewZones } from './zones.js';
 import { createCourt, SURFACE_LOOK, NIGHT } from './court.js';
 import { createNetMesh, addNetHardware } from './net.js';
@@ -91,7 +90,6 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   const speedBoard = stadium.speedBoardAnchor(b);
   // (the triangles from the court outward: the walls and the lower rows hide what is behind them)
   const outward = (x, y, z) => Math.max(0, Math.abs(x) - WALL.x, Math.abs(z) - WALL.z);
-  const lightPeople = quality === 'low' ? null : stadium.lightPeople(b); // (perf pass 7: setDetail(3))
   const props = b.build(venueMat.material, outward, CROWN_ROOM);
   // (sixth audit) each surface its own silhouette over the far and the left stand (crowns.js): built when the
   // surface changes, into the end of the venue's buffers; one of them at a time, no draw more
@@ -104,8 +102,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     setTail(props, c, outward);
   }
   props.name = 'venue';
-  const behind = quality === 'low' ? null : splitOff(props, (x, y, z, i) => z > BEHIND_Z && !(i >= stadium.people[0] && i < stadium.people[1]) && !(i >= lightPeople[0] && i < lightPeople[1]));
-  if (lightPeople) addLightPeople(props, stadium.people, lightPeople);
+  const behind = quality === 'low' ? null : splitOff(props, (x, y, z) => z > BEHIND_Z);
   if (behind) {
     behind.name = 'venue-behind';
     behind.renderOrder = 5;
@@ -198,7 +195,6 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     glow.set(session.glow);
   }
   setTime(startTime);
-  still(group, scoreboard, sideBoard, speedBoard, marks.group); // (perf pass 7)
 
   return {
     group,
@@ -223,15 +219,10 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
     setTime,
     // (perf pass 3) LIGHT's levels, inside a session (src/app/lightPath.js): 1 the ground's program and the
     // first rows' figure, 2 (perf pass 6) the rest of the crowd as the side figure in one draw; all of it is
-    // compiled and uploaded at the warm-up (warmObjects). 3 (perf pass 7: what the light venue saves, inside a
-    // session): the people round the court as its figures, everyone in the stands in one draw, no courtside
-    // speed board, a smaller glow at the lamps
+    // compiled and uploaded at the warm-up (warmObjects)
     setDetail(level) {
       court.setDetail(level > 0 ? 'low' : 'high');
       crowd.setDetail(level);
-      setVenueLight(props, level > 2);
-      speedBoard.visible = level < 3;
-      glow.least(level > 2);
     },
     // before each draw of the scene, with the camera it is drawn with (main.js: scene.onBeforeRender)
     cull(camera) {

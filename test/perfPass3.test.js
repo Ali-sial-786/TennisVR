@@ -41,7 +41,7 @@ function play({ start = 'balanced', seconds = 600, gpu, cpu = () => 5, canScale 
   }
   return { g, log, late: late / n, blurred };
 }
-const px = (s) => s * s; // (perf pass 7: a step's smaller eye buffer comes as a scale; the layer itself stays)
+const px = (s, tier) => (s * s * tier.fbScale ** 2) / 1.21;
 
 test('a load pixels do not fix: sharp again after two steps, "not pixel-limited", the other route', () => {
   const { g, log, late, blurred } = play({ gpu: () => 15, cpu: () => 6 });
@@ -51,7 +51,7 @@ test('a load pixels do not fix: sharp again after two steps, "not pixel-limited"
   assert.deepEqual(log.slice(0, 5).map((e) => e.what), [0.9, 0.8, 1, 'light 2', 'performance']);
   assert.ok(log[2].t < 15, `the verdict ${log[2].t.toFixed(1)} s in`);
   assert.ok(blurred < 15, `${blurred.toFixed(1)} s at a smaller picture in ten minutes (one more try at the last tier)`);
-  assert.ok(log.at(-1).t < 40 && log.length <= 9, 'and then it rests');
+  assert.ok(log.at(-1).t < 40 && log.length <= 8, 'and then it rests');
 });
 
 test('the same load from Quality: the lower refresh rate is what helps, and nothing else is given up', () => {
@@ -62,14 +62,14 @@ test('the same load from Quality: the lower refresh rate is what helps, and noth
 });
 
 test('a GPU far over: the scale gets its second try with everything else lowered, and keeps it if it helps', () => {
-  const { g, late } = play({ gpu: (t, s, tier, l) => 3 + (l ? 0.85 : 1) * 20.6 * px(s) });
+  const { g, late } = play({ gpu: (t, s, tier, l) => 3 + (l ? 0.85 : 1) * 20.6 * px(s, tier) });
   assert.equal(g.tier.id, 'performance');
-  assert.ok(g.scale < 0.83 && g.light === LIGHT.least, `${g.scale}`);
+  assert.equal(g.scale, 0.8);
   assert.ok(late < 0.01 && !g.notPixels);
 });
 
 test('pixels that do help are still answered with pixels alone', () => {
-  const a = play({ gpu: (t, s, tier) => 3 + 12.3 * px(s) });
+  const a = play({ gpu: (t, s, tier) => 3 + 12.3 * px(s, tier) });
   assert.equal(a.g.tier.id, 'balanced');
   assert.ok(a.g.light === LIGHT.off && a.g.scale === 0.9 && !a.g.notPixels && a.late < 0.01);
 });
@@ -92,7 +92,7 @@ test('late JS: the light path first, given back after a clean minute, tried less
 });
 
 test('the sharp picture comes back before the light path does, a minute or more apart', () => {
-  const { log, g } = play({ seconds: 2400, gpu: (t, s, tier, l) => (t < 40 ? 1 : 0.5) * (3 + (l ? 0.85 : 1) * 16.8 * px(s)) });
+  const { log, g } = play({ seconds: 2400, gpu: (t, s, tier, l) => (t < 40 ? 1 : 0.5) * (3 + (l ? 0.85 : 1) * 16.8 * px(s, tier)) });
   const ups = log.filter((e) => e.t > 45);
   assert.deepEqual(ups.map((e) => e.what), [0.9, 1, 'light 0']);
   for (let i = 1; i < ups.length; i++) assert.ok(ups[i].t - ups[i - 1].t >= 59);
@@ -176,7 +176,7 @@ test('the ground\'s grid: every line lies in cells that look for lines, and a pi
   const { groundGeometry } = await import('../src/world/court.js');
   const g = groundGeometry();
   const pos = g.attributes.position.array;
-  const lo = g.attributes.aLineLo.array;
+  const near = g.attributes.aNear.array;
   const idx = g.index.array;
   assert.ok(idx.length / 3 < 8000, `${idx.length / 3} triangles`);
   const flag = (x, z) => {
@@ -193,7 +193,7 @@ test('the ground\'s grid: every line lies in cells that look for lines, and a pi
       const d = e1x * e2z - e2x * e1z;
       const u = ((x - ax) * e2z - e2x * (z - az)) / d;
       const v = (e1x * (z - az) - (x - ax) * e1z) / d;
-      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return lo[c * 4] < 90 || lo[c * 4 + 3] < 90 ? 1 : 0;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return near[c];
     }
     return NaN;
   };
@@ -243,7 +243,7 @@ test('what is baked into the ground\'s colour map: the wear in its alpha, a few 
 test('the ground\'s shaders: short, the light one with three textures, both prepared by the warm-up', () => {
   const src = fs.readFileSync(new URL('../src/world/court.js', import.meta.url), 'utf8');
   const frag = src.slice(src.indexOf('const groundFrag'), src.indexOf('// ---------------------------------------------------------------- painting'));
-  assert.equal((frag.match(/texture2D\(/g) || []).length, 4); // (the grain's once in each program)
+  assert.equal((frag.match(/texture2D\(/g) || []).length, 4);
   const light = frag.replace(/#ifdef COURT_FULL[\s\S]*?#(else|endif)/g, '');
   assert.equal((light.match(/texture2D\(/g) || []).length, 3);
   assert.ok(!/textureGrad|textureLod|texture2DLod/.test(frag));

@@ -111,7 +111,7 @@ export function poleInChest(p, out, x, y, z) {
   return out.set(x, y, z).applyQuaternion(_cq);
 }
 
-// A racket spun in a loose grip: turned about its own shaft by ctx.twirl + ctx.roll
+// A racket spun in a loose grip: turned about its own shaft by ctx.twirl
 // (rad), the grip turned with it, so the hand does not move (hand = racket *
 // grip^-1).
 const _tw = new THREE.Quaternion();
@@ -120,48 +120,10 @@ const _tw = new THREE.Quaternion();
 // a turn blended with one that is not (the pre-serve stance fading in) took
 // the short way round and flipped the racket ~100 deg in a frame.
 export function twirl(p, ctx) {
-  N[0] = ctx.twirl + ctx.roll;
+  N[0] = ctx.twirl;
   qAxisAngle(_tw, Y);
   p.racketQuat.multiply(_tw);
   p.gripQuat.multiply(_tw);
-}
-
-// Hands that are never quite still (WAGGLE): the racket's head goes round in
-// small circles over the hands, the racket rolls a little in the grip, the
-// shoulders ride along and the hands give under the bounces on the toes.
-// On the blended base pose; life: the BaseLayer's (its [3], [4]: the two
-// phases, [5] how much, [6] how much of it the free hand takes along).
-export const WAGGLE = Object.freeze({ rate: 1.0, hand: 0.011, tilt: 0.075, roll: 0.2, yaw: 0.03, give: 0.018 });
-export function waggle(p, life, ctx) {
-  const w = life[5];
-  if (w < 0.01) return;
-  const own = ctx.style;
-  // (bigger and smaller, never a metronome)
-  const a = w * (0.78 + 0.22 * Math.sin(life[4] * 0.41)) * (0.8 + 0.4 * own[0]);
-  const s = Math.sin(life[3]);
-  const c = Math.cos(life[3]);
-  const h = WAGGLE.hand * a;
-  const x = h * s;
-  const y = 0.7 * h * Math.sin(life[4] + 0.8) - WAGGLE.give * ctx.bounce * ctx.idle * w;
-  const z = h * c;
-  const r = p.racketPos;
-  r.x += x;
-  r.y += y;
-  r.z += z;
-  const o = p.offHandPos;
-  const k = life[6];
-  o.x += x * k;
-  o.y += y * k;
-  o.z += z * k;
-  // the head's circle: tilted about x and z, a quarter turn apart
-  const t = 0.5 * WAGGLE.tilt * a;
-  _tw._x = t * c;
-  _tw._y = 0;
-  _tw._z = t * s;
-  _tw._w = Math.sqrt(1 - t * t);
-  p.racketQuat.premultiply(_tw);
-  p.chestYaw += WAGGLE.yaw * a * s;
-  p.spineBend += 0.5 * WAGGLE.yaw * a * c;
 }
 
 // Trunk pose from height, pitch, yaw, chestYaw in ARGS[0..3]
@@ -1058,32 +1020,29 @@ function hipsPose(p, ctx) {
   p.offPole.set(-1, 0, -0.55);
 }
 
-// Fist pump with the off hand: three pumps, each smaller than the last, and
-// the arm comes down (fifth audit: it was held up, clenched, for a second).
+// Fist pump with the off hand: two pumps then a clenched hold, repeating.
 function fistPumpPose(p, ctx) {
-  const t = ctx.celebrateTime;
-  // sharp pumps (fist driven down to the hip)
+  const t = ctx.celebrateTime % 2.6;
+  // two sharp pumps (fist driven down to the hip), then a held fist
   // (pump(x) = exp(-((t - x) / 0.11)^2), written out)
   // (second audit: the arm alone did it. Now up out of the knees with the off
   // shoulder forward, then the fist snapped down, the shoulder pulled back
   // with it and the knees giving; slower out of it than in)
   const u0 = (t - 0.4) / (t < 0.4 ? 0.09 : 0.15);
   const u1 = (t - 0.9) / (t < 0.9 ? 0.09 : 0.19);
-  const u2 = (t - 1.36) / (t < 1.36 ? 0.1 : 0.2);
-  const k = Math.max(Math.exp(-u0 * u0), 0.8 * Math.exp(-u1 * u1), 0.5 * Math.exp(-u2 * u2));
+  const k = Math.max(Math.exp(-u0 * u0), Math.exp(-u1 * u1));
   const w0 = (t - 0.2) / 0.1;
   const w1 = (t - 0.69) / 0.09;
-  const w2 = (t - 1.16) / 0.09;
-  const wind = (Math.exp(-w0 * w0) + 0.8 * Math.exp(-w1 * w1) + 0.45 * Math.exp(-w2 * w2)) * (1 - k);
-  // the arm sinks to the side, the hand still closed, the chin comes down
-  const down = sm(t, 1.5, 2.5);
-  ARGS[0] = DIM.pelvisHeight - (0.05 - 0.02 * down + 0.1 * k - 0.025 * wind);
+  const wind = (Math.exp(-w0 * w0) + 0.8 * Math.exp(-w1 * w1)) * (1 - k);
+  // (the held fist still shakes a little)
+  const held = sm(t, 1.25, 1.5) * (1 - sm(t, 2.3, 2.6)) * Math.sin((t - 1.25) * 9);
+  ARGS[0] = DIM.pelvisHeight - (0.05 + 0.1 * k - 0.025 * wind) - 0.006 * held;
   ARGS[1] = (5 + 19 * k - 5 * wind) * DEG;
   ARGS[2] = (-9 * k + 5 * wind) * DEG;
   ARGS[3] = (-8 - 17 * k + 13 * wind) * DEG;
   trunkA(p);
   p.chestBend -= 5 * DEG * k;
-  p.headPitch = (-14 * (1 - k) * (1 - down) + 6 * k + 4 * down) * DEG;
+  p.headPitch = -14 * DEG * (1 - k) + 6 * DEG * k;
   p.lookWeight = 0.15;
   // racket arm relaxed, a little out to the side
   shoulderOf(p, 1, _sh);
@@ -1097,18 +1056,14 @@ function fistPumpPose(p, ctx) {
   // off arm: fist up at shoulder height, pulled down to the hip on each pump
   p.offOnRacket = 0;
   shoulderOf(p, -1, _sh);
-  const up = 1 - k + 0.15 * wind;
+  const up = 1 - k + 0.12 * held + 0.15 * wind;
   const oh = p.offHandPos;
   oh.x = -0.1 + (-0.06 - -0.1) * up;
   oh.y = -0.36 + (0.2 - -0.36) * up;
   oh.z = 0.16 + (0.26 - 0.16) * up;
-  oh.x += (-0.07 - oh.x) * down;
-  oh.y += (-0.56 - oh.y) * down;
-  oh.z += (0.1 - oh.z) * down;
   oh.applyQuaternion(_cq).add(_sh);
   _a.x = 0.1;
   _a.y = -0.3 + (0.9 - -0.3) * up;
-  _a.y += (-1 - _a.y) * down;
   _a.z = 0.4;
   _a.applyQuaternion(_cq);
   _b.set(0.9, 0, -0.3).applyQuaternion(_cq);

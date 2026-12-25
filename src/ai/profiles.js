@@ -105,21 +105,12 @@
 //     against it). Top speeds sit just above the measured ATP sprint figures;
 //     the pace gaps between levels are what decides most points (see
 //     docs/dev/reports/ai.md, docs/dev/reports/physics-realism.md).
-//   - second serves: a kick's height off the court comes from how steeply it
-//     drops in, so from its pace and net clearance, not its spin. At 150-163
-//     km/h it cleared the net by 0.3 m and came through at 1.36 m; Pro and
-//     Legend now kick it at 130-140 km/h, 4,000-4,300 rpm, about 0.45 m over the
-//     net, nearer the service line. (A box is only so long: 0.6 m at 135 km/h
-//     from 2.75 m is about the most that still lands in.)
+//   - second serves: the flight model's Magnus lift caps what a kick can do, so
+//     a 150 km/h kick clears the net by only ~0.3 m (real ones 0.6-1 m);
+//     minClear is set to what the physics allows at the profile's pace.
 // Units: speeds km/h and spins rpm in the tables (converted where used),
 // distances m, times s, angles deg in `err`.
 import { SURFACES } from '../core/constants.js';
-
-// The kick serve's spin axis, Pro and Legend (topspin / sidespin / gyro shares
-// of the total, right-hander): a real kicker's racket goes up and across, so
-// the axis leans back and tilts, and the ball jumps sideways off the court
-// (7-8 deg here; with the shared axis, shotMaker.js SERVE_SPIN, 4).
-const PRO_KICK = Object.freeze({ kick: Object.freeze([0.84, 0.25, 0.48]) });
 
 const BASE = {
   rookie: {
@@ -408,10 +399,9 @@ const BASE = {
     aggression: 0.5,
     runAround: 0.3,
     bhPenalty: 0.05,
-    sliceRate: 0.09,
-    sliceCost: 0.66,
-    sliceWish: 0.9, // a neutral backhand it has chosen to slice (sliceRate): the wish beats the cost, so it does (default 0.45: only a low or stretched ball was ever sliced, 4 % of the backhands against a person)
-    lowRunSlice: 0.1,
+    sliceRate: 0.1,
+    sliceCost: 0.6,
+    lowRunSlice: 0.3,
     shots: {
       forehand: { speed: [140, 9], spin: [2850, 350] },
       backhand: { speed: [118, 8], spin: [2000, 300] },
@@ -474,14 +464,13 @@ const BASE = {
       second: {
         inPct: 0.94,
         types: { kick: 0.75, slice: 0.25 },
-        speed: { kick: [134, 5], slice: [142, 6] },
-        spin: { kick: 4000, slice: 2400 },
-        axis: PRO_KICK,
-        depth: [0.8, 1.6],
+        speed: { kick: [150, 6], slice: [148, 6] },
+        spin: { kick: 3300, slice: 2200 },
+        depth: [1.0, 2.0],
         side: [0.7, 1.2],
         dirs: [0.37, 0.4, 0.23],
-        minClear: 0.38,
-        err: { dir: 1.33, elev: 0.62, speed: 0.028, spin: 0.1 },
+        minClear: 0.27,
+        err: { dir: 1.33, elev: 0.7, speed: 0.028, spin: 0.1 },
       },
     },
   },
@@ -518,13 +507,12 @@ const BASE = {
     aggression: 0.65,
     runAround: 0.4,
     bhPenalty: 0.03,
-    sliceRate: 0.09,
-    sliceCost: 0.68,
-    sliceWish: 0.92, // (see pro)
-    lowRunSlice: 0.1,
+    sliceRate: 0.08,
+    sliceCost: 0.62,
+    lowRunSlice: 0.3,
     shots: {
-      forehand: { speed: [147, 9], spin: [3050, 400] },
-      backhand: { speed: [126, 9], spin: [2150, 300] },
+      forehand: { speed: [141, 9], spin: [3050, 400] },
+      backhand: { speed: [122, 9], spin: [2150, 300] },
       slice: { speed: [90, 8], spin: [-1500, 300] },
       volley: { speed: [90, 10], spin: [-900, 250] },
       overhead: { speed: [140, 12], spin: [650, 200] },
@@ -561,8 +549,8 @@ const BASE = {
     lobRate: 0.28,
     defLob: 0.1,
     paceComfort: 78,
-    err: { dir: 1.25, elev: 0.79, speed: 0.031, spin: 0.08 },
-    neutralErr: 0.03,
+    err: { dir: 1.35, elev: 0.85, speed: 0.031, spin: 0.08 },
+    neutralErr: 0.04,
     pressureGain: 0.68,
     errSplit: { dir: 0.4, elev: 1.6, speed: 1.6, aim: 0.5 },
     mishit: 0.005,
@@ -584,14 +572,13 @@ const BASE = {
       second: {
         inPct: 0.95,
         types: { kick: 0.8, slice: 0.2 },
-        speed: { kick: [140, 5], slice: [150, 6] },
-        spin: { kick: 4300, slice: 2600 },
-        axis: PRO_KICK,
-        depth: [0.75, 1.5],
+        speed: { kick: [163, 6], slice: [160, 6] },
+        spin: { kick: 3500, slice: 2400 },
+        depth: [0.9, 1.9],
         side: [0.6, 1.1],
         dirs: [0.4, 0.37, 0.23],
-        minClear: 0.38,
-        err: { dir: 1.19, elev: 0.56, speed: 0.025, spin: 0.08 },
+        minClear: 0.25,
+        err: { dir: 1.19, elev: 0.625, speed: 0.025, spin: 0.08 },
       },
     },
   },
@@ -771,43 +758,11 @@ export const EASY_OPPONENT = Object.freeze({ club: easyEdit(EASY_LADDER.club), p
 // (9 of 10 pass) The same against a person on Assisted, where the capped blink is the contest for a good player (he
 // won 96 points of 96 against Club while it carried him to everything): only what a weaker player lost by it is given back.
 export const ASSISTED_LADDER = Object.freeze({
-  club: Object.freeze({ err: 1.02, mishit: 1, speed: 0.98, deep: 0, away: 0, angle: 0, wide: 0.2, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.2 }),
+  club: Object.freeze({ err: 1.1, mishit: 1, speed: 0.97, deep: 0, away: 0, angle: 0, wide: 0.2, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.2 }),
   pro: Object.freeze({ err: 1.45, mishit: 1, speed: 0.92, deep: 0, away: -0.1, angle: 0, wide: 0.7, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.3 }),
   legend: Object.freeze({ err: 1.45, mishit: 1, speed: 0.88, deep: 0, away: -0.1, angle: 0, wide: 0.5, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.3 }),
 });
 export const ASSISTED_OPPONENT = Object.freeze({ club: easyEdit(ASSISTED_LADDER.club), pro: easyEdit(ASSISTED_LADDER.pro), legend: easyEdit(ASSISTED_LADDER.legend) });
-
-// The same against a person on Light, whose real strings and own feet meet Club's ball half as often as the Beginner's
-// feed (a club player went from 63 % of the points to 12-21 %): slower, less wide, more misses. With the coach's
-// relief (coach.js relief.light) and OPENING the levels are a ladder there too.
-export const LIGHT_LADDER = Object.freeze({
-  club: Object.freeze({ err: 1.2, mishit: 1, speed: 0.92, deep: 0, away: -0.1, angle: 0, wide: 0.4, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.3 }),
-  pro: Object.freeze({ err: 1.45, mishit: 1, speed: 0.84, deep: 0, away: -0.15, angle: 0, wide: 0.8, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.5 }),
-  legend: Object.freeze({ err: 1.5, mishit: 1, speed: 0.82, deep: 0, away: -0.15, angle: 0, wide: 0.8, open: 0, openX: 0, risk: 0, sitter: 0, attack: 0.5 }),
-});
-export const LIGHT_OPPONENT = Object.freeze({ club: easyEdit(LIGHT_LADDER.club), pro: easyEdit(LIGHT_LADDER.pro), legend: easyEdit(LIGHT_LADDER.legend) });
-
-// The start of a rally against a person who plays with help, Club and up (AIPlayer.setOpening): its first `hits`
-// rally balls of a point `ease` of the way to a losing player's (RELIEF: nearer you, slower) and `err` x its error,
-// and its serve's pace x `serve`. On Easy a point against Club was its serve, your return and a winner or a miss: 1.8-2.5 of its
-// shots; the ladder's own numbers come in after that.
-export const OPENING = Object.freeze({
-  easy: Object.freeze({
-    club: Object.freeze({ hits: 4, room: 1.2, ease: 0.2, err: 0.65, serve: 0.92 }),
-    pro: Object.freeze({ hits: 4, room: 1.2, ease: 0.3, err: 0.8, serve: 0.84 }),
-    legend: Object.freeze({ hits: 4, room: 1.2, ease: 0.3, err: 0.8, serve: 0.84 }),
-  }),
-  full: Object.freeze({
-    club: Object.freeze({ hits: 4, room: 1.1, ease: 0.3, err: 0.8, serve: 0.72 }),
-    pro: Object.freeze({ hits: 4, room: 1.3, ease: 0.2, err: 0.7, serve: 0.84 }),
-    legend: Object.freeze({ hits: 4, room: 1.2, ease: 0.2, err: 0.75, serve: 0.8 }),
-  }),
-  light: Object.freeze({
-    club: Object.freeze({ hits: 3, room: 1.8, ease: 0.3, err: 0.9, serve: 0.9 }),
-    pro: Object.freeze({ hits: 3, room: 1.8, ease: 0.3, err: 0.9, serve: 0.85 }),
-    legend: Object.freeze({ hits: 3, room: 1.8, ease: 0.3, err: 0.9, serve: 0.85 }),
-  }),
-});
 
 // (9 of 10 pass) Pro's and Legend's first serve against a person: with a tour serve's spin (medians ~2050 rpm; tour
 // first serves turn ~2000-2500 on average; it was ~1260 / 1580), at the same pace. The extra dip lands more of them,

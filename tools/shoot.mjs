@@ -11,6 +11,7 @@
 // page error, a non-empty __tvr.lastError, or a game that doesn't play points.
 // Headless Chromium renders with software GL: judge looks and correctness
 // here, not frame rate.
+import { SETTINGS_VERSION } from '../src/ui/settings.js';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -1388,8 +1389,7 @@ const SCENARIOS = {
     }
     await waitFor(p3.page, `(t) => !t.presenter.callout.pending('Auto-move now glides you a short way, or blinks you to a far ball')`, FAKE_WAIT);
     const nt = await p3.page.evaluate(() => ({ autoMove: window.__tvr.settings.autoMove, notice: window.__tvr.settings.blinkNotice, stored: JSON.parse(localStorage.getItem('tennisvr.settings')) }));
-    // (closing fixes: settings version 8; now 9)
-    if (nt.autoMove !== 'autoBlink' || nt.notice !== false || nt.stored.blinkNotice !== false || nt.stored.v !== 9) failures.push(`report: the blink notice ${JSON.stringify(nt)}`);
+    if (nt.autoMove !== 'autoBlink' || nt.notice !== false || nt.stored.blinkNotice !== false || nt.stored.v !== SETTINGS_VERSION) failures.push(`report: the blink notice ${JSON.stringify(nt)}`);
     notes.push(`report: the blink notice: ${JSON.stringify({ autoMove: nt.autoMove, notice: nt.notice, storedV: nt.stored.v, storedNotice: nt.stored.blinkNotice })}`);
     await check('report-blink-notice', p3.page, p3.problems);
     await p3.page.close();

@@ -127,7 +127,7 @@ test('3. the coach shrinks the pull toward 0.6 m for a player who returns everyt
   const good = run(0.2);
   assert.ok(snapOf(good) <= COACH.tight.snap + 1e-9 && snapOf(good) < C.snap - 0.2, `clean hitter: ${snapOf(good)} (Easy ${C.snap})`);
   const reaching = run(0.8);
-  assert.ok(snapOf(reaching) >= Math.min(0.8 * COACH.tight.room, COACH.tight.cap) - 1e-9 && snapOf(reaching) >= 0.8, `a player who needs 0.8 m keeps it: ${snapOf(reaching)}`);
+  assert.ok(snapOf(reaching) >= 0.8 * COACH.tight.room - 1e-9, `a player who needs 0.8 m keeps it: ${snapOf(reaching)}`);
   const weak = run(0.2, (i) => i % 5 !== 0);
   assert.equal(snapOf(weak), C.snap, 'under 95 % contact: Easy\'s own');
 });

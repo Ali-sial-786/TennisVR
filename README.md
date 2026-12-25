@@ -109,7 +109,7 @@ see [Play style](#play-style).
 | Do this | To |
 | --- | --- |
 | Off-hand thumbstick | Move around the court: forward is toward the net and sideways along the baseline, whatever you look at (*Move toward: Court*, the default; *Head* moves where you look, *Hand* where the off-hand controller points: B / Y › Settings › Controls › Move toward). A full tilt is 4 m/s, reached in about 0.1 s (*Move speed* under Controls › Movement & comfort goes up to about 6.5). On Easy and Assisted, Auto-move takes you to the ball by default: a slow glide (at most 2 m/s) for a move of up to 1.2 m, one quick blink right after the opponent's hit for a longer one (*Auto-move: On (glide + blink)*; *On (glide)* or *Off* on the menu's first page) |
-| Racket-hand thumbstick | Snap turn (30° or 45°) or smooth turn |
+| Racket-hand thumbstick | Turn: smooth (the default: the further you tilt, the faster, up to 120° a second), or in steps of 45° or 30° (Settings › Turn). In your left hand the racket's stick is the left one, and the right one runs |
 | Swing the racket-hand controller | Play a stroke. Every shot is your real swing |
 | Serve | The ball sits in your off hand. On *Easy*, pull either trigger (or squeeze and let go of the ball hand's grip): the ball goes up above your racket shoulder and floats down slowly, lit up (green) while it is in reach; swing at it any way you like (overhead, sideways, underarm, even a push) and it goes into the box. On *Assisted*, the same, the ball floating down about twice as fast (closing pass; it was the ideal toss, down a second after the release). On *Light* and *Simulation*, lift it and let go (holding trigger or grip is optional), then hit it on the way down. A dropped toss or a swing that misses comes back to your hand with no fault. Until you have hit two serves in a session, a hint shows how each time you hold the ball (it stays until you toss), and where the racket alignment is. |
 | B / Y | Pause menu. Between points a press opens it; with a ball in play hold it 0.3 s (a squeeze in a hard swing cannot stop the point; a short press then is ignored, and the game says once "Hold B / Y for the menu"). On Easy your serve's float before you hit it counts as between points. Point with the racket hand and pull the trigger. B / Y again goes back a page. |
@@ -382,7 +382,7 @@ page:
 | Match | Tournament › · Mode (Match vs CPU / Rally practice / Serve practice / Ball machine) · Opponent · Court · Match length · Restart match · Back; with the Ball machine: Tournament › · Mode · Pattern · Speed · Court · Restart practice; in a tournament match: Tournament › · Mode · Match length · Court (this match's: the status line says so) · Restart match. The status line has the challenges left |
 | Tournament | No tournament on: the four events (with the level and what is next) · Trophies ›; one on: Play the next round · View the draw · Match length · Court · Leave tournament |
 | Settings | Controls › · Sound & display › · Racket setup › · Graphics ("Auto · Balanced") · Challenges (On / On + replays / Off: the line-call challenges and the replay of close calls nobody challenged) |
-| Controls | Racket hand · Backhand (Automatic / One-handed / Two-handed) · Seated mode (Off / On) · Turn (Snap 45° / Snap 30° / Smooth) · Move toward · Movement & comfort › |
+| Controls | Racket hand · Backhand (Automatic / One-handed / Two-handed) · Seated mode (Off / On) · Turn (Smooth / Snap 45° / Snap 30°) · Move toward · Movement & comfort › |
 | Movement & comfort | Measure me · Move speed · Comfort vignette · Split-step tick; on Assisted with Auto-move off also Recover to centre · Auto side-step (they only work there) |
 | Measure me | Stand straight, raise the racket arm straight up and pull the racket trigger: your eye height and reach are stored ("Eyes 172 · reach 55 cm"); Assisted's toss and the seated lift follow them (Easy's floating toss goes to a fixed height over your eyes). Cancel goes back. |
 | Sound & display | Volume · Sound mix › (Ball & racket · Crowd · Umpire · Opponent breathing) · Umpire voice · Hands (skin tone) · Time of day (Day / Golden hour / Night) |
@@ -572,7 +572,7 @@ important first:
    All of it but the umpire's calls is synthesised as you load it, and has
    only been judged by analysis, never by ear: listen for whether the hit
    "pop", the bounces per surface and the crowd sound natural, whether the
-   level is right (a rally is mixed at about -20 LUFS at the default volume),
+   level is right (a rally is mixed at about -24 LUFS at the default volume),
    and whether the umpire's calls are clear (a recorded synthetic voice over
    the arena's loudspeakers, judged only by a speech recogniser). A call the
    recording does not have is the browser's speech voice, or a chime.
@@ -1168,22 +1168,10 @@ timing, comfort, haptic strength, sound.
 ## Credits
 
 The umpire's calls (`src/audio/umpire.ogg`, made by `tools/umpire-voice.py`)
-were spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a
-neural voice under the Apache License 2.0 (a blend of two of its British male
-speakers; the model from the npm packages `kokoro-q8-shards` and `kokoro-js`).
-Only the audio, changed to sound like a stadium's loudspeakers, is in this
-repository, none of Kokoro's code or weights. The notices, three.js's too, are
-in `public/third-party-notices.txt`, which is published with the game.
-
-**Your own umpire.** `python3 tools/umpire-voice.py --list` prints the script:
-123 short calls, each with its file name (`p10.wav  fifteen love`). Record a
-person saying them, one file a call, in one folder (WAV, FLAC or Ogg, any
-sample rate; silence at the ends is cut), then
-
-    python3 tools/umpire-voice.py --from <folder>
-
-It gives each the arena's loudspeaker sound and one level, and writes
-`umpire.ogg` and the table in `umpireClips.js`; if a call is missing it says
-which and changes nothing. It needs ffmpeg and `pip install numpy scipy
-soundfile`. Keep the file near 400 KB (a test holds it there), and put the
-speaker's credit in place of Kokoro's here and in the notices.
+were spoken by the `awb` voice of [Flite](http://cmuflite.org) 2.2, engine and
+voice both Copyright (c) 1999-2017 Language Technologies Institute, Carnegie
+Mellon University, under its BSD-like licence (free to use, modify, distribute
+and sell with the notice kept; no warranty); only the audio, changed to sound
+like a stadium's loudspeakers, is in this repository, none of Flite's code. The
+full notices, three.js's too, are in `public/third-party-notices.txt`, which is
+published with the game.

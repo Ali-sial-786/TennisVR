@@ -18,7 +18,6 @@
 // hitting arm), and a right-hander is the mirror image of the authored
 // left-hand frame (the rig is scaled by -1 in x). update() allocates nothing.
 import * as THREE from 'three';
-import { still } from '../app/stillObjects.js';
 import { STROKES } from './strokeSpec.js';
 import { PoseParams, SkeletonSolver, BONE_COUNT, BONE, DIM, PELVIS_VMAX, SW_STAY, PELVIS_ACC, PELVIS_W, JUMP_HEEL, RACKET_HEAD_Y, RACKET_GRIP_Y, chestFrame, shoulderOf } from './skeleton.js';
 import { Stepper, BaseLayer, FootRequest, slideRequest, PUSH } from './locomotion.js';
@@ -267,11 +266,9 @@ const NECK_YAW = 74 * DEG;
 const NECK_SOFT = 62 * DEG; // the last of it comes softly, or the head would stop dead on a turning trunk
 const TORSO_FROM = 45 * DEG;
 const TORSO_MAX = 30 * DEG;
-const HEAD_LEVEL = Object.freeze([0.7, 0.35, 0.95, 0.5]); // how level the head stays: always, up to a serve's hit, after it, in the other strokes
 const HEAD_RATE = 9; // rad/s: the quickest the head turns on the neck
 const GLANCE_LEN = 0.9;
 const TORSO_SEP = 50 * DEG;
-const HIPS_BACK = 0.9; // m/s: the hips' way back after a stroke (easeHips)
 const STROKE_RELEASE = 0.4; // s: from a finished stroke back to the base layer
 const RELEASE_TURN = 24; // rad/s: most the racket turns on the way
 // A clay slide (the brain's pose.slide >= 0) fades the slide stance and the
@@ -326,7 +323,6 @@ export class PlayerBody {
     this._handRange = { start: 0, count: 0 };
     for (const b of this.bones) this.rig.add(b);
     this.rig.add(this.mesh);
-    still(this.mesh);
     this.ownRacket = !racketMesh;
     this.racketMesh = racketMesh || buildRacket(colors, sun);
     // the ponytail (polish pass 2): its bone follows the head with a lag
@@ -338,7 +334,6 @@ export class PlayerBody {
     this.racket = new THREE.Group();
     this.racket.name = 'racketMount';
     this.racket.add(this.racketMesh);
-    still(this.racketMesh, ...this.racketMesh.children);
     this.rig.add(this.racket);
     this.shadow = buildShadow();
     this.group.add(this.shadow);
@@ -381,8 +376,6 @@ export class PlayerBody {
     // stroke release (see update): s into it, -1 none; the last stroke's
     // inputs, played on by the body alone
     this.relT = -1;
-    this.hipLag = new Float64Array(5); // easeHips
-    this.kneeUp = new Float64Array(1); // m the hips are held up by a knee near the court
     this.fixP = 0; // the reach fix-up's lean now (reachFixup)
     this.fixB = 0;
     this.relAng = new Float64Array(1); // gripRound's angle last frame (9: none)
@@ -620,7 +613,6 @@ export class PlayerBody {
         this.startFade(STROKE_RELEASE);
       }
     }
-    if (jumped) this.hipLag.fill(0);
     if (jumped && this.relT >= 0) {
       this.relT = -1;
       L.active = false;
@@ -769,7 +761,6 @@ export class PlayerBody {
         O.racketPos.z += _v.z;
       }
     } else this.out.copy(target);
-    this.easeHips();
     // --- checking a run: the hips sink over the braking leg (BRAKE_DIP), not
     // round a hit nor in a jumping stroke
     {
@@ -788,24 +779,9 @@ export class PlayerBody {
         q = (-L.tau - 0.5) / 0.2;
         q = q < 0 ? 0 : q > 1 ? 1 : q;
       }
-      // (nor deeper out of a low ball's knee bend: a knee came to the court)
-      let low = (this.out.pelvis.y - 0.68) / 0.12;
-      low = low < 0 ? 0 : low > 1 ? 1 : low;
-      const w = B.pushW * q * (1 - this.brakeW) * low;
+      const w = B.pushW * q * (1 - this.brakeW);
       this.out.pelvis.y -= PUSH.dip * w;
       this.out.pelvis.x -= PUSH.shift * w * B.pushX * (B.pushT >= 0 && B.pushT < PUSH.hold ? 1 - B.pushT / PUSH.hold : 0);
-    }
-    {
-      // (a knee about to touch the court: the hips stay up a little)
-      const K = this.solver.knees;
-      let u = 0.31 - (K[0].y < K[1].y ? K[0].y : K[1].y);
-      u = u < 0 || !this.strokeOn ? 0 : u > 0.08 ? 0.08 : u;
-      // (not round the hit: the reach is worked out with the hips where they are)
-      let q = L.def ? (L.tau < 0 ? (-L.tau - 0.05) / 0.09 : (L.tau - 0.06) / 0.1) : 0;
-      q = q < 0 || !L.def || L.def.isJump ? 0 : q > 1 ? 1 : q;
-      const B2 = this.kneeUp;
-      B2[0] += (0.9 * u * (1 - this.slideW) - B2[0]) * (1 - Math.exp(-14 * dt));
-      this.out.pelvis.y += B2[0] * q;
     }
     // --- the take-back at a human pace (polish pass 2: see PURSUE)
     this.pursueRacket(s);
@@ -869,17 +845,6 @@ export class PlayerBody {
     S.wristHard = this.strokeOn && L.type === 'backhand' && L.tau < 0.15;
     S.headYaw = this.headYaw;
     S.headPitch = this.headPitch;
-    {
-      // (into a serve or a smash the head leans out of the arm's way; after the
-      // hit it comes up again at once)
-      const L = this.stroke;
-      let lv = HEAD_LEVEL[this.strokeOn ? 3 : 0];
-      if (this.strokeOn && (L.type === 'serve' || L.type === 'overhead')) {
-        const u = L.tau / 0.1;
-        lv = u < 0 ? HEAD_LEVEL[1] : u > 1 ? HEAD_LEVEL[2] : HEAD_LEVEL[1] + (HEAD_LEVEL[2] - HEAD_LEVEL[1]) * u;
-      }
-      S.headLevel += (lv - S.headLevel) * (1 - Math.exp(-25 * dt));
-    }
     S.solve(this.out, this.stepper.out[0], this.stepper.out[1]);
     this.stepper.reachErr[0] = S.ankleErr[0];
     this.stepper.reachErr[1] = S.ankleErr[1];
@@ -1028,7 +993,6 @@ export class PlayerBody {
   }
   // startFade with the duration in N[0]
   startFadeN() {
-    this.hipLag.fill(0); // (in the snapshot)
     this.from.copy(this.out);
     // (without what is added to every frame's pose after the blend: it was
     // counted twice, and the shoulders jumped 20 deg as each serve began)
@@ -1219,48 +1183,6 @@ export class PlayerBody {
     p.chestPitch = p1;
     p.spineBend = b0;
     p.chestBend = b1;
-  }
-
-  // The hips' way back under the player after a stroke that took them out (a
-  // server lands half a metre into the court): at a walker's pace, HIPS_BACK
-  // m/s, the hands and the racket with them, rather than within the release
-  // (2 m/s, and then a dead stop over feet that knew nothing of it). (A
-  // fade from the pose as it is starts from the hips where they are.)
-  easeHips() {
-    const H = this.hipLag; // x, z (m, in the world: the body turns under them), pace (m/s), the hips' place last frame x, z (body space)
-    const o = this.out;
-    const x = o.pelvis.x;
-    const z = o.pelvis.z;
-    const dt = this.dt;
-    _v.x = _v.y = _v.z = 0;
-    if (this.relT >= 0 && dt > 0) {
-      _v.x = H[3] - x;
-      _v.z = H[4] - z;
-      this.frame.dirBodyToWorld(_v, _v);
-      H[0] += _v.x;
-      H[1] += _v.z;
-    }
-    H[3] = x;
-    H[4] = z;
-    const d = Math.sqrt(H[0] * H[0] + H[1] * H[1]);
-    if (d < 1e-4) {
-      H[0] = H[1] = H[2] = 0;
-      return;
-    }
-    let w = 5 * d;
-    w = w > HIPS_BACK ? HIPS_BACK : w;
-    H[2] += (w - H[2]) * (1 - Math.exp(-10 * dt));
-    let k = 1 - (H[2] * dt) / d;
-    k = k < 0 ? 0 : k;
-    H[0] *= k;
-    H[1] *= k;
-    _v.x = H[0];
-    _v.y = 0;
-    _v.z = H[1];
-    this.frame.dirWorldToBody(_v, _v);
-    o.pelvis.add(_v);
-    o.racketPos.add(_v);
-    o.offHandPos.add(_v);
   }
 
   updateLook(pose) {

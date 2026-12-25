@@ -40,8 +40,10 @@
 // s is told "Either hand is fine — pull its trigger" and the key line's
 // underline pulses (one untextured bar, like the skip bar). It never moves
 // on by itself: only that trigger can say which hand holds the racket.
-// ("Easily motion-sick?" was a line on this card; now it is asked on its own,
-// once Auto-move has carried you: src/ui/motionAsk.js.)
+// (9 of 10 pass) While it waits, A / X also answers the comfort question on
+// the same card ("Easily motion-sick?"): Auto-move only blinks, never
+// glides (actions.setBlinkOnly; again: back). No card more for anyone else;
+// asked only where Auto-move works.
 //
 // Classic (Assisted, Light, Simulation):
 //   welcome   what is coming; pull a trigger to start
@@ -237,8 +239,9 @@ export function offerChoices(offer) {
 }
 
 // The ready step's words (round 8). phase: 'hand' | 'confirm' | 'seated'
-// | 'seatedConfirm'; hand: the hand just chosen; seated: the answer.
-export function readyText(phase, { hand = 'right', seated = false, nudge = false } = {}) {
+// | 'seatedConfirm'; hand: the hand just chosen; seated: the answer; motion:
+// the comfort line ('' none | 'ask' | 'set').
+export function readyText(phase, { hand = 'right', seated = false, nudge = false, motion = '' } = {}) {
   switch (phase) {
     case 'confirm':
       return { title: 'Ready?', key: `${cap(hand === 'left' ? 'left' : 'right')} hand — got it`, body: 'Your racket is in that hand now.' };
@@ -251,7 +254,7 @@ export function readyText(phase, { hand = 'right', seated = false, nudge = false
       return {
         title: 'Ready?',
         key: 'Pull the trigger on your racket hand',
-        body: nudge ? 'Either hand is fine — pull its trigger. The other hand serves the ball.' : 'The other hand serves the ball.',
+        body: (nudge ? 'Either hand is fine — pull its trigger.' : 'The other hand serves the ball.') + (motion === 'ask' ? ' Easily motion-sick? A / X: no gliding.' : motion === 'set' ? ' No gliding, only quick blinks: set. A / X: undo.' : nudge ? ' The other hand serves the ball.' : ''),
       };
   }
 }
@@ -507,6 +510,7 @@ export class Warmup {
     // the ready step (round 8): 'hand' | 'confirm' | 'seated' | 'seatedConfirm'
     this.readyPhase = '';
     this.readyHand = ''; // the hand its trigger chose ('' : none)
+    this.readyMotion = ''; // the comfort question on the same card ('' not asked | 'ask' | 'set')
     this.seated = null; // the "Playing seated?" answer (null: not asked)
     this.eye = 0; // the eyes' height above the floor (m, smoothed; 0: not seen)
     this.practise = false; // the end card leads to the ball machine first (a step ended without a real success)
@@ -525,7 +529,7 @@ export class Warmup {
     this.passed = false; // the step let you go on without the real thing (a backhand step of forehands, or too many tries)
     this.passReason = ''; // 'forehands' | 'tries' | 'time'
     this.detail = '';
-    this.ctxText = { hand: 'right', assist: 'easy', turnMode: 'snap', next: '', lesson: 'classic' };
+    this.ctxText = { hand: 'right', assist: 'easy', turnMode: 'smooth', next: '', lesson: 'classic' };
     this.paints = 0;
     this.dirty = false;
     this.offer = null; // (polish pass 2: see start())
@@ -596,6 +600,7 @@ export class Warmup {
     const lessonSteps = this.lesson === 'align' ? [ALIGN_STEP] : this.lesson === 'easy' ? EASY_STEPS : this.lesson === 'none' ? [] : WARMUP_STEPS;
     this.steps = ctx.ready || this.lesson === 'none' ? [READY_STEP, ...lessonSteps] : lessonSteps;
     this.readyHand = '';
+    this.readyMotion = ctx.askMotion ? 'ask' : '';
     this.seated = null;
     this.eye = 0;
     this.practise = false;
@@ -867,6 +872,11 @@ export class Warmup {
         this.readyNudge = true; // (no auto-advance: only the trigger can say which hand)
         this.dirty = true;
       }
+      if (f.aPressed && this.readyMotion && this.stepTime > 0.3) {
+        this.readyMotion = this.readyMotion === 'set' ? 'ask' : 'set';
+        this.actions.setBlinkOnly?.(this.readyMotion === 'set');
+        this.dirty = true;
+      }
       if (f.triggerHand && this.stepTime > 0.3) {
         this.readyHand = f.triggerHand === 'left' ? 'left' : 'right';
         this.ctxText.hand = this.readyHand;
@@ -1057,7 +1067,7 @@ export class Warmup {
     const align = id === ALIGN_STEP;
     const ready = id === READY_STEP || align; // (no lesson step: no count, no pills)
     const sid = this.passed ? (this.passReason === 'forehands' ? 'backhand-passed' : 'passed') : easy && id === 'serve' ? 'serve-easy' : id;
-    const t = success ? successText(sid, this.detail) : align ? alignText() : ready ? readyText(this.readyPhase, { hand: this.readyHand, seated: !!this.seated, nudge: this.readyNudge }) : stepText(id, this.ctxText);
+    const t = success ? successText(sid, this.detail) : align ? alignText() : ready ? readyText(this.readyPhase, { hand: this.readyHand, seated: !!this.seated, nudge: this.readyNudge, motion: this.readyMotion }) : stepText(id, this.ctxText);
     g.clearRect(0, 0, W, H);
     g.textBaseline = 'middle';
     // panel

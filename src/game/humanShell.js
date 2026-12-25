@@ -252,10 +252,9 @@ export const AUTO_MOVE = Object.freeze({
 //   - `back`: after your shot a short glide back toward the middle, while your own ball flies, only when you were
 //     pulled well out of it (feel pass: 1.6 m, at most 1.2 m back; it was 0.6 m and 90 % of the way, a quarter of all
 //     live play against Club and up spent being moved; 9 of 10 pass: only from 4 m out: nearer, the carry to the next
-//     ball is as good without it, the same balls returned and points won, and it was half of all the gliding;
-//     then not at all there, minDist beyond the court: the next carry starts from where you are); `skip`: on Easy against them a spot this near is no move;
-//   - `long`: a move of up to long.max m glides, at up to long.speed m/s, started gently (accel, and `hurry` when it is
-//     late: at most 8 m/s^2, it was 16-20), there long.settle s before the ball (the Beginner's slower balls: settleSlow, when
+//     ball is as good without it, the same balls returned and points won, and it was half of all the gliding); `skip`: on Easy against them a spot this near is no move;
+//   - `long`: a move of up to long.max m glides, at up to long.speed m/s (AUTO_MOVE.speedMax is the comfort
+//     limit), there long.settle s before the ball (the Beginner's slower balls: settleSlow, when
 //     that is possible, as you get ready early for them); the vignette grows with the distance (long.vignette). It
 //     may stop up to long.short m short of the spot (Easy's zone reaches that; half of it on Assisted, whose
 //     zone is smaller);
@@ -268,9 +267,7 @@ export const AUTO_MOVE = Object.freeze({
 // was up to 4 m and more, 0.75 to 1.3 times a point). After it the glide alone takes you, as far as it gets. A ball that
 // would leave you more than `letGo` m to reach for is let go: a clean winner of the opponent's
 // (diag 'automove.outOfReach'), not a chase. The glides are slower (long.speed, was 3: against Club and up;
-// long.speedSlow against the Beginner, who has you set early) and start on smaller leans. (Second half of it: 2.2 m/s
-// at 8 m/s^2, median 1.1-1.3; it sets off earlier, on a lean of 0.5 m. Against the Beginner
-// 12 m/s^2, was 16: any gentler and a novice was not settled at his swing in 3-4 % of the first session.)
+// long.speedSlow against the Beginner, who has you set early) and start on smaller leans.
 export const AUTO_MOVE_HYBRID = Object.freeze({
   glideMax: 1.2,
   speed: 2.0,
@@ -283,12 +280,12 @@ export const AUTO_MOVE_HYBRID = Object.freeze({
   early: 0.25,
   minBlink: 0.8,
   backEasy: Object.freeze({ delay: 0.2, share: 0.5, max: 2, minDist: 4, speed: 2.0, accel: 5, jerk: 40, ownStep: 0.6 }), // (against the Beginner: slow balls, there early)
-  back: Object.freeze({ delay: 0.2, share: 0.45, max: 1.2, minDist: 40, speed: 2.8, accel: 8, jerk: 60, ownStep: 0.6 }),
-  long: Object.freeze({ max: 2.5, speed: 2.2, speedSlow: 3.0, accel: 8, accelSlow: 12, jerk: 120, jerkSlow: 200, settle: 0.25, settleSpent: 0.15, settleSlow: 1.5, short: 0.5, vignette: 0.45, hurry: Object.freeze([8, 200]) }),
+  back: Object.freeze({ delay: 0.2, share: 0.45, max: 1.2, minDist: 4, speed: 2.8, accel: 8, jerk: 60, ownStep: 0.6 }),
+  long: Object.freeze({ max: 2.5, speed: 2.5, speedSlow: 3.0, accel: 16, jerk: 300, settle: 0.3, settleSpent: 0.1, settleSlow: 1.5, short: 0.45, vignette: 0.45 }),
   skip: 0.6,
-  letGo: 1.05,
+  letGo: 0.8,
   blinkMax: 3.6,
-  lean: Object.freeze({ min: 0.5, max: 2.0, side: 0.55, back: 0.6 }),
+  lean: Object.freeze({ min: 0.7, max: 2.0, side: 0.55, back: 0.6 }),
 });
 
 // The vignette's ceiling on any of those glides while it goes faster than `over` m/s (VIGNETTE_HOLD.cap is not drawn:
@@ -335,7 +332,7 @@ const volleyBall = (game) => game.mode === 'drill' && !!game.drill && game.drill
 
 // The turn is ignored (see the header): the racket head faster than `swing`
 // m/s relative to your body, or the ball within `ball` s of you.
-export const TURN_HOLD = Object.freeze({ swing: 3, ball: 0.4 });
+export const TURN_HOLD = Object.freeze({ swing: 3, smoothSwing: 6, ball: 0.4 }); // (smoothSwing: a smooth turn goes on while the racket is only carried about)
 // A standing player's eye height that cannot be right (see the header).
 // Round 8: with a measured eye height, a standing eye height `measured` m off
 // it on `spawns` spawns running (the same way) is flagged (`floorOff`).
@@ -400,7 +397,7 @@ export class HumanShell {
     this.rig = rig;
     this.loco = new Locomotion(rig, {
       moveSpeed: settings.moveSpeed ?? 1,
-      turnMode: settings.turnMode ?? 'snap',
+      turnMode: settings.turnMode ?? 'smooth',
       snapDeg: settings.snapDeg ?? 45,
     });
     this.fade = fade;
@@ -411,6 +408,7 @@ export class HumanShell {
     // toward the net), so the court axis is the court's whatever way you stand in your room; only
     // turns since (snaps, smooth turns) move it
     this._courtRef = 0;
+    this._ran = false; // the move stick was tilted last frame
     this._courtSt = new Float64Array([0, NaN, 0]);
     this.setupKnown = true; // main.js: false while the ready step asks for the hand and the stance (no room check)
     this.recover = settings.recover === true;
@@ -531,6 +529,7 @@ export class HumanShell {
     this.menuOpen = false;
     this.loco.velocity.set(0, 0, 0);
     this.loco.speed = 0;
+    this.loco.turnRate = 0;
     this.twoHand.reset();
     this._auto.mode = 'none';
     this._auto.on = false;
@@ -601,7 +600,10 @@ export class HumanShell {
       const cy = this._courtSt; // [rig yaw, the court yaw (kept), the spawn's reference] (courtYawInto: nothing boxed)
       cy[0] = this.rig.rotation.y;
       cy[2] = this._courtRef;
-      courtYawInto(cy);
+      // a smooth turn while you run: the way the stick runs you stays as it was when you tilted it (it changed by
+      // 90 degrees under a held stick, half-way through the turn); let go, and it is the axis you face now
+      if (!(this.loco.settings.turnMode === 'smooth' && sm > 0 && this._ran && cy[1] === cy[1])) courtYawInto(cy);
+      this._ran = sm > 0;
       this._courtYaw = cy[1];
       li.moveYaw = cy[1];
     } else li.moveYaw = this.moveDir === 'hand' && off && off.aim && off.aim.valid ? wrapAngle(this.rig.rotation.y + yawFromQuaternion(off.aim.quaternion)) : NaN;
@@ -758,7 +760,7 @@ export class HumanShell {
 
   // The snap / smooth turn is ignored now (see the header)?
   _turnHeld(game) {
-    if (this._swinging(game, false, TURN_HOLD.swing)) return true;
+    if (this._swinging(game, false, this.loco.settings.turnMode === 'smooth' ? TURN_HOLD.smoothSwing : TURN_HOLD.swing)) return true;
     if (game.state !== 'live' || game.lastHitBy !== FAR) return false;
     const b = game.ball;
     if (!b || !b.active) return false;
@@ -1269,15 +1271,10 @@ export class HumanShell {
       U[1] = Math.max(2, AUTO_MOVE.accelMax - wa);
       U[2] = AUTO_MOVE.jerkMax;
     } else if (longOk || inMatch) U[0] = vLong;
-    if (inMatch) {
-      // (a hurry too is a gentle start: it was accelMax's 20 m/s^2)
-      U[1] = Math.max(2, LG.hurry[0] - wa);
-      U[2] = LG.hurry[1];
-    }
     A.T = lightGlide
       ? Math.max(planMove(this._plan, d, avail, H.speed, Math.max(1.5, H.accel - wa), H.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0)
       : longOk
-        ? Math.max(planMove(this._plan, d, avail, vLong, Math.max(1.5, (strong ? LG.accel : LG.accelSlow) - wa), strong ? LG.jerk : LG.jerkSlow, urgent, strong ? LG.settle : AUTO_MOVE.arriveEarly), moving ? B : 0)
+        ? Math.max(planMove(this._plan, d, avail, vLong, Math.max(1.5, LG.accel - wa), LG.jerk, urgent, strong ? LG.settle : AUTO_MOVE.arriveEarly), moving ? B : 0)
         : Math.max(planMove(this._plan, d, avail, inMatch ? LG.speed : AUTO_MOVE.speed, Math.max(1.5, AUTO_MOVE.accel - wa), AUTO_MOVE.jerk, urgent, AUTO_MOVE.arriveEarly), moving ? B : 0);
     if (d > 0 && !waiting && A.T > A.at - now + AUTO_MOVE.lost) {
       // the ball is out of reach: no carry (a long chase you cannot win is just motion; a glide still going eases out)

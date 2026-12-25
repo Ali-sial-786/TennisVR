@@ -81,9 +81,6 @@ export const RACKET = Object.freeze({
   // Ball-on-racket restitution (clamped head) and friction
   corString: 0.85, // string-bed centre
   corStringRim: 0.8, // near the frame
-  // the harder the ball meets the bed the more of it is lost in the ball: 0.0012 per m/s of closing speed over 20 m/s,
-  // so 0.03 less at 45 m/s, at most 0.04 (racketPhysics.js stringCor)
-  corStringFade: Object.freeze({ from: 20, slope: 0.0012, max: 0.04 }),
   corFrame: 0.6,
   corThroat: 0.45,
   corHandle: 0.35,

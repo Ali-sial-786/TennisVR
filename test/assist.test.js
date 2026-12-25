@@ -92,17 +92,10 @@ test("'off' (Simulation) is bit-identical to the game before the Play style", ()
   // with 400 rpm of TOPSPIN (shotMaker.js safeShotSteps); it keeps its
   // backspin now. That fallback line is the only change behind it. (The other
   // half, a lob off a slice underspun between two CPUs too, moves no pin.)
-  // Re-pinned in its third round, each cause proved by toggling it alone: the
-  // string bed gives a little less back over 20 m/s (racketSpec.js
-  // corStringFade) moves robotClub (was 2b8a77a4b4889c8d036a12c1) and
-  // robotRookie (was d89e664d0f17f2e58631029b), and nothing else does; Pro's
-  // kick second serve moves aiPro (was 10f4b16b9c7ba628007cb906) to
-  // d306daed6efb862e28cfe5e3, and its slices (profiles.js sliceRate, sliceCost,
-  // sliceWish, lowRunSlice) from there to today's.
   const BEFORE = {
-    robotClub: 'a96a09b26ef6c774023a08c4',
-    robotRookie: 'f2ca88023d8cdc81c315844c',
-    aiPro: '78a6a55b4729a2a4aadf24f7',
+    robotClub: '2b8a77a4b4889c8d036a12c1',
+    robotRookie: 'd89e664d0f17f2e58631029b',
+    aiPro: '10f4b16b9c7ba628007cb906',
   };
 
   const runs = {

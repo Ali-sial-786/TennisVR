@@ -15,10 +15,8 @@
 // grip wrap are canvas textures, created only in a browser so the module
 // imports cleanly in Node.
 import * as THREE from 'three';
-import { still } from '../app/stillObjects.js';
 import { RACKET, HEAD_CENTER_Y } from './racketSpec.js';
 import { addCharShade } from '../character/charShade.js';
-import { NEAR_LIT_PARS, NEAR_LIT_SHADE, NEAR_LIT_OUT } from '../character/nearLit.js';
 
 const FR = RACKET.frame;
 const YC = HEAD_CENTER_Y;
@@ -600,26 +598,19 @@ function gripTexture(colors) {
 // of which re-bound the standard program's lights and environment.
 //   color : the part's colour (linear; white under a texture)
 //   aPart : (roughness, metalness, texture: 0 none, 1 frame paint, 2 grip wrap)
-// The fragment shader reads the part's own texture, one or none (each part's values are constant over its
-// triangles, so the branch goes one way for all of a triangle and the mipmap derivatives are a plain textured
-// mesh's). It is lit by nearLit.js; the vertex shader and the uniforms are MeshStandardMaterial's.
-const RACKET_FRAG = /* glsl */ `
-uniform sampler2D map;
+// The fragment shader samples both textures for every fragment (no branch,
+// so the mipmap derivatives are those of a plain textured mesh) and keeps
+// the part's own; the product colour x texture is the same as the five
+// materials' (each part's values are constant over its triangles).
+const RACKET_FRAG_PARS = /* glsl */ `
 uniform sampler2D gripMap;
-varying vec4 vColor;
-varying vec2 vMapUv;
-varying vec3 vPart;
-${NEAR_LIT_PARS}
-void main() {
-  vec3 color = vColor.rgb;
-  if (vPart.z > 1.5) color *= texture2D(gripMap, vMapUv).rgb;
-  else if (vPart.z > 0.5) color *= texture2D(map, vMapUv).rgb;
-  ReflectedLight reflectedLight = nearLit(normalize(vNormal), color, vPart.x, vPart.y);
-  ${NEAR_LIT_SHADE}
-  gl_FragColor = vec4(reflectedLight.directDiffuse + reflectedLight.directSpecular + reflectedLight.indirectDiffuse, 1.0);
-  ${NEAR_LIT_OUT}
-}
-`;
+varying vec3 vPart;`;
+const RACKET_FRAG_MAP = /* glsl */ `
+#ifdef USE_MAP
+  vec4 paintTexel = texture2D( map, vMapUv );
+  vec4 wrapTexel = texture2D( gripMap, vMapUv );
+  diffuseColor *= vPart.z < 0.5 ? vec4( 1.0 ) : vPart.z < 1.5 ? paintTexel : wrapTexel;
+#endif`;
 
 function racketMaterial(frameMap, gripMap) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, map: frameMap });
@@ -628,10 +619,14 @@ function racketMaterial(frameMap, gripMap) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aPart;\nvarying vec3 vPart;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = aPart;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + RACKET_FRAG_PARS)
+      .replace('#include <map_fragment>', RACKET_FRAG_MAP)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPart.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPart.y;');
     addCharShade(shader); // round 8: the session's shade (src/character/charShade.js)
-    shader.fragmentShader = frameMap && gripMap ? RACKET_FRAG : RACKET_FRAG.replace(/  if \(vPart\.z[^\n]*\n  else[^\n]*\n/, '').replace('varying vec2 vMapUv;', '');
   };
-  mat.customProgramCacheKey = () => 'tennis-racket-v3';
+  mat.customProgramCacheKey = () => 'tennis-racket-v2';
   mat.userData.textures = gripMap ? [gripMap] : []; // warmGPU uploads it (it is not a material slot)
   return mat;
 }
@@ -717,7 +712,6 @@ export function createRacketMesh({ colors = {} } = {}) {
   ]);
   const mesh = new THREE.Mesh(geometry, racketMaterial(frameMap, gripMap));
   mesh.name = 'racket-parts';
-  still(mesh);
   group.add(mesh);
   return group;
 }

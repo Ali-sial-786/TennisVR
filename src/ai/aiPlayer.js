@@ -192,7 +192,6 @@ export class AIPlayer {
     this.cooperative = !!cooperative;
     this._feedEase = 0; // (FEEDING.ease)
     this._relief = 0; // (setRelief)
-    this._opening = null; // (setOpening)
     this.vsPerson = false; // (setVsPerson)
     this._step = 0; // (setStep) quarters, 0 .. 1
     this._stepEdit = null;
@@ -373,7 +372,6 @@ export class AIPlayer {
     this._launchKmh = NaN;
     this._sit.feedPace = 1;
     this._sit.relief = 0;
-    this._sit.room = 0;
     this._rallyHits = 0; // own rally hits this point (prof.human's impatience; the body's breathing)
     // planWork counts the calls that did planning work (prediction, solving,
     // re-planning): for profiling (tools/bench.mjs)
@@ -454,17 +452,6 @@ export class AIPlayer {
   // (feel pass) How far it eases off for a player who is losing, 0 .. 1 (the coach's relief; profiles.js RELIEF).
   setRelief(k) {
     this._relief = k;
-  }
-
-  // Against a person who plays with help, Club and up: the first shots of a rally kinder than the rest
-  // (profiles.js OPENING; the game sets it, null otherwise), so a point has a rally in it.
-  setOpening(O) {
-    this._opening = O || null;
-  }
-
-  // Is this rally ball one of those? (not while it digs in for a player who wins nearly every point)
-  get _opens() {
-    return this._opening !== null && this._relief >= 0 && this._rallyHits < this._opening.hits;
   }
 
   // (9 of 10 pass) Against a person (the game, once): Pro's and Legend's first serves have a tour serve's spin
@@ -949,7 +936,6 @@ export class AIPlayer {
     s.t = now - this._contactT;
     this._feedOpp.oppHanded = this._softOpp.oppHanded = this.opponentHanded;
     chooseServe(p, this.side, this._serveSide, this._serveNumber, this.handed, this._oppPos, this.rng, this._intent, this.feeding ? this._feedOpp : this._softServe ? this._softOpp : null);
-    if (this._opening !== null && this._relief >= 0) this._intent.speed *= this._opening.serve; // (its pace only: the solve places it)
     this._startSolve(solveServeSteps(this._intent, this._solveFrom.copy(s.contactPoint), this.surface, this._job.ctx));
     this._strokeYaw = this._serveYaw;
     this._strokeOn = true;
@@ -1386,7 +1372,7 @@ export class AIPlayer {
         this._burstUntil = -Infinity;
       }
     }
-    this._sliceBias = this.rng() < p.sliceRate ? p.sliceWish || 0.45 : 0;
+    this._sliceBias = this.rng() < p.sliceRate ? 0.45 : 0;
     this._fhBias = this.rng() < p.runAround ? 0.3 : 0;
     this._approachRoll = this.rng();
     this._approach = false;
@@ -1720,9 +1706,7 @@ export class AIPlayer {
     s.cooperative = this.cooperative;
     s.feeding = this.feeding && !this._ownBall && !this.cooperative;
     s.feedPace = this._feedPace || 1; // (the coach's, setFeedPace)
-    const opens = this._opens;
-    s.relief = opens ? Math.max(this._relief, this._opening.ease) : this._relief;
-    s.room = opens ? this._opening.room : 0;
+    s.relief = this._relief;
   }
 
   // Show the chosen shot on the stroke (swing direction, spin, power).
@@ -1822,9 +1806,9 @@ export class AIPlayer {
       sd.dir *= this._steady;
       sd.elev *= this._steady;
       sd.speed *= this._steady;
-    } else if ((this._relief !== 0 || this._opens) && !coop) {
+    } else if (this._relief !== 0 && !coop) {
       // (feel pass) easing off for a player who is losing: it misses more (profiles.js RELIEF.err)
-      const k = (1 + (this._relief > 0 ? RELIEF.err : RELIEF.digErr) * this._relief) * (this._opens ? this._opening.err : 1);
+      const k = 1 + (this._relief > 0 ? RELIEF.err : RELIEF.digErr) * this._relief;
       sd.dir *= k;
       sd.elev *= k;
       sd.speed *= k;

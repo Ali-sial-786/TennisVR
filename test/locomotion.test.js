@@ -94,7 +94,7 @@ test('braking is quicker than accelerating and stops crisply', () => {
 
 test('snap turn rotates about the head and re-arms', () => {
   const headLocal = new THREE.Vector3(0.35, 1.62, -0.25);
-  const { loco, input, rig } = setup({ rigYaw: 0.4, headYaw: 0.2, headLocal });
+  const { loco, input, rig } = setup({ rigYaw: 0.4, headYaw: 0.2, headLocal, turnMode: 'snap' });
   const h0 = loco.headWorld();
   const y0 = loco.headYawWorld();
   input.turn.x = 0.8; // flick right
@@ -132,12 +132,21 @@ test('smooth turn ~120 deg/s about the head', () => {
   const h0 = loco.headWorld();
   input.turn.x = -1;
   run(loco, input, 0.5);
-  close(loco.headYawWorld(), THREE.MathUtils.degToRad(60), 1e-6);
+  const s = loco.settings;
+  const full = THREE.MathUtils.degToRad(s.smoothTurnDegPerSec);
+  close(loco.headYawWorld(), full * (0.5 - s.smoothTurnIn / 2), 1e-3); // (it comes in over smoothTurnIn)
   assert.ok(loco.isTurning);
   assert.ok(loco.headWorld().distanceTo(h0) < 1e-6);
   input.turn.x = 0;
   loco.update(DT, input);
+  assert.ok(loco.isTurning && Math.abs(loco.turnRate) < full, 'it dies away');
+  run(loco, input, s.smoothTurnOut + DT);
   assert.equal(loco.isTurning, false);
+  assert.equal(loco.turnRate, 0);
+  // a small tilt turns slowly
+  input.turn.x = 0.3;
+  run(loco, input, 0.5);
+  close(loco.turnRate, -full * 0.3 ** s.smoothTurnCurve, 1e-9);
 });
 
 test('walls and net clamp the head, not the rig origin, and kill velocity into them', () => {
@@ -192,7 +201,7 @@ test('teleport puts the head exactly at the target facing yaw', () => {
 });
 
 test('locked: decelerates to a stop, ignores the move stick, still turns', () => {
-  const { loco, input } = setup({ at: new THREE.Vector3(0, 0, 15) });
+  const { loco, input } = setup({ at: new THREE.Vector3(0, 0, 15), turnMode: 'snap' });
   input.move.y = -1;
   run(loco, input, 1);
   loco.update(DT, input, { locked: true });

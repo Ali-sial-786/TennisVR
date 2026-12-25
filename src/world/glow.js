@@ -38,7 +38,6 @@ void main() {
 }
 `;
 
-const LITE_SIZE = new THREE.Vector2(2.8, 1.4);
 export function createGlow({ quality = 'high' } = {}) {
   const lite = quality === 'low';
   const all = floodlights();
@@ -60,9 +59,8 @@ export function createGlow({ quality = 'high' } = {}) {
   geo.setAttribute('aCenter', new THREE.InstancedBufferAttribute(centre, 3));
   geo.setAttribute('aAlong', new THREE.InstancedBufferAttribute(along, 2));
   geo.instanceCount = lamps.length;
-  const size = lite ? LITE_SIZE : new THREE.Vector2(5, 3); // m
   const uniforms = {
-    uSize: { value: size.clone() },
+    uSize: { value: new THREE.Vector2(lite ? 2.8 : 5, lite ? 1.4 : 3) },
     uColor: { value: new THREE.Color(0xfff6e8) },
     uLevel: { value: 0 },
   };
@@ -90,10 +88,6 @@ export function createGlow({ quality = 'high' } = {}) {
     set(level) {
       uniforms.uLevel.value = level;
       mesh.visible = level > 0;
-    },
-    // (perf pass 7) the light venue's smaller glow: the light path's last level
-    least(on) {
-      uniforms.uSize.value.copy(on ? LITE_SIZE : size);
     },
   };
 }

@@ -58,11 +58,14 @@ export const DEFAULT_LOCOMOTION = Object.freeze({
   accel: 40, // m/s^2 toward a faster target velocity (round 8: ~0.1 s to full speed; was 22)
   brake: 40, // m/s^2 when slowing down / stopping (was 30)
   stickCurve: 1.4, // speed = maxSpeed * tilt^curve (1 = linear)
-  turnMode: 'snap', // 'snap' | 'smooth'
+  turnMode: 'smooth', // 'snap' | 'smooth' (the owner's playtest: smooth is the default; it was 'snap')
   snapDeg: 45,
   snapThreshold: 0.6, // stick |x| to fire a snap
   snapRearm: 0.3, // stick |x| must fall below this before the next snap
-  smoothTurnDegPerSec: 120,
+  smoothTurnDegPerSec: 120, // at full tilt
+  smoothTurnCurve: 1.5, // rate = full rate * tilt^curve: a small tilt turns you slowly
+  smoothTurnIn: 0.18, // s from standing to the full rate, and ...
+  smoothTurnOut: 0.12, // ... back to none: a turn starts and stops as a body does, not at once
   driftAccel: 5, // m/s^2: the recovery drift's gentle start (see update: input.drift)
 });
 
@@ -219,6 +222,7 @@ export class Locomotion {
     this.velocity = new THREE.Vector3(); // world, m/s (y always 0)
     this.speed = 0;
     this.isTurning = false; // smooth turn in progress this frame
+    this.turnRate = 0; // rad/s now (smooth turn: it eases toward the stick's)
     this.snapped = 0; // signed radians of a snap turn made this frame (0 if none)
     this.drifting = false; // input.drift moved you this frame (the stick was idle)
     this.jumped = false; // rig moved discontinuously (snap or teleport) since the last update
@@ -265,10 +269,6 @@ export class Locomotion {
       // ignored (mid-swing, the ball close): never re-armed while held, so no snap the moment it ends
       if (Math.abs(tx) > s.snapRearm) this._snapArmed = false;
     } else if (s.turnMode === 'smooth') {
-      if (Math.abs(tx) > 0.05) {
-        this.rotateAboutHead(-tx * THREE.MathUtils.degToRad(s.smoothTurnDegPerSec) * dt, keepV);
-        this.isTurning = true;
-      }
       this._snapArmed = true;
     } else {
       if (this._snapArmed && Math.abs(tx) > s.snapThreshold) {
@@ -278,6 +278,22 @@ export class Locomotion {
         this.jumped = true;
         this._snapArmed = false;
       } else if (!this._snapArmed && Math.abs(tx) < s.snapRearm) this._snapArmed = true;
+    }
+
+    // the smooth turn: its rate runs after the stick's, so it comes in and dies away (ignored: it dies away too)
+    if (s.turnMode === 'smooth' || this.turnRate !== 0) {
+      const full = THREE.MathUtils.degToRad(s.smoothTurnDegPerSec);
+      const a = Math.min(1, Math.abs(tx));
+      const want = opts.noTurn || s.turnMode !== 'smooth' || a <= 0.05 ? 0 : -Math.sign(tx) * full * Math.pow(a, s.smoothTurnCurve);
+      const r = this.turnRate;
+      const dr = want - r;
+      const step = (full * dt) / (want * r >= 0 && Math.abs(want) > Math.abs(r) ? s.smoothTurnIn : s.smoothTurnOut);
+      const next = Math.abs(dr) <= step ? want : r + Math.sign(dr) * step;
+      this.turnRate = next;
+      if (r !== 0 || next !== 0) {
+        this.rotateAboutHead(0.5 * (r + next) * dt, keepV);
+        this.isTurning = true;
+      }
     }
 
     // ---- target velocity from the stick, relative to where the head looks
@@ -412,6 +428,7 @@ export class Locomotion {
     this._placeHead(headTarget.x, headTarget.z, rigYaw);
     this.velocity.set(0, 0, 0);
     this.speed = 0;
+    this.turnRate = 0;
     this.jumped = true;
     this._jumpPending = true;
   }

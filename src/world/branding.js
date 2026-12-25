@@ -21,7 +21,6 @@ export const REGION = Object.freeze({
   plain: { x: 4, y: 4, w: 24, h: 24 }, // opaque white
   accent: { x: 36, y: 4, w: 24, h: 24 }, // transparent -> accent colour
   dark: { x: 68, y: 4, w: 24, h: 24 }, // opaque near-black (vomitory voids, lenses)
-  stone: { x: 2, y: 32, w: 96, h: 30 }, // (blind audit 11) dressed stone, five courses of eight blocks (4.8 x 2 m), pale, for the vertex colour to tint
   word: { x: 0, y: 64, w: 1024, h: 160 }, // emblem + logotype, white on accent
   emblem: { x: 0, y: 232, w: 256, h: 256 }, // white on accent
   tape: { x: 256, y: 232, w: 768, h: 40 }, // navy print on the white net tape
@@ -373,7 +372,7 @@ function paintCrownArt(g, opaque, R) {
       for (let j = 0; j < 16; j++)
         for (let i = 0; i < 8; i++) {
           const patch = 22 * Math.sin(i * 0.9 + j * 0.35) * Math.sin(j * 0.21 + 1.2);
-          const v = 146 + (15 - j) * 2.6 + patch + 14 * (rng() - 0.5) + (rng() < 0.05 ? -34 : 0);
+          const v = 158 + (15 - j) * 2.2 + patch + 12 * (rng() - 0.5) + (rng() < 0.05 ? -34 : 0);
           box(x0 + i * 16, r.y + j * 10, 16, 10, rgb(v, 34));
           box(x0 + i * 16, r.y + j * 10 + 8, 16, 2, rgb(v - 16, 24));
           if (i % 2 === 0) box(x0 + i * 16, r.y + j * 10, 2, 10, rgb(214, 10));
@@ -389,7 +388,7 @@ function paintCrownArt(g, opaque, R) {
       for (let j = 0; j < 10; j++) {
         const y = r.y + j * 16;
         for (const [x, ww] of [[7, 8], [18, 8], [36, 7], [46, 12], [61, 7], [79, 8], [90, 8], [108, 8], [118, 7]]) {
-          const v = 78 + 62 * rng(); // (blind audit 11: windows darker, the nearest towers' fronts read)
+          const v = 128 + 44 * rng();
           box(x0 + x - 1, y + 3, ww + 2, 11, px(208));
           box(x0 + x, y + 4, ww, 9, rgb(v, 18));
           box(x0 + x - 1, y + 13, ww + 2, 1.5, px(250));
@@ -408,10 +407,10 @@ function paintCrownArt(g, opaque, R) {
         let x = 0;
         while (x < 84) {
           const ww = [18, 26, 12][Math.floor(rng() * 3)];
-          box(x0 + x + 2, y + 4, Math.min(ww, 84 - x) - 3, 7, rgb(92 + 52 * rng(), 20));
+          box(x0 + x + 2, y + 4, Math.min(ww, 84 - x) - 3, 7, rgb(140 + 36 * rng(), 20));
           x += ww;
         }
-        box(x0 + 88, y + 2, 38, 9, rgb(92 + 34 * rng(), 10));
+        box(x0 + 88, y + 2, 38, 9, rgb(120 + 26 * rng(), 10));
         box(x0 + 87, y + 8, 40, 4, px(240));
       }
     }
@@ -421,7 +420,7 @@ function paintCrownArt(g, opaque, R) {
       box(x0, r.y, w, r.h, px(236));
       for (const [x, ww] of [[5, 9], [18, 9], [36, 14], [55, 9], [68, 9], [86, 14], [105, 9], [117, 8]]) {
         for (let j = 0; j < 14; j++) {
-          box(x0 + x, r.y + j * 11.5, ww, 8, rgb(82 + 56 * rng(), 18));
+          box(x0 + x, r.y + j * 11.5, ww, 8, rgb(126 + 42 * rng(), 18));
           box(x0 + x, r.y + j * 11.5 + 8, ww, 3.5, px(184));
         }
         box(x0 + x + ww, r.y, 1.5, r.h, px(206));
@@ -462,24 +461,6 @@ function paintCrownArt(g, opaque, R) {
       }
     }
     g.restore();
-  }
-  {
-    const r = R.stone;
-    opaque(r);
-    const bw = r.w / 8;
-    for (let j = 0; j < 5; j++)
-      for (let i = 0; i < 9; i++) {
-        const v = 214 + 34 * rng();
-        const x = r.x + (i - (j % 2) * 0.5) * bw;
-        const [x0, x1] = [Math.max(r.x, x), Math.min(r.x + r.w, x + bw)];
-        if (x1 <= x0) continue;
-        g.fillStyle = px(178);
-        g.fillRect(x0, r.y + j * 6, x1 - x0, 6);
-        g.fillStyle = px(v);
-        g.fillRect(x0, r.y + j * 6, Math.max(0, x1 - x0 - (x1 < r.x + r.w ? 1 : 0)), 5);
-        g.fillStyle = px(Math.min(255, v + 12));
-        g.fillRect(x0, r.y + j * 6, Math.max(0, x1 - x0 - 1), 1);
-      }
   }
   {
     const r = R.slates;

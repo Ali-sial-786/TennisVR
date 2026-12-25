@@ -36,8 +36,8 @@
 import { makeRng } from './synth.js';
 
 // (feel pass) The stands' voices, linear (audio.js crowd() uses them too): "ooh" was 11 dB and the groan 9 dB under
-// the normal applause (1 s RMS), hardly heard; both about 4.5 dB up. A gasp is a breath, not a vowel: it was at -23 dBFS, hardly there; 8 dB up.
-export const VOCAL_GAIN = Object.freeze({ groan: 0.57, ooh: 0.62, gasp: 0.78 });
+// the normal applause (1 s RMS), hardly heard; both about 4.5 dB up. A gasp is short: as it was.
+export const VOCAL_GAIN = Object.freeze({ groan: 0.57, ooh: 0.62, gasp: 0.3 });
 export const CROWD = Object.freeze({
   longRally: 9, // shots: a long rally
   tensionFrom: 5, // shots after which the murmur rises (the 6th on)

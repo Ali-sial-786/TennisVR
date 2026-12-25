@@ -258,7 +258,7 @@ export class Vignette {
   }
 
   // The strength the vignette heads for (0..1). speed: locomotion speed
-  // (m/s); turning: smooth turn in progress; carried: the game moves you
+  // (m/s); turning: smooth turn in progress (or 0..1: its share of the full rate); carried: the game moves you
   // (Auto-move, the recovery, the side-step: true for carryStrength, or a
   // number: that strength); accel: m/s^2 of a start from rest (update()
   // gates it; capped at accelStrength; see VIGNETTE).
@@ -267,7 +267,7 @@ export class Vignette {
     const s = (speed - this.startSpeed) / (this.fullSpeed - this.startSpeed);
     let target = Math.min(1, Math.max(0, s));
     target = target * target * (3 - 2 * target);
-    if (turning) target = Math.max(target, this.turnStrength);
+    if (turning) target = Math.max(target, this.turnStrength * (turning === true ? 1 : Math.min(1, turning)));
     if (carried === true) target = Math.max(target, this.carryStrength);
     else if (typeof carried === 'number' && carried > 0) target = Math.max(target, Math.min(1, carried));
     if (accel > this.accelStart) {

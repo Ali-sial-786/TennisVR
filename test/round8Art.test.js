@@ -234,7 +234,7 @@ test('hands: a forearm fading out toward the elbow (vertex alpha, blended), fron
     assert.equal(m.material.transparent, true);
     assert.equal(m.material.depthWrite, true, 'the hand itself still writes depth');
     assert.ok(m.renderOrder > 11 && m.renderOrder < 898, 'after the blended things of the scene, before the interface');
-    assert.ok(sh.fragmentShader.includes('diffuseColor.a = vColor.a') && !/tvrDither|tvrNoise/.test(sh.fragmentShader));
+    assert.ok(sh.fragmentShader.includes('float a = vColor.a') && !/tvrDither|tvrNoise/.test(sh.fragmentShader));
     const c = g.getAttribute('color');
     let zero = 0;
     let part = 0;
@@ -271,11 +271,11 @@ test('hands: a forearm fading out toward the elbow (vertex alpha, blended), fron
 test('night: the run-off darker, the windscreens darker, the banks reflected on hard (a trace on clay, none on grass); Day untouched', () => {
   // (the court paints canvases: its shader is checked in the source; uTod.x is 0 at Day and golden hour)
   const src = fs.readFileSync('src/world/court.js', 'utf8');
-  const i = src.indexOf('  if (uTod.x > 0.0) {');
+  const i = src.indexOf('  if (uTod.x > 0.0) {'); // (the vertex shader's: perf pass 7)
   assert.ok(i > 0, 'behind the night switch');
-  assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(p, vw', i) > i);
+  assert.ok(src.indexOf('NIGHT.runOff.toFixed(3)', i) > i && src.indexOf('bankAlongX(p, V', i) > i);
   assert.ok(/uniforms\.uNightSpec\.value = look\.nightSpec;/.test(src), 'per surface');
-  assert.ok(/'tennis-ground-v12' : 'tennis-ground-v12-light'/.test(src), 'two programs (perf pass 3), new keys (perf pass 5)');
+  assert.ok(/'tennis-ground-v13' : 'tennis-ground-v13-light'/.test(src), 'two programs (perf pass 3), new keys (perf pass 5)');
   assert.equal(SURFACE_LOOK.grass.nightSpec, 0);
   assert.ok(SURFACE_LOOK.clay.nightSpec < SURFACE_LOOK.hard.nightSpec * 0.25);
   assert.ok(NIGHT.runOff >= 0.4 && NIGHT.runOff <= 0.75 && NIGHT.windscreen >= 0.75 && NIGHT.windscreen < 1);

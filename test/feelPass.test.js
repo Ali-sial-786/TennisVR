@@ -164,10 +164,10 @@ test('4b. no false engagement in scripted one-handed play: the whole population,
   assert.equal(n, 0);
 });
 
-test('5. the stands\' "ooh" and groan are up 4-5 dB, the gasp as it was', () => {
+test('5. the stands\' "ooh" and groan are up 4-5 dB, the gasp 7-9 dB (it was a breath at -23 dBFS peak)', () => {
   const db = (a, b) => 20 * Math.log10(a / b);
   for (const [k, was] of [['ooh', 0.36], ['groan', 0.34]]) assert.ok(db(VOCAL_GAIN[k], was) >= 4 && db(VOCAL_GAIN[k], was) <= 5, k);
-  assert.equal(VOCAL_GAIN.gasp, 0.3);
+  assert.ok(db(VOCAL_GAIN.gasp, 0.3) >= 7 && db(VOCAL_GAIN.gasp, 0.3) <= 9, 'gasp');
 });
 
 test('6. Simulation\'s serve help is shown in your view after the third double fault, not before', () => {

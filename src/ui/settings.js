@@ -155,6 +155,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   serveHelp: true,
   // (audit pass) your off hand joined the racket in two rallies while Backhand is One-handed: said once
   twoHandTold: false,
+  motionAsked: false, // ("Easily motion-sick?" has been asked: src/ui/motionAsk.js)
   // Line-call challenges (src/game/review.js): A / X after a close call
   // against you, three wrong ones per set; and an automatic replay of very
   // close calls nobody challenged (off: it holds the game ~5 s each time).
@@ -370,6 +371,7 @@ export const SETTING_OPTIONS = Object.freeze({
   tossAssist: { type: 'bool', label: 'Toss assist' },
   serveHelp: { type: 'bool', label: 'Serve help' },
   twoHandTold: { type: 'bool', label: 'Two-handed offer shown' }, // (kept, never shown as a row)
+  motionAsked: { type: 'bool', label: 'Motion question asked' }, // (the same)
   challenges: { type: 'bool', label: 'Challenges' },
   autoReplay: { type: 'bool', label: 'Replay close calls' },
   volume: { type: 'range', label: 'Volume', min: 0, max: 1, step: 0.05, format: (v) => `${Math.round(v * 100)} %` },

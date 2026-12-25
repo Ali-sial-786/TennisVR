@@ -67,6 +67,7 @@ test('defaults match the contract', () => {
     tossAssist: true,
     serveHelp: true, // (audit pass; 9 of 10 pass: on)
     twoHandTold: false,
+    motionAsked: false,
     challenges: true,
     autoReplay: false,
     volume: 0.8,

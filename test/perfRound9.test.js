@@ -239,7 +239,7 @@ test('the shadows on the court are one draw: three quads that land where the thr
   const Q = new ShadowQuads(blob.material.map);
   assert.equal(Q.mesh.material.type, 'MeshBasicMaterial');
   assert.ok(Q.mesh.material.vertexColors && Q.mesh.material.transparent && !Q.mesh.material.depthWrite);
-  assert.equal(Q.mesh.geometry.index.count, 18, 'three quads, one draw');
+  assert.equal(Q.mesh.geometry.index.count, 24, 'three quads and the ball\'s (perf pass 7), one draw');
   // the atlas: the three alpha maps, each region's border clear (no bleed between them)
   const A = Q.mesh.material.map.image;
   assert.equal(A.width, SHADOW_ATLAS.size);

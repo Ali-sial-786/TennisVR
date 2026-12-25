@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { ROOF, STAND_TOP, roofY } from './layout.js';
 import { SIDES } from './sunlight.js';
 import { SUN_DIR } from './layout.js';
-import { REGION, uvSub } from './branding.js';
+import { REGION, uvRect, uvSub } from './branding.js';
 import { makeRng } from './textures.js';
 
 export const CROWNS = Object.freeze(['hard', 'clay', 'grass']);
@@ -39,7 +39,7 @@ function clump(b, x, y, z, r, ry, yaw, col, rng, o = {}) {
   const lit = o.lit ?? 1;
   const at = (nx, ny, nz, k) => [x + (nx * co + nz * si) * r * k, y + ny * ry * k, z + (-nx * si + nz * co) * r * k, nx * co + nz * si, ny, -nx * si + nz * co];
   // (dark below, the crown in the light, the bulges lighter than the hollows)
-  const tone = (ny, k) => 0.7 * lit * (0.36 + 0.8 * THREE.MathUtils.smoothstep(ny, -0.75, 0.8)) * (0.78 + 1.5 * (k - 0.86));
+  const tone = (ny, k) => 0.7 * lit * (0.22 + 0.96 * THREE.MathUtils.smoothstep(ny, -0.7, 0.85)) * (0.78 + 1.5 * (k - 0.86));
   // ... and the sun on the side it comes from: a third darker away from it, two thirds lighter and yellower toward it
   const sunny = (n) => THREE.MathUtils.smoothstep(n[3] * SUN_DIR.x + n[4] * SUN_DIR.y + n[5] * SUN_DIR.z, -0.35, 0.95);
   const leaf = (n, t) => {
@@ -63,27 +63,41 @@ function clump(b, x, y, z, r, ry, yaw, col, rng, o = {}) {
       b.idx.push(a, a + 1, a + NU + 1);
       if (j < NV - 2) b.idx.push(a, a + NU + 1, a + NU);
     }
-  // the sprays round its outline: a ragged edge of small tufts, wide and narrow, most hardly out of the crown and one
-  // here and there by a tenth of it (evenly tall they were saw teeth) (one strip: a foot between each two)
+  // the leaves round its outline (blind audit 11: "green boulders with hard edges"; they were saw teeth): small
+  // bunches, each a diamond of leaves turned its own way, half in and half out of the crown, a few hanging clear
+  // of it, close together at the top where the sky is behind them
   const n = o.sprays ? 2 * o.sprays : 0;
   if (!n) return;
   const f0 = -0.55 + 0.2 * rng();
-  const df = (Math.PI + 1.0) / n;
-  const foot = b.vertexCount;
-  const [u0, v1] = [0.05 + 0.2 * rng(), 0.1 + 0.3 * rng()];
-  const put = (f, k, u, v, z) => {
-    const s = Math.sin(f);
-    const t = tone(s, 0.93) * (0.86 + 0.2 * rng());
-    const p = at(Math.cos(f), s, z, k);
-    const uv = uvSub(REGION.leaves, u, v, 1, 1);
-    b._push(...p, ...leaf(p, t), uv[0], uv[3], o.sun ?? 1, null);
-  };
-  for (let q = 0; q <= n; q++) put(f0 + df * (q + (q > 0 && q < n ? (rng() - 0.5) * 0.9 : 0)), 0.9 + 0.05 * rng(), u0 + 0.6 * tri(q * 0.25), v1 + 0.45, 0.16);
-  for (let q = 0; q < n; q++) {
-    put(f0 + df * (q + 0.5 + (rng() - 0.5) * 1.1), 0.965 + 0.05 * rng() + 0.12 * rng() * rng(), u0 + 0.6 * tri(q * 0.25 + 0.12), v1, 0.1);
-    b.idx.push(foot + q + 1, foot + q, foot + n + 1 + q);
+  for (let q = 0; q < 8 * n + 3; q++) rng(); // (the draws the saw teeth took: every tree after this one stays where it was)
+  const lr = makeRng(Math.floor(1e4 * f0 * f0) + n + Math.floor(Math.abs(x * 97 + z * 31)));
+  const m = Math.round(n * 0.86);
+  for (let q = 0; q < m; q++) {
+    const f = -0.42 + (Math.PI + 0.84) * ((q + 0.15 + 0.7 * lr()) / m);
+    const loose = lr() < 0.13;
+    const size = (loose ? 0.09 : 0.13 + 0.11 * lr() * lr()) * (0.8 + 0.5 * lr());
+    const d = loose ? 1.01 + 0.05 * lr() : 0.93 + 0.07 * lr();
+    const [cx, cy] = [Math.cos(f) * d, Math.sin(f) * d];
+    const turn = f + Math.PI / 2 + (lr() - 0.5) * 1.6;
+    const [ux, uy] = [Math.cos(turn) * size * 1.25, Math.sin(turn) * size * 1.25];
+    const t = tone(Math.sin(f), 0.9 + 0.12 * lr()) * (0.8 + 0.35 * lr());
+    const [u0, v0] = [0.06 + 0.7 * lr(), 0.08 + 0.6 * lr()];
+    const foot = b.vertexCount;
+    for (const [px, py, u, v] of [[-ux, -uy, 0, 0], [uy * 0.62, -ux * 0.62, 0.1, 0], [ux, uy, 0.1, 0.22], [-uy * 0.62, ux * 0.62, 0, 0.22]]) {
+      const p = at(cx + px, cy + py, 0.1 + 0.05 * (q % 3), 1);
+      const l = Math.hypot(cx, cy);
+      p[3] = (cx / l) * co * 0.8 + 0.6 * si;
+      p[4] = (cy / l) * 0.8;
+      p[5] = -(cx / l) * si * 0.8 + 0.6 * co;
+      const uv = uvSub(REGION.leaves, u0 + u, v0 + v, 1, 1);
+      b._push(...p, ...leaf(p, t), uv[0], uv[3], o.sun ?? 1, null);
+    }
+    b.idx.push(foot, foot + 1, foot + 2, foot, foot + 2, foot + 3);
   }
 }
+// (blind audit 11) the way a tree turns the half of it that is built, and the ragged edge round it: to you, about your
+// baseline, not square to its stand (beside you, you saw the smooth side of it)
+const toYou = (p) => Math.atan2(-p.x, 11 - p.z);
 // a broad tree: a core and four or five clumps about it, lower ones forward; `small`: three, for those behind
 function tree(b, p, yaw, r, col, rng, haze = 0, small = false) {
   const c = mix(col, 0xb9cbd8, haze);
@@ -105,11 +119,12 @@ function tree(b, p, yaw, r, col, rng, haze = 0, small = false) {
 }
 // a cypress: a tall narrow flame
 // (three clumps up a stem, each narrower)
-function cypress(b, p, yaw, h, col, rng) {
+function cypress(b, p, yaw, h, col, rng, far = false) {
   const c = C(col);
   if (b.lod === 'low') return clump(b, p.x, p.y + h * 0.42, p.z, h * 0.15, h * 0.58, yaw, c, rng);
-  clump(b, p.x, p.y + h * 0.3, p.z, h * 0.15, h * 0.42, yaw, c, rng, { nu: 6, sprays: 3, lit: 0.9 });
-  clump(b, p.x + (rng() - 0.5) * 0.04 * h, p.y + h * 0.55, p.z, h * 0.12, h * 0.38, yaw, c, rng, { nu: 6, sprays: 5 });
+  if (far) return clump(b, p.x, p.y + h * 0.42, p.z, h * 0.15, h * 0.58, yaw, c, rng, { nu: 5, sprays: 1 }); // (150 m off: some 60 pixels high)
+  clump(b, p.x, p.y + h * 0.3, p.z, h * 0.15, h * 0.42, yaw, c, rng, { nu: 6, sprays: 5, lit: 0.9 });
+  clump(b, p.x + (rng() - 0.5) * 0.04 * h, p.y + h * 0.55, p.z, h * 0.12, h * 0.38, yaw, c, rng, { nu: 6, sprays: 7 });
 }
 
 // a prism with a pitched roof: a house, a turret (its front along +z of yaw, its two sides, the roof)
@@ -138,8 +153,8 @@ const SMOG = 0x89a4c5; // (the town's own air: a tone under the sky, so a ball i
 const CITY = [
   // r, how many, haze, heights, widths
   { r0: 184, r1: 197, n: 30, haze: 0.86, h: [50, 82], w: [6, 15], far: true },
-  { r0: 158, r1: 172, n: 17, haze: 0.62, h: [40, 64], w: [6, 13] },
-  { r0: 122, r1: 142, n: 13, haze: 0.24, h: [28, 50], w: [6, 12] },
+  { r0: 158, r1: 172, n: 17, haze: 0.55, h: [40, 64], w: [6, 13] },
+  { r0: 122, r1: 142, n: 13, haze: 0.13, h: [28, 50], w: [6, 12] },
 ];
 const FRONTS = [0x7f9fbe, 0xc2a88a, 0xb4b3ab, 0xa8796a, 0x56718c, 0xd0c4ae, 0x8d8a86, 0x6f8f9c]; // (glass, sandstone, concrete, brick, dark glass, limestone, slate, green glass)
 const FRONT_KIND = [0, 1, 2, 1, 0, 3, 2, 0];
@@ -165,7 +180,7 @@ function towers(b) {
       let q = Math.floor(rng() * FRONTS.length);
       if (q === last) q = (q + 3) % FRONTS.length; // (no twins side by side)
       last = q;
-      const kind = FRONT_KIND[q];
+      const kind = far ? 0 : FRONT_KIND[q]; // (far off no window is a dark hole any more: the glass front's soft patches)
       const base = C(FRONTS[q], 0.46 + 0.2 * rng()); // (darker than the sky and the ball)
       const front = mix(base, SMOG, haze);
       const sunny = mix(base.clone().multiplyScalar(1.34), SMOG, haze * 0.85).multiply(new THREE.Color(1.1, 1, 0.86)).multiplyScalar(0.65); // (no lighter than the sky: a lob crosses these)
@@ -285,7 +300,7 @@ function town(b) {
     const k = 0.1 + 0.1 * rng();
     const wall = mix([0xcdb994, 0xc9a97c, 0xb98f63, 0xd6c8ac][Math.floor(rng() * 4)], AIR, k).multiplyScalar(0.52); // (the ball is lighter)
     house(b, Math.sin(az) * r, y, -Math.cos(az) * r, w, w * 0.8, 3 + 3.5 * rng(), 1.6 + rng(), -az - 0.35 + rng() * 0.7, wall, mix([0x8a3a16, 0x7a3212, 0x964a20][Math.floor(rng() * 3)], AIR, k));
-    if (i % 3 === 0) cypress(b, V3(Math.sin(az + 0.035) * r, y - 1, -Math.cos(az + 0.035) * r), -az, 8 + 4 * rng(), mix(0x44603f, AIR, 0.35), rng);
+    if (i % 3 === 0) cypress(b, V3(Math.sin(az + 0.035) * r, y - 1, -Math.cos(az + 0.035) * r), -az, 8 + 4 * rng(), mix(0x44603f, AIR, 0.35), rng, true);
   }
   // the church, its bell tower
   const [x, z] = [Math.sin(-0.2) * 140, -Math.cos(-0.2) * 140];
@@ -404,7 +419,7 @@ function terrace(b, s, si, K) {
       const a = -e * 1.2 + (2.4 * e * (i + 0.2 + 0.6 * rng())) / back;
       const r = 2.6 + 2.6 * rng();
       const p = P(s, a, dB + 17 + 8 * rng(), STAND_TOP + 2.2 + r * 0.55 + rng() * 1.8);
-      if (!gap(a)) tree(b, p, yaw, r, [0x7f9c5a, 0x64874c, 0x55784a][Math.floor(rng() * 3)], rng, 0.2, true);
+      if (!gap(a)) tree(b, p, toYou(p), r, [0x7f9c5a, 0x64874c, 0x55784a][Math.floor(rng() * 3)], rng, 0.2, true);
     }
   }
   for (let i = 0; i < trees; i++) {
@@ -414,9 +429,9 @@ function terrace(b, s, si, K) {
     const open = gap(a);
     const r = open ? 3.4 + 0.6 * rng() : i % 3 === 1 ? 2.1 + 0.8 * rng() : 3.2 + 1.9 * rng();
     const p = P(s, a, d, STAND_TOP + (open ? 3.7 + 0.6 * rng() : 1.7 + r * 0.45 + rng() * 1.3));
-    if (i % 4 === 2 && !open) cypress(b, V3(p.x, STAND_TOP - 1, p.z), yaw, 10.5 + 3 * rng(), 0x3f6a3a, rng);
+    if (i % 4 === 2 && !open) cypress(b, V3(p.x, STAND_TOP - 1, p.z), toYou(p), 10.5 + 3 * rng(), 0x3f6a3a, rng);
     // (a lob is seen against the far ones, which stay dark; those at the side are in the light)
-    else tree(b, p, yaw, r, C([0x6f9a48, 0x5d8a42, 0x82a04e, 0x4f7d3e][Math.floor(rng() * 4)], far ? 1 : 1.55), rng);
+    else tree(b, p, toYou(p), r, C([0x6f9a48, 0x5d8a42, 0x82a04e, 0x4f7d3e][Math.floor(rng() * 4)], far ? 1 : 1.55), rng);
   }
 }
 
@@ -450,7 +465,18 @@ function awning(b, s, K) {
     const [yC0, yC1] = [yAt(K, s, aC0, dC), yAt(K, s, aC1, dC)];
     const [yB0, yB1] = [yAt(K, s, aB0, dB) + ROOF.thick, yAt(K, s, aB1, dB) + ROOF.thick];
     // the back: a rendered wall, an arch in every other bay
-    b.quad(P(s, aB0, dB, STAND_TOP), P(s, aB1, dB, STAND_TOP), P(s, aB1, dB, yB1), P(s, aB0, dB, yB0), C(0x9c8a6c, 0.92), C(0x84745a, 0.9), { sun: K.BOUNCE.concourse });
+    // (blind audit 11: "bare beige wall": dressed stone in courses, a darker plinth, the light of the court fading up it
+    // into the shade under the cloth, each bay weathered a little differently)
+    const age = (i) => 0.9 + 0.13 * Math.sin(i * 1.7) * Math.sin(i * 0.61 + 1);
+    const wall = (y0, y1, hex, k0, k1, rows, o) =>
+      b.quad(P(s, aB0, dB, STAND_TOP + y0), P(s, aB1, dB, STAND_TOP + y0), P(s, aB1, dB, STAND_TOP + y1), P(s, aB0, dB, STAND_TOP + y1), C(hex, k0 * age(k)), C(hex, k1 * age(k + 0.5)), { sun: K.BOUNCE.concourse, uvRect: uvSub(REGION.stone, (o % 4) / 8 + 0.005, 0.01, (o % 4) / 8 + (low ? 0.48 : 0.495), rows / 5) });
+    const yW = Math.min(yB0, yB1) - STAND_TOP - 0.3;
+    wall(0, 0.8, 0x857457, 0.62, 0.96, 2, k);
+    wall(0.8, 2.8, 0xa8967a, 1.14, 1.0, 5, k + 1);
+    const yM = Math.min(yW, 4.8);
+    wall(2.8, yM, 0x9c8a6c, 0.98, 0.74, (yM - 2.8) / 0.4, k + 2);
+    // (under the cloth and the vines: the deepest shade)
+    b.quad(P(s, aB0, dB, STAND_TOP + yM), P(s, aB1, dB, STAND_TOP + yM), P(s, aB1, dB, yB1), P(s, aB0, dB, yB0), C(0x9c8a6c, 0.68 * age(k)), C(0x7a6a50, 0.3), { sun: K.BOUNCE.concourse });
     // a string course and vines over the wall
     const band = (y, h, c) => b.quad(P(s, aB0, dB - 0.05, STAND_TOP + y), P(s, aB1, dB - 0.05, STAND_TOP + y), P(s, aB1, dB - 0.05, STAND_TOP + y + h), P(s, aB0, dB - 0.05, STAND_TOP + y + h), c, null, { sun: K.BOUNCE.concourse });
     if (!low) {
@@ -459,7 +485,17 @@ function awning(b, s, K) {
       b.quad(P(s, aB0, dB - 0.06, yB0 - vine(k)), P(s, aB1, dB - 0.06, yB1 - vine(k + 1)), P(s, aB1, dB - 0.06, yB1), P(s, aB0, dB - 0.06, yB0), C(0x46702f, 0.8), C(0x2f5222, 0.8), { sun: 0.75, uvRect: uvSub(REGION.leaves, 0.02, 0.4, 0.5, 0.95) });
     }
     const mid = (aB0 + aB1) / 2;
+    if (!low && k % 4 === 1) {
+      // the event's emblem on a painted board, a real wall's one thing to look at
+      const e2 = (h, d) => [P(s, mid - h, dB - d, STAND_TOP + 1.78 - h), P(s, mid + h, dB - d, STAND_TOP + 1.78 - h), P(s, mid + h, dB - d, STAND_TOP + 1.78 + h), P(s, mid - h, dB - d, STAND_TOP + 1.78 + h)];
+      b.quad(...e2(0.74, 0.04), C(0xd6c7a6, 0.95), C(0xb5a582, 0.8), { sun: K.BOUNCE.concourse });
+      b.quad(...e2(0.66, 0.05), C(0xcfd3c8, 0.8), C(0xa9ada2, 0.7), { sun: K.BOUNCE.concourse, uvRect: uvRect(REGION.emblem, 3) });
+    }
     if (!low && k % 2 === 0) {
+      // (the arch's dressed surround, light against the wall, dark in its own thickness)
+      const g = (a, y, a2, y2) => b.quad(P(s, mid - a, dB - 0.03, STAND_TOP + y), P(s, mid + a, dB - 0.03, STAND_TOP + y), P(s, mid + a2, dB - 0.03, STAND_TOP + y2), P(s, mid - a2, dB - 0.03, STAND_TOP + y2), C(0xd8c8a6, 0.74), C(0xd8c8a6, 0.95), { sun: K.BOUNCE.concourse });
+      g(1.02, 0, 1.02, 1.8);
+      g(1.02, 1.8, 0.62, 2.7);
       const q = (a0, a1, y0, y1, h0, h1) => b.quad(P(s, mid + a0, dB - 0.04, STAND_TOP + y0), P(s, mid + a1, dB - 0.04, STAND_TOP + y0), P(s, mid + h1, dB - 0.04, STAND_TOP + y1), P(s, mid + h0, dB - 0.04, STAND_TOP + y1), C(0x54412a), C(0x35281b), { sun: 2.02 });
       q(-0.8, 0.8, 0.02, 1.7, -0.8, 0.8);
       q(-0.8, 0.8, 1.7, 2.2, -0.58, 0.58);
@@ -591,7 +627,7 @@ function pavilion(b, s, si, K) {
     const d = dB + 7 + 9 * rng();
     const r = (i % 3 === 1 ? 2.8 : 4.4) + 2.4 * rng();
     const p = P(s, a, d, yAt(K, s, a, dB) + 1.2 + rng() * 3.2);
-    tree(b, p, yaw, r, [0x4f7d3c, 0x5c8a45, 0x436c38, 0x6b8f46][Math.floor(rng() * 4)], rng, i % 3 === 2 ? 0.26 : 0.05, i % 3 === 2);
+    tree(b, p, toYou(p), r, [0x4f7d3c, 0x5c8a45, 0x436c38, 0x6b8f46][Math.floor(rng() * 4)], rng, i % 3 === 2 ? 0.26 : 0.05, i % 3 === 2);
   }
 }
 

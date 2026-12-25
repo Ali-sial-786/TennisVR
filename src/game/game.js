@@ -64,7 +64,7 @@ import { diag } from './diag.js';
 import { hitGrade } from './hitGrade.js';
 import { Coach, COACH } from './coach.js';
 import { Drill, DRILL, drillAssistCfg } from './drill.js';
-import { EASY_OPPONENT, ASSISTED_OPPONENT, FEEDING } from '../ai/profiles.js';
+import { EASY_OPPONENT, ASSISTED_OPPONENT, LIGHT_OPPONENT, OPENING, FEEDING } from '../ai/profiles.js';
 
 // (closing pass) the CPU's early start to its serve (_earlyServe): s before the pause after a point ends,
 // and the latest it waits for its own reaction to finish
@@ -184,7 +184,7 @@ const _acc = new THREE.Vector3();
 const _rv = new THREE.Vector3();
 const _spinOut = { topspin: 0, sidespin: 0, gyro: 0 };
 const _sweepOpts = {};
-const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, bunt: false, own: 0, ownErrs: false, opponentX: NaN, opponentZ: NaN };
+const _aimIn = { from: null, velocity: null, spin: null, head: new THREE.Vector3(), clean: false, serve: null, volley: false, inSpeed: 0, look: null, spread: 0, bunt: false, own: 0, ownErrs: false, opponentX: NaN, opponentZ: NaN };
 const _serveInfo = { server: NEAR, serveSide: 'deuce', second: false };
 const VOLLEY_Z = COURT.serviceLine + 1.5; // a contact before the bounce this close to the net is a volley (the Play style's volley)
 const _assistOut = makeAssistOut();
@@ -496,7 +496,9 @@ export class TennisGame {
     const on = this.nearIsHuman && this.difficulty === 'rookie' && this.mode !== 'rally' && this.mode !== 'drill' && !!(this.assistCfg && this.assistCfg.feed);
     this.far.setFeeding?.(on, on && this.assist === 'easy', FEEDING.ease[this.assist], this.assist !== 'easy', this.assist === 'light' ? FEEDING.steady : 1); // Easy: its serve slower, into your comfortable zone
     // (closing pass) Club and up against a person on Easy: a better player's execution (profiles.js EASY_OPPONENT)
-    const ladder = this.assist === 'easy' ? EASY_OPPONENT : this.assist === 'full' ? ASSISTED_OPPONENT : null; // (9 of 10 pass: Assisted has its own)
+    const ladder = this.assist === 'easy' ? EASY_OPPONENT : this.assist === 'full' ? ASSISTED_OPPONENT : this.assist === 'light' ? LIGHT_OPPONENT : null; // (9 of 10 pass: Assisted has its own; and Light)
+    const opening = this.nearIsHuman && this.mode === 'match' ? OPENING[this.assist] : null;
+    this.far.setOpening?.((opening && opening[this.difficulty]) || null); // (a rally's first shots: profiles.js OPENING)
     this.far.setVsEasy?.(this.nearIsHuman && ladder && this.mode === 'match' ? ladder[this.difficulty] || null : null);
     // (9 of 10 pass) Simulation with Serve help: the Beginner's serve is Light's too
     this.far.setSoftServe?.(this.nearIsHuman && this.difficulty === 'rookie' && this.mode === 'match' && this.assist === 'off' && this.serveHelp);
@@ -514,7 +516,7 @@ export class TennisGame {
   // (feel pass) The coach's relief for a losing player: which points count (coach.js relief), in an ordinary match only.
   _reliefStep() {
     const T = this.mode === 'match' && !this.opts.tournament ? COACH.relief[this.assist] : null;
-    this.coach.reliefStep((T && T[this.difficulty]) || null, this.difficulty !== 'rookie' && this.assist === 'easy');
+    this.coach.reliefStep((T && T[this.difficulty]) || null, this.difficulty !== 'rookie' && this.assist === 'easy', this.difficulty !== 'rookie' && this.assist !== 'easy');
     this.coach.stepStep(!!T && this.assist === 'easy' && this.difficulty === 'rookie');
     this._applyRelief();
   }
@@ -675,6 +677,7 @@ export class TennisGame {
     this.coach.matchStart();
     this._edgeTold = false;
     this._ownDoubles = 0; // (your double faults this match: SERVE_OFFER)
+    this._wonPts = this._allPts = 0; // (your points and all of them this match: coach.js afterLoss)
     this._edgeHit = false;
     this._missKind = '';
     this._emit({ type: 'restart', mode: this.mode });
@@ -1327,6 +1330,7 @@ export class TennisGame {
       this._edgeHit = edge;
       // (audit pass) a good contact on Easy keeps some of your own direction and spin (assist.js OWN_SHOT); a drill is all aim
       ai.own = easy && a && a.zone && !ai.bunt && this.mode !== 'drill' ? ownShare(a.snap, ai.head.length()) : 0;
+      ai.spread = easy && this.coachActive && this.mode === 'match' ? this.coach.tight : 0; // (your aim spreads over ~25 degrees of heading once contact is steady: assist.js EASY_SPREAD)
       ai.ownErrs = edge || (this.difficulty !== 'rookie' && this.mode !== 'drill'); // (the Beginner's matches: none, but with the coach's edge)
       assisted = assistShot(this.mode === 'drill' ? drillAssistCfg(cfg) : edge ? this.coach.aimCfg(easyVs(cfg, this.playLevel)) : this.mode === 'match' ? (this.assist === 'light' && this.coachActive ? this.coach.aimLight(cfg) : easyVs(cfg, this.playLevel)) : cfg, ai, _assistOut);
       vel = assisted.velocity;
@@ -2152,6 +2156,9 @@ export class TennisGame {
       this._edgeHit = false;
       if (this._ownRally && this.coachActive) this.coach.noteIn(winner === NEAR);
       this._ownRally = false;
+      this._allPts++;
+      if (humanWon) this._wonPts++;
+      let offered = false;
       if (this.coachActive) {
         const e0 = this.coach.edge;
         this.coach.notePoint(humanWon, this._edgeOk);
@@ -2176,9 +2183,18 @@ export class TennisGame {
           if (sug && sug.difficulty && this.opts.tournament) sug = sug.dir === 'up' && this.opts.nextEvent ? { ...sug, key: `After this one, the ${this.opts.nextEvent}`, event: this.opts.nextEvent } : null;
           if (sug) {
             diag.count('coach.suggest');
+            offered = over;
             this._coachSuggest = sug;
             this._emit({ type: 'call', text: `${sug.sub}: ${sug.key}`, sub: sug.sub, tone: 'info', seconds: 6, prompt: true, coach: over ? { ...sug, matchOver: true } : sug }); // (match point: a line on the end screen, presenter.js)
           }
+        }
+      }
+      // a match lost heavily: a line on its end card (coach.js afterLoss: a level down, or more help)
+      if (decided && !offered && this.nearIsHuman && decided.winner === FAR && !this.opts.tournament && this.coachOn) {
+        const sug = this.coach.afterLoss(this._wonPts, this._allPts, this.difficulty, this.assist);
+        if (sug) {
+          diag.count('coach.lossOffer');
+          this._emit({ type: 'call', text: `${sug.sub}: ${sug.key}`, sub: sug.sub, tone: 'info', seconds: 6, prompt: true, coach: { ...sug, matchOver: true } });
         }
       }
       if (breakPoint) excitement += 0.12;

@@ -13,6 +13,15 @@
 // (9 of 10 pass) Half of a novice's hits were "fetched" then: half of the first match sounded wrong. Between ~0.42 m and
 // `fetched` m a hit is 'near' now: the clean hit's own sound without its crack and with half its body, the hand's
 // ordinary tap; the dull one is for the ball Easy really had to fetch (a fifth of a novice's).
+// What you hear in between (audio.js) is gradual: the clean pop's brightness gives way to the duller strings from
+// `soften` m, wholly at `softened`, and the level falls with it, by `db` there; a fetched ball is plainly the quieter, duller one.
+export const SOFTEN = Object.freeze({ soften: 0.3, softened: 0.66, db: -3.5 });
+export function soften(e) {
+  const a = e && e.human ? e.assist : null;
+  if (!a || !(a.snap > SOFTEN.soften) || a.converted) return 0;
+  return Math.min(1, (a.snap - SOFTEN.soften) / (SOFTEN.softened - SOFTEN.soften));
+}
+
 export const REACH = Object.freeze({ from: 0.2, to: 0.5, dull: 0.8, fetched: 0.62 }); // (audit pass: was 0.3 .. 0.7, dull from 0.5: a ball fetched 0.45 m sounded clean; now the duller sound starts at ~0.42 m)
 
 // 0 (met by the strings) .. 1 (fetched from REACH.to m away or more); 0 off Easy.

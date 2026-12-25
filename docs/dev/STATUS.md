@@ -3223,3 +3223,20 @@ Blinks a point, novice on Easy v Club / Pro / Legend 0.71 / 0.78 / 0.97 -> 0.52 
 
 **Still open**: on Assisted a novice finds Pro no harder than Club (both 44 %); on Simulation the Beginner still aces the novice on 43 %
 (47): he loses there because his strokes miss, which serve help cannot mend.
+
+## Blind audit 11: the look (venue and characters)
+
+- **Spectators** (`crowd.js`): near figure 536 triangles, everyone else 100 (sides, behind), 32 (far end): shoulders, upper arms and
+  forearms posed by one IK in the shader (`NEAR_RIG`); hands meet before the chest; leans and weight shifts at each person's own times.
+  Faces fade to two soft dots, then to nothing (`FACE_GLSL`, shared with the officials; called once a pixel). Sunglasses about 1 in 20.
+- **Performance tier**: `crowd-front` (`FRONT`: six rows, 14 m) draws the full figure, +20k triangles, +1 draw, no program (its own `uLite`).
+- **Walls**: a second fold frequency and slack in the curtains, court bounce at their foot; stone courses on clay's wall
+  (`REGION.stone`); roof underside in shaded cells; a photographers' hatch and a service door in the right wall (`addWallOpenings`).
+  No lamp line and dim rooms behind the baselines: a ball 8 m up is seen against them.
+- **Trees**: bunches of leaves round every outline, and trees turned so that this outline faces where you play (`toYou`); darker undersides;
+  the nearest towers' windows darker. Crown limit 11,500 triangles (`test/polishVenue.test.js`).
+- **Light**: `DAY_SHADE` (court.js) moves a share of the sun's flat light to the sky by day: shade lighter and cooler, sunlit court unchanged;
+  `SPARKLE` in the court's gloss lobe; gloss on the net tape; `RIM.gain` 0.8.
+- **Faces** (`headMesh.js`): mouth painted to its corners, harder nose shade, a catchlight quad in each eye, no peak shade on dark skin,
+  long hair ending in locks. Officials: a glint, ringed iris, jaws no longer lit from the court alone (`figures.js`).
+- **Ground close up**: the mowing stripes fade over 12 cm and wander (`MOWN`); the dust on the lines is smooth, the grain only thins it.

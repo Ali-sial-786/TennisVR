@@ -19,6 +19,7 @@
 // stays the brightest small thing in view). Day's values are the constants
 // above: nothing changes.
 import * as THREE from 'three';
+import { still } from '../app/stillObjects.js';
 import { BALL } from '../core/constants.js';
 import { makeCanvas, makeRng, canvasTexture } from './textures.js';
 import { SUN_DIR } from './layout.js';
@@ -285,9 +286,12 @@ export class BallView {
     this.streak.renderOrder = 4;
     this.streak.name = 'ball-streak';
     this.group.add(this.streak);
+    still(this.group, this.streak); // (perf pass 7: the ribbon's ends are uniforms)
 
+    this.quads = null; // (joinShadows)
     this.prev = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
+    this._fast = 0; // frames in a row the ball has moved fast (the streak)
     this.hasPrev = false;
     this.maxSpinStep = 0.9; // rad per frame: above this the seam would strobe
     this.groundY = 0;
@@ -324,6 +328,15 @@ export class BallView {
     this.setGlow(this._glow[0], this._glow[1]);
   }
 
+  // (perf pass 7) The ball's shadow drawn with the players' (playerShadow.js ShadowQuads): one draw per eye less in
+  // every frame with a ball. Its mesh stays as where the shadow is placed.
+  joinShadows(quads) {
+    this.quads = quads;
+    this.group.remove(this.shadow);
+    this.shadow.material.map.dispose(); // (never uploaded)
+    this.shadow.geometry.dispose();
+  }
+
   // position: Vector3 (world); spin: angular velocity Vector3 (rad/s, world);
   // dt: frame time (s); visible: boolean.
   update(position, spin, dt, visible = true) {
@@ -332,6 +345,8 @@ export class BallView {
     if (!show) {
       this.streak.visible = false;
       this.hasPrev = false;
+      this._fast = 0;
+      if (this.quads) this.quads.setBall(this.shadow);
       return;
     }
     this.mesh.position.copy(position);
@@ -354,6 +369,7 @@ export class BallView {
     // velocity from motion (smoothed); a jump means a new ball / reset
     if (this.hasPrev && dt > 0) {
       _vel.subVectors(position, this.prev).divideScalar(dt);
+      this._fast = _vel.lengthSq() > 10 * 10 ? this._fast + 1 : 0;
       if (_vel.lengthSq() > 120 * 120) this.velocity.set(0, 0, 0);
       else this.velocity.lerp(_vel, 0.6);
     } else this.velocity.set(0, 0, 0);
@@ -381,10 +397,12 @@ export class BallView {
       }
     }
 
-    // streak only for fast balls (> ~15 m/s), short and faint
+    if (this.quads) this.quads.setBall(this.shadow);
+
+    // streak only for fast balls (> ~15 m/s), short and faint; (perf pass 7) not for one step of a ball put into a hand
     const speed = this.velocity.length();
     const k = THREE.MathUtils.smoothstep(speed, 15, 32);
-    if (k > 0.001) {
+    if (k > 0.001 && this._fast > 1) {
       this.streak.visible = true;
       const len = Math.min(0.9, speed * 0.018);
       this.streakUniforms.uHead.value.copy(position);

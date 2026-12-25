@@ -353,8 +353,9 @@ test('frame hit: slow, nearly spinless, harsh; separating input is returned unch
 });
 
 test('swingScale scales the racket speed', () => {
-  const a = resolveImpact({ ballVelocity: ZERO, racketPointVelocity: V(0, 0, 30), contact: faceContact(0, YC) });
-  const b = resolveImpact({ ballVelocity: ZERO, racketPointVelocity: V(0, 0, 30), contact: faceContact(0, YC), swingScale: 0.8 });
+  // (20 m/s, was 30: exact proportion holds where the string bed's bounce does not depend on the speed, RACKET.corStringFade)
+  const a = resolveImpact({ ballVelocity: ZERO, racketPointVelocity: V(0, 0, 20), contact: faceContact(0, YC) });
+  const b = resolveImpact({ ballVelocity: ZERO, racketPointVelocity: V(0, 0, 20), contact: faceContact(0, YC), swingScale: 0.8 });
   near(b.exitSpeed / a.exitSpeed, 0.8, 1e-9);
 });
 

@@ -14,7 +14,7 @@
 // Headset tuning: ?fbscale=1.2 (framebuffer scale, 0.5-1.5), ?hz=90 (target
 // refresh rate if the headset offers it: 72 / 80 / 90 / 120), ?foveation=1,
 // ?quality=low|high (venue detail), ?viewscale=0.8 (the drawn share of the
-// eye buffer, 0.5-1), ?light=0|1|2 (the light path, src/app/lightPath.js).
+// eye buffer, 0.5-1), ?light=0|1|2|3 (the light path, src/app/lightPath.js).
 // Each one pins that value over the graphics tier.
 //
 // Graphics (settings.graphics, tiers in src/app/perfGovernor.js): 'auto'
@@ -90,6 +90,7 @@ import { VRMenu } from './ui/vrMenu.js';
 import { PauseMenu, COACH_RESET_NOTE, NEW_PLAYER_NOTE, AIM_REDUCED } from './ui/pauseMenu.js';
 import { scoreStatus } from './ui/scoreCall.js';
 import { SessionMode, keepsBests } from './app/sessionChoices.js';
+import { MotionAsk } from './ui/motionAsk.js';
 import { OkButton, swallowMenuPress } from './app/okButton.js';
 import { Warmup, WARMUP_STORAGE, lessonFor, lessonSeen, lessonDue, markLessonSeen } from './ui/tutorial.js';
 import { buildReport, graphicsText } from './ui/sessionReport.js';
@@ -141,6 +142,7 @@ import {
   VIEW_SCALE,
 } from './app/perfGovernor.js';
 import { LightPath } from './app/lightPath.js';
+import { still, restHidden } from './app/stillObjects.js';
 import { pickDetail } from './app/farDetail.js';
 import { AI_TUNING } from './ai/aiPlayer.js';
 
@@ -289,11 +291,15 @@ menu.renderer = renderer; // a hover change uploads only the rows whose look cha
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
+presenter.ballView.joinShadows(presenter.shadows); // (perf pass 7: one draw for every shadow on the court)
 const lightPath = new LightPath({ presenter: () => presenter, world: () => world, tuning: AI_TUNING }); // (perf pass 3)
 // a new personal best at a round's end (src/game/drill.js): kept only from a real headset session (not the robot, not ?fakexr)
 presenter.onDrillBest = (best) => {
   if (keepsBests(mode, renderer.xr.isPresenting)) saveJSON(DRILL_BEST_KEY, best);
 };
+still(scene, presenter.scoreboard.mesh, presenter.speedBoard.mesh); // (perf pass 7)
+restHidden(presenter.nearBody.group);
+restHidden(menu.object3D);
 presenter.renderer = renderer; // the line-call replay renders its view into its own small target
 presenter.speedBoard.renderer = renderer; // (in bands too: src/ui/speedBoard.js)
 presenter.scoreboard.renderer = renderer; // a repaint goes up in bands, between points (src/ui/scoreboard.js)
@@ -489,10 +495,6 @@ const warmup = new Warmup({
     setStance(st) {
       changeSetting('stance', st);
     },
-    // (9 of 10 pass) the same card's comfort question: Auto-move by blinks only, never a glide
-    setBlinkOnly(on) {
-      changeSetting('autoMove', on ? 'blinkOnly' : 'autoBlink');
-    },
     finish: (reason) => onWarmupEnd(reason),
     // (polish pass 2) the lesson's end card: a first session's player who looks comfortable may start
     // against the Club opponent instead (this session only: sessionMode); never in a tournament or off Easy
@@ -505,7 +507,17 @@ const warmup = new Warmup({
   },
 });
 scene.add(warmup.object3D);
+restHidden(warmup.object3D);
 const _wf = { game: null, head: null, rigYaw: 0, spawning: false, trigger: false, triggerHand: null, aPressed: false, eye: 0, camera };
+// "Easily motion-sick?", once ever, after the first point Auto-move carried you in (src/ui/motionAsk.js)
+const motionAsk = new MotionAsk({
+  callout: presenter.callout,
+  answer: () => changeSetting('autoMove', 'blinkOnly'),
+  asked: () => {
+    settings.motionAsked = true;
+    saveSettings(sessionMode.toStore());
+  },
+});
 const okButton = new OkButton(); // (round 8) the trigger as the OK of every waiting card; Easy's challenge held
 
 // The ready step (round 8, src/ui/tutorial.js): asked at the start of a
@@ -537,7 +549,7 @@ function startWarmup(opts = {}) {
   presenter.hintsEnabled = false; // the lesson teaches the serve
   const next = settings.mode === 'match' ? `your match against ${formatSetting('difficulty', settings.difficulty)}` : formatSetting('mode', settings.mode);
   const ready = opts.ready === undefined ? needsReady() : !!opts.ready;
-  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', askMotion: settings.autoMove === 'autoBlink' && (settings.assist === 'easy' || settings.assist === 'full'), firstSession: !!opts.first, ...(opts.lesson ? { lesson: opts.lesson } : {}) });
+  warmup.start({ hand: settings.hand, assist: settings.assist, turnMode: settings.turnMode, next, ready, blink: blinkStyle(), autoMove: settings.autoMove !== 'off', firstSession: !!opts.first, ...(opts.lesson ? { lesson: opts.lesson } : {}) });
 }
 
 // (round 8 integration) "Let's practise a few more first": the ball machine's
@@ -1149,6 +1161,7 @@ let xrLayer = null; // what three built for this session (readXrLayer), read at 
 let perfFrames = 0;
 let viewWaitFrom = -1; // the timestamp a smaller viewport was first wanted in a rally (VIEW_SCALE.maxWait)
 let lightWaitFrom = -1; // ... and the light path
+let trialVerdict = ''; // (perf pass 7) what the governor said of its trial step, so far
 let lastCpuMs = 0; // the last XR frame's own JS time (ms): what made the interval that follows it
 let perfNotice = false; // a step happened: tell the player once, between points
 
@@ -1196,6 +1209,7 @@ function prepareSession(session) {
   if (PERF_OVERRIDES.viewScale !== null) viewScale.set(PERF_OVERRIDES.viewScale);
   viewWaitFrom = -1;
   lightWaitFrom = -1;
+  trialVerdict = '';
   xrGov.canLight = PERF_OVERRIDES.light === null;
   lastCpuMs = 0;
   perfFrames = 0;
@@ -1382,6 +1396,14 @@ function xrPerfFrame(time) {
   applyViewScale(time, between);
   applyLight(time, between);
   if (xrGov.notPixels) sessionStats.notPixels = true;
+  if (xrGov.verdict !== trialVerdict) {
+    trialVerdict = xrGov.verdict; // (perf pass 7)
+    if (trialVerdict) console.info(`perf: the trial step was ${trialVerdict === 'kept' ? 'kept' : 'taken back'}`);
+    if (trialVerdict === 'kept') {
+      noticeStep();
+      storePerf();
+    }
+  }
   if (!xrLayer && renderer.xr.isPresenting) xrLayer = readXrLayer();
   if (++perfFrames % 2700 === 0) storePerf(); // about every 30 s
   // (round 8 integration: a notice, never over the ready step or the lesson; "once per device" is kept once it has been read)
@@ -1401,10 +1423,14 @@ function xrPerfFrame(time) {
   }
 }
 
+function noticeStep() {
+  if (!perfState.notified && !PERF_PINNED) perfNotice = true; // shown between points, the first time only
+}
+
 // A step (round 6): the refresh rate at once (the remedy: 72 Hz gives each
 // frame 13.9 ms instead of 11.1; the compositor switches it), the foveation
-// between points (xrPerfFrame); the framebuffer scale and the venue at the
-// next session.
+// between points (xrPerfFrame). (perf pass 7) What the tier's venue and eye buffer would save comes at once too, as
+// the light path's last level and a viewport scale (applyLight, applyViewScale); its MSAA at the next session.
 function onXrStep() {
   const t = currentXrTier();
   if (PERF_OVERRIDES.hz === null && t.hz < (requestedHz || 1000)) {
@@ -1416,7 +1442,8 @@ function onXrStep() {
   sessionStats.tier += `>${t.label.charAt(0)}`;
   sessionStats.change(t.label);
   console.info(`perf: ${t.id} (late frames ${Math.round(xrGov.lastStep.value * 100)} %)`);
-  if (!perfState.notified && !PERF_PINNED) perfNotice = true; // shown between points, the first time only
+  // (perf pass 7: a step on trial, or one taken back, says nothing: xrPerfFrame does once it is kept)
+  if (!xrGov.onTrial && xrGov.verdict !== 'back') noticeStep();
   storePerf();
 }
 
@@ -1802,8 +1829,10 @@ function xrFrame(dt, frame, refSpace) {
     // (round 8, src/app/okButton.js) The trigger is the OK of every card that
     // waits for you; on Easy a challenge takes A / X held.
     const rv = game.review;
+    const aDown = !!((L && L.pressed.a) || (R && R.pressed.a));
+    const answered = motionAsk.update(dt, !settings.motionAsked && settings.mode === 'match' && (settings.autoMove === 'autoBlink' || settings.autoMove === 'auto'), xrShell.autoMoving && !xrShell.blinked, game.state, aDown);
     const k = okButton.update(dt, {
-      aPressed: !!((L && L.pressed.a) || (R && R.pressed.a)),
+      aPressed: aDown && !answered,
       aDown: !!((L && L.buttons.a) || (R && R.buttons.a)),
       trigger: !!((L && L.pressed.trigger) || (R && R.pressed.trigger)),
       // (round 8 integration) the OK acts only on a card that is drawn now (not one waiting behind a room note)

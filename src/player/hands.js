@@ -87,6 +87,7 @@ import { BALL } from '../core/constants.js';
 import { RACKET } from '../racket/racketSpec.js';
 import { paintEmblem } from '../world/branding.js';
 import { addCharShade } from '../character/charShade.js';
+import { NEAR_LIT_PARS, NEAR_LIT_SHADE, NEAR_LIT_OUT } from '../character/nearLit.js';
 
 // Palm normal in grip space: -X for the right hand, +X for the left.
 export const palmSign = (hand) => (hand === 'left' ? 1 : -1);
@@ -1706,20 +1707,40 @@ if (isArm) {
     if (vColor.a < 0.01) transformed = handM[3].xyz; // (folded away: it drew a line through the fading walls)
   } else vColor.a = clamp(vColor.a - (1.0 - armShort) * ${f3(FOREARM.short / FOREARM.fade)}, 0.0, 1.0);
 }`;
-const SKIN_LIGHT = `
+// The light is nearLit.js's (perf pass 7), and the skin's own: (final round: one skin, one light, as the bodies': the
+// sun reaches round the edge of the shade, reddened, and the court lights what faces it. Without them the
+// shaded side of the arm was half as bright as the hand)
+// vertex colour = paint weights: palm, nail, shade, and how solid the arm is; the band (texture rows below the white
+// skin texels) takes the band colour.
+// (Perf pass 7 also tried the fade as MSAA coverage, the hand opaque and drawn first: a stipple against the dark walls.)
+const HAND_FRAG = `
+uniform sampler2D map;
+uniform vec3 uHandSkin;
+uniform vec3 uHandPalm;
+uniform vec3 uHandNail;
+uniform vec3 uHandBand;
+varying vec4 vColor;
+varying vec2 vMapUv;
+${NEAR_LIT_PARS}
+void main() {
+  float a = vColor.a * vColor.a * (3.0 - 2.0 * vColor.a); // (no discard: what is under 1 % is folded away in the vertex shader)
+  vec3 color = texture2D(map, vMapUv).rgb * mix(uHandBand, mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g), step(0.9, vMapUv.y)) * vColor.b;
+  vec3 normal = normalize(vNormal);
+  ReflectedLight reflectedLight = nearLit(normal, color, 0.64, 0.0);
+  ${NEAR_LIT_SHADE}
 #if NUM_DIR_LIGHTS > 0
-{
   float nl = dot(normal, directionalLights[0].direction);
   float round = saturate((nl + 0.6) / 1.6) - saturate(nl);
-  reflectedLight.directDiffuse += round * vec3(1.0, 0.62, 0.48) * directionalLights[0].color * BRDF_Lambert(diffuseColor.rgb);
-}
+  reflectedLight.directDiffuse += round * vec3(1.0, 0.62, 0.48) * directionalLights[0].color * color * RECIPROCAL_PI;
 #endif
 #if NUM_HEMI_LIGHTS > 0
-{
-  float down = 0.5 - 0.5 * inverseTransformDirection(normal, viewMatrix).y;
-  reflectedLight.indirectDiffuse += (0.25 + 0.55 * down) * hemisphereLights[0].groundColor * vec3(1.25, 0.98, 0.9) * diffuseColor.rgb;
+  float down = 0.5 - 0.5 * dot(normal, hemisphereLights[0].direction);
+  reflectedLight.indirectDiffuse += (0.25 + 0.55 * down) * hemisphereLights[0].groundColor * vec3(1.25, 0.98, 0.9) * color;
+#endif
+  gl_FragColor = vec4(reflectedLight.directDiffuse + reflectedLight.directSpecular + reflectedLight.indirectDiffuse, a);
+  ${NEAR_LIT_OUT}
 }
-#endif`;
+`;
 function handMaterial(rig, tone) {
   // (polish pass 2 review: blended, so the forearm fades out instead of
   // breaking up into dots. Everything but the fade is at alpha 1 and writes
@@ -1745,21 +1766,10 @@ function handMaterial(rig, tone) {
         '#include <beginnormal_vertex>\nmat4 handM = uHandBones[int(handSkin.x + 0.5)] * handSkin.z + uHandBones[int(handSkin.y + 0.5)] * (1.0 - handSkin.z);\nobjectNormal = mat3(handM) * objectNormal;',
       )
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + ARM_GLSL);
-    // vertex colour = paint weights: palm, nail, shade; the band (texture
-    // rows below the white skin texels) takes the band colour
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nuniform vec3 uHandSkin;\nuniform vec3 uHandPalm;\nuniform vec3 uHandNail;\nuniform vec3 uHandBand;')
-      .replace(
-        '#include <color_fragment>',
-        'vec3 handTone = mix(mix(uHandSkin, uHandPalm, vColor.r), uHandNail, vColor.g);\ndiffuseColor.rgb *= mix(uHandBand, handTone, step(0.9, vMapUv.y)) * vColor.b;\ndiffuseColor.a = vColor.a * vColor.a * (3.0 - 2.0 * vColor.a);\nif (diffuseColor.a < 0.01) discard;',
-      );
-    // (final round: one skin, one light, as the bodies': the sun reaches round
-    // the edge of the shade, reddened, and the court lights what faces it.
-    // Without them the shaded side of the arm was half as bright as the hand)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + SKIN_LIGHT);
     addCharShade(shader); // round 8: the session's shade on your hands (no rim)
+    shader.fragmentShader = HAND_FRAG;
   };
-  mat.customProgramCacheKey = () => 'tvr-hand-skin-5';
+  mat.customProgramCacheKey = () => 'tvr-hand-skin-6';
   return mat;
 }
 

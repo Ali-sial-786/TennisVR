@@ -125,7 +125,7 @@ const SLICE_MS = 6; // idle synthesis budget per slice
 const WORKER_WAIT = 15000; // ms without a bank from the synthesis worker before the page makes them itself
 const SOUND_SPEED = 343; // m/s: the far baseline's hit arrives ~70 ms after it is seen
 const VOICE_BUSY = 0.4; // s a pooled voice stays reserved after an event starts
-export const FAR_HIT = 1.1; // the opponent's hits: this much over their distance's level (a rally has two ends)
+export const FAR_HIT = 1.25; // the opponent's hits: this much over their distance's level (a rally has two ends)
 export const STEAL_RAMP = 0.005; // s (round 9 final) a busy ball voice taken for a contact: its sounds ramp out this fast
 // (round 9 final) a stand behind you: this much quieter and duller (none ahead), updated at most hz times a second
 export const STAND_SHADE = Object.freeze({ behindDb: -3, behindHz: 2500, openHz: 20000, hz: 10, tau: 0.08 });
@@ -165,7 +165,7 @@ export const OWN_VOICE = Object.freeze({ gain: 1 });
 //   the big one -16.5, the murmur -25.5 (-29), hushed -33.5 (HUSH.level); own hits rise by 5-6 dB from 10 to 25 m/s, level
 //   from there (more sfx only flattens them). What a rally still lacked came from its room (sfxRoom), not its peaks.
 //   True peak at most -1 dBTP. The hits and bounces got it from their density (synth.js dense), not the limiter.
-const LEVEL = { sfx: 2.1, sfxRoom: 1.95, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.14, murmur: 0.88, pa: 0.32, paSend: 0.55, ui: 0.8 };
+const LEVEL = { sfx: 2.1, sfxRoom: 2.1, crowd: 0.6, umpire: 1, room: 1, crowdSend: 0.12, umpireSend: 0.14, murmur: 0.88, pa: 0.32, paSend: 0.55, ui: 0.8 };
 // The recorded umpire's calls: their level, the slaps off the near and the far stand (s later, share;
 // under slapHz), when they load (ms after the start), and how much a call's pace and pitch (rate) and the breath between its
 // parts (gap, s) differ each time: the same score twice is not the same recording twice.
@@ -209,7 +209,7 @@ export function hitGain(speed, quality = 'sweet', serve = false) {
 export function bounceGain(speed, surface = 'hard') {
   const s = clamp(num(speed, 5) / 10, 0, 1.2);
   const f = surface === 'grass' ? 0.8 : surface === 'clay' ? 0.85 : 1;
-  return 1.45 * (0.08 + 0.62 * Math.pow(s, 1.2)) * f;
+  return 1.2 * (0.08 + 0.62 * Math.pow(s, 1.2)) * f;
 }
 
 // Crowd reaction size and gain for a crowd(kind, level) call.
@@ -585,7 +585,7 @@ export class GameAudio {
     const t = this.ctx.currentTime;
     if (k === 'sfx') {
       this.sfx.gain.setTargetAtTime(LEVEL.sfx * this.mix.sfx, t, 0.03);
-      this.sfxRoom.gain.setTargetAtTime(LEVEL.sfxRoom * this.mix.sfx, t, 0.03);
+      this.sfxRoom.gain.setTargetAtTime(this.mix.sfx, t, 0.03);
     } else if (k === 'crowd') this.crowdBus.gain.setTargetAtTime(LEVEL.crowd * this.mix.crowd, t, 0.03);
     else {
       this.umpire.gain.setTargetAtTime(LEVEL.umpire * this.mix.voice, t, 0.03);
@@ -1528,7 +1528,7 @@ export class GameAudio {
     this.roomIn.connect(this.convolver).connect(this.master);
     // the effects' sends to the room follow the effects level
     this.sfxRoom = c.createGain();
-    this.sfxRoom.gain.value = LEVEL.sfxRoom * this.mix.sfx;
+    this.sfxRoom.gain.value = this.mix.sfx;
     this.sfxRoom.connect(this.roomIn);
 
     // HRTF where the browser has it (Chromium: one 256-point FFT convolution
@@ -1861,7 +1861,7 @@ export class GameAudio {
     const dx = px - this._lx, dy = py - this._ly, dz = pz - this._lz;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     v.filter.frequency.value = airCutoff(d);
-    v.send.gain.value = roomSend(d);
+    v.send.gain.value = LEVEL.sfxRoom * roomSend(d);
     // the HRTF panner is already 6 ms late: that much of the travel time is spent
     this._delay = Math.max(0, d / SOUND_SPEED - (v.hrtf ? HRTF_LATENCY : 0));
     if (stolen) this._delay = Math.max(this._delay, STEAL_RAMP); // (the new sound starts once the old ones are out)
@@ -1886,7 +1886,7 @@ export class GameAudio {
     const dx = v.x - this._lx, dy = v.y - this._ly, dz = v.z - this._lz;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     v.filter.frequency.value = airCutoff(d);
-    v.send.gain.value = roomSend(d);
+    v.send.gain.value = LEVEL.sfxRoom * roomSend(d);
     v.busy = now + VOICE_BUSY;
     this._voiceIdx = VOICES;
     return v.input;

@@ -275,6 +275,7 @@ const vignette = new Vignette(camera);
 const _vigHead = new THREE.Vector3(); // (closing pass: the vignette's hold, vignetteCap)
 vignette.setEnabled(settings.vignette);
 const fade = new FadeScreen(camera);
+fade.joinVignette(vignette);
 // (round 8) the middle of your play space, between points (HumanShell ROOM); B / Y held mid-rally; your contact speeds
 const roomMarker = new RoomMarker(rig);
 const pauseHold = new PauseHold();
@@ -291,7 +292,10 @@ menu.renderer = renderer; // a hover change uploads only the rows whose look cha
 scene.add(menu.object3D);
 
 const presenter = new Presenter({ scene, world, audio, pulse: (hand, i, ms, pulses) => input.pulse(hand, i, ms, pulses), settings });
-presenter.ballView.joinShadows(presenter.shadows); // (perf pass 7: one draw for every shadow on the court)
+// (perf pass 7) one draw for every shadow on the court, one for every short light effect
+presenter.ballView.joinShadows(presenter.shadows);
+presenter.ballView.joinFx(presenter.impactFx);
+presenter.hitFlash.joinFx(presenter.impactFx);
 const lightPath = new LightPath({ presenter: () => presenter, world: () => world, tuning: AI_TUNING }); // (perf pass 3)
 // a new personal best at a round's end (src/game/drill.js): kept only from a real headset session (not the robot, not ?fakexr)
 presenter.onDrillBest = (best) => {

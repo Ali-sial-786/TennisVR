@@ -31,7 +31,7 @@ export function fakeContext2D() {
 
 export function fakeCanvas(width = 300, height = 150) {
   const ctx = fakeContext2D();
-  return {
+  const canvas = {
     width,
     height,
     style: {},
@@ -40,6 +40,8 @@ export function fakeCanvas(width = 300, height = 150) {
     removeEventListener() {},
     toDataURL: () => '',
   };
+  ctx.canvas = canvas; // (as a real one's)
+  return canvas;
 }
 
 // Install globalThis.document (only if there is none). Returns an uninstall function.

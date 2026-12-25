@@ -573,7 +573,7 @@ export class Presenter {
     this.handsHidden = false; // set by main.js: the lesson's ready step (round 8) draws no racket and no hands
     this._pendingCard = null;
 
-    // close-call marker: a ring round the mark for a moment
+    // close-call marker: a ring round the mark for a moment ((perf pass 7) placed here, drawn with impactFx: closeRing)
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.15, 0.175, 48).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }),
@@ -581,7 +581,6 @@ export class Presenter {
     ring.name = 'close-call';
     ring.renderOrder = 5;
     ring.visible = false;
-    scene.add(ring);
     this.ring = ring;
     this._ringT = 0;
     seedDoubles(this, ['_ringT']); // (round 9: a double field from the start, src/core/shape.js)
@@ -2329,6 +2328,7 @@ export class Presenter {
     this._ringT -= dt;
     if (this._ringT <= 0) {
       this.ring.visible = false;
+      this.impactFx.closeRing(0, 0, 0, 0);
       return;
     }
     const t = 2.8 - this._ringT;
@@ -2336,6 +2336,7 @@ export class Presenter {
     this.ring.material.opacity = Math.min(1, t * 6, this._ringT * 2) * pulse;
     const s = 1 + 0.12 * Math.sin(t * 9);
     this.ring.scale.set(s, 1, s);
+    this.impactFx.closeRing(this.ring.position.x, this.ring.position.z, s, this.ring.material.opacity);
   }
 
   // Audio listener on the camera; only touched when the head really moved.

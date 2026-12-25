@@ -30,7 +30,9 @@ const CELLS = {
   'easy vs Club': summarizeCell(playCell({ assist: 'easy', difficulty: 'club', points: 150, seed: 7, player: 'novice' })),
   'easy vs Beginner 36 fps': summarizeCell(playCell({ assist: 'easy', difficulty: 'rookie', points: 150, seed: 11, player: 'novice', fps: 36 })),
   'Assisted vs Beginner': summarizeCell(playCell({ assist: 'full', difficulty: 'rookie', points: 80, seed: 7, player: 'novice' })),
-  'easy vs Club, blink': summarizeCell(playCell({ assist: 'easy', difficulty: 'club', points: 120, seed: 7, player: 'novice', shell: { autoMove: 'autoBlink' } })),
+  // (third round) three matches: one of 120 points has a standard error of 4 %, and seed 7's went from 47 to 39 %
+  // (over seeds 1-12: 45.5 -> 44.1 %)
+  ...Object.fromEntries([7, 8, 9].map((seed) => [`easy vs Club, blink ${seed}`, summarizeCell(playCell({ assist: 'easy', difficulty: 'club', points: 120, seed, player: 'novice', shell: { autoMove: 'autoBlink' } }))])),
 };
 console.log('\nEasy, the novice:\n  ' + Object.entries(CELLS).map(([k, m]) => row(k, m)).join('\n  ') + '\n');
 
@@ -51,8 +53,9 @@ test('Easy: against Club the first-timer still wins a fair share (Auto-move agai
   assert.ok(m.contact >= 0.88, `contact ${pct(m.contact)}`);
   assert.ok(m.landedIn >= 0.95 && m.firstIn >= 0.98);
   assert.ok(m.won >= 0.18, `won ${pct(m.won)} (the gentle glide)`);
-  const b = CELLS['easy vs Club, blink'];
-  assert.ok(b.won >= 0.4 && b.contact >= 0.88, `with the blink: won ${pct(b.won)}`);
+  const b = [7, 8, 9].map((seed) => CELLS[`easy vs Club, blink ${seed}`]);
+  const won = b.reduce((a, c) => a + c.won, 0) / b.length;
+  assert.ok(won >= 0.4 && b.every((c) => c.contact >= 0.88), `with the blink: won ${b.map((c) => pct(c.won)).join(', ')}`);
 });
 
 test('Easy at 36 fps: no worse', () => {

@@ -148,7 +148,7 @@ const forehand = {
     R(0.14, 'body', [-0.38, 1.305, 0.642], [-0.854, 0.405, 0.327], [-0.482, -0.378, -0.79], [-0.557, 0.608, 0.566], [0.3, 0.0, 0.3]),
     R(0.26, 'chest', [-0.233, 0.096, 0.178], [0.012, 0.585, -0.811], [-0.912, 0.339, 0.231], [-0.252, 0.956, 0.153]),
     R(0.38, 'chest', [-0.185, 0.142, 0.222], [-0.941, 0.158, -0.3], [-0.292, 0.068, 0.954], [-0.363, 0.091, 0.927]),
-    R(0.52, 'chest', [-0.318, 0.188, 0.193], [-0.859, 0.438, -0.265], [-0.462, -0.44, 0.77], [-0.327, -0.151, -0.933]),
+    R(0.52, 'chest', [-0.318, 0.188, 0.193], [-0.859, 0.438, -0.265], [-0.462, -0.44, 0.77], [0.1, -0.6, 0.8]),
     R(0.66, 'chest', [-0.171, -0.371, 0.427], [-0.706, 0.577, 0.411], [-0.708, -0.602, -0.37], [0.846, -0.449, 0.288]),
     R(0.82, 'chest', READY_RACKET.h, READY_RACKET.a, READY_RACKET.f, [0.5, -1, -0.25]),
   ],
@@ -679,7 +679,7 @@ const serve = {
     // behind the back (head ~1.2 m), the elbow up at head height; the
     // analytic swing from tA throws it up with the pronation into contact)
     R(-0.29, 'body', [0.18, 1.67, -0.28], [0.16, 0.1, -0.98], [0.88, 0.1, 0.45], [0.55, 0.1, -0.85]),
-    R(-0.21, 'body', [0.17, 1.72, -0.18], [0.6, -0.5, -0.6], [0.966, 0.0, 0.259], [0.6, 0.3, -0.74]),
+    R(-0.21, 'body', [0.17, 1.72, -0.18], [0.6, -0.5, -0.6], [0.966, 0.0, 0.259], [0.35, 0.6, -0.72]),
     R(-0.12, 'body', [0.14, 1.6, -0.16], [0.02, -0.97, -0.2], [0.887, 0.0, -0.462], [0.6, 0.6, -0.4], [0.3, 0.3, 0.2]),
   ],
   // (final pass: the racket stood still for ~45 ms at the bottom of the drop
@@ -2053,7 +2053,8 @@ export class StrokeLayer {
         // (no lower than they can get by then: a
         // foot lifting off for its next step two frames before the hit said
         // 25 cm lower, and the shaft was set for that)
-        if (this.tau <= 0 && this.dt > 0 && this.lungeDrop >= 0) {
+        // (the hit's own frame as well, whichever way its clock rounds)
+        if (this.tau < 1e-6 && this.dt > 0 && this.lungeDrop >= 0) {
           const most = Math.max(0, this.dropNow) + 0.01 - HIPS_RATE * this.tau;
           if (drop > most) drop = most;
         }

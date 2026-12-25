@@ -141,14 +141,18 @@ test('4. Assisted is a middle step: a novice meets >= 60 % of the balls, serves 
 });
 
 test('4b. the coach on Assisted: the zone grows for a struggler (up to 4x), never for a player who returns the ball; "back to Easy" after any game from 12 points', () => {
-  const grow = (rate) => {
+  const grow = (rate, beginner = true) => {
     const c = new Coach();
     c.setStyle('full');
+    c.setBeginner(beginner);
     for (let i = 0; i < 80; i++) c.noteBall((i * rate) % 1 < rate - 1e-9);
     return c.widen;
   };
   assert.ok(grow(0.5) > 3.5 && grow(0.5) <= COACH.full.maxWiden + 1e-9, `a struggler: x ${grow(0.5).toFixed(2)}`);
   assert.equal(grow(1), 1, 'a player who returns everything: as it is');
+  // (third round) against Club and up a little further (it was the same: a novice met 7 balls in 10 there)
+  assert.ok(grow(0.5, false) > 4 && grow(0.5, false) <= COACH.fullUp.maxWiden + 1e-9 && COACH.fullUp.maxWiden <= 5, `v Club: x ${grow(0.5, false).toFixed(2)}`);
+  assert.equal(grow(1, false), 1);
   const easyCoach = new Coach();
   for (let i = 0; i < 80; i++) easyCoach.noteBall(i % 2 === 0);
   assert.ok(easyCoach.widen <= COACH.maxWiden + 1e-9, 'Easy keeps its own limit');

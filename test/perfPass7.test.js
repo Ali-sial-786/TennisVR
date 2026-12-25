@@ -139,7 +139,7 @@ test('the light path\'s last level: everyone in the stands in one draw, the ligh
   const THREE = await import('three');
   const { createCrowd, CROWD_TRIS } = await import('../src/world/crowd.js');
   const { createStadium } = await import('../src/world/stadium.js');
-  const { MeshBuilder, splitOff, addLightPeople, setVenueLight, setTail } = await import('../src/world/builder.js');
+  const { MeshBuilder, splitOff, addLightPeople, setVenueLight, setTail, foldAway, showAway } = await import('../src/world/builder.js');
   const seats = [];
   const b = new MeshBuilder();
   const st = createStadium({ quality: 'high', atlas: null });
@@ -151,8 +151,11 @@ test('the light path\'s last level: everyone in the stands in one draw, the ligh
   const mesh = b.build(new THREE.MeshBasicMaterial(), null, 21500);
   const g = mesh.geometry;
   const inside = (i, [from, end]) => i >= from && i < end;
-  splitOff(mesh, (x, y, z, i) => z > 17 && !inside(i, st.people) && !inside(i, light));
+  const away = splitOff(mesh, (x, y, z, i) => z > 17 && !inside(i, st.people) && !inside(i, light));
   addLightPeople(mesh, st.people, light);
+  const behind = away.geometry.index.count;
+  foldAway(mesh, away);
+  showAway(mesh, false);
   const drawn = () => {
     const { start, count } = g.drawRange;
     const n = { full: 0, light: 0, rest: 0, top: 0 };
@@ -175,6 +178,15 @@ test('the light path\'s last level: everyone in the stands in one draw, the ligh
     const other = drawn();
     const [f, l] = g.userData.light.on ? [least, other] : [other, least];
     assert.ok(f.light === 0 && l.full === 0 && f.rest === l.rest && f.top === n && l.top === n, JSON.stringify([f, l]));
+    // the stand behind you: a part of the same range, at both levels
+    for (const was of [f, l]) {
+      setVenueLight(mesh, was === l);
+      showAway(mesh, true);
+      const all = drawn();
+      assert.deepEqual([all.full, all.light, all.top, all.rest], [was.full, was.light, was.top, was.rest + behind]);
+      showAway(mesh, false);
+      assert.deepEqual(drawn(), was);
+    }
     assert.ok(l.light > 0 && l.light < 0.4 * f.full, `${l.light / 3} for ${f.full / 3} triangles`);
   }
   const crowd = createCrowd(seats, { quality: 'high' });
@@ -281,4 +293,164 @@ test('the ball\'s shadow is a quad of the players\' shadow mesh: the place, the 
     v.update(p, null, 1 / 72, true);
   }
   assert.equal(v.streak.visible, true);
+});
+
+test('zones in a session: each eye is asked, not the array camera\'s own projection; the people of one figure all round you are one draw, of those in view', async () => {
+  const THREE = await import('three');
+  const { ViewZones, ringOf } = await import('../src/world/zones.js');
+  // a headset's eyes: 54 degrees outward, 40 inward; and three's array camera with the left eye's projection
+  const t = (d) => Math.tan((d * Math.PI) / 180) * 0.05;
+  const eye = (l, r, x) => {
+    const c = new THREE.PerspectiveCamera();
+    c.projectionMatrix.makePerspective(-t(l), t(r), t(44), -t(54), 0.05, 400);
+    c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+    c.position.set(x, 1.7, 12.5);
+    c.updateMatrixWorld(true);
+    return c;
+  };
+  const xr = new THREE.ArrayCamera([eye(54, 40, -0.032), eye(40, 54, 0.032)]);
+  xr.projectionMatrix.copy(xr.cameras[0].projectionMatrix);
+  xr.projectionMatrixInverse.copy(xr.cameras[0].projectionMatrixInverse);
+  xr.position.set(0, 1.7, 12.5);
+  xr.updateMatrixWorld(true);
+  const at = (deg) => new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(20 * Math.sin((deg * Math.PI) / 180), 2, 12.5 - 20 * Math.cos((deg * Math.PI) / 180)), new THREE.Vector3(1, 1, 1));
+  const zones = new ViewZones();
+  const mark = (deg) => zones.add(new THREE.Object3D(), at(deg));
+  const [l, r, out] = [mark(-47), mark(47), mark(70)];
+  const seen = (m) => m.boundingSphere.radius > 0;
+  zones.cull(xr);
+  assert.ok(seen(l) && seen(r) && !seen(out), 'one at the left eye\'s edge, one at the right eye\'s');
+  zones.cull(xr.cameras[0]);
+  assert.ok(seen(l) && !seen(r));
+
+  // two meshes of one figure, 20 people each, in a circle round you; their `iId` says who is who
+  const g = new THREE.BoxGeometry(1, 1, 1);
+  const material = new THREE.MeshBasicMaterial();
+  const people = (from) => {
+    const h = g.clone();
+    h.setAttribute('iId', new THREE.InstancedBufferAttribute(Float32Array.from({ length: 20 }, (_, i) => from + i), 1));
+    const m = new THREE.InstancedMesh(h, material, 20);
+    for (let i = 0; i < 20; i++) {
+      const turn = ((from + i) * 9 * Math.PI) / 180;
+      m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(15 * Math.sin(turn), 0, 12.5 + 15 * Math.cos(turn)));
+      m.setColorAt(i, new THREE.Color(from + i, 0, 0));
+    }
+    return zones.add(m, new THREE.Box3(new THREE.Vector3(-20, 0, -10), new THREE.Vector3(20, 3, 30)));
+  };
+  const a = people(0);
+  const b = people(20);
+  const both = zones.ring(ringOf(a, b, { centre: [0, 12.5], sectors: 10 }));
+  const drawn = () => {
+    const ids = [];
+    const { iId } = both.geometry.attributes;
+    for (let i = 0; i < both.count; i++) {
+      ids.push(iId.getX(i));
+      const turn = (iId.getX(i) * 9 * Math.PI) / 180;
+      const x = both.instanceMatrix.data.array[both.instanceMatrix.offset + i * both.instanceMatrix.data.stride + 12];
+      assert.ok(Math.abs(x - 15 * Math.sin(turn)) < 1e-4, 'everyone in their own place');
+      assert.equal(both.instanceColor.getX(i), iId.getX(i), 'and clothes');
+    }
+    return new Set(ids);
+  };
+  const turnTo = (yaw) => {
+    for (const c of xr.cameras) {
+      c.rotation.y = (yaw * Math.PI) / 180;
+      c.updateMatrixWorld(true);
+    }
+    zones.cull(xr);
+  };
+  const buffer = both.instanceMatrix.data;
+  for (let yaw = -180; yaw < 180; yaw += 15) {
+    turnTo(yaw);
+    assert.ok(seen(both) && !seen(a) && !seen(b));
+    const ids = drawn();
+    assert.equal(ids.size, both.count, 'nobody twice');
+    assert.ok(both.count >= 12 && both.count <= 24, `${both.count} of 40 at ${yaw}`);
+    for (let i = 0; i < 40; i++) {
+      // from the net (id 20) counter-clockwise, as yaw
+      const off = Math.abs(((((i * 9 - 180 - yaw) % 360) + 540) % 360) - 180);
+      if (off < 53) assert.ok(ids.has(i), `${i} at yaw ${yaw}`);
+    }
+    assert.equal(both.instanceMatrix.data, buffer, 'one buffer: nothing is uploaded when you turn');
+  }
+  const { disposeObject3D } = await import('../src/app/dispose.js');
+  assert.equal(disposeObject3D(both).geometries, 10, 'a start for each sector, all freed with the venue');
+  a.visible = false;
+  zones.cull(xr);
+  assert.ok(!seen(both) && seen(b), 'another light level\'s mesh is nobody\'s other half');
+});
+
+test('the short light effects are one draw: the flash on the strings, the ball\'s streak and the close call\'s ring go with the impact effects', async () => {
+  installFakeDom();
+  const THREE = await import('three');
+  const { ImpactFx, IMPACT_FX } = await import('../src/world/impactFx.js');
+  const { HitFlash, HIT_FLASH } = await import('../src/racket/hitFlash.js');
+  const { BallView } = await import('../src/world/ballView.js');
+  const scene = new THREE.Scene();
+  const fx = new ImpactFx();
+  scene.add(fx.mesh);
+  const flash = new HitFlash();
+  scene.add(flash.mesh);
+  const ball = new BallView(scene);
+  flash.joinFx(fx);
+  ball.joinFx(fx);
+  const names = [];
+  scene.traverse((o) => names.push(o.name));
+  assert.ok(!names.includes('hit-flash') && !names.includes('ball-streak'));
+  assert.equal(fx.mesh.visible, false);
+  // the flash: at the place, the size and the strength it says, on the Performance tier too, for its life
+  fx.setLevel(0.5);
+  fx.update(1);
+  const at = new THREE.Vector3(1, 1, 9);
+  flash.fire(at, 30, 'clean');
+  const A = fx.attrs;
+  const u = flash.material.uniforms;
+  assert.deepEqual([...A.aA.array.slice(0, 3)], [1, 1, 9]);
+  assert.ok(Math.abs(A.aB.array[3] - u.uSize.value) < 1e-6 && Math.abs(A.aE.array[1] + u.uGain.value) < 1e-6 && A.aD.array[3] === IMPACT_FX.kind.hit);
+  assert.ok(fx.mesh.visible && fx.level === 0.5);
+  fx.update(HIT_FLASH.life + 0.06);
+  assert.equal(fx.mesh.visible, false);
+  // the streak: on with a fast ball, and nothing of it left when the ball is gone
+  const p = new THREE.Vector3(0, 1, 5);
+  for (let i = 0; i < 5; i++) {
+    p.z -= 30 / 72;
+    ball.update(p, null, 1 / 72, true);
+  }
+  assert.ok(fx.mesh.visible && fx.material.uniforms.uOpacity.value > 0.1 && fx.material.uniforms.uHead.value.z === p.z);
+  ball.update(null, null, 1 / 72, false);
+  assert.ok(!fx.mesh.visible && fx.material.uniforms.uOpacity.value === 0);
+  // the ring
+  fx.closeRing(1, 2, 1.1, 0.7);
+  assert.equal(fx.mesh.visible, true);
+  fx.update(5);
+  assert.equal(fx.mesh.visible, true, 'as long as it is asked for');
+  fx.closeRing(0, 0, 0, 0);
+  assert.equal(fx.mesh.visible, false);
+});
+
+test('a fade over a vignette is one draw: the fade draws both', async () => {
+  installFakeDom();
+  const { Vignette, FadeScreen } = await import('../src/player/comfort.js');
+  const v = new Vignette(null);
+  const f = new FadeScreen(null);
+  f.joinVignette(v);
+  for (let i = 0; i < 60; i++) {
+    v.update(1 / 72, 6, false, true);
+    f.update(1 / 72);
+  }
+  assert.ok(v.mesh.visible && !f.mesh.visible);
+  f.blink(0.1);
+  f.update(0.03);
+  assert.ok(!v.mesh.visible && f.mesh.visible);
+  assert.equal(f.material.uniforms.uOpacity.value, v.material.uniforms.uOpacity.value);
+  assert.equal(f.material.uniforms.uInner.value, v.material.uniforms.uInner.value);
+  f.set(0);
+  assert.ok(v.mesh.visible && !f.mesh.visible, 'back at once when the fade is gone');
+  f.set(0.5);
+  v.reset();
+  f.update(0);
+  assert.equal(f.material.uniforms.uOpacity.value, 0);
+  v.setEnabled(false);
+  f.set(0);
+  assert.ok(!v.mesh.visible);
 });

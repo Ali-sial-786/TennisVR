@@ -742,7 +742,7 @@ export const RELIEF = Object.freeze({ speed: 0.2, aim: 0.8, err: 0.7, miss: 0.8,
 // (`err`; were 0.83 / 0.87 / 0.62), so that costs a novice nothing.
 export const EASY_LADDER = Object.freeze({
   club: Object.freeze({ err: 0.95, mishit: 0.9, speed: 1.42, deep: 0, away: 0.6, angle: 0.3, wide: 0.1, open: 0.7, openX: -0.8, risk: 0.55, sitter: 0, attack: -0.3 }),
-  pro: Object.freeze({ err: 1.02, mishit: 0.35, speed: 1.03, deep: 0.8, away: -0.1, angle: 0, wide: 0.35, open: 0, openX: 0, risk: 0.55, sitter: 0.3, attack: 0 }),
+  pro: Object.freeze({ err: 0.96, mishit: 0.35, speed: 1.04, deep: 0.8, away: -0.1, angle: 0, wide: 0.35, open: 0, openX: 0, risk: 0.55, sitter: 0.3, attack: 0 }),
   legend: Object.freeze({ err: 0.75, mishit: 0.5, speed: 1.05, deep: 1.2, away: 0, angle: 0, wide: 0.35, open: 0, openX: 0, risk: 0.6, sitter: 0, attack: 0 }),
 });
 function easyEdit(L) {
@@ -788,17 +788,17 @@ export const LIGHT_LADDER = Object.freeze({
 export const LIGHT_OPPONENT = Object.freeze({ club: easyEdit(LIGHT_LADDER.club), pro: easyEdit(LIGHT_LADDER.pro), legend: easyEdit(LIGHT_LADDER.legend) });
 
 // The start of a rally against a person who plays with help, Club and up (AIPlayer.setOpening): its first `hits`
-// rally balls of a point `ease` of the way to a losing player's (RELIEF: nearer you, slower) and `err` x its error,
-// and its serve's pace x `serve`. On Easy a point against Club was its serve, your return and a winner or a miss: 1.8-2.5 of its
+// rally balls of a point `ease` of the way to a losing player's (RELIEF: nearer you, slower), passing at most `room` m
+// to a side of where you stand, and `err` x its error; and its serve's pace x `serve`. On Easy a point against Club was its serve, your return and a winner or a miss: 1.8-2.5 of its
 // shots; the ladder's own numbers come in after that.
 export const OPENING = Object.freeze({
   easy: Object.freeze({
     club: Object.freeze({ hits: 4, room: 1.2, ease: 0.2, err: 0.65, serve: 0.92 }),
-    pro: Object.freeze({ hits: 4, room: 1.2, ease: 0.3, err: 0.8, serve: 0.84 }),
-    legend: Object.freeze({ hits: 4, room: 1.2, ease: 0.3, err: 0.8, serve: 0.84 }),
+    pro: Object.freeze({ hits: 4, room: 1.3, ease: 0.15, err: 0.65, serve: 0.86 }),
+    legend: Object.freeze({ hits: 4, room: 1.3, ease: 0.2, err: 0.75, serve: 0.84 }),
   }),
   full: Object.freeze({
-    club: Object.freeze({ hits: 4, room: 1.1, ease: 0.3, err: 0.8, serve: 0.72 }),
+    club: Object.freeze({ hits: 4, room: 1.1, ease: 0.3, err: 0.8, serve: 0.8 }),
     pro: Object.freeze({ hits: 4, room: 1.3, ease: 0.2, err: 0.7, serve: 0.84 }),
     legend: Object.freeze({ hits: 4, room: 1.2, ease: 0.2, err: 0.75, serve: 0.8 }),
   }),

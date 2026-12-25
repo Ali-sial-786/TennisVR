@@ -22,8 +22,8 @@
 import * as THREE from 'three';
 import { still } from '../app/stillObjects.js';
 import { SURFACES } from '../core/constants.js';
-import { MeshBuilder, setTail, splitOff, addLightPeople, setVenueLight } from './builder.js';
-import { ViewZones } from './zones.js';
+import { MeshBuilder, setTail, splitOff, addLightPeople, setVenueLight, foldAway, showAway } from './builder.js';
+import { ViewZones, ringOf } from './zones.js';
 import { createCourt, SURFACE_LOOK, NIGHT } from './court.js';
 import { createNetMesh, addNetHardware } from './net.js';
 import { createStadium, createVenueMaterial } from './stadium.js';
@@ -106,11 +106,7 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   props.name = 'venue';
   const behind = quality === 'low' ? null : splitOff(props, (x, y, z, i) => z > BEHIND_Z && !(i >= stadium.people[0] && i < stadium.people[1]) && !(i >= lightPeople[0] && i < lightPeople[1]));
   if (lightPeople) addLightPeople(props, stadium.people, lightPeople);
-  if (behind) {
-    behind.name = 'venue-behind';
-    behind.renderOrder = 5;
-    group.add(behind);
-  }
+  if (behind) foldAway(props, behind); // (perf pass 7: a part of the range, no draw of its own)
   group.add(props, stadium.windscreens, scoreboard, sideBoard, speedBoard);
 
   // the court after the venue: its baked shadows include the people on court
@@ -138,7 +134,17 @@ export function createWorld(scene, { surface = 'hard', quality = 'high', time: s
   }
   const zones = new ViewZones(); // (perf pass 6) what is behind you is not drawn
   for (const [m, box] of crowd.zones) zones.add(m, box);
-  if (behind) zones.add(behind, behind.userData.box);
+  // (perf pass 7) the people of one figure all round you: one draw, of the part you face. By light level: 0, 0, 1, 2
+  const zoned = Object.fromEntries(crowd.zones.map(([m]) => [m.name, m]));
+  for (const [p, q] of [['crowd-near-sides', 'crowd-near-behind'], ['crowd-sides', 'crowd-behind'], ['crowd-near-light', 'crowd-sides'], ['crowd-light', 'crowd-light-behind']]) {
+    if (zoned[p] && zoned[q]) group.add(zones.ring(ringOf(zoned[p], zoned[q])));
+  }
+  if (behind) {
+    // (perf pass 7) in two halves, as the crowd's: one wide box behind you is outside no single plane of the view
+    // once your head is turned, and counted as seen
+    const { min, max } = behind.userData.box;
+    zones.part([new THREE.Box3(min, new THREE.Vector3(0, max.y, max.z)), new THREE.Box3(new THREE.Vector3(0, min.y, min.z), max)], (on) => showAway(props, on));
+  }
 
   // the floodlights' glow (night only; hidden otherwise: no draw)
   const glow = createGlow({ quality });

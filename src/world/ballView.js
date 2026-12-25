@@ -289,6 +289,7 @@ export class BallView {
     still(this.group, this.streak); // (perf pass 7: the ribbon's ends are uniforms)
 
     this.quads = null; // (joinShadows)
+    this.fx = null; // (joinFx)
     this.prev = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
     this._fast = 0; // frames in a row the ball has moved fast (the streak)
@@ -337,6 +338,14 @@ export class BallView {
     this.shadow.geometry.dispose();
   }
 
+  // (perf pass 7) ... and its streak with the impact effects (impactFx.js), one more draw less.
+  joinFx(fx) {
+    const u = fx.material.uniforms;
+    for (const k of ['uHead', 'uTail', 'uRadius', 'uOpacity']) u[k] = this.streakUniforms[k];
+    this.fx = fx;
+    this.group.remove(this.streak);
+  }
+
   // position: Vector3 (world); spin: angular velocity Vector3 (rad/s, world);
   // dt: frame time (s); visible: boolean.
   update(position, spin, dt, visible = true) {
@@ -347,6 +356,7 @@ export class BallView {
       this.hasPrev = false;
       this._fast = 0;
       if (this.quads) this.quads.setBall(this.shadow);
+      if (this.fx) this.fx.streak(false);
       return;
     }
     this.mesh.position.copy(position);
@@ -409,6 +419,7 @@ export class BallView {
       this.streakUniforms.uTail.value.copy(position).addScaledVector(this.velocity, -len / speed);
       this.streakUniforms.uOpacity.value = 0.38 * k;
     } else this.streak.visible = false;
+    if (this.fx) this.fx.streak(this.streak.visible);
   }
 
   // The Play style's "in reach" cue (presenter): 0 = the normal ball, 1 =

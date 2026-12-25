@@ -1410,10 +1410,21 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
       const g = groups[near ? 'near' : 'far'];
       const z = crowdZone(all[i], near);
       (g[z] = g[z] || []).push(i);
-      if (!near && z !== 'behind') ahead.push(i);
+      if (z === 'sides') ahead.push(i);
     }
     const zones = [];
-    const boxOf = (idx) => seatBox(idx.map((i) => all[i]));
+    // (blind audit 11: a box for each stand: one round both sides holds the whole court, and was in view wherever you
+    // looked; a look back drew 345 people beside you whom nobody saw. The ends in two halves: a wide box beside or behind
+    // you is outside no single plane of the view, so with the head turned 30 degrees the stand behind was drawn too)
+    const boxOf = (idx) => {
+      const g = {};
+      for (const i of idx) {
+        const s = all[i];
+        const k = crowdZone(s) + (s.x < 0 ? 'L' : 'R');
+        (g[k] = g[k] || []).push(s);
+      }
+      return Object.values(g).map(seatBox);
+    };
     const zoned = (mm, box) => {
       zones.push([mm, box]);
       return mm;
@@ -1421,10 +1432,10 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
     const near = Object.entries(groups.near).map(([k, idx]) => zoned(people(`crowd-near-${k}`, nearGeo, mat, idx), boxOf(idx)));
     const endGeo = personGeometry({ end: true });
     const far = Object.entries(groups.far).map(([k, idx]) => zoned(people(`crowd-${k}`, k === 'end' ? endGeo : geo, mat, idx), boxOf(idx)));
-    // the light path (LIGHT): from level 1 the near rows as the far figure; at 2 the sides and the end as the
-    // light figure, and those behind you. One draw each: a session that is late for its draws gets some back
-    // (level 1 and 2: everyone behind you is one mesh of the side figure, near rows and all, so a look ahead pays for
-    // the near rows at the sides only)
+    // the light path (LIGHT): at level 1 the near rows beside you as the far figure and everyone behind you as the
+    // light one, near rows and all; at 2 everyone beside you is the light one too. The far end stays as it is until 3
+    // (perf pass 7: at 2 it was drawn as the light figure, 60 triangles for 32, to be in one draw with the sides: now
+    // that zones.js joins the near rows and the sides at level 1, that was more triangles than there for no draw less)
     const nearLight = groups.near.sides ? [zoned(people('crowd-near-light', geo, mat, groups.near.sides), boxOf(groups.near.sides))] : [];
     const sideGeo = personGeometry({ side: true });
     const behind = [...(groups.far.behind || []), ...(groups.near.behind || [])];
@@ -1444,12 +1455,12 @@ export function createCrowd(seats, { quality = 'high', extras = [], seed = 4242,
   return crowdHandle({ far: [mesh], near: [], nearLight: [], farLight: [], least: [], zones: [] }, count, uniforms);
 }
 
-// The near rows (polish pass 2): the people within NEAR_DIST (8.2 m: the first rows) of where you
+// The near rows (polish pass 2): the people within NEAR_DIST (the first rows) of where you
 // play most (x within 4 m of the centre line, from the service line to
 // behind the baseline, eye height; not from the net any more: those seats
 // are 15 m from you in a rally) draw the rigged figure: the side
 // stands' first rows level with your half and the stand behind you; the
-// far end's first rows (30 m away) keep the 74-triangle figure. NEAR_ROWS:
+// far end's first rows (30 m away) keep the far figure. NEAR_ROWS:
 // the deepest row the rule reaches.
 export const NEAR_DIST = 8.2;
 export const NEAR_ROWS = 4;
@@ -1457,7 +1468,7 @@ export const playDist = (x, y, z) => Math.hypot(x - Math.max(-4, Math.min(4, x))
 // (perf pass 6) The far end's people (END_DIST or more from where you play: about 30 m, some 17
 // pixels across the shoulders) draw the lite figure, and the crowd is drawn by zone: the stand behind
 // you, the sides, the far end; the near rows too. A zone out of view is not drawn at all (zones.js).
-export const END_DIST = 20; // (22 until blind audit 11)
+export const END_DIST = 16.5; // (22 until blind audit 11: this figure has shoulders and arms now)
 export function crowdZone(s, near = false) {
   if (!near && s.z < 0 && playDist(s.x, s.y + 1.0, s.z) >= END_DIST) return 'end';
   return s.z > 17 ? 'behind' : 'sides'; // (not left and right: facing the net you see both)
@@ -1467,7 +1478,7 @@ const INSTANCE = [['iSkin', 3], ['iHair', 3], ['iHat', 3], ['iLegs', 3], ['iAnim
 function seatBox(seats) {
   const b = new THREE.Box3();
   for (const s of seats) b.expandByPoint(new THREE.Vector3(s.x, s.y + 1.2, s.z));
-  return b.expandByVector(new THREE.Vector3(1.3, 1.4, 1.3));
+  return b.expandByVector(new THREE.Vector3(1.3, 1.4, 0.8));
 }
 // (ninth audit) and the first BEHIND_ROWS of the stand behind you, which fill the view when you turn to
 // fetch a ball or look up: drawn only then (crowdZone 'behind'), so a rally pays nothing for them.
@@ -1483,15 +1494,15 @@ const isFront = (s) => !s.extra && s.long && s.row < FRONT.rows && playDist(s.x,
 // then CHEER.fade for the whole crowd to stop, each person at their own moment; the serve settles it (cheer(0)).
 export const CHEER = Object.freeze({ hold: 2.2, bigHold: 3.4, fade: 1.9, settle: 1.0, least: 0.32 });
 
-// parts: far, near (at full detail), nearLight (the near rows beside you from light level 1), farLight (the others at
-// level 2, those behind you from 1), least (everyone, at 3), zones ([mesh, box]: zones.js)
+// parts: far, near (at full detail), nearLight (the near rows beside you at light level 1), farLight (everyone
+// beside you at level 2, everyone behind you from 1), least (everyone, at 3), zones ([mesh, boxes]: zones.js)
 function crowdHandle(parts, count, uniforms) {
   const { far, near, nearLight, farLight, least, zones } = parts;
   const setDetail = (level) => {
     for (const m of near) m.visible = level < 1;
-    for (const m of nearLight) m.visible = level === 1 || level === 2;
+    for (const m of nearLight) m.visible = level === 1;
     if (!farLight.length) return;
-    for (const m of far) m.visible = level < (m.name === 'crowd-behind' ? 1 : 2);
+    for (const m of far) m.visible = level < (m.name === 'crowd-behind' ? 1 : m.name === 'crowd-end' ? 3 : 2);
     for (const m of farLight) m.visible = level === 2 || (level === 1 && m.name === 'crowd-light-behind');
     for (const m of least) m.visible = level > 2;
   };

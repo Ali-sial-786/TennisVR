@@ -937,7 +937,7 @@ export class Stepper {
       }
       // running: the heel kicks up early in the swing, then the knee drives through
       const sk = f.forced ? s : Math.pow(s, 1 + (KICK_EARLY - 1) * f.kick);
-      f.cur.y = f.from.y + (f.to.y - f.from.y) * e + f.height * Math.pow(Math.sin(Math.PI * sk), sk < 0.5 ? STEP_SOFT + (KICK_SOFT - STEP_SOFT) * f.kick : LAND_SOFT) + f.v0.y * cv;
+      f.cur.y = f.from.y + (f.to.y - f.from.y) * e + f.height * Math.pow(Math.sin(Math.PI * sk), sk < 0.5 ? STEP_SOFT + (KICK_SOFT - STEP_SOFT) * f.kick : LAND_SOFT + LAND_RUN * f.kick) + f.v0.y * cv;
       if (f.cur.y < 0) f.cur.y = 0;
       if (s > 0.5 && !f.slideStep && (!f.air || s > 1 - AIR_STOP)) {
         // (and not down before it is nearly there: a running foot chases its
@@ -1127,9 +1127,9 @@ export class Stepper {
       const emergency = (dl > 0.5 && !ahead) || outOfReach || past || (crossed && f.ground > 0.08);
       if (usePhase && !emergency) continue;
       if (this.stopping && !outOfReach) {
-        // (all but stopped with the feet together: the back one goes out)
+        // (all but stopped with the feet together: one goes out)
         const gap = (f.plant.x - oref.x) * _latW.x + (f.plant.z - oref.z) * _latW.z;
-        if (!(this.holding && speed < 0.8 && i !== this.checkOut && f.ground > 0.08 && gap < 0.3 && gap > -0.3)) continue;
+        if (!(speed < 0.8 && f.ground > (i !== this.checkOut || this.checkLat < 0.5 ? 0.08 : 0.15) && gap < 0.3 && gap > -0.3)) continue;
       }
       if (this.lead >= 0 && i !== this.lead && !emergency && !this.feet[this.lead].swinging) continue; // (the outside leg pushes)
       if (req.auto < 0.5 && !emergency) {
@@ -1574,6 +1574,7 @@ const TURN_EASE = 0.35; // s
 // up over `over` s; back down at wake 1/s, most of it before the ball is hit
 // (the toss rises for 0.9 s). width: m between the feet.
 const EASY = Object.freeze({ pace: 0.8, after: 0.5, over: 0.8, wake: 6, width: 0.4 });
+const ARM_TURN = 300; // 1/s2: how sharply the arms' swing turns round
 const OFF_FREE_RATE = 4; // 1/s: the free hand off the throat, or back on it, on the move
 const HABIT = Object.freeze([0, 0, 1.9, 1.15, 1.35]); // s: none, a spin (its own clock), strings, shirt, brow
 const REACT_SEQ = [0, 1, 2, 0, 2, 1, 1, 0, 2];
@@ -1590,6 +1591,7 @@ const KICK_EARLY = 0.78; // a running step is highest at sk = 0.5, s = 0.5^(1 / 
 const STEP_SOFT = 1.35; // the height over a step is a half sine to this power ...
 const KICK_SOFT = 1.3; // ... a running one
 const LAND_SOFT = 1.6; // ... and both coming down
+const LAND_RUN = 1.4; // (a runner's foot, off the heel kick, comes down early: held up, the knee came to the belly)
 const OVER = 0.94; // share of a step at which the foot is over its landing spot
 const STEP_MIN = 0.45; // a foot in the air goes on at no less than this share of its step's pace
 const TO_HOLD = 0.15; // s before it lands a foot's landing spot is settled
@@ -1684,6 +1686,7 @@ export class BaseLayer {
       dribHand: 0, // m off hand height offset (the bounce)
       time: 0,
       armSwing: 0,
+      shoulders: 1, // 0..1 the shoulders go round with the arms (not out of a stroke's finish)
       runBlend: 0,
       shuffleBlend: 0,
       shuffleSway: 0, // -1..1 the shoulders' and racket's ride over the side steps
@@ -1705,7 +1708,7 @@ export class BaseLayer {
     this.reactN = 0;
     // (doubles stored every frame live in a typed array: a field that holds
     // both 0 and fractions is stored boxed, see N in ik.js)
-    this.life = new Float64Array(8); // [0] off hand clenched 0..1 (a won reaction that clenches it), [1] breathing phase (rad), [2] its smoothed load, [3..7] the waggle (poses.waggle)
+    this.life = new Float64Array(9); // [0] off hand clenched 0..1 (a won reaction that clenches it), [1] breathing phase (rad), [2] its smoothed load, [3..7] the waggle (poses.waggle), [8] pace of the arms' swing (1/s)
     this.idleClock = 0;
     this.swayP = 0; // the weight shift's phase
     this.lookP = new Float64Array(3); // where the player looked, the frame before
@@ -1975,10 +1978,15 @@ export class BaseLayer {
     u = (speed - 0.2) / (1.0 - 0.2); // ramp(speed, 0.2, 1.0)
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     // (an arm has a pendulum's pace: when a sharp turn puts the other foot in
-    // front the swing did not come round, it jumped)
-    as = as * (u * u * (3 - 2 * u)) - c.armSwing;
-    u = dt * (6 + 2.5 * speed);
-    c.armSwing += as < -u ? -u : as > u ? u : as;
+    // front the swing did not come round, it jumped; and it swings round at
+    // either end, it does not bounce back)
+    as = 45 * (as * (u * u * (3 - 2 * u)) - c.armSwing);
+    u = 2.5 + 3.5 * speed;
+    as = (as < -u ? -u : as > u ? u : as) - this.life[8];
+    u = ARM_TURN * dt;
+    this.life[8] += as < -u ? -u : as > u ? u : as;
+    c.armSwing += this.life[8] * dt;
+    c.shoulders = this.life[7] * this.life[7] * this.life[7];
     // the side shuffle: which way the hips are over the feet, pushed off and
     // gathered in with every step, toward where it goes
     {

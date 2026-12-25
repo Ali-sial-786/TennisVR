@@ -66,6 +66,23 @@ test('zones: nobody in view is ever left out, wherever you stand and look; what 
   assert.ok(!ahead.includes('crowd-behind') && !ahead.includes('crowd-near-behind') && ahead.includes('crowd-end'), ahead.join());
 });
 
+test('zones: straight back from the baseline the side stands are not drawn, at any level (blind audit 11)', () => {
+  for (const level of [0, 1, 2]) {
+    crowd.setDetail(level);
+    for (const [x, z] of [[0, 12.5], [0.6, 12.6], [-3, 13.5], [3, 13.5]]) {
+      const back = inView(look(x, 1.7, z, 180)).map((m) => m.name);
+      assert.ok(back.some((n) => /behind/.test(n)), `level ${level}: ${back}`);
+      assert.ok(back.every((n) => /behind/.test(n)), `level ${level} from ${x}, ${z}: ${back}`);
+    }
+  }
+  crowd.setDetail(0);
+  // (one set of seats for every surface: createStadium takes none)
+  for (const yaw of [-30, 30]) {
+    const names = inView(look(0.6, 1.7, 12.6, yaw)).map((m) => m.name);
+    assert.ok(!names.some((n) => /behind/.test(n)), `at ${yaw}: ${names}`);
+  }
+});
+
 test('zones: three\'s own culling carries the answer, so a warm-up draw (frustumCulled off) draws all of it', () => {
   const m = crowd.meshes.find((x) => x.name === 'crowd-behind');
   zones.cull(look(0, 1.7, 12.5, 0));

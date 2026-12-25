@@ -20,7 +20,7 @@
 //           could play: under `widenBelow`, the zone's radii and its timing
 //           window grow by `widenStep` (every `widenEvery` balls, up to
 //           `maxWiden` x the Play style's; closing pass: on Assisted, whose zone
-//           starts small, COACH.full: under 85 %, 0.15 a step, up to 4 x); over `easeAbove` for
+//           starts small, COACH.full: under 85 %, 0.15 a step, up to 4 x; from Club up fullUp: under 92 %, up to 5 x); over `easeAbove` for
 //           `easeBalls` balls in a row, one step back. Never below 1.
 //   tight   (audit pass) the other way for the pull (how far from the strings
 //           a ball may be taken, assist.js contact.snap): while you meet
@@ -153,7 +153,9 @@ export const COACH = Object.freeze({
   maxWiden: 1.35,
   // (closing pass) on Assisted the zone starts small (assist.js ASSISTED_CONTACT, about the old
   // sweep's reach) and grows for a struggler, faster and further: up to `maxWiden` x, `widenStep` a step
-  full: Object.freeze({ widenStep: 0.15, maxWiden: 5, widenBelow: 0.92, easeAbove: 0.97 }),
+  full: Object.freeze({ widenStep: 0.15, maxWiden: 4, widenBelow: 0.85, easeAbove: 0.95 }),
+  // (third round) ... and against Club and up a little earlier and further: a novice met 7 balls in 10 there and won no match
+  fullUp: Object.freeze({ widenStep: 0.15, maxWiden: 5, widenBelow: 0.92, easeAbove: 0.97 }),
   // (feel pass) on Light: the real strings with a small near-miss band; the coach may grow it (more than Easy's
   // zone, less than Assisted's) for a player who meets under 80 %
   // (9 of 10 pass: and faster, from under 85 %: a novice who won most points on Assisted won 1 in 4 here)
@@ -167,7 +169,8 @@ export const COACH = Object.freeze({
     easy: Object.freeze({ rookie: Object.freeze([0.72, 0.25]), club: Object.freeze([0.6, 0.2, 0.68, 0.16]), pro: Object.freeze([0.45, 0.2]), legend: Object.freeze([0.45, 0.2]) }), // [from, span] of the points won
     // (9 of 10 pass: from Club up too: Auto-move's capped blink is the contest for a good player, not for one who is losing already)
     full: Object.freeze({ rookie: Object.freeze([0.55, 0.3]), club: Object.freeze([0.56, 0.16, 0.68, 0.16]), pro: Object.freeze([0.5, 0.25]), legend: Object.freeze([0.42, 0.25]) }), // ([.., from, span]: over that share won it digs in, down to -1)
-    deep: Object.freeze({ below: 0.42, from: 6, more: 0.6 }), // (Assisted and Light, Club and up: while under `below` of at least `from` points: up to `more` further)
+    // Assisted and Light, Club and up: while under `below` of at least `from` points: up to `more` further
+    deep: Object.freeze({ full: Object.freeze({ below: 0.5, from: 6, more: 1 }), light: Object.freeze({ below: 0.42, from: 6, more: 0.6 }) }),
     light: Object.freeze({ rookie: Object.freeze([0.5, 0.25]), club: Object.freeze([0.46, 0.25, 0.7, 0.16]), pro: Object.freeze([0.4, 0.25]), legend: Object.freeze([0.36, 0.25]) }),
   }),
   step: Object.freeze({ n: 8, min: 5, up: 0.86, down: 0.75, rate: 0.25, pull: 0.3, pulls: 6, contact: 0.95 }),
@@ -405,7 +408,8 @@ export class Coach {
       k = clamp((R[0] - won / n) / R[1], 0, 1);
       if (R.length > 2 && won / n > R[2]) k = -clamp((won / n - R[2]) / R[3], 0, 1);
       // still losing heavily with all of it: further (never the Beginner, never Easy)
-      if (deep && n >= L.deep.from && won / n < L.deep.below) k += L.deep.more * clamp((L.deep.below - won / n) / 0.15, 0, 1);
+      const D = deep ? L.deep[this.style] : null;
+      if (D && n >= D.from && won / n < D.below) k += D.more * clamp((D.below - won / n) / 0.15, 0, 1);
       if (returns && k > 0) k *= clamp((L.ret[0] - this.contactRate) / (L.ret[0] - L.ret[1]), 0, 1);
     }
     this.relief = clamp(k, this.relief - L.rate, this.relief + L.rate);
@@ -577,7 +581,7 @@ export class Coach {
     if (this._nBall < C.minBalls) return;
     const rate = this.contactRate;
     // the zone: out a step at a time while the rate is low, back a step after easeBalls good balls in a row
-    const W = this.style === 'full' ? C.full : this.style === 'light' ? C.light : C;
+    const W = this.style === 'full' ? (this.beginner ? C.full : C.fullUp) : this.style === 'light' ? C.light : C;
     if (rate < W.widenBelow) {
       this._goodRun = 0;
       if (this.widen < W.maxWiden - 1e-9 && this._sinceWiden >= C.widenEvery) {
@@ -1031,7 +1035,7 @@ export class Coach {
         const w = Number(s.widen);
         const keep = 1 - COACH.decay;
         if (Number.isFinite(b)) this.memory[k].bias = round3(clamp(b, -COACH.maxShift, COACH.maxShift) * keep);
-        if (Number.isFinite(w)) this.memory[k].widen = round3(1 + (clamp(w, 1, k === 'full' ? COACH.full.maxWiden : COACH.maxWiden) - 1) * keep);
+        if (Number.isFinite(w)) this.memory[k].widen = round3(1 + (clamp(w, 1, k === 'full' ? COACH.fullUp.maxWiden : COACH.maxWiden) - 1) * keep);
         const t = s.toss;
         const mt = this.memory[k].toss;
         if (mt && t && typeof t === 'object') {

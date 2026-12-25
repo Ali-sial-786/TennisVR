@@ -779,7 +779,8 @@ their pose; software GL times are only compared within one page or in turn.
 ## 1. Triangles
 
 - **Zones** (`src/world/zones.js`): the crowd and the stand behind you are meshes with a box each, tested against the view in
-  `scene.onBeforeRender` (in a session: both eyes' union). The answer goes through three's own culling, so the warm-up (which turns
+  `scene.onBeforeRender` (**correction, pass 7**: this said "in a session: both eyes' union". It was the left eye's view only, and the
+  right eye missed people at its outer edge until pass 7). The answer goes through three's own culling, so the warm-up (which turns
   that off) still draws everything once. A box, because a sphere round a 30 m stand reaches over your own place.
 - **The far end** (401 people, about 30 m off): a 34-triangle figure instead of 76: the lite torso, head and legs with the full
   figure's sleeves and forearms. The Performance tier's 30-triangle one was tried first: whole arms in the sleeve's colour, no bare
@@ -796,7 +797,8 @@ their pose; software GL times are only compared within one page or in turn.
 | turned round | 180,804 / 8 | 150,328 / 11 | 114,488 / 10 | 119,652 / 10 | 144,964 / 8 |
 
 Emulated session, a rally, both eyes: 395,186 triangles (375,846-396,818) -> **295,304 (275,294-296,936)**; draws 36 (30-40) -> **38 at
-the median (32-42)**; 57.6 MB, 31 programs, no link and no upload of 16 KB in play, as before. The "before" row is pass 5's run.
+the median (32-42)** (**correction, pass 7**: hard court, a player who looks at the net. Deep on clay it was 48 draws and 383k
+triangles, over the limit of 44); 57.6 MB, 31 programs, no link and no upload of 16 KB in play, as before. The "before" row is pass 5's run.
 The pass 5 tree already failed the tool's "at least 3 points a minute" on this seed (one long rally), and so does this one.
 
 **The price is draws**: one more an eye ahead, 2-4 turned. They share a bound material: 6-7 us of JS each here, of a render of
@@ -852,6 +854,114 @@ The rounds scatter by 10-25 % (night: ground 6.4-8.1 and venue 2.5-3.7 before, v
 is clear of the noise here; the venue's shader did not change. A whole eye's cost is not measurably lower.
 
 **The far crowd's fragment shader was left alone**: the whole crowd is about 3-5 % of an eye's pixel cost.
+
+# Perf pass 7: the ground's shader, a step on trial, a third light level, every heading
+
+No headset. Costs are software GL, compared in turn on one machine; counts are exact; the governor's figures are simulations.
+"Before" is the tree at the start of the round.
+
+## 1. Shaders
+
+| static operations / textures a pixel | before | now |
+|---|---|---|
+| ground (the target was 180 and 2-3) | 273 / 4 | 146 / 3 |
+| venue | 515 | 456 / 1 |
+| windscreens | 82 | 53 / 2 |
+| crowd | 811 | 780 here; about 575 with the venue artist's new figures |
+| racket | 254 / 3 | 128 / 2 |
+| hands | 289 / 2 | 159 / 1 |
+
+Ground: wear and tone in one map, what is constant over an area at the vertices, grain and detail left out past about 8 m by a branch.
+Hands: one blended draw each still, without `discard`; an opaque pass with only the forearm blended would cost a draw more a hand and an eye.
+The count adds up every branch, so a pixel does less. What it costs, `tools/gpu-cost.mjs`, hard court, M unlit pixels an eye, least of
+three rounds in turn (they scatter by 10-15 %; before the artist's changes were merged):
+
+| | eye, day | eye, night | ground, day | ground, night |
+|---|---|---|---|---|
+| baseline | 13.36 -> 12.48 (-7 %) | 14.59 -> 12.98 (-11 %) | 6.41 -> 5.85 | 6.40 -> 5.83 |
+| at the net | 13.88 -> 13.01 (-6 %) | 14.67 -> 13.16 (-10 %) | 7.04 -> 6.10 | 7.10 -> 6.09 |
+| looking at the racket | 19.15 -> 15.37 (-20 %) | 18.96 -> 15.71 (-17 %) | 11.60 -> 9.02 | 11.34 -> 9.07 |
+| at your feet | 14.66 -> 11.63 (-21 %) | 14.70 -> 11.57 (-21 %) | 12.53 -> 10.18 | 12.67 -> 10.11 |
+
+The racket costs 62-69 % less in all of them, a hand 19-22 %. Venue and windscreens moved less than the scatter by day. The ground fell by
+9-22 %, not by the 47 % of its operations: here texture reads weigh more than arithmetic. A Quest's share is not known.
+
+## 2. Draws and triangles in every heading
+
+The emulator's player looks at the net, so nobody saw what a turned head or a deep position costs. Counted in Node on the real scene
+(`test/drawBudget.test.js`) with everything up that a rally can show, a caption and a blink over a vignette too; 10 places, 24
+headings, 5 pitches; both eyes, clay at night:
+
+| | before | now |
+|---|---|---|
+| baseline, ahead | 48 / 312,580 | 44 / 259,428 |
+| 25 degrees left | 52 / 342,942 | 44 / 253,868 |
+| 60 degrees left | 44 / 380,002 | 34 / 241,398 |
+| at the net | 42 / 311,132 | 38 / 214,712 |
+| turned round | 32 / 323,150 | 24 / 179,018 |
+| against the stand (z 17.9), ahead | 54 / 412,062 | 44 / 297,594 |
+| **worst** | **54 / 412,062** | **44 / 333,266**; up to z 16: 308,770 |
+
+By day two draws fewer; hard has about 7k triangles less. The test holds 44 draws, 310k up to z 16 and 340k anywhere.
+
+- **Each eye is asked** (`zones.js`). three's combined XR camera has only the left eye's projection: a defect of pass 6, see there.
+- **The people of one figure are one draw of those in view** (`ringOf`): sorted by direction into 32 sectors, twice over in one buffer, so
+  any run of sectors is one range. No first instance in WebGL 2: a geometry a sector, over the same buffers. A box a person; 7 us a
+  frame on this desktop for all the tests, 0.7 before. Nothing is uploaded when you turn.
+- **One draw instead of several**: the ball's shadow with the players'; the flash on the strings, the streak and the close call's ring with
+  the impact effects; the stand behind you an end of the venue's index; a fade draws the vignette it covers.
+
+Pictures: 864 views each on clay by day, hard at night, grass at golden hour: no pixel differs from drawing everybody in the same order. The merged shadow,
+flash, streak and fade differ by at most a few of 255; the ring's edge is softer by about a pixel.
+
+Emulated session, a minute of a match, both eyes, one overlay or caption at a time:
+
+| | draws, median (a rally) | most, any moment | triangles |
+|---|---|---|---|
+| clay, night | 38 (32-42) | 44 | 198,644-271,388 |
+| clay, day | 36 (30-40) | 42 | 198,532-271,276 |
+| hard, night | 38 (32-42) | 42 | 193,918-234,568 |
+
+55 MB of textures on clay, 59 on hard, 29 shader programs, no link and no upload of 16 KB or more in play. (Before this round, clay, by the artist's run: 48 draws, 383,084 triangles at most.)
+
+## 3. The governor
+
+- **A step on trial** (`TRIAL`). A small stutter nothing answered was left alone for the whole session. Now, after 60 s of it, the tier steps
+  down on trial; the next 28 s decide: a third fewer late frames and it stays, else all goes back, once a session.
+- **Light level 3** (`LIGHT.least`), with a step to Performance only: the whole crowd as that tier's figure in one draw, the light
+  venue's people on court, no speed display, and that tier's eye buffer as a viewport. All warmed at the start; between points.
+  MSAA and the buffer itself still wait for the next session.
+- **Level 2** leaves the far end as it is: drawn with the sides it was more triangles than level 1.
+
+| hard, day, ahead, both eyes, counted as above | full | light 1 | 2 | 3 |
+|---|---|---|---|---|
+| draws / triangles | 42 / 252,446 | 40 / 229,974 | 40 / 217,454 | 36 / 192,908 |
+
+Simulated, 15 minutes at Balanced, share of late frames:
+
+| load | before | now (last 5 min) |
+|---|---|---|
+| draw calls, 16 ms of them | 6.1 % | 0.8 % (0.0) |
+| draw calls, 16.5 ms | 11.2 % | 0.3 % (0.0) |
+| the same at Quality, 16 ms | 6.5 % | 1.1 % (0.0) |
+| pixels, 60 % over | 3.7 % | 0.5 % (0.0) |
+| pixels, 100 % over | 30.9 % | 0.7 % (0.0) |
+| triangles, 14.8 ms | 2.2 % | 2.2 % |
+| nothing here changes it, 14.6 ms | 9.1 % | 9.1 %: one trial at 133 s, taken back at 163 s |
+| the same, 16 ms | 20.0 % | 20.0 % |
+
+They assume a load that follows its count exactly, with 17 / 17 / 16 / 14 draws an eye at levels 0 to 3; now it is 21 / 20 / 20 / 18 with
+everything up. If a lighter level gives a session nothing, it stays late, as the last two rows do.
+
+## 4. Matrices
+
+Objects that recompose their matrix every frame: 113 -> 93 in the emulator's list; hidden subtrees (menu, near player, warm-up) are skipped
+whole, so 53 are really composed on the desktop page.
+
+## 5. Not reached, not known
+
+- An opaque pass for the hands with a separate blended forearm (section 1). A stutter under 3 % is not answered.
+- What a draw, a pixel of the ground or a triangle costs on a Quest, and which of them a slow session is late for.
 
 ## Browser or native app (decision, 2026-12-23)
 

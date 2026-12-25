@@ -252,6 +252,16 @@ test('the umpire`s voice can be replaced: the tool lists every call`s file name 
   const J = JSON.parse(readFileSync(new URL('../tools/umpire-voice.json', import.meta.url), 'utf8'));
   const js = readFileSync(new URL('../src/audio/umpireClips.js', import.meta.url), 'utf8');
   for (const k of Object.keys(J.calls)) assert.match(js, new RegExp(`\\n  ${k}: \\[`), `${k} is in the table`);
+  // its sounds say the whole name (the umpire said "Mawty": the letters-to-sounds step had dropped the r of Moretti, and
+  // a recogniser that knows only the game's calls still picked the right one)
+  const NAMES = { pemberton: 'pmbtn', adeyemi: 'djm', moretti: 'mɹt', sandoval: 'sndvl', opponent: 'pnnt' };
+  for (const [k, c] of Object.entries(J.calls))
+    for (const [name, sounds] of Object.entries(NAMES)) {
+      if (!c.words.includes(name)) continue;
+      const at = c.words.split(' ').indexOf(name);
+      const said = c.sounds.split(' ').at(at - c.words.split(' ').length).replace(/[^pbtdkɡmnŋfvszʃʒθðhɹlwj]/gu, '');
+      assert.equal(said, sounds, `${k}: ${c.sounds}`);
+    }
   const r = spawnSync('python3', [tool, '--list'], { encoding: 'utf8' });
   if (r.error || /ModuleNotFoundError/.test(r.stderr || '')) return t.skip('no python3 with numpy here');
   assert.equal(r.status, 0, r.stderr);

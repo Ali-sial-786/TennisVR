@@ -23,6 +23,7 @@ export function disposeObject3D(root) {
     for (const m of mats) materials.add(m);
     if (o.userData) {
       fromUniforms(o.userData.uniforms);
+      for (const g of o.userData.geometries || []) geometries.add(g); // (zones.js: a ring's starts)
       if (Array.isArray(o.userData.textures)) for (const t of o.userData.textures) if (isTexture(t)) textures.add(t);
     }
     if (o.isInstancedMesh && typeof o.dispose === 'function') o.dispose(); // instance buffers

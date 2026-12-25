@@ -74,13 +74,14 @@ void main() {
   gl_Position = vec4(ndc, 0.0, 1.0);
 }`;
 
-const vignetteFrag = /* glsl */ `
+// The vignette at a tangent-space point: (colour, alpha).
+const vignetteGLSL = /* glsl */ `
 uniform float uInner;
 uniform float uFeather;
 uniform float uOpacity;
 uniform float uGrid;
 varying vec2 vTan;
-void main() {
+vec4 vignetteAt() {
   float r = length(vTan);
   float a = smoothstep(uInner, uInner + uFeather, r);
   vec3 col = vec3(0.0);
@@ -95,8 +96,12 @@ void main() {
     float horizon = 1.0 - min(abs(el) / max(fwidth(el), 1e-4) * 0.5, 1.0);
     col = vec3(0.62, 0.68, 0.74) * (max(0.45 * line, horizon) * 0.5 * uGrid);
   }
-  gl_FragColor = vec4(col, a * uOpacity);
+  return vec4(col, a * uOpacity);
 }`;
+
+const vignetteFrag = /* glsl */ `
+${vignetteGLSL}
+void main() { gl_FragColor = vignetteAt(); }`;
 
 function ringGeometry() {
   const pos = new Float32Array((RING_SEGMENTS + 1) * 2 * 3);
@@ -391,11 +396,25 @@ export class RoomMarker {
 }
 
 const fadeVert = /* glsl */ `
-void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+varying vec2 vTan;
+void main() {
+  // this eye's tangent-space point (the inverse of the vignette's projection)
+  vTan = vec2((position.x + projectionMatrix[2][0]) / projectionMatrix[0][0], (position.y + projectionMatrix[2][1]) / projectionMatrix[1][1]);
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}`;
+// (perf pass 7) A fade up over a vignette still easing out draws both, as one layer of the same picture: one draw.
 const fadeFrag = /* glsl */ `
-uniform float uOpacity;
+${vignetteGLSL}
+uniform float uFade;
 uniform vec3 uColor;
-void main() { gl_FragColor = vec4(uColor, uOpacity); }`;
+void main() {
+  gl_FragColor = vec4(uColor, uFade);
+  if (uOpacity > 0.0) {
+    vec4 v = vignetteAt();
+    float a = 1.0 - (1.0 - v.a) * (1.0 - uFade);
+    gl_FragColor = vec4((v.rgb * v.a * (1.0 - uFade) + uColor * uFade) / max(a, 1e-4), a);
+  }
+}`;
 
 // (round 8 integration) the longest a blink stays fully dark (real time) before it clears by itself
 export const BLINK_MAX_DARK = 0.3;
@@ -406,7 +425,7 @@ export class FadeScreen {
     // one triangle covering the whole viewport
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.material = overlayMaterial({
-      uniforms: { uOpacity: { value: 0 }, uColor: { value: new THREE.Color(color) } },
+      uniforms: { uFade: { value: 0 }, uColor: { value: new THREE.Color(color) }, uInner: { value: 1 }, uFeather: { value: 1 }, uOpacity: { value: 0 }, uGrid: { value: 0 } },
       vertexShader: fadeVert,
       fragmentShader: fadeFrag,
     });
@@ -494,12 +513,36 @@ export class FadeScreen {
 
   _apply(o) {
     this.opacity = o;
-    this.material.uniforms.uOpacity.value = o;
+    this.material.uniforms.uFade.value = o;
     this.mesh.visible = o > 0;
+    this._share();
   }
 
-  // Call every frame.
+  // (perf pass 7) The vignette this fade draws while it is up (above): one overlay at a time.
+  joinVignette(vignette) {
+    this._vignette = vignette;
+  }
+
+  _share() {
+    const v = this._vignette;
+    if (!v) return;
+    const on = v.enabled && v.strength >= VIGNETTE.minDraw;
+    const u = this.material.uniforms;
+    const from = v.material.uniforms;
+    u.uOpacity.value = on && this.mesh.visible ? from.uOpacity.value : 0;
+    u.uInner.value = from.uInner.value;
+    u.uFeather.value = from.uFeather.value;
+    u.uGrid.value = from.uGrid.value;
+    v.mesh.visible = on && !this.mesh.visible;
+  }
+
+  // Call every frame (after the vignette's update).
   update(dt) {
+    this._step(dt);
+    this._share();
+  }
+
+  _step(dt) {
     if (this.blinking) {
       this._t += Math.max(0, dt);
       const u = Math.min(1, this._t / this._dur);

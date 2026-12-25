@@ -382,15 +382,44 @@ export function addLightPeople(mesh, full, light) {
   src.set(parts[1], parts[0].length);
   T.i = parts[0].length + parts[1].length;
   geo.userData.light = { full: parts[0].length, people: parts[2], on: false };
-  geo.setDrawRange(0, T.i);
+  drawVenue(geo);
+}
+// (perf pass 7) What splitOff took away (the stand behind you) comes back as an end of the index that is drawn only
+// while it is in view (showAway): no draw of its own. Before the first end, [full], and after the last, [light], so
+// both light levels' ranges reach it. After addLightPeople, before setTail; away's box stays its zone's.
+export function foldAway(mesh, away) {
+  const geo = mesh.geometry;
+  const T = geo.userData.tail;
+  const src = geo.index.array;
+  const list = Array.from(away.geometry.index.array);
+  const idx = new src.constructor(src.length + list.length * 2);
+  idx.set(list);
+  idx.set(src.subarray(0, T.i), list.length);
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  T.i += list.length;
+  geo.userData.away = { list, on: true };
+  drawVenue(geo);
+}
+export function showAway(mesh, on) {
+  const A = mesh.geometry.userData.away;
+  if (!A || A.on === on) return;
+  A.on = on;
+  drawVenue(mesh.geometry);
+}
+// the range of the index [away] [full] [everything else] [the top] [light] [away] that is drawn now
+function drawVenue(geo) {
+  const { tail: T, light: L, away: A } = geo.userData;
+  const a = A ? A.list.length : 0;
+  const end = T.i + (T.n || 0);
+  const start = L && L.on ? a + L.full : A && !A.on ? a : 0;
+  geo.setDrawRange(start, (L && L.on ? end + L.people.length + (A && A.on ? a : 0) : end) - start);
 }
 export function setVenueLight(mesh, on) {
   const geo = mesh.geometry;
   const L = geo.userData.light;
   if (!L) return;
   L.on = on;
-  const end = geo.userData.tail.i + geo.userData.tail.n;
-  geo.setDrawRange(on ? L.full : 0, on ? end - L.full + L.people.length : end);
+  drawVenue(geo);
 }
 
 // (perf pass 6) The still triangles whose centre is `there` leave the mesh for one of their own: the same
@@ -465,10 +494,10 @@ export function setTail(mesh, b, depthKey = null) {
   put(A.aSun, b.sun, T.v);
   put(A.aMove, b.move, T.v * 4);
   const L = geo.userData.light;
-  put(geo.index, idx.map((i) => i + T.v).concat(L ? L.people : []), T.i);
+  const away = geo.userData.away;
+  put(geo.index, idx.map((i) => i + T.v).concat(L ? L.people : [], away ? away.list : []), T.i);
   T.n = idx.length;
-  if (L) setVenueLight(mesh, L.on);
-  else geo.setDrawRange(0, T.i + idx.length);
+  drawVenue(geo);
   for (let v = 0; v < n; v++) geo.boundingSphere.expandByPoint(_v.fromArray(b.pos, v * 3));
 }
 

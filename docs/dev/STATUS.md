@@ -2365,6 +2365,12 @@ club hard 12); contact stays exact, stroke specs and fingerprints untouched.
   - Sprint into a hit ("round 5" test there): the hips go out and down (`RUN_LUNGE`, `RUN_DEEP`), the trunk leans at most `RUN_TILT`,
     the last step is `CHECK.lunge`. `hipsAhead` tells the stepper where the hips will be when each foot lands (`hipTo`); fast sideways the
     back foot may cross over (`CROSS`). `dropNow` / `HIPS_RATE`: the contact plan never counts on lower hips than the legs can reach in time.
+  - Round 6 ("round 6" test there). Serve trophy: a POSITIVE bend in the serve's trunk rows raises the tossing shoulder and leans away
+    from the net (+34 at -0.5 s, 0 by -0.26, -29 at the drop). The elbow pole at -0.21 s sets how straight the arm is at the hit: with
+    others the median elbow falls under 155 deg. `headLevel` (skeleton.js) and `HEAD_LEVEL`: the neck takes the trunk's side lean back.
+  - Hands alive: `WAGGLE` / `wag()`, off during strokes and at a run. Sprint: `RUN_ARMS` (swing, shoulders against hips, `ARM_TURN`: how
+    sharply the swing turns round; the shoulders wait until a finish is over, `ctx.shoulders`). `easeHips`: the hips come back slowly after a
+    stroke, so the feet can brake them. `OVER`, `LAND_SOFT`: a foot is over its landing spot before it comes down (no skims).
   - Serve: the hips' height at the hit is the trunk row's; `reach` and `girdleAt` keep the arm at ~157 deg. The keys of the racket drop
     are reached only with the shoulder girdle up until then: lower it earlier and the trunk leans back into the hit (`reachFixup`).
     After it the back leg kicks up, swings through and lands ahead of the hips at 0.38 s (`spring`), then the front foot comes up beside it.
@@ -2853,12 +2859,27 @@ Not measured on a headset (docs/dev/reports/perf.md "Perf pass 4").
 - **Session report**: frame-rate advice from 3 % late.
 - **Ground**: the shadow map is fetched for 1-13 % of its pixels, its grid carries the rest: -14 to -22 % a pixel in software GL, same pictures.
 
+## Perf pass 7: the ground's shader, a step on trial, light level 3, every heading
+
+Not measured on a headset (docs/dev/reports/perf.md "Perf pass 7").
+
+- **Ground** 273 -> 146 operations, 4 -> 3 textures; racket 254 -> 128, hands 289 -> 159. In software GL an eye costs 6-11 % less at the
+  baseline and the net, 17-21 % less looking at the racket or your feet.
+- **Every heading** (`test/drawBudget.test.js`): both eyes, everything up at once: 54 draws and 412k triangles at worst -> 44 and 333k
+  (309k away from the stand). `ringOf` (`zones.js`) draws the people in view of one figure in one draw. At night 44 leaves no room: a new
+  mesh in the scene fails the test.
+- **Fixed**: spectators missing at the outer edge of the right eye (pass 6 asked the left eye only).
+- **Governor**: a small stutter nothing helped gets the step to Performance on trial (`TRIAL`); that step now brings light level 3 at once.
+- **Merged draws**: ball shadow into `ShadowQuads` (`joinShadows`); string flash, streak and close-call ring into `ImpactFx` (`joinFx`,
+  `closeRing`); the stand behind you into the venue's index (`foldAway`); a fade draws the vignette under it (`joinVignette`).
+- **Open**: a load nothing here changes stays late; MSAA and the eye buffer wait for the next session.
+
 ## Perf pass 6: what you cannot see, the far end, light level 2
 
 Not measured on a headset (docs/dev/reports/perf.md "Perf pass 6").
 
 - **Triangles**, both eyes in an emulated rally: 395k -> 295k. The stand behind you is not drawn (`src/world/zones.js`), the far end's people have 34 triangles, the far player 9k of his 14k (`src/app/farDetail.js`).
-- **Draws** 36 -> 38 at the median, 42 at most (limit 44).
+- **Draws** 36 -> 38 at the median, 42 at most (limit 44). (Correction, pass 7: hard court, looking at the net; deep on clay it was 48.)
 - **Light level 2** also simplifies the rest of the crowd, in one draw, between points: no upload, no link.
 - **Ground**: 7-9 % cheaper in software GL (2x anisotropy on the painted map), the same picture.
 - **Open**: a session late for nothing but its draw calls gains nothing; whether that happens, and what the governor finds, only a Quest tells.
@@ -3228,7 +3249,11 @@ Blinks a point, novice on Easy v Club / Pro / Legend 0.71 / 0.78 / 0.97 -> 0.52 
 
 - **Spectators** (`crowd.js`): near figure 536 triangles, everyone else 100 (sides, behind), 32 (far end): shoulders, upper arms and
   forearms posed by one IK in the shader (`NEAR_RIG`); hands meet before the chest; leans and weight shifts at each person's own times.
+  Rigged: three side rows (`NEAR_DIST`), four rows behind you (`BEHIND_ROWS`, 6 before). The 32-triangle figure from 16.5 m (`END_DIST`).
   Faces fade to two soft dots, then to nothing (`FACE_GLSL`, shared with the officials; called once a pixel). Sunglasses about 1 in 20.
+- **What the view leaves out**: `crowd.zones` gives a box per stand and half (`boxOf`); `zones.js` draws only the people in view.
+  `test/drawBudget.test.js` holds the triangles: run it after adding any to a figure or the venue (about 1,000 to spare).
+- **Light level 1**: the near rows beside you as the ordinary figure, everyone behind you as one 60-triangle mesh.
 - **Performance tier**: `crowd-front` (`FRONT`: six rows, 14 m) draws the full figure, +20k triangles, +1 draw, no program (its own `uLite`).
 - **Walls**: a second fold frequency and slack in the curtains, court bounce at their foot; stone courses on clay's wall
   (`REGION.stone`); roof underside in shaded cells; a photographers' hatch and a service door in the right wall (`addWallOpenings`).
@@ -3240,3 +3265,42 @@ Blinks a point, novice on Easy v Club / Pro / Legend 0.71 / 0.78 / 0.97 -> 0.52 
 - **Faces** (`headMesh.js`): mouth painted to its corners, harder nose shade, a catchlight quad in each eye, no peak shade on dark skin,
   long hair ending in locks. Officials: a glint, ringed iris, jaws no longer lit from the court alone (`figures.js`).
 - **Ground close up**: the mowing stripes fade over 12 cm and wander (`MOWN`); the dust on the lines is smooth, the grain only thins it.
+
+## 9 of 10, third round: kicks, slices, a ladder on Light, gentler carrying, a new umpire
+
+- **Second serves** (`profiles.js` PRO_KICK): Pro 134 km/h, 4,050 rpm (145, 3,300), Legend 140, 4,260 (159, 3,500), axis tilted (7.5 degrees of
+  side kick, 4 before), 0.45 m over the net (0.32), 1.38 m high at the baseline. In play as often (94 / 96 %). More is not to be had: from
+  2.75 m a serve that lands in clears the net by 0.45-0.6 m at most at this pace; 0.6-1 m needs 107 km/h or less.
+- **Slices**: 14-17 % of Pro's and Legend's backhands against a person (2-5 %; `sliceWish`).
+- **String bed**: restitution falls with impact speed above 20 m/s (`racketSpec.js`), in the contact and in the aim solvers alike.
+- **Openings** (`profiles.js` OPENING, `AIPlayer.setOpening`): against a person on Easy, Assisted, Light, Club and up play their first 3-4 balls
+  nearer to you and softer; their serve is slower. Easy v Club / Pro / Legend: 2.6-3.1 / 3.3-5.1 / 3.4-5.0 opponent shots a point (1.8-2.6).
+- **Light** has its own ladder (LIGHT_LADDER), coach relief from Club up, and Assisted is offered after a heavy loss (`coach.js` afterLoss).
+- **Assisted**: relief goes further while under half the points are won (`relief.deep`), the zone up to 5 x from Club up (`fullUp`).
+- **Auto-move**: at most ~2 m/s (2.2; Beginner 3.0), 8 m/s2 (Beginner 12), from the opponent's swing on. Median glide 1.9 -> 1.1-1.4 m/s, over 1.5 m/s
+  for 7-10 % of live time (16-21). Not much moved: the share of live time gliding at all, 25-31 -> 23-28 %.
+- **`ui/motionAsk.js`**: "Easily motion-sick?" asked on its own, once, after the first point that carried you.
+- **Umpire**: Kokoro-82M (Apache-2.0) from npm, `tools/umpire-voice.py`; a folder of recordings replaces it (README, "Your own umpire").
+  The recogniser that checks it knows only the game's calls, so it passed "Mawty" for Moretti: names are now checked against near misses too.
+- **Mix**: rally -24.5 -> -19.9 LUFS, match -22.5 -> -20.5, true peak -1.1 dBTP; the gasp 8 dB up.
+
+Points won in 100, before -> after, 800 points a cell (seeds 4001-4016, not used for tuning; Assisted's "before" is the table above, seeds
+3001-3016), standard error 0.4-2.1:
+
+| Style, player | Beginner | Club | Pro | Legend |
+|---|---|---|---|---|
+| Easy, novice | 76.3 -> 75.1 | 54.6 -> 52.3 | 41.0 -> 41.6 | 35.4 -> 35.1 |
+| Easy, able first-timer | 81.3 -> 79.4 | 58.8 -> 60.0 | 45.6 -> 42.5 | 33.6 -> 37.5 |
+| Easy, club player | 90.4 -> 84.3 | 69.0 -> 64.0 | 51.5 -> 53.0 | 36.3 -> 42.6 |
+| Easy, skilled | 91.9 -> 88.5 | 76.0 -> 71.0 | 57.8 -> 61.8 | 54.8 -> 52.8 |
+| Assisted, novice | 56.9 -> 59.6 | 44.1 -> 42.6 | 43.6 -> 40.9 | 35.1 -> 36.1 |
+| Assisted, able first-timer | 66.4 -> 68.8 | 49.1 -> 47.4 | 47.5 -> 45.5 | 40.0 -> 39.4 |
+| Assisted, club player | 79.6 -> 81.0 | 56.3 -> 51.6 | 45.6 -> 47.0 | 37.4 -> 44.4 |
+| Assisted, skilled | 100 -> 99.7 | 81.9 -> 79.8 | 61.0 -> 67.3 | 57.9 -> 56.0 |
+| Light, club player | 59.3 -> 61.5 | 20.3 -> 40.8 | 9.8 -> 33.9 | 5.0 -> 29.5 |
+| Light, skilled | 97.0 -> 96.3 | 79.0 -> 90.4 | 31.6 -> 63.0 | 16.4 -> 53.5 |
+| Simulation, skilled | 95.4 -> 95.3 | 68.3 -> 68.6 | 21.0 -> 22.1 | 14.6 -> 13.9 |
+
+**Still open**: a novice on Assisted takes 3 matches of 10 from Club (0) and none from Pro; first-timers on Light v Club and up 14-20 %; Legend is
+clearly over Pro between two CPUs (65.6 %) but hardly for a person on Simulation; Legend's faster strokes hurry another legend into cut-short swings whose
+trunk steps over 2 m/s in a frame about 10 times in 570 strokes (2-5 before; `test/polish2Characters.test.js`).

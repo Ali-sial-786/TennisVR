@@ -171,13 +171,14 @@ and a first-timer's swing is far rougher than anything we had tested with.
   it comes back to your hand: no fault, ever.
 - *Auto-move:* when the opponent hits, the game carries you (eased) to where the ball will pass ~0.55 m to
   your racket side between knee and chest (after your shot you stay where you
-  are, unless you were 4 m out: then part of the way back); the stick always takes over, and you are never moved while you
+  are); the stick always takes over, and you are never moved while you
   swing. *Auto-move* on the menu's first page (and its Play style page)
   turns it off, says how it moves you (*On (glide + blink)*, the default:
-  moves up to 2.5 m glide, the view narrowing a little more the further;
+  moves up to 2.5 m glide, started gently and seldom over 2 m/s, the view narrowing a little more the further;
   only a longer one, or one too late to glide, is one quick blink, never
   within 0.15 s of the opponent's hit or the bounce, never while you swing;
-  *On (blink only)*, never a glide, also A / X on the very first card; or
+  *On (blink only)*, never a glide, also A / X when the game asks, once,
+  after the first point in which it carried you; or
   *On (glide)*). It works
   on Assisted too, at the same setting. Against Club and up a blink takes
   you only as far as a quick player runs in the time the ball leaves (5 m/s,
@@ -224,12 +225,12 @@ What scripted players win, % of the points (the only difficulty figures kept
 up to date; 800 points a cell on seeds not used for tuning, standard error
 0.4-2.1; Simulation with its Serve help on):
 
-| | Easy: Beginner | Club | Pro | Legend | Assisted: Beginner | Club | Pro | Legend | Light: Beginner | Simulation: Beginner |
-|---|---|---|---|---|---|---|---|---|---|---|
-| novice (above) | 75 | 52 | 44 | 31 | 57 | 44 | 44 | 35 | 35 | 4 |
-| able first-timer | 81 | 57 | 44 | 36 | 66 | 49 | 48 | 40 | 44 | 6 |
-| club player, sloppy | 89 | 66 | 51 | 36 | 80 | 56 | 46 | 37 | 59 | 6 |
-| skilled | 94 | 77 | 57 | 55 | 100 | 82 | 61 | 58 | 97 | 94 |
+| | Easy: Beginner | Club | Pro | Legend | Assisted: Beginner | Club | Pro | Legend | Light: Beginner | Club | Pro | Legend | Simulation: Beginner |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| novice (above) | 75 | 52 | 42 | 35 | 60 | 43 | 41 | 36 | 35 | 15 | 14 | 16 | 4 |
+| able first-timer | 79 | 60 | 43 | 38 | 69 | 47 | 46 | 39 | 44 | 20 | 20 | 14 | 6 |
+| club player, sloppy | 84 | 64 | 53 | 43 | 81 | 52 | 47 | 44 | 62 | 41 | 34 | 30 | 6 |
+| skilled | 89 | 71 | 62 | 53 | 100 | 80 | 67 | 56 | 96 | 90 | 63 | 54 | 94 |
 
 Details: `docs/dev/reports/easy-mode.md` and `docs/dev/reports/assist.md`.
 
@@ -244,13 +245,14 @@ play and moves its help toward you, within fixed bounds
 - *Reach*: if you meet fewer than 3 balls in 4, the zone that counts as a
   hit grows a step at a time, up to 1.35×; it shrinks back once you meet
   nearly everything. On Assisted, whose zone starts small, it grows under
-  85 % and faster, up to 4× (about Easy's size).
+  85 % and faster, up to 4× (about Easy's size; against Club and up under
+  92 %, up to 5×).
 - *Pace*: struggling against the Beginner on Easy or Assisted, its balls
   come up to 20 % slower.
-- *Relief*: while you lose most of the last 14 points and return less than
-  about 86 % of the balls, the opponent (Club and up on Easy, the Beginner on
-  every helped style; from Club up on Assisted too) plays a little slower,
-  nearer to you and misses more; it goes as you win. The other way for a
+- *Relief*: while you lose most of the last 14 points, the opponent plays a
+  little slower, nearer to you and misses more (every helped style, every
+  opponent; on Easy against Club and up only while you also return less than
+  about 92 % of the balls); it goes as you win. The other way for a
   player who wins well over two thirds against Club: it misses less and hits
   a little harder. Never in a tournament.
 - *Light*: it widens the zone and helps your aim more while your shots go out.
@@ -440,7 +442,9 @@ landing page's settings panel, which has the same trims as sliders.
 **Movement & comfort.** *Auto-move* (first page, and the Play style page):
 see [Play style](#play-style); the same setting on Easy and Assisted. The
 rest is off by default. *Recover to centre* and *Auto side-step* are shown
-only on Assisted with Auto-move off (under Auto-move they do nothing).
+only on Assisted with Auto-move off (under Auto-move they do nothing). After the
+first point in which a glide carried you, one question, once: *Easily
+motion-sick?* **A / X** changes Auto-move to quick blinks only.
 *Auto side-step*: if you leave the stick alone
 while the opponent's ball comes, you glide sideways (at most 1.6 m/s, never
 forward or back, no turn) to put the ball at your forehand, or at your
@@ -724,9 +728,9 @@ You play on the show court of the **TENNISVR OPEN**, a fictional
 tournament: stands with an instanced crowd of 974 in baked sun and shade, a
 roof and truss, a chair umpire, line judges, ball kids, photographers and
 camera crews, the tournament branding, two scoreboards and an LED speed
-display. All the static venue is one merged, atlas-textured mesh (the stand
-behind you a second draw, left out while you face the net), and the crowd is
-drawn by zone: three draws facing the net. There are no shadow maps: the sun is baked
+display. All the static venue is one merged, atlas-textured mesh (without the stand
+behind you while you face the net), and the crowd is three draws, of the people
+in view. There are no shadow maps: the sun is baked
 into the court, the venue and the crowd from the same set of occluders, so
 they agree, and the ball's and the players' shadows are cast by the same sun
 (below).
@@ -745,9 +749,9 @@ white lettering); see `docs/dev/STATUS.md`.
 
 **People.** The crowd is the same 974 people on every graphics tier: the
 Performance venue draws them as 30-triangle figures (only the faces the
-court sees), the others by distance: 588 triangles in the first rows near
-you, 76 in the other stands near you (sloped shoulders up to the neck, bent
-arms and a smooth round head), 34 at the far end, 30 m away. Spectators and officials have a
+court sees; the front rows beside you the full one), the others by distance: 536
+triangles in the first rows near you, 100 in the other stands near you (sloped
+shoulders up to the neck, bent arms and a smooth round head), 32 at the far end, 30 m away. Spectators and officials have a
 face at a distance (eyes, brows, mouth and the hairline painted by the
 shader), and every head in the stadium, crowd and officials, turns toward
 the ball, each person a little differently and some a little late. Each
@@ -874,19 +878,23 @@ seconds (a single hitch, however long, does not count):
 2. **A tier down**, when 0.8 is not enough, when the browser has no viewport
    scaling (found out by asking and looking), or when it is the game's own
    JavaScript that is late (a smaller picture would not help). The lower
-   refresh rate (only one the headset offers) and the stronger foveation come
-   between points; the framebuffer scale, the MSAA and the venue detail
+   refresh rate (only one the headset offers), the stronger foveation, a smaller
+   viewport and the light path's third level (below) come
+   between points; the framebuffer, the MSAA and the venue itself
    change the next time you enter VR, because three.js only reads the
    framebuffer scale when a session starts and rebuilding the venue takes
    far too long to do in front of you. The first step shows "Graphics
    adjusted" ("Lowered a step for a smooth frame rate: B / Y › Settings ›
    Graphics.") once per device, between points; nothing else is ever shown.
+   A small stutter that nothing has helped for a minute gets this step on trial:
+   if the next half minute has not a third fewer late frames, it is taken back.
 3. **The light path** (`src/app/lightPath.js`), at 72 Hz, where there is no lower
    refresh rate to take: a shorter shader for the ground, the front rows as the far
-   crowd's figures, fewer small effects; then the rest of the crowd as simpler
-   figures in one draw, and the far player's body, the officials
+   crowd's figures, fewer small effects; then everyone beside you as simpler
+   figures, and the far player's body, the officials
    and the opponent's planning at half rate (never the ball, your racket or the
-   contact). All of it is compiled before you enter, it changes between points, and it
+   contact); with a step to Performance also the whole crowd as that tier's figure in one
+   draw and plainer officials. All of it is compiled before you enter, it changes between points, and it
    is taken back like the viewport when the frames are on time again.
 
 It doesn't count the moments the game itself causes: the first 4 s of a
@@ -925,17 +933,20 @@ simulation); none of this is a Quest measurement.
 
 | | Draw calls | Triangles |
 | --- | --- | --- |
-| Emulated headset session, a rally, **both eyes** | 38 at the median, 32–42 | 295k, 275k–297k |
-| One eye at the baseline, facing the net (headless page) | 17 | 153k |
-| ... with the light path at 1 / 2 | 17 / 16 | 126k / 123k |
-| ... with the Performance venue | 15 | 93k |
+| Emulated headset session, a rally on clay at night, **both eyes** | 38 at the median, 32–42 | 199k–271k |
+| ... clay by day; hard at night | 36, 30–40; 38, 32–42 | 199k–271k; 194k–235k |
+| The dearest place and heading, everything up at once, both eyes (counted) | 44 | 309k; 333k with your back against the stand |
+| One eye at the baseline, facing the net (headless page) | 16 | 122k |
+| ... with the light path at 1 / 2 / 3 | 15 / 15 / 13 | 112k / 108k / 96k |
+| ... with the Performance venue | 15 | 110k |
 | Exhibition view on the page, whole frame | 21 at the median, 13–23 | 128k–186k |
 | ... with the Performance venue | 15 at the median, 9–18 | 62k–98k |
 
 The limits kept to: 44 draw calls and 400k triangles for both eyes, 60 MB of
-textures (57.6 MB now), 31 shader programs, none of them linked during play.
-What is behind you is not drawn (`src/world/zones.js`), so looking round
-changes these numbers.
+textures (55 to 59 MB now, by surface), 31 shader programs, none of them linked during play.
+What is out of view is not drawn (`src/world/zones.js`), so looking round
+changes these numbers; `test/drawBudget.test.js` counts them over 24 headings from
+10 places and keeps them to 44 draws and 340k triangles (310k away from the stand).
 
 Each player body is about 14k triangles in one draw call, plus its racket;
 the far player is drawn with about 9k of them from the other end of the

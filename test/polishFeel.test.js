@@ -447,7 +447,7 @@ test('2. the haptic lands on the contact frame (every hit of yours); the drawn b
 test('3. impact effects: one pooled draw, each gone in < 0.4 s, nothing per frame but a uniform; the chalk only off a line; halved on the Performance tier', () => {
   const fx = new ImpactFx();
   assert.equal(fx.mesh.geometry.index.count, 6, 'one quad, instanced');
-  assert.equal(fx.mesh.geometry.instanceCount, IMPACT_FX.max);
+  assert.equal(fx.mesh.geometry.instanceCount, IMPACT_FX.max + 2); // (perf pass 7: + the ball's streak, the close call's ring)
   assert.ok(IMPACT_FX.max * 2 <= 3000, 'triangles within budget');
   assert.equal(fx.mesh.visible, false, 'not drawn while nothing is alive');
   const p = new THREE.Vector3(1, 0.03, 6);

@@ -197,8 +197,10 @@ function trunkA(p) {
 // call it does not inline, see N in ik.js.)
 
 // The run's arms (round 8): how much further they swing, and the run blend
-// over which the off hand lets go of the throat.
-export const RUN_ARMS = Object.freeze({ swing: 1.6, release: Object.freeze([0.22, 0.62]) });
+// over which the off hand lets go of the throat. turn: how far the shoulders
+// go round with the arms, against the hips, which go hips with the leg (rad;
+// the seventh audit: "stiff above the waist, the racket carried like a tray").
+export const RUN_ARMS = Object.freeze({ swing: 2.1, turn: 0.27, hips: 0.09, release: Object.freeze([0.15, 0.5]) });
 
 // Athletic: ready position, shuffle and run all in one, driven by the gait.
 export function athleticPose(p, ctx) {
@@ -218,13 +220,20 @@ export function athleticPose(p, ctx) {
   ARGS[2] = ctx.hipYaw + 0.05 * sway;
   ARGS[3] = -0.65 * ctx.hipYaw - 0.03 * sway;
   trunkA(p);
+  const round = ctx.armSwing * run;
+  // (hips turned far out leave the shoulders less room to go round)
+  let room = (1.2 - 0.65 * Math.abs(ctx.hipYaw)) / (RUN_ARMS.turn + RUN_ARMS.hips);
+  room = 0.5 * round * ctx.shoulders * (room < 0 ? 0 : room > 1 ? 1 : room);
+  p.pelvisYaw += 2 * RUN_ARMS.hips * room;
+  p.spineYaw -= (RUN_ARMS.turn + RUN_ARMS.hips) * room;
+  p.chestYaw -= (RUN_ARMS.turn + RUN_ARMS.hips) * room;
   p.pelvis.x = (0.045 + 0.025 * ctx.style[0]) * sway;
   p.pelvisBend = ctx.leanBend * 0.5 - 0.05 * sway;
   p.spineBend = ctx.leanBend * 0.5 + 0.065 * sway;
   // racket: in front with both hands, blending into a carried racket when running
   // (round 8: the arms swing RUN_ARMS.swing x as far as they did: from 24 m
   // the run read as "carrying a tray")
-  const sw = ctx.armSwing * run * RUN_ARMS.swing;
+  const sw = round * RUN_ARMS.swing;
   // (polish pass 2: the grip in front of the belly, elbows bent and the
   // racket head up, the off hand at the throat - it hung at full stretch
   // in front of the hips, the arms straight)
@@ -294,7 +303,7 @@ export function relaxedPose(p, ctx, walking) {
   // (arms that swing from the shoulder, the elbow giving as the hand comes
   // forward, the shoulders against the hips: they hung, round 4's audit)
   const sw = walking ? ctx.armSwing : 0;
-  p.chestYaw += 0.1 * sw;
+  p.chestYaw -= 0.1 * sw;
   const swF = sw > 0 ? sw : 0;
   const osF = sw < 0 ? -sw : 0;
   // hand beside the thigh, racket pointing forward and down

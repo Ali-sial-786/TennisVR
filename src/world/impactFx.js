@@ -39,7 +39,7 @@ export const IMPACT_FX = Object.freeze({
   max: 32,
   order: 4,
   // the kinds (the fragment shader's branches)
-  kind: Object.freeze({ puff: 0, ring: 1, streak: 2, flash: 3, bed: 4, motes: 5, netRing: 6 }),
+  kind: Object.freeze({ puff: 0, ring: 1, streak: 2, flash: 3, bed: 4, motes: 5, netRing: 6, hit: 7, ball: 8, close: 9 }),
   // a line is hit when the ball's contact patch reaches its paint: within half the line's width and this of its edge
   linePatch: 0.015,
   heavyHit: 28, // m/s: a hit this fast throws felt motes
@@ -55,6 +55,11 @@ attribute vec4 aD; // colour rgb, kind
 attribute vec4 aE; // life (s), strength, growth (size x at the end), rise (m over the life) | additive flag in the sign of strength
 uniform float uTime;
 uniform mat4 uBed;
+uniform vec3 uHead; // the ball's streak (ballView.js): its two ends
+uniform vec3 uTail;
+uniform float uRadius;
+uniform float uOpacity;
+uniform vec4 uClose; // the close call's ring: x, z, size, strength
 varying vec2 vUv;
 varying float vAge;
 varying vec4 vCol;
@@ -63,6 +68,35 @@ varying vec3 vW;
 varying float vAdd;
 varying float vSeed;
 void main() {
+  if (gl_InstanceID >= ${IMPACT_FX.max}) {
+    // (perf pass 7) the two that are moved each frame: uniforms, no birth
+    vAge = 0.0;
+    vAdd = 0.0;
+    vSeed = 0.0;
+    vUv = position.xy;
+    if (gl_InstanceID == ${IMPACT_FX.max}) {
+      // a ribbon from the tail to the ball that faces the eye: thin and clear at the tail
+      vKind = ${IMPACT_FX.kind.ball}.0;
+      vec3 h = (viewMatrix * vec4(uHead, 1.0)).xyz;
+      vec3 t = (viewMatrix * vec4(uTail, 1.0)).xyz;
+      float along = position.y * 0.5 + 0.5;
+      vec3 d = h - t;
+      float len = length(d);
+      d = len > 1e-5 ? d / len : vec3(0.0, 1.0, 0.0);
+      vec3 p = mix(t, h, along);
+      vec3 side = normalize(cross(d, normalize(-p)) + vec3(1e-6));
+      float w = mix(0.25, 0.95, along);
+      vCol = vec4(0.917647, 1.0, 0.541176, uOpacity); // (0xeaff8a, as it is shown)
+      vW = vec3(position.x * w, w, along); // (the side as a quotient: a quad of two triangles has no seam then)
+      gl_Position = uOpacity > 0.0 ? projectionMatrix * vec4(p + side * (position.x * w * uRadius), 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+    } else {
+      vKind = ${IMPACT_FX.kind.close}.0;
+      vCol = vec4(1.0, 0.878431, 0.290196, uClose.w); // (0xffe04a)
+      vW = vec3(uClose.x + position.x * 0.175 * uClose.z, 0.006, uClose.y + position.y * 0.175 * uClose.z);
+      gl_Position = uClose.w > 0.0 ? projectionMatrix * viewMatrix * vec4(vW, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+    }
+    return;
+  }
   float age = (uTime - aA.w) / aE.x;
   vSeed = fract(aA.w * 7.31 + aA.x * 3.7);
   if (age < 0.0 || age >= 1.0) {
@@ -105,6 +139,27 @@ void main() {
   float t = vAge;
   float fade = 1.0 - t;
   float a = 0.0;
+  if (vKind > 6.5) {
+    // (perf pass 7) the three that had a mesh and a draw each; no tier's share
+    if (vKind < 7.5) {
+      // the flash on your strings (hitFlash.js): a core, and a ring that runs out to the edge
+      if (r > 1.0) discard;
+      float band = exp(-pow((r - t * 0.85 - 0.15) / 0.12, 2.0)) * fade;
+      float core = exp(-r * r / (0.08 + 0.25 * t)) * fade * fade;
+      a = (0.75 * band + core) * vCol.a;
+      gl_FragColor = vec4(min(vCol.rgb * a, 1.0) * min(a, 1.0), 0.0);
+    } else {
+      if (vKind < 8.5) {
+        float side = vW.x / vW.y;
+        a = vCol.a * vW.z * vW.z * (1.0 - side * side);
+      } else {
+        float e = fwidth(r);
+        a = vCol.a * smoothstep(0.857 - e, 0.857, r) * (1.0 - smoothstep(1.0 - e, 1.0, r));
+      }
+      gl_FragColor = vec4(vCol.rgb * a, a);
+    }
+    return;
+  }
   if (vKind < 0.5) {
     // puff: a soft cloud with a lobed edge (its own, from the seed), thinning as it spreads
     float ang = atan(p.y, p.x);
@@ -176,7 +231,7 @@ export class ImpactFx {
     g.setIndex([0, 1, 2, 0, 2, 3]);
     this.attrs = {};
     for (const k of ['aA', 'aB', 'aC', 'aD', 'aE']) {
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4);
+      const a = new THREE.InstancedBufferAttribute(new Float32Array((max + 2) * 4), 4); // (+ the ball's streak, the close call's ring)
       a.setUsage(THREE.DynamicDrawUsage);
       g.setAttribute(k, a);
       this.attrs[k] = a;
@@ -186,10 +241,19 @@ export class ImpactFx {
       this.attrs.aA.array[i * 4 + 3] = -1e6;
       this.attrs.aE.array[i * 4] = 0.1;
     }
-    g.instanceCount = max;
+    g.instanceCount = max + 2;
     this.geometry = g;
     this.material = new THREE.ShaderMaterial({
-      uniforms: { uTime: new FloatUniform(0), uLevel: new FloatUniform(1), uBed: { value: new THREE.Matrix4() } },
+      uniforms: {
+        uTime: new FloatUniform(0),
+        uLevel: new FloatUniform(1),
+        uBed: { value: new THREE.Matrix4() },
+        uHead: { value: new THREE.Vector3() },
+        uTail: { value: new THREE.Vector3() },
+        uRadius: { value: 0 },
+        uOpacity: { value: 0 },
+        uClose: { value: new THREE.Vector4() },
+      },
       vertexShader: vert,
       fragmentShader: frag,
       transparent: true,
@@ -212,6 +276,8 @@ export class ImpactFx {
     this.time = 0.5; // (a double field from the start)
     this.time = 0;
     this.until = -1; // the last effect alive ends then
+    this.streakOn = false;
+    this.ringOn = false;
     this.next = 0;
     this.level = 1;
     this.spawned = 0;
@@ -349,7 +415,34 @@ export class ImpactFx {
   update(dt) {
     this.time += dt > 0 ? dt : 0;
     this.material.uniforms.uTime.value = this.time;
-    if (this.mesh.visible && this.time > this.until + 0.05) this.mesh.visible = false;
+    if (this.mesh.visible) this._show();
+  }
+
+  _show() {
+    this.mesh.visible = this.streakOn || this.ringOn || this.time <= this.until + 0.05;
+  }
+
+  // (perf pass 7) The ball's streak: ballView.js's own uniforms, drawn here (joinFx).
+  streak(on) {
+    if (this.streakOn === on) return;
+    this.streakOn = on;
+    if (!on) this.material.uniforms.uOpacity.value = 0;
+    this._show();
+  }
+
+  // The ring round a close call: where, how big (1: 0.175 m), how strong (0: none). presenter.js _updateRing.
+  closeRing(x, z, size, strength) {
+    this.material.uniforms.uClose.value.set(x, z, size, strength);
+    this.ringOn = strength > 0;
+    this._show();
+  }
+
+  // The flash on your strings (hitFlash.js fire); on every tier at its full strength.
+  hitFlash(p, size, color, gain, life) {
+    const level = this.level;
+    this.level = 1;
+    this._spawn(K.hit, p.x, p.y, p.z, null, null, size, size, [color.r, color.g, color.b], -gain, life);
+    this.level = level;
   }
 
   // Nothing alive any more (a new game, a session change).
@@ -357,7 +450,7 @@ export class ImpactFx {
     for (let i = 0; i < this.max; i++) this.attrs.aA.array[i * 4 + 3] = -1e6;
     this.attrs.aA.needsUpdate = true;
     this.until = -1;
-    this.mesh.visible = false;
+    this._show();
   }
 
   dispose() {

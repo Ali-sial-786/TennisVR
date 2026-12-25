@@ -152,7 +152,7 @@ const EASY_CONTACT = {
 // The zone starts at about the old sweep's reach (0.14 m round the head, a
 // 45 ms window: a club player meets the same balls as before) and the coach
 // grows it for a player who misses (coach.js COACH.full: up to 4x, ~Easy's
-// size, while you return under 85 %); your aim stays yours (ownAim: the
+// size, while you return under 85 %; from Club up, fullUp, 5x under 92 %); your aim stays yours (ownAim: the
 // physical shot blended 0.8 with the assisted one, as before).
 const ASSISTED_CONTACT = { ...EASY_CONTACT, headR: 0.14, handR: 0.11, armR: 0.08, vertical: 0.5, window: 0.045, blockGrow: 0.1, blockStrings: 0.25 };
 

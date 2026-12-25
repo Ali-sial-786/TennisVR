@@ -98,6 +98,14 @@ export class HitFlash {
     this.age = 0.5; // (a double field from the start: see FloatUniform)
     this.age = -1; // s since the flash fired (-1: none)
     this.fired = 0;
+    this.fx = null; // (joinFx)
+  }
+
+  // (perf pass 7) The flash drawn with the impact effects (src/world/impactFx.js), which light the string bed at the
+  // same moment: one draw per eye less. The uniforms stay what it is made of.
+  joinFx(fx) {
+    this.fx = fx;
+    this.mesh.removeFromParent();
   }
 
   // position: the contact (world); speed: the ball's exit speed (m/s);
@@ -112,6 +120,7 @@ export class HitFlash {
     u.uAge.value = 0;
     this.age = 0;
     this.fired++;
+    if (this.fx) this.fx.hitFlash(position, u.uSize.value, u.uColor.value, u.uGain.value, HIT_FLASH.life);
     this.mesh.visible = true;
   }
 

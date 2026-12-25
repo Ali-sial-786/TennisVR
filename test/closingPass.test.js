@@ -166,10 +166,11 @@ test('Auto-move (the default, a hybrid): well under one blink per incoming ball,
     assert.equal(R.swingBlinks, 0, `${tag}: never in your swing`);
     assert.ok(R.glidePeak <= AUTO_MOVE_HYBRID.speed + 1e-6, `${tag}: the short glide's peak ${R.glidePeak.toFixed(2)} m/s`);
     assert.ok(Math.max(...R.vigHits) <= VIGNETTE_HOLD.cap + 1e-6, `${tag}: the vignette at your hits ${Math.max(...R.vigHits).toFixed(3)}`);
-    // (9 of 10 pass: over five matches: one has 25-35 carries against Club, so one late more or less decided it; 0.975 over 1,400)
+    // (9 of 10 pass: over five matches: one has 25-35 carries against Club, so one late more or less decided it; 0.975 over 1,400; third round, the glides slower:
+    // over thirteen, 0.964 over 1,254 against Club, single matches 0.89-1)
     let arrived = R.arrived;
     let carries = R.carries;
-    for (const seed of [8, 9, 10, 11]) {
+    for (const seed of [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) {
       const M = easyRally(difficulty, 16, seed);
       arrived += M.arrived;
       carries += M.carries;
